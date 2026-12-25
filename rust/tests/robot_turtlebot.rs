@@ -1,9 +1,12 @@
 //! Replay the real TurtleBot assembly: 26 bodies with mesh mass properties and 40 links.
-//! speed motors under gravity (collision disabled).
+//! speed motors under gravity (collision disabled), and the contacts of the collision meshes with a floor.
 //! The tolerance of 1e-11 is declared before the comparison: closed-form arithmetic on the mesh sums.
 use chrono_rs::{
     math::{Quat, Vec3},
-    robot::turtlebot::{LinkKind, Meshes, Turtlebot, Wheel},
+    robot::{
+        contact::default_material,
+        turtlebot::{CollisionFamily, LinkKind, Meshes, Turtlebot, Wheel},
+    },
 };
 
 const CSV: &str = include_str!("robot-turtlebot.csv");
@@ -149,10 +152,33 @@ fn replays_assembly() {
 // of the C++. The tolerance covers the Rust residual at 20000 sweeps.
 const STEP_TOLERANCE: f64 = 5e-9;
 
+/// The values of a step row after its step number.
+fn state(robot: &Turtlebot, reference: &[f64]) -> Vec<f64> {
+    let mut actual = vec![robot.time()];
+    for wheel in [Wheel::Left, Wheel::Right] {
+        let (s, w) = (
+            robot.wheel_speed(wheel),
+            robot.wheel_angular_velocity(wheel),
+        );
+        actual.extend([s.x, s.y, s.z, w.x, w.y, w.z]);
+    }
+    let frame = robot.chassis_frame();
+    let (p, q) = (frame.position, frame.rotation);
+    actual.extend([p.x, p.y, p.z]);
+    actual.extend(same_sign([q.w, q.x, q.y, q.z], reference));
+    let (s, w) = robot.chassis_velocity();
+    actual.extend([s.x, s.y, s.z, w.x, w.y, w.z]);
+    actual
+}
+
 #[test]
 fn replays_stepped_motion() {
     let mut robot = robot();
     assert!(robot.set_solver_sweeps(20000));
+    // As the C++ run.
+    for part in 0..26 {
+        assert!(robot.enable_collision(part, false));
+    }
     let mut worst = 0f64;
     let mut steps = 0;
     for (row, line) in CSV.lines().enumerate() {
@@ -166,20 +192,7 @@ fn replays_stepped_motion() {
             assert!(robot.set_motor_speed(0.75 * pi, Wheel::Right));
         }
         robot.step(1. / 512.).unwrap();
-        let mut actual = vec![robot.time()];
-        for wheel in [Wheel::Left, Wheel::Right] {
-            let (s, w) = (
-                robot.wheel_speed(wheel),
-                robot.wheel_angular_velocity(wheel),
-            );
-            actual.extend([s.x, s.y, s.z, w.x, w.y, w.z]);
-        }
-        let frame = robot.chassis_frame();
-        let (p, q) = (frame.position, frame.rotation);
-        actual.extend([p.x, p.y, p.z]);
-        actual.extend(same_sign([q.w, q.x, q.y, q.z], &v[18..22]));
-        let (s, w) = robot.chassis_velocity();
-        actual.extend([s.x, s.y, s.z, w.x, w.y, w.z]);
+        let actual = state(&robot, &v[18..22]);
         close("step", row, &actual, &v[2..], STEP_TOLERANCE, &mut worst);
         steps += 1;
     }
@@ -209,4 +222,114 @@ fn rejects_invalid_input_without_a_state_change() {
         Vec3::ZERO
     )
     .is_err());
+}
+
+fn rows(kind: f64) -> Vec<Vec<f64>> {
+    CSV.lines()
+        .map(|line| line.split(',').map(|x| x.parse().unwrap()).collect())
+        .filter(|v: &Vec<f64>| v[0] == kind)
+        .collect()
+}
+
+// Translate and EnableCollision of every part.
+#[test]
+fn moves_and_disables_parts() {
+    let mut robot = robot();
+    let mut worst = 0.;
+    let table = rows(3.);
+    assert_eq!(table.len(), 26);
+    for (row, v) in table.iter().enumerate() {
+        let index = v[1] as usize;
+        let n = index as f64;
+        assert!(robot.translate(index, Vec3::new(0.5 + n / 8., -n / 16., 0.25)));
+        let com = robot.part(index).unwrap().com;
+        close(
+            "translate",
+            row,
+            &[com.x, com.y, com.z],
+            &v[2..5],
+            STATIC_TOLERANCE,
+            &mut worst,
+        );
+        for (state, flag) in [(false, v[5]), (true, v[6])] {
+            assert!(robot.enable_collision(index, state));
+            assert_eq!(f64::from(robot.collision_filter(index).unwrap().2), flag);
+        }
+    }
+    println!("robot-turtlebot translate: 26 samples, largest error {worst:e}");
+    let before: Vec<_> = (0..26).map(|i| robot.part(i)).collect();
+    assert!(!robot.translate(26, Vec3::ZERO) && !robot.enable_collision(26, true));
+    assert!(!robot.translate(3, Vec3::new(f64::NAN, 0., 0.)));
+    assert!(robot.collision_filter(26).is_none() && CollisionFamily::of(26).is_none());
+    assert_eq!(before, (0..26).map(|i| robot.part(i)).collect::<Vec<_>>());
+}
+
+fn landed() -> Turtlebot {
+    let at = Vec3::new(0., 0., -0.0025);
+    let mut robot = Turtlebot::new(&MESHES, at, Quat::IDENTITY, Vec3::new(0., 0., -9.81)).unwrap();
+    assert!(!robot.add_floor(f64::NAN, default_material()));
+    assert!(robot.contacts().unwrap().is_empty());
+    assert!(robot.add_floor(0., default_material()));
+    let bodies = robot.body_count();
+    assert!(!robot.add_floor(0., default_material()), "one floor only");
+    assert_eq!(robot.body_count(), bodies);
+    robot
+}
+
+// The number of contacts of each body pair on the floor is equal. The distances come from the
+// single-precision collision detection of Bullet, 1e-7 of the 20 m floor: 2e-6 m.
+#[test]
+fn contacts_of_the_meshes_with_a_floor() {
+    let mut robot = landed();
+    let pairs = robot.contacts().unwrap();
+    let table = rows(4.);
+    assert_eq!(pairs.len(), table.len());
+    let mut worst = 0f64;
+    for (pair, v) in pairs.iter().zip(&table) {
+        assert_eq!(
+            [pair.first, pair.second, pair.count].map(|i| i as f64),
+            v[1..4]
+        );
+        worst = worst.max((pair.distance - v[4]).abs());
+        assert!(worst < 2e-6, "{pair:?} vs {v:?}");
+    }
+    println!(
+        "robot-turtlebot contacts: {} pairs, largest error {worst:e}",
+        table.len()
+    );
+    // A disabled part makes no contact.
+    assert!(robot.enable_collision(0, false));
+    let rest = robot.contacts().unwrap();
+    assert_eq!(rest, pairs[1..]);
+}
+
+/// Distances of two step rows: chassis position, chassis velocity and chassis angular velocity.
+fn distances(a: &[f64], b: &[f64]) -> [f64; 3] {
+    [13, 20, 23].map(|at| {
+        let part = |v: &[f64]| Vec3::new(v[at], v[at + 1], v[at + 2]);
+        (part(a) - part(b)).norm()
+    })
+}
+
+// One step on the floor with contacts of the two driven wheels. The friction contacts converge slowly in the PSOR
+// solver: the C++ results of 2000 and of 80000 sweeps differ. The Rust result of 20000 sweeps must be closer to the
+// C++ result of 80000 sweeps than the C++ result of 2000 sweeps is.
+#[test]
+fn step_with_wheel_contacts() {
+    let mut robot = landed();
+    for part in (0..26).filter(|i| ![4, 6].contains(i)) {
+        assert!(robot.enable_collision(part, false));
+    }
+    assert!(robot.set_solver_sweeps(20000));
+    robot.step(1. / 512.).unwrap();
+    let table = rows(5.);
+    let [coarse, fine] = [&table[0][2..], &table[1][2..]];
+    let actual = state(&robot, &fine[16..20]);
+    assert_eq!(actual[0], fine[0]);
+    let errors = distances(&actual, fine);
+    let bounds = distances(coarse, fine);
+    println!("robot-turtlebot wheel contacts: 1 step, distances {errors:?} within {bounds:?}");
+    assert!(errors.iter().zip(bounds).all(|(e, b)| *e < b));
+    // The floor pushes the robot up, and the wheels turn it forward.
+    assert!(robot.chassis_velocity().0.z > 0. && robot.chassis_velocity().0.x > 0.);
 }

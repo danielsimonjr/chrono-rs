@@ -1,5 +1,5 @@
 //! ChLink::GetConstraintViolation of a joint as frame-independent magnitudes.
-use super::{pair, Body, Joint, Quat, Rotation, Vec3};
+use super::{pair, universal_markers, Body, Joint, Quat, Rotation, Vec3};
 
 /// The violation of the position and rotation rows of a joint. The C++ classes return the components in the axes of
 /// their second marker; these are the norms, which do not depend on the marker axes.
@@ -56,6 +56,9 @@ impl Joint {
                     }
                     Rotation::Universal { axis_a, axis_b } => {
                         qa.rotate(axis_a).dot(qb.rotate(axis_b)).abs()
+                    }
+                    Rotation::UniversalMarkers { marker_a, marker_b } => {
+                        universal_markers::error([marker_a, marker_b], [qa, qb])?.abs()
                     }
                     Rotation::Locked(relative) => turn(qa * relative, qb),
                     Rotation::LockFixed { marker_a, marker_b } => {

@@ -496,7 +496,12 @@ impl Grid {
     /// accumulated shear displacement pushes the body along +X at the full
     /// Janosi shear stress while it is pressed straight down. On:
     /// [Grid::terrain_query] also gives the compiled `GetPoint`, whose
-    /// terrain-frame Z is the world height of `GetHeight`.
+    /// terrain-frame Z is the world height of `GetHeight`. On: bulldozing
+    /// moves the soil as `SCMLoader` does. `RemoveMaterialFromNode` lowers a
+    /// node by the whole amount although its loose material paid for it, so
+    /// soil is lost; loose soil under a lifted body stays where it is; the
+    /// sweep also flows to known nodes outside the erosion domain; and a
+    /// negative plastic flow counts.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }

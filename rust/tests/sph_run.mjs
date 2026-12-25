@@ -1,4 +1,4 @@
-// Run from the repository root after building the Wasm module. Replays sph-run.csv (steps of the explicit SPH solver
+// Run from the repository root after building the Wasm module. Replays sph-run.csv and sph-fea-run.csv (steps of the explicit SPH solver
 // composed of the real Chrono::FSI kernels, src/tests/rust/sph-run.sh) through createSphRun with the tolerance of the
 // native replay sph_run.rs: counts exact, states, rates and loads within 1e-11 max(1, |reference|) (see sph_run.rs).
 import assert from "node:assert/strict";
@@ -20,7 +20,8 @@ let current = replay(1e-11), overall = 0;
 const close = (...args) => current.close(...args);
 const largest = () => Math.max(overall, current.largest());
 const close3 = (a, e, what) => a.forEach((x, k) => close(x, e[k], what));
-const all = parse(await readFile(new URL("sph-run.csv", import.meta.url), "utf8"));
+const table = async name => parse(await readFile(new URL(name, import.meta.url), "utf8"));
+const all = [...await table("sph-run.csv"), ...await table("sph-fea-run.csv")];
 // Cartesian walls on every side but Z_POS (bit 4).
 const SIDES = 0xFFFF & ~(1 << 4);
 // ChFsiProblemCartesian::Construct side flag Z_NEG (BoxSide.Z_NEG).
@@ -51,7 +52,9 @@ function options(r, shape, first, patch = false) {
         viscosityMethod: crm ? "artificialBilateral" : "artificialUnilateral", artificialViscosity: crm ? 0.5 : 0.03,
         densityDelta: crm ? null : 0.1, epsMinDistance: 0.01, gravity: [0, 0, crm ? -9.81 : -9.8], freeSurfaceThreshold: 2.4,
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
-        granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
+        granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7, mccVLambda: 1.8 },
+        // Case 28 takes the consistent gradient and Laplacian.
+        consistentGradient: r[1] === 28, consistentLaplacian: r[1] === 28,
         integrator: ["euler", "rk2", "symplectic", "implicit"][r[4]], layers: r[7], zeroHeight: r[18],
         // Case 14 is a block without walls periodic along x, y and z, case 15 a tank with a floor only periodic along x
         // and y, both in the domain of the case row; they re-initialize the density after 5 evaluations and at once.
@@ -63,23 +66,85 @@ function options(r, shape, first, patch = false) {
         // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
         // the compiled self term of the shifting; 9 and 10 take the default without it.
         implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000,
-            beta: r[1] === 19 ? 0.5 : 1, densityProjection: r[1] === 19 },
+            beta: r[1] === 19 ? 0.5 : r[1] === 25 ? 0 : 1, densityProjection: r[1] === 19 },
         // Case 12 searches at every fifth step.
         proximitySearchSteps: r[1] === 12 ? 5 : 1,
         // Cases 20 to 23 take the Holmes boundary.
-        boundaryMethod: r[1] >= 20 ? "holmes" : "adami",
-        compiledQuirks: r[4] !== 3 || r[1] === 11,
+        boundaryMethod: r[1] >= 20 && r[1] < 24 ? "holmes" : "adami",
+        compiledQuirks: r[4] !== 3 || r[1] === 11 || r[1] === 25,
         patch: patch ? { buffer: 0.07, shift: 0.02, compiledQuirks: true } : null,
         bodies: shape ? [{ ...(first ? bodyState(first.slice(3)) : { pos: r.slice(22, 25) }),
             shapes: [{ kind: shape[2] === 1 ? "cylinder" : "sphere", center: shape.slice(3, 6), radius: shape[6], length: shape[7] }] }] : [],
     };
 }
 
+// The FEA meshes of cases 24 to 27 (rows 21, 22 and 24 of sph-run.sh): the surfaces, and their node states at step `step`
+// (constant accelerations from the first rows 24), per dimension.
+function feaMeshes(mine, dt) {
+    const heads = [1, 2].map(d => mine.filter(r => r[0] === 21 && r[2] === d));
+    const first = [1, 2].map(d => mine.filter(r => r[0] === 24 && r[2] === 0 && r[3] === d));
+    const starts = heads.map(l => l.map((_, i) => l.slice(0, i).reduce((n, h) => n + h[4], 0)));
+    const nodes = (d, i) => first[d].slice(starts[d][i], starts[d][i] + heads[d][i][4]);
+    const on = v => v.map(x => x !== 0);
+    const surfaces = heads.flatMap((l, d) => l.map((h, i) => {
+        const elements = mine.filter(r => r[0] === 22 && r[2] === d + 1 && r[3] === h[3]);
+        return { nodes: nodes(d, i).map(r => r.slice(5, 8)), average: h[9] === 1, removeCenter: h[8] !== 0, ...(d === 0
+            ? { pattern: ["FULL", "STAR"][h[7]], segments: elements.map(e => ({ nodes: e.slice(5, 7), owns: on(e.slice(7, 9)) })) }
+            : { pattern: ["CENTERED", "OUTWARD"][h[7]], triangles: elements.map(e => ({ nodes: e.slice(5, 8), ownsNode: on(e.slice(8, 11)),
+                ownsEdge: on(e.slice(11, 14)) })) }) };
+    }));
+    const states = step => {
+        const t = step * dt;
+        const [meshes1D, meshes2D] = heads.map((l, d) => l.map((h, i) => {
+            const rows = nodes(d, i), s = {
+                pos: rows.map(r => [0, 1, 2].map(k => r[5 + k] + r[8 + k] * t + r[11 + k] * (0.5 * t * t))),
+                vel: rows.map(r => [0, 1, 2].map(k => r[8 + k] + r[11 + k] * t)), acc: rows.map(r => r.slice(11, 14)) };
+            return h[9] === 2 ? { ...s, dir: rows.map(r => r.slice(14, 17)) } : s;
+        }));
+        return { meshes1D, meshes2D };
+    };
+    return { heads, surfaces, states };
+}
+
+// The plate, the node directions and the active boxes, then rows 21 to 24, 27 and 28. Returns their number.
+function startMeshes(run, mine, id, { heads, states }) {
+    const at = tag => mine.filter(r => r[0] === tag), plate = at(27), [frame] = at(28);
+    if (frame) {
+        const { fluid, wall, markers } = run.state();
+        run.addFsiBoundary(plate.map(r => r.slice(2, 5)), { pos: frame.slice(2, 5), rot: frame.slice(5, 9) });
+        assert.equal(run.markers, markers.length + plate.length);
+        const now = run.state();
+        assert.equal(now.wall, wall + plate.length);
+        plate.forEach((r, i) => close3(now.markers[fluid + wall + i].position, r.slice(5, 8), `case ${id} boundary point ${i}`));
+    }
+    run.setMeshStates(states(0));
+    run.useNodeDirections(["none", "average", "exact"][heads[0][0][9]]);
+    heads[0].forEach((h, i) => h[10] && run.setActiveDomainMesh1D(i, { min: h.slice(11, 14), max: h.slice(14, 17) }));
+    heads[1].forEach((h, i) => h[10] && run.setActiveDomainMesh2D(i, { min: h.slice(11, 14), max: h.slice(14, 17) }));
+    if (id === 27) run.setActiveDomain([0.1, 0.1, 0.1]);
+    const { markers } = run.state(), rows = at(23), first = markers.length - rows.length, cables = rows.filter(r => r[2] === 1).length;
+    for (const r of rows) {
+        const m = markers[first + (r[2] === 1 ? 0 : cables) + r[3]], what = `case ${id} mesh marker ${r[2]} ${r[3]}`;
+        assert.equal(m.code, r[2] + 1, what);
+        close3(m.position, r.slice(8, 11), what);
+    }
+    for (const r of at(24)) {
+        const s = Object.values(states(r[2]))[r[3] - 1], what = `case ${id} step ${r[2]} node ${r[4]}`;
+        ["pos", "vel", "acc"].forEach((k, j) => close3(s.flatMap(m => m[k])[r[4]], r.slice(5 + 3 * j, 8 + 3 * j), what));
+    }
+    return [21, 22, 23, 24, 27, 28].reduce((n, tag) => n + at(tag).length, 0);
+}
+
+// The least change of the pressure that the density resolves: c^2 times the spacing of the numbers at 1000 kg/m^3, 2^-43 (45.38
+// m/s: 2.3e-10 Pa). The powers of the equation of state differ by that much between the libm of Wasm and of the reference;
+// near the free surface it exceeds 1e-11 of the pressure. Zero but for the fluid cases with FEA meshes.
+let pressureStep = 0;
+
 function state(crm, m, v, what) {
     close3(m.position, v.slice(0, 3), what);
     close3(m.velocity, v.slice(3, 6), what);
     close(m.rho, v[6], what);
-    close(m.pressure, v[7], what);
+    close(m.pressure, v[7], what, pressureStep);
     if (crm) {
         close3(m.tauDiag, v.slice(8, 11), what);
         close3(m.tauOff, v.slice(11, 14), what);
@@ -105,16 +170,21 @@ async function replayCase(id) {
     const mine = all.filter(r => r[1] === id);
     const head = mine.find(r => r[0] === 1);
     const crm = head[2] === 1;
+    pressureStep = id >= 24 && id < 28 && !crm ? head[15] ** 2 * 2 ** -43 : 0;
     const motion = mine.filter(r => r[0] === 15);
     const moves = mine.filter(r => r[0] === 17);
-    const run = id === 18 ? await yamlTank(head) : await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0));
+    const fea = id >= 24 && id < 28 ? feaMeshes(mine, head[9]) : null;
+    const run = id === 18 ? await yamlTank(head) : await createSphRun(module, { ...options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0),
+        meshes: fea?.surfaces ?? [] });
+    let checked = 1;
+    if (fea) checked += startMeshes(run, mine, id, fea);
     // Case 17: the active box of SetActiveDomain(0.2, 0.2, 0.2) around its held sphere and a free-flow duration of 2e-4 s.
     if (id === 17) {
         run.setActiveDomain([0.2, 0.2, 0.2]);
         run.setFreeFlowDuration(2e-4);
     }
     const s0 = run.state();
-    assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall], head.slice(11, 14), `case ${id} counts`);
+    assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall - mine.filter(r => r[0] === 23).length], head.slice(11, 14), `case ${id} counts`);
     assert.equal(run.markers, s0.markers.length);
     close(s0.markerMass, head[14], `case ${id} marker mass`);
     close3(s0.domain.min, head.slice(26, 29), `case ${id} domain`);
@@ -125,7 +195,6 @@ async function replayCase(id) {
     close(head[15], crm ? 22.140372138502382 : 45.38, "sound speed");
     assert.deepEqual(head.slice(16, 18), crm ? [1700, 1e-3] : [1000, 1]);
     assert.ok(Number.isInteger(head[10]));
-    let checked = 1;
     // Row 18 of an implicit case: the settings of options() and num_neighbors (27 lattice points within 2 h = 2 d0).
     for (const r of mine.filter(r => r[0] === 18)) {
         const o = options(head);
@@ -168,6 +237,7 @@ async function replayCase(id) {
     for (let step = 0; step < steps; step++) {
         const b = motion.find(r => r[2] === step);
         if (step > 0 && b) run.setBody(0, bodyState(b.slice(3)));
+        if (step > 0 && fea) run.setMeshStates(fea.states(step));
         if (moves.length > 0) {
             const m = moves.find(m => m[2] === step);
             assert.equal(run.synchronize(b[3]), m !== undefined, `case ${id} step ${step} patch move`);
@@ -190,11 +260,13 @@ async function replayCase(id) {
             close(t.current, r[5], what);
             checked++;
         }
-        // The Jacobi solves: iteration counts exactly, the last change to 1e-6 of itself (a difference of near iterates).
+        // The Jacobi solves: iteration counts exactly, the last change to 1e-6 of itself (a difference of near iterates) plus
+        // the rounding of the iterates (half an ulp of the largest speed).
+        const speed = at(19).length ? Math.max(1, ...run.state().markers.flatMap(m => m.velocity.map(Math.abs))) : 1;
         for (const r of at(19)) {
             const { velocity: v, pressure: p } = run.record("solves"), what = `case ${id} step ${step} solves`;
             assert.deepEqual([v.iterations, p.iterations], [r[3], r[5]], what);
-            for (const [x, e] of [[v.residual, r[4]], [p.residual, r[6]]]) assert.ok(Math.abs(x - e) <= 1e-6 * Math.abs(e), `${what}: ${x} ${e}`);
+            for (const [x, e] of [[v.residual, r[4]], [p.residual, r[6]]]) assert.ok(Math.abs(x - e) <= 1e-6 * Math.abs(e) + 0.5 * Number.EPSILON * speed, `${what}: ${x} ${e}`);
             checked++;
         }
         if (rows10.length) {
@@ -202,7 +274,7 @@ async function replayCase(id) {
             for (const r of rows10) {
                 const m = b[r[3]], what = `case ${id} step ${step} boundary ${r[3]}`;
                 close(m.rho, r[4], what);
-                close(m.pressure, r[5], what);
+                close(m.pressure, r[5], what, pressureStep);
                 close3(m.velocity, r.slice(6, 9), what);
                 if (crm) {
                     close3(m.tauDiag, r.slice(9, 12), what);
@@ -211,7 +283,7 @@ async function replayCase(id) {
                 // CopySortedToOriginal publishes that boundary state after the step (walls with their velocity).
                 const p = published[r[3]], seen = `${what} published`;
                 close(p.rho, r[4], seen);
-                close(p.pressure, r[5], seen);
+                close(p.pressure, r[5], seen, pressureStep);
                 if (p.code === 0) close3(p.velocity, r.slice(6, 9), seen);
                 if (crm) {
                     close3(p.tauDiag, r.slice(9, 12), seen);
@@ -241,10 +313,23 @@ async function replayCase(id) {
             const now = run.state().markers;
             for (const r of rows13) { state(crm, now[r[3]], r.slice(4), `case ${id} step ${step} state ${r[3]}`); checked++; }
         }
+        if (fea) {
+            const f = Object.values(run.meshForces()).map(l => l.flat());
+            for (const r of at(25)) { close3(f[r[3] - 1][r[4]], r.slice(5, 8), `case ${id} step ${step} force on node ${r[3]} ${r[4]}`); checked++; }
+        }
         for (const r of rows14) {
             const [l] = run.record("loads", r[3]), what = `case ${id} step ${step} load stage ${r[3]}`;
             close3(l.force, r.slice(4, 7), what);
             close3(l.torque, r.slice(7, 10), what);
+            checked++;
+        }
+    }
+    if (fea) {
+        run.setMeshStates(fea.states(steps));
+        const { markers } = run.state();
+        for (const r of mine.filter(r => r[0] === 26)) {
+            close3(markers[r[2]].position, r.slice(3, 6), `case ${id} last mesh marker ${r[2]}`);
+            close3(markers[r[2]].velocity, r.slice(6, 9), `case ${id} last mesh marker ${r[2]}`);
             checked++;
         }
     }
@@ -255,7 +340,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 // An unknown boundary method is refused.
@@ -375,6 +460,50 @@ let coupledPeak = 0;
     assert.throws(() => run.timeStep(1));
 }
 await assert.rejects(createSphRun(module, caseOptions(2)));
+// ChFsiSystemSPH::AddRigidBody with explicit markers: points in a frame against the same points in body axes.
+{
+    const head = caseRows(24).find(r => r[0] === 1), half = Math.SQRT1_2, points = [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1, i >> 1 & 1, i >> 2].map(x => 0.02 * x));
+    const body = { pos: head.slice(22, 25), velocity: [0.1, 0.2, -0.3], angularVelocity: [1, -2, 0.5] };
+    const [a, b] = [await createSphRun(module, caseOptions(24)), await createSphRun(module, caseOptions(24))];
+    const id = a.addRigidBody(points.map(([x, y, z]) => [0.02 - y, x, z]), body), before = b.markers;
+    // A quarter turn about z.
+    assert.equal(b.addRigidBody(points, body, { pos: [0.02, 0, 0], rot: [half, 0, 0, half] }), id);
+    assert.equal(b.markers, before + 8);
+    for (const run of [a, b]) run.step(1e-4);
+    const [p, q] = [a, b].map(run => run.state());
+    p.markers.forEach((m, i) => { close3(q.markers[i].position, m.position, "explicit markers"); close3(q.markers[i].velocity, m.velocity, "explicit markers"); });
+    close3(q.loads[id].force, p.loads[id].force, "explicit markers");
+    assert.ok(Math.max(...p.loads[id].force.map(Math.abs)) > 1e-3);
+    const kept = JSON.stringify(b.state());
+    assert.throws(() => b.addRigidBody(points, body));
+    assert.throws(() => a.addRigidBody([], body));
+    assert.equal(JSON.stringify(b.state()), kept);
+}
+// Refused mesh input leaves the system unchanged: states of other sizes, not finite or of no length, EXACT without directions,
+// boxes of unknown meshes or inverted, points that are not finite; the boundary and the directions are fixed by the first step.
+{
+    const mine = caseRows(24), fea = feaMeshes(mine, 1e-4), config = { ...caseOptions(24), meshes: fea.surfaces };
+    const run = await createSphRun(module, config), good = fea.states(0), before = JSON.stringify([run.state(), run.meshForces()]);
+    const cable = change => ({ ...good, meshes1D: [{ ...good.meshes1D[0], ...change }, good.meshes1D[1]] });
+    const box = { min: [0, 0, 0], max: [0, 0, 0] };
+    const bad = [() => run.setMeshStates({}), () => run.setMeshStates({ ...good, meshes2D: good.meshes2D.slice(1) }),
+        () => run.setMeshStates(cable({ pos: Array(3).fill([0, 0, 0]) })), () => run.setMeshStates(cable({ vel: Array(3).fill([0, Infinity, 0]) })),
+        () => run.setMeshStates(cable({ acc: [[0, 0, 0]] })), () => run.useNodeDirections("exact"), () => run.useNodeDirections("curved"),
+        () => run.setActiveDomainMesh1D(2, box), () => run.setActiveDomainMesh2D(0, { min: [1, 0, 0], max: [0, 0, 0] }),
+        () => run.addFsiBoundary([[0, NaN, 0]]), () => run.addFsiBoundary(Array(2 ** 15).fill([0, 0, 0]))];
+    for (const [k, f] of bad.entries()) {
+        assert.throws(f, `refusal ${k}`);
+        assert.equal(JSON.stringify([run.state(), run.meshForces()]), before, `refusal ${k}`);
+    }
+    run.step(1e-4);
+    assert.throws(() => run.addFsiBoundary([[0, 0, 0.5]]));
+    assert.throws(() => run.useNodeDirections("none"));
+    const surface = fea.surfaces[0];
+    for (const m of [{ ...surface, pattern: "CENTERED" }, { ...surface, nodes: surface.nodes.slice(1) }, { ...surface, average: false },
+        { ...surface, nodes: [surface.nodes[0], surface.nodes[0], surface.nodes[2]] }])
+        await assert.rejects(createSphRun(module, { ...config, meshes: [m, ...fea.surfaces.slice(1)] }));
+    await assert.rejects(createSphRun(module, { ...config, meshes: Array(65).fill(surface) }));
+}
 
 // Rejections leave the system unchanged: a bad step, an unknown body, a non-finite body state, a missing record.
 // The Cam-Clay patch of case 6 with the defaults of CRMTerrain (no compiled quirks), without the wheel: a move puts the
@@ -487,7 +616,46 @@ for (const [maxIter, accepted] of [[1000, true], [2000, false]]) {
     }
 }
 await assert.rejects(createSphRun(module, { ...big, integrator: "implicit", implicit: { maxIter: 10001 } }));
+// The solver choice of SphForceISPH: BiCGStab and GMRES reach the pressure of the converged Jacobi iteration, and a solver
+// type without an implementation takes that iteration (see every_linear_solver_reaches_the_converged_pressure of sph_run.rs).
+{
+    const solved = async implicit => {
+        const run = await createSphRun(module, { spacing: 0.1, layers: 2, box: { size: [0.6, 0.6, 0.6] }, integrator: "implicit", implicit });
+        run.step(1e-3, { record: true });
+        return { state: run.state(), ...run.record("solves") };
+    };
+    const jacobi = await solved({ maxIter: 5000 });
+    assert.ok(jacobi.pressure.residual < 1e-9 && jacobi.densityError > 0);
+    const pressures = s => s.state.markers.slice(0, s.state.fluid).map(m => m.pressure), top = Math.max(...pressures(jacobi).map(Math.abs));
+    for (const solver of ["BICGSTAB", "GMRES"]) {
+        const krylov = await solved({ solver, relTol: 1e-13, maxIter: 5000 });
+        assert.ok(krylov.pressure.iterations < jacobi.pressure.iterations);
+        pressures(krylov).forEach((p, i) => assert.ok(Math.abs(p - pressures(jacobi)[i]) < 1e-9 * top, `${solver} ${i}`));
+    }
+    assert.deepEqual(await solved({ solver: "SAP", relTol: 1e-13, maxIter: 5000 }), jacobi);
+    await assert.rejects(solved({ solver: "PCG" }));
+    await assert.rejects(solved({ relTol: -1 }));
+}
 await assert.rejects(createSphRun(module, { ...big, problem: "crm", integrator: "implicit" }));
+// CheckSPHParameters: a granular problem takes an artificial viscosity and a positive specific volume.
+// The defaults of SPHParameters and ElasticMaterialProperties (ChFsiFluidSystemSPH.cpp:580-592 and :636-662).
+{
+    const tank = { spacing: 0.05, h: 0.06, zeroHeight: 0.2, box: { size: [0.2, 0.2, 0.2], sides: SIDES }, velocity: [0.5, 0, 0] };
+    const after = async options => {
+        const run = await createSphRun(module, { ...tank, ...options });
+        for (let k = 0; k < 3; k++) run.step(1e-3);
+        return run.state().markers;
+    };
+    const diffusion = v => ({ shifting: { method: "diffusion", ...v } });
+    const mu = v => ({ problem: "crm", granular: v });
+    assert.deepEqual(await after(diffusion({})), await after({ ...diffusion({ a: 1, afsm: 2.9, afst: 2 }), freeSurfaceThreshold: 2.4 }));
+    assert.deepEqual(await after(mu({})), await after({ ...mu({ muS: 0.7, mu2: 0.7 }), freeSurfaceThreshold: 2.4 }));
+    assert.notDeepEqual(await after(mu({})), await after(mu({ muS: 0.8, mu2: 0.8 })));
+    assert.notDeepEqual(await after(diffusion({})), await after(diffusion({ afsm: 3 })));
+}
+
+for (const bad of [{ viscosityMethod: "laminar" }, { granular: { muS: 0.7, mu2: 0.6 } }, { granular: { rheology: "mcc", mccVLambda: -2 } }])
+    await assert.rejects(createSphRun(module, { ...big, problem: "crm", zeroHeight: 40, ...bad }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 0 }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 1.5 }));
 console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support, ${implicitPeak} for the implicit step, ${coupledPeak} for a coupled patch`);

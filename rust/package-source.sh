@@ -7,7 +7,7 @@ set -eu
 git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     Cargo.toml Cargo.lock rust-toolchain.toml LICENSE README.md .gitignore .github/workflows/rust.yml rust \
     'data/robot/*.urdf' 'data/robot/r2d2/meshes/l_finger*.dae' \
-    data/robot/robosimian/stl/robosim_sled_coll.stl 'data/robot/robosimian/actuation/driving_*.txt' \
+    data/robot/robosimian/stl/robosim_sled_coll.stl data/robot/robosimian/obj/robosim_sled_coll.obj 'data/robot/robosimian/actuation/driving_*.txt' data/robot/robosimian/actuation/motor_names.txt \
     'data/yaml/mbs/*.yaml' 'data/yaml/fea/*.yaml' 'data/yaml/fsi/*.yaml' 'data/yaml/vehicle/*.yaml' \
     'data/opensim/*.osim' \
     'data/testing/joints/adams_models/test_Revolute_Case0[1-2].adm' \
@@ -24,7 +24,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/vehicle/generic/tire/Generic_Pac02Tire.tir data/vehicle/uaz/tire/UAZBUS_Pac02Tire.tir \
     'data/vehicle/feda/tires/*.tir' \
     'data/vehicle/*[cC]ol*.obj' \
-    data/vehicle/cosim/tire/tire_coarse.obj \
+    data/vehicle/cosim/tire/tire_coarse.obj data/vehicle/generic/tire/generic_tire_coarse.obj \
     data/vehicle/hmmwv/hmmwv_tire_coarse.obj 'data/vehicle/M113/meshes/*.obj' 'data/vehicle/Marder/*.obj' \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj \
     data/vehicle/terrain/height_maps/bump64.bmp \

@@ -89,6 +89,7 @@ fn parts_links_and_masses_match_the_cpp_assembly() {
         assert_eq!(links.len(), robot.joints().len());
         for (row, joint) in links.iter().zip(robot.joints()) {
             let kind = match joint.kind {
+                JointKind::Revolute => 1.,
                 JointKind::Lock => 0.,
                 JointKind::SpeedMotor => 2.,
                 JointKind::AngleMotor => 3.,
@@ -404,13 +405,11 @@ fn free_robot_in_the_air_matches_the_converged_cpp_motion() {
     let still = free_flight(6., false, |_| STEP_TOLERANCE);
     // With the driving tables the limbs swing to the first pose: the logistic rate of the Pose
     // phase peaks at half its 0.25 s, step 125, and the rates jump at the change from Hold to
-    // Start at 0.3 s, step 301. There the chassis velocity differs by up to 7.0e-10 (step 123)
-    // and 2.6e-11. Neither solve explains it: the C++ direct solve gives the same difference,
-    // and a Rust stop at 1e-12 changes it by less than 1e-12. It is a second-order term of the
-    // motor rows that is not isolated. Every other step, the wheels turning in Start and Cycle
-    // included, holds to the step tolerance. A ChLinkLockLock weld without the -omega_B x C
-    // term of its translation rows gives 5.1e-7; a wrong wheel speed sign gives 2.8e-4.
-    const SWING_TOLERANCE: f64 = 1e-9;
+    // Start at 0.3 s, step 301. There the chassis velocity differs by up to 2.6e-11, within the
+    // stops of the two solves. Every other step, the wheels turning in Start and Cycle included,
+    // holds to the step tolerance. A ChLinkLockLock weld without the -omega_B x C term of its
+    // translation rows gives 5.1e-7; a wrong wheel speed sign gives 2.8e-4.
+    const SWING_TOLERANCE: f64 = 5e-11;
     let fastest = |step: usize| (100..160).contains(&step) || step == 301;
     let driven = free_flight(4., true, |step| {
         if fastest(step) {
@@ -471,15 +470,15 @@ fn rejected_step_keeps_the_state() {
         (time, frame)
     );
     assert_eq!(robot.motor_functions(), functions);
-    // An angle motor beyond 3 rad rejects the step and keeps the state.
-    let table = format!("0{}\n1{}\n", " 3.5".repeat(32), " 3.5".repeat(32));
+    // A failed step far out of balance keeps the whole robot, the driver included.
+    let table = format!("0{0}\n1{0}\n", " 1e9".repeat(32));
     let mut far = RoboSimian::new(Vec3::ZERO, Quat::IDENTITY, true, ActuationMode::Speed).unwrap();
     far.set_driver(RobotActuation::new(MOTORS, None, &table, None, false).unwrap())
         .unwrap();
     assert!(far.set_phase(Phase::Hold));
-    let before = far.motor_functions();
-    assert_eq!(far.step(1e-3), Err(RoboSimianError::Actuation));
-    assert_eq!((far.time(), far.motor_functions()), (0., before));
+    let before = format!("{far:?}");
+    assert_eq!(far.step(1.), Err(RoboSimianError::Step));
+    assert_eq!(format!("{far:?}"), before);
 }
 
 fn composite() -> NscComposite {

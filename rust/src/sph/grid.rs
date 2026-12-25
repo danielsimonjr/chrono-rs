@@ -5,6 +5,7 @@
 //! outputs, so a GPU port can compare against it directly. Lengths are in m.
 //! A period of zero marks an axis without periodic boundary conditions.
 
+use super::types::MarkerSet;
 use crate::{math::Vec3, neighbors::image};
 
 /// MinimumImageShift: the shift that brings a marker onto the periodic image
@@ -416,6 +417,50 @@ pub fn inverse_rotate(rows: [Vec3; 3], r: Vec3) -> Vec3 {
         rows[0].y * r.x + rows[1].y * r.y + rows[2].y * r.z,
         rows[0].z * r.x + rows[1].z * r.y + rows[2].z * r.z,
     )
+}
+
+/// `reorderDataD`: the values of the original markers in sorted order, `sorted[k] =
+/// original[order[k]]`. None for an index out of range.
+pub fn reorder_data<T: Copy>(order: &[u32], original: &[T]) -> Option<Vec<T>> {
+    order
+        .iter()
+        .map(|&i| original.get(i as usize).copied())
+        .collect()
+}
+
+/// `CopySortedToOriginalISPH_D` and `CopySortedToOriginalWCSPH_D` for one array: the first
+/// `num_active` sorted values whose marker code (`codes`, in sorted order) is in `set` go back to
+/// their original place. The kernels copy each array of the markers this way. False, with
+/// `original` unchanged, for lengths that do not match or an index out of range.
+pub fn copy_sorted_to_original<T: Copy>(
+    set: MarkerSet,
+    codes: &[f64],
+    order: &[u32],
+    num_active: usize,
+    sorted: &[T],
+    original: &mut [T],
+) -> bool {
+    let valid = codes.len() == order.len()
+        && sorted.len() == order.len()
+        && num_active <= order.len()
+        && order.iter().all(|&i| (i as usize) < original.len());
+    if valid {
+        for (k, &i) in order.iter().enumerate().take(num_active) {
+            if set.contains(codes[k]) {
+                original[i as usize] = sorted[k];
+            }
+        }
+    }
+    valid
+}
+
+/// `calIndexOfIndex`: for each sorted marker its own index (`indexOfIndex`) and whether it is one
+/// of the `num_boundary` fixed wall markers that follow the `num_fluid` particles
+/// (`identityOfIndex`). No kernel of the C++ launches it.
+pub fn index_of_index(order: &[u32], num_fluid: usize, num_boundary: usize) -> Vec<(u32, bool)> {
+    let wall = num_fluid..num_fluid.saturating_add(num_boundary);
+    let identity = |(id, &i): (usize, &u32)| (id as u32, wall.contains(&(i as usize)));
+    order.iter().enumerate().map(identity).collect()
 }
 
 #[cfg(test)]

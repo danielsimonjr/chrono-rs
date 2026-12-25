@@ -81,7 +81,7 @@ enum Elevation<'a> {
 fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid> {
     let [x, y, z, spacing] = take(&mut data)?;
     let soil = read_soil(&mut data)?;
-    if count == 0 || data.len() / 5 < count || !data.iter().all(|v| v.is_finite()) {
+    if data.len() / 5 < count || !data.iter().all(|v| v.is_finite()) {
         return None;
     }
     let origin = Vec3::new(x, y, z);
@@ -170,9 +170,19 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
     Some(grid)
 }
 
+/// A flat grid, or one from heights, without bodies.
+pub(super) fn bare_grid(data: &[f64], columns: usize, rows: usize, heights: bool) -> Option<Grid> {
+    let elevation = if heights {
+        Elevation::Heights(columns, rows)
+    } else {
+        Elevation::Flat(columns, rows)
+    };
+    grid(data, 0, elevation)
+}
+
 fn set_grid(count: usize, elevation: Elevation<'_>) -> bool {
     WORLD.with_borrow_mut(|world| {
-        if count > world.bodies().len() {
+        if count == 0 || count > world.bodies().len() {
             return false;
         }
         let Some(grid) = DATA.with_borrow(|data| grid(data, count, elevation)) else {

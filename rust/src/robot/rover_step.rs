@@ -14,11 +14,12 @@
 use super::{
     motor::MotorGauge,
     rover::{RoverCommand, RoverControl},
+    rover_parts::RoverParts,
 };
 use crate::{
     coupled::{Coupling, Couplings},
     drive::Drive,
-    joints::{Joint, Solver},
+    joints::{Joint, Rotation, Solver},
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     physics::{Body, Nsc, System},
@@ -67,13 +68,14 @@ struct DriveMotor {
 
 /// The rigid-body system, shafts and motor handles of a rover.
 #[derive(Clone, Debug)]
-pub(crate) struct RoverSystem {
-    pub system: System,
-    pub train: Train,
+pub struct RoverSystem {
+    pub(crate) system: System,
+    pub(crate) shapes: RoverParts,
+    pub(crate) train: Train,
     couplings: Couplings,
     // System index of the first rover body, and the number of rover bodies
     // that are `ChBodyAuxRef` parts.
-    pub first: usize,
+    pub(crate) first: usize,
     parts: usize,
     speed_motors: bool,
     drives: Vec<DriveMotor>,
@@ -107,9 +109,16 @@ fn qddot(body: &Body) -> Quat {
 impl RoverSystem {
     /// The rover in `system`, whose bodies from `first` on are the rover
     /// bodies, the first `parts` of them `ChBodyAuxRef` parts.
-    pub fn new(system: System, first: usize, parts: usize, speed_motors: bool) -> RoverSystem {
+    pub(crate) fn new(
+        system: System,
+        first: usize,
+        shapes: RoverParts,
+        parts: usize,
+        speed_motors: bool,
+    ) -> RoverSystem {
         RoverSystem {
             system,
+            shapes,
             train: Train::default(),
             couplings: Couplings::default(),
             first,
@@ -153,7 +162,7 @@ impl RoverSystem {
     /// `ChLinkMotorRotationAngle` with a `ChFunctionConst` between rover
     /// bodies `a` (C++ body 1) and `b` at the world frame `frame`, following
     /// the command slot `source`. Returns its index among the angle motors.
-    pub fn angle_motor(
+    pub(crate) fn angle_motor(
         &mut self,
         a: usize,
         b: usize,
@@ -173,6 +182,54 @@ impl RoverSystem {
             gauge,
         });
         Some(self.angles.len() - 1)
+    }
+
+    /// `ChLinkLock::Lock` of the revolute joint `joint`: with `locked` the joint
+    /// keeps its current angle, else it turns about its Z axis again. As
+    /// `RebuildLink` does, the marker on the second body moves to the marker on
+    /// the first one, so an error of the joint before the call stays. The change
+    /// updates the system (`ForceUpdate`, `ChLinkLock.cpp:1935`), so the next step
+    /// has no late motor angle. False for a joint that is not a revolute lock.
+    pub fn lock(&mut self, joint: usize, locked: bool) -> bool {
+        let bodies = self.system.bodies();
+        let Some(&Joint::Anchored {
+            a,
+            b,
+            local_a,
+            rotation,
+            ..
+        }) = self.system.joints.get(joint)
+        else {
+            return false;
+        };
+        let (Rotation::LockRevolute { marker_a, .. } | Rotation::LockFixed { marker_a, .. }) =
+            rotation
+        else {
+            return false;
+        };
+        let (Some(first), Some(second)) = (bodies.get(a), bodies.get(b)) else {
+            return false;
+        };
+        let marker = second.frame().inverse() * (first.frame() * Frame::new(local_a, marker_a));
+        let marker_b = marker.rotation;
+        self.system.joints[joint] = Joint::Anchored {
+            a,
+            b,
+            local_a,
+            local_b: marker.position,
+            rotation: if locked {
+                Rotation::LockFixed { marker_a, marker_b }
+            } else {
+                Rotation::LockRevolute { marker_a, marker_b }
+            },
+        };
+        self.held = None;
+        true
+    }
+
+    /// Indices of the bodies behind the parts, the steering rods of a Viper.
+    pub fn rods(&self) -> std::ops::Range<usize> {
+        self.parts..self.parts + if self.parts == 17 { 4 } else { 0 }
     }
 
     /// The drive of a wheel between `rotor` (C++ body 1) and `wheel` at the
@@ -239,7 +296,9 @@ impl RoverSystem {
         // A ChFunctionConst has no rate, so the new angles act one step late.
         // The header of ChLinkMotorRotationAngle imposes the angle f(t), so
         // the new angles act at once unless `late` asks for the compiled one.
-        let contacted = system.contacts().is_ok_and(|hits| !hits.is_empty());
+        // Contacts of a ChSystemSMC do not refresh it.
+        let contacted =
+            system.smc().is_none() && system.contacts().is_ok_and(|hits| !hits.is_empty());
         let (steer, lift) = match self.held {
             Some(held) if late && !contacted && !self.contacted => held,
             _ => (command.steer, command.lift),

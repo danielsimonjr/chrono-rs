@@ -127,13 +127,16 @@ fn closed_nodes() -> Vec<RigReplayNode> {
     nodes
 }
 
-// Closed loop the edge exchanges change the sinkage history: the spindle stays
-// within 6e-5 m and 5e-3 m/s of the C++ run, the forces within 140 N.
+// Closed loop only the single precision of the hit points is left. The forces
+// hold CLOSED_FORCE of the largest force, 2315 N; on the 100 kg of the rig 0.24 N change
+// the speed by 2.4e-6 m/s in one step, over 40 steps 1e-4 m/s. A coordinate of
+// 1 m in single precision holds 6e-8 m, a few of them 1e-6 m.
+const CLOSED_FORCE: f64 = 1e-4;
 const CLOSED: TraceTolerance = TraceTolerance {
-    pose: 6e-5,
-    velocity: 5e-3,
-    force: 140.,
-    other: 6e-5,
+    pose: 1e-6,
+    velocity: 1e-4,
+    force: 0.24,
+    other: 1e-6,
 };
 
 #[test]
@@ -150,14 +153,10 @@ fn rig_tire_and_scm_terrain_without_a_recording() {
         let e = traffic_error(node.traffic(), &trace.ranks[k]).unwrap();
         assert!(CLOSED.admits(&e), "rank {k}: {e:?}");
     }
-    // Up to the first edge crossing the closed loop agrees as the open loop does.
     let got = forces(nodes[1].traffic());
-    let rel = relative(&got[..223], &forces(&trace.ranks[1])[..223]);
-    assert!(
-        rel.iter().all(|&r| r <= 1e-4),
-        "{:?}",
-        rel.iter().cloned().fold(0., f64::max)
-    );
+    let rel = relative(&got, &forces(&trace.ranks[1]));
+    let worst = rel.iter().copied().fold(0., f64::max);
+    assert!(worst <= CLOSED_FORCE, "{worst:e}");
     let done = run::threads(closed_nodes(), 300, 1e-3, Duration::from_secs(120)).unwrap();
     for (k, node) in done.iter().enumerate() {
         assert_eq!(node.traffic(), nodes[k].traffic(), "rank {k}");

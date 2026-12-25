@@ -36,12 +36,17 @@ use crate::physics::{Body, System};
 use crate::sph::boundary::Problem as Physics;
 use crate::sph::crm::Rheology;
 use crate::sph::Kernel;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
+pub mod solids;
+pub mod wavetank;
+
+pub use solids::{BodyMesh, FeaSurface, Prepared};
+pub use wavetank::{Beach, WaveTank, Wavemaker, WavemakerType};
+
 /// Largest number of grid points (SPH particles plus boundary markers, counted before
-/// duplicates merge) of one problem. A wasm32 instance holds 2^16 of them, so the fluid
-/// built from them stays within [crate::fluid::MAX_PARTICLES].
+/// duplicates merge) of one problem. A wasm32 instance holds 2^16 of them.
 pub const MAX_POINTS: usize = if cfg!(target_arch = "wasm32") {
     1 << 16
 } else {
@@ -71,9 +76,11 @@ pub enum Error {
     WrongGrid,
     /// No SPH particle and no marker to initialize.
     Empty,
-    /// A description that the builder does not construct: a wave tank, a domain of the other
-    /// geometry type, or depth-based pressure without a zero height.
+    /// A description that the builder does not construct: a domain of the other geometry type, or
+    /// depth-based pressure without a zero height.
     Unsupported,
+    /// The fill of a body mesh leaves the box of its markers ([Problem::remove_inside_mesh]).
+    NotWatertight,
 }
 
 /// One primitive of `utils::ChBodyGeometry` in body coordinates, as `InsidePoint` reads it.
@@ -255,6 +262,17 @@ pub struct Problem {
     offset_sph: Vec3,
     offset_bce: Vec3,
     domain: Option<(Aabb, [BcType; 3])>,
+    wavemaker: Option<wavetank::Actuated>,
+    verbose: bool,
+    log: String,
+    /// The names, meshes and reference frames (in the center-of-mass frame) by body number.
+    names: BTreeMap<usize, String>,
+    meshes: Vec<(usize, BodyMesh)>,
+    references: Vec<Frame>,
+    /// FEA surfaces with their embedded check.
+    surfaces: Vec<(FeaSurface, bool)>,
+    /// The body markers of the last [Problem::prepare].
+    body_bce: Vec<Vec<Vec3>>,
 }
 
 /// `(int)std::round(x)`, rejected outside the `int` range.
@@ -308,6 +326,14 @@ impl Problem {
             offset_sph: Vec3::ZERO,
             offset_bce: Vec3::ZERO,
             domain: None,
+            wavemaker: None,
+            verbose: false,
+            log: String::new(),
+            names: BTreeMap::new(),
+            meshes: Vec::new(),
+            references: Vec::new(),
+            surfaces: Vec::new(),
+            body_bce: Vec::new(),
         })
     }
 
@@ -401,6 +427,11 @@ impl Problem {
             }
         }
         self.offset_sph = pos - Vec3::new(size.x / 2., size.y / 2., 0.);
+        let n = self.sph.len();
+        self.say(format_args!(
+            "Construct box ChFsiProblemSPH\n  Particle grid size: {nx} {ny} {nz}\n  \
+             Num. SPH particles: {n}\n"
+        ));
         if side_flags != 0 {
             self.box_container(size, pos, side_flags);
         }
@@ -459,6 +490,7 @@ impl Problem {
         let (nx, ny, nz) = (n(size.x), n(size.y), n(size.z));
         let l = self.layers;
         let on = |bit: i32| side_flags & bit != 0;
+        let count = self.container_count(size, side_flags).unwrap_or(0);
         let bce = &mut self.bce;
         for (bit, top) in [(box_side::Z_NEG, false), (box_side::Z_POS, true)] {
             if on(bit) {
@@ -494,6 +526,11 @@ impl Problem {
             }
         }
         self.offset_bce = pos - Vec3::new(size.x / 2., size.y / 2., 0.);
+        let n = self.bce.len();
+        self.say(format_args!(
+            "Construct box container\n  Particle grid size:        {nx} {ny} {nz}\n  \
+             Num. boundary BCE markers: {n} ({count})\n"
+        ));
     }
 
     /// `ChFsiProblemCartesian::Construct(heightmap_file, length, width, height_range, depth,
@@ -657,6 +694,11 @@ impl Problem {
             }
         }
         self.offset_sph = pos - Vec3::new(length / 2., width / 2., 0.);
+        let (n, m) = (self.sph.len(), self.bce.len());
+        self.say(format_args!(
+            "Construct ChFsiProblemSPH from heightmap file\n  Heightmap filename: \n  \
+             Num. SPH particles: {n}\n  Num. BCE markers:   {m}\n"
+        ));
         if side_flags != 0 {
             self.offset_bce = self.offset_sph;
         }
@@ -741,6 +783,10 @@ impl Problem {
             }
         }
         self.offset_sph = pos;
+        let n = self.sph.len();
+        self.say(format_args!(
+            "Construct cylinder ChFsiProblemSPH;  num. SPH particles: {n} ({n})\n"
+        ));
         if side_flags != 0 {
             self.cylinder_container(radius_inner, radius_outer, height, pos, side_flags)?;
         }
@@ -864,6 +910,10 @@ impl Problem {
             }
         }
         self.offset_bce = pos;
+        let n = self.bce.len();
+        self.say(format_args!(
+            "Construct cylinder container;  num. boundary BCE markers: {n} ({n})\n"
+        ));
         Ok(())
     }
 
@@ -1004,20 +1054,7 @@ impl Problem {
         for &p in &bce {
             aabb.include(p);
         }
-        let (domain, bc) = match self.domain {
-            Some(d) => d,
-            None => {
-                let g = f64::from(self.layers) * self.spacing;
-                let grow = Vec3::new(g, g, g);
-                (
-                    Aabb {
-                        min: aabb.min - grow,
-                        max: aabb.max + grow,
-                    },
-                    [BcType::None; 3],
-                )
-            }
-        };
+        let (domain, bc) = self.domain.unwrap_or_else(|| self.default_domain(aabb));
         Ok(Markers {
             sph,
             bce,
@@ -1030,16 +1067,13 @@ impl Problem {
 }
 
 impl Problem {
-    /// `ChParserSphYAML::CreateFsiProblemSPH` without the wave tank: the grid of the
-    /// description, its fluid domain, optional container and optional computational domain,
-    /// with the initial state callback of the parser. The particle properties follow
+    /// `ChParserSphYAML::CreateFsiProblemSPH`: the grid of the description with its fluid domain,
+    /// optional container and optional computational domain, or its wave tank, and the initial
+    /// state callback of the parser. The particle properties follow
     /// `ChFsiFluidSystemSPH`: the sound speed is `10 max_velocity` for CFD and
     /// `sqrt(K / rho)` with `K = E / (3 (1 - 2 nu))` for CRM, whose viscosity keeps the
     /// default 0.001 Pa·s.
     pub fn from_description(d: &SphDescription) -> Result<(Self, ParticleProperties), Error> {
-        if d.wave_tank.is_some() {
-            return Err(Error::Unsupported);
-        }
         let grid = match d.geometry_type {
             GeometryType::Cartesian => Grid::Cartesian,
             GeometryType::Cylindrical => Grid::Cylindrical,
@@ -1047,6 +1081,7 @@ impl Problem {
         let layers = usize::try_from(d.sph.num_bce_layers).map_err(|_| Error::InvalidInput)?;
         let mut p = Self::new(grid, d.sph.initial_spacing, layers).ok_or(Error::InvalidInput)?;
         match (grid, d.fluid_domain) {
+            (Grid::Cartesian, _) if d.wave_tank.is_some() => {}
             (Grid::Cartesian, Some(Domain::Box(b))) => {
                 p.construct_box(b.dimensions, b.origin, b.wall_code)?
             }
@@ -1074,6 +1109,9 @@ impl Problem {
                 )?;
             }
             _ => return Err(Error::Unsupported),
+        }
+        if let Some(tank) = &d.wave_tank {
+            p.wave_tank_from_description(tank)?;
         }
         if let Some(c) = d.computational_domain {
             if !p.set_computational_domain(
@@ -1174,8 +1212,11 @@ pub struct FsiSetup {
     pub fsi: FsiSystem,
     /// The fixed body of the boundary markers (`m_ground`).
     pub ground: usize,
-    /// The particles removed for each body (zero without the embedded check).
+    /// The particles removed for each body (zero without the embedded check), the wave maker
+    /// last.
     pub removed: Vec<usize>,
+    /// The body of the wave maker ([Problem::construct_wave_tank]).
+    pub wavemaker: Option<usize>,
 }
 
 /// `CreateRigidBodyBce` for the primitives (`CreatePointsSphereInterior(r, true)`,
@@ -1248,7 +1289,8 @@ impl Problem {
     /// gets the particles with the state of `props` and the wall markers, each body its BCE
     /// markers in its center-of-mass frame (the primitives are given in its reference frame, as
     /// `CreateRigidBodyBce` takes them), and a new fixed ground body joins `system`
-    /// (`m_ground`). The coupling step `step` (s) is the fluid step. A periodic axis of the domain
+    /// (`m_ground`). The wave maker of [Self::construct_wave_tank] joins too, as the last FSI body,
+    /// with its motor. The coupling step `step` (s) is the fluid step. A periodic axis of the domain
     /// is a periodic axis of the fluid. On error the problem and the system are unchanged.
     pub fn build_fsi(
         &mut self,
@@ -1258,43 +1300,33 @@ impl Problem {
         config: crate::sph::run::Config,
         step: f64,
     ) -> Result<FsiSetup, Error> {
-        use crate::sph::run::{BodyState, ProblemBody, System as Fluid};
-        let mut list = Vec::with_capacity(bodies.len());
-        for b in bodies {
-            let body = system.body(b.id).ok_or(Error::InvalidInput)?;
-            let q = body.orientation;
-            let back = q.conjugate();
-            list.push(ProblemBody {
-                shapes: b
-                    .shapes
-                    .iter()
-                    .map(|s| s.moved(body.reference_to_com))
-                    .collect(),
-                state: BodyState {
-                    position: body.position,
-                    orientation: q,
-                    velocity: body.velocity,
-                    acceleration: body.acceleration,
-                    angular_velocity: back.rotate(body.angular_velocity),
-                    angular_acceleration: back.rotate(body.angular_acceleration),
-                },
-                check_embedded: b.check_embedded,
-            });
-        }
+        use crate::sph::run::System as Fluid;
         let mut work = self.clone();
-        let (fluid, removed) = Fluid::from_problem(&mut work, config, props, &list)?;
         let mut sys = system.clone();
         let mut ground_body = Body::new(1., Vec3::ZERO).map_err(|_| Error::InvalidInput)?;
         ground_body.fixed = true;
         let ground = sys.add_body(ground_body);
+        let mut bodies = bodies.to_vec();
+        let wavemaker = work.add_wavemaker(&mut sys, ground, &mut bodies)?;
+        let list = work.place_bodies(&sys, &bodies)?;
+        let (fluid, removed) = Fluid::from_problem(&mut work, config, props, &list)?;
         let ids: Vec<usize> = bodies.iter().map(|b| b.id).collect();
-        let fsi = FsiSystem::new(fluid, &mut sys, &ids, step).map_err(|_| Error::InvalidInput)?;
+        let mut fsi =
+            FsiSystem::new(fluid, &mut sys, &ids, step).map_err(|_| Error::InvalidInput)?;
+        let mut body = None;
+        if let Some((id, motor)) = wavemaker {
+            if !fsi.add_motor(&sys, motor) {
+                return Err(Error::InvalidInput);
+            }
+            body = Some(id);
+        }
         *system = sys;
         *self = work;
         Ok(FsiSetup {
             fsi,
             ground,
             removed,
+            wavemaker: body,
         })
     }
 }

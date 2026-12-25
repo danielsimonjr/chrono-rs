@@ -160,6 +160,18 @@ enum Tire {
     Rigid(RigidTire),
 }
 
+impl Tire {
+    // Mass in kg and principal moments in kg.m2 that the tire adds to its spindle.
+    fn mass_properties(&self) -> (f64, Vec3) {
+        match self {
+            Self::Fiala(t) => (t.mass, t.inertia),
+            Self::TMeasy(t, _) => (t.design.mass, t.design.inertia),
+            Self::Handling(t, _) => t.mass_properties(),
+            Self::Rigid(t) => (t.mass, t.inertia),
+        }
+    }
+}
+
 impl Wheel {
     /// Index of the body that carries the wheel.
     pub(crate) fn spindle(&self) -> usize {
@@ -480,15 +492,50 @@ impl System {
     /// Adding tire inertia to an already fitted wheel is rejected.
     pub fn fit_tmeasy(&mut self, id: usize, tire: impl Into<TMeasyModel>) -> Option<()> {
         let tire = tire.into();
-        let mut wheel = self.wheels.get(id)?.clone();
-        if !tire.valid() || wheel.tire.is_some() {
+        if !tire.valid() {
             return None;
         }
-        let design = tire.design;
-        wheel.tire = Some(Tire::TMeasy(tire, TMeasyState::unloaded(&design)));
+        let state = TMeasyState::unloaded(&tire.design);
+        self.fit(id, Tire::TMeasy(tire, state), None)
+    }
+
+    /// Fit a bare rim, e.g. on a vehicle assembled from a manifest, with a Fiala tire. Adding tire inertia to an
+    /// already fitted wheel is rejected.
+    pub fn fit_fiala(&mut self, id: usize, tire: FialaTire) -> Option<()> {
+        if !tire.valid() {
+            return None;
+        }
+        self.fit(id, Tire::Fiala(tire), None)
+    }
+
+    /// Fit a bare rim with a rigid tire, which gives the spindle its contact shape as [Self::add_rigid_wheel] does.
+    pub fn fit_rigid(
+        &mut self,
+        id: usize,
+        tire: RigidTire,
+        mesh: Option<CollisionMesh>,
+    ) -> Option<()> {
+        if !tire.valid() {
+            return None;
+        }
+        self.fit(id, Tire::Rigid(tire), mesh)
+    }
+
+    // Put a valid tire on the bare rim `id`; every failure leaves the system unchanged.
+    fn fit(&mut self, id: usize, tire: Tire, mesh: Option<CollisionMesh>) -> Option<()> {
+        let mut wheel = self.wheels.get(id)?.clone();
+        if wheel.tire.is_some() {
+            return None;
+        }
+        let (mass, inertia) = tire.mass_properties();
+        let mut body = self.bodies().get(wheel.spindle)?.clone();
+        body.add_mass_properties(mass, inertia)?;
+        if let Tire::Rigid(t) = &tire {
+            t.install(&mut body, mesh, wheel.offset)?;
+        }
+        wheel.tire = Some(tire);
         wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
-        self.body_mut(wheel.spindle)?
-            .add_mass_properties(design.mass, design.inertia)?;
+        *self.body_mut(wheel.spindle)? = body;
         self.wheels[id] = wheel;
         Some(())
     }
@@ -639,20 +686,7 @@ impl System {
         side: Side,
     ) -> Option<()> {
         let tire = self.mounted_handling(tire, side)?;
-        let mut wheel = self.wheels.get(id)?.clone();
-        if wheel.tire.is_some() {
-            return None;
-        }
-        let Tire::Handling(model, _) = &tire else {
-            return None;
-        };
-        let (mass, inertia) = model.mass_properties();
-        wheel.tire = Some(tire);
-        wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
-        self.body_mut(wheel.spindle)?
-            .add_mass_properties(mass, inertia)?;
-        self.wheels[id] = wheel;
-        Some(())
+        self.fit(id, tire, None)
     }
 
     /// Parameters of a mounted handling tire, after the side mirroring.
@@ -708,15 +742,10 @@ impl System {
         };
         wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
         let (mass, inertia) = match &wheel.tire {
-            Some(Tire::Fiala(t)) => (spec.mass + t.mass, spec.inertia + t.inertia),
-            Some(Tire::TMeasy(t, _)) => {
-                (spec.mass + t.design.mass, spec.inertia + t.design.inertia)
-            }
-            Some(Tire::Handling(t, _)) => {
-                let (mass, inertia) = t.mass_properties();
+            Some(tire) => {
+                let (mass, inertia) = tire.mass_properties();
                 (spec.mass + mass, spec.inertia + inertia)
             }
-            Some(Tire::Rigid(t)) => (spec.mass + t.mass, spec.inertia + t.inertia),
             None => (spec.mass, spec.inertia),
         };
         let mut body = self.bodies().get(spindle)?.clone();

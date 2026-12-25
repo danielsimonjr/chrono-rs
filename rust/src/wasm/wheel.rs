@@ -64,6 +64,56 @@ fn visualization_type(code: u32) -> Option<VisualizationType> {
     })
 }
 
+// Largest description in bytes that wheel_rim_collision reads.
+const MAX_WHEEL_BYTES: usize = 1 << 20;
+
+/// [WheelVisual::add_rim_collision] of the JSON wheel in INPUT on an empty model: radius, height, position and quaternion
+/// (e0..e3) of the cylinder in DATA. `side` 0 left or 1 right, `offset` in metres. Returns 9, or 0 for invalid input or
+/// more than 1 MiB of it.
+#[no_mangle]
+pub extern "C" fn wheel_rim_collision(side: u32, offset: f64, compiled_quirks: bool) -> usize {
+    use crate::collision::{model::CollisionModel, shape::ShapeGeometry};
+    let side = match side {
+        0 => Side::Left,
+        1 => Side::Right,
+        _ => return 0,
+    };
+    let wheel = INPUT.with_borrow(|bytes| {
+        if bytes.len() > MAX_WHEEL_BYTES {
+            return None;
+        }
+        WheelVisual::from_json(std::str::from_utf8(bytes).ok()?)
+    });
+    let mut model = CollisionModel::default();
+    if !wheel.is_some_and(|w| w.add_rim_collision(&mut model, None, side, offset, compiled_quirks))
+    {
+        return 0;
+    }
+    let [rim] = model.shape_instances() else {
+        return 0;
+    };
+    let ShapeGeometry::Cylinder(Some(cylinder)) = rim.shape.geometry() else {
+        return 0;
+    };
+    let (p, q) = (rim.frame.position, rim.frame.rotation);
+    let row = [
+        cylinder.radius(),
+        cylinder.height(),
+        p.x,
+        p.y,
+        p.z,
+        q.w,
+        q.x,
+        q.y,
+        q.z,
+    ];
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(row);
+        data.len()
+    })
+}
+
 /// Spindle visualization assets of a JSON wheel and a JSON force-element or rigid tire
 /// ([SpindleVisual], ChWheel and ChForceElementTire::AddVisualizationAssets). INPUT holds the
 /// wheel JSON, NUL, the tire JSON and, for a Pac02Tire that names a TIR file, NUL and the TIR
