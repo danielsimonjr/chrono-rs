@@ -12,8 +12,8 @@ use crate::{
     radar::{mount_velocity, Radar},
     rays::{
         device::{self, Error, Job, Setup, Words},
-        Background, ColorCamera, ColorPixel, Hapke, Integrator, Light, Lighting, Material,
-        Reflectance, Scene, Shot, Texture, Textures, TimeBins,
+        schlick_phase, Background, ColorCamera, ColorPixel, Hapke, Integrator, Light, Lighting,
+        Material, Reflectance, Scene, Shot, Texture, Textures, TimeBins,
     },
     sensor::Formulas,
 };
@@ -90,6 +90,7 @@ fn read_material(images: &[Arc<Texture>], v: &[f64; MATERIAL]) -> Option<Materia
             0 => Reflectance::Principled,
             1 => Reflectance::Diffuse,
             2 => Reflectance::Specular,
+            4 => Reflectance::VdbVol,
             _ => Reflectance::Hapke(Hapke {
                 albedo: v[21],
                 shape: v[22],
@@ -314,6 +315,12 @@ pub extern "C" fn rays_pose(
         Some(())
     };
     RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(place).is_some().into())
+}
+
+/// [schlick_phase]: the part of the light per steradian that a medium scatters.
+#[no_mangle]
+pub extern "C" fn rays_schlick_phase(cosine: f64, k: f64) -> f64 {
+    schlick_phase(cosine, k)
 }
 
 /// The most vertices of [rays_deform], the limit of the mesh of a body.

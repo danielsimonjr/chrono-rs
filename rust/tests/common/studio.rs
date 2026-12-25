@@ -66,6 +66,7 @@ fn material(images: &[Arc<Texture>], bsdf: usize, v: &[f64]) -> Material {
                 filling: v[22],
                 slope: v[23],
             }),
+            10 => Reflectance::VdbVol,
             _ => Reflectance::Principled,
         },
         texture_scale: [v[15], v[16]],

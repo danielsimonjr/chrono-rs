@@ -40,14 +40,14 @@ const lighting = { lights, background: { zenith: triple(b, 1), horizon: triple(b
     fogColor: triple(b, 11), fogScattering: b[14] };
 const sensors = await world.raySensors({ materials });
 // The images of a table: compared pixels and the ones that differ.
-async function replay(rowsOf, light) {
+async function replay(rowsOf, light, scene = sensors) {
     let run, frame, pixels = 0, differ = 0;
     for (const [tag, ...cells] of rowsOf) {
         const v = cells.map(Number);
         if (tag === "s") {
             const [fov, , , , , factor, gamma, integrator, indirect, fog, seed] = v.slice(19);
             run = { i: 0 };
-            frame = await sensors.colorCamera({ ...light, width: v[1], height: v[2], fov, factor, gamma, seed,
+            frame = await scene.colorCamera({ ...light, width: v[1], height: v[2], fov, factor, gamma, seed,
                 integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1, compiledQuirks: v[0] === 7,
                 physical: v[0] === 7,
                 position: triple(v, 3), rotation: v.slice(6, 10) });
@@ -143,4 +143,29 @@ for (const bad of [{ integrator: "mitsuba" }, { lights: [{ type: "laser" }] }, {
     await assert.rejects(async () => camera.colorCamera({ ...options, ...bad }), RangeError);
 }
 await assert.rejects(other.raySensors({ materials: [{ textures: { diffuse: 0 } }] }), RangeError);
-console.log(`ray camera: ${pixels} C++ pixels, ${differ} at an edge, ${farDiffer} with the scene epsilon`);
+// The first scene of optix-volume.csv is the same scene, and material 2 is one of a volume: rays end there without light.
+let volumeDiffer;
+{
+    const all = (await readFile(new URL("optix-volume.csv", import.meta.url), "utf8")).split("\nw,1\n")[0].split("\n").map(row => row.split(","));
+    for (const tag of ["o", "m", "l", "b"]) assert.deepEqual(all.filter(r => r[0] === tag), table.filter(r => r[0] === tag));
+    assert.deepEqual(all.filter(r => r[0] === "h"), [["h", "2", "10"]]);
+    const scene = await world.raySensors({ materials: materials.map(m => m === palette[2] ? { ...m, reflectance: "vdbvol" } : m) });
+    const [count, wrong] = await replay(all, lighting, scene);
+    volumeDiffer = wrong;
+    assert.equal(count, 616);
+    assert.ok(wrong <= 6, `${wrong} pixels differ with a volume`);
+    // SchlickPhase, with the bound of optix_camera.rs.
+    const phases = (await readFile(new URL("optix-phase.csv", import.meta.url), "utf8")).trim().split("\n");
+    assert.equal(phases.length, 25);
+    for (const row of phases) {
+        const [cosine, k, expected] = row.split(",").map(v => Math.fround(Number(v)));
+        const roundings = 5 + k * k / (1 - k * k) + 2 * Math.abs(k * cosine) / (1 - k * cosine);
+        assert.ok(Math.abs(scene.schlickPhase(cosine, k) / expected - 1) <= 1.01 * roundings * 2 ** -24, row);
+    }
+    for (const bad of [[1.1, 0], [0, 1], [0, -1], [NaN, 0], [0, NaN], [0]]) assert.throws(() => scene.schlickPhase(...bad), RangeError);
+    // The materials without the volume give other images.
+    const plain = await world.raySensors({ materials });
+    const [, usual] = await replay(all, lighting, plain);
+    assert.ok(usual > 6, `${usual} pixels show the volume`);
+}
+console.log(`ray camera: ${pixels} C++ pixels, ${differ} at an edge, ${farDiffer} with the scene epsilon, ${volumeDiffer} with a volume`);

@@ -1084,7 +1084,7 @@ function rayHost(wasm) {
 }
 
 const rayTextures = ["diffuse", "specular", "normal", "metallic", "roughness", "opacity", "weight"];
-const rayReflectances = ["principled", "diffuse", "specular", "hapke"];
+const rayReflectances = ["principled", "diffuse", "specular", "hapke", "vdbvol"];
 
 // The values of one material for `rays_create`. Textures are indices of `images`.
 function rayMaterial(material) {
@@ -4927,6 +4927,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     check(wasm.rays_advance(exposure));
                 },
                 fogScattering,
+                // SchlickPhase: the part of the light per steradian that a medium scatters by an angle with this
+                // cosine. `k` above -1 and below 1 gives backward to forward scattering.
+                schlickPhase(cosine, k) {
+                    check([cosine, k].every(Number.isFinite) && Math.abs(cosine) <= 1 && Math.abs(k) < 1);
+                    return wasm.rays_schlick_phase(cosine, k);
+                },
                 // UpdateDeformableMeshes: new `vertices` [[x, y, z]...] in the local frame of the mesh of a body and of
                 // the bodies that share it, for the images after this call. The body of the world keeps its mesh. The
                 // count cannot change. Resolves to the number of changed bodies.

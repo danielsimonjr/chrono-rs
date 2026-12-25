@@ -727,8 +727,9 @@ impl<'a> Tracer<'a> {
                         ..View::default()
                     }
                 }
-                (_, Integrator::Legacy) => self.legacy(&at, state),
                 // The payload of the shader keeps its defaults.
+                (Reflectance::VdbVol, _) => View::default(),
+                (_, Integrator::Legacy) => self.legacy(&at, state),
                 (_, integrator) if self.compiled_quirks && !integrator.compiled() => {
                     View::default()
                 }

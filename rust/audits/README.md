@@ -137,7 +137,7 @@ item or a test that never names the item.
 | src/chrono_sensor/metal | 13 | 115 | 0 | 86 | 29 | 100.0% |
 | src/chrono_sensor/metal/shaders | 2 | 23 | 0 | 22 | 1 | 100.0% |
 | src/chrono_sensor/optix | 9 | 196 | 0 | 126 | 70 | 100.0% |
-| src/chrono_sensor/optix/shaders | 22 | 111 | 0 | 109 | 2 | 100.0% |
+| src/chrono_sensor/optix/shaders | 22 | 111 | 0 | 108 | 3 | 100.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 0 | 55 | 370 | 100.0% |
 | src/chrono_sensor/utils | 7 | 83 | 0 | 10 | 73 | 100.0% |
 | src/chrono_sensor/vulkan | 7 | 75 | 0 | 53 | 22 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5671 | 3858 | 21336 | 79.0% |
+| **All folders** | 1528 | 30865 | 5671 | 3857 | 21337 | 79.0% |
 
 ## Entries by header
 
@@ -1359,7 +1359,7 @@ item or a test that never names the item.
 | [camera_path_shader.cuh](camera_path_shader.cuh.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
 | [camera_shader.cuh](camera_shader.cuh.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [camera_utils.cuh](camera_utils.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [camera_volumetric_shader.cuh](camera_volumetric_shader.cuh.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
+| [camera_volumetric_shader.cuh](camera_volumetric_shader.cuh.tsv) | 6 | 0 | 5 | 1 | 0 / 5 / 1 | 0 / 5 / 1 | 0 / 5 / 1 | 100.0% | 100.0% | 100.0% |
 | [depth_cam_shader.cuh](depth_cam_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [device_utils.cuh](device_utils.cuh.tsv) | 27 | 0 | 27 | 0 | 0 / 27 / 0 | 0 / 27 / 0 | 0 / 27 / 0 | — | — | — |
 | [lidar_shader.cuh](lidar_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5671 | 3858 | 21336 | 4494 / 3863 / 22508 | 5053 / 3887 / 21925 | 5311 / 3904 / 21650 | 83.4% | 81.3% | 80.3% |
+| **All reviewed declarations** | 30865 | 5671 | 3857 | 21337 | 4494 / 3862 / 22509 | 5053 / 3886 / 21926 | 5311 / 3903 / 21651 | 83.4% | 81.3% | 80.3% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

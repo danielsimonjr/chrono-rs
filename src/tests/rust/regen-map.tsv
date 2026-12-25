@@ -100,6 +100,8 @@ controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
 optix-epsilon.csv	optix-camera		optix-epsilon.csv (LD_LIBRARY_PATH=BUILD/lib)
 optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
+optix-phase.csv	optix-camera		optix-phase.csv (LD_LIBRARY_PATH=BUILD/lib)
+optix-volume.csv	optix-camera		optix-volume.csv (LD_LIBRARY_PATH=BUILD/lib)
 particle-factory.csv	particle-factory		cpp.csv
 phys-camera.csv	phys-camera		phys-camera.csv
 driveline-locks.csv	driveline-locks		locks.csv

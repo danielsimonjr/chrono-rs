@@ -77,20 +77,26 @@ const withPage = require("./webgpu-page.cjs");
             }
             const { options, ...studio } = scene.photo;
             const photos = [];
+            // The mesh, which a metal reflects, has the material of a volume in the last images: its rays end dark.
+            const volume = { ...studio, materials: studio.materials.map((m, i) => i === 0 ? { ...m, reflectance: "vdbvol" } : m) };
             for (const more of [{}, { backend: "webgpu", device }]) {
-                const world = await scene.rayWorld(createSystem, source);
-                const camera = await world.raySensors({ ...studio, ...more });
-                photos.push([await camera.colorCamera(options), await camera.colorCamera({ ...options, integrator: "path" })]);
-                camera.dispose();
+                photos.push([]);
+                for (const set of [studio, volume]) {
+                    const world = await scene.rayWorld(createSystem, source);
+                    const camera = await world.raySensors({ ...set, ...more });
+                    for (const integrator of ["legacy", "path"]) photos.at(-1).push(await camera.colorCamera({ ...options, integrator }));
+                    camera.dispose();
+                }
             }
             // The bound of rust/gpu/tests/camera.rs, without the turned images.
-            const colors = { pixels: 0, edges: 0, peak: 0 };
+            const colors = { pixels: 0, edges: 0, peak: 0, dark: 0 };
             for (const [i, cpu] of photos[0].entries()) {
                 const gpu = photos[1][i];
                 for (let k = 0; k < cpu.data.length; k += 10) {
                     const [a, b] = [gpu, cpu].map(frame => frame.data.subarray(k, k + 10));
                     const error = Math.max(...b.map((v, c) => Math.abs(a[c] - v) / Math.max(Math.abs(v), 1))) / 2e-4;
                     colors.pixels++;
+                    if (b[3] > 0 && b.every((v, c) => c === 3 || v === 0)) colors.dark++;
                     if (error < 1) colors.peak = Math.max(colors.peak, error);
                     else colors.edges++;
                 }
@@ -100,6 +106,6 @@ const withPage = require("./webgpu-page.cjs");
         });
         if (errors.length) throw new Error(errors.join("\n"));
         console.log(JSON.stringify(result));
-        if (result.edges > result.rays / 500 || result.rays < 9000 || result.colors.edges * 100 > result.colors.pixels) throw new Error("Too many differences");
+        if (result.edges > result.rays / 500 || result.rays < 9000 || result.colors.edges * 100 > result.colors.pixels || result.colors.dark < 100) throw new Error("Too many differences");
     });
 })().catch(error => { console.error(error); process.exitCode = 1; });
