@@ -468,3 +468,22 @@ fn accessors_follow_the_type_and_the_mask() {
         Some(true)
     );
 }
+
+#[test]
+fn the_polar_limit_holds_at_every_turn_about_the_x_axis() {
+    // At a turn about X only, the X axes of the markers agree and the zenith angle is zero. The square sum of the
+    // quaternion can exceed one in the last digit; the arc cosine of ChVector3::VangleYZplaneNorm is then not a
+    // number, which GetPolarForce answers with zero force. The limit of 0.4 rad is not reached.
+    let b2 = LockBodyState::at_rest(Frame::IDENTITY);
+    for i in 0..2000 {
+        let q = quat(0.0031 * f64::from(i), Vec3::X);
+        let b1 = LockBodyState::at_rest(Frame::new(Vec3::ZERO, q));
+        let mut link = LinkLock::with_type(LockType::Spherical);
+        assert!(link.initialize_frames(&b1, &b2, true, Frame::IDENTITY, Frame::IDENTITY));
+        let rp = link.limit_rp();
+        rp.set_active(true);
+        assert!(rp.set_polar_angle_modulation_max(Modulation::Constant(0.4)));
+        assert!(link.update(0., &b1, &b2).is_some(), "turn {i}");
+        assert_eq!(link.lock_state().c_torque, Vec3::ZERO);
+    }
+}

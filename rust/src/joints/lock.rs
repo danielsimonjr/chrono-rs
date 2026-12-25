@@ -1208,10 +1208,15 @@ impl LinkLock {
                 ((q.x * q.y) + (q.w * q.z)) * 2.,
                 ((q.x * q.z) - (q.w * q.y)) * 2.,
             );
-            let zenith = arm.x.acos();
+            // Rounding can put the first component above one: the arc cosine is then zero, not NaN.
+            let zenith = arm.x.clamp(-1., 1.).acos();
             let projected = Vec3::new(0., arm.y, arm.z);
             let unit = projected.normalized();
-            let polar = if unit.x == 1. { 0. } else { unit.y.acos() };
+            let polar = if unit.x == 1. {
+                0.
+            } else {
+                unit.y.clamp(-1., 1.).acos()
+            };
             let axis = Vec3::X.cross(projected).normalized();
             let speed = axis.dot(w);
             lt += axis * l.polar_force(zenith, speed, polar).unwrap_or(f64::NAN);
