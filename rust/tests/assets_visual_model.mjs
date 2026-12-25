@@ -66,6 +66,22 @@ assert.throws(() => m.addShapeFea({ data: "speedNorm" }), RangeError);
 assert.throws(() => m.addShapeFea({ range: [0, NaN] }), RangeError);
 assert.throws(() => m.addShapeFea({ colormap: "Rainbow" }), RangeError);
 assert.throws(() => m.getShapeFea(2), RangeError);
+// The export refuses what the wrapper does not send: a short buffer, a data type or colormap
+// that is not an index, a flag other than 0 and 1, and numbers that are not finite.
+const raw = (await WebAssembly.instantiate(module, {})).exports;
+const add = settings => {
+    const offset = raw.mesh_values(settings.length) >>> 0;
+    new Float64Array(raw.memory.buffer, offset, settings.length).set(settings);
+    return raw.visual_fea_add();
+};
+const good = [8, 1, 0.5, 0, -1, 2, 1, 0.25, 0.5, 1];
+assert.equal(add(good), 0);
+for (const [at, value] of [[0, NaN], [0, -5], [0, 1.5], [0, 1e9], [1, NaN], [1, 2], [2, Infinity], [3, NaN],
+    [4, NaN], [5, Infinity], [6, NaN], [6, -1], [6, 0.5], [6, 1e9], [7, NaN], [9, Infinity]]) {
+    assert.equal(add(good.with(at, value)), -1, `${at}: ${value}`);
+}
+assert.equal(add(good.slice(0, 9)), -1);
+assert.equal(raw.visual_fea_count(), 1);
 assert.throws(() => m.erase(-1), RangeError);
 assert.throws(() => m.enableWireframe(1), RangeError);
 assert.equal(m.getNumShapesFea(), 2);

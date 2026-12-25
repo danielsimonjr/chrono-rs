@@ -423,11 +423,20 @@ pub extern "C" fn render_elements(mesh: usize) -> usize {
 }
 
 /// The settings of a ChVisualShapeFEA from ten numbers: data type, smooth, shrink factor (0
-/// for none), undeformed, range, colormap and RGB.
+/// for none), undeformed, range, colormap and RGB. None for a number that is not finite, a data
+/// type or colormap that is not the index of one, or a flag other than 0 and 1.
 pub(super) fn fea_settings(v: &[f64]) -> Option<fea::Settings> {
     let &[data, smooth, shrink, undeformed, low, high, colormap, ..] = v else {
         return None;
     };
+    let whole = |x: f64| x >= 0. && x.fract() == 0.;
+    let flag = |x: f64| x == 0. || x == 1.;
+    let valid = v.iter().all(|x| x.is_finite())
+        && whole(data)
+        && whole(colormap)
+        && flag(smooth)
+        && flag(undeformed);
+    valid.then_some(())?;
     Some(fea::Settings {
         data: *fea::DataType::ALL.get(data as usize)?,
         smooth: smooth != 0.,
