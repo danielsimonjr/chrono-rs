@@ -10590,6 +10590,12 @@ export async function createFlexibleSystem(source, options) {
 export const palettes = Object.freeze(["Black body", "Blue", "Brown", "Copper", "Fast", "Inferno",
     "Jet", "Kindlmann", "Plasma", "Red-blue", "Regolith", "Viridis"]);
 
+// ChVisualShapeFEA::DataType in the order of the C++ enum, as createRenderScene names them.
+export const feaDataTypes = Object.freeze(["none", "surface", "contactSurfaces", "loadSurfaces",
+    ...["displacement", "speed", "acceleration"].flatMap(name => ["", "X", "Y", "Z"].map(axis => name + axis)),
+    "strainVonMises", "stressVonMises", "strainHydrostatic", "stressHydrostatic",
+    "beamMx", "beamMy", "beamMz", "beamTx", "beamTy", "beamTz", "field", "cableAxial", "cableBending"]);
+
 export async function createColormap(source) {
     const wasm = await instantiate(source);
     return (name, fraction) => {
@@ -27105,6 +27111,39 @@ export async function createVisualModel(source) {
         setVisible(mesh, visible) {
             check(validId(mesh) && typeof visible === "boolean" && wasm.visual_set_visible(mesh, visible));
         },
+        // EnableWireframe(bool): the flag of every instance.
+        enableWireframe(wireframe = true) {
+            check(typeof wireframe === "boolean");
+            wasm.visual_wireframe_all(wireframe);
+        },
+        // Erase: removes every instance of the mesh, or only the first (compiledQuirks), and
+        // returns how many went. Instance IDs after them move down.
+        erase(mesh, { compiledQuirks = false } = {}) {
+            check(validId(mesh) && typeof compiledQuirks === "boolean");
+            return wasm.visual_erase(mesh, compiledQuirks);
+        },
+        // Clear: removes every instance and FEA shape; meshes and materials stay.
+        clear() { wasm.visual_clear(); },
+        // AddShapeFEA: the settings of a ChVisualShapeFEA, as createRenderScene.elements takes them.
+        addShapeFea({ data = "surface", range = [0, 1], colormap = "Jet", color = [1, 1, 1], smooth = false, shrink = 0, undeformed = false } = {}) {
+            const type = feaDataTypes.indexOf(data), map = palettes.indexOf(colormap);
+            check(type >= 0 && map >= 0 && typeof smooth === "boolean" && typeof undeformed === "boolean");
+            check(Array.isArray(range) && range.length === 2);
+            writeVectors(wasm, wasm.mesh_values, [type, Number(smooth), shrink, Number(undeformed), ...range, map, ...vector(color)]);
+            const id = wasm.visual_fea_add();
+            check(id >= 0);
+            return id;
+        },
+        getNumShapesFea() { return wasm.visual_fea_count(); },
+        getShapeFea(id) {
+            check(Number.isInteger(id) && id >= 0);
+            const n = wasm.visual_fea_get(id);
+            check(n === 10);
+            const v = geometryResult(wasm, n);
+            return { data: feaDataTypes[v[0]], smooth: v[1] === 1, shrink: v[2], undeformed: v[3] === 1,
+                range: [v[4], v[5]], colormap: palettes[v[6]], color: Array.from(v.subarray(7)) };
+        },
+        getShapesFea() { return Array.from({ length: this.getNumShapesFea() }, (_, i) => this.getShapeFea(i)); },
         // Files for the Chrono Blender add-on. Each frame contains one world
         // pose per body. Owners map the model's instances to those body IDs.
         // frameContacts[i] accepts the result of world.contactReports().

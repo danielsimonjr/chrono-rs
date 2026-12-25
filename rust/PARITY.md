@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6508 | 3728 | 20629 | 76.0% |
-| Rust items | 5236 | 3733 | 21896 | 80.7% |
-| JavaScript items | 5861 | 3757 | 21247 | 78.4% |
-| Tests | 6083 | 3774 | 21008 | 77.5% |
+| Entries | 6501 | 3728 | 20636 | 76.0% |
+| Rust items | 5229 | 3733 | 21903 | 80.7% |
+| JavaScript items | 5854 | 3757 | 21254 | 78.4% |
+| Tests | 6076 | 3774 | 21015 | 77.6% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -349,7 +349,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [control-defects](tests/control-defects.csv) | 75 × 4/5/8/11 | Pure pursuit, SR driver arguments, SR reset, closed-path SR search, XT heading error, Stanley timer and adaptive speed scaling through the compiled classes, with the documented output beside each compiled one | [Rust](tests/control_defects.rs) · [Wasm](tests/control_defects.mjs) | [Generator](../src/tests/rust/control-defects.sh) |
 | [shaft-gear](tests/shaft-gear.csv) | 162 × 15 | Compliant gear deflection, shaft reactions and torque reversal | [Rust](tests/shaft_gear.rs) · [Wasm](tests/shaft_gear.mjs) | [Generator](../src/tests/rust/shaft-gear.sh) |
 | [archive-restart](tests/archive-restart.csv) | 120 × 19 | Mixed angle and speed commands across a multi-turn restart | [Rust](tests/archive_restart.rs) · [Wasm](tests/archive_restart.mjs) | [Generator](../src/tests/rust/archive-restart.sh) |
-| [asset-instances](tests/asset-instances.csv) | 19 × 36 | Shared visual shapes, material identity, visibility and rotated bounds | [Rust](tests/asset_instances.rs) · [Wasm](tests/asset_instances.mjs) | [Generator](../src/tests/rust/asset-instances.sh) |
+| [asset-instances](tests/asset-instances.csv) | 19 × 36 | Shared visual shapes, material identity, visibility and rotated bounds. Erase, EnableWireframe of all instances, the FEA shapes and Clear of ChVisualModel are in [assets-visual-model.txt](tests/assets-visual-model.txt): [native replay](tests/assets_visual_model.rs) · [Wasm replay](tests/assets_visual_model.mjs) · [generator](../src/tests/rust/assets-visual-model.sh) | [Rust](tests/asset_instances.rs) · [Wasm](tests/asset_instances.mjs) | [Generator](../src/tests/rust/asset-instances.sh) |
 | [coupling-buoyancy](tests/coupling-buoyancy.csv) | 1080 × 14 | Serial force exchange, immersion and solid substeps in the sphere-drop demo | [Rust](tests/coupling_buoyancy.rs) · [Wasm](tests/coupling_buoyancy.mjs) | [Generator](../src/tests/rust/coupling-buoyancy.sh) |
 | [precice-adapter](tests/precice-adapter.csv) | 236 × 2/3/4/5/6/7/8/10/11/12/13/14/41/77/112/220 | ChPreciceAdapter driven by a scripted preCICE participant: serial explicit run with initial data, implicit YAML run with WINDOW_END and three passes per window, added mass received and sent, frame acceleration, configuration errors and the point and vertex helpers | [Rust](tests/precice_adapter.rs) · [Wasm](tests/precice_adapter.mjs) | [Generator](../src/tests/rust/precice-adapter.sh) |
 | [precice-output](tests/precice-output.csv) | 852 × 2/3/4/5/7/8/10/11/13/14/41/77/112/220 | The verbose ChPreciceAdapter with output enabled: terminal messages of ParseXML, initialization, mesh registration, data exchange, checkpoints and added mass, the output frames and ASCII output file in FRAMES and SERIES mode, format NONE, visualization without rendering, an unknown participant and the function-static frame counter over six adapters | [Rust](tests/precice_output.rs) · [Wasm](tests/precice_output.mjs) | [Generator](../src/tests/rust/precice-output.sh) |

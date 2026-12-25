@@ -100,6 +100,69 @@ pub extern "C" fn visual_set_visible(id: usize, visible: bool) -> bool {
     MODEL.with_borrow_mut(|model| model.set_visible(id, visible))
 }
 
+/// ChVisualModel::EnableWireframe(bool) of every instance.
+#[no_mangle]
+pub extern "C" fn visual_wireframe_all(wireframe: bool) {
+    MODEL.with_borrow_mut(|model| model.set_wireframe_all(wireframe));
+}
+
+/// ChVisualModel::Erase of a mesh: the number of instances removed.
+#[no_mangle]
+pub extern "C" fn visual_erase(mesh: usize, compiled_quirks: bool) -> usize {
+    MODEL.with_borrow_mut(|model| model.erase(mesh, compiled_quirks))
+}
+
+/// ChVisualModel::Clear.
+#[no_mangle]
+pub extern "C" fn visual_clear() {
+    MODEL.with_borrow_mut(VisualModel::clear);
+}
+
+/// ChVisualModel::AddShapeFEA of the ten numbers of `display::fea_settings` in the number
+/// buffer. Returns the shape index, or -1 with the model unchanged.
+#[no_mangle]
+pub extern "C" fn visual_fea_add() -> i32 {
+    let settings = DATA.with_borrow(|v| super::display::fea_settings(v));
+    settings
+        .and_then(|s| MODEL.with_borrow_mut(|model| model.add_fea_shape(s)))
+        .map_or(-1, |id| id as i32)
+}
+
+/// GetNumShapesFEA.
+#[no_mangle]
+pub extern "C" fn visual_fea_count() -> usize {
+    MODEL.with_borrow(|model| model.fea_shapes().len())
+}
+
+/// GetShapeFEA: the ten numbers of its settings in the number buffer; returns 10, or 0
+/// outside the shapes.
+#[no_mangle]
+pub extern "C" fn visual_fea_get(id: usize) -> usize {
+    let Some(s) = MODEL.with_borrow(|model| model.fea_shape(id).copied()) else {
+        return 0;
+    };
+    let data = crate::render::fea::DataType::ALL
+        .iter()
+        .position(|&x| x == s.data);
+    let colormap = crate::color::Colormap::ALL
+        .iter()
+        .position(|&x| x == s.colormap);
+    let values = [
+        data.unwrap_or(0) as f64,
+        f64::from(s.smooth),
+        s.shrink.unwrap_or(0.),
+        f64::from(s.undeformed),
+        s.range[0],
+        s.range[1],
+        colormap.unwrap_or(0) as f64,
+        f64::from(s.color.r),
+        f64::from(s.color.g),
+        f64::from(s.color.b),
+    ];
+    DATA.with(|d| d.replace(values.to_vec()));
+    values.len()
+}
+
 fn bounds(b: Aabb) -> [f64; 6] {
     [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
 }
