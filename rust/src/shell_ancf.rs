@@ -1190,41 +1190,12 @@ impl Element {
 }
 
 impl MeshElement for Element {
-    /// The number of layers, then for every layer the enhanced strain parameters (rows, columns, values) and their Jacobian
-    /// (rows, columns, values column by column) of the last force evaluation.
     fn internal_state(&self) -> Vec<f64> {
-        let mut out = vec![self.layers.len() as f64];
-        for (alpha, k) in self.alpha_eas.iter().zip(&self.k_alpha) {
-            out.extend([5., 1.]);
-            out.extend(alpha);
-            out.extend([5., 5.]);
-            out.extend((0..25).map(|i| k[i % 5][i / 5]));
-        }
-        out
+        Element::internal_state(self)
     }
 
     fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
-        let (count, layers) = block.split_first().ok_or(Error::InvalidInput)?;
-        let (layers, rest) = layers.as_chunks::<34>();
-        if *count != self.layers.len() as f64
-            || layers.len() != self.layers.len()
-            || !rest.is_empty()
-            || !block.iter().all(|x| x.is_finite())
-            || !layers
-                .iter()
-                .all(|l| [l[0], l[1], l[7], l[8]] == [5., 1., 5., 5.])
-        {
-            return Err(Error::InvalidInput);
-        }
-        self.alpha_eas = layers
-            .iter()
-            .map(|l| std::array::from_fn(|i| l[2 + i]))
-            .collect();
-        self.k_alpha = layers
-            .iter()
-            .map(|l| std::array::from_fn(|i| std::array::from_fn(|j| l[9 + 5 * j + i])))
-            .collect();
-        Ok(())
+        Element::load_internal_state(self, block)
     }
 
     fn node_count(&self) -> usize {
