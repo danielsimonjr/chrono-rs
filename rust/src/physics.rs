@@ -1767,13 +1767,7 @@ impl System {
         let positions: Vec<Vec3> = vertices.iter().map(|&v| b.point_to_world(v)).collect();
         let velocities = positions
             .iter()
-            .map(|&p| {
-                if b.fixed {
-                    Vec3::ZERO
-                } else {
-                    b.velocity + b.angular_velocity.cross(p - b.position)
-                }
-            })
+            .map(|&p| b.velocity + b.angular_velocity.cross(p - b.position))
             .collect();
         Some((positions, velocities))
     }
