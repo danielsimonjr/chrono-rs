@@ -34,9 +34,10 @@ compiled JSON texts now match byte for byte.
 Every table comes from a generator in `src/tests/rust/fea-ffrf-*.sh` that compiles the C++ classes. A second reference
 build gives the same 17 files byte for byte.
 
-Limits of the WebAssembly exports, each tested at the largest accepted input and one above, with the memory of the
-instance under 96 MiB: component document 4 MiB; surface 2^18 nodes and faces; bulk data and F06 8 MiB; OUTPUT4
-32 MiB and 2^19 stored nonzero entries; history text 16 MiB.
+Limits, each tested at the largest accepted input and one above: component document 4 MiB; surface 2^18 nodes and
+faces; bulk data and F06 8 MiB; OUTPUT4 32 MiB and 2^19 stored nonzero entries; history text 16 MiB. The OUTPUT4 byte
+limit and the F06 limit are tested natively; the others also through WebAssembly. One load at all three Nastran
+limits uses 88 MiB of WebAssembly memory.
 
 ## Where the port differs from the C++ code
 
@@ -49,6 +50,7 @@ instance under 96 MiB: component document 4 MiB; surface 2^18 nodes and faces; b
 - `BeamRecovery::recover` refuses a nonfinite elastic rotation. The C++ returns NaN loads.
 - The component reader refuses invalid UTF-8 inside a string. The C++ reader accepts it.
 - The history writer returns a text. WebAssembly has no file system.
+- The body step refuses a NaN recovery speed.
 
 ## C++ defects
 

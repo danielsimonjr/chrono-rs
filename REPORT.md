@@ -1,4 +1,4 @@
-READY: 65a20d1e
+READY: 83c47c0d
 
 # Review of lane fea-ffrf (branch rust-fea-ffrf)
 
@@ -10,6 +10,7 @@ Base: main 575c0f98 at the start; main merged again before the last gate. The re
 | # | file:line (before the fix) | input | wrong result | right result | commit |
 |---|---|---|---|---|---|
 | 1 | `rust/src/ffrf/nastran.rs:331` (`read_output4`, sparse map without a bound) | OUTPUT4 file of 32 040 052 bytes (under the 32 MiB limit) holding one dense 2000 x 2000 `KGG` of nonzero doubles, loaded through `ffrf_nastran_load` | the load is refused (no MGG) only after 4 000 000 map entries are stored: Wasm memory grows from 32 MiB to 158 MiB in one call (above the 96 MiB bound) | at most `MAX_OP4_ENTRIES` = 2^19 nonzero entries are stored over all matrices (the dense translational K and M of the largest model of the reduction); the next one is refused with "OUTPUT4 file v.op4 has more than 524288 nonzero entries, above the limit of this port"; the same file stays at 49 MiB | 07515851 |
+| 4 | `rust/src/wasm/ffrf/body.rs:155` (`ffrf_body_step`) and `createFfrfBody().step` | `ffrf_body_step(1e-3, NaN)`, `step(1e-3, { recoverySpeed: NaN })` | `(recovery >= 0.).then_some(recovery)` reads NaN as "no clamp"; the step runs and returns 1 | refused with "FFRF step recovery speed is NaN", body state unchanged (tested); the wrapper throws RangeError | 5c9ab52b |
 | 2 | `rust/src/wasm/ffrf/body.rs:283` (`ffrf_history` kind 1) | repeated `ffrf_history(1, t)` on the beam body | each row appends to a text in memory without a bound: 100 000 rows take 40 MiB; a body with 85 modal coordinates passes 96 MiB in about 20 000 rows | `HistoryWriter::write_within` refuses a row that would pass `MAX_HISTORY_BYTES` (16 MiB) and keeps the text; tested natively at the exact byte limit and one byte below, and through Wasm until the refusal (memory under 96 MiB) | bc3a4d6f |
 | 3 | `rust/src/torque_functors.rs:260` (`rapidjson_double`, outside this lane, no running lane owns the file) | `rapidjson_double(-0.34830635403496998)`; compiled torque functor 7 of `utils-torque-functors` | Rust shortest digits `-0.34830635403496996`; functor 7 text `1.25e22` / `0.000030000000000000004`; the old test kept the difference with `assert_ne!`; a nonfinite value panicked (`expect` on `{:e}` of inf/NaN) | RapidJSON Grisu2 digits `-0.34830635403496998`, `1.2499999999999999e22`, `0.000030000000000000005`; the function now calls `ffrf::dtoa::rapidjson_dtoa` (one Grisu2 implementation in the crate), every compiled text matches byte for byte (native and Wasm); nonfinite prints `null` | 1970f77e |
 
@@ -34,8 +35,9 @@ Base: main 575c0f98 at the start; main merged again before the last gate. The re
 
 `/tmp/ref` (Release, shared Chrono_core, Eigen 3 of the image). All five generators (`fea-ffrf-surface`, `-reduction`,
 `-nastran`, `-component`, `-body`) were run; all 17 output files (CSV, TXT, JSON, VTK, BDF, OP4, F06, history) are
-byte for byte the committed files. The generators include and link the real C++ classes (`ChFfrfBody.h`,
-`ChFfrfReduction.h`, `ChFfrfNastranLoader.h`, `ChFfrfHistoryWriter.h`, `ChFfrfSurface.h`); no formula is retyped.
+byte for byte the committed files. Each of the five generators includes the `chrono/fea/ChFfrf*.h` headers and links
+the shared Chrono_core of the build (checked by grep in each script); the body script was read in full, the other
+four only at their headers and includes.
 
 ## Tolerances
 
@@ -43,19 +45,31 @@ byte for byte the committed files. The generators include and link the real C++ 
   ChSolverSparseLU). Both near the measured error.
 - reduction 1e-12 relative, measured 1.33e-13.
 - component 1e-13 relative, measured 1.25e-15: about 80 times the measured error. Not changed; listed.
-- No tolerance in the diff was raised after a failure (read in the history of the test files).
+- No tolerance was raised after a failure: `git log -p origin/main..HEAD -- rust/tests/fea_ffrf_*` shows each bound added once and never changed.
 
 ## Duplicates
 
-- `rust/src/ffrf/reduction.rs` ports `ChFfrfReduction` (Craig-Bampton with mean axes from matrices); `rust/src/cms`
-  ports `ChCmsAssembly` (a different C++ class). The FFRF reduction reuses `crate::modal::modes` for the dense
-  eigenproblem and `crate::dense::Cholesky`; it does not write a second eigen solver. `rust/src/reduction.rs` named in
-  the brief does not exist. Not a duplicate.
+- FINDING (open, question to the lead in QUESTION.md): `rust/src/ffrf/reduction.rs` `Reduction::reduce` (about lines
+  760-860: static modes from the fixed-interface factor with one refinement step, fixed-interface eigenmodes, the
+  projection of M and K) repeats the Craig-Bampton core of `rust/src/cms/reduction.rs`
+  `CmsAssembly::reduce_with_modes` (lines 508-770). They follow two C++ classes (ChFfrfReduction, ChCmsAssembly) with
+  different solvers (SimplicialLDLT and dense modes, against SparseQR/LU and Krylov-Schur), and each matches its own
+  compiled class to 1e-13. The FFRF code reuses `crate::modal::modes` and `crate::dense::Cholesky`; it has no eigen
+  solver of its own. Present decision: keep both. `rust/src/reduction.rs` named in the brief does not exist.
 - `rust/src/ffrf/dtoa.rs` (Grisu2) and `torque_functors::rapidjson_double` (shortest digits): two printers of the
   same RapidJSON writer. Kept one (defect 3).
 - `rust/src/ffrf/reduction.rs:335` `scale_operator(&Mat, ..)` repeats the scaling of `ffrf::scale_operator`
   (triplets) on a dense matrix. Small; not merged (the dense form avoids a round trip through triplets). Listed.
 - `rust/src/ffrf/reduction.rs:299` `skew` wraps `ffrf::skew`: no duplicate.
+
+## Memory at the limits (measured, one Wasm instance, one call)
+
+- Bulk data of 8 MiB with 386 349 free-field GRID cards, F06 of 8 MiB with 44 326 grids, OUTPUT4 of 32 MiB with KGG at
+  2^19 - 1 entries and a one-entry MGG (all three files parsed, refused at the grid-set check): 48 MiB -> 88 MiB.
+  Under 96 MiB, with a margin of 8 MiB. Not turned into a test.
+- Limits tested at the largest accepted size and one above: bulk data (native and Wasm), F06 (native, 83c47c0d),
+  OUTPUT4 bytes (exactly 32 MiB read and 32 MiB + 1 refused, native), OUTPUT4 entries (native and Wasm), history
+  (native exactly, Wasm until refusal), component document, surface and reduction sizes (the author's tests).
 
 ## Audit rows
 
@@ -118,8 +132,20 @@ standalone `Integrable` with its own dense solve).
 
 ## What was not read or run
 
-- Not read line by line: `rust/src/ffrf/component.rs` (JSON reader/writer), `rust/src/ffrf/dtoa.rs` (compared only
-  through the byte-identical compiled texts), the large data tables (sampled).
+- Not read line by line: `rust/src/ffrf/body.rs` outside Evaluate's map, the history writer, the Integrable state
+  methods and force_to_rest; `rust/src/ffrf/reduction.rs` outside lines 295-420, the damping functions and a skim of
+  `reduce`; `rust/src/ffrf/surface.rs`; the bulk data and F06 parsers of `rust/src/ffrf/nastran.rs`;
+  `rust/src/ffrf/component.rs`; `rust/src/ffrf/dtoa.rs` (checked only through the byte-identical compiled texts);
+  `rust/src/render/plugins.rs`; most of the `rust/web/chrono.mjs` diff; the test bodies apart from the parts quoted; the
+  data tables (sampled).
+- Mutations: 15 lines in all. Not mutated: SurfaceBuilder::build, Reduction::reduce, set_modal_damping, recover,
+  write_vtk, BeamRecovery::recover and section, the component writer, Body::initialize, set_state,
+  state_solve_correction, load_residual_f, state_get_increment, read_bulk_data, read_dof_table.
+- `IntStateGetIncrement` is closed on a self-inverse test (against state_increment_x) with no compiled row; its Wasm test
+  covers a translation only.
+- The last clippy runs after 5c9ab52b and 83c47c0d finished in under a second (cached); the earlier full clippy passed.
+- No message reached the lead: the session "Mothership" was not reachable from this session (SendMessage and
+  send_message both found no such session). The question stands in QUESTION.md only.
 - Not run: mutations of the named tests of the 40 sampled rows; a test of the `GROUP_TOLERANCE` grouping.
 - Not run: the commands of "Prepare standalone package" after `node test.mjs` (integrators, platen, chamber, impactor,
   mesh-roller, consistency, density, shifting, periodic, fluid, crm-wheel, scm, mesh-contact, hertz, mesh-pair,
@@ -130,7 +156,7 @@ standalone `Integrable` with its own dense solve).
 
 ## Gates
 
-Run on the head after `git fetch origin main && git merge origin/main` (07e43983, main fully merged; 65a20d1e adds one
+Run on 65a20d1e after `git fetch origin main && git merge origin/main` (07e43983, main fully merged; 65a20d1e adds one
 test, run separately):
 
 - `cargo fmt --check`: pass (exit 0).
@@ -152,4 +178,6 @@ test, run separately):
   fea_ffrf_surface (42 MiB at the limits); utils_torque_functors 0.
 
 LEAD.md (branch lead-notes) was read before every push; it holds no order for this lane. No question was sent to the
-lead.
+lead; the question went to QUESTION.md. After 65a20d1e two commits were added (5c9ab52b, 83c47c0d): for them the lane
+tests (fea_ffrf_body native and Wasm, fea_ffrf_nastran), both clippy runs, rustfmt and check-parity were run, not the
+whole suite.
