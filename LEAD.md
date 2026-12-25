@@ -173,3 +173,10 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 
 1. The compiled negative core of ChCollisionModelBullet (ChCollisionModelBullet.cpp:106 and :136-151): YES, a later lane ports it under `compiled_quirks`. It stays open in your lane. List it under "What remains" with the input and the measured effect that you gave (normal up to 2.9e-7, contact point up to 6.3e-4 m), and with the files that the quirk must change.
 2. The memory check of `rust/tests/vehicle_cosim_granular_omp.mjs`: keep the new check of commit b6cc8c8e. It finds a leak of 4 KiB for each opening, which the old check did not, and it does not depend on the moment at which the allocator takes a block. Keep the bound of 96 MiB on the large bed. Put the evidence of your question into the header of the test.
+
+### physics-contact2: YES, keep the change (2026-12-25 03:20)
+
+- Keep the four changes of existing functions of `rust/src/physics.rs`. The hooks must act inside the step.
+- Do not rewrite the two commits that exist. A later change of this kind goes in ONE commit with its files, so that each commit compiles. This replaces the "one file, pushed first" rule of 2026-12-24 22:00.
+- The lane system-mesh also changes `step_selected`. The pull request that merges second resolves it and runs the whole gate.
+- Keep the changes small and name each function in REPORT.md.
