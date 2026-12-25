@@ -1,0 +1,399 @@
+//! The finite element meshes of a `ChSystem` (ChSystem.h and ChAssembly.h: `AddMesh`, `RemoveMesh`,
+//! `RemoveAllMeshes`, `GetMeshes`, `SearchMesh`, `GetNumMeshes`) with the links between their nodes and the bodies of
+//! the system (`ChLinkNodeFrame`, `ChLinkNodeSlopeFrame`, `ChLinkMateFix`).
+//!
+//! A step of a system with meshes is one linear system, as in `ChTimestepperEulerImplicitLinearized` with
+//! `ChSolverSparseLU`: the velocities of the bodies, of the shafts and of the mesh nodes with the multipliers of all
+//! bilateral rows. Limits and contacts stay for the solver of the system. A removed mesh keeps its index, as a removed
+//! body does; an index never names another mesh. Units: m, kg, s, N.
+use super::{object::ObjectInfo, Body, Error, StepFailure, System};
+use crate::{
+    ancf_core::{BodyPose, JoinedStep, Link, MAX_UNKNOWNS},
+    fea::step::Mesh,
+    joints::implicit::{Block, BlockSolution, WorldRow},
+    math::Vec3,
+};
+
+/// Most meshes that one system holds, removed ones included.
+pub const MAX_MESHES: usize = 256;
+/// Most links between mesh nodes and bodies of one system.
+pub const MAX_MESH_LINKS: usize = 4096;
+
+#[derive(Debug)]
+struct MeshItem {
+    mesh: Mesh,
+    info: ObjectInfo,
+    // ChMesh::automatic_gravity_load
+    automatic_gravity: bool,
+}
+
+#[derive(Clone, Debug)]
+struct MeshLink {
+    mesh: usize,
+    link: Link,
+    reaction: Vec<f64>,
+}
+
+/// The meshes of a [System] and their links to its bodies.
+#[derive(Debug, Default)]
+pub(super) struct MeshItems {
+    // None at the index of a removed mesh.
+    meshes: Vec<Option<MeshItem>>,
+    links: Vec<MeshLink>,
+}
+
+impl Clone for MeshItems {
+    /// A state snapshot: the meshes keep their identity, as the bodies of a cloned system do.
+    fn clone(&self) -> Self {
+        let copy = |m: &MeshItem| MeshItem {
+            mesh: m.mesh.clone(),
+            info: m.info.snapshot(),
+            automatic_gravity: m.automatic_gravity,
+        };
+        Self {
+            meshes: self.meshes.iter().map(|m| m.as_ref().map(copy)).collect(),
+            links: self.links.clone(),
+        }
+    }
+}
+
+/// The meshes in the middle of a step: a copy of the items, which replaces them when the whole step succeeds.
+pub(super) struct MeshStep {
+    items: Box<MeshItems>,
+    /// Index of each mesh, the first unknown of its part and the part.
+    parts: Vec<(usize, usize, JoinedStep)>,
+    /// Number of rows of each link in the block; 0 for a link between fixed ends.
+    link_rows: Vec<usize>,
+    block: Option<Block>,
+}
+
+impl MeshStep {
+    pub(super) fn take_block(&mut self) -> Block {
+        self.block.take().unwrap_or_default()
+    }
+}
+
+fn pose(body: &Body) -> BodyPose {
+    let frame = body.frame();
+    BodyPose {
+        position: frame.position,
+        rotation: frame.rotation,
+    }
+}
+
+/// Unknowns of a mesh when every node is free: velocity coordinates and rows of its own links.
+fn unknowns(mesh: &Mesh) -> usize {
+    let nodes = (0..mesh.node_count()).filter_map(|i| mesh.node(i));
+    nodes.map(|(_, v)| v.len()).sum::<usize>() + mesh.link_row_count()
+}
+
+impl System {
+    /// `ChSystem::AddMesh`: add a mesh and return its index. The mesh takes the time of the system, its name is the
+    /// default `_obj_<identifier>` of a new `ChObj`, and the gravity of the system acts on it
+    /// ([Self::set_mesh_automatic_gravity]). None, with the system unchanged, for a system that holds [MAX_MESHES]
+    /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns together.
+    pub fn add_mesh(&mut self, mut mesh: Mesh) -> Option<usize> {
+        let held = self.meshes.as_deref();
+        let used: usize = held.map_or(0, |items| {
+            items
+                .meshes
+                .iter()
+                .flatten()
+                .map(|m| unknowns(&m.mesh))
+                .sum()
+        });
+        if held.is_some_and(|items| items.meshes.len() >= MAX_MESHES)
+            || used + unknowns(&mesh) > MAX_UNKNOWNS
+        {
+            return None;
+        }
+        mesh.set_time(self.time);
+        let items = self.meshes.get_or_insert_with(Box::default);
+        items.meshes.push(Some(MeshItem {
+            mesh,
+            info: ObjectInfo::new(),
+            automatic_gravity: true,
+        }));
+        Some(items.meshes.len() - 1)
+    }
+
+    fn mesh_item(&self, id: usize) -> Option<&MeshItem> {
+        self.meshes.as_deref()?.meshes.get(id)?.as_ref()
+    }
+
+    fn mesh_item_mut(&mut self, id: usize) -> Option<&mut MeshItem> {
+        self.meshes.as_deref_mut()?.meshes.get_mut(id)?.as_mut()
+    }
+
+    /// Mesh `id`, or None for a missing or removed one.
+    pub fn mesh(&self, id: usize) -> Option<&Mesh> {
+        self.mesh_item(id).map(|m| &m.mesh)
+    }
+
+    /// Mesh `id`, to change its nodes, elements, loads and own links. A step fails with [StepFailure::Mesh] when a link
+    /// of the system no longer fits its node.
+    pub fn mesh_mut(&mut self, id: usize) -> Option<&mut Mesh> {
+        self.mesh_item_mut(id).map(|m| &mut m.mesh)
+    }
+
+    /// `ChSystem::GetMeshes`: the indices of the meshes that were not removed, in the order they were added.
+    pub fn mesh_ids(&self) -> Vec<usize> {
+        self.meshes.as_deref().map_or(Vec::new(), |items| {
+            let held = |&i: &usize| items.meshes[i].is_some();
+            (0..items.meshes.len()).filter(held).collect()
+        })
+    }
+
+    /// `ChSystem::GetNumMeshes`: the meshes that were not removed.
+    pub fn mesh_count(&self) -> usize {
+        self.meshes
+            .as_deref()
+            .map_or(0, |items| items.meshes.iter().flatten().count())
+    }
+
+    /// The `ChObj` identity of mesh `id`: its name, tag and identifier.
+    pub fn mesh_info(&self, id: usize) -> Option<&ObjectInfo> {
+        self.mesh_item(id).map(|m| &m.info)
+    }
+
+    /// `ChObj::SetName` of mesh `id`. False for a missing mesh or a name longer than [super::object::MAX_NAME].
+    pub fn set_mesh_name(&mut self, id: usize, name: &str) -> bool {
+        self.mesh_item_mut(id)
+            .is_some_and(|m| m.info.set_name(name))
+    }
+
+    /// `ChSystem::SearchMesh`: the first mesh with this name, or None.
+    pub fn search_mesh(&self, name: &str) -> Option<usize> {
+        let items = self.meshes.as_deref()?;
+        let named = |m: &Option<MeshItem>| m.as_ref().is_some_and(|m| m.info.name() == name);
+        items.meshes.iter().position(named)
+    }
+
+    /// `ChMesh::SetAutomaticGravity`: whether the gravity of the system acts on the elements and the node masses of
+    /// mesh `id`. False for a missing mesh.
+    pub fn set_mesh_automatic_gravity(&mut self, id: usize, on: bool) -> bool {
+        self.mesh_item_mut(id)
+            .map(|m| m.automatic_gravity = on)
+            .is_some()
+    }
+
+    /// `ChMesh::GetAutomaticGravity` of mesh `id`.
+    pub fn mesh_automatic_gravity(&self, id: usize) -> Option<bool> {
+        self.mesh_item(id).map(|m| m.automatic_gravity)
+    }
+
+    /// `ChSystem::RemoveMesh`. The index stays reserved and the mesh leaves the counts, the search and the step. False,
+    /// with the system unchanged, for a missing mesh and for one that a link of the system uses: the C++ keeps such a
+    /// link with a node outside the system.
+    pub fn remove_mesh(&mut self, id: usize) -> bool {
+        let Some(items) = self.meshes.as_deref_mut() else {
+            return false;
+        };
+        if items.links.iter().any(|l| l.mesh == id) {
+            return false;
+        }
+        items.meshes.get_mut(id).and_then(Option::take).is_some()
+    }
+
+    /// `ChSystem::RemoveAllMeshes`: remove every mesh with the links to its nodes, which the C++ would keep without
+    /// their nodes. Returns the number of meshes removed. The indices are free again.
+    pub fn remove_all_meshes(&mut self) -> usize {
+        let count = self.mesh_count();
+        self.meshes = None;
+        count
+    }
+
+    /// Add a link between a node of mesh `mesh` and a body of the system: [Link::NodeFrame], [Link::NodeSlopeFrame] or
+    /// [Link::MateFix], with `body` the index of the body and the frame of the body in the axes of its orientation
+    /// (the principal axes). Returns its index among these links. None, with the system unchanged, for a missing mesh
+    /// or body, a link that does not fit the node, a second link of the same kind between the same node and body, or
+    /// more than [MAX_MESH_LINKS] links.
+    pub fn add_mesh_link(&mut self, mesh: usize, link: Link) -> Option<usize> {
+        let valid = self.mesh(mesh)?.joined_link_valid(&link);
+        self.body(link.ends().1)?;
+        let items = self.meshes.as_deref_mut()?;
+        let kind = std::mem::discriminant(&link);
+        let repeated = items.links.iter().any(|l| {
+            l.mesh == mesh
+                && l.link.ends() == link.ends()
+                && std::mem::discriminant(&l.link) == kind
+        });
+        if !valid || repeated || items.links.len() >= MAX_MESH_LINKS {
+            return None;
+        }
+        items.links.push(MeshLink {
+            mesh,
+            link,
+            reaction: vec![0.; Mesh::link_rows(&link)],
+        });
+        Some(items.links.len() - 1)
+    }
+
+    /// `ChLinkNodeFrame::Initialize(node, body, pos)`: the link that holds a node of mesh `mesh` at the point `point`
+    /// (world, the node position when None) of a body, with the reference axes of the body, for [Self::add_mesh_link].
+    pub fn node_frame_link(
+        &self,
+        mesh: usize,
+        node: usize,
+        body: usize,
+        point: Option<Vec3>,
+    ) -> Option<Link> {
+        let b = self.body(body)?;
+        let axes = b.reference_moving_frame().frame.rotation;
+        self.mesh(mesh)?
+            .joined_node_frame((node, body), &pose(b), axes, point)
+    }
+
+    /// `ChLinkNodeSlopeFrame::Initialize(node, body, dir)`: the link that holds the first slope of a node of mesh `mesh`
+    /// along the direction `direction` (world, the slope itself when None) of a body, for [Self::add_mesh_link].
+    pub fn node_slope_frame_link(
+        &self,
+        mesh: usize,
+        node: usize,
+        body: usize,
+        direction: Option<Vec3>,
+    ) -> Option<Link> {
+        let b = self.body(body)?;
+        let axes = b.reference_moving_frame().frame.rotation;
+        self.mesh(mesh)?
+            .joined_node_slope((node, body), &pose(b), axes, direction)
+    }
+
+    /// `ChLinkMateFix::Initialize(node, body)`: the link that fixes a rotation node of mesh `mesh` to a body at their
+    /// current poses, for [Self::add_mesh_link].
+    pub fn mate_fix_link(&self, mesh: usize, node: usize, body: usize) -> Option<Link> {
+        let b = self.body(body)?;
+        self.mesh(mesh)?.joined_mate_fix((node, body), &pose(b))
+    }
+
+    /// Link `id` between a mesh node and a body, with the index of its mesh.
+    pub fn mesh_link(&self, id: usize) -> Option<(usize, &Link)> {
+        let link = self.meshes.as_deref()?.links.get(id)?;
+        Some((link.mesh, &link.link))
+    }
+
+    /// Number of links between mesh nodes and bodies.
+    pub fn mesh_link_count(&self) -> usize {
+        self.meshes.as_deref().map_or(0, |items| items.links.len())
+    }
+
+    /// The multipliers of the rows of a link between a mesh node and a body in the last step (N, and N m for the three
+    /// rotation rows of [Link::MateFix]): for [Link::NodeFrame] the force on the node in the frame of the link.
+    pub fn mesh_link_reaction(&self, id: usize) -> Option<&[f64]> {
+        let link = self.meshes.as_deref()?.links.get(id)?;
+        Some(&link.reaction)
+    }
+
+    pub(super) fn uses_body_in_meshes(&self, id: usize) -> bool {
+        self.meshes
+            .as_deref()
+            .is_some_and(|items| items.links.iter().any(|l| l.link.ends().1 == id))
+    }
+
+    /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
+    /// out are marked fixed.
+    pub(super) fn begin_mesh_step(&mut self, dt: f64) -> Result<Option<MeshStep>, Error> {
+        let Some(items) = &self.meshes else {
+            return Ok(None);
+        };
+        let mut items = items.clone();
+        let recovery = self.solver_settings.recovery_speed.unwrap_or(0.6);
+        let gravity = self.gravity;
+        let mut block = Block::default();
+        let mut parts: Vec<(usize, usize, JoinedStep)> = Vec::new();
+        let mut fail = |id: usize| {
+            self.step_failure = Some(StepFailure::Mesh(id));
+            Error::ConstraintFailure
+        };
+        for (id, item) in items.meshes.iter_mut().enumerate() {
+            let Some(item) = item else { continue };
+            item.mesh.set_time(self.time);
+            item.mesh.set_gravity(if item.automatic_gravity {
+                [gravity.x, gravity.y, gravity.z]
+            } else {
+                [0.; 3]
+            });
+            let first = block.rhs.len();
+            let mut part = item.mesh.begin_joined(dt, recovery).map_err(|_| fail(id))?;
+            let entries = std::mem::take(&mut part.entries);
+            block.entries.extend(
+                entries
+                    .into_iter()
+                    .map(|(i, j, v)| (first + i, first + j, v)),
+            );
+            block.rhs.append(&mut part.rhs);
+            parts.push((id, first, part));
+        }
+        let mut link_rows = Vec::with_capacity(items.links.len());
+        for link in &items.links {
+            let (node, body) = link.link.ends();
+            let item = items.meshes[link.mesh].as_ref();
+            let mesh = item.map(|m| &m.mesh).ok_or_else(|| fail(link.mesh))?;
+            if !mesh.joined_link_valid(&link.link) {
+                return Err(fail(link.mesh));
+            }
+            let inactive = self.next[body].fixed;
+            if inactive && mesh.node_fixed(node) == Some(true) {
+                link_rows.push(0);
+                continue;
+            }
+            let part = parts.iter().find(|p| p.0 == link.mesh);
+            let (_, first, part) = part.ok_or_else(|| fail(link.mesh))?;
+            let rows = mesh.joined_rows(link.link, &pose(&self.bodies[body]));
+            link_rows.push(rows.len());
+            for row in rows {
+                let unknown = |&(j, x): &(usize, f64)| Some((first + part.unknown(node, j)?, x));
+                block.rows.push(WorldRow {
+                    world: row.body.iter().map(|&(j, x)| (6 * body + j, x)).collect(),
+                    block: row.node.iter().filter_map(unknown).collect(),
+                    bias: (row.value / dt).clamp(-recovery, recovery),
+                });
+            }
+        }
+        Ok(Some(MeshStep {
+            items,
+            parts,
+            link_rows,
+            block: Some(block),
+        }))
+    }
+
+    /// The items at the end of the step, from the solution of the block.
+    pub(super) fn finish_mesh_step(
+        &mut self,
+        step: MeshStep,
+        solution: Option<&BlockSolution>,
+        dt: f64,
+    ) -> Result<Box<MeshItems>, Error> {
+        let mut items = step.items;
+        let mut fail = |id: usize| {
+            self.step_failure = Some(StepFailure::Mesh(id));
+            Error::ConstraintFailure
+        };
+        let solution = solution.ok_or_else(|| fail(0))?;
+        let ends = step.parts.iter().skip(1).map(|p| p.1);
+        let ends: Vec<usize> = ends.chain([solution.unknowns.len()]).collect();
+        for ((id, first, part), end) in step.parts.into_iter().zip(ends) {
+            let item = items.meshes[id].as_mut().ok_or_else(|| fail(id))?;
+            item.mesh
+                .finish_joined(part, &solution.unknowns[first..end])
+                .map_err(|_| fail(id))?;
+        }
+        let mut at = 0;
+        for (link, count) in items.links.iter_mut().zip(step.link_rows) {
+            link.reaction.fill(0.);
+            for (r, impulse) in link
+                .reaction
+                .iter_mut()
+                .zip(&solution.impulses[at..at + count])
+            {
+                *r = impulse / dt;
+            }
+            at += count;
+            if link.reaction.iter().any(|r| !r.is_finite()) {
+                return Err(fail(link.mesh));
+            }
+        }
+        Ok(items)
+    }
+}

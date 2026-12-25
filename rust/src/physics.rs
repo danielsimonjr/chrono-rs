@@ -1253,6 +1253,8 @@ pub struct System {
     smc_force: Option<PhysicalSmcLaw>,
     // ChAssembly::shaftlist with the shaft links and shaft-to-body constraints, stepped with the bodies.
     shafts: Option<Box<shafts::ShaftItems>>,
+    // ChAssembly::meshlist with the links between mesh nodes and bodies, stepped with the bodies.
+    meshes: Option<Box<fea_mesh::MeshItems>>,
     // `ChBody::GetMarkers` and `GetForces` of every body, by index in the system; removed ones stay reserved.
     markers: Vec<Option<marker::Marker>>,
     forces: Vec<Option<force::Force>>,
@@ -1343,6 +1345,7 @@ impl System {
             smc: None,
             smc_force: None,
             shafts: None,
+            meshes: None,
             markers: Vec::new(),
             forces: Vec::new(),
             step_qddot: Vec::new(),
@@ -2683,6 +2686,10 @@ impl System {
 
     fn step_items(&mut self, dt: f64) -> Result<(), Error> {
         use crate::timestepper::Type;
+        if self.meshes.is_some() && self.timestepper != Type::EulerImplicitLinearized {
+            self.step_failure = None;
+            return Err(Error::InvalidEnvironment);
+        }
         if self.shafts.is_some() {
             return self.step_with_shafts(dt);
         }
@@ -2963,7 +2970,11 @@ impl System {
         }
         // The bushings evaluate their force at the stored velocities of inactive bodies; their matrix blocks keep
         // the active bodies only.
-        let stiffness = self.implicit_stiffness(&self.next, dt)?;
+        let mut stiffness = self.implicit_stiffness(&self.next, dt)?;
+        let mut mesh_step = self.begin_mesh_step(dt)?;
+        if let Some(step) = &mut mesh_step {
+            stiffness.get_or_insert_with(Default::default).block = Some(step.take_block());
+        }
         for &(id, _) in &inactive {
             self.next[id].velocity = Vec3::ZERO;
             self.next[id].angular_velocity = Vec3::ZERO;
@@ -3190,8 +3201,15 @@ impl System {
             }
         }
         let items = self.next_items(time, &inactive).ok_or(Error::InvalidBody)?;
+        let meshes = match mesh_step {
+            Some(step) => Some(self.finish_mesh_step(step, projection.block.as_ref(), dt)?),
+            None => None,
+        };
         crate::drive::work::commit_motor_work(&mut self.joints, &self.next, &projection.drives, dt)
             .inspect_err(|_| self.step_failure = Some(StepFailure::NotFinite))?;
+        if meshes.is_some() {
+            self.meshes = meshes;
+        }
         self.applied = Some(applied);
         self.contact_meter = contact_meter;
         for (id, next) in bristles {
@@ -3273,6 +3291,8 @@ mod body_frame;
 mod checkpoint;
 mod shafts;
 pub use shafts::{ShaftItems, MAX_SHAFT_ITEMS};
+mod fea_mesh;
+pub use fea_mesh::{MAX_MESHES, MAX_MESH_LINKS};
 mod force;
 pub use force::{
     AlignmentFrame, Force, ForceSetup, ForceState, ForceType, ReferenceFrame, MAX_FORCES,

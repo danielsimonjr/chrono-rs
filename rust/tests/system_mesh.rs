@@ -1,0 +1,349 @@
+//! `ChSystem::AddMesh`: a mesh in the step of a `physics::System`. The scene of src/tests/rust/fea-mixed-step.sh (a
+//! corotational tetrahedron, an ANCF 3423 shell, an ANCF 3833 shell and a Reissner shell in one ChMesh, held to a rigid
+//! body by ChLinkNodeFrame, ChLinkNodeSlopeFrame and ChLinkMateFix; ChTimestepperEulerImplicitLinearized with
+//! ChSolverSparseLU, 40 steps of 1 ms) with the rigid body as a body of the system.
+//!
+//! Tolerances, declared before the comparison, those of fea_mixed_step.rs, where the same tables are replayed by the mesh
+//! alone: 1e-9 on positions (m), velocities (m/s, rad/s) and reactions (N, N m).
+use chrono_rs::{
+    ancf_core::Link,
+    fea::step::{CorotTetra, Element, Mesh},
+    joints::{Joint, Solver},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, Error, Nsc, StepFailure, System, MAX_MESHES},
+    shaft::Shaft,
+    tetra::Rayleigh,
+    timestepper::Type,
+};
+
+#[path = "common/csv.rs"]
+mod csv;
+#[path = "common/fea_mixed.rs"]
+mod fea_mixed;
+use fea_mixed::{elements, sizes, INERTIA};
+
+const TOLERANCE: f64 = 1e-9;
+
+/// The scene of a table: the system, the mesh and the links in the order of the generator.
+fn scene(rows: &[Vec<f64>]) -> (System, usize, Vec<usize>) {
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    let r = rows.iter().find(|r| r[0] == 1. && r[1] == 0.).unwrap();
+    let (x, v) = (&r[4..11], &r[11..17]);
+    let q = Quat::new(x[3], x[4], x[5], x[6]);
+    let mut body = Body::from_local_inertia(
+        1.,
+        Frame::new(Vec3::new(x[0], x[1], x[2]), q),
+        Vec3::new(INERTIA[0][0], INERTIA[1][1], INERTIA[2][2]),
+        Vec3::new(INERTIA[0][1], INERTIA[0][2], INERTIA[1][2]),
+    )
+    .unwrap();
+    body.velocity = Vec3::new(v[0], v[1], v[2]);
+    body.angular_velocity = q.rotate(Vec3::new(v[3], v[4], v[5]));
+    let body = world.add_body(body);
+    let mesh = world.add_mesh(elements(rows, true, false)).unwrap();
+    let links = [
+        world.node_frame_link(mesh, 4, body, None),
+        world.node_frame_link(mesh, 5, body, None),
+        world.node_slope_frame_link(mesh, 5, body, None),
+        world.node_frame_link(mesh, 8, body, None),
+        world.node_slope_frame_link(mesh, 8, body, None),
+        world.node_frame_link(mesh, 14, body, None),
+    ];
+    let ids = links
+        .into_iter()
+        .map(|l| world.add_mesh_link(mesh, l.unwrap()).unwrap())
+        .collect();
+    if rows.iter().any(|r| r[0] == 1. && r[1] == 17. && r[3] == 0.) {
+        for node in [17, 18] {
+            let link = world.mate_fix_link(mesh, node, body).unwrap();
+            world.add_mesh_link(mesh, link).unwrap();
+        }
+    }
+    (world, mesh, ids)
+}
+
+/// Largest errors of the states and of the link forces over a table, and the number of values.
+fn replay(rows: &[Vec<f64>]) -> (f64, f64, usize) {
+    let (mut world, mesh, ids) = scene(rows);
+    let kinds: Vec<f64> = rows.iter().filter(|r| r[0] == 1.).map(|r| r[2]).collect();
+    let (mut state, mut force, mut samples) = (0f64, 0f64, 0);
+    for r in rows.iter().filter(|r| r[0] == 2.) {
+        world.step(1e-3).unwrap();
+        assert!((world.time() - r[2]).abs() < 1e-15);
+        let mut k = 3;
+        for (id, &kind) in kinds.iter().enumerate() {
+            let (np, nv) = sizes(kind);
+            let (x, v) = if id == 0 {
+                let f = world.reference_moving_frame(0).unwrap();
+                let (p, q) = (f.frame.position, f.frame.rotation);
+                let b = &world.bodies()[0];
+                let w = q.conjugate().rotate(b.angular_velocity);
+                (
+                    vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z],
+                    vec![b.velocity.x, b.velocity.y, b.velocity.z, w.x, w.y, w.z],
+                )
+            } else {
+                let (x, v) = world.mesh(mesh).unwrap().node(id).unwrap();
+                (x.to_vec(), v.to_vec())
+            };
+            for (a, e) in x.iter().chain(&v).zip(&r[k..k + np + nv]) {
+                state = state.max((a - e).abs());
+                samples += 1;
+            }
+            k += np + nv;
+        }
+        // The table holds the reactions on the node; a slope link gives a torque, which the mesh replay covers.
+        for (n, &id) in ids.iter().enumerate() {
+            let got = world.mesh_link_reaction(id).unwrap();
+            if ![2, 4].contains(&n) {
+                for (a, e) in got.iter().zip(&r[k..k + 3]) {
+                    force = force.max((a - e).abs());
+                    samples += 1;
+                }
+            }
+            k += 3;
+        }
+        assert_eq!(k, r.len());
+    }
+    (state, force, samples)
+}
+
+#[test]
+fn a_mesh_on_a_body_of_the_system_matches_chrono() {
+    for (name, table) in [
+        ("links", include_str!("fea-mixed-step.csv")),
+        ("mates", include_str!("fea-mixed-mate.csv")),
+    ] {
+        let (state, force, samples) = replay(&csv::rows(table));
+        println!("{name}: {samples} samples, largest state error {state:e}, force error {force:e}");
+        assert!(state < TOLERANCE, "{name}: state error {state:e}");
+        assert!(force < TOLERANCE, "{name}: force error {force:e}");
+    }
+}
+
+/// One free tetrahedron (side 0.5 m) at the height `z` and its mass.
+fn tetra(z: f64) -> (Mesh, f64) {
+    let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+    let nodes = [
+        Vec3::new(0., 0., z),
+        Vec3::new(0.5, 0., z),
+        Vec3::new(0., 0.5, z),
+        Vec3::new(0., 0., z + 0.5),
+    ];
+    for p in nodes {
+        mesh.add_node(&[p.x, p.y, p.z], &[0.; 3], false).unwrap();
+    }
+    let damping = Rayleigh {
+        alpha: 0.,
+        beta: 0.001,
+    };
+    let element = CorotTetra::new(nodes, 1000., 2e6, 0.3, damping).unwrap();
+    mesh.add_element(&[0, 1, 2, 3], Element::Tetra(Box::new(element)))
+        .unwrap();
+    (mesh, 1000. * 0.125 / 6.)
+}
+
+/// The gravity of the system moves a free mesh by g t; without automatic gravity it stays. A mesh that no link holds leaves
+/// the bodies as they are without it.
+#[test]
+fn gravity_of_the_system_acts_on_a_mesh_unless_it_is_off() {
+    let mut world = System::new(Vec3::new(0., 0., -10.));
+    let ball = world.add_body(Body::new(2., Vec3::new(5., 0., 0.)).unwrap());
+    let falls = world.add_mesh(tetra(0.).0).unwrap();
+    let rests = world.add_mesh(tetra(3.).0).unwrap();
+    assert_eq!(world.mesh_automatic_gravity(rests), Some(true));
+    assert!(world.set_mesh_automatic_gravity(rests, false));
+    for _ in 0..10 {
+        world.step(1e-3).unwrap();
+    }
+    for node in 0..4 {
+        let speed = |mesh| world.mesh(mesh).unwrap().node(node).unwrap().1.to_vec();
+        for (mesh, v) in [(falls, -0.1), (rests, 0.)] {
+            for (got, expected) in speed(mesh).iter().zip([0., 0., v]) {
+                // Measured: 1.4e-16 at most.
+                assert!((got - expected).abs() < 1e-14, "{mesh} {got} {expected}");
+            }
+        }
+    }
+    assert!((world.bodies()[ball].velocity.z + 0.1).abs() < 1e-14);
+    assert_eq!(world.mesh(falls).unwrap().time(), world.time());
+}
+
+/// Without gravity a body and a mesh on it exchange momentum only: the sum stays.
+#[test]
+fn a_link_exchanges_momentum_between_the_mesh_and_the_body() {
+    let mut world = System::new(Vec3::ZERO);
+    let mut b = Body::new(3., Vec3::new(0., 0., -0.5)).unwrap();
+    b.inertia = Vec3::new(0.2, 0.3, 0.4);
+    b.velocity = Vec3::new(1., -0.5, 0.25);
+    let body = world.add_body(b);
+    let (mesh, mass) = tetra(0.);
+    let mesh = world.add_mesh(mesh).unwrap();
+    for node in 0..3 {
+        let link = world.node_frame_link(mesh, node, body, None).unwrap();
+        world.add_mesh_link(mesh, link).unwrap();
+    }
+    for _ in 0..100 {
+        world.step(1e-3).unwrap();
+    }
+    let mut p = world.bodies()[body].velocity * 3.;
+    for node in 0..4 {
+        let v = world.mesh(mesh).unwrap().node(node).unwrap().1;
+        p += Vec3::new(v[0], v[1], v[2]) * (mass / 4.);
+    }
+    let error = (p - Vec3::new(3., -1.5, 0.75)).norm();
+    println!("momentum error {error:e}");
+    assert!(error < 1e-12, "{error:e}");
+    assert!(world.bodies()[body].velocity.norm() < 1.);
+}
+
+/// Joints that repeat each other give the motion of one of them, and a free shaft keeps its speed in the same step.
+#[test]
+fn a_mesh_steps_beside_redundant_joints_and_shafts() {
+    let build = |fixed_twice: bool| {
+        let mut world = System::new(Vec3::new(0., 0., -10.));
+        let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+        ground.fixed = true;
+        let ground = world.add_body(ground);
+        let arm = world.add_body(Body::new(2., Vec3::new(0., 0., -1.)).unwrap());
+        for _ in 0..if fixed_twice { 2 } else { 1 } {
+            let joint = Joint::weld(ground, arm, world.bodies()).unwrap();
+            world.joints.push(joint);
+        }
+        let mesh = world.add_mesh(tetra(0.).0).unwrap();
+        for node in 0..3 {
+            let link = world.node_frame_link(mesh, node, arm, None).unwrap();
+            world.add_mesh_link(mesh, link).unwrap();
+        }
+        (world, mesh)
+    };
+    let (mut once, mesh) = build(false);
+    let (mut twice, _) = build(true);
+    let shaft = Shaft {
+        speed: 2.,
+        ..Shaft::default()
+    };
+    once.add_shaft(shaft).unwrap();
+    for _ in 0..50 {
+        once.step(1e-3).unwrap();
+        twice.step(1e-3).unwrap();
+    }
+    assert!((once.shaft(0).unwrap().angle - 0.1).abs() < 1e-12);
+    let mut largest = 0f64;
+    for node in 0..4 {
+        let x = |w: &System| w.mesh(mesh).unwrap().node(node).unwrap().0.to_vec();
+        for (a, b) in x(&once).iter().zip(x(&twice)) {
+            largest = largest.max((a - b).abs());
+        }
+    }
+    println!("redundant joints: {largest:e}");
+    assert!(largest < 1e-9, "{largest:e}");
+}
+
+#[test]
+fn rejected_calls_leave_the_system_with_meshes_unchanged() {
+    let mut world = System::new(Vec3::new(0., 0., -10.));
+    assert_eq!((world.mesh_count(), world.remove_all_meshes()), (0, 0));
+    assert!(!world.remove_mesh(0) && world.mesh(0).is_none());
+    let body = world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let first = world.add_mesh(tetra(0.).0).unwrap();
+    let second = world.add_mesh(tetra(2.).0).unwrap();
+    assert!(world.set_mesh_name(second, "net"));
+    assert_eq!(world.search_mesh("net"), Some(second));
+    assert_eq!(world.search_mesh("nets"), None);
+    let link = world.node_frame_link(first, 1, body, None).unwrap();
+    assert_eq!(world.add_mesh_link(first, link), Some(0));
+    // The same link again, missing ends, and a slope link on a node without a slope.
+    assert_eq!(world.add_mesh_link(first, link), None);
+    assert_eq!(world.add_mesh_link(7, link), None);
+    let frame = |node, body, w| Link::NodeFrame {
+        node,
+        body,
+        position: [0.; 3],
+        rotation: [w, 0., 0., 0.],
+    };
+    for bad in [frame(9, body, 1.), frame(2, 9, 1.), frame(2, body, 0.5)] {
+        assert_eq!(world.add_mesh_link(first, bad), None);
+    }
+    assert!(world.node_slope_frame_link(first, 1, body, None).is_none());
+    assert!(world.mate_fix_link(first, 1, body).is_none());
+    assert!(world
+        .node_frame_link(first, 1, body, Some(Vec3::new(f64::NAN, 0., 0.)))
+        .is_none());
+    assert_eq!(world.mesh_link_count(), 1);
+    // A linked mesh and a linked body stay.
+    assert!(!world.remove_mesh(first) && !world.remove_body(body));
+    assert!(world.checkpoint().is_none());
+
+    let state = |w: &System| {
+        let mesh = w.mesh(first).unwrap();
+        let nodes: Vec<_> = (0..4)
+            .map(|i| mesh.node(i).map(|(x, v)| (x.to_vec(), v.to_vec())))
+            .collect();
+        (nodes, w.bodies()[body].position, w.time(), mesh.time())
+    };
+    world.step(1e-3).unwrap();
+    let before = state(&world);
+    for dt in [0., -1., f64::NAN] {
+        assert_eq!(world.step(dt), Err(Error::InvalidStep));
+    }
+    for kind in [Type::Hht, Type::Newmark, Type::RungeKutta] {
+        world.set_timestepper_type(kind).unwrap();
+        assert_eq!(world.step(1e-3), Err(Error::InvalidEnvironment), "{kind:?}");
+    }
+    world
+        .set_timestepper_type(Type::EulerImplicitLinearized)
+        .unwrap();
+    // A node without mass that nothing holds makes the step singular.
+    let loose = world.mesh_mut(second).unwrap();
+    loose.add_node(&[9., 0., 0.], &[0.; 3], false).unwrap();
+    assert_eq!(world.step(1e-3), Err(Error::ConstraintFailure));
+    assert_eq!(world.step_failure(), Some(StepFailure::SingularSystem));
+    assert_eq!(state(&world), before);
+    assert!(world.remove_mesh(second));
+    assert_eq!((world.mesh_count(), world.mesh_ids()), (1, vec![first]));
+    assert_eq!(world.search_mesh("net"), None);
+    world.step(1e-3).unwrap();
+    assert_eq!(world.remove_all_meshes(), 1);
+    while world.mesh_count() < MAX_MESHES {
+        world.add_mesh(Mesh::new_mixed([0.; 3]).unwrap()).unwrap();
+    }
+    assert_eq!(world.add_mesh(Mesh::new_mixed([0.; 3]).unwrap()), None);
+}
+
+/// A box on the ground carries a mesh: at rest the contact force is the weight of the box and the mesh. The two solvers are
+/// those of Chrono. `Solver::Psor` and `Solver::BarzilaiBorwein` stop such a scene with [StepFailure::ContactNotConverged]
+/// after some hundred steps, as they do for a box that carries a body on a stiff bushing.
+#[test]
+fn a_contact_carries_the_weight_of_a_mesh() {
+    for solver in [Solver::ChronoPsor, Solver::PJacobi] {
+        let mut world = System::new(Vec3::new(0., 0., -10.));
+        assert!(world.set_nsc(Some(Nsc::default())));
+        world.joint_solver = solver;
+        let half = Vec3::new(5., 5., 0.5);
+        let mut ground = Body::cuboid(1., Vec3::new(0., 0., -1.), half).unwrap();
+        ground.fixed = true;
+        world.add_body(ground);
+        let half = Vec3::new(0.5, 0.5, 0.25);
+        let carrier = world.add_body(Body::cuboid(4., Vec3::new(0., 0., -0.25), half).unwrap());
+        let (mesh, mass) = tetra(0.);
+        let mesh = world.add_mesh(mesh).unwrap();
+        for node in 0..3 {
+            let link = world.node_frame_link(mesh, node, carrier, None).unwrap();
+            world.add_mesh_link(mesh, link).unwrap();
+        }
+        for i in 0..1500 {
+            let r = world.step(1e-3);
+            assert!(
+                r.is_ok(),
+                "{solver:?} step {i}: {r:?} {:?}",
+                world.step_failure()
+            );
+        }
+        let force = world.contact_load(carrier).unwrap().force.z;
+        let weight = 10. * (4. + mass);
+        println!("{solver:?}: contact {force}, weight {weight}");
+        // Measured: 1.2e-5 of the weight.
+        assert!((force - weight).abs() < 1e-4 * weight, "{solver:?} {force}");
+    }
+}

@@ -708,6 +708,8 @@ pub(crate) struct Projection {
     pub links: Vec<(usize, LinkReaction)>,
     pub stats: Option<SolveStats>,
     pub bb_trace: Option<crate::solver::BbContactTrace>,
+    /// The part of the finite element meshes in the solution.
+    pub block: Option<implicit::BlockSolution>,
 }
 
 /// [project_stiff] without stiff loads, for the contact tests.
@@ -1136,6 +1138,11 @@ pub(crate) fn project_stiff(
         }
         extra.append(previous, link_speed, &mut inv, &mut free, &mut constraints)?;
     }
+    let shaft_end = (free.len(), constraints.len());
+    let block = stiffness.and_then(|s| s.block.as_ref());
+    if let Some(block) = block {
+        block.append(&mut inv, &mut free, &mut constraints);
+    }
     let contact_start = constraints.len();
     let mut friction = Vec::new();
     let mut contact_bodies = Vec::new();
@@ -1177,7 +1184,21 @@ pub(crate) fn project_stiff(
     }
     // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. The solver of the world then
     // finds the impulses of the limits and contacts only.
-    let mut reduced = match stiffness {
+    let mut joined = match (stiffness, block) {
+        (Some(stiffness), Some(block)) => Some(
+            implicit::Joined::new(
+                stiffness,
+                block,
+                shaft_end.0,
+                (&inv, &mut free),
+                &constraints,
+                contact_start,
+            )
+            .ok_or(StepFailure::SingularSystem)?,
+        ),
+        _ => None,
+    };
+    let mut reduced = match stiffness.filter(|_| block.is_none()) {
         Some(stiffness) => Some(
             stiffness
                 .reduce(&inv, &mut free, &mut constraints, contact_start)
@@ -1185,15 +1206,16 @@ pub(crate) fn project_stiff(
         ),
         None => None,
     };
-    let (rows, first_contact) = match &mut reduced {
-        Some(reduced) => (&mut reduced.rows, reduced.scalar),
-        None => (&mut constraints, contact_start),
+    let (rows, first_contact) = match (&mut reduced, &mut joined) {
+        (_, Some(joined)) => (&mut joined.rows, joined.scalar),
+        (Some(reduced), None) => (&mut reduced.rows, reduced.scalar),
+        (None, None) => (&mut constraints, contact_start),
     };
     if stiffness.is_some() && solver == Solver::Apgd && !rows.is_empty() {
         // The line search of the accelerated descent needs a symmetric matrix. Chrono refuses this combination too.
         return Err(StepFailure::UnsupportedSolver);
     }
-    let (velocity, stats) = if rows.is_empty() {
+    let (mut velocity, stats) = if rows.is_empty() {
         (free, None)
     } else if solver == Solver::Apgd {
         let result = settings
@@ -1335,10 +1357,20 @@ pub(crate) fn project_stiff(
     if let Some(reduced) = reduced {
         reduced.finish(&mut constraints);
     }
+    if let Some(joined) = joined {
+        joined
+            .finish(&mut velocity, &mut constraints)
+            .ok_or(StepFailure::SingularSystem)?;
+        let impulses = constraints[shaft_end.1..contact_start].iter();
+        result.block = Some(implicit::BlockSolution {
+            unknowns: velocity[shaft_end.0..].to_vec(),
+            impulses: impulses.map(|c| c.lambda).collect(),
+        });
+    }
     if let Some(extra) = shafts {
         extra.finish(
-            &velocity[6 * bodies.len()..],
-            &constraints[start..contact_start],
+            &velocity[6 * bodies.len()..shaft_end.0],
+            &constraints[start..shaft_end.1],
             dt,
         )?;
     }

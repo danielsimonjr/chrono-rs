@@ -11,6 +11,9 @@ pub enum StepFailure {
     Coupling(usize),
     /// The contact between these bodies has no valid rows.
     Contact([usize; 2]),
+    /// This finite element mesh, by index, has no valid forces, matrices or links at its state, or no finite state at the
+    /// end of the step.
+    Mesh(usize),
     /// The system matrix with the implicit terms of the stiff loads is singular.
     SingularSystem,
     /// The selected solver needs a symmetric matrix, and stiff loads act beside limits or contacts.
@@ -33,6 +36,7 @@ impl std::fmt::Display for StepFailure {
             Self::Contact([a, b]) => {
                 write!(f, "the contact of bodies {a} and {b} has no valid rows")
             }
+            Self::Mesh(id) => write!(f, "finite element mesh {id} has no valid step"),
             Self::SingularSystem => {
                 f.write_str("the system matrix with the stiff loads is singular")
             }

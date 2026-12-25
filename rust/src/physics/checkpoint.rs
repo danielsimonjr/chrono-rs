@@ -2083,7 +2083,7 @@ impl System {
     /// The shafts of the system are saved with their links, constraints and last reactions.
     /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, markers or
     /// forces, with a custom load (its model is code, which no record holds), with a feeder (no record
-    /// holds it), or with a body whose sleep state or thresholds differ from the defaults.
+    /// holds it), with a finite element mesh, or with a body whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
         // with compiled quirks, nor the markers and forces.
@@ -2092,6 +2092,7 @@ impl System {
             || self.forces.iter().any(Option::is_some)
             || !self.custom_loads.is_empty()
             || !self.feeders.is_empty()
+            || self.mesh_count() != 0
             || self.sleeping
             || self
                 .bodies

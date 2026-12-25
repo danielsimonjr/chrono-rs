@@ -105,6 +105,7 @@ impl System {
             || self.wheels.iter().any(|wheel| wheel.spindle() == id)
             || self.scm.as_ref().is_some_and(|grid| grid.uses_body(id))
             || self.uses_body_in_shafts(id)
+            || self.uses_body_in_meshes(id)
     }
 
     /// ChSystem::RemoveLink for a joint. The joint becomes a mate without rows at the same index. Returns false without
