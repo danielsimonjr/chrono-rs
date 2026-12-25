@@ -20,8 +20,9 @@ fn reference(speed: f64) -> MovingFrame {
 
 #[test]
 fn sedan_ai_driver_and_shaft_brake_match_the_compiled_classes() {
-    let mut driver = AiDriver::sedan();
-    let (mut worst, mut rows) = (0_f64, [0; 3]);
+    let mut drivers = [AiDriver::sedan(), AiDriver::sedan()];
+    let driver = AiDriver::sedan();
+    let (mut worst, mut rows) = (0_f64, [0; 4]);
     for line in include_str!("models-sedan-driver.csv").lines() {
         let r: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         rows[r[0] as usize] += 1;
@@ -37,7 +38,9 @@ fn sedan_ai_driver_and_shaft_brake_match_the_compiled_classes() {
             }
             // The rear angle does not enter.
             1 => near(driver.steering_for(r[1]).unwrap(), r[3]),
-            _ => {
+            // Kind 3 is a second driver, whose throttle passes its threshold of 0.2 from both sides.
+            kind => {
+                let driver = &mut drivers[kind as usize - 2];
                 let steering = driver.steering_for(r[3]).unwrap();
                 driver
                     .synchronize(r[1], r[2], r[3], r[4], |_, _| steering)
@@ -49,7 +52,7 @@ fn sedan_ai_driver_and_shaft_brake_match_the_compiled_classes() {
             }
         }
     }
-    assert_eq!(rows, [1, 16, 40]);
+    assert_eq!(rows, [1, 16, 40, 4]);
     println!("driver {worst:e}");
 }
 

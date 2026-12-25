@@ -5,7 +5,9 @@
 #   1, front and rear wheel angle (rad), CalculateSteering;
 #   2, time (s), longitudinal acceleration (m/s2), front and rear angle, step (s), forward speed of the vehicle (m/s), then
 #     steering, throttle and braking after Synchronize and Advance of one driver on a Sedan_Vehicle whose chassis gets the
-#     speed (no dynamics step). The last target speeds are below the speed, so the driver brakes.
+#     speed (no dynamics step). The last target speeds are below the speed, so the driver brakes;
+#   3, the values of 2 for a second driver with the target speed 0: it brakes after a throttle above and after one below
+#     its threshold.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
@@ -54,6 +56,17 @@ int main(int, char** argv) {
         const auto in = driver.GetInputs();
         std::fprintf(f, "2,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", t, acc, front, rear, step, speed,
                      in.m_steering, in.m_throttle, in.m_braking);
+    }
+    sedan::Sedan_AIDriver second(vehicle);
+    int i = 0;
+    for (double v : {-0.3125, 0.01, -0.1875, 0.01}) {
+        const double step = 0.05, t = ++i * step;
+        vehicle.GetChassisBody()->SetPosDt(ChVector3d(v, 0, 0));
+        vehicle.GetSystem()->Update(t, UpdateFlags::UPDATE_ALL);
+        second.ChAIDriver::Synchronize(t, 0, 0, 0);
+        second.Advance(step);
+        const auto in = second.GetInputs();
+        std::fprintf(f, "3,%.17g,0,0,0,%.17g,%.17g,%.17g,%.17g,%.17g\n", t, step, v, in.m_steering, in.m_throttle, in.m_braking);
     }
     return std::fclose(f);
 }
