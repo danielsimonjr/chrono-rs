@@ -33131,6 +33131,20 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
     };
 }
 
+// The collision cylinder that Generic_Wheel::Construct adds to the spindle for the rim of a Wheel JSON:
+// { radius, height, position, rotation } in spindle axes, with the axis Z of the cylinder along the spindle axis Y. The
+// cylinder is at the wheel offset (m, mirrored for the right side); compiledQuirks puts the offset on the Z axis, as the
+// compiled class does.
+export async function wheelRimCollision(source, wheelJSON, { side = "left", offset = 0, compiledQuirks = false } = {}) {
+    check(typeof wheelJSON === "string" && wheelJSON.length > 0 && (side === "left" || side === "right") &&
+        Number.isFinite(offset) && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, wheelJSON);
+    const size = wasm.wheel_rim_collision(side === "right" ? 1 : 0, offset, compiledQuirks);
+    check(size === 9);
+    const v = Array.from(geometryResult(wasm, size));
+    return { radius: v[0], height: v[1], position: v.slice(2, 5), rotation: v.slice(5) };
+}
+
 // The Gnuplot script of WritePlots for a FialaTire, TMeasyTire or TMsimpleTire JSON. ChTMeasyTire writes an empty
 // file and ChTMsimpleTire a script with an open quote; compiledQuirks returns those.
 export async function tirePlotScript(source, json, { title = "", name = "", compiledQuirks = false } = {}) {
