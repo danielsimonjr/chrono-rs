@@ -44,7 +44,8 @@
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
 //! order over the same sorted neighbor lists, so a step agrees to rounding: the still granular
 //! block and the wheel agree bit for bit natively and the held sphere to 8.7e-18; the libm
-//! functions of Wasm leave up to 7e-13 in the other cases, and case 16 reaches 7.3e-13 natively too.
+//! functions of Wasm leave up to 2.0e-12 in the other cases (case 28), and case 16 reaches 7.3e-13
+//! natively too. The pressures of the fluid with FEA meshes have a wider bound in sph_run.mjs.
 //! Counts are exact. Every row is checked: the case rows, the body shapes and the prescribed
 //! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
 use chrono_rs::{
