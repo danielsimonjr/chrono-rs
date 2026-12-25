@@ -223,11 +223,12 @@ pub extern "C" fn vehicle_model_feda_pac02_json(pressure: f64) -> i32 {
 /// map, 2 simple), `transmission` (0 automatic shafts, 1 automatic simple
 /// map, 2 automatic simple CVT, 3 manual shafts), `tire` (0 rigid, 1 rigid
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
-/// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `position` (x, y,
-/// z m), `operation` (0 road, 1 soil, 2 sand), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (four
-/// rad/s), `drag` (cd, area m², air density kg/m³) and `brakeLocking` (0,
-/// 1); lists are comma-separated. DATA receives the values of
-/// `wheeled_sync_add`. Returns their number, or 0 with the system unchanged
+/// lumped, 9 Reissner), `operation` (0 road, 1 soil, 2 sand), `pressure`
+/// (Pa), `tireStep` (s), `position` (x, y, z m), `rotation` (unit
+/// quaternion), `speed` (m/s), `wheelSpeeds` (four rad/s), `drag` (cd, area
+/// m², air density kg/m³) and `brakeLocking` (0, 1); lists are
+/// comma-separated. DATA receives the values of `wheeled_sync_add`. Returns
+/// their number, or 0 with the system unchanged
 /// for an unknown name or option, a value that the setter refuses, an option
 /// that the port does not build yet or while the bodies of an installed
 /// vehicle are in the world.

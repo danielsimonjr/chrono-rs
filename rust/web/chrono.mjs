@@ -15190,7 +15190,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
         // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
         // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, FL FR RL RR), aerodynamicDrag [cd, area m^2, air
-        // density kg/m^3], brakeLocking and operation ("road", "soil", "sand": the tire inflation of mrole). The tires are fitted; options that the port does not build yet throw.
+        // density kg/m^3], brakeLocking and operation ("road", "soil", "sand": the tire inflation of mrole). The tires
+        // are fitted; options that the port does not build yet throw.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function");
             const fields = wrapperFields(name, options);
@@ -38899,15 +38900,6 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
     };
 }
 
-// Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
-// tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
-// Marder track parts, track assemblies and vehicles, whose "Input File" keys
-// name other descriptions for the parts of trackAssembly and trackedVehicle),
-// read from the compiled C++ classes, in the JSON schema of their template. classes()
-// lists { vehicle, name }; json(name) returns the text for addChassis, addWheel,
-// fitTMeasy, addHandlingWheel, addRigidWheel or createPowertrain; tir(file)
-// returns the TIR file that a Pac02 description names. Unknown names throw a
-// RangeError.
 // The codes of the options of addVehicleModel and vehicleModelParts, in the order of rust/src/wasm/vehicle_models.rs.
 const WRAPPER_CHOICES = {
     contactMethod: ["contact", ["nsc", "smc"]],
@@ -38947,6 +38939,16 @@ function wrapperFields(name, options) {
     }
     return fields;
 }
+
+// Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
+// tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
+// Marder track parts, track assemblies and vehicles, whose "Input File" keys
+// name other descriptions for the parts of trackAssembly and trackedVehicle),
+// read from the compiled C++ classes, in the JSON schema of their template. classes()
+// lists { vehicle, name }; json(name) returns the text for addChassis, addWheel,
+// fitTMeasy, addHandlingWheel, addRigidWheel or createPowertrain; tir(file)
+// returns the TIR file that a Pac02 description names. Unknown names throw a
+// RangeError.
 export async function createVehicleModels(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.vehicle_model_get === "function");
@@ -39094,9 +39096,6 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
         },
         tir(file) { return get(2, file); },
-        // The description of a rigid tire class constructed with use_mesh: its "Contact Mesh" names the mesh. With
-        // json(name) it feeds tireVisualization, which gives GetVisualizationWidth and the shapes of
-        // AddVisualizationAssets and RemoveVisualizationAssets.
         // The classes that the wrapper `name` of addVehicleModel builds with its options, without an installation:
         // vehicle, engine and transmission (null without the type), tire, maxTireSpeed (m/s, mrole::GetMaxTireSpeed;
         // null for the other wrappers) and the options in force, those of the wrapper's constructor where none is
@@ -39124,6 +39123,9 @@ export async function createVehicleModels(source) {
                 },
             };
         },
+        // The description of a rigid tire class constructed with use_mesh: its "Contact Mesh" names the mesh. With
+        // json(name) it feeds tireVisualization, which gives GetVisualizationWidth and the shapes of
+        // AddVisualizationAssets and RemoveVisualizationAssets.
         meshTireJson(name) {
             check(typeof wasm.vehicle_model_mesh_tire === "function");
             check(typeof name === "string" && name.length > 0 && name.length <= 1024);
