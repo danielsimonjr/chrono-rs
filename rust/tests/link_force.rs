@@ -278,3 +278,34 @@ fn getters_read_back_the_settings_of_each_configuration() {
     assert!(copy.set_spring_coefficient(5.));
     assert_eq!(f.spring_coefficient(), 10.);
 }
+
+#[test]
+fn the_flat_record_of_each_modulation_keeps_the_order_of_its_parameters() {
+    // `Modulation::pack` is the record of the getters; `Modulation::unpack` reads it back.
+    let sine = Modulation::Sine {
+        amplitude: 1.,
+        frequency_hz: 2.,
+        phase: 3.,
+        shift: 4.,
+    };
+    let step = Modulation::SineStep {
+        start: 1.,
+        end: 2.,
+        from: 3.,
+        to: 4.,
+    };
+    let ramp = Modulation::Ramp {
+        intercept: 1.,
+        slope: 2.,
+    };
+    for (law, record) in [
+        (Modulation::Constant(1.), [0., 1., 0., 0., 0.]),
+        (ramp, [1., 1., 2., 0., 0.]),
+        (sine, [2., 1., 2., 3., 4.]),
+        (step, [3., 1., 2., 3., 4.]),
+    ] {
+        assert_eq!(law.pack(), record);
+        let [kind, a, b, c, d] = record;
+        assert_eq!(Modulation::unpack(kind, [a, b, c, d]), Some(law));
+    }
+}
