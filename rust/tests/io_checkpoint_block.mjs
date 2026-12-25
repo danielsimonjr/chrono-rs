@@ -85,6 +85,7 @@ const cases = {
     "unread-in-indexed": async () => (await reader("5 1 2 2 0.5 0.25")).readIndexedBlocks(4, (_, b) => b.read()),
     "unread": async () => { const x = await reader("2 1 2"); x.read(); x.checkAtEnd(); },
     "matrix-dimensions": async () => (await reader("4 1 2 0.5 0.25")).readMatrix(2, 2),
+    "vector-dimensions": async () => (await reader("4 1 2 0.5 0.25")).readMatrix(undefined, 1),
     "number-overflow": () => createCheckpointReader(module, "1 1e400", { compiledQuirks: true }),
     "number-underflow": () => createCheckpointReader(module, "1 -0.1e-400", { compiledQuirks: true }),
     "truncated": () => reader("3 1 2"),
@@ -112,6 +113,10 @@ for (const bad of ["x", "2 1 nope", "1 xabc", "1 xzz", "-1", "1 x+f", "1 1.5abc"
     await assert.rejects(reader(bad), /Malformed checkpoint data block/, bad);
 }
 assert.equal((await reader("")).isAtEnd(), true);
+const row = await reader("4 1 2 0.5 0.25");
+assert.throws(() => row.readMatrix(2), /matrix dimensions do not match/);
+assert.throws(() => row.readMatrix(1.5), RangeError);
+assert.deepEqual(row.readMatrix(1), { rows: 1, cols: 2, data: [0.5, 0.25] });
 await assert.rejects(reader(`${(1 << 20) + 1} 1`));
 await assert.rejects(createCheckpointReader(module, " ".repeat((32 << 20) + 1)), RangeError);
 await assert.rejects(createCheckpointReader(module, 7), RangeError);

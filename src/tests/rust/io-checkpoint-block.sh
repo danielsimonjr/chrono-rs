@@ -208,6 +208,12 @@ int main(int argc, char** argv) {
         ChMatrixNM<double, 2, 2> fixed;
         t.Read(fixed);
     });
+    // A vector has one column at compile time and any number of rows.
+    Error("vector-dimensions", [&]() {
+        auto t = ChCheckpointASCII::ParseBlock("4 1 2 0.5 0.25");
+        ChVectorDynamic<> v;
+        t.Read(v);
+    });
     Error("number-overflow", [&]() { ChCheckpointASCII::ParseBlock("1 1e400"); });
     Error("number-underflow", [&]() { ChCheckpointASCII::ParseBlock("1 -0.1e-400"); });
     Error("truncated", [&]() { ChCheckpointASCII::ParseBlock("3 1 2"); });

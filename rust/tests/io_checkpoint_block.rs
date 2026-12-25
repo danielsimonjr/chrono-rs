@@ -111,7 +111,7 @@ fn reader_values_equal_cpp() {
     let (e, f) = (r.read_values().unwrap(), r.read_values().unwrap());
     out.extend([e.len().to_string(), f.len().to_string()]);
     out.extend(f.iter().map(|&x| g(x)));
-    let (rows, cols, m) = r.read_matrix(None).unwrap();
+    let (rows, cols, m) = r.read_matrix(None, None).unwrap();
     out.extend([rows.to_string(), cols.to_string()]);
     out.extend(m.iter().map(|&x| g(x)));
     out.push(hex(&r.read_bytes().unwrap()));
@@ -141,7 +141,7 @@ fn message(result: Result<(), CheckpointError>) -> String {
 fn failures_give_the_cpp_messages() {
     let parse = |text: &str| CheckpointReader::parse(text, false).unwrap();
     type Case<'a> = Box<dyn Fn() -> Result<(), CheckpointError> + 'a>;
-    let cases: [(&str, Case<'_>); 12] = [
+    let cases: [(&str, Case<'_>); 13] = [
         (
             "number-from-bytes",
             Box::new(|| parse("1 xab").read().map(drop)),
@@ -178,7 +178,15 @@ fn failures_give_the_cpp_messages() {
         ),
         (
             "matrix-dimensions",
-            Box::new(|| parse("4 1 2 0.5 0.25").read_matrix(Some((2, 2))).map(drop)),
+            Box::new(|| {
+                parse("4 1 2 0.5 0.25")
+                    .read_matrix(Some(2), Some(2))
+                    .map(drop)
+            }),
+        ),
+        (
+            "vector-dimensions",
+            Box::new(|| parse("4 1 2 0.5 0.25").read_matrix(None, Some(1)).map(drop)),
         ),
         (
             "number-overflow",
@@ -258,6 +266,11 @@ fn rejections_leave_the_state_unchanged() {
     assert_eq!(r.read(), Ok(f64::NEG_INFINITY));
     assert!(r.read().unwrap().is_nan());
     assert_eq!(r.read_values(), Ok(vec![]));
+    // A row vector is not a column vector, and the reader stays where it was.
+    let mut r = CheckpointReader::parse("4 1 2 0.5 0.25", false).unwrap();
+    assert!(r.read_matrix(Some(2), None).is_err());
+    assert_eq!(r.position(), 0);
+    assert_eq!(r.read_matrix(Some(1), None), Ok((1, 2, vec![0.5, 0.25])));
     assert!(CheckpointReader::parse(&format!("{} 1", MAX_ENTRIES + 1), false).is_err());
     let long = " ".repeat(MAX_TEXT + 1);
     assert_eq!(

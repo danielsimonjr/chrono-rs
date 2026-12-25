@@ -356,12 +356,17 @@ impl CheckpointReader {
         Ok(values[1..].to_vec())
     }
 
-    /// `Read(Eigen::PlainObjectBase&)`: rows, columns and the column-major elements. A fixed
-    /// size, given as `Some(rows, cols)`, must equal the stored dimensions.
-    pub fn read_matrix(&mut self, fixed: Option<(usize, usize)>) -> Read<(usize, usize, Vec<f64>)> {
+    /// `Read(Eigen::PlainObjectBase&)`: rows, columns and the column-major elements. A dimension
+    /// that is fixed at compile time in C++, such as the one column of a ChVectorDynamic, is
+    /// given as `Some` and must equal the stored one.
+    pub fn read_matrix(
+        &mut self,
+        fixed_rows: Option<usize>,
+        fixed_cols: Option<usize>,
+    ) -> Read<(usize, usize, Vec<f64>)> {
         let head = self.peek(2)?;
         let (rows, cols) = (Self::count(head[0])?, Self::count(head[1])?);
-        if fixed.is_some_and(|f| f != (rows, cols)) {
+        if fixed_rows.is_some_and(|f| f != rows) || fixed_cols.is_some_and(|f| f != cols) {
             return Err(CheckpointError::fail("matrix dimensions do not match"));
         }
         let n = rows

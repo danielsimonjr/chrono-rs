@@ -25543,12 +25543,14 @@ export async function createCheckpointReader(source, text, { compiledQuirks = fa
         readVector() { return Array.from(read(2)); },
         readQuaternion() { return Array.from(read(3)); },
         readValues() { return Array.from(read(4)); },
-        // { rows, cols, data } in column-major order; with rows and cols given, a matrix of
-        // other dimensions fails.
+        // { rows, cols, data } in column-major order. A matrix whose dimension differs from a
+        // given rows or cols fails; readMatrix(undefined, 1) reads a ChVectorDynamic.
         readMatrix(rows, cols) {
-            const fixed = rows !== undefined || cols !== undefined;
-            if (fixed) check([rows, cols].every(k => Number.isInteger(k) && k >= 0 && k <= 0x7fffffff));
-            const m = read(5, fixed ? rows : -1, fixed ? cols : -1);
+            const fixed = [rows, cols].map(k => {
+                check(k === undefined || (Number.isInteger(k) && k >= 0 && k <= 0x7fffffff));
+                return k ?? -1;
+            });
+            const m = read(5, ...fixed);
             return { rows: m[0], cols: m[1], data: Array.from(m.subarray(2)) };
         },
         readBytes() { return bytesOf(ok(wasm.ckpt_reader_bytes())); },

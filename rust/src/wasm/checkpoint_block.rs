@@ -148,8 +148,8 @@ pub extern "C" fn ckpt_reader_open(compiled_quirks: bool) -> i32 {
 }
 
 /// A read into the number buffer: kind 0 `Read(double&)`, 1 an integral number, 2 a vector,
-/// 3 a quaternion, 4 a vector of numbers, 5 a matrix as [rows, cols, elements], fixed to
-/// `rows` by `cols` when both are 0 or more, 6 the block count of `ReadIndexedBlocks` and 7
+/// 3 a quaternion, 4 a vector of numbers, 5 a matrix as [rows, cols, elements], with
+/// `rows` and `cols` fixed where they are 0 or more, 6 the block count of `ReadIndexedBlocks` and 7
 /// the index of its next block, below `rows` objects. Returns the count of numbers written, or -1 with
 /// the reader unchanged.
 #[no_mangle]
@@ -161,8 +161,8 @@ pub extern "C" fn ckpt_reader_read(kind: u32, rows: i32, cols: i32) -> i32 {
         3 => r.read_quat().map(|q| vec![q.w, q.x, q.y, q.z]),
         4 => r.read_values(),
         5 => {
-            let fixed = (rows >= 0 && cols >= 0).then_some((rows as usize, cols as usize));
-            r.read_matrix(fixed)
+            let fixed = |n: i32| usize::try_from(n).ok();
+            r.read_matrix(fixed(rows), fixed(cols))
                 .map(|(m, n, v)| [&[m as f64, n as f64][..], &v].concat())
         }
         6 => r.read_block_count().map(|n| vec![n as f64]),
