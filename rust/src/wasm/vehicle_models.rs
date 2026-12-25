@@ -747,7 +747,8 @@ pub(super) fn read_tracked(
                 let &[length, width] = numbers.as_slice() else {
                     return None;
                 };
-                let whole = |x: f64| (x.fract() == 0. && x >= 1. && x <= 1e3).then_some(x as usize);
+                let whole =
+                    |x: f64| (x.fract() == 0. && (1. ..=1e3).contains(&x)).then_some(x as usize);
                 model.set_ancf_num_elements(whole(length)?, whole(width)?)
             }
             "ancfCurvature" => model.set_ancf_curvature_constraints(flag()?),

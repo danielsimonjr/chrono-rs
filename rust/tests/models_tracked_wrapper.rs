@@ -449,10 +449,10 @@ fn ancf_belts_are_refused_without_their_track() {
     let m = ancf_case(0);
     assert_eq!(m.parts().unwrap().vehicle, "M113_Vehicle_BandANCF");
     assert_eq!(m.ancf_belt(2).err(), Some(TrackedModelError::Invalid));
-    let mut bare = m;
+    let mut bare = m.clone();
     bare.create_track(false);
     assert_eq!(bare.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
-    let mut bushing = m;
+    let mut bushing = m.clone();
     assert!(bushing.set_track_shoe_type(TrackShoeType::BandBushing));
     assert_eq!(bushing.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
     let marder = TrackedModel::new("Marder").unwrap();
@@ -481,7 +481,7 @@ fn defaults_follow_the_constructors() {
 fn refused_options_leave_the_model_unchanged() {
     // The Marder wrapper has no M113 setters.
     let mut marder = TrackedModel::new("Marder").unwrap();
-    let before = marder;
+    let before = marder.clone();
     assert!(!marder.set_track_shoe_type(TrackShoeType::DoublePin));
     assert!(!marder.set_driveline_type(DrivelineTypeTv::Bds));
     assert!(!marder.set_track_bushings(true));
@@ -490,7 +490,7 @@ fn refused_options_leave_the_model_unchanged() {
     assert_eq!(marder, before);
     // Invalid values.
     let mut m = TrackedModel::new("M113").unwrap();
-    let before = m;
+    let before = m.clone();
     assert!(!m.set_init_fwd_vel(f64::NAN));
     assert!(!m.set_init_position(Frame::new(Vec3::ZERO, Quat::new(f64::NAN, 0., 0., 0.))));
     assert!(!m.set_init_position(Frame::new(Vec3::new(f64::INFINITY, 0., 0.), Quat::IDENTITY)));

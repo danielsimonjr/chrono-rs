@@ -606,7 +606,7 @@ fn refused_calls_change_nothing() {
         [Vec3::X, Vec3::new(0., 2., 0.)],
         [Vec3::new(f64::NAN, 0., 0.), Vec3::Y],
     ] {
-        for m in [m, model(3)] {
+        for m in [m.clone(), model(3)] {
             assert!(TrackedDrive::install_along(
                 &m,
                 &mut run.world,
