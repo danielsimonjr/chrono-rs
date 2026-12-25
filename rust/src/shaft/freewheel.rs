@@ -80,7 +80,8 @@ impl Link {
             violation: if jamming {
                 0.
             } else {
-                dir * (dir * gap).min(0.)
+                // Adding zero gives +0 for a free backward wheel, as std::max does.
+                dir * (dir * gap).min(0.) + 0.
             },
             teeth_vane: teeth_vane + 0.,
             engaged: false,
@@ -252,6 +253,20 @@ mod tests {
             assert_eq!(default.freewheel_state(&shafts), Some((0.3 * dir, 0.)));
             let (record, gap) = compiled.freewheel_state(&shafts).unwrap();
             assert!(record == 0.3 * dir && (gap - 0.1 * dir).abs() < 1e-15);
+        }
+    }
+
+    // std::min and std::max of the compiled GetConstraintViolation give +0 for a wheel that runs free.
+    #[test]
+    fn a_free_wheel_has_a_violation_of_plus_zero() {
+        for dir in [1., -1.] {
+            let shafts = [0.03 * dir, 0.].map(|angle| Shaft {
+                angle,
+                ..Shaft::default()
+            });
+            let wheel = Link::freewheel(0, 1, dir > 0., 0.1, 0., &shafts).unwrap();
+            let violation = wheel.freewheel_query(&shafts).unwrap().violation;
+            assert_eq!(violation.to_bits(), 0f64.to_bits());
         }
     }
 
