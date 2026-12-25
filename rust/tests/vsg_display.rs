@@ -408,7 +408,10 @@ fn symbols_show_a_system() {
     // World, body, COM, two link frames, COM symbol, link load and two contacts.
     assert_eq!(view(&scene), 9);
     // RenderCOGFrames: the COM frame is the third kind and shows through its body.
-    assert!(matches!(symbols::FrameKind::ALL[2], symbols::FrameKind::Com));
+    assert!(matches!(
+        symbols::FrameKind::ALL[2],
+        symbols::FrameKind::Com
+    ));
     assert!(symbols::FrameKind::Com.overlay());
 
     let normal = turned.rotation.rotate(Vec3::X);
