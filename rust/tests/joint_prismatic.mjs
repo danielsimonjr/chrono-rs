@@ -86,7 +86,7 @@ assert.equal(row, rows.length);
     world.setVelocity(slider, [1, 2, 3]);
     world.setAngularVelocity(slider, [4, 5, 6]);
     for (let step = 0; step < 100; step++) world.step(0.001);
-    const state = world.body(slider);
+    const state = world.state(slider);
     close(state.velocity, [0, 0, 3], 1e-9);
     close(state.angularVelocity, [4, 0, 0], 1e-9);
     close(state.position, [0, 0, 0.3], 1e-9);
