@@ -9,7 +9,7 @@ use crate::{
     color::{Color, Colormap},
     math::{Frame, Quat, Vec3},
 };
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 /// Color of a value between 0 and 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -580,46 +580,31 @@ impl FlexibleBody {
 }
 
 impl BeamData {
-    /// `ChFfrfBeamRecovery::Recover`: force and moment at both ends in their section axes, from
-    /// the displacement and the rotation vector of the end nodes in body axes.
+    /// `ChFfrfBeamRecovery::Recover` ([crate::ffrf::reduction::BeamRecovery::recover]): force and moment at both
+    /// ends in their section axes, from the displacement and the rotation vector of the end nodes in body axes.
     fn end_loads(&self, ends: [[Vec3; 2]; 2]) -> Option<[[f64; 6]; 2]> {
-        let local = ends.map(|e| {
-            let [u, t] = e.map(|v| self.rotation.conjugate().rotate(v));
-            [u.x, u.y, u.z, t.x, t.y, t.z]
-        });
-        let gradient = |i: usize| -> f64 {
-            let row = &self.stiffness[12 * i..12 * (i + 1)];
-            row.iter()
-                .zip(local.as_flattened())
-                .map(|(a, b)| a * b)
-                .sum()
-        };
-        let mut loads = [[0.; 6]; 2];
-        for (i, load) in loads.iter_mut().enumerate() {
-            let theta = ends[i][1];
-            let angle = theta.norm();
-            if angle > PI - 1e-6 {
-                return None;
-            }
-            let part = |k: usize| {
-                let v = Vec3::new(gradient(k), gradient(k + 1), gradient(k + 2));
-                self.rotation.rotate(v)
-            };
-            let (force, moment) = (part(6 * i), part(6 * i + 3));
-            let elastic = Quat::from_rotation_vector(theta)?;
-            let force = elastic.conjugate().rotate(force);
-            // The inverse left Jacobian of the rotation vector.
-            let a = if angle < 1e-3 {
-                1. / 12. + angle * angle / 720.
-            } else {
-                (1. - 0.5 * angle / (0.5 * angle).tan()) / (angle * angle)
-            };
-            let cross = theta.cross(moment);
-            let moment = moment - 0.5 * cross + a * theta.cross(cross);
-            let [f, m] = [force, moment].map(|v| self.rotation.conjugate().rotate(v));
-            *load = [f.x, f.y, f.z, m.x, m.y, m.z];
+        let mut stiffness = [[0.; 12]; 12];
+        if self.stiffness.len() != 144 {
+            return None;
         }
-        Some(loads)
+        stiffness
+            .as_flattened_mut()
+            .copy_from_slice(&self.stiffness);
+        let recovery = crate::ffrf::reduction::BeamRecovery {
+            element_index: 0,
+            node_a: self.nodes[0] as u32,
+            node_b: self.nodes[1] as u32,
+            reference_rotation: self.rotation,
+            stiffness,
+            section_shape: Vec::new(),
+        };
+        let parts = ends.map(|e| e.map(|v| [v.x, v.y, v.z]));
+        let u: &[f64; 12] = parts.as_flattened().as_flattened().try_into().ok()?;
+        let r = recovery.recover(&Frame::IDENTITY, u).ok()?;
+        Some([r.end_a, r.end_b].map(|w| {
+            let (f, m) = (w.force, w.torque);
+            [f.x, f.y, f.z, m.x, m.y, m.z]
+        }))
     }
 }
 

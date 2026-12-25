@@ -32617,6 +32617,353 @@ export async function ffrfRotationMaps(source, theta) {
     return { a: d[0], b: d[1], skew: d.slice(2, 11), inverseLeft: d.slice(11, 20) };
 }
 
+// ffrf_surface::SurfaceBuilder of ChFfrfSurface.h: the outer triangles of solid faces. positions: [x, y, z] arrays;
+// faces: { nodes: [4 indices], numNodes: 3 | 4, center: [x, y, z] } (AddSolidFace) or tetrahedra: [4 indices]
+// arrays (AddTetrahedron), not both. Returns the triangles as [i, j, k] arrays, counterclockwise seen from outside.
+export async function ffrfSurface(source, { positions, faces, tetrahedra }) {
+    check(Array.isArray(positions) && positions.length <= 1 << 18 && (faces === undefined) !== (tetrahedra === undefined));
+    const items = faces ?? tetrahedra;
+    check(Array.isArray(items) && items.length <= 1 << 18);
+    const values = [];
+    for (const p of positions) {
+        check(p?.length === 3);
+        values.push(...p);
+    }
+    for (const item of items) {
+        if (faces) {
+            check(item?.nodes?.length === 4 && item.center?.length === 3);
+            values.push(...item.nodes, item.numNodes, ...item.center);
+        } else {
+            check(item?.length === 4);
+            values.push(...item);
+        }
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, values);
+    const size = wasm.ffrf_surface(positions.length, faces ? 0 : 1, items.length);
+    check(size > 0);
+    const d = geometryResult(wasm, size);
+    return Array.from({ length: d[0] }, (_, t) => [d[1 + 3 * t], d[2 + 3 * t], d[3 + 3 * t]]);
+}
+
+// ffrf_tolerances::ScaleOperator of ChFfrfTolerances.h: each entry [row, column, value] of a sparse operator times
+// inverseScale[row] * inverseScale[column]. Returns the scaled values in entry order.
+export async function ffrfScaleOperator(source, entries, inverseScale) {
+    check(Array.isArray(entries) && entries.length > 0 && entries.length <= 1 << 18 && entries.every(e => e?.length === 3) &&
+        Array.isArray(inverseScale) && inverseScale.length > 0 && inverseScale.length <= 1 << 18);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, entries.flat(), inverseScale);
+    const size = wasm.ffrf_scale_operator(inverseScale.length, entries.length);
+    check(size === entries.length);
+    return Array.from(geometryResult(wasm, size));
+}
+
+// ffrf_tolerances::MeasuredLimit of ChFfrfTolerances.h: the diagnostic text " (measured, limit limit)" of a failed
+// tolerance check, both values in std::scientific notation with six digits.
+export async function ffrfMeasuredLimit(source, measured, limit) {
+    check(Number.isFinite(measured) && Number.isFinite(limit));
+    const wasm = await instantiate(source);
+    return readText(wasm, wasm.ffrf_measured_limit(measured, limit));
+}
+
+// ChFfrfReduction::BuildFromMatrices of ChFfrfReduction.h: Craig-Bampton reduction of a displacement-only model.
+// positions: [x, y, z] absolute node positions (N); mass and stiffness: { size: 3N, entries: [[row, col, value], ...] }
+// (repeated entries add); boundary: node indices to retain (at least 3); tetrahedra: { nodes: [4], youngModulus,
+// poissonRatio } for stress recovery and the surface. Matrices of the result are flat and row-major. Throws with the
+// C++ message for a rejected model. Up to 512 FE coordinates, 256 internal and 85 reduced coordinates.
+export async function createFfrfReduction(source, { positions, mass, stiffness, boundary, numModes = 0, gravityShapes = true,
+    tetrahedra = [] }) {
+    check(Array.isArray(positions) && positions.length <= 170 && Array.isArray(boundary) && boundary.length <= positions.length &&
+        Number.isInteger(numModes) && numModes >= 0 && numModes <= 256 && Array.isArray(tetrahedra) && tetrahedra.length <= 1 << 16);
+    const size = mass?.size;
+    check(Number.isInteger(size) && size === stiffness?.size && size <= 512);
+    for (const m of [mass, stiffness]) check(Array.isArray(m.entries) && m.entries.length <= 512 * 512 && m.entries.every(e => e?.length === 3));
+    for (const p of positions) check(p?.length === 3);
+    for (const t of tetrahedra) check(t?.nodes?.length === 4);
+    const wasm = await instantiate(source);
+    const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
+    writeVectors(wasm, wasm.mesh_values, positions.flat(), mass.entries.flat(), stiffness.entries.flat(), boundary,
+        tetrahedra.flatMap(t => [...t.nodes, t.youngModulus, t.poissonRatio]));
+    const nq = wasm.ffrf_reduction_build(positions.length, size, mass.entries.length, stiffness.entries.length, boundary.length,
+        tetrahedra.length, numModes, gravityShapes ? 1 : 0);
+    if (nq === 0) fail();
+    return ffrfReductionResult(wasm);
+}
+
+// ChFfrfReductionResult::ReadFile of ChFfrfReduction.h (ChFfrfComponentFile.cpp): the reduction result held by a
+// component document. name: the file name the messages quote; text: the document (a string or a Uint8Array, at most
+// 4 MiB). Returns the same result object as createFfrfReduction (without the full mass and stiffness, which the
+// document does not store); throws with the C++ message for a malformed document.
+export async function readFfrfComponent(source, { name = "component.json", text }) {
+    const bytes = [name, text].map(b => typeof b === "string" ? new TextEncoder().encode(b) : b);
+    check(bytes.every(b => b instanceof Uint8Array) && bytes[0].length <= 4096 && bytes[1].length <= 4 << 20);
+    const wasm = await instantiate(source);
+    const joined = new Uint8Array(bytes[0].length + bytes[1].length);
+    joined.set(bytes[0]);
+    joined.set(bytes[1], bytes[0].length);
+    writeBytes(wasm, joined);
+    if (wasm.ffrf_component_read(bytes[0].length, bytes[1].length) === 0) throw new Error(readText(wasm, wasm.ffrf_reduction_error()));
+    return ffrfReductionResult(wasm);
+}
+
+// ChFfrfBody of ChFfrfBody.h with ChFfrfHistoryWriter: the floating-frame body of the reduced model held by a
+// component document (name, text as for readFfrfComponent) in a system with the given gravity. step(dt) advances it
+// with EULER_IMPLICIT_LINEARIZED, as DoStepDynamics does with a direct solver. Frames are { position, rotation: wxyz };
+// the state is { time, x, v, a, reactions } in the order of the C++ state vector. Throws with the C++ message.
+export async function createFfrfBody(source, { name = "component.json", text, gravity = [0, 0, 0] }) {
+    const bytes = [name, text].map(b => typeof b === "string" ? new TextEncoder().encode(b) : b);
+    check(bytes.every(b => b instanceof Uint8Array) && bytes[0].length <= 4096 && bytes[1].length <= 4 << 20 && gravity?.length === 3);
+    const wasm = await instantiate(source);
+    const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
+    const joined = new Uint8Array(bytes[0].length + bytes[1].length);
+    joined.set(bytes[0]);
+    joined.set(bytes[1], bytes[0].length);
+    writeBytes(wasm, joined);
+    if (wasm.ffrf_component_read(bytes[0].length, bytes[1].length) === 0 || wasm.ffrf_body_create() === 0 || !wasm.ffrf_body_gravity(...gravity)) fail();
+    const field = (index, stiffness = false) => {
+        const count = wasm.ffrf_body_get(index, stiffness);
+        if (count === 0 && wasm.ffrf_reduction_error() !== 0) fail();
+        return count === 0 ? [] : Array.from(geometryResult(wasm, count));
+    };
+    const [numCoordinatesModal, numCoordinates, numPositions, numVelocities] = field(16);
+    const frameData = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) => {
+        check(position?.length === 3 && rotation?.length === 4);
+        return [...position, ...rotation];
+    };
+    const action = kind => { if (!wasm.ffrf_body_action(kind)) fail(); };
+    return {
+        numCoordinatesModal, numCoordinates, numPositions, numVelocities,
+        // Gravity of the system.
+        setGravity(g) { check(g?.length === 3); if (!wasm.ffrf_body_gravity(...g)) fail(); },
+        // Initialize: frame, linear and angular velocity, elastic coordinates and rates (empty, modal tail or complete).
+        initialize({ frame, linearVelocity = [0, 0, 0], angularVelocity = [0, 0, 0], elastic = [], elasticVelocity = [] }) {
+            check(linearVelocity?.length === 3 && angularVelocity?.length === 3 && Array.isArray(elastic) && Array.isArray(elasticVelocity));
+            writeVectors(wasm, wasm.mesh_values, frameData(frame), linearVelocity, angularVelocity, [elastic.length], elastic,
+                [elasticVelocity.length], elasticVelocity);
+            if (!wasm.ffrf_body_initialize()) fail();
+        },
+        // SetState: frame, modal coordinates, frame velocity and acceleration (6 + nd each).
+        setState(frame, eta, velocity, acceleration) {
+            check([eta, velocity, acceleration].every(Array.isArray));
+            writeVectors(wasm, wasm.mesh_values, frameData(frame), eta, velocity, acceleration);
+            if (!wasm.ffrf_body_set_state(eta.length, velocity.length, acceleration.length)) fail();
+        },
+        // The state vector of the body: { time, x, v, a, reactions }.
+        state() {
+            const count = wasm.ffrf_body_state();
+            if (count === 0) fail();
+            const v = Array.from(geometryResult(wasm, count));
+            const np = numPositions, nv = numVelocities;
+            return { time: v[0], x: v.slice(1, 1 + np), v: v.slice(1 + np, 1 + np + nv), a: v.slice(1 + np + nv, 1 + np + 2 * nv),
+                reactions: v.slice(1 + np + 2 * nv) };
+        },
+        // StateScatter of a whole state as state() returns it.
+        scatter({ time, x, v, a, reactions }) {
+            check(x?.length === numPositions && v?.length === numVelocities && a?.length === numVelocities && reactions?.length === 6);
+            writeVectors(wasm, wasm.mesh_values, [time], x, v, a, reactions);
+            if (!wasm.ffrf_body_scatter()) fail();
+        },
+        // IntStateGetIncrement: the speed-level increment dv that takes the position state x to xNew (positions and
+        // modal coordinates by difference, rotations by the rotation vector of q^-1 q_new in local axes).
+        stateGetIncrement(xNew, x) {
+            check(xNew?.length === numPositions && x?.length === numPositions);
+            writeVectors(wasm, wasm.mesh_values, xNew, x);
+            const count = wasm.ffrf_body_increment();
+            if (count === 0) fail();
+            return Array.from(geometryResult(wasm, count));
+        },
+        // DoStepDynamics(dt) with EULER_IMPLICIT_LINEARIZED; recoverySpeed clamps the stabilization (null: none).
+        step(dt, { recoverySpeed = 0.6 } = {}) {
+            check(Number.isFinite(dt) && (recoverySpeed === null || (typeof recoverySpeed === "number" && !Number.isNaN(recoverySpeed))));
+            if (!wasm.ffrf_body_step(dt, recoverySpeed ?? -1)) fail();
+        },
+        // Evaluate: the terms of ChFfrfBody::Evaluation at the state (matrices row-major).
+        evaluate(withStiffness = false) {
+            const names = ["q", "qd", "z", "conv", "force", "constraint", "constraintRate", "R", "B", "Mz", "mass", "jac", "stiffness"];
+            return Object.fromEntries(names.map((n, i) => [n, field(i, withStiffness)]));
+        },
+        // GetLocalSpeed.
+        localSpeed() { return field(13); },
+        // GetEvaluationStatistics: { requests, evaluations, tangents }.
+        evaluationStatistics() { const [requests, evaluations, tangents] = field(14); return { requests, evaluations, tangents }; },
+        // ResetEvaluationStatistics.
+        resetEvaluationStatistics() { action(0); },
+        // ForceToRest.
+        forceToRest() { action(1); },
+        // GetFrame.
+        frame() { const f = field(15); return { position: f.slice(0, 3), rotation: f.slice(3, 7) }; },
+        // GetBoundaryNodesXYZ / GetBoundaryNodesXYZrot: { position, rotation, velocity, angularVelocity } per node.
+        boundaryNodes() {
+            const d = field(17);
+            return Array.from({ length: d.length / 13 }, (_, i) => ({ position: d.slice(13 * i, 13 * i + 3), rotation: d.slice(13 * i + 3, 13 * i + 7),
+                velocity: d.slice(13 * i + 7, 13 * i + 10), angularVelocity: d.slice(13 * i + 10, 13 * i + 13) }));
+        },
+        // Clone, ArchiveOut, ArchiveIn and IntLoadLumpedMass_Md: refused as in the C++.
+        clone() { action(2); }, archiveOut() { action(3); }, archiveIn() { action(4); }, loadLumpedMass() { action(5); },
+        // ChFfrfHistoryWriter: write(time) appends the row of the current state, close() returns the CSV text.
+        historyWriter() {
+            if (wasm.ffrf_history(0, 0) === 0) fail();
+            return {
+                write(time) { check(Number.isFinite(time)); if (wasm.ffrf_history(1, time) === 0) fail(); },
+                close() { const size = wasm.ffrf_history(2, 0); if (size === 0) fail(); return readText(wasm, size); },
+            };
+        },
+    };
+}
+
+// The JavaScript view of the reduction result held by an instance (ChFfrfReductionResult).
+function ffrfReductionResult(wasm) {
+    const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
+    const field = index => {
+        const count = wasm.ffrf_reduction_get(index);
+        check(count > 0);
+        return geometryResult(wasm, count).subarray(1);
+    };
+    const triples = d => Array.from({ length: d.length / 3 }, (_, i) => [d[3 * i], d[3 * i + 1], d[3 * i + 2]]);
+    const quads = d => Array.from({ length: d.length / 4 }, (_, i) => Array.from(d.subarray(4 * i, 4 * i + 4)));
+    const [requested, dynamic, gravity, nq, rows] = field(11);
+    const n = field(9).length / 3;
+    const model = () => ({
+        boundaryReference: triples(field(12)), boundaryRotations: quads(field(17)), mbar: field(1), kbar: field(2),
+        rbar: field(3), gamma: field(4), m0: field(5), c: field(6), h: field(7),
+    });
+    const frameData = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }) => {
+        check(position?.length === 3 && rotation?.length === 4);
+        return [position, rotation];
+    };
+    // ChFfrfRecoveredBeam: end loads in the current section axes of each end, with Section(eta) and SectionRotation(eta).
+    const recoveredBeam = d => {
+        const values = Array.from(d);
+        const part = k => values.slice(k, k + 3);
+        return {
+            endA: { force: part(0), torque: part(3) }, endB: { force: part(6), torque: part(9) },
+            rotationA: values.slice(12, 16), rotationB: values.slice(16, 20),
+            // Section: the section load at eta in [-1, 1]; { force, torque }.
+            section(eta) { return this.sectionAt(eta).load; },
+            // SectionRotation: the section axes at eta (wxyz).
+            sectionRotation(eta) { return this.sectionAt(eta).rotation; },
+            sectionAt(eta) {
+                check(typeof eta === "number");
+                writeVectors(wasm, wasm.mesh_values, values);
+                const size = wasm.ffrf_beam_section(eta);
+                if (size === 0) fail();
+                const r = Array.from(geometryResult(wasm, size));
+                return { load: { force: r.slice(0, 3), torque: r.slice(3, 6) }, rotation: r.slice(6, 10) };
+            },
+        };
+    };
+    const beamData = field(21), shapes = field(22);
+    let at = 0;
+    const beamRecovery = Array.from({ length: beamData.length / 151 }, (_, i) => {
+        const b = beamData.subarray(151 * i, 151 * i + 151);
+        const lines = Array.from({ length: shapes[at++] }, () => {
+            const points = shapes[at++];
+            const line = Array.from({ length: points }, (_, k) => [shapes[at + 2 * k], shapes[at + 2 * k + 1]]);
+            at += 2 * points;
+            return line;
+        });
+        return { elementIndex: b[0], nodeA: b[1], nodeB: b[2], referenceRotation: Array.from(b.subarray(3, 7)),
+            stiffness: b.slice(7), sectionShape: lines };
+    });
+    const solids = field(23);
+    return {
+        numCoordinates: nq, numRequestedModes: requested, numDynamicModes: dynamic, numGravityShapes: gravity, rows,
+        model: model(),
+        psi: field(0), referenceCenter: Array.from(field(8)), referencePositions: triples(field(9)),
+        referenceRotations: quads(field(18)), fixedInterfaceEigenvalues: field(10), surface: triples(field(13)),
+        solidStress: field(14), boundaryIndices: Array.from(field(15)), nodeDofOffsets: Array.from(field(16)),
+        mass: field(19), stiffness: field(20), beamRecovery,
+        solidRecovery: Array.from({ length: solids.length / 5 }, (_, i) => ({ elementIndex: solids[5 * i],
+            nodes: Array.from(solids.subarray(5 * i + 1, 5 * i + 5)) })),
+        // SetRayleighDamping: Rbar = alpha Mbar + beta Kbar; returns the updated model.
+        setRayleighDamping(alpha, beta) {
+            check(Number.isFinite(alpha) && Number.isFinite(beta));
+            if (!wasm.ffrf_reduction_damping(0, alpha, beta)) fail();
+            return (this.model = model());
+        },
+        // SetModalDamping: one damping ratio on the free-free elastic modes; returns the updated model.
+        setModalDamping(ratio) {
+            check(Number.isFinite(ratio));
+            if (!wasm.ffrf_reduction_damping(1, ratio, 0)) fail();
+            return (this.model = model());
+        },
+        // Recover at frame { position, rotation: wxyz } and q (nq values): node frames, recovered beams and
+        // tetrahedron stresses.
+        recover(frame, q) {
+            check(q?.length === nq);
+            writeVectors(wasm, wasm.mesh_values, ...frameData(frame), q);
+            const size = wasm.ffrf_reduction_recover();
+            if (size === 0) fail();
+            const d = geometryResult(wasm, size);
+            const nb = beamRecovery.length, s0 = 7 * n + 20 * nb;
+            return {
+                nodes: Array.from({ length: n }, (_, i) => ({ position: Array.from(d.subarray(7 * i, 7 * i + 3)),
+                    rotation: Array.from(d.subarray(7 * i + 3, 7 * i + 7)) })),
+                beams: Array.from({ length: nb }, (_, i) => recoveredBeam(d.subarray(7 * n + 20 * i, 7 * n + 20 * i + 20))),
+                solids: Array.from({ length: (size - s0) / 6 }, (_, i) => Array.from(d.subarray(s0 + 6 * i, s0 + 6 * i + 6))),
+            };
+        },
+        // ChFfrfBeamRecovery::Recover of beam `index` at the frame and the end vector u (12 values).
+        recoverBeam(index, frame, u) {
+            check(Number.isInteger(index) && index >= 0 && index < beamRecovery.length && u?.length === 12);
+            writeVectors(wasm, wasm.mesh_values, ...frameData(frame), u);
+            const size = wasm.ffrf_beam_recover(index);
+            if (size === 0) fail();
+            return recoveredBeam(geometryResult(wasm, size));
+        },
+        // WriteVTK: the recovered state at the frame and q as legacy VTK text.
+        writeVtk(frame, q) {
+            check(q?.length === nq);
+            writeVectors(wasm, wasm.mesh_values, ...frameData(frame), q);
+            const size = wasm.ffrf_reduction_vtk();
+            if (size === 0) fail();
+            return readText(wasm, size);
+        },
+        // WriteFile: the component document as text.
+        writeFile() {
+            const size = wasm.ffrf_component_write();
+            if (size === 0) fail();
+            return readText(wasm, size);
+        },
+    };
+}
+
+// ChFfrfNastranLoader::Load of ChFfrfNastranLoader.h: the displacement-only model of a Nastran-family export. bdf, op4
+// and f06: { name, bytes } (bytes a Uint8Array or a string; the name is quoted by the messages). Returns the model of
+// ChFfrfNastranModel (M and K as [row, col, value] entries of a 3N square matrix) with getNodeIndex(gridId); throws with
+// the C++ message for a malformed file. Limits: 8 MiB of bulk data or F06 text, 32 MiB of OUTPUT4.
+export async function loadFfrfNastran(source, { bdf, op4, f06 }) {
+    const encode = b => typeof b === "string" ? new TextEncoder().encode(b) : b;
+    const parts = [bdf, op4, f06].flatMap(f => [encode(f?.name ?? ""), encode(f?.bytes)]);
+    check(parts.every(p => p instanceof Uint8Array) && parts.reduce((n, p) => n + p.length, 0) <= 64 << 20);
+    const wasm = await instantiate(source);
+    const joined = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (joined.set(p, at), at + p.length), 0);
+    writeBytes(wasm, joined);
+    const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
+    if (wasm.ffrf_nastran_load(...parts.map(p => p.length)) === 0) fail();
+    const field = index => {
+        const count = wasm.ffrf_nastran_get(index);
+        check(count > 0);
+        return Array.from(geometryResult(wasm, count).subarray(1));
+    };
+    const chunk = (d, w) => Array.from({ length: d.length / w }, (_, i) => d.slice(w * i, w * i + w));
+    const gridIds = field(0);
+    return {
+        gridIds, positions: chunk(field(1), 3), mass: { size: 3 * gridIds.length, entries: chunk(field(2), 3) },
+        stiffness: { size: 3 * gridIds.length, entries: chunk(field(3), 3) },
+        tetrahedra: chunk(field(4), 6).map(t => ({ nodes: t.slice(0, 4), youngModulus: t[4], poissonRatio: t[5] })),
+        elementIds: field(5),
+        // GetNodeIndex: the node-table index of an external grid ID.
+        getNodeIndex(gridId) {
+            check(Number.isInteger(gridId));
+            const i = wasm.ffrf_nastran_node_index(gridId);
+            if (i < 0) fail();
+            return i;
+        },
+    };
+}
+
 // Evaluate a reduced floating-frame component. All matrices are flat and
 // row-major. The model uses ChFfrfReducedModel's Kbar, Rbar, Gamma, M0, C, H.
 // Boundary positions are arrays of xyz, rotations are optional wxyz arrays.

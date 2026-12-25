@@ -1,0 +1,19 @@
+dimensions	FFRF reduced model has incompatible dimensions or nonfinite data
+nonfinite	FFRF reduced model has incompatible dimensions or nonfinite data
+mass	FFRF reference mass is nonpositive or nonfinite
+gyration	FFRF reference radius of gyration is nonpositive or nonfinite
+rbar_size	FFRF Rbar is nonfinite or incorrectly sized
+rbar_symmetry	FFRF Rbar is nonsymmetric (1.282756e+01, limit 1.090338e-10)
+orientation	FFRF boundary node 1 has an invalid reference orientation
+mean_axis_row	FFRF mean-axis row 2 has zero norm
+mean_axis_rank	FFRF mean-axis matrix has rank below six
+state_position	FFRF frame position contains nonfinite components
+state_quaternion	FFRF frame quaternion is nonfinite or nonunit
+state_eta	FFRF eta has an incorrect size or nonfinite components
+state_velocity	FFRF velocity has an incorrect size or nonfinite components
+state_acceleration	FFRF acceleration has an incorrect size or nonfinite components
+elastic_size	FFRF elastic vector has an unsupported size; expected empty, the modal tail, or the complete vector
+elastic_nonfinite	FFRF elastic vector is nonfinite
+mean_axes	FFRF elastic vector violates the mean axes (2.943345e-04, limit 1.000000e-14)
+lumped_mass	FFRF bodies have a coupled, nondiagonal mass; explicit integrators are not supported
+clone	FFRF cloning would retain solver references to the original body; create a new body from the reduced model

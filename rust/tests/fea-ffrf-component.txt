@@ -1,0 +1,33 @@
+recover_incomplete	FFRF recovery q is nonfinite or incomplete
+chart_cut	FFRF recovery: elastic rotation of node 1 reaches the principal chart cut
+section_above	FFRF section coordinate eta=1.500000 is outside the element
+section_below	FFRF section coordinate eta=-1.000000 is outside the element
+write_nonfinite	FFRF component file cannot store a nonfinite value
+not_json	FFRF component file component.json is not valid JSON
+trailing	FFRF component file component.json is not valid JSON
+format	FFRF component file component.json is not a chrono-ffrf-component document of version 1
+version	FFRF component file component.json is not a chrono-ffrf-component document of version 1
+duplicate_key	ok
+missing_center	FFRF component file component.json lacks the entry 'reference_center'
+center_size	FFRF component file component.json entry 'reference_center' is not an array of 3 numbers
+offsets_first	FFRF component file component.json has node DOF offsets inconsistent with the node table
+offsets_stride	FFRF component file component.json has a node with other than 3 or 6 DOFs
+rotation_unit	FFRF component file component.json entry 'reference_rotations' holds a quaternion that is not of unit length
+boundary_repeat	FFRF component file component.json repeats a boundary node
+count_negative	FFRF component file component.json entry 'num_requested_modes' is not a nonnegative integer
+count_float	FFRF component file component.json entry 'num_dynamic_modes' is not a nonnegative integer
+psi_rows	FFRF component file component.json matrix 'Psi' is 23 x 15, inconsistent with the rest of the model
+counts	FFRF component file component.json has a basis whose column count does not match its boundary, mode and gravity-shape counts
+too_big	FFRF component file component.json is not valid JSON
+nonnumeric	FFRF component file component.json entry 'data' holds a nonnumeric or nonfinite value
+beam_node	FFRF component file component.json has a beam whose end nodes are not 6-DOF nodes of the table
+beam_range	FFRF component file component.json has a beam whose end nodes are not 6-DOF nodes of the table
+section_odd	FFRF component file component.json entry 'section_shape' holds a line that is not a list of at least two (y, z) points
+section_empty	FFRF component file component.json entry 'section_shape' is not a nonempty array of lines
+no_section	ok
+tet_rotating	FFRF component file component.json has a tetrahedron on a node with rotations
+tet_three	FFRF component file component.json has a tetrahedron without four nodes
+tet_range	FFRF component file component.json entry 'nodes' holds an index outside [0, 6)
+surface_mod3	FFRF component file component.json entry 'surface' does not hold triangles (a multiple of three node indices)
+surface_range	FFRF component file component.json entry 'surface' holds an index outside [0, 6)
+beams_object	FFRF component file component.json entry 'beam_recovery' is not an array
