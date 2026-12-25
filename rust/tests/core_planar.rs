@@ -248,3 +248,23 @@ fn many_points_on_a_line_take_linear_time() {
     assert!(hull.points.iter().copied().eq(ordered));
     assert_eq!((hull.perimeter, hull.area), (2. * (n - 1) as f64, 0.));
 }
+
+#[test]
+fn hull_of_signed_zeros_and_of_points_near_an_edge() {
+    let v = |x, y| Vec2::new(x, y);
+    // -0 and 0 are one abscissa: the leftmost, lowest point is (0, -1).
+    let zeros = [v(-0., 1.), v(0., -1.), v(-0., 0.), v(2., 0.), v(0., 0.)];
+    let hull = PlanarHull::graham(&zeros, false).unwrap();
+    assert_eq!(hull.points, [v(0., -1.), v(2., 0.), v(0., 1.), v(0., -1.)]);
+    let hull = PlanarHull::jarvis(&zeros, false).unwrap();
+    let edge = [v(0., -1.), v(2., 0.), v(0., 1.), v(0., 0.), v(0., -1.)];
+    assert_eq!(hull.points, edge);
+    // Twice the area of the triangle of (0, 0), (1, -1) and a point `gap` above the middle of
+    // that edge is `gap`: on the edge below the threshold of 1e-10, inside above it.
+    for (gap, on_edge) in [(5e-11, true), (2e-10, false)] {
+        let near = v(0.5, -0.5 + gap);
+        let square = [v(0., 0.), v(1., -1.), v(2., 0.), v(1., 1.), near];
+        let hull = PlanarHull::jarvis(&square, false).unwrap();
+        assert_eq!(hull.points.contains(&near), on_edge, "{gap}");
+    }
+}

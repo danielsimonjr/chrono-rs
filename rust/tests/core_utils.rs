@@ -95,7 +95,7 @@ fn utils_match_chrono() {
             }
         }
     }
-    assert_eq!(counts, [1, 22, 11, 7, 6, 8, 9]);
+    assert_eq!(counts, [1, 22, 11, 7, 6, 8, 11]);
 }
 
 #[test]

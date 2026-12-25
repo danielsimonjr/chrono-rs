@@ -140,7 +140,10 @@ fn overflowing_lines_leave_the_shape_unchanged() {
     let far = Frame::new(Vec3::X * -1.7e308, Quat::IDENTITY);
     assert!(s.update(Vec3::X * 1.7e308, Vec3::Y, far).is_none());
     assert_eq!((s.segments(), s.point1_abs()), (&kept[..], Vec3::X));
+    assert!(PointPointShape::spring(0.1, 8, f64::NAN).is_none());
     let mut r = RotSpringShape::new(1e308, 8).unwrap();
+    // Only ChVisualShapePointPoint sets the shape mutable.
+    assert!(!r.line.properties.is_mutable());
     r.update(1.).unwrap();
     let kept = r.segments().to_vec();
     assert!(r.update(1e300).is_none());

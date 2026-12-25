@@ -413,6 +413,14 @@ fn symbols_show_a_system() {
         symbols::FrameKind::Com
     ));
     assert!(symbols::FrameKind::Com.overlay());
+    // With only those frames shown, one symbol stands at the center of mass of the free body.
+    let mut only = Options::default();
+    only.frames[symbols::FrameKind::Com as usize] = 0.4;
+    assert!(symbols.update(&mut scene, &only, &bodies, &[link], &[contact; 2]));
+    let camera = View::new(Camera::default(), [64, 64], Sun::default());
+    let instances = scene.pack(&camera).unwrap().instances;
+    assert_eq!(instances.len(), 16);
+    assert!(instances.contains(&1.1));
 
     let normal = turned.rotation.rotate(Vec3::X);
     let vector = |mode: ContactDraw| mode.vector(&contact, 2.);

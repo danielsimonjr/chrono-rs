@@ -113,6 +113,7 @@ for (const bad of ["x", "2 1 nope", "1 xabc", "1 xzz", "-1", "1 x+f", "1 1.5abc"
     await assert.rejects(reader(bad), /Malformed checkpoint data block/, bad);
 }
 assert.equal((await reader("")).isAtEnd(), true);
+assert.equal((await reader("1 2")).isAtEnd(), false);
 const row = await reader("4 1 2 0.5 0.25");
 assert.throws(() => row.readMatrix(2), /matrix dimensions do not match/);
 assert.throws(() => row.readMatrix(1.5), RangeError);
@@ -137,6 +138,11 @@ assert.equal(limited.getNumEntries(), 1 << 20);
 assert.throws(() => limited.write(1), RangeError);
 await assert.rejects(limited.writeIndexedBlocks(2, (_, b) => b.write(1)), RangeError);
 assert.equal(limited.getNumEntries(), 1 << 20);
+// Room for the count and the index of a block, but not for the block.
+const narrow = await createCheckpointWriter(module);
+narrow.writeValues(new Float64Array((1 << 20) - 4));
+await assert.rejects(narrow.writeIndexedBlocks(1, (_, b) => b.write(1)), RangeError);
+assert.equal(narrow.getNumEntries(), (1 << 20) - 3);
 // The longest line: 2^20 numbers of 17 digits and 3 MiB of bytes read back.
 const longest = await createCheckpointWriter(module);
 longest.writeBytes(new Uint8Array(3 << 20).fill(0xa5));

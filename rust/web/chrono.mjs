@@ -27104,12 +27104,13 @@ export async function createAssetShapes(source) {
             writeVectors(wasm, wasm.mesh_values, linePathData(pieces));
             ok(wasm.asset_shape_path_set(closed));
         },
-        // GetPathGeometry: null for the default shape, else its piece count, duration and length.
+        // GetPathGeometry: null for the default shape, else its piece count, duration, length and
+        // closed flag.
         getPathGeometry() {
             const n = wasm.asset_shape_path_get();
             if (n === 0) return null;
-            const [pieces, duration, length] = geometryResult(wasm, n);
-            return { pieces, duration, length };
+            const [pieces, duration, length, closed] = geometryResult(wasm, n);
+            return { pieces, duration, length, closed: closed === 1 };
         },
     });
     const mesh = {

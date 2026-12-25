@@ -69,6 +69,16 @@ const fresh = await createPathSteering(source, curve(true), config);
 const rotation = [1, 0, 0, 0];
 loop.advance({ position: [9.5, 2, 0], rotation }, .125);
 assert.equal(loop.trackedSegment(), 0);
+// A clone in the middle of a history goes on as the original and then on its own.
+const original = await createPid(source, .4, .125, .03125);
+original.update(1, 0);
+original.update(.5, .25);
+const copy = await original.clone();
+assert.deepEqual(copy.terms(), original.terms());
+assert.equal(copy.update(-.25, .5), original.update(-.25, .5));
+copy.reset();
+assert.notDeepEqual(copy.terms(), original.terms());
+
 const distant = { position: [-14.5, -2, 0], rotation };
 loop.reset(distant);
 fresh.reset(distant);

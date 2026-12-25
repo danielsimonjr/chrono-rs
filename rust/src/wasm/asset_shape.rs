@@ -12,6 +12,7 @@ use crate::{
     geometry::Aabb,
     line_bezier::LineBezier,
     line_path::Piece,
+    line_spline::Line,
     math::{Frame, Quat, Vec3},
     rays::Material,
     surface::ConnectedAsset,
@@ -283,13 +284,19 @@ pub extern "C" fn asset_shape_path_set(closed: bool) -> u32 {
     1
 }
 
-/// ChVisualShapePath::GetPathGeometry: [piece count, duration, length] in the number buffer;
-/// returns 3, or 0 for the default shape without a path.
+/// ChVisualShapePath::GetPathGeometry: [piece count, duration, length, closed flag] in the
+/// number buffer; returns 4, or 0 for the default shape without a path.
 #[no_mangle]
 pub extern "C" fn asset_shape_path_get() -> usize {
     let values = SHAPES.with_borrow(|s| {
         let p = s.path.path_geometry()?;
-        Some(vec![p.elements().len() as f64, p.duration(), p.length()])
+        let closed = f64::from(u8::from(p.is_closed()));
+        Some(vec![
+            p.elements().len() as f64,
+            p.duration(),
+            p.length(),
+            closed,
+        ])
     });
     values.map_or(0, output)
 }

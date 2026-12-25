@@ -67,6 +67,9 @@ assert.throws(() => m.addShapeFea({ data: "speedNorm" }), RangeError);
 assert.throws(() => m.addShapeFea({ range: [0, NaN] }), RangeError);
 assert.throws(() => m.addShapeFea({ colormap: "Rainbow" }), RangeError);
 assert.throws(() => m.getShapeFea(2), RangeError);
+const third = await model();
+third.addShapeFea({ undeformed: true });
+assert.deepEqual([third.getShapeFea(0).undeformed, third.getShapeFea(0).smooth], [true, false]);
 // The export refuses what the wrapper does not send: a short buffer, a data type or colormap
 // that is not an index, a flag other than 0 and 1, and numbers that are not finite.
 const raw = (await WebAssembly.instantiate(module, {})).exports;

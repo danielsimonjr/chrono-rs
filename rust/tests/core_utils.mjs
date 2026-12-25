@@ -41,7 +41,7 @@ for (const v of rows) {
 }
 assert.equal(cases, 6);
 assert.equal(lines, 8);
-assert.equal(pairs, 9);
+assert.equal(pairs, 11);
 assert.throws(() => u.closestLinesPoints([0, 0, 0], [1, 0, 0], [0, 1, 0]), RangeError);
 assert.equal(u.pointLineDistance([0.3, 0.7, 0.1], [1, 1, 1], [1, 1, 1]).u, -Infinity);
 assert.throws(() => u.pointLineDistance([0, 0], [0, 0, 0], [1, 0, 0]), RangeError);

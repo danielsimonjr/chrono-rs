@@ -271,7 +271,32 @@ fn rejections_leave_the_state_unchanged() {
     assert!(r.read_matrix(Some(2), None).is_err());
     assert_eq!(r.position(), 0);
     assert_eq!(r.read_matrix(Some(1), None), Ok((1, 2, vec![0.5, 0.25])));
-    assert!(CheckpointReader::parse(&format!("{} 1", MAX_ENTRIES + 1), false).is_err());
+    // An integral read truncates toward zero, as the C++ static_cast.
+    let mut r = CheckpointReader::parse("3 2.7 -2.7 1e300", false).unwrap();
+    let whole = [r.read_int(), r.read_int(), r.read_int()];
+    assert_eq!(whole, [Ok(2), Ok(-2), Ok(i64::MAX)]);
+    // A count that is negative, fractional or above the limit.
+    for bad in ["2 1.5 3", "2 -1 3", "2 nan 3", "2 2097152 3"] {
+        let mut r = CheckpointReader::parse(bad, false).unwrap();
+        assert_eq!(
+            r.read_values(),
+            Err(CheckpointError::fail("not enough data"))
+        );
+        assert!(r.read_block().is_err());
+        assert_eq!(r.position(), 0, "{bad}");
+    }
+    // The first index above the objects, and a negative one.
+    for (line, index) in [("4 1 4 1 0.5", "4"), ("4 1 -2.5 1 0.5", "-2.5")] {
+        let mut r = CheckpointReader::parse(line, false).unwrap();
+        let message = format!("block index {index} out of range (4 objects)");
+        assert_eq!(
+            r.read_indexed_blocks(4, |_, b| b.read().map(drop)),
+            Err(CheckpointError::fail(&message))
+        );
+    }
+    let over = format!("{} 1", MAX_ENTRIES + 1);
+    let refused = CheckpointReader::parse(&over, false);
+    assert_eq!(refused, Err(CheckpointError::Malformed));
     let long = " ".repeat(MAX_TEXT + 1);
     assert_eq!(
         CheckpointReader::parse(&long, false),
@@ -288,6 +313,11 @@ fn rejections_leave_the_state_unchanged() {
     assert!(w.is_empty());
     w.write_values(&vec![0.; MAX_ENTRIES - 1]).unwrap();
     assert_eq!(w.entries().len(), MAX_ENTRIES);
+    // Room for the count and the index of a block, but not for the block.
+    w.rewind(MAX_ENTRIES - 3).unwrap();
+    assert!(w.write_indexed_blocks(1, |_, b| b.write(1.)).is_none());
+    assert_eq!(w.entries().len(), MAX_ENTRIES - 3);
+    w.write_vec3(Vec3::X).unwrap();
     assert!(w.write(1.).is_none());
     assert!(w.write_indexed_blocks(2, |_, b| b.write(1.)).is_none());
     assert_eq!(w.entries().len(), MAX_ENTRIES);
