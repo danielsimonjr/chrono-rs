@@ -134,8 +134,8 @@ item or a test that never names the item.
 | src/chrono_sensor | 5 | 136 | 0 | 15 | 121 | 100.0% |
 | src/chrono_sensor/cuda | 13 | 42 | 0 | 6 | 36 | 100.0% |
 | src/chrono_sensor/filters | 28 | 406 | 0 | 132 | 274 | 100.0% |
-| src/chrono_sensor/metal | 13 | 115 | 0 | 86 | 29 | 100.0% |
-| src/chrono_sensor/metal/shaders | 2 | 23 | 0 | 22 | 1 | 100.0% |
+| src/chrono_sensor/metal | 13 | 115 | 0 | 80 | 35 | 100.0% |
+| src/chrono_sensor/metal/shaders | 2 | 23 | 0 | 21 | 2 | 100.0% |
 | src/chrono_sensor/optix | 9 | 196 | 0 | 128 | 68 | 100.0% |
 | src/chrono_sensor/optix/shaders | 22 | 111 | 0 | 108 | 3 | 100.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 0 | 55 | 370 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4502 | 4284 | 22079 | 83.1% |
+| **All folders** | 1528 | 30865 | 4502 | 4277 | 22086 | 83.1% |
 
 ## Entries by header
 
@@ -1331,12 +1331,12 @@ item or a test that never names the item.
 | [ChMetalRTDevice.h](ChMetalRTDevice.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
 | [ChMetalRTEngine.h](ChMetalRTEngine.h.tsv) | 8 | 0 | 6 | 2 | 0 / 6 / 2 | 0 / 6 / 2 | 0 / 6 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChMetalRTRenderer.h](ChMetalRTRenderer.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
-| [ChMetalRTScene.h](ChMetalRTScene.h.tsv) | 53 | 0 | 27 | 26 | 0 / 27 / 26 | 0 / 27 / 26 | 0 / 27 / 26 | 100.0% | 100.0% | 100.0% |
+| [ChMetalRTScene.h](ChMetalRTScene.h.tsv) | 53 | 0 | 21 | 32 | 0 / 21 / 32 | 0 / 21 / 32 | 0 / 21 / 32 | 100.0% | 100.0% | 100.0% |
 | [ChMetalRenderTypes.h](ChMetalRenderTypes.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
 | [ChMetalSceneBuilder.h](ChMetalSceneBuilder.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChOrbitCameraControl.h](ChOrbitCameraControl.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
 | [ChMetalPhysCamOpsMSL.h](ChMetalPhysCamOpsMSL.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
-| [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 18 | 0 | 17 | 1 | 0 / 17 / 1 | 0 / 17 / 1 | 0 / 17 / 1 | 100.0% | 100.0% | 100.0% |
+| [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 18 | 0 | 16 | 2 | 0 / 16 / 2 | 0 / 16 / 2 | 0 / 16 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChFilterOptixRender.h](ChFilterOptixRender.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChNVDBVolume.h](ChNVDBVolume.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChOptixDefinitions.h](ChOptixDefinitions.h.tsv) | 32 | 0 | 25 | 7 | 0 / 25 / 7 | 0 / 25 / 7 | 0 / 25 / 7 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4502 | 4284 | 22079 | 3669 / 4289 / 22907 | 4067 / 4313 / 22485 | 4184 / 4331 / 22350 | 86.2% | 84.7% | 84.2% |
+| **All reviewed declarations** | 30865 | 4502 | 4277 | 22086 | 3669 / 4282 / 22914 | 4067 / 4306 / 22492 | 4184 / 4324 / 22357 | 86.2% | 84.7% | 84.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

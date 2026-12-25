@@ -12359,6 +12359,12 @@ The C++ blur reads one column and one row after the image. The Rust blur ends at
 
 `rust/tests/camera_denoise.rs` renders a room lit by an area light with diffuse bounces (mean linear color 0.74) at one sample per pixel and at 1024. The RMSE against the 1024-sample image is 7.40 before and 0.430 after the default filter, and 0.943 for the same filter without the albedo and normal guides; the 1024-sample image itself still holds noise of about 0.141. With a color sigma of 2 the error stays at 7.40. `rust/tests/camera_denoise.mjs` checks the option in Wasm: tiny sigmas keep every pixel, the default halves the spread of a lit wall at least, and the color camera at its limit of 2^19 pixels with the denoiser stays below 96 MiB.
 
+#### Exposure, vignette and noise of a scene
+
+`scenePost(source, { width, height, rgba, exposure, vignette, gamma, noise, seed })` is `cameraPost` of the Metal back-end of `chrono_sensor`, with the values of `ChMetalRTScene::SetExposure`, `SetVignette` and `SetSensorNoise`; in Rust use `camera::ScenePost`. It takes linear light, rows from the bottom, for example the image of a color camera with `gamma: 1`. In this order it multiplies each color by `exposure` and by `max(0, 1 - vignette (x² + y²))`, with x and y from -1 to 1 across the image, applies the power `1 / gamma`, adds Gaussian noise with the standard deviation `noise` and limits the result to 0 to 1. The defaults apply the gamma alone. The physics-based camera has other laws for its lens and its sensor, and the OptiX renderer has neither this exposure nor this vignette. The aperture of `SetDepthOfField` is not a part of this step.
+
+`rust/tests/metal_post.rs` compares nine images with the shader source compiled for the host: the values are equal without noise and within 1.5e-8 with noise.
+
 #### Formulas of the two C++ back-ends
 
 Some filters of `chrono_sensor` have one formula in the CUDA kernel and another formula in the code for Vulkan, Metal and the CPU. The option `formulas` selects `"cuda"` or `"cpu"`. In Rust, use the methods of `sensor::Formulas`. The random numbers come from the same portable generator on both sides.

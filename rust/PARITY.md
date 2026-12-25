@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4502 | 4284 | 22079 | 83.1% |
-| Rust items | 3669 | 4289 | 22907 | 86.2% |
-| JavaScript items | 4067 | 4313 | 22485 | 84.7% |
-| Tests | 4184 | 4331 | 22350 | 84.2% |
+| Entries | 4502 | 4277 | 22086 | 83.1% |
+| Rust items | 3669 | 4282 | 22914 | 86.2% |
+| JavaScript items | 4067 | 4306 | 22492 | 84.7% |
+| Tests | 4184 | 4324 | 22357 | 84.2% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -706,6 +706,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [sensor-image-compare](tests/sensor-image-compare.csv) | 70 × 4/24/28/30/31/39/40/41/42/43/52/54/61/68/73/75/76/77/82/86/90/91/256 | CompareRGBA8, PrintImageCompareResult and MakeAbsDiffRGBA8 of ChSensorImageCompare.h: offsets, an equal pair, full-scale and alpha differences, four gains, sizes that disagree and a zero width | [Rust](tests/sensor_image_compare.rs) · [Wasm](tests/sensor_image_compare.mjs) | [Generator](../src/tests/rust/sensor-image-compare.sh) |
 | [sensor-formulas](tests/sensor-formulas.csv) | 72 × 33/34/50/63/130/134/193/194/197/202/274/754/772/780 | The lidar reduction, point noise, camera noise and grayscale filters, once with the CUDA kernel and once with the code for the other back-ends, the five filters of the physics-based camera, and the exposure correction of the camera with and without a channel mean | [Rust](tests/sensor_formulas.rs) · [Wasm](tests/sensor_formulas.mjs) | [Generator](../src/tests/rust/sensor-formulas.sh) |
 | [metal-despeckle](tests/metal-despeckle.csv) | 12 × 6/8/38/40/194/196/310/312/770/772 | denoiseMain, the despeckle pass of the Metal back-end of Chrono::Sensor, cut from ChMetalRTShaderMSL.h and compiled for the host against a stand-in for the MSL types: one pixel, one column, one row, a flat image, speckles on a smooth field and noise | [Rust](tests/metal_despeckle.rs) · [Wasm](tests/metal_despeckle.mjs) | [Generator](../src/tests/rust/metal-despeckle.sh) |
+| [metal-post](tests/metal-post.csv) | 18 × 5/13/20/28/107/110/115/118/122/130/146/154/326/334 | cameraPost of the Metal back-end of Chrono::Sensor, cut from ChMetalRTShaderMSL.h with its random numbers and compiled for the host: the exposure, the vignette, the gamma and the sensor noise of nine images, each setting alone and all together, both halves of the seed, a vignette that leaves the corners black, one pixel and a gamma below its limit | [Rust](tests/metal_post.rs) · [Wasm](tests/metal_post.mjs) | [Generator](../src/tests/rust/metal-post.sh) |
 | [camera-intrinsics](tests/camera-intrinsics.csv) | 115 × 14/15 | GetCameraIntrinsicMatrix of ChCameraSensor for the pinhole, FOV and radial lenses at six fields of view and five sizes, and of ChPhysCameraSensor with the field of view from its sensor width and focal length, compiled from the sensor sources | [Rust](tests/camera_intrinsics.rs) · [Wasm](tests/camera_intrinsics.mjs) | [Generator](../src/tests/rust/camera-intrinsics.sh) |
 | [phys-camera](tests/phys-camera.csv) | 39 × 2/48/770/771 | ChPhysCameraSensor.cpp compiled against recording filters with the kernels of phys_cam_ops.cu and image_ops.cu: the parameters each filter holds, field of view, collection window and lag, the image before the last filter and the RGBA16 image of 12 filter chains, and the throw of an invalid response curve | [Rust](tests/phys_camera.rs) · [Wasm](tests/phys_camera.mjs) | [Generator](../src/tests/rust/phys-camera.sh) |
 | [sensor-dynamics](tests/sensor-dynamics.csv) | 4912 × 3/8/11/23 | ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and tachometer sensors, collection windows, lags and late construction, and the four noise models with reseeded C++ generators | [Rust](tests/sensor_dynamics.rs) · [Wasm](tests/sensor_dynamics.mjs) | [Generator](../src/tests/rust/sensor-dynamics.sh) |

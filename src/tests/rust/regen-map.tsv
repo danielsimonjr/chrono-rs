@@ -71,6 +71,7 @@ bullet-pairs.csv	bullet-pairs		bullet-pairs.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
 camera-intrinsics.csv	camera-intrinsics		camera-intrinsics.csv
 metal-despeckle.csv	metal-despeckle		metal-despeckle.csv
+metal-post.csv	metal-post		metal-post.csv
 cascade-inertia.csv	cascade-step	?	-
 cascade-lookup.csv	cascade-lookup	?	-
 cascade-mass.csv	cascade-mass	?	-

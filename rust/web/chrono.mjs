@@ -14494,6 +14494,35 @@ export async function despeckleImage(source, { width, height, rgba, compiledQuir
     return new Float32Array(wasm.memory.buffer, wasm.image_output(true) >>> 0, size).slice();
 }
 
+// cameraPost, the last step of the color camera of the Metal back-end of
+// Chrono::Sensor, on `rgba` (width * height pixels of four numbers in linear
+// light, rows from the bottom): each color times `exposure` (above 0) and
+// times max(0, 1 - vignette (x^2 + y^2)) with x and y from -1 to 1 across the
+// image (`vignette` at least 0), to the power 1 / `gamma` (above 0), plus
+// Gaussian noise of the standard deviation `noise` (at least 0), limited to 0
+// to 1. The fourth value passes. `seed` is a safe integer from 0 or a BigInt
+// below 2^64; the same seed gives the same noise. The defaults apply the
+// gamma alone. Returns a Float32Array.
+export async function scenePost(source, { width, height, rgba, exposure = 1, vignette = 0, gamma = 2.2, noise = 0,
+    seed = 0, ...unknown }) {
+    check(Object.keys(unknown).length === 0);
+    check([width, height].every(v => Number.isInteger(v) && v >= 1) && width * height <= 2 ** 21);
+    check((rgba instanceof Float32Array || rgba instanceof Float64Array || Array.isArray(rgba))
+        && rgba.length === 4 * width * height);
+    check([exposure, vignette, gamma, noise].every(v => Number.isFinite(v)));
+    check(typeof seed === "bigint" || Number.isSafeInteger(seed));
+    const bits = BigInt(seed);
+    check(bits >= 0n && bits < 1n << 64n);
+    const wasm = await instantiate(source);
+    const at = wasm.image_input(true, rgba.length) >>> 0;
+    check(at !== 0);
+    new Float32Array(wasm.memory.buffer, at, rgba.length).set(rgba);
+    const size = wasm.camera_scene_post(width, height, exposure, vignette, gamma, noise,
+        Number(bits & 0xffffffffn), Number(bits >> 32n));
+    check(size === rgba.length);
+    return new Float32Array(wasm.memory.buffer, wasm.image_output(true) >>> 0, size).slice();
+}
+
 // Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
 // most 256 filters): { template, updateRate, lag, collectionWindow (null when
 // the file sets none), settings, filters: [{ filter, arguments, named }] }.
