@@ -283,6 +283,11 @@ fn empty_and_invalid_shapes_have_no_support() {
     assert_eq!(support_vertex(&ball, n, 0.5, false), Some(n * 1.5));
     assert_eq!(support_vertex(&ball, n, -0.5, false), None);
     assert_eq!(support_vertex(&ball, Vec3::ZERO, 0.5, false), None);
+    // The direction of a triangle is not normalized, so that zero would give a vertex.
+    let corners = [n * 3., Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.)];
+    let face = body(ConvexShape::Triangle(corners));
+    assert_eq!(support_vertex(&face, n, 0.5, false), Some(n * 3.5));
+    assert_eq!(support_vertex(&face, Vec3::ZERO, 0.5, false), None);
     assert_eq!(
         support_point(&ball.shape, Vec3::ZERO, false),
         Some(Vec3::ZERO)
