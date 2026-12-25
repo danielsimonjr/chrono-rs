@@ -2041,13 +2041,36 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   Without a driver 400 steps match the C++ to 1e-11. With the driving
   tables they do too, except near the fastest swing of the pose phase and
   at the change from Hold to Start, where they stay within 7.0e-10.
-  `motorAngles()` gives `GetMotorAngles` and `GetMotorOmegas`. An angle
-  motor, and in angle mode the wheel, reaches at most 3 rad.
+  `motorAngles()` gives `GetMotorAngles` and `GetMotorOmegas`. The angles
+  have no limit, so a wheel in angle mode turns on; an angle may change by up
+  to 3/4 of pi in a step.
+- `limbs()` gives the bodies, the wheel position and angular velocity, the
+  contact force on the wheel and the eight motor torques of each limb. The
+  C++ torques also hold the moment of the joint force about the position
+  error of the joint, 2.8e-6 N m at most in the driven flight.
+- `addFloor({ height, friction })` puts the robot on a fixed floor. The
+  chassis, links and wheels collide with their boxes and cylinders, and the
+  sled with the hull of `obj/robosim_sled_coll.obj` after `setSledMesh(text)`.
+  `enableCollision(flags)` with `ROBOSIMIAN_COLLISION`, `setCollideLinks` and
+  `setCollideWheel` select the parts; at first the sled and the wheels
+  collide. `useSmoothContacts()` takes `ChSystemSMC`. With non-smooth
+  contacts the sled and the wheels keep the friction of
+  `setFrictionCoefficients`, and `ChSolverBB` runs up to 4096 iterations,
+  which leaves the C++ of 20000 iterations by up to 3.3e-5 m in 10 steps.
+  `contacts()` and `reportContacts()` list the contacts.
+- `visualShapes()`, `collisionShapes()` and `collisionFilters()` give the
+  shapes, families and masks; `setVisualization(target, type)` selects no
+  shapes, the meshes or the collision shapes. The C++
+  `SetVisualizationTypeWheels` does nothing, which `setCompiledQuirks(true)`
+  reproduces.
+- `output()` returns the line that `Output` adds to each file of
+  `outputPaths()`, `progress()` the distance, duration and average speed of
+  `RS_DriverCallback`, `locomotionModes()` the table files of the four modes,
+  and `addDirectDriveWheel(name, pose)` adds an `RS_WheelDD`.
 - `overrideContact(a, b, material)` applies the NSC composite material
   override of the C++ callback (sled friction for the sled, else wheel
   friction for a wheel, with cohesion, restitution and compliance cleared);
   `defaultContactMaterial("nsc" | "smc")` gives the material of all parts.
-  Contact itself and the collision shapes are not modeled.
 
 Native Rust provides `robot::robosimian::RoboSimian`.
 

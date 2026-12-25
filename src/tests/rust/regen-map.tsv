@@ -791,6 +791,7 @@ robot-scara.csv	robot-scara		cpp.csv
 robot-setup.csv	robot-setup		cpp.csv
 robot-shapes.csv	robot-shapes		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
+robot-robosimian-rig.csv	robot-robosimian-rig		cpp.csv
 robot-rover.csv	robot-rover		cpp.csv
 robot-turtlebot.csv	robot-turtlebot		cpp.csv
 robot-torque.csv	robot-torque	?	-

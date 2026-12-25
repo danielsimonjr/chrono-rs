@@ -4,10 +4,12 @@
 //! trigonometric functions. Colors are single precision and equal.
 use chrono_rs::{
     math::{Frame, Quat, Vec3},
+    mbs_yaml::utils::VisualizationType,
     physics::Material,
     robot::{
         copter::Copter,
         curiosity::{self, Chassis, Curiosity},
+        robosimian::{self, ActuationMode, CollisionFlags, Limb, RoboSimian},
         rover_parts::{RoverModel, WheelType},
         shapes::{PartShape, ShapeForm},
         turtlebot::{CollisionFamily, Meshes, Turtlebot},
@@ -230,4 +232,76 @@ fn rover_shapes_and_names() {
         let mut rover = Curiosity::new(&curiosity_meshes, chassis, at.0, at.1, mode()).unwrap();
         rover_case("curiosity", &mut rover, variant);
     }
+}
+
+// The C++ gives pi/2 to four digits.
+#[allow(clippy::approx_constant)]
+#[test]
+fn robosimian_shapes_and_filters() {
+    let new = || RoboSimian::new(Vec3::ZERO, Quat::IDENTITY, true, ActuationMode::Speed).unwrap();
+    let mut robots = [new(), new(), new()];
+    let [_, meshes, partial] = &mut robots;
+    let position = Vec3::new(-0.42943, -0.19252, 0.0638);
+    let wheel = meshes.add_direct_drive_wheel("dd", position, Vec3::new(0., 1.5708, -1.5708));
+    assert_eq!(wheel, Ok(42));
+    meshes.set_visualization_type_chassis(VisualizationType::Mesh);
+    meshes.set_visualization_type_sled(VisualizationType::Mesh);
+    meshes.set_visualization_type_limbs(VisualizationType::Mesh);
+    assert!(meshes.set_visualization_type(42, VisualizationType::Collision));
+    meshes.enable_collision(CollisionFlags::ALL);
+    partial.set_visualization_type_sled(VisualizationType::None);
+    partial.set_visualization_type_limb(Limb::RearLeft, VisualizationType::None);
+    // The compiled SetVisualizationTypeWheels does nothing.
+    partial.set_compiled_quirks(true);
+    partial.set_visualization_type_wheels(VisualizationType::Mesh);
+    partial.enable_collision(CollisionFlags::CHASSIS);
+    partial.set_collide_links(Limb::RearRight, true);
+    partial.set_collide_wheel(Limb::FrontLeft, true);
+    for (variant, robot) in robots.iter().enumerate() {
+        let name = format!("robosimian-{variant}");
+        compare(&name, "0", &robot.visual_shapes());
+        compare(&name, "1", &robot.collision_shapes());
+        let filters = robot.collision_filters();
+        let rows = CSV.lines().map(|l| l.split(',').collect::<Vec<_>>());
+        let rows = rows.filter(|v| v[0] == name && v[2] == "2").count();
+        assert_eq!(filters.len(), rows);
+        for (body, group, mask, on) in filters {
+            let own = [i32::from(group), i32::from(mask), i32::from(on)];
+            assert_eq!(own, family(&name, body), "{name} {body}");
+        }
+    }
+    // The documented call gives the wheels their meshes.
+    let robot = &mut robots[0];
+    robot.set_visualization_type_wheels(VisualizationType::Mesh);
+    let wheels = robot.visual_shapes().into_iter().filter(
+        |s| matches!(&s.form, ShapeForm::Mesh { file, .. } if file.ends_with("robosim_wheel.obj")),
+    );
+    assert_eq!(wheels.count(), 4);
+    // The mesh types that no part uses, against AddCollisionShapes: the frame does not move a node cloud.
+    use robosimian::MeshShapeType;
+    let at = Frame::new(Vec3::X, Quat::IDENTITY);
+    let forms = |kind: MeshShapeType| kind.forms("m.obj", &[Vec3::Y, Vec3::Z], at);
+    let cloud =
+        [Vec3::Y, Vec3::Z].map(|p| (ShapeForm::Sphere(0.002), Frame::new(p, Quat::IDENTITY)));
+    assert_eq!(forms(MeshShapeType::NodeCloud), cloud);
+    let (file, sweep_radius) = ("m.obj".to_string(), 0.002);
+    assert_eq!(
+        forms(MeshShapeType::ConvexHull),
+        [(ShapeForm::Hull { file: file.clone() }, at)]
+    );
+    assert_eq!(
+        forms(MeshShapeType::TriangleSoup),
+        [(ShapeForm::Mesh { file, sweep_radius }, at)]
+    );
+    use robosimian::CollisionFamily as Family;
+    let families = [
+        Family::LimbFr,
+        Family::LimbRr,
+        Family::LimbRl,
+        Family::LimbFl,
+        Family::Chassis,
+        Family::Sled,
+        Family::WheelDd,
+    ];
+    assert_eq!(families.map(|f| f as u8), [1, 2, 3, 4, 5, 6, 7]);
 }

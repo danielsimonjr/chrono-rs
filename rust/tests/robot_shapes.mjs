@@ -2,7 +2,7 @@
 // declared before the comparison: every value is a constant or one product of trigonometric functions.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createCopter, createCuriosity, createTurtlebot, createViper } from "../web/chrono.mjs";
+import { createCopter, createCuriosity, createRoboSimian, createTurtlebot, createViper, ROBOSIMIAN_COLLISION, ROBOSIMIAN_FAMILIES } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -96,5 +96,40 @@ for (const [kind, parts, wheel] of [["viper", 17, 1], ["curiosity", 18, 12]]) {
         compare(name, "1", robot.collisionShapes());
         assert.deepEqual(Array.from({ length: parts }, (_, i) => robot.partName(i)),
             rows.filter(v => v[0] === name && v[2] === "3").map(v => v[3]));
+    }
+}
+
+// RoboSimian: the cases of the generator.
+for (const variant of [0, 1, 2]) {
+    const robot = await createRoboSimian(module);
+    if (variant === 1) {
+        robot.addDirectDriveWheel("dd", { position: [-0.42943, -0.19252, 0.0638], rpy: [0, 1.5708, -1.5708] });
+        for (const target of ["chassis", "sled", "limbs"]) robot.setVisualization(target, "mesh");
+        robot.setVisualization(42, "collision");
+        robot.enableCollision(ROBOSIMIAN_COLLISION.all);
+    }
+    if (variant === 2) {
+        robot.setVisualization("sled", "none");
+        robot.setVisualization("RL", "none");
+        // The compiled SetVisualizationTypeWheels does nothing.
+        robot.setCompiledQuirks(true);
+        robot.setVisualization("wheels", "mesh");
+        robot.enableCollision(ROBOSIMIAN_COLLISION.chassis);
+        robot.setCollideLinks("RR", true);
+        robot.setCollideWheel("FL", true);
+    }
+    const name = `robosimian-${variant}`;
+    compare(name, "0", robot.visualShapes());
+    compare(name, "1", robot.collisionShapes());
+    const filters = robot.collisionFilters();
+    assert.deepEqual(filters.map(f => [f.body, f.family, f.mask, Number(f.enabled)]),
+        rows.filter(v => v[0] === name && v[2] === "2").map(v => [v[1], v[3], v[4], v[5]].map(Number)));
+    assert.deepEqual([0, 1, 2].map(i => filters[i].family), [ROBOSIMIAN_FAMILIES.chassis, ROBOSIMIAN_FAMILIES.sled, ROBOSIMIAN_FAMILIES.FR]);
+    if (variant === 0) {
+        robot.setVisualization("wheels", "mesh");
+        assert.equal(robot.visualShapes().filter(s => s.file?.endsWith("robosim_wheel.obj")).length, 4);
+        assert.throws(() => robot.setVisualization("wheel", "mesh"), RangeError);
+        assert.throws(() => robot.setVisualization(42, "mesh"), RangeError);
+        assert.throws(() => robot.enableCollision(0x10000), RangeError);
     }
 }

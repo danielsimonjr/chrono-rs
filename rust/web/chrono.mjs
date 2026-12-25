@@ -24146,10 +24146,15 @@ export async function createRobotActuation(source, options) {
     };
 }
 
-const ROBOSIMIAN_LINKS = ["lock", null, "speedMotor", "angleMotor"];
+const ROBOSIMIAN_LINKS = ["lock", "revolute", "speedMotor", "angleMotor"];
 const ROBOSIMIAN_LIMBS = ["FR", "RR", "RL", "FL"];
 const ROBOSIMIAN_COMPOSITE = ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution", "cohesion",
     "dampingf", "compliance", "complianceT", "complianceRoll", "complianceSpin"];
+const ROBOSIMIAN_VISUALS = ["none", "primitives", "mesh", "collision"];
+// CollisionFamily of the parts; the four limbs in ROBOSIMIAN_LIMBS order.
+export const ROBOSIMIAN_FAMILIES = Object.freeze({ FR: 1, RR: 2, RL: 3, FL: 4, chassis: 5, sled: 6, directDriveWheel: 7 });
+// CollisionFlags of enableCollision, combined with |. At first the sled and the wheels collide.
+export const ROBOSIMIAN_COLLISION = Object.freeze({ none: 0, chassis: 1, sled: 2, limbs: 4, wheels: 8, all: 0xffff });
 
 // RoboSimian: chassis, optional sled and four limbs of ten bodies each, the welds and the
 // joint motors, and the driver part of DoStepDynamics over ChRobotActuation tables.
@@ -24253,6 +24258,118 @@ export async function createRoboSimian(source, options = {}) {
             const m = { friction: r[0], restitution: r[1] };
             if (method === "smc") Object.assign(m, { youngModulus: r[2], poissonRatio: r[3], kn: r[4], gn: r[5], kt: r[6], gt: r[7] });
             return m;
+        },
+        // GetName and SetName of a part by its body index. The bodies keep their names.
+        partName(index) {
+            check(Number.isInteger(index) && index >= 0);
+            return readText(wasm, wasm.robosimian_text(2, index));
+        },
+        setPartName(index, name) {
+            check(Number.isInteger(index) && index >= 0);
+            writeText(wasm, name);
+            check(wasm.robosimian_set_text(0, index));
+        },
+        // SetVisualizationType "none", "primitives", "mesh" or "collision" (the default) of the "chassis", the "sled", the
+        // "limbs", the "wheels", one limb by its name or one part by its body index.
+        setVisualization(target, type) {
+            const kind = ROBOSIMIAN_VISUALS.indexOf(type), group = ["chassis", "sled", "limbs", "wheels"].indexOf(target);
+            check(kind >= 0);
+            if (group >= 0) check(wasm.robosimian_visualization(group, 0, kind));
+            else if (typeof target === "string") check(wasm.robosimian_visualization(4, limb(target), kind));
+            else check(Number.isInteger(target) && target >= 0 && wasm.robosimian_visualization(5, target, kind));
+        },
+        // { body, kind, position, rotation, color, ... } in the reference frame of the body, with "lengths" of a box, "radius" and
+        // "height" of a cylinder and "file" of a mesh or hull relative to the data directory.
+        visualShapes: () => JSON.parse(readText(wasm, wasm.robosimian_text(0, 0))),
+        collisionShapes: () => JSON.parse(readText(wasm, wasm.robosimian_text(1, 0))),
+        // { body, family, mask, enabled } of every part with a collision shape.
+        collisionFilters() {
+            return table(wasm.robosimian_filters(), 4).map(r => ({ body: r[0], family: r[1], mask: r[2], enabled: r[3] === 1 }));
+        },
+        // EnableCollision with the flags of ROBOSIMIAN_COLLISION.
+        enableCollision(flags) {
+            check(Number.isInteger(flags) && flags >= 0 && flags <= 0xffff && wasm.robosimian_enable_collision(flags));
+        },
+        // The links of one limb without its wheel, and its wheel.
+        setCollideLinks(name, on) {
+            check(typeof on === "boolean" && wasm.robosimian_collide(limb(name), false, on));
+        },
+        setCollideWheel(name, on) {
+            check(typeof on === "boolean" && wasm.robosimian_collide(limb(name), true, on));
+        },
+        // Text of robot/robosimian/obj/robosim_sled_coll.obj. The sled makes no contact without it. Call it before addFloor.
+        setSledMesh(mesh) {
+            writeText(wasm, mesh);
+            check(wasm.robosimian_set_text(1, 0));
+        },
+        // Contacts of a ChSystemSMC in place of the ChSystemNSC ones. Call it before addFloor.
+        useSmoothContacts() {
+            check(wasm.robosimian_smooth());
+        },
+        // One fixed floor of 20 m x 20 m with its top at the world height `height`, the last body of the system.
+        // With non-smooth contacts the sled and the wheels keep the friction of setFrictionCoefficients.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.robosimian_floor(height, ...robotMaterial(material, Math.fround(0.8))));
+        },
+        contacts: () => robotContacts(wasm, wasm.robosimian_contacts()),
+        // ReportContacts: the two body names of each contact point in penetration, "other" for the floor.
+        reportContacts() {
+            const size = wasm.robosimian_text(5, 0);
+            return size ? readText(wasm, size).trimEnd().split("\n").map(line => line.split("\t")) : [];
+        },
+        // Iterations of the solver with non-smooth contacts, 1 to 4096.
+        setSolverIterations(iterations) {
+            check(Number.isInteger(iterations) && iterations > 0 && iterations <= 4096 && wasm.robosimian_iterations(iterations));
+        },
+        // RS_WheelDD: a wheel on a revolute joint of the chassis, at a position in m and roll-pitch-yaw in rad in the chassis
+        // frame. At most two, before addFloor.
+        addDirectDriveWheel(name, { position = [0, 0, 0], rpy = [0, 0, 0] } = {}) {
+            check(position.length === 3 && rpy.length === 3);
+            const pose = [...vector(position), ...vector(rpy)];
+            writeText(wasm, name);
+            check(wasm.robosimian_direct_wheel(...pose));
+        },
+        // Angular velocity of the chassis in rad/s in its reference axes.
+        setChassisAngularVelocity(velocity) {
+            check(velocity?.length === 3 && wasm.robosimian_chassis_spin(...vector(velocity)));
+        },
+        // Per limb in FR, RR, RL, FL order: its first body, the wheel body (GetWheelBody), the wheel position (GetWheelPos), the
+        // angular velocity of the wheel in its own axes (GetWheelAngVelocity), the contact force on the wheel in N and the
+        // torques of the eight motors in N m in the last step (GetMotorTorques).
+        limbs() {
+            return table(wasm.robosimian_limbs(), 19).map((r, i) => ({ name: ROBOSIMIAN_LIMBS[i], firstBody: r[0], wheelBody: r[1],
+                wheelPosition: r.slice(2, 5), wheelAngularVelocity: r.slice(5, 8), wheelContactForce: r.slice(8, 11),
+                motorTorques: r.slice(11, 19) }));
+        },
+        // Activate(time, vals) of one limb.
+        activateLimb(name, time, values) {
+            const index = limb(name);
+            check(Number.isFinite(time) && values?.length === 8 && Array.from(values).every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, Array.from(values));
+            check(wasm.robosimian_activate_limb(index, time));
+        },
+        // RS_DriverCallback and the phase change of the last step: position and time of the last start of the cycle phase,
+        // then GetDistance in m, GetDuration in s and GetAvgSpeed in m/s, null at the start itself.
+        progress() {
+            const r = geometryResult(wasm, wasm.robosimian_progress());
+            return { change: r[0] < 0 ? null : { from: ROBOT_PHASES[r[0]], to: ROBOT_PHASES[r[1]] }, startX: r[2], startTime: r[3],
+                distance: r[4], duration: r[5], averageSpeed: Number.isNaN(r[6]) ? null : r[6] };
+        },
+        // SetOutputDirectory, the four files of Initialize, and the line that Output adds to each.
+        setOutputDirectory(directory, root = "results") {
+            check(typeof directory === "string" && typeof root === "string" && !directory.includes("\0") && !root.includes("\0"));
+            writeText(wasm, `${directory}\0${root}`);
+            check(wasm.robosimian_set_text(2, 0));
+        },
+        outputPaths: () => ROBOSIMIAN_LIMBS.map((_, i) => readText(wasm, wasm.robosimian_text(3, i))),
+        output: () => ROBOSIMIAN_LIMBS.map((_, i) => readText(wasm, wasm.robosimian_text(4, i))),
+        // The locomotion modes "Walk", "Scull", "Inchworm" and "Drive" with the files of robot/robosimian/actuation that setDriver
+        // takes; null for a table that the mode does not have.
+        locomotionModes() {
+            return [0, 1, 2, 3].map(i => {
+                const [name, start, cycle, stop] = readText(wasm, wasm.robosimian_text(6, i)).split("\t");
+                return { name, start: start || null, cycle, stop: stop || null };
+            });
         },
         // DoStepDynamics: driver update, motor functions and one step of `step` s of the robot system.
         step(step) {

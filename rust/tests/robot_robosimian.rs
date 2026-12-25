@@ -89,6 +89,7 @@ fn parts_links_and_masses_match_the_cpp_assembly() {
         assert_eq!(links.len(), robot.joints().len());
         for (row, joint) in links.iter().zip(robot.joints()) {
             let kind = match joint.kind {
+                JointKind::Revolute => 1.,
                 JointKind::Lock => 0.,
                 JointKind::SpeedMotor => 2.,
                 JointKind::AngleMotor => 3.,
@@ -471,15 +472,15 @@ fn rejected_step_keeps_the_state() {
         (time, frame)
     );
     assert_eq!(robot.motor_functions(), functions);
-    // An angle motor beyond 3 rad rejects the step and keeps the state.
-    let table = format!("0{}\n1{}\n", " 3.5".repeat(32), " 3.5".repeat(32));
+    // A failed step far out of balance keeps the whole robot, the driver included.
+    let table = format!("0{0}\n1{0}\n", " 1e9".repeat(32));
     let mut far = RoboSimian::new(Vec3::ZERO, Quat::IDENTITY, true, ActuationMode::Speed).unwrap();
     far.set_driver(RobotActuation::new(MOTORS, None, &table, None, false).unwrap())
         .unwrap();
     assert!(far.set_phase(Phase::Hold));
-    let before = far.motor_functions();
-    assert_eq!(far.step(1e-3), Err(RoboSimianError::Actuation));
-    assert_eq!((far.time(), far.motor_functions()), (0., before));
+    let before = format!("{far:?}");
+    assert_eq!(far.step(1.), Err(RoboSimianError::Step));
+    assert_eq!(format!("{far:?}"), before);
 }
 
 fn composite() -> NscComposite {

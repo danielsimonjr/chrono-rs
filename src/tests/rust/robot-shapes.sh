@@ -221,17 +221,60 @@ int main() {
     }
 }
 CPP
+cat > "$out/robosimian.cpp" <<'CPP'
+#include "chrono_models/robot/robosimian/RoboSimian.h"
+#include "shapes.h"
+
+using namespace chrono::robosimian;
+
+// Cases: the defaults; meshes with every part colliding and a direct-drive wheel; a limb and the sled without shapes with the
+// chassis and one limb colliding.
+void Run(int variant) {
+    ChSystemNSC sys;
+    RoboSimian robot(&sys, true, false);
+    robot.SetOutputDirectory(OUT_DIR, "shapes");
+    std::shared_ptr<RS_WheelDD> wheel;
+    robot.Initialize(ChCoordsys<>());
+    if (variant == 1) {
+        wheel = chrono_types::make_shared<RS_WheelDD>("dd", 2, robot.GetWheelDDContactMaterial(), &sys);
+        wheel->Initialize(robot.GetChassisBody(), ChVector3d(-0.42943, -0.19252, 0.06380), ChVector3d(0.00000, +1.57080, -1.57080));
+        robot.SetVisualizationTypeChassis(VisualizationType::MESH);
+        robot.SetVisualizationTypeSled(VisualizationType::MESH);
+        robot.SetVisualizationTypeLimbs(VisualizationType::MESH);
+        wheel->SetVisualizationType(VisualizationType::COLLISION);
+        robot.EnableCollision(CollisionFlags::ALL);
+    }
+    if (variant == 2) {
+        robot.SetVisualizationTypeSled(VisualizationType::NONE);
+        robot.SetVisualizationTypeLimb(RL, VisualizationType::NONE);
+        robot.SetVisualizationTypeWheels(VisualizationType::MESH);
+        robot.EnableCollision(CollisionFlags::CHASSIS);
+        robot.GetLimb(RR)->SetCollideLinks(true);
+        robot.GetLimb(FL)->SetCollideWheel(true);
+    }
+    for (size_t i = 0; i < sys.GetBodies().size(); ++i)
+        Dump("robosimian-" + std::to_string(variant), int(i), sys.GetBodies()[i]);
+}
+
+int main() {
+    SetChronoDataPath(CHRONO_DATA_DIR);
+    for (int variant = 0; variant < 3; ++variant)
+        Run(variant);
+}
+CPP
 robot=$root/src/chrono_models/robot
 program() {
     local name=$1
     shift
     "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$out" -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \
-        -DCHRONO_DATA_DIR="\"$root/data/\"" "$out/$name.cpp" "$@" \
+        -DOUT_DIR="\"$out\"" -DCHRONO_DATA_DIR="\"$root/data/\"" "$out/$name.cpp" "$@" \
         -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/$name"
 }
 program copter "$robot/copters/Little_Hexy.cpp"
 program turtlebot "$robot/turtlebot/Turtlebot.cpp"
+program robosimian "$robot/robosimian/RoboSimian.cpp" "$robot/ChRobotActuation.cpp"
 program rovers "$robot/viper/Viper.cpp" "$robot/curiosity/Curiosity.cpp"
 "$out/copter" > "$out/cpp.csv"
 "$out/turtlebot" >> "$out/cpp.csv"
 "$out/rovers" >> "$out/cpp.csv"
+"$out/robosimian" >> "$out/cpp.csv"
