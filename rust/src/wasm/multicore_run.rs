@@ -6,7 +6,8 @@
 //! caller brings the time, [`multicore_system_begin_timed`], then
 //! [`multicore_system_resume_timed`] until it returns another value than 0.
 //! Between the two the system is not in its place, so that every other
-//! export refuses it, and no change made by a clock can be lost.
+//! export refuses it, and no change made by a clock can be lost. A new
+//! system of the same method ends the step ([`drop_timed`]).
 use super::fmi_units::input_text;
 use super::matrix::text;
 use super::multicore_hooks::{on_system, solve_record};
@@ -104,6 +105,16 @@ pub extern "C" fn multicore_system_cancel_timed() -> bool {
         None => return false,
     }
     true
+}
+
+/// Drop a timed step of the replaced system with its system, which would
+/// otherwise take the place of the new one at its end.
+pub(super) fn drop_timed(smooth: bool) {
+    PENDING.with_borrow_mut(|pending| {
+        if matches!(pending, Some(Pending::Smc(_))) == smooth {
+            *pending = None;
+        }
+    });
 }
 
 /// The times of the last step, s: DATA receives `GetTimerStep`,

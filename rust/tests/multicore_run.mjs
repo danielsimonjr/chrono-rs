@@ -141,6 +141,27 @@ for (const smooth of [false, true]) {
     }
 }
 
+// A new system ends a timed step of the old one, which does not come back in its place.
+{
+    const raw = (await WebAssembly.instantiate(wasm)).exports;
+    for (const smooth of [false, true]) {
+        const make = smooth ? raw.multicore_smc_system_create : raw.multicore_nsc_create;
+        make(false);
+        assert.equal(raw.multicore_system_begin_timed(smooth, 1e-3, true), 1);
+        assert.equal(raw.multicore_system_resume_timed(0n), 0);
+        make(false);
+        assert.equal(raw.multicore_system_resume_timed(1n), -1);
+        assert.equal(raw.multicore_system_cancel_timed(), 0);
+        assert.equal(raw.multicore_system_threads(smooth), 7);
+        // The step of the other system goes on.
+        assert.equal(raw.multicore_system_begin_timed(smooth, 1e-3, true), 1);
+        (smooth ? raw.multicore_nsc_create : raw.multicore_smc_system_create)(false);
+        assert.equal(raw.multicore_system_resume_timed(0n), 0);
+        assert.equal(raw.multicore_system_cancel_timed(), 1);
+        assert.equal(raw.multicore_system_threads(smooth), 7);
+    }
+}
+
 // The memory of a timed step: the most bodies, 16384 spheres in a layer,
 // and the most contacts of an NSC step, 2048 boxes on a floor.
 const spheres = Array.from({ length: 16384 }, (_, i) => ({

@@ -66,11 +66,12 @@ pub(super) fn code(v: f64, limit: usize) -> Option<usize> {
 }
 
 /// Replace the system by an empty one (`compiled_quirks` as in
-/// [`SystemNsc::with_quirks`]).
+/// [`SystemNsc::with_quirks`]). A timed step under way ends.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_create(compiled_quirks: bool) {
     let mut sys = SystemNsc::with_quirks(compiled_quirks);
     sys.set_contact_limit(WASM_CONTACTS);
+    super::multicore_run::drop_timed(false);
     SYSTEM.set(Some(sys));
 }
 
@@ -1188,11 +1189,12 @@ fn states(bodies: &[RigidBody], out: &mut Vec<f64>) {
 }
 
 /// Replace the smooth-contact system by an empty one
-/// ([`SystemSmc::with_quirks`]).
+/// ([`SystemSmc::with_quirks`]). A timed step under way ends.
 #[no_mangle]
 pub extern "C" fn multicore_smc_system_create(compiled_quirks: bool) {
     let mut sys = SystemSmc::with_quirks(compiled_quirks);
     sys.set_contact_limit(WASM_CONTACTS);
+    super::multicore_run::drop_timed(true);
     SMC.set(Some(sys));
 }
 
