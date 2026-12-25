@@ -24877,6 +24877,141 @@ export async function writePovRay(source, program) {
     return files;
 }
 
+// ChCheckpointWriter: numbers, vectors, matrices, bytes and nested blocks in the order
+// written. A write past 2^20 entries or 3 MiB of bytes throws a RangeError and leaves the
+// writer unchanged.
+// toText() is the line of ChCheckpointASCII::WriteBlock, without the line break.
+export async function createCheckpointWriter(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.ckpt_writer_reset === "function");
+    return checkpointWriter(source, wasm);
+}
+
+function checkpointWriter(source, wasm) {
+    const finite = values => { check(values.every(Number.isFinite)); return values; };
+    const values = data => {
+        check((Array.isArray(data) || ArrayBuffer.isView(data)) && data.length <= 1 << 20);
+        writeVectors(wasm, wasm.mesh_values, data);
+    };
+    const state = () => geometryResult(wasm, wasm.ckpt_writer_state());
+    return {
+        write(value) { check(wasm.ckpt_writer_number(...finite([value])) === 1); },
+        // An integral number, written as a double as the C++ template does.
+        writeInt(value) { check(Number.isSafeInteger(value) && wasm.ckpt_writer_number(value) === 1); },
+        writeVector(v) { check(Array.isArray(v) && v.length === 3 && wasm.ckpt_writer_vec3(...finite(v)) === 1); },
+        // WXYZ, not normalized.
+        writeQuaternion(q) { check(Array.isArray(q) && q.length === 4 && wasm.ckpt_writer_quat(...finite(q)) === 1); },
+        writeValues(data) { values(data); check(wasm.ckpt_writer_values() === 1); },
+        // Elements in column-major order, as Eigen stores them.
+        writeMatrix(rows, cols, data) {
+            check(Number.isSafeInteger(rows) && Number.isSafeInteger(cols) && rows >= 0 && cols >= 0);
+            check(rows <= 0xffffffff && cols <= 0xffffffff && rows * cols === data.length);
+            values(data);
+            check(wasm.ckpt_writer_matrix(rows, cols) === 1);
+        },
+        writeBytes(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 3 << 20);
+            writeBytes(wasm, bytes);
+            check(wasm.ckpt_writer_bytes() === 1);
+        },
+        // A nested block: another writer, or its toText() line.
+        writeBlock(block) {
+            writeText(wasm, typeof block === "string" ? block : block.toText());
+            check(wasm.ckpt_writer_block() === 1);
+        },
+        // WriteIndexedBlocks: save(i, writer) fills the block of object i; empty blocks are left out.
+        // WriteIndexedBlocks: save(i, writer) fills the block of object i; empty blocks are left
+        // out. On failure the writer is unchanged.
+        async writeIndexedBlocks(count, save) {
+            check(Number.isSafeInteger(count) && count >= 0 && count <= 1 << 20 && typeof save === "function");
+            const blockWasm = await instantiate(source);
+            const blocks = [];
+            for (let i = 0; i < count; i++) {
+                blockWasm.ckpt_writer_reset();
+                const block = checkpointWriter(source, blockWasm);
+                await save(i, block);
+                if (!block.isEmpty()) blocks.push([i, block.toText()]);
+            }
+            wasm.ckpt_writer_mark();
+            try {
+                this.write(blocks.length);
+                for (const [i, text] of blocks) { this.write(i); this.writeBlock(text); }
+            } catch (e) {
+                wasm.ckpt_writer_restore();
+                throw e;
+            }
+        },
+        isEmpty() { return state()[1] === 1; },
+        getNumEntries() { return state()[0]; },
+        toText() { return exchangeText(wasm, wasm.ckpt_writer_text()); },
+        // Bytes of Wasm memory, for the 96 MiB bound of one call.
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+    };
+}
+
+// ChCheckpointReader of a ChCheckpointASCII::WriteBlock line. A failed read throws an Error
+// with the message of the C++ exception and leaves the reader unchanged. compiledQuirks
+// refuses subnormal numbers as std::stod does in ParseBlock.
+export async function createCheckpointReader(source, text, { compiledQuirks = false } = {}) {
+    check(typeof text === "string" && text.length <= 32 << 20);
+    const wasm = await instantiate(source);
+    check(typeof wasm.ckpt_reader_open === "function");
+    const fail = () => { throw new Error(exchangeText(wasm, wasm.ckpt_error())); };
+    const ok = n => (n < 0 ? fail() : n);
+    if (text.length > 0) writeText(wasm, text); else writeBytes(wasm, new Uint8Array());
+    ok(wasm.ckpt_reader_open(compiledQuirks));
+    const read = (kind, rows = -1, cols = -1) => {
+        const n = ok(wasm.ckpt_reader_read(kind, rows, cols));
+        return n === 0 ? new Float64Array() : geometryResult(wasm, n);
+    };
+    const bytesOf = n => (n === 0 ? new Uint8Array()
+        : new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n).slice());
+    const state = () => geometryResult(wasm, wasm.ckpt_reader_state());
+    return {
+        read() { return read(0)[0]; },
+        readInt() { return read(1)[0]; },
+        readVector() { return Array.from(read(2)); },
+        readQuaternion() { return Array.from(read(3)); },
+        readValues() { return Array.from(read(4)); },
+        // { rows, cols, data } in column-major order; with rows and cols given, a matrix of
+        // other dimensions fails.
+        readMatrix(rows, cols) {
+            const fixed = rows !== undefined || cols !== undefined;
+            if (fixed) check([rows, cols].every(k => Number.isInteger(k) && k >= 0 && k <= 0x7fffffff));
+            const m = read(5, fixed ? rows : -1, fixed ? cols : -1);
+            return { rows: m[0], cols: m[1], data: Array.from(m.subarray(2)) };
+        },
+        readBytes() { return bytesOf(ok(wasm.ckpt_reader_bytes())); },
+        // The nested block as a reader of its own.
+        async readBlock() {
+            const n = ok(wasm.ckpt_reader_block());
+            return createCheckpointReader(source, exchangeText(wasm, n));
+        },
+        // ReadIndexedBlocks: load(i, reader) reads the block of object i to its end. On failure
+        // the reader is unchanged.
+        async readIndexedBlocks(count, load) {
+            check(Number.isInteger(count) && count >= 0 && count <= 0x7fffffff && typeof load === "function");
+            wasm.ckpt_reader_mark();
+            try {
+                const blocks = read(6)[0];
+                for (let k = 0; k < blocks; k++) {
+                    const index = read(7, count)[0];
+                    const block = await this.readBlock();
+                    await load(index, block);
+                    block.checkAtEnd();
+                }
+            } catch (e) {
+                wasm.ckpt_reader_restore();
+                throw e;
+            }
+        },
+        isAtEnd() { const [position, count] = state(); return position === count; },
+        getPosition() { return state()[0]; },
+        checkAtEnd() { ok(wasm.ckpt_reader_check()); },
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+    };
+}
+
 // Build the file text of ChWriterCSV. A cell is a number (real), {int: n}, a boolean or a string.
 // The header is written first. precision and format ("g", "f" or "e") follow the C++ stream.
 export async function writeCsv(source, { delimiter = ",", precision = 6, format = "g", header = "", rows }) {

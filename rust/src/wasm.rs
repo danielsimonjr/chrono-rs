@@ -453,6 +453,7 @@ mod cam;
 mod camera;
 mod chassis;
 mod checkpoint;
+mod checkpoint_block;
 mod chrono_archive;
 mod chrono_checkpoint;
 mod cms;

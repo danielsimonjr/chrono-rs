@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6537 | 3728 | 20600 | 75.9% |
-| Rust items | 5265 | 3733 | 21867 | 80.6% |
-| JavaScript items | 5890 | 3757 | 21218 | 78.3% |
-| Tests | 6112 | 3774 | 20979 | 77.4% |
+| Entries | 6508 | 3728 | 20629 | 76.0% |
+| Rust items | 5236 | 3733 | 21896 | 80.7% |
+| JavaScript items | 5861 | 3757 | 21247 | 78.4% |
+| Tests | 6083 | 3774 | 21008 | 77.5% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -215,7 +215,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-nsc-restitution](tests/core-nsc-restitution.csv) | 1500 × 15 | ChContactNSC::ContIntLoadConstraint_C restitution in a ChSystemNSC: a sphere of the default restitution 0.4f drops on, rests on and approaches a fixed floor within the envelope, minimum bounce speed 0.15 m/s and 0 (the value of the uninitialized container member in this build) | [Rust](tests/core_nsc_restitution.rs) · [Wasm](tests/core_nsc_restitution.mjs) | [Generator](../src/tests/rust/core-nsc-restitution.sh) |
 | [core-link-mask](tests/core-link-mask.csv) | 15 × 23/31/39/63 | ChLinkMask and ChLinkMaskLF rows through setters, counts, copies and resizing | [Rust](tests/core_link_mask.rs) · [Wasm](tests/core_link_mask.mjs) | [Generator](../src/tests/rust/core-link-mask.sh) |
 | [core-body-frame](tests/core-body-frame.csv) | 9 × 53 | ChBodyFrame of a ChBody: both applied-force wrenches, points and directions in both frames, and an accumulator after local and world forces and torques | [Rust](tests/core_body_frame.rs) · [Wasm](tests/core_body_frame.mjs) | [Generator](../src/tests/rust/core-body-frame.sh) |
-| [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
+| [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint. The block lines of ChCheckpointWriter and ChCheckpointReader against ChCheckpointASCII::WriteBlock and ParseBlock (every entry kind, the values read back to the bit, 10 failure messages and the subnormal line that ParseBlock refuses) are in [io-checkpoint-block.txt](tests/io-checkpoint-block.txt): [native replay](tests/io_checkpoint_block.rs) · [Wasm replay](tests/io_checkpoint_block.mjs) · [generator](../src/tests/rust/io-checkpoint-block.sh) | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
 | [core-integral](tests/core-integral.csv) | 84 × 11 | Cumulative trapezoids, interpolation and three numerical derivatives | [Rust](tests/core_integral.rs) · [Wasm](tests/core_integral.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-profile](tests/core-profile.csv) | 60 × 11 | Fractional acceleration ramps and cubic fillets with zero-initialized Eigen matrices | [Rust](tests/core_profile.rs) · [Wasm](tests/core_profile.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-jerk](tests/core-jerk.csv) | 173 × 26 | Seven-phase motion, reached limits, end speeds and infeasibility | [Rust](tests/core_jerk.rs) · [Wasm](tests/core_jerk.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
@@ -1894,7 +1894,7 @@ the C++ links when run in a full checkout.
 | [ChLinkMask.cpp](../src/chrono/physics/ChLinkMask.cpp) | [physics](src/physics.rs) | `createLinkMasks` | [core-link-mask](tests/core-link-mask.csv) |
 | [ChBodyFrame.cpp](../src/chrono/physics/ChBodyFrame.cpp) | [physics](src/physics.rs) | `createSystem` | [core-body-frame](tests/core-body-frame.csv) |
 | [ChContactMaterial.cpp](../src/chrono/physics/ChContactMaterial.cpp) · [ChContactMaterialNSC.cpp](../src/chrono/physics/ChContactMaterialNSC.cpp) · [ChContactMaterialSMC.cpp](../src/chrono/physics/ChContactMaterialSMC.cpp) | [physics](src/physics.rs) | `combineContactMaterials` | [core-contact-material](tests/core-contact-material.csv) |
-| [ChCheckpointASCII.cpp](../src/chrono/input_output/ChCheckpointASCII.cpp) | [chrono_checkpoint](src/chrono_checkpoint.rs) | `readChronoCheckpoint` | [core-checkpoint](tests/core-checkpoint.csv) |
+| [ChCheckpointASCII.cpp](../src/chrono/input_output/ChCheckpointASCII.cpp) · [ChCheckpointBlock.cpp](../src/chrono/input_output/ChCheckpointBlock.cpp) | [chrono_checkpoint](src/chrono_checkpoint.rs) | `readChronoCheckpoint` · `createCheckpointWriter` · `createCheckpointReader` | [core-checkpoint](tests/core-checkpoint.csv) |
 | [ChFunctionIntegral.cpp](../src/chrono/functions/ChFunctionIntegral.cpp) | [integral](src/integral.rs) | `createIntegral` | [core-integral](tests/core-integral.csv) |
 | [ChFunctionConstAcc.cpp](../src/chrono/functions/ChFunctionConstAcc.cpp) · [ChFunctionFillet3.cpp](../src/chrono/functions/ChFunctionFillet3.cpp) | [motion_profile](src/motion_profile.rs) | `createMotionProfiles` | [core-profile](tests/core-profile.csv) |
 | [ChFunctionConstJerk.cpp](../src/chrono/functions/ChFunctionConstJerk.cpp) | [constant_jerk](src/constant_jerk.rs) | `createConstantJerk` | [core-jerk](tests/core-jerk.csv) |

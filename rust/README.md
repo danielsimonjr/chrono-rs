@@ -3605,6 +3605,18 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
 - `createCarrierRig` models a wheel with free vertical motion and prescribed
   longitudinal slip. `createM113Track` simulates either the left or right
   full single-pin chain on a fixed chassis without terrain or gravity.
+- `chrono_io::checkpoint_block` ports ChCheckpointWriter and
+  ChCheckpointReader, the internal-state blocks of physics items, FEA
+  elements and nodes, with the one-line text of ChCheckpointASCII
+  (`to_text` is WriteBlock, `CheckpointReader::parse` is ParseBlock).
+  `createCheckpointWriter` and `createCheckpointReader` expose them; a
+  failed read throws an Error with the text of the C++ exception and
+  leaves the reader unchanged. A block holds at most 2^20 entries and
+  3 MiB of bytes, so its line stays within 32 MiB. ParseBlock with
+  std::stod refuses the subnormal numbers that WriteBlock writes;
+  the port reads them back, and `compiled_quirks` refuses them. The
+  replay io-checkpoint-block compares the line byte for byte and the
+  values to the bit.
 
 ### Sparse solves, vehicle drivers and broadcasts
 
