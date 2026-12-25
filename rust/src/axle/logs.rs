@@ -3,7 +3,10 @@
 use std::borrow::Cow;
 
 use crate::{
-    axle::{AxleGuidance, Element, LeafElement, Template},
+    axle::{
+        AxleGuidance, ControlArm, Element, GuidanceSpec, LeafElement, LeafSpec, PanhardSupport,
+        Template,
+    },
     joints::JointViolation,
     math::Vec3,
     physics::System,
@@ -276,13 +279,47 @@ impl Axle {
     }
 }
 
+fn leaf(names: [&'static str; 2], e: &LeafElement) -> [(&'static str, Vec3); 2] {
+    [(names[0], e.axle), (names[1], e.chassis)]
+}
+
+/// The points of ChLeafspringAxle, and with a toe bar those of ChToeBarLeafspringAxle, which are also the first points
+/// of the axles that replace the guide of the tube.
+fn tube_points(s: &LeafSpec) -> Vec<(&'static str, Vec3)> {
+    let mut points = leaf(["SHOCK_A", "SHOCK_C"], &s.shock).to_vec();
+    if let Some(t) = &s.steering {
+        points.extend([
+            ("KNUCKLE_L", t.lower),
+            ("KNUCKLE_U", t.upper),
+            ("KNUCKLE_DRL", t.drag_knuckle),
+        ]);
+    }
+    points.extend(leaf(["SPRING_A", "SPRING_C"], &s.spring));
+    if let Some(t) = &s.steering {
+        points.push(("TIEROD_K", t.tierod_knuckle));
+    }
+    points.push(("SPINDLE", s.spindle.com));
+    if let Some(t) = &s.steering {
+        points.extend([
+            ("KNUCKLE_CM", t.knuckle.com),
+            ("DRAGLINK_C", t.drag_chassis),
+        ]);
+    }
+    points
+}
+
 impl SuspensionSpec {
     /// LogHardpointLocations: the left hardpoints of the data file by their PointId names, `offset` (in the output
-    /// unit) plus the point, in metres or inches. None for a template without the method: the C++ has it on the leaf
-    /// spring axle, the multi-link, the semi-trailing arm, the single wishbone and the three-link suspension.
+    /// unit) plus the point, in metres or inches. None for a template that the port gives no points: the rigid,
+    /// generic, De Dion, push-pipe, SAE leaf spring, three-link truck and reduced suspensions.
     ///
-    /// ChThreeLinkIRS::LogHardpointLocations prints the first nine points under the names of the semi-trailing arm
-    /// and reads past the end of its name table for the other five; the names here are those of its PointId.
+    /// Three name tables of the C++ do not match their PointId, so that the log prints wrong names; the names here are
+    /// those of PointId. ChThreeLinkIRS prints the first nine points under the names of the semi-trailing arm and
+    /// reads past the end of its table for the other five. ChSolidAxle has a name TIEROD_C without a point and none
+    /// for the bell crank and the drag link: its names are off from the eleventh point and it reads past the end of
+    /// its table for the last three (ChSolidAxle.cpp, m_pointNames). ChToeBarLeafspringAxle and
+    /// ChToeBarRigidPanhardAxle have TIEROD_C before TIEROD_K and none for DRAGLINK_C: the points from the eighth to
+    /// the drag link print under the name of their predecessor.
     pub fn hardpoint_locations(
         &self,
         offset: Vec3,
@@ -290,14 +327,81 @@ impl SuspensionSpec {
     ) -> Option<Vec<(&'static str, Vec3)>> {
         let pair =
             |names: [&'static str; 2], e: &Element| [(names[0], e.chassis), (names[1], e.arm)];
-        let leaf =
-            |names: [&'static str; 2], e: &LeafElement| [(names[0], e.axle), (names[1], e.chassis)];
+        let lower = |a: &ControlArm| {
+            [
+                ("LCA_F", a.points.front),
+                ("LCA_B", a.points.back),
+                ("LCA_U", a.points.upright),
+                ("LCA_CM", a.com),
+            ]
+        };
         let mut points = Vec::new();
         match self {
-            Self::Leaf(s) if s.steering.is_none() => {
+            Self::Leaf(s) => points = tube_points(s),
+            Self::Guided(s) => {
+                let GuidanceSpec::Panhard(p) = &s.guidance else {
+                    return None;
+                };
+                let PanhardSupport::Planar { chassis, axle, .. } = p.support else {
+                    return None;
+                };
+                points = tube_points(&s.base);
+                points.extend([
+                    ("PANHARD_A", p.axle),
+                    ("PANHARD_C", p.chassis),
+                    ("ANTIROLL_A", axle),
+                    ("ANTIROLL_C", chassis),
+                ]);
+            }
+            Self::Solid(s) => {
                 points.extend(leaf(["SHOCK_A", "SHOCK_C"], &s.shock));
+                points.extend([
+                    ("KNUCKLE_L", s.kingpin[0]),
+                    ("KNUCKLE_U", s.kingpin[1]),
+                    ("LL_A", s.lower.axle),
+                    ("LL_C", s.lower.chassis),
+                    ("UL_A", s.upper.axle),
+                    ("UL_C", s.upper.chassis),
+                ]);
                 points.extend(leaf(["SPRING_A", "SPRING_C"], &s.spring));
-                points.push(("SPINDLE", s.spindle.com));
+                points.extend([
+                    ("TIEROD_K", s.tierod_knuckle),
+                    ("SPINDLE", s.spindle.com),
+                    ("KNUCKLE_CM", s.knuckle.com),
+                    ("LL_CM", s.lower.body.com),
+                    ("UL_CM", s.upper.body.com),
+                    ("BELLCRANK_TIEROD", s.bell_tierod),
+                    ("BELLCRANK_AXLE", s.bell_axle),
+                    ("BELLCRANK_DRAGLINK", s.bell_draglink),
+                    ("DRAGLINK_C", s.draglink_chassis),
+                    ("TRACKBAR_A", s.trackbar_axle),
+                    ("TRACKBAR_C", s.trackbar_chassis),
+                ]);
+            }
+            Self::Double(s) => {
+                points.extend([("SPINDLE", s.spindle.com), ("UPRIGHT", s.upright.com)]);
+                points.extend([
+                    ("UCA_F", s.upper.points.front),
+                    ("UCA_B", s.upper.points.back),
+                    ("UCA_U", s.upper.points.upright),
+                    ("UCA_CM", s.upper.com),
+                ]);
+                points.extend(lower(&s.lower));
+                points.extend(pair(["SHOCK_C", "SHOCK_A"], &s.shock));
+                points.extend(pair(["SPRING_C", "SPRING_A"], &s.spring));
+                points.extend([("TIEROD_C", s.tierod[0]), ("TIEROD_U", s.tierod[1])]);
+            }
+            Self::Strut(s) => {
+                points.extend([("SPINDLE", s.spindle.com), ("UPRIGHT", s.upright.com)]);
+                points.extend(lower(&s.lower));
+                points.extend([
+                    ("SHOCK_C", s.shock.chassis),
+                    ("SHOCK_U", s.shock.upright),
+                    ("SPRING_C", s.spring.chassis),
+                    ("SPRING_U", s.spring.upright),
+                    ("TIEROD_C", s.tierod[0]),
+                    ("TIEROD_U", s.tierod[1]),
+                ]);
             }
             Self::Multi(s) => {
                 points.extend([

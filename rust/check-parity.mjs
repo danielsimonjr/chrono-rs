@@ -464,6 +464,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid validation state row");
             continue;
         }
+        if (name === "models-cars3-vehicles") {
+            // Rows of kind 3 and 4 name a hardpoint and a joint in their fourth field.
+            const text = ["3", "4"].includes(fields[1]) ? 3 : -1;
+            assert.ok(fields.every((x, i) => i === text ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
+                "Invalid vehicle row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;

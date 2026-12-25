@@ -10,7 +10,7 @@ use crate::{
     joints::{Joint, JointViolation},
     math::{Frame, Quat, Vec3},
     physics::System,
-    wheeled::{part_inertia, Balancer, BalancerSpec},
+    wheeled::{part_inertia, Balancer, BalancerSpec, Steering},
 };
 
 /// An installed subsystem with the description it came from.
@@ -58,21 +58,73 @@ pub struct SubsystemShapes {
     pub links: Vec<VisualLink>,
 }
 
+fn rack_joints(a: &Rack) -> Vec<(&'static str, usize)> {
+    vec![("Prismatic", a.guide), ("Actuator", a.actuator)]
+}
+
+fn pitman_joints(a: &PitmanArm) -> Vec<(&'static str, usize)> {
+    vec![
+        ("Motor", a.hinge),
+        ("Revolute-spherical", a.idler),
+        ("Universal", a.universal),
+    ]
+}
+
+fn rotary_joints(a: &RotaryArm) -> Vec<(&'static str, usize)> {
+    vec![("Motor", a.hinge)]
+}
+
+impl Steering {
+    /// LogConstraintViolations of the steering of a vehicle, as [Subsystem::constraint_violations]. An articulated
+    /// vehicle reports the joint and the actuator of its chassis connector. None for a joint outside `world`.
+    pub fn constraint_violations(&self, world: &System) -> Option<Vec<NamedViolation>> {
+        let joints = match self {
+            Self::Rack(a) => rack_joints(a),
+            Self::Rotary(a) => rotary_joints(a),
+            Self::Pitman(a) => pitman_joints(a),
+            Self::Articulated {
+                joint, actuator, ..
+            } => vec![("Connector", *joint), ("Actuator", *actuator)],
+        };
+        violations(world, joints)
+    }
+}
+
+// The violations of the named joints, None for a joint outside `world`.
+fn violations(world: &System, joints: Vec<(&'static str, usize)>) -> Option<Vec<NamedViolation>> {
+    joints
+        .into_iter()
+        .map(|(name, joint)| {
+            let violation = match world.joints.get(joint)? {
+                Joint::Drive(_) => {
+                    let s = steering_state(world, joint)?;
+                    JointViolation {
+                        position: (s.displacement - s.target).abs(),
+                        rotation: 0.,
+                    }
+                }
+                other => other.violation(world.bodies())?,
+            };
+            Some(NamedViolation {
+                name: name.into(),
+                joint,
+                violation,
+            })
+        })
+        .collect()
+}
+
 impl Subsystem<'_> {
     pub fn components(&self) -> Components {
         let mut c = Components::default();
         match *self {
             Self::Rack(_, a) => {
                 c.bodies = vec![a.link];
-                c.joints = vec![("Prismatic", a.guide), ("Actuator", a.actuator)];
+                c.joints = rack_joints(a);
             }
             Self::Pitman(_, a) => {
                 c.bodies = vec![a.link, a.arm];
-                c.joints = vec![
-                    ("Motor", a.hinge),
-                    ("Revolute-spherical", a.idler),
-                    ("Universal", a.universal),
-                ];
+                c.joints = pitman_joints(a);
             }
             Self::Column(_, a) => {
                 c.bodies = vec![a.link, a.arm];
@@ -86,7 +138,7 @@ impl Subsystem<'_> {
             }
             Self::Rotary(_, a) => {
                 c.bodies = vec![a.link];
-                c.joints = vec![("Motor", a.hinge)];
+                c.joints = rotary_joints(a);
             }
             Self::Antiroll(_, a) => {
                 c.bodies = a.arms.to_vec();
@@ -122,26 +174,7 @@ impl Subsystem<'_> {
             Self::BrakeSimple(_) => Vec::new(),
             _ => self.components().joints,
         };
-        joints
-            .into_iter()
-            .map(|(name, joint)| {
-                let violation = match world.joints.get(joint)? {
-                    Joint::Drive(_) => {
-                        let s = steering_state(world, joint)?;
-                        JointViolation {
-                            position: (s.displacement - s.target).abs(),
-                            rotation: 0.,
-                        }
-                    }
-                    other => other.violation(world.bodies())?,
-                };
-                Some(NamedViolation {
-                    name: name.into(),
-                    joint,
-                    violation,
-                })
-            })
-            .collect()
+        violations(world, joints)
     }
 
     /// GetMass, GetCOMFrame, GetInertia and GetTransform of the bodies at their current poses. `mount` is the location

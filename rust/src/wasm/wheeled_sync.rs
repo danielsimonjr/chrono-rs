@@ -16,7 +16,7 @@ use crate::{
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::Side,
-    wheeled::{ChassisLoad, ModelVehicleSpec, VehicleSpec, WheeledVehicle, NO_PART},
+    wheeled::{ChassisLoad, LoggedPart, ModelVehicleSpec, VehicleSpec, WheeledVehicle, NO_PART},
 };
 use std::cell::{Cell, RefCell};
 
@@ -671,6 +671,61 @@ pub extern "C" fn wheeled_sync_spindle(axle: usize, right: u32) -> usize {
         })
     })
     .unwrap_or(0)
+}
+
+/// Spring and shock of the suspension of axle 0 (front) or 1 on the left (0) or right (1)
+/// ([WheeledVehicle::spring_query], [WheeledVehicle::shock_query]): DATA receives the length (m), the deformation (m),
+/// the rate of the length (m/s) and the force (N) of the spring, then of the shock, NaN for one that the suspension does
+/// not have. Returns 8, or 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_suspension(axle: usize, right: u32) -> usize {
+    if axle > 1 || right > 1 {
+        return 0;
+    }
+    with_vehicle(|car| {
+        let row = WORLD.with_borrow(|world| {
+            [
+                car.spring_query(world, axle, right as usize),
+                car.shock_query(world, axle, right as usize),
+            ]
+            .map(|q| {
+                q.map_or([f64::NAN; 4], |q| {
+                    [q.length, q.deformation, q.velocity, q.force]
+                })
+            })
+        });
+        DATA.set(row.concat());
+        8
+    })
+    .unwrap_or(0)
+}
+
+/// LogConstraintViolations ([WheeledVehicle::constraint_violations]): DATA receives per joint the axle, the side (0
+/// left, 1 right; -1 for the steering, whose index stands in place of the axle), the joint ID and the norms of its
+/// position (m) and rotation violations. INPUT receives the labels, one per line. Returns the length of INPUT, or -1.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_violations() -> i32 {
+    let blocks = with_vehicle(|car| WORLD.with_borrow(|world| car.constraint_violations(world)));
+    let Some(blocks) = blocks.flatten() else {
+        return -1;
+    };
+    let (mut row, mut names) = (Vec::new(), Vec::new());
+    for block in &blocks {
+        let (part, side) = match block.part {
+            LoggedPart::Suspension { axle, side } => (axle as f64, side as f64),
+            LoggedPart::Steering { index } => (index as f64, -1.),
+        };
+        for v in &block.violations {
+            let (joint, error) = (v.joint as f64, v.violation);
+            row.extend([part, side, joint, error.position, error.rotation]);
+            names.push(&*v.name);
+        }
+    }
+    DATA.set(row);
+    let text = names.join("\n").into_bytes();
+    let length = text.len() as i32;
+    INPUT.set(text);
+    length
 }
 
 /// GetWheelbase (m), or a negative value without a vehicle.

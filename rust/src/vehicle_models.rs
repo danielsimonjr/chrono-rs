@@ -100,6 +100,7 @@
 //! 16.48 in) as its six constructor arguments. The C++ template ignores the
 //! stop tables and applies its default curve.
 
+pub mod car_vehicles;
 pub mod tracked;
 pub mod tracked_model;
 pub mod trucks;

@@ -183,6 +183,30 @@ pub extern "C" fn vehicle_model_feda_pac02_json(pressure: f64) -> i32 {
     output(crate::vehicle_models::feda::pac02_json(pressure))
 }
 
+/// [crate::vehicle_models::car_vehicles::hardpoint_locations] of the vehicle class named
+/// in INPUT: DATA holds the points xyz of the front, then of the rear axle.
+/// Replaces INPUT with their names, one per line, the two axles separated by
+/// NUL and an axle without a log empty, and returns the length in bytes, or -1,
+/// with INPUT and DATA unchanged, for another class.
+#[no_mangle]
+pub extern "C" fn vehicle_model_hardpoints() -> i32 {
+    let axles = INPUT.with_borrow(|bytes| {
+        let class = std::str::from_utf8(bytes).ok()?;
+        crate::vehicle_models::car_vehicles::hardpoint_locations(class)
+    });
+    let Some(axles) = axles else {
+        return -1;
+    };
+    let points = axles.iter().flatten().flatten();
+    let values = points.flat_map(|(_, p)| [p.x, p.y, p.z]).collect();
+    super::geometry::DATA.set(values);
+    let names = axles.map(|axle| {
+        let names: Vec<_> = axle.into_iter().flatten().map(|(n, _)| n).collect();
+        names.join("\n")
+    });
+    output(Some(names.join("\0")))
+}
+
 /// [crate::vehicle_models::characteristic_plot]: INPUT holds the tire class, the
 /// folder and the part name, separated by NUL. Replaces INPUT with the path of
 /// the plot file, NUL and its text and returns the length in bytes, or -1,

@@ -13742,6 +13742,38 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train; null for a driveline without
             // shafts (ChSimpleDriveline and its kin).
             driveshaft: data[12] < 0 ? null : data[12],
+            // GetSpringLength, GetSpringDeformation, GetSpringForce, GetShockLength, GetShockVelocity and GetShockForce
+            // of the model vehicle classes, axle 0 or 1, side 0 (left) or 1 (right): { spring, shock }, each { length
+            // (m), deformation (m), velocity (m/s), force (N, positive in compression) } or null for a suspension
+            // without one.
+            suspension(axle, side) {
+                check([axle, side].every(v => v === 0 || v === 1) && wasm.wheeled_sync_suspension(axle, side) === 8);
+                const d = geometryResult(wasm, 8);
+                const part = k => Number.isNaN(d[k]) ? null :
+                    { length: d[k], deformation: d[k + 1], velocity: d[k + 2], force: d[k + 3] };
+                return { spring: part(0), shock: part(4) };
+            },
+            // DebugLog of the model vehicle classes as data: springs and shocks ([front, rear][left, right], as
+            // suspension()) and constraints, the blocks of LogConstraintViolations [{ axle, side, joints }, ...,
+            // { steering, joints }] with joints [{ name, joint, position, rotation }] as suspensionViolations.
+            debugLog({ springs = true, shocks = true, constraints = true } = {}) {
+                check([springs, shocks, constraints].every(v => typeof v === "boolean"));
+                const read = key => [0, 1].map(axle => [0, 1].map(side => this.suspension(axle, side)[key]));
+                const log = { ...(springs ? { springs: read("spring") } : {}), ...(shocks ? { shocks: read("shock") } : {}) };
+                if (!constraints) return log;
+                const size = wasm.wheeled_sync_violations();
+                check(size > 0);
+                const names = new TextDecoder().decode(readBytes(wasm, size)).split("\n");
+                const d = geometryResult(wasm, 5 * names.length), blocks = [];
+                names.forEach((name, i) => {
+                    const [part, side, joint, position, rotation] = d.subarray(5 * i, 5 * i + 5);
+                    const last = blocks.at(-1);
+                    const same = last && (side < 0 ? last.steering === part : last.axle === part && last.side === side);
+                    if (!same) blocks.push(side < 0 ? { steering: part, joints: [] } : { axle: part, side, joints: [] });
+                    blocks.at(-1).joints.push({ name, joint, position, rotation });
+                });
+                return { ...log, constraints: blocks };
+            },
             // Driver inputs as ChDriver clamps them; NaN is rejected.
             synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
                 check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
@@ -38037,6 +38069,20 @@ export async function createVehicleModels(source) {
         compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
+        },
+        // LogHardpointLocations of a two-axle vehicle class ("Sedan_Vehicle"): [front, rear], each { NAME: [x, y, z] } of
+        // the left side in the suspension frame (m; HMMWV_VehicleFull: inches from the points of its class), or null for
+        // a suspension class without the method.
+        hardpoints(className) {
+            check(typeof className === "string" && className.length > 0);
+            writeText(wasm, className);
+            const n = wasm.vehicle_model_hardpoints();
+            check(n > 0);
+            const axles = pathString(wasm, n).split("\0").map(names => names === "" ? [] : names.split("\n"));
+            const d = geometryResult(wasm, 3 * (axles[0].length + axles[1].length));
+            let k = 0;
+            return axles.map(names => names.length === 0 ? null :
+                Object.fromEntries(names.map(name => [name, Array.from(d.subarray(3 * k, 3 * ++k))])));
         },
         // GenerateCharacteristicPlots(dirname) of a TMeasy or TMsimple tire class with the part name `name`: the
         // path `file` of the Gnuplot file and its `text`. compiledQuirks gives the compiled result: an empty text
