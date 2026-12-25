@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6508 | 3792 | 20565 | 76.0% |
-| Rust items | 5204 | 3797 | 21864 | 80.8% |
-| JavaScript items | 5836 | 3821 | 21208 | 78.4% |
-| Tests | 6076 | 3838 | 20951 | 77.5% |
+| Entries | 6313 | 3912 | 20640 | 76.6% |
+| Rust items | 5079 | 3917 | 21869 | 81.2% |
+| JavaScript items | 5692 | 3941 | 21232 | 78.9% |
+| Tests | 5886 | 3958 | 21021 | 78.1% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -587,6 +587,8 @@ verify hardware GPU results or establish convergence across all systems.
 | [solver-history](tests/solver-history.csv) | 22 × 145/202/259 | BASIC and NESTEROV violation histories, multiplier changes and descriptor diagnostics | [Rust](tests/solver_history.rs) · [Wasm](tests/solver_history.mjs) | [Generator](../src/tests/rust/solver-history.sh) |
 | [thermal-element](tests/thermal-element.csv) | 24 × 101 | Scalar tetrahedral operators, load shape functions and frame rotation | [Rust](tests/thermal_element.rs) · [Wasm](tests/thermal_element.mjs) | [Generator](../src/tests/rust/thermal-element.sh) |
 | [shaft-clutch](tests/shaft-clutch.csv) | 192 × 24 | One-way, asymmetric and disabled clutches with SparseQR and PSOR | [Rust](tests/shaft_clutch.rs) · [Wasm](tests/shaft_clutch.mjs) | [Generator](../src/tests/rust/shaft-clutch.sh) |
+| [shaft-coordinates](tests/shaft-coordinates.csv) | 1 × 7 | The coordinate and block counts of ChShaft | [Rust](tests/shaft_coordinates.rs) · [Wasm](tests/shaft_coordinates.mjs) | [Generator](../src/tests/rust/shaft-coordinates.sh) |
+| [shaft-freewheel](tests/shaft-freewheel.csv) | 488 × 19 | ChShaftsFreewheel with a converged PSOR: 24 and 16 teeth, a step of 0.5 rad and jamming, free forward and backward; engage, drag and release with every getter | [Rust](tests/shaft_freewheel.rs) · [Wasm](tests/shaft_freewheel.mjs) | [Generator](../src/tests/rust/shaft-freewheel.sh) |
 | [shafts-loads](tests/shafts-loads.csv) | 62 × 15 | ChShaftsTorsionSpringDamper and ChShaftsElasticGear ComputeQ at seven states, rest phases, outer and inner meshes, SetTransmissionRatioFromRadii and the zero ratio | [Rust](tests/shafts_loads.rs) · [Wasm](tests/shafts_loads.mjs) | [Generator](../src/tests/rust/shafts-loads.sh) |
 | [shafts-fixed-speed](tests/shafts-fixed-speed.csv) | 25 × 10/13 | A fixed ChShaft with a stored speed (SetPosDt after SetFixed), 5 steps of a compiled ChSystemNSC each: ChShaftsTorsionSpring, ChShaftsThermalEngine, ChShaftsTorqueConverter with a fixed stator and ChShaftsClutch with ChSolverSparseQR (sticking at an equal stored speed, slipping at rest), with the element reactions | [Rust](tests/shafts_fixed_speed.rs) · [Wasm](tests/shafts_fixed_speed.mjs) | [Generator](../src/tests/rust/shafts-fixed-speed.sh) |
 | [shafts-elastic-gear-step](tests/shafts-elastic-gear-step.csv) | 800 × 8 | ChShaftsElasticGear stepped 200 times in a compiled ChSystemNSC (linearized implicit Euler, numerical K and R): an outer gear with a rest phase, a pure damper, a fixed shaft B with a stored speed of 2 rad/s and an inner gear, with GetContactForce | [Rust](tests/shafts_elastic_gear_step.rs) · [Wasm](tests/shafts_elastic_gear_step.mjs) | [Generator](../src/tests/rust/shafts-elastic-gear-step.sh) |

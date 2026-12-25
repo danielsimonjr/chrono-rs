@@ -1,0 +1,48 @@
+// ChShaftsFreewheel through WebAssembly: the table and tolerances of shaft_freewheel.rs.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createShaftSystem } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const DT = 1e-3, ANGLE = 1e-10, TORQUE = 1e-6;
+const rows = (await readFile(new URL("shaft-freewheel.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, 4 * 122);
+const options = [{ teeth: 24 }, { teeth: 16, phase: 0.05, forward: false }, { pitch: 0 }, { pitch: 0.5, phase: -0.2 }];
+const worst = [0, 0];
+for (let id = 0; id < 4; id++) {
+    const train = await createShaftSystem(module);
+    const a = train.addShaft({ inertia: 2, speed: [1, -1, 1, 0.5][id], angle: id === 3 ? 0.3 : 0 });
+    const b = train.addShaft({ inertia: 3 });
+    const wheel = train.addFreewheel(a, b, options[id]);
+    const sign = id === 1 ? -1 : 1;
+    let done = 0;
+    for (const row of rows.filter(r => r[0] === id)) {
+        for (; done < row[1]; done++) {
+            train.setTorque(a, sign * (40 * Math.sin(2 * Math.PI * done * DT / 0.6) - 10));
+            train.setTorque(b, -1);
+            train.step(DT);
+        }
+        const q = train.freewheelQuery(wheel), [sa, sb] = [train.state(a), train.state(b)];
+        const near = [[sa.angle, 0], [sb.angle, 0], [sa.speed, 0], [sb.speed, 0], [q.reactions[0], 1], [q.reactions[1], 1],
+            [q.violation, 0], [q.maxReached, 0]];
+        near.forEach(([value, kind], i) => {
+            const error = Math.abs(value - row[3 + i]);
+            worst[kind] = Math.max(worst[kind], error);
+            assert.ok(error <= [ANGLE, TORQUE][kind], `case ${id} step ${done} field ${i}: ${value} vs ${row[3 + i]}`);
+        });
+        assert.deepEqual([q.teethVane, +q.engaged, q.ratchetingStep, +q.jamming, +q.ratcheting, +q.freeForward, q.phase,
+            q.bilateralConstraints], row.slice(11).map(v => v + 0), `case ${id} step ${done}`); // -0 of C++ as 0
+        assert.equal(q.free, false);
+    }
+}
+// Rejections: another link kind, zero teeth, teeth beyond 32 bits; the train keeps its links.
+const train = await createShaftSystem(module);
+const a = train.addShaft(), b = train.addShaft();
+const gear = train.addGear(a, b, 2);
+assert.throws(() => train.freewheelQuery(gear), RangeError);
+assert.throws(() => train.addFreewheel(a, b, { teeth: 0 }), RangeError);
+assert.throws(() => train.addFreewheel(a, b, { teeth: 2 ** 32 }), RangeError);
+assert.equal(train.freewheelQuery(train.addFreewheel(a, b, { teeth: 4 })).ratchetingStep, Math.PI / 2);
+console.log(`freewheel: ${rows.length} rows, angle ${worst[0].toExponential(2)}, torque ${worst[1].toExponential(2)}`);

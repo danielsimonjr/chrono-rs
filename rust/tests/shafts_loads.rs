@@ -152,3 +152,51 @@ fn rejections_keep_the_input() {
     assert_eq!(ElasticGear::ratio_from_radii(0.1, 0., false), None);
     assert_eq!(ElasticGear::ratio_from_radii(0., 0.1, true), None);
 }
+
+/// GetShaft1, GetShaft2, GetTorsionalStiffness, GetTorsionalDamping and GetRestPhase of the spring dampers, and
+/// GetTeethStiffness, GetTeethDamping, GetRestPhase, GetTransmissionRatio, GetGearRadius1 and GetGearRadius2 of the
+/// elastic gears of the table. The C++ getters return the values that were set (the input columns) and the compiled
+/// GetGearRadius2 (column 14). The gear getters are read back through the torsional equivalent, so they carry the same
+/// 1e-11 relative tolerance; the spring damper getters are exact.
+#[test]
+fn settings_read_back_as_the_compiled_getters() {
+    let (mut torsions, mut gears) = (0, 0);
+    for row in rows().iter().filter(|r| r[0] < 2.) {
+        let shafts = shafts(row);
+        if row[0] == 0. {
+            let link = Link::torsion(0, 1, row[1], row[2], row[3], &shafts).unwrap();
+            let s = link.torsion_settings().unwrap();
+            assert_eq!(
+                (s.shafts, s.stiffness, s.damping, s.rest),
+                ([0, 1], row[1], row[2], row[3])
+            );
+            assert!(
+                link.compliant_gear_state(&shafts).is_none()
+                    && ElasticGear::of_link(link, 1.).is_none()
+            );
+            torsions += 1;
+        } else {
+            let link = Link::elastic_gear(0, 1, gear(row), &shafts).unwrap();
+            let g = ElasticGear::of_link(link, row[4]).unwrap();
+            for (value, expected) in [
+                (g.stiffness, row[1]),
+                (g.damping, row[2]),
+                (g.rest, row[3]),
+                (g.ratio, row[5]),
+                (g.radius_a, row[4]),
+                (g.radius_b(), row[14]),
+            ] {
+                close(value, expected);
+            }
+            assert!(link.torsion_settings().is_none());
+            for bad in [0., -row[4], f64::NAN, f64::INFINITY] {
+                assert!(ElasticGear::of_link(link, bad).is_none());
+            }
+            gears += 1;
+        }
+    }
+    assert_eq!((torsions, gears), (28, 28));
+    let load = Link::torsion_load(0, 1, 3., 0.5, &[Shaft::default(); 2]).unwrap();
+    let s = load.torsion_settings().unwrap();
+    assert_eq!((s.stiffness, s.damping, s.rest), (3., 0.5, 0.));
+}

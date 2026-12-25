@@ -1,5 +1,93 @@
 //! Ratchet history and tooth grid following ChShaftsFreewheel.
-use super::Link;
+use super::{Link, Shaft};
+use std::f64::consts::TAU;
+
+/// The queries of ChShaftsFreewheel at the current shaft angles. The train solves the freewheel as a one-sided row of a
+/// variational inequality, the case in which the C++ class has no engaged or free state: `IsEngaged` and the private
+/// `IsFree` are false there, as here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FreewheelState {
+    /// `GetRatchetingStep`: the angular step between teeth in rad, zero in jamming mode.
+    pub ratcheting_step: f64,
+    /// `IsModeJamming`: a sprag clutch without backlash (pitch zero).
+    pub jamming: bool,
+    /// `IsModeRatcheting`: the opposite of `jamming`.
+    pub ratcheting: bool,
+    /// `IsFreeForward`: shaft A turns freely forward relative to shaft B.
+    pub free_forward: bool,
+    /// `GetPhase`: the angle of the first tooth relative to zero rotation of shaft A, in rad.
+    pub phase: f64,
+    /// `GetMaxReachedRelativeRotation`: the largest relative rotation reached (the smallest if free backward), in rad.
+    pub max_reached: f64,
+    /// `GetConstraintViolation`: the relative rotation past the last tooth passed, on the side that the freewheel blocks
+    /// (zero when free and in jamming mode), in rad.
+    pub violation: f64,
+    /// `GetCurrentTeethVane`: the index of the last tooth passed, counted from the phase; zero in jamming mode.
+    pub teeth_vane: f64,
+    /// `IsEngaged`: false, as in C++ with a VI solver.
+    pub engaged: bool,
+    /// The private `IsFree`: false, as in C++ with a VI solver.
+    pub free: bool,
+}
+
+impl FreewheelState {
+    /// `GetNumConstraintsBilateral`: the one row of the freewheel, which C++ counts as bilateral although its reaction is
+    /// boxed to one sign.
+    pub const BILATERAL_CONSTRAINTS: usize = 1;
+
+    /// `GetReaction1` and `GetReaction2` for the reaction `reaction` of the link in the train (the torque on shaft A).
+    pub fn reactions(reaction: f64) -> [f64; 2] {
+        [reaction, -reaction]
+    }
+}
+
+/// `SetRatchetingModeTeeth`: the step `2 pi / teeth` of a ratchet with `teeth` teeth, for a positive count.
+pub fn ratcheting_step(teeth: u32) -> Option<f64> {
+    (teeth > 0).then(|| TAU / f64::from(teeth))
+}
+
+impl Link {
+    /// The queries of a freewheel at the current shaft angles; None for another link or an invalid state.
+    pub fn freewheel_query(self, shafts: &[Shaft]) -> Option<FreewheelState> {
+        let Self::Freewheel {
+            a,
+            b,
+            forward,
+            pitch,
+            phase,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let (max_reached, gap) = self.freewheel_state(shafts)?;
+        let jamming = pitch == 0.;
+        let dir = if forward { 1. } else { -1. };
+        // The last tooth passed is the relative rotation minus the gap; count it from the phase.
+        let teeth_vane = if jamming {
+            0.
+        } else {
+            let relative = shafts.get(a)?.angle - shafts.get(b)?.angle;
+            ((relative - gap - phase) / pitch).round()
+        };
+        Some(FreewheelState {
+            ratcheting_step: pitch,
+            jamming,
+            ratcheting: !jamming,
+            free_forward: forward,
+            phase,
+            max_reached,
+            violation: if jamming {
+                0.
+            } else {
+                dir * (dir * gap).min(0.)
+            },
+            teeth_vane: teeth_vane + 0.,
+            engaged: false,
+            free: false,
+        })
+    }
+}
 
 pub(super) fn valid(pitch: f64, phase: f64, record: Option<f64>) -> bool {
     (pitch == 0. || (pitch > 0. && pitch.is_normal()))

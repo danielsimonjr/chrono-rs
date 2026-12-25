@@ -15,6 +15,19 @@ pub struct TorsionState {
     pub loss_power: f64,
 }
 
+/// The settings of a ChShaftsTorsionSpringDamper ([Link::Torsion]) or ChShaftsTorsionSpring ([Link::TorsionLoad], rest 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TorsionSettings {
+    /// `GetShaft1` and `GetShaft2`: the indices of shafts A and B in the train.
+    pub shafts: [usize; 2],
+    /// `GetTorsionalStiffness`, in N·m/rad.
+    pub stiffness: f64,
+    /// `GetTorsionalDamping`, in N·m·s/rad.
+    pub damping: f64,
+    /// `GetRestPhase`, in rad.
+    pub rest: f64,
+}
+
 pub(super) fn valid(stiffness: f64, damping: f64, rest: f64) -> bool {
     stiffness.is_finite()
         && stiffness >= 0.
@@ -75,6 +88,32 @@ impl Link {
     }
 
     /// Evaluate the instantaneous loads at the supplied shaft state.
+    /// The shafts and coefficients of a torsion link; None for another link.
+    pub fn torsion_settings(self) -> Option<TorsionSettings> {
+        let (shafts, stiffness, damping, rest) = match self {
+            Self::Torsion {
+                a,
+                b,
+                stiffness,
+                damping,
+                rest,
+            } => ([a, b], stiffness, damping, rest),
+            Self::TorsionLoad {
+                a,
+                b,
+                stiffness,
+                damping,
+            } => ([a, b], stiffness, damping, 0.),
+            _ => return None,
+        };
+        Some(TorsionSettings {
+            shafts,
+            stiffness,
+            damping,
+            rest,
+        })
+    }
+
     pub fn torsion_state(self, shafts: &[Shaft]) -> Option<TorsionState> {
         let (a, b, stiffness, damping, rest) = match self {
             Self::Torsion {

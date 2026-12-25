@@ -10950,6 +10950,19 @@ function shaftApi(wasm, coupled) {
             const [twist, rate, torque, energy, lossPower] = sample(wasm.shaft_torsion_read, 5, index(id, counts.links));
             return { twist, rate, torque, energy, lossPower };
         },
+        // The ChShaft counts: one coordinate per shaft, in one loadable block. block is the index of GetSubBlockSize.
+        shaftCoordinates(block = 0) {
+            check(Number.isInteger(block) && block >= 0 && block <= 0xffffffff);
+            const [numCoordsPosLevel, loadableNumCoordsPosLevel, loadableNumCoordsVelLevel, numFieldCoords, numSubBlocks,
+                subBlockSize] = [0, 1, 2, 3, 4, 5].map(query => wasm.shaft_coordinates(query, block));
+            return { numCoordsPosLevel, loadableNumCoordsPosLevel, loadableNumCoordsVelLevel, numFieldCoords, numSubBlocks,
+                subBlockSize };
+        },
+        // GetShaft1, GetShaft2, GetTorsionalStiffness, GetTorsionalDamping and GetRestPhase of a torsion link.
+        torsionSettings(id) {
+            const [a, b, stiffness, damping, rest] = sample(wasm.shaft_torsion_settings, 5, index(id, counts.links));
+            return { shafts: [a, b], stiffness, damping, rest };
+        },
         addGear(a, b, ratio) {
             endpoints(a, b);
             check(Number.isFinite(ratio) && ratio !== 0);
@@ -11135,6 +11148,21 @@ function shaftApi(wasm, coupled) {
             return counts.links++;
         },
         // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
+        // GetTeethStiffness, GetTeethDamping, GetRestPhase, GetTransmissionRatio, GetGearRadius1 and GetGearRadius2 of an
+        // elastic gear, given its radius A (the link keeps the torsional coefficients).
+        elasticGearSettings(id, radiusA) {
+            check(Number.isFinite(radiusA) && radiusA > 0);
+            const [stiffness, damping, rest, ratio, radius1, radius2] =
+                sample(wasm.shaft_elastic_gear_settings, 6, index(id, counts.links), radiusA);
+            return { stiffness, damping, rest, ratio, radius1, radius2 };
+        },
+        // ChShaftsElasticGear::SetTransmissionRatioFromRadii: the ratio of addElasticGear for radii ra and rb.
+        elasticGearRatio(ra, rb, internal = false) {
+            check(typeof internal === "boolean");
+            const ratio = wasm.shaft_elastic_gear_ratio(ra, rb, internal);
+            check(Number.isFinite(ratio));
+            return ratio;
+        },
         elasticGearState(id, radiusA) {
             check(Number.isFinite(radiusA));
             const values = geometryResult(wasm, wasm.shaft_elastic_gear_state(index(id, counts.links), radiusA));
@@ -11166,13 +11194,23 @@ function shaftApi(wasm, coupled) {
             if (teeth !== undefined) {
                 check(options.pitch === undefined && Number.isSafeInteger(teeth) && teeth > 0);
             }
-            const spacing = teeth === undefined ? pitch : 2 * Math.PI / teeth;
+            check(teeth === undefined || teeth <= 0xffffffff);
+            const spacing = teeth === undefined ? pitch : wasm.shaft_freewheel_teeth_step(teeth);
             check(wasm.shaft_freewheel(a, b, forward, spacing, phase) === counts.links);
             return counts.links++;
         },
         freewheelState(id) {
             const [record, gap] = sample(wasm.shaft_freewheel_read, 2, index(id, counts.links));
             return { record, gap };
+        },
+        // The ChShaftsFreewheel getters. reactions is [GetReaction1, GetReaction2] of the last step. engaged and free are
+        // false: the train solves the freewheel as a one-sided row, where C++ has no engaged state.
+        freewheelQuery(id) {
+            const q = sample(wasm.shaft_freewheel_query, 13, index(id, counts.links));
+            const [ratchetingStep, , , , phase, maxReached, violation, teethVane] = q;
+            return { ratchetingStep, jamming: q[1] === 1, ratcheting: q[2] === 1, freeForward: q[3] === 1, phase,
+                maxReached, violation, teethVane, engaged: q[8] === 1, free: q[9] === 1, reactions: [q[10], q[11]],
+                bilateralConstraints: q[12] };
         },
         setTorque(id, torque) {
             check(Number.isFinite(torque) && wasm.shaft_torque(index(id, counts.shafts), torque));

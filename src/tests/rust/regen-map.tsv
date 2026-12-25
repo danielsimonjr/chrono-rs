@@ -805,6 +805,8 @@ shaft-body.csv	shaft-body		cpp.csv
 shaft-branch.csv	shaft-branch		cpp.csv
 shaft-chain.csv	shaft-chain		cpp.csv
 shaft-clutch.csv	shaft-clutch		cpp.csv
+shaft-coordinates.csv	shaft-coordinates		cpp.csv
+shaft-freewheel.csv	shaft-freewheel		cpp.csv
 shafts-loads.csv	shafts-loads		cpp.csv
 shafts-elastic-gear-step.csv	shafts-elastic-gear-step		cpp.csv
 shafts-torsion-damper-step.csv	shafts-torsion-damper-step		cpp.csv

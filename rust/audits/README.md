@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1538 | 257 | 1798 | 53.9% |
+| src/chrono/physics | 110 | 3593 | 1343 | 377 | 1873 | 58.2% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 6508 | 3792 | 20565 | 76.0% |
+| **All folders** | 1528 | 30865 | 6313 | 3912 | 20640 | 76.6% |
 
 ## Entries by header
 
@@ -591,25 +591,25 @@ item or a test that never names the item.
 | [ChParticleCloud.h](ChParticleCloud.h.tsv) | 109 | 6 | 44 | 59 | 6 / 44 / 59 | 6 / 44 / 59 | 6 / 44 / 59 | 90.8% | 90.8% | 90.8% |
 | [ChPhysicsItem.h](ChPhysicsItem.h.tsv) | 75 | 17 | 21 | 37 | 12 / 21 / 42 | 17 / 21 / 37 | 12 / 21 / 42 | 77.8% | 68.5% | 77.8% |
 | [ChProximityContainer.h](ChProximityContainer.h.tsv) | 19 | 4 | 0 | 15 | 4 / 0 / 15 | 4 / 0 / 15 | 4 / 0 / 15 | 78.9% | 78.9% | 78.9% |
-| [ChShaft.h](ChShaft.h.tsv) | 62 | 10 | 0 | 52 | 10 / 0 / 52 | 10 / 0 / 52 | 10 / 0 / 52 | 83.9% | 83.9% | 83.9% |
-| [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 8 | 0 | 54 | 8 / 0 / 54 | 8 / 0 / 54 | 8 / 0 / 54 | 87.1% | 87.1% | 87.1% |
-| [ChShaftsAppliedTorque.h](ChShaftsAppliedTorque.h.tsv) | 9 | 3 | 0 | 6 | 3 / 0 / 6 | 3 / 0 / 6 | 3 / 0 / 6 | 66.7% | 66.7% | 66.7% |
-| [ChShaftsClutch.h](ChShaftsClutch.h.tsv) | 41 | 11 | 0 | 30 | 11 / 0 / 30 | 11 / 0 / 30 | 11 / 0 / 30 | 73.2% | 73.2% | 73.2% |
-| [ChShaftsCouple.h](ChShaftsCouple.h.tsv) | 16 | 4 | 0 | 12 | 4 / 0 / 12 | 4 / 0 / 12 | 4 / 0 / 12 | 75.0% | 75.0% | 75.0% |
-| [ChShaftsFreewheel.h](ChShaftsFreewheel.h.tsv) | 43 | 27 | 0 | 16 | 14 / 0 / 29 | 19 / 0 / 24 | 26 / 0 / 17 | 67.4% | 55.8% | 39.5% |
-| [ChShaftsGear.h](ChShaftsGear.h.tsv) | 37 | 16 | 0 | 21 | 8 / 0 / 29 | 8 / 0 / 29 | 16 / 0 / 21 | 78.4% | 78.4% | 56.8% |
-| [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 8 | 0 | 24 | 8 / 0 / 24 | 8 / 0 / 24 | 8 / 0 / 24 | 75.0% | 75.0% | 75.0% |
-| [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 9 | 0 | 26 | 9 / 0 / 26 | 9 / 0 / 26 | 9 / 0 / 26 | 74.3% | 74.3% | 74.3% |
-| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 19 | 0 | 19 | 2 / 0 / 36 | 16 / 0 / 22 | 15 / 0 / 23 | 94.7% | 57.9% | 60.5% |
-| [ChShaftsMotor.h](ChShaftsMotor.h.tsv) | 13 | 4 | 0 | 9 | 4 / 0 / 9 | 4 / 0 / 9 | 4 / 0 / 9 | 69.2% | 69.2% | 69.2% |
-| [ChShaftsMotorLoad.h](ChShaftsMotorLoad.h.tsv) | 12 | 6 | 0 | 6 | 3 / 0 / 9 | 3 / 0 / 9 | 6 / 0 / 6 | 75.0% | 75.0% | 50.0% |
-| [ChShaftsMotorPosition.h](ChShaftsMotorPosition.h.tsv) | 28 | 18 | 0 | 10 | 8 / 0 / 20 | 8 / 0 / 20 | 18 / 0 / 10 | 71.4% | 71.4% | 35.7% |
-| [ChShaftsMotorSpeed.h](ChShaftsMotorSpeed.h.tsv) | 43 | 16 | 0 | 27 | 7 / 0 / 36 | 7 / 0 / 36 | 16 / 0 / 27 | 83.7% | 83.7% | 62.8% |
-| [ChShaftsPlanetary.h](ChShaftsPlanetary.h.tsv) | 40 | 18 | 0 | 22 | 12 / 0 / 28 | 12 / 0 / 28 | 18 / 0 / 22 | 70.0% | 70.0% | 55.0% |
-| [ChShaftsThermalEngine.h](ChShaftsThermalEngine.h.tsv) | 12 | 3 | 0 | 9 | 3 / 0 / 9 | 3 / 0 / 9 | 3 / 0 / 9 | 75.0% | 75.0% | 75.0% |
-| [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 6 | 0 | 6 | 5 / 0 / 7 | 5 / 0 / 7 | 6 / 0 / 6 | 58.3% | 58.3% | 50.0% |
-| [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 6 | 0 | 20 | 3 / 0 / 23 | 3 / 0 / 23 | 6 / 0 / 20 | 88.5% | 88.5% | 76.9% |
-| [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 0 | 8 | 3 / 0 / 8 | 3 / 0 / 8 | 3 / 0 / 8 | 72.7% | 72.7% | 72.7% |
+| [ChShaft.h](ChShaft.h.tsv) | 62 | 0 | 2 | 60 | 0 / 2 / 60 | 0 / 2 / 60 | 0 / 2 / 60 | 100.0% | 100.0% | 100.0% |
+| [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 0 | 4 | 58 | 0 / 4 / 58 | 0 / 4 / 58 | 0 / 4 / 58 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsAppliedTorque.h](ChShaftsAppliedTorque.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsClutch.h](ChShaftsClutch.h.tsv) | 41 | 0 | 9 | 32 | 0 / 9 / 32 | 0 / 9 / 32 | 0 / 9 / 32 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsCouple.h](ChShaftsCouple.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsFreewheel.h](ChShaftsFreewheel.h.tsv) | 43 | 0 | 12 | 31 | 0 / 12 / 31 | 0 / 12 / 31 | 0 / 12 / 31 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsGear.h](ChShaftsGear.h.tsv) | 37 | 0 | 14 | 23 | 0 / 14 / 23 | 0 / 14 / 23 | 0 / 14 / 23 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 0 | 6 | 26 | 0 / 6 / 26 | 0 / 6 / 26 | 0 / 6 / 26 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 0 | 7 | 28 | 0 / 7 / 28 | 0 / 7 / 28 | 0 / 7 / 28 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 0 | 4 | 34 | 0 / 4 / 34 | 0 / 4 / 34 | 0 / 4 / 34 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsMotor.h](ChShaftsMotor.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsMotorLoad.h](ChShaftsMotorLoad.h.tsv) | 12 | 0 | 4 | 8 | 0 / 4 / 8 | 0 / 4 / 8 | 0 / 4 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsMotorPosition.h](ChShaftsMotorPosition.h.tsv) | 28 | 0 | 16 | 12 | 0 / 16 / 12 | 0 / 16 / 12 | 0 / 16 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsMotorSpeed.h](ChShaftsMotorSpeed.h.tsv) | 43 | 0 | 14 | 29 | 0 / 14 / 29 | 0 / 14 / 29 | 0 / 14 / 29 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsPlanetary.h](ChShaftsPlanetary.h.tsv) | 40 | 0 | 16 | 24 | 0 / 16 / 24 | 0 / 16 / 24 | 0 / 16 / 24 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsThermalEngine.h](ChShaftsThermalEngine.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 0 | 3 | 9 | 0 / 3 / 9 | 0 / 3 / 9 | 0 / 3 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 0 | 4 | 22 | 0 / 4 / 22 | 0 / 4 / 22 | 0 / 4 / 22 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChSystem.h](ChSystem.h.tsv) | 194 | 86 | 3 | 105 | 77 / 3 / 114 | 81 / 3 / 110 | 85 / 3 / 106 | 59.7% | 57.6% | 55.5% |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 4 | 1 | 5 | 1 / 1 / 8 | 4 / 3 / 3 | 4 / 3 / 3 | 88.9% | 42.9% | 42.9% |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 4 | 4 | 18 | 3 / 4 / 19 | 3 / 4 / 19 | 4 / 4 / 18 | 86.4% | 86.4% | 81.8% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 6508 | 3792 | 20565 | 5204 / 3797 / 21864 | 5836 / 3821 / 21208 | 6076 / 3838 / 20951 | 80.8% | 78.4% | 77.5% |
+| **All reviewed declarations** | 30865 | 6313 | 3912 | 20640 | 5079 / 3917 / 21869 | 5692 / 3941 / 21232 | 5886 / 3958 / 21021 | 81.2% | 78.9% | 78.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

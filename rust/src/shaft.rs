@@ -31,6 +31,17 @@ impl Default for Shaft {
 }
 
 impl Shaft {
+    /// ChShaft::GetNumCoordsPosLevel, GetLoadableNumCoordsPosLevel, GetLoadableNumCoordsVelLevel and GetNumFieldCoords: the
+    /// one scalar coordinate of a shaft (its angle in rad, its speed in rad/s at the velocity level).
+    pub const COORDINATES: usize = 1;
+    /// ChShaft::GetNumSubBlocks: the loadable has one block.
+    pub const SUB_BLOCKS: usize = 1;
+
+    /// ChShaft::GetSubBlockSize: one coordinate, for any block index as compiled (the class does not check the index).
+    pub fn sub_block_size(_block: usize) -> usize {
+        Self::COORDINATES
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.inertia.is_finite()
             && self.inertia > 0.
@@ -919,6 +930,7 @@ pub mod checkpoint;
 pub mod converter;
 pub mod engine;
 mod freewheel;
+pub use freewheel::{ratcheting_step, FreewheelState};
 mod gear_network;
 pub use gear_network::{GearNetwork, NetworkReport};
 mod gear_chain;
@@ -933,7 +945,7 @@ mod phase;
 pub use phase::{GearMode, PhasedGear, PhasedGearState, PhasedPlanetary, PhasedPlanetaryState};
 mod planetary;
 mod torsion;
-pub use torsion::{TorqueState, TorsionState};
+pub use torsion::{TorqueState, TorsionSettings, TorsionState};
 
 #[cfg(test)]
 mod tests {

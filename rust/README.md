@@ -11612,6 +11612,27 @@ Call `torsionState(id)` for the current unwrapped `twist` (angle A − angle B �
 
 Run `node shaft-torsion.mjs chrono_rs.wasm shaft-torsion.bin > shaft-torsion.csv` for two freely rotating shafts with an initial half-radian twist. Choose a new checkpoint filename or omit it. From the repository root, run `cargo run --locked --example shaft_torsion -- path/to/shaft-torsion.bin path/to/shaft-torsion.csv` to replay the checkpoint and check the energy balance. Over three seconds the damper dissipates 14.26 J. Backward Euler removes another 0.71 J at the 1 ms step size. Reduce the step to limit this numerical damping.
 
+### Shaft item queries and archives
+
+`torsionSettings(id)` (`Link::torsion_settings`) returns the shafts and coefficients of a spring damper as the C++ getters
+give them, and `elasticGearSettings(id, radiusA)` (`ElasticGear::of_link`) the teeth stiffness and damping, rest phase,
+ratio and both radii of an elastic gear; the link keeps the torsional equivalent, so radius A is an argument.
+`elasticGearRatio(ra, rb, internal)` is `SetTransmissionRatioFromRadii`. The [replay](tests/shafts_loads.rs) reads
+them back for the 56 loads of `shafts-loads.csv`.
+
+`freewheelQuery(id)` (`Link::freewheel_query`) gives every getter of ChShaftsFreewheel: the step, the mode flags, the
+phase, the record, the violation past the last tooth, the tooth index and both reactions. The train solves the
+freewheel as a one-sided row, where the C++ class has no engaged state, so `engaged` and `free` are false as with a
+C++ VI solver; the engage and release decision that the class makes with a linear solver has no counterpart.
+`shaft-freewheel.sh` steps four ratchets with a converged PSOR; the [replay](tests/shaft_freewheel.rs) agrees to
+1.4e-11 rad and 2.7e-8 N·m. `addFreewheel(a, b, {teeth})` takes its step from `shaft::ratcheting_step`.
+
+`shaftCoordinates(block)` gives the counts of ChShaft (`Shaft::COORDINATES`, `Shaft::SUB_BLOCKS`,
+`Shaft::sub_block_size`). The ArchiveOut and ArchiveIn of every shaft item are `train.checkpoint()` and
+`train.restore(bytes)` (`save_train` and `load`), and those of the couplings to bodies and gearboxes
+`system.checkpoint()` and `system.restore(bytes)`; [shaft_archive.rs](tests/shaft_archive.rs) restarts a train with
+one item of every kind bit for bit.
+
 ### Shaft motors
 
 On a shaft system, `addMotor(a, b, mode, target, maxTorque = Infinity)` returns a link ID. Use two distinct shafts. Positive commands act on A relative to B. Ground B for a motor with a fixed housing.
