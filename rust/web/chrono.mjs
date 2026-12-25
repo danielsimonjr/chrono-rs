@@ -12718,12 +12718,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
-        if (data.length === 22) {
-            // Each group is contiguous in JSON order, excluding the spindles and hubs.
+        if (data.length === 24) {
+            // Each group is contiguous in JSON order, excluding the spindles and hubs. `bushings` are the joints with
+            // bushing data, for world.bushingState.
             const ids = i => Array.from({ length: data[i + 1] }, (_, j) => data[i] + j);
             return { ...axle, bodies: ids(8), joints: ids(10), distances: ids(12),
-                springs: ids(14), torsions: ids(16),
-                antiroll: data[18] === 0 ? null : data.slice(19, 21), track: data[21] };
+                springs: ids(14), torsions: ids(16), bushings: ids(18),
+                antiroll: data[20] === 0 ? null : data.slice(21, 23), track: data[23] };
         }
         if (data.length === 38) {
             const steering = data[22] < 0 ? null : {
@@ -12748,7 +12749,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 tierodBall: data[35], tierodUniversal: data[36], draglinkBall: data[37],
                 draglinkUniversal: data[38], bellHinge: data[39], bellPlane: data[40], track: data[41] };
         }
-        if (data.length === 26 || data.length === 36 || data.length === 58) {
+        if (data.length === 26 || data.length === 36 || data.length === 68) {
             const deDion = data.length === 36 && data[26] === 1;
             const steering = data[14] < 0 ? null : {
                 knuckles: data.slice(14, 16), kingpins: data.slice(16, 18),
@@ -12759,16 +12760,20 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const base = { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
                 tube: data[12], guide: data[13], steering, track: data[25] };
             if (data.length === 26) return base;
-            if (data.length === 58) {
-                // SAE leaf assemblies are left/right with front/rear component pairs.
-                const side = i => ({
-                    shackle: data[i], shackleHinge: data[i + 1],
+            if (data.length === 68) {
+                // SAE leaf assemblies are left/right with front/rear component pairs. A revolute with bushing data is
+                // null and its bushing ID is in shackleBushing, leafBushings or clampBushings (world.bushingState).
+                const id = v => v < 0 ? null : v;
+                const side = (i, k) => ({
+                    shackle: data[i], shackleHinge: id(data[i + 1]),
                     leaves: data.slice(i + 2, i + 4), clamps: data.slice(i + 4, i + 6),
-                    balls: data.slice(i + 6, i + 8), leafHinges: data.slice(i + 8, i + 10),
-                    clampHinges: data.slice(i + 10, i + 12),
+                    balls: data.slice(i + 6, i + 8), leafHinges: data.slice(i + 8, i + 10).map(id),
+                    clampHinges: data.slice(i + 10, i + 12).map(id),
                     vertical: data.slice(i + 12, i + 14), lateral: data.slice(i + 14, i + 16),
+                    shackleBushing: id(data[k]), leafBushings: data.slice(k + 1, k + 3).map(id),
+                    clampBushings: data.slice(k + 3, k + 5).map(id),
                 });
-                return { ...base, sides: [side(26), side(42)] };
+                return { ...base, sides: [side(26, 58), side(42, 63)] };
             }
             if (deDion) {
                 base.guidance = { kind: "deDion", center: data[27], sides: data.slice(28, 30),
@@ -12781,46 +12786,70 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             }
             return base;
         }
-        if (data.length === 17) {
-            return { ...axle, arms: data.slice(8, 10), hinges: data.slice(10, 12),
-                springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16] };
+        if (data.length === 19) {
+            // A semi-trailing arm: the pivot of each arm is a revolute hinge or, with bushing data, a bushing.
+            const optional = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
+            return { ...axle, arms: data.slice(8, 10), hinges: optional(10),
+                springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16], bushings: optional(17) };
         }
-        if (data.length === 29) {
-            // Ball joints on each side connect the arm to chassis, upper link and lower link.
+        if (data.length === 39) {
+            // Ball joints on each side connect the arm to chassis, upper link and lower link. A joint with bushing data
+            // is null and its bushing is in `bushings` (arm-chassis, upper-arm, lower-arm, upper-chassis,
+            // lower-chassis), for world.bushingState.
+            const ids = (i, n) => data.slice(i, i + n).map(id => id < 0 ? null : id);
             return { ...axle, arms: data.slice(8, 10), upper: data.slice(10, 12), lower: data.slice(12, 14),
                 springs: data.slice(14, 16), shocks: data.slice(16, 18),
-                balls: [data.slice(18, 21), data.slice(21, 24)],
-                universals: [data.slice(24, 26), data.slice(26, 28)], track: data[28] };
+                balls: [ids(18, 3), ids(21, 3)],
+                universals: [ids(24, 2), ids(26, 2)], track: data[28],
+                bushings: [ids(29, 5), ids(34, 5)] };
         }
         axle.uprights = data.slice(8, 10);
         axle.shocks = data.slice(10, 12);
-        if (data.length === 21) {
-            return { ...axle, arms: data.slice(12, 14), hinges: data.slice(14, 16),
-                kingpins: data.slice(16, 18), tierods: data.slice(18, 20), track: data[20] };
+        // A pair of optional IDs: -1 is null.
+        const optional = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
+        // The tail of the strut, multi-link and single wishbone layouts: for each side the bushing of the arm pivot,
+        // then the tie rod body, its universal and spherical joints and its spherical and universal bushings.
+        const armAndTierods = (k, armKey) => {
+            const [left, right] = [data.slice(k, k + 6), data.slice(k + 6, k + 12)];
+            const id = v => v < 0 ? null : v;
+            const link = v => ({ body: v[1], universal: id(v[2]), ball: id(v[3]), bushings: v[4] < 0 ? null : v.slice(4, 6) });
+            return { [armKey]: [id(left[0]), id(right[0])], links: left[1] < 0 ? null : [link(left), link(right)] };
+        };
+        if (data.length === 41) {
+            // MacPherson strut: a pivot that is a bushing and a tie rod that is a body have null joint IDs.
+            return { ...axle, springs: data.slice(12, 14), hinges: optional(14), tierods: optional(16),
+                lower: data.slice(18, 20), struts: data.slice(20, 22), balls: data.slice(22, 24),
+                cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[28],
+                ...armAndTierods(29, "bushings") };
+        }
+        if (data.length === 33) {
+            // Single wishbone: a pivot that is a bushing and a tie rod that is a body have null joint IDs.
+            return { ...axle, arms: data.slice(12, 14), hinges: optional(14),
+                kingpins: data.slice(16, 18), tierods: optional(18), track: data[20],
+                ...armAndTierods(21, "bushings") };
         }
         if (data.length === 23) {
             return { ...axle, rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
         }
-        if (data.length === 30 || data.length === 35) {
-            axle.springs = data.slice(12, 14);
-            axle.hinges = data.slice(14, 16);
-            axle.tierods = data.slice(16, 18);
-            if (data.length === 30) {
-                return { ...axle, lower: data.slice(18, 20), struts: data.slice(20, 22), balls: data.slice(22, 24),
-                    cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[29] };
-            }
-            return { ...axle, upper: data.slice(18, 20), lateral: data.slice(20, 22), trailing: data.slice(22, 24),
+        if (data.length === 47) {
+            // Multi-link: a tie rod that is a body has null distance constraint IDs; the arm pivot has no bushing.
+            const { links } = armAndTierods(35, "bushings");
+            return { ...axle, springs: data.slice(12, 14), hinges: data.slice(14, 16), tierods: optional(16),
+                upper: data.slice(18, 20), lateral: data.slice(20, 22), trailing: data.slice(22, 24),
                 balls: [data.slice(24, 27), data.slice(27, 30)],
-                universals: [data.slice(30, 32), data.slice(32, 34)], track: data[34] };
+                universals: [data.slice(30, 32), data.slice(32, 34)], track: data[34], links };
         }
-        const optionalPair = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
-        const link = i => ({ body: data[i], universal: data[i + 1], ball: data[i + 2] });
+        const optionalPair = optional;
+        // A tie rod body: its universal and spherical joints, null where both are bushings (then `bushings` holds the
+        // spherical and universal bushing IDs).
+        const link = (i, k) => ({ body: data[i], universal: data[i + 1] < 0 ? null : data[i + 1],
+            ball: data[i + 2] < 0 ? null : data[i + 2], bushings: data[k] < 0 ? null : data.slice(k, k + 2) });
         return { ...axle, upper: data.slice(12, 14), lower: data.slice(14, 16),
             springs: data.slice(16, 18), tierods: optionalPair(18),
             hinges: [optionalPair(20), optionalPair(22)],
             balls: [data.slice(24, 26), data.slice(26, 28)], track: data[28],
             bushings: [optionalPair(29), optionalPair(31)],
-            links: data[33] < 0 ? null : [link(33), link(36)] };
+            links: data[33] < 0 ? null : [link(33, 39), link(36, 41)] };
     }
     function powerHandles([motor, block, input, engine, converter, transmission, clutch, coupling]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
@@ -13028,13 +13057,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     function installHmmwv(options, full) {
         const install = full ? wasm.hmmwv_full_add : wasm.hmmwv_reduced_add;
         const size = install(...vehicleMotion(options, full ? 0.466 : 0.44, true));
-        check(size === (full ? 114 : 79));
+        check(size === (full ? 122 : 79));
         const data = Array.from(geometryResult(wasm, size));
         const chassis = data[0];
         const start = full ? 7 : 4;
         const ids = data.slice(1, start);
         const steering = full ? { pitman: pitmanHandles(ids) } : { rack: rackHandles(ids) };
-        const width = full ? 39 : 23;
+        const width = full ? 43 : 23;
         const front = axleHandles(data.slice(start, start + width));
         const rear = axleHandles(data.slice(start + width, start + 2 * width));
         counts.bodies += (full ? 19 : 10) + (front.links?.length ?? 0) + (rear.links?.length ?? 0);
@@ -13058,17 +13087,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             rigid: [wasm.rigid_axle_add, 11, false],
             leaf: [wasm.leaf_axle_add, 26, true],
             guided: [wasm.guided_axle_add, 36, true],
-            sae: [wasm.sae_axle_add, 58, true],
-            generic: [wasm.generic_axle_add, 22, true],
+            sae: [wasm.sae_axle_add, 68, true],
+            generic: [wasm.generic_axle_add, 24, true],
             solid: [wasm.solid_axle_add, 42, true],
             truck: [wasm.truck_axle_add, 38, true],
-            three: [wasm.three_axle_add, 29, false],
-            semi: [wasm.semi_axle_add, 17, false],
+            three: [wasm.three_axle_add, 39, false],
+            semi: [wasm.semi_axle_add, 19, false],
             reduced: [lockHubs ? wasm.reduced_axle_add_with_hubs : wasm.reduced_axle_add, 23, true],
-            double: [wasm.double_axle_add, 39, true],
-            strut: [wasm.strut_axle_add, 30, true],
-            multi: [wasm.multi_axle_add, 35, true],
-            single: [wasm.single_axle_add, 21, true],
+            double: [wasm.double_axle_add, 43, true],
+            strut: [wasm.strut_axle_add, 41, true],
+            multi: [wasm.multi_axle_add, 47, true],
+            single: [wasm.single_axle_add, 33, true],
         }[kind];
         // A browser may still have the previous binary cached. Check for
         // newer constructors before they can change the coupled system.
@@ -13396,7 +13425,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
         // with GetTemplateName, IsSteerable, IsIndependent, GetTrack (m) and the spindle and axle shaft IDs. At most 64
         // per world. subchassis: the left and right beams of addBalancer, for a GenericWheeledSuspension that names it.
-        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis } = {}) {
+        // `compiledQuirks` installs the spec as the compiled C++ reader stores it (the SAE leaf spring bushing data).
+        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis, compiledQuirks = false } = {}) {
             index(chassis, counts.bodies);
             const point = vector(location);
             check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
@@ -13404,7 +13434,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, json);
             const beams = subchassis?.map(id => index(id, counts.bodies)) ?? [];
             check(beams.length === 0 || beams.length === 2);
-            const add = beams.length ? wasm.suspension_add_on : wasm.suspension_add;
+            check(typeof compiledQuirks === "boolean" && !(compiledQuirks && beams.length));
+            const add = beams.length ? wasm.suspension_add_on : compiledQuirks ? wasm.suspension_add_compiled : wasm.suspension_add;
             const handle = add(chassis, ...point, spin[0], spin[1], link, ...beams);
             check(handle >= 0);
             counts.bodies = wasm.body_count();

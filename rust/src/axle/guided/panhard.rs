@@ -1,7 +1,7 @@
 //! Panhard rods in ChPushPipeAxle and ChRigidPanhardAxle, including their
 //! steered counterparts. The rod is a massive body with two spherical joints.
 use crate::{
-    axle::{mirror, positive, Mount, TierodSpec},
+    axle::{lock_hinge, mirror, positive, Mount, TierodSpec},
     joints::Joint,
     math::Vec3,
     physics::System,
@@ -171,7 +171,7 @@ impl PanhardSpec {
         // both planar and point-plane constraints this frame is on the tube.
         let joint = match self.support {
             PanhardSupport::PushPipe { pivot, .. } => {
-                Joint::spherical(tube, chassis, point(pivot), trial.bodies())?
+                Joint::lock_spherical(tube, chassis, point(pivot), trial.bodies())?
             }
             PanhardSupport::Planar { .. } => Joint::planar(
                 tube,
@@ -191,8 +191,8 @@ impl PanhardSpec {
         }
         let first = trial.joints.len();
         let joints = [
-            Joint::spherical(chassis, rod, c, trial.bodies())?,
-            Joint::spherical(tube, rod, a, trial.bodies())?,
+            Joint::lock_spherical(chassis, rod, c, trial.bodies())?,
+            Joint::lock_spherical(tube, rod, a, trial.bodies())?,
         ];
         trial.joints.extend(joints);
 
@@ -221,7 +221,7 @@ impl PanhardSpec {
                 arms[i] = trial.add_body(body);
                 let support = if i == 0 { chassis } else { arms[0] };
                 let joints = [
-                    Joint::revolute(support, arms[i], hinge, axis, trial.bodies())?,
+                    lock_hinge(support, arms[i], hinge, axis, trial.bodies())?,
                     Joint::point_plane(tube, arms[i], tip, normal, trial.bodies())?,
                 ];
                 hinges[i] = trial.joints.len();
@@ -303,7 +303,7 @@ mod tests {
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::Free,
+                rotation: Rotation::LockSpherical { .. },
             } = world.joints[id]
             else {
                 panic!()
@@ -318,7 +318,7 @@ mod tests {
                 a,
                 b,
                 local_a,
-                rotation: Rotation::Free,
+                rotation: Rotation::LockSpherical { .. },
                 ..
             } = world.joints[guide]
             else {

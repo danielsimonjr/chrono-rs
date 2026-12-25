@@ -1,7 +1,7 @@
 //! Longitudinal ball joint and three-body Watt linkage in ChDeDionAxle
 //! and ChToeBarDeDionAxle.
 use crate::{
-    axle::{positive, Mount},
+    axle::{lock_hinge, positive, Mount},
     joints::Joint,
     math::Vec3,
     physics::System,
@@ -127,7 +127,8 @@ impl DeDionSpec {
     ) -> Option<(usize, DeDion)> {
         let world = |p| mount.base.point_to_world(mount.location + p);
         let guide = trial.joints.len();
-        let connector = Joint::spherical(tube, chassis, world(self.connector), trial.bodies())?;
+        let connector =
+            Joint::lock_spherical(tube, chassis, world(self.connector), trial.bodies())?;
         trial.joints.push(connector);
 
         let pos = self.pivot();
@@ -139,16 +140,20 @@ impl DeDionSpec {
         let sides = [add_side(0)?, add_side(1)?];
 
         // Both C++ versions use QuatFromAngleY(pi/2) directly in world space.
-        let hinge = Joint::revolute(center, tube, world(pos), Vec3::X, trial.bodies())?;
+        let hinge = lock_hinge(center, tube, world(pos), Vec3::X, trial.bodies())?;
         let pivot = trial.joints.len();
         trial.joints.push(hinge);
         let mut center_balls = [0; 2];
         let mut chassis_balls = [0; 2];
         for (i, side) in sides.into_iter().enumerate() {
             let inner =
-                Joint::spherical(side, center, world(self.center_points[i]), trial.bodies())?;
-            let outer =
-                Joint::spherical(side, chassis, world(self.chassis_points[i]), trial.bodies())?;
+                Joint::lock_spherical(side, center, world(self.center_points[i]), trial.bodies())?;
+            let outer = Joint::lock_spherical(
+                side,
+                chassis,
+                world(self.chassis_points[i]),
+                trial.bodies(),
+            )?;
             center_balls[i] = trial.joints.len();
             chassis_balls[i] = center_balls[i] + 1;
             trial.joints.extend([inner, outer]);
@@ -226,7 +231,7 @@ mod tests {
                     b,
                     local_a,
                     local_b,
-                    rotation: Rotation::Free,
+                    rotation: Rotation::LockSpherical { .. },
                 } = world.joints[id]
                 else {
                     panic!()
@@ -249,7 +254,7 @@ mod tests {
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::Hinge { axis_a, axis_b },
+                rotation: Rotation::LockRevolute { marker_a, marker_b },
             } = world.joints[watt.pivot]
             else {
                 panic!()
@@ -257,8 +262,14 @@ mod tests {
             assert_eq!((a, b), (watt.center, axle.base.tube));
             near(center.point_to_world(local_a), point(pivot));
             near(world.body(b).unwrap().point_to_world(local_b), point(pivot));
-            near(center.direction_to_world(axis_a), Vec3::X);
-            near(world.body(b).unwrap().direction_to_world(axis_b), Vec3::X);
+            near(center.direction_to_world(marker_a.rotate(Vec3::Z)), Vec3::X);
+            near(
+                world
+                    .body(b)
+                    .unwrap()
+                    .direction_to_world(marker_b.rotate(Vec3::Z)),
+                Vec3::X,
+            );
             for (i, (y, z)) in [(-0.44, 0.25), (0.44, 0.05)].into_iter().enumerate() {
                 let side = world.body(watt.sides[i]).unwrap();
                 near(side.position, point(Vec3::new(x, y * 0.5, z)));

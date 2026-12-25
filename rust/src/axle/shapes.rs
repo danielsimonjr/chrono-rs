@@ -423,9 +423,16 @@ impl SuspensionSpec {
                     );
                     for (i, side) in SIDES.into_iter().enumerate() {
                         let m = |p| mirror(p, side);
-                        let &[knuckle, rod, lower] = a.bodies.get(2 + 3 * i..5 + 3 * i)? else {
+                        // A side lists the knuckle, torque rod and lower beam, then the tie rod body if any.
+                        let stride = a.bodies.len().checked_sub(2)? / 2;
+                        let first = 2 + stride * i;
+                        let &[knuckle, rod, lower] = a.bodies.get(first..first + 3)? else {
                             return None;
                         };
+                        if let (4, Some(tierod)) = (stride, &s.tierod_body) {
+                            let ends = [points.tierod_chassis, points.tierod].map(m);
+                            c.cylinder(a.bodies[first + 3], ends[0], ends[1], tierod.radius);
+                        }
                         c.cylinder(
                             frame_body,
                             m(points.beam_housing),
@@ -514,12 +521,13 @@ impl SuspensionSpec {
                         s.strut.radius,
                     );
                     c.arm(a.lower[i], &s.lower, side);
+                    if let (Some(ids), Some(rod)) = (a.links, &s.tierod_body) {
+                        c.cylinder(ids[i].body, m(s.tierod[0]), m(s.tierod[1]), rod.radius);
+                    }
                 }
                 elements(a.springs, a.shocks, COIL);
-                links.extend(
-                    a.tierods
-                        .map(|id| VisualLink::Distance(id, LinkShape::Segment)),
-                );
+                let rods = a.tierods.into_iter().flatten();
+                links.extend(rods.map(|id| VisualLink::Distance(id, LinkShape::Segment)));
             }
             (Self::Multi(s), Axle::Multi(a)) => {
                 for (i, side) in SIDES.into_iter().enumerate() {
@@ -538,12 +546,13 @@ impl SuspensionSpec {
                     let (rod, middle) = (&s.trailing, s.spring.arm);
                     c.cylinder(a.trailing[i], m(rod.chassis), m(middle), rod.radius);
                     c.cylinder(a.trailing[i], m(middle), m(rod.upright), rod.radius);
+                    if let (Some(ids), Some(rod)) = (a.links, &s.tierod_body) {
+                        c.cylinder(ids[i].body, m(s.tierod[0]), m(s.tierod[1]), rod.radius);
+                    }
                 }
                 elements(a.springs, a.shocks, COIL);
-                links.extend(
-                    a.tierods
-                        .map(|id| VisualLink::Distance(id, LinkShape::Segment)),
-                );
+                let rods = a.tierods.into_iter().flatten();
+                links.extend(rods.map(|id| VisualLink::Distance(id, LinkShape::Segment)));
             }
             (Self::Three(s), Axle::Three(a)) => {
                 for (i, side) in SIDES.into_iter().enumerate() {
@@ -589,14 +598,15 @@ impl SuspensionSpec {
                         ends: [pivot + r * Vec3::X, pivot - r * Vec3::X],
                         radius: r,
                     });
+                    if let (Some(ids), Some(rod)) = (a.links, &s.tierod_body) {
+                        c.cylinder(ids[i].body, m(s.tierod[0]), m(s.tierod[1]), rod.radius);
+                    }
                 }
                 for shape in [coil(0.04, 15.), LinkShape::Segment] {
                     links.extend(a.shocks.map(|id| VisualLink::Tsda(id, shape)));
                 }
-                links.extend(
-                    a.tierods
-                        .map(|id| VisualLink::Distance(id, LinkShape::Segment)),
-                );
+                let rods = a.tierods.into_iter().flatten();
+                links.extend(rods.map(|id| VisualLink::Distance(id, LinkShape::Segment)));
             }
             _ => return None,
         }
@@ -629,6 +639,8 @@ pub(super) struct PrimaxxPoints {
     pub upper: Vec3,
     pub lower: Vec3,
     pub tierod: Vec3,
+    /// Inboard end of the tie rod.
+    pub tierod_chassis: Vec3,
     pub rod_chassis: Vec3,
     pub rod_housing: Vec3,
     pub beam_chassis: Vec3,

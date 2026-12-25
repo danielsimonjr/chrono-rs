@@ -171,23 +171,24 @@ fn rotated_triangle_and_links_follow_chassis_and_world_reference_axes() {
         let triangle = body(axle.triangle);
         near(triangle.position, point((pivot + tip) * 0.5));
         near(triangle.velocity, body(0).velocity_at(triangle.position));
-        let Rotation::Hinge { axis_a, .. } = anchor(axle.triangle_hinge, (axle.triangle, 0), pivot)
+        let Rotation::LockRevolute { marker_a, .. } =
+            anchor(axle.triangle_hinge, (axle.triangle, 0), pivot)
         else {
             panic!()
         };
-        near(axis_a, -Vec3::Y);
-        assert_eq!(
+        near(marker_a.rotate(Vec3::Z), -Vec3::Y);
+        assert!(matches!(
             anchor(axle.triangle_ball, (axle.triangle, axle.tube), tip),
-            Rotation::Free
-        );
+            Rotation::LockSpherical { .. }
+        ));
 
         for (i, side) in [1., -1.].into_iter().enumerate() {
             let m = |p| mirror(p, side);
             let link = axle.links[i];
-            assert_eq!(
+            assert!(matches!(
                 anchor(axle.balls[i], (link, axle.tube), m(spec.link.axle)),
-                Rotation::Free
-            );
+                Rotation::LockSpherical { .. }
+            ));
             let Rotation::Universal { axis_a, axis_b } =
                 anchor(axle.universals[i], (link, 0), m(spec.link.chassis))
             else {
@@ -209,32 +210,32 @@ fn rotated_triangle_and_links_follow_chassis_and_world_reference_axes() {
                     body(s.knuckles[i]).direction_to_world(Vec3::Y),
                     aligned.rotate(Vec3::Y),
                 );
-                assert_eq!(
+                assert!(matches!(
                     anchor(
                         s.knuckle_balls[i],
                         (s.tierods[i], s.knuckles[i]),
                         m(data.knuckle_tierod)
                     ),
-                    Rotation::Free
-                );
-                assert_eq!(
+                    Rotation::LockSpherical { .. }
+                ));
+                assert!(matches!(
                     anchor(
                         s.bell_balls[i],
                         (s.tierods[i], s.bell_crank),
                         m(data.bell_tierod)
                     ),
-                    Rotation::Free
-                );
+                    Rotation::LockSpherical { .. }
+                ));
             } else {
                 near(wheel.direction_to_world(Vec3::Y), aligned.rotate(Vec3::Y));
             }
         }
         if let Some(s) = axle.steering {
             let data = spec.steering.unwrap();
-            assert_eq!(
+            assert!(matches!(
                 anchor(s.draglink_ball, (s.draglink, 0), data.draglink_steering),
-                Rotation::Free
-            );
+                Rotation::LockSpherical { .. }
+            ));
             let Rotation::Universal { axis_a, axis_b } = anchor(
                 s.draglink_universal,
                 (s.draglink, s.bell_crank),

@@ -24,6 +24,8 @@ pub struct DoubleSpec {
     pub tierod: [Vec3; 2],
     /// Omit for a massless distance constraint.
     pub tierod_body: Option<TierodSpec>,
+    /// The "Bushing Data" of a tie rod body (DoubleWishbone::getTierodBushingData): both tie rod joints are bushings.
+    pub tierod_bushing: Option<PivotSpec>,
     pub spring: Element,
     pub shock: Element,
     /// Inertia of one axle shaft in kg·m².
@@ -68,9 +70,6 @@ pub struct PivotSpec {
 
 impl PivotSpec {
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
-        if part.contains("Type") && part.string("Type")? != "Revolute" {
-            return None;
-        }
         // ReadBushingDataJSON reads all four DOF values. ChJoint::CreateBushing
         // overrides just the (5,5) entries for a revolute joint.
         let (k, c, linear_dof) = if part.contains("DOF") {
@@ -119,7 +118,7 @@ pub struct Element {
 }
 
 /// Moments and products (Ixy, Ixz, Iyz) of a centroidal inertia in kg·m².
-fn moments_and_products(part: &Object) -> Option<(Vec3, Vec3)> {
+pub(in crate::axle) fn moments_and_products(part: &Object) -> Option<(Vec3, Vec3)> {
     if part.contains("Inertia") {
         if part.contains("Products of Inertia") || part.contains("Moments of Inertia") {
             return None;
@@ -144,13 +143,41 @@ fn valid_body(mass: f64, com: Vec3, inertia: Vec3, radius: f64) -> bool {
 }
 
 /// Positive moments and a positive definite tensor.
-fn valid_tensor(moments: Vec3, products: Vec3) -> bool {
+pub(in crate::axle) fn valid_tensor(moments: Vec3, products: Vec3) -> bool {
     products.is_finite()
         && (products == Vec3::ZERO
             || crate::dense::Cholesky::new(tensor(moments, products).as_flattened()).is_ok())
 }
 
 impl TierodSpec {
+    /// The tie rod of DoubleWishbone, MacPhersonStrut, MultiLink, SingleWishbone and HendricksonPRIMAXX::Create: a body
+    /// when the object has "Mass" (then "Inertia" and "Radius" are required), with its optional "Bushing Data", or a
+    /// distance constraint (None, None), whose bushing data the classes do not read.
+    pub(in crate::axle) fn body_from_object(
+        part: &Object,
+    ) -> Option<(Option<Self>, Option<PivotSpec>)> {
+        if !part.only_keys(&[
+            "Mass",
+            "Radius",
+            "Inertia",
+            "Bushing Data",
+            "Location Chassis",
+            "Location Upright",
+            "Location Knuckle",
+        ]) {
+            return None;
+        }
+        if !part.contains("Mass") {
+            return Some((None, None));
+        }
+        let bushing = if part.contains("Bushing Data") {
+            Some(PivotSpec::from_object(part.object("Bushing Data")?)?)
+        } else {
+            None
+        };
+        Some((Some(Self::from_object(part)?), bushing))
+    }
+
     pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
         Some(Self {
             mass: part.number("Mass")?,
@@ -167,6 +194,14 @@ impl TierodSpec {
             self.inertia.y,
             self.inertia.z,
         ])
+    }
+
+    /// A tie rod body (UseTierodBodies): a positive mass and inertia. Its radius sizes the visualization cylinder
+    /// only, and a zero radius is accepted as in C++ (BMW_E90_MacPhersonStrut has one).
+    pub(in crate::axle) fn valid_body(self) -> bool {
+        positive(&[self.mass, self.inertia.x, self.inertia.y, self.inertia.z])
+            && self.radius.is_finite()
+            && self.radius >= 0.
     }
 }
 
@@ -255,16 +290,12 @@ impl DoubleSpec {
         let spindle = part.object("Spindle")?;
         let upright = part.object("Upright")?;
         let tierod = part.object("Tierod")?;
-        if [spindle, tierod].iter().any(|p| p.contains("Bushing Data")) {
+        if spindle.contains("Bushing Data") {
             return None;
         }
-        // DoubleWishbone::Create builds tie rod bodies when "Mass" is
-        // present, and then requires "Inertia" and "Radius".
-        let tierod_body = if tierod.contains("Mass") {
-            Some(TierodSpec::from_object(tierod)?)
-        } else {
-            None
-        };
+        // DoubleWishbone::Create builds tie rod bodies when "Mass" is present, and then requires "Inertia" and
+        // "Radius"; it reads the tie rod "Bushing Data" only then.
+        let (tierod_body, tierod_bushing) = TierodSpec::body_from_object(tierod)?;
         let (upright, upright_products) = Upright::with_products(upright)?;
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
@@ -274,6 +305,7 @@ impl DoubleSpec {
             upper: ControlArm::from_object(part.object("Upper Control Arm")?)?,
             lower: ControlArm::from_object(part.object("Lower Control Arm")?)?,
             tierod_body,
+            tierod_bushing,
             tierod: [
                 tierod.vector("Location Chassis")?,
                 tierod.vector("Location Upright")?,
@@ -291,7 +323,8 @@ impl DoubleSpec {
         self.spindle.valid()
             && self.upright.valid()
             && valid_tensor(self.upright.inertia, self.upright_products)
-            && self.tierod_body.is_none_or(TierodSpec::valid)
+            && self.tierod_body.is_none_or(TierodSpec::valid_body)
+            && self.tierod_bushing.is_none_or(PivotSpec::valid)
             && self.upper.valid()
             && self.lower.valid()
             && self.spring.valid()
@@ -463,11 +496,11 @@ mod tests {
                 r#""Lower Control Arm": {"Bushing Data":{},"#,
             ),
             BUSHINGS.replace(r#""Tierod": {"#, r#""Tierod": {"Bushing Data":{},"#),
-            BUSHINGS.replace(r#""Upright": {"#, r#""Upright": {"Bushing Data":{},"#),
             BUSHINGS.replace(
-                r#""Bushing Data": {"#,
-                r#""Bushing Data": {"Type":"Spherical","#,
+                r#""Tierod": {"#,
+                r#""Tierod": {"Bushing Data":{"Stiffness Linear":-1,"Damping Linear":1,"Stiffness Rotational":1,"Damping Rotational":1},"#,
             ),
+            BUSHINGS.replace(r#""Upright": {"#, r#""Upright": {"Bushing Data":{},"#),
             BUSHINGS.replace("7e7", "-1"),
             BUSHINGS.replace(r#""Mass": 6,"#, r#""Mass": -1,"#),
             BUSHINGS.replace(r#""DOF": {"#, r#""DOF": 1,"unused":{"#),
@@ -477,6 +510,16 @@ mod tests {
         ] {
             assert!(DoubleSpec::from_json(&text).is_none(), "{text}");
         }
+        // ReadBushingDataJSON (ChUtilsJSON.cpp:111-129) does not read a "Type": the template chooses the joint.
+        let typed = BUSHINGS.replace(
+            r#""Bushing Data": {"#,
+            r#""Bushing Data": {"Type":"Spherical","#,
+        );
+        assert_ne!(typed, BUSHINGS);
+        assert_eq!(
+            DoubleSpec::from_json(&typed),
+            DoubleSpec::from_json(BUSHINGS)
+        );
         let mut spec = DoubleSpec::from_json(FRONT).unwrap();
         spec.lower.points.back = spec.lower.points.front;
         assert!(!spec.valid());
