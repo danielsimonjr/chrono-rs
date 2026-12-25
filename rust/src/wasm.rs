@@ -509,6 +509,8 @@ mod fea_step;
 mod fea_terrain;
 mod feeder;
 mod ffrf;
+mod field_draw;
+mod field_generic;
 mod field_heat;
 mod field_nodes;
 mod field_stress;

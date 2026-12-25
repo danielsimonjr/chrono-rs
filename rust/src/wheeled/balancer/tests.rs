@@ -57,7 +57,7 @@ fn pivots_and_motion_follow_the_rear_reference_frame() {
             b,
             local_a,
             local_b,
-            rotation: Rotation::Hinge { axis_a, axis_b },
+            rotation: Rotation::LockRevolute { marker_a, marker_b },
         } = world.joints[balancer.hinges.unwrap()[i]]
         else {
             panic!();
@@ -69,8 +69,8 @@ fn pivots_and_motion_follow_the_rear_reference_frame() {
             .rotate(Vec3::new(1., side * 2., 0.5).normalized());
         near(beam.point_to_world(local_a), pivot);
         near(base.point_to_world(local_b), pivot);
-        near(beam.direction_to_world(axis_a), axis);
-        near(base.direction_to_world(axis_b), axis);
+        near(beam.direction_to_world(marker_a.rotate(Vec3::Z)), axis);
+        near(base.direction_to_world(marker_b.rotate(Vec3::Z)), axis);
         let Joint::DistanceAt {
             a,
             b,

@@ -1,7 +1,7 @@
 //! ThreeLinkIRS::Create parameters. Left-side hardpoints are in metres
 //! relative to the suspension origin.
 use crate::{
-    axle::{positive, Element, Spindle},
+    axle::{positive, Element, PivotSpec, Spindle},
     math::Vec3,
     vehicle_json::Object,
 };
@@ -31,6 +31,8 @@ pub struct TrailingArm {
     pub chassis: Vec3,
     /// Spindle-side arm endpoint, which can differ from the spindle COM.
     pub spindle: Vec3,
+    /// "Bushing Data Chassis" (ThreeLinkIRS::getArmChassisBushingData): the chassis spherical joint is a bushing.
+    pub chassis_bushing: Option<PivotSpec>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +45,20 @@ pub struct SideLink {
     pub arm: Vec3,
     /// First axis of the universal joint at the chassis.
     pub axis: Vec3,
+    /// "Bushing Data Arm" (getArmUpperBushingData, getArmLowerBushingData): the spherical joint to the arm is a bushing.
+    pub arm_bushing: Option<PivotSpec>,
+    /// "Bushing Data Chassis" (getChassisUpperBushingData, getChassisLowerBushingData): the universal joint to the
+    /// chassis is a bushing.
+    pub chassis_bushing: Option<PivotSpec>,
+}
+
+/// The optional bushing data of a ThreeLinkIRS part under `key`.
+fn bushing(part: &Object, key: &str) -> Option<Option<PivotSpec>> {
+    if !part.contains(key) {
+        return Some(None);
+    }
+    let data = PivotSpec::from_object(part.object(key)?)?;
+    Some(Some(data.valid().then_some(data)?))
 }
 
 fn body_valid(mass: f64, inertia: Vec3, com: Vec3, radius: f64) -> bool {
@@ -59,6 +75,8 @@ impl SideLink {
             chassis: part.vector("Location Chassis")?,
             arm: part.vector("Location Arm")?,
             axis: part.vector("Universal Joint Axis")?,
+            arm_bushing: bushing(part, "Bushing Data Arm")?,
+            chassis_bushing: bushing(part, "Bushing Data Chassis")?,
         })
     }
 
@@ -66,12 +84,15 @@ impl SideLink {
         body_valid(self.mass, self.inertia, self.com, self.radius)
             && (self.arm - self.chassis).norm().is_normal()
             && self.axis.norm().is_normal()
+            && self.arm_bushing.is_none_or(PivotSpec::valid)
+            && self.chassis_bushing.is_none_or(PivotSpec::valid)
     }
 }
 
 impl ThreeLinkSpec {
-    /// Parse a Chrono ThreeLinkIRS with rigid joints and separate spring
-    /// and damper laws. Compliant link and trailing arm joints are unsupported.
+    /// Parse a Chrono ThreeLinkIRS with separate spring and damper laws and the bushing data of ThreeLinkIRS::Create
+    /// (ThreeLinkIRS.cpp:104-137): "Bushing Data Chassis" of the trailing arm, "Bushing Data Arm" and "Bushing Data
+    /// Chassis" of each link. A plain "Bushing Data" key, which the reader does not know, is refused.
     pub fn from_json(text: &str) -> Option<Self> {
         Self::from_object(&Object::parse_suspension(text)?)
     }
@@ -83,13 +104,12 @@ impl ThreeLinkSpec {
         let arm = root.object("Trailing Arm")?;
         let upper = root.object("Upper Link")?;
         let lower = root.object("Lower Link")?;
-        for part in [arm, upper, lower] {
-            if part.contains("Bushing Data Chassis")
-                || part.contains("Bushing Data Arm")
-                || part.contains("Bushing Data")
-            {
-                return None;
-            }
+        if [arm, upper, lower]
+            .iter()
+            .any(|part| part.contains("Bushing Data"))
+            || arm.contains("Bushing Data Arm")
+        {
+            return None;
         }
         let spec = Self {
             spindle: Spindle::from_object(root.object("Spindle")?)?,
@@ -100,6 +120,7 @@ impl ThreeLinkSpec {
                 radius: arm.number("Radius")?,
                 chassis: arm.vector("Location Chassis")?,
                 spindle: arm.vector("Location Spindle")?,
+                chassis_bushing: bushing(arm, "Bushing Data Chassis")?,
             },
             upper: SideLink::from_object(upper)?,
             lower: SideLink::from_object(lower)?,
@@ -117,6 +138,7 @@ impl ThreeLinkSpec {
         self.spindle.valid()
             && body_valid(arm.mass, arm.inertia, arm.com, arm.radius)
             && (arm.chassis - arm.spindle).norm().is_normal()
+            && arm.chassis_bushing.is_none_or(PivotSpec::valid)
             && self.upper.valid()
             && self.lower.valid()
             && (self.upper.arm - self.lower.arm).norm().is_normal()
@@ -171,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bushings_malformed_links_and_degenerate_geometry() {
+    fn rejects_invalid_bushings_malformed_links_and_degenerate_geometry() {
         for text in [
             POLARIS.replace("ThreeLinkIRS", "DoubleWishbone"),
             POLARIS.replace(
@@ -182,6 +204,7 @@ mod tests {
                 r#""Lower Link": {"#,
                 r#""Lower Link": {"Bushing Data Arm":{},"#,
             ),
+            POLARIS.replace(r#""Lower Link": {"#, r#""Lower Link": {"Bushing Data":{},"#),
             POLARIS.replace("Location Spindle", "Endpoint"),
             POLARIS.replace("17.41794701", "-1"),
             POLARIS.replace("[ 1, 0, 0 ]", "[ 0, 0, 0 ]"),

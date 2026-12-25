@@ -56,8 +56,8 @@ fn exercise(manifest: &str, geometry: Geometry) {
     assert_eq!(car.driven, [1]);
     for (index, axle) in [&car.front, &car.rear].into_iter().enumerate() {
         let (uprights, rods, supports) = match axle {
-            Axle::Strut(a) => (a.uprights, a.tierods, a.lower),
-            Axle::Multi(a) => (a.uprights, a.tierods, a.trailing),
+            Axle::Strut(a) => (a.uprights, a.tierods.map(Option::unwrap), a.lower),
+            Axle::Multi(a) => (a.uprights, a.tierods.map(Option::unwrap), a.trailing),
             _ => panic!("unexpected suspension"),
         };
         assert_eq!(axle.antiroll_supports(), Some(supports));

@@ -168,14 +168,14 @@ fn reference_frames_place_the_torsion_joint_balancer_and_all_three_axles() {
         panic!()
     };
     let toe = leaf.steering.unwrap();
-    assert_eq!(
+    assert!(matches!(
         anchored(
             toe.draglink_ball,
             (toe.draglink, arm.link),
             point(1., 0.708, 0.1)
         ),
-        Rotation::Free
-    );
+        Rotation::LockSpherical { .. }
+    ));
     for (i, side) in [1., -1.].into_iter().enumerate() {
         let beam = car.balancer.beams[i];
         let pivot = point(-4.1, side * 0.529, 0.26);

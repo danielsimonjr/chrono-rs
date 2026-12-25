@@ -24,7 +24,7 @@ thread_local! {
     static FIELDS: RefCell<Vec<NodeField>> = const { RefCell::new(Vec::new()) };
 }
 
-fn publish(values: impl IntoIterator<Item = f64>) -> usize {
+pub(super) fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend(values);
@@ -32,7 +32,7 @@ fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     })
 }
 
-fn input(limit: usize) -> Option<Vec<f64>> {
+pub(super) fn input(limit: usize) -> Option<Vec<f64>> {
     INPUT.with_borrow(|bytes| {
         let (chunks, rest) = bytes.as_chunks::<8>();
         (rest.is_empty() && chunks.len() <= limit)
@@ -44,7 +44,7 @@ fn with<R>(handle: u32, f: impl FnOnce(&mut NodeField) -> Option<R>) -> Option<R
     FIELDS.with_borrow_mut(|all| all.get_mut(handle as usize).and_then(f))
 }
 
-fn kind(code: u32, n: u32) -> Option<FieldKind> {
+pub(super) fn kind(code: u32, n: u32) -> Option<FieldKind> {
     Some(match code {
         1 => FieldKind::Scalar,
         2 => FieldKind::Vector,
@@ -431,7 +431,9 @@ fn put_matrix(out: &mut Vec<f64>, j: &[[f64; 3]; 3]) {
 /// ChFieldElementLine fallback ComputeJ from n positions and n dN/dη
 /// values, kind 6 the ChFieldElementSurface fallback from n positions and
 /// n pairs of dN/dη (at most 64 nodes): GetManifoldDimensions, the return
-/// and J. Zero means rejected.
+/// and J. Kind 7 ChFEModelThermoDeformation::ComputeB from F (9,
+/// row-major) and dN/dX of n nodes (3 each, at most 64 nodes): the 9 rows of
+/// 4 n values. Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_element_query(
     kind: u32,
@@ -524,6 +526,19 @@ pub extern "C" fn field_element_query(
             };
             out.extend([manifold as f64, r]);
             put_matrix(&mut out, &j);
+        }
+        7 => {
+            let (matrix, rest) = values.as_chunks::<3>();
+            let Some((f, dndx)) = matrix.split_first_chunk::<3>() else {
+                return 0;
+            };
+            if !rest.is_empty() || dndx.is_empty() || dndx.len() > MAX_FALLBACK_NODES {
+                return 0;
+            }
+            let Some(b) = crate::field::deformation::thermo_strain_matrix(dndx, f) else {
+                return 0;
+            };
+            out.extend((0..9).flat_map(|r| b.iter().map(move |column| column[r])));
         }
         _ => return 0,
     }
@@ -655,12 +670,12 @@ pub extern "C" fn node_field_loadable(
 const MAX_MODEL_INPUT: usize = 1 << 20;
 
 // Reads the next value as a count or index of at most `max`.
-fn take_index(values: &mut std::slice::Iter<'_, f64>, max: usize) -> Option<usize> {
+pub(super) fn take_index(values: &mut std::slice::Iter<'_, f64>, max: usize) -> Option<usize> {
     let v = *values.next()?;
     (v >= 0. && v.fract() == 0. && v <= max as f64).then_some(v as usize)
 }
 
-fn take_vec3(values: &mut std::slice::Iter<'_, f64>) -> Option<Vec3> {
+pub(super) fn take_vec3(values: &mut std::slice::Iter<'_, f64>) -> Option<Vec3> {
     let (x, y, z) = (*values.next()?, *values.next()?, *values.next()?);
     Some(Vec3::new(x, y, z))
 }
@@ -882,10 +897,13 @@ pub extern "C" fn field_model_query(kind: u32) -> usize {
 /// (3), the right-hand sides after ConstraintsBiReset, ConstraintsBiLoad_C
 /// and ConstraintsBiLoad_Ct (9), GetReactionOnNode after
 /// ConstraintsFetch_react (3), and GetAttachPosition, GetAttachPosition,
-/// GetAttachReference and GetAttachReference after each setter (20). Zero
-/// means rejected.
+/// GetAttachReference and GetAttachReference after each setter (20); then
+/// for the clone of the link after Update(`time`) and ArchiveOut into a new
+/// link on the same node read by ArchiveIn: GetConstrainedBodyFrame (the
+/// index `body`), GetChTime, the archive (10), and GetAttachReference (7) and
+/// GetReactionOnNode (3) of the restored link. Zero means rejected.
 #[no_mangle]
-pub extern "C" fn field_frame_link_query() -> usize {
+pub extern "C" fn field_frame_link_query(body_index: usize, time: f64) -> usize {
     use crate::field::frame_link::FieldFrameLink;
     use crate::math::{Coordsys, Frame, Quat};
     let Some(v) = input(54).filter(|v| v.len() == 54 && v.iter().all(|x| x.is_finite())) else {
@@ -898,8 +916,10 @@ pub extern "C" fn field_frame_link_query() -> usize {
         f.add_field_node(0, &FieldNode::new(p(0))).ok()?;
         let body0 = Frame::new(p(3), q(6));
         let at = (v[10] == 1.).then(|| p(11));
-        let mut l = FieldFrameLink::new(&f, 0, body0, at).ok()?;
-        let mut out = Vec::with_capacity(85);
+        let mut l = FieldFrameLink::new(&f, 0, body0, at)
+            .ok()?
+            .with_body(body_index);
+        let mut out = Vec::with_capacity(107);
         out.extend([
             FieldFrameLink::NUM_AFFECTED_COORDS as f64,
             FieldFrameLink::NUM_CONSTRAINTS_BILATERAL as f64,
@@ -941,7 +961,7 @@ pub extern "C" fn field_frame_link_query() -> usize {
         out.extend(l.right_hand_sides());
         l.bi_load_ct(v[32]);
         out.extend(l.right_hand_sides());
-        l.fetch_react(v[33]);
+        l.fetch_react(v[33]).ok()?;
         put3(&mut out, l.reaction_on_node());
         l.set_attach_position_in_body_coords(p(34)).ok()?;
         put3(&mut out, l.attach_position());
@@ -956,7 +976,137 @@ pub extern "C" fn field_frame_link_query() -> usize {
             .ok()?;
         put3(&mut out, l.attach_reference().position);
         put4(&mut out, l.attach_reference().rotation);
-        Some(out)
+        let mut copy = l.clone();
+        copy.update(time).ok()?;
+        out.extend([copy.constrained_body() as f64, copy.time()]);
+        let saved = copy.archive_out();
+        out.extend(saved);
+        let mut restored = FieldFrameLink::new(&f, 0, body, None).ok()?;
+        restored.archive_in(&saved).ok()?;
+        put3(&mut out, restored.attach_reference().position);
+        put4(&mut out, restored.attach_reference().rotation);
+        put3(&mut out, restored.reaction_on_node());
+        out.iter().all(|x| x.is_finite()).then_some(out)
+    };
+    run().map_or(0, publish)
+}
+
+/// ChLinkField (`pair` false) or ChLinkFieldField (field::scalar_link) on
+/// node 0, and node 1 for a pair, of one-state fields. The input holds 25
+/// values: per field its kind (0 ChFieldScalar, 1 ChFieldTemperature, 2
+/// ChFieldElectricPotential) and the State and StateDt of its node (6; the
+/// second field is ignored without `pair`), the offset and its rate, the time of
+/// Update, c and c_vel, the clamp of IntLoadConstraint_C (−1 for none), the
+/// factors of ConstraintsBiLoad_C and ConstraintsBiLoad_Ct, the multiplier
+/// of IntStateScatterReactions and the reaction that ArchiveIn replaces in
+/// another link; 1 when the offset is a function of which value and
+/// derivative at the time follow (3); 1 per node that is fixed (2); the
+/// factor of IntLoadResidual_CqL, the multiplier and the right-hand side of
+/// IntToDescriptor and the factor of ConstraintsFetch_react. The answer: GetChTime, GetConstraintViolation, the
+/// loads of IntLoadConstraint_C and IntLoadConstraint_Ct, the right-hand
+/// side after ConstraintsBiReset, ConstraintsBiLoad_C and
+/// ConstraintsBiLoad_Ct, GetFrame1Abs and GetFrame2Abs as position and
+/// rotation (14), the archive (3) and the reaction of a link with the given
+/// reaction after ArchiveIn, GetReactionOnNode (or GetReactionOnNode1);
+/// GetNumAffectedCoords, GetNumConstraintsBilateral, Cq of the two nodes,
+/// c Cqᵀ L at the two nodes with that multiplier, the multiplier of
+/// IntFromDescriptor and the right-hand side, the reaction after
+/// ConstraintsFetch_react and GetReactionOnNode2 then (0 without `pair`).
+/// Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> usize {
+    use crate::field::scalar_link::ScalarFieldLink;
+    use crate::field::thermal_model::TemperatureLink;
+    let Some(v) = input(25).filter(|v| v.len() == 25 && v.iter().all(|x| x.is_finite())) else {
+        return 0;
+    };
+    let run = || -> Option<Vec<f64>> {
+        let field = |node: usize| -> Option<NodeField> {
+            let at = 3 * node;
+            let mut f = NodeField::new(match v[at] {
+                0. => FieldKind::Scalar,
+                1. => FieldKind::Temperature,
+                2. => FieldKind::ElectricPotential,
+                _ => return None,
+            })?;
+            f.add_node(node).ok()?;
+            let data = f.node_data_mut(node)?;
+            data.set_state(&[v[at + 1]]).ok()?;
+            data.set_state_dt(&[v[at + 2]]).ok()?;
+            data.set_fixed(v[19 + node] == 1.);
+            data.set_offset_vel_level(node);
+            Some(f)
+        };
+        let (offset, rate) = (v[6], v[7]);
+        let (first, link) = (
+            field(0)?,
+            TemperatureLink::Node {
+                node: 0,
+                offset,
+                rate,
+            },
+        );
+        let (second, link) = if pair {
+            (
+                field(1)?,
+                TemperatureLink::Pair {
+                    a: 0,
+                    b: 1,
+                    offset,
+                    rate,
+                },
+            )
+        } else {
+            (first.clone(), link)
+        };
+        let fields = [&first, &second];
+        let mut l = ScalarFieldLink::new(link, fields).ok()?;
+        if v[16] == 1. {
+            l.update_offset(v[8], v[17], v[18]).ok()?;
+        } else {
+            l.update(v[8]).ok()?;
+        }
+        let mut out = vec![
+            l.time(),
+            l.constraint_violation(fields, compiled_quirks).ok()?,
+        ];
+        let (mut load, mut rate_load) = ([0.], [0.]);
+        let clamp = (v[11] != -1.).then_some(v[11]);
+        l.load_constraint_c(fields, 0, &mut load, v[9], v[10], clamp, compiled_quirks)
+            .ok()?;
+        l.load_constraint_ct(fields, 0, &mut rate_load, v[9], v[10])
+            .ok()?;
+        out.extend([load[0], rate_load[0]]);
+        l.bi_reset();
+        out.push(l.right_hand_side());
+        l.bi_load_c(fields, v[12], compiled_quirks).ok()?;
+        out.push(l.right_hand_side());
+        l.bi_load_ct(v[13]).ok()?;
+        out.push(l.right_hand_side());
+        for f in [l.frame1_abs(), l.frame2_abs()] {
+            let (p, q) = (f.position, f.rotation);
+            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        }
+        l.set_reaction(v[14]).ok()?;
+        out.extend(l.archive_out());
+        let mut other = ScalarFieldLink::new(link, fields).ok()?;
+        other.set_reaction(v[15]).ok()?;
+        other.archive_in(&l.archive_out()).ok()?;
+        out.extend([other.reaction(), l.reaction_on_node(compiled_quirks)]);
+        out.push(l.num_affected_coords() as f64);
+        out.push(ScalarFieldLink::NUM_CONSTRAINTS_BILATERAL as f64);
+        let cq = l.load_constraint_jacobians();
+        out.extend([cq[0], cq.get(1).copied().unwrap_or(0.)]);
+        let (mut r, mut multiplier) = ([0.; 2], [0.]);
+        l.load_residual_cql(fields, 0, &mut r, &v[22..23], v[21])
+            .ok()?;
+        out.extend(r);
+        l.to_descriptor(0, &v[22..23], &v[23..24]).ok()?;
+        l.from_descriptor(0, &mut multiplier).ok()?;
+        l.fetch_react(v[24]).ok()?;
+        out.extend([multiplier[0], l.right_hand_side(), l.reaction()]);
+        out.push(l.reaction_on_node2().unwrap_or(0.));
+        out.iter().all(|x| x.is_finite()).then_some(out)
     };
     run().map_or(0, publish)
 }
@@ -1086,6 +1236,51 @@ pub extern "C" fn field_extractor_query(kind: u32, compiled_quirks: bool) -> usi
     run().map_or(0, publish)
 }
 
+/// ChVisualDataExtractorQuaternion (field::visual) on data that hold a
+/// quaternion. The input: the count of data (at most 64) and for each its
+/// size n (1 to 16) and the n states of a `ChFieldDataGeneric<n>`, as the
+/// data of a node or of a material point in the order of the walk. The
+/// answer (7 values): the found flag, the quaternion of the first datum of
+/// four states, with `compiled_quirks` of the last (0 where there is none),
+/// then IsDataAtNode and
+/// IsDataAtMaterialpoint of an extractor at a material point (`at_point`)
+/// or at a node. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_quaternion_query(at_point: bool, compiled_quirks: bool) -> usize {
+    use crate::field::visual::{DataLocation, VisualExtractor, VisualSource, VisualValue};
+    let run = || -> Option<[f64; 7]> {
+        let values = input(1 + 64 * 17)?;
+        let mut it = values.iter();
+        let mut data = Vec::new();
+        for _ in 0..take_index(&mut it, 64)? {
+            let n = take_index(&mut it, 16)?;
+            let mut d = FieldData::new(FieldKind::Generic(n))?;
+            let (state, rest) = it.as_slice().split_at_checked(n)?;
+            d.set_state(state).ok()?;
+            it = rest.iter();
+            data.push(d);
+        }
+        if it.next().is_some() {
+            return None;
+        }
+        let location = if at_point {
+            DataLocation::MaterialPoint
+        } else {
+            DataLocation::Node
+        };
+        let e = VisualExtractor::Quaternion(location);
+        let flags = [e.is_data_at_node(false), e.is_data_at_materialpoint()];
+        let [node, point] = flags.map(|f| f64::from(u8::from(f)));
+        Some(
+            match e.extract(VisualSource::States(&data), compiled_quirks) {
+                Some(VisualValue::Quaternion(q)) => [1., q.w, q.x, q.y, q.z, node, point],
+                _ => [0., 0., 0., 0., 0., node, point],
+            },
+        )
+    };
+    run().map_or(0, publish)
+}
+
 /// Ch3DArrayOfItems (rank 3) and Ch2DArrayOfItems (rank 2) of f64 items
 /// (field::builder::Array3 and Array2). The input holds the dimensions
 /// (rank values), the items set by at() in row-major order (their product),
@@ -1185,106 +1380,6 @@ pub extern "C" fn field_array_query(rank: u32) -> usize {
         }),
         None => 0,
     }
-}
-
-/// The triangle mesh of ChVisualModelMesh::Update (field::drawer) on a
-/// ChFEModelDeformation. The input holds the node count N (at most
-/// [MAX_NODES](crate::field::model::MAX_NODES)), then for each node its
-/// reference x, y, z, position x, y, z and speed x, y, z (9 values, m and
-/// m/s); the element count E (at most
-/// [MAX_ELEMENTS](crate::field::model::MAX_ELEMENTS)) and each element as
-/// its node count (4 or 8) and node indices; then four settings: 1 for
-/// AddPositionExtractor(ExtractPos()), the shrink factor of
-/// SetShrinkElements (0 for none), 1 for the scalar property
-/// ExtractPos().Length() and 1 for the vector property ExtractPosDt(). The
-/// answer: the vertex, triangle and normal counts; the vertex index triples;
-/// the normal index triples; the vertices; the normals; the scalar property
-/// per vertex and the vector property per vertex when asked. The elements
-/// are drawn in input order. Zero means rejected.
-#[no_mangle]
-pub extern "C" fn field_drawer_query() -> usize {
-    use crate::field::drawer::MeshModel;
-    use crate::field::model::DeformationModel;
-    use crate::field::stress::{Elastic, StressMaterial};
-    use crate::field::visual::{NodeQuantity, VisualExtractor};
-    let Some(values) = input(MAX_MODEL_INPUT) else {
-        return 0;
-    };
-    if !values.iter().all(|v| v.is_finite()) {
-        return 0;
-    }
-    let build = || -> Option<Vec<f64>> {
-        let mut it = values.iter();
-        let n = take_index(&mut it, crate::field::model::MAX_NODES)?;
-        let stress = StressMaterial::StVenant(Elastic::new(1e7, 0.4, 1000.).ok()?);
-        let mut m = DeformationModel::new(stress).ok()?;
-        for _ in 0..n {
-            let (reference, pos, vel) = (
-                take_vec3(&mut it)?,
-                take_vec3(&mut it)?,
-                take_vec3(&mut it)?,
-            );
-            let k = m.add_node(reference).ok()?;
-            m.set_state(k, pos, vel).ok()?;
-        }
-        let e = take_index(&mut it, crate::field::model::MAX_ELEMENTS)?;
-        for _ in 0..e {
-            let count = take_index(&mut it, 8)?;
-            let nodes = (0..count)
-                .map(|_| take_index(&mut it, n.max(1) - 1))
-                .collect::<Option<Vec<usize>>>()?;
-            match count {
-                4 => m
-                    .add_tetrahedron(<[usize; 4]>::try_from(nodes.as_slice()).ok()?)
-                    .ok()?,
-                8 => m
-                    .add_hexahedron(<[usize; 8]>::try_from(nodes.as_slice()).ok()?)
-                    .ok()?,
-                _ => return None,
-            };
-        }
-        let position = take_index(&mut it, 1)? == 1;
-        let shrink = *it.next()?;
-        let (scalar, vector) = (take_index(&mut it, 1)? == 1, take_index(&mut it, 1)? == 1);
-        if it.next().is_some() {
-            return None;
-        }
-        let mut mesh = MeshModel::new();
-        let pos = VisualExtractor::Node(NodeQuantity::Pos);
-        if position {
-            mesh.add_position_extractor(pos.clone())?;
-        }
-        mesh.set_shrink_elements(shrink != 0., shrink)?;
-        if scalar {
-            mesh.add_scalar_property(pos.length()?, 0., 1., "Scalar")?;
-        }
-        if vector {
-            mesh.add_vector_property(VisualExtractor::Node(NodeQuantity::PosDt), 0., 1., "Vect")?;
-        }
-        let d = mesh.update(&m)?;
-        let mesh = &d.mesh;
-        let mut out = vec![
-            mesh.vertices.len() as f64,
-            mesh.vertex_indices.len() as f64,
-            mesh.normals.len() as f64,
-        ];
-        out.extend(mesh.vertex_indices.iter().flatten().map(|&i| i as f64));
-        out.extend(mesh.normal_indices.iter().flatten().map(|&i| i as f64));
-        out.extend(
-            mesh.vertices
-                .iter()
-                .chain(&mesh.normals)
-                .flat_map(|p| [p.x, p.y, p.z]),
-        );
-        for s in &d.scalars {
-            out.extend(s);
-        }
-        for v in &d.vectors {
-            out.extend(v.iter().flat_map(|p| [p.x, p.y, p.z]));
-        }
-        Some(out)
-    };
-    build().map_or(0, publish)
 }
 
 /// The extractors of ChVisualDataExtractor (field::visual). The input: the

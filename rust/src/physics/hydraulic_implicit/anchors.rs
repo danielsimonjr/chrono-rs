@@ -38,6 +38,17 @@ impl Row {
     }
 }
 
+/// ChLinkLockSpherical as the point joint of this solver: its rows span the same space in every frame. Other joints are
+/// unchanged, so the lock revolute stays refused.
+fn direct(mut joint: Joint) -> Joint {
+    if let Joint::Anchored { rotation, .. } = &mut joint {
+        if let Rotation::LockSpherical { .. } = rotation {
+            *rotation = Rotation::Free;
+        }
+    }
+    joint
+}
+
 #[derive(Default)]
 pub(super) struct Anchors {
     rows: Vec<Row>,
@@ -53,7 +64,7 @@ impl Anchors {
             local_a,
             local_b,
             rotation,
-        } = joint
+        } = direct(joint)
         else {
             return None;
         };
@@ -221,7 +232,7 @@ impl Anchors {
             .map(|&joint| {
                 // Prismatic guides are second in the ChLinkLock Jacobian.
                 // The API always reports the wrench on the joint's body A.
-                let (a, b, local_a, local_b, side, translations, angles) = match joint {
+                let (a, b, local_a, local_b, side, translations, angles) = match direct(joint) {
                     Joint::Anchored {
                         a,
                         b,

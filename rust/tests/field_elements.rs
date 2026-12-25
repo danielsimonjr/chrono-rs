@@ -139,6 +139,17 @@ fn displacement_field(count: usize) -> NodeField {
     field
 }
 
+fn temperature_field(count: usize) -> NodeField {
+    let mut field = NodeField::new(FieldKind::Temperature).unwrap();
+    for k in 0..count {
+        field.add_node(k).unwrap();
+        let d = field.node_data_mut(k).unwrap();
+        d.set_state(&[0.5 * k as f64]).unwrap();
+        d.set_state_dt(&[300. + k as f64]).unwrap();
+    }
+    field
+}
+
 fn loadable_row(l: &FieldLoadable, field: &NodeField) -> Vec<f64> {
     let n = l.num_coords_pos_level(field);
     let volume = matches!(l.element(), LoadableElement::Volume(_));
@@ -183,7 +194,7 @@ fn loadable(id: f64, kind: f64) -> FieldLoadable {
 #[test]
 fn element_face_and_loadable_queries_match_the_class() {
     let mut worst = 0f64;
-    let mut count = [0usize; 4];
+    let mut count = [0usize; 5];
     for row in rows() {
         let section = row[0] as usize;
         count[section] += 1;
@@ -225,14 +236,21 @@ fn element_face_and_loadable_queries_match_the_class() {
                 put_matrix(&mut got, &j);
                 worst = worst.max(compare(&what, &got, &row[2..], TOL));
             }
-            _ => {
-                let field = displacement_field(element(row[1]).nodes().len());
+            section => {
+                // SetField is the field argument of each query: the same
+                // wrapper answers for the temperature field in section 4.
+                let nodes = element(row[1]).nodes().len();
+                let field = if section == 3 {
+                    displacement_field(nodes)
+                } else {
+                    temperature_field(nodes)
+                };
                 let got = loadable_row(&loadable(row[1], row[2]), &field);
                 compare(&what, &got, &row[3..], 0.);
             }
         }
     }
-    assert_eq!(count, [2, 16, 2, 4]);
+    assert_eq!(count, [2, 16, 2, 4, 2]);
     println!("largest relative error {worst:e}");
 }
 

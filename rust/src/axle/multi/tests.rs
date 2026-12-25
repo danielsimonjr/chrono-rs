@@ -150,7 +150,7 @@ fn steering_link_carries_the_tie_rods_and_spindle_alignment_is_mirrored() {
         )
         .unwrap();
     for (i, side) in [1., -1.].into_iter().enumerate() {
-        let Joint::DistanceAt { a, b, .. } = world.joints[axle.tierods[i]] else {
+        let Joint::DistanceAt { a, b, .. } = world.joints[axle.tierods[i].unwrap()] else {
             panic!("missing tie rod")
         };
         assert_eq!((a, b), (steering, axle.uprights[i]));
@@ -180,6 +180,20 @@ fn rejects_malformed_or_unsupported_links_without_side_effects() {
         GENERIC.replace("0.166", "0"),
         GENERIC.replace("\"Tierod\":", "\"TierodAux\":"),
         GENERIC.replace("\"Tierod\":\n  {", "\"Tierod\":{\"Mass\":1,"),
+        GENERIC.replace(
+            "\"Tierod\":\n  {",
+            "\"Tierod\":{\"Mass\":-1,\"Radius\":0.01,\"Inertia\":[1,1,1],",
+        ),
+        GENERIC.replace(
+            "\"Tierod\":\n  {",
+            "\"Tierod\":{\"Mass\":1,\"Radius\":0.01,\"Inertia\":[1,1,1],\"Bushing Data\":{},",
+        ),
+        // Bushing coefficients are not negative, and an unknown key is refused.
+        GENERIC.replace(
+            "\"Tierod\":\n  {",
+            r#""Tierod":{"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{"Stiffness Linear":-1,"Damping Linear":1,"Stiffness Rotational":1,"Damping Rotational":1},"#,
+        ),
+        GENERIC.replace("\"Tierod\":\n  {", r#""Tierod":{"Spare":1,"#),
     ] {
         assert_ne!(bad, GENERIC);
         assert!(MultiLinkSpec::from_json(&bad).is_none());
@@ -200,4 +214,39 @@ fn rejects_malformed_or_unsupported_links_without_side_effects() {
         )
         .is_none());
     assert_eq!(links.checkpoint(&world, &train).unwrap(), before);
+}
+
+/// MultiLink::Create reads a tie rod body when the tie rod has "Mass"; ChMultiLink.cpp:284-317 then builds the body at the
+/// middle of the rod with a spherical joint to the upright and a universal joint to the chassis in place of the distance
+/// constraint.
+#[test]
+fn tie_rod_mass_builds_tie_rod_bodies_in_place_of_distance_constraints() {
+    let text = GENERIC.replace(
+        "\"Tierod\":\n  {",
+        "\"Tierod\":{\"Mass\":2,\"Radius\":0.01,\"Inertia\":[0.03,0.03,0.002],",
+    );
+    let spec = MultiLinkSpec::from_json(&text).unwrap();
+    assert!(spec.tierod_bushing.is_none());
+    let (mut world, mut train, mut links) = scene();
+    let axle = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
+        .unwrap();
+    assert_eq!(axle.tierods, [None; 2]);
+    let rods = axle.links.unwrap();
+    for (i, rod) in rods.iter().enumerate() {
+        let body = &world.bodies()[rod.body];
+        assert_eq!(body.mass(), 2.);
+        let ends =
+            [spec.tierod[0], spec.tierod[1]].map(|p| Vec3::new(p.x, [1., -1.][i] * p.y, p.z));
+        near(body.position, (ends[0] + ends[1]) * 0.5);
+        assert!(rod.ball.is_some() && rod.universal.is_some() && rod.bushings.is_none());
+    }
 }

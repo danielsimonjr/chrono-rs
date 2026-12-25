@@ -91,6 +91,7 @@ const stv = { kind: "stvenant", young: 1e6, poisson: 0.3 };
 assert.throws(() => evaluate({ ...stv, poisson: 0.5 }, eye));
 assert.throws(() => evaluate({ ...stv, poisson: -1 }, eye));
 assert.throws(() => evaluate(stv, [[-1, 0, 0], [0, 1, 0], [0, 0, 1]]));
+for (const kappa of [0, -1]) assert.throws(() => evaluate({ kind: "ogden", kappa, terms: [[1, 1]] }, eye));
 assert.throws(() => evaluate({ kind: "ogden", kappa: 1, terms: [[1, -1]] }, eye));
 assert.throws(() => evaluate({ kind: "ogden", kappa: 1, terms: Array(65).fill([1, 1]) }, eye));
 assert.ok(evaluate({ kind: "ogden", kappa: 1, terms: Array(64).fill([1, 1]) }, eye).energy !== null);

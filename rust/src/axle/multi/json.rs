@@ -1,7 +1,7 @@
-//! MultiLink::Create, with diagonal centroidal inertias and massless tie rods.
+//! MultiLink::Create, with diagonal centroidal inertias and tie rods that are distance constraints or bodies.
 use super::{MultiLinkRod, MultiLinkSpec};
 use crate::{
-    axle::{positive, ControlArm, Element, Spindle, Upright},
+    axle::{positive, ControlArm, Element, PivotSpec, Spindle, TierodSpec, Upright},
     math::Vec3,
     tsda::ForceLaw,
     vehicle_json::Object,
@@ -73,10 +73,11 @@ impl MultiLinkSpec {
         let lateral = root.object("Lateral")?;
         let trailing = root.object("Trailing Link")?;
         let tierod = root.object("Tierod")?;
-        if !tierod.only_keys(&["Location Chassis", "Location Upright"])
-            || [spindle, upright, upper, lateral, trailing]
-                .iter()
-                .any(|part| part.contains("Bushing Data") || part.contains("Products of Inertia"))
+        // MultiLink::Create reads the "Bushing Data" of a tie rod body only.
+        let (tierod_body, tierod_bushing) = TierodSpec::body_from_object(tierod)?;
+        if [spindle, upright, upper, lateral, trailing]
+            .iter()
+            .any(|part| part.contains("Bushing Data") || part.contains("Products of Inertia"))
         {
             return None;
         }
@@ -91,6 +92,8 @@ impl MultiLinkSpec {
                 tierod.vector("Location Chassis")?,
                 tierod.vector("Location Upright")?,
             ],
+            tierod_body,
+            tierod_bushing,
             spring: element(root.object("Spring")?)?,
             shock: element(root.object("Shock")?)?,
             axle_inertia: root.object("Axle")?.number("Inertia")?,
@@ -105,6 +108,8 @@ impl MultiLinkSpec {
             && self.upright.valid()
             && self.upper.bushing.is_none()
             && self.upper.valid()
+            && self.tierod_body.is_none_or(TierodSpec::valid_body)
+            && self.tierod_bushing.is_none_or(PivotSpec::valid)
             && self.lateral.valid(self.trailing.upright)
             && self.trailing.valid(self.spring.arm)
             && self.spring.valid()

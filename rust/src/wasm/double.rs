@@ -49,7 +49,7 @@ pub extern "C" fn double_axle_add(
     right: f64,
     steering: i32,
 ) -> usize {
-    const SIZE: usize = 39;
+    const SIZE: usize = DOUBLE_SIZE;
     let location = Vec3::new(x, y, z);
     if !location.is_finite() || !left.is_finite() || !right.is_finite() || steering < -1 {
         return 0;
@@ -88,7 +88,10 @@ pub extern "C" fn double_axle_add(
     })
 }
 
-/// Append the same 39 values for standalone and vehicle installations.
+/// The number of values of [write_double].
+pub(super) const DOUBLE_SIZE: usize = 43;
+
+/// Append the same 43 values for standalone and vehicle installations.
 pub(super) fn write_double(data: &mut Vec<f64>, axle: DoubleAxle) {
     for pair in [
         axle.spindles,
@@ -117,9 +120,15 @@ pub(super) fn write_double(data: &mut Vec<f64>, axle: DoubleAxle) {
     }
     if let Some(links) = axle.links {
         for rod in links {
-            data.extend([rod.body, rod.universal, rod.ball].map(|id| id as f64));
+            data.push(rod.body as f64);
+            data.extend([rod.universal, rod.ball].map(optional));
         }
     } else {
         data.extend([-1.; 6]);
+    }
+    // The spherical and universal bushings of each tie rod body with bushing data.
+    for side in 0..2 {
+        let pair = axle.links.and_then(|links| links[side].bushings);
+        data.extend(pair.map_or([-1.; 2], |ids| ids.map(|id| id as f64)));
     }
 }

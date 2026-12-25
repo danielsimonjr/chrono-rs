@@ -87,7 +87,7 @@ fn replay(compiled_quirks: bool) -> (usize, f64) {
             let base = world.body(chassis.body).unwrap();
             let Joint::Anchored {
                 local_a,
-                rotation: Rotation::Hinge { axis_a, .. },
+                rotation: Rotation::LockRevolute { marker_a, .. },
                 ..
             } = world.joints[balancer.hinges.unwrap()[side]]
             else {
@@ -110,7 +110,7 @@ fn replay(compiled_quirks: bool) -> (usize, f64) {
             // the quirks it agrees with C++ only on the unrotated pose.
             let hinge = Quat::new(row[31], row[32], row[33], row[34]).rotate(Vec3::Z);
             if compiled_quirks || pose == 0. {
-                let axis = beam.direction_to_world(axis_a);
+                let axis = beam.direction_to_world(marker_a.rotate(Vec3::Z));
                 actual.extend([axis.x, axis.y, axis.z]);
                 expected.extend([hinge.x, hinge.y, hinge.z]);
             }
@@ -220,13 +220,13 @@ fn documented_hinge_follows_the_chassis_and_the_quirk_doubles_its_yaw() {
             .unwrap();
         let beam = world.body(b.beams[0]).unwrap();
         let Joint::Anchored {
-            rotation: Rotation::Hinge { axis_a, .. },
+            rotation: Rotation::LockRevolute { marker_a, .. },
             ..
         } = world.joints[b.hinges.unwrap()[0]]
         else {
             panic!();
         };
-        let axis = beam.direction_to_world(axis_a);
+        let axis = beam.direction_to_world(marker_a.rotate(Vec3::Z));
         let expected = Vec3::new(-angle.sin(), angle.cos(), 0.);
         assert!((axis - expected).norm() < 1e-14, "{quirks}: {axis:?}");
     }

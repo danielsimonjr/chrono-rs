@@ -1,9 +1,8 @@
-//! ChSemiTrailingArm with a rigid pivot along the two chassis hardpoints.
-use super::{connect, mirror, Element, Hub, Mount};
+//! ChSemiTrailingArm with a pivot along the two chassis hardpoints: a revolute joint or a bushing.
+use super::{add_vehicle_joint, connect, mirror, Element, Hub, JointType, Mount};
 use crate::{
     coupled::Couplings,
-    joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
 };
@@ -22,7 +21,10 @@ pub struct SemiAxle {
     pub shafts: [usize; 2],
     pub couplings: [usize; 2],
     pub arms: [usize; 2],
-    pub hinges: [usize; 2],
+    /// The ChLinkLockRevolute pivots of the arms, None where the arm has bushing data.
+    pub hinges: [Option<usize>; 2],
+    /// The pivot bushings (queried with [System::bushing]), None for a rigid pivot.
+    pub bushings: [Option<usize>; 2],
     /// Spring and shock IDs are both queried with [System::spring_state].
     pub springs: [usize; 2],
     pub shocks: [usize; 2],
@@ -33,7 +35,8 @@ pub struct SemiAxle {
 struct Side {
     hub: Hub,
     arm: usize,
-    hinge: usize,
+    hinge: Option<usize>,
+    bushing: Option<usize>,
     spring: usize,
     shock: usize,
 }
@@ -89,16 +92,26 @@ impl SemiSpec {
             let arm_rotation = a.orientation(side)?;
             let mut body = mount.component(a.mass, a.inertia, mirror(a.com, side))?;
             body.orientation = rotation * arm_rotation;
-            let axis = body.direction_to_world(Vec3::X);
+            // ChJoint::REVOLUTE(chassis, arm) on the frame of Z along TA_O - TA_I and Y normal to the arm plane
+            // (ChSemiTrailingArm.cpp:142-151): the axes Y, Z, X of the arm body.
+            let pivot_axes = Quat::from_axes(
+                body.direction_to_world(Vec3::Y),
+                body.direction_to_world(Vec3::Z),
+                body.direction_to_world(Vec3::X),
+            );
             let arm = trial.add_body(body);
             let spindle_rotation = rotation
                 * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
                 * Quat::from_axis_angle(Vec3::X, -side * self.camber);
             let hub = mount.add_hub(&mut trial, arm, side, spindle_rotation, speed, -1.)?;
             let center = base.point_to_world(local((a.outer + a.inner) * 0.5));
-            let hinge = trial.joints.len();
-            let pivot = Joint::revolute(chassis, arm, center, axis, trial.bodies())?;
-            trial.joints.push(pivot);
+            let (hinge, bushing) = add_vehicle_joint(
+                &mut trial,
+                JointType::Revolute,
+                [chassis, arm],
+                Frame::new(center, pivot_axes),
+                a.bushing.as_ref(),
+            )?;
             let mut element = |e: &Element| {
                 let anchor = arm_rotation.conjugate().rotate(mirror(e.arm - a.com, side));
                 let id = trial
@@ -110,6 +123,7 @@ impl SemiSpec {
                 hub,
                 arm,
                 hinge,
+                bushing,
                 shock: element(&self.shock)?,
                 spring: element(&self.spring)?,
             })
@@ -125,6 +139,7 @@ impl SemiSpec {
             couplings,
             arms: sides.map(|s| s.arm),
             hinges: sides.map(|s| s.hinge),
+            bushings: sides.map(|s| s.bushing),
             springs: sides.map(|s| s.spring),
             shocks: sides.map(|s| s.shock),
             track: 2. * self.spindle.com.y,

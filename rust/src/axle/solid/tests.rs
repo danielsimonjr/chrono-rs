@@ -106,7 +106,7 @@ fn mirrored_link_frames_and_shared_steering_hardpoints() {
                 a,
                 b,
                 local_a,
-                rotation: Rotation::Free,
+                rotation: Rotation::LockSpherical { .. },
                 ..
             } = world.joints[axle.balls[i][j]]
             else {
@@ -128,13 +128,13 @@ fn mirrored_link_frames_and_shared_steering_hardpoints() {
                 < 1e-9
         );
         let Joint::Anchored {
-            rotation: Rotation::Hinge { axis_a, .. },
+            rotation: Rotation::LockRevolute { marker_b, .. },
             ..
         } = world.joints[axle.hubs[i]]
         else {
             panic!()
         };
-        near(axis_a, -Vec3::Y);
+        near(marker_b.rotate(Vec3::Z), -Vec3::Y);
         let spring = world.spring_state(axle.springs[i]).unwrap();
         assert!(
             (spring.force - 267062. * (0.3948 - (spec.spring.chassis - spec.spring.axle).norm()))
@@ -148,7 +148,7 @@ fn mirrored_link_frames_and_shared_steering_hardpoints() {
         a,
         b,
         local_a,
-        rotation: Rotation::Hinge { axis_a, .. },
+        rotation: Rotation::LockRevolute { marker_a, .. },
         ..
     } = world.joints[axle.bell_hinge]
     else {
@@ -156,7 +156,10 @@ fn mirrored_link_frames_and_shared_steering_hardpoints() {
     };
     assert_eq!((a, b), (axle.bell_crank, axle.tube));
     near(body(a).point_to_world(local_a), point(spec.bell_axle));
-    near(body(a).direction_to_world(axis_a), Vec3::Z);
+    near(
+        body(a).direction_to_world(marker_a.rotate(Vec3::Z)),
+        Vec3::Z,
+    );
     let Joint::Slide {
         a,
         b,
