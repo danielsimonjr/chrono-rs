@@ -2,5 +2,5 @@ name	line	rust	js	evidence
 class ChMaterial3DDensity	31	rust/src/field/stress.rs StressMaterial::density	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Every variant keeps its own density.
 ChMaterial3DDensity(double density = 1000)	33	rust/src/field/stress.rs DEFAULT_DENSITY	createFieldStressMaterial evaluate	rust/src/field/stress/tests.rs — 1000 kg/m^3 by default.
 ~ChMaterial3DDensity()	35	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
-SetDensity(double density)	38	rust/src/field/stress.rs Elastic::set_density	missing: set through the material description	rust/src/field/stress/tests.rs — Nonpositive density rejected; Ogden::set_density and Viscous::set_density too.
+SetDensity(double density)	38	rust/src/field/stress.rs StressMaterial::set_density	createFieldStressMaterial properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Through St Venant, Neo-Hookean, Newtonian viscous and parallel materials; a parallel material keeps the densities of its parts. Nonpositive density rejected with the state kept.
 GetDensity()	41	rust/src/field/stress.rs StressMaterial::density	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Density output of the Wasm replay.

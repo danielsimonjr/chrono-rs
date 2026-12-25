@@ -1,20 +1,20 @@
 name	line	rust	js	evidence
 class ChApi ChFieldElementLoadableVolume	33	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — field-heat.sh wraps ChFieldElementTetrahedron4 in this class for ChLoaderHeatVolumetricSource.
 ChFieldElementLoadableVolume(std::shared_ptr<ChFieldElementVolume> element, std::shared_ptr<ChFieldBase> field)	38	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Nodes and source are arguments.
-~ChFieldElementLoadableVolume()	40	missing: automatic cleanup	missing	missing: no state
-SetElement(std::shared_ptr<ChFieldElementVolume> element)	43	missing: no stored element	missing	missing: no stored element
-GetLoadableNumCoordsPosLevel()	50	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
-GetLoadableNumCoordsVelLevel()	53	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
-LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	56	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
-LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	65	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
-LoadableStateIncrement(const unsigned int off_x	74	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
-GetNumFieldCoords()	85	missing: one temperature per node, fixed in the function	missing	missing: constant
+~ChFieldElementLoadableVolume()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetElement(std::shared_ptr<ChFieldElementVolume> element)	43	rust/src/field/face.rs FieldLoadable::set_element	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Another element with its field nodes; refused with the wrapper unchanged when the counts differ.
+GetLoadableNumCoordsPosLevel()	50	rust/src/field/face.rs FieldLoadable::num_coords_pos_level	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Nodes times the coordinates of one, on a displacement field.
+GetLoadableNumCoordsVelLevel()	53	rust/src/field/face.rs FieldLoadable::num_coords_vel_level	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Read back from the class.
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	56	rust/src/field/face.rs FieldLoadable::state_block_pos_level	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — The states of the nodes in turn at offset 1.
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	65	rust/src/field/face.rs FieldLoadable::state_block_vel_level	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — The state rates of the nodes in turn at offset 1.
+LoadableStateIncrement(const unsigned int off_x	74	rust/src/field/face.rs FieldLoadable::state_increment	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — x_new = x + Dv node by node at offsets 2 and 1.
+GetNumFieldCoords()	85	rust/src/field/face.rs FieldLoadable::num_field_coords	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — The coordinates of one node of the field: three for a displacement field.
 GetNumSubBlocks()	88	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — One sub-block per element node.
 GetSubBlockOffset(unsigned int nblock)	91	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Each element node adds its heat at its own node of the model.
 GetSubBlockSize(unsigned int nblock)	96	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — One temperature per node.
 IsSubBlockActive(unsigned int nblock)	99	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Fixed nodes take no heat; compiled_quirks repeats the shifted rows of ChLoad::LoadIntLoadResidual_F.
-LoadableGetVariables(std::vector<ChVariables*>& mvars)	102	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	102	rust/src/field/face.rs FieldLoadable::variables	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — One ChVariables per node, counted as in the class.
 ComputeNF(const double U	110	rust/src/field/heat.rs volume_source	createFieldHeat volumeSource	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Tetrahedra by tetra_volume_source; hexahedra by the tensor Gauss rule with the signed det J.
-GetDensity()	121	missing: returns 0 in the class; gravity on field elements is not ported	missing	missing: constant
+GetDensity()	121	rust/src/field/face.rs FieldLoadable::density	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Zero, read back from the class.
 IsTetrahedronIntegrationNeeded()	124	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Tetrahedron rules of order 1-5.
-IsTrianglePrismIntegrationNeeded()	125	missing: no prism rule; false for the ported elements	missing	missing: constant
+IsTrianglePrismIntegrationNeeded()	125	rust/src/field/face.rs FieldLoadable::is_triangle_prism_integration_needed	createNodeField field.loadable	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — False, read back from the class.
