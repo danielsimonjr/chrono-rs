@@ -108,3 +108,141 @@ impl TorsionTruckSpec {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{TorsionTruckSpec, TorsionTruckVehicle};
+    use crate::{
+        coupled::Couplings,
+        math::{Frame, Quat, Vec3},
+        physics::System,
+        shaft::checkpoint::Train,
+        vehicle_models,
+        wheeled::SuspensionSpec,
+    };
+    use std::collections::BTreeMap;
+
+    // LMTV_Vehicle with the text `from` of its description replaced by `to`, and `extra` parts.
+    fn read(from: &str, to: &str, extra: &[(&str, &str)]) -> Option<TorsionTruckSpec> {
+        let text = vehicle_models::json("LMTV_Vehicle").unwrap();
+        assert!(text.contains(from), "{from} is not in {text}");
+        let files = vehicle_models::input_files("LMTV_Vehicle").unwrap();
+        let mut parts: BTreeMap<&str, &str> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        parts.extend(extra.iter().copied());
+        TorsionTruckSpec::from_json(&text.replace(from, to), &parts)
+    }
+
+    fn spec() -> TorsionTruckSpec {
+        read("", "", &[]).unwrap()
+    }
+
+    type Scene = (System, Train, Couplings);
+
+    fn install(
+        s: &mut Scene,
+        spec: &TorsionTruckSpec,
+        spin: &[f64],
+    ) -> Option<TorsionTruckVehicle> {
+        let x = 20. * s.0.torsion_count() as f64;
+        let frame = Frame::new(Vec3::new(x, 0., 0.5), Quat::IDENTITY);
+        spec.install(&mut s.0, &mut s.1, &mut s.2, frame, 0., spin)
+    }
+
+    // A scene that holds one truck, so that the torsion spring of the next one is not the first.
+    fn scene() -> Scene {
+        let mut s = (
+            System::new(Vec3::ZERO),
+            Train::default(),
+            Couplings::default(),
+        );
+        assert_eq!(install(&mut s, &spec(), &[0.; 4]).unwrap().torsion, 0);
+        s
+    }
+
+    #[test]
+    fn default_wheelbase_is_the_distance_of_the_axles() {
+        assert_eq!(spec().vehicle.wheelbase, 3.9);
+        let text = r#""Wheelbase":3.9,"#;
+        let bare = read(text, "", &[]).unwrap();
+        assert!((bare.vehicle.wheelbase - 3.9).abs() < 1e-15);
+    }
+
+    #[test]
+    fn torsion_is_the_spring_between_the_two_chassis() {
+        let mut s = scene();
+        let car = install(&mut s, &spec(), &[0.; 4]).unwrap();
+        assert_eq!(car.torsion, 1);
+        assert_eq!(s.0.torsion_count(), 2);
+    }
+
+    #[test]
+    fn a_manifest_of_another_layout_is_refused() {
+        let bar = vehicle_models::json("FMTV_AntirollBarRSD").unwrap();
+        assert!(crate::antiroll::AntirollBarSpec::from_json(&bar).is_some());
+        let index = r#""Chassis Index":-1.0"#;
+        let rear = "\"Input File\":\"LMTV_ChassisRear\"";
+        for (from, to) in [
+            // The rear chassis on another chassis, a key without meaning and a chassis that is not there.
+            (index, r#""Chassis Index":0"#.to_owned()),
+            (index, r#""Chassis Index":-1,"Stiffness":1"#.to_owned()),
+            (rear, "\"Input File\":\"absent\"".to_owned()),
+            (
+                "\"Connector Input File\":\"LMTV_ChassisConnector\"",
+                "\"Connector Input File\":\"FMTV_Wheel\"".to_owned(),
+            ),
+            // A steered rear axle and one on the main chassis.
+            (
+                "\"Suspension Input File\":\"LMTV_LeafspringAxle\"",
+                "\"Suspension Input File\":\"FMTV_ToebarLeafspringAxle\"".to_owned(),
+            ),
+            // An anti-roll bar, which this truck does not install.
+            (
+                "\"Chassis Index\":0.0",
+                "\"Chassis Index\":0.0,\"Antirollbar Input File\":\"FMTV_AntirollBarRSD\",\"Antirollbar Location\":[0,0,0]"
+                    .to_owned(),
+            ),
+            // The rear axle before the front one.
+            ("[-3.9,0.0,0.0]", "[3.9,0.0,0.0]".to_owned()),
+        ] {
+            let parts = [("FMTV_AntirollBarRSD", bar.as_str())];
+            assert!(read(from, &to, &parts).is_none(), "{from} as {to}");
+        }
+        // A hitch in place of the torsion connector.
+        let hitch =
+            r#"{"Name":"hitch","Type":"ChassisConnector","Template":"ChassisConnectorHitch"}"#;
+        assert!(crate::chassis::ConnectorSpec::from_json(hitch).is_some());
+        assert!(read("", "", &[("LMTV_ChassisConnector", hitch)]).is_none());
+    }
+
+    #[test]
+    fn install_refuses_an_edited_spec_and_keeps_the_systems() {
+        let good = spec();
+        let mut bad = Vec::new();
+        for edit in [
+            (|s| s.rear.front = None) as fn(&mut TorsionTruckSpec),
+            |s| s.vehicle.steering_indices = vec![None, Some(0)],
+            |s| s.vehicle.driven = vec![1],
+            |s| s.vehicle.axles[1].location.x = 0.,
+            |s| s.vehicle.axles[1].suspension = s.vehicle.axles[0].suspension.clone(),
+            |s| s.vehicle.axles[0].suspension = s.vehicle.axles[1].suspension.clone(),
+            |s| s.vehicle.axles.truncate(1),
+        ] {
+            let mut s = good.clone();
+            edit(&mut s);
+            bad.push((s, vec![0.; 4]));
+        }
+        assert!(matches!(
+            &good.vehicle.axles[1].suspension,
+            SuspensionSpec::Leaf(_)
+        ));
+        bad.push((good.clone(), vec![0.; 3]));
+        bad.push((good.clone(), vec![0.; 5]));
+        bad.push((good, vec![0., 0., f64::NAN, 0.]));
+        let mut s = scene();
+        let before = format!("{s:?}");
+        for (i, (spec, spin)) in bad.iter().enumerate() {
+            assert!(install(&mut s, spec, spin).is_none(), "case {i}");
+            assert_eq!(format!("{s:?}"), before, "case {i}");
+        }
+    }
+}
