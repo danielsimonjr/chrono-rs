@@ -989,7 +989,11 @@ impl LinkLock {
     }
 
     /// `UpdateRelMarkerCoords` of ChLinkMarkers, with markers fixed on their bodies.
-    fn update_rel_marker_coords(&mut self, b1: &LockBodyState, b2: &LockBodyState) -> (Quat, Vec3) {
+    fn update_rel_marker_coords(
+        &mut self,
+        b1: &LockBodyState,
+        b2: &LockBodyState,
+    ) -> (Quat, Vec3, LockJacobians) {
         let (m1, m2) = (self.marker1, self.marker2);
         let (q1, q2) = (b1.rotation, b2.rotation);
         let (q1_dt, q2_dt) = (b1.rotation_dt(), b2.rotation_dt());
@@ -1027,9 +1031,17 @@ impl LinkLock {
             -a2.cross(u) + w2.cross(w2.cross(u))
         };
         let q_4 = m2t(dt_t(pq_dt)) * 2.;
+        // ChLinkLockLock premultiplies the rotation rows by the conjugate imposed rotation.
+        let delta = self.motion.is_some().then(|| s.delta_c.rot.conjugate());
+        let jac = lock_jacobians(
+            [(m1.position, m1r), (m2.position, m2.rotation)],
+            (b1.position, q1),
+            (b2.position, q2),
+            delta,
+        );
         s.rel_m = LockCoords {
-            pos: m2t(local2(pq)),
-            rot: m2c * (q2.conjugate() * (q1 * m1r)),
+            pos: jac.rel_pos,
+            rot: jac.rel_rot,
         };
         s.rel_m_dt = LockCoords {
             pos: m2t(dt_t(pq)) + m2t(local2(pq_dt)),
@@ -1052,13 +1064,18 @@ impl LinkLock {
         s.rel_rotaxis = axis * angle;
         s.rel_wvel = gw_times(s.rel_m.rot, s.rel_m_dt.rot);
         s.rel_wacc = gw_times(s.rel_m.rot, s.rel_m_dtdt.rot);
-        (q_8, q_4)
+        (q_8, q_4, jac)
     }
 
     /// `UpdateState` of ChLinkLock and ChLinkLockLock (the imposed coordinates are the identity for a ChLinkLock):
     /// the full lock rows, then the residuals, derivatives, Jacobians and known terms of the active rows, and
     /// `UpdateCqw`.
-    fn update_state(&mut self, b1: &LockBodyState, b2: &LockBodyState, (q_8, q_4): (Quat, Vec3)) {
+    fn update_state(
+        &mut self,
+        b1: &LockBodyState,
+        b2: &LockBodyState,
+        (q_8, q_4, jac): (Quat, Vec3, LockJacobians),
+    ) {
         let (m1, m2) = (self.marker1, self.marker2);
         let (q1, q2) = (b1.rotation, b2.rotation);
         let (w1, w2) = (b1.angular_velocity, b2.angular_velocity);
@@ -1088,40 +1105,10 @@ impl LinkLock {
         };
         // CqxT = [A_m2]^T [A_2]^T.
         let cqxt = |v: Vec3| m2c.rotate(q2.conjugate().rotate(v));
-        let mut cq1 = [[0.; 7]; 7];
-        let mut cq2 = [[0.; 7]; 7];
-        for j in 0..3 {
-            let e = [Vec3::X, Vec3::Y, Vec3::Z][j];
-            let col = cqxt(e);
-            for (i, v) in [col.x, col.y, col.z].into_iter().enumerate() {
-                cq1[i][j] = v;
-                cq2[i][j] = -v;
-            }
-        }
-        let (gl1, gl2) = (gl(q1), gl(q2));
+        let (cq1, cq2) = (jac.cq1, jac.cq2);
+        let gl1 = gl(q1);
+        let gl2 = gl(q2);
         let pq2 = q2.conjugate().rotate(s.pq_w);
-        for k in 0..4 {
-            let g1 = Vec3::new(gl1[0][k], gl1[1][k], gl1[2][k]);
-            let g2 = Vec3::new(gl2[0][k], gl2[1][k], gl2[2][k]);
-            let c1 = -cqxt(q1.rotate(m1.position.cross(g1)));
-            let c2 = cqxt(q2.rotate(m2.position.cross(g2))) + m2c.rotate(pq2.cross(g2));
-            for (i, (a, b)) in [(c1.x, c2.x), (c1.y, c2.y), (c1.z, c2.z)]
-                .into_iter()
-                .enumerate()
-            {
-                cq1[i][3 + k] = a;
-                cq2[i][3 + k] = b;
-            }
-            let mut e = [0.; 4];
-            e[k] = 1.;
-            let ek = quat_of(e);
-            let r1 = quat_array(dcc * ((m2c * q2.conjugate()) * (ek * m1.rotation)));
-            let r2 = quat_array(dcc * (m2c * (ek.conjugate() * (q1 * m1.rotation))));
-            for i in 0..4 {
-                cq1[3 + i][3 + k] = r1[i];
-                cq2[3 + i][3 + k] = r2[i];
-            }
-        }
         let vt1 = w1.cross(w1.cross(m1.position));
         let vt2 = w2.cross(w2.cross(m2.position));
         let ww2 = w2.cross(w2.cross(pq2));
@@ -1552,8 +1539,110 @@ impl LinkLock {
     }
 }
 
+/// The complete lock rows of `ChLinkLock::UpdateRelMarkerCoords` and `UpdateState` for markers fixed on their bodies,
+/// in the operation order of the compiled Eigen expressions (ChLinkLock.cpp:410-432 and 2202-2225).
+pub(crate) struct LockJacobians {
+    /// `relM.pos`: marker 1 origin in the axes of marker 2 (m).
+    pub rel_pos: Vec3,
+    /// `relM.rot`: marker 1 rotation relative to marker 2.
+    pub rel_rot: Quat,
+    /// `Cq1_temp` and `Cq2_temp`: the seven lock rows by the seven body coordinates (position, quaternion).
+    pub cq1: [[f64; 7]; 7],
+    pub cq2: [[f64; 7]; 7],
+}
+
+/// [`LockJacobians`] of marker 1 (on body 1) and marker 2 (on body 2), both given in their body frames, at the body
+/// poses `body1` and `body2`. `delta` is the conjugate of the imposed rotation `deltaC.rot` of ChLinkLockLock, which
+/// premultiplies the rotation blocks (ChLinkLock.cpp:2214-2225); `None` for the other lock joints.
+pub(crate) fn lock_jacobians(
+    markers: [(Vec3, Quat); 2],
+    body1: (Vec3, Quat),
+    body2: (Vec3, Quat),
+    delta: Option<Quat>,
+) -> LockJacobians {
+    use crate::mbd_matrix::{
+        eigen_mul, eigen_mul44, eigen_mul_packed, star33, star44, Matrix, Matrix33,
+    };
+    let rot_mat = |q: Quat| -> Matrix33 { Matrix(crate::rotation::raw_quat_matrix(q)) };
+    let [(p1, q1), (p2, q2)] = markers;
+    let ((x1, qb1), (x2, qb2)) = (body1, body2);
+    let (r1, r2) = (rot_mat(qb1), rot_mat(qb2));
+    let m2 = rot_mat(q2);
+    // ChMarker::UpdateState and UpdateRelMarkerCoords.
+    let abs1 = x1 + r1 * p1;
+    let abs2 = x2 + r2 * p2;
+    let local = r2.transpose() * (abs1 - abs2);
+    let rel_pos = m2.transpose() * local;
+    let rel_rot = cross_q(conj(q2), cross_q(conj(qb2), cross_q(qb1, q1)));
+    let (gl1, gl2) = (crate::mbd_matrix::gl(qb1), crate::mbd_matrix::gl(qb2));
+    let cqx_t = eigen_mul(m2.transpose(), r2.transpose());
+    let neg = |m: Matrix33| Matrix(m.0.map(|r| r.map(|x| -x)));
+    let cq1_rot3 = eigen_mul(eigen_mul(eigen_mul(neg(cqx_t), r1), star33(p1)), gl1);
+    // The second term of this sum: rows 0 and 1 of its last product in Eigen packets (`eigen_mul_packed`).
+    let mut cq2_rot3 = eigen_mul(eigen_mul(eigen_mul(cqx_t, r2), star33(p2)), gl2);
+    let extra = eigen_mul_packed(eigen_mul(m2.transpose(), star33(local)), gl2);
+    for (x, y) in cq2_rot3
+        .0
+        .iter_mut()
+        .flatten()
+        .zip(extra.0.iter().flatten())
+    {
+        *x += y;
+    }
+    let lead = |q: Quat| match delta {
+        Some(d) => eigen_mul44(star44(d), star44(q)),
+        None => star44(q),
+    };
+    let cq1_rot4 = eigen_mul44(
+        lead(cross_q(conj(q2), conj(qb2))),
+        star44(q1).semi_transpose(),
+    );
+    let cq2_rot4 = eigen_mul44(
+        lead(conj(q2)),
+        star44(cross_q(qb1, q1)).semi_transpose().semi_negate(),
+    );
+    let mut cq1 = [[0.; 7]; 7];
+    let mut cq2 = [[0.; 7]; 7];
+    for i in 0..3 {
+        for j in 0..3 {
+            cq1[i][j] = cqx_t.0[i][j];
+            cq2[i][j] = -cqx_t.0[i][j];
+        }
+        for k in 0..4 {
+            cq1[i][3 + k] = cq1_rot3.0[i][k];
+            cq2[i][3 + k] = cq2_rot3.0[i][k];
+        }
+    }
+    for i in 0..4 {
+        for k in 0..4 {
+            cq1[3 + i][3 + k] = cq1_rot4.0[i][k];
+            cq2[3 + i][3 + k] = cq2_rot4.0[i][k];
+        }
+    }
+    LockJacobians {
+        rel_pos,
+        rel_rot,
+        cq1,
+        cq2,
+    }
+}
+
+/// `ChQuaternion::Cross` in its operation order.
+pub(crate) fn cross_q(a: Quat, b: Quat) -> Quat {
+    Quat::new(
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        a.w * b.x + a.x * b.w - a.z * b.y + a.y * b.z,
+        a.w * b.y + a.y * b.w + a.z * b.x - a.x * b.z,
+        a.w * b.z + a.z * b.w - a.y * b.x + a.x * b.y,
+    )
+}
+
+fn conj(q: Quat) -> Quat {
+    Quat::new(q.w, -q.x, -q.y, -q.z)
+}
+
 /// A row of `Cq` in the angular velocity of the body: `Transform_Cq_to_Cqw` and `Transform_Cq_to_Cqw_row`.
-fn cqw_row(row: &[f64; 7], gl: &[[f64; 4]; 3]) -> [f64; 6] {
+pub(crate) fn cqw_row(row: &[f64; 7], gl: &[[f64; 4]; 3]) -> [f64; 6] {
     let mut out = [row[0], row[1], row[2], 0., 0., 0.];
     for colres in 0..3 {
         let mut sum = 0.;
@@ -1575,12 +1664,4 @@ fn gw_times(q: Quat, p: Quat) -> Vec3 {
 /// `ChGlMatrix34(q)`, row by row.
 fn gl(q: Quat) -> [[f64; 4]; 3] {
     crate::mbd_matrix::gl(q).0
-}
-
-fn quat_of(c: [f64; 4]) -> Quat {
-    Quat::new(c[0], c[1], c[2], c[3])
-}
-
-fn quat_array(q: Quat) -> [f64; 4] {
-    [q.w, q.x, q.y, q.z]
 }

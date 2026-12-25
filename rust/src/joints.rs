@@ -1496,7 +1496,7 @@ mod distance_tests;
 mod gear;
 pub(crate) mod implicit;
 mod link;
-mod lock;
+pub(crate) mod lock;
 mod marker;
 mod motion_imposed;
 mod motor_rotation;
