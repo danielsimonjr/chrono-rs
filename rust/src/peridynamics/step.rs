@@ -37,6 +37,17 @@ impl System {
                 obstacles: Vec::new(),
             }
         };
+        let accelerations: Vec<Vec3> = next
+            .iter()
+            .zip(&self.nodes)
+            .map(|(new, old)| (new.velocity - old.velocity) / dt)
+            .collect();
+        if accelerations.iter().any(|a| !a.is_finite()) {
+            return Err(Error::NumericalFailure);
+        }
+        let colliding = self.sync_collision_models();
+        let grown = self.grown_leaks();
+        let leaks = std::mem::replace(&mut self.leaks, grown);
         for &index in &response.fractures {
             self.bonds[index].fractured = true;
         }
@@ -53,6 +64,7 @@ impl System {
             Ok(value) => value,
             Err(error) => {
                 self.nodes = next;
+                self.leaks = leaks;
                 for &index in &response.fractures {
                     self.bonds[index].fractured = false;
                 }
@@ -74,7 +86,12 @@ impl System {
         }
         self.obstacles = obstacles;
         self.impacts = impacts;
-        self.response = endpoint;
+        self.accelerations = accelerations;
+        self.colliding = colliding;
+        let last = std::mem::replace(&mut self.response, endpoint);
+        self.fresh_breaks = last.breaks;
+        self.fresh_fractures = last.fractures;
+        self.applied = last.forces;
         self.time = time;
         Ok(count)
     }

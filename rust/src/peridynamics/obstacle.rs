@@ -327,7 +327,8 @@ pub(super) fn hits(model: &System) -> Result<Vec<Hit>, Error> {
             });
             Ok(())
         };
-    for (i, node) in model.nodes.iter().enumerate().filter(|(_, v)| v.boundary) {
+    let exposed = model.exposed();
+    for (i, node) in model.nodes.iter().enumerate().filter(|(i, _)| exposed[*i]) {
         let Some((radius, _)) = model.sphere(i, 0.) else {
             continue;
         };

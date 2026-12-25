@@ -19,7 +19,7 @@
 # (k 200, r 3), node 1 and 2 in breakable springs (k 300, r 2, stretch limit
 # 0.01), node 2 at 0.5 m/s and node 0 at -0.2 m/s: the breakable spring
 # breaks and zeroes the force of node 1, which the plain springs before it
-# had loaded (ChMatterPeriSprings.cpp:58-60). The run stops at that step:
+# had loaded (ChMatterPeriSprings.cpp:62-63). The run stops at that step:
 # at the next one ComputeForces erases the broken bond inside its range
 # loop (ChMatterPeriSprings.cpp:71) and the program crashes.
 # Scene 3: a liquid FillBox of 1 x 0.75 x 0.75 m (spacing 0.25, density
