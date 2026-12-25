@@ -15,9 +15,16 @@ fn read() -> Option<DistanceArchive> {
 
 #[no_mangle]
 pub extern "C" fn distance_archive_read() -> usize {
-    let Some(a) = read() else {
-        return 0;
-    };
+    read().map_or(0, publish)
+}
+
+/// `ChLinkDistance()`: the values of [distance_archive_read] for a link that is not initialized.
+#[no_mangle]
+pub extern "C" fn distance_archive_blank() -> usize {
+    publish(DistanceArchive::default())
+}
+
+fn publish(a: DistanceArchive) -> usize {
     let [p, q] = a.local;
     INPUT.set(a.name.into_bytes());
     DATA.with_borrow_mut(|data| {

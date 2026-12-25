@@ -1506,6 +1506,7 @@ pub(crate) fn project_stiff(
 mod bushing;
 mod checkpoint;
 pub(crate) mod contact;
+mod direct;
 #[cfg(test)]
 mod distance_tests;
 mod gear;
@@ -1523,6 +1524,7 @@ mod slide;
 mod universal;
 mod violation;
 pub use bushing::{BushingType, LinkBushing};
+pub use direct::{DirectLink, DirectPoints, DirectType};
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use lock::{

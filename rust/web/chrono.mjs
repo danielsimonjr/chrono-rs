@@ -27656,6 +27656,99 @@ function linkFunctor(functor) {
 const runFunctor = (functor, ...args) =>
     functorNumber(typeof functor === "function" ? functor(...args) : functor.evaluate(...args));
 
+// ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational or ChLinkUniversal (type "revolute",
+// "revoluteSpherical", "revoluteTranslational" or "universal") between body1 and body2, frames { position, rotation }. Give
+// one of the forms of Initialize: `frame` in world axes (with `distance` for the second and third type); `frame1` and `frame2`
+// for the first and last; or `point1`, `axis`, `point2` and for the third type `directionX2` and `directionY2`, with
+// `distance`, or without it for that of the points. `local` true: on the bodies, else in world axes.
+export async function createDirectLink(source, options = {}) {
+    const TYPES = ["revolute", "revoluteSpherical", "revoluteTranslational", "universal"];
+    const { type, body1, body2, frame, frame1, frame2, point1, axis, point2, directionX2, directionY2, distance,
+        local = false, compiledQuirks = false } = options;
+    const kind = TYPES.indexOf(type), slides = kind === 1 || kind === 2;
+    check(kind >= 0 && [local, compiledQuirks].every(f => typeof f === "boolean"));
+    check(distance === undefined || slides && Number.isFinite(distance));
+    const bodies = [...lockFrame(body1), ...lockFrame(body2)];
+    let form = local ? 1 : 2, geometry;
+    if (frame !== undefined) {
+        check(!local && (!slides || distance !== undefined));
+        form = 0;
+        geometry = lockFrame(frame);
+    } else if (slides) {
+        const guides = kind === 2 ? [directionX2, directionY2] : [[1, 0, 0], [0, 1, 0]];
+        geometry = [point1, point2, axis, ...guides].flatMap(v => vector(v));
+    } else {
+        geometry = [...lockFrame(frame1), ...lockFrame(frame2)];
+    }
+    const wasm = await instantiate(source);
+    const put = values => writeVectors(wasm, wasm.mesh_values, values);
+    put([...bodies, ...geometry]);
+    check(wasm.link_direct_create(kind, form, distance ?? (form === 0 ? 0 : NaN)));
+    const flag = (op, on) => { check(typeof on === "boolean"); check(wasm.link_direct_flag(op, on)); };
+    const read = () => Array.from(geometryResult(wasm, wasm.link_direct_state()));
+    const frameAt = at => { const v = read(); return { position: v.slice(at, at + 3), rotation: v.slice(at + 3, at + 7) }; };
+    const wrenchAt = at => { const v = read(); return { force: v.slice(at, at + 3), torque: v.slice(at + 3, at + 6) }; };
+    const vectorAt = at => () => read().slice(at, at + 3);
+    const multipliers = l => { check(Array.isArray(l) && l.length <= 5 && l.every(Number.isFinite)); put(l); return l.length; };
+    const link = {
+        getType: () => TYPES[read()[77]],
+        setCompiledQuirks(on) { flag(1, on); },
+        getCompiledQuirks: () => read()[3] === 1,
+        setDisabled(on) { flag(0, on); },
+        isDisabled: () => read()[2] === 1,
+        // Update at the frames of the two bodies.
+        update(body1, body2) {
+            put([...lockFrame(body1), ...lockFrame(body2)]);
+            check(wasm.link_direct_update());
+        },
+        getNumConstraintsBilateral: () => read()[0],
+        getNumAffectedCoords: () => read()[1],
+        // The rows: the violation, the multiplier and the Jacobian (translation in world axes, rotation in body axes).
+        rows() {
+            const v = read();
+            return Array.from({ length: v[0] }, (_, i) => v.slice(78 + 14 * i, 92 + 14 * i))
+                .map(r => ({ violation: r[0], multiplier: r[1], cq1: r.slice(2, 8), cq2: r.slice(8) }));
+        },
+        getConstraintViolation: () => link.rows().map(r => r.violation),
+        getImposedDistance: () => read()[4],
+        getCurrentDistance: () => read()[5],
+        getFrame1Rel: () => frameAt(6),
+        getFrame2Rel: () => frameAt(13),
+        getFrame1Abs: () => frameAt(20),
+        getFrame2Abs: () => frameAt(27),
+        // Force and torque on body 1 in link frame 1, on body 2 in link frame 2, after scatterReactions.
+        getReaction1: () => wrenchAt(34),
+        getReaction2: () => wrenchAt(40),
+        getPoint1Rel: vectorAt(46),
+        getPoint2Rel: vectorAt(49),
+        getPoint1Abs: vectorAt(52),
+        getPoint2Abs: vectorAt(55),
+        // The revolute axis on body 1, and the guides on body 2.
+        getDir1Rel: vectorAt(58),
+        getDir1Abs: vectorAt(61),
+        getDirX2Abs: vectorAt(64),
+        getDirY2Abs: vectorAt(67),
+        getVisualModelFrame: () => frameAt(70),
+        // IntStateScatterReactions: one multiplier for each row.
+        scatterReactions(l) { check(wasm.link_direct_scatter(multipliers(l))); },
+        // IntLoadResidual_CqL (12) for the multipliers and IntLoadConstraint_C, within ±recoveryClamp when that is given.
+        loads(l, { cCqL = 1, c = 1, recoveryClamp } = {}) {
+            check([cCqL, c].every(Number.isFinite) && (recoveryClamp === undefined || recoveryClamp >= 0 && recoveryClamp < Infinity));
+            const v = Array.from(geometryResult(wasm, wasm.link_direct_loads(multipliers(l), cCqL, c, recoveryClamp ?? -1)));
+            return { residualCqL: v.slice(0, 12), constraintC: v.slice(12) };
+        },
+        // ArchiveOut and ArchiveIn, with the last multipliers.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_direct_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 4096);
+            put(Array.from(bytes));
+            check(wasm.link_direct_restore(bytes.length));
+        },
+    };
+    link.setCompiledQuirks(compiledQuirks);
+    return link;
+}
+
 // ChLinkTSDA: a spring-damper-actuator between a point of body 1 and a point of body 2. A force functor and an ODE get a
 // sample { time, restLength, length, velocity, states, points }. An ODE is { initialConditions, rhs(sample),
 // jacobian(sample, rhs) }: the first an array or a function that returns one, the last optional (rows of df/dy).
@@ -33154,11 +33247,7 @@ const distanceModes = ["rod", "max", "min"];
 const distanceId = id => Number.isInteger(id) && id > 0 && id <= 0x7fffffff;
 const distanceText = text => typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text);
 
-// Standalone by-value or shared ChLinkDistance with two external ChBody IDs.
-export async function readDistanceArchive(source, text) {
-    check(distanceText(text));
-    const wasm = await geometryInput(source, text);
-    const size = wasm.distance_archive_read();
+function distanceArchive(wasm, size) {
     check(size === 17);
     const v = Array.from(geometryResult(wasm, size));
     return {
@@ -33166,6 +33255,19 @@ export async function readDistanceArchive(source, text) {
         disabled: !!v[5], valid: !!v[6], broken: !!v[7], local: [v.slice(8, 11), v.slice(11, 14)],
         length: v[14], mode: distanceModes[v[15]],
     };
+}
+
+// Standalone by-value or shared ChLinkDistance with two external ChBody IDs.
+export async function readDistanceArchive(source, text) {
+    check(distanceText(text));
+    const wasm = await geometryInput(source, text);
+    return distanceArchive(wasm, wasm.distance_archive_read());
+}
+
+// ChLinkDistance(): the record of a rod that is not initialized. Give it two body ids and a length to write it.
+export async function blankDistanceArchive(source) {
+    const wasm = await instantiate(source);
+    return distanceArchive(wasm, wasm.distance_archive_blank());
 }
 
 export async function writeDistanceArchive(source, archive) {

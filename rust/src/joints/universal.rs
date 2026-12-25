@@ -71,6 +71,15 @@ impl Joint {
     }
 }
 
+/// The rotations of A and B, in their own axes, in the row of `x · y` for a world direction `x` of A and `y` of B.
+pub(super) fn levers([x, y]: [Vec3; 2], [qa, qb]: [Quat; 2]) -> [Vec3; 2] {
+    let normal = x.cross(y);
+    [
+        qa.conjugate().rotate(normal),
+        qb.conjugate().rotate(-normal),
+    ]
+}
+
 pub(super) fn append(
     axes: [Vec3; 2],
     [a, b]: [usize; 2],
@@ -82,12 +91,12 @@ pub(super) fn append(
     let y = qb.rotate(unit(axes[1]).ok_or(())?);
     // C = x · y, C' = (omega_a - omega_b) · (x × y). Solver angular
     // velocities are body-local, so each lever is rotated back separately.
-    let normal = x.cross(y);
-    if normal.norm() < 1e-12 {
+    if x.cross(y).norm() < 1e-12 {
         return Err(());
     }
-    let mut jac = components(6 * a + 3, qa.conjugate().rotate(normal)).to_vec();
-    jac.extend(components(6 * b + 3, qb.conjugate().rotate(-normal)));
+    let [turn_a, turn_b] = levers([x, y], [qa, qb]);
+    let mut jac = components(6 * a + 3, turn_a).to_vec();
+    jac.extend(components(6 * b + 3, turn_b));
     constraints.push(Constraint::bilateral(jac, x.dot(y) / dt));
     Ok(())
 }
