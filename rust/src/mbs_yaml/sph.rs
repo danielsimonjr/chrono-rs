@@ -61,6 +61,19 @@ pub enum IntegrationScheme {
     ImplicitSph,
 }
 
+impl IntegrationScheme {
+    /// `ChFsiFluidSystemSPH::GetSphIntegrationSchemeString`, with the C++ spelling of each name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Euler => "WCSPH_EULER",
+            Self::Rk2 => "WCSPH_RK2",
+            Self::Verlet => "WC_SPH_VERLET",
+            Self::Symplectic => "WCSPH_SYMPLECTIC",
+            Self::ImplicitSph => "ISPH",
+        }
+    }
+}
+
 /// `fsi::sph::BCType` of one axis of the computational domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BcType {

@@ -31,6 +31,15 @@ for (const method of ["gmres", "bicgstab"]) {
         for (const absoluteTolerance of [-1, NaN, Infinity])
             await assert.rejects(solveSparse(module, { entries, rhs: [6, 8, 19], method, absoluteTolerance }));
     }
+    // SetVerbose: the printf line of the solvers of Chrono::FSI; the values stay the same.
+    {
+        const problem = { entries, rhs: [6, 8, 19], method, precondition: false, tolerance: 1e-14, absoluteTolerance: 1 };
+        const quiet = await solveSparse(module, problem), loud = await solveSparse(module, { ...problem, verbose: true });
+        const number = loud.residual.toExponential(4).replace(/e([+-])(\d)$/, "e$10$2");
+        assert.equal(loud.log, `Iterations=${loud.iterations}\t ||b-A*x||=${number}\n`);
+        assert.deepEqual([quiet.log, quiet.x, quiet.residual], [undefined, loud.x, loud.residual]);
+        await assert.rejects(solveSparse(module, { ...problem, verbose: 1 }));
+    }
     // One iteration cannot solve it without the preconditioner.
     await assert.rejects(solveSparse(module, { entries, rhs: [6, 8, 19], method, precondition: false, maxIterations: 1 }));
 }
