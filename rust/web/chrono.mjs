@@ -14473,6 +14473,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check(wasm.wheeled_sync_simple_powertrain_state(gear, motorSpeed, motorTorque, motorshaftSpeed,
                     driveshaftTorque, gearRatio));
             },
+            // Set the driveshaft speed (rad/s) that an analytical driveline (ChSimpleDriveline and its kin) holds between
+            // two synchronize calls, for a restart from a recorded state; throws for a shaft driveline, whose state
+            // restartFrom takes.
+            setDriveshaftSpeed(speed) {
+                check(Number.isFinite(speed) && wasm.wheeled_sync_driveshaft_speed(speed));
+            },
         };
     }
     function vehiclePose(options, height = 0) {
@@ -15125,10 +15131,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 },
             };
         },
-        // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
-        // driveline and hub brakes, and optionally the texts of an engine and a transmission file for a
-        // ChPowertrainAssembly: EngineShafts with a shafts transmission, or EngineSimple or EngineSimpleMap with
-        // AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
+        // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with a 2WD or 4WD shaft
+        // driveline or an analytical one, and hub brakes, shaft brakes or axles without brakes, and optionally the texts of
+        // an engine and a transmission file for a ChPowertrainAssembly: EngineShafts with a shafts transmission, or
+        // EngineSimple or EngineSimpleMap with AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT
+        // (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
         // restore of a checkpoint without the vehicle removes the first. Options spin (wheel angular velocities in rad/s,
         // front left to rear right; SetInitWheelAngVel) and compiledQuirks (start in the state of the C++ Initialize: only the
         // chassis moves and the driveline shafts start at rest) set the start. Options createPowertrain and
@@ -15160,8 +15167,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return syncedVehicle(wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0,
                 (createPowertrain ? 1 : 0) + (createTires ? 2 : 0)));
         },
-        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
-        // refused until the wheeled vehicle builds shaft brakes) with the options of its
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "G500", "Cherokee", ...) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -38996,6 +39002,16 @@ export async function createVehicleModels(source) {
             return get(compiledQuirks ? 7 : 1, name);
         },
         // LogHardpointLocations of a two-axle vehicle class ("Sedan_Vehicle"): [front, rear], each { NAME: [x, y, z] } of
+        // The description of a class as artcar::ARTcar builds it: SetMaxMotorVoltageRatio and SetStallTorque (N m) change
+        // ARTcar_EngineSimpleMap, SetTireRollingResistance changes ARTcar_TMeasyTire; the defaults are those of the
+        // wrapper, not of the two classes. Other classes are returned as json() gives them.
+        artcarJson(name, { voltageRatio = 1, stallTorque = 1, rollingResistance = 0.05 } = {}) {
+            check(typeof name === "string" && name.length > 0 && name.length <= 1024);
+            writeBytes(wasm, encoder.encode(name));
+            const n = wasm.vehicle_model_artcar(voltageRatio, stallTorque, rollingResistance);
+            check(n >= 0);
+            return pathString(wasm, n);
+        },
         // the left side in the suspension frame (m; HMMWV_VehicleFull: inches from the points of its class), or null for
         // a suspension class without the method.
         hardpoints(className) {

@@ -101,6 +101,7 @@
 //! stop tables and applies its default curve.
 
 pub mod car_vehicles;
+pub mod car_wrappers;
 pub mod tracked;
 pub mod tracked_model;
 pub mod trucks;

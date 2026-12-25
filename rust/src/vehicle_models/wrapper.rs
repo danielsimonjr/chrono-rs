@@ -24,14 +24,10 @@
 //! (`SetChassisCollisionType` other than NONE: the descriptions hold no
 //! shapes), SMC contact, rigid and Fiala tires on the wheels of a vehicle
 //! (the wheels of [crate::wheeled::WheeledVehicle] take TMeasy and handling
-//! tires), shaft brakes (`BrakeType::SHAFTS` and the vehicle classes that
-//! build them for every brake type, such as `Cherokee_Vehicle`: the wheeled
-//! vehicle installs simple hub brakes only), a tire step size other than the
-//! step of the system (the port
-//! tires integrate over the system step), initial wheel speeds other than
-//! zero, brake locking, and powertrains other than the shaft engine and the
-//! shaft automatic transmission (the wheeled vehicle has no simple-map
-//! powertrain). The templates of the classes that the options select, not the
+//! tires), a tire step size other than the step of the system (the port tires
+//! integrate over the system step), initial wheel speeds other than zero,
+//! brake locking, and powertrains other than the shaft engine and the shaft
+//! automatic transmission. The templates of the classes that the options select, not the
 //! options, decide the powertrain and the tire model, since a wrapper may build
 //! one class for several types.
 //!
@@ -53,7 +49,7 @@ use crate::{
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::{HandlingModel, Side, TMeasyModel},
-    wheeled::{ShaftVehicleSpec, VehicleSpec, WheeledVehicle},
+    wheeled::{ModelVehicleSpec, VehicleSpec, WheeledVehicle},
 };
 
 pub use super::BrakeType;
@@ -177,7 +173,7 @@ pub struct ModelClasses {
     pub defaults: ModelOptions,
 }
 
-const HMMWV_DEFAULTS: ModelOptions = ModelOptions {
+pub(super) const HMMWV_DEFAULTS: ModelOptions = ModelOptions {
     contact_method: ContactMethod::Nsc,
     chassis_fixed: false,
     chassis_collision: ChassisCollision::None,
@@ -599,25 +595,33 @@ impl VehicleModel {
             }
             _ => None,
         };
-        let tire = self.tire_model(parts.tire)?;
+        let tires = [
+            self.tire_model(parts.tire)?,
+            self.tire_model(super::car_wrappers::rear_tire(parts.tire))?,
+        ];
         let text = super::json(parts.vehicle).ok_or(ModelError::Invalid)?;
         let files = super::input_files(parts.vehicle).ok_or(ModelError::Invalid)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let Some(spec) = VehicleSpec::from_json(&text, &catalog) else {
-            // The wheeled vehicle installs simple hub brakes only.
-            return Err(match ShaftVehicleSpec::from_json(&text, &catalog) {
-                Some(_) => ModelError::Unsupported("shaft brakes on the wheels of a vehicle"),
-                None => ModelError::Invalid,
-            });
-        };
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let systems = (&mut w, &mut t, &mut l);
-        let (frame, speed) = (o.init_position, o.init_fwd_vel);
-        let mut car = WheeledVehicle::install(&spec, power.as_ref(), systems, frame, speed)
-            .ok_or(ModelError::Invalid)?;
-        for (i, &wheel) in car.car.wheels.iter().enumerate() {
+        let (frame, speed, power) = (o.init_position, o.init_fwd_vel, power.as_ref());
+        let car = match VehicleSpec::from_json(&text, &catalog) {
+            Some(spec) => WheeledVehicle::install(&spec, power, systems, frame, speed),
+            None => ModelVehicleSpec::from_json(&text, &catalog).and_then(|spec| {
+                WheeledVehicle::install_model(&spec, power, systems, frame, speed, [0.; 4], false)
+            }),
+        };
+        let mut car = car.ok_or(ModelError::Invalid)?;
+        let wheels = car.car.wheels.iter().enumerate();
+        let twins = car.car.outer_wheels.iter().enumerate();
+        let twins = twins.flat_map(|(axle, pair)| {
+            let pair = pair.iter().flatten().enumerate();
+            pair.map(move |(side, wheel)| (2 * axle + side, wheel))
+        });
+        for (i, &wheel) in wheels.chain(twins) {
             let side = if i % 2 == 0 { Side::Left } else { Side::Right };
-            let fitted = match &tire {
+            let tire = &tires[i / 2];
+            let fitted = match tire {
                 Tire::TMeasy(m) => w.fit_tmeasy(wheel, m.clone()),
                 Tire::Handling(m) => w.fit_handling(wheel, m.clone(), side),
             };
@@ -671,6 +675,8 @@ impl VehicleModel {
     }
 }
 
+        } else if self.name() == "ARTcar" {
+            super::car_wrappers::ArtcarOptions::default().json(class)
 /// The `Template` of a class description.
 fn template(text: &str) -> Result<String, ModelError> {
     let json = crate::json::Value::parse(text).ok_or(ModelError::Invalid)?;
@@ -714,6 +720,7 @@ impl ModelVehicle {
     pub fn synchronize(&mut self, driver: &DriverCommands) -> Option<()> {
         self.vehicle
             .synchronize(&mut self.world, &mut self.train, driver)
+    /// The tire class of the front axle; [super::car_wrappers::rear_tire] gives that of the rear axle.
     }
 
     /// `Advance(step)`: one coupled step of the bodies and the shafts.

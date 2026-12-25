@@ -590,6 +590,14 @@ pub extern "C" fn wheeled_sync_simple_powertrain_state(
     with_vehicle(|car| car.set_simple_powertrain_state(gear, last).is_some()).unwrap_or(false)
 }
 
+/// WheeledVehicle::set_driveshaft_speed: the speed (rad/s) that an analytical
+/// driveline holds between two synchronizations. False, with the vehicle
+/// unchanged, for a value that is not finite or another driveline.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_driveshaft_speed(speed: f64) -> bool {
+    with_vehicle(|car| car.set_driveshaft_speed(speed).is_some()).unwrap_or(false)
+}
+
 /// DATA receives the reference frame position (m) and rotation (w, x, y, z),
 /// the forward speed (m/s), the four spindle omegas (rad/s), the gear, the
 /// engine motorshaft, transmission motorshaft and driveline driveshaft

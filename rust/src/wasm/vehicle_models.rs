@@ -207,6 +207,23 @@ pub extern "C" fn vehicle_model_hardpoints() -> i32 {
     output(Some(names.join("\0")))
 }
 
+/// [crate::vehicle_models::car_wrappers::ArtcarOptions::json]: replaces the class name in INPUT with its description under
+/// the motor voltage ratio, the stall torque (N·m) and the rolling resistance coefficient of `artcar::ARTcar` and returns
+/// the length in bytes, or -1, with INPUT unchanged, for another name or a value that is refused.
+#[no_mangle]
+pub extern "C" fn vehicle_model_artcar(
+    voltage_ratio: f64,
+    stall_torque: f64,
+    rolling_resistance: f64,
+) -> i32 {
+    let options = crate::vehicle_models::car_wrappers::ArtcarOptions {
+        voltage_ratio,
+        stall_torque,
+        rolling_resistance,
+    };
+    output(INPUT.with_borrow(|bytes| options.json(std::str::from_utf8(bytes).ok()?)))
+}
+
 /// [crate::vehicle_models::characteristic_plot]: INPUT holds the tire class, the
 /// folder and the part name, separated by NUL. Replaces INPUT with the path of
 /// the plot file, NUL and its text and returns the length in bytes, or -1,

@@ -335,13 +335,28 @@ impl Drive {
     /// Replace the whole state of the ChFunctionSetpoint (`Y`, `Y_dx`, the time of the function, `last_x` and the value
     /// of the last Update), as a restart from a recorded state needs: the angle of [Self::angular_steering] (radians)
     /// or the position of [Self::linear_position] with a [MotorFunction::Setpoint] (metres). The input of an angular
-    /// steering drive becomes the angle over the travel. Returns false, with the drive unchanged, for another drive, a
-    /// state that is not [SetpointState::valid] or an angle that exceeds the travel in size.
+    /// steering drive becomes the angle over the travel. The rack of [Self::steering] has a ChFunctionConst: it takes the
+    /// value alone (the displacement in metres, travel times input) as its input and as that of its last step. Returns
+    /// false, with the drive unchanged, for another drive, a state that is not [SetpointState::valid] or an angle or a
+    /// displacement that exceeds the travel in size.
     pub fn set_setpoint(&mut self, state: SetpointState) -> bool {
         if !state.valid() {
             return false;
         }
+        let stale = self.stale;
         match &mut self.kind {
+            Kind::Steering {
+                travel,
+                input,
+                updated,
+                ..
+            } => {
+                let command = state.value / *travel;
+                if !(-1.0..=1.).contains(&command) {
+                    return false;
+                }
+                (*input, *updated) = (command, stale.then_some(command));
+            }
             Kind::AngularSteering {
                 setpoint: Some(setpoint),
                 travel,
@@ -1036,6 +1051,32 @@ pub use work::MotorWork;
 mod tests {
     use super::*;
     use crate::{joints::Joint, math::Quat, physics::System};
+
+    #[test]
+    fn a_rack_restarts_from_a_displacement_within_its_travel() {
+        let system = setup();
+        let mut rack = Drive::steering(0, 1, Vec3::Y, 0.08, system.bodies()).unwrap();
+        let state = |value| SetpointState {
+            value,
+            rate: 0.,
+            clock: 0.,
+            last_x: 0.,
+            updated: None,
+        };
+        let command = |d: &Drive| match d.kind {
+            Kind::Steering { input, updated, .. } => (input, updated),
+            _ => panic!("no rack"),
+        };
+        assert!(rack.set_setpoint(state(0.02)));
+        assert_eq!(command(&rack), (0.25, None));
+        // With the lagged residual the value is also that of the last step.
+        assert!(rack.set_stale_residual(true) && rack.set_setpoint(state(-0.04)));
+        assert_eq!(command(&rack), (-0.5, Some(-0.5)));
+        for bad in [0.081, -0.081, f64::NAN, f64::INFINITY] {
+            assert!(!rack.set_setpoint(state(bad)));
+            assert_eq!(command(&rack), (-0.5, Some(-0.5)));
+        }
+    }
 
     fn setup() -> System {
         let mut system = System::new(Vec3::ZERO);
