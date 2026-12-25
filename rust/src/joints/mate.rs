@@ -14,6 +14,9 @@ use crate::{
     shaft::MotorFunction,
 };
 
+/// The turn between the axes of a flipped mate.
+const HALF_TURN_Y: Quat = Quat::new(0., 0., 1., 0.);
+
 /// The laws of a ChLinkMotionImposed: the position of frame 1 in the axes of frame 2 (ChFunctionPositionXYZFunctions,
 /// m) and its rotation (ChFunctionRotationABCFunctions, rad).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,7 +129,8 @@ impl MateLink {
 
     /// Whether the joint does what the compiled classes do against their documentation: the stiffness of a mate mixes the
     /// axes of a turned body 2 (ChLinkMate.cpp, `LoadKRMMatrices`), and the reaction torque of an imposed motion is taken
-    /// about the origin of frame 2 instead of that of the frame M in which it is given (`IntStateScatterReactions`).
+    /// about the origin of frame 2 instead of that of the frame M in which it is given (`IntStateScatterReactions`), and
+    /// the forms of `Initialize` with frames lose the choice of `SetFlipped`, though `IsFlipped` stays true.
     pub fn compiled_quirks(&self) -> bool {
         self.compiled
     }
@@ -164,25 +168,31 @@ impl MateLink {
     }
 
     /// `SetFlipped`: turn frame 1 by half a turn about its Y axis when the value changes, so that the Z axes of the two
-    /// frames point in opposite directions. [Self::initialize_points] keeps the choice; [Self::initialize_frames] takes
-    /// its frames as they are.
+    /// frames point in opposite directions. Both forms of `Initialize` keep the choice.
     pub fn set_flipped(&mut self, flipped: bool) {
         if flipped != self.flipped {
-            let turn = Quat::new(0., 0., 1., 0.);
-            self.frames[0].rotation = self.frames[0].rotation * turn;
+            self.frames[0].rotation = self.frames[0].rotation * HALF_TURN_Y;
             self.flipped = flipped;
             self.refresh();
         }
     }
 
     /// `Initialize(body1, body2, pos_are_relative, frame1, frame2)`, with `Initialize(body1, body2, absframe)` for two
-    /// equal world frames. False, unchanged, for a frame that is not finite or not a rotation.
+    /// equal world frames. A flipped mate turns frame 1 by half a turn about its Y axis, unless it has
+    /// [Self::compiled_quirks]. False, unchanged, for a frame that is not finite or not a rotation.
     pub fn initialize_frames(
         &mut self,
         bodies: [Frame; 2],
         relative: bool,
-        frames: [Frame; 2],
+        mut frames: [Frame; 2],
     ) -> bool {
+        if self.flipped && !self.compiled {
+            frames[0].rotation = frames[0].rotation * HALF_TURN_Y;
+        }
+        self.place(bodies, relative, frames)
+    }
+
+    fn place(&mut self, bodies: [Frame; 2], relative: bool, frames: [Frame; 2]) -> bool {
         if !bodies.iter().chain(&frames).all(|&f| unit_frame(f)) {
             return false;
         }
@@ -233,7 +243,7 @@ impl MateLink {
         let (Some(f1), Some(f2)) = (frame(0), frame(1)) else {
             return false;
         };
-        self.initialize_frames(bodies, true, [f1, f2])
+        self.place(bodies, true, [f1, f2])
     }
 
     fn refresh(&mut self) {

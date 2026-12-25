@@ -104,6 +104,15 @@ for (const compiledQuirks of [false, true]) {
     assert.deepEqual([...force, ...torque].map(x => x + 0), [3, 0, 0, 0, compiledQuirks ? 6 : 0, 0]);
 }
 
+// A flipped mate holds opposed Z axes; the compiled Initialize with frames loses the choice.
+for (const compiledQuirks of [false, true]) {
+    const link = await createLinkMate(source, { revolute: true, flipped: true, compiledQuirks });
+    link.initialize(identity, identity, identity, { position: [0, 0, 0], rotation: [0, 0, 1, 0] });
+    link.update(0, identity, identity);
+    assert.equal(link.isFlipped(), true);
+    assert.deepEqual(link.getFrame1Rel().rotation.map(x => x + 0), compiledQuirks ? [1, 0, 0, 0] : [0, 0, 1, 0]);
+}
+
 // Rejected input leaves the joint unchanged.
 {
     const link = await make(cases[8].input, cases[8].rows[1], false);

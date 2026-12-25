@@ -224,6 +224,29 @@ fn the_stiffness_is_the_derivative_of_the_loads() {
     }
 }
 
+/// ChLinkMate.h, `SetFlipped`: a flipped mate holds the two axes opposed. By default every form of `Initialize` keeps the
+/// choice; the compiled forms with frames lose it, though `IsFlipped` stays true.
+#[test]
+fn a_flipped_mate_holds_opposed_axes_after_initialize() {
+    let still = [Frame::IDENTITY; 2];
+    let half = Frame::new(Vec3::ZERO, Quat::new(0., 0., 1., 0.));
+    for relative in [false, true] {
+        for compiled in [false, true] {
+            let mut link = MateLink::revolute();
+            link.set_compiled_quirks(compiled);
+            link.set_flipped(true);
+            assert!(link.initialize_frames(still, relative, [Frame::IDENTITY, half]));
+            assert!(link.is_flipped());
+            let [a, b] = link.frames_abs().map(|f| f.rotation.rotate(Vec3::Z));
+            // The frames are given with opposed axes: the default turns frame 1, so they agree.
+            assert_eq!(a.dot(b), if compiled { -1. } else { 1. });
+            assert!(link.initialize_points(still, relative, [Vec3::ZERO; 2], [Vec3::Z; 2]));
+            let [a, b] = link.frames_abs().map(|f| f.rotation.rotate(Vec3::Z));
+            assert_eq!(a.dot(b), -1.);
+        }
+    }
+}
+
 #[test]
 fn archives_restore_the_joint() {
     for (input, rows) in cases() {
