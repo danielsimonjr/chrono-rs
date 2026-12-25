@@ -181,7 +181,7 @@ fn characteristic_plots_match_the_compiled_classes() {
         let plots = tire_plots(class, "out", "FL", false).unwrap();
         assert_eq!(plots.path, compiled.path);
         assert!(plots.script.contains("$ForceX << EOD\n0\t0\t0\n0.01\t"));
-        let closed = |l: &str| l.matches('\'').count() % 2 == 0;
+        let closed = |l: &str| l.matches('\'').count().is_multiple_of(2);
         assert!(plots.script.lines().all(closed));
         count[usize::from(text.is_empty())] += 1;
     }
