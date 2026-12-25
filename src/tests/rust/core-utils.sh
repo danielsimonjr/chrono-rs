@@ -4,7 +4,8 @@
 #   0: the fourteen constants; 1: angle, ChWrapAngle symmetric and not;
 #   2: value, min, max, ChClamp, ChClampValue; 3: x, ChSignum;
 #   4: case (0 ChToUpper, 1 ChToLower), then the bytes of the result;
-#   5: B, A1, A2, PointLineDistance, u, in_segment.
+#   5: B, A1, A2, PointLineDistance, u, in_segment;
+#   6: p1, p2, p3, p4, ClosestLinesPoints (1 or 0), pa, pb, ua, ub (zeros when it fails).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -69,6 +70,29 @@ int main() {
         for (double v : l)
             std::cout << ',' << v;
         std::cout << ',' << d << ',' << u << ',' << in << '\n';
+    }
+    const double pairs[][12] = {{0, 0, 0, 2, 0, 0, 1, -1, 1, 1, 1, 1},
+                                {-1, 2, 0.5, 3, -1, 2, 0.25, 0.5, -3, 1, 4, 2},
+                                {0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 1, 0},
+                                {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 1e-9},
+                                {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1.000001, 0},
+                                {0, 0, 0, 1e-21, 0, 0, 0, 1, 0, 1, 1, 0},
+                                {0, 0, 0, 1, 0, 0, 5, 5, 5, 5, 5, 5},
+                                {1e3, -2e3, 5e2, -4e3, 1e3, 2e3, 1e-3, 2e-3, -1e-3, 7, -8, 9},
+                                {0, 0, 0, 1e-8, 0, 0, 0, 0, 1, 1e-8, 1e-8, 1},
+                                {0, 0, 0, 1e-21, 0, 0, 0, 0, 1, 0, 1e20, 1},
+                                {0, 0, 1, 0, 1e20, 1, 0, 0, 0, 1e-21, 0, 0}};
+    for (auto& l : pairs) {
+        ChVector3d pa(0, 0, 0), pb(0, 0, 0);
+        double ua = 0, ub = 0;
+        bool ok = utils::ClosestLinesPoints(ChVector3d(l[0], l[1], l[2]), ChVector3d(l[3], l[4], l[5]),
+                                            ChVector3d(l[6], l[7], l[8]), ChVector3d(l[9], l[10], l[11]), pa, pb,
+                                            ua, ub);
+        std::cout << 6;
+        for (double v : l)
+            std::cout << ',' << v;
+        std::cout << ',' << ok << ',' << pa.x() << ',' << pa.y() << ',' << pa.z() << ',' << pb.x() << ',' << pb.y()
+                  << ',' << pb.z() << ',' << ua << ',' << ub << '\n';
     }
 }
 CPP

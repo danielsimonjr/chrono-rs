@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChLinkDistance()	34	missing	missing	missing — No detached uninitialized link object. Use add_distance_link to create an initialized link.
 ChLinkDistance(const ChLinkDistance& other)	35	rust/src/physics/distance/link.rs System::clone_distance_link	world.cloneDistanceLink	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — Independent link geometry with the same body IDs. The copied link acquires force samples on the next scatter or step.
-~ChLinkDistance()	36	missing	missing	missing — Implicit Rust and JavaScript object lifetime, no destructor API.
+~ChLinkDistance()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone() const	39	rust/src/physics/distance/link.rs System::clone_distance_link	world.cloneDistanceLink	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — Independent link geometry with the same body IDs. The copied link acquires force samples on the next scatter or step.
 Initialize(...)	43	rust/src/physics/distance/link.rs System::add_distance_link	world.addDistanceLink	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — Initialize local or world anchors with a positive imposed length or freeze the initial separation. Body IDs and all three mode values checked against Chrono.
 GetNumConstraintsBilateral()	55	rust/src/physics/distance/link.rs DistanceLink::bilateral_count	world.distanceLink().bilateralCount	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — One for rods and zero for limits.

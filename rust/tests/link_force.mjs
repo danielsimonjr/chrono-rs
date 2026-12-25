@@ -143,4 +143,27 @@ assert.equal(limitRows, 8 * 3 * (65 + 4));
     assert.deepEqual(l.state(), state);
 }
 
+// Getters read back the settings (ChLinkForce and ChLinkLimit Get* members).
+{
+    const f = await force(1);
+    assert.equal(f.isActive(), true);
+    assert.equal((await force(3)).isActive(), false);
+    assert.equal(f.getActuatorForceTorque(), 3);
+    assert.equal(f.getSpringCoefficient(), 10);
+    assert.equal(f.getDampingCoefficient(), 2);
+    assert.deepEqual(f.getActuatorModulation(), ramp(0.25, 0.5));
+    assert.deepEqual(f.getSpringModulation(), ramp(1, 2));
+    assert.deepEqual(f.getDamperModulation(), sine(0.5, 0.75, 0.1, 1.5));
+    assert.deepEqual((await force(0)).getSpringModulation(), { kind: "constant", value: 1 });
+    const l1 = await limit(1);
+    assert.deepEqual([l1.getSpringCoefficientMax(), l1.getSpringCoefficientMin(), l1.getDampingCoefficientMax(),
+        l1.getDampingCoefficientMin()], [800, 1200, 40, 60]);
+    const l2 = await limit(2);
+    assert.deepEqual(l2.getSpringModulationMax(), ramp(1, 0.5));
+    assert.deepEqual(l2.getSpringModulationMin(), step(0, 0.5, 1, 2));
+    assert.deepEqual(l2.getDamperModulationMax(), { kind: "constant", value: 1 });
+    assert.deepEqual(l2.getDamperModulationMin(), sine(0.5, 1, 0, 1));
+    assert.deepEqual((await limit(6)).getPolarAngleModulationMax(), sine(0.2, 0.5, 0.1, 1));
+}
+
 if (process.env.REPORT_ERRORS) console.log("link-force wasm worst error", worst);

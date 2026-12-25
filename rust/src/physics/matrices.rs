@@ -80,6 +80,9 @@ impl System {
     /// The mass blocks of the active bodies scaled by `factor`: the mass on three entries and the principal moments on
     /// three, in kg and kg m², as ChVariablesBodyOwnMass pastes them.
     fn mass_blocks(&self, factor: f64) -> Result<SystemMatrix, Error> {
+        if self.stiff_custom_loads() {
+            return Err(Error::ConstraintFailure);
+        }
         let n = self.state_layout()?.velocity_size();
         let mut entries = Vec::with_capacity(n);
         for (row, body) in self.bodies.iter().filter(|b| b.is_active()).enumerate() {
@@ -107,13 +110,14 @@ impl System {
 
     /// `ChSystem::GetMassMatrix`: the square mass matrix of the active bodies in the order of [Self::state_gather]
     /// (velocity and angular velocity in the axes of each body). A body made with products of inertia has its
-    /// principal axes as body axes, where C++ keeps the reference axes.
+    /// principal axes as body axes, where C++ keeps the reference axes. Refused with
+    /// [Error::ConstraintFailure] when the system holds a stiff custom load, whose mass block this matrix leaves out.
     pub fn mass_matrix(&self) -> Result<SystemMatrix, Error> {
         self.mass_blocks(1.)
     }
 
     /// `ChSystem::GetStiffnessMatrix`: zero for the rigid world, with the structure of the mass matrix. Refused with
-    /// [Error::ConstraintFailure] when the system holds a bushing or a link load, which are stiff in C++.
+    /// [Error::ConstraintFailure] when the system holds a bushing, a link load or a stiff custom load.
     pub fn stiffness_matrix(&self) -> Result<SystemMatrix, Error> {
         self.zero_krm()
     }

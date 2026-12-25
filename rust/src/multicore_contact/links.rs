@@ -18,11 +18,10 @@
 
 use super::constraints::BilateralRow;
 use super::system::RigidBody;
+use crate::joints::lock::{cqw_row, cross_q, lock_jacobians};
 use crate::joints::{Joint, Rotation};
 use crate::math::{Quat, Vec3};
-use crate::mbd_matrix::{
-    eigen_mul, eigen_mul44, eigen_mul_packed, gl, star33, star44, Matrix, Matrix33, Matrix34,
-};
+use crate::mbd_matrix::{gl, Matrix, Matrix33};
 
 /// Largest number of links of one system.
 pub const MAX_LINKS: usize = 4096;
@@ -99,16 +98,6 @@ pub struct LinkLock {
     markers: [MarkerFrame; 2],
 }
 
-// ChQuaternion::Cross in its operation order.
-fn cross_q(a: Quat, b: Quat) -> Quat {
-    Quat::new(
-        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
-        a.w * b.x + a.x * b.w - a.z * b.y + a.y * b.z,
-        a.w * b.y + a.y * b.w + a.z * b.x - a.x * b.z,
-        a.w * b.z + a.z * b.w - a.y * b.x + a.x * b.y,
-    )
-}
-
 fn conj(q: Quat) -> Quat {
     Quat::new(q.w, -q.x, -q.y, -q.z)
 }
@@ -121,19 +110,6 @@ fn rot_mat(q: Quat) -> Matrix33 {
 fn unit(q: Quat) -> bool {
     let n = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
     q.is_finite() && (n - 1.).abs() <= 1e-9
-}
-
-// Transform_Cq_to_Cqw_row: the four quaternion columns times Gl^T, summed
-// in column order from zero, times 1/4.
-fn to_cqw(cq: [f64; 4], gl: &Matrix34) -> Vec3 {
-    let c = |r: usize| {
-        let mut sum = 0.;
-        for (col, x) in cq.iter().enumerate() {
-            sum += x * gl.0[r][col];
-        }
-        sum * 0.25
-    };
-    Vec3::new(c(0), c(1), c(2))
 }
 
 impl LinkLock {
@@ -245,44 +221,16 @@ impl LinkLock {
     ) -> Option<()> {
         let [i1, i2] = self.bodies;
         let (b1, b2) = (bodies.get(i1)?, bodies.get(i2)?);
-        let [(p1, q1), (p2, q2)] = self.markers;
         let (qb1, qb2) = (b1.rotation(), b2.rotation());
-        let (r1, r2) = (rot_mat(qb1), rot_mat(qb2));
-        let m2 = rot_mat(q2);
-        // ChMarker::UpdateState and UpdateRelMarkerCoords.
-        let abs1 = b1.position() + r1 * p1;
-        let abs2 = b2.position() + r2 * p2;
-        let pqw = abs1 - abs2;
-        let local = r2.transpose() * pqw;
-        let rel_pos = m2.transpose() * local;
-        let rel_rot = cross_q(conj(q2), cross_q(conj(qb2), cross_q(qb1, q1)));
-
-        // UpdateState: the complete Jacobians Cq1_temp and Cq2_temp.
-        let (gl1, gl2) = (gl(qb1), gl(qb2));
-        let cqx_t = eigen_mul(m2.transpose(), r2.transpose());
-        let neg = |m: Matrix33| Matrix(m.0.map(|r| r.map(|x| -x)));
-        let cq1_rot3 = eigen_mul(eigen_mul(eigen_mul(neg(cqx_t), r1), star33(p1)), gl1);
-        // The second term of this sum: rows 0 and 1 of its last product in
-        // Eigen packets (`eigen_mul_packed`).
-        let mut cq2_rot3 = eigen_mul(eigen_mul(eigen_mul(cqx_t, r2), star33(p2)), gl2);
-        let extra = eigen_mul_packed(eigen_mul(m2.transpose(), star33(local)), gl2);
-        for (x, y) in cq2_rot3
-            .0
-            .iter_mut()
-            .flatten()
-            .zip(extra.0.iter().flatten())
-        {
-            *x += y;
-        }
-        let cq1_rot4 = eigen_mul44(
-            star44(cross_q(conj(q2), conj(qb2))),
-            star44(q1).semi_transpose(),
+        // UpdateRelMarkerCoords and UpdateState: the complete Jacobians Cq1_temp and Cq2_temp.
+        let jac = lock_jacobians(
+            self.markers,
+            (b1.position(), qb1),
+            (b2.position(), qb2),
+            None,
         );
-        let cq2_rot4 = eigen_mul44(
-            star44(conj(q2)),
-            star44(cross_q(qb1, q1)).semi_transpose().semi_negate(),
-        );
-
+        let (rel_pos, rel_rot) = (jac.rel_pos, jac.rel_rot);
+        let (gl1, gl2) = (gl(qb1).0, gl(qb2).0);
         let factor = 1. / dt;
         let mask = self.kind.mask();
         let values = [
@@ -293,21 +241,13 @@ impl LinkLock {
             if !active {
                 continue;
             }
-            let (lin, ang1, ang2) = if i < 3 {
-                let lin = Vec3::new(cqx_t.0[i][0], cqx_t.0[i][1], cqx_t.0[i][2]);
-                (
-                    lin,
-                    to_cqw(cq1_rot3.0[i], &gl1),
-                    to_cqw(cq2_rot3.0[i], &gl2),
-                )
-            } else {
-                // Rows 1 to 3 of the 4 × 4 blocks: E1, E2, E3.
-                (
-                    Vec3::ZERO,
-                    to_cqw(cq1_rot4.0[i - 2], &gl1),
-                    to_cqw(cq2_rot4.0[i - 2], &gl2),
-                )
-            };
+            // Lock rows X, Y, Z, E1, E2, E3 of the seven (E0 is never locked).
+            let row = if i < 3 { i } else { i + 1 };
+            let w1 = cqw_row(&jac.cq1[row], &gl1);
+            let w2 = cqw_row(&jac.cq2[row], &gl2);
+            let lin = Vec3::new(w1[0], w1[1], w1[2]);
+            let ang1 = Vec3::new(w1[3], w1[4], w1[5]);
+            let ang2 = Vec3::new(w2[3], w2[4], w2[5]);
             let c = factor * values[i];
             let c = if clamp {
                 c.max(-clamp_speed).min(clamp_speed)

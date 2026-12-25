@@ -37,6 +37,13 @@ fn components(linear: Vec3, angular: Vec3) -> [f64; 6] {
     ]
 }
 
+/// `ChLoadBodyBody::GetAbsoluteFrameA` and `GetAbsoluteFrameB`: the attachment frames of A and B in world axes.
+pub(super) fn absolute_frames(mount: &Bushing, bodies: &[Body]) -> Option<[Frame; 2]> {
+    let (fa, _) = attachment(bodies.get(mount.a)?, mount.local_a)?;
+    let (fb, _) = attachment(bodies.get(mount.b)?, mount.local_b)?;
+    Some([fa, fb])
+}
+
 /// A relative to B, expressed in B's attachment axes. The last three rate
 /// components give the relative angular velocity.
 pub(super) fn relative(

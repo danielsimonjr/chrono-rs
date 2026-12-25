@@ -17,7 +17,7 @@ ChVector3d GetCameraPos() const	96	rust/src/render/camera.rs Chase::position	cre
 ChVector3d GetTargetPos() const	99	rust/src/render/camera.rs Chase::target	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Compared for each mode.
 void SetHorizGain	102	rust/src/render/camera.rs Chase::gains	createRenderScene.chaseCamera().gains	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — In 1/s.
 void SetVertGain	105	rust/src/render/camera.rs Chase::gains	createRenderScene.chaseCamera().gains	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — In 1/s.
-void SetMultLimits	108	rust/src/render/camera.rs Chase::limits	missing	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — JavaScript uses the default limits.
+void SetMultLimits	108	rust/src/render/camera.rs Chase::limits	createRenderScene.chaseCamera().setMultLimits	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The upper limit stops the zoom after two steps; the lower limit switches to the inside view as ChChaseCamera::Zoom does.
 void SetChassis(	111	rust/src/render/camera.rs Chase::body	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Each update has the frame of the body.
 void SetTargetPoint(	114	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Start a new camera.
 void SetChaseDistance(	117	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Start a new camera.
