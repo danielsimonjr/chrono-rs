@@ -420,6 +420,15 @@ fn ride_height_and_damper_mode_select_the_parts() {
     let at = |h| pressure(&FedaVehicle::new(BrakeType::Simple, h, 2));
     assert!(at(0) < at(1) && at(1) < at(2));
     assert_eq!([at(-3), at(9)], [at(0), at(2)]);
+    for fixed in [false, true] {
+        let mut v = FedaVehicle::default();
+        v.fixed = fixed;
+        let mut world = System::new(Vec3::ZERO);
+        let (mut train, mut links) = (Train::default(), Couplings::default());
+        let systems = (&mut world, &mut train, &mut links);
+        let car = v.spec().unwrap().install(systems, pose(), 0., [0.; 4]);
+        assert_eq!(world.body(car.unwrap().chassis.body).unwrap().fixed, fixed);
+    }
     let mut v = FedaVehicle::default();
     assert_eq!([pressure(&v), f64::from(v.ride_height())], [at(1), 1.]);
     v.set_ride_height(7);
@@ -697,6 +706,46 @@ fn a_fitted_rim_is_the_wheel_with_that_tire() {
     assert!(world.fit_rigid(0, tire, None).is_none());
     assert!(world.fit_fiala(2, fiala).is_none());
     assert_eq!(world.checkpoint().unwrap(), before);
+}
+
+#[test]
+fn a_vehicle_with_a_powertrain_starts_as_the_bare_vehicle() {
+    let texts = [
+        "Generic_EngineShafts",
+        "Generic_AutomaticTransmissionShafts",
+    ]
+    .map(|class| vehicle_models::json(class).unwrap());
+    let mut vehicle = FedaVehicle::default();
+    for quirks in [false, true] {
+        vehicle.compiled_quirks = quirks;
+        let spec = vehicle.spec().unwrap();
+        let bare = install(&spec, spin(0));
+        let mut world = System::new(Vec3::ZERO);
+        let (mut train, mut links) = (Train::default(), Couplings::default());
+        let systems = (&mut world, &mut train, &mut links);
+        let car = spec
+            .install_powered([&texts[0], &texts[1]], systems, pose(), SPEED, spin(0))
+            .unwrap();
+        assert_eq!(world.bodies().len(), bare.world.bodies().len());
+        for (id, (a, b)) in world.bodies().iter().zip(bare.world.bodies()).enumerate() {
+            assert_eq!(a.velocity, b.velocity, "body {id}, {quirks}");
+            assert_eq!(a.angular_velocity, b.angular_velocity, "body {id}");
+        }
+        let axles = [&car.car.front, &car.car.rear];
+        let ids: Vec<usize> = axles.iter().flat_map(|a| a.shafts()).collect();
+        assert_eq!(ids.len(), 4);
+        for &id in &ids {
+            assert_eq!(train.shafts[id].speed, bare.train.shafts[id].speed);
+        }
+        // The compiled driveline of a vehicle with a powertrain starts at rest here.
+        for (id, shaft) in train.shafts[..bare.train.shafts.len()].iter().enumerate() {
+            assert_eq!(
+                shaft.speed != 0.,
+                !quirks || ids.contains(&id),
+                "shaft {id}"
+            );
+        }
+    }
 }
 
 #[test]
