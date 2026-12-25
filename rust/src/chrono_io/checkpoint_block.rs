@@ -25,6 +25,15 @@ pub enum CheckpointEntry {
     Bytes(Vec<u8>),
 }
 
+impl CheckpointEntry {
+    fn byte_len(&self) -> usize {
+        match self {
+            Self::Number(_) => 0,
+            Self::Bytes(b) => b.len(),
+        }
+    }
+}
+
 /// The failures of ChCheckpointReader and ChCheckpointASCII::ParseBlock. [std::fmt::Display]
 /// gives the text of the C++ exception.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,8 +82,26 @@ impl CheckpointWriter {
         (self.entries.len().checked_add(n)? <= MAX_ENTRIES).then_some(())
     }
 
+    /// `room`, with the storage for the entries: it doubles as a Vec does, but never beyond
+    /// [MAX_ENTRIES].
+    fn grow(&mut self, n: usize) -> Option<()> {
+        self.room(n)?;
+        let (len, capacity) = (self.entries.len(), self.entries.capacity());
+        if len + n > capacity {
+            let wanted = (2 * capacity).clamp(len + n, MAX_ENTRIES);
+            self.entries.reserve_exact(wanted - len);
+        }
+        Some(())
+    }
+
+    /// Remove the entries from `count` on.
+    fn truncate(&mut self, count: usize) {
+        let removed = self.entries.drain(count.min(self.entries.len())..);
+        self.bytes -= removed.map(|e| e.byte_len()).sum::<usize>();
+    }
+
     fn numbers(&mut self, values: &[f64]) -> Option<()> {
-        self.room(values.len())?;
+        self.grow(values.len())?;
         self.entries
             .extend(values.iter().map(|&v| CheckpointEntry::Number(v)));
         Some(())
@@ -123,6 +150,7 @@ impl CheckpointWriter {
             .bytes
             .checked_add(bytes.len())
             .filter(|&t| t <= MAX_BYTES)?;
+        self.grow(1)?;
         self.entries.push(CheckpointEntry::Bytes(bytes.to_vec()));
         self.bytes = total;
         Some(())
@@ -135,10 +163,33 @@ impl CheckpointWriter {
             .bytes
             .checked_add(block.bytes)
             .filter(|&t| t <= MAX_BYTES)?;
+        self.grow(block.entries.len() + 1)?;
         self.write(block.entries.len() as f64)?;
         self.entries.extend_from_slice(&block.entries);
         self.bytes = total;
         Some(())
+    }
+
+    /// `Write(const ChCheckpointWriter&)` of a block given as its [Self::to_text] line, read
+    /// into this writer without a copy of the block.
+    pub fn write_block_text(&mut self, line: &str) -> Option<()> {
+        let start = self.entries.len();
+        let done = (|| {
+            let (n, tokens) = block_tokens(line).ok()?;
+            self.grow(n + 1)?;
+            self.write(n as f64)?;
+            for token in tokens {
+                let entry = parse_entry(token.ok()?, false).ok()?;
+                self.bytes += entry.byte_len();
+                self.entries.push(entry);
+                (self.bytes <= MAX_BYTES).then_some(())?;
+            }
+            Some(())
+        })();
+        if done.is_none() {
+            self.truncate(start);
+        }
+        done
     }
 
     /// `WriteIndexedBlocks(n, save)`: the number of nonempty blocks, then the index and the
@@ -156,19 +207,23 @@ impl CheckpointWriter {
                 blocks.push((i, block));
             }
         }
-        let mut next = self.clone();
-        next.write(blocks.len() as f64)?;
-        for (i, block) in &blocks {
-            next.write(*i as f64)?;
-            next.write_block(block)?;
+        let start = self.entries.len();
+        let done = self.write(blocks.len() as f64).and_then(|()| {
+            blocks.iter().try_for_each(|(i, block)| {
+                self.write(*i as f64)?;
+                self.write_block(block)
+            })
+        });
+        if done.is_none() {
+            self.truncate(start);
         }
-        *self = next;
-        Some(())
+        done
     }
 
-    fn byte_entries(&self) -> usize {
-        let bytes = |e: &&CheckpointEntry| matches!(e, CheckpointEntry::Bytes(_));
-        self.entries.iter().filter(bytes).count()
+    /// Remove the entries from `count` on, the rewind of a `WriteIndexedBlocks` that failed
+    /// after its first entries. None above the entry count.
+    pub fn rewind(&mut self, count: usize) -> Option<()> {
+        (count <= self.entries.len()).then(|| self.truncate(count))
     }
 
     /// `IsEmpty`.
@@ -192,31 +247,40 @@ impl CheckpointWriter {
     }
 
     /// ChCheckpointASCII::WriteBlock: the entry count and each entry separated by spaces, a
-    /// number with 17 significant digits as the C++ stream prints it, bytes as `x` and
-    /// lowercase hexadecimal digits. Without the line break.
+    /// number with 17 significant digits, bytes as `x` and lowercase hexadecimal digits.
+    /// Without the line break.
     pub fn to_text(&self) -> String {
-        // An upper bound of the length, so that the text is allocated once: a number takes at
-        // most 24 characters and a space, bytes two digits each and `x` and a space.
-        let numbers = self.entries.len() - self.byte_entries();
-        let bound = 8 + 25 * numbers + 2 * (self.entries.len() - numbers) + 2 * self.bytes;
-        let mut text = String::with_capacity(bound);
-        text.push_str(&self.entries.len().to_string());
-        for entry in &self.entries {
-            text.push(' ');
-            match entry {
-                CheckpointEntry::Number(v) => text.push_str(&cxx_text::general(*v, 17)),
-                CheckpointEntry::Bytes(bytes) => {
-                    text.push('x');
-                    for b in bytes {
-                        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-                        text.push(char::from(DIGITS[usize::from(b >> 4)]));
-                        text.push(char::from(DIGITS[usize::from(b & 15)]));
-                    }
+        block_text(&self.entries)
+    }
+}
+
+/// ChCheckpointASCII::WriteBlock: the entry count and each entry separated by spaces, a number
+/// with 17 significant digits as the C++ stream prints it, bytes as `x` and lowercase
+/// hexadecimal digits. Without the line break.
+fn block_text(entries: &[CheckpointEntry]) -> String {
+    // An upper bound of the length, so that the text is allocated once: a number takes at most
+    // 24 characters and a space, bytes two digits each and `x` and a space.
+    let bound = entries.iter().map(|e| match e {
+        CheckpointEntry::Number(_) => 25,
+        CheckpointEntry::Bytes(b) => 2 + 2 * b.len(),
+    });
+    let mut text = String::with_capacity(8 + bound.sum::<usize>());
+    text.push_str(&entries.len().to_string());
+    for entry in entries {
+        text.push(' ');
+        match entry {
+            CheckpointEntry::Number(v) => text.push_str(&cxx_text::general(*v, 17)),
+            CheckpointEntry::Bytes(bytes) => {
+                text.push('x');
+                for b in bytes {
+                    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+                    text.push(char::from(DIGITS[usize::from(b >> 4)]));
+                    text.push(char::from(DIGITS[usize::from(b & 15)]));
                 }
             }
         }
-        text
     }
+    text
 }
 
 /// ChCheckpointReader: reads the entries of a block in order.
@@ -256,6 +320,32 @@ fn number(token: &str, compiled_quirks: bool) -> Read<f64> {
         return Err(CheckpointError::Malformed);
     }
     Ok(v)
+}
+
+/// The entry count of a block line and its tokens, one for each counted entry.
+fn block_tokens(line: &str) -> Read<(usize, impl Iterator<Item = Read<&str>>)> {
+    if line.len() > MAX_TEXT {
+        return Err(CheckpointError::Malformed);
+    }
+    let mut tokens = line.split_ascii_whitespace();
+    let n: usize = match tokens.next() {
+        Some(t) => t.parse().map_err(|_| CheckpointError::Malformed)?,
+        None => 0,
+    };
+    if n > MAX_ENTRIES {
+        return Err(CheckpointError::Malformed);
+    }
+    Ok((
+        n,
+        (0..n).map(move |_| tokens.next().ok_or(CheckpointError::Truncated)),
+    ))
+}
+
+fn parse_entry(token: &str, compiled_quirks: bool) -> Read<CheckpointEntry> {
+    Ok(match token.strip_prefix('x') {
+        Some(hex) => CheckpointEntry::Bytes(hex_bytes(hex)?),
+        None => CheckpointEntry::Number(number(token, compiled_quirks)?),
+    })
 }
 
 impl CheckpointReader {
@@ -386,8 +476,8 @@ impl CheckpointReader {
         }
     }
 
-    /// `Read(ChCheckpointReader&)`: the nested block of the next count of entries.
-    pub fn read_block(&mut self) -> Read<CheckpointReader> {
+    /// Take the nested block of the next count of entries.
+    fn take_block(&mut self) -> Read<&[CheckpointEntry]> {
         let n = Self::count(self.peek(1)?[0]);
         let start = self.pos + 1;
         let n = n
@@ -397,9 +487,24 @@ impl CheckpointReader {
                 CheckpointError::fail("nested block extends past the end of its parent block")
             })?;
         self.pos = start + n;
-        Ok(CheckpointReader::new(
-            self.entries[start..start + n].to_vec(),
-        ))
+        Ok(&self.entries[start..start + n])
+    }
+
+    /// `Read(ChCheckpointReader&)`: the nested block of the next count of entries.
+    pub fn read_block(&mut self) -> Read<CheckpointReader> {
+        Ok(CheckpointReader::new(self.take_block()?.to_vec()))
+    }
+
+    /// [Self::read_block] as the line of [CheckpointWriter::to_text], without a copy of the
+    /// entries.
+    pub fn read_block_text(&mut self) -> Read<String> {
+        self.take_block().map(block_text)
+    }
+
+    /// Return to an earlier position, the rewind of a `ReadIndexedBlocks` that failed after its
+    /// first entries. None above the current position.
+    pub fn rewind(&mut self, position: usize) -> Option<()> {
+        (position <= self.pos).then(|| self.pos = position)
     }
 
     /// `ReadIndexedBlocks(n, load)`: pass each stored block to `load` with its index, and fail
@@ -410,16 +515,20 @@ impl CheckpointReader {
         n: usize,
         mut load: impl FnMut(usize, &mut CheckpointReader) -> Read<()>,
     ) -> Read<()> {
-        let mut next = self.clone();
-        let blocks = next.read_block_count()?;
-        for _ in 0..blocks {
-            let index = next.read_block_index(n)?;
-            let mut block = next.read_block()?;
-            load(index, &mut block)?;
-            block.check_at_end()?;
+        let start = self.pos;
+        let done = (|| {
+            for _ in 0..self.read_block_count()? {
+                let index = self.read_block_index(n)?;
+                let mut block = self.read_block()?;
+                load(index, &mut block)?;
+                block.check_at_end()?;
+            }
+            Ok(())
+        })();
+        if done.is_err() {
+            self.pos = start;
         }
-        *self = next;
-        Ok(())
+        done
     }
 
     /// The first step of `ReadIndexedBlocks`: the number of stored blocks.
@@ -473,24 +582,10 @@ impl CheckpointReader {
     /// length or with a character that is not a hexadecimal digit, and a line above [MAX_TEXT]
     /// bytes.
     pub fn parse(line: &str, compiled_quirks: bool) -> Read<CheckpointReader> {
-        if line.len() > MAX_TEXT {
-            return Err(CheckpointError::Malformed);
-        }
-        let mut tokens = line.split_ascii_whitespace();
-        let n: usize = match tokens.next() {
-            Some(t) => t.parse().map_err(|_| CheckpointError::Malformed)?,
-            None => 0,
-        };
-        if n > MAX_ENTRIES {
-            return Err(CheckpointError::Malformed);
-        }
+        let (n, tokens) = block_tokens(line)?;
         let mut entries = Vec::with_capacity(n);
-        for _ in 0..n {
-            let token = tokens.next().ok_or(CheckpointError::Truncated)?;
-            entries.push(match token.strip_prefix('x') {
-                Some(hex) => CheckpointEntry::Bytes(hex_bytes(hex)?),
-                None => CheckpointEntry::Number(number(token, compiled_quirks)?),
-            });
+        for token in tokens {
+            entries.push(parse_entry(token?, compiled_quirks)?);
         }
         Ok(CheckpointReader::new(entries))
     }

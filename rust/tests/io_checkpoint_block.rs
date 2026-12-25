@@ -312,6 +312,34 @@ fn rejections_leave_the_state_unchanged() {
     assert_eq!(back.read_bytes().unwrap().len(), MAX_BYTES);
     assert_eq!(back.read_values().unwrap().len(), MAX_ENTRIES - 2);
     assert!(back.is_at_end());
+    // A block given as its line is the same as the block, and a refused line changes nothing.
+    let mut nested = CheckpointWriter::default();
+    nested.write(0.5).unwrap();
+    nested.write_bytes(&[7, 8]).unwrap();
+    let (mut a, mut b) = (nested.clone(), nested.clone());
+    a.write_block(&nested).unwrap();
+    b.write_block_text(&nested.to_text()).unwrap();
+    assert_eq!(a, b);
+    let one = format!("1 x{}", "00".repeat(MAX_BYTES - 3));
+    for bad in ["2 1", "2 xaa nope", "x", &one] {
+        assert!(b.write_block_text(bad).is_none());
+        assert_eq!(a, b);
+    }
+    let full = format!("{} 1", MAX_ENTRIES - a.entries().len());
+    assert!(b.write_block_text(&full).is_none());
+    b.write_block_text(&format!("1 x{}", "00".repeat(MAX_BYTES - 4)))
+        .unwrap();
+    // A rewind frees the bytes of the entries that it removes.
+    assert!(b.rewind(b.entries().len() + 1).is_none());
+    b.rewind(a.entries().len()).unwrap();
+    assert_eq!(a, b);
+    let mut r = CheckpointReader::new(a.entries().to_vec());
+    r.read().unwrap();
+    r.read_bytes().unwrap();
+    assert!(r.rewind(3).is_none());
+    assert_eq!(r.read_block_text().unwrap(), nested.to_text());
+    r.rewind(2).unwrap();
+    assert_eq!(r.read_block().unwrap().entries(), nested.entries());
     let copy = CheckpointWriter::from_entries(longest.entries().to_vec()).unwrap();
     assert_eq!(copy, longest);
     let too_many = vec![CheckpointEntry::Number(0.); MAX_ENTRIES + 1];

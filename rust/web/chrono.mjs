@@ -25489,7 +25489,6 @@ function checkpointWriter(source, wasm) {
             writeText(wasm, typeof block === "string" ? block : block.toText());
             check(wasm.ckpt_writer_block() === 1);
         },
-        // WriteIndexedBlocks: save(i, writer) fills the block of object i; empty blocks are left out.
         // WriteIndexedBlocks: save(i, writer) fills the block of object i; empty blocks are left
         // out. On failure the writer is unchanged.
         async writeIndexedBlocks(count, save) {
@@ -25502,12 +25501,12 @@ function checkpointWriter(source, wasm) {
                 await save(i, block);
                 if (!block.isEmpty()) blocks.push([i, block.toText()]);
             }
-            wasm.ckpt_writer_mark();
+            const start = this.getNumEntries();
             try {
                 this.write(blocks.length);
                 for (const [i, text] of blocks) { this.write(i); this.writeBlock(text); }
             } catch (e) {
-                wasm.ckpt_writer_restore();
+                check(wasm.ckpt_writer_rewind(start) === 1);
                 throw e;
             }
         },
@@ -25563,7 +25562,7 @@ export async function createCheckpointReader(source, text, { compiledQuirks = fa
         // the reader is unchanged.
         async readIndexedBlocks(count, load) {
             check(Number.isInteger(count) && count >= 0 && count <= 0x7fffffff && typeof load === "function");
-            wasm.ckpt_reader_mark();
+            const start = this.getPosition();
             try {
                 const blocks = read(6)[0];
                 for (let k = 0; k < blocks; k++) {
@@ -25573,7 +25572,7 @@ export async function createCheckpointReader(source, text, { compiledQuirks = fa
                     block.checkAtEnd();
                 }
             } catch (e) {
-                wasm.ckpt_reader_restore();
+                check(wasm.ckpt_reader_rewind(start) === 1);
                 throw e;
             }
         },

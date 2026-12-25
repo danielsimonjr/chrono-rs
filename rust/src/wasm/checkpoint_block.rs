@@ -12,9 +12,7 @@ use std::cell::RefCell;
 
 thread_local! {
     static WRITER: RefCell<CheckpointWriter> = RefCell::new(CheckpointWriter::default());
-    static WRITER_SAVED: RefCell<CheckpointWriter> = RefCell::new(CheckpointWriter::default());
     static READER: RefCell<CheckpointReader> = RefCell::new(CheckpointReader::default());
-    static SAVED: RefCell<CheckpointReader> = RefCell::new(CheckpointReader::default());
     static ERROR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -30,10 +28,13 @@ fn parse_input(compiled_quirks: bool) -> Result<CheckpointReader, CheckpointErro
     })
 }
 
-/// Replace the input buffer with `bytes` and return their length.
-fn output_bytes(bytes: Vec<u8>) -> i32 {
+/// Replace the input buffer with the bytes that `make` gives, and return their length. The old
+/// content is freed first, so that the two are never held together.
+fn output_bytes(make: impl FnOnce() -> Vec<u8>) -> i32 {
+    INPUT.take();
+    let bytes = make();
     let n = bytes.len() as i32;
-    INPUT.with(|slot| slot.replace(bytes));
+    INPUT.set(bytes);
     n
 }
 
@@ -96,26 +97,17 @@ pub extern "C" fn ckpt_writer_bytes() -> u32 {
 /// buffer.
 #[no_mangle]
 pub extern "C" fn ckpt_writer_block() -> u32 {
-    let sub = parse_input(false)
-        .ok()
-        .and_then(|block| CheckpointWriter::from_entries(block.entries().to_vec()));
-    let Some(sub) = sub else { return 0 };
-    WRITER.with_borrow_mut(|w| ok(w.write_block(&sub)))
+    INPUT.with_borrow(|b| {
+        let line = std::str::from_utf8(b).ok();
+        WRITER.with_borrow_mut(|w| ok(line.and_then(|l| w.write_block_text(l))))
+    })
 }
 
-/// Keeps a copy of the writer for `ckpt_writer_restore`, the rewind of a failed
-/// `WriteIndexedBlocks` whose blocks JavaScript saves.
+/// Removes the entries from `count` on, the rewind of a failed `WriteIndexedBlocks` whose
+/// blocks JavaScript saves. Returns 0 above the entry count.
 #[no_mangle]
-pub extern "C" fn ckpt_writer_mark() {
-    let copy = WRITER.with_borrow(Clone::clone);
-    WRITER_SAVED.with(|slot| slot.replace(copy));
-}
-
-/// Returns the writer to the copy of `ckpt_writer_mark`.
-#[no_mangle]
-pub extern "C" fn ckpt_writer_restore() {
-    let copy = WRITER_SAVED.with(|slot| slot.take());
-    WRITER.with(|slot| slot.replace(copy));
+pub extern "C" fn ckpt_writer_rewind(count: u32) -> u32 {
+    WRITER.with_borrow_mut(|w| ok(w.rewind(count as usize)))
 }
 
 /// Writes [entry count, is empty] into the number buffer and returns 2.
@@ -130,7 +122,7 @@ pub extern "C" fn ckpt_writer_state() -> usize {
 /// ChCheckpointASCII::WriteBlock of the writer, into the input buffer; returns its length.
 #[no_mangle]
 pub extern "C" fn ckpt_writer_text() -> i32 {
-    output_bytes(WRITER.with_borrow(|w| w.to_text()).into_bytes())
+    output_bytes(|| WRITER.with_borrow(CheckpointWriter::to_text).into_bytes())
 }
 
 /// ChCheckpointASCII::ParseBlock of the line in the input buffer into the reader. Returns the
@@ -148,10 +140,10 @@ pub extern "C" fn ckpt_reader_open(compiled_quirks: bool) -> i32 {
 }
 
 /// A read into the number buffer: kind 0 `Read(double&)`, 1 an integral number, 2 a vector,
-/// 3 a quaternion, 4 a vector of numbers, 5 a matrix as [rows, cols, elements], with
-/// `rows` and `cols` fixed where they are 0 or more, 6 the block count of `ReadIndexedBlocks` and 7
-/// the index of its next block, below `rows` objects. Returns the count of numbers written, or -1 with
-/// the reader unchanged.
+/// 3 a quaternion, 4 a vector of numbers, 5 a matrix as [rows, cols, elements], with `rows` and
+/// `cols` fixed where they are 0 or more, 6 the block count of `ReadIndexedBlocks` and 7 the
+/// index of its next block, below `rows` objects. Returns the count of numbers written, or -1
+/// with the reader unchanged.
 #[no_mangle]
 pub extern "C" fn ckpt_reader_read(kind: u32, rows: i32, cols: i32) -> i32 {
     let values = READER.with_borrow_mut(|r| match kind {
@@ -183,7 +175,7 @@ pub extern "C" fn ckpt_reader_read(kind: u32, rows: i32, cols: i32) -> i32 {
 #[no_mangle]
 pub extern "C" fn ckpt_reader_bytes() -> i32 {
     match READER.with_borrow_mut(CheckpointReader::read_bytes) {
-        Ok(b) => output_bytes(b),
+        Ok(b) => output_bytes(|| b),
         Err(e) => failed(e),
     }
 }
@@ -192,28 +184,22 @@ pub extern "C" fn ckpt_reader_bytes() -> i32 {
 /// returns its length, or -1.
 #[no_mangle]
 pub extern "C" fn ckpt_reader_block() -> i32 {
-    match READER.with_borrow_mut(CheckpointReader::read_block) {
-        Ok(block) => match CheckpointWriter::from_entries(block.entries().to_vec()) {
-            Some(w) => output_bytes(w.to_text().into_bytes()),
-            None => failed(CheckpointError::Malformed),
-        },
-        Err(e) => failed(e),
-    }
+    // The text of a refused block is empty; that of a block has at least its count.
+    let mut error = None;
+    let n = output_bytes(|| {
+        let text = READER.with_borrow_mut(CheckpointReader::read_block_text);
+        text.map_err(|e| error = Some(e))
+            .unwrap_or_default()
+            .into_bytes()
+    });
+    error.map_or(n, failed)
 }
 
-/// Keeps a copy of the reader for `ckpt_reader_restore`, the rewind of a failed
-/// `ReadIndexedBlocks` whose blocks JavaScript loads.
+/// Returns the reader to an earlier `position`, the rewind of a failed `ReadIndexedBlocks`
+/// whose blocks JavaScript loads. Returns 0 above the current position.
 #[no_mangle]
-pub extern "C" fn ckpt_reader_mark() {
-    let copy = READER.with_borrow(Clone::clone);
-    SAVED.with(|slot| slot.replace(copy));
-}
-
-/// Returns the reader to the copy of `ckpt_reader_mark`.
-#[no_mangle]
-pub extern "C" fn ckpt_reader_restore() {
-    let copy = SAVED.with(|slot| slot.take());
-    READER.with(|slot| slot.replace(copy));
+pub extern "C" fn ckpt_reader_rewind(position: u32) -> u32 {
+    READER.with_borrow_mut(|r| ok(r.rewind(position as usize)))
 }
 
 /// Writes [position, entry count] into the number buffer and returns 2.
@@ -236,5 +222,5 @@ pub extern "C" fn ckpt_reader_check() -> i32 {
 /// The message of the last failure into the input buffer; returns its length.
 #[no_mangle]
 pub extern "C" fn ckpt_error() -> i32 {
-    output_bytes(ERROR.with_borrow(|e| e.clone().into_bytes()))
+    output_bytes(|| ERROR.with_borrow(|e| e.clone().into_bytes()))
 }

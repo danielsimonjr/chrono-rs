@@ -149,4 +149,35 @@ assert.equal(big.readBytes().length, 3 << 20);
 assert.equal(big.readValues().length, (1 << 20) - 2);
 assert.ok(big.isAtEnd());
 for (const used of [limited.memoryBytes(), longest.memoryBytes(), big.memoryBytes()]) assert.ok(used < 96 * 1024 * 1024, `${used} bytes`);
+// The largest blocks through the calls that hold a block twice: 2^20 entries of one byte or of
+// the longest number, nested in a reader and a writer, and refused by a full writer.
+const most = 1 << 20;
+for (const token of ["xaa", "-2.4999999999999998e-308"]) {
+    const block = n => `${n}${` ${token}`.repeat(n)}`;
+    const outer = await reader(`${most} ${block(most - 1)}`);
+    await assert.rejects(outer.readIndexedBlocks(1, () => {}), Error);
+    assert.equal((await outer.readBlock()).memoryBytes() > 0, true);
+    const single = await reader(`${most} 1 0 ${block(most - 3)}`);
+    await assert.rejects(single.readIndexedBlocks(1, () => {}), /unread data left in block/);
+    assert.equal(single.getPosition(), 0);
+    const holder = await createCheckpointWriter(module);
+    await holder.writeIndexedBlocks(1, (_, b) => b.writeBlock(block(most - 4)));
+    assert.equal(holder.getNumEntries(), most);
+    for (let k = 0; k < 3; k++) {
+        assert.throws(() => holder.writeBlock(block(most - 1)), RangeError);
+        assert.ok(holder.toText().length > 4 << 20);
+    }
+    const doubled = await createCheckpointWriter(module);
+    doubled.writeValues(new Float64Array(most - 3));
+    doubled.write(1);
+    doubled.writeBlock("0");
+    assert.throws(() => doubled.writeBlock(block(most - 1)), RangeError);
+    for (const used of [outer, single, holder, doubled].map(x => x.memoryBytes())) {
+        assert.ok(used < 96 * 1024 * 1024, `${token}: ${used} bytes`);
+    }
+}
+// An indexed read inside another one: each returns to its own start.
+const twice = await reader("9 1 0 6 1 0 3 1 2 3 5");
+await assert.rejects(twice.readIndexedBlocks(1, (_, b) => b.readIndexedBlocks(1, (_, c) => c.read())), /unread data/);
+assert.equal(twice.getPosition(), 0);
 console.log(`io_checkpoint_block: ${entries} entries, ${out.length} values read, ${Object.keys(cases).length} failures; largest error 0`);
