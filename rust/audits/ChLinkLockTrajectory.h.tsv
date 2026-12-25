@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 ChLinkLockTrajectory()	35	rust/src/joints/marker.rs Joint::trajectory	world.addTrajectory	rust/tests/joint_marker_lines.rs — Scenes 0-2, native and Wasm.
-ChLinkLockTrajectory(const ChLinkLockTrajectory& other)	36	missing	missing	missing — No individual copy API.
-~ChLinkLockTrajectory()	37	missing	missing	missing — Rust and Wasm own assembly lifetimes.
-Clone() const	40	missing	missing	missing — No virtual clone API.
-GetTimeLaw() const	44	missing	missing	missing — No law getter.
+ChLinkLockTrajectory(const ChLinkLockTrajectory& other)	36	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
+~ChLinkLockTrajectory()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	40	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
+GetTimeLaw() const	44	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Trajectory law)	linkParameters().law	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The time law s(t).
 SetTimeLaw(std::shared_ptr<ChFunction> m_funct)	48	rust/src/joints/marker.rs Joint::trajectory	world.addTrajectory	rust/tests/joint_marker_lines.rs — Ramp and sine laws. Constant, ramp and sine only; the law is fixed at creation.
 WrapTimeLaw(bool mmod)	51	rust/src/joints/marker.rs Joint::trajectory	world.addTrajectory	rust/tests/joint_marker_lines.rs — Scene 2 wraps s with fmod while the ramp crosses 1.
-GetTrajectory() const	54	missing	missing	missing — No line getter.
+GetTrajectory() const	54	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Trajectory line)	linkParameters().line	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The two ends of the line in the axes of B.
 SetTrajectory(std::shared_ptr<ChLine> mline)	57	rust/src/joints/marker.rs Joint::trajectory	world.addTrajectory	rust/tests/joint_marker_lines.rs — ChLineSegment only: Joint is Copy, so a longer line needs a side table (open).
 Initialize(std::shared_ptr<ChBody> body1, std::shared_ptr<ChBody> body2, const ChVector3d& pos1, std::shared_ptr<ChLine> line)	62	rust/src/joints/marker.rs Joint::trajectory	world.addTrajectory	rust/tests/joint_marker_lines.rs — Marker 1 at pos1 in body 1 axes, marker 2 at body 2's frame.
 UpdateTime(double time)	69	rust/src/joints/marker.rs append	world.step	rust/tests/joint_marker_lines.rs (not named) — C = marker 1 in body 2 axes minus line(s(t)); Ct from the central difference over 1e-4 s; only C/dt clamped.

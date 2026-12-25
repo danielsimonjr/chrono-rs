@@ -1,0 +1,203 @@
+//! The getters of the ChLinkLock subclasses with a law (ChLinkLockScrew, ChLinkLockLinActuator,
+//! ChLinkLockTrajectory, ChLinkLockPointSpline, ChLinkLockPulley, ChLinkLockClearance, ChLinkLockGear) read back
+//! through `Joint::link_parameters`: each returns the value its setter stored, and the shaft getters transform the
+//! stored body frames to world axes as `GetPosShaft1/2` and `GetDirShaft1/2` do.
+use chrono_rs::{
+    joints::{GearSpec, Joint, LineSegment, LinkParameters},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, System},
+    shaft::MotorFunction,
+};
+use std::f64::consts::{FRAC_PI_2, TAU};
+
+const TOL: f64 = 1e-14;
+
+fn close(a: Vec3, b: Vec3) -> bool {
+    (a - b).norm() <= TOL
+}
+
+/// Body 0 fixed at the origin; body 1 at (1, 0.5, 0) turned a quarter turn about Z.
+fn world() -> System {
+    let mut world = System::new(Vec3::ZERO);
+    let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+    ground.fixed = true;
+    world.add_body(ground);
+    let mut body = Body::new(1., Vec3::new(1., 0.5, 0.)).unwrap();
+    body.orientation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_2);
+    world.add_body(body);
+    world
+}
+
+#[test]
+fn link_parameters_read_back_every_lock_joint_with_a_law() {
+    let w = world();
+    let bodies = w.bodies();
+    let p = |j: Option<Joint>| j.unwrap().link_parameters(bodies).unwrap();
+
+    // ChLinkLockScrew: GetThread and GetTransmissionRatio = thread / 2π.
+    let screw = p(Joint::screw(
+        0,
+        1,
+        Vec3::new(1., 0.5, 0.),
+        Vec3::Z,
+        -0.4,
+        bodies,
+    ));
+    assert_eq!(
+        screw,
+        LinkParameters::Screw {
+            thread: -0.4,
+            transmission_ratio: -0.4 / TAU
+        }
+    );
+
+    // ChLinkLockLinActuator: GetActuatorFunction and GetDistanceOffset.
+    let law = MotorFunction::Sine {
+        amplitude: 0.1,
+        frequency_hz: 2.,
+        phase: 0.3,
+        shift: 0.05,
+    };
+    let actuator = p(Joint::lin_actuator(
+        0,
+        1,
+        Vec3::ZERO,
+        Vec3::new(1., 0.5, 0.),
+        law,
+        0.8,
+        bodies,
+    ));
+    assert_eq!(actuator, LinkParameters::LinActuator { law, offset: 0.8 });
+
+    // ChLinkLockTrajectory: GetTrajectory and GetTimeLaw, with the modulation flag.
+    let line = LineSegment {
+        a: Vec3::new(-0.5, 0., 0.),
+        b: Vec3::new(0.5, 0.2, 0.),
+    };
+    let ramp = MotorFunction::Ramp {
+        intercept: 0.1,
+        slope: 0.5,
+    };
+    let trajectory = p(Joint::trajectory(
+        0,
+        1,
+        Vec3::ZERO,
+        line,
+        ramp,
+        true,
+        bodies,
+    ));
+    assert_eq!(
+        trajectory,
+        LinkParameters::Trajectory {
+            line,
+            law: ramp,
+            modulo: true
+        }
+    );
+
+    // ChLinkLockPointSpline: GetTrajectory and the tolerance.
+    let spline = p(Joint::point_spline(
+        0,
+        1,
+        Vec3::new(0.5, 0.5, 0.),
+        line,
+        1e-7,
+        bodies,
+    ));
+    assert_eq!(
+        spline,
+        LinkParameters::PointSpline {
+            line,
+            tolerance: 1e-7
+        }
+    );
+
+    // ChLinkLockPulley: radii, ratio r1 / r2, shaft points and directions back in world axes.
+    let (shaft_a, shaft_b) = (Vec3::new(0., 0., 0.2), Vec3::new(1., 0.5, 0.2));
+    let LinkParameters::Pulley {
+        radii,
+        transmission_ratio,
+        positions,
+        directions,
+    } = p(Joint::pulley(
+        0,
+        1,
+        shaft_a,
+        Vec3::Z,
+        shaft_b,
+        Vec3::Z,
+        0.3,
+        0.1,
+        bodies,
+    ))
+    else {
+        panic!("not a pulley");
+    };
+    assert_eq!(radii, [0.3, 0.1]);
+    assert_eq!(transmission_ratio, 0.3 / 0.1);
+    assert!(close(positions[0], shaft_a) && close(positions[1], shaft_b));
+    assert!(close(directions[0], Vec3::Z) && close(directions[1], Vec3::Z));
+
+    // ChLinkLockClearance: GetClearance.
+    let pin = Frame::new(Vec3::new(1., 0.5, 0.), Quat::IDENTITY);
+    let clearance = p(Joint::clearance(0, 1, pin, pin, 0.05, bodies));
+    assert_eq!(clearance, LinkParameters::Clearance { clearance: 0.05 });
+
+    // ChLinkLockGear: the options, GetFrameShaft1/2 in the body axes and the shafts in world axes.
+    let spec = GearSpec {
+        ratio: 2.,
+        pressure_angle: 0.35,
+        helix_angle: 0.1,
+        epicyclic: false,
+        enforce_phase: true,
+        phase: 0.2,
+        automatic_phase: false,
+    };
+    let frame_b = Frame::new(Vec3::new(1., 0.5, 0.), Quat::IDENTITY);
+    let LinkParameters::Gear {
+        spec: read,
+        frames,
+        positions,
+        directions,
+    } = p(Joint::lock_gear(
+        0,
+        1,
+        Frame::new(Vec3::ZERO, Quat::IDENTITY),
+        frame_b,
+        spec,
+        bodies,
+    ))
+    else {
+        panic!("not a gear");
+    };
+    assert_eq!(read, spec);
+    assert!(close(frames[0].position, Vec3::ZERO));
+    // Shaft 2 at the origin of body 1, its Z axis unchanged by the turn about Z.
+    assert!(close(frames[1].position, Vec3::ZERO));
+    assert!(close(frames[1].rotation.rotate(Vec3::Z), Vec3::Z));
+    assert!(close(positions[0], Vec3::ZERO) && close(positions[1], frame_b.position));
+    assert!(close(directions[0], Vec3::Z) && close(directions[1], Vec3::Z));
+}
+
+#[test]
+fn link_parameters_is_none_for_other_joints() {
+    let w = world();
+    let bodies = w.bodies();
+    let hinge = Joint::lock_revolute(1, 0, Frame::new(Vec3::ZERO, Quat::IDENTITY), bodies).unwrap();
+    assert!(hinge.link_parameters(bodies).is_none());
+    // A body index out of range.
+    let screw = Joint::screw(0, 1, Vec3::ZERO, Vec3::Z, 0.4, bodies).unwrap();
+    let actuator = Joint::lin_actuator(
+        0,
+        1,
+        Vec3::ZERO,
+        Vec3::X,
+        MotorFunction::Constant(0.),
+        0.1,
+        bodies,
+    )
+    .unwrap();
+    assert!(screw.link_parameters(&bodies[..1]).is_some());
+    assert!(actuator.link_parameters(&bodies[..1]).is_none());
+}

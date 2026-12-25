@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChLinkLockPointSpline()	29	rust/src/joints/marker.rs Joint::point_spline	world.addPointSpline	rust/tests/joint_marker_lines.rs — Scenes 3-5, native and Wasm.
-ChLinkLockPointSpline(const ChLinkLockPointSpline& other)	30	missing	missing	missing — No individual copy API.
-~ChLinkLockPointSpline()	31	missing	missing	missing — Rust and Wasm own assembly lifetimes.
-Clone() const	34	missing	missing	missing — No virtual clone API.
-GetTrajectory() const	37	missing	missing	missing — No line getter.
+ChLinkLockPointSpline(const ChLinkLockPointSpline& other)	30	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
+~ChLinkLockPointSpline()	31	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	34	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
+GetTrajectory() const	37	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::PointSpline line)	linkParameters().line	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The two ends of the line in the axes of B.
 SetTrajectory(std::shared_ptr<ChLine> mline)	40	rust/src/joints/marker.rs Joint::point_spline	world.addPointSpline	rust/tests/joint_marker_lines.rs — ChLineSegment only: Joint is Copy, so a longer line needs a side table (open).
 SetTolerance(double tol)	43	rust/src/joints/marker.rs Joint::point_spline	world.addPointSpline	rust/tests/joint_marker_lines.rs — Tolerances 1e-6 and 1e-3.
 UpdateTime(double time)	46	rust/src/joints/marker.rs append	world.step	rust/tests/joint_marker_lines.rs (not named) — Nearest point search, finite-difference tangent and marker axes as C++; rows Y and Z. Scene 5 starts beyond the end.

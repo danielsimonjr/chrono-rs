@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 ChLinkLockClearance()	38	rust/src/joints/marker.rs Joint::clearance	world.addClearance	rust/tests/joint_clearance.rs — Three scenes, 303 rows, native and Wasm.
-ChLinkLockClearance(const ChLinkLockClearance& other)	39	missing	missing	missing — No individual copy API.
-~ChLinkLockClearance()	40	missing	missing	missing — Rust and Wasm own assembly lifetimes.
-Clone() const	43	missing	missing	missing — No virtual clone API.
+ChLinkLockClearance(const ChLinkLockClearance& other)	39	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
+~ChLinkLockClearance()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	43	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
 UpdateTime(double time)	46	rust/src/joints/marker.rs append	world.step	rust/tests/joint_clearance.rs (not named) — Marker 2 turns to the pin at every step. A centered start works in every direction.
 UpdateForces(double time)	49	missing	missing	missing — C++ adds friction only on an active X row, and the constructor turns that row off. The function has no effect on the motion.
-GetClearance() const	52	missing	missing	missing — No getter. The clearance is fixed when the joint is created.
+GetClearance() const	52	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Clearance clearance)	linkParameters().clearance	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Difference of the radii, m.
 SetClearance(double mset)	53	rust/src/joints/marker.rs Joint::clearance	world.addClearance	rust/tests/joint_clearance.rs — Clearances of 0.05 and 0.1 m. C++ defaults to 0.1 m.
 GetFriction() const	54	missing	missing	missing — No C++ code path applies the coefficient.
 SetFriction(double mset)	55	missing	missing	missing — No C++ code path applies the coefficient. The generator measures a change of zero.

@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1443 | 223 | 1927 | 57.2% |
+| src/chrono/physics | 110 | 3593 | 1396 | 245 | 1952 | 58.3% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 6413 | 3758 | 20694 | 76.3% |
+| **All folders** | 1528 | 30865 | 6366 | 3780 | 20719 | 76.5% |
 
 ## Entries by header
 
@@ -539,13 +539,13 @@ item or a test that never names the item.
 | [ChLinkLimit.h](ChLinkLimit.h.tsv) | 40 | 0 | 3 | 37 | 0 / 3 / 37 | 0 / 3 / 37 | 0 / 3 / 37 | 100.0% | 100.0% | 100.0% |
 | [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 0 | 22 | 108 | 0 / 22 / 108 | 0 / 22 / 108 | 0 / 22 / 108 | 100.0% | 100.0% | 100.0% |
 | [ChLinkLockBrake.h](ChLinkLockBrake.h.tsv) | 16 | 10 | 0 | 6 | 6 / 0 / 10 | 8 / 0 / 8 | 10 / 0 / 6 | 62.5% | 50.0% | 37.5% |
-| [ChLinkLockClearance.h](ChLinkLockClearance.h.tsv) | 26 | 22 | 0 | 4 | 18 / 0 / 8 | 18 / 0 / 8 | 22 / 0 / 4 | 30.8% | 30.8% | 15.4% |
-| [ChLinkLockGear.h](ChLinkLockGear.h.tsv) | 49 | 31 | 0 | 18 | 19 / 0 / 30 | 28 / 0 / 21 | 31 / 0 / 18 | 61.2% | 42.9% | 36.7% |
-| [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 8 | 0 | 4 | 5 / 0 / 7 | 5 / 0 / 7 | 8 / 0 / 4 | 58.3% | 58.3% | 33.3% |
-| [ChLinkLockPointSpline.h](ChLinkLockPointSpline.h.tsv) | 10 | 6 | 0 | 4 | 4 / 0 / 6 | 4 / 0 / 6 | 6 / 0 / 4 | 60.0% | 60.0% | 40.0% |
-| [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 27 | 0 | 7 | 24 / 0 / 10 | 24 / 0 / 10 | 27 / 0 / 7 | 29.4% | 29.4% | 20.6% |
-| [ChLinkLockScrew.h](ChLinkLockScrew.h.tsv) | 12 | 8 | 0 | 4 | 2 / 0 / 10 | 6 / 0 / 6 | 4 / 0 / 8 | 83.3% | 50.0% | 66.7% |
-| [ChLinkLockTrajectory.h](ChLinkLockTrajectory.h.tsv) | 13 | 7 | 0 | 6 | 5 / 0 / 8 | 5 / 0 / 8 | 7 / 0 / 6 | 61.5% | 61.5% | 46.2% |
+| [ChLinkLockClearance.h](ChLinkLockClearance.h.tsv) | 26 | 18 | 3 | 5 | 14 / 3 / 9 | 14 / 3 / 9 | 18 / 3 / 5 | 39.1% | 39.1% | 21.7% |
+| [ChLinkLockGear.h](ChLinkLockGear.h.tsv) | 49 | 18 | 3 | 28 | 13 / 3 / 33 | 15 / 3 / 31 | 18 / 3 / 28 | 71.7% | 67.4% | 60.9% |
+| [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 3 | 3 | 6 | 0 / 3 / 9 | 0 / 3 / 9 | 3 / 3 / 6 | 100.0% | 100.0% | 66.7% |
+| [ChLinkLockPointSpline.h](ChLinkLockPointSpline.h.tsv) | 10 | 2 | 3 | 5 | 0 / 3 / 7 | 0 / 3 / 7 | 2 / 3 / 5 | 100.0% | 100.0% | 71.4% |
+| [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 17 | 3 | 14 | 14 / 3 / 17 | 14 / 3 / 17 | 17 / 3 / 14 | 54.8% | 54.8% | 45.2% |
+| [ChLinkLockScrew.h](ChLinkLockScrew.h.tsv) | 12 | 2 | 4 | 6 | 0 / 4 / 8 | 0 / 4 / 8 | 2 / 4 / 6 | 100.0% | 100.0% | 75.0% |
+| [ChLinkLockTrajectory.h](ChLinkLockTrajectory.h.tsv) | 13 | 2 | 3 | 8 | 0 / 3 / 10 | 0 / 3 / 10 | 2 / 3 / 8 | 100.0% | 100.0% | 80.0% |
 | [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 0 | 4 | 28 | 0 / 4 / 28 | 0 / 4 / 28 | 0 / 4 / 28 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMask.h](ChLinkMask.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 16 | 8 | 0 | 8 | 7 / 0 / 9 | 7 / 0 / 9 | 8 / 0 / 8 | 56.3% | 56.3% | 50.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 6413 | 3758 | 20694 | 5144 / 3763 / 21958 | 5748 / 3788 / 21329 | 6000 / 3805 / 21060 | 81.0% | 78.8% | 77.8% |
+| **All reviewed declarations** | 30865 | 6366 | 3780 | 20719 | 5108 / 3785 / 21972 | 5701 / 3810 / 21354 | 5957 / 3827 / 21081 | 81.1% | 78.9% | 78.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

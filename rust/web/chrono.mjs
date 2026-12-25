@@ -4464,6 +4464,30 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { rotations: r.slice(0, 2), radii: r.slice(2, 4), markers: [r.slice(4, 7), r.slice(7, 10)],
                 axis: r.slice(10, 13), shaftA: r.slice(13, 16), phase: r[16] };
         },
+        // The settings of a screw or of a lock joint with a law (the getters of the C++ class): {kind, ...}. Laws are
+        // modulation objects; lines are two points in B's axes; shaft points and directions are in world axes at the
+        // present poses, shaft frames ({position, rotation}) in the body axes.
+        linkParameters(handle) {
+            const count = wasm.link_parameters(index(handle, wasm.joint_count()));
+            check(count > 0);
+            const r = Array.from(geometryResult(wasm, count));
+            const line = at => [r.slice(at, at + 3), r.slice(at + 3, at + 6)];
+            const shafts = at => ({ positions: [r.slice(at, at + 3), r.slice(at + 6, at + 9)],
+                directions: [r.slice(at + 3, at + 6), r.slice(at + 9, at + 12)] });
+            switch (r[0]) {
+                case 1: return { kind: "screw", thread: r[1], transmissionRatio: r[2] };
+                case 2: return { kind: "lin-actuator", law: modulationObject(r.slice(1, 6)), offset: r[6] };
+                case 3: return { kind: "trajectory", line: line(1), law: modulationObject(r.slice(7, 12)),
+                    modulo: r[12] === 1 };
+                case 4: return { kind: "point-spline", line: line(1), tolerance: r[7] };
+                case 5: return { kind: "pulley", radii: r.slice(1, 3), transmissionRatio: r[3], ...shafts(4) };
+                case 6: return { kind: "clearance", clearance: r[1] };
+                default: return { kind: "gear", transmissionRatio: r[1], pressureAngle: r[2], pitchAngle: r[3],
+                    epicyclic: r[4] === 1, enforcePhase: r[5] === 1, phase: r[6], ...shafts(7),
+                    frames: [{ position: r.slice(19, 22), rotation: r.slice(22, 26) },
+                        { position: r.slice(26, 29), rotation: r.slice(29, 33) }] };
+            }
+        },
         // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
         // body. position and angles are three laws each (frame 2 axes, metres and radians), and
         // sequence is "euler-zxz", "cardan-zxy", "cardan-zyx" or "cardan-xyz" (the C++ default).
