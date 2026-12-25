@@ -125,8 +125,8 @@ GetTimerJacobian() const	599	missing	missing	missing — No timers.
 GetTimerCollision() const	602	missing	missing	missing — No timers.
 GetTimerSetup() const	605	missing	missing	missing — No timers.
 GetTimerUpdate() const	608	missing	missing	missing — No timers.
-GetTimerCollisionBroad() const	611	missing	missing	missing — No timers.
-GetTimerCollisionNarrow() const	614	missing	missing	missing — No timers.
+GetTimerCollisionBroad() const	611	rust/src/physics/collision_system.rs System::collision_timers (broad)	createSystem world.collisionTimers	rust/tests/bullet_settings.rs + rust/tests/bullet_settings.mjs — collision_timers_add_up_until_reset. C++ forwards to the collision system; the clock is that of set_collision_clock (setCollisionClock).
+GetTimerCollisionNarrow() const	614	rust/src/physics/collision_system.rs System::collision_timers (narrow)	createSystem world.collisionTimers	rust/tests/bullet_settings.rs + rust/tests/bullet_settings.mjs — collision_timers_add_up_until_reset. C++ forwards to the collision system; the clock is that of set_collision_clock (setCollisionClock).
 GetRTF() const	621	missing	missing	missing — No timers.
 SetRTF(double rtf)	624	missing	missing	missing — No timers.
 ResetTimers()	627	missing	missing	missing — No timers.
