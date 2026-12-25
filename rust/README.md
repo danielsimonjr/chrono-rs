@@ -1892,7 +1892,7 @@ Native Rust provides `robot::RobotActuation`. See the
 and two wheel speed motors. The mass, center of mass and inertia of each body
 come from its OBJ mesh at the part density. The eight meshes together take at
 most 8 MiB of text (1.6 MB in the data files); the largest accepted input needs
-18 MiB of Wasm memory ([wasm_import_limits.mjs](tests/wasm_import_limits.mjs)).
+31 MiB of Wasm memory ([wasm_import_limits.mjs](tests/wasm_import_limits.mjs)).
 
 ```js
 import { createTurtlebot } from "./chrono.mjs";
@@ -1915,7 +1915,15 @@ console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
   the sweeps rise. Both converge to one result: at 80000 sweeps 64 steps
   match the C++ to 2.2e-11. The replay uses 20000 sweeps, 2.3e-9 from that
   result.
-- Collision shapes are not modeled.
+- `visualShapes()` and `collisionShapes()` list the meshes of the bodies, and
+  `collisionFilters()` their family, mask and state. All parts collide at
+  first; `enableCollision(part, on)` switches one of them.
+- `addFloor({ height, friction, restitution })` adds a fixed floor, and
+  `contacts()` lists the touching body pairs with their number of contacts and
+  smallest distance. On the floor each pair has as many contacts as in the
+  C++. Contacts with friction converge slowly in the PSOR solver, so a step on
+  the floor is compared with a C++ run of 80000 sweeps.
+- `translate(part, shift)` moves one part.
 
 Native Rust provides `robot::turtlebot::Turtlebot`.
 

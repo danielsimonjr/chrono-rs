@@ -5,12 +5,11 @@
 //! input holds the chassis and propeller mesh files, separated by a NUL byte.
 use super::{
     geometry::{Input, DATA, INPUT},
-    robot_shapes::publish_text,
+    robot_shapes::{contact_material, publish_text},
 };
 use crate::{
     math::{Frame, Quat, Vec3},
     mbd_matrix::{Matrix, Matrix33},
-    physics::Material,
     robot::{
         copter::{Copter, CopterSpec, Propeller},
         shapes::json_shapes,
@@ -290,22 +289,14 @@ pub extern "C" fn copter_add_visual() -> bool {
     with(|c| c.add_visualization_assets(chassis, propeller)).unwrap_or(false)
 }
 
-fn material(friction: f64, restitution: f64) -> Material {
-    Material {
-        friction: Some(friction),
-        restitution: Some(restitution),
-        ..Default::default()
-    }
-}
-
 #[no_mangle]
 pub extern "C" fn copter_add_collision(friction: f64, restitution: f64) -> bool {
-    with(|c| c.add_collision_shapes(material(friction, restitution))).unwrap_or(false)
+    with(|c| c.add_collision_shapes(contact_material(friction, restitution))).unwrap_or(false)
 }
 
 #[no_mangle]
 pub extern "C" fn copter_floor(height: f64, friction: f64, restitution: f64) -> bool {
-    with(|c| c.add_floor(height, material(friction, restitution))).unwrap_or(false)
+    with(|c| c.add_floor(height, contact_material(friction, restitution))).unwrap_or(false)
 }
 
 // JSON text in the byte buffer: 0 visual shapes, 1 collision shapes, 2 the two mesh files. Returns its size.

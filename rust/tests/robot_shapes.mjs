@@ -2,7 +2,7 @@
 // declared before the comparison: every value is a constant or one product of trigonometric functions.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createCopter } from "../web/chrono.mjs";
+import { createCopter, createTurtlebot } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -48,4 +48,16 @@ function compare(name, layer, shapes) {
     assert.throws(() => hexy.addCollisionShapes(), RangeError);
     assert.equal(hexy.visualShapes().length, 14);
     assert.equal(hexy.collisionShapes().length, 2);
+}
+
+{
+    const files = { chassis: "chassis", activeWheel: "active_wheel", passiveWheel: "passive_wheel", rodShort: "support_rod_short",
+        rodLong: "support_rod_long", plate1: "plate_1", plate2: "plate_2", plate3: "plate_3" };
+    const meshes = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([key, file]) =>
+        [key, await readFile(new URL(`../../data/robot/turtlebot/${file}.obj`, import.meta.url), "utf8")])));
+    const robot = await createTurtlebot(module, meshes);
+    compare("turtlebot", "0", robot.visualShapes());
+    compare("turtlebot", "1", robot.collisionShapes());
+    assert.deepEqual(robot.collisionFilters().map(f => [f.family, f.mask, Number(f.enabled)]),
+        rows.filter(v => v[0] === "turtlebot" && v[2] === "2").map(v => v.slice(3).map(Number)));
 }

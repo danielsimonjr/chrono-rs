@@ -187,13 +187,19 @@ for (const verbose of [true, false]) {
         repeat: true, offsets: [0.25, 0.5] });
     act.setVerbose(verbose);
     let lines = "";
+    const phases = [];
     for (let i = 0; i <= 24; i++) {
-        const { change } = act.update(i / 8 + 1 / 3);
+        const { change, phase } = act.update(i / 8 + 1 / 3);
+        phases.push(phase);
         const line = act.message();
         assert.equal(line !== null, verbose && change !== null);
         if (line !== null) lines += `${line}\n`;
     }
     compare(verbose ? 60 : 62, sized(lines), 0);
+    // GetPhaseAsString gives capitalized names: those of the run, then the five phases in the order of their numbers.
+    const names = String.fromCharCode(...table.get(61)).trim().toLowerCase().split("\n");
+    assert.deepEqual([names.length, phases], [30, names.slice(0, 25)]);
+    names.slice(25).forEach(phase => act.setPhase(phase));
     assert.throws(() => act.setVerbose("yes"), RangeError);
 }
 console.log(`robot setup: ${[...table.values()].flat().length} values, largest ${largest.toExponential(1)}`);

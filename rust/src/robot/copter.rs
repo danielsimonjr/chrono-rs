@@ -34,7 +34,10 @@
 //! propellers off their joints. [`Copter::rotate`] turns the copter rigidly
 //! about the chassis; the compiled result needs `set_compiled_quirks(true)`.
 
-use super::shapes::{PartShape, ShapeForm};
+use super::{
+    contact,
+    shapes::{PartShape, ShapeForm},
+};
 use crate::{
     color::Color,
     geometry::Cuboid,
@@ -52,8 +55,6 @@ const SOLVER_SWEEPS: usize = 2000;
 const CHASSIS_COLOR: Color = Color::new(0.2, 0.32, 0.48);
 /// Color of the propeller meshes of `Copter::AddVisualizationAssets`.
 const PROPELLER_COLOR: Color = Color::new(0.8, 0.68, 0.52);
-/// Side and thickness of the floor box in m.
-const FLOOR: (f64, f64) = (20., 1.);
 /// Visual shapes after which `add_visualization_assets` adds no more.
 const MAX_SHAPES: usize = 10_000;
 
@@ -399,18 +400,10 @@ impl Copter {
     /// propellers in the system and is not one of `bodies`. False, with nothing
     /// added, for a height that is not finite or an invalid material.
     pub fn add_floor(&mut self, height: f64, material: Material) -> bool {
-        if !height.is_finite() || !material.valid() {
-            return false;
-        }
-        let (side, thickness) = FLOOR;
-        let at = self.system.bodies()[0].position;
-        let at = at + self.up * (height - 0.5 * thickness - at.dot(self.up));
-        let lengths = Vec3::new(side, side, side) - self.up * (side - thickness);
-        let Ok(mut floor) = Body::cuboid(1., at, lengths) else {
+        let under = self.system.bodies()[0].position;
+        let Some(floor) = contact::floor(self.up, under, height, material) else {
             return false;
         };
-        floor.fixed = true;
-        floor.material = material;
         self.system.add_body(floor);
         true
     }

@@ -1,5 +1,6 @@
 //! Robot models of `src/chrono_models/robot`.
 pub mod actuation;
+pub mod contact;
 pub mod copter;
 pub mod curiosity;
 pub(crate) mod motor;

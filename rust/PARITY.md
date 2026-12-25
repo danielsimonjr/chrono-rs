@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 5931 | 3826 | 21108 | 78.1% |
-| Rust items | 4669 | 3831 | 22365 | 82.7% |
-| JavaScript items | 5257 | 3855 | 21753 | 80.5% |
-| Tests | 5543 | 3872 | 21450 | 79.5% |
+| Entries | 5904 | 3826 | 21135 | 78.2% |
+| Rust items | 4643 | 3831 | 22391 | 82.8% |
+| JavaScript items | 5231 | 3855 | 21779 | 80.6% |
+| Tests | 5516 | 3872 | 21477 | 79.6% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -256,8 +256,8 @@ verify hardware GPU results or establish convergence across all systems.
 | [robot-pose](tests/robot-pose.csv) | 117 × 18 | Tool trajectories with nine geometry pairs and eight timing options | [Rust](tests/robot_pose.rs) · [Wasm](tests/robot_pose.mjs) | [#161](https://github.com/danielsimonjr/chrono_rs/pull/161) |
 | [robot-setup](tests/robot-setup.csv) | 907 × 3 | Default constructors and setters of the industrial kinematics, both trajectory interpolators and the robot actuation, with their printed lines | [Rust](tests/robot_setup.rs) · [Wasm](tests/robot_setup.mjs) | [#161](https://github.com/danielsimonjr/chrono_rs/pull/161) |
 | [robot-copter](tests/robot-copter.csv) | 276 × 8/9/10/13/45 | Little_Hexy: seven body masses, frames and inertias, six motor frames, and 240 steps of the control, thrust, back torque, drag and air laws on the C++ state of the previous step; the same 240 steps stepped with the ChLinkMotorRotationSpeed joints (motor speeds, chassis pose, velocity and spin) with the compiled drag quirk; the getters and three compiled RotateCopter calls | [Rust](tests/robot_copter.rs) · [Wasm](tests/robot_copter.mjs) | [Generator](../src/tests/rust/robot-copter.sh) |
-| [robot-shapes](tests/robot-shapes.csv) | 27 × 6/19 | Visual and collision shapes of the robot classes: body, kind, dimensions, frame, color, mesh file, collision family and mask. Little_Hexy with identity and given frames | [Rust](tests/robot_shapes.rs) · [Wasm](tests/robot_shapes.mjs) | [Generator](../src/tests/rust/robot-shapes.sh) |
-| [robot-turtlebot](tests/robot-turtlebot.csv) | 130 × 12/19/28 | Turtlebot assembly: 26 body masses, reference frames, centers of mass and world inertia from the meshes, and 40 link frames; 64 steps of the wheel and chassis motion with a motor speed change, at 40000 C++ and 20000 Rust PSOR sweeps (tolerance 5e-9 for the Rust iteration residual) | [Rust](tests/robot_turtlebot.rs) · [Wasm](tests/robot_turtlebot.mjs) | [Generator](../src/tests/rust/robot-turtlebot.sh) |
+| [robot-shapes](tests/robot-shapes.csv) | 105 × 6/19 | Visual and collision shapes of the robot classes: body, kind, dimensions, frame, color, mesh file, collision family and mask. Little_Hexy with identity and given frames, and Turtlebot | [Rust](tests/robot_shapes.rs) · [Wasm](tests/robot_shapes.mjs) | [Generator](../src/tests/rust/robot-shapes.sh) |
+| [robot-turtlebot](tests/robot-turtlebot.csv) | 163 × 5/7/12/19/28 | Turtlebot assembly: 26 body masses, reference frames, centers of mass and world inertia from the meshes, and 40 link frames; 64 steps of the wheel and chassis motion with a motor speed change, at 40000 C++ and 20000 Rust PSOR sweeps (tolerance 5e-9 for the Rust iteration residual); Translate and EnableCollision of the 26 parts; contacts of the meshes with a floor (equal number for each body pair) and one step with contacts of the driven wheels | [Rust](tests/robot_turtlebot.rs) · [Wasm](tests/robot_turtlebot.mjs) | [Generator](../src/tests/rust/robot-turtlebot.sh) |
 | [robot-curiosity](tests/robot-curiosity.csv) | 72 × 13/14/20/32 | Curiosity: 18 body masses, frames and inertias with the full and scarecrow chassis, 19 links under speed and DC motor control, and 15 driver updates through ramp, repeated and decreasing times, the steering limit and the DC torque line | [Rust](tests/robot_curiosity.rs) · [Wasm](tests/robot_curiosity.mjs) | [Generator](../src/tests/rust/robot-curiosity.sh) |
 | [robot-viper](tests/robot-viper.csv) | 90 × 13/16/20/28 | Viper: 21 body masses, frames and inertias, 28 links with the suspension springs under speed and DC motor control, and 13 driver updates through ramp, steering limit, lifting and the DC torque line | [Rust](tests/robot_viper.rs) · [Wasm](tests/robot_viper.mjs) | [Generator](../src/tests/rust/robot-viper.sh) |
 | [robot-curiosity-step](tests/robot-curiosity-step.csv) | 4720 × 6/21/29 | Curiosity stepped 200 times in the air with Update in the loop under the speed driver and DC motor control (steering changes, one beyond the 85 degree clamp): reference frame pose, velocity and acceleration of the 18 bodies every 10 steps (the accelerations of the last step and, compiled, of the step before), each step the wheel contact, applied and traction loads, drive shaft speed and load and drive motor angle, and the four steering motor angles (C++ and Rust ChSolverBB at 2000 iterations, where the solve of the differential loops stalls: tolerances are 1.2 to 2.3 times the spread against 4096 to 80000 iterations) | [Rust](tests/robot_curiosity_step.rs) · [Wasm](tests/robot_curiosity_step.mjs) | [Generator](../src/tests/rust/robot-curiosity-step.sh) |
@@ -2290,7 +2290,7 @@ with independent motor torques and a 2.75 kg rigid payload. Across
 128 feedback steps the peak reaction force difference from SparseQR was
 below 1.43 × 10⁻¹⁰ N. The measured hinge gap reached 0.2463 mm.
 
-The [robot reference tables](#reference-replays) contain 14126 samples.
+The [robot reference tables](#reference-replays) contain 14237 samples.
 Use the [JavaScript example](README.md#industrial-robots) to feed a joint
 trajectory into both the six-axis model and its kinematics solver.
 

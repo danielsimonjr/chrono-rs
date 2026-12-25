@@ -8,6 +8,7 @@ use chrono_rs::{
     robot::{
         copter::Copter,
         shapes::{PartShape, ShapeForm},
+        turtlebot::{CollisionFamily, Meshes, Turtlebot},
     },
 };
 
@@ -106,4 +107,47 @@ fn copter_shapes() {
     );
     assert!(hexy.add_visualization_assets(chassis, propeller));
     assert_eq!(compare("hexy-frames", "0", hexy.visual_shapes()).0, 14);
+}
+
+#[test]
+fn turtlebot_shapes() {
+    let meshes = Meshes {
+        chassis: include_str!("../../data/robot/turtlebot/chassis.obj"),
+        active_wheel: include_str!("../../data/robot/turtlebot/active_wheel.obj"),
+        passive_wheel: include_str!("../../data/robot/turtlebot/passive_wheel.obj"),
+        rod_short: include_str!("../../data/robot/turtlebot/support_rod_short.obj"),
+        rod_long: include_str!("../../data/robot/turtlebot/support_rod_long.obj"),
+        plate_1: include_str!("../../data/robot/turtlebot/plate_1.obj"),
+        plate_2: include_str!("../../data/robot/turtlebot/plate_2.obj"),
+        plate_3: include_str!("../../data/robot/turtlebot/plate_3.obj"),
+    };
+    let robot = Turtlebot::new(&meshes, Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO).unwrap();
+    assert_eq!(compare("turtlebot", "0", &robot.visual_shapes()).0, 26);
+    assert_eq!(compare("turtlebot", "1", &robot.collision_shapes()).0, 26);
+    for body in 0..26 {
+        let (family_number, mask, enabled) = robot.collision_filter(body).unwrap();
+        assert_eq!(
+            [
+                i32::from(family_number),
+                i32::from(mask),
+                i32::from(enabled)
+            ],
+            family("turtlebot", body)
+        );
+        assert_eq!(
+            CollisionFamily::of(body).map(|f| f as u8),
+            Some(family_number)
+        );
+    }
+    let numbers = [
+        CollisionFamily::Chassis,
+        CollisionFamily::ActiveWheel,
+        CollisionFamily::PassiveWheel,
+        CollisionFamily::Rod,
+        CollisionFamily::BottomPlate,
+        CollisionFamily::MiddlePlate,
+        CollisionFamily::TopPlate,
+    ]
+    .map(|f| f as u8);
+    assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7]);
 }

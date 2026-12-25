@@ -23954,6 +23954,21 @@ export async function createNumericalArm(source, frames) {
     };
 }
 
+// Friction and restitution of a contact material { friction, restitution } of a robot.
+function robotMaterial({ friction, restitution = 0 } = {}, standard) {
+    friction ??= standard;
+    check(Number.isFinite(friction) && Number.isFinite(restitution));
+    return [friction, restitution];
+}
+
+// Contacts of a robot grouped by body pair: { first, second, count, distance } with the smallest signed distance.
+function robotContacts(wasm, count) {
+    check(count >= 0);
+    const row = count ? geometryResult(wasm, count) : [];
+    return Array.from({ length: row.length / 4 }, (_, i) => ({ first: row[4 * i], second: row[4 * i + 1],
+        count: row[4 * i + 2], distance: row[4 * i + 3] }));
+}
+
 // Copter<nop>: a chassis with propellers on speed motors. Thrust and back torque follow
 // Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy. The motors are
 // ChLinkMotorRotationSpeed joints that hold the integrated angle. With compiledQuirks the drag never acts, as compiled.
@@ -23986,10 +24001,7 @@ export async function createCopter(source, options = {}) {
     }
     check(wasm.copter_compiled_quirks(Number(compiledQuirks)));
     const text = what => JSON.parse(readText(wasm, wasm.copter_text(what)));
-    const contact = ({ friction = 0.6, restitution = 0 } = {}) => {
-        check(Number.isFinite(friction) && Number.isFinite(restitution));
-        return [friction, restitution];
-    };
+    const contact = material => robotMaterial(material, 0.6);
     const control = (values, absolute) => {
         check(Array.isArray(values));
         writeVectors(wasm, wasm.mesh_values, values);
@@ -24285,6 +24297,9 @@ export async function createRoboSimian(source, options = {}) {
 
 const TURTLEBOT_MESHES = ["chassis", "activeWheel", "passiveWheel", "rodShort", "rodLong", "plate1", "plate2", "plate3"];
 const TURTLEBOT_LINKS = ["lock", "revolute", "motor"];
+// turtlebot::CollisionFamily.
+export const TURTLEBOT_FAMILIES = Object.freeze({ CHASSIS: 1, ACTIVE_WHEEL: 2, PASSIVE_WHEEL: 3, ROD: 4, BOTTOM_PLATE: 5,
+    MIDDLE_PLATE: 6, TOP_PLATE: 7 });
 
 // TurtleBot: 26 bodies with mass properties from the eight OBJ meshes, 40 links and
 // two wheel speed motors. Meshes are the OBJ texts of data/robot/turtlebot.
@@ -24330,6 +24345,27 @@ export async function createTurtlebot(source, meshes, options = {}) {
         setSolverSweeps(sweeps) {
             check(Number.isInteger(sweeps) && sweeps > 0 && sweeps <= 0xffffffff && wasm.turtlebot_sweeps(sweeps));
         },
+        // AddVisualizationAssets and AddCollisionShapes of the parts: { body, kind: "mesh", file, sweepRadius, position,
+        // rotation, color } with the file relative to the data directory.
+        visualShapes: () => JSON.parse(readText(wasm, wasm.turtlebot_text(0))),
+        collisionShapes: () => JSON.parse(readText(wasm, wasm.turtlebot_text(1))),
+        // { family, mask, enabled } of every part; the families are those of TURTLEBOT_FAMILIES.
+        collisionFilters() {
+            return table(wasm.turtlebot_filters(), 3).map(r => ({ family: r[0], mask: r[1], enabled: r[2] === 1 }));
+        },
+        // EnableCollision of a part by its index, enabled at first.
+        enableCollision(part, on) {
+            check(Number.isInteger(part) && part >= 0 && typeof on === "boolean" && wasm.turtlebot_enable_collision(part, on));
+        },
+        // Translate moves one part by a world shift in m and leaves the others.
+        translate(part, shift) {
+            check(Number.isInteger(part) && part >= 0 && wasm.turtlebot_translate(part, ...vector(shift)));
+        },
+        // A fixed floor of 20 m x 20 m with its top at the world height `height`. It becomes body 26.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.turtlebot_floor(height, ...robotMaterial(material, Math.fround(0.4))));
+        },
+        contacts: () => robotContacts(wasm, wasm.turtlebot_contacts()),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const r = geometryResult(wasm, wasm.turtlebot_step(dt));

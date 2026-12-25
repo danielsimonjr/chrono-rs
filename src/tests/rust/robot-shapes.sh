@@ -114,13 +114,29 @@ int main() {
     dump("hexy-frames");
 }
 CPP
+cat > "$out/turtlebot.cpp" <<'CPP'
+#include "chrono_models/robot/turtlebot/Turtlebot.h"
+#include "shapes.h"
+
+int main() {
+    SetChronoDataPath(CHRONO_DATA_DIR);
+    ChSystemNSC sys;
+    turtlebot::TurtleBot robot(&sys, ChVector3d(0.125, -0.25, 0.375), QuatFromAngleZ(0.5));
+    robot.Initialize();
+    int i = 0;
+    for (auto& body : sys.GetBodies())
+        Dump("turtlebot", i++, body);
+}
+CPP
 robot=$root/src/chrono_models/robot
 program() {
     local name=$1
     shift
-    "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$out" -I"$root/src" -I"$build" -isystem "$eigen" \
+    "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$out" -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \
         -DCHRONO_DATA_DIR="\"$root/data/\"" "$out/$name.cpp" "$@" \
         -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/$name"
 }
 program copter "$robot/copters/Little_Hexy.cpp"
+program turtlebot "$robot/turtlebot/Turtlebot.cpp"
 "$out/copter" > "$out/cpp.csv"
+"$out/turtlebot" >> "$out/cpp.csv"

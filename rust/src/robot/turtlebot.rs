@@ -27,15 +27,22 @@
 //! iterations converge to one result as the sweeps rise
 //! ([`Turtlebot::set_solver_sweeps`]): at 80000 sweeps the Rust and C++ runs
 //! of 64 steps agree to 2.2e-11. At 20000 sweeps the Rust run is 2.3e-9 from
-//! that result and the C++ run 1.6e-8. Collision shapes are not modeled.
-//! The C++ robot enables mesh collision on every part, so a run on a floor is
-//! open.
+//! that result and the C++ run 1.6e-8.
+//!
+//! Every part carries its mesh as a collision shape and as a visual shape.
+//! The shapes are enabled at first, and the filters of [`CollisionFamily`]
+//! leave the contacts with a floor ([`Turtlebot::add_floor`]).
 
-use super::part;
+use super::{
+    contact::{self, ContactPair},
+    part,
+    shapes::{PartShape, ShapeForm},
+};
 use crate::{
+    geometry::CollisionMesh,
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{Nsc, System},
+    physics::{Material, Nsc, System},
     solver::ChronoPsor,
 };
 
@@ -62,6 +69,74 @@ pub struct Meshes<'a> {
     pub plate_2: &'a str,
     /// `plate_3.obj`, the top plate
     pub plate_3: &'a str,
+}
+
+/// Collision families of `turtlebot::CollisionFamily`. The value is the family
+/// number. [`Turtlebot::collision_filter`] gives the families that a part does not meet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CollisionFamily {
+    /// `CHASSIS`
+    Chassis = 1,
+    /// `ACTIVE_WHEEL`, a driven wheel
+    ActiveWheel = 2,
+    /// `PASSIVE_WHEEL`
+    PassiveWheel = 3,
+    /// `ROD`, short and long
+    Rod = 4,
+    /// `BOTTOM_PLATE`
+    BottomPlate = 5,
+    /// `MIDDLE_PLATE`
+    MiddlePlate = 6,
+    /// `TOP_PLATE`
+    TopPlate = 7,
+}
+
+impl CollisionFamily {
+    /// Family of body `index`, `None` behind the 26 parts.
+    pub fn of(index: usize) -> Option<CollisionFamily> {
+        use CollisionFamily::*;
+        match index {
+            0 => Some(Chassis),
+            1 => Some(BottomPlate),
+            2 => Some(MiddlePlate),
+            3 => Some(TopPlate),
+            4 | 6 => Some(ActiveWheel),
+            5 | 7 => Some(PassiveWheel),
+            8..=25 => Some(Rod),
+            _ => None,
+        }
+    }
+
+    /// The families that the shape of body `index` is told to leave out
+    /// (`DisallowCollisionsWith`). A long rod also leaves out the rods.
+    fn excluded(index: usize) -> &'static [u8] {
+        match CollisionFamily::of(index) {
+            Some(CollisionFamily::Chassis) => &[2],
+            Some(CollisionFamily::BottomPlate | CollisionFamily::MiddlePlate) => &[4, 1],
+            Some(CollisionFamily::TopPlate) => &[4, 1, 6, 5],
+            Some(CollisionFamily::Rod) if index % 3 == 1 => &[1, 5, 6, 4],
+            Some(CollisionFamily::Rod) => &[1, 5, 6],
+            _ => &[1],
+        }
+    }
+}
+
+/// Parts of the robot.
+const PARTS: usize = 26;
+
+/// Name of the mesh file of body `index` without its folder and extension.
+fn mesh_name(index: usize) -> &'static str {
+    match CollisionFamily::of(index) {
+        Some(CollisionFamily::Chassis) => "chassis",
+        Some(CollisionFamily::BottomPlate) => "plate_1",
+        Some(CollisionFamily::MiddlePlate) => "plate_2",
+        Some(CollisionFamily::TopPlate) => "plate_3",
+        Some(CollisionFamily::ActiveWheel) => "active_wheel",
+        Some(CollisionFamily::PassiveWheel) => "passive_wheel",
+        _ if index % 3 == 1 => "support_rod_long",
+        _ => "support_rod_short",
+    }
 }
 
 /// Driven wheel of `turtlebot::WheelID`.
@@ -178,6 +253,26 @@ pub struct Turtlebot {
     motors: [usize; 2],
 }
 
+// `AddCollisionShapes` with the family and filter of each `Initialize`.
+fn attach_shapes(system: &mut System, shapes: &[(&'static str, CollisionMesh)]) {
+    for index in 0..PARTS {
+        let mesh = shapes.iter().find(|(name, _)| *name == mesh_name(index));
+        let (Some((_, mesh)), Some(family), Some(body)) =
+            (mesh, CollisionFamily::of(index), system.body_mut(index))
+        else {
+            continue;
+        };
+        let excluded = CollisionFamily::excluded(index);
+        contact::attach_mesh(
+            body,
+            mesh,
+            family as u8,
+            excluded,
+            contact::default_material(),
+        );
+    }
+}
+
 impl Turtlebot {
     /// Builds the robot at the chassis reference pose, as the constructor and
     /// `Initialize` of `TurtleBot` do. Gravity is `gravity` in m/s^2. The two
@@ -204,6 +299,22 @@ impl Turtlebot {
             load(meshes.plate_1, "plate_1")?,
             load(meshes.plate_2, "plate_2")?,
             load(meshes.plate_3, "plate_3")?,
+        ];
+        let shape = |text: &str, name: &'static str| {
+            contact::collision_mesh(text).ok_or(TurtlebotError::Mesh(name))
+        };
+        let shapes = [
+            ("chassis", shape(meshes.chassis, "chassis")?),
+            ("active_wheel", shape(meshes.active_wheel, "active_wheel")?),
+            (
+                "passive_wheel",
+                shape(meshes.passive_wheel, "passive_wheel")?,
+            ),
+            ("support_rod_short", shape(meshes.rod_short, "rod_short")?),
+            ("support_rod_long", shape(meshes.rod_long, "rod_long")?),
+            ("plate_1", shape(meshes.plate_1, "plate_1")?),
+            ("plate_2", shape(meshes.plate_2, "plate_2")?),
+            ("plate_3", shape(meshes.plate_3, "plate_3")?),
         ];
         let [chassis, active, passive, short, long, p1, p2, p3] = props;
         let body = |p, density: f64, offset: [f64; 3]| {
@@ -241,6 +352,8 @@ impl Turtlebot {
             system.add_body(body(&short, 100., MIDDLE_RODS[i])?);
             system.add_body(body(&long, 100., TOP_RODS[i])?);
         }
+
+        attach_shapes(&mut system, &shapes);
 
         let mut links = Vec::with_capacity(40);
         let mut joints = Vec::with_capacity(40);
@@ -313,19 +426,92 @@ impl Turtlebot {
             })
     }
 
+    /// `AddVisualizationAssets` of the parts: one mesh on each body at its
+    /// reference frame. The C++ sets no color on the shape.
+    pub fn visual_shapes(&self) -> Vec<PartShape> {
+        self.shapes(0.)
+    }
+
+    /// `AddCollisionShapes` of the parts: the same meshes with a swept sphere.
+    pub fn collision_shapes(&self) -> Vec<PartShape> {
+        self.shapes(contact::SWEEP_RADIUS)
+    }
+
+    fn shapes(&self, sweep_radius: f64) -> Vec<PartShape> {
+        (0..PARTS)
+            .map(|body| {
+                let file = format!("robot/turtlebot/{}.obj", mesh_name(body));
+                let form = ShapeForm::Mesh { file, sweep_radius };
+                PartShape::new(body, form, Frame::IDENTITY)
+            })
+            .collect()
+    }
+
+    /// Family number, family mask (15 bits, bit `f` for family `f`) and
+    /// collision flag of part `index`.
+    pub fn collision_filter(&self, index: usize) -> Option<(u8, u16, bool)> {
+        let body = self.system.body(index).filter(|_| index < PARTS)?;
+        Some((body.family, body.mask & 0x7fff, body.collide))
+    }
+
+    /// `EnableCollision` of part `index`, enabled at first. False, with nothing
+    /// changed, for an index that is not a part.
+    pub fn enable_collision(&mut self, index: usize, state: bool) -> bool {
+        index < PARTS && self.system.set_collision_enabled(index, state)
+    }
+
+    /// `Translate` of part `index`: moves its center of mass by `shift` in the
+    /// world and leaves the other parts and the links. False, with nothing
+    /// changed, for an index that is not a part or a shift that is not finite.
+    pub fn translate(&mut self, index: usize, shift: Vec3) -> bool {
+        if index >= PARTS || !shift.is_finite() {
+            return false;
+        }
+        let Some(body) = self.system.body_mut(index) else {
+            return false;
+        };
+        let moved = body.position + shift;
+        if !moved.is_finite() {
+            return false;
+        }
+        body.position = moved;
+        true
+    }
+
+    /// Adds a fixed floor, a box of 20 m x 20 m x 1 m under the chassis, whose
+    /// top is at the world height `height`. The body follows the 26 parts.
+    /// False, with nothing added, for a height that is not finite or an invalid material.
+    pub fn add_floor(&mut self, height: f64, material: Material) -> bool {
+        let under = self.chassis_frame().position;
+        let Some(floor) = contact::robot_floor(Vec3::Z, under, height, material) else {
+            return false;
+        };
+        self.system.add_body(floor);
+        true
+    }
+
+    /// Contacts at the current state, grouped by body pair. `None` when the
+    /// detection fails.
+    pub fn contacts(&mut self) -> Option<Vec<ContactPair>> {
+        self.system.contacts().ok().map(contact::pairs)
+    }
+
     /// The 40 links in C++ creation order.
     pub fn links(&self) -> &[Link] {
         &self.links
     }
 
-    /// Number of bodies, 26.
+    /// Number of parts, 26.
     pub fn body_count(&self) -> usize {
-        self.system.bodies().len()
+        PARTS
     }
 
     /// Mass properties of body `index` in world axes.
     pub fn part(&self, index: usize) -> Option<PartState> {
-        self.system.body(index).map(part::state)
+        self.system
+            .body(index)
+            .filter(|_| index < PARTS)
+            .map(part::state)
     }
 
     /// `SetMotorSpeed`: angular speed of a driven wheel in rad/s. Returns
