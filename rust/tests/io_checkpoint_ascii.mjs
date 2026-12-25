@@ -234,5 +234,9 @@ for (const [name, text, c] of [["missing-item", cut(1), components()], ["missing
         assert.ok(mebibytes < 96, `${mebibytes} MiB`);
         console.log(`options of ${bytes.length} bytes: ${mebibytes.toFixed(1)} MiB`);
     }
+    // The largest options together with the largest text: the most memory of one call.
+    const both = await call(JSON.parse(options), "SYSTEM\n0\n0 0\n".padEnd(limit - 1) + "\n");
+    assert.equal(both.record.value.counts[0], (size - start.length - end.length) / 2 + 1 | 0);
+    console.log(`options and text at their limits: ${both.mebibytes.toFixed(1)} MiB`);
 }
 console.log("io_checkpoint_ascii: 12 files equal byte for byte, 14 messages");

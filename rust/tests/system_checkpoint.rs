@@ -283,8 +283,8 @@ fn far(a: &[f64], b: &[f64]) -> f64 {
 #[test]
 fn a_loaded_file_of_cpp_continues_as_cpp() {
     // Measured: 6.1e-14, a speed of the rods with Newmark; the positions and rotations are within 8.1e-15. The step
-    // gives the speeds from the difference of two positions over h: one unit in the last place of one coordinate of the
-    // file moves the speeds of the rods by 2.5e-13.
+    // divides the position error of a constraint by beta h^2 (ChTimestepperImplicit.cpp:1026), so the rounding of a
+    // position goes into the speeds: one unit in the last place of one coordinate of the file moves them by 2.5e-13.
     const TOLERANCE: f64 = 6e-13;
     const POSE: f64 = 8e-14;
     for Scene { name, make, h, .. } in SCENES {
