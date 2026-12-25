@@ -43,11 +43,30 @@ fn push_motion(out: &mut Vec<f64>, m: crate::kinematics::MovingFrame) {
     }
 }
 
-/// `ChBody::AddMarker`: a marker at the center of mass of body `body`, laws zero, axis z. The index of the marker,
-/// or -1 for a missing body or a full system.
+/// `ChBody::AddMarker`: a marker at the center of mass of body `body` with the 23 data values: the axis, then for x,
+/// y, z and the angle the kind and the four parameters of a law of [Modulation::unpack]. `named` takes the name from
+/// the UTF-8 input bytes. The index of the marker, or -1 with the system unchanged for a missing body, a full system,
+/// another count, an axis without length, a bad law or a name longer than 4096 bytes.
 #[no_mangle]
-pub extern "C" fn marker_add(body: usize) -> i32 {
-    index(WORLD.with_borrow_mut(|world| world.add_marker(body, Marker::new())))
+pub extern "C" fn marker_add(body: usize, named: bool) -> i32 {
+    let marker = DATA.with_borrow(|data| {
+        let (axis, laws) = data.split_first_chunk::<3>()?;
+        let (laws, []) = laws.as_chunks::<5>() else {
+            return None;
+        };
+        let mut marker = Marker::new();
+        let ok = laws.len() == 4 && marker.set_motion_axis(Vec3::new(axis[0], axis[1], axis[2]));
+        ok.then_some(())?;
+        for (k, &[kind, a, b, c, d]) in laws.iter().enumerate() {
+            let law = Modulation::unpack(kind, [a, b, c, d])?;
+            marker.set_motion_law(k, law).then_some(())?;
+        }
+        if named {
+            input_name(|name| marker.set_name(name).then_some(()))?;
+        }
+        Some(marker)
+    });
+    index(marker.and_then(|m| WORLD.with_borrow_mut(|world| world.add_marker(body, m))))
 }
 
 /// `ChMarker::SetMotionX` (index 0), `Y` (1), `Z` (2) and `SetMotionAngle` (3) of marker `id`, with a law of
@@ -144,8 +163,9 @@ pub extern "C" fn marker_set_body(id: usize, body: usize) -> bool {
 
 /// Write the body, the motion type, the frame relative to the body and the absolute frame (each position,
 /// quaternion, velocity, angular velocity, acceleration and angular acceleration: 19 values; the relative rates in
-/// body axes, the absolute ones in world axes), the rest frame (position, quaternion), the axis and the identifier
-/// (`ChObj::GetIdentifier`) of marker `id`: return 51, or 0 for a missing or removed marker.
+/// body axes, the absolute ones in world axes), the rest frame (position, quaternion), the axis, the identifier
+/// (`ChObj::GetIdentifier`) and the laws of x, y, z and the angle (`GetMotionX`, `Y`, `Z` and `GetMotionAngle`, each
+/// as [Modulation::pack]) of marker `id`: return 71, or 0 for a missing or removed marker.
 #[no_mangle]
 pub extern "C" fn marker_read(id: usize) -> usize {
     WORLD.with_borrow(|world| {
@@ -165,6 +185,7 @@ pub extern "C" fn marker_read(id: usize) -> usize {
         push_q(&mut out, rest.rotation);
         push(&mut out, m.motion_axis());
         out.push(f64::from(m.info().identifier()));
+        out.extend(m.motion_laws().iter().flat_map(|law| law.pack()));
         write(out)
     })
 }
@@ -241,16 +262,20 @@ fn align(kind: u32) -> Option<AlignmentFrame> {
 }
 
 /// `ChBody::AddForce`: a force on body `body` with mode 0 FORCE or 1 TORQUE and alignment 0 BODY_DIR or 1 WORLD_DIR,
-/// in the frame BODY, direction x, magnitude 0. The index of the force, or -1 for a missing body, mode or alignment
-/// or a full system.
+/// in the frame BODY, direction x, magnitude 0. `named` takes the name from the UTF-8 input bytes. The index of the
+/// force, or -1 with the system unchanged for a missing body, mode or alignment, a full system or a name longer than
+/// 4096 bytes.
 #[no_mangle]
-pub extern "C" fn force_add(body: usize, kind: u32, alignment: u32) -> i32 {
+pub extern "C" fn force_add(body: usize, kind: u32, alignment: u32, named: bool) -> i32 {
     let (Some(kind), Some(alignment)) = (mode(kind), align(alignment)) else {
         return -1;
     };
     let mut force = Force::new();
     force.set_mode(kind);
     force.set_alignment(alignment);
+    if named && input_name(|name| force.set_name(name).then_some(())).is_none() {
+        return -1;
+    }
     index(WORLD.with_borrow_mut(|world| world.add_force(body, force)))
 }
 
@@ -315,8 +340,8 @@ pub extern "C" fn force_set_body(id: usize, body: usize) -> bool {
 
 /// Write of force `id` the body, mode, frame and alignment (as in [force_set_option]), magnitude, rest position (m)
 /// and stored direction, then GetApplicationPointAbs, GetApplicationPointRel, GetDirAbs, GetDirRel,
-/// GetTotalForceAbs, GetTotalForceRel, GetBodyForceTorque (force in world axes, torque in body axes) and GetQf:
-/// return 42, or 0 for a missing or removed force.
+/// GetTotalForceAbs, GetTotalForceRel, GetBodyForceTorque (force in world axes, torque in body axes), GetQf and the
+/// seven laws in the order of [force_set_law], each as [Modulation::pack]: return 77, or 0 for a missing or removed force.
 #[no_mangle]
 pub extern "C" fn force_read(id: usize) -> usize {
     WORLD.with_borrow(|world| {
@@ -347,6 +372,7 @@ pub extern "C" fn force_read(id: usize) -> usize {
             push(&mut out, v);
         }
         out.extend(s.qf);
+        out.extend(f.laws().iter().flat_map(|law| law.pack()));
         write(out)
     })
 }

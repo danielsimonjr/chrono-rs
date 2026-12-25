@@ -1612,20 +1612,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             angularVelocity: v(10), acceleration: v(13), angularAcceleration: v(16) };
     }
     function readMarker(marker) {
-        check(wasm.marker_read(index(marker, 2 ** 31)) === 51);
-        const d = geometryResult(wasm, 51);
+        check(wasm.marker_read(index(marker, 2 ** 31)) === 71);
+        const d = geometryResult(wasm, 71);
         return { body: d[0], motionType: MARKER_MOTION_TYPES[d[1]], local: markerMotion(d, 2),
             absolute: markerMotion(d, 21), rest: { position: Array.from(d.subarray(40, 43)),
-                orientation: Array.from(d.subarray(43, 47)) }, axis: Array.from(d.subarray(47, 50)), identifier: d[50] };
+                orientation: Array.from(d.subarray(43, 47)) }, axis: Array.from(d.subarray(47, 50)), identifier: d[50],
+            laws: [51, 56, 61, 66].map(k => modulationObject(d.subarray(k, k + 5))) };
     }
     function readForce(force) {
-        check(wasm.force_read(index(force, 2 ** 31)) === 42);
-        const d = geometryResult(wasm, 42);
+        check(wasm.force_read(index(force, 2 ** 31)) === 77);
+        const d = geometryResult(wasm, 77);
         const v = k => Array.from(d.subarray(k, k + 3));
         return { body: d[0], mode: d[1] ? "torque" : "force", frame: d[2] ? "world" : "body",
             alignment: d[3] ? "world" : "body", magnitude: d[4], rest: v(5), direction: v(8), pointAbs: v(11),
             pointRel: v(14), dirAbs: v(17), dirRel: v(20), totalAbs: v(23), totalRel: v(26), bodyForce: v(29),
-            bodyTorque: v(32), qf: Array.from(d.subarray(35, 42)) };
+            bodyTorque: v(32), qf: Array.from(d.subarray(35, 42)),
+            laws: [42, 47, 52, 57, 62, 67, 72].map(k => modulationObject(d.subarray(k, k + 5))) };
     }
     function nameBytes(name) {
         check(typeof name === "string");
@@ -3279,14 +3281,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // ChBody::AddMarker: a ChMarker at the center of mass of `body`; laws are modulations ({ kind: "constant" |
         // "ramp" | "sine" | "sineStep", ... }) of x, y, z (m) and the angle (rad) about `axis` (body axes). The marker
-        // moves with the step; marker(m) reads its frames, relative to the body and absolute.
-        addMarker(body, { name, axis, laws = [] } = {}) {
-            check(Array.isArray(laws) && laws.length <= 4);
-            const m = wasm.marker_add(id(body));
+        // moves with the step; marker(m) reads its laws and its frames, relative to the body and absolute.
+        addMarker(body, { name, axis = [0, 0, 1], laws = [], ...rest } = {}) {
+            check(Object.keys(rest).length === 0 && Array.isArray(laws) && laws.length <= 4);
+            const b = id(body);
+            const values = [0, 1, 2, 3].map(k => modulationArguments(laws[k] ?? { kind: "constant", value: 0 }));
+            if (name !== undefined) nameBytes(name);
+            writeVectors(wasm, wasm.mesh_values, vector(axis), ...values);
+            const m = wasm.marker_add(b, name !== undefined);
             check(m >= 0);
-            if (name !== undefined) this.setMarkerName(m, name);
-            if (axis !== undefined) this.setMarkerAxis(m, axis);
-            laws.forEach((law, k) => law == null || this.setMarkerLaw(m, k, law));
             return m;
         },
         // ChMarker::SetMotionX (0), Y (1), Z (2), SetMotionAngle (3).
@@ -3354,10 +3357,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // ChBody::AddForce: a ChForce ("force", N, or "torque", N m) on `body`, its direction and component laws
         // fixed in the body ("body") or world ("world") axes. The forces act in each step at its start;
         // setCompiledQuirks({ cachedWeight }) applies the sums of the last update, as the compiled ChBody.
-        addForce(body, { mode = "force", alignment = "body", name } = {}) {
-            const f = wasm.force_add(id(body), index(FORCE_MODES.indexOf(mode), 2), index(FORCE_FRAMES.indexOf(alignment), 2));
+        addForce(body, { mode = "force", alignment = "body", name, ...rest } = {}) {
+            check(Object.keys(rest).length === 0);
+            const values = [id(body), index(FORCE_MODES.indexOf(mode), 2), index(FORCE_FRAMES.indexOf(alignment), 2)];
+            if (name !== undefined) nameBytes(name);
+            const f = wasm.force_add(...values, name !== undefined);
             check(f >= 0);
-            if (name !== undefined) this.setForceName(f, name);
             return f;
         },
         // ChForce::SetApplicationPointModulationX (0), Y (1), Z (2), SetForceModulationX (3), Y (4), Z (5),
@@ -3382,14 +3387,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const { mode, frame, alignment, ...unknown } = options;
             check(Object.keys(unknown).length === 0);
             const f = index(force, 2 ** 31);
-            if (mode !== undefined) check(wasm.force_set_option(f, 0, index(FORCE_MODES.indexOf(mode), 2)));
-            if (frame !== undefined) check(wasm.force_set_option(f, 1, index(FORCE_FRAMES.indexOf(frame), 2)));
-            if (alignment !== undefined) check(wasm.force_set_option(f, 2, index(FORCE_FRAMES.indexOf(alignment), 2)));
+            // Every value is checked before the first one is set.
+            const settings = [[FORCE_MODES, mode], [FORCE_FRAMES, frame], [FORCE_FRAMES, alignment]]
+                .map(([names, value]) => (value === undefined ? null : index(names.indexOf(value), 2)));
+            settings.forEach((value, k) => value === null || check(wasm.force_set_option(f, k, value)));
         },
         setForceBody(force, body) {
             check(wasm.force_set_body(index(force, 2 ** 31), id(body)));
         },
-        // The setup and the state of the last update: points, directions, total force, body force (world axes)
+        // The setup with its seven laws and the state of the last update: points, directions, total force, body force (world axes)
         // and torque (body axes), and GetQf.
         force: readForce,
         removeForce(force) {
@@ -26710,6 +26716,13 @@ function modulationArguments(modulation) {
     const values = fields.map(name => modulation[name]);
     check(values.every(Number.isFinite));
     return [kind, ...values, 0, 0, 0].slice(0, 5);
+}
+
+// The modulation object of five packed values: the inverse of modulationArguments.
+function modulationObject([kind, a, b, c, d]) {
+    return [{ kind: "constant", value: a }, { kind: "ramp", intercept: a, slope: b },
+        { kind: "sine", amplitude: a, frequencyHz: b, phase: c, shift: d },
+        { kind: "sineStep", start: a, end: b, from: c, to: d }][kind];
 }
 
 // ChBodyEasyClusterOfSpheres: mass (kg), barycenter (m), inertia about it (kg m², rows) and the sphere centers

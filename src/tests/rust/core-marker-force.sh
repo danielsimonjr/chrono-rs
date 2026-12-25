@@ -19,7 +19,11 @@
 #   GetAbsFrame position, quaternion, velocity, angular velocity in world axes, acceleration, angular acceleration
 #   in world axes (27 values);
 #   for f1, f2 and f3 (zeros once removed): GetApplicationPointAbs, GetApplicationPointRel, GetDirAbs, GetDirRel,
-#   GetTotalForceAbs, GetBodyForceTorque force and torque, GetQf (28 values).
+#   GetTotalForceAbs, GetBodyForceTorque force and torque, GetQf (28 values);
+#   for m3 the 27 values of a marker, then the quaternion of GetRestCoordsys.
+# m3 is the marker of a second system of the same kind with one free body (mass 2, inertia (1, 2, 4)): FUNCTIONS, axis
+# (0.3, -1.2, 0.9) of length 1.53, X ramp(0.1, 0.2), angle ramp(0.4, 1.5), placed by
+# ImposeRelativeTransform((0.2, 0.3, -0.1), QuatFromAngleX(0.5)).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -144,6 +148,24 @@ int main() {
     f3->SetApplicationPointModulationX(chrono_types::make_shared<ChFunctionSine>(0.1, 1));
     f3->SetForceModulationZ(chrono_types::make_shared<ChFunctionConst>(-0.5));
 
+    ChSystemNSC sys3;
+    sys3.SetSolverType(ChSolver::Type::SPARSE_QR);
+    sys3.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
+    sys3.SetGravitationalAcceleration({0, 0, -1});
+    auto body3 = chrono_types::make_shared<ChBody>();
+    body3->SetMass(2);
+    body3->SetInertiaXX({1, 2, 4});
+    body3->SetPos({0.5, 0, 1});
+    body3->SetRot(QuatFromAngleX(0.4));
+    body3->SetAngVelParent({1, -2, 0.5});
+    sys3.AddBody(body3);
+    auto m3 = chrono_types::make_shared<ChMarker>();
+    body3->AddMarker(m3);
+    m3->SetMotionAxis({0.3, -1.2, 0.9});
+    m3->SetMotionX(chrono_types::make_shared<ChFunctionRamp>(0.1, 0.2));
+    m3->SetMotionAngle(chrono_types::make_shared<ChFunctionRamp>(0.4, 1.5));
+    m3->ImposeRelativeTransform(ChFramed({0.2, 0.3, -0.1}, QuatFromAngleX(0.5)));
+
     for (int n = 1; n <= 40; n++) {
         if (n == 11) {
             f1->SetForceMagnitude(-2);
@@ -159,6 +181,7 @@ int main() {
             body->RemoveMarker(m1);
         }
         sys.DoStepDynamics(dt);
+        sys3.DoStepDynamics(dt);
         std::cout << n << ',' << sys.GetChTime() << ',' << body->GetMarkers().size() << ','
                   << body->GetForces().size() << ',' << (body->SearchMarker("m2") ? 1 : 0) << ','
                   << (body->SearchForce("f3") ? 1 : 0);
@@ -171,6 +194,8 @@ int main() {
         force(f1);
         force(n < 31 ? f2 : nullptr);
         force(f3);
+        marker(m3);
+        put(m3->GetRestCoordsys().rot);
         std::cout << '\n';
     }
 }

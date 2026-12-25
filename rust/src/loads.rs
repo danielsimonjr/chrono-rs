@@ -50,7 +50,7 @@ impl Modulation {
         })
     }
 
-    /// The flat record of [Self::unpack]: the kind and its four parameters, zero where the kind does not use them.
+    /// The flat record of [Self::unpack]: the kind, then four parameters, the unused ones zero.
     pub fn pack(self) -> [f64; 5] {
         match self {
             Self::Constant(a) => [0., a, 0., 0., 0.],
@@ -68,11 +68,6 @@ impl Modulation {
                 to,
             } => [3., start, end, from, to],
         }
-    }
-
-    /// Whether every parameter is finite.
-    pub fn is_finite(self) -> bool {
-        self.pack().iter().all(|v| v.is_finite())
     }
 }
 

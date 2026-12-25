@@ -135,6 +135,48 @@ fn scene() -> Scene {
     }
 }
 
+/// The second system of the generator: marker m3 with an axis of length 1.53.
+fn long_axis() -> System {
+    let mut world = System::new(-Vec3::Z);
+    world.joint_solver = Solver::ChronoPsor;
+    world.set_compiled_quirks(CompiledQuirks {
+        marker_updates: true,
+        ..CompiledQuirks::default()
+    });
+    let mut body = Body::new(2., Vec3::new(0.5, 0., 1.)).unwrap();
+    body.inertia = Vec3::new(1., 2., 4.);
+    body.orientation = Quat::from_axis_angle(Vec3::X, 0.4);
+    body.angular_velocity = Vec3::new(1., -2., 0.5);
+    world.add_body(body);
+    let mut m = Marker::new();
+    assert!(m.set_motion_axis(Vec3::new(0.3, -1.2, 0.9)));
+    assert!(m.set_motion_law(0, ramp(0.1, 0.2)) && m.set_motion_law(3, ramp(0.4, 1.5)));
+    let id = world.add_marker(0, m).unwrap();
+    let pose = Frame::new(
+        Vec3::new(0.2, 0.3, -0.1),
+        Quat::from_axis_angle(Vec3::X, 0.5),
+    );
+    assert!(world.impose_marker_transform(id, pose, false));
+    world
+}
+
+fn push_marker(out: &mut Vec<f64>, m: &Marker) {
+    out.push(match m.motion_type() {
+        MotionType::Functions => 0.,
+        MotionType::Keyframed => 1.,
+        MotionType::External => 2.,
+    });
+    let (l, a) = (m.local_frame(), m.abs_frame());
+    push(out, l.frame.position);
+    push_q(out, l.frame.rotation);
+    push(out, a.frame.position);
+    push_q(out, a.frame.rotation);
+    push(out, a.velocity);
+    push(out, a.angular_velocity);
+    push(out, a.acceleration);
+    push(out, a.angular_acceleration);
+}
+
 fn push(out: &mut Vec<f64>, v: Vec3) {
     out.extend([v.x, v.y, v.z]);
 }
@@ -163,20 +205,7 @@ fn observe(s: &Scene, live: bool) -> Vec<f64> {
             out.extend([0.; 27]);
             continue;
         };
-        out.push(match m.motion_type() {
-            MotionType::Functions => 0.,
-            MotionType::Keyframed => 1.,
-            MotionType::External => 2.,
-        });
-        let (l, a) = (m.local_frame(), m.abs_frame());
-        push(&mut out, l.frame.position);
-        push_q(&mut out, l.frame.rotation);
-        push(&mut out, a.frame.position);
-        push_q(&mut out, a.frame.rotation);
-        push(&mut out, a.velocity);
-        push(&mut out, a.angular_velocity);
-        push(&mut out, a.acceleration);
-        push(&mut out, a.angular_acceleration);
+        push_marker(&mut out, m);
     }
     for (k, &id) in s.forces.iter().enumerate() {
         let Some(f) = w.force(id).filter(|_| live || k != 1) else {
@@ -205,6 +234,7 @@ fn markers_and_forces_match_the_compiled_system() {
     let rows = rows();
     assert_eq!(rows.len(), 40);
     let mut s = scene();
+    let mut second = long_axis();
     let mut worst: f64 = 0.;
     for r in &rows {
         let n = r[0] as usize;
@@ -232,7 +262,11 @@ fn markers_and_forces_match_the_compiled_system() {
         }
         s.world.step(DT).unwrap();
         assert!((s.world.time() - r[1]).abs() < 1e-15);
-        let actual = observe(&s, n < 31);
+        let mut actual = observe(&s, n < 31);
+        second.step(DT).unwrap();
+        let m3 = second.marker(0).unwrap();
+        push_marker(&mut actual, m3);
+        push_q(&mut actual, m3.rest_coordsys().rotation);
         assert_eq!(actual.len() + 2, r.len());
         for (k, (a, e)) in actual.iter().zip(&r[2..]).enumerate() {
             let error = (a - e).abs() / e.abs().max(1.);

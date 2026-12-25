@@ -12,6 +12,11 @@ impl Modulation {
         sample[0].is_finite().then_some(sample[0])
     }
 
+    /// Whether every parameter is finite.
+    pub fn is_finite(&self) -> bool {
+        self.pack().iter().all(|v| v.is_finite())
+    }
+
     /// The value and its first three derivatives at the time in seconds (`ChFunction::GetVal`, `GetDer`, `GetDer2`,
     /// `GetDer3`). None for a time that is not finite.
     pub fn sample(&self, time: f64) -> Option<functions::Sample> {

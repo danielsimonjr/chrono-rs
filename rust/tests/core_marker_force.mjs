@@ -58,6 +58,24 @@ async function scene() {
 }
 
 const { world, body, markers, forces } = await scene();
+// The second system of the generator: marker m3 with an axis of length 1.53.
+const second = await createSystem(module, [0, 0, -1]);
+second.setJointSolver("chrono-psor");
+second.setCompiledQuirks({ markerUpdates: true });
+const body3 = second.addBody({ mass: 2, position: [0.5, 0, 1] });
+second.setInertia(body3, [1, 2, 4]);
+second.setOrientation(body3, axisAngle([1, 0, 0], 0.4));
+second.setAngularVelocity(body3, [1, -2, 0.5]);
+const m3 = second.addMarker(body3, { axis: [0.3, -1.2, 0.9], laws: [ramp(0.1, 0.2), null, null, ramp(0.4, 1.5)] });
+second.imposeMarkerTransform(m3, { position: [0.2, 0.3, -0.1], orientation: axisAngle([1, 0, 0], 0.5) });
+const markerValues = ({ motionType, local, absolute: a }) => [["functions", "keyframed", "external"].indexOf(motionType),
+    ...local.position, ...local.orientation, ...a.position, ...a.orientation, ...a.velocity, ...a.angularVelocity,
+    ...a.acceleration, ...a.angularAcceleration];
+// GetMotionX, GetMotionY, GetMotionZ and GetMotionAngle, and the modulations of a force.
+assert.deepEqual(world.marker(markers[0]).laws, [ramp(0.1, 0.5), sine(0.2, 1.5, 0.3), constant(0.05), ramp(0.2, 0.75)]);
+assert.deepEqual(world.force(forces[0]).laws,
+    [constant(0), constant(0), constant(0), constant(0.25), constant(0), constant(0), ramp(1, -0.5)]);
+assert.deepEqual(world.force(forces[1]).laws[6], sine(1, 2, 0.1));
 let worst = 0;
 for (const r of rows) {
     const n = r[0];
@@ -82,10 +100,7 @@ for (const r of rows) {
     actual.push(...f.position, ...f.orientation, ...f.velocity, ...world.directionToLocal(body, f.angularVelocity));
     markers.forEach((m, k) => {
         if (n >= 31 && k === 0) return actual.push(...new Array(27).fill(0));
-        const { motionType, local, absolute: a } = world.marker(m);
-        actual.push(["functions", "keyframed", "external"].indexOf(motionType), ...local.position, ...local.orientation,
-            ...a.position, ...a.orientation, ...a.velocity, ...a.angularVelocity, ...a.acceleration,
-            ...a.angularAcceleration);
+        actual.push(...markerValues(world.marker(m)));
     });
     forces.forEach((id, k) => {
         if (n >= 31 && k === 1) return actual.push(...new Array(28).fill(0));
@@ -93,6 +108,9 @@ for (const r of rows) {
         actual.push(...s.pointAbs, ...s.pointRel, ...s.dirAbs, ...s.dirRel, ...s.totalAbs, ...s.bodyForce,
             ...s.bodyTorque, ...s.qf);
     });
+    second.step(DT);
+    const third = second.marker(m3);
+    actual.push(...markerValues(third), ...third.rest.orientation);
     assert.equal(actual.length + 2, r.length);
     actual.forEach((a, k) => {
         const e = r[2 + k];
@@ -105,9 +123,17 @@ for (const r of rows) {
 // Refused calls leave the markers and forces as they were.
 const s = await scene();
 const w = s.world;
-const snapshot = () => JSON.stringify([s.markers.map(m => w.marker(m)), s.forces.map(f => w.force(f))]);
+const snapshot = () => JSON.stringify([s.markers.map(m => w.marker(m)), s.forces.map(f => w.force(f)),
+    w.markerIds(s.body), w.forceIds(s.body)]);
 const before = snapshot();
 assert.throws(() => w.addMarker(7), RangeError);
+for (const bad of [{ name: "x".repeat(4097) }, { name: 5 }, { axis: [0, 0, 0] }, { axis: [NaN, 0, 1] }, { spin: 1 },
+    { laws: [constant(1), { kind: "square", value: 1 }] }, { laws: [ramp(0, Infinity)] }, { laws: Array(5).fill(null) }]) {
+    assert.throws(() => w.addMarker(s.body, { name: "new", ...bad }), RangeError);
+}
+assert.throws(() => w.addForce(s.body, { name: "x".repeat(4097) }), RangeError);
+assert.throws(() => w.setForceOptions(s.forces[0], { mode: "torque", frame: "moon" }), RangeError);
+assert.throws(() => w.setForceOptions(s.forces[0], { mode: "torque", frame: "world", alignment: 1 }), RangeError);
 assert.throws(() => w.addForce(s.body, { mode: "push" }), RangeError);
 assert.throws(() => w.setForceDirection(s.forces[0], [0, 0, 0]), RangeError);
 assert.throws(() => w.setForcePoint(s.forces[0], [0, NaN, 0]), RangeError);
