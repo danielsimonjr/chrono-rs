@@ -72,6 +72,8 @@ for (const c of [1, 2]) {
 assert.throws(() => links.evaluate({ ...settings(1), at: [NaN, 0, 0] }));
 assert.throws(() => links.evaluate({ ...settings(1), multipliers: [1, 2] }));
 assert.throws(() => links.evaluate({ ...settings(1), time: NaN }));
+assert.throws(() => links.evaluate({ ...settings(1), reactFactor: Number.MAX_VALUE, multipliers: [2, 2, 2] }));
+assert.throws(() => links.evaluate({ ...settings(1), recoveryClamp: -1 }));
 assert.throws(() => links.evaluate({ ...settings(1), bodyIndex: -1 }));
 assert.throws(() => links.evaluate({ ...settings(1), moved: { node: [0, 0, 0] } }));
 assert.equal(links.evaluate(settings(1)).violation.length, 3);

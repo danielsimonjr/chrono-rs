@@ -264,7 +264,9 @@ impl FieldFrameLink {
     /// IntLoadResidual_CqL: R += c Cqᵀ L with the multipliers at `off_l`,
     /// using the Jacobians of the last
     /// [load_constraint_jacobians](Self::load_constraint_jacobians) (zero
-    /// before it, as the class). Refused, with R unchanged, out of range.
+    /// before it, as the class). Refused, with R unchanged, out of range and
+    /// for a result that is not finite. The node and the body must not
+    /// overlap in R.
     pub fn load_residual_cql(
         &self,
         off_node: usize,
@@ -275,24 +277,29 @@ impl FieldFrameLink {
         c: f64,
     ) -> Result<(), node_field::Error> {
         let fits = |off: usize, n: usize, len: usize| off.checked_add(n).is_some_and(|e| e <= len);
-        if !fits(off_node, 3, r.len())
-            || !fits(off_body, 6, r.len())
-            || !fits(off_l, 3, l.len())
-            || !c.is_finite()
-        {
+        if !fits(off_node, 3, r.len()) || !fits(off_body, 6, r.len()) || !fits(off_l, 3, l.len()) {
             return Err(node_field::Error::OutOfRange);
         }
         let Some((jxn, jxb, jrb)) = self.jacobians else {
             return Ok(());
         };
+        let mut node = [0.; 3];
+        let mut on_body = [0.; 6];
+        node.copy_from_slice(&r[off_node..off_node + 3]);
+        on_body.copy_from_slice(&r[off_body..off_body + 6]);
         for k in 0..3 {
             let s = l[off_l + k] * c;
             for i in 0..3 {
-                r[off_node + i] += jxn[k][i] * s;
-                r[off_body + i] += jxb[k][i] * s;
-                r[off_body + 3 + i] += jrb[k][i] * s;
+                node[i] += jxn[k][i] * s;
+                on_body[i] += jxb[k][i] * s;
+                on_body[3 + i] += jrb[k][i] * s;
             }
         }
+        if !node.iter().chain(&on_body).all(|v| v.is_finite()) {
+            return Err(node_field::Error::InvalidInput);
+        }
+        r[off_node..off_node + 3].copy_from_slice(&node);
+        r[off_body..off_body + 6].copy_from_slice(&on_body);
         Ok(())
     }
 
@@ -309,8 +316,11 @@ impl FieldFrameLink {
         do_clamp: bool,
         recovery_clamp: f64,
     ) -> Result<(), node_field::Error> {
-        if off.checked_add(3).is_none_or(|e| e > qc.len()) || !c.is_finite() {
+        if off.checked_add(3).is_none_or(|e| e > qc.len()) {
             return Err(node_field::Error::OutOfRange);
+        }
+        if do_clamp && (recovery_clamp.is_nan() || recovery_clamp < 0.) {
+            return Err(node_field::Error::InvalidInput);
         }
         let mut cres = self.violation_vec(field, body)? * c;
         if do_clamp {
@@ -318,9 +328,11 @@ impl FieldFrameLink {
                 *v = v.max(-recovery_clamp).min(recovery_clamp);
             }
         }
-        qc[off] += cres.x;
-        qc[off + 1] += cres.y;
-        qc[off + 2] += cres.z;
+        let sum = Vec3::new(qc[off], qc[off + 1], qc[off + 2]) + cres;
+        if !sum.is_finite() {
+            return Err(node_field::Error::InvalidInput);
+        }
+        qc[off..off + 3].copy_from_slice(&[sum.x, sum.y, sum.z]);
         Ok(())
     }
 
@@ -356,8 +368,7 @@ impl FieldFrameLink {
         let src = l
             .get(off..off.checked_add(3).ok_or(node_field::Error::OutOfRange)?)
             .ok_or(node_field::Error::OutOfRange)?;
-        self.react = Vec3::new(src[0], src[1], src[2]);
-        Ok(())
+        self.set_react(Vec3::new(src[0], src[1], src[2]))
     }
 
     /// IntToDescriptor: the multipliers from L and the right-hand sides from
@@ -372,6 +383,9 @@ impl FieldFrameLink {
         let (Some(l), Some(q)) = (l.get(off..end), qc.get(off..end)) else {
             return Err(node_field::Error::OutOfRange);
         };
+        if !l.iter().chain(q).all(|v| v.is_finite()) {
+            return Err(node_field::Error::InvalidInput);
+        }
         self.multipliers.copy_from_slice(l);
         self.rhs.copy_from_slice(q);
         Ok(())
@@ -404,9 +418,14 @@ impl FieldFrameLink {
         factor: f64,
     ) -> Result<(), node_field::Error> {
         let c = self.violation_vec(field, body)?;
-        for (b, v) in self.rhs.iter_mut().zip([c.x, c.y, c.z]) {
+        let mut rhs = self.rhs;
+        for (b, v) in rhs.iter_mut().zip([c.x, c.y, c.z]) {
             *b += factor * v;
         }
+        if !rhs.iter().all(|v| v.is_finite()) {
+            return Err(node_field::Error::InvalidInput);
+        }
+        self.rhs = rhs;
         Ok(())
     }
 
@@ -416,8 +435,16 @@ impl FieldFrameLink {
 
     /// ConstraintsFetch_react: the reaction from the multipliers times
     /// `factor`.
-    pub fn fetch_react(&mut self, factor: f64) {
+    pub fn fetch_react(&mut self, factor: f64) -> Result<(), node_field::Error> {
         let [a, b, c] = self.multipliers.map(|m| m * factor);
-        self.react = Vec3::new(a, b, c);
+        self.set_react(Vec3::new(a, b, c))
+    }
+
+    fn set_react(&mut self, react: Vec3) -> Result<(), node_field::Error> {
+        if !react.is_finite() {
+            return Err(node_field::Error::InvalidInput);
+        }
+        self.react = react;
+        Ok(())
     }
 }

@@ -961,7 +961,7 @@ pub extern "C" fn field_frame_link_query(body_index: usize, time: f64) -> usize 
         out.extend(l.right_hand_sides());
         l.bi_load_ct(v[32]);
         out.extend(l.right_hand_sides());
-        l.fetch_react(v[33]);
+        l.fetch_react(v[33]).ok()?;
         put3(&mut out, l.reaction_on_node());
         l.set_attach_position_in_body_coords(p(34)).ok()?;
         put3(&mut out, l.attach_position());
@@ -986,7 +986,7 @@ pub extern "C" fn field_frame_link_query(body_index: usize, time: f64) -> usize 
         put3(&mut out, restored.attach_reference().position);
         put4(&mut out, restored.attach_reference().rotation);
         put3(&mut out, restored.reaction_on_node());
-        Some(out)
+        out.iter().all(|x| x.is_finite()).then_some(out)
     };
     run().map_or(0, publish)
 }
