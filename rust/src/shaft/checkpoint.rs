@@ -25,7 +25,7 @@ pub struct Train {
     pub reactions: Vec<f64>,
 }
 
-fn valid(link: Link, count: usize) -> bool {
+pub(crate) fn valid(link: Link, count: usize) -> bool {
     let (a, b, ok) = match link {
         Link::DrivenMotor(m) => return m.valid(count),
         Link::PhasedGear(g) => return g.valid(count),

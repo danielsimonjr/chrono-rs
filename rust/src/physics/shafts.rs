@@ -1,0 +1,350 @@
+//! The shafts of a `ChSystem` (ChSystem.h and ChAssembly.h: `AddShaft`, `RemoveShaft`, `RemoveAllShafts`,
+//! `GetShafts`, `SearchShaft` and the shaft counts) with the shaft links (`ChShaftsCouple` items that `AddLink`
+//! takes) and the shaft-to-body constraints (`ChShaftBodyRotation`, `ChShaftBodyTranslation`, the gearboxes and the
+//! driveline motors that `Add` takes).
+//!
+//! A system with shafts steps bodies and shafts in one solve: [System::step] hands the train to
+//! [crate::coupled::Couplings::step], the solver that joins the velocity rows of the shafts, of their links and of
+//! the shaft-to-body constraints to the rigid rows. Without a shaft-to-body constraint the two parts share no row and
+//! advance in the same step, each with its own rows. A removed shaft keeps its index, as a removed body does; an
+//! index never names another shaft. Angles in rad, speeds in rad/s, inertia in kg m², torques in N m (or the linear
+//! units of a translation constraint).
+use super::{object::ObjectInfo, Error, System};
+use crate::{
+    coupled::{Coupling, Couplings},
+    shaft::{self, checkpoint::Train, Link, Shaft},
+};
+use std::collections::BTreeSet;
+
+/// Most shafts, shaft links and shaft-to-body constraints that one system holds together.
+pub const MAX_SHAFT_ITEMS: usize = 4096;
+
+/// The shaft train of a [System]: the shafts with their names, the links between shafts and the constraints between
+/// shafts and bodies.
+#[derive(Debug, Default)]
+pub struct ShaftItems {
+    train: Train,
+    couplings: Couplings,
+    info: Vec<ObjectInfo>,
+    removed: BTreeSet<usize>,
+    error: Option<shaft::Error>,
+}
+
+impl Clone for ShaftItems {
+    /// A state snapshot: the shafts keep their identity, as the bodies of a cloned system do.
+    fn clone(&self) -> Self {
+        Self {
+            train: self.train.clone(),
+            couplings: self.couplings.clone(),
+            info: self.info.iter().map(ObjectInfo::snapshot).collect(),
+            removed: self.removed.clone(),
+            error: self.error,
+        }
+    }
+}
+
+impl ShaftItems {
+    fn count(&self) -> usize {
+        let t = &self.train;
+        t.shafts.len()
+            + t.links.len()
+            + t.converters.len()
+            + t.engines.len()
+            + t.transmissions.len()
+            + self.couplings.links.len()
+    }
+
+    /// The shafts that the link `id` of the train joins.
+    fn link_shafts(&self, id: usize) -> Vec<usize> {
+        let t = &self.train;
+        match t.links.get(id) {
+            Some(Link::DrivenMotor(_)) => t
+                .driven_motor_state(id)
+                .map_or(Vec::new(), |s| s.shafts.to_vec()),
+            Some(Link::PhasedGear(_)) => t
+                .phased_gear_state(id)
+                .map_or(Vec::new(), |s| s.shafts.to_vec()),
+            Some(Link::PhasedPlanetary(_)) => t
+                .phased_planetary_state(id)
+                .map_or(Vec::new(), |s| s.shafts.to_vec()),
+            Some(Link::Planetary { a, b, c, .. }) => vec![*a, *b, *c],
+            Some(
+                Link::Motor { a, b, .. }
+                | Link::Gear { a, b, .. }
+                | Link::TorsionLoad { a, b, .. }
+                | Link::Torsion { a, b, .. }
+                | Link::CompliantGear { a, b, .. }
+                | Link::Freewheel { a, b, .. }
+                | Link::ControlledClutch { a, b, .. }
+                | Link::Clutch { a, b, .. },
+            ) => vec![*a, *b],
+            None => Vec::new(),
+        }
+    }
+
+    fn uses_shaft(&self, id: usize) -> bool {
+        let t = &self.train;
+        (0..t.links.len()).any(|i| self.link_shafts(i).contains(&id))
+            || t.converters.iter().any(|c| c.shafts.contains(&id))
+            || t.engines.iter().any(|e| e.shafts.contains(&id))
+            || t.transmissions.iter().any(|g| g.shafts.contains(&id))
+            || self.couplings.links.iter().any(|c| match *c {
+                Coupling::Rotation { shaft, .. } | Coupling::Translation { shaft, .. } => {
+                    shaft == id
+                }
+                Coupling::Gearbox { a, b, .. } => a == id || b == id,
+                Coupling::Driveline(inner) => inner.shaft == id,
+            })
+    }
+
+    pub(super) fn uses_body(&self, id: usize) -> bool {
+        self.couplings.links.iter().any(|c| match *c {
+            Coupling::Rotation { body, .. }
+            | Coupling::Translation { body, .. }
+            | Coupling::Gearbox { body, .. } => body == id,
+            Coupling::Driveline(inner) => inner.bodies.contains(&id),
+        })
+    }
+
+    fn live(&self, id: usize) -> bool {
+        id < self.train.shafts.len() && !self.removed.contains(&id)
+    }
+}
+
+/// Map the error of the coupled step to the error of the system step: the cause stays in [System::shaft_step_error].
+fn world_error(e: shaft::Error) -> Error {
+    match e {
+        shaft::Error::World(e) => e,
+        shaft::Error::InvalidStep => Error::InvalidStep,
+        _ => Error::ConstraintFailure,
+    }
+}
+
+impl System {
+    fn shaft_items(&mut self) -> &mut ShaftItems {
+        self.shafts.get_or_insert_with(Box::default)
+    }
+
+    fn has_room(&self) -> bool {
+        self.shafts
+            .as_ref()
+            .is_none_or(|s| s.count() < MAX_SHAFT_ITEMS)
+    }
+
+    /// `ChSystem::AddShaft`: add a shaft and return its index. Its name is the default `_obj_<identifier>` of a new
+    /// `ChObj`. None, with the system unchanged, for an invalid shaft (inertia not positive, a value not finite) or a
+    /// system that holds [MAX_SHAFT_ITEMS] shaft items.
+    pub fn add_shaft(&mut self, shaft: Shaft) -> Option<usize> {
+        if !shaft.valid() || !self.has_room() {
+            return None;
+        }
+        let items = self.shaft_items();
+        items.train.shafts.push(shaft);
+        items.info.push(ObjectInfo::new());
+        Some(items.train.shafts.len() - 1)
+    }
+
+    /// `ChSystem::AddLink` with a `ChShaftsCouple`: add a link between shafts of this system and return its index in
+    /// [System::shaft_train]. None, with the system unchanged, for a link that names a missing or removed shaft or
+    /// holds an invalid parameter.
+    pub fn add_shaft_link(&mut self, link: Link) -> Option<usize> {
+        let items = self.shafts.as_deref()?;
+        if !self.has_room() || !shaft::checkpoint::valid(link, items.train.shafts.len()) {
+            return None;
+        }
+        let items = self.shaft_items();
+        items.train.links.push(link);
+        let id = items.train.links.len() - 1;
+        if items
+            .link_shafts(id)
+            .iter()
+            .any(|&s| items.removed.contains(&s))
+        {
+            items.train.links.pop();
+            return None;
+        }
+        Some(id)
+    }
+
+    /// `ChSystem::Add` with a `ChShaftBodyRotation`, `ChShaftBodyTranslation` or a shafts gearbox: add a constraint
+    /// between a shaft and a body of this system and return its index. None, with the system unchanged, for a
+    /// constraint that names a missing or removed shaft or body, or that [Couplings::add] refuses.
+    pub fn add_shaft_coupling(&mut self, link: Coupling) -> Option<usize> {
+        if !self.has_room() {
+            return None;
+        }
+        let mut items = self.shafts.take()?;
+        let id = items.couplings.add(link, self, &items.train);
+        if let Some(id) = id {
+            let removed = items.uses_shaft_removed(id)
+                || self.coupling_uses_removed_body(&items.couplings.links[id]);
+            if removed {
+                items.couplings.links.pop();
+                self.shafts = Some(items);
+                return None;
+            }
+        }
+        self.shafts = Some(items);
+        id
+    }
+
+    fn coupling_uses_removed_body(&self, link: &Coupling) -> bool {
+        let bodies = match *link {
+            Coupling::Rotation { body, .. }
+            | Coupling::Translation { body, .. }
+            | Coupling::Gearbox { body, .. } => {
+                vec![body]
+            }
+            Coupling::Driveline(inner) => inner.bodies.to_vec(),
+        };
+        bodies.iter().any(|&b| self.body(b).is_none())
+    }
+
+    /// `ChShaft` `id` of this system, or None for a missing or removed shaft.
+    pub fn shaft(&self, id: usize) -> Option<&Shaft> {
+        let items = self.shafts.as_deref()?;
+        items.live(id).then(|| &items.train.shafts[id])
+    }
+
+    /// Change shaft `id` (its angle, speed, applied torque, inertia or fixed flag). A shaft that is no longer valid
+    /// is refused, with the old one kept. False for a missing or removed shaft.
+    pub fn set_shaft(&mut self, id: usize, shaft: Shaft) -> bool {
+        let Some(items) = self.shafts.as_deref_mut() else {
+            return false;
+        };
+        if !items.live(id) || !shaft.valid() {
+            return false;
+        }
+        items.train.shafts[id] = shaft;
+        true
+    }
+
+    /// `ChSystem::GetShafts`: the indices of the shafts that were not removed, in the order they were added.
+    pub fn shaft_ids(&self) -> Vec<usize> {
+        self.shafts.as_deref().map_or(Vec::new(), |items| {
+            (0..items.train.shafts.len())
+                .filter(|&i| items.live(i))
+                .collect()
+        })
+    }
+
+    /// The `ChObj` identity of shaft `id`: its name, tag and identifier.
+    pub fn shaft_info(&self, id: usize) -> Option<&ObjectInfo> {
+        let items = self.shafts.as_deref()?;
+        items.live(id).then(|| &items.info[id])
+    }
+
+    /// `ChObj::SetName` of shaft `id`. False for a missing shaft or a name longer than [super::object::MAX_NAME].
+    pub fn set_shaft_name(&mut self, id: usize, name: &str) -> bool {
+        let Some(items) = self.shafts.as_deref_mut() else {
+            return false;
+        };
+        items.live(id) && items.info[id].set_name(name)
+    }
+
+    /// `ChSystem::SearchShaft`: the first shaft with this name, or None.
+    pub fn search_shaft(&self, name: &str) -> Option<usize> {
+        let items = self.shafts.as_deref()?;
+        (0..items.train.shafts.len()).find(|&i| items.live(i) && items.info[i].name() == name)
+    }
+
+    /// The train of the system shafts with its links, for the state queries of the shaft items
+    /// ([Train::driven_motor_state] and the others). None without a shaft.
+    pub fn shaft_train(&self) -> Option<&Train> {
+        self.shafts.as_deref().map(|items| &items.train)
+    }
+
+    /// The shaft-to-body constraints with their last reactions (torque or force on the shaft).
+    pub fn shaft_couplings(&self) -> Option<&Couplings> {
+        self.shafts.as_deref().map(|items| &items.couplings)
+    }
+
+    /// The cause of the last failed step of a system with shafts, as the shaft solver names it.
+    pub fn shaft_step_error(&self) -> Option<shaft::Error> {
+        self.shafts.as_deref().and_then(|items| items.error)
+    }
+
+    /// `ChSystem::RemoveShaft`. The index stays reserved and the shaft leaves the counts, the search and the step.
+    /// False, with the system unchanged, for a missing or removed shaft and for a shaft that a link, an engine, a
+    /// converter, a transmission or a shaft-to-body constraint uses: the C++ leaves such a link with a dangling
+    /// shaft.
+    pub fn remove_shaft(&mut self, id: usize) -> bool {
+        let Some(items) = self.shafts.as_deref_mut() else {
+            return false;
+        };
+        if !items.live(id) || items.uses_shaft(id) {
+            return false;
+        }
+        items.removed.insert(id);
+        // A removed shaft stays in the train at rest: it has no row and changes nothing else.
+        let s = &mut items.train.shafts[id];
+        s.fixed = true;
+        s.speed = 0.;
+        s.torque = 0.;
+        true
+    }
+
+    /// `ChSystem::RemoveAllShafts`: remove every shaft, with the links between shafts and the shaft-to-body
+    /// constraints, which the C++ would leave without their shafts. Returns the number of shafts removed.
+    pub fn remove_all_shafts(&mut self) -> usize {
+        self.shafts
+            .take()
+            .map_or(0, |items| items.train.shafts.len() - items.removed.len())
+    }
+
+    pub(super) fn uses_body_in_shafts(&self, id: usize) -> bool {
+        self.shafts
+            .as_deref()
+            .is_some_and(|items| items.uses_body(id))
+    }
+
+    /// The shaft counts of ChAssembly::Setup: fixed shafts, then the others (the shafts of the port do not sleep).
+    pub(super) fn live_shaft_counts(&self) -> (usize, usize) {
+        self.shafts.as_deref().map_or((0, 0), |items| {
+            let ids = (0..items.train.shafts.len()).filter(|&i| items.live(i));
+            ids.fold((0, 0), |(active, fixed), i| {
+                if items.train.shafts[i].fixed {
+                    (active, fixed + 1)
+                } else {
+                    (active + 1, fixed)
+                }
+            })
+        })
+    }
+
+    /// One step of a system with shafts: the coupled solve of [Couplings::step]. The system, the shafts and the
+    /// reactions stay as they were when it fails. The explicit and implicit timestepper types are refused with
+    /// [Error::InvalidEnvironment], as the coupled solve runs the default linearized Euler step.
+    pub(super) fn step_with_shafts(&mut self, dt: f64) -> Result<(), Error> {
+        if self.timestepper != crate::timestepper::Type::EulerImplicitLinearized {
+            self.step_failure = None;
+            return Err(Error::InvalidEnvironment);
+        }
+        let Some(mut items) = self.shafts.take() else {
+            return self.step_with_loads(dt, |_| {});
+        };
+        let backup = (items.train.clone(), items.couplings.clone());
+        let result = items.couplings.step(self, &mut items.train, dt);
+        items.error = result.err();
+        if result.is_err() {
+            (items.train, items.couplings) = backup;
+        }
+        self.shafts = Some(items);
+        result.map_err(world_error)
+    }
+}
+
+impl ShaftItems {
+    fn uses_shaft_removed(&self, coupling: usize) -> bool {
+        match self.couplings.links.get(coupling) {
+            Some(Coupling::Rotation { shaft, .. } | Coupling::Translation { shaft, .. }) => {
+                self.removed.contains(shaft)
+            }
+            Some(Coupling::Gearbox { a, b, .. }) => {
+                self.removed.contains(a) || self.removed.contains(b)
+            }
+            Some(Coupling::Driveline(inner)) => self.removed.contains(&inner.shaft),
+            None => false,
+        }
+    }
+}

@@ -1207,6 +1207,8 @@ pub struct System {
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
     smc_force: Option<PhysicalSmcLaw>,
+    // ChAssembly::shaftlist with the shaft links and shaft-to-body constraints, stepped with the bodies.
+    shafts: Option<Box<shafts::ShaftItems>>,
 }
 
 impl Default for System {
@@ -1287,6 +1289,7 @@ impl System {
             nsc: Some(Nsc::default()),
             smc: None,
             smc_force: None,
+            shafts: None,
         }
     }
 
@@ -2567,6 +2570,9 @@ impl System {
     ///   but the default with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         use crate::timestepper::Type;
+        if self.shafts.is_some() {
+            return self.step_with_shafts(dt);
+        }
         match self.timestepper {
             Type::EulerImplicitLinearized => self.step_with_loads(dt, |_| {}),
             _ if self.implicit.is_some() => {
@@ -3129,6 +3135,8 @@ impl System {
 
 mod body_frame;
 mod checkpoint;
+mod shafts;
+pub use shafts::{ShaftItems, MAX_SHAFT_ITEMS};
 mod distance;
 pub use distance::{DistanceLink, DistanceRow};
 mod explicit;

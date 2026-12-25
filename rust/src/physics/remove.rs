@@ -96,6 +96,7 @@ impl System {
             || self.hydraulics.iter().any(|m| [m.a, m.b].contains(&id))
             || self.wheels.iter().any(|wheel| wheel.spindle() == id)
             || self.scm.as_ref().is_some_and(|grid| grid.uses_body(id))
+            || self.uses_body_in_shafts(id)
     }
 
     /// ChSystem::RemoveLink for a joint. The joint becomes a mate without rows at the same index. Returns false without
@@ -211,17 +212,21 @@ impl System {
         counts
     }
 
-    /// ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal. The rigid world holds
-    /// no shaft (shafts step in rust/src/shaft.rs, outside it), so every count is 0, except the sleeping count with
-    /// [super::CompiledQuirks::shaft_sleep_counts_bodies], which is that of the bodies.
+    /// ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal of the shafts of
+    /// [System::add_shaft] that were not removed. Shafts do not sleep, so the sleeping count is 0, except with
+    /// [super::CompiledQuirks::shaft_sleep_counts_bodies], where it is that of the bodies, as ChSystem.h:496 returns
+    /// it; the total stays that of ChAssembly, the shafts that are active, sleeping or fixed.
     pub fn shaft_counts(&self) -> ShaftCounts {
+        let (shafts, fixed) = self.live_shaft_counts();
         ShaftCounts {
+            shafts,
             sleeping: if self.compiled_quirks.shaft_sleep_counts_bodies {
                 self.body_counts().sleeping
             } else {
                 0
             },
-            ..ShaftCounts::default()
+            fixed,
+            total: shafts + fixed,
         }
     }
 

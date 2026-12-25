@@ -1,5 +1,6 @@
 //! Multibody assembly operations on the instance's rigid-body system.
 mod moving;
+mod system_shafts;
 
 use super::{
     geometry::{DATA, INPUT},

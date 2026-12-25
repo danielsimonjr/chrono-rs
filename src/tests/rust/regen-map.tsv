@@ -177,6 +177,7 @@ core-system-timestepper.csv	core-system-timestepper		core-system-timestepper.csv
 core-system-implicit.csv	core-system-implicit		core-system-implicit.csv
 core-system-matrices.csv	core-system-matrices		core-system-matrices.csv
 core-system-settings.csv	core-system-settings		core-system-settings.csv
+core-system-shafts.csv	core-system-shafts		core-system-shafts.csv
 core-update-flags.csv	core-update-flags		core-update-flags.csv
 core-gravity-update.csv	core-gravity-update		core-gravity-update.csv
 core-inactive-load.csv	core-inactive-load		cpp.csv

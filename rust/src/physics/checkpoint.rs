@@ -2084,6 +2084,7 @@ impl System {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
         // with compiled quirks.
         if self.compiled_quirks != super::CompiledQuirks::default()
+            || self.shafts.is_some()
             || self.sleeping
             || self
                 .bodies

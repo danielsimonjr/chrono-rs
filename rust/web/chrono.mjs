@@ -1599,6 +1599,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const acceleration = i => query(i, 7, zero);
     const angularAcceleration = i => query(i, 8, zero);
     const readFrame = (body, kind, other = 0) => frameResult(wasm, wasm.moving_frame?.(id(body), kind, other));
+    // The values of a shaft of the system (ChSystem::AddShaft).
+    function readSystemShaft(shaft) {
+        check(wasm.system_shaft_read(index(shaft, 2 ** 31)) === 5);
+        const [inertia, angle, speed, torque, fixed] = geometryResult(wasm, 5);
+        return { inertia, angle, speed, torque, fixed: fixed === 1 };
+    }
     // A bare pose as [position, orientation] for bodyMotion.
     function posePair(frame) {
         const { p, q, rest } = poseFields(frame);
@@ -3186,11 +3192,64 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [bodies, active, sleeping, fixed, links] = data;
             return { bodies, active, sleeping, fixed, links };
         },
-        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: the rigid world holds no
-        // shaft, so all are 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
+        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal of the shafts of
+        // addShaft; shafts do not sleep, so the sleeping count is 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
         shaftCounts() {
             const [shafts, sleeping, fixed, total] = geometryResult(wasm, wasm.system_shaft_counts());
             return { shafts, sleeping, fixed, total };
+        },
+        // ChSystem::AddShaft: inertia in kg m², angle in rad, speed in rad/s, applied torque in N m. The shafts step
+        // with the bodies in one solve; this train is apart from the standalone shaft train of createSystem.
+        addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false, ...rest } = {}) {
+            check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
+            const i = wasm.system_shaft_add(inertia, angle, speed, torque, fixed);
+            check(i >= 0);
+            return i;
+        },
+        systemShaft: shaft => readSystemShaft(shaft),
+        setSystemShaft(shaft, values) {
+            check(values && typeof values === "object");
+            const { inertia, angle, speed, torque, fixed, ...rest } = { ...readSystemShaft(shaft), ...values };
+            check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
+            check(wasm.system_shaft_set(index(shaft, 2 ** 31), inertia, angle, speed, torque, fixed));
+        },
+        // A ChShaftsGear (ratio = speed b / speed a) and the ChShaftBodyRotation and ChShaftBodyTranslation of a
+        // shaft and a body, with the axis (and the point) in body coordinates.
+        addShaftGear(a, b, ratio) {
+            const i = wasm.system_shaft_gear(index(a, 2 ** 31), index(b, 2 ** 31), ratio);
+            check(i >= 0);
+            return i;
+        },
+        addShaftBodyRotation(shaft, body, axis) {
+            const i = wasm.system_shaft_coupling(0, index(shaft, 2 ** 31), id(body), ...vector(axis), 0, 0, 0);
+            check(i >= 0);
+            return i;
+        },
+        addShaftBodyTranslation(shaft, body, axis, point) {
+            const i = wasm.system_shaft_coupling(1, index(shaft, 2 ** 31), id(body), ...vector(axis), ...vector(point));
+            check(i >= 0);
+            return i;
+        },
+        // ChSystem::RemoveShaft (refused while a shaft item uses the shaft), RemoveAllShafts (with the shaft items)
+        // and GetShafts (the indices of the shafts that were not removed).
+        removeShaft(shaft) {
+            check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
+        },
+        removeAllShafts: () => wasm.system_shafts_remove_all(),
+        shaftIds() {
+            const n = wasm.system_shaft_ids();
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setShaftName(shaft, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.system_shaft_set_name(index(shaft, 2 ** 31)));
+        },
+        searchShaft(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            const i = wasm.system_shaft_search();
+            return i < 0 ? null : i;
         },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
         forceToRest(body) {

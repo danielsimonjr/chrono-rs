@@ -1,0 +1,91 @@
+// Replay core-system-shafts.csv through Wasm: the shafts of the system (addShaft, addShaftGear,
+// addShaftBodyRotation, removeShaft, removeAllShafts, searchShaft, shaftIds, shaftCounts) stepped with a free body
+// in one solve, as core_system_shafts.rs does. Tolerance 1e-12 absolute, as there.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+
+const TOLERANCE = 1e-12;
+const DT = 1 / 128;
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("core-system-shafts.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, 48);
+
+function scene(world) {
+    world.setJointSolver("chrono-psor");
+    const body = world.addBody({ mass: 3, position: [1, -0.5, 2] });
+    world.setInertia(body, [2, 3, 4]);
+    world.setOrientation(body, [Math.cos(0.15), Math.sin(0.15), 0, 0]);
+    world.setVelocity(body, [0.5, 0.25, -0.5]);
+    world.setAngularVelocity(body, [0.25, -0.125, 0.5]);
+    const ids = [
+        ["input", { inertia: 2, angle: 0.5, speed: 0.25 }],
+        ["output", { inertia: 0.5, angle: -1, speed: -0.5 }],
+        ["spare", { inertia: 1.5, speed: 2 }],
+        ["ground", { fixed: true }],
+    ].map(([name, values]) => {
+        const i = world.addShaft(values);
+        world.setShaftName(i, name);
+        return i;
+    });
+    world.addShaftGear(ids[0], ids[1], -2);
+    world.addShaftBodyRotation(ids[0], body, [0, 0, 1]);
+    return { body, ids };
+}
+
+const world = await createSystem(module, [0, 0, -1]);
+const { body, ids } = scene(world);
+let worst = 0;
+for (const r of rows) {
+    const n = r[0];
+    if (n === 17) world.removeShaft(ids[2]);
+    if (n === 33) assert.equal(world.removeAllShafts(), 3);
+    if (world.searchShaft("input") !== null) world.setSystemShaft(ids[0], { torque: n <= 24 ? 3 : -1 });
+    world.step(DT);
+    const c = world.shaftCounts();
+    const actual = [c.shafts, c.sleeping, c.fixed, c.total, world.shaftIds().length];
+    for (const name of ["input", "output"]) {
+        const i = world.searchShaft(name);
+        const s = i === null ? { angle: 0, speed: 0 } : world.systemShaft(i);
+        actual.push(s.angle, s.speed);
+    }
+    actual.push(world.searchShaft("spare") === null ? 0 : 1);
+    const f = world.movingFrame(body);
+    const w = world.directionToLocal(body, f.angularVelocity);
+    actual.push(...f.position, ...f.velocity, ...f.orientation, ...w);
+    assert.equal(actual.length + 2, r.length);
+    actual.forEach((a, k) => {
+        const e = r[2 + k];
+        worst = Math.max(worst, Math.abs(a - e));
+        assert.ok(Math.abs(a - e) <= TOLERANCE, `step ${n} value ${k}: ${a} vs ${e}`);
+    });
+}
+
+// Refused calls leave the shafts as they were.
+const other = await createSystem(module, [0, 0, -1]);
+const s = scene(other);
+const snapshot = () => JSON.stringify([other.shaftIds(), other.shaftCounts(), other.systemShaft(s.ids[0])]);
+const before = snapshot();
+assert.throws(() => other.addShaft({ inertia: 0 }), RangeError);
+assert.throws(() => other.addShaft({ inertia: 1, extra: 2 }), RangeError);
+assert.throws(() => other.addShaftGear(s.ids[0], 99, 1), RangeError);
+assert.throws(() => other.addShaftBodyRotation(s.ids[2], 7, [0, 0, 1]), RangeError);
+assert.throws(() => other.removeShaft(s.ids[0]), RangeError);
+assert.throws(() => other.removeBody(s.body), RangeError);
+assert.throws(() => other.setSystemShaft(s.ids[0], { inertia: -1 }), RangeError);
+assert.throws(() => other.systemShaft(99), RangeError);
+assert.equal(other.searchShaft("missing"), null);
+assert.equal(snapshot(), before);
+assert.equal(other.removeAllShafts(), 4);
+assert.deepEqual(other.shaftIds(), []);
+// The system holds at most 4096 shaft items; one more is refused within the Wasm memory bound.
+const big = await createSystem(module);
+for (let i = 0; i < 4096; i++) big.addShaft();
+assert.throws(() => big.addShaft(), RangeError);
+assert.equal(big.shaftCounts().total, 4096);
+const { exports: raw } = await WebAssembly.instantiate(module);
+assert.equal(raw.system_shaft_coupling(2, 0, 0, 0, 0, 1, 0, 0, 0), -1);
+assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
+console.log(`core-system-shafts: ${rows.length} rows, Wasm matches (largest error ${worst.toExponential(2)})`);
