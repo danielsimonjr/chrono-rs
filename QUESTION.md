@@ -1,4 +1,4 @@
-OPEN: May the branch rust-physics-contact2 change four existing functions of rust/src/physics.rs for the contact hooks?
+ANSWERED: May the branch rust-physics-contact2 change four existing functions of rust/src/physics.rs for the contact hooks?
 
 ## Facts
 
