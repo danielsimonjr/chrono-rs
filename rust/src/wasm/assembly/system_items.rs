@@ -131,7 +131,7 @@ pub extern "C" fn system_compute_collisions() -> i32 {
 pub extern "C" fn system_custom_contacts() -> bool {
     DATA.with_borrow(|values| {
         let (rows, rest) = values.as_chunks::<13>();
-        let index = |x: f64| (x >= 0. && x < 4e9 && x.fract() == 0.).then_some(x as usize);
+        let index = |x: f64| ((0. ..4e9).contains(&x) && x.fract() == 0.).then_some(x as usize);
         let hit = |r: &[f64; 13]| {
             let xyz = |k: usize| Vec3::new(r[k], r[k + 1], r[k + 2]);
             Some(Hit {
