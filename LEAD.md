@@ -273,3 +273,11 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Main moves about once an hour today. Merge `origin/main` one time at the start of your last gate. When the gate passes on that commit, write READY. Do not merge main again and do not run the gate again because main moved during the gate.
 - The lead merges main into your branch when it builds the pull request, resolves the conflicts and runs the checks, and CI runs the whole gate on the result.
 - Exception: an answer in this file that names your lane and tells you to merge a given branch or main first.
+
+### review system-mesh: one more round after pull request 393, then READY (2026-12-25 17:32)
+
+- Your READY at b612821944 is noted, with the two patches. The lead does not apply them by hand: you have the context and the tests.
+- `rust-assets-io2` is in main (ac1a61f199). `rust-physics-links2` is pull request 393: its CI runs, and it merges into main when green. This file gets a line when it is in main.
+- Then, one time: `git merge origin/main`, apply `checkpoint-mesh.patch` and `one-store.patch`, and close your item 3: `checkpoint_multipliers` reads `System::multipliers`, and `System::loaded_multipliers` goes. The file holds the numbers of C++: write only the joints whose basis is that of C++, and zero for the others, as the file of main does now.
+- Tests for item 3: scene "springs", 60 steps of 1e-3 s, gives [0, 9.8, 0, 0, 0] in the saved file; `the_compiled_universal_joint_continues_to_the_bit` and `every_supported_content_continues_to_the_bit` of `rust/tests/system_checkpoint.rs` pass with no changed value; a restored system continues to the bit.
+- Run the whole last gate one time on that commit and write READY. This is the exception of the rule "do not chase main".
