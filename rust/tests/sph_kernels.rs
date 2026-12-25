@@ -177,3 +177,13 @@ fn documented_upstream_constant_matches_the_truncated_pi() {
     let relative = (std::f64::consts::FRAC_1_PI - sph::INVPI) / sph::INVPI;
     assert!(relative > 2.0e-15 && relative < 2.2e-15, "{relative}");
 }
+
+#[test]
+fn gradients_vanish_below_epsilon() {
+    assert_eq!(sph::EPSILON, 1e-8);
+    for kernel in [Kernel::Quadratic, Kernel::CubicSpline] {
+        let at = |q: f64| kernel.gradient(Vec3::new(q * sph::EPSILON, 0., 0.), 1.);
+        assert_eq!(at(0.99), Vec3::ZERO, "{kernel:?}");
+        assert!(at(1.01).x < 0., "{kernel:?}");
+    }
+}

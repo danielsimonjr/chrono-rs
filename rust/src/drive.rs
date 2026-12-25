@@ -635,6 +635,17 @@ impl Drive {
         })
     }
 
+    /// Distance in metres from the neutral point of a rack on its chassis to the point `lever` in the frame of the rack:
+    /// the marker distance of `ChLinkLockLinActuator`. None for another drive.
+    pub(crate) fn rack_distance(&self, bodies: &[Body], lever: Vec3) -> Option<f64> {
+        let Kind::Steering { neutral, .. } = self.kind else {
+            return None;
+        };
+        let (chassis, rack) = frames(self.a, self.b, bodies)?;
+        let distance = (chassis.transform_point(neutral) - rack.transform_point(lever)).norm();
+        distance.is_finite().then_some(distance)
+    }
+
     /// Signed speed relation ω_B = ratio × ω_A along the supplied axes.
     /// This couples two angular velocities without modeling tooth contact.
     pub fn gear(

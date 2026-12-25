@@ -428,6 +428,27 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid enum name row");
             continue;
         }
+        if (name === "models-generic-suspension" || name === "models-feda-suspension") {
+            // Variant, row kind and, for a getter, its C++ name; a force of the closed air spring is NaN.
+            const [variant, kind, ...values] = fields;
+            if (kind === "G") assert.ok(/^get[A-Za-z]+$/.test(values.shift()), "Invalid getter row");
+            assert.ok(/^[0-9]+$/.test(variant) && /^[TBCLDG]$/.test(kind) && values.length > 0 &&
+                values.every(x => x.trim() && (Number.isFinite(Number(x)) || (kind === "G" && x === "-nan"))), "Invalid suspension row");
+            continue;
+        }
+        if (name === "models-two-axle") {
+            // Variant and row kind; rows of classes, hardpoints, joints, elements, tires and powertrains hold names.
+            const [variant, kind, ...values] = fields;
+            assert.ok(/^[0-9]+$/.test(variant) && /^[OKQCBDWSFVHTPR]$/.test(kind) && values.length > 0 && values.every(x => x.trim() &&
+                (Number.isFinite(Number(x)) || (/[KVHFTPR]/.test(kind) && /^[A-Za-z][\w ().,/-]*$/.test(x) && !/^(nan|inf)$/i.test(x)))),
+                "Invalid two-axle vehicle row");
+            continue;
+        }
+        if (name === "models-tire-plots") {
+            // Tire index, then the path of the file or a line of it.
+            assert.ok(/^[0-9]$/.test(fields[0]) && !fields.some(x => /nan|inf/.test(x)), "Invalid plot row");
+            continue;
+        }
         if (name === "models-tracked-visual") {
             // Ten numbers of a body shape, then the name of a mesh shape (empty for other shapes).
             assert.ok(fields.length === 11 && fields.slice(0, 10).every(x => x.trim() && Number.isFinite(Number(x))) &&
@@ -755,6 +776,9 @@ for (const path of [
     "src/chrono_fsi/tdpf/ChFsiTdpfTypes.h",
     "src/chrono_fsi/tdpf/impl/ChFsiFluidSystemTDPF_impl.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
+    "src/chrono_fsi/sph/physics/SphParticleRelocator.cuh",
+    "src/chrono_fsi/sph/utils/SphUtilsLogging.cuh",
+    "src/chrono_fsi/sph/utils/SphUtilsPrint.cuh",
     "src/chrono_fsi/sph/physics/SphBceManager.cu",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/physics/ChShaftsLoads.h",
