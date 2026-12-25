@@ -1,9 +1,9 @@
 // Replays field-glyphs.csv (ChVisualModelGlyphs::Update and
 // ChVisualModelMesh::Update of ChDrawer.h) through WebAssembly with
 // createFieldDrawer, as field_glyphs.rs does natively. Tolerance: 3e-14 of
-// the largest absolute entry of a row (at least 1), one unit of single
-// precision for the colors, 2e-14 for the axes of a tensor up to their sign.
-const TOLERANCE = 3e-14, COLOR = 1.2e-7, AXES = 2e-14;
+// the largest absolute entry of a row (at least 1), the colors
+// exact, 2e-14 for the axes of a tensor up to their sign.
+const TOLERANCE = 3e-14, COLOR = 0, AXES = 2e-14;
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { colormapTypes, createFieldDrawer, fieldExtractors, fieldWrappers } from "../web/chrono.mjs";
@@ -108,6 +108,9 @@ for (const bad of [{ properties: [{ extract: "speed" }] }, { properties: [{ extr
     assert.throws(() => drawer.glyphs({ ...speed, ...bad }), undefined, JSON.stringify(bad));
 assert.throws(() => drawer.build({ ...base, properties: [{ extract: "stressCauchy" }] }));
 assert.deepEqual(drawer.glyphs(speed), before);
+// A new model of both classes is white.
+const plain = { nodes, elements, properties: [{ extract: "pos" }] };
+assert.deepEqual([...drawer.glyphs(plain).colors[0], ...drawer.build(plain).colors[0]], all(7, 0)[0]);
 // Limits: 32,768 glyphs of eight tensors, one more is refused. A hexahedron
 // of order 8 has 512 points.
 const cell = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -122,6 +125,20 @@ const mixed = [...largest.properties.slice(1), { extract: "posDt" }];
 assert.throws(() => drawer.glyphs({ ...largest, properties: mixed }));
 const tetra = [0, 1, 3, 4];
 assert.throws(() => drawer.glyphs({ ...largest, elements: [...hexa, tetra] }));
+// The mesh at its largest: every node, element, order and property that a model takes.
+const wall = Array.from({ length: 4000 }, (_, k) => {
+    const reference = [k % 1000, Math.floor(k / 1000) % 2, k >= 2000 ? 1 : 0];
+    return { reference, pos: reference.map(v => 1.01 * v) };
+});
+const hexes = Array.from({ length: 2000 }, (_, k) => [0, 1, 1001, 1000, 2000, 2001, 3001, 3000].map(i => k % 999 + i));
+const full = { nodes: wall, elements: hexes, order: 10, colormap: "VIRIDIS",
+    properties: new Array(8).fill({ extract: "stressCauchy", of: "vonMises" }) };
+const started = performance.now();
+assert.equal(drawer.build(full).vertices.length, 16000);
+const seconds = (performance.now() - started) / 1000;
+for (const above of [{ elements: [...hexes, hexes[0]] }, { nodes: [...wall, wall[0]] }, { order: 11 },
+    { properties: new Array(9).fill(full.properties[0]) }])
+    assert.throws(() => drawer.build({ ...full, ...above }));
 const mib = memory.buffer.byteLength / (1 << 20);
 assert.ok(mib < 96, `${mib} MiB`);
-console.log(`field_glyphs: ${rows.length} rows, ${compared} values, largest errors ${worst.toExponential(1)}, colors ${worstColor.toExponential(1)}, axes ${worstAxis.toExponential(1)}, ${mib} MiB`);
+console.log(`field_glyphs: ${rows.length} rows, ${compared} values, largest errors ${worst.toExponential(1)}, colors ${worstColor.toExponential(1)}, axes ${worstAxis.toExponential(1)}, ${mib} MiB, largest mesh ${seconds.toFixed(1)} s`);
