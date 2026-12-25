@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn write_and_read_round_trip_every_setting() {
-        // ChLinkLimit::ArchiveOut and ArchiveIn: the flag, the three coefficients and the three modulations.
+        // ChLinkLimit::ArchiveOut and ArchiveIn: the flags, the bounds, the cushions, the coefficients and the modulations.
         let mut f = LinkLimit::new();
         f.set_active(true);
         f.set_penalty(true);

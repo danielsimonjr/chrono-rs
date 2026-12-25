@@ -83,8 +83,8 @@ for (const add of [
     for (let i = 0; i < 5; i++) { original.step(1e-3); restored.step(1e-3); }
     assert.deepEqual(restored.state(1).position, original.state(1).position);
 }
-// A setpoint law comes only from the checkpoint of a native world: here its record replaces the one of a ramp.
-{
+// A setpoint law comes only from the checkpoint of a native world: here each of its records replaces the one of a ramp.
+for (const [kind, ...record] of [[6, 0.7, -0.2, 0.01, 0.005], [7, 0.7, -0.2, 0.01, 0.6], [8, 0.7, -0.2, 0.01, 0.005]]) {
     const w = await createSystem(module, [0, 0, 0]);
     w.addBody({ mass: 1, fixed: true });
     w.addBody({ mass: 1, position: [1, 0.5, 0] });
@@ -94,8 +94,8 @@ for (const add of [
         view.getFloat64(i + 1, true) === 0.123 && view.getFloat64(i + 9, true) === 0.456);
     assert.equal(at.length, 1);
     assert.equal(bytes[at[0]], 1);
-    bytes[at[0]] = 8;
-    [0.7, -0.2, 0.01, 0.005].forEach((v, i) => view.setFloat64(at[0] + 1 + 8 * i, v, true));
+    bytes[at[0]] = kind;
+    record.forEach((v, i) => view.setFloat64(at[0] + 1 + 8 * i, v, true));
     let crc = 0xffffffff;
     for (const byte of bytes.subarray(0, -4)) {
         crc ^= byte;

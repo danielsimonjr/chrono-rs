@@ -1010,7 +1010,7 @@ The NSC contact row follows ChContactNSC::ContIntLoadConstraint_C. A contact bou
 
 ### Bushing links
 
-`joints::LinkBushing` is ChLinkBushing: a FREE `LinkLock` whose force terms hold the diagonal of the 6 × 6 stiffness and damping matrices of `initialize` (all six degrees of freedom for `BushingType::Mount`, the three translations for `BushingType::Spherical`; the coupling terms take no part, as in C++). `force` and `torque` are `GetForce` and `GetTorque` in the axes of marker 2; `link()` gives the lock joint with its accumulated loads and solver terms. JavaScript: `createLinkBushing(source, { type })`. The [reference](tests/link-bushing.csv) replays five compiled bushings within 8e-14.
+`joints::LinkBushing` is ChLinkBushing: a FREE `LinkLock` whose force terms hold the diagonal of the 6 × 6 stiffness and damping matrices of `initialize` (all six degrees of freedom for `BushingType::Mount`, the three translations for `BushingType::Spherical`; the coupling terms take no part, as in C++). `force` and `torque` are `GetForce` and `GetTorque` in the axes of marker 2; `link()` gives the lock joint with its accumulated loads and solver terms. JavaScript: `createLinkBushing(source, { type })`. The [reference](tests/link-bushing.csv) replays five compiled bushings within 8e-14 natively and 1.3e-13 in Wasm.
 
 ### Measuring contact forces and torques
 
