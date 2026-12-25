@@ -3313,6 +3313,25 @@ the step solved from D^T. A system takes at most 4096 shafts, 4096 items and
 4096 motors; one step of all three at the limit uses less than 96 MiB of
 Wasm memory.
 
+### Multicore items that apply loads
+
+`add_shaft_load` of `SystemNsc` and `SystemSmc` takes the items of
+`AddOtherPhysicsItem` that apply torques to shafts and add no row
+(`multicore_contact::loads::ShaftLoad`): `ChShaftsMotorLoad` and
+`ChShaftsAppliedTorque`, `ChShaftsTorsionSpring`, `ChShaftsThermalEngine`
+and `ChShaftsTorqueConverter`, from the shaft states at the start of the
+step. `add_body_load` takes a `BodyLoad`, a load of a `ChLoadContainer`.
+Two items do nothing in the compiled system, without a message:
+`GetBilateralType` (ChSystemMulticore.cpp:463) has no type for
+`ChShaftBodyTranslation`, so its row is never injected, and
+`UpdateOtherPhysics` (ChSystemMulticore.cpp:492) calls
+`VariablesFbLoadForces`, which `ChLoadContainer` does not have. Here the
+row and the loads act, as the classes document; `compiled_quirks` ignores
+them. The [C++ comparison](tests/multicore_items.rs) replays 160 compiled
+steps, half with the items as they are and half with the real classes
+inside items that the system knows. In Wasm: `addShaftLoad`, `addBodyLoad`
+and the link type `bodyTranslation`.
+
 ### Multicore moving meshes
 
 `SystemNsc::set_body_triangles` and `SystemSmc::set_body_triangles`

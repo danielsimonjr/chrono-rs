@@ -323,7 +323,7 @@ fn replay(scene: usize, before: &[f64], row: &[f64], time: f64) -> Replay {
     if scene == 0 {
         let mut sys = nsc(before, time);
         assert!(sys.set_bilaterals(&body_rows));
-        let rows = sys.shafts().rows();
+        let rows = sys.shafts().rows(true, |b| sys.bodies()[b].rotation());
         let r = sys.step(0.005).unwrap();
         let nodes = sys.last_rows().unwrap().problem().nodes().clone();
         let mut state = body_state(sys.bodies());
@@ -350,7 +350,7 @@ fn replay(scene: usize, before: &[f64], row: &[f64], time: f64) -> Replay {
     } else {
         let mut sys = smc(before);
         assert!(sys.set_bilaterals(&body_rows));
-        let rows = sys.shafts().rows();
+        let rows = sys.shafts().rows(true, |b| sys.bodies()[b].rotation());
         let r = sys.step(5e-4).unwrap();
         let mut state = body_state(sys.bodies());
         state.extend(shaft_state(sys.shafts()));

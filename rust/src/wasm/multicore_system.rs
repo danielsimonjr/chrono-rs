@@ -582,6 +582,12 @@ fn shaft_link_record(kind: u32) -> Option<ShaftLink> {
         }
         (4, &[a, b, c, t0]) => ShaftLink::planetary_ordinary([shaft(a)?, shaft(b)?, shaft(c)?], t0),
         (5, &[a, c, x, y, z]) => ShaftLink::body_rotation(shaft(a)?, body(c)?, Vec3::new(x, y, z)),
+        (6, &[a, c, x, y, z, px, py, pz]) => ShaftLink::body_translation(
+            shaft(a)?,
+            body(c)?,
+            Vec3::new(x, y, z),
+            Vec3::new(px, py, pz),
+        ),
         _ => None,
     })
 }
@@ -651,8 +657,9 @@ pub extern "C" fn multicore_smc_system_set_shaft(index: usize) -> bool {
 /// `ChShaftsGearboxAngled` (shafts a, b, body, two directions (3 each),
 /// ratio); 3 `ChShaftsPlanetary` (shafts a, b, c, ratios r1, r2, r3); 4
 /// `ChShaftsPlanetary` with the ordinary ratio (shafts a, b, c, t0); 5
-/// `ChShaftBodyRotation` (shaft, body, direction (3)). Returns the item
-/// index, or -1 with nothing added.
+/// `ChShaftBodyRotation` (shaft, body, direction (3)); 6
+/// `ChShaftBodyTranslation` (shaft, body, direction (3), position (3)).
+/// Returns the item index, or -1 with nothing added.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_add_shaft_link(kind: u32) -> i32 {
     SYSTEM

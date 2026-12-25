@@ -22,7 +22,7 @@ function matrix(data, offset, values, name) {
     }
 }
 
-function modulationArgs(modulation) {
+export function modulationArgs(modulation) {
     if (typeof modulation === "number") return [0, modulation];
     switch (modulation?.type) {
         case "constant": return [0, modulation.value];
@@ -34,6 +34,43 @@ function modulationArgs(modulation) {
     }
 }
 
+// The first 17 values of the buffer for a load on a body; `id` maps a body to its index.
+function bodyLoadRecord(id, body, {
+    force, torque, local = false, point = zero, pointLocal = true,
+    reaction, modulation = 1, compiledQuirks = false,
+} = {}) {
+    const isTorque = torque !== undefined;
+    check(isTorque !== (force !== undefined), "load (provide exactly one force or torque)");
+    check(typeof local === "boolean" && typeof pointLocal === "boolean", "load frame flags");
+    check(reaction === undefined || isTorque, "reaction body for force");
+    check(typeof compiledQuirks === "boolean" && (!compiledQuirks || reaction !== undefined),
+        "compiled quirks (torque pairs only)");
+    const args = modulationArgs(modulation);
+    check(args.every(Number.isFinite), "load modulation");
+    const data = new Float64Array(104);
+    data[0] = id(body);
+    data.set(numbers(isTorque ? torque : force, 3, "load vector"), 1);
+    data[4] = Number(local);
+    data[5] = Number(isTorque);
+    data.set(numbers(point, 3, "application point"), 6);
+    data[9] = Number(pointLocal);
+    data[10] = reaction === undefined ? -1 : id(reaction);
+    data.set(args, 11);
+    data[16] = Number(compiledQuirks);
+    return data;
+}
+
+// Add a load through the export `add`, which reads the record from the buffer.
+// A torque with a reaction body is ChLoadBodyBodyTorque (body is C++ body B, reaction body A). compiledQuirks
+// keeps the rotation of the body at this call and turns the torque with R_B(t) R_B0^T as the compiled class does.
+export function addBodyLoad(wasm, id, add, body, options) {
+    const data = bodyLoadRecord(id, body, options);
+    new Float64Array(wasm.memory.buffer, wasm.load_buffer() >>> 0, 104).set(data);
+    const handle = add();
+    check(handle >= 0, "body load");
+    return handle;
+}
+
 export function loadApi(wasm, id) {
     function buffer() {
         const ptr = wasm.load_buffer() >>> 0;
@@ -41,35 +78,8 @@ export function loadApi(wasm, id) {
     }
 
     return {
-        // A torque with a reaction body is ChLoadBodyBodyTorque (body is C++ body B, reaction body A). compiledQuirks
-        // keeps the rotation of the body at this call and turns the torque with R_B(t) R_B0^T as the compiled class does.
-        addLoad(body, {
-            force, torque, local = false, point = zero, pointLocal = true,
-            reaction, modulation = 1, compiledQuirks = false,
-        } = {}) {
-            const isTorque = torque !== undefined;
-            check(isTorque !== (force !== undefined), "load (provide exactly one force or torque)");
-            check(typeof local === "boolean" && typeof pointLocal === "boolean", "load frame flags");
-            check(reaction === undefined || isTorque, "reaction body for force");
-            check(typeof compiledQuirks === "boolean" && (!compiledQuirks || reaction !== undefined),
-                "compiled quirks (torque pairs only)");
-            const args = modulationArgs(modulation);
-            check(args.every(Number.isFinite), "load modulation");
-            const data = new Float64Array(104);
-            data[0] = id(body);
-            data.set(numbers(isTorque ? torque : force, 3, "load vector"), 1);
-            data[4] = Number(local);
-            data[5] = Number(isTorque);
-            data.set(numbers(point, 3, "application point"), 6);
-            data[9] = Number(pointLocal);
-            data[10] = reaction === undefined ? -1 : id(reaction);
-            data.set(args, 11);
-            data[16] = Number(compiledQuirks);
-            buffer().set(data);
-            const handle = wasm.load_add();
-            check(handle >= 0, "body load");
-            return handle;
-        },
+        // See addBodyLoad.
+        addLoad: (body, options) => addBodyLoad(wasm, id, wasm.load_add, body, options),
 
         addBushing(a, b, {
             position = zero, rotation = identity, stiffness = zero6, damping = zero6,

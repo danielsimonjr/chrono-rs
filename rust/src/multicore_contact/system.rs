@@ -25,6 +25,7 @@ use super::constraints::{
 use super::contacts::{AddContactCallback, AddedContact, ContactHooks};
 use super::force_network::{network, ContactLoad, ForceNetwork, NetworkBodies, NetworkOptions};
 use super::links::{link_rows, LinkLock, MAX_LINKS};
+use super::loads::{BodyLoads, ShaftLoad};
 use super::particles::{particle_neighbors, ParticleContainer, ParticleNeighbors};
 use super::settings::{CollisionMeasures, MeasuresContainer, Settings, SolverSettings, SolverType};
 use super::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
@@ -34,6 +35,7 @@ use super::{Contact, Mode};
 use crate::collision::system::{
     BodyState, CollisionOutcome, CollisionSystem, ModelShape, RigidContact, ShapeInstance,
 };
+use crate::loads::BodyLoad;
 use crate::math::{hypot, Quat, Vec3};
 use crate::physics::contact_material::{
     CompositeNsc, CompositeSmc, CompositionStrategy, ContactMaterialNsc, ContactMaterialSmc,
@@ -345,6 +347,8 @@ pub struct SystemNsc {
     particles: Option<ParticleContainer>,
     // The shafts, their items and the motor variables.
     shafts: ShaftSet,
+    // The body loads of a ChLoadContainer.
+    loads: BodyLoads,
 }
 
 impl Default for SystemNsc {
@@ -388,6 +392,7 @@ impl SystemNsc {
             last: None,
             particles: None,
             shafts: ShaftSet::default(),
+            loads: BodyLoads::default(),
         }
     }
 
@@ -671,6 +676,19 @@ impl SystemNsc {
     /// `None` with nothing added.
     pub fn add_shaft_link(&mut self, link: ShaftLink) -> Option<usize> {
         self.shafts.add_link(link, self.bodies.len())
+    }
+
+    /// `Add` of an item that applies torques to shafts, as
+    /// [`ShaftSet::add_load`].
+    pub fn add_shaft_load(&mut self, load: ShaftLoad) -> Option<usize> {
+        self.shafts.add_load(load)
+    }
+
+    /// `Add` of a load to the `ChLoadContainer` of the system, as
+    /// [`BodyLoads::add`]. `ChSystemMulticore` ignores the loads of a
+    /// container, as a step does with `compiled_quirks`.
+    pub fn add_body_load(&mut self, load: BodyLoad) -> Option<usize> {
+        self.loads.add(load, &self.bodies)
     }
 
     /// `AddLink` of a motor with one variable (its column only; the rows
@@ -1054,7 +1072,10 @@ impl SystemNsc {
         // particle velocities follow the sorted order (PostProcess).
         let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
         // UpdateShafts and UpdateMotorLinks.
-        self.shafts.load(dt, &mut v, &mut hf);
+        if !self.compiled_quirks {
+            self.loads.apply(&self.bodies, self.time, dt, &mut hf)?;
+        }
+        self.shafts.load(self.time, dt, &mut v, &mut hf)?;
         let particles = self.particles.as_ref().filter(|p| !p.is_empty());
         let neighbors = match particles {
             Some(p) => {
@@ -1123,7 +1144,9 @@ impl SystemNsc {
             _ => None,
         };
         let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
-        let shaft_rows = self.shafts.rows();
+        let shaft_rows = self
+            .shafts
+            .rows(self.compiled_quirks, |b| self.bodies[b].rotation);
         let columns = ShaftColumns {
             inverse_inertia: &inverse_inertia,
             motors: self.shafts.motors().len(),
@@ -1343,6 +1366,7 @@ impl SystemNsc {
                 &velocity[first..rows.particle_offset()],
                 &gamma[from..to],
                 dt,
+                self.compiled_quirks,
             )?;
             if let (Some(p), Some(n)) = (fluid.as_ref().or(particles), &neighbors) {
                 let mut p = p.clone();
@@ -1636,6 +1660,8 @@ pub struct SystemSmc {
     poses: Vec<(Vec3, Quat)>,
     // The shafts, their items and the motor variables.
     shafts: ShaftSet,
+    // The body loads of a ChLoadContainer.
+    loads: BodyLoads,
     // `settings.step_size`: the step of the last step.
     step_size: f64,
 }
@@ -1680,6 +1706,7 @@ impl SystemSmc {
             contact_loads: Vec::new(),
             poses: Vec::new(),
             shafts: ShaftSet::default(),
+            loads: BodyLoads::default(),
             step_size: Settings::default().step_size,
         }
     }
@@ -1937,6 +1964,19 @@ impl SystemSmc {
         self.shafts.add_link(link, self.bodies.len())
     }
 
+    /// `Add` of an item that applies torques to shafts, as
+    /// [`ShaftSet::add_load`].
+    pub fn add_shaft_load(&mut self, load: ShaftLoad) -> Option<usize> {
+        self.shafts.add_load(load)
+    }
+
+    /// `Add` of a load to the `ChLoadContainer` of the system, as
+    /// [`BodyLoads::add`]. `ChSystemMulticore` ignores the loads of a
+    /// container, as a step does with `compiled_quirks`.
+    pub fn add_body_load(&mut self, load: BodyLoad) -> Option<usize> {
+        self.loads.add(load, &self.bodies)
+    }
+
     /// `AddLink` of a motor with one variable (its column only; the rows
     /// of the motor link enter through `set_bilaterals`).
     pub fn add_motor(&mut self, motor: MotorVariable) -> Option<usize> {
@@ -2189,7 +2229,10 @@ impl SystemSmc {
 
         // UpdateRigidBodies, UpdateShafts, collision and ReportContacts.
         let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
-        self.shafts.load(dt, &mut v, &mut hf);
+        if !self.compiled_quirks {
+            self.loads.apply(&self.bodies, self.time, dt, &mut hf)?;
+        }
+        self.shafts.load(self.time, dt, &mut v, &mut hf)?;
         let mut outcome = collision.run(&states)?;
         let mut measures = MeasuresContainer {
             collision: self
@@ -2281,7 +2324,9 @@ impl SystemSmc {
             dt,
         )?;
         let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
-        let shaft_rows = self.shafts.rows();
+        let shaft_rows = self
+            .shafts
+            .rows(self.compiled_quirks, |b| self.bodies[b].rotation);
         let columns = ShaftColumns {
             inverse_inertia: &inverse_inertia,
             motors: self.shafts.motors().len(),
@@ -2331,6 +2376,7 @@ impl SystemSmc {
             &velocity[first..rows.particle_offset()],
             &gamma[bilaterals.len()..],
             dt,
+            self.compiled_quirks,
         )?;
         self.bodies = bodies;
         self.shafts = shafts;

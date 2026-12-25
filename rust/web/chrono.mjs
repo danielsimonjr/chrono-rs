@@ -1,4 +1,4 @@
-import { loadApi } from "./loads.mjs";
+import { addBodyLoad, loadApi, modulationArgs } from "./loads.mjs";
 import { physControl, physFilterBits, physModel } from "./image.mjs";
 export { createImageFilters, createPhysCamera, drawSensorImage } from "./image.mjs";
 
@@ -34710,7 +34710,9 @@ function setMulticoreShaft(wasm, set, index, { inertia = 1, angle = 0, speed = 0
 // directions: [d1, d2], ratio}, {type: "planetary", shafts: [a, b, c],
 // ratios: [r1, r2, r3]} or {type: "planetary", shafts, ordinary: t0}
 // (ChShaftsPlanetary), {type: "bodyRotation", shaft, body, direction}
-// (ChShaftBodyRotation).
+// (ChShaftBodyRotation), {type: "bodyTranslation", shaft, body, direction,
+// position} (ChShaftBodyTranslation, whose row the compiled system never
+// injects: compiledQuirks drops it).
 function addMulticoreShaftLink(wasm, add, link) {
     const { type, shafts = [], body, ratio } = link;
     check(Array.isArray(shafts) && shafts.every(Number.isInteger));
@@ -34729,6 +34731,9 @@ function addMulticoreShaftLink(wasm, add, link) {
         [kind, values] = link.ordinary === undefined
             ? (check(Array.isArray(link.ratios) && link.ratios.length === 3), [3, [...shafts, ...link.ratios]])
             : [4, [...shafts, link.ordinary]];
+    } else if (type === "bodyTranslation") {
+        check(Number.isInteger(link.shaft));
+        [kind, values] = [6, [link.shaft, body, ...vector(link.direction), ...vector(link.position ?? [0, 0, 0])]];
     } else {
         check(type === "bodyRotation" && Number.isInteger(link.shaft));
         [kind, values] = [5, [link.shaft, body, ...vector(link.direction)]];
@@ -34736,6 +34741,40 @@ function addMulticoreShaftLink(wasm, add, link) {
     check(values.every(v => typeof v === "number"));
     writeVectors(wasm, wasm.mesh_values, values);
     const index = add(kind);
+    check(index >= 0);
+    return index;
+}
+
+// Add of an item that applies torques to shafts: {type: "torque", shafts:
+// [a, b], torque} (ChShaftsMotorLoad, a number or a law of time as the
+// modulation of addLoad; ChShaftsAppliedTorque for a number), {type:
+// "torsionSpring", shafts, stiffness, damping} (ChShaftsTorsionSpring),
+// {type: "thermalEngine", shafts, curve: [[speed, torque]], throttle}
+// (ChShaftsThermalEngine) or {type: "torqueConverter", shafts: [impeller,
+// turbine, stator], capacity, torqueRatio: [[speed ratio, value]]}
+// (ChShaftsTorqueConverter).
+function addMulticoreShaftLoad(wasm, add, load) {
+    const { type, shafts } = load;
+    check(Array.isArray(shafts) && shafts.length === (type === "torqueConverter" ? 3 : 2) && shafts.every(Number.isInteger));
+    const curve = points => {
+        check(Array.isArray(points) && points.length <= 65536 && points.every(p => p?.length === 2 && p.every(Number.isFinite)));
+        return points;
+    };
+    let kind, values, curves = [[], []];
+    if (type === "torque") {
+        const law = modulationArgs(load.torque);
+        [kind, values] = [0, [...law, 0, 0, 0].slice(0, 5)];
+    } else if (type === "torsionSpring") {
+        [kind, values] = [1, [load.stiffness ?? 0, load.damping ?? 0]];
+    } else if (type === "thermalEngine") {
+        [kind, values, curves] = [2, [load.throttle ?? 1], [curve(load.curve ?? [[0, 0]]), []]];
+    } else {
+        check(type === "torqueConverter");
+        [kind, values, curves] = [3, [], [curve(load.capacity ?? [[0, .9]]), curve(load.torqueRatio ?? [[0, .9]])]];
+    }
+    check(values.every(Number.isFinite));
+    writeVectors(wasm, wasm.mesh_values, [...shafts, ...values, ...curves.flat(2)]);
+    const index = add(kind, curves[0].length, curves[1].length);
     check(index >= 0);
     return index;
 }
@@ -34967,6 +35006,15 @@ function multicoreHooks(wasm, smooth) {
         // Remove the contacts that wait for the next step: a refused step
         // keeps them, and too many refuse every step.
         clearAddedContacts() { check(wasm.multicore_system_clear_contacts(smooth)); },
+        // Add of an item that applies torques to shafts (see
+        // addMulticoreShaftLoad) and of a load to the ChLoadContainer: the
+        // options of addLoad of createSystem. The compiled system ignores
+        // the loads of a ChLoadContainer, as compiledQuirks does.
+        addShaftLoad: load => addMulticoreShaftLoad(wasm, (...args) => wasm.multicore_system_add_shaft_load(smooth, ...args), load),
+        addBodyLoad: (body, options) => addBodyLoad(wasm, index => {
+            check(Number.isInteger(index) && index >= 0);
+            return index;
+        }, () => wasm.multicore_system_add_body_load(smooth), body, options),
         // SetNumThreads of the collision system: empty in C++, and every run
         // here uses one thread. ReportProximities reports no pair.
         setNumThreads(threads) {

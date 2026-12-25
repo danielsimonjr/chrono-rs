@@ -68,10 +68,14 @@ fn decode_load(data: &Buffer) -> Option<(BodyLoad, bool)> {
     Some((load, flag(data[16])?))
 }
 
+/// The load that `load_add` would add, for the other systems.
+pub(super) fn buffered_load() -> Option<(BodyLoad, bool)> {
+    BUFFER.with_borrow(decode_load)
+}
+
 #[no_mangle]
 pub extern "C" fn load_add() -> i32 {
-    BUFFER
-        .with_borrow(decode_load)
+    buffered_load()
         .and_then(|(load, compiled_quirks)| {
             WORLD.with_borrow_mut(|system| {
                 let load = if compiled_quirks {
