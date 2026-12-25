@@ -324,6 +324,8 @@ void body_geometry(const std::string& obj) {
         else parts = {{A, plain}, {F, empty}, {F, plain}};
         for (auto& part : parts) input(part.second, 3, 0, 0, set == 0, part.first);
         input(*G::Combine(parts), 4, 0, 0, set == 0);
+        if (set == 0) parts[0].second.vis_boxes[0].matID = parts[2].second.vis_meshes[0].matID = 1;  // dropped
+        if (set == 0) parts[2].second.materials = {m0, m1};
     }
     for (int k = 0; k < 4; k++) {
         current++;

@@ -4357,7 +4357,7 @@ The defaults follow the header comments. `compiled_quirks`
 | `CalculateAABB` | ignores that a turned box needs a larger box | box of the turned corners |
 | `CreateVisualizationAssets`, collision type | draws no hulls, and nothing without collision shapes | draws hulls; falls back to the model file or the primitives |
 | `HasVisualizationPrimitives` | ignores the meshes | counts them |
-| `Combine` | drops hulls, lines, default colors and interior points; mesh radius 0.01 | keeps them |
+| `Combine` | drops hulls, lines, colors, interior points and the materials of visual shapes; mesh radius 0.01 | keeps them |
 | `AddBiSphereGeometry` | does not turn the line between the spheres | turns it |
 | `AddTorusGeometry` | ignores the rotation, capsules along the torus axis, whole-degree steps | turned ring of tangent capsules, exactly `segments` |
 | `AddTriangleMeshConvexDecomposition`, `V2` | applies the frame twice to the hulls | once |

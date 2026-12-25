@@ -696,7 +696,7 @@ impl BodyGeometry {
     /// The result names no model file.
     ///
     /// C++ leaves out convex hulls and lines, sets every color back to the
-    /// default, the interior point of a mesh to the origin of its component
+    /// default and the material of a visual shape to -1, the interior point of a mesh to the origin of its component
     /// and its sweep radius to 0.01 (0 for visualization)
     /// (`ChBodyGeometry::Combine` in `ChBodyGeometry.cpp`). By default all of
     /// these are kept, with the default colors of a component written to its
@@ -711,7 +711,8 @@ impl BodyGeometry {
             let base = i32::try_from(g.materials.len()).ok()?;
             let count = i32::try_from(part.materials.len()).ok()?;
             g.materials.extend_from_slice(&part.materials);
-            let id = |m: MaterialId| match m {
+            let id = |m: MaterialId, visual: bool| match m {
+                _ if visual && compiled_quirks => Some(-1),
                 -1 => Some(-1),
                 m => (0..count).contains(&m).then_some(base.checked_add(m)?),
             };
@@ -730,9 +731,9 @@ impl BodyGeometry {
             };
             let standard = DefaultColors::default();
             let colors = &part.colors;
-            for (from, to) in [
-                (&part.coll_boxes, &mut g.coll_boxes),
-                (&part.vis_boxes, &mut g.vis_boxes),
+            for (from, to, visual) in [
+                (&part.coll_boxes, &mut g.coll_boxes, false),
+                (&part.vis_boxes, &mut g.vis_boxes, true),
             ] {
                 for b in from {
                     let (pos, rot) = place(b.pos, b.rot)?;
@@ -740,58 +741,58 @@ impl BodyGeometry {
                         pos,
                         rot,
                         dims: b.dims,
-                        material: id(b.material)?,
+                        material: id(b.material, visual)?,
                         color: color(b.color, colors.boxes, standard.boxes),
                     });
                 }
             }
-            for (from, to) in [
-                (&part.coll_spheres, &mut g.coll_spheres),
-                (&part.vis_spheres, &mut g.vis_spheres),
+            for (from, to, visual) in [
+                (&part.coll_spheres, &mut g.coll_spheres, false),
+                (&part.vis_spheres, &mut g.vis_spheres, true),
             ] {
                 for s in from {
                     let (pos, _) = place(s.pos, Quat::IDENTITY)?;
                     to.push(SphereShape {
                         pos,
                         radius: s.radius,
-                        material: id(s.material)?,
+                        material: id(s.material, visual)?,
                         color: color(s.color, colors.spheres, standard.spheres),
                     });
                 }
             }
-            for (from, to) in [
-                (&part.coll_cylinders, &mut g.coll_cylinders),
-                (&part.vis_cylinders, &mut g.vis_cylinders),
+            for (from, to, visual) in [
+                (&part.coll_cylinders, &mut g.coll_cylinders, false),
+                (&part.vis_cylinders, &mut g.vis_cylinders, true),
             ] {
                 for c in from {
                     let (pos, rot) = place(c.pos, c.rot)?;
                     to.push(CylinderShape {
                         pos,
                         rot,
-                        material: id(c.material)?,
+                        material: id(c.material, visual)?,
                         color: color(c.color, colors.cylinders, standard.cylinders),
                         ..*c
                     });
                 }
             }
-            for (from, to) in [
-                (&part.coll_cones, &mut g.coll_cones),
-                (&part.vis_cones, &mut g.vis_cones),
+            for (from, to, visual) in [
+                (&part.coll_cones, &mut g.coll_cones, false),
+                (&part.vis_cones, &mut g.vis_cones, true),
             ] {
                 for c in from {
                     let (pos, rot) = place(c.pos, c.rot)?;
                     to.push(ConeShape {
                         pos,
                         rot,
-                        material: id(c.material)?,
+                        material: id(c.material, visual)?,
                         color: color(c.color, colors.cones, standard.cones),
                         ..*c
                     });
                 }
             }
-            for (from, to, radius) in [
-                (&part.coll_meshes, &mut g.coll_meshes, 0.01),
-                (&part.vis_meshes, &mut g.vis_meshes, 0.),
+            for (from, to, radius, visual) in [
+                (&part.coll_meshes, &mut g.coll_meshes, 0.01, false),
+                (&part.vis_meshes, &mut g.vis_meshes, 0., true),
             ] {
                 for m in from {
                     let (point, radius) = if compiled_quirks {
@@ -799,7 +800,7 @@ impl BodyGeometry {
                     } else {
                         (m.interior_point, m.radius)
                     };
-                    let id = id(m.material)?;
+                    let id = id(m.material, visual)?;
                     let mut t =
                         TrimeshShape::new(f.position, f.rotation, &m.mesh, point, 1., radius, id)?;
                     t.color = color(m.color, colors.meshes, standard.meshes);
@@ -819,7 +820,7 @@ impl BodyGeometry {
                 };
                 g.coll_hulls.push(ConvexHullsShape {
                     hulls: h.hulls.iter().map(move_hull).collect::<Option<_>>()?,
-                    material: id(h.material)?,
+                    material: id(h.material, false)?,
                     is_mutable: h.is_mutable,
                 });
             }
