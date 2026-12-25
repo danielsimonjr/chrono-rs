@@ -18,6 +18,10 @@ pub const MAX_CELLS: usize = 1 << 24;
 #[cfg(target_arch = "wasm32")]
 pub const MAX_CELLS: usize = 1 << 20;
 
+/// Most attempts of one Poisson disk call: cells times attempts for each
+/// active point.
+const MAX_ATTEMPTS: usize = MAX_CELLS * Sampler::POINTS_PER_ITERATION as usize;
+
 /// Most tries to find the first point in the volume.
 const MAX_TRIES: u32 = 1 << 24;
 
@@ -57,13 +61,13 @@ impl PdGrid {
         if self.cells.try_reserve_exact(more).is_err() {
             return false;
         }
+        if !compiled_quirks {
+            self.cells.clear();
+        }
         self.cells.resize(size, None);
         self.dims = dims;
         true
     }
-        if !compiled_quirks {
-            self.cells.clear();
-        }
 
     fn index(&self, [i, j, k]: [i64; 3]) -> Option<usize> {
         let inside = |i: i64, n: usize| usize::try_from(i).ok().filter(|&i| i < n);
@@ -188,6 +192,11 @@ impl Sampler {
         self.kind
     }
 
+    /// The attempts of a Poisson disk for each active point.
+    pub fn points_per_iteration(&self) -> u32 {
+        self.points_per_iteration
+    }
+
     /// `GetSeparation`: the X spacing for a grid.
     pub fn separation(&self) -> f64 {
         self.separation
@@ -222,7 +231,9 @@ impl Sampler {
     /// `SampleBox`, `SampleSphere` and `SampleCylinderX`, `Y` and `Z`: the
     /// points in `volume` around `center`. Only the Poisson disk sampler
     /// draws from `engine`. None, with the engine unchanged, for invalid
-    /// geometry or a domain that needs too many points or cells.
+    /// geometry or a domain that needs too many points, cells or attempts:
+    /// a Poisson disk takes [MAX_CELLS] cells with 30 attempts for each
+    /// point, and fewer cells with more attempts.
     pub fn sample(
         &mut self,
         engine: &mut RandomEngine,
@@ -287,6 +298,10 @@ impl Sampler {
         // cell the index is cut to zero.
         let margin = usize::from(!self.compiled_quirks);
         let dims = size.map(|s| (T::TWO * s / cell).count().saturating_add(1 + margin));
+        let attempts = dims
+            .iter()
+            .try_fold(self.points_per_iteration as usize, |n, &d| n.checked_mul(d));
+        attempts.filter(|&n| n <= MAX_ATTEMPTS)?;
         self.grid.resize(dims, self.compiled_quirks).then_some(())?;
         let locate = |p: [T; 3]| [0, 1, 2].map(|i| ((p[i] - low[i]) / cell).wide() as i64);
         let inside = |p: [T; 3]| domain.contains(p, fuzz);
@@ -444,6 +459,21 @@ pub struct NormalDistribution<T> {
     saved: Option<T>,
 }
 
+/// The draws that a list of truncated values has left. C++ draws without end
+/// when a range is almost never met.
+pub(crate) struct DrawsLeft(u64);
+
+impl DrawsLeft {
+    /// Added with each value found.
+    const FOR_EACH: u64 = 64;
+}
+
+impl Default for DrawsLeft {
+    fn default() -> Self {
+        Self(1 << 22)
+    }
+}
+
 macro_rules! normal {
     ($t:ty, $polar:expr) => {
         impl NormalDistribution<$t> {
@@ -463,6 +493,39 @@ macro_rules! normal {
                     first
                 });
                 value * self.stddev + self.mean
+            }
+
+            /// [Self::sample_truncated] with the draws left for this call and
+            /// others of the same list.
+            pub(crate) fn sample_listed(
+                &mut self,
+                engine: &mut RandomEngine,
+                [min, max]: [$t; 2],
+                left: &mut DrawsLeft,
+            ) -> Option<$t> {
+                loop {
+                    left.0 = left.0.checked_sub(1)?;
+                    let x = self.sample(engine);
+                    if (min..=max).contains(&x) {
+                        left.0 += DrawsLeft::FOR_EACH;
+                        return Some(x);
+                    }
+                }
+            }
+
+            /// `count` values of [Self::sample_truncated]. None when they
+            /// need more than 2^22 draws and 64 more for each value.
+            pub fn sample_truncated_list(
+                &mut self,
+                engine: &mut RandomEngine,
+                min: $t,
+                max: $t,
+                count: usize,
+            ) -> Option<Vec<$t>> {
+                let mut left = DrawsLeft::default();
+                (0..count)
+                    .map(|_| self.sample_listed(engine, [min, max], &mut left))
+                    .collect()
             }
 
             /// `sampleTruncatedDist`: draw until a value lies in `[min,

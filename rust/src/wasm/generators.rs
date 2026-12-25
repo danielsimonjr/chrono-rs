@@ -6,7 +6,7 @@ use super::{
     body_shapes::write_body,
     contact_material::{material_values, method, nsc, smc},
     geometry::DATA,
-    sampling::{few_sites, volume_of, ENGINE, SAMPLER},
+    sampling::{few_sites_of, volume_of, ENGINE, SAMPLER},
     WORLD,
 };
 use crate::{
@@ -146,7 +146,7 @@ fn pend(
     PENDING.set(None);
     let made = with(index, |_, g| {
         let (volume, mut sampler) = (volume?, sampler(g)?);
-        few_sites(sampler.kind(), volume.half_dimensions(), sampler.spacing()).then_some(())?;
+        few_sites_of(&sampler, volume).then_some(())?;
         let mut engine = ENGINE.get();
         let points = sampler.sample(&mut engine, center, volume)?;
         (points.len() <= MAX_BODIES).then_some(Pending {

@@ -12,7 +12,7 @@ use crate::{
         contact_material::{ContactMaterial, ContactMethod, SurfaceFriction},
         Body, ContactCompliance, ContactResistance, HertzMaterial, Material, SmcMaterial, System,
     },
-    sampling::{Axis, NormalDistribution, RandomEngine, Sampler, Volume},
+    sampling::{Axis, DrawsLeft, NormalDistribution, RandomEngine, Sampler, Volume},
 };
 use std::ops::Range;
 
@@ -90,6 +90,12 @@ impl MixtureType {
     }
 }
 
+/// The engine of a call with the draws that its distributions have left.
+struct Draws<'a> {
+    engine: &'a mut RandomEngine,
+    left: DrawsLeft,
+}
+
 /// A normal distribution truncated to a range.
 #[derive(Clone, Debug)]
 struct Truncated<T> {
@@ -107,9 +113,11 @@ impl Truncated<f32> {
     }
 
     /// The value, or `default` without a distribution.
-    fn draw(this: &mut Option<Self>, engine: &mut RandomEngine, default: f32) -> Option<f32> {
+    fn draw(this: &mut Option<Self>, draws: &mut Draws, default: f32) -> Option<f32> {
         match this {
-            Some(d) => d.normal.sample_truncated(engine, d.min, d.max),
+            Some(d) => d
+                .normal
+                .sample_listed(draws.engine, [d.min, d.max], &mut draws.left),
             None => Some(default),
         }
     }
@@ -159,45 +167,48 @@ fn store(to: &mut Option<Truncated<f32>>, v: [f32; 4], allowed: impl Fn(f32) -> 
 
 impl Distributions {
     /// `SetMaterialProperties`: the material of the next body.
-    fn material(
-        &mut self,
-        engine: &mut RandomEngine,
-        default: ContactMaterial,
-    ) -> Option<ContactMaterial> {
+    fn material(&mut self, draws: &mut Draws, default: ContactMaterial) -> Option<ContactMaterial> {
         Some(match default {
             ContactMaterial::Nsc(mut m) => {
-                self.friction(engine, &mut m.friction)?;
-                m.cohesion = Truncated::draw(&mut self.cohesion, engine, m.cohesion)?;
+                self.friction(draws, &mut m.friction)?;
+                m.cohesion = Truncated::draw(&mut self.cohesion, draws, m.cohesion)?;
                 ContactMaterial::Nsc(m)
             }
             ContactMaterial::Smc(mut m) => {
-                m.young_modulus = Truncated::draw(&mut self.young, engine, m.young_modulus)?;
-                m.poisson_ratio = Truncated::draw(&mut self.poisson, engine, m.poisson_ratio)?;
-                self.friction(engine, &mut m.friction)?;
+                m.young_modulus = Truncated::draw(&mut self.young, draws, m.young_modulus)?;
+                m.poisson_ratio = Truncated::draw(&mut self.poisson, draws, m.poisson_ratio)?;
+                self.friction(draws, &mut m.friction)?;
                 let restitution = m.friction.restitution;
                 m.friction.restitution =
-                    Truncated::draw(&mut self.restitution, engine, restitution)?;
+                    Truncated::draw(&mut self.restitution, draws, restitution)?;
                 m.constant_adhesion =
-                    Truncated::draw(&mut self.cohesion, engine, m.constant_adhesion)?;
+                    Truncated::draw(&mut self.cohesion, draws, m.constant_adhesion)?;
                 ContactMaterial::Smc(m)
             }
         })
     }
 
-    fn friction(&mut self, engine: &mut RandomEngine, to: &mut SurfaceFriction) -> Option<()> {
+    fn friction(&mut self, draws: &mut Draws, to: &mut SurfaceFriction) -> Option<()> {
         if let Some(d) = &mut self.friction {
-            to.set_friction(d.normal.sample_truncated(engine, d.min, d.max)?);
+            to.set_friction(d.normal.sample_listed(
+                draws.engine,
+                [d.min, d.max],
+                &mut draws.left,
+            )?);
         }
         Some(())
     }
 
     /// `GetSize`. The compiled class draws the last component first: C++
     /// leaves the order of the arguments of a constructor open.
-    fn size(&mut self, engine: &mut RandomEngine, default: Vec3) -> Option<Vec3> {
+    fn size(&mut self, draws: &mut Draws, default: Vec3) -> Option<Vec3> {
         let Some(d) = &mut self.size else {
             return Some(default);
         };
-        let mut draw = |min, max| d.normal.sample_truncated(engine, min, max);
+        let mut draw = |min, max| {
+            d.normal
+                .sample_listed(draws.engine, [min, max], &mut draws.left)
+        };
         let z = draw(d.min.z, d.max.z)?;
         let y = draw(d.min.y, d.max.y)?;
         let x = draw(d.min.x, d.max.x)?;
@@ -205,9 +216,11 @@ impl Distributions {
     }
 
     /// `GetDensity`.
-    fn density(&mut self, engine: &mut RandomEngine, default: f64) -> Option<f64> {
+    fn density(&mut self, draws: &mut Draws, default: f64) -> Option<f64> {
         match &mut self.density {
-            Some(d) => d.normal.sample_truncated(engine, d.min, d.max),
+            Some(d) => d
+                .normal
+                .sample_listed(draws.engine, [d.min, d.max], &mut draws.left),
             None => Some(default),
         }
     }
@@ -793,18 +806,22 @@ impl Generator {
             starts[i] = starts[i - 1] + ratios[i - 1];
         }
 
-        let mut draws: Vec<_> = self.mixture.iter().map(|m| m.draws.clone()).collect();
+        let mut distributions: Vec<_> = self.mixture.iter().map(|m| m.draws.clone()).collect();
+        let mut draws = Draws {
+            engine,
+            left: DrawsLeft::default(),
+        };
         let (mut mass, mut volume, mut tag) = (self.total_mass, self.total_volume, self.start_tag);
         let mut made = Vec::new();
         let mut added = Vec::new();
         for (&point, _) in points.iter().zip(&own).filter(|(_, &flag)| flag) {
             // SelectIngredient.
-            let value = engine.canonical();
+            let value = draws.engine.canonical();
             let index = starts.iter().rposition(|&s| value > s).unwrap_or(0);
-            let (ingredient, draws) = (&self.mixture[index], &mut draws[index]);
-            let material = draws.material(engine, ingredient.material)?;
-            let size = draws.size(engine, ingredient.size)?;
-            let density = draws.density(engine, ingredient.density)?;
+            let (ingredient, d) = (&self.mixture[index], &mut distributions[index]);
+            let material = d.material(&mut draws, ingredient.material)?;
+            let size = d.size(&mut draws, ingredient.size)?;
+            let density = d.density(&mut draws, ingredient.density)?;
             let body = ingredient.body(point, size, density, &material)?;
             mass += body.1.mass;
             volume += body.0;
@@ -835,7 +852,7 @@ impl Generator {
         }
         for (i, m) in self.mixture.iter_mut().enumerate() {
             m.ratio = ratios[i];
-            m.draws = std::mem::take(&mut draws[i]);
+            m.draws = std::mem::take(&mut distributions[i]);
         }
         (self.total_mass, self.total_volume, self.start_tag) = (mass, volume, tag);
         self.refused += points.len() - made.len();

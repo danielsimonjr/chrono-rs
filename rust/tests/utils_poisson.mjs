@@ -123,6 +123,22 @@ assert.ok(wasm.sampler_sample(0, 0, 0, 0, 0.95, 0.95, 0.95) > 3 * 3000);
 const before = wasm.random_engine_state();
 assert.equal(wasm.sampler_sample(0, 0, 0, 0, 1, 1, 1), -1);
 assert.equal(wasm.random_engine_state(), before);
+// The attempts count with the cells: 65536 for each point leave 30 cells, 60 leave 2^15.
+for (const [ppi, separation, half, more] of [[65536, 1, 0.3, 0.33], [60, 0.1, 0.85, 0.87]]) {
+    assert.equal(wasm.sampler_create(2, separation, 0, 0, ppi, 0), 1);
+    assert.ok(wasm.sampler_sample(0, 0, 0, 0, half, half, half) > 0);
+    const state = wasm.random_engine_state();
+    assert.equal(wasm.sampler_sample(0, 0, 0, 0, more, more, more), -1);
+    assert.equal(wasm.random_engine_state(), state);
+}
+// One draw in 36000 lies in this range: a few values pass, the largest count is refused.
+wasm.random_engine_seed(1);
+assert.equal(wasm.random_truncated(0, 0, 1, 3.9, 4.1, 8), 8);
+const drawn = wasm.random_engine_state();
+for (const single of [0, 1]) assert.equal(wasm.random_truncated(single, 0, 1, 3.9, 4.1, 4096), -1);
+assert.equal(wasm.random_engine_state(), drawn);
+// The largest count with a common range.
+assert.equal(wasm.random_truncated(0, 0, 1, 2, 3, 4096), 4096);
 const memory = wasm.memory.buffer.byteLength / 2 ** 20;
 assert.ok(memory < 96, `${memory} MiB`);
 await assert.rejects(() => samplePoissonLayers(module, { halfDimensions: [1, 1, 1], diameter: 0.01 }), RangeError);

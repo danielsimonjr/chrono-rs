@@ -8,6 +8,7 @@ use crate::{math::Vec3, noise::Minstd0};
 use std::ops::{Add, Div, Mul, Sub};
 
 mod poisson;
+pub(crate) use poisson::DrawsLeft;
 pub use poisson::{
     poisson, poisson_layers, NormalDistribution, PdGrid, PointVector, RandomEngine, Sampler,
     SamplingType, MAX_CELLS,

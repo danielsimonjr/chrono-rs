@@ -20,7 +20,8 @@ thread_local! {
 /// the bounding box, and DATA holds a second copy (48 bytes per site in all).
 const MAX_SITES: f64 = (1 << 20) as f64;
 /// Most cells of a Poisson disk call, which also keeps a cell map and an active list.
-/// 2¹⁸ cells took 7 s in Node; 2¹⁶ cells take under 2 s.
+/// 2¹⁸ cells took 7 s in Node; 2¹⁶ cells take under 2 s. The time grows with the attempts
+/// for each point, so more than the default of 30 lower the limit in proportion.
 const MAX_CELLS: f64 = (1 << 16) as f64;
 
 /// `sampler` 0 grid (separation sx, sy, sz), 1 HCP (sx), 2 Poisson disk (sx, `seed`).
@@ -52,7 +53,12 @@ pub extern "C" fn sample_points(
         1 => SamplingType::HcpPack,
         _ => SamplingType::PoissonDisk,
     };
-    if !few_sites(kind, volume.half_dimensions(), Vec3::new(sx, sy, sz)) {
+    if !few_sites(
+        kind,
+        volume.half_dimensions(),
+        Vec3::new(sx, sy, sz),
+        DEFAULT,
+    ) {
         return -1;
     }
     let center = Vec3::new(cx, cy, cz);
@@ -93,15 +99,28 @@ pub(super) fn volume_of(kind: u32, a: f64, b: f64, c: f64) -> Option<Volume> {
     })
 }
 
+const DEFAULT: u32 = Sampler::POINTS_PER_ITERATION;
+
+/// [few_sites] for the box around `volume` and the spacing of `sampler`.
+pub(super) fn few_sites_of(sampler: &Sampler, volume: Volume) -> bool {
+    let (half, attempts) = (volume.half_dimensions(), sampler.points_per_iteration());
+    few_sites(sampler.kind(), half, sampler.spacing(), attempts)
+}
+
 /// Whether an upper bound of the sites (cells for a Poisson disk) in the box
-/// of half dimensions `half` is within the limit of one call.
-pub(super) fn few_sites(kind: SamplingType, half: Vec3, spacing: Vec3) -> bool {
+/// of half dimensions `half` is within the limit of one call; `attempts` are those of a
+/// Poisson disk for each point.
+fn few_sites(kind: SamplingType, half: Vec3, spacing: Vec3, attempts: u32) -> bool {
+    let share = f64::from(DEFAULT) / f64::from(attempts.max(DEFAULT));
     let (step, limit) = match kind {
         SamplingType::RegularGrid => (spacing, MAX_SITES),
         // The HCP rows are 0.816 and 0.866 separations apart.
         SamplingType::HcpPack => (Vec3::new(spacing.x, spacing.x, spacing.x) * 0.8, MAX_SITES),
         // Cells of separation / sqrt(3) in 3D, / sqrt(2) in a plane.
-        SamplingType::PoissonDisk => (Vec3::new(spacing.x, spacing.x, spacing.x) * 0.57, MAX_CELLS),
+        SamplingType::PoissonDisk => (
+            Vec3::new(spacing.x, spacing.x, spacing.x) * 0.57,
+            MAX_CELLS * share,
+        ),
     };
     let sites = |h: f64, s: f64| (2. * h / s).max(0.) + 2.;
     sites(half.x, step.x) * sites(half.y, step.y) * sites(half.z, step.z) <= limit
@@ -121,7 +140,8 @@ pub extern "C" fn random_engine_state() -> u32 {
 
 /// Write `count` (at most 4096) values of `sampleTruncatedDist` to DATA, from a new
 /// `std::normal_distribution` of `float` when `single` is 1. Returns `count`, or -1 with
-/// the engine unchanged for invalid input or a range that is never met.
+/// the engine unchanged for invalid input or a range that is met too seldom: all values
+/// together have 2²² draws and 64 more for each value.
 #[no_mangle]
 pub extern "C" fn random_truncated(
     single: u32,
@@ -136,17 +156,13 @@ pub extern "C" fn random_truncated(
     }
     let mut engine = ENGINE.get();
     let values: Option<Vec<f64>> = if single == 0 {
-        NormalDistribution::<f64>::new(mean, stddev).and_then(|mut d| {
-            (0..count)
-                .map(|_| d.sample_truncated(&mut engine, min, max))
-                .collect()
-        })
+        NormalDistribution::<f64>::new(mean, stddev)
+            .and_then(|mut d| d.sample_truncated_list(&mut engine, min, max, count as usize))
     } else {
         NormalDistribution::<f32>::new(mean as f32, stddev as f32).and_then(|mut d| {
             let (min, max) = (min as f32, max as f32);
-            (0..count)
-                .map(|_| d.sample_truncated(&mut engine, min, max).map(f64::from))
-                .collect()
+            let list = d.sample_truncated_list(&mut engine, min, max, count as usize)?;
+            Some(list.into_iter().map(f64::from).collect())
         })
     };
     let Some(values) = values else { return -1 };
@@ -223,7 +239,7 @@ pub extern "C" fn sampler_sample(
     output(SAMPLER.with_borrow_mut(|s| {
         let s = s.as_mut()?;
         let volume = volume_of(volume, a, b, c)?;
-        few_sites(s.kind(), volume.half_dimensions(), s.spacing()).then_some(())?;
+        few_sites_of(s, volume).then_some(())?;
         let mut engine = ENGINE.get();
         let points = s.sample(&mut engine, Vec3::new(cx, cy, cz), volume)?;
         ENGINE.set(engine);
@@ -247,7 +263,12 @@ pub extern "C" fn sample_layers(
     single: u32,
 ) -> i32 {
     let (half, step) = (Vec3::new(hx, hy, hz), diameter * padding_factor);
-    let few = few_sites(SamplingType::PoissonDisk, half, Vec3::new(step, step, step));
+    let few = few_sites(
+        SamplingType::PoissonDisk,
+        half,
+        Vec3::new(step, step, step),
+        DEFAULT,
+    );
     let center = Vec3::new(cx, cy, cz);
     output(few.then_some(()).and_then(|()| {
         sampling::poisson_layers(center, half, diameter, padding_factor, single != 0)

@@ -404,6 +404,19 @@ fn rejected_input_changes_nothing() {
             .create_objects_box(None, &mut engine, &mut sampler, pos, one, vel)
             .is_none());
     }
+    // One draw in 36000 lies in the range: enough for 8 bodies, too few for
+    // 1000 of them.
+    let mut rare = Generator::new(ContactMethod::Nsc);
+    let m = rare.add_mixture_ingredient(MixtureType::Box, 1.).unwrap();
+    assert!(m.set_distribution_density(1000., 100., 1390., 1410.));
+    let mut run = |engine: &mut RandomEngine, half| {
+        let half = Vec3::new(half, half, half);
+        rare.create_objects_box_grid(None, engine, one, Vec3::ZERO, half, one)
+    };
+    assert_eq!(run(&mut engine, 4.5), None);
+    assert_eq!(engine, RandomEngine::new(4));
+    assert_eq!(run(&mut engine, 0.5), Some(0..8));
+    engine = RandomEngine::new(4);
     // The separation rises to the diagonal of the box and stays there.
     let made = g.create_objects_box(None, &mut engine, &mut sampler, Vec3::ZERO, one, one);
     assert!(made.is_some());

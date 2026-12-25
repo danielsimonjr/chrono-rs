@@ -4243,7 +4243,8 @@ of libstdc++, and gives the C++ points in the C++ order: equal in Rust, within
 owns the engine; C++ shares one and seeds it with 0 in each ChPDSampler. In
 JavaScript use `samplePoints(source, { sampler, center, volume, separation,
 seed })`; one call accepts at most 2²⁰ grid or HCP sites and 2¹⁶ Poisson cells
-in the bounding box.
+in the bounding box, in proportion fewer cells for more than 30 points per
+iteration.
 
 `sampling::Sampler` (`createSampler`) keeps a method, its separation and the
 engine for repeated calls, in `double` or `float`. `poisson_layers`
@@ -4281,7 +4282,8 @@ the bit.
 `utils::generators` ports ChGenerator and ChMixtureIngredient. A `Generator`
 holds ingredients (sphere, ellipsoid, box, cylinder, cone or capsule) with a
 share, and with constant properties or truncated normal distributions of the
-size, the density and the contact material. Its `create_objects_*` functions
+size, the density and the contact material. A call that draws too many values
+outside the ranges is refused. Its `create_objects_*` functions
 put one body at each point of a sampler in a box, a sphere or a cylinder. The
 draws come from the caller's `RandomEngine` in the order of the C++ class, so
 the 1781 bodies of the reference agree within 3.3e-16 (in Wasm 1.8e-7 for the

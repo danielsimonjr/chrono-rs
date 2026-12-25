@@ -264,6 +264,11 @@ fn rejected_samples_leave_the_engine() {
     ] {
         assert!(s.sample(&mut e, Vec3::ZERO, bad).is_none());
     }
+    // The attempts for each point count with the cells: 65536 of them for
+    // 20^3 cells would need minutes.
+    let mut s = Sampler::poisson_disk(0.19, 1 << 16).unwrap();
+    let unit = Volume::Box(Vec3::new(1., 1., 1.));
+    assert!(s.sample(&mut e, Vec3::ZERO, unit).is_none());
     assert_eq!(e, engine);
     let half = Vec3::new(1., 1., 1.);
     assert!(poisson_layers(Vec3::ZERO, half, 0., 1.02, false).is_none());
