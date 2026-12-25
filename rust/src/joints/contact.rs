@@ -589,15 +589,19 @@ mod tests {
     fn uses_larger_of_restitution_and_capped_penetration_correction() {
         let mut base = Body::new(1., -Vec3::X).unwrap();
         base.fixed = true;
-        base.velocity = Vec3::X * 20.;
         base.angular_velocity = Vec3::Y;
         let mut bodies = [base, Body::new(1., Vec3::X).unwrap()];
-        for (speed, step, target) in [
-            (-3., 0.01, 1.5),
-            (-0.4, 0.2, 0.1),
-            (-0.2, 0.01, 0.5),
-            (2., 0.1, 0.2),
+        for (floor, speed, step, target) in [
+            (0., -3., 0.01, 1.5),
+            (0., -0.4, 0.2, 0.1),
+            (0., -0.2, 0.01, 0.5),
+            (0., 2., 0.1, 0.2),
+            // The stored speed of the fixed body is a part of the approach speed (ChContactNSC.cpp:219-223).
+            (20., -3., 0.01, 11.5),
+            (20., 2., 0.1, 9.),
+            (-20., -3., 0.01, 0.5),
         ] {
+            bodies[0].velocity = Vec3::X * floor;
             bodies[1].velocity = Vec3::X * speed;
             let mut rows = Vec::new();
             append(&hit(), (material(), None), &bodies, step, &mut rows, false).unwrap();
