@@ -108,7 +108,7 @@ and their replay tests do. None is moved yet.
 | `truss/smooth.rs` step_smc_linked, step_smc_pair | wasm/mesh.rs; fea_smc_* | needs mesh contact in the joined step (open) |
 | `fea/projection/mobile.rs` step_rigid_* | wasm/mesh.rs; fea_mobile*, fea_multiple | a projection method, not the solve of a ChSystem; contact of a free rigid mesh with a surface |
 | `shell/contact/rigid.rs` step_with_* | wasm/shell.rs; shell_rigid_*, shell_sphere, shell_capsule | needs mesh contact in the joined step (open) |
-| `mbs_yaml/cable.rs` | the YAML cable models | not checked yet |
+| `mbs_yaml/cable/motion.rs` Motion::step (rows of the node links and the KKT solve, about 170 lines) | wasm/mbs_yaml.rs; parser_cable_motion, parser_cable_spatial, precice_cable | the element is shared (`beam::ancf::Element`, also in the joined step); the rows and the solve are a second implementation. It can move: ANCF cable nodes, the links ChLinkNodeFrame and ChLinkNodeSlopeFrame, free and fixed bodies are all in the joined step. Not moved: its files belong to the YAML and preCICE lanes, and its replays have bounds of 5e-11 to 2e-6 that must hold after the move |
 | internal bodies of `ancf_core::Mesh` | terrain/fea.rs, hexa/mesh.rs, shell_reissner/mesh.rs, wasm/fea_step.rs | shares the implementation: both paths use `prepare_implicit` and `commit_implicit` |
 
 ## A rule broken: one delete outside the clone
@@ -120,12 +120,72 @@ that time are run again before their results count.
 
 ## State functions of ChMesh
 
-- Fixture `fea-mixed-state.csv` (`fea-mixed-step.sh --state`). Native 946 samples and two call counts, largest relative
-  error 5.4e-11; Wasm 862 samples, 5.3e-12 (without the record of zero gravity). Declared bound 1e-10.
+- Fixture `fea-mixed-state.csv` (`fea-mixed-step.sh --state`). Native 1141 samples, Wasm 1225 samples, largest relative
+  error of both 5.4e-11. Declared bound 1e-10.
 - C++ defects, default as documented, compiled result behind `set_compiled_quirks` of the mesh:
   `ChElementGeneric.cpp:81` replaces the lumping error by that of the last element; `ChElementBase.h:80` counts no mass
   for elements without `ComputeNodalMass` (a 0.45 kg Reissner shell is missing in the 12.0167 kg of the fixture).
-- `ChMesh.h`: 65 open rows before, 23 after. The lane: 212 at the start, 200 after the mesh rows of the system, 158 now.
-- Open in `ChMesh.h`: accumulators (85, 93, 97), collision (103, 129, 132, 170, 173, 176), timers (116, 121, 123), mesh
-  surfaces (144, 147, 150, 153), Update and end of step (167, 225), checkpoint and reset (295, 298, 302, 305), and the
-  constructor row (42: test column).
+- `ChMesh.h`: 65 open rows before, 12 now: 42 (tests column), 103, 170, 173, 176 (collision models in a system), 116, 121,
+  123 (timers), 295 (reset), 298, 302, 305 (checkpoint).
+- Memory: 1820 nodes and 1024 shells, the limits, take 22.7 MB and 23.4 MB after the mass functions; one more is refused.
+- Defect of this branch, repaired in 82968c897: `clear_nodes` of a mesh kept the contact boxes of the removed nodes, and the
+  next step panicked.
+- `fea_mesh_state.mjs` did not load between 582ab855a and 6710c8ff6 (a constant declared twice). The commits were pushed
+  together with the repair 6710c8ff6; the replay passes there.
+- Files outside the list of this lane that its commits edit: `hexa_ancf_3813.rs`, `hexa_ancf_3813_9.rs` (split of the element
+  setup, for the state functions), `fea/contact/mesh_surface.rs`, `wasm/fea_contact.rs`, `beam/euler.rs` (one `mod` line and
+  `beam/euler/mesh_beam.rs`).
+
+## Constraint rows of every joint
+
+- 31 rows of `ChAssembly.h` (31 to 16) and `ChSystem.h` (65 to 49) closed; the lane is at 116 open rows of 212. Fixture `system-constraint-rows.csv`: 24 scenes (22 link types, a prismatic joint
+  with limits counted apart, and four links together) at three poses. Native 4932 samples of the scenes with equal rows and 146 rows in
+  another basis, largest relative error 3.7e-15; Wasm 6898 samples, 1.1e-15; bound 1e-14.
+- **Limit of the replay.** The port solves some joints with other rows than the compiled link: opposite sign (point rows of the
+  universal joint), other normals of the axis (prismatic, point-line, cylindrical, revolute-prismatic, screw), and the angle in
+  radians instead of half its sine (rotation rows of cylindrical, planar, revolute-prismatic, screw). The test maps the compiled rows to
+  those of the port with a matrix found by least squares, which proves the same row space and the same C and Ct in it. For the rows
+  in radians, and for a prismatic joint without a recovery speed, this holds at the assembled pose only; away from it only
+  the point rows of the first group are compared. The multipliers of those joints are therefore not the numbers of C++.
+- `rust/src/joints.rs` (file of physics-links2), as agreed: `rows`, new and read-only. **Beyond the agreed function**, all without
+  a change of a step: `link_reaction` (read-only), the field `rows_only` of `SolverSettings` with an early return, and the fields
+  `rows` and `multipliers` of `Projection`. Also `Constraint::is_unilateral` in `solver.rs`. The bit comparison of 100 result lines of scenes
+  without a mesh is equal.
+- `DistanceRow` is gone: `ConstraintRow` holds the rows of all joints.
+- C++ defects:
+  - `ChLinkRevoluteSpherical.cpp:375`, `ChLinkRevoluteTranslational.cpp:489`, `ChLinkUniversal.cpp:375`: `ConstraintsFetch_react(factor)`
+    scales a local copy, so `StateGatherReactions` returns the old multipliers. Input: scatter L, put L in the descriptor, fetch
+    with 0.5; result L, right 0.5 L.
+  - `ChLinkLock.cpp:947`: `IntStateGatherReactions` leaves out the limits (a TODO in the code). Input: ChLinkLockPrismatic with
+    LimitZ active, scatter L; the last two values are 0.
+  The port returns the right values in both cases.
+- `LoadConstraint_Bias` of driven joints evaluates Ct at the shifted time as C++. It is checked with formulas, not with a fixture.
+
+## Items, bodies of ChBodyEasy, mesh checkpoint, copies of a system
+
+Open rows of the lane: 212 at the start, 39 now (ChMesh 8, ChMassProperties 1, ChModalAnalysis 5, ChPhysicsItem 1,
+ChProximityContainer 2, ChSystem 19, ChSystemSMC 3; ChAssembly, ChBodyEasy, ChObject and ChSystemNSC 0).
+
+| Fixture | Content | Native samples, largest error | Wasm |
+|---|---|---|---|
+| system-items.csv | lists, search, hierarchy, batch, callbacks of a system after 16 edits | 765, 0 | 765, 0 |
+| body-easy-archive (JSON and CSV) | the eight ChBodyEasy classes read from archives, then stepped | 9312, 1.50e-14 | 9312, 1.50e-14 |
+| body-easy-mesh.csv | ChBodyEasyMesh: mass, center, inertia, contact distance, motion | 182, 1.55e-14 | 182, 1.55e-14 |
+| fea-mixed-checkpoint.csv | ChMesh::SaveInternalState, LoadInternalState, restart and ten steps | 3975, 6.9e-10 relative (enhanced strain) | 3975, 6.9e-10 |
+| system-copy.csv | ChSystem::Create and Clone: 24 settings of ten systems, eight steps in a copy | 464, 0 on settings, 2.0e-15 on the motion | 464, 2.0e-15 |
+
+- Mutation checks: every mutation of the five chunks is caught. Three survived at first and made the tests stronger: a sphere record
+  with a mesh, and the order of the 25 entries of the enhanced strain Jacobian on saving and on loading (the matrix is symmetric, so the
+  compiled block cannot show the order; `ChCheckpointBlock.h:73` gives it).
+- C++ defects:
+  - `ChBodyEasy.cpp:323` writes `m_mesh` and `:330` reads `mesh`; the same in the AuxRef class at `:409` and `:416`. Input: archive a
+    `ChBodyEasyConvexHull`, read it back: exception. The port reads the name that is written.
+  - `ChContactContainerNSC.cpp:23` leaves `min_bounce_speed` without a value. Input: `ChSystemNSC().GetMinBounceSpeed()`. The port has
+    the documented 0.15 m/s. The value is left out of the fixture of the copies.
+  - `ChMesh::LoadInternalState` keeps what it read before an error. The port changes nothing.
+- `ChSystem(const ChSystem&)` copies no items (a TODO in ChAssembly). The port gives this result as `System::empty_copy`; Rust `Clone`
+  stays a full copy.
+- For the merge with `rust-fea-rest3`: that branch adds `internal_state` and `load_internal_state` to `shell_ancf.rs` with the same layout.
+  The trait implementation of this branch should then call it.
+- Files of other lanes edited here: `rust/src/chrono_archive/{body,factory,auxref}.rs` (archive lane), element files `shell_ancf.rs`,
+  `hexa_ancf_3813.rs`, `hexa_ancf_3813_9.rs` (the trait method only).
