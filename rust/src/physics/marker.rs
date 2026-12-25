@@ -117,6 +117,17 @@ pub(crate) fn stale_acceleration(old: &Body, new: &Body, local: Frame) -> Option
     stale_with(old.acceleration, second, new, local)
 }
 
+/// [stale_acceleration] of a body before its first step, whose acceleration and q̈ are zero: a body that turns still gives a
+/// frame away from its center of mass a centripetal acceleration.
+pub(crate) fn initial_acceleration(body: &Body, local: Frame) -> Option<(Vec3, Quat)> {
+    stale_with(
+        Vec3::ZERO,
+        Quat::from_scalar_vector(0., Vec3::ZERO),
+        body,
+        local,
+    )
+}
+
 fn stale_with(acceleration: Vec3, second: Quat, new: &Body, local: Frame) -> Option<(Vec3, Quat)> {
     let rate = new.moving_frame().quaternion_rate()?.dt();
     let arm = Quat::from_scalar_vector(0., local.position);

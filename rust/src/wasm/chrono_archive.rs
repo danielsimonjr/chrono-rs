@@ -83,6 +83,15 @@ pub(super) fn write_json(json: Option<String>) -> usize {
     len
 }
 
+/// Write the class of a body, as `ChBody` or `ChBodyEasySphere`, and return its length, or 0 for an unknown body.
+#[no_mangle]
+pub extern "C" fn chrono_archive_body_class(index: usize) -> usize {
+    write_json(LOADED.with_borrow(|slot| {
+        let mut classes = slot.as_ref()?.archive.body_classes();
+        classes.nth(index).map(String::from)
+    }))
+}
+
 /// Serialize the loaded document, independently of the simulation clock.
 #[no_mangle]
 pub extern "C" fn chrono_archive_json() -> usize {

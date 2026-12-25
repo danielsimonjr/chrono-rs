@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4662 | 4206 | 21997 | 82.5% |
-| Rust items | 3752 | 4211 | 22902 | 85.9% |
-| JavaScript items | 4173 | 4237 | 22455 | 84.3% |
-| Tests | 4335 | 4253 | 22277 | 83.7% |
+| Entries | 4641 | 4206 | 22018 | 82.6% |
+| Rust items | 3736 | 4211 | 22918 | 86.0% |
+| JavaScript items | 4152 | 4237 | 22476 | 84.4% |
+| Tests | 4314 | 4253 | 22298 | 83.8% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -216,6 +216,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-system-shafts](tests/core-system-shafts.csv) | 48 × 25 | ChSystem::AddShaft, RemoveShaft, RemoveAllShafts, SearchShaft, GetShafts and the shaft counts, with a ChShaftsGear and a ChShaftBodyRotation that Add takes, stepped in one solve with a free body | [Rust](tests/core_system_shafts.rs) · [Wasm](tests/core_system_shafts.mjs) | [Generator](../src/tests/rust/core-system-shafts.sh) |
 | [core-marker-force](tests/core-marker-force.csv) | 40 × 188 | ChMarker motion laws, ImposeRelativeTransform (also with an axis of length 1.53), ImposeAbsoluteTransform, UpdatedExternalTime and GetAbsFrame, and ChForce (FORCE and TORQUE, BODY and WORLD frames and directions, SetFrame, SetAlignment, GetQf, GetBodyForceTorque) on a free body, with AddMarker, AddForce, RemoveMarker, RemoveForce, SearchMarker, SearchForce, GetMarkers and GetForces | [Rust](tests/core_marker_force.rs) · [Wasm](tests/core_marker_force.mjs) | [Generator](../src/tests/rust/core-marker-force.sh) |
 | [core-cluster-spheres](tests/core-cluster-spheres.csv) | 5 × 28 | ChBodyEasyClusterOfSpheres mass, inertia and collision sphere centers relative to the barycenter | [Rust](tests/core_cluster_spheres.rs) · [Wasm](tests/core_cluster_spheres.mjs) | [Generator](../src/tests/rust/core-cluster-spheres.sh) |
+| [body-easy-mesh](tests/body-easy-mesh.csv) | 7 × 27 | ChBodyEasyMesh mass, center of mass, inertia, contact distance and motion of the reference frame | [Rust](tests/body_easy_mesh.rs) · [Wasm](tests/body_easy_mesh.mjs) | [Generator](../src/tests/rust/body-easy-mesh.sh) |
 | [core-update-flags](tests/core-update-flags.csv) | 864 × 4 | UpdateFlags of ChUpdateFlags.h: the six constants and operator|, operator&, operator^, operator~, operator|=, operator&=, operator^= and has_flag over 121 pairs of 8-bit sets | [Rust](tests/core_update_flags.rs) · [Wasm](tests/core_update_flags.mjs) | [Generator](../src/tests/rust/core-update-flags.sh) |
 | [core-gravity-update](tests/core-gravity-update.csv) | 30 × 8 | Gravity and mass changed between steps of a ChSystemNSC and a ChSystemSMC: the weight cached at ChSystem::Update, an NSC step with contacts, ForceUpdate, a body added and a mass changed | [Rust](tests/core_gravity_update.rs) · [Wasm](tests/core_gravity_update.mjs) | [Generator](../src/tests/rust/core-gravity-update.sh) |
 | [core-collision-switch](tests/core-collision-switch.csv) | 1560 × 20 | ChBody::EnableCollision during a run of ChSystemNSC and ChSystemSMC: a floor, a box and a sphere of a stack disabled and enabled in turn, a body that starts disabled, three bodies enabled between two steps, and ChCollisionSystem::RayHit through a disabled body | [Rust](tests/core_collision_switch.rs) · [Wasm](tests/core_collision_switch.mjs) | [Generator](../src/tests/rust/core-collision-switch.sh) |
@@ -641,7 +642,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [mesh-refine](tests/mesh-refine.csv) | 9 × 30/48/49/53/65/102/137/207 | Conforming longest-edge propagation under Euclidean and anisotropic metrics | [Rust](tests/mesh_refine.rs) · [Wasm](tests/mesh_refine.mjs) | [Generator](../src/tests/rust/mesh-refine.sh) |
 | [shaft-torque](tests/shaft-torque.csv) | 192 × 27 | Explicit spring, damper and motor torques across parameter changes | [Rust](tests/shaft_torque.rs) · [Wasm](tests/shaft_torque.mjs) | [Generator](../src/tests/rust/shaft-torque.sh) |
 | [core-sequence-live](tests/core-sequence-live.csv) | 144 × 21 | Node times and continuity offsets before and after callback changes and setup | [Rust](tests/core_sequence_live.rs) · [Wasm](tests/core_sequence_live.mjs) | [Generator](../src/tests/rust/core-sequence-live.sh) |
-| [core-factory](tests/core-factory.csv) | 44 × 12 | Registered class tags, versions and construction and archive traits | [Rust](tests/core_factory.rs) · [Wasm](tests/core_factory.mjs) | [Generator](../src/tests/rust/core-factory.sh) |
+| [core-factory](tests/core-factory.csv) | 53 × 12 | Registered class tags, versions and construction and archive traits | [Rust](tests/core_factory.rs) · [Wasm](tests/core_factory.mjs) | [Generator](../src/tests/rust/core-factory.sh) |
 | [core-factory-samples](tests/core-factory-samples.csv) | 10 × 4 | Sampled functions before and after editing a shared ramp | [Rust](tests/core_factory.rs) · [Wasm](tests/core_factory.mjs) | [Generator](../src/tests/rust/core-factory.sh) |
 | [core-sequence-splice](tests/core-sequence-splice.csv) | 160 × 22 | Callback indices, residual offsets and cached endpoints after inserting and removing nodes | [Rust](tests/core_sequence_splice.rs) · [Wasm](tests/core_sequence_splice.mjs) | [Generator](../src/tests/rust/core-sequence-splice.sh) |
 | [core-timer](tests/core-timer.csv) | 22 × 8 | Running and stopped intervals and step deadlines with a deterministic C++ clock | [Rust](tests/core_timer.rs) · [Wasm](tests/core_timer.mjs) | [Generator](../src/tests/rust/core-timer.sh) |
@@ -1060,6 +1061,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [track-bds](tests/track-bds.csv) | 64 × 383 | M113 brake differential steering, gearing and three interacting clutches in stick and slip | [Rust](tests/track_pair.rs) · [Wasm](tests/track_pair.mjs) | [Generator](../src/tests/rust/track-drive.sh) |
 | [archive-free](tests/archive-free.csv) | 96 × 23/39/45/64 | Free bodies, spring loads and floating spherical networks after a cold start and a checkpoint | [Rust](tests/archive_free.rs) · [Wasm](tests/archive_free.mjs) | [Generator](../src/tests/rust/archive-free.sh) |
 | [archive-moving](tests/archive-moving.csv) | 96 × 23/39/45/64 | Translation, spin, gyroscopic forces and initial damper rates on floating assemblies | [Rust](tests/archive_free.rs) · [Wasm](tests/archive_free.mjs) | [Generator](../src/tests/rust/archive-free.sh) |
+| [body-easy-archive](tests/body-easy-archive.csv) | 56 × 76/148 | Motion of bodies of the eight ChBodyEasy classes after reading their archive and after a checkpoint | [Rust](tests/body_easy_archive.rs) · [Wasm](tests/body_easy_archive.mjs) | [Generator](../src/tests/rust/body-easy-archive.sh) |
 | [body-mesh-load](tests/body-mesh-load.csv) | 24 × 21 | ChLoadBodyMesh output and replaced vertex force sets on a free cube | [Rust](tests/body_mesh_load.rs) · [Wasm](tests/body_mesh_load.mjs) | [Generator](../src/tests/rust/body-mesh-load.sh) |
 | [distance-descriptor](tests/distance-descriptor.csv) | 12 × 162 | Padded descriptor transfer, fixed and active variable blocks, clamp rules and signed distance reactions | [Rust](tests/distance_descriptor.rs) · [Wasm](tests/distance_descriptor.mjs) | [Generator](../src/tests/rust/distance-constraints.sh) |
 | [irrlicht-glyphs](tests/irrlicht-glyphs.csv) | 6 × 16/76/106/196/268/520 | Color, orientation and scale of point, vector, frame and tensor geometry | [Rust](tests/irrlicht_glyphs.rs) · [Wasm](tests/irrlicht_glyphs.mjs) | [Generator](../src/tests/rust/irrlicht-glyphs.sh) |
@@ -1607,7 +1609,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 23198 samples from
+The [core reference tables](#reference-replays) contain 23207 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)

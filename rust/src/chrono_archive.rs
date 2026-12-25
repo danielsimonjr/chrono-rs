@@ -87,6 +87,18 @@ pub use tsda::LinearSpringState;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ID: u32 = i32::MAX as u32;
 
+/// The ChBodyEasy classes, whose first record in an archive has the version of the class.
+const EASY_BODIES: [&str; 8] = [
+    "ChBodyEasyBox",
+    "ChBodyEasyClusterOfSpheres",
+    "ChBodyEasyConvexHull",
+    "ChBodyEasyConvexHullAuxRef",
+    "ChBodyEasyCylinder",
+    "ChBodyEasyEllipsoid",
+    "ChBodyEasyMesh",
+    "ChBodyEasySphere",
+];
+
 #[derive(Default)]
 struct Metadata<'a> {
     function_classes: BTreeSet<&'a str>,
@@ -137,8 +149,8 @@ impl<'a> Metadata<'a> {
         }
         // ChBody archives markers before forces. The two lists may
         // reference the same motion functions.
-        let body = matches!(o.string("_type"), Some("ChBody" | "ChBodyAuxRef"))
-            && o.contains("_object_ID");
+        let body =
+            o.string("_type").and_then(body::base_class).is_some() && o.contains("_object_ID");
         if body {
             for marker in o.objects("markers")? {
                 self.visit(marker)?;
@@ -229,17 +241,33 @@ impl<'a> Metadata<'a> {
                 "_version_N6chrono7ChFrameIdEE",
             ],
         )?;
-        if let Some(aux) = bodies
-            .iter()
-            .find(|o| o.string("_type") == Some("ChBodyAuxRef"))
-        {
+        if let Some(aux) = bodies.iter().find(|o| body::auxiliary(o)) {
             require(aux, &["_version_ChBodyAuxRef"])?;
         }
         require(coordinates, &["_version_N6chrono10ChCoordsysIdEE"])?;
+        // The mesh of a hull comes before its frames, so its first vertex has the version of the vectors.
         require(
-            coordinates.object("pos")?,
+            match body.object("m_mesh") {
+                Some(mesh) => mesh.objects("m_vertices")?.first()?,
+                None => coordinates.object("pos")?,
+            },
             &["_version_N6chrono9ChVector3IdEE"],
         )?;
+        for class in EASY_BODIES {
+            if let Some(first) = bodies.iter().find(|o| o.string("_type") == Some(class)) {
+                require(first, &[&format!("_version_{class}")])?;
+            }
+        }
+        if let Some(mesh) = bodies.iter().find_map(|o| o.object("m_mesh")) {
+            require(
+                mesh,
+                &[
+                    "_version_ChTriangleMeshConnected",
+                    "_version_N6chrono14ChTriangleMeshE",
+                    "_version_N6chrono10ChGeometryE",
+                ],
+            )?;
+        }
         require(
             coordinates.object("rot")?,
             &["_version_N6chrono12ChQuaternionIdEE"],
@@ -900,7 +928,7 @@ impl SystemArchive {
             indices.insert(id, bodies.len());
             ids.push(id);
             let mut body = body(record, time)?;
-            if record.string("_type")? == "ChBodyAuxRef" {
+            if body::auxiliary(record) {
                 auxiliary.insert(
                     bodies.len(),
                     auxref::CachedAcceleration::read(record, &mut body, time)?,
@@ -1057,6 +1085,16 @@ impl SystemArchive {
 
     pub fn body_ids(&self) -> &[u32] {
         &self.ids
+    }
+
+    /// The registered class of each body, as `ChBody` or `ChBodyEasySphere`.
+    pub fn body_classes(&self) -> impl Iterator<Item = &str> {
+        let assembly = self.source.object("sys").and_then(|o| o.object("assembly"));
+        let records = assembly.and_then(|o| o.objects("bodies"));
+        records
+            .into_iter()
+            .flatten()
+            .filter_map(|o| o.string("_type"))
     }
     pub fn motor_count(&self) -> usize {
         self.motor_slots.len()

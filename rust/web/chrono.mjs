@@ -2999,6 +2999,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies++;
             return i;
         },
+        // ChBodyEasyMesh: a body whose reference frame (referenceFrame()) is the frame of the mesh, placed at position
+        // (m) and rotation (WXYZ) in the world. The mass, the center of mass and the principal inertia are those of the
+        // solid inside the mesh at density (kg/m^3); with computeMass: false the body keeps 1 kg and 1 kg m^2 at the
+        // reference frame. With collide the mesh is the collision shape, with the sweep radius (m) of the C++. For the
+        // constructors with a file name, pass parseObj(source, text).
+        addEasyMesh(mesh, { density = 1000, computeMass = true, collide = false, sweepRadius = 0.001,
+            position = [0, 0, 0], rotation = [1, 0, 0, 0], fixed = false } = {}) {
+            check([computeMass, collide, fixed].every(flag => typeof flag === "boolean"));
+            check([density, sweepRadius].every(Number.isFinite) && typeof wasm.add_easy_mesh_body === "function");
+            const pose = [...vector(position), ...vehicleRotation(rotation)];
+            const { nv, nt, data } = indexedMesh(mesh, 2 ** 16);
+            writeVectors(wasm, wasm.mesh_values, ...data);
+            const i = wasm.add_easy_mesh_body(nv, nt, computeMass, density, collide, sweepRadius, fixed, ...pose);
+            check(i >= 0);
+            counts.bodies++;
+            return i;
+        },
         state(i) {
             id(i);
             const read = (start, n = 3) => Array.from({ length: n }, (_, j) => wasm.state(i, start + j));
@@ -26977,6 +26994,8 @@ async function systemArchive(source, text, checkpoint) {
                 world: frameResult(wasm, wasm.chrono_archive_marker_frame(index, false)),
             };
         },
+        // The registered class of each body, as "ChBody" or "ChBodyEasySphere", in body order.
+        bodyClasses: () => bodyIds.map((_, i) => json(() => wasm.chrono_archive_body_class(i))),
         // ChBodyAuxRef keeps reference motion separate from the COM state.
         // Its acceleration cache precedes the final COM acceleration scatter.
         referenceFrame(index) {

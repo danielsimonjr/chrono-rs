@@ -48,6 +48,16 @@ impl ArchiveClass {
         }
     }
 
+    // The ChBodyEasy classes have both archive constructors instead of a public default constructor.
+    const fn easy(name: &'static str) -> Self {
+        Self {
+            default_constructible: false,
+            archive_in_constructor: true,
+            archive_out_constructor: true,
+            ..Self::tagged(name)
+        }
+    }
+
     // These classes serialize only base class versions.
     pub(super) fn writes_version(&self) -> bool {
         !matches!(
@@ -68,6 +78,14 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::tagged("ChAssembly"),
     ArchiveClass::tagged("ChBody"),
     ArchiveClass::tagged("ChBodyAuxRef"),
+    ArchiveClass::easy("ChBodyEasyBox"),
+    ArchiveClass::easy("ChBodyEasyClusterOfSpheres"),
+    ArchiveClass::easy("ChBodyEasyConvexHull"),
+    ArchiveClass::easy("ChBodyEasyConvexHullAuxRef"),
+    ArchiveClass::easy("ChBodyEasyCylinder"),
+    ArchiveClass::easy("ChBodyEasyEllipsoid"),
+    ArchiveClass::easy("ChBodyEasyMesh"),
+    ArchiveClass::easy("ChBodyEasySphere"),
     ArchiveClass::new("ChConstraintTwoBodies"),
     ArchiveClass::tagged("ChForce"),
     ArchiveClass::new("ChFunctionConst"),
@@ -112,6 +130,7 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::new("ChSystemNSC"),
     ArchiveClass::new("ChSystemSMC"),
     ArchiveClass::new("ChTimestepperHHT"),
+    ArchiveClass::new("ChTriangleMeshConnected"),
     ArchiveClass::new("ChVariablesBodyOwnMass"),
 ];
 

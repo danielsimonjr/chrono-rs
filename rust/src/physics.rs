@@ -3278,7 +3278,7 @@ pub use force::{
 mod body_easy;
 pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
-pub(crate) use marker::{stale_acceleration, stale_world};
+pub(crate) use marker::{initial_acceleration, stale_acceleration, stale_world};
 pub use marker::{Marker, MarkerMotion, MotionType, MAX_LONG_NAME_BYTES, MAX_MARKERS, SHORT_NAME};
 mod rows;
 pub use rows::ConstraintRow;
