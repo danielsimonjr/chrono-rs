@@ -3,6 +3,7 @@
 //! the binary RGBA16 and depth dumps, and the point cloud CSV text of
 //! ChWriterCSV. Writing to disk is left to the caller.
 
+use super::base::MAX_NAME_BYTES;
 use crate::archive::crc32;
 use crate::chrono_io::csv::CsvWriter;
 
@@ -343,6 +344,73 @@ pub fn csv_rows<const N: usize>(rows: &[[f32; N]]) -> Option<String> {
 /// The file name of frame `n`: `path` followed by `frame_<n>.<extension>`.
 pub fn frame_name(path: &str, n: u64, extension: &str) -> String {
     format!("{path}frame_{n}.{extension}")
+}
+
+/// The file names of a save filter: the data path and the frame number that
+/// ChFilterSave, ChFilterSavePtCloud and ChFilterRadarSavePC keep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameFiles {
+    path: String,
+    directory: bool,
+    number: u32,
+}
+
+impl FrameFiles {
+    /// The files of a ChFilterSave in the directory `path`, or in the working
+    /// directory for an empty path. None for a path longer than
+    /// [MAX_NAME_BYTES] or with a NUL byte.
+    pub fn directory(path: &str) -> Option<Self> {
+        Some(Self {
+            path: data_path(path, true)?,
+            directory: true,
+            number: 0,
+        })
+    }
+
+    /// The files of a ChFilterSavePtCloud or ChFilterRadarSavePC, whose names
+    /// start with `path`. None as for [Self::directory].
+    pub fn prefix(path: &str) -> Option<Self> {
+        Some(Self {
+            path: data_path(path, false)?,
+            directory: false,
+            number: 0,
+        })
+    }
+
+    /// The text before `frame_`.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// ChangeDataPath: later frames go to `path`, and the number goes on. C++
+    /// adds no separator here (ChFilterSave.cpp:115 and 364), so that a
+    /// directory `new` gives files `newframe_1.png`; `compiled_quirks` keeps
+    /// that. Returns false, with nothing changed, for a path that the
+    /// constructor refuses.
+    pub fn change_data_path(&mut self, path: &str, compiled_quirks: bool) -> bool {
+        match data_path(path, self.directory && !compiled_quirks) {
+            Some(path) => {
+                self.path = path;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The name of the next frame.
+    pub fn next_name(&mut self, extension: &str) -> String {
+        let name = frame_name(&self.path, self.number.into(), extension);
+        self.number = self.number.wrapping_add(1);
+        name
+    }
+}
+
+/// The path that a save filter puts before `frame_`: with `directory`, a path
+/// that is not empty ends with a separator.
+pub(crate) fn data_path(path: &str, directory: bool) -> Option<String> {
+    let valid = path.len() <= MAX_NAME_BYTES && !path.contains('\0');
+    let slash = directory && !path.is_empty() && !path.ends_with(['/', '\\']);
+    valid.then(|| format!("{path}{}", if slash { "/" } else { "" }))
 }
 
 #[cfg(test)]

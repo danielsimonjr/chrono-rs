@@ -62,6 +62,13 @@ impl Default for Lighting {
 }
 
 impl Lighting {
+    /// `SetFogScatteringFromDistance`: the [Self::fog_scattering] that leaves
+    /// 1/256 of the light after `distance` metres. The distance is limited to
+    /// 1e-3 to 1e16; `None` for NaN.
+    pub fn fog_scattering_from_distance(distance: f64) -> Option<f64> {
+        (!distance.is_nan()).then(|| 8. * std::f64::consts::LN_2 / distance.clamp(1e-3, 1e16))
+    }
+
     /// The lights with their derived values, or `None` for invalid lighting.
     pub(super) fn lamps(&self) -> Option<Vec<Lamp>> {
         let positive = |v: Vec3| v.is_finite() && Vec3::ZERO.all_le(v);
@@ -720,8 +727,9 @@ impl<'a> Tracer<'a> {
                         ..View::default()
                     }
                 }
-                (_, Integrator::Legacy) => self.legacy(&at, state),
                 // The payload of the shader keeps its defaults.
+                (Reflectance::VdbVol, _) => View::default(),
+                (_, Integrator::Legacy) => self.legacy(&at, state),
                 (_, integrator) if self.compiled_quirks && !integrator.compiled() => {
                     View::default()
                 }

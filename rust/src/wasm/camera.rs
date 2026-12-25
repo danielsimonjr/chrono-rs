@@ -8,7 +8,7 @@ use super::{
 use crate::{
     camera::{
         despeckle, sensor_fov, PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel,
-        PhysNoise,
+        PhysNoise, ScenePost,
     },
     image::{physical::Curve, unit16},
 };
@@ -55,6 +55,32 @@ pub extern "C" fn camera_despeckle(width: usize, height: usize, compiled_quirks:
     FLOATS.with_borrow_mut(|rgba| {
         despeckle(width, height, rgba, compiled_quirks).map_or(0, |()| rgba.len())
     })
+}
+
+/// `cameraPost` of the Metal back-end, see [ScenePost], on the RGBA floats of
+/// the image input, in place, with the seed in two halves. Returns the number
+/// of values in the image output, 0 for invalid settings or an invalid image
+/// with the input unchanged.
+#[no_mangle]
+pub extern "C" fn camera_scene_post(
+    width: usize,
+    height: usize,
+    exposure: f32,
+    vignette: f32,
+    gamma: f32,
+    noise: f32,
+    seed_low: u32,
+    seed_high: u32,
+) -> usize {
+    let post = ScenePost {
+        exposure,
+        vignette,
+        gamma,
+        noise,
+    };
+    let seed = u64::from(seed_high) << 32 | u64::from(seed_low);
+    FLOATS
+        .with_borrow_mut(|rgba| (post.apply(width, height, rgba, seed)).map_or(0, |()| rgba.len()))
 }
 
 thread_local! {
