@@ -414,6 +414,12 @@ fn rejected_calls_leave_the_node_unchanged() {
     for i in 0..MAX_ACCUMULATORS {
         assert_eq!(n.add_accumulator(), Some(i));
     }
+    // The applied force is the force of the node and every accumulator.
+    n.set_force(Vec3::X).unwrap();
+    n.accumulate_force(0, Vec3::Y).unwrap();
+    n.accumulate_force(MAX_ACCUMULATORS - 1, Vec3::Z * 2.)
+        .unwrap();
+    assert_eq!(n.applied_force(), Vec3::new(1., 1., 2.));
     let full = n.clone();
     assert_eq!(n.add_accumulator(), None);
     assert!(n.accumulate_force(0, Vec3::new(f64::NAN, 0., 0.)).is_none());

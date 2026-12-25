@@ -28,6 +28,34 @@ chase.fix([1, 2, 3], [0, 0, 0]);
 assert.deepEqual(chase.update(undefined, 0), { eye: [1, 2, 3], target: [0, 0, 0], up: [0, 0, 1], mode: "fixed" });
 assert.throws(() => chase.mode("side"));
 assert.throws(() => chase.update(undefined, -1));
+// SetMultLimits: with the upper limit 1.015 five zoom steps end where two steps of the default
+// limits end; a third step moves the camera. The module holds one chase camera at a time.
+{
+    const eye = (limits, steps) => {
+        const camera = scene.chaseCamera({ target: [.2, 0, .5], driver, distance: 6, height: 1.5 });
+        if (limits) camera.setMultLimits(...limits);
+        for (let i = 0; i < steps; ++i) camera.zoom(1);
+        let c;
+        for (let i = 0; i < 400; ++i) c = camera.update(pose([0, 0, 0, 1, 0, 0, 0]), .02);
+        return c.eye;
+    };
+    const [a, b, c] = [eye([.5, 1.015], 5), eye(undefined, 2), eye(undefined, 3)];
+    assert.deepEqual(a, b);
+    assert.ok(distance(b, c) > 1e-3);
+    // The lower limit 0.985 ends at the inside view after two steps, as 1 / 1.01^2 is below it.
+    const near = limits => {
+        const camera = scene.chaseCamera({ target: [.2, 0, .5], driver, distance: 6, height: 1.5 });
+        if (limits) camera.setMultLimits(...limits);
+        camera.zoom(-1);
+        camera.zoom(-1);
+        let c;
+        for (let i = 0; i < 400; ++i) c = camera.update(pose([0, 0, 0, 1, 0, 0, 0]), .02);
+        return c.eye;
+    };
+    assert.ok(distance(near([.985, 10]), near()) > 1);
+    const camera = scene.chaseCamera({ target: [.2, 0, .5], driver, distance: 6, height: 1.5 });
+    assert.throws(() => camera.setMultLimits(NaN, 1));
+}
 
 // The camera of the mouse.
 largest = 0;

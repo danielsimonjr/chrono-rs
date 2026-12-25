@@ -79,11 +79,15 @@ impl System {
         })
     }
 
-    /// Add scale times M*w, where w is any vector in velocity order.
+    /// Add scale times M*w, where w is any vector in velocity order. M holds the bodies only: a system with a stiff
+    /// custom load is refused with [Error::ConstraintFailure].
     pub fn load_residual_mv(&self, r: &mut [f64], w: &[f64], scale: f64) -> Result<(), Error> {
         self.validate_residual(r, scale)?;
         if w.len() != r.len() || !w.iter().all(|v| v.is_finite()) {
             return Err(Error::InvalidBody);
+        }
+        if self.stiff_custom_loads() {
+            return Err(Error::ConstraintFailure);
         }
         let blocks = w.as_chunks::<6>().0;
         self.accumulate_rows(r, |_, row, body| {
@@ -100,7 +104,8 @@ impl System {
     }
 
     /// Add scale times diag(M). The accumulated error is unchanged because
-    /// body moments are already represented in principal axes.
+    /// body moments are already represented in principal axes. A stiff custom load is refused as in
+    /// [Self::load_residual_mv].
     pub fn load_lumped_mass_md(
         &self,
         md: &mut [f64],
@@ -110,6 +115,9 @@ impl System {
         self.validate_residual(md, scale)?;
         if !error.is_finite() {
             return Err(Error::InvalidBody);
+        }
+        if self.stiff_custom_loads() {
+            return Err(Error::ConstraintFailure);
         }
         self.accumulate_rows(md, |_, _, body| mass(body).map(|m| scale * m))?;
         Ok(error)

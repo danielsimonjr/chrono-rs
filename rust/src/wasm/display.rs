@@ -54,7 +54,8 @@ pub extern "C" fn camera_chase() -> bool {
     })
 }
 
-/// Operations: 0 zoom, 1 turn, 2 raise, 3 mode, 4 angle, 5 horizontal gain, 6 vertical gain.
+/// Operations: 0 zoom, 1 turn, 2 raise, 3 mode, 4 angle, 5 horizontal gain, 6 vertical gain,
+/// 7 lower and 8 upper zoom factor limit (`SetMultLimits`).
 #[no_mangle]
 pub extern "C" fn camera_chase_control(operation: usize, value: f64) -> bool {
     with(|state, _| {
@@ -72,6 +73,8 @@ pub extern "C" fn camera_chase_control(operation: usize, value: f64) -> bool {
             4 => c.set_angle(value),
             5 => c.gains[0] = value,
             6 => c.gains[1] = value,
+            7 => c.limits[0] = value,
+            8 => c.limits[1] = value,
             _ => return false,
         }
         true
@@ -419,18 +422,35 @@ pub extern "C" fn render_elements(mesh: usize) -> usize {
     })
 }
 
+/// The settings of a ChVisualShapeFEA from ten numbers: data type, smooth, shrink factor (0
+/// for none), undeformed, range, colormap and RGB. None for a number that is not finite, a data
+/// type or colormap that is not the index of one, or a flag other than 0 and 1.
+pub(super) fn fea_settings(v: &[f64]) -> Option<fea::Settings> {
+    let &[data, smooth, shrink, undeformed, low, high, colormap, ..] = v else {
+        return None;
+    };
+    let whole = |x: f64| x >= 0. && x.fract() == 0.;
+    let flag = |x: f64| x == 0. || x == 1.;
+    let valid = v.iter().all(|x| x.is_finite())
+        && whole(data)
+        && whole(colormap)
+        && flag(smooth)
+        && flag(undeformed);
+    valid.then_some(())?;
+    Some(fea::Settings {
+        data: *fea::DataType::ALL.get(data as usize)?,
+        smooth: smooth != 0.,
+        shrink: Some(shrink).filter(|&f| f != 0.),
+        undeformed: undeformed != 0.,
+        range: [low, high],
+        colormap: *Colormap::ALL.get(colormap as usize)?,
+        color: rgb(v.get(7..10)?),
+    })
+}
+
 fn elements(data: &[f64]) -> Option<fea::Surface> {
     let mut r = Reader(data);
-    let v = r.take(10)?;
-    let settings = fea::Settings {
-        data: *fea::DataType::ALL.get(v[0] as usize)?,
-        smooth: v[1] != 0.,
-        shrink: Some(v[2]).filter(|&f| f != 0.),
-        undeformed: v[3] != 0.,
-        range: [v[4], v[5]],
-        colormap: *Colormap::ALL.get(v[6] as usize)?,
-        color: rgb(&v[7..]),
-    };
+    let settings = fea_settings(r.take(10)?)?;
     let count = r.count()?;
     let rows = r.take(count.checked_mul(13)?)?.as_chunks::<13>().0.iter();
     let nodes: Vec<_> = rows

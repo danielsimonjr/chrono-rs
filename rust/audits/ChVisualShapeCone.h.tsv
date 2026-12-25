@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapeCone	25	rust/src/render/model.rs Shape::Cone	createRenderScene.shape cone	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Unit buffer scaled by radius and height.
+class ChApi ChVisualShapeCone	25	rust/src/render/model.rs Shape::Cone	createRenderScene.shape cone	rust/tests/assets_shapes.rs + rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Getters and bounding box of the variant against the compiled shape (assets-shapes). Unit buffer scaled by radius and height.
 ChVisualShapeCone()	27	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name CONE.
-ChVisualShapeCone(double radius, double height)	28	rust/src/render/model.rs Shape::Cone	createRenderScene.shape cone	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius and height.
-ChVisualShapeCone(const ChCone& cone)	29	missing	missing	missing — No geometry object argument.
+ChVisualShapeCone(double radius, double height)	28	rust/src/render/model.rs Shape::Cone	createRenderScene.shape cone	rust/tests/assets_shapes.rs + rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Getters and bounding box of the variant against the compiled shape (assets-shapes). Radius and height.
+ChVisualShapeCone(const ChCone& cone)	29	rust/src/render/model.rs Shape::from_geometry	createVisualShape shapes.fromGeometry	rust/tests/assets_shape_geometry.rs + rust/tests/assets_shape_geometry.mjs — Bounding box and sizes of the shape built from a ChCone against the compiled class; the default ChCone gives zero sizes.
 ~ChVisualShapeCone()	31	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-GetGeometry	34	missing	missing	missing — No geometry object.
+GetGeometry	34	rust/src/render/model.rs Shape::geometry	createVisualShape shape.getGeometry	rust/tests/assets_shape_geometry.rs + rust/tests/assets_shape_geometry.mjs — The ChCone of the shape against the compiled GetGeometry; None for sizes the geometry refuses.
 GetRadius	37	rust/src/render/model.rs Shape::radius	createVisualShape shape.getRadius	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Radius against C++.
 GetHeight	40	rust/src/render/model.rs Shape::height	createVisualShape shape.getHeight	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Height against C++.
 GetBoundingBox	43	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.
