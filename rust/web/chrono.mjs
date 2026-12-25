@@ -36150,7 +36150,8 @@ export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, 
 // One rank of a recorded vehicle co-simulation (ChVehicleCosim* nodes), replayed
 // from the trace of src/tests/rust/vehicle-cosim.sh, with the rigid tire node built
 // from `tireJSON` and its Wavefront text `tireOBJ`, or a bypass tire node given
-// `bypassTire: [mass, radius, width]`. A worker drives it with
+// `bypassTire: [mass, radius, width]`; `meshInterface: true` gives the rigid tire of rank 2 the MESH
+// interface: it sends the moving vertices of its mesh and sums the forces on them. A worker drives it with
 // poll/deliver over a net link: sends go out with node.send, receives match
 // messages by source and tag (MPI's rule), the node census is an allGather.
 // `rig: { location: [x, y, z], mass }` gives rank 0 the physics of ChVehicleCosimRigNode,
@@ -36161,7 +36162,7 @@ export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, 
 // before the exchange) and `granularDemTerrain` (same keys) that of
 // ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM; errors() then measures them against the
 // recording.
-export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, granularTerrain, granularDemTerrain, ...options } = {}) {
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, meshInterface = false, rig, rigidTerrain, scmTerrain, granularTerrain, granularDemTerrain, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
@@ -36172,6 +36173,8 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
     check(bypass ? tireJSON === undefined : typeof tireJSON === "string" && typeof tireOBJ === "string" && tireJSON !== "");
     put(new TextEncoder().encode(bypass ? `${trace}\0\0${bypassTire.join(",")}` : `${trace}\0${tireJSON}\0${tireOBJ}`));
     check(wasm.cosim_replay_open(rank, actuation, baseVel, slip, dbpWindow, slipWindow, delay, ramp, height, length, width, pathLength, stepSize));
+    check(typeof meshInterface === "boolean");
+    if (meshInterface) check(wasm.cosim_use_mesh_interface());
     if (rig !== undefined) {
         const [x, y, z] = rig.location;
         check(wasm.cosim_use_rig(x, y, z, rig.mass));

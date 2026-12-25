@@ -6,11 +6,14 @@
 # with a ChVehicleCosimDBPRigImposedSlip rig (rank 0), ChVehicleCosimTerrainNodeRigid
 # or ChVehicleCosimTerrainNodeSCM (rank 1) and ChVehicleCosimTireNodeRigid (rank 2);
 # a third run pairs rigid terrain with ChVehicleCosimTireNodeBypass (BODY interface);
-# a fourth run adds ChVehicleCosimOtherNode as rank 3 to the rigid run.
+# a fourth run adds ChVehicleCosimOtherNode as rank 3 to the rigid run;
+# a fifth run of 10 steps gives the rigid tire node the MESH interface of ChVehicleCosimTireNode:
+# LoadMeshState sends the vertices of the contact mesh moved with the spindle, ApplyMeshForces
+# and LoadSpindleForce reduce the vertex forces to the spindle center.
 # A PMPI layer records every MPI_Send, MPI_Recv and MPI_Allgather of every rank.
 # Outputs, CSV without header, 17 significant digits:
 #   vehicle-cosim-rigid.csv, vehicle-cosim-scm.csv, vehicle-cosim-bypass.csv, vehicle-cosim-other.csv,
-#   one line per event:
+#   vehicle-cosim-mesh.csv, one line per event:
 #     M,rank,seq,op,peer,tag,datatype,count,values...   op 0 send, 1 recv, 2 allgather
 #       (datatype 0 int, 1 float, 2 double, 3 char; allgather: own value then all values)
 #     D,step,time,location,lin_vel,ang_vel,slip,filtered_slip,dbp,filtered_dbp   (rank 0 after Advance)
@@ -50,6 +53,32 @@ void trace_open(const std::string& path);
 void trace_close();
 FILE* trace_file();
 
+// The rigid tire with the MESH interface.
+class MeshTire : public ChVehicleCosimTireNodeRigid {
+  public:
+    using ChVehicleCosimTireNodeRigid::ChVehicleCosimTireNodeRigid;
+
+  private:
+    virtual InterfaceType GetInterfaceType() const override { return InterfaceType::MESH; }
+    virtual void LoadMeshState(MeshState& s) override {
+        for (const auto& v : m_geometry.coll_meshes[0].trimesh->GetCoordsVertices()) {
+            s.vpos.push_back(m_spindle->TransformPointLocalToParent(v));
+            s.vvel.push_back(m_spindle->PointSpeedLocalToParent(v));
+        }
+    }
+    virtual void ApplyMeshForces(const MeshContact& c) override {
+        m_sum = TerrainForce();
+        m_sum.point = m_spindle->GetPos();
+        const auto& v = m_geometry.coll_meshes[0].trimesh->GetCoordsVertices();
+        for (int i = 0; i < c.nv; i++) {
+            m_sum.force += c.vforce[i];
+            m_sum.moment += Vcross(m_spindle->TransformPointLocalToParent(v[c.vidx[i]]) - m_sum.point, c.vforce[i]);
+        }
+    }
+    virtual void LoadSpindleForce(TerrainForce& f) override { f = m_sum; }
+    TerrainForce m_sum;
+};
+
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     int rank;
@@ -60,6 +89,7 @@ int main(int argc, char** argv) {
     SetChronoDataPath(std::string(argv[4]) + "/");
     SetVehicleDataPath(std::string(argv[4]) + "/vehicle/");
     bool bypass = argc > 5 && std::string(argv[5]) == "bypass";
+    bool mesh = argc > 5 && std::string(argv[5]) == "mesh";
     trace_open(out);
     cosim::InitializeFramework(1);
     const double step = 1e-3;
@@ -77,7 +107,7 @@ int main(int argc, char** argv) {
         rig = r;
         auto mbs = new ChVehicleCosimRigNode();
         mbs->SetVerbose(false);
-        mbs->SetInitialLocation(ChVector3d(1, 0, 0.425));
+        mbs->SetInitialLocation(ChVector3d(1, 0, std::string(argv[5]) == "mesh" ? 0.4 : 0.425));  // several vertices of the mesh in contact
         mbs->SetStepSize(step);
         mbs->SetTotalMass(100);
         mbs->SetOutDir(out + "_dir", "");
@@ -90,7 +120,8 @@ int main(int argc, char** argv) {
         tire->SetOutDir(out + "_dir", "");
         node = tire;
     } else if (rank == TIRE_NODE_RANK(0)) {
-        auto tire = new ChVehicleCosimTireNodeRigid(0, GetVehicleDataFile("cosim/tire/RigidTire_mesh_coarse.json"));
+        auto file = GetVehicleDataFile("cosim/tire/RigidTire_mesh_coarse.json");
+        auto tire = mesh ? new MeshTire(0, file) : new ChVehicleCosimTireNodeRigid(0, file);
         tire->SetVerbose(false);
         tire->SetStepSize(step);
         tire->SetOutDir(out + "_dir", "");
@@ -204,11 +235,11 @@ g++ "${flags[@]}" "$tmp/dbp.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChron
 "$tmp/dbp" > "$out/vehicle-cosim-dbp.csv"
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-for run in rigid:rigid:3 scm:rigid:3 bypass:bypass:3 other:rigid:4; do
-    IFS=: read -r name tire ranks <<<"$run"
+for run in rigid:rigid:3:300 scm:rigid:3:300 bypass:bypass:3:300 other:rigid:4:300 mesh:mesh:3:10; do
+    IFS=: read -r name tire ranks steps <<<"$run"
     kind=$name
     [ "$name" = scm ] || kind=rigid
-    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n "$ranks" "$tmp/rig" "$kind" 300 "$tmp/$name" "$root/data" "$tire" > "$tmp/$name.log")
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n "$ranks" "$tmp/rig" "$kind" "$steps" "$tmp/$name" "$root/data" "$tire" > "$tmp/$name.log")
     for ((r = 0; r < ranks; r++)); do cat "$tmp/$name.$r"; done > "$out/vehicle-cosim-$name.csv"
 done
 fields() { awk -v head="$1" '{ $1 = $1; gsub(/ /, ","); print head "," $0 }' "$2"; }

@@ -2,7 +2,8 @@
 // vehicle-cosim-scm.csv, vehicle-cosim-bypass.csv, src/tests/rust/vehicle-cosim.sh)
 // with one Web Worker per rank: rank 0 the rig node, rank 1 the terrain node,
 // rank 2 the rigid tire node (the bypass tire node in the bypass run); the other run
-// (vehicle-cosim-other.csv) adds ChVehicleCosimOtherNode as rank 3.
+// (vehicle-cosim-other.csv) adds ChVehicleCosimOtherNode as rank 3. The mesh run
+// (vehicle-cosim-mesh.csv) gives the rigid tire the MESH interface.
 // The workers talk over the group transport of chrono-net.mjs (MessagePort and,
 // where available, SharedArrayBuffer rings). Every rank's calls must equal the C++
 // trace (checked in Wasm), every sent frame must equal the recorded values (checked
@@ -125,6 +126,57 @@ if (!isMainThread) {
             worker.once("error", reject);
         })));
     };
+    // vehicle-cosim-mesh.csv: the rigid tire with the MESH interface, its terrain and rig ranks, in one loop of 10 steps.
+    // Vertices within 2e-16 m or m/s and every other number equal, as in vehicle_cosim.rs.
+    {
+        const trace = readFileSync(new URL("vehicle-cosim-mesh.csv", here), "utf8");
+        const cosim = await Promise.all([0, 1, 2].map(rank =>
+            createCosimReplay(wasm, trace, rank, { tireJSON, tireOBJ, meshInterface: rank === 2 })));
+        const mail = [[], [], []];
+        const waiting = [null, null, null];
+        const exchange = () => {
+            const gathered = [null, null, null];
+            for (let moved = true; moved;) {
+                moved = false;
+                cosim.forEach((node, rank) => {
+                    for (;;) {
+                        const op = waiting[rank] ?? node.poll();
+                        waiting[rank] = op;
+                        if (op === null) return;
+                        if (op.kind === "send") mail[op.dest].push([rank, op.frame]);
+                        else if (op.kind === "gather") {
+                            gathered[rank] = op.value;
+                            return;
+                        } else {
+                            const at = mail[rank].findIndex(([from, f]) => from === op.source && new DataView(f.buffer).getInt32(0, true) === op.tag);
+                            if (at < 0) return;
+                            node.deliver(...mail[rank].splice(at, 1)[0]);
+                        }
+                        waiting[rank] = null;
+                        moved = true;
+                    }
+                });
+                if (gathered.every(v => v !== null)) {
+                    const all = gathered.slice();
+                    cosim.forEach((node, rank) => { node.deliverGathered(all); waiting[rank] = gathered[rank] = null; });
+                    moved = true;
+                }
+            }
+            assert.ok(waiting.every(w => w === null) && mail.every(m => m.length === 0));
+        };
+        cosim.forEach(node => node.initialize());
+        exchange();
+        for (let step = 0; step < 10; step++) {
+            cosim.forEach(node => node.synchronize(step, step * DT));
+            exchange();
+            cosim.forEach(node => node.advance(DT));
+        }
+        const errors = cosim.map(node => node.errors());
+        for (const e of errors) assert.ok(e.pose === 0 && e.velocity === 0 && e.force === 0 && e.other <= 2e-16, JSON.stringify(e));
+        await assert.rejects(createCosimReplay(wasm, trace, 1, { tireJSON, tireOBJ, meshInterface: true }));
+        await assert.rejects(createCosimReplay(wasm, trace, 2, { bypassTire: [37.6, 0.4699, 0.254], meshInterface: true }));
+        console.log(`vehicle cosim mesh interface ok: vertices ${Math.max(...errors.map(e => e.other))}`);
+    }
     // vehicle-cosim-dbp.csv: the rig logic alone.
     const dbp = readFileSync(new URL("vehicle-cosim-dbp.csv", here), "utf8").trimEnd().split("\n").map(l => l.split(","));
     const num = s => ({ nan: NaN, "-nan": NaN, inf: Infinity, "-inf": -Infinity })[s] ?? Number(s);

@@ -1,15 +1,17 @@
 //! `ChVehicleCosimTireNodeRigid`: a rigid mesh tire (`RigidTire` with a
 //! `Contact Mesh`) that tells the terrain its triangle mesh and contact
 //! material and passes the spindle state and the terrain force through
-//! (interface BODY). The description is read by [crate::wheel::RigidTire] and
+//! (interface BODY), or sends the moving vertices of the mesh and sums the
+//! forces on them (interface MESH). The description is read by [crate::wheel::RigidTire] and
 //! the Wavefront file by [crate::surface::ObjReport], which keeps the authored
 //! normals and the single precision of Chrono's reader.
 
 use super::geometry::{CosimGeometry, CosimMesh};
 use super::nodes::Tire;
-use super::{BodyState, CosimError, InterfaceType, TerrainForce};
+use super::tire_output::point_speed;
+use super::{BodyState, CosimError, InterfaceType, MeshContact, MeshState, TerrainForce};
 use crate::json::Value;
-use crate::math::Vec3;
+use crate::math::{Frame, Vec3};
 use crate::mbs_yaml::utils::ContactMaterial;
 use crate::surface::ObjReport;
 use crate::wheel::RigidTire;
@@ -66,6 +68,11 @@ impl TireType {
 #[derive(Clone, Debug)]
 pub struct RigidMeshTire {
     pub tire: RigidTire,
+    /// How the node talks to the terrain. `ChVehicleCosimTireNodeRigid` takes
+    /// BODY, the default. With MESH the node sends the contact mesh moved with
+    /// the spindle (`LoadMeshState`) and reduces the forces on its vertices to
+    /// the spindle center (`ApplyMeshForces`, `LoadSpindleForce`).
+    pub interface: InterfaceType,
     mesh: CosimMesh,
     vertex_area: Vec<f64>,
     /// Current spindle state (position, orientation, velocities).
@@ -108,6 +115,7 @@ impl RigidMeshTire {
         let vertex_area = vertex_areas(&mesh)?;
         Some(Self {
             tire,
+            interface: InterfaceType::Body,
             mesh,
             vertex_area,
             spindle: BodyState::default(),
@@ -167,7 +175,7 @@ fn vertex_areas(mesh: &CosimMesh) -> Option<Vec<f64>> {
 
 impl Tire for RigidMeshTire {
     fn interface(&self) -> InterfaceType {
-        InterfaceType::Body
+        self.interface
     }
     fn initialize_tire(&mut self, location: Vec3) -> Result<(), CosimError> {
         if !location.is_finite() {
@@ -204,6 +212,38 @@ impl Tire for RigidMeshTire {
     }
     fn apply_spindle_force(&mut self, force: &TerrainForce) {
         self.force = *force;
+    }
+    fn load_mesh_state(&self) -> MeshState {
+        let frame = Frame::new(self.spindle.pos, self.spindle.rot);
+        let vertices = self.mesh.vertices.iter();
+        MeshState {
+            vpos: vertices
+                .clone()
+                .map(|&v| frame.transform_point(v))
+                .collect(),
+            vvel: vertices.map(|&v| point_speed(&self.spindle, v)).collect(),
+        }
+    }
+    /// A force on a vertex that the mesh does not have is left out.
+    fn apply_mesh_forces(&mut self, contact: &MeshContact) {
+        let frame = Frame::new(self.spindle.pos, self.spindle.rot);
+        let mut sum = TerrainForce {
+            point: self.spindle.pos,
+            ..TerrainForce::default()
+        };
+        for (&i, &f) in contact.vidx.iter().zip(&contact.vforce) {
+            let vertex = usize::try_from(i)
+                .ok()
+                .and_then(|i| self.mesh.vertices.get(i));
+            if let Some(&v) = vertex {
+                sum.force += f;
+                sum.moment += (frame.transform_point(v) - sum.point).cross(f);
+            }
+        }
+        self.force = sum;
+    }
+    fn load_spindle_force(&self) -> TerrainForce {
+        self.force
     }
     fn advance(&mut self, step_size: f64) {
         self.time += step_size;

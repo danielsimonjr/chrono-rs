@@ -13,8 +13,9 @@ use crate::vehicle_cosim::replay::{
 };
 use crate::vehicle_cosim::{
     spec_size, spec_type, straight_path, BypassTire, ChronoTerrainType, CosimError, DbpRig,
-    DbpRigKind, GranularDemTerrain, GranularOmpTerrain, ImposedSlipActuation, Input, Message, Op,
-    Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig, WheeledMbsNode,
+    DbpRigKind, GranularDemTerrain, GranularOmpTerrain, ImposedSlipActuation, Input, InterfaceType,
+    Message, Op, Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig,
+    WheeledMbsNode,
 };
 use std::cell::RefCell;
 
@@ -182,6 +183,26 @@ pub extern "C" fn cosim_use_rig(x: f64, y: f64, z: f64, total_mass: f64) -> bool
             *slot = RigReplayNode::Rig(Recorder::new(node));
         }
         true
+    })
+}
+
+/// Give the rigid tire of rank 2, before `cosim_initialize`, the MESH
+/// interface ([RigidMeshTire::interface]). False, with the node unchanged, on
+/// another rank, for a bypass tire or after initialization.
+#[no_mangle]
+pub extern "C" fn cosim_use_mesh_interface() -> bool {
+    NODE.with_borrow_mut(|n| {
+        let Some((RigReplayNode::Tire(tire), _)) = n else {
+            return false;
+        };
+        let ReplayTire::Rigid(rigid) = &mut tire.node.physics else {
+            return false;
+        };
+        let fresh = tire.traffic.is_empty();
+        if fresh {
+            rigid.interface = InterfaceType::Mesh;
+        }
+        fresh
     })
 }
 

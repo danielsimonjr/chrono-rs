@@ -234,9 +234,13 @@ impl WheeledMbs for TraceMbs {
 pub struct TraceTerrain {
     height: f64,
     forces: Vec<TerrainForce>,
+    /// The recorded vertex forces of a MESH run, one entry per step.
+    contacts: Vec<MeshContact>,
     step: usize,
     pub setup: Option<TerrainSetup>,
     pub states: Vec<BodyState>,
+    /// The mesh states received in a MESH run.
+    pub meshes: Vec<MeshState>,
     pub chassis: Vec<Vec3>,
 }
 
@@ -257,7 +261,7 @@ impl Terrain for TraceTerrain {
         self.height
     }
     fn supports_mesh(&self) -> bool {
-        false
+        !self.contacts.is_empty()
     }
     fn on_initialize(&mut self, setup: &TerrainSetup) -> Result<(), CosimError> {
         self.setup = Some(setup.clone());
@@ -269,6 +273,12 @@ impl Terrain for TraceTerrain {
     fn rigid_force(&mut self, _i: usize) -> TerrainForce {
         self.forces.get(self.step).copied().unwrap_or_default()
     }
+    fn update_mesh_proxy(&mut self, _i: usize, state: &MeshState) {
+        self.meshes.push(state.clone());
+    }
+    fn mesh_force(&mut self, _i: usize) -> MeshContact {
+        self.contacts.get(self.step).cloned().unwrap_or_default()
+    }
     fn on_synchronize(&mut self, _step: i32, _time: f64, chassis: Vec3) {
         self.chassis.push(chassis);
     }
@@ -278,8 +288,7 @@ impl Terrain for TraceTerrain {
     }
 }
 
-/// The tire node of a rig trace: the rigid mesh tire (MESH interface) or the
-/// bypass tire (BODY interface).
+/// The tire node of a rig trace: the rigid mesh tire or the bypass tire.
 #[derive(Clone, Debug)]
 pub enum ReplayTire {
     Rigid(Box<RigidMeshTire>),
@@ -391,7 +400,19 @@ pub fn rig_replay(
         .sent(TERRAIN_NODE_RANK)
         .filter(|m| m.dest == tire_rank && m.tag >= 0)
     {
-        if let Some(f) = TerrainForce::from_slice(&m.as_doubles().unwrap_or_default()) {
+        // A MESH run sends the vertex indices, then one force for each.
+        if let Some(vidx) = m.as_ints() {
+            let vforce = Vec::new();
+            terrain.contacts.push(MeshContact { vidx, vforce });
+            continue;
+        }
+        let d = m.as_doubles().unwrap_or_default();
+        if let Some(c) = terrain.contacts.last_mut() {
+            c.vforce = d
+                .chunks_exact(3)
+                .map(|v| Vec3::new(v[0], v[1], v[2]))
+                .collect();
+        } else if let Some(f) = TerrainForce::from_slice(&d) {
             terrain.forces.push(f);
         }
     }

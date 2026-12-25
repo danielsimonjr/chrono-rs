@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 2432 | 4408 | 24269 | 90.9% |
+| Entries | 2429 | 4408 | 24272 | 90.9% |
 | Rust items | 2174 | 4413 | 24522 | 91.9% |
-| JavaScript items | 2319 | 4442 | 24348 | 91.3% |
-| Tests | 2349 | 4440 | 24320 | 91.2% |
+| JavaScript items | 2316 | 4442 | 24351 | 91.3% |
+| Tests | 2346 | 4440 | 24323 | 91.2% |
 
 The audits of 1532 headers have 31109 entries.
 <!-- audits:end -->
@@ -862,6 +862,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [vehicle-cosim-rigid](tests/vehicle-cosim-rigid.csv) | 3333 × 9/10/11/12/14/16/17/21/1844/3680 | MPI traffic of the rig, rigid terrain and rigid tire nodes over 300 steps. Message order, sizes, tags, the tire geometry and conduit are computed and equal byte for byte; the rig filters, computed from the recorded carrier speed and pull, agree to 3.4e-13. With the physics of the rig node (`TestRig`) and the rigid terrain node (`RigidTerrain`), open loop and closed loop on threads and Web Workers: spindle poses within 2e-12 m, speeds within 2e-9 (the C++ BB solve leaves 3.6e-10 in the recording), terrain forces within 1.9e-11 N open loop and 1e-5 N closed loop, drawbar pull within 1e-4 N | [Rust](tests/vehicle_cosim.rs) · [Rust physics](tests/vehicle_cosim_rig.rs) · [Wasm](tests/vehicle_cosim.mjs) · [Wasm physics](tests/vehicle_cosim_rig.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-scm](tests/vehicle-cosim-scm.csv) | 3333 × 9/10/11/12/14/16/17/21/1844/3680 | The same rig on SCM terrain, with the same split between computed messages and recorded motion. With the physics of the SCM terrain node (`ScmTerrain`), open loop the 300 terrain forces within 6.4e-7 of the recorded force (the build stores the soil nodes in single precision); closed loop on threads and Web Workers the spindle stays within 1e-6 m and 1e-4 m/s | [Rust](tests/vehicle_cosim.rs) · [Rust physics](tests/vehicle_cosim_scm.rs) · [Wasm](tests/vehicle_cosim.mjs) · [Wasm physics](tests/vehicle_cosim_rig.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-bypass](tests/vehicle-cosim-bypass.csv) | 3329 × 9/10/11/12/14/16/17/18/21 | The rig on rigid terrain through the bypass tire node: the BODY conduit forwards spindle states and forces, and the tire cylinder and its rotation are computed and equal byte for byte | [Rust](tests/vehicle_cosim.rs) · [Wasm](tests/vehicle_cosim.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
+| [vehicle-cosim-mesh](tests/vehicle-cosim-mesh.csv) | 163 × 8/9/10/11/12/14/16/17/20/21/22/44/47/50/1844/3680 | The rig on rigid terrain through the rigid tire node with the MESH interface: 306 moving vertices per step to the terrain, forces on 12 to 14 of them back, reduced to the spindle | [Rust](tests/vehicle_cosim.rs) · [Wasm](tests/vehicle_cosim.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-other](tests/vehicle-cosim-other.csv) | 3334 × 9/10/11/12/13/14/16/17/21/1844/3680 | The rigid run with `ChVehicleCosimOtherNode` as rank 3: a census of four nodes, two of them TERRAIN, and the same messages | [Rust](tests/vehicle_cosim.rs) · [Wasm](tests/vehicle_cosim.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-dbp](tests/vehicle-cosim-dbp.csv) | 3234 × 4/7/10 | Imposed speeds, slip and motor functions of 54 imposed-slip rigs, actuation names, and 2000 steps of the imposed-angular-speed rig with its force ramp and filters | [Rust](tests/vehicle_cosim_dbp.rs) · [Wasm](tests/vehicle_cosim.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-viper](tests/vehicle-cosim-viper.csv) | 108 × 9/11/14/15/16/17/18/20/21 | One exchange of `ChVehicleCosimViperNode` with the rigid terrain node and four bypass tire nodes: initialization and the synchronization of step 0, every rank computed (`RoverNode`) | [Rust](tests/vehicle_cosim_rover.rs) · [Wasm](tests/vehicle_cosim_rover.mjs) | [Generator](../src/tests/rust/vehicle-cosim-rover.sh) |
