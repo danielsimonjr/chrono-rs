@@ -24563,9 +24563,16 @@ export async function createPlanarMath(source) {
     };
     return {
         ...common, rotate: scalar(9), orthogonal: unary(10),
-        jarvis(points) { return hull(points, () => wasm.planar_hull()); },
-        // ChConvexHull2D with Method GRAHAM; compiledQuirks gives the empty hull of the C++ for
-        // more than three points.
+        // ChConvexHull2D with Method JARVIS: every point on the boundary, in order, with the first
+        // repeated at the end. compiledQuirks gives the traversal of the compiled C++, which can
+        // leave out vertices when points repeat or lie on one line.
+        jarvis(points, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return hull(points, () => wasm.planar_hull(compiledQuirks));
+        },
+        // ChConvexHull2D with Method GRAHAM: the vertices counterclockwise from the leftmost,
+        // lowest point, which is repeated at the end. compiledQuirks gives the empty hull of the
+        // C++ for more than three points.
         graham(points, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
             return hull(points, () => wasm.planar_hull_graham(compiledQuirks));

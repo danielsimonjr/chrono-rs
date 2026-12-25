@@ -70,9 +70,10 @@ pub extern "C" fn planar_vector(op: u32, x: f64, y: f64, u: f64, v: f64, s: f64)
     })
 }
 
+/// ChConvexHull2D with the JARVIS method; `compiled_quirks` as in [PlanarHull::jarvis].
 #[no_mangle]
-pub extern "C" fn planar_hull() -> usize {
-    hull_of(PlanarHull::jarvis)
+pub extern "C" fn planar_hull(compiled_quirks: bool) -> usize {
+    hull_of(|points| PlanarHull::jarvis(points, compiled_quirks))
 }
 
 /// ChConvexHull2D with the GRAHAM method; `compiled_quirks` as in [PlanarHull::graham].

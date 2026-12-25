@@ -1,4 +1,4 @@
-//! ChVector2d and the Jarvis traversal from ChConvexHull.cpp.
+//! ChVector2d and the planar hulls of ChConvexHull.cpp.
 use core::convert::identity;
 use core::ops::{
     Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign,
@@ -176,7 +176,7 @@ impl DivAssign<f64> for Vec2 {
     }
 }
 
-/// Boundary reported by ChConvexHull2D's default wrapping method.
+/// Boundary reported by ChConvexHull2D.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlanarHull {
     pub points: Vec<Vec2>,
@@ -191,36 +191,130 @@ fn signed_area(a: Vec2, b: Vec2, c: Vec2) -> Option<f64> {
     area.is_finite().then_some(area)
 }
 
+/// Orientation threshold of ChConvexHull.cpp, on twice the area of a triangle.
+const EPS: f64 = 1e-10;
+
+/// Orientation 0 and InBetween of ChConvexHull.cpp: P is on the segment from A to B.
+fn on_segment(a: Vec2, p: Vec2, b: Vec2) -> Option<bool> {
+    Some(
+        signed_area(a, p, b)?.abs() < EPS
+            && (a.x.min(b.x)..=a.x.max(b.x)).contains(&p.x)
+            && (a.y.min(b.y)..=a.y.max(b.y)).contains(&p.y),
+    )
+}
+
 impl PlanarHull {
-    /// ChConvexHull2D with `Method::GRAHAM`. The C++ documents a convex hull by Graham scan, and
-    /// this gives the hull of [PlanarHull::jarvis]: the same boundary, with the order and the
-    /// collinear points of the C++ wrapping method. With `compiled_quirks` the compiled C++
-    /// result: ChConvexHull.cpp:87-89 leaves the call of ComputeGraham commented out, so more than
-    /// three points give an empty hull with zero perimeter and area; up to three points are kept
-    /// as the constructor keeps them for both methods. None as for [PlanarHull::jarvis].
+    /// ChConvexHull2D with `Method::GRAHAM`: the convex hull by a Graham scan, in Andrew's variant
+    /// that sorts by x and y. Four or more points give the vertices only, counterclockwise from the
+    /// leftmost, lowest point, which is repeated at the end as in [PlanarHull::jarvis]; repeated
+    /// points and points on an edge are left out. Collinear points give the two ends of their
+    /// line and the way back, equal points give one point. Up to three points are kept as the C++
+    /// constructor keeps them for both methods.
+    ///
+    /// With `compiled_quirks` the compiled C++ result: ChConvexHull.cpp:87-89 leaves the call of
+    /// ComputeGraham commented out, so more than three points give an empty hull with zero
+    /// perimeter and area.
+    ///
+    /// Returns None for empty or nonfinite data and for arithmetic failure.
     pub fn graham(points: &[Vec2], compiled_quirks: bool) -> Option<Self> {
-        let hull = Self::jarvis(points)?;
-        Some(if compiled_quirks && points.len() > 3 {
-            Self {
+        if points.len() <= 3 {
+            return Self::wrap(points);
+        }
+        if !points.iter().all(|p| p.is_finite()) {
+            return None;
+        }
+        if compiled_quirks {
+            return Some(Self {
                 points: Vec::new(),
                 perimeter: 0.,
                 area: 0.,
+            });
+        }
+        let mut sorted = points.to_vec();
+        // Adding zero turns -0 into 0, so that the order agrees with the equality of dedup.
+        sorted.sort_unstable_by(|a, b| {
+            let x = (a.x + 0.).total_cmp(&(b.x + 0.));
+            x.then((a.y + 0.).total_cmp(&(b.y + 0.)))
+        });
+        sorted.dedup();
+        let mut hull: Vec<Vec2> = vec![sorted[0]];
+        // The lower chain from left to right, then the upper chain back to the first point.
+        let mut scan = |chain: &mut dyn Iterator<Item = &Vec2>| -> Option<()> {
+            let start = hull.len();
+            for &p in chain {
+                while hull.len() > start {
+                    let [a, b] = [hull[hull.len() - 2], hull[hull.len() - 1]];
+                    // Negative for a left turn at b.
+                    if signed_area(a, b, p)? < 0. {
+                        break;
+                    }
+                    hull.pop();
+                }
+                hull.push(p);
             }
-        } else {
-            hull
+            Some(())
+        };
+        scan(&mut sorted.iter().skip(1))?;
+        scan(&mut sorted.iter().rev().skip(1))?;
+        let (mut perimeter, mut twice_area) = (0., 0.);
+        for w in hull.windows(2) {
+            perimeter += (w[1] - w[0]).norm();
+            // Relative to the first vertex, so that a hull far from the origin keeps its digits.
+            twice_area -= signed_area(hull[0], w[0], w[1])?;
+        }
+        (perimeter.is_finite() && twice_area.is_finite()).then_some(Self {
+            points: hull,
+            perimeter,
+            area: 0.5 * twice_area,
         })
     }
 
-    /// Return the C++ Jarvis traversal, including collinear edge points in
-    /// input order. Up to three inputs retain their order. Larger hulls
-    /// repeat the leftmost, lowest point at the end. This preserves the
-    /// order-dependent Chrono behavior on collinear inputs and its fixed
-    /// 1e-10 orientation threshold. The two-point perimeter is one length.
+    /// ChConvexHull2D with `Method::JARVIS`: every point on the boundary, counterclockwise from the
+    /// leftmost, lowest point, which is repeated at the end: the vertices of [PlanarHull::graham]
+    /// and, in order along each edge, the other points within the C++ orientation threshold (twice
+    /// the area of the triangle below 1e-10). Repeated points are given once. Up to three points
+    /// retain their order, and the two-point perimeter is one length.
     ///
-    /// Returns None for empty or nonfinite data, arithmetic failure, a
-    /// nonclosing traversal, or more than 2^24 point visits.
-    pub fn jarvis(points: &[Vec2]) -> Option<Self> {
-        const EPS: f64 = 1e-10;
+    /// With `compiled_quirks` the traversal of the compiled C++, with edge points in input order:
+    /// ChConvexHull.cpp:121-125 takes the first of several points in the same direction and not the
+    /// farthest, so the traversal can leave out vertices or close early when points repeat or lie
+    /// on one line.
+    ///
+    /// Returns None for empty or nonfinite data, arithmetic failure, a nonclosing traversal, or
+    /// more than 2^24 point visits.
+    pub fn jarvis(points: &[Vec2], compiled_quirks: bool) -> Option<Self> {
+        if compiled_quirks || points.len() <= 3 {
+            return Self::wrap(points);
+        }
+        let vertices = Self::graham(points, false)?;
+        if points.len().checked_mul(2 * vertices.points.len())? > 1 << 24 {
+            return None;
+        }
+        let mut hull = vec![vertices.points[0]];
+        for edge in vertices.points.windows(2) {
+            let (a, b) = (edge[0], edge[1]);
+            let mut between = Vec::new();
+            for &p in points {
+                if on_segment(a, p, b)? && !vertices.points.contains(&p) {
+                    between.push(((p - a).norm(), p));
+                }
+            }
+            between.sort_by(|p, q| p.0.total_cmp(&q.0));
+            for (_, p) in between {
+                if !hull.contains(&p) {
+                    hull.push(p);
+                }
+            }
+            hull.push(b);
+        }
+        Some(Self {
+            points: hull,
+            ..vertices
+        })
+    }
+
+    /// The special cases of the C++ constructor and ComputeJarvis as compiled.
+    fn wrap(points: &[Vec2]) -> Option<Self> {
         let n = points.len();
         let mut budget = 1usize << 24;
         if n == 0 || n > budget || !points.iter().all(|p| p.is_finite()) {
@@ -260,13 +354,7 @@ impl PlanarHull {
                 }
                 let b = points[next];
                 for (i, &p) in points.iter().enumerate() {
-                    if i != current
-                        && i != next
-                        && !added[i]
-                        && signed_area(a, p, b)?.abs() < EPS
-                        && (a.x.min(b.x)..=a.x.max(b.x)).contains(&p.x)
-                        && (a.y.min(b.y)..=a.y.max(b.y)).contains(&p.y)
-                    {
+                    if i != current && i != next && !added[i] && on_segment(a, p, b)? {
                         hull.push(p);
                         added[i] = true;
                     }

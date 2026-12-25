@@ -11272,13 +11272,17 @@ positive X toward Y. `plane.normalize([0, 0])` returns
 squares as in ChVector2d. Extreme magnitudes can underflow or overflow.
 Comparisons use both coordinates and a strict tolerance.
 
-`math::PlanarHull::jarvis` and `plane.jarvis(points)` return
-`{points, perimeter, area}`. Supply one or more XY pairs. Up to three
-inputs keep their order. Larger traversals repeat the starting point
-and retain collinear points in input order. On a straight line, Chrono
-can close the traversal before reaching the farthest point. Use this
-routine to reproduce its ordering. JS accepts up to 65,536 points.
-The search budget is 2²⁴ visits.
+`math::PlanarHull` is ChConvexHull2D. `plane.jarvis(points)` and
+`plane.graham(points)` return `{points, perimeter, area}`. Supply one or
+more XY pairs. Up to three inputs keep their order. Larger hulls start
+at the leftmost, lowest point, turn counterclockwise and repeat the
+starting point at the end. `jarvis` gives every point on the boundary
+and `graham` the vertices only. Both give repeated points once. The
+compiled C++ differs, and `{ compiledQuirks: true }` reproduces it: the
+JARVIS traversal can leave out vertices or close early when points
+repeat or lie on one line (ChConvexHull.cpp:121-125), and GRAHAM gives an
+empty hull for more than three points (ChConvexHull.cpp:87-89). JS
+accepts up to 65,536 points. The search budget of `jarvis` is 2²⁴ visits.
 
 For XYZ inputs use `math::Vec3` or `await createVector3Math(source)`.
 The JS methods include `min`, `max`, `cross`, `fromPolar`, `unitAngles`

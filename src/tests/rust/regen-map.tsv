@@ -741,6 +741,7 @@ pjacobi-rigid.csv	pjacobi-rigid		cpp.csv
 pjacobi-stack.csv	pjacobi-stack		cpp.csv
 pjacobi.csv	pjacobi		cpp.csv
 planar-hull.csv	core-planar		planar-hull.csv
+planar-hull-methods.csv	core-planar		planar-hull-methods.csv
 precice-adapter.csv	precice-adapter		precice-adapter.csv
 precice-output.csv	precice-output		precice-output.csv
 precice-mbs.csv	precice-mbs		precice-mbs.csv
