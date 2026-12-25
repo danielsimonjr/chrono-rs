@@ -106,21 +106,26 @@ pub(crate) fn apply_custom_loads(loads: &[SystemLoad], bodies: &mut [Body]) -> O
     Some(())
 }
 
-/// Add the blocks `M + dt R + dt² K` and the momentum `M w0` of the custom loads with Jacobians to `stiffness`.
+/// Add the blocks `M + dt R + dt² K`, updated at the bodies `at`, and the momentum `M w0` at the velocities of `bodies`
+/// of the custom loads with Jacobians to `stiffness`.
 pub(crate) fn add_custom_load_terms(
     loads: &[SystemLoad],
+    at: &[Body],
     bodies: &[Body],
     dt: f64,
     stiffness: &mut Stiffness,
 ) -> Option<()> {
     for entry in loads {
-        let load = entry.updated(bodies)?;
+        let load = entry.updated(at)?;
         if load.jacobians().is_none() {
             continue;
         }
         let n = load.num_coords_vel_level();
         let block = load.load_krm(dt * dt, dt, 1.)?;
-        let w = load.state_block_w();
+        let mut w = Vec::with_capacity(n);
+        for (k, &id) in entry.bodies.iter().enumerate() {
+            w.extend(BodyLoadable::from_body(bodies.get(id)?, 6 * k)?.loadable_state_block_w());
+        }
         let mut momentum = vec![0.; n];
         load.load_residual_mv(&mut momentum, &w, 1.)?;
         let mut terms = ImplicitTerms {

@@ -120,6 +120,8 @@ pub use custom::{
     BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadJacobians,
     LoadModel, PairSpringLoad, LOAD_FD_DELTA, MAX_LOADABLES,
 };
+mod held;
+pub(crate) use held::HeldLoads;
 mod link;
 mod node;
 pub use link::LinkLoad;

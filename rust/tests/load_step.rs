@@ -416,6 +416,83 @@ fn a_custom_load_marks_the_system_out_of_date() {
     assert_eq!(velocity(true), DT);
 }
 
+/// CompiledQuirks::cached_loads: the free run of 40 steps, without a restart or a given acceleration, follows the compiled one.
+/// The errors of the steps add up to at most twice the bound of one step (measured 1.4e-7, 1.5e-13 and 2.5e-7).
+#[test]
+fn cached_loads_follow_the_compiled_system_in_a_free_run() {
+    let run = |variant: usize, cached: bool| {
+        let rows: Vec<_> = rows()
+            .into_iter()
+            .filter(|r| r[0] == variant as f64)
+            .collect();
+        let mut world = scene(variant, &rows[0]);
+        world.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+            cached_loads: cached,
+            ..Default::default()
+        });
+        let mut worst: f64 = 0.;
+        for after in &rows[1..] {
+            world.step(DT).unwrap();
+            for k in 0..2 {
+                let got = state(&world.bodies()[k]);
+                for (g, w) in got.iter().zip(&after[3 + 19 * k..22 + 19 * k]) {
+                    worst = worst.max((g - w).abs() / w.abs().max(1.));
+                }
+            }
+        }
+        worst
+    };
+    for (variant, tolerance) in TOLERANCE.into_iter().enumerate() {
+        let worst = run(variant, true);
+        eprintln!("free run {variant}: largest error {worst:e}");
+        assert!(
+            worst <= 2. * tolerance,
+            "variant {variant}: largest error {worst:e}"
+        );
+    }
+    // The inertial stiffness at the accelerations of the start of the step, the default, gives another motion.
+    assert!(run(1, false) > 1e-6);
+}
+
+/// The analytic case of CompiledQuirks::cached_loads: a force of 1 N on 2 kg changed to 4 N after the first step gives the
+/// speeds 0.5 dt (1 + 4 + 4) by default and 0.5 dt (1 + 1 + 4) with the quirk; ForceUpdate or a new item renews the loads.
+#[test]
+fn a_changed_load_acts_one_step_late_with_cached_loads() {
+    let speed = |cached: bool, renew: fn(&mut System)| {
+        let mut world = System::new(Vec3::ZERO);
+        world.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+            cached_loads: cached,
+            ..Default::default()
+        });
+        let body = world.add_body(Body::new(2., Vec3::ZERO).unwrap());
+        let id = world
+            .add_load(chrono_rs::loads::BodyLoad {
+                body,
+                vector: Vec3::X,
+                local: false,
+                point: Some(Vec3::ZERO),
+                point_local: true,
+                reaction: None,
+                modulation: chrono_rs::loads::Modulation::Constant(1.),
+                compiled_frame: None,
+            })
+            .unwrap();
+        world.step(0.5).unwrap();
+        world.set_body_load_force(id, Vec3::X * 4., false).unwrap();
+        renew(&mut world);
+        world.step(0.5).unwrap();
+        world.step(0.5).unwrap();
+        world.bodies()[body].velocity.x
+    };
+    let add = |w: &mut System| {
+        w.add_body(Body::new(1., Vec3::X * 5.).unwrap());
+    };
+    assert_eq!(speed(false, |_| {}), 2.25);
+    assert_eq!(speed(true, |_| {}), 1.5);
+    assert_eq!(speed(true, System::force_update), 2.25);
+    assert_eq!(speed(true, add), 2.25);
+}
+
 #[test]
 fn a_system_holds_max_system_loads() {
     let mut world = System::new(Vec3::ZERO);

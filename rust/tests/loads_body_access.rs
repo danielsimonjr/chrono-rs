@@ -535,6 +535,62 @@ fn rejected_setters_leave_the_loads_and_bushings_unchanged() {
     assert_eq!((load.vector, load.local), (Vec3::Y, false));
 }
 
+/// CompiledQuirks::cached_loads: a free run of the 20 steps with each setter called before the step, where the generator
+/// calls it, follows the compiled bodies. Without the quirk the setters act one step early. The errors of
+/// the steps add up to at most twice the bound of one step (measured 3.1e-7).
+#[test]
+fn cached_loads_take_the_setters_where_the_compiled_system_does() {
+    let rows = rows();
+    let run = |cached: bool| {
+        let mut s = scene(&rows);
+        let [l0, _, l2] = s.loads;
+        s.world
+            .set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+                cached_loads: cached,
+                ..Default::default()
+            });
+        let mut worst: f64 = 0.;
+        for row in rows.iter().filter(|r| r[0] == 1. && r[1] > 0.) {
+            let w = &mut s.world;
+            match row[1] as usize {
+                5 => w.set_body_load_force(l0, Vec3::new(-0.5, 1., 2.), false),
+                6 => w.set_body_load_torque(l2, Vec3::new(0., 0.4, 0.1), true),
+                8 => w.set_body_load_application_point(l0, Vec3::new(0.05, -0.1, 0.2), false),
+                9 => w.set_bushing_application_frames(
+                    s.bushings[0],
+                    Frame::new(Vec3::new(0.2, 0.1, 0.), Quat::from_axis_angle(Vec3::Z, 0.1)),
+                    Frame::new(
+                        Vec3::new(-0.3, -0.2, 0.1),
+                        Quat::from_axis_angle(Vec3::X, -0.1),
+                    ),
+                ),
+                _ => Some(()),
+            }
+            .unwrap();
+            w.step(DT).unwrap();
+            for (k, id) in [0usize, 2].into_iter().enumerate() {
+                let b = &w.bodies()[id];
+                let q = b.orientation;
+                let got = [
+                    xyz(b.position).as_slice(),
+                    &[q.w, q.x, q.y, q.z],
+                    &xyz(b.velocity),
+                    &xyz(b.angular_velocity),
+                ]
+                .concat();
+                for (g, c) in got.iter().zip(&row[15 + 13 * k..28 + 13 * k]) {
+                    worst = worst.max((g - c).abs() / c.abs().max(1.));
+                }
+            }
+        }
+        worst
+    };
+    let worst = run(true);
+    eprintln!("free run: largest error {worst:e}");
+    assert!(worst <= 2. * STEPPED, "{worst:e}");
+    assert!(run(false) > 1e-2);
+}
+
 /// The port applies a setter in the next step; the compiled class applies it one step later (see the replay).
 #[test]
 fn setters_act_in_the_next_step() {

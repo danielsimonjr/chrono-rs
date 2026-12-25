@@ -102,6 +102,36 @@ for (let variant = 0; variant < 3; variant++) {
 }
 console.log(`load-step: ${table.length} rows, largest error ${worst.map(x => x.toExponential(2)).join(", ")}`);
 
+// cachedLoads: the loads of the last update, so that a free run follows the compiled one and a setter acts a step late.
+for (let variant = 0; variant < 3; variant++) {
+    const rows = table.filter(r => r[0] === variant);
+    const { w, bodies } = await scene(variant, rows[0]);
+    w.setCompiledQuirks({ cachedLoads: true });
+    for (const after of rows.slice(1)) {
+        w.step(DT);
+        for (const [k, b] of bodies.entries()) {
+            const s = w.state(b);
+            [...s.position, ...s.orientation, ...s.velocity, ...s.angularVelocity].forEach((g, i) => {
+                const e = after[3 + 19 * k + i];
+                assert.ok(Math.abs(g - e) <= 2 * TOLERANCE[variant] * Math.max(1, Math.abs(e)), `${variant} ${after[1]} ${i}`);
+            });
+        }
+    }
+}
+for (const [cachedLoads, renew, speed] of [[false, false, 2.25], [true, false, 1.5], [true, true, 2.25]]) {
+    const w = await createSystem(module, [0, 0, 0]);
+    w.setCompiledQuirks({ cachedLoads });
+    const body = w.addBody({ mass: 2 });
+    const load = w.addLoad(body, { force: [1, 0, 0] });
+    w.step(0.5);
+    w.setLoadForce(load, [4, 0, 0]);
+    if (renew) w.forceUpdate();
+    w.step(0.5);
+    w.step(0.5);
+    assert.equal(w.state(body).velocity[0], speed);
+    assert.throws(() => w.setCompiledQuirks({ cachedLoads: 1 }), RangeError);
+}
+
 // The raw exports: each malformed record is refused with the world unchanged, a system takes MAX_SYSTEM_LOADS (4096)
 // loads and no more, repeated queries keep the memory, and the steps without the blocks of a stiff load refuse it.
 {
