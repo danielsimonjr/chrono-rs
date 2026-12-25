@@ -11,7 +11,7 @@
 //!
 //! The contacts of the shoes with the wheels, the sprockets and the ground are
 //! those that the caller gives to [System::set_custom_contacts] for each step:
-//! the bodies of [TrackAssembly](crate::driveline::track::TrackAssembly) carry
+//! the bodies of [TrackAssembly] carry
 //! no collision shapes. Units are SI.
 use super::tracked_model::{InstalledTracked, TrackedModel, TrackedModelError};
 use crate::{
