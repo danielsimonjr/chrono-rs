@@ -11,7 +11,7 @@ use chrono_rs::{
     math::Vec3,
     rays::{Background, ColorCamera, ColorPixel, Lighting, Scene, Shot},
 };
-use studio::{camera, studios, Studio};
+use studio::{camera, studios, studios_of, Studio};
 use table::turned;
 
 // The bound of rust/tests/optix_camera.rs: the rounding of N·H in the highlight of
@@ -30,9 +30,13 @@ fn values(q: &ColorPixel) -> [f64; 10] {
 fn colors_match_the_cpu() {
     let Some(gpu) = common::gpu() else { return };
     let (mut pixels, mut edges, mut failed) = (0, 0, 0);
-    for (i, Studio { world, lighting }) in studios().iter().enumerate() {
+    // The GPU has the integrators that the shaders dispatch.
+    let mut worlds = studios();
+    worlds.extend(studios_of(include_str!("../../tests/optix-volume.csv")));
+    for (i, Studio { world, lighting }) in worlds.iter().enumerate() {
         let tracer = Tracer::new(&gpu, &world.scene).unwrap();
-        for (j, run) in world.runs.iter().enumerate() {
+        let dispatched = |run: &&table::Run| matches!(run.parameters[7] as u32, 0 | 5);
+        for (j, run) in world.runs.iter().filter(dispatched).enumerate() {
             let camera = camera(run, 2);
             let seed = run.parameters[10] as u32;
             let images: Vec<Vec<_>> = (turned(&run.shot, TURN).iter())

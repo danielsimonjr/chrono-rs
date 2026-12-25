@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-ChNVDBShape	36	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes
-GetBoxGeometry()	43	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes
-ArchiveOut()	46	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes
-ArchiveIn()	49	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes
-ChNVDBVolume	59	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes
-SetupBody()	70	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes	missing — no NanoVDB volume shape for rendering SPH particle volumes
+ChNVDBShape	36	rust/src/sensor/volume.rs VolumeShape	createSensorManager volumeShape	rust/tests/sensor_scene.rs + rust/tests/sensor_scene.mjs — The flags and the box of the compiled shape.
+GetBoxGeometry()	43	rust/src/sensor/volume.rs VolumeShape::geometry	createSensorManager volume().shape.lengths	rust/tests/sensor_scene.rs + rust/tests/sensor_scene.mjs — The side lengths that the compiled body gives its shape.
+ArchiveOut()	46	rust/src/sensor/volume.rs VolumeShape::to_archive	createSensorManager volumeShape().archive	rust/tests/sensor_scene.rs + rust/tests/sensor_scene.mjs — Field for field the compiled JSON. The shape of a volume has no material.
+ArchiveIn()	49	rust/src/sensor/volume.rs VolumeShape::from_archive	createSensorManager volumeShape	rust/tests/sensor_scene.rs + rust/tests/sensor_scene.mjs — Reads the compiled JSON; unknown fields and materials are refused.
+ChNVDBVolume	59	rust/src/sensor/volume.rs Volume::new	createSensorManager volume	rust/tests/sensor_scene.rs + rust/tests/sensor_scene.mjs — Mass and inertia of the compiled body, with and without its shape.
+SetupBody()	70	rust/src/sensor/volume.rs Volume::new	createSensorManager volume	rust/tests/sensor_scene.rs + rust/tests/sensor_scene.mjs — Mass and inertia of the compiled body, with and without its shape.

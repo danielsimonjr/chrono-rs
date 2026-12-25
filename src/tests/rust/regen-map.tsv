@@ -79,6 +79,7 @@ bullet-settings.csv	bullet-settings		bullet-settings.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
 camera-intrinsics.csv	camera-intrinsics		camera-intrinsics.csv
 metal-despeckle.csv	metal-despeckle		metal-despeckle.csv
+metal-post.csv	metal-post		metal-post.csv
 cascade-inertia.csv	cascade-step	?	-
 cascade-lookup.csv	cascade-lookup	?	-
 cascade-mass.csv	cascade-mass	?	-
@@ -110,7 +111,10 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
+optix-epsilon.csv	optix-camera		optix-epsilon.csv (LD_LIBRARY_PATH=BUILD/lib)
 optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
+optix-phase.csv	optix-camera		optix-phase.csv (LD_LIBRARY_PATH=BUILD/lib)
+optix-volume.csv	optix-camera		optix-volume.csv (LD_LIBRARY_PATH=BUILD/lib)
 particle-factory.csv	particle-factory		cpp.csv
 phys-camera.csv	phys-camera		phys-camera.csv
 driveline-locks.csv	driveline-locks		locks.csv
@@ -197,6 +201,8 @@ core-inactive-load.csv	core-inactive-load		cpp.csv
 core-sleeping-order.csv	core-sleeping-order		core-sleeping-order.csv
 core-nsc-restitution.csv	core-nsc-restitution		core-nsc-restitution.csv
 core-feeder.csv	core-feeder		core-feeder.csv
+core-contactable.csv	core-contactable		core-contactable.csv
+core-contact-objects.csv	core-contact-objects		core-contact-objects.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
 core-body-motion.csv	core-body-motion		core-body-motion.csv
@@ -550,6 +556,13 @@ external-dynamics.csv	external-dynamics		cpp.csv
 particle-cloud.csv	particle-cloud		cpp.csv
 conveyor.csv	conveyor		cpp.csv
 load-hooks.csv	load-hooks		cpp.csv
+core-loaders.csv	core-loaders		cpp.csv
+core-node-loads.csv	core-node-loads		cpp.csv
+core-load-modulation.csv	core-load-modulation		cpp.csv
+core-contact-archives.txt	core-contact-archives		core-contact-archives.txt
+core-cluster-archives.txt	core-cluster-archives		core-cluster-archives.txt
+core-body-mesh.csv	core-body-mesh		cpp.csv
+core-hydrodynamics.csv	core-hydrodynamics		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
 hydraulic-qr.csv	hydraulic-qr		cpp.csv
 hydraulic-rack.csv	hydraulic-rack		cpp.csv
@@ -855,7 +868,9 @@ scalar-compliance.csv	nsc-compliance	- --scalar	contacts.csv without the rows wh
 scalar-mixed.csv	nsc-mixed	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 gps-utils.csv	gps-utils		gps-utils.csv
 sensor-access.csv	sensor-graph		access.csv
+sensor-cuda.csv	sensor-cuda		cpp.csv
 sensor-dynamics.csv	sensor-dynamics		cpp.csv
+sensor-defaults.csv	sensor-graph		defaults.csv
 sensor-graph.csv	sensor-graph		cpp.csv
 fsi-sph-render.csv	fsi-sph-render		cpp.csv
 sensor-image-compare.csv	sensor-image-compare		cpp.csv
@@ -865,7 +880,11 @@ sensor-kdtree.csv	sensor-kdtree		cpp.csv
 sensor-manager.csv	sensor-manager		cpp.csv
 sensor-names.csv	sensor-graph		names.csv
 sensor-settings.csv	sensor-graph		settings.csv
+sensor-nvdb-shape.txt	sensor-scene		nvdb-shape.txt
+sensor-save-paths.csv	sensor-save		paths.csv
 sensor-save.csv	sensor-save		cpp.csv
+sensor-scene.csv	sensor-scene		scene.csv
+sensor-window.csv	sensor-graph		window.csv
 sequence-edit.csv	sequence-edit		cpp.csv
 sequence-fillet.csv	sequence-edit		fillet.csv
 sequence-motion.csv	sequence-motion		cpp.csv
