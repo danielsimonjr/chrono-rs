@@ -51,13 +51,9 @@ fn check(name: &str, geometry: AnyGeometry) {
     let shape = Shape::from_geometry(&geometry).unwrap();
     let expected = row(name);
     assert_eq!(sizes(&shape.geometry().unwrap()), expected[6..], "{name}");
-    // Shape::bounding_box has no box for zero sizes, where C++ gives a box of zeros.
-    if let Some(b) = shape.bounding_box() {
-        let out = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z];
-        assert_eq!(out, expected[..6], "{name}");
-    } else {
-        assert!(name.starts_with("default-") && expected[..6].iter().all(|&v| v == 0.));
-    }
+    let b = shape.bounding_box().unwrap();
+    let out = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z];
+    assert_eq!(out, expected[..6], "{name}");
 }
 
 #[test]

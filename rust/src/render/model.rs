@@ -274,38 +274,14 @@ impl Shape {
         }
     }
 
-    /// GetBoundingBox in the frame of the shape, from the geometry of
-    /// `chrono/geometry`. None for a zero or invalid size, which the
-    /// geometry refuses (C++ gives the degenerate box there).
+    /// GetBoundingBox in the frame of the shape: that of [Self::geometry], a box of zeros for
+    /// zero sizes. None for a negative or non-finite size, which the geometry refuses.
     pub fn bounding_box(&self) -> Option<Aabb> {
-        use crate::geometry::{
-            Capsule, Cone, Cuboid, Cylinder, Ellipsoid, RoundedBox, RoundedCylinder, Sphere,
-        };
-        Some(match *self {
-            Self::Box(l) | Self::Die(l) => Cuboid::new(l)?.bounds(),
-            Self::Sphere(r) => Sphere::new(r)?.bounds(),
-            Self::Ellipsoid(a) => Ellipsoid::new(a * 2.)?.properties().bounds,
-            Self::Cylinder { radius, height } => {
-                Cylinder::new(radius, height)?.bounds(Frame::IDENTITY)
-            }
-            Self::Capsule { radius, height } => {
-                Capsule::new(radius, height)?.bounds(Frame::IDENTITY)
-            }
-            Self::Cone { radius, height } => Cone::new(radius, height)?.properties().bounds,
-            Self::RoundedBox { lengths, radius } => {
-                RoundedBox::new(lengths, radius)?.properties().bounds
-            }
-            Self::RoundedCylinder {
-                radius,
-                height,
-                rim,
-            } => {
-                RoundedCylinder::new(radius, height, rim)?
-                    .properties()
-                    .bounds
-            }
-            Self::Barrel(b) => b.bounding_box(),
-        })
+        match *self {
+            Self::Barrel(b) => Some(b.bounding_box()),
+            Self::Die(l) => Self::Box(l).bounding_box(),
+            _ => self.geometry().map(|g| g.bounding_box()),
+        }
     }
 }
 

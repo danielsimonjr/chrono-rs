@@ -2,7 +2,7 @@
 //! `chrono/assets`, and the once-per-pair report of an unsupported shape.
 use super::geometry::{DATA, INPUT};
 use crate::{
-    geometry::{Aabb, AnyGeometry},
+    geometry::AnyGeometry,
     math::Vec3,
     render::{
         model::{report_unsupported, Shape, SHAPE_TYPES},
@@ -71,7 +71,7 @@ pub extern "C" fn visual_shape_query(kind: u32, a: f64, b: f64, c: f64, d: f64, 
     if ![a, b, c, d, e].iter().all(|x| x.is_finite()) {
         return 0;
     }
-    shape(kind, a, b, c, d, e).map_or(0, |s| query(s, false))
+    shape(kind, a, b, c, d, e).map_or(0, query)
 }
 
 /// The value of a geometry, or None for the default constructor.
@@ -154,7 +154,7 @@ pub extern "C" fn visual_shape_from_geometry(
     let Some(sizes) = s.geometry().map(|g| geometry_sizes(&g)) else {
         return 0;
     };
-    let n = query(s, true);
+    let n = query(s);
     DATA.with_borrow_mut(|out| out.extend(sizes));
     if n == 0 {
         0
@@ -163,15 +163,9 @@ pub extern "C" fn visual_shape_from_geometry(
     }
 }
 
-/// The 27 values of `visual_shape_query`; with `zero_box`, a shape of zero sizes gets the box
-/// of zeros that C++ gives it, else 0 is returned for it.
-fn query(s: Shape, zero_box: bool) -> usize {
-    let zero = Vec3::new(0., 0., 0.);
-    let fallback = zero_box.then_some(Aabb {
-        min: zero,
-        max: zero,
-    });
-    let Some(bounds) = s.bounding_box().or(fallback) else {
+/// The 27 values of `visual_shape_query`, or 0 for sizes that the geometry refuses.
+fn query(s: Shape) -> usize {
+    let Some(bounds) = s.bounding_box() else {
         return 0;
     };
     let nan3 = [f64::NAN; 3];

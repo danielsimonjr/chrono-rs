@@ -45,7 +45,12 @@ const report = [f.reportUnsupported("SURFACE", "VSG"), f.reportUnsupported("SURF
     f.reportUnsupported("SURFACE", "Irrlicht")].map(Number).map(String);
 assert.deepEqual(rows[shapes.length + 18], ["3", ...report]);
 // Rejections: sizes the geometry refuses, a missing getter, names and limits.
-assert.throws(() => f.sphere(0), RangeError);
+// A shape of zero sizes has a box of zeros, as in C++ (assets-shape-geometry.txt).
+for (const zero of [f.box(0, 0, 0), f.sphere(0), f.cone(0, 0)]) {
+    const { min, max } = zero.getBoundingBox();
+    assert.ok([...min, ...max].every(x => x === 0));
+}
+assert.throws(() => f.sphere(-1), RangeError);
 assert.throws(() => f.cylinder(-1, 1), RangeError);
 assert.throws(() => f.box(1, NaN, 1), RangeError);
 assert.equal(f.sphere(1).getLengths, undefined);
