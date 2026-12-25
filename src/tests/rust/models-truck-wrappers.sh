@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash models-truck-wrappers.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
+# Usage: bash models-truck-wrappers.sh BUILD OUT [crash] (shared Chrono_core and Chrono_vehicle)
 # The truck wrapper classes uaz::UAZBUS, uaz::UAZBUS_SAE, fmtv::LMTV, mrole::mrole_Full and mrole::mrole_Reduced of
 # chrono_models/vehicle, compiled here. Writes into OUT (headerless CSV, 17 significant digits):
 #  - defaults.csv: the members of a wrapper as its constructor sets them: wrapper, contact method, chassis collision
@@ -12,7 +12,8 @@
 #    steering mechanisms, the tire mass [kg] and GetMaxTireSpeed [m/s] (0 where the wrapper has none). A type that
 #    leaves the wheels of a wrapper without tires is left out: Initialize then calls a null tire. mrole_Reduced has no rows: mrole::Initialize
 #    puts tires on the axles 2 and 3 (mrole.cpp:158, 202, 228, 254), which mrole_VehicleReduced does not have, and
-#    crashes for every tire type.
+#    crashes for every tire type (mrole_VehicleReduced.cpp:75 makes two axles). With the argument crash the program
+#    only calls Initialize of mrole_Reduced with TMeasy tires, writes no table and ends with signal 11 (exit code 139).
 #  - run.csv, states.csv: mrole_Reduced with TMeasy tires at (0, 0, 0.64) on a flat RigidTerrain patch (friction 0.9f).
 #    The steps of mrole::Initialize are taken here one by one with tires on the two axles that the vehicle has: the
 #    vehicle of CreateVehicle, mrole_EngineShafts with mrole_AutomaticTransmissionShafts, four mrole_TMeasyTire. The
@@ -362,6 +363,14 @@ static void run(FILE* f, FILE* g, int option, int steps) {
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
     const std::string out = argv[2];
+    if (argc > 3 && std::string(argv[3]) == "crash") {
+        mrole::mrole_Reduced model;
+        model.SetTireType(TireModelType::TMEASY);
+        std::fprintf(stderr, "mrole_Reduced::Initialize\n");
+        model.Initialize();
+        std::fprintf(stderr, "mrole_Reduced::Initialize returned\n");
+        return 0;
+    }
     auto open = [&](const char* name) { return std::fopen((out + "/" + name).c_str(), "w"); };
     FILE* f = open("defaults.csv");
     defaults<uaz::UAZBUS>(f, "UAZBUS");
@@ -393,4 +402,4 @@ find "$models/uaz" "$models/mtv" "$models/mrole" "$tmp/main.cpp" -name '*.cpp' -
     xargs -0 -P "$(nproc)" -I{} sh -c 'source=$1; objects=$2; shift 2
         exec "$@" -c "$source" -o "$objects/$(basename "$source" .cpp).o"' sh {} "$tmp" "${CXX:-$compiler}" "${flags[@]}"
 "${CXX:-$compiler}" "$tmp"/*.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
-"$tmp/run" "$root" "$out" > /dev/null
+"$tmp/run" "$root" "$out" ${3:+"$3"} > /dev/null
