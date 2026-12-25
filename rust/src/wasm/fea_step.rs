@@ -1165,13 +1165,18 @@ pub extern "C" fn fea_step_add_mesh_surface(node_set: bool) -> i32 {
         if !node_set && !nodes.is_empty() {
             return Err(Error::InvalidInput);
         }
-        let face = |f: &[usize]| match *f {
+        let face = |f: &[usize; 3]| match *f {
             [0, element, face] => Ok(MeshFace::Tetrahedron { element, face }),
             [1, element, face] => Ok(MeshFace::Hexahedron { element, face }),
             [2, element, 0] => Ok(MeshFace::Shell { element }),
             _ => Err(Error::InvalidInput),
         };
-        let faces: Vec<MeshFace> = faces.chunks_exact(3).map(face).collect::<Result<_, _>>()?;
+        let faces: Vec<MeshFace> = faces
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(face)
+            .collect::<Result<_, _>>()?;
         mesh.add_mesh_surface(&faces, node_set.then_some(nodes))
     }))
 }

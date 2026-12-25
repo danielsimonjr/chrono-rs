@@ -100,7 +100,7 @@ fn state_functions_match_chrono() {
     let slots = mesh.add_accumulators().unwrap();
     let indices: Vec<f64> = slots.iter().map(|i| i.unwrap() as f64).collect();
     check(25., &indices[1..]);
-    for node in 1..mesh.node_count() {
+    for (node, slot) in slots.iter().enumerate().skip(1) {
         let i = (node - 1) as f64;
         let turns = mesh.node(node).unwrap().0.len() == 7;
         let torque = if turns {
@@ -109,8 +109,7 @@ fn state_functions_match_chrono() {
             [0.; 3]
         };
         let force = [i.sin(), i.cos(), 0.1 * i];
-        mesh.accumulate(node, slots[node].unwrap(), force, torque)
-            .unwrap();
+        mesh.accumulate(node, slot.unwrap(), force, torque).unwrap();
     }
     check(26., &mesh.residual_forces().unwrap());
     mesh.empty_accumulators(&slots).unwrap();
