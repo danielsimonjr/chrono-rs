@@ -230,7 +230,7 @@ impl System {
     }
 
     /// Give each hit of the step its composite material when the system has hooks, and put the contacts with rolling
-    /// rows last, as the two lists of ChContactContainerNSC do.
+    /// rows last with or without hooks, as the two lists of ChContactContainerNSC do.
     pub(super) fn compose_contacts(&mut self) -> Result<(), Error> {
         self.contact_hooks.composites.clear();
         if self.contact_method() == Some(ContactMethod::Smc) {
@@ -240,6 +240,11 @@ impl System {
         let hooks = &self.contact_hooks;
         let own = hooks.materials.iter().any(Option::is_some);
         if (hooks.callback.is_none() && !own) || self.contact_method().is_none() {
+            if self.nsc.is_some() && !self.custom_hits.is_empty() {
+                // Detection has sorted its own contacts; the custom ones follow them.
+                let bodies = &self.next;
+                self.hits.sort_by_key(|hit| contact::resisted(bodies, hit));
+            }
             return Ok(());
         }
         // The custom contacts are the last ones, without those that the step dropped.
