@@ -8857,11 +8857,11 @@ export async function solveApgd(source, inverseMass, freeVelocity, rows, options
 // Solve a square sparse system from zero-based [row, column, value] entries.
 // absoluteTolerance is SetAbsRes of SphLinearSolver: the solve also stops once ||b - A x|| is at most it (0: off).
 export async function solveSparse(source, { entries, rhs, initial, method = "gmres", tolerance = 1e-10,
-    absoluteTolerance = 0, maxIterations = 1000, restart = 30, precondition = true } = {}) {
+    absoluteTolerance = 0, maxIterations = 1000, restart = 30, precondition = true, verbose = false } = {}) {
     const solver = ["gmres", "bicgstab"].indexOf(method);
     const n = rhs?.length;
     const guess = initial !== undefined;
-    check(solver >= 0 && Number.isFinite(tolerance) && tolerance > 0 && typeof precondition === "boolean");
+    check(solver >= 0 && Number.isFinite(tolerance) && tolerance > 0 && typeof precondition === "boolean" && typeof verbose === "boolean");
     check(Number.isFinite(absoluteTolerance) && absoluteTolerance >= 0);
     check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
     check(Number.isInteger(restart) && restart >= 0 && restart <= 256);
@@ -8873,7 +8873,9 @@ export async function solveSparse(source, { entries, rhs, initial, method = "gmr
     check(count === n + 3);
     const result = geometryResult(wasm, count);
     // residual is the absolute ||b - A x|| (LinearSolver::GetResidual of Chrono::FSI), relativeResidual that over ||b||.
-    return { x: result.subarray(2, n + 2), iterations: result[0], relativeResidual: result[1], residual: result[n + 2] };
+    // With verbose (SetVerbose of the solvers of Chrono::FSI) log is the line that they print for the last iteration.
+    const values = { x: result.slice(2, n + 2), iterations: result[0], relativeResidual: result[1], residual: result[n + 2] };
+    return verbose ? { ...values, log: readText(wasm, wasm.sparse_solve_report()) } : values;
 }
 
 // Each instance retains its own LU factorization for repeated right-hand sides.

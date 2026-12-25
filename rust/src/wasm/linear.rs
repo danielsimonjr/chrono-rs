@@ -5,7 +5,8 @@
 use super::geometry::{DATA, INPUT};
 use crate::harmonic;
 use crate::linear::{
-    ComplexLu, CsrMatrix, KrylovMethod, KrylovOptions, LinearError, SparseLu, SparseQr,
+    ComplexLu, CsrMatrix, KrylovMethod, KrylovOptions, KrylovSolution, LinearError, SparseLu,
+    SparseQr,
 };
 use std::cell::RefCell;
 
@@ -103,6 +104,25 @@ fn solve(
         out.push(result.residual);
         Ok(out.len() as i32)
     })
+}
+
+/// `KrylovSolution::verbose_line` of the result that the last [sparse_solve] left in the result block, in the
+/// byte buffer. Returns the length, or -1 without a result.
+#[no_mangle]
+pub extern "C" fn sparse_solve_report() -> i32 {
+    DATA.with_borrow(|d| match (d.first(), d.last()) {
+        (Some(&n), Some(&residual)) if d.len() > 3 && n >= 0. && residual.is_finite() => {
+            let last = KrylovSolution {
+                x: Vec::new(),
+                iterations: n as usize,
+                relative_residual: d[1],
+                residual,
+            };
+            Some(last.verbose_line())
+        }
+        _ => None,
+    })
+    .map_or(-1, super::mesh_io::text)
 }
 
 /// Read triplets, RHS and optional initial guess. Return iterations, relative
