@@ -121,7 +121,7 @@ pub struct Element {
 }
 
 /// Moments and products (Ixy, Ixz, Iyz) of a centroidal inertia in kg·m².
-fn moments_and_products(part: &Object) -> Option<(Vec3, Vec3)> {
+pub(in crate::axle) fn moments_and_products(part: &Object) -> Option<(Vec3, Vec3)> {
     if part.contains("Inertia") {
         if part.contains("Products of Inertia") || part.contains("Moments of Inertia") {
             return None;
@@ -146,7 +146,7 @@ fn valid_body(mass: f64, com: Vec3, inertia: Vec3, radius: f64) -> bool {
 }
 
 /// Positive moments and a positive definite tensor.
-fn valid_tensor(moments: Vec3, products: Vec3) -> bool {
+pub(in crate::axle) fn valid_tensor(moments: Vec3, products: Vec3) -> bool {
     products.is_finite()
         && (products == Vec3::ZERO
             || crate::dense::Cholesky::new(tensor(moments, products).as_flattened()).is_ok())

@@ -347,8 +347,8 @@ impl SuspensionSpec {
                         let p = upright(name, body);
                         t.parts.push(if *com { with_com(p, body.com) } else { p });
                     }
-                    t.tierod(None);
-                    t.bushing("getTierodBushingData", None);
+                    t.tierod(s.tierod_body.as_ref());
+                    t.bushing("getTierodBushingData", s.tierod_bushing);
                     for (name, rest, functor) in [
                         ("ShockAH", "getShockAHRestLength", "getShockAHForceCallback"),
                         ("ShockLB", "getShockLBRestLength", "getShockLBForceCallback"),
@@ -440,14 +440,14 @@ impl SuspensionSpec {
                     s.lower.inertia,
                     Some(s.lower.radius),
                 ));
-                for name in [
-                    "getArmChassisBushingData",
-                    "getArmUpperBushingData",
-                    "getArmLowerBushingData",
-                    "getChassisUpperBushingData",
-                    "getChassisLowerBushingData",
+                for (name, data) in [
+                    ("getArmChassisBushingData", s.arm.chassis_bushing),
+                    ("getArmUpperBushingData", s.upper.arm_bushing),
+                    ("getArmLowerBushingData", s.lower.arm_bushing),
+                    ("getChassisUpperBushingData", s.upper.chassis_bushing),
+                    ("getChassisLowerBushingData", s.lower.chassis_bushing),
                 ] {
-                    t.bushing(name, None);
+                    t.bushing(name, data);
                 }
                 t
             }
@@ -466,19 +466,17 @@ impl SuspensionSpec {
                 t.number("getShockRestLength", s.shock.law.rest_length);
                 t.values
                     .push(("getShockForceFunctor", Getter::Force(s.shock.law.clone())));
-                // The reader refuses products of inertia, so the product getters report zero.
-                let zero = Some(Vec3::ZERO);
                 t.parts.push(Part {
-                    products: zero,
+                    products: Some(s.arm.products),
                     ..part("CA", s.arm.mass, s.arm.inertia, Some(s.arm.radius))
                 });
                 t.parts.push(Part {
-                    products: zero,
+                    products: Some(s.upright_products),
                     ..upright("Upright", &s.upright)
                 });
-                t.tierod(None);
-                t.bushing("getCABushingData", None);
-                t.bushing("getTierodBushingData", None);
+                t.tierod(s.tierod_body.as_ref());
+                t.bushing("getCABushingData", s.arm.bushing);
+                t.bushing("getTierodBushingData", s.tierod_bushing);
                 t
             }
         };

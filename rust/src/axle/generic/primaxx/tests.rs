@@ -234,7 +234,7 @@ fn unsteered_tierods_attach_to_chassis_and_transverse_beam_moves_freely() {
 }
 
 #[test]
-fn invalid_geometry_and_unsupported_tierod_bodies_are_rejected() {
+fn invalid_geometry_and_tierod_bodies_are_rejected() {
     for (from, to) in [
         ("44.958", "0"),
         ("0.000142", "-1"),
@@ -247,9 +247,13 @@ fn invalid_geometry_and_unsupported_tierod_bodies_are_rejected() {
         ("[ -0.1, 0.65, -0.1 ]", "[ -0.1, 0.65, 0.15 ]"),
         (
             r#""Tierod": {"#,
-            r#""Tierod": {"Mass":1,"Radius":0.02,"Inertia":[1,1,1],"#,
+            r#""Tierod": {"Mass":-1,"Radius":0.02,"Inertia":[1,1,1],"#,
         ),
-        (r#""Tierod": {"#, r#""Tierod": {"Bushing Data":{},"#),
+        (r#""Tierod": {"#, r#""Tierod": {"Mass":1,"Radius":0.02,"#),
+        (
+            r#""Tierod": {"#,
+            r#""Tierod": {"Mass":1,"Radius":0.02,"Inertia":[1,1,1],"Bushing Data":{},"#,
+        ),
         (
             r#""Axle Housing": {"#,
             r#""Toe Angle (deg)":3,"Axle Housing": {"#,
@@ -258,5 +262,41 @@ fn invalid_geometry_and_unsupported_tierod_bodies_are_rejected() {
         let bad = PRIMAXX.replacen(from, to, 1);
         assert_ne!(bad, PRIMAXX);
         assert!(GenericSpec::from_json(&bad).is_none(), "{from} -> {to}");
+    }
+}
+
+/// HendricksonPRIMAXX::Create reads a tie rod body when the tie rod has "Mass"; ChHendricksonPRIMAXX.cpp:298-324 then adds
+/// it after the lower beam of each side with a spherical joint to the knuckle and a universal joint to the chassis in place
+/// of the distance constraint. "Bushing Data" without "Mass" is not read.
+#[test]
+fn tie_rod_mass_builds_tie_rod_bodies() {
+    let ignored = PRIMAXX.replacen(r#""Tierod": {"#, r#""Tierod": {"Bushing Data":{},"#, 1);
+    assert_eq!(
+        GenericSpec::from_json(&ignored),
+        GenericSpec::from_json(PRIMAXX)
+    );
+    let text = PRIMAXX.replacen(
+        r#""Tierod": {"#,
+        r#""Tierod": {"Mass":2.5,"Radius":0.02,"Inertia":[0.05,0.05,0.002],"#,
+        1,
+    );
+    let spec = GenericSpec::from_json(&text).unwrap();
+    assert_eq!(spec.tierod_body.map(|b| b.mass), Some(2.5));
+    let (mut world, mut train, mut links) = setup();
+    let axle = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
+        .unwrap();
+    assert!(axle.distances.is_empty() && axle.bushings.is_empty());
+    assert_eq!((axle.bodies.len(), axle.joints.len()), (10, 14));
+    for side in 0..2 {
+        assert_eq!(world.body(axle.bodies[5 + 4 * side]).unwrap().mass(), 2.5);
     }
 }

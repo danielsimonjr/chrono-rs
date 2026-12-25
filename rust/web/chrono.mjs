@@ -11363,12 +11363,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
-        if (data.length === 22) {
-            // Each group is contiguous in JSON order, excluding the spindles and hubs.
+        if (data.length === 24) {
+            // Each group is contiguous in JSON order, excluding the spindles and hubs. `bushings` are the joints with
+            // bushing data, for world.bushingState.
             const ids = i => Array.from({ length: data[i + 1] }, (_, j) => data[i] + j);
             return { ...axle, bodies: ids(8), joints: ids(10), distances: ids(12),
-                springs: ids(14), torsions: ids(16),
-                antiroll: data[18] === 0 ? null : data.slice(19, 21), track: data[21] };
+                springs: ids(14), torsions: ids(16), bushings: ids(18),
+                antiroll: data[20] === 0 ? null : data.slice(21, 23), track: data[23] };
         }
         if (data.length === 38) {
             const steering = data[22] < 0 ? null : {
@@ -11432,12 +11433,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return { ...axle, arms: data.slice(8, 10), hinges: optional(10),
                 springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16], bushings: optional(17) };
         }
-        if (data.length === 29) {
-            // Ball joints on each side connect the arm to chassis, upper link and lower link.
+        if (data.length === 39) {
+            // Ball joints on each side connect the arm to chassis, upper link and lower link. A joint with bushing data
+            // is null and its bushing is in `bushings` (arm-chassis, upper-arm, lower-arm, upper-chassis,
+            // lower-chassis), for world.bushingState.
+            const ids = (i, n) => data.slice(i, i + n).map(id => id < 0 ? null : id);
             return { ...axle, arms: data.slice(8, 10), upper: data.slice(10, 12), lower: data.slice(12, 14),
                 springs: data.slice(14, 16), shocks: data.slice(16, 18),
-                balls: [data.slice(18, 21), data.slice(21, 24)],
-                universals: [data.slice(24, 26), data.slice(26, 28)], track: data[28] };
+                balls: [ids(18, 3), ids(21, 3)],
+                universals: [ids(24, 2), ids(26, 2)], track: data[28],
+                bushings: [ids(29, 5), ids(34, 5)] };
         }
         axle.uprights = data.slice(8, 10);
         axle.shocks = data.slice(10, 12);
@@ -11458,9 +11463,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[28],
                 ...armAndTierods(29, "bushings") };
         }
-        if (data.length === 21) {
-            return { ...axle, arms: data.slice(12, 14), hinges: data.slice(14, 16),
-                kingpins: data.slice(16, 18), tierods: data.slice(18, 20), track: data[20] };
+        if (data.length === 33) {
+            // Single wishbone: a pivot that is a bushing and a tie rod that is a body have null joint IDs.
+            return { ...axle, arms: data.slice(12, 14), hinges: optional(14),
+                kingpins: data.slice(16, 18), tierods: optional(18), track: data[20],
+                ...armAndTierods(21, "bushings") };
         }
         if (data.length === 23) {
             return { ...axle, rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
@@ -11722,16 +11729,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             leaf: [wasm.leaf_axle_add, 26, true],
             guided: [wasm.guided_axle_add, 36, true],
             sae: [wasm.sae_axle_add, 58, true],
-            generic: [wasm.generic_axle_add, 22, true],
+            generic: [wasm.generic_axle_add, 24, true],
             solid: [wasm.solid_axle_add, 42, true],
             truck: [wasm.truck_axle_add, 38, true],
-            three: [wasm.three_axle_add, 29, false],
+            three: [wasm.three_axle_add, 39, false],
             semi: [wasm.semi_axle_add, 19, false],
             reduced: [lockHubs ? wasm.reduced_axle_add_with_hubs : wasm.reduced_axle_add, 23, true],
             double: [wasm.double_axle_add, 43, true],
             strut: [wasm.strut_axle_add, 41, true],
             multi: [wasm.multi_axle_add, 47, true],
-            single: [wasm.single_axle_add, 21, true],
+            single: [wasm.single_axle_add, 33, true],
         }[kind];
         // A browser may still have the previous binary cached. Check for
         // newer constructors before they can change the coupled system.

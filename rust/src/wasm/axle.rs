@@ -253,7 +253,7 @@ pub extern "C" fn generic_axle_add(
     steering: i32,
 ) -> usize {
     super::independent::install(
-        22,
+        24,
         steering,
         GenericSpec::from_json,
         |spec, world, train, couplings, link| {
@@ -271,8 +271,9 @@ pub extern "C" fn generic_axle_add(
     )
 }
 
-/// The graph installer assigns consecutive IDs to each group in JSON order.
-/// A start and length per group keeps the record independent of graph size.
+/// The graph installer assigns consecutive IDs to each group in JSON order. A start and length per group (bodies,
+/// joints, distance constraints, springs, rotational springs, bushings) keeps the record independent of graph size;
+/// the antiroll attachment and track follow (24 values).
 pub(super) fn write_generic(data: &mut Vec<f64>, axle: GenericAxle) {
     for pair in [axle.spindles, axle.hubs, axle.shafts, axle.couplings] {
         data.extend(pair.map(|id| id as f64));
@@ -283,6 +284,7 @@ pub(super) fn write_generic(data: &mut Vec<f64>, axle: GenericAxle) {
         axle.distances,
         axle.springs,
         axle.torsions,
+        axle.bushings,
     ] {
         debug_assert!(ids.windows(2).all(|p| p[1] == p[0] + 1));
         data.extend([ids.first().copied().unwrap_or(0) as f64, ids.len() as f64]);

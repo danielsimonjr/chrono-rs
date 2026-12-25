@@ -30,7 +30,7 @@ const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 /// Data files with text replacements, named as in the VARIANT table of axle-assembly.sh: (name, source, pairs of old and
 /// new text). Each pair replaces every occurrence of its old text, in order.
 #[allow(clippy::type_complexity)]
-const VARIANTS: [(&str, &str, &[(&str, &str)]); 10] = [
+const VARIANTS: [(&str, &str, &[(&str, &str)]); 15] = [
     (
         "arm-level",
         "gator/json/Gator_SingleWishboneFront.json",
@@ -89,6 +89,31 @@ const VARIANTS: [(&str, &str, &[(&str, &str)]); 10] = [
         "multilink-bushings",
         "generic/suspension/MultiLink.json",
         &[("\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]", "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]"), ("\"Location Chassis\":             [-0.257, 0.320, -0.116],", "\"Mass\": 2.2, \"Radius\": 0.014, \"Inertia\": [0.035, 0.035, 0.0018], \"Bushing Data\": { \"Stiffness Linear\": 6e7, \"Damping Linear\": 3e4, \"Stiffness Rotational\": 9e4, \"Damping Rotational\": 450, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 600, \"Damping Rotational\": 35 } }, \"Location Chassis\": [-0.257, 0.320, -0.116],")],
+    ),
+    (
+        "single-tierod-body",
+        "gator/json/Gator_SingleWishboneFront.json",
+        &[("\"Location Upright\": [ 0, 0.48, -0.02 ]", "\"Location Upright\": [ 0, 0.48, 0 ]"), ("\"Location Chassis\": [ -0.05, 0.21, 0.08 ],", "\"Mass\": 1.4, \"Radius\": 0.012, \"Inertia\": [0.012, 0.012, 0.0009], \"Location Chassis\": [ -0.05, 0.21, 0.08 ],")],
+    ),
+    (
+        "single-bushings",
+        "gator/json/Gator_SingleWishboneFront.json",
+        &[("\"Location Upright\": [ 0, 0.48, -0.02 ]", "\"Location Upright\": [ 0, 0.48, 0 ]"), ("\"Location Chassis\": [ -0.05, 0.21, 0.08 ],", "\"Mass\": 1.4, \"Radius\": 0.012, \"Inertia\": [0.012, 0.012, 0.0009], \"Bushing Data\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } }, \"Location Chassis\": [ -0.05, 0.21, 0.08 ],"), ("\"Products of Inertia\": [ 0, 0, 0 ]", "\"Products of Inertia\": [ 0.0012, -0.0008, 0.0005 ]"), ("\"Location Chassis\": [ 0, 0.06, 0 ],", "\"Bushing Data\": { \"Stiffness Linear\": 7e7, \"Damping Linear\": 3.5e4, \"Stiffness Rotational\": 1e5, \"Damping Rotational\": 500, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 900, \"Damping Rotational\": 45 } }, \"Location Chassis\": [ 0, 0.06, 0 ],")],
+    ),
+    (
+        "primaxx-tierod-body",
+        "generic/suspension/HendricksonPRIMAXX.json",
+        &[("\"Location Chassis\": [ -0.091, 0.400, -0.079 ],", "\"Mass\": 3.1, \"Radius\": 0.018, \"Inertia\": [0.07, 0.07, 0.003], \"Location Chassis\": [ -0.091, 0.400, -0.079 ],")],
+    ),
+    (
+        "primaxx-bushings",
+        "generic/suspension/HendricksonPRIMAXX.json",
+        &[("\"Location Chassis\": [ -0.091, 0.400, -0.079 ],", "\"Mass\": 3.1, \"Radius\": 0.018, \"Inertia\": [0.07, 0.07, 0.003], \"Bushing Data\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } }, \"Location Chassis\": [ -0.091, 0.400, -0.079 ],")],
+    ),
+    (
+        "three-bushings",
+        "generic/suspension/ThreeLinkIRS.json",
+        &[("\"Location Spindle\":         [0.0, 0.9, 0.0]", "\"Bushing Data Chassis\": { \"Stiffness Linear\": 7e7, \"Damping Linear\": 3.5e4, \"Stiffness Rotational\": 1e5, \"Damping Rotational\": 500, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 900, \"Damping Rotational\": 45 } }, \"Location Spindle\":         [0.0, 0.9, 0.0]"), ("\"Location Arm\":             [-0.1, 0.9, 0.1],", "\"Bushing Data Arm\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } }, \"Bushing Data Chassis\": { \"Stiffness Linear\": 6e7, \"Damping Linear\": 3e4, \"Stiffness Rotational\": 9e4, \"Damping Rotational\": 450, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 600, \"Damping Rotational\": 35 } }, \"Location Arm\":             [-0.1, 0.9, 0.1],"), ("\"Location Arm\":             [-0.1, 0.9, 0.0],", "\"Bushing Data Arm\": { \"Stiffness Linear\": 5.5e7, \"Damping Linear\": 2.7e4, \"Stiffness Rotational\": 8.5e4, \"Damping Rotational\": 420, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 550, \"Damping Rotational\": 32 } }, \"Bushing Data Chassis\": { \"Stiffness Linear\": 6.5e7, \"Damping Linear\": 3.2e4, \"Stiffness Rotational\": 9.5e4, \"Damping Rotational\": 470, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 650, \"Damping Rotational\": 38 } }, \"Location Arm\":             [-0.1, 0.9, 0.0],")],
     ),
     (
         "strut-tierod-body",
@@ -813,7 +838,11 @@ fn solid_suspensions_match_chrono_vehicle() {
     replay("solid", include_str!("axle-solid.csv"), &SOLID);
 }
 
-const GENERIC: [&str; 1] = ["generic/suspension/HendricksonPRIMAXX.json"];
+const GENERIC: [&str; 3] = [
+    "generic/suspension/HendricksonPRIMAXX.json",
+    "variant:primaxx-tierod-body",
+    "variant:primaxx-bushings",
+];
 
 #[test]
 fn generic_suspensions_match_chrono_vehicle() {
@@ -889,14 +918,21 @@ fn installation_rejects_invalid_input_and_leaves_the_system_unchanged() {
     assert!(SuspensionSpec::from_json("{}").is_none());
 }
 
-const SINGLE: [&str; 2] = [
+const SINGLE: [&str; 4] = [
     "gator/json/Gator_SingleWishboneFront.json",
     "variant:arm-level",
+    "variant:single-tierod-body",
+    "variant:single-bushings",
 ];
 
 #[test]
 fn single_wishbone_matches_chrono_vehicle() {
-    replay_cases("single", include_str!("axle-single.csv"), &SINGLE, &[1]);
+    replay_cases(
+        "single",
+        include_str!("axle-single.csv"),
+        &SINGLE,
+        &[1, 2, 3],
+    );
 }
 
 /// ChSingleWishbone.cpp:144-154 builds the control arm rotation from v = unit arm direction, u = v x up and w = u x v. For a
@@ -1037,10 +1073,11 @@ fn multilink_data_with_a_non_unit_universal_axis_makes_chrono_skew_the_joint_fra
     assert!(0.272f64.powi(2) + 0.962f64.powi(2) < 1. - 5e-4);
 }
 
-const THREE: [&str; 3] = [
+const THREE: [&str; 4] = [
     "generic/suspension/ThreeLinkIRS.json",
     "hmmwv/suspension/HMMWV_ThreeLinkIRS.json",
     "Polaris/Polaris_Rear_TrailingArm.json",
+    "variant:three-bushings",
 ];
 
 #[test]

@@ -89,7 +89,7 @@ pub extern "C" fn single_axle_add(
     steering: i32,
 ) -> usize {
     install(
-        21,
+        33,
         steering,
         SingleSpec::from_json,
         |spec, world, train, couplings, rack| {
@@ -220,7 +220,8 @@ pub(super) fn write_multi(data: &mut Vec<f64>, axle: MultiLinkAxle) {
     write_arm_and_tierods(data, [None; 2], axle.links);
 }
 
-/// Left/right component IDs followed by track width in metres.
+/// Left/right component IDs with the arm revolutes and tie rod distance constraints optional (-1), track width in
+/// metres, then the arm bushing and tie rod tail of [`write_arm_and_tierods`] (33 values).
 pub(super) fn write_single(data: &mut Vec<f64>, axle: SingleAxle) {
     write_pairs(
         data,
@@ -232,10 +233,11 @@ pub(super) fn write_single(data: &mut Vec<f64>, axle: SingleAxle) {
             axle.uprights,
             axle.shocks,
             axle.arms,
-            axle.hinges,
-            axle.kingpins,
-            axle.tierods,
         ],
     );
+    data.extend(axle.hinges.map(optional));
+    data.extend(axle.kingpins.map(|id| id as f64));
+    data.extend(axle.tierods.map(optional));
     data.push(axle.track);
+    write_arm_and_tierods(data, axle.bushings, axle.links);
 }

@@ -152,12 +152,17 @@ impl Axle {
                     "Torquerod revolute",
                     "Lowerbeam revolute",
                 ];
-                out.extend(
-                    names
-                        .into_iter()
-                        .zip(a.joints.get(5 * side..5 * side + 5)?.iter().copied()),
-                );
-                out.push(("Tierod distance", *a.distances.get(side)?));
+                // Tie rod bodies add a spherical and a universal joint to each side when they are not bushings.
+                let per_side = a.joints.len() / 2;
+                let joints = a.joints.get(per_side * side..per_side * (side + 1))?;
+                out.extend(names.into_iter().zip(joints.iter().copied()));
+                if per_side == 7 {
+                    out.extend([
+                        ("Tierod spherical", joints[5]),
+                        ("Tierod universal", joints[6]),
+                    ]);
+                }
+                out.extend(a.distances.get(side).map(|&id| ("Tierod distance", id)));
             }
             Self::Generic(_) => {}
             Self::Double(a) => {
@@ -213,19 +218,38 @@ impl Axle {
                     out.extend(links[side].universal.map(|id| ("Tierod universal", id)));
                 }
             }
-            Self::Three(a) => out.extend([
-                ("Arm spherical", a.balls[side][0]),
-                ("Upper spherical", a.balls[side][1]),
-                ("Lower spherical", a.balls[side][2]),
-                ("Upper universal", a.universals[side][0]),
-                ("Lower universal", a.universals[side][1]),
-            ]),
+            Self::Three(a) => {
+                let names = [
+                    "Arm spherical",
+                    "Upper spherical",
+                    "Lower spherical",
+                    "Upper universal",
+                    "Lower universal",
+                ];
+                let ids = [
+                    a.balls[side][0],
+                    a.balls[side][1],
+                    a.balls[side][2],
+                    a.universals[side][0],
+                    a.universals[side][1],
+                ];
+                out.extend(
+                    names
+                        .into_iter()
+                        .zip(ids)
+                        .filter_map(|(name, id)| Some((name, id?))),
+                );
+            }
             Self::Semi(a) => out.extend(a.hinges[side].map(|id| ("LCA revolute", id))),
-            Self::Single(a) => out.extend([
-                ("LCA revolute", a.hinges[side]),
-                ("UCA revolute", a.kingpins[side]),
-                ("Tierod distance", a.tierods[side]),
-            ]),
+            Self::Single(a) => {
+                out.extend(a.hinges[side].map(|id| ("LCA revolute", id)));
+                out.push(("UCA revolute", a.kingpins[side]));
+                out.extend(a.tierods[side].map(|id| ("Tierod distance", id)));
+                if let Some(links) = a.links {
+                    out.extend(links[side].ball.map(|id| ("Tierod spherical", id)));
+                    out.extend(links[side].universal.map(|id| ("Tierod universal", id)));
+                }
+            }
         }
         Some(out)
     }

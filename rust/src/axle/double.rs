@@ -14,12 +14,18 @@ use crate::{
 #[cfg(test)]
 mod inertia_tests;
 mod json;
+pub(in crate::axle) use json::{moments_and_products, valid_tensor};
 pub use json::{ControlArm, DoubleSpec, Element, PivotSpec, TierodSpec};
 
 /// Give a body the principal frame of the centroidal tensor with `moments`
 /// and `products` (Ixy, Ixz, Iyz) expressed in the axes of `rotation`, as the
 /// Pitman link does: a body here holds diagonal inertia only.
-fn principal_frame(body: &mut Body, rotation: Quat, moments: Vec3, products: Vec3) -> Option<()> {
+pub(in crate::axle) fn principal_frame(
+    body: &mut Body,
+    rotation: Quat,
+    moments: Vec3,
+    products: Vec3,
+) -> Option<()> {
     let principal = MassProperties {
         mass: body.mass(),
         com: Vec3::ZERO,

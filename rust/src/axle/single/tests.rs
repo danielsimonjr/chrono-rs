@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    joints::{Rotation, Solver},
+    joints::{Joint, Rotation, Solver},
     math::Frame,
     physics::Body,
     steering::{set_steering, RackSpec},
@@ -54,8 +54,11 @@ fn moving_mount_mirrors_arms_but_both_kingpins_point_up() {
         );
         near(arm.velocity, base.velocity_at(arm.position));
         near(arm.angular_velocity, base.angular_velocity);
+        // ChJoint::REVOLUTE: ChLinkLockRevolute markers with Z along chassis X at the pivot (chassisRot *
+        // QuatFromAngleY(pi/2)) and the chassis axes at the kingpin (ChSingleWishbone.cpp:166-176).
+        assert_eq!(axle.bushings[i], None);
         for (joint, ids, anchor, axis) in [
-            (axle.hinges[i], (0, axle.arms[i]), pivot, Vec3::X),
+            (axle.hinges[i].unwrap(), (0, axle.arms[i]), pivot, Vec3::X),
             (
                 axle.kingpins[i],
                 (axle.arms[i], axle.uprights[i]),
@@ -68,7 +71,7 @@ fn moving_mount_mirrors_arms_but_both_kingpins_point_up() {
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::Hinge { axis_a, axis_b },
+                rotation: Rotation::LockRevolute { marker_a, marker_b },
             } = world.joints[joint]
             else {
                 panic!()
@@ -76,14 +79,15 @@ fn moving_mount_mirrors_arms_but_both_kingpins_point_up() {
             assert_eq!((a, b), ids);
             near(world.body(a).unwrap().point_to_world(local_a), anchor);
             near(world.body(b).unwrap().point_to_world(local_b), anchor);
-            near(
-                world.body(a).unwrap().direction_to_world(axis_a),
-                base.direction_to_world(axis),
-            );
-            near(
-                world.body(b).unwrap().direction_to_world(axis_b),
-                base.direction_to_world(axis),
-            );
+            for (body, marker) in [(a, marker_a), (b, marker_b)] {
+                near(
+                    world
+                        .body(body)
+                        .unwrap()
+                        .direction_to_world(marker.rotate(Vec3::Z)),
+                    base.direction_to_world(axis),
+                );
+            }
         }
         let axis = (base.orientation
             * Quat::from_axis_angle(Vec3::Z, -side * spec.toe)
@@ -98,7 +102,7 @@ fn moving_mount_mirrors_arms_but_both_kingpins_point_up() {
             (train.shafts[axle.shafts[i]].speed + spindle.angular_velocity.dot(axis)).abs() < 1e-9
         );
         assert!(matches!(
-            world.joints[axle.tierods[i]],
+            world.joints[axle.tierods[i].unwrap()],
             Joint::DistanceAt { a: 0, .. }
         ));
         let shock = world.spring_state(axle.shocks[i]).unwrap();
@@ -142,7 +146,7 @@ fn gator_rack_turns_both_uprights_through_the_tie_rods() {
             local_b,
             length,
             ..
-        } = world.joints[axle.tierods[i]]
+        } = world.joints[axle.tierods[i].unwrap()]
         else {
             panic!()
         };
@@ -169,6 +173,14 @@ fn unsupported_parts_and_invalid_pivots_are_rejected_atomically() {
             r#""Control Arm": {"Bushing Data":{},"#,
         ),
         FRONT.replace(r#""Tierod": {"#, r#""Tierod": {"Mass":1,"#),
+        FRONT.replace(
+            r#""Tierod": {"#,
+            r#""Tierod": {"Mass":-1,"Radius":0.01,"Inertia":[1,1,1],"#,
+        ),
+        FRONT.replace(
+            r#""Tierod": {"#,
+            r#""Tierod": {"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{},"#,
+        ),
     ] {
         assert!(SingleSpec::from_json(&text).is_none(), "{text}");
     }
@@ -192,4 +204,54 @@ fn unsupported_parts_and_invalid_pivots_are_rejected_atomically() {
         .install(&mut world, &mut train, &mut links, 0, OFFSET, [0.; 2], None)
         .is_none());
     assert_eq!(before, links.checkpoint(&world, &train).unwrap());
+}
+
+const BUSHING: &str = r#""Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } },"#;
+
+/// SingleWishbone::Create reads the products of inertia of the upright and arm, the bushing data of the arm and a tie
+/// rod body with its bushing data; ChSingleWishbone.cpp:166-203 then builds the arm pivot and both tie rod joints as
+/// bushings, and keeps the kingpin a ChLinkLockRevolute.
+#[test]
+fn products_bushings_and_tie_rod_bodies_are_read_and_built() {
+    let text = FRONT
+        .replacen(
+            r#""Products of Inertia": [ 0, 0, 0 ]"#,
+            r#""Products of Inertia": [ 0.001, -0.0005, 0.0004 ]"#,
+            2,
+        )
+        .replace(
+            r#""Control Arm": {"#,
+            &format!(r#""Control Arm": {{{BUSHING}"#),
+        )
+        .replace(
+            r#""Tierod": {"#,
+            &format!(
+                r#""Tierod": {{"Mass":1.2,"Radius":0.01,"Inertia":[0.02,0.02,0.001],{BUSHING}"#
+            ),
+        );
+    let spec = SingleSpec::from_json(&text).unwrap();
+    assert_eq!(spec.upright_products, Vec3::new(0.001, -0.0005, 0.0004));
+    assert_eq!(spec.arm.products, spec.upright_products);
+    assert!(spec.arm.bushing.is_some() && spec.tierod_bushing.is_some());
+    let (mut world, mut train, mut links) = setup();
+    let axle = spec
+        .install(&mut world, &mut train, &mut links, 0, OFFSET, [0.; 2], None)
+        .unwrap();
+    assert_eq!(axle.hinges, [None; 2]);
+    assert_eq!(axle.tierods, [None; 2]);
+    let rods = axle.links.unwrap();
+    for i in 0..2 {
+        assert!(axle.bushings[i].is_some());
+        assert!(matches!(
+            world.joints[axle.kingpins[i]],
+            Joint::Anchored { .. }
+        ));
+        let rod = rods[i];
+        assert!(rod.ball.is_none() && rod.universal.is_none() && rod.bushings.is_some());
+        assert_eq!(world.body(rod.body).unwrap().mass(), 1.2);
+        // The principal frame of the arm keeps its mass and the shock anchor in place.
+        let shock = world.spring_state(axle.shocks[i]).unwrap();
+        let length = crate::math::hypot(0.11_f64, 0.355);
+        assert!((shock.length - length).abs() < 1e-10);
+    }
 }

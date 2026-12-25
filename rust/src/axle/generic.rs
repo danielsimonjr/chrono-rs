@@ -87,6 +87,10 @@ pub struct GenericSpec {
     parts: Vec<(&'static str, Upright, bool)>,
     /// The hardpoints that the shapes of a HendricksonPRIMAXX join.
     pub(super) primaxx: Option<super::shapes::PrimaxxPoints>,
+    /// The tie rod body of a HendricksonPRIMAXX (UseTierodBodies); None for a distance constraint.
+    pub(in crate::axle) tierod_body: Option<super::TierodSpec>,
+    /// The "Bushing Data" of that tie rod body (HendricksonPRIMAXX::getTierodBushingData).
+    pub(in crate::axle) tierod_bushing: Option<PivotSpec>,
 }
 
 impl GenericSpec {
@@ -138,6 +142,8 @@ struct Pivot {
     kind: Kind,
     frame: Frame,
     bushing: Option<PivotSpec>,
+    /// The rotation of `frame` is in the world axes (QUNIT in a template), not in the suspension axes.
+    world_axes: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -357,7 +363,10 @@ impl GenericSpec {
         for connection in &self.joints {
             let pivot = connection.element;
             let [a, b] = pair(connection.ends)?;
-            let frame = origin * pivot.frame;
+            let mut frame = origin * pivot.frame;
+            if pivot.world_axes {
+                frame.rotation = pivot.frame.rotation;
+            }
             if let Some(data) = pivot.bushing {
                 let bushing = Bushing::new(
                     a,

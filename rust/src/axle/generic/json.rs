@@ -304,6 +304,7 @@ fn joint(part: &Object, side: Side) -> Option<Pivot> {
         kind,
         frame: side.frame(part)?,
         bushing,
+        world_axes: false,
     })
 }
 
@@ -512,6 +513,8 @@ impl GenericSpec {
             torsions: connections(root, "RSDAs", &names, torsion)?,
             parts: Vec::new(),
             primaxx: None,
+            tierod_body: None,
+            tierod_bushing: None,
         };
         spec.valid().then_some(spec)
     }

@@ -223,14 +223,23 @@ fn tie_rod_mass_builds_tie_rod_bodies_in_place_of_distance_constraints() {
     assert!(spec.tierod_bushing.is_none());
     let (mut world, mut train, mut links) = scene();
     let axle = spec
-        .install(&mut world, &mut train, &mut links, 0, Vec3::ZERO, [0.; 2], None)
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
         .unwrap();
     assert_eq!(axle.tierods, [None; 2]);
     let rods = axle.links.unwrap();
     for (i, rod) in rods.iter().enumerate() {
         let body = &world.bodies()[rod.body];
         assert_eq!(body.mass(), 2.);
-        let ends = [spec.tierod[0], spec.tierod[1]].map(|p| Vec3::new(p.x, [1., -1.][i] * p.y, p.z));
+        let ends =
+            [spec.tierod[0], spec.tierod[1]].map(|p| Vec3::new(p.x, [1., -1.][i] * p.y, p.z));
         near(body.position, (ends[0] + ends[1]) * 0.5);
         assert!(rod.ball.is_some() && rod.universal.is_some() && rod.bushings.is_none());
     }

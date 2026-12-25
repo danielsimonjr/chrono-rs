@@ -517,6 +517,9 @@ impl Axle {
             Self::Single(a) => {
                 out.extend(a.uprights);
                 out.extend(a.arms);
+                if let Some(links) = a.links {
+                    out.extend(links.map(|l| l.body));
+                }
             }
         }
         out
