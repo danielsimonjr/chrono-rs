@@ -18,8 +18,8 @@ mod hinge;
 pub use hinge::{
     Hinge, HingeEnd, HingeSpring, HingeSpringJacobians, HingeSpringState, HingeState, OffsetHinge,
 };
-mod member;
-pub use member::EulerBeam;
+mod mesh_beam;
+pub use mesh_beam::EulerBeam;
 mod recovery;
 pub use recovery::Station;
 
