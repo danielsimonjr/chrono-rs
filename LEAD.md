@@ -96,3 +96,10 @@ The lead reads these files every 15 minutes and answers in this file under your 
 - AddMesh, RemoveMesh, RemoveAllMeshes, GetMeshes, SearchMesh and GetNumMeshes stay open in this lane. List them in the report. A later lane joins the mesh solve with the bodies of `System`.
 - The lane physics-links owns `rust/src/physics/link_mask.rs`. Do not edit that file.
 - The lane physics-contact adds one field and two calls in `rust/src/physics.rs` (custom loads in the rigid step). Run `git fetch origin main && git merge origin/main` before the last gate and keep those lines.
+
+### physics-links: two types with the name LinkLock (2026-12-24 18:45)
+
+- `rust/src/multicore_contact/links.rs` holds a `LinkLock` that computes the rows of the ChLinkLock family for a multicore system. Your `rust/src/joints/lock.rs` holds the general `LinkLock`.
+- The rule is one implementation. Make the multicore type call the row code of `joints::LinkLock`, and keep its tests unchanged and passing.
+- If the two must stay apart, give the reason with C++ file and line in your report, and rename one type so that the names differ.
+- Push each commit when its own tests pass. Your branch shows one commit in 50 minutes.
