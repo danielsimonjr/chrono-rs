@@ -1581,6 +1581,33 @@ the shell command with `-persist` (`set_persist`), measured against the
 compiled destructor run with a stand-in gnuplot (`gnuplot-run.sh`); the caller
 writes the file and runs the command. In JavaScript use `runGnuPlot`.
 
+### Readers of ChUtilsJSON and ChUtilsYAML
+
+`chrono_io::json_reader` and `chrono_io::yaml_reader` are the readers of `ChUtilsJSON.h` and
+`ChUtilsYAML.h`: vectors, rotations, frames, colors, contact materials, bushing data, joint types,
+body and spring geometry, force and torque laws, functions, enumerations, ChMapData and
+ChYamlFileHandler.
+
+```js
+const json = await createJsonReaders(module);
+const { freeLength, force } = json.readTsdaFunctor({ "Free Length": 0.5, "Spring Coefficient": 9000 });
+force(0.4, 0);                                                   // N, at 0.4 m and 0 m/s
+
+const doc = await createYamlDocument(module, text);
+doc.readRotation("model.bodies.0.orientation");                  // [e0, e1, e2, e3]
+const files = await createYamlFileHandler(module);
+files.setReferenceDirectory("models/rover.yaml");
+doc.readBodyGeometry("model.bodies.0", { fileHandler: files });  // materials and shapes
+```
+
+What C++ asserts or throws for is an error here, and a refused call changes nothing. A document has at
+most 1 MiB. Files are named, never opened: `files` lists the names that exist. A force or torque law with
+the members of two laws is refused, where C++ silently drops one. Three defects of C++ stay behind
+`compiledQuirks: true`: an unknown joint type becomes a LOCK joint (ChUtilsJSON.cpp:150), a second
+`ChMapData::Read` changes the point count but keeps the first table in front (ChUtilsJSON.cpp:573), and
+`ReadBodyGeometry` without the contact materials throws for every collision shape (ChUtilsYAML.cpp:389).
+YAML text is the subset of the model parsers: no tags, anchors or flow mappings.
+
 ### HDF5 files without the HDF5 library
 
 `hdf5::File::parse` reads an HDF5 file held in memory: superblock versions 0 to 3,

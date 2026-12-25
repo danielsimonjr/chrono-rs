@@ -26891,6 +26891,184 @@ export async function readBodyShapesCheckpoint(source, text, { contactMethod = "
     return bodies;
 }
 
+// One call of a ChUtilsJSON or ChUtilsYAML reader. Throws an Error with the path of the node for a refused document.
+function ioRead(wasm, yaml, name, options, document) {
+    const encoder = new TextEncoder();
+    const head = encoder.encode(JSON.stringify({ ...options, function: name }));
+    const body = encoder.encode(document);
+    check(head.length <= 1 << 20 && body.length <= 1 << 20);
+    const bytes = new Uint8Array(head.length + body.length);
+    bytes.set(head);
+    bytes.set(body, head.length);
+    writeBytes(wasm, bytes);
+    const { value, error } = JSON.parse(exchangeText(wasm, wasm.chrono_io_read(head.length, yaml)));
+    if (error !== undefined) throw new RangeError(`${name}: ${error}`);
+    return value;
+}
+
+// The readers of ChUtilsJSON.h. Each takes a JSON value, or its text, of at most 1 MiB, and returns numbers, arrays and
+// records: a vector [x, y, z], a quaternion [e0, e1, e2, e3], a frame { pos, rot }. Units are those of the file.
+export async function createJsonReaders(source) {
+    const wasm = await instantiate(source);
+    const flag = quirks => (check(typeof quirks === "boolean"), quirks);
+    const read = (name, value, options = {}) => {
+        const text = typeof value === "string" ? value : JSON.stringify(value);
+        check(typeof text === "string" && text.length > 0);
+        return ioRead(wasm, false, name, options, text);
+    };
+    // The law of a functor: law(x, velocity) evaluates it for a length in m or an angle in rad.
+    const functor = (name, value, free, result) => {
+        const text = typeof value === "string" ? value : JSON.stringify(value);
+        const at = read(name, text)[free];
+        return { free: at, law: (x, velocity) => {
+            check(Number.isFinite(x) && Number.isFinite(velocity));
+            return read(name, text, { samples: [[x, velocity]] })[result][0];
+        } };
+    };
+    return {
+        // The document of a file with comments. The document null is refused.
+        readFileJson: text => (check(typeof text === "string"), read("ReadFileJSON", text)),
+        readVector: value => read("ReadVectorJSON", value),
+        readVector2: value => read("ReadVector2JSON", value),
+        readQuaternion: value => read("ReadQuaternionJSON", value),
+        // Members Position and Rotation.
+        readCoordinateSystem: value => read("ReadCoordinateSystemJSON", value),
+        // Members Position and Orientation.
+        readFrame: value => read("ReadFrameJSON", value),
+        readColor: value => read("ReadColorJSON", value),
+        // The ChContactMaterialData { mu, cr, young, poisson, kn, gn, kt, gt }.
+        readMaterialInfo: value => read("ReadMaterialInfoJSON", value),
+        readBushingData: value => read("ReadBushingDataJSON", value),
+        // The name of ChJoint::Type. value is the name of the file, such as "Point Line". An unknown name throws;
+        // compiledQuirks makes it a LOCK joint, as C++ does.
+        readJointType: (value, { compiledQuirks = false } = {}) =>
+            read("ReadJointTypeJSON", JSON.stringify(value), { compiled_quirks: flag(compiledQuirks) }),
+        // The lists of ChBodyGeometry. dataPath goes before each file name, as GetChronoDataFile does.
+        readBodyGeometry: (value, { dataPath = "../data/" } = {}) => read("ReadBodyGeometryJSON", value, { data_path: dataPath }),
+        // { type: "SEGMENT" }, { type: "SPRING", radius, resolution, turns } or null.
+        readTsdaGeometry: value => read("ReadTSDAGeometryJSON", value),
+        // The free length in m and force(length, velocity) in N.
+        readTsdaFunctor(value) {
+            const { free, law } = functor("ReadTSDAFunctorJSON", value, "free_length", "forces");
+            return { freeLength: free, force: law };
+        },
+        // The free angle in rad and torque(angle, velocity) in N m.
+        readRsdaFunctor(value) {
+            const { free, law } = functor("ReadRSDAFunctorJSON", value, "free_angle", "torques");
+            return { freeAngle: free, torque: law };
+        },
+        // ChMapData: a table of points [x, y]. read replaces it; compiledQuirks appends to it and then sets as many points
+        // as the last table has, from the first one on, as C++ does. set and setPairs return the points of a function, ordered
+        // by x, and a list of pairs with the scaled points added.
+        createMapData({ compiledQuirks = false } = {}) {
+            let tables = [];
+            const options = { compiled_quirks: flag(compiledQuirks) };
+            const add = (more, xFactor, yFactor) => {
+                check(Number.isFinite(xFactor) && Number.isFinite(yFactor));
+                return read("ChMapData", tables, { ...options, ...more, x_factor: xFactor, y_factor: yFactor });
+            };
+            return {
+                read(table) {
+                    const next = [...(compiledQuirks ? tables : []), structuredClone(table)];
+                    read("ChMapData", next, options);
+                    tables = next;
+                },
+                set: (points = [], xFactor = 1, yFactor = 1) => add({ map: points }, xFactor, yFactor).map,
+                setPairs: (pairs = [], xFactor = 1, yFactor = 1) => add({ pairs }, xFactor, yFactor).pairs,
+            };
+        },
+    };
+}
+
+// ChYamlFileHandler: how the file names of a YAML file resolve. The type is "REL" or "ABS". A call that throws leaves the
+// handler unchanged.
+export async function createYamlFileHandler(source) {
+    const wasm = await instantiate(source);
+    let state = { type: "REL", reference_directory: "", relative: "." };
+    const options = next => next.reference_directory === "" ? { type: next.type, relative: next.relative } : next;
+    const ask = (more, next = state) => ioRead(wasm, true, "ChYamlFileHandler", { ...options(next), ...more }, "");
+    const change = next => {
+        ask({}, next);
+        state = next;
+    };
+    return {
+        // The block data_path of the node at path, or absolute names without one.
+        read(text, path = "") {
+            check(typeof text === "string");
+            const { type, relative } = ioRead(wasm, true, "ChYamlFileHandler::Read", { ...options(state), path }, text);
+            state = { ...state, type, relative };
+        },
+        setType: type => (check(type === "ABS" || type === "REL"), change({ ...state, type })),
+        // kind is "file", which gives the folder of the file, or "directory".
+        setReferenceDirectory(path, kind = "file") {
+            check(typeof path === "string" && path.length > 0 && (kind === "file" || kind === "directory"));
+            const { reference } = ioRead(wasm, true, "ChYamlFileHandler", { [`reference_${kind}`]: path }, "");
+            change({ ...state, reference_directory: reference });
+        },
+        setRelativePath: relative => (check(typeof relative === "string"), change({ ...state, relative })),
+        getType: () => state.type,
+        getReferenceDirectory: () => state.reference_directory,
+        getRelativePath: () => state.relative,
+        // The full name. With files, a list of the names that exist, another name throws.
+        getFilename(file, { files } = {}) {
+            const { filename, error } = ask({ file, files });
+            if (error !== undefined) throw new RangeError(error);
+            return filename;
+        },
+        // The line that PrintInfo prints.
+        getInfo: () => ask({}).info,
+        // The options of a reader of createYamlDocument.
+        toOptions: () => ({ ...options(state) }),
+    };
+}
+
+// The readers of ChUtilsYAML.h on one YAML text of at most 1 MiB. path names a node, such as "model.bodies.0.location"; the
+// empty path is the whole document. An Error names the node. Angles are in degrees unless useDegrees is false; results in rad.
+export async function createYamlDocument(source, text) {
+    check(typeof text === "string" && text.length > 0);
+    const wasm = await instantiate(source);
+    const read = (name, path, options = {}) => {
+        check(typeof path === "string");
+        return ioRead(wasm, true, name, { ...options, path }, text);
+    };
+    const angles = name => (path, { useDegrees = true } = {}) => read(name, path, { degrees: useDegrees });
+    const plain = name => path => read(name, path);
+    read("PrintNodeType", "");
+    return {
+        // Throws unless the version is that of this Chrono.
+        checkVersion: plain("CheckVersion"),
+        readVector: plain("ReadVector"),
+        readVector2: plain("ReadVector2"),
+        readQuaternion: plain("ReadQuaternion"),
+        readCardanAngles: angles("ReadCardanAngles"),
+        readRotation: angles("ReadRotation"),
+        // { pos, rot } of the keys location and orientation.
+        readCoordinateSystem: angles("ReadCoordinateSystem"),
+        // { type, ... } with the parameters of the file and the phase in rad; type REPEAT has the function in base.
+        readFunction: angles("ReadFunction"),
+        readContactMaterialData: plain("ReadContactMaterialData"),
+        // The lists of ChBodyGeometry. fileHandler is that of createYamlFileHandler and files the names that exist. Without
+        // the contact materials each shape has the material -1; compiledQuirks throws there, as C++ does.
+        readBodyGeometry(path, { useDegrees = true, readVisualization = true, readCollision = true, readContactMaterials = true,
+            compiledQuirks = false, fileHandler, files } = {}) {
+            return read("ReadBodyGeometry", path, { ...fileHandler?.toOptions(), files, degrees: useDegrees, visualization: readVisualization,
+                collision: readCollision, materials: readContactMaterials, compiled_quirks: compiledQuirks });
+        },
+        // The same for a sequence of collision shapes.
+        readCollisionGeometry: (path, { useDegrees = true, fileHandler, files } = {}) =>
+            read("ReadCollisionGeometry", path, { ...fileHandler?.toOptions(), files, degrees: useDegrees }),
+        readColor: plain("ReadColor"),
+        // The names of ChColormap::Type; JET for an unknown name.
+        readColorMapType: plain("ReadColorMapType"),
+        // "NONE", also for an unknown name, "PRIMITIVES", "MESH" (MODEL_FILE in the file) or "COLLISION".
+        readVisualizationType: plain("ReadVisualizationType"),
+        readSolverType: plain("ReadSolverType"),
+        readIntegratorType: plain("ReadIntegratorType"),
+        // The word of PrintNodeType: "Null", "Scalar", "Sequence", "Map" or "Undefined".
+        getNodeType: plain("PrintNodeType"),
+    };
+}
+
 // The file text of utils::WriteVisualizationAssets for an offline renderer. bodies: { id, active, position, rotation, shapes }
 // with the pose of the reference frame and shapes { position, rotation, color, type, values or name }: sphere [radius],
 // ellipsoid [semi-axes], box [half-lengths], capsule, cylinder and cone [radius, height], roundedBox [half-lengths, sphere

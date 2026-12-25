@@ -247,6 +247,7 @@ exchange-assets.json	exchange-assets		assets.json
 exchange-assets-all.txt	exchange-assets		assets-all.txt
 exchange-assets-selected.txt	exchange-assets		assets-selected.txt
 exchange-assets-output.txt	exchange-assets		output.txt
+chrono-io-readers.txt	chrono-io-readers		cases.txt
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv
 core-sequence-splice.csv	core-sequence-splice		cpp.csv

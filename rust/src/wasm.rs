@@ -570,6 +570,7 @@ mod quadrature;
 mod quadric;
 mod quaternion_rate;
 mod rays;
+mod readers;
 mod reissner;
 mod render;
 mod robosimian;
