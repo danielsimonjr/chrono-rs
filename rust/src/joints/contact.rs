@@ -213,13 +213,10 @@ pub(crate) fn torque_row(q: Quat, n: Vec3) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
+/// ChBody::GetContactPointSpeed, which reads the stored speed of a fixed body too (ChBody.cpp:732-735).
 fn point_velocity(body: &Body, arm: Vec3) -> Vec3 {
-    if body.fixed {
-        Vec3::ZERO
-    } else {
-        let (v, w) = body.limited_velocities();
-        v + w.cross(arm)
-    }
+    let (v, w) = body.limited_velocities();
+    v + w.cross(arm)
 }
 
 // ChContactNSC::Reset builds the coupled cone rows at each body's own
