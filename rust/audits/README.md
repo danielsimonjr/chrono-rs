@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1455 | 224 | 1914 | 56.8% |
+| src/chrono/physics | 110 | 3593 | 1472 | 207 | 1914 | 56.5% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5958 | 3799 | 21108 | 78.0% |
+| **All folders** | 1528 | 30865 | 5975 | 3782 | 21108 | 77.9% |
 
 ## Entries by header
 
@@ -514,9 +514,9 @@ item or a test that never names the item.
 | [ChContactContainerNSC.h](ChContactContainerNSC.h.tsv) | 32 | 11 | 13 | 8 | 6 / 13 / 13 | 11 / 13 / 8 | 6 / 13 / 13 | 68.4% | 42.1% | 68.4% |
 | [ChContactContainerSMC.h](ChContactContainerSMC.h.tsv) | 23 | 12 | 6 | 5 | 8 / 6 / 9 | 10 / 6 / 7 | 10 / 6 / 7 | 52.9% | 41.2% | 41.2% |
 | [ChContactForcePhysicalSMC.h](ChContactForcePhysicalSMC.h.tsv) | 5 | 1 | 0 | 4 | 0 / 0 / 5 | 0 / 0 / 5 | 1 / 0 / 4 | 100.0% | 100.0% | 80.0% |
-| [ChContactMaterial.h](ChContactMaterial.h.tsv) | 55 | 0 | 10 | 45 | 0 / 10 / 45 | 0 / 12 / 43 | 0 / 12 / 43 | 100.0% | 100.0% | 100.0% |
-| [ChContactMaterialNSC.h](ChContactMaterialNSC.h.tsv) | 42 | 0 | 5 | 37 | 0 / 5 / 37 | 0 / 7 / 35 | 0 / 7 / 35 | 100.0% | 100.0% | 100.0% |
-| [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 0 | 3 | 48 | 0 / 3 / 48 | 0 / 5 / 46 | 0 / 5 / 46 | 100.0% | 100.0% | 100.0% |
+| [ChContactMaterial.h](ChContactMaterial.h.tsv) | 55 | 8 | 2 | 45 | 8 / 2 / 45 | 8 / 4 / 43 | 8 / 4 / 43 | 84.9% | 84.3% | 84.3% |
+| [ChContactMaterialNSC.h](ChContactMaterialNSC.h.tsv) | 42 | 4 | 1 | 37 | 4 / 1 / 37 | 4 / 3 / 35 | 4 / 3 / 35 | 90.2% | 89.7% | 89.7% |
+| [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 2 | 1 | 48 | 2 / 1 / 48 | 2 / 3 / 46 | 2 / 3 / 46 | 96.0% | 95.8% | 95.8% |
 | [ChContactNSC.h](ChContactNSC.h.tsv) | 31 | 22 | 1 | 8 | 12 / 1 / 18 | 21 / 1 / 9 | 14 / 1 / 16 | 60.0% | 30.0% | 53.3% |
 | [ChContactNSCrolling.h](ChContactNSCrolling.h.tsv) | 29 | 24 | 0 | 5 | 13 / 0 / 16 | 21 / 0 / 8 | 19 / 0 / 10 | 55.2% | 27.6% | 34.5% |
 | [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 14 | 1 | 7 | 9 / 1 / 12 | 12 / 1 / 9 | 11 / 1 / 10 | 57.1% | 42.9% | 47.6% |
@@ -524,7 +524,7 @@ item or a test that never names the item.
 | [ChConveyor.h](ChConveyor.h.tsv) | 61 | 4 | 35 | 22 | 4 / 35 / 22 | 4 / 35 / 22 | 4 / 35 / 22 | 84.6% | 84.6% | 84.6% |
 | [ChExternalDynamicsDAE.h](ChExternalDynamicsDAE.h.tsv) | 56 | 0 | 6 | 50 | 0 / 6 / 50 | 0 / 6 / 50 | 0 / 6 / 50 | 100.0% | 100.0% | 100.0% |
 | [ChExternalDynamicsODE.h](ChExternalDynamicsODE.h.tsv) | 37 | 0 | 14 | 23 | 0 / 14 / 23 | 0 / 14 / 23 | 0 / 14 / 23 | 100.0% | 100.0% | 100.0% |
-| [ChFeeder.h](ChFeeder.h.tsv) | 24 | 0 | 7 | 17 | 0 / 7 / 17 | 0 / 7 / 17 | 0 / 7 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChFeeder.h](ChFeeder.h.tsv) | 24 | 3 | 4 | 17 | 3 / 4 / 17 | 3 / 4 / 17 | 3 / 4 / 17 | 85.0% | 85.0% | 85.0% |
 | [ChForce.h](ChForce.h.tsv) | 48 | 28 | 0 | 20 | 24 / 0 / 24 | 28 / 0 / 20 | 28 / 0 / 20 | 50.0% | 41.7% | 41.7% |
 | [ChHydraulicActuator.h](ChHydraulicActuator.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChHydraulicCircuit.h](ChHydraulicCircuit.h.tsv) | 23 | 6 | 0 | 17 | 1 / 0 / 22 | 5 / 0 / 18 | 2 / 0 / 21 | 95.7% | 78.3% | 91.3% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5958 | 3799 | 21108 | 4752 / 3804 / 22309 | 5308 / 3828 / 21729 | 5578 / 3845 / 21442 | 82.4% | 80.4% | 79.4% |
+| **All reviewed declarations** | 30865 | 5975 | 3782 | 21108 | 4769 / 3787 / 22309 | 5325 / 3811 / 21729 | 5595 / 3828 / 21442 | 82.4% | 80.3% | 79.3% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
