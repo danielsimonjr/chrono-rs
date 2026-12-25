@@ -1,10 +1,10 @@
 //! Three-link independent rear suspension following ChThreeLinkIRS.
-//! A trailing arm carries each spindle and both suspension force elements.
-use super::{connect, mirror, Element, Hub, Mount};
+//! A trailing arm carries each spindle and both suspension force elements. Its five joints per side are ChJoint
+//! (ChThreeLinkIRS.cpp:192-230): ChLinkLockSpherical and ChLinkUniversal, or bushings with bushing data.
+use super::{add_vehicle_joint, connect, mirror, Element, Hub, JointType, Mount, PivotSpec};
 use crate::{
     coupled::Couplings,
-    joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
 };
@@ -28,10 +28,13 @@ pub struct ThreeLinkAxle {
     /// Force elements queried with [System::spring_state].
     pub springs: [usize; 2],
     pub shocks: [usize; 2],
-    /// Chassis, upper and lower connections to each trailing arm.
-    pub balls: [[usize; 3]; 2],
-    /// Upper and lower connections to the chassis on each side.
-    pub universals: [[usize; 2]; 2],
+    /// Chassis, upper and lower connections to each trailing arm (ChLinkLockSpherical); None for a bushing.
+    pub balls: [[Option<usize>; 3]; 2],
+    /// Upper and lower connections to the chassis on each side (ChLinkUniversal); None for a bushing.
+    pub universals: [[Option<usize>; 2]; 2],
+    /// The bushings ([System::bushing]) of each side in the order of the getters: arm-chassis, upper-arm,
+    /// lower-arm, upper-chassis and lower-chassis; None for a kinematic joint.
+    pub bushings: [[Option<usize>; 5]; 2],
     pub track: f64,
 }
 
@@ -41,8 +44,7 @@ struct Side {
     arm: usize,
     upper: usize,
     lower: usize,
-    balls: [usize; 3],
-    universals: [usize; 2],
+    joints: [(Option<usize>, Option<usize>); 5],
     spring: usize,
     shock: usize,
 }
@@ -107,26 +109,34 @@ impl ThreeLinkSpec {
                 * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
                 * Quat::from_axis_angle(Vec3::X, -side * self.camber);
             let hub = mount.add_hub(&mut trial, arm, side, rotation, speed, -1.)?;
-            let mut ball = |support, anchor| {
-                let id = trial.joints.len();
-                let joint = Joint::spherical(support, arm, point(anchor), trial.bodies())?;
-                trial.joints.push(joint);
-                Some(id)
+            // The spherical joints have the world axes (QUNIT); a spherical bushing is the same in any axes.
+            let mut ball = |support, anchor, bushing: Option<&PivotSpec>| {
+                let frame = Frame::new(point(anchor), Quat::IDENTITY);
+                add_vehicle_joint(
+                    &mut trial,
+                    JointType::Spherical,
+                    [support, arm],
+                    frame,
+                    bushing,
+                )
             };
             let balls = [
-                ball(chassis, a.chassis)?,
-                ball(upper, self.upper.arm)?,
-                ball(lower, self.lower.arm)?,
+                ball(chassis, a.chassis, a.chassis_bushing.as_ref())?,
+                ball(upper, self.upper.arm, self.upper.arm_bushing.as_ref())?,
+                ball(lower, self.lower.arm, self.lower.arm_bushing.as_ref())?,
             ];
             let mut universal = |body, link: &SideLink| {
-                // First axis follows the link. The chassis axis is the
-                // projection of world Z onto the plane normal to that axis.
-                let [x, _, z] = axes(direction(link.axis))?;
-                let id = trial.joints.len();
-                let joint =
-                    Joint::universal(body, chassis, point(link.chassis), x, z, trial.bodies())?;
-                trial.joints.push(joint);
-                Some(id)
+                // The frame (u, v, w) of ChThreeLinkIRS.cpp:209-213: u along the link axis, w = u x world Z, v = w x u.
+                let [u, y, v] = axes(direction(link.axis))?;
+                let frame = Frame::new(point(link.chassis), Quat::from_axes(u, v, -y));
+                let bushing = link.chassis_bushing.as_ref();
+                add_vehicle_joint(
+                    &mut trial,
+                    JointType::Universal,
+                    [body, chassis],
+                    frame,
+                    bushing,
+                )
             };
             let universals = [
                 universal(upper, &self.upper)?,
@@ -144,8 +154,7 @@ impl ThreeLinkSpec {
                 arm,
                 upper,
                 lower,
-                balls,
-                universals,
+                joints: [balls[0], balls[1], balls[2], universals[0], universals[1]],
                 shock: element(&self.shock)?,
                 spring: element(&self.spring)?,
             })
@@ -164,8 +173,9 @@ impl ThreeLinkSpec {
             lower: sides.map(|s| s.lower),
             springs: sides.map(|s| s.spring),
             shocks: sides.map(|s| s.shock),
-            balls: sides.map(|s| s.balls),
-            universals: sides.map(|s| s.universals),
+            balls: sides.map(|s| [0, 1, 2].map(|k| s.joints[k].0)),
+            universals: sides.map(|s| [3, 4].map(|k| s.joints[k].0)),
+            bushings: sides.map(|s| s.joints.map(|j| j.1)),
             track: 2. * self.spindle.com.y,
         })
     }

@@ -5462,7 +5462,7 @@ The same generators then cover the Duro, Kraz (tractor and trailer), MTV (FMTV f
 - `models-tires.sh`: the TMeasy, TMsimple and Fiala tires and the rigid tires of the four models.
 - `models-leafsprings.sh`: the tube axles of seven templates (`LeafspringAxle`, `ToeBarLeafspringAxle`, `DeDionAxle`, `ToeBarDeDionAxle`, `PushPipeAxle`, `ToeBarPushPipeAxle`, `SolidThreeLinkAxle`) for `LeafSpec`, `GuidedSpec` and `TruckSpec`, with the drag link point of a toe-bar knuckle signed by the side that the class actuates.
 - `models-subsystems.sh` writes `src/vehicle_models/subsystems.tsv`: `FMTV_AntirollBarRSD` (`AntirollBarSpec`, `addAntirollBar`) and `MTV_Balancer` (`BalancerSpec`, `placeBalancer`); `Generic_AntirollBarRSD` and `FEDA_AntirollBarRSD` go to `generic-subsystems.tsv` and `feda-subsystems.tsv`.
-- `models-cars2.sh` writes one table per model folder for the subsystem classes of the BMW E90, Gator, Jeep Cherokee and G500 models that the tables above leave out: `src/vehicle_models/bmw.tsv` holds `BMW_E90_AntiRollBarFront` and `Rear` (`AntirollBarSpec`, `addAntirollBar`) and `BMW_E90_MacPhersonStrut`, whose degressive shock takes the port keys `Damping Coefficient Compression`, `Damping Coefficient Expansion`, `Degressivity Compression` and `Degressivity Expansion` and whose spring stops take the stop curve keys. `tests/models_cars2.{rs,mjs}` read every getter value back from the descriptions and the readers (exact) and compare the spring and shock forces with the class functors (2.6e-16 relative). The strut has tierod bodies, which `StrutSpec` does not read: the tests read it without them and check that the full description is refused. `src/vehicle_models/gator.tsv` holds `Gator_SingleWishbone` (`SingleSpec`), `Gator_RigidSuspension` (`RigidAxleSpec`) and `Gator_SimpleDriveline`, which is the law of `SimpleDrivelineXWD` with one driven axle and the bias 2 (`SimpleLine`, `addSimpleDriveline`); its template name `GatorCustomDriveline` is the port key `Template Name`. `models-cars2-driveline.csv` replays its `Synchronize` across the bias ramp and after `Disconnect` (exact). `src/vehicle_models/jeep.tsv` holds `Cherokee_EngineShafts` and `Cherokee_AutomaticTransmissionShafts` (`ShaftPowertrainSpec`, with the converter maps of the class), `Cherokee_SolidAxleFront` (`SolidSpec`) and `Cherokee_SolidAxleRear` (`LeafSpec`), whose springs scale their stop curve to twice the spring rate (`set_stops`, the stop curve keys) and whose shocks are four-argument `DegressiveDamperForce`s (the port keys above). `src/vehicle_models/gclass.tsv` holds `G500_FrontAxle` (`ToeBarRigidPanhardAxle`) and `G500_RearAxle` (`RigidPanhardAxle`), read by `GuidedSpec`; their springs apply one stop curve in bump and in rebound (the stop curve keys) and their shocks are degressive with a compression and an expansion coefficient (the port keys above). `src/vehicle_models/citybus.tsv` holds `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` descriptions without the `Trackbar` object: the classes leave the trackbar getters of `ChSolidAxle` pure, so C++ cannot construct them, and the generator reads the other getters through a derived class; `SolidSpec` refuses the descriptions. The tests compare 287 spring and shock forces, the springs from 0.2 m below to 0.2 m above their free length, past both stops. `jeep.tsv` also holds `Cherokee_Vehicle` after `Initialize` (`ShaftVehicleSpec`; `models-cars2-vehicle.csv` holds its locations, limits and driven axles, and the generator checks its part classes), and the shared wrapper lists `jeep::Cherokee` with the classes of the compiled wrapper: it builds the simple-map engine and transmission for every type and the TMeasy tire for every non-rigid type, so the wrapper picks the powertrain and tire model from the templates of the classes; `initialize` returns `Unsupported` until the wheeled vehicle has the simple-map powertrain and shaft brakes.
+- `models-cars2.sh` writes one table per model folder for the subsystem classes of the BMW E90, Gator, Jeep Cherokee and G500 models that the tables above leave out: `src/vehicle_models/bmw.tsv` holds `BMW_E90_AntiRollBarFront` and `Rear` (`AntirollBarSpec`, `addAntirollBar`) and `BMW_E90_MacPhersonStrut`, whose degressive shock takes the port keys `Damping Coefficient Compression`, `Damping Coefficient Expansion`, `Degressivity Compression` and `Degressivity Expansion` and whose spring stops take the stop curve keys. `tests/models_cars2.{rs,mjs}` read every getter value back from the descriptions and the readers (exact) and compare the spring and shock forces with the class functors (2.6e-16 relative). The strut has tierod bodies of radius 0, which `StrutSpec` reads (a tierod body needs a positive mass and inertia; its radius sizes the visualization cylinder only, as in C++). `src/vehicle_models/gator.tsv` holds `Gator_SingleWishbone` (`SingleSpec`), `Gator_RigidSuspension` (`RigidAxleSpec`) and `Gator_SimpleDriveline`, which is the law of `SimpleDrivelineXWD` with one driven axle and the bias 2 (`SimpleLine`, `addSimpleDriveline`); its template name `GatorCustomDriveline` is the port key `Template Name`. `models-cars2-driveline.csv` replays its `Synchronize` across the bias ramp and after `Disconnect` (exact). `src/vehicle_models/jeep.tsv` holds `Cherokee_EngineShafts` and `Cherokee_AutomaticTransmissionShafts` (`ShaftPowertrainSpec`, with the converter maps of the class), `Cherokee_SolidAxleFront` (`SolidSpec`) and `Cherokee_SolidAxleRear` (`LeafSpec`), whose springs scale their stop curve to twice the spring rate (`set_stops`, the stop curve keys) and whose shocks are four-argument `DegressiveDamperForce`s (the port keys above). `src/vehicle_models/gclass.tsv` holds `G500_FrontAxle` (`ToeBarRigidPanhardAxle`) and `G500_RearAxle` (`RigidPanhardAxle`), read by `GuidedSpec`; their springs apply one stop curve in bump and in rebound (the stop curve keys) and their shocks are degressive with a compression and an expansion coefficient (the port keys above). `src/vehicle_models/citybus.tsv` holds `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` descriptions without the `Trackbar` object: the classes leave the trackbar getters of `ChSolidAxle` pure, so C++ cannot construct them, and the generator reads the other getters through a derived class; `SolidSpec` refuses the descriptions. The tests compare 287 spring and shock forces, the springs from 0.2 m below to 0.2 m above their free length, past both stops. `jeep.tsv` also holds `Cherokee_Vehicle` after `Initialize` (`ShaftVehicleSpec`; `models-cars2-vehicle.csv` holds its locations, limits and driven axles, and the generator checks its part classes), and the shared wrapper lists `jeep::Cherokee` with the classes of the compiled wrapper: it builds the simple-map engine and transmission for every type and the TMeasy tire for every non-rigid type, so the wrapper picks the powertrain and tire model from the templates of the classes; `initialize` returns `Unsupported` until the wheeled vehicle has the simple-map powertrain and shaft brakes.
 - `models-vehicles.sh` writes `src/vehicle_models/vehicles.tsv`: `Duro_Vehicle` and `U401_Vehicle` (`ShaftVehicleSpec`, `addWheeledVehicle`), `Kraz_tractor` with its twin rear wheels (`MultiAxleSpec`, `addMultiAxleVehicle`), `Kraz_trailer` (`TrailerSpec`, `addTrailer`) and `MTV_Vehicle` with the walking beam (`WalkingBeamSpec`, `addWalkingBeamVehicle`). Each is a `WheeledVehicle` (or `WheeledTrailer`) description whose `Input File` keys name the part classes, so the parts map is the table itself:
 
 ```js
@@ -5570,7 +5570,7 @@ Each row gives extension from free length in metres or extension speed in m/s, f
 
 ### MacPherson struts and multi-link suspensions
 
-Use either suspension on the front or rear axle. Both take the chassis body ID, a JSON string, the chassis-local suspension offset, two initial spindle rates in rad/s, and an optional steering link. If you omit the steering link the tie rods attach to the chassis. Both models use rigid pivots, diagonal inertias and massless tie rods.
+Use either suspension on the front or rear axle. Both take the chassis body ID, a JSON string, the chassis-local suspension offset, two initial spindle rates in rad/s, and an optional steering link. If you omit the steering link the tie rods attach to the chassis. Both models use diagonal inertias; their tie rods are distance constraints unless the data gives tie rod bodies.
 
 ```js
 const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
@@ -5590,8 +5590,8 @@ for (let i = 1; i <= 80; ++i) {
 const springForces = [front, rear].map(axle => world.springState(axle.springs[0]).force);
 ```
 
-- The MacPherson strut slides and rotates in a cylindrical guide on the upright. A universal joint anchors its top to the chassis. Read the body IDs in `struts`, the guide IDs in `cylinders` and the lower control arms in `lower`.
-- The multi-link model uses an upper arm and separate lateral and trailing links. Read their IDs in `upper`, `lateral` and `trailing`. Both the spring and damper attach to the trailing link. Their hardpoints may differ.
+- The MacPherson strut slides and rotates in a cylindrical guide on the upright. A universal joint anchors its top to the chassis. Read the body IDs in `struts`, the guide IDs in `cylinders` and the lower control arms in `lower`. With "Bushing Data" in the control arm its chassis pivot is a bushing (`bushings`, and `null` in `hinges`). With "Mass", "Radius" and "Inertia" in the tie rod (UseTierodBodies), `links` holds the tie rod bodies, each joined to the steering link or chassis by a universal joint and to the upright by a spherical joint on the world axes (ChMacPhersonStrut.cpp:238-262), or by two bushings when the tie rod has "Bushing Data" (`links[i].bushings`); `tierods` then holds `null`. The full double wishbone builds the same tie rod bodies, with the spherical joint on the chassis axes, and its tie rod bushings likewise. `axle-strut.csv` replays both kinds of tie rod body and the bushed arm against Chrono over 160 steps (within 4.8e-11 m, 2.3e-7 m/s and 8.6e-5 N), and `axle-unsolved.csv` the bushed joints and tie rods of the HMMWV double wishbone (1.6e-9 m).
+- The multi-link model uses an upper arm and separate lateral and trailing links. Read their IDs in `upper`, `lateral` and `trailing`. Both the spring and damper attach to the trailing link. Their hardpoints may differ. Its tie rod bodies are built as the strut's, the spherical joint on the world axes (ChMultiLink.cpp:284-310), with the same `links` and `null` in `tierods`; the arm pivot stays a revolute joint, so the record has no `bushings` of its own (`links[i].bushings` holds those of the tie rods). `axle-multilink.csv` replays both kinds of tie rod body against Chrono over 160 steps (within 2.1e-11 m, 6.5e-7 m/s and 1.3e-4 N).
 - Read `springs`, `shocks`, `tierods` and `spindles` in left and right order. Use `lower` for the strut's anti-roll bar supports and `trailing` for the multi-link axle.
 - Native Rust provides `axle::StrutSpec` and `axle::MultiLinkSpec` with the same `from_json` and `install` arguments as `DoubleSpec`. To select the suspension by the file's template, use `wheeled::SuspensionSpec::from_json`.
 
@@ -5601,8 +5601,8 @@ Run `node independent.mjs chrono_rs.wasm independent.bin > independent.csv` in t
 
 Use `system.addThreeLinkIRS(chassis, json, location, spin)` or `system.addSemiTrailingArm(chassis, json, location, spin)` on a shaft-coupled system. The mounting location is relative to the chassis body. Both the location and the pair of initial spindle rates in rad/s default to zero. Each suspension returns left and right `spindles`, `hubs`, `shafts`, `couplings`, `arms`, `springs` and `shocks`, plus the track width in metres.
 
-- A three-link suspension has a trailing arm, an upper link and a lower link per wheel. The `upper` and `lower` arrays hold body IDs. Each side has three `balls` at the arm and two `universals` at the chassis.
-- A semi-trailing arm pivots around the line through its inner and outer chassis mounts. Use `hinges` for the two revolute joint IDs. Both models support initial toe and camber, separate spring and damper forces, and rigid pivots.
+- A three-link suspension has a trailing arm, an upper link and a lower link per wheel. The `upper` and `lower` arrays hold body IDs. Each side has three `balls` at the arm (ChLinkLockSpherical) and two `universals` at the chassis (ChLinkUniversal) (ChThreeLinkIRS.cpp:192-230). "Bushing Data Chassis" of the trailing arm and "Bushing Data Arm" and "Bushing Data Chassis" of a link turn that joint into a bushing (ThreeLinkIRS.cpp:104-137): its entry is `null` and `bushings[side]` holds the bushing IDs in the order arm-chassis, upper-arm, lower-arm, upper-chassis, lower-chassis (`null` for a joint). The table `axle-three` replays a variant with all ten bushings (`three-bushings`) against Chrono over 160 steps, within 2.7e-10 m, 1.1e-6 m/s and 4.1e-4 N.
+- A semi-trailing arm pivots around the line through its inner and outer chassis mounts: a ChLinkLockRevolute whose marker has Z along the pivot and Y normal to the arm plane (ChSemiTrailingArm.cpp:142-151), or, when the arm has "Bushing Data", a bushing on the same frame with the diagonals of ChJoint::CreateBushing (the free rotational values about Z). Use `hinges` for the two revolute joint IDs and `bushings` for the two bushing IDs, `null` where the other kind is used. Both models support initial toe and camber and separate spring and damper forces. The table `axle-semi` replays the generic file and a bushed variant (`semi-bushing`) against Chrono over 160 steps: within 1.8e-13 m for the rigid pivot and 9.3e-9 m, 9.2e-6 m/s and 9.1e-3 N for the bushing.
 - `world.addAntirollBar(chassis, supports, json, location)` installs an `AntirollBarRSD` with two rigid half arms, a central torsional spring and damper, and two massless droplinks. Pass the two trailing arms, lower control arms for full wishbones, or uprights for reduced wishbones. The result contains `arms`, `hinges` (chassis and center), and `droplinks`. Signed width and height locate the rods relative to the bar mount.
 
 The packaged Polaris example uses the vehicle reference origin as the fixed chassis origin and loads the left wheel.
@@ -5634,7 +5634,7 @@ Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the 
 - Assembly: body count, total mass, each body's center, rotation and principal moments, each joint's type, anchor and hinge axis, each rod length, and each spring-damper's anchors and rest length. The largest difference is 2e-15 in every family.
 - Four load phases of 40 steps with 0, 2000, −1000 and 3500 N at each wheel center: spindle position, rotation, velocity, track, toe, camber, and the length, rate and force of every spring-damper. The bounds are 1e-6 m, 1e-3 m/s and 0.1 N. The largest differences are 3e-7 m (bushed leaf axle) and 1.5e-2 N.
 
-Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Both replays match each spring-damper to a TSDA of the table once, by its end points and rest length in the assembled state, and keep that match over the steps: matched again by length and force at each sample, a left and a right element of equal length change places when a difference of 1e-8 m takes one of them over a multiple of the rounding step. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust solves the same unsymmetric system (`joints/implicit.rs`) and agrees with Chrono over all 160 steps, within 1.6e-8 m, 8e-6 m/s and 7e-3 N. `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
+The family `restart` lists the nine bushed templates with the state of every body each 20 steps. Each window of the replay starts from the compiled state, so it measures the step of the port and not the growth of an earlier difference: within 3.1e-8 m, 3.0e-6 m/s and 9.4e-6 rad/s. Every revolute, spherical and rigid joint of a template is the lock joint that Chrono builds (`ChLinkLockRevolute`, `ChLinkLockSpherical`, `ChLinkLockLock`), with its body order. Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Both replays match each spring-damper to a TSDA of the table once, by its end points and rest length in the assembled state, and keep that match over the steps: matched again by length and force at each sample, a left and a right element of equal length change places when a difference of 1e-8 m takes one of them over a multiple of the rounding step. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust solves the same unsymmetric system (`joints/implicit.rs`) and agrees with Chrono over all 160 steps, within 1.6e-8 m, 8e-6 m/s and 7e-3 N. `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
 
 ### Suspension queries
 
@@ -5663,13 +5663,13 @@ The compiled reports have these defects, which the port does not repeat:
 
 `GenericSpec` reads every definition of `GenericWheeledSuspension`: bodies, joints of the eight types, joints with `Bushing Data` (lock, revolute, spherical and universal, as `ChJoint::CreateBushing`), distance constraints, spring-dampers, rotational springs and the visualization primitives. Elements keep their names and sides. `GenericSpec::install_on` takes the steering link and the two beams of a balancer for the elements that name `Steering` and `Subchassis`; as compiled, an unmirrored element takes the right beam. `Axle::report_suspension_torque` is `ReportSuspensionTorque`. The C++ reports an unmirrored spring or joint on neither side: the port gives the springs under side 2 and the joints on both sides. In the browser `system.addSuspension(chassis, json, location, spin, steering, { subchassis })` installs one and `system.suspensionTorques` reads the rotational springs.
 
-`generic-suspension.sh` mounts the HMMWV and UAZBUS replicas and [generic-suspension.json](tests/generic-suspension.json), which uses every definition, with a real steering, and the last one on a balancer with compliant pins. The [native](tests/generic_suspension.rs) and [Wasm](tests/generic_suspension.mjs) replays agree at assembly to 1.1e-14 (m, kg, kg·m²), in the 38 joint violations to 5.1e-16 and in the 65 shapes to 1e-15 m, and after 160 steps under load to 4.8e-8 m, 6.9e-6 m/s, 3.4e-2 N and 2.7e-4 N·m.
+`generic-suspension.sh` mounts the HMMWV and UAZBUS replicas and [generic-suspension.json](tests/generic-suspension.json), which uses every definition, with a real steering, and the last one on a balancer with compliant pins. The [native](tests/generic_suspension.rs) and [Wasm](tests/generic_suspension.mjs) replays agree at assembly to 1.1e-14 (m, kg, kg·m²), in the 38 joint violations to 5.1e-16 and in the 65 shapes to 1e-15 m, and after 160 steps under load to 1.7e-9 m, 3.5e-7 m/s, 6.9e-4 N and 5.1e-6 N·m.
 
 ### Suspension getters
 
 `SuspensionSpec::getter` answers the data getters of the C++ class that reads a suspension file, by their C++ names: `getUCAMass`, `getAxleTubeCOM`, `getTierodRadius`, `UseTierodBodies`, `getSpringRestLength`, `getLCABushingData` and the others of the 23 JSON templates. A `Getter` is a number (kg, m, rad, kg·m²), a flag, a vector, bushing data (`None` for a joint without a bushing), a force functor (the `ForceLaw`, evaluated at its own rest length) or a `LinearSpringDamperTorque` (the SAE leaf torques, whose damping is 0.01 of the stiffness in both SAELeafspringAxle and UAZBUS_SAELeafspringAxle). A name the class does not declare gives `None`. The tie rods of the templates that model them as distance constraints report zero mass, radius and inertia, as in C++. In the browser, `suspensionGetter(handle, name, samples)` answers the same names, with a functor evaluated at the given (length or angle, speed) pairs.
 
-`suspension-getters.sh` prints every getter of the 26 data files of `suspension-queries.sh` (the original Gator and MultiLink files), with each force functor at its class rest length and at lengths past the stops. `suspension_getters.rs` and `suspension_getters.mjs` fail on any row that the lookup does not answer; the values agree exactly and the functors to 4.2e-16 relative.
+`suspension-getters.sh` prints every getter of the 26 data files of `suspension-queries.sh` (the original Gator and MultiLink files) and of 22 variants, one per class, built from `rust/tests/suspension-getters-variants.tsv` (each row replaces the first occurrence of a text in a data file; a text that is not found stops the generator and both replays). The variants give each class a nonzero camber and toe, axle tube or housing COM, portal offset, shock rest length (a shock with a spring and a free length), distinct products of inertia and distinct bushing DOF values, so that a getter that read the wrong field or swapped two values fails. Each force functor is evaluated at its class rest length and at lengths past the stops. `suspension_getters.rs` and `suspension_getters.mjs` fail on any row that the lookup does not answer and on a case count that differs; the values agree exactly and the functors to 4.2e-16 relative.
 
 ### Steering replays against chrono_vehicle
 
@@ -6065,10 +6065,11 @@ system.step(0.0001);
 ```
 
 - Use `system.addSaeAxle(chassis, json, location, spin, steeringLink)` or Rust's `axle::SaeSpec` for `SAELeafspringAxle` and `SAEToeBarLeafspringAxle`. Omit the steering link on the plain axle. Each side has a shackle and two leaf halves, ordered front then rear. Each clamp has one vertical and one lateral rotational spring. Auxiliary springs can have overlapping bump and rebound stops, as in the UAZ files.
-- Use `system.addGenericAxle(chassis, json, location, spin, steeringLink)` or `axle::GenericSpec` for `GenericWheeledSuspension`. Supply a steering link when an element references `Steering`. An unused steering link or two identical antiroll supports are rejected. The arrays `bodies`, `joints`, `distances`, `springs` and `torsions` follow file order with mirrored entries expanded left then right. The two spindles and their hinges have separate IDs in `spindles` and `hubs`.
+- `Shackle Bushing Data`, `Clamp Bushing Data` and `Leafspring Bushing Data` turn the shackle-chassis revolute, the clamp-tube revolutes and the clamp-leaf revolutes into bushings (`ChJoint::REVOLUTE` with bushing data). The axle record then has `null` for those hinges and the bushing IDs in `shackleBushing`, `clampBushings` and `leafBushings` of each side, for `world.bushingState`. The compiled readers store `Leafspring Bushing Data` in the shackle data and leave the clamp-leaf revolutes kinematic (`SAELeafspringAxle.cpp:167-168`, `SAEToeBarLeafspringAxle.cpp:208-209`). `addSuspension(chassis, json, location, spin, steering, { compiledQuirks: true })` and `SaeSpec::with_compiled_quirks` build that reading; the getter replay uses it. The table `axle-restart` replays both axles with all three bushings against Chrono from the compiled state of each row, over windows of 20 steps (within 3.1e-8 m, 2.9e-6 m/s and 6.2e-6 rad/s). Its clamps have moments of 1 kg m² and the lateral stiffness is 1e5 N/m. The torsion springs are explicit in both codes: once a bushing frees a clamp of 5e-4 kg m² from the axle tube, their damping of 1000 N m s/rad has `c dt / I` near 2000 at 1 ms, and the clamp diverges. Use a smaller step or heavier clamps with `Clamp Bushing Data`.
+- Use `system.addGenericAxle(chassis, json, location, spin, steeringLink)` or `axle::GenericSpec` for `GenericWheeledSuspension`. Supply a steering link when an element references `Steering`. An unused steering link or two identical antiroll supports are rejected. The arrays `bodies`, `joints`, `distances`, `springs`, `torsions` and `bushings` (the joints with "Bushing Data", for `world.bushingState`) follow file order with mirrored entries expanded left then right. The two spindles and their hinges have separate IDs in `spindles` and `hubs`.
 - `world.addTorsion` returns a rotational spring ID. `world.torsionState(id)` reports its unwrapped angle in radians, both body IDs and the two world-space torque vectors in N·m. In Rust, use `System::torsion` with `Link::angle` and `Link::loads`.
 - Generic suspension rotational springs use the reference frame and signed angle of `ChLinkRSDA`, including when a spherical joint lets the bodies tilt. Their checkpoints store this angle convention. Earlier readers reject these new records. The current reader preserves the original convention when restoring older coaxial links.
-- The generic model supports rigid joints, distance constraints, translational spring and damper laws and linear rotational elements. Bushings, subchassis attachments and nonlinear rotational laws are unsupported. Visualization primitives do not create collision shapes.
+- The generic model supports rigid joints, bushings, distance constraints, translational spring and damper laws and linear rotational elements. Nonlinear rotational laws are unsupported. An element that names a subchassis needs the beams of a balancer (`addSuspension` with `subchassis`, `GenericSpec::install_on`). Visualization primitives do not create collision shapes.
 - The UAZ replica follows the C++ generic suspension's axis reflection. Mirroring a purely lateral rotational spring produces a zero axis, which Chrono resolves to world X at assembly. This differs from the bending axis of the hardpoint model. Use the hardpoint file for symmetric leaf bending.
 
 Run `node replica.mjs chrono_rs.wasm replica.bin > replica.csv` from the package to compare the standard and generic HMMWV front suspensions under steering and a 9 kN spindle load. From the source tree, run `cargo run --locked --example replica -- path/to/replica.bin path/to/replica.csv` to check both traces against native Rust and restart the generic model at 9.6 ms.
@@ -6079,7 +6080,7 @@ Load `Vehicle_HendricksonPRIMAXX.json` with `system.addWheeledVehicle` or use `s
 
 The C++ template in this repository is incomplete. Its transverse beam is a free body. Both translational elements connect the chassis to the axle housing, including the one named `Shock Lower Beam`. Their installed lengths set the neutral lengths, 0.25 m and 0.347 m for the supplied part. The Rust model preserves those choices. Treat it as a test of the supplied mechanism.
 
-The first two `bodies` are the housing and transverse beam. The remaining six are the knuckle, torque rod and lower beam on the left and then the right. `springs` lists the housing and lower-beam elements on the left followed by the same pair on the right.
+The first two `bodies` are the housing and transverse beam. The remaining six are the knuckle, torque rod and lower beam on the left and then the right. `springs` lists the housing and lower-beam elements on the left followed by the same pair on the right. With "Mass", "Radius" and "Inertia" in the tie rod (HendricksonPRIMAXX::UseTierodBodies) each side adds a tie rod body after its lower beam, joined to the knuckle by a spherical joint on the world axes and to the steering link or chassis by a universal joint (ChHendricksonPRIMAXX.cpp:298-324), in place of the distance constraint; with the tie rod "Bushing Data" both joints are `bushings`. `axle-generic.csv` replays both against Chrono over 160 steps (within 4.8e-12 m, 9.5e-8 m/s and 7.6e-6 N).
 
 ### Leaf springs and dual wheels
 
@@ -6180,7 +6181,7 @@ const rearTorque = system.brakeTorque(car.brakes[2]);
 This zero-gravity example spins the bare rear wheels. The Gator's 800 N·m shaft brakes give 48 N·m each at 6% modulation while slipping. The manifest declares a 2.776 m wheelbase and places the axles 1.94 m apart.
 
 - A shaft brake returns `{shaft, clutch, coupling}`. The brake shaft reacts against the chassis supporting that axle. A hub brake returns a number for `system.world.setBraking`. The two types can coexist. In Rust match `WheelBrake::Shaft` and `WheelBrake::Hub`.
-- For a standalone axle use `system.addSingleWishbone(chassis, json, location, spin, steeringLink)` or `axle::SingleSpec::from_json` and `install`. Read `arms`, inner `hinges`, outer `kingpins`, `tierods` and `shocks` in left-right order. This model supports rigid pivots and massless tie rods. The physical spring force and damping force are combined in `world.springState(id).force`.
+- For a standalone axle use `system.addSingleWishbone(chassis, json, location, spin, steeringLink)` or `axle::SingleSpec::from_json` and `install`. Read `arms`, inner `hinges`, outer `kingpins`, `tierods` and `shocks` in left-right order. Both arm joints are ChLinkLockRevolute (ChSingleWishbone.cpp:166-176). With "Bushing Data" in the control arm its chassis pivot is a bushing (`bushings`, and `null` in `hinges`); "Products of Inertia" of the upright and arm are applied. With "Mass", "Radius" and "Inertia" in the tie rod, `links` holds tie rod bodies as for the MacPherson strut, bushed with the tie rod "Bushing Data", and `tierods` holds `null`. `axle-single.csv` replays the tie rod bodies and the bushed variant with products against Chrono over 160 steps (within 3.6e-11 m, 4.5e-7 m/s and 5.2e-4 N). The physical spring force and damping force are combined in `world.springState(id).force`.
 
 Run `node gator.mjs chrono_rs.wasm gator.bin > gator.csv` in the package to drive, coast and brake while steering. From a Rust checkout, use `cargo run --locked --example gator -- path/to/gator.bin path/to/gator.csv` to check the recorded response and resume the checkpoint.
 
@@ -9330,7 +9331,8 @@ decomposition), placed by a frame, with the boundary faces of each side;
 deformation, thermal and thermo-deformation models) in the order of
 AddToModel, so the side lists feed `ElementLoad::Face`.
 `faces_from_node_set` and `faces_from_boundary` are the face searches of
-ChSurfaceOfModel. The class keys each face for the boundary search by its
+ChSurfaceOfModel, and `ModelSurface` (`surface` of `createFieldHeat`) is the
+class itself: a model and a list of its faces. The class keys each face for the boundary search by its
 first node repeated, not its node set, so it keeps only faces whose first
 node no other face starts with (14 of the 32 faces of a 3 × 2 × 2 box of
 hexahedra); the default returns the whole boundary and `compiled_quirks`
@@ -9355,6 +9357,25 @@ IntLoadConstraint_C subtracts, so a satisfied pair with offset 4 reports 8
 (`link_violation(_, true)` repeats it). The [field-links](PARITY.md) replay
 matches six steps within 1e-11 and the reactions within 1e-12; the `links`
 option of `model` in `createFieldHeat` runs it in chrono.mjs.
+
+`field::scalar_link::ScalarFieldLink` is one such link outside of a model, on
+any fields with one state per node: its violation, the loads of
+IntLoadConstraint_C and IntLoadConstraint_Ct, the right-hand side of the older
+descriptor calls, the Jacobian and the residual c Cqᵀ L, the exchange of the
+multiplier with the descriptor, the identity frames, and an archive of the
+offset and the reaction, which the empty archive methods of the class do not
+write. `update_function` takes any `ScalarFunction` as offset, where the
+model solves with a constant or a ramp. A copy keeps its nodes; the compiled
+copy constructors drop node and field (ChLinkFieldNode.cpp:31, :234 and :439),
+so that a copied link cannot be evaluated. The link acts
+on StateDt with the factor c_vel where every field is first order, and on
+State with c otherwise. The compiled ChLinkField ignores the clamp that its
+header documents (ChLinkFieldNode.cpp:130) while the pair applies it; the
+default clamps both. ChLinkField also gives its reaction on the node with the
+opposite sign of the pair (ChLinkFieldNode.h:79); the default is what the
+constraint adds to the node. `compiled_quirks` repeats the class. In
+JavaScript, `scalarLink` of `createFieldFrameLink`. The [field-scalar-link](PARITY.md)
+replay matches twelve compiled rows exactly, a sine offset within 1e-14.
 
 ### Thermal materials and heat loads
 
@@ -9427,7 +9448,12 @@ of the n-th smallest eigenvalue (NaN when negative), as compiled.
 `is_data_at_node` of a wrapper answers where its extractor lives;
 `compiled_quirks` gives the compiled answer, the extractor's
 material-point flag. In JavaScript, `evaluate` of `createFieldVisual`.
-The [field-visual](PARITY.md) replay matches 9 rows within 1e-14.
+`VisualExtractor::Quaternion` (`quaternion` of `createFieldVisual`) is the
+quaternion template of the class on data of four states. On the data of a
+compound material the first datum of the type counts; the walk of the class
+does not stop at a match (ChFieldData.h:80) and keeps the last one, which
+`compiled_quirks` repeats.
+The [field-visual](PARITY.md) replay matches 14 rows within 1e-14.
 
 ### Triangle mesh of the field models
 
@@ -9437,12 +9463,42 @@ ChDrawerHexahedron_8 (`buffer_sizes`, `update_buffers`), `auto_compute_normals`
 is ChDrawer::AutoComputeNormals, `DrawerDispatcher` is
 ChElementDrawerDispatcher and `MeshModel::update` gives the vertices (the
 reference positions, or those of a position extractor), the shrinking,
-the index triples, the normals and the properties per vertex of node data.
-The colormap colors and the extrapolation of material-point properties
-are not ported, nor ChVisualModelGlyphs. The class takes the elements in
+the index triples, the normals, the properties per vertex and the colors.
+A property of the material points, as VonMises of the stress, is
+extrapolated to the nodes with the quadrature weights and shape functions.
+`set_colormap` takes a uniform color or a colormap over the min and max of
+the last property. The class takes the elements in
 the order of an unordered map; the port takes them in id order. In
 JavaScript, `build` of `createFieldDrawer`. The [field-drawer](PARITY.md)
 replay matches 28 rows within 1e-14.
+
+### Glyphs of the field models
+
+`field::glyph_model::GlyphModel` is ChVisualModelGlyphs of ChDrawer.h:
+points for scalars, arrows for vectors and principal axes for tensors, at
+the nodes and at the material points of a field model. `add_property`
+takes any scalar, vector or tensor extractor, `add_position_extractor` the
+current positions, and `update` gives the positions, the colors and the
+values of all properties. `GlyphData::glyphs` turns them into the batch of
+`glyphs::Glyphs`. One update has at most 32,768 glyphs and 8 properties.
+In JavaScript, `glyphs` of `createFieldDrawer`.
+
+The default follows the documentation where the compiled class does not;
+`compiled_quirks` repeats the class:
+
+- A wrapper such as `Length()` of node data draws no glyph, and one of
+  material-point data draws the nodes too (ChVisualDataExtractor.h:149,
+  :269).
+- A scalar at the material points without a wrapper stays 0
+  (ChDrawer.h:543).
+- A tensor property takes the colors of the last vector property, or the
+  uniform color, not its own (ChDrawer.h:378).
+- A vector of the material points stays 0 on the vertices of
+  `MeshModel` (ChDrawer.h:859).
+
+The [field-glyphs](PARITY.md) replay matches 88 rows of both classes within
+3e-14 of the largest entry of a row, and the colors to one unit of single
+precision.
 
 ### Arrays of the volume builder
 
@@ -9466,9 +9522,11 @@ the classes throw on return None. `field::face::line_jacobian` and
 ChFieldElementSurface. `FieldLoadable` is ChFieldElementLoadableVolume and
 ChFieldElementLoadableSurface: an element or face with the field nodes of
 its nodes, which reads their state blocks and variables from a `NodeField`
-given to each query. In JavaScript, `element`, `lineJacobian` and
-`surfaceJacobian` of `createNodeField` and `loadable` of its fields. The
-[field-elements](PARITY.md) replay matches 24 rows of the compiled classes
+given to each query, so another field takes the place of SetField
+(`setField` of the JavaScript wrapper). `thermo_strain_matrix` is the ComputeB
+of ChFEModelThermoDeformation. In JavaScript, `element`, `lineJacobian` and
+`surfaceJacobian` and `thermoStrainMatrix` of `createNodeField` and `loadable` of its fields. The
+[field-elements](PARITY.md) replay matches 26 rows of the compiled classes
 within 1e-15, natively and through WebAssembly. Two compiled results
 differ from the documented ones and come with `compiled_quirks`: the
 tetrahedron face 3 takes the tangents of face 2, and the surface fallback
@@ -9504,6 +9562,29 @@ thermo-deformation model read the data type of the deformation model and
 return nothing (ChFEModelThermoDeformation.h:505 and :515); with
 `compiled_quirks` they return None, by default the stress.
 
+### Models on any set of fields
+
+`field::generic_model::GenericModel` is ChFEModelImpl of
+src/chrono/fea/multiphysics/ChFEModel.h: a model on up to eight `NodeField`s
+with an element law of the caller. An `ElementLaw` gives the internal loads
+and K, R and M of one element (ChFEModelGeneric); `Integrating` makes one
+from a `PointLaw` with the quadrature loop of ChFEModelIntegrating, of the
+order that `set_quadrature_order` gives an element; a new order sizes the
+point states again, where the class reads past the end of its point data.
+`ElementMatrices` and `PointCoefficients` are the linear laws of the two
+kinds. The states that a material keeps at its points are degrees of freedom
+of the model: `setup` numbers the free ones, and the IntState, IntLoad and
+descriptor calls pass them to the system vectors, while the element loads go
+to the offsets of the field nodes. `ElementData::Krm` holds the tangent block
+of an element (ChElementDataKRM). The lumped mass scales the diagonal of the
+consistent matrix to its whole sum; an element whose diagonal sum is not
+positive is refused, where a release build of the class divides by zero. A
+call that is refused leaves the model and the vectors as they were. In
+JavaScript, `genericModel` of `createNodeField` builds such a model with a
+linear law and `evaluate` answers all of these calls. The
+[field-generic-model](PARITY.md) replay matches five compiled models within
+1e-14, natively and through WebAssembly.
+
 ### Field node joined to a body
 
 `field::frame_link::FieldFrameLink` is ChLinkFieldFrame: a node of a
@@ -9514,8 +9595,10 @@ blocks of the node and of the body translation and rotation, the residual
 c Cqᵀ L and the constraint term c C (clamped on request), the reactions,
 the descriptor exchange and the four attachment setters. In JavaScript,
 `evaluate` of `createFieldFrameLink`. The [field-frame-link](PARITY.md)
-replay matches 8 rows of the compiled class within 1e-15, natively and
-through WebAssembly. A test compares the three Jacobian blocks with
+replay matches 10 rows of the compiled class within 1e-15, natively and
+through WebAssembly. `constrained_body` is the index of the body in the list
+of the owner, and `archive_out` and `archive_in` keep the attachment and the
+reaction, for which the class has empty methods. A test compares the three Jacobian blocks with
 central differences of the violation at a pose where the constraint does
 not hold.
 
@@ -13034,7 +13117,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | Several materials and horizons in one cloud, explicit or linearized implicit steps. The broadphase boxes have their exact size. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm, browser WebGPU and [native GPUs](gpu/README.md) | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, bulldozing, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and Fiala tire coupling to deformable soil remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, bulldozing, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Fiala tire coupling to deformable soil remains external. |
 | chrono_parsers | Adams and OpenSim rigid mechanisms with the limits described above. URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | URDF uses a single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 

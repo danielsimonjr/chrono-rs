@@ -525,3 +525,59 @@ fn oblique_spherical_marker_clamps_two_components() {
         }
     }
 }
+
+/// The crane with its ball as ChLinkLockSpherical, which the trailer hitch and the suspension templates build.
+fn locked_crane() -> System {
+    let mut world = crane();
+    let tip = Vec3::new(FRAC_PI_6.cos(), 0., FRAC_PI_6.sin());
+    world.joints[1] = Joint::lock_spherical(1, 2, tip, world.bodies()).unwrap();
+    world
+}
+
+#[test]
+fn a_lock_spherical_steps_as_the_point_joint() {
+    type Step = fn(&mut System, &HydraulicMarkers);
+    let steps: [(&str, Step); 4] = [
+        ("implicit", |w, _| {
+            w.step_implicit_hydraulics(DT, 50, 1e-4).unwrap();
+        }),
+        ("linearized", |w, _| {
+            w.step_linearized_hydraulics(DT).unwrap()
+        }),
+        ("sparse", |w, _| w.step_sparse_qr_hydraulics(DT).unwrap()),
+        ("marker", |w, m| w.step_marker_hydraulics(DT, m).unwrap()),
+    ];
+    // With an open valve one rounding error in the input moves the two finite-difference steps as much as a change of
+    // joint does (step_linearized_hydraulics), so these compare with the valve closed.
+    let cases = steps.into_iter().flat_map(|(name, step)| {
+        let open = matches!(name, "implicit" | "marker").then_some(0.5);
+        [Some(0.), open]
+            .into_iter()
+            .flatten()
+            .map(move |command| (name, step, command))
+    });
+    for (name, step, command) in cases {
+        let (mut plain, mut locked) = (crane(), locked_crane());
+        let setup = plain.hydraulic_markers(&placement(&plain)).unwrap();
+        let locks = locked.hydraulic_markers(&placement(&locked)).unwrap();
+        for world in [&mut plain, &mut locked] {
+            assert!(world.set_hydraulic_command(0, command));
+        }
+        for _ in 0..20 {
+            step(&mut plain, &setup);
+            step(&mut locked, &locks);
+        }
+        for id in [1, 2] {
+            let (a, b) = (plain.body(id).unwrap(), locked.body(id).unwrap());
+            assert!((a.position - b.position).norm() < 1e-12, "{name}");
+            assert!((a.velocity - b.velocity).norm() < 1e-10, "{name}");
+        }
+        for id in 0..2 {
+            let (a, b) = (
+                plain.hydraulic_joint_reaction(id).unwrap(),
+                locked.hydraulic_joint_reaction(id).unwrap(),
+            );
+            assert!((a.force - b.force).norm() < 1e-9 * a.force.norm(), "{name}");
+        }
+    }
+}

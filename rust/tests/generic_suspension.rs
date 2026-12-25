@@ -18,15 +18,15 @@ use chrono_rs::{
 };
 
 // Tolerances, declared before the comparison, as in suspension_queries.rs: closed form at assembly. After the load phases
-// the largest errors, native and Wasm, are 4.8e-8 m, 1.3e-7 rad, 6.9e-6 m/s, 3.4e-2 N, 5.7e-7 kg·m² and 2.7e-4 N·m (rotational
-// springs of up to 1e5 N·m/rad): the bounds are about five times the measured errors, three times for the force.
+// the largest errors, native and Wasm, are 1.7e-9 m, 3.2e-9 rad, 3.5e-7 m/s, 6.9e-4 N, 2.4e-8 kg·m² and 5.1e-6 N·m (rotational
+// springs of up to 1e5 N·m/rad): the bounds are six to twelve times the measured errors.
 const ASSEMBLY: f64 = 1e-9;
 const ASSEMBLY_FORCE: f64 = 1e-6;
-const POSITION: f64 = 3e-7;
-const VELOCITY: f64 = 5e-5;
-const FORCE: f64 = 0.1;
-const TORQUE: f64 = 1.5e-3;
-const INERTIA: f64 = 2e-5;
+const POSITION: f64 = 1e-8;
+const VELOCITY: f64 = 3e-6;
+const FORCE: f64 = 7e-3;
+const TORQUE: f64 = 4e-5;
+const INERTIA: f64 = 3e-7;
 const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 const LOCATION: Vec3 = Vec3 {
     x: 1.3,

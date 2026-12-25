@@ -76,7 +76,7 @@ fn gator_uses_mount_coordinates_and_steers_about_kingpins() {
         assert!(
             (spindle(car.rear.spindles()[i]) - Vec3::new(-0.97, 0.62 * side, 0.)).norm() < 1e-10
         );
-        let Joint::DistanceAt { a, b, length, .. } = world.joints[front.tierods[i]] else {
+        let Joint::DistanceAt { a, b, length, .. } = world.joints[front.tierods[i].unwrap()] else {
             panic!()
         };
         assert_eq!((a, b), (link, front.uprights[i]));

@@ -74,7 +74,7 @@ fn hitches_match_point_velocities_and_reference_axes_on_a_moving_parent() {
             b,
             local_a,
             local_b,
-            rotation: Rotation::Free,
+            rotation: Rotation::LockSpherical { .. },
         } = world.joints[connected.joint]
         else {
             panic!("expected spherical hitch")

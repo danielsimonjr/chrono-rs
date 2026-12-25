@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    joints::{Rotation, Solver},
+    joints::{Joint, Rotation, Solver},
     physics::Body,
 };
 
@@ -54,22 +54,26 @@ fn mirrored_pivots_define_inertia_axes_independently_of_wheel_alignment() {
             .normalized();
         near(body.direction_to_world(Vec3::X), x);
         near(body.direction_to_world(Vec3::Z), z);
+        // ChJoint::REVOLUTE(chassis, arm): a ChLinkLockRevolute whose marker has Z along the pivot and Y normal to
+        // the arm plane (ChSemiTrailingArm.cpp:142-151).
         let Joint::Anchored {
             a,
             b,
             local_a,
             local_b,
-            rotation: Rotation::Hinge { axis_a, axis_b },
-        } = world.joints[axle.hinges[i]]
+            rotation: Rotation::LockRevolute { marker_a, marker_b },
+        } = world.joints[axle.hinges[i].unwrap()]
         else {
             panic!()
         };
         assert_eq!((a, b), (0, axle.arms[i]));
+        assert_eq!(axle.bushings[i], None);
         let pivot = (point(arm.inner) + point(arm.outer)) * 0.5;
         near(base.point_to_world(local_a), pivot);
         near(body.point_to_world(local_b), pivot);
-        near(base.direction_to_world(axis_a), x);
-        near(axis_b, Vec3::X);
+        near(base.direction_to_world(marker_a.rotate(Vec3::Z)), x);
+        near(base.direction_to_world(marker_a.rotate(Vec3::Y)), z);
+        near(marker_b.rotate(Vec3::Z), Vec3::X);
         let wheel = world.body(axle.spindles[i]).unwrap();
         let axis = (base.orientation
             * Quat::from_axis_angle(Vec3::Z, -side * spec.toe)

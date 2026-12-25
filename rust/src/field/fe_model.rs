@@ -18,12 +18,15 @@
 //! or sums with `compiled_quirks`; the per-node counts are those of the
 //! fields at all times.
 use super::deformation::FieldElement;
+use super::model::Error;
 use super::node_field::{FieldData, FieldKind, NodeField};
+use super::visual::AuxiliaryData;
+use crate::math::Vec3;
 
 /// ChFEModel: the elements and fields of a field model.
 pub trait FieldModel {
     /// The kinds of the fields, in the order of GetField.
-    fn field_kinds(&self) -> &'static [FieldKind];
+    fn field_kinds(&self) -> &[FieldKind];
 
     /// The number of element ids issued, removed ones included.
     fn element_slots(&self) -> usize;
@@ -44,6 +47,28 @@ pub trait FieldModel {
     /// The ChFieldData of node `node` in field `field`, built from the
     /// state of the model; None for an unknown node or field.
     fn node_data(&self, node: usize, field: usize) -> Option<FieldData>;
+
+    /// The reference position of a node (ChNodeFEAfieldXYZ), in m.
+    fn node_reference(&self, node: usize) -> Option<Vec3>;
+
+    /// GetQuadratureOrder of element `id`.
+    fn quadrature_order(&self, id: usize) -> Option<usize> {
+        self.element_at(id).map(|(e, _)| e.default_order())
+    }
+
+    /// get_data_per_matpoint of the element iterator: the states that the
+    /// material keeps at point `point` of element `id`, in the order of the
+    /// VisitTree walk; empty for a material without states.
+    fn point_states_at(&self, _id: usize, _point: usize) -> &[FieldData] {
+        &[]
+    }
+
+    /// get_data_per_matpoint_aux of the element iterator: the auxiliary
+    /// data of each point of element `id` at the current state; empty for a
+    /// model without auxiliary data or an unknown element.
+    fn auxiliary_data(&self, _id: usize) -> Result<Vec<AuxiliaryData>, Error> {
+        Ok(Vec::new())
+    }
 
     /// IsElementAdded.
     fn is_element_added(&self, id: usize) -> bool {

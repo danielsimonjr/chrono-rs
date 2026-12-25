@@ -268,8 +268,9 @@ fn rigid_tierods(world: &System, axle: &DoubleAxle) {
         near(body.position, (base + tip) * 0.5);
         near(body.direction_to_world(Vec3::Z), (tip - base).normalized());
 
-        for (joint, support, point) in [(rod.universal, 0, base), (rod.ball, axle.uprights[i], tip)]
-        {
+        assert_eq!(rod.bushings, None);
+        let (universal, ball) = (rod.universal.unwrap(), rod.ball.unwrap());
+        for (joint, support, point) in [(universal, 0, base), (ball, axle.uprights[i], tip)] {
             let Joint::Anchored {
                 a,
                 b,
@@ -284,7 +285,7 @@ fn rigid_tierods(world: &System, axle: &DoubleAxle) {
             let anchor = world.body(a).unwrap();
             near(anchor.point_to_world(local_a), point);
             near(body.point_to_world(local_b), point);
-            if joint == rod.universal {
+            if joint == universal {
                 let Rotation::Universal { axis_a, axis_b } = rotation else {
                     panic!("expected universal at the chassis")
                 };

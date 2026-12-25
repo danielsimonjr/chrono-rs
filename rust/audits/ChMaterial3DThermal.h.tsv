@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChMaterial3DThermal	39	rust/src/field/heat.rs ThermalMaterial	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Linear and curve properties in one type.
 ChMaterial3DThermal()	42	rust/src/field/heat.rs ThermalMaterial::default	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Material 3.
-~ChMaterial3DThermal()	44	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
+~ChMaterial3DThermal()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 ComputeHeatFlux(ChVector3d& q_flux	51	rust/src/field/heat.rs ThermalMaterial::heat_flux	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — 21 states per material.
 ComputeTangentModulus(ChMatrix33d& tangent_matrix	62	rust/src/field/heat.rs ThermalMaterial::tangent	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k(T) I.
 ComputeDtMultiplier(double& Dt_multiplier	72	rust/src/field/heat.rs ThermalMaterial::dt_multiplier	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — ρ c(T).

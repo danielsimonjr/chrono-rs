@@ -5,17 +5,21 @@
 //!
 //! The class writes into a ChTriangleMeshConnected; [DrawMesh] holds the
 //! same four buffers (vertices, vertex index triples, normals, normal index
-//! triples) and [MeshData] adds the properties per vertex. Positions in m.
-//! The colors of the class are the color of the visual shape, or a
-//! ChColormap lookup, which this module does not port.
+//! triples) and [MeshData] adds the colors and the properties per vertex.
+//! Positions in m. The glyphs of the same header are in
+//! [super::glyph_model].
 //!
 //! The class iterates the elements of the model in the order of an
 //! unordered map; [MeshModel::update] takes them in the id order of
 //! [FieldModel::elements].
 use super::deformation::FieldElement;
 use super::fe_model::FieldModel;
-use super::visual::{VisualExtractor, VisualSource, VisualValue};
+use super::visual::{AuxiliaryData, VisualExtractor, VisualSource, VisualValue};
+use crate::color::{Color, Colormap};
 use crate::math::Vec3;
+
+/// Most properties of one mesh or glyph model.
+pub const MAX_PROPERTIES: usize = 8;
 
 /// The four buffers of ChTriangleMeshConnected that the drawers write:
 /// GetCoordsVertices, GetIndicesVertices, GetCoordsNormals and
@@ -236,8 +240,8 @@ impl DrawerDispatcher {
     }
 }
 
-/// A property of ChVisualModelMesh: its extractor with the min, max and
-/// name of its ChProperty.
+/// A property of ChVisualModelMesh or ChVisualModelGlyphs: its extractor
+/// with the min, max and name of its ChProperty.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshProperty {
     pub extractor: VisualExtractor,
@@ -246,11 +250,85 @@ pub struct MeshProperty {
     pub name: String,
 }
 
-/// The output of ChVisualModelMesh::Update: the mesh and the properties
-/// per vertex, in the order they were added.
+impl MeshProperty {
+    pub(super) fn new(extractor: VisualExtractor, min: f64, max: f64, name: &str) -> Option<Self> {
+        (min.is_finite() && max.is_finite()).then(|| Self {
+            extractor,
+            min,
+            max,
+            name: name.to_owned(),
+        })
+    }
+}
+
+/// The color of a ChVisualModelMesh or ChVisualModelGlyphs: SetColormap of
+/// a color, which is the color of the shape (white by default), or of a
+/// colormap for the property that was added last.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Falsecolor {
+    /// The uniform color, also under a colormap without a property.
+    pub color: Color,
+    /// The colormap; None for the uniform color.
+    pub colormap: Option<Colormap>,
+}
+
+impl Falsecolor {
+    /// The color of the value of a property: ChColormap::Get over its min
+    /// and max. `compiled_quirks` gives the colormaps as compiled
+    /// ([Colormap::sample_compiled]).
+    pub fn color(&self, property: &MeshProperty, value: f64, compiled_quirks: bool) -> Color {
+        let (min, max) = (property.min, property.max);
+        match self.colormap {
+            None => self.color,
+            Some(m) if compiled_quirks => m.sample_range_compiled(value, min, max),
+            Some(m) => m.sample_range(value, min, max),
+        }
+    }
+}
+
+/// The value that an extractor finds in the states of point `point` of an
+/// element, and the one in its auxiliary data.
+pub(super) fn point_values(
+    extractor: &VisualExtractor,
+    model: &impl FieldModel,
+    id: usize,
+    point: usize,
+    auxiliary: &[AuxiliaryData],
+    compiled_quirks: bool,
+) -> [Option<VisualValue>; 2] {
+    let states = VisualSource::States(model.point_states_at(id, point));
+    let auxiliary = auxiliary.get(point).map(VisualSource::Auxiliary);
+    [Some(states), auxiliary].map(|source| extractor.extract(source?, compiled_quirks))
+}
+
+// The extrapolation of ChVisualModelMesh::Update from the material points
+// to the nodes: Σ w N v / Σ w N over the points; None unless every point
+// has a value. A scalar takes the first component.
+fn extrapolate(
+    points: &[(f64, Vec<f64>)],
+    values: impl Iterator<Item = Option<[f64; 3]>>,
+) -> Option<Vec<[f64; 3]>> {
+    let nodes = points.first()?.1.len();
+    let (mut num, mut den) = (vec![[0.; 3]; nodes], vec![0.; nodes]);
+    for ((w, shape), value) in points.iter().zip(values) {
+        let value = value?;
+        for ((num, den), n) in num.iter_mut().zip(&mut den).zip(shape) {
+            for (sum, v) in num.iter_mut().zip(value) {
+                *sum += w * n * v;
+            }
+            *den += w * n;
+        }
+    }
+    let one = |(num, den): ([f64; 3], f64)| num.map(|v| v / den);
+    Some(num.into_iter().zip(den).map(one).collect())
+}
+
+/// The output of ChVisualModelMesh::Update: the mesh, the colors per vertex
+/// and the properties per vertex, in the order they were added.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeshData {
     pub mesh: DrawMesh,
+    pub colors: Vec<Color>,
     pub scalars: Vec<Vec<f64>>,
     pub vectors: Vec<Vec<Vec3>>,
 }
@@ -262,6 +340,10 @@ pub struct MeshModel {
     position: Option<VisualExtractor>,
     scalars: Vec<MeshProperty>,
     vectors: Vec<MeshProperty>,
+    // i_scalar_prop_colorized, or else i_vector_prop_colorized: the
+    // property that was added last.
+    colorize_vector: bool,
+    falsecolor: Falsecolor,
     shrink: Option<f64>,
     shrink_factor: f64,
 }
@@ -284,6 +366,8 @@ impl MeshModel {
             position: None,
             scalars: Vec::new(),
             vectors: Vec::new(),
+            colorize_vector: false,
+            falsecolor: Falsecolor::default(),
             shrink: None,
             shrink_factor: 0.8,
         }
@@ -302,27 +386,19 @@ impl MeshModel {
             .then(|| self.position = Some(extractor))
     }
 
-    fn property(
-        extractor: VisualExtractor,
-        min: f64,
-        max: f64,
-        name: &str,
-    ) -> Option<MeshProperty> {
-        // The extrapolation from the material points of the class is not
-        // ported: the extractors read node data.
-        (!extractor.is_data_at_materialpoint() && min.is_finite() && max.is_finite()).then(|| {
-            MeshProperty {
-                extractor,
-                min,
-                max,
-                name: name.to_owned(),
-            }
-        })
+    /// SetColormap: a uniform color, or a colormap over the min and max of
+    /// the property that was added last.
+    pub fn set_colormap(&mut self, falsecolor: Falsecolor) {
+        self.falsecolor = falsecolor;
     }
 
-    /// AddPropertyExtractor of a scalar extractor of node data. None,
-    /// unchanged, for a vector, a tensor, a material-point extractor or a
-    /// nonfinite bound.
+    fn is_full(&self) -> bool {
+        self.scalars.len() + self.vectors.len() >= MAX_PROPERTIES
+    }
+
+    /// AddPropertyExtractor of a scalar extractor of node or material-point
+    /// data. None, unchanged, for a vector, a tensor, a quaternion, a
+    /// nonfinite bound or above [MAX_PROPERTIES].
     pub fn add_scalar_property(
         &mut self,
         extractor: VisualExtractor,
@@ -330,15 +406,17 @@ impl MeshModel {
         max: f64,
         name: &str,
     ) -> Option<()> {
-        if extractor.is_vector() || extractor.is_tensor() {
+        if !extractor.is_scalar() || self.is_full() {
             return None;
         }
         self.scalars
-            .push(Self::property(extractor, min, max, name)?);
+            .push(MeshProperty::new(extractor, min, max, name)?);
+        self.colorize_vector = false;
         Some(())
     }
 
-    /// AddPropertyExtractor of a vector extractor of node data.
+    /// AddPropertyExtractor of a vector extractor of node or material-point
+    /// data.
     pub fn add_vector_property(
         &mut self,
         extractor: VisualExtractor,
@@ -346,11 +424,12 @@ impl MeshModel {
         max: f64,
         name: &str,
     ) -> Option<()> {
-        if !extractor.is_vector() {
+        if !extractor.is_vector() || self.is_full() {
             return None;
         }
         self.vectors
-            .push(Self::property(extractor, min, max, name)?);
+            .push(MeshProperty::new(extractor, min, max, name)?);
+        self.colorize_vector = true;
         Some(())
     }
 
@@ -373,9 +452,17 @@ impl MeshModel {
     /// positions of its nodes from the position extractor (first field
     /// where it finds data), or the reference positions; the shrinking;
     /// the properties of its nodes, a later field overwriting an earlier
-    /// one; then the drawer buffers. Vertices beyond the nodes of an element
-    /// and the properties that no field gives stay zero.
-    pub fn update(&self, model: &impl FieldModel) -> Option<MeshData> {
+    /// one, and over them the values of the material points extrapolated to
+    /// the nodes, the states of the material before the auxiliary data; then
+    /// the drawer buffers, and at last the colors. Vertices beyond the nodes
+    /// of an element and the properties that no data give stay zero. None
+    /// when the point data of an element cannot be computed.
+    ///
+    /// The class extrapolates scalars only: a vector property of material
+    /// points, as ExtractHeatFlux, stays zero (ChDrawer.h:859). With
+    /// `compiled_quirks` it does so here; the quirks also reach the
+    /// extractors and the colormap.
+    pub fn update(&self, model: &impl FieldModel, compiled_quirks: bool) -> Option<MeshData> {
         let mut sizes = (0, 0, 0);
         for (_, e, _) in model.elements() {
             self.dispatcher.increment_buffer_sizes(e, &mut sizes);
@@ -384,6 +471,8 @@ impl MeshModel {
         let mut scalars = vec![vec![0.; sizes.0]; self.scalars.len()];
         let mut vectors = vec![vec![Vec3::ZERO; sizes.0]; self.vectors.len()];
         let (mut vo, mut to, mut no) = (0, 0, 0);
+        let all = || self.scalars.iter().chain(&self.vectors);
+        let reads_points = all().any(|p| p.extractor.is_data_at_materialpoint());
         for (id, e, nodes) in model.elements() {
             if self.dispatcher.drawer(e).is_none() {
                 continue;
@@ -418,6 +507,26 @@ impl MeshModel {
                     *p = center + (*p - center) * factor;
                 }
             }
+            let rule = e.quadrature(model.quadrature_order(id)?)?;
+            let points: Vec<_> = rule.iter().map(|&(w, eta)| (w, e.shape(eta))).collect();
+            let auxiliary = if reads_points {
+                model.auxiliary_data(id).ok()?
+            } else {
+                Vec::new()
+            };
+            // The value of a property at every node, or None.
+            let at_nodes = |x: &VisualExtractor| {
+                let from = |k: usize| {
+                    let one =
+                        |p| match point_values(x, model, id, p, &auxiliary, compiled_quirks)[k] {
+                            Some(VisualValue::Scalar(s)) => Some([s, 0., 0.]),
+                            Some(VisualValue::Vector(v)) => Some([v.x, v.y, v.z]),
+                            _ => None,
+                        };
+                    extrapolate(&points, (0..points.len()).map(one))
+                };
+                from(0).or_else(|| from(1))
+            };
             for (prop, out) in self.scalars.iter().zip(&mut scalars) {
                 for f in 0..model.num_fields() {
                     for i in 0..n {
@@ -428,6 +537,9 @@ impl MeshModel {
                             out[vo + i] = s;
                         }
                     }
+                }
+                for (i, v) in at_nodes(&prop.extractor).iter().flatten().enumerate() {
+                    out[vo + i] = v[0];
                 }
             }
             for (prop, out) in self.vectors.iter().zip(&mut vectors) {
@@ -441,12 +553,29 @@ impl MeshModel {
                         }
                     }
                 }
+                if !compiled_quirks {
+                    for (i, &[x, y, z]) in at_nodes(&prop.extractor).iter().flatten().enumerate() {
+                        out[vo + i] = Vec3::new(x, y, z);
+                    }
+                }
             }
             self.dispatcher
                 .update_buffers(e, &mut mesh, &mut vo, &mut to, &mut no)?;
         }
+        let mut colors = vec![self.falsecolor.color; sizes.0];
+        for (k, c) in colors.iter_mut().enumerate() {
+            let last = if self.colorize_vector {
+                self.vectors.last().zip(vectors.last().map(|v| v[k].norm()))
+            } else {
+                self.scalars.last().zip(scalars.last().map(|s| s[k]))
+            };
+            if let Some((property, value)) = last {
+                *c = self.falsecolor.color(property, value, compiled_quirks);
+            }
+        }
         Some(MeshData {
             mesh,
+            colors,
             scalars,
             vectors,
         })

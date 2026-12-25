@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Install a suspension from the UTF-8 JSON input buffer. The location
-/// is chassis-local. Return 29 values in DATA or zero on failure.
+/// is chassis-local. Return 39 values in DATA or zero on failure.
 #[no_mangle]
 pub extern "C" fn three_axle_add(
     chassis: usize,
@@ -21,7 +21,7 @@ pub extern "C" fn three_axle_add(
     left: f64,
     right: f64,
 ) -> usize {
-    const SIZE: usize = 29;
+    const SIZE: usize = 39;
     let location = Vec3::new(x, y, z);
     if !location.is_finite() || !left.is_finite() || !right.is_finite() {
         return 0;
@@ -52,8 +52,8 @@ pub extern "C" fn three_axle_add(
     })
 }
 
-/// Pairs are left/right. Ball and universal joint rows are grouped by
-/// side, left first. The final value is the track width in metres.
+/// Pairs are left/right. Ball and universal joint rows are grouped by side, left first, -1 for a bushing; the track
+/// width in metres follows, then for each side the five bushing IDs in the order of the getters (-1 for a joint).
 pub(super) fn write_three(data: &mut Vec<f64>, axle: ThreeLinkAxle) {
     for pair in [
         axle.spindles,
@@ -68,11 +68,15 @@ pub(super) fn write_three(data: &mut Vec<f64>, axle: ThreeLinkAxle) {
     ] {
         data.extend(pair.map(|id| id as f64));
     }
+    let optional = |id: Option<usize>| id.map_or(-1., |id| id as f64);
     for row in axle.balls {
-        data.extend(row.map(|id| id as f64));
+        data.extend(row.map(optional));
     }
     for row in axle.universals {
-        data.extend(row.map(|id| id as f64));
+        data.extend(row.map(optional));
     }
     data.push(axle.track);
+    for row in axle.bushings {
+        data.extend(row.map(optional));
+    }
 }
