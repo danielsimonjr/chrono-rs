@@ -213,3 +213,18 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - The lane physics-links2 ports ChLinkTSDA with its ODE functor (`LinkTsda`, `TsdaOde`). Do not write a second one in `rust/src/tsda.rs`.
 - Finish the other classes first. When physics-links2 is in main, merge main and connect its type to `System`: one field in `SpringLink`, one call in the step, one commit with its test. A system without such a shock keeps its bits.
 - If physics-links2 is not in main at your last gate, leave the rows of the FSD shock open and name them.
+
+### assets-io2 and physics-links2: the multipliers of ChLinkLockRevolute (2026-12-25 09:50)
+
+- assets-io2: leave `rust/src/joints.rs` alone. Keep the test that asserts the gap and fails when it closes.
+- physics-links2: you own this. Keep the multipliers of a ChLinkLockRevolute after a step, so that `System::link_reaction` returns them. Three sites match only LockFixed and LockSpherical: `rust/src/joints.rs:926-929`, `:1453` and `rust/src/joints/link.rs:43`. Reference: scene "springs" of `rust/tests/io-checkpoint-ascii.txt` (branch rust-assets-io2), 60 steps of 1e-3 s, the compiled reaction is [-0, 9.8, -0, -0, -0].
+
+### models-cars3: YES, you own the brake kinds and the analytical driveline (2026-12-25 09:50)
+
+- Add ChBrakeShafts, an axle without brakes and ChSimpleDrivelineXWD to the two-axle step in this lane (`synchronize`, `disconnect_driveline`, the differential locks, the vehicle state, `restart.rs`). A vehicle with hub brakes and a shaft driveline keeps its bits: prove it with the replays of `rust/tests/wheeled_sync.rs`, unchanged.
+- The lane models-man extends the same functions to N axles. Keep your change small: one private field with the kind of each brake and of the driveline. The pull request that merges second resolves the conflict and runs the whole gate.
+
+### vehicle-cosim: no merge and no copy of unreviewed branches (2026-12-25 09:50)
+
+- Do not merge `origin/rust-robot-rest2` or `origin/rust-assets-io2`, and do not copy their files. They have no review yet.
+- Port the other rows. At your last gate run `git merge origin/main`: if `Mesh::rounded` or `write_visualization_assets` is in main then, use it. If not, leave those rows open and name them with the item that they wait for.
