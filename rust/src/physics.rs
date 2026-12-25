@@ -203,6 +203,8 @@ pub struct Body {
     accumulators: Vec<BodyAccumulator>,
     force: Vec3,
     torque: Vec3,
+    /// The arbitrary data of ChContactable::SetUserData, see [Body::set_user_data].
+    user_data: Option<UserData>,
 }
 
 impl Body {
@@ -251,6 +253,7 @@ impl Body {
             accumulators,
             force,
             torque,
+            user_data,
         } = self;
         Self {
             mass: *mass,
@@ -294,6 +297,7 @@ impl Body {
             accumulators: accumulators.clone(),
             force: *force,
             torque: *torque,
+            user_data: user_data.clone(),
         }
     }
 }
@@ -333,6 +337,7 @@ impl Clone for Body {
     fn clone(&self) -> Self {
         Self {
             accumulators: Vec::new(),
+            user_data: None,
             info: self.info.duplicate(),
             ..self.snapshot()
         }
@@ -475,6 +480,7 @@ impl Body {
             accumulators: Vec::new(),
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
+            user_data: None,
         })
     }
 
@@ -3300,6 +3306,8 @@ pub use update_flags::UpdateFlags;
 mod solve;
 mod state;
 pub use state::RigidState;
+mod contactable;
+pub use contactable::{BodyContactable, UserData};
 
 #[cfg(test)]
 mod tests {
