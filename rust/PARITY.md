@@ -38,7 +38,7 @@ without an open entry.
 | Entries | 5877 | 3797 | 21191 | 78.3% |
 | Rust items | 4666 | 3802 | 22397 | 82.8% |
 | JavaScript items | 5247 | 3826 | 21792 | 80.6% |
-| Tests | 5462 | 3843 | 21560 | 79.8% |
+| Tests | 5463 | 3843 | 21559 | 79.8% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
