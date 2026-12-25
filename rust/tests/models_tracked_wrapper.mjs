@@ -156,7 +156,6 @@ for (const [name, options] of [
     ["M113", { trackShoe: "bandAncf" }],
     ["M113", { contactMethod: "smc" }],
     ["M113", { chassisCollision: "primitives" }],
-    ["M113", { suspensionBushings: true }],
     ["M113", { trackShoe: "doublePin", doublePinShoe: "twoConnectors" }],
 ]) {
     assert.throws(() => models.trackedModel(name, options), Error, `${name} ${JSON.stringify(options)}`);

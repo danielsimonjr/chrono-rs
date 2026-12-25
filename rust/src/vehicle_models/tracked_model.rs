@@ -28,9 +28,7 @@
 //! `SetCollisionSystemType` chooses a collision back-end that the contact
 //! detection of [System] replaces. What the port does not build,
 //! [TrackedModel::initialize] refuses with [TrackedModelError] and leaves the
-//! system unchanged: SMC contact, chassis contact shapes, arm bushings
-//! (`SetSuspensionBushings`: [super::tracked::arm_bushing_data] gives their
-//! data, the track assembly installs revolute arms), the ANCF band track
+//! system unchanged: SMC contact, chassis contact shapes, the ANCF band track
 //! (`TrackShoeType::BAND_ANCF`), and two double-pin connectors without track
 //! bushings, which `ChTrackShoeDoublePin` asserts. `Synchronize` and `Advance`
 //! are those of [TrackedDrive](super::tracked_sync::TrackedDrive). Units are SI.
@@ -555,7 +553,16 @@ impl TrackedModel {
                 (None, true) => return Err(invalid),
                 _ => None,
             };
-            tracks.push(d.load(read).ok_or(invalid)?);
+            let mut track = d.load(read).ok_or(invalid)?;
+            if o.suspension_bushings && self.classes.m113_setters {
+                let data = super::tracked::arm_bushing_data("M113_Suspension_Left", true)
+                    .flatten()
+                    .ok_or(invalid)?;
+                for s in &mut track.suspensions {
+                    s.suspension.arm_bushing = Some(data);
+                }
+            }
+            tracks.push(track);
         }
         let [left, right]: [_; 2] = tracks.try_into().map_err(|_| invalid)?;
         let chassis =
@@ -617,9 +624,6 @@ impl TrackedModel {
         }
         if o.chassis_collision != ChassisCollision::None {
             return Err(TrackedModelError::Unsupported("chassis contact shapes"));
-        }
-        if o.suspension_bushings && self.classes.m113_setters {
-            return Err(TrackedModelError::Unsupported("suspension arm bushings"));
         }
         let parts = self.parts()?;
         let vehicle = self.vehicle_parts()?;

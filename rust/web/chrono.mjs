@@ -13843,6 +13843,26 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     const code = ["forward", "neutral", "reverse"].indexOf(mode);
                     check(code >= 0 && wasm.tracked_sync_drive_mode(code));
                 },
+                // EnableTrackBendingStiffness of the track of side 0 (left) or 1. Only the option trackStiffness gives the
+                // pins bending springs, which are on at first. With compiledQuirks the call does the opposite, as in C++.
+                enableTrackBendingStiffness(side, enable) {
+                    check((side === 0 || side === 1) && typeof enable === "boolean");
+                    check(wasm.tracked_sync_bending(side, enable ? 1 : 0));
+                },
+                // ReportSuspensionForce per suspension, [left, right]: the torsional spring (N m, rad, rad/s) and the
+                // shock (N, m, m/s, or N m, rad, rad/s of a rotational one; zeros without a shock).
+                suspensionForces() {
+                    const size = wasm.tracked_sync_suspensions();
+                    check(size > 0);
+                    const d = Array.from(geometryResult(wasm, size));
+                    const all = Array.from({ length: (size - 1) / 6 }, (_, i) => {
+                        const [springTorque, springDisplacement, springVelocity, shock, shockDisplacement,
+                            shockVelocity] = d.slice(1 + 6 * i, 7 + 6 * i);
+                        return { springTorque, springDisplacement, springVelocity, shock, shockDisplacement,
+                            shockVelocity };
+                    });
+                    return [all.slice(0, d[0]), all.slice(d[0])];
+                },
                 // The queries of the vehicle, its driveline (GetSprocketTorque, GetSprocketSpeed,
                 // GetOutputDriveshaftSpeed), brakes (GetBrakeTorque, GetBrakeSpeed: null for shaft brakes) and
                 // powertrain, and the inertia properties (GetMass, GetCOMFrame, GetInertia) at the present state.

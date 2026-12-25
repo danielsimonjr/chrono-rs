@@ -22,8 +22,8 @@ use crate::{
     coupled::Couplings,
     driveline::{
         track::{
-            brake_inputs, simple_split, sprocket_torques, unit_directions, PartInertia, TrackBrake,
-            TrackDriveline, TrackShoe,
+            brake_inputs, simple_split, sprocket_torques, unit_directions, PartInertia,
+            SuspensionForce, TrackAssembly, TrackBrake, TrackDriveline, TrackShoe,
         },
         ShaftDriveline,
     },
@@ -555,6 +555,38 @@ impl TrackedDrive {
                 line.lock_axle_differential(train, None, lock).is_some()
             }
         }
+    }
+
+    /// `EnableTrackBendingStiffness` of the track of side 0 (left) or 1
+    /// ([TrackAssembly::enable_track_bending_stiffness]):
+    /// a model without `SetTrackStiffness` has no bending springs and keeps its
+    /// tracks. False, with `world` unchanged, for another side or a system that
+    /// does not hold the vehicle.
+    pub fn enable_track_bending_stiffness(
+        &self,
+        world: &mut System,
+        side: usize,
+        enable: bool,
+    ) -> bool {
+        self.installed
+            .tracks
+            .get(side)
+            .is_some_and(|t| t.enable_track_bending_stiffness(world, enable, self.compiled_quirks))
+    }
+
+    /// `ReportSuspensionForce` of every suspension of the left and the right
+    /// track at the current state
+    /// ([TrackAssembly::suspension_force]). `M113_Suspension` and
+    /// `Marder_Suspension` have no damper element beside the spring, so the
+    /// compiled report counts its angle once.
+    pub fn suspension_forces(&self, world: &System) -> Option<[Vec<SuspensionForce>; 2]> {
+        let of = |t: &TrackAssembly| {
+            (0..t.arms.len())
+                .map(|i| t.suspension_force(world, i, false))
+                .collect::<Option<Vec<_>>>()
+        };
+        let [left, right] = &self.installed.tracks;
+        Some([of(left)?, of(right)?])
     }
 
     /// `GetTransmission()->asAutomatic()->SetDriveMode`, forward at first.

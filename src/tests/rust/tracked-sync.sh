@@ -15,14 +15,24 @@
 #   4 M113 without the track, BDS driveline and shaft powertrain; LockDifferential(true) before step 40
 #   5 M113_Vehicle_SinglePin without the track, BDS driveline with SetMotorBlockDirection(0, 1, 0), the simple map
 #     powertrain; free chassis
+#   6 M113 without the track, with SetSuspensionBushings(true)
+#   7 M113 with SetTrackStiffness(true) and the shoe forces, 20 steps; EnableTrackBendingStiffness(false) for the left
+#     track before step 3, (true) for both before step 10
+#   8 M113 double pin with one connector as case 7
+#   9 M113 double pin with two connectors and SetTrackBushings(true) as case 7
 # OUT/tracked-sync.csv, headerless, 17 significant digits, rows by kind:
 #   0, case, step, chassis reference position xyz, sprocket axle speed left and right, GetSprocketTorque left and right,
 #     GetSprocketSpeed left and right, GetBrakeTorque left and right, GetBrakeSpeed left and right (-1 for shaft
 #     brakes), GetOutputDriveshaftSpeed, powertrain GetOutputTorque, engine GetMotorSpeed, GetOutputMotorshaftTorque,
 #     transmission GetOutputMotorshaftSpeed, GetCurrentGear: after Initialize (step 0) and after every step
 #   1, case, step, body (sys->GetBodies() order), mass, COM position xyz, rotation e0..e3, velocity xyz, angular
-#     velocity in world axes xyz: at steps 0, 20, 40 and 60
+#     velocity in world axes xyz: at steps 0, 20, 40 and 60, without step 0 for cases 7 to 9
 #   2, case, step, GetMass, GetCOMFrame position xyz and rotation e0..e3, GetInertia (row-major 3x3) of the vehicle: at steps 20, 40 and 60
+#   3, case, step, side, suspension, ReportSuspensionForce (spring_ft, spring_displ, spring_velocity, shock_ft, shock_displ,
+#     shock_velocity): at steps 20, 40 and 60. The links have no torque before
+#     the first Update.
+#   4, 0, 0, side, suspension, angle and rate given to the arm about the suspension Y axis, ReportSuspensionForce: the
+#     TranslationalDamperSuspension of M113_Vehicle_SinglePin.json at rest, on a chassis at the origin
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
@@ -49,6 +59,8 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_vehicle/ChPowertrainAssembly.h"
 #include "chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeSimple.h"
 #include "chrono_vehicle/tracked_vehicle/driveline/ChTrackDrivelineBDS.h"
+#include "chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblySegmented.h"
+#include "chrono_vehicle/tracked_vehicle/vehicle/TrackedVehicle.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -61,6 +73,11 @@ static void put(const ChVector3d& v) {
 
 static void put(const ChQuaterniond& q) {
     csv << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+}
+
+static void put(const ChTrackSuspension::ForceTorque& f) {
+    csv << ',' << f.spring_ft << ',' << f.spring_displ << ',' << f.spring_velocity << ',' << f.shock_ft << ','
+        << f.shock_displ << ',' << f.shock_velocity << '\n';
 }
 
 static void record(int c, int step, ChTrackedVehicle& v) {
@@ -85,7 +102,7 @@ static void record(int c, int step, ChTrackedVehicle& v) {
     for (auto s : {LEFT, RIGHT})
         csv << ',' << v.GetTrackAssembly(s)->GetSprocket()->GetRevolute()->GetRelativeAngVel().z();
     csv << '\n';
-    if (step % 20)
+    if (step % 20 || (c > 6 && step == 0))
         return;
     int i = 0;
     for (auto& b : v.GetSystem()->GetBodies()) {
@@ -98,6 +115,11 @@ static void record(int c, int step, ChTrackedVehicle& v) {
     }
     if (step == 0)
         return;
+    for (auto s : {LEFT, RIGHT})
+        for (int k = 0; k < (int)v.GetTrackAssembly(s)->GetNumTrackSuspensions(); k++) {
+            csv << "3," << c << ',' << step << ',' << (s == LEFT ? 0 : 1) << ',' << k;
+            put(v.GetTrackAssembly(s)->GetTrackSuspension(k)->ReportSuspensionForce());
+        }
     csv << "2," << c << ',' << step << ',' << v.GetMass();
     put(v.GetCOMFrame().GetPos());
     put(v.GetCOMFrame().GetRot());
@@ -117,11 +139,11 @@ static TerrainForce force(ChTrackedVehicle& v, VehicleSide side, int i, int n) {
     return f;
 }
 
-static void run(int c, ChTrackedVehicle& v, bool forces, std::function<void(int)> event) {
+static void run(int c, ChTrackedVehicle& v, bool forces, std::function<void(int)> event, int steps = 60) {
     v.EnableCollision(0);
     v.GetSystem()->SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
     record(c, 0, v);
-    for (int n = 0; n < 60; n++) {
+    for (int n = 0; n < steps; n++) {
         event(n);
         DriverInputs in;
         in.m_clutch = 0;
@@ -214,6 +236,48 @@ int main(int argc, char** argv) {
             chrono_types::make_shared<m113::M113_EngineSimpleMap>("Engine"),
             chrono_types::make_shared<m113::M113_AutomaticTransmissionSimpleMap>("Transmission")));
         run(5, v, false, [](int) {});
+    }
+    {
+        m113::M113 m;
+        m.CreateTrack(false);
+        m.SetSuspensionBushings(true);
+        m.Initialize();
+        run(6, m.GetVehicle(), false, [](int) {});
+    }
+    for (int c : {7, 8, 9}) {
+        m113::M113 m;
+        if (c > 7)
+            m.SetTrackShoeType(TrackShoeType::DOUBLE_PIN);
+        m.SetDoublePinTrackShoeType(c == 9 ? DoublePinTrackShoeType::TWO_CONNECTORS : DoublePinTrackShoeType::ONE_CONNECTOR);
+        m.SetTrackBushings(c == 9);
+        m.SetTrackStiffness(true);
+        m.Initialize();
+        auto& v = m.GetVehicle();
+        auto enable = [&](VehicleSide side, bool val) {
+            std::static_pointer_cast<ChTrackAssemblySegmented>(v.GetTrackAssembly(side))->EnableTrackBendingStiffness(val);
+        };
+        run(c, v, true, [&](int n) {
+            if (n == 3)
+                enable(LEFT, false);
+            if (n == 10) {
+                enable(LEFT, true);
+                enable(RIGHT, true);
+            }
+        }, 20);
+    }
+    {
+        TrackedVehicle v(GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin.json"), ChContactMethod::NSC);
+        v.Initialize(ChCoordsys<>());
+        for (auto s : {LEFT, RIGHT})
+            for (int k = 0; k < (int)v.GetTrackAssembly(s)->GetNumTrackSuspensions(); k++) {
+                auto arm = v.GetTrackAssembly(s)->GetTrackSuspension(k)->GetCarrierBody();
+                double angle = 0.06 * (k - 1), rate = 0.4 * (k - 2) + (s == LEFT ? 0.1 : -0.3);
+                arm->SetRot(QuatFromAngleY(angle) * arm->GetRot());
+                arm->SetAngVelParent(ChVector3d(0, rate, 0));
+                csv << "4,0,0," << (s == LEFT ? 0 : 1) << ',' << k << ',' << angle << ',' << rate;
+                v.GetSystem()->Update(0.0, UpdateFlags::UPDATE_ALL);
+                put(v.GetTrackAssembly(s)->GetTrackSuspension(k)->ReportSuspensionForce());
+            }
     }
 }
 CPP

@@ -7,7 +7,7 @@ const module = await WebAssembly.compile(await readFile(process.argv[2]));
 const rows = (await readFile(new URL("tracked-sync.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(line => line.split(",").map(Number));
 
-const DT = 5e-4, STEPS = 60;
+const DT = 5e-4;
 const map = { engine: "simpleMap", transmission: "automaticSimpleMap" };
 const CASES = [
     ["M113", { speed: 5, aerodynamicDrag: [0.6, 6, 1.25] }],
@@ -16,9 +16,14 @@ const CASES = [
     ["M113", { gyration: true, engine: "simple", createTrack: false }],
     ["M113", { driveline: "bds", createTrack: false }],
     ["M113", { driveline: "bds", createTrack: false, motorBlockDirection: [0, 1, 0], ...map }],
+    ["M113", { suspensionBushings: true, createTrack: false }],
+    ["M113", { trackStiffness: true }],
+    ["M113", { trackStiffness: true, trackShoe: "doublePin", doublePinShoe: "oneConnector" }],
+    ["M113", { trackStiffness: true, trackBushings: true, trackShoe: "doublePin", doublePinShoe: "twoConnectors" }],
 ];
 // The limits of tracked_sync.rs.
-const LIMITS = [5e-8, 1.5e-9, 1e-10, 5e-11, 5e-11, 5e-11];
+const LIMITS = [5e-8, 1.5e-9, 1e-10, 5e-11, 5e-11, 5e-11, 4e-6, 3e-10, 5e-10, 1e-5];
+const FORCE_LIMITS = [5e-6, ...LIMITS.slice(1)];
 const GRAVITY = [0, 0, -9.81];
 
 const inputs = n => {
@@ -45,10 +50,10 @@ async function replay(k) {
     const car = system.addTrackedVehicleModel(CASES[k][0], { ...CASES[k][1], compiledQuirks: true });
     car.setDirectSolver();
     car.setLag(true);
-    let before = [0, 0], worst = 0, seen = 0;
-    const mine = rows.filter(r => r[1] === k);
+    let before = [0, 0], worst = 0, force = 0, seen = 0;
+    const mine = rows.filter(r => r[0] < 4 && r[1] === k), steps = k < 7 ? 60 : 20;
     const error = e => { assert.ok(Number.isFinite(e)); worst = Math.max(worst, e); };
-    for (let n = 0; n <= STEPS; n++) {
+    for (let n = 0; n <= steps; n++) {
         if (n > 0) {
             const step = n - 1;
             car.brakes.forEach((id, i) => {
@@ -57,7 +62,9 @@ async function replay(k) {
             if ((k === 1 && step === 20) || (k === 4 && step === 40)) car.lockDifferential(true);
             if ((k === 1 || k === 2) && step === 45) car.disconnectDriveline();
             if (k === 3 && step === 30) car.setDriveMode("reverse");
-            const forces = k === 0 && !(step >= 25 && step < 35) ? shoeForces(system, car, step) : null;
+            if (k >= 7 && step === 3) car.enableTrackBendingStiffness(0, false);
+            if (k >= 7 && step === 10) [0, 1].forEach(side => car.enableTrackBendingStiffness(side, true));
+            const forces = (k === 0 && !(step >= 25 && step < 35)) || k >= 7 ? shoeForces(system, car, step) : null;
             car.synchronize(inputs(step), forces);
             car.advance(DT);
         }
@@ -77,6 +84,14 @@ async function replay(k) {
                 error(turn(b.orientation, r.slice(8, 12)));
                 error(distance(b.velocity, r.slice(12, 15)));
                 error(distance(b.angularVelocity, r.slice(15, 18)));
+            } else if (r[0] === 3) {
+                const f = car.suspensionForces()[r[3]][r[4]];
+                [f.springTorque, f.springDisplacement, f.springVelocity, f.shock, f.shockDisplacement, f.shockVelocity]
+                    .forEach((v, i) => {
+                        const e = Math.abs(v - r[5 + i]) / Math.max(1, Math.abs(r[5 + i]));
+                        assert.ok(Number.isFinite(e));
+                        force = Math.max(force, e);
+                    });
             } else {
                 const q = car.state();
                 assert.ok(Math.abs(q.mass - r[3]) <= 1e-12 * r[3]);
@@ -91,8 +106,8 @@ async function replay(k) {
     const q = car.state();
     assert.equal(q.driveMode, k === 3 ? "reverse" : "forward");
     assert.equal(q.disconnected, k === 1 || k === 2);
-    console.log(`tracked sync case ${k}: largest error ${worst.toExponential(1)}`);
-    assert.ok(worst <= LIMITS[k], `case ${k}: ${worst}`);
+    console.log(`tracked sync case ${k}: largest error ${worst.toExponential(1)}, forces ${force.toExponential(1)}`);
+    assert.ok(worst <= LIMITS[k] && force <= FORCE_LIMITS[k], `case ${k}: ${worst} ${force}`);
 }
 const only = process.argv[3];
 for (let k = 0; k < CASES.length; k++) if (only === undefined || Number(only) === k) await replay(k);
@@ -120,8 +135,7 @@ for (const [compiledQuirks, left] of [[false, 10000], [true, 15000]]) {
     const system = await createShaftCoupledSystem(module, GRAVITY);
     const bodies = system.checkpoint();
     for (const bad of [{ motorBlockDirection: [0, 0, 0] }, { axleDirection: [0, 2, 0] }, { axleDirection: [0, NaN, 1] },
-        { engine: "shafts", transmission: "automaticSimpleMap" }, { contactMethod: "dem" }, { nothing: 1 },
-        { suspensionBushings: true }]) {
+        { engine: "shafts", transmission: "automaticSimpleMap" }, { contactMethod: "dem" }, { nothing: 1 }]) {
         assert.throws(() => system.addTrackedVehicleModel("M113", { createTrack: false, ...bad }), RangeError,
             JSON.stringify(bad));
     }
@@ -134,12 +148,14 @@ for (const [compiledQuirks, left] of [[false, 10000], [true, 15000]]) {
         () => system.addTrackedVehicleModel("M113", { createTrack: false }),
         () => car.synchronize({ throttle: NaN }), () => car.synchronize({}, [[f], []]), () => car.synchronize({}, [[]]),
         () => car.advance(0), () => car.advance(NaN), () => car.setDriveMode("park"), () => car.lockDifferential(true),
-        () => car.setLag(1),
+        () => car.setLag(1), () => car.enableTrackBendingStiffness(2, true), () => car.enableTrackBendingStiffness(0, 1),
     ]) assert.throws(call, RangeError, String(call));
     assert.deepEqual(system.checkpoint(), start);
     // A checkpoint does not hold the vehicle: a restore leaves none, and another one can be installed.
     system.restore(start);
     assert.throws(() => car.state(), RangeError);
+    assert.throws(() => car.suspensionForces(), RangeError);
+    assert.throws(() => car.enableTrackBendingStiffness(0, true), RangeError);
     assert.throws(() => car.advance(DT), RangeError);
 }
 

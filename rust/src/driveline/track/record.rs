@@ -101,6 +101,18 @@ impl Builder<'_> {
         self.joint(name, index, bodies, second, markers(joint)?[1])
     }
 
+    fn bushing(&self, name: String, id: usize, [a, b]: [&ItemRef; 2]) -> Option<BushingItem> {
+        let bushing = self.world.bushing(id)?;
+        Some(BushingItem {
+            name,
+            id: id as i64,
+            body1: a.clone(),
+            body2: b.clone(),
+            stiffness: bushing.stiffness.concat(),
+            damping: bushing.damping.concat(),
+        })
+    }
+
     /// `ChTrackWheel`: the wheel body and its revolute on `carrier`.
     fn wheel(
         &self,
@@ -265,12 +277,20 @@ impl Builder<'_> {
         let arm = body(self.world, a.arms[i], format!("{name}_arm"))?;
         let own = arm.reference();
         let bodies = [&self.chassis, &own];
-        let index = a.arm_joints[i];
         let c = &mut part.components;
         c.bodies = vec![arm];
-        c.joints = vec![self.hinge(format!("{name}_joint"), index, bodies)?];
-        // The reference frame of the torsional elements is on the chassis.
-        let pin = markers(self.world.joints.get(index)?)?[0];
+        let label = format!("{name}_joint");
+        // The reference frame of the torsional elements is that of the joint on the chassis.
+        let pin = match a.arm_joints[i] {
+            PinLink::Joint(index) => {
+                c.joints = vec![self.hinge(label, index, bodies)?];
+                markers(self.world.joints.get(index)?)?[0]
+            }
+            PinLink::Bushing(index) => {
+                c.bushings = vec![self.bushing(label, index, bodies)?];
+                self.world.bushing(index)?.local_a
+            }
+        };
         let rsda = |name: String, id: usize, law: TorqueFunctor, rest: f64| {
             Some(SpringItem {
                 name,
@@ -371,15 +391,9 @@ impl Builder<'_> {
                 .map(BodyItem::reference)
                 .collect();
             for (j, pair) in chain.windows(2).enumerate() {
-                let b = self.world.bushing(first + j)?;
-                c.bushings.push(BushingItem {
-                    name: format!("{name}_bushing_{j}"),
-                    id: (first + j) as i64,
-                    body1: pair[1].clone(),
-                    body2: pair[0].clone(),
-                    stiffness: b.stiffness.concat(),
-                    damping: b.damping.concat(),
-                });
+                let label = format!("{name}_bushing_{j}");
+                c.bushings
+                    .push(self.bushing(label, first + j, [&pair[1], &pair[0]])?);
             }
         }
         Some(TrackShoeRecord {

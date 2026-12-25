@@ -209,6 +209,44 @@ pub extern "C" fn tracked_sync_drive_mode(mode: u32) -> bool {
     with_vehicle(|car, _, train, _| car.set_drive_mode(train, mode)).is_some()
 }
 
+/// `EnableTrackBendingStiffness(enable != 0)` of the track of side 0 (left) or 1. False, with the system unchanged, for
+/// a value above 1 or without a vehicle. A track without bending springs stays as it is.
+#[no_mangle]
+pub extern "C" fn tracked_sync_bending(side: u32, enable: u32) -> bool {
+    side <= 1
+        && enable <= 1
+        && with_vehicle(|car, world, _, _| {
+            car.enable_track_bending_stiffness(world, side as usize, enable == 1)
+                .then_some(())
+        })
+        .is_some()
+}
+
+/// `ReportSuspensionForce`: DATA receives the count of the left suspensions and then per suspension, left and right, the
+/// torque of the torsional spring (N·m), its angle (rad) and rate (rad/s), and the force, length and rate of the shock
+/// (N, m, m/s, or N·m, rad, rad/s of a rotational one; zeros without a shock). Returns the count, or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn tracked_sync_suspensions() -> usize {
+    let forces = with_vehicle(|car, world, _, _| car.suspension_forces(world));
+    let Some([left, right]) = forces else {
+        return 0;
+    };
+    let mut row = vec![left.len() as f64];
+    for f in left.iter().chain(&right) {
+        row.extend([
+            f.spring_torque,
+            f.spring_displacement,
+            f.spring_velocity,
+            f.shock,
+            f.shock_displacement,
+            f.shock_velocity,
+        ]);
+    }
+    let count = row.len();
+    DATA.set(row);
+    count
+}
+
 /// DATA receives the reference position (m) and rotation (w, x, y, z), left and right the axle speeds (rad/s), the
 /// sprocket torques (N·m), the sprocket speeds (rad/s), the brake torques (N·m) and the brake speeds (rad/s, -1 for
 /// shaft brakes), the driveshaft speed (rad/s), the powertrain torque (N·m), the engine speed (rad/s) and torque (N·m),

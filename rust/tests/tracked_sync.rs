@@ -4,14 +4,18 @@
 use chrono_rs::{
     brake::set_brake_tie,
     coupled::Couplings,
-    driveline::track::DoublePinTopology,
+    driveline::track::{
+        BushingData, DoublePinTopology, PinLink, RateLaw, Shock, SuspensionForce, TrackAssembly,
+        TrackedVehicleDescription,
+    },
     math::{Frame, Quat, Vec3},
-    physics::System,
+    physics::{Body, System},
     powertrain::DriveMode,
     shaft::checkpoint::{save_train, Train},
     vehicle_core::DriverCommands,
     vehicle_cosim::TerrainForce,
     vehicle_models::{
+        tracked::arm_bushing_data,
         tracked_model::{DrivelineTypeTv, TrackShoeType, TrackedModel},
         tracked_sync::{InstalledTrackBrake, TrackedDrive},
         wrapper::{EngineKind, TransmissionKind},
@@ -20,6 +24,14 @@ use chrono_rs::{
 
 const DT: f64 = 5e-4;
 const STEPS: usize = 60;
+
+fn steps(case: usize) -> usize {
+    if case < 7 {
+        STEPS
+    } else {
+        20
+    }
+}
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("tracked-sync.csv")
@@ -38,7 +50,7 @@ struct Run {
 fn model(case: usize) -> TrackedModel {
     let mut m = TrackedModel::new(if case == 2 { "Marder" } else { "M113" }).unwrap();
     m.set_compiled_quirks(true);
-    m.create_track(case < 2);
+    m.create_track(matches!(case, 0 | 1 | 7..));
     match case {
         0 => {
             assert!(m.set_init_fwd_vel(5.));
@@ -56,6 +68,18 @@ fn model(case: usize) -> TrackedModel {
         3 => {
             assert!(m.set_gyration_mode(true));
             m.set_engine_type(EngineKind::Simple);
+        }
+        6 => assert!(m.set_suspension_bushings(true)),
+        7.. => {
+            assert!(m.set_track_stiffness(true) && m.set_track_bushings(case == 9));
+            if case > 7 {
+                assert!(m.set_track_shoe_type(TrackShoeType::DoublePin));
+            }
+            assert!(m.set_double_pin_track_shoe_type(if case == 9 {
+                DoublePinTopology::TwoConnectors
+            } else {
+                DoublePinTopology::OneConnector
+            }));
         }
         _ => {}
     }
@@ -121,9 +145,15 @@ impl Run {
             (1, 20) | (4, 40) => assert!(car.lock_differential(train, true)),
             (1 | 2, 45) => car.disconnect_driveline(train).unwrap(),
             (3, 30) => car.set_drive_mode(train, DriveMode::Reverse).unwrap(),
+            (7.., 3) => assert!(car.enable_track_bending_stiffness(world, 0, false)),
+            (7.., 10) => {
+                assert!(
+                    [0, 1].map(|s| car.enable_track_bending_stiffness(world, s, true)) == [true; 2]
+                )
+            }
             _ => {}
         }
-        if case == 0 && !(25..35).contains(&n) {
+        if (case == 0 && !(25..35).contains(&n)) || case >= 7 {
             let forces = self.forces(n);
             let (car, world, train) = (&mut self.car, &mut self.world, &mut self.train);
             car.synchronize_with_forces(world, train, &driver(n), &forces)
@@ -173,24 +203,27 @@ impl Run {
 
 /// The largest errors of a case: the summary relative to max(1, |value|); the body position (m), rotation (vector part of the
 /// quaternion between the two), velocity (m/s) and angular velocity (rad/s); the centre of mass (m) and the inertia
-/// relative to the mass and the largest entry.
-type Errors = [f64; 6];
+/// relative to the mass and the largest entry; the suspension forces relative to max(1, |value|).
+type Errors = [f64; 7];
 
 fn replay(case: usize) -> Errors {
     let rows = rows();
-    let rows: Vec<_> = rows.iter().filter(|r| r[1] == case as f64).collect();
+    let rows: Vec<_> = rows
+        .iter()
+        .filter(|r| r[0] < 4. && r[1] == case as f64)
+        .collect();
     let mut run = start(case);
-    let mut worst = [0f64; 6];
-    let mut seen = [0; 3];
+    let mut worst = [0f64; 7];
+    let mut seen = [0; 4];
     let mut before = [0.; 2];
-    for n in 0..=STEPS {
+    for n in 0..=steps(case) {
         if n > 0 {
             run.ties(before);
             run.step(case, n - 1);
         }
         for r in rows.iter().filter(|r| r[2] == n as f64) {
             seen[r[0] as usize] += 1;
-            let mut errors = [0f64; 6];
+            let mut errors = [0f64; 7];
             match r[0] as usize {
                 0 => {
                     let summary = run.summary();
@@ -210,6 +243,11 @@ fn replay(case: usize) -> Errors {
                     errors[3] = (b.velocity - v(12)).norm();
                     errors[4] = (b.angular_velocity - v(15)).norm();
                 }
+                3 => {
+                    let forces = run.car.suspension_forces(&run.world).unwrap();
+                    let own = numbers(&forces[r[3] as usize][r[4] as usize]);
+                    errors[6] = relative(&own, &r[5..]);
+                }
                 _ => {
                     let own = run.car.inertia(&run.world).unwrap();
                     assert!((own.mass - r[3]).abs() <= 1e-12 * r[3]);
@@ -228,11 +266,32 @@ fn replay(case: usize) -> Errors {
             }
         }
     }
-    assert_eq!(seen[0], STEPS + 1);
-    assert_eq!(seen[1], 4 * run.world.bodies().len());
-    assert_eq!(seen[2], 3);
+    let records = steps(case) / 20;
+    let all = if case < 7 { records + 1 } else { records };
+    assert_eq!(seen[0], steps(case) + 1);
+    assert_eq!(seen[1], all * run.world.bodies().len());
+    assert_eq!(seen[2], records);
+    let arms = run.car.installed.tracks.iter().map(|t| t.arms.len());
+    assert_eq!(seen[3], records * arms.sum::<usize>());
     eprintln!("case {case}: {worst:?}");
     worst
+}
+
+fn numbers(f: &SuspensionForce) -> [f64; 6] {
+    [
+        f.spring_torque,
+        f.spring_displacement,
+        f.spring_velocity,
+        f.shock,
+        f.shock_displacement,
+        f.shock_velocity,
+    ]
+}
+
+fn relative(own: &[f64], expected: &[f64]) -> f64 {
+    assert_eq!(own.len(), expected.len());
+    let errors = own.iter().zip(expected);
+    errors.fold(0., |m, (a, b)| m.max((a - b).abs() / b.abs().max(1.)))
 }
 
 fn within(case: usize, limits: Errors) {
@@ -244,38 +303,210 @@ fn within(case: usize, limits: Errors) {
 
 #[test]
 fn m113_on_its_tracks_with_shoe_forces_and_drag() {
-    // Largest error 9.5e-9.
-    within(0, [5e-8; 6]);
+    // Largest error 9.5e-9; 8.4e-7 N in the shock forces, that of the velocities times 100 N·s/m.
+    within(0, [5e-8, 5e-8, 5e-8, 5e-8, 5e-8, 5e-8, 5e-6]);
 }
 
 #[test]
 fn m113_double_pin_with_bds_driveline_and_map_powertrain() {
     // Largest error 1.9e-10.
-    within(1, [1.5e-9; 6]);
+    within(1, [1.5e-9; 7]);
 }
 
 #[test]
 fn marder_with_shaft_brakes_and_disconnected_driveline() {
     // Largest error 1.0e-11.
-    within(2, [1e-10; 6]);
+    within(2, [1e-10; 7]);
 }
 
 #[test]
 fn m113_gyration_with_simple_engine_in_reverse() {
     // Largest error 4.3e-12.
-    within(3, [5e-11; 6]);
+    within(3, [5e-11; 7]);
 }
 
 #[test]
 fn m113_bds_with_shaft_powertrain_and_locked_differential() {
     // Largest error 7.3e-12.
-    within(4, [5e-11; 6]);
+    within(4, [5e-11; 7]);
 }
 
 #[test]
 fn m113_bds_with_a_transverse_engine() {
     // Largest error 6.8e-12.
-    within(5, [5e-11; 6]);
+    within(5, [5e-11; 7]);
+}
+
+#[test]
+fn m113_with_bushings_at_the_suspension_arms() {
+    // The compiled bushings take their Jacobians from forward differences of 1e-8 (ChLoad.cpp:449), which magnify rounding: the
+    // compiled vehicle moved by 0.37 m along x and 0.53 m along z gives velocities that differ by 2.0e-7 m/s and
+    // 6.0e-7 rad/s. Largest error 8.3e-7, in the angular velocity.
+    within(6, [4e-6, 1e-8, 2e-8, 2e-6, 4e-6, 2e-10, 4e-6]);
+}
+
+#[test]
+fn m113_single_pin_with_switched_track_bending_stiffness() {
+    // Largest error 3.5e-11.
+    within(7, [3e-10; 7]);
+}
+
+#[test]
+fn m113_double_pin_with_one_connector_and_switched_bending_stiffness() {
+    // Largest error 9.9e-11.
+    within(8, [5e-10; 7]);
+}
+
+#[test]
+fn m113_double_pin_with_two_connectors_and_switched_bending_stiffness() {
+    // Track bushings, as in m113_with_bushings_at_the_suspension_arms: the moved compiled vehicle differs by 3.8e-7 m/s and
+    // 2.5e-6 rad/s. Largest error 1.8e-6, in the angular velocity.
+    within(9, [1e-10, 1e-9, 5e-9, 2e-6, 1e-5, 4e-14, 1e-11]);
+}
+
+fn data(file: &str) -> Option<String> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
+    std::fs::read_to_string(format!("{root}{file}")).ok()
+}
+
+/// ReportSuspensionForce of the JSON suspension, whose spring and damper are two elements: the compiled angle and rate are
+/// the sum of the two, twice those that ChTrackSuspension.h:51 documents.
+#[test]
+fn a_suspension_reports_the_angle_of_its_spring() {
+    let text = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    let parts = TrackedVehicleDescription::from_json(&text)
+        .unwrap()
+        .load(data)
+        .unwrap();
+    let mut world = System::new(Vec3::ZERO);
+    let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
+    chassis.fixed = true;
+    let chassis = world.add_body(chassis);
+    // The chassis body of the table is at the centre of mass; the forces depend on relative positions only.
+    let tracks = [0, 1].map(|side| {
+        let y = [1., -1.][side];
+        TrackAssembly::install(
+            &mut world,
+            &parts.tracks[side],
+            chassis,
+            y * Vec3::Y,
+            false,
+            side,
+        )
+        .unwrap()
+    });
+    let rows = rows();
+    let mut worst = 0f64;
+    for r in rows.iter().filter(|r| r[0] == 4.) {
+        let (side, i) = (r[3] as usize, r[4] as usize);
+        let arm = world.body_mut(tracks[side].arms[i]).unwrap();
+        arm.orientation = Quat::from_axis_angle(Vec3::Y, r[5]) * arm.orientation;
+        arm.angular_velocity = r[6] * Vec3::Y;
+        let own = tracks[side].suspension_force(&world, i, true).unwrap();
+        worst = worst.max(relative(&numbers(&own), &r[7..]));
+        let own = tracks[side].suspension_force(&world, i, false).unwrap();
+        let mut documented = r[7..].to_vec();
+        documented[1] /= 2.;
+        documented[2] /= 2.;
+        worst = worst.max(relative(&numbers(&own), &documented));
+        assert!((own.spring_displacement - r[5]).abs() < 1e-12);
+        assert!((own.spring_velocity - r[6]).abs() < 1e-12);
+    }
+    eprintln!("suspension forces: {worst:e}");
+    assert!(worst < 1e-12, "{worst:e}");
+    assert_eq!(rows.iter().filter(|r| r[0] == 4.).count(), 10);
+    assert_eq!(tracks[0].suspension_force(&world, 5, false), None);
+    assert_eq!(
+        tracks[0].suspension_force(&System::new(Vec3::ZERO), 0, false),
+        None
+    );
+}
+
+/// ChTrackAssemblySegmented.h:42: `true` activates the bending springs. The compiled shoes do the opposite.
+#[test]
+fn bending_stiffness_is_on_when_it_is_enabled() {
+    for quirks in [false, true] {
+        let mut m = model(7);
+        m.set_compiled_quirks(quirks);
+        let run = build(&m, [Vec3::X, Vec3::Y]);
+        let (car, mut world) = (&run.car, run.world.clone());
+        let [left, right] = &car.installed.tracks;
+        assert_eq!(left.bending.len(), left.shoes.len());
+        let first = left.bending[0];
+        let arm = world.torsion(first).unwrap().bodies()[1];
+        world.body_mut(arm).unwrap().orientation =
+            Quat::from_axis_angle(Vec3::Y, 0.1) * world.body(arm).unwrap().orientation;
+        let torque = |w: &System| w.torsion(first).unwrap().state(w.bodies()).unwrap()[0];
+        let on = torque(&world);
+        assert!(on.abs() > 1.);
+        assert!(car.enable_track_bending_stiffness(&mut world, 0, false));
+        assert_eq!(torque(&world) != 0., quirks);
+        assert!(car.enable_track_bending_stiffness(&mut world, 1, quirks));
+        let far = world
+            .torsion(right.bending[0])
+            .unwrap()
+            .state(world.bodies());
+        assert!(far.unwrap()[0].is_finite());
+        assert!(car.enable_track_bending_stiffness(&mut world, 0, true));
+        assert_eq!(torque(&world), if quirks { 0. } else { on });
+        assert!(!car.enable_track_bending_stiffness(&mut world, 2, true));
+        assert!(!car.enable_track_bending_stiffness(&mut System::new(Vec3::ZERO), 0, true));
+    }
+    // A track without bending springs has nothing to switch.
+    let mut run = start(0);
+    let count = run.world.torsion_count();
+    assert!(run
+        .car
+        .enable_track_bending_stiffness(&mut run.world, 0, false));
+    assert!(run.car.installed.tracks[0].bending.is_empty());
+    assert_eq!(run.world.torsion_count(), count);
+}
+
+/// The bushings of the arms on the chassis: those of a rotational suspension as those of a translational one, no joint in
+/// their place, and a weld where the arm is locked.
+#[test]
+fn an_arm_turns_on_its_bushing() {
+    let mut m = TrackedModel::new("Marder").unwrap();
+    m.create_track(false);
+    let mut parts = m.vehicle_parts().unwrap().tracks[0].clone();
+    let data = arm_bushing_data("M113_Suspension_Left", true)
+        .unwrap()
+        .unwrap();
+    for s in &mut parts.suspensions {
+        s.suspension.shock = Shock::Rotational(RateLaw::Linear(500.));
+        s.suspension.spring_damper = None;
+        s.suspension.arm_bushing = Some(data);
+    }
+    parts.description.suspensions[1].lock_arm = true;
+    let mut world = System::new(Vec3::ZERO);
+    let chassis = world.add_body(Body::new(1e4, Vec3::ZERO).unwrap());
+    let joints = world.joints.len();
+    let track = TrackAssembly::install(&mut world, &parts, chassis, Vec3::ZERO, false, 0).unwrap();
+    let n = parts.suspensions.len();
+    // The gear, the idler carrier and wheel, the rollers, the road wheels and the welded arm.
+    assert_eq!(world.joints.len() - joints, 3 + parts.rollers.len() + n + 1);
+    for (i, link) in track.arm_joints.iter().enumerate() {
+        match *link {
+            PinLink::Joint(_) => assert_eq!(i, 1),
+            PinLink::Bushing(id) => {
+                let b = world.bushing(id).unwrap();
+                assert_eq!((b.a, b.b), (chassis, track.arms[i]));
+                // ChJoint::CreateBushing: K_lin and K_rot, free about the axis z.
+                let k: Vec<_> = (0..6).map(|j| b.stiffness[j][j]).collect();
+                assert_eq!(k, [3.5e7, 3.5e7, 3.5e7, 300., 300., 0.]);
+                let axis = b.local_a.rotation.rotate(Vec3::Z);
+                assert!((axis - Vec3::Y).norm() < 1e-12, "{axis:?}");
+            }
+        }
+    }
+    let mut bad = parts.clone();
+    bad.suspensions[0].suspension.arm_bushing = Some(BushingData {
+        linear: [-1., 0.],
+        ..data
+    });
+    let mut world = System::new(Vec3::ZERO);
+    let chassis = world.add_body(Body::new(1e4, Vec3::ZERO).unwrap());
+    assert!(TrackAssembly::install(&mut world, &bad, chassis, Vec3::ZERO, false, 0).is_none());
 }
 
 /// ChTrackBrake.h:43: a braking input of 1 is the maximum torque. The compiled BDS driveline adds the steering to it and

@@ -41,7 +41,7 @@ pub use contact::{
     ContactBody, MonitoredPart, PartContact, ReportedContact, TrackCollisionManager,
     TrackContactManager, TrackCustomContact, TrackParts,
 };
-pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
+pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock, SuspensionForce};
 pub use description::{
     BodyKind, BushingData, ChainKind, PartRef, PlacedBody, ShoeRef, SuspensionParts, SuspensionRef,
     TrackAssemblyDescription, TrackAssemblyParts, TrackBrake, TrackDriveline,
