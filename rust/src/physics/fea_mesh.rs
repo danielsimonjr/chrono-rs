@@ -329,8 +329,10 @@ impl System {
     /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
     /// out are marked fixed.
     pub(super) fn begin_mesh_step(&mut self, dt: f64) -> Result<Option<MeshStep>, Error> {
-        let held = |items: &&Box<MeshItems>| items.meshes.iter().any(Option::is_some);
-        let Some(mut items) = self.meshes.as_ref().filter(held).cloned() else {
+        if self.mesh_count() == 0 {
+            return Ok(None);
+        }
+        let Some(mut items) = self.meshes.clone() else {
             return Ok(None);
         };
         let recovery = self.solver_settings.recovery_speed.unwrap_or(0.6);
