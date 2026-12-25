@@ -53,9 +53,6 @@ impl PdGrid {
         let Some(size) = size.filter(|&n| n <= MAX_CELLS) else {
             return false;
         };
-        if !compiled_quirks {
-            self.cells.clear();
-        }
         let more = size.saturating_sub(self.cells.len());
         if self.cells.try_reserve_exact(more).is_err() {
             return false;
@@ -64,6 +61,9 @@ impl PdGrid {
         self.dims = dims;
         true
     }
+        if !compiled_quirks {
+            self.cells.clear();
+        }
 
     fn index(&self, [i, j, k]: [i64; 3]) -> Option<usize> {
         let inside = |i: i64, n: usize| usize::try_from(i).ok().filter(|&i| i < n);
@@ -283,7 +283,8 @@ impl Sampler {
         let c = domain.center;
         let low = [c[0] - size[0], c[1] - size[1], c[2] - size[2]];
         // A point can lie in the fuzz beyond the last cell, where C++ writes
-        // outside the grid. One more cell on each side takes it.
+        // outside the grid. One more cell at the end takes it; below the first
+        // cell the index is cut to zero.
         let margin = usize::from(!self.compiled_quirks);
         let dims = size.map(|s| (T::TWO * s / cell).count().saturating_add(1 + margin));
         self.grid.resize(dims, self.compiled_quirks).then_some(())?;
