@@ -678,7 +678,9 @@ pub extern "C" fn body_reference(id: usize, kind: u32) -> usize {
         let Some(body) = world.body(id) else { return 0 };
         match kind {
             0 => write_frame(body.reference_to_com.into(), false),
-            1 => write_frame(body.reference_moving_frame(), true),
+            1 => world
+                .reference_moving_frame(id)
+                .map_or(0, |frame| write_frame(frame, true)),
             2 => write_frame(body.reference_to_com.inverse().into(), false),
             _ => 0,
         }

@@ -7,7 +7,7 @@
 //! the angular velocity and acceleration in world axes follow `Gw(q) q̇` and `Gw(q) q̈` of the new rotation. The
 //! reference frame of a `ChBodyAuxRef` is the center-of-mass frame times [Body::reference_to_com]; it moves with
 //! every setter, as `ChBodyAuxRef` refreshes `ref_to_abs` in each of them. Units: m, s, rad.
-use super::{Body, Error};
+use super::{Body, Error, System};
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
@@ -26,6 +26,13 @@ fn finite_quat(q: Quat) -> Option<Quat> {
 }
 
 impl Body {
+    // The part of q̇ along q while the pose and the angular velocity are those that the setter left.
+    fn along(&self) -> f64 {
+        self.rate_along
+            .filter(|&(q, w, _)| q == self.orientation && w == self.angular_velocity)
+            .map_or(0., |(_, _, s)| s)
+    }
+
     /// The first and second quaternion derivatives that `ChFrameMoving` stores for this body.
     fn quaternion_derivatives(&self) -> Result<(Quat, Quat), Error> {
         let dd = self.retained_qddot();
@@ -35,7 +42,28 @@ impl Body {
             self.angular_acceleration,
         )
         .ok_or(Error::InvalidBody)?;
-        Ok((rate.dt(), dd.unwrap_or(rate.dt2())))
+        Ok((
+            rate.dt() + self.orientation * self.along(),
+            dd.unwrap_or(rate.dt2()),
+        ))
+    }
+
+    /// [Self::reference_moving_frame] with the point speed and acceleration of ChFrameMoving::TransformLocalToParent
+    /// for the stored quaternion derivatives (see [super::CompiledQuirks::rotation_rate_along]).
+    pub(super) fn compiled_reference_frame(&self) -> MovingFrame {
+        let mut frame = self.reference_moving_frame();
+        let along = self.along();
+        if along != 0. {
+            if let Ok((dt, dt2)) = self.quaternion_derivatives() {
+                let arm = Quat::from_scalar_vector(0., self.reference_to_com.position);
+                let q = self.orientation.conjugate();
+                frame.velocity = self.velocity + (dt * arm * q).vector() * 2.;
+                frame.acceleration = self.acceleration
+                    + (dt2 * arm * q).vector() * 2.
+                    + (dt * arm * dt.conjugate()).vector() * 2.;
+            }
+        }
+        frame
     }
 
     /// `ChBodyAuxRef::SetCoordsys` (and `SetFrameCOMToAbs`, `SetCoordsys(v, q)`): the pose of the center of mass in
@@ -59,6 +87,7 @@ impl Body {
         self.angular_velocity = w;
         self.angular_acceleration = a;
         self.scatter_qddot = Some(dt2);
+        self.keep_along(dt);
         Ok(())
     }
 
@@ -72,7 +101,8 @@ impl Body {
     }
 
     /// `ChBodyAuxRef::SetRotDt`: the first derivative of the quaternion, in 1/s. The body stores the angular
-    /// velocity `Gw(q) q̇` in world axes, so the part of `q̇` along `q`, which no rotation has, is dropped. The
+    /// velocity `Gw(q) q̇` in world axes, to which the part of `q̇` along `q` adds nothing; a later rotation turns the
+    /// whole derivative, and only [super::CompiledQuirks::rotation_rate_along] shows that part in a speed. The
     /// angular acceleration stays. A non-finite derivative is rejected and the body kept.
     pub fn set_rot_dt(&mut self, q_dt: Quat) -> Result<(), Error> {
         let w = parent_rate(self.orientation, q_dt);
@@ -82,7 +112,13 @@ impl Body {
         let (_, dt2) = self.quaternion_derivatives()?;
         self.angular_velocity = w;
         self.scatter_qddot = Some(dt2);
+        self.keep_along(q_dt);
         Ok(())
+    }
+
+    fn keep_along(&mut self, q_dt: Quat) {
+        let s = (q_dt * self.orientation.conjugate()).w;
+        self.rate_along = Some((self.orientation, self.angular_velocity, s)).filter(|_| s != 0.);
     }
 
     /// `ChBodyAuxRef::SetAngVelLocal`: the angular velocity in the axes of the center-of-mass frame, in rad/s. The
@@ -120,6 +156,7 @@ impl Body {
         self.acceleration = frame.acceleration;
         self.angular_acceleration = frame.angular_acceleration;
         self.scatter_qddot = None;
+        self.rate_along = None;
         Ok(())
     }
 
@@ -132,6 +169,20 @@ impl Body {
             velocity: self.velocity,
             acceleration: self.acceleration,
             ..MovingFrame::default()
+        })
+    }
+}
+
+impl System {
+    /// `ChBodyAuxRef::GetFrameRefToAbs`: the reference frame of body `id` with its rates in world axes
+    /// ([Body::reference_moving_frame]); [super::CompiledQuirks::rotation_rate_along] gives the speed and
+    /// acceleration that the C++ compiles after a frame setter. None for a missing or removed body.
+    pub fn reference_moving_frame(&self, id: usize) -> Option<MovingFrame> {
+        let body = self.body(id)?;
+        Some(if self.compiled_quirks.rotation_rate_along {
+            body.compiled_reference_frame()
+        } else {
+            body.reference_moving_frame()
         })
     }
 }

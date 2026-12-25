@@ -3448,13 +3448,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
         // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
         // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical; markerUpdates gives the
-        // markers the body acceleration of the step before and the compiled rest frame of imposeMarkerTransform.
+        // markers the body acceleration of the step before and the compiled rest frame of imposeMarkerTransform;
+        // rotationRateAlong gives referenceFrame the point speed that ChFrameMoving computes after setCoordsys,
+        // setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
-                revoluteSphericalJacobian = false, markerUpdates = false, ...unknown } = options;
+                revoluteSphericalJacobian = false, markerUpdates = false, rotationRateAlong = false, ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian, markerUpdates];
+                revoluteSphericalJacobian, markerUpdates, rotationRateAlong];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },

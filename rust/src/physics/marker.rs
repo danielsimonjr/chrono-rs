@@ -691,6 +691,10 @@ impl System {
 
     /// Store the items of [Self::next_items] after the bodies of the step.
     pub(super) fn commit_items(&mut self, items: StepItems) {
+        // The solve sets the rates of the active bodies, so their quaternion derivatives have no part along q.
+        for body in self.bodies.iter_mut().filter(|b| b.is_active()) {
+            body.rate_along = None;
+        }
         if let Some(markers) = items.markers {
             self.markers = markers;
         }

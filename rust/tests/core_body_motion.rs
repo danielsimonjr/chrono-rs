@@ -7,13 +7,14 @@
 //! A new rotation keeps the quaternion derivative of the C++, which then has a part `s q` along the quaternion
 //! (`s = dot(q, q̇)`, the last four columns). The body keeps the angular velocity `Gw(q) q̇`, which that part does not
 //! change, but `ChFrameMoving::PointSpeedLocalToParent` (ChFrameMoving.h:330) adds `2 s R p` to the speed of the
-//! reference point `p`, which no rotation gives. The replay removes that term from the reference speed of the C++
-//! and checks that it is there for the rotation setters of a spinning body.
+//! reference point `p`, which no rotation gives. The replay takes the reference speed of the C++ as it is with
+//! CompiledQuirks::rotation_rate_along, and without that term by default, and checks that the term is there for the
+//! rotation setters of a spinning body.
 use chrono_rs::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix,
-    physics::Body,
+    physics::{Body, CompiledQuirks, System},
 };
 
 const RELATIVE: f64 = 1e-14;
@@ -215,6 +216,20 @@ fn body_motion_setters_match_cpp() {
         assert_eq!(r.len(), COLUMNS);
         let (k, op) = (r[0] as usize, r[1] as usize);
         let body = apply(&cases[k], op);
+        // With the quirk the reference speed is the one of the C++ row, spurious term included.
+        let mut world = System::new(Vec3::ZERO);
+        world.set_compiled_quirks(CompiledQuirks {
+            rotation_rate_along: true,
+            ..CompiledQuirks::default()
+        });
+        world.add_body(body.clone());
+        let compiled = world.reference_moving_frame(0).unwrap().velocity;
+        for (a, e) in [compiled.x, compiled.y, compiled.z].iter().zip(&r[28..31]) {
+            assert!(
+                (a - e).abs() <= RELATIVE * (1. + e.abs()),
+                "compiled speed of case {k} op {op}: {a} vs {e}"
+            );
+        }
         let actual = state(&body);
         let mut expected = r[2..34].to_vec();
         let s = q(r, 5).w * r[34] + q(r, 5).vector().dot(v(r, 35));
@@ -253,6 +268,58 @@ fn a_new_rotation_keeps_the_quaternion_derivative() {
     let expected = (qdt * q1.conjugate()).vector() * 2.;
     assert!((body.angular_velocity - expected).norm() < 1e-15);
     assert!((body.angular_velocity - Vec3::new(0., 0., 2.)).norm() > 1.);
+}
+
+#[test]
+fn two_rotations_keep_the_first_derivative() {
+    // The derivative of the first pose reaches the second one whole: ω = 2 vec(q̇ q2*), as ChFrameMoving gives it,
+    // and the speed of the reference point is the rigid one until the quirk shows the part along q2.
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.set_com_to_reference(Frame::new(Vec3::new(0.5, 0., 0.), Quat::IDENTITY))
+        .unwrap();
+    body.position = Vec3::ZERO;
+    body.angular_velocity = Vec3::new(1., 0., 2.);
+    let qdt = Quat::from_scalar_vector(0., Vec3::new(0.5, 0., 1.));
+    let turns = [
+        Quat::from_axis_angle(Vec3::X, 1.),
+        Quat::from_axis_angle(Vec3::new(0.6, 0., 0.8), 2.),
+    ];
+    for q in turns {
+        body.set_coordsys(Frame::new(Vec3::ZERO, q)).unwrap();
+        let expected = (qdt * q.conjugate()).vector() * 2.;
+        assert!((body.angular_velocity - expected).norm() < 1e-15);
+    }
+    let mut world = System::new(Vec3::ZERO);
+    let id = world.add_body(body);
+    let arm = |w: &System| {
+        let b = w.body(id).unwrap();
+        b.orientation.rotate(b.reference_to_com.position)
+    };
+    let rigid = world.body(id).unwrap().angular_velocity.cross(arm(&world));
+    let speed = |w: &System| w.reference_moving_frame(id).unwrap();
+    assert!((speed(&world).velocity - rigid).norm() < 1e-15);
+    let plain = speed(&world);
+    world.set_compiled_quirks(CompiledQuirks {
+        rotation_rate_along: true,
+        ..CompiledQuirks::default()
+    });
+    // s = dot(q2, q̇). The acceleration gains 2 s² R p + 2 s ω x R p, and 2 (d + |ω|²/4) R p with d = dot(q2, q̈) of
+    // the derivative q̈ = -|ω0|²/4 of the start.
+    let s = (qdt * turns[1].conjugate()).w;
+    let p = arm(&world);
+    assert!(s.abs() > 0.5);
+    assert!((speed(&world).velocity - rigid - p * (2. * s)).norm() < 1e-15);
+    let w = world.body(id).unwrap().angular_velocity;
+    let extra = speed(&world).acceleration - plain.acceleration;
+    let d = -5. / 4. * turns[1].w;
+    let expected = p * (2. * (s * s + d + w.norm_squared() / 4.)) + w.cross(p) * (2. * s);
+    assert!((extra - expected).norm() < 1e-14);
+    // A step stores a rate without that part.
+    world.step(1e-3).unwrap();
+    let after = speed(&world);
+    let b = world.body(id).unwrap();
+    assert!((after.velocity - b.velocity - b.angular_velocity.cross(arm(&world))).norm() < 1e-15);
+    assert!(world.reference_moving_frame(7).is_none());
 }
 
 #[test]

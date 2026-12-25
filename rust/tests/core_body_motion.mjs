@@ -2,8 +2,8 @@
 // ChBodyFrame, as core_body_motion.rs does. The start state of each case is the row of operation 9 (the state before
 // any setter), the targets are the row of operation 10 (the assigned ChFrameMoving), and the reference offsets are the
 // frames of the generator. Tolerance 1e-14 times (1 + |value|), as in core_body_motion.rs; the reference speed of
-// the C++ is corrected by the term 2 dot(q, q_dt) R p that ChFrameMoving::PointSpeedLocalToParent adds after a
-// rotation that keeps a quaternion derivative.
+// the C++ is taken as it is with rotationRateAlong, and by default without the term 2 dot(q, q_dt) R p that
+// ChFrameMoving::PointSpeedLocalToParent adds after a rotation that keeps a quaternion derivative.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -67,6 +67,10 @@ for (const r of rows) {
             acceleration: at(t, 13), angularAcceleration: at(t, 16) }); break;
         default: world.assignFrame(body, { position: p1, orientation: q1 });
     }
+    world.setCompiledQuirks({ rotationRateAlong: true });
+    world.referenceFrame(body).velocity.forEach((a, j) => assert.ok(
+        Math.abs(a - r[28 + j]) <= RELATIVE * (1 + Math.abs(r[28 + j])), `compiled speed of case ${k} op ${op}`));
+    world.setCompiledQuirks();
     const com = world.movingFrame(body), ref = world.referenceFrame(body);
     const actual = [com.position, com.orientation, com.velocity, com.angularVelocity, com.acceleration,
         com.angularAcceleration, ref.position, ref.orientation, ref.velocity, ref.angularVelocity].flat();

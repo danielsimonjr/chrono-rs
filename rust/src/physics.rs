@@ -121,6 +121,8 @@ pub struct Body {
     pub(crate) rotation_state: Option<(Quat, Quat)>,
     // Pose-only scatter keeps ChFrameMoving's previous second derivative.
     scatter_qddot: Option<Quat>,
+    // The part `s` of q̇ = (0, ω/2) q + s q that a frame setter left along q, with the q and ω that it belongs to.
+    rate_along: Option<(Quat, Vec3, f64)>,
     /// Center acceleration in world axes (m/s²), updated on each accepted step.
     pub acceleration: Vec3,
     /// Angular acceleration in world axes (rad/s²) at the updated pose.
@@ -213,6 +215,7 @@ impl Body {
             angular_velocity,
             rotation_state,
             scatter_qddot,
+            rate_along,
             acceleration,
             angular_acceleration,
             limit_speed,
@@ -255,6 +258,7 @@ impl Body {
             angular_velocity: *angular_velocity,
             rotation_state: *rotation_state,
             scatter_qddot: *scatter_qddot,
+            rate_along: *rate_along,
             acceleration: *acceleration,
             angular_acceleration: *angular_acceleration,
             limit_speed: *limit_speed,
@@ -435,6 +439,7 @@ impl Body {
             angular_velocity: Vec3::ZERO,
             rotation_state: None,
             scatter_qddot: None,
+            rate_along: None,
             acceleration: Vec3::ZERO,
             angular_acceleration: Vec3::ZERO,
             limit_speed: false,
@@ -1123,6 +1128,12 @@ pub struct CompiledQuirks {
     ///
     /// Switch it on before the first step: only then is the acceleration of each step known to the next.
     pub marker_updates: bool,
+    /// Move the reference frame of [System::reference_moving_frame] with the part of the quaternion derivative along
+    /// the quaternion, as ChFrameMoving compiles it. ChFrameMoving.h documents `dot(q, q_dt) = 0`, but `SetRot` and
+    /// `SetCoordsys` keep the derivative of the old rotation, so `s = dot(q, q_dt)` is not zero on a turning body, and
+    /// PointSpeedLocalToParent (ChFrameMoving.h:330) adds `2 s R p` to the speed of the reference point `p`, until a
+    /// step or a rate setter ends it. The default gives the speed of a rigid body.
+    pub rotation_rate_along: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
