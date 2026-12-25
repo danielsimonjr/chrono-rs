@@ -332,7 +332,7 @@ fn a_refused_step_keeps_the_times() {
 #[test]
 fn recompute_threads_follows_the_compiled_search() {
     let reference = rows(2.);
-    assert_eq!(reference.len(), 3 * 260);
+    assert_eq!(reference.len(), 4 * 260);
     for run in reference.chunks(260) {
         let limits = [run[0][1] as i32, run[0][2] as i32];
         let mut n = nsc(false, false);

@@ -206,7 +206,7 @@ int main(int argc, char** argv) {
             text << stats(sys) << "==========\n" << nsc_text;
         }
     }
-    const int limits[3][2] = {{1, 8}, {3, 4}, {1, 3}};
+    const int limits[4][2] = {{1, 8}, {3, 4}, {1, 3}, {1, 6}};
     for (auto& l : limits) {
         ChSystemMulticoreNSC sys;
         sys.EnableThreadTuning(l[0], l[1]);

@@ -97,8 +97,8 @@ for (const smooth of [false, true]) {
     assert.deepEqual(sim.step(dt), plain.step(dt));
     assert.equal(sim.timers().step, 0);
 
-    assert.equal(kind(2).length, 780);
-    for (let run = 0; run < 3; ++run) {
+    assert.equal(kind(2).length, 1040);
+    for (let run = 0; run < 4; ++run) {
         const tuned = await create(smooth, false, false);
         assert.equal(tuned.threads().tuning, null);
         assert.throws(() => tuned.recomputeThreads(1), RangeError);
@@ -162,4 +162,4 @@ for (const [create, options, contacts] of [
     mib.push(sim.memory() / 2 ** 20);
     assert(mib.at(-1) < 96, `${mib.at(-1)} MiB`);
 }
-console.log(`multicore run: 12 timed steps, 780 tuning calls, 4 thread counts and 6 containers match C++; largest timed steps in ${mib.map(m => m.toFixed(1)).join(", ")} MiB`);
+console.log(`multicore run: 12 timed steps, 1040 tuning calls, 4 thread counts and 6 containers match C++; largest timed steps in ${mib.map(m => m.toFixed(1)).join(", ")} MiB`);
