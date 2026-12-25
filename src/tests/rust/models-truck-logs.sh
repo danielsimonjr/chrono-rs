@@ -10,7 +10,8 @@
 #    (LMTV_Vehicle.cpp:142-145), both differentials of a 4WD driveline on the rear axle; the description holds [0, 1].
 #    A wheelbase of a two-axle class that differs from the axle distance by more than 1 % is a compiled value (as
 #    models-vehicles.sh).
-#  - placement.csv: each description of the table, and UAZBUS_Vehicle of vehicles.tsv, after SetInitWheelAngVel({1, 2, 3, 4}) ({1, 2, 3, 4, 3, 4} for MTV_Vehicle) and Initialize at (1, 2, 0.5)
+#  - placement.csv: each description of the table, and UAZBUS_Vehicle, Duro_Vehicle and U401_Vehicle of vehicles.tsv,
+#    after SetInitWheelAngVel({1, 2, 3, 4}) ({1, 2, 3, 4, 3, 4} for MTV_Vehicle) and Initialize at (1, 2, 0.5)
 #    turned 0.3 rad about Z with a forward speed of 3 m/s: name, body count, mass of the bodies [kg], ChVehicle::GetMass
 #    [kg], center of mass of the main chassis xyz [m], GetWheelbase [m], GetMinTurningRadius [m], GetMaxSteeringAngle
 #    [rad], center of mass of the rear chassis xyz [m] (0 for none), number of axles, then per axle and side the
@@ -425,6 +426,18 @@ int main(int, char** argv) {
         v.SetInitWheelAngVel(omega);
         v.Initialize(ChCoordsys<>(ChVector3d(1, 2, 0.5), QuatFromAngleZ(0.3)), 3);
         place_row("UAZBUS_Vehicle", v);
+    }
+    {
+        duro::Duro_Vehicle v(false, shafts, arm, nsc);
+        v.SetInitWheelAngVel(omega);
+        v.Initialize(ChCoordsys<>(ChVector3d(1, 2, 0.5), QuatFromAngleZ(0.3)), 3);
+        place_row("Duro_Vehicle", v);
+    }
+    {
+        unimog::U401_Vehicle v(false, shafts, arm, nsc);
+        v.SetInitWheelAngVel(omega);
+        v.Initialize(ChCoordsys<>(ChVector3d(1, 2, 0.5), QuatFromAngleZ(0.3)), 3);
+        place_row("U401_Vehicle", v);
     }
     {
         uaz::UAZBUS_Vehicle v(false, simple, arm, nsc);

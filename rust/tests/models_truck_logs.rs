@@ -161,7 +161,7 @@ fn installed_vehicles_match_chrono() {
         }
         count += 1;
     }
-    assert_eq!(count, 7);
+    assert_eq!(count, 9);
     println!("installed: largest error {largest:.2} of its bound");
 }
 

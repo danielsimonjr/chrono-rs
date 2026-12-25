@@ -25,7 +25,7 @@ const qmul = ([a, b, c, d], [e, f, g, h]) => [a * e - b * f - c * g - d * h, a *
 const chassis = car => [car.chassis, car.rearChassis ?? car.trailerChassis].filter(id => id !== null);
 
 const placement = await rows("models-truck-placement.csv");
-assert.equal(placement.length, 7);
+assert.equal(placement.length, 9);
 for (const [name, ...text] of placement) {
     const c = text.map(Number);
     const sim = await createShaftCoupledSystem(module);
