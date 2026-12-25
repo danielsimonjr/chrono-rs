@@ -49,4 +49,14 @@ assert.equal(world.bodyTag(bodies[0]), 7);
 assert.throws(() => world.bodyName(99));
 assert.throws(() => world.duplicateBody(99));
 assert.equal(world.searchBody("y".repeat(5000)), null);
+// A removed body leaves both searches, as ChAssembly::RemoveBody takes it off the list.
+{
+    const other = await createSystem(module);
+    const b = other.addBody({ mass: 1 });
+    other.setBodyName(b, "arm");
+    const identifier = other.bodyIdentifier(b);
+    assert.deepEqual([other.searchBody("arm"), other.searchBodyId(identifier)], [b, b]);
+    other.removeBody(b);
+    assert.deepEqual([other.searchBody("arm"), other.searchBodyId(identifier)], [null, null]);
+}
 console.log("core_body_identity: ok");
