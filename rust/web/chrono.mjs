@@ -10552,6 +10552,10 @@ export async function createIgaBeam(source, definition) {
         const points = Array.from({length:count}, () => ({strain: read(6), stress: read(6)}));
         return {loads, points};
     }
+    function incomingPair(compiledQuirks, incoming) {
+        check(typeof compiledQuirks === "boolean" && Array.isArray(incoming) && incoming.length === 2);
+        return incoming.map(v => Array.from(vector(v)));
+    }
     function sectionAt(nodes, eta) {
         check(Number.isFinite(eta));
         writeVectors(wasm, wasm.mesh_values, encode(nodes, true));
@@ -10596,15 +10600,23 @@ export async function createIgaBeam(source, definition) {
         // Position and rotation of the section at eta in [-1, 1].
         sectionFrame: (nodes, eta) => sectionAt(nodes, eta).frame,
         // World displacement and rotation vector of the section from the reference configuration.
-        sectionDisplacement: (nodes, eta) => sectionAt(nodes, eta).displacement,
+        // The compiled methods of this and the next two queries are empty: with compiledQuirks the result is `incoming`.
+        sectionDisplacement(nodes, eta, {compiledQuirks = false, incoming = [[0, 0, 0], [0, 0, 0]]} = {}) {
+            const {displacement} = sectionAt(nodes, eta);
+            const [a, b] = incomingPair(compiledQuirks, incoming);
+            return compiledQuirks ? {displacement: a, rotationVector: b} : displacement;
+        },
         // Extension and curvatures about Y and Z; the six strains (with shears and twist) in `all`.
-        sectionStrain(nodes, eta) {
+        sectionStrain(nodes, eta, {compiledQuirks = false, incoming = [0, 0, 0]} = {}) {
             const all = sectionAt(nodes, eta).strain;
-            return {strain: [all[0], all[4], all[5]], all};
+            const [same] = incomingPair(compiledQuirks, [incoming, incoming]);
+            return {strain: compiledQuirks ? same : [all[0], all[4], all[5]], all};
         },
         // Elastic force and torque in section axes; not for a span with plasticity.
-        sectionForceTorque(nodes, eta) {
+        sectionForceTorque(nodes, eta, {compiledQuirks = false, incoming = [[0, 0, 0], [0, 0, 0]]} = {}) {
             const {wrench} = sectionAt(nodes, eta);
+            const [force, torque] = incomingPair(compiledQuirks, incoming);
+            if (compiledQuirks) return {force, torque};
             check(wrench !== null);
             return wrench;
         },
@@ -39441,6 +39453,7 @@ export async function createTaperedTimoshenko(source, definition) {
     }
     const ends = geometryResult(wasm, wasm.tapered_sections());
     check(ends.length === 166);
+    const defaultEnds = sections.reduce((bits, s, i) => bits | +(s.stiffness === undefined) << i, 0);
     return {
         length, integrationPoints, lumpedMass, massReferences, ...extra,
         stiffness:rows(matrices,0,12), damping:rows(matrices,144,12), mass:rows(matrices,288,12),
@@ -39478,6 +39491,19 @@ export async function createTaperedTimoshenko(source, definition) {
             return {referenceRotation:field(0,4),rotation:field(4,4),displacement:field(8,12),
                 velocity:field(20,12),acceleration:field(32,12),internal:[load(44),load(50)],tension:x[56],
                 imposedTurn:field(57,4)};
+        },
+        // averageStiffness as C++ computes it: an end without a `stiffness` keeps the shear rigidities 0 of the C++ default
+        // object beside its unit law.
+        compiledAverageStiffness() {
+            return rows(geometryResult(wasm, wasm.tapered_compiled_average(defaultEnds)), 0, 6);
+        },
+        // EvaluateSectionStrain with one vector for the 12 local displacements: extension, curvatures about Y and Z. The
+        // compiled method is empty: with compiledQuirks the result is `incoming`.
+        sectionStrain(eta, local, {compiledQuirks = false, incoming = [0,0,0]} = {}) {
+            const {axialBending} = this.station(eta, local);
+            check(typeof compiledQuirks === "boolean");
+            const same = Array.from(vector(incoming));
+            return compiledQuirks ? same : axialBending;
         },
         // ComputeNF of a wrench {force, torque}: the documented loads N(eta)^T F, or with compiledQuirks those of the
         // compiled class, which ignores eta and gives everything to the first node.

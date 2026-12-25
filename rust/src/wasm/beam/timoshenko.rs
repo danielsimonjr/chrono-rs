@@ -231,6 +231,23 @@ pub extern "C" fn tapered_averages() -> usize {
     })
 }
 
+/// `compiled_average_stiffness` in rows. Bit `i` of `default_ends` marks end `i` as a default section. Returns 36, or 0.
+#[no_mangle]
+pub extern "C" fn tapered_compiled_average(default_ends: u32) -> usize {
+    let average = ELEMENT.with_borrow(|slot| {
+        let ends = [default_ends & 1 != 0, default_ends & 2 != 0];
+        slot.as_ref()?.compiled_average_stiffness(ends)
+    });
+    let (Some(average), 0..=3) = (average, default_ends) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend_from_slice(average.0.as_flattened());
+        data.len()
+    })
+}
+
 fn vector(x: &[f64]) -> Vec3 {
     Vec3::new(x[0], x[1], x[2])
 }

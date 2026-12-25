@@ -268,8 +268,25 @@ impl Element {
     /// use three (axial, torsion) or five terms in a geometric progression.
     /// For the arithmetic midpoint use station(0, ...).stiffness.
     pub fn average_stiffness(&self) -> Option<Law> {
-        let [a, b] = self.ends.map(|s| s.stiffness.0);
+        self.average([[None; 2]; 2])
+    }
+
+    /// The compiled ComputeAverageFPM. It takes the diagonal from the scalars EA to EIzz of the sections, and a section
+    /// without a call of SetStiffnessMatrixFPM keeps GAyy = GAzz = 0 beside its unit law. `default_ends` marks the ends
+    /// with such a default section.
+    pub fn compiled_average_stiffness(&self, default_ends: [bool; 2]) -> Option<Law> {
+        self.average(default_ends.map(|unset| [unset.then_some(0.); 2]))
+    }
+
+    /// The average with the shear stiffnesses `shear[end][axis]` in place of the laws where they are given.
+    fn average(&self, shear: [[Option<f64>; 2]; 2]) -> Option<Law> {
+        let [mut a, mut b] = self.ends.map(|s| s.stiffness.0);
         let mut average = Matrix(from_fn(|i| from_fn(|j| blend(0.)(a[i][j], b[i][j]))));
+        for (law, given) in [&mut a, &mut b].into_iter().zip(shear) {
+            for (axis, value) in given.into_iter().enumerate() {
+                law[axis + 1][axis + 1] = value.unwrap_or(law[axis + 1][axis + 1]);
+            }
+        }
         for i in 0..6 {
             let (x, y) = (a[i][i], b[i][i]);
             let mean = (x * y).sqrt();
@@ -362,9 +379,15 @@ impl Element {
 
 impl Station {
     /// `EvaluateSectionStrain` with one output vector: the extension, then the curvatures about Y and Z in 1/m, all at
-    /// the elastic center. The compiled body is empty ("To be completed") and leaves its argument unchanged.
+    /// the elastic center. The compiled body is empty; see [`Self::compiled_axial_bending`].
     pub fn axial_bending(&self) -> [f64; 3] {
         [self.strain[0], self.strain[4], self.strain[5]]
+    }
+
+    /// The compiled `EvaluateSectionStrain` with one output vector, which leaves `incoming` unchanged ("To be
+    /// completed").
+    pub fn compiled_axial_bending(&self, incoming: [f64; 3]) -> [f64; 3] {
+        incoming
     }
 
     /// The station with its wrench turned by `turn`, [`Response::imposed_turn`] of an element with an imposed rotation:

@@ -417,7 +417,7 @@ fn tapered_imposed_rotation() {
         if k == 0 {
             // EvaluateSectionStrain: the empty overload, then the six strains.
             let strains = &rows(11, 0)[0];
-            assert_eq!(strains[..3], [1., 2., 3.]);
+            assert_eq!(station.compiled_axial_bending([1., 2., 3.]), strains[..3]);
             let mut strain = Worst("tapered section strain", 0., 5e-15);
             strain.add(&station.strain, &strains[3..]);
             strain.add(
@@ -511,10 +511,13 @@ fn iga_sections() {
         stress.add(&[xyz(f), xyz(t)].concat(), &row[7..13]);
     }
     // The compiled bodies of the three queries leave their arguments unchanged.
-    assert_eq!(
-        rows(25, 0)[0],
-        [1., 2., 3., 4., 5., 6., 1., 2., 3., 4., 5., 6., 1., 2., 3.]
-    );
+    let pair = [Vec3::new(1., 2., 3.), Vec3::new(4., 5., 6.)];
+    let [u, turn] = beam.compiled_section(&nodes, 0.5, pair).unwrap();
+    let [f, t] = beam.compiled_section(&nodes, 0.5, pair).unwrap();
+    let strain = beam.compiled_section(&nodes, 0.5, pair[0]).unwrap();
+    assert_eq!([u, turn, f, t, strain].map(xyz).concat(), rows(25, 0)[0]);
+    assert!(beam.compiled_section(&nodes, 1.5, pair).is_none());
+    assert!(beam.compiled_section(&nodes[1..], 0.5, pair).is_none());
     // The reference has no displacement and no strain.
     let start: Vec<_> = Reader(&rows(20, 0)[0])
         .0

@@ -228,7 +228,8 @@ frame.sectionStrain(0, 0.25);               // [extension, curvature Y, curvatur
 - An imposed rotation turns the axes that the element had before it. The section forces stay in the axes computed from the nodes, as in C++.
 - `SetRestLength` is documented for beams that are compressed when they are built. The compiled Euler beam changes its length only and never builds its stiffness again, so no force results (ChElementBeam.h:65, ChElementBeamEuler.cpp:463). The default agrees with a compiled element that was built at the new length; `compiled_quirks` gives the compiled result. The cable of C++ already works as documented.
 - `ComputeNF` of the tapered FPM beam ignores the abscissa and gives the whole load to the first node (ChElementBeamTaperedTimoshenkoFPM.cpp:428). The default is `N(U)^T F`, as in its base class.
-- `EvaluateSectionStrain` of the Euler, FPM and IGA beams and `EvaluateSectionDisplacement` and `EvaluateSectionForceTorque` of the IGA beam have empty bodies in C++; the port returns the documented values.
+- `EvaluateSectionStrain` of the Euler, FPM and IGA beams and `EvaluateSectionDisplacement` and `EvaluateSectionForceTorque` of the IGA beam have empty bodies in C++; the port returns the documented values. With `compiledQuirks: true` these queries return their `incoming` arguments, as the compiled methods leave them (Rust: `compiled_section_strain`, `Station::compiled_axial_bending`, `Iga::compiled_section`).
+- The average stiffness of a tapered FPM section reads GAyy and GAzz, which a default section keeps at 0 beside its unit law (ChBeamSectionTaperedTimoshenko.h:119). `averageStiffness` takes the law; `compiledAverageStiffness()` gives the compiled zeros.
 - `fea-beam-queries.csv` replays 65 rows natively and in Wasm: internal forces within 2.0e-11 N (up to 535 N), section forces within 2.6e-11, tangents within 1.2e-12, IGA strains within 4.5e-16.
 
 ### Section queries of the Reissner shell and element data

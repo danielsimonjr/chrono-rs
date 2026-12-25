@@ -175,7 +175,11 @@ for (let item = 0; item < 3; item++) {
         r.end();
         if (k === 0) {
             const strain = rows(11, 0)[0];
-            assert.deepEqual(strain.slice(0, 3), [1, 2, 3]);
+            const quirks = { compiledQuirks: true, incoming: [1, 2, 3] };
+            assert.deepEqual(beam.sectionStrain(0.25, response.displacement, quirks), strain.slice(0, 3));
+            assert.deepEqual(beam.sectionStrain(0.25, response.displacement), station.axialBending);
+            assert.throws(() => beam.sectionStrain(1.5, response.displacement, quirks));
+            assert.throws(() => beam.sectionStrain(0.25, response.displacement, { compiledQuirks: 1 }));
             near("taperedStrain", station.strain, strain.slice(3));
             near("taperedStrain", station.axialBending, [strain[3], strain[7], strain[8]]);
         }
@@ -220,6 +224,18 @@ for (let item = 0; item < 3; item++) {
     }
     for (const eta of [-1.01, 2, NaN]) assert.throws(() => beam.sectionFrame(nodes, eta));
     assert.throws(() => beam.sectionStrain(nodes.slice(1), 0));
+    // The compiled bodies of the three queries leave their arguments unchanged.
+    const quirks = { compiledQuirks: true, incoming: [[1, 2, 3], [4, 5, 6]] };
+    const moved = beam.sectionDisplacement(nodes, 0.5, quirks), loads = beam.sectionForceTorque(nodes, 0.5, quirks);
+    const same = beam.sectionStrain(nodes, 0.5, { compiledQuirks: true, incoming: [1, 2, 3] });
+    assert.deepEqual([...moved.displacement, ...moved.rotationVector, ...loads.force, ...loads.torque, ...same.strain],
+        rows(25, 0)[0]);
+    for (const name of ["sectionDisplacement", "sectionForceTorque"]) {
+        assert.throws(() => beam[name](nodes, 1.5, quirks));
+        assert.throws(() => beam[name](nodes, 0.5, { compiledQuirks: 1 }));
+        assert.throws(() => beam[name](nodes, 0.5, { compiledQuirks: true, incoming: [1, 2, 3] }));
+    }
+    assert.throws(() => beam.sectionStrain(nodes, 0.5, { compiledQuirks: true, incoming: [1, NaN, 3] }));
     const plastic = await createIgaBeam(source, { ...definition, plasticity: {} });
     assert.equal(plastic.sectionStrain(nodes, 0.5).all.length, 6);
     assert.throws(() => plastic.sectionForceTorque(nodes, 0.5));
