@@ -166,7 +166,16 @@ fn filters_match_the_kernels() {
             20 => r.same(downsample_f32(&r.input, w, h, b as usize, radius)),
             21 => {
                 let values: Vec<u16> = r.input.iter().map(|&v| v as u16).collect();
-                r.same(downsample_u16(&values, w, h, b as usize, radius));
+                for compiled_quirks in [false, true] {
+                    r.same(downsample_u16(
+                        &values,
+                        w,
+                        h,
+                        b as usize,
+                        radius,
+                        compiled_quirks,
+                    ));
+                }
             }
             22 => r.same(rgba8(&r.input)),
             _ => {
@@ -271,12 +280,16 @@ fn seeds_continue_the_noise() {
     let (second, end) = lidar_noise(Cuda, &points[4..], noise, next).unwrap();
     assert_eq!([first, second].concat(), whole);
     assert_eq!(end, last);
-    // The mean of a wide 16-bit block does not wrap around.
-    let white = vec![u16::MAX; 300 * 300];
-    assert_eq!(
-        downsample_u16(&white, 300, 300, 1, 300).unwrap(),
-        [u16::MAX]
-    );
+}
+
+// The sum of a white square needs more than 32 bits from the factor 257 on:
+// 257^2 * 65535 = 2^32 + 33553919, which the kernel divides by 257^2 to 508.
+#[test]
+fn wide_blocks_of_16_bit_pixels_keep_their_mean() {
+    let mean = |n: usize, quirks| downsample_u16(&vec![u16::MAX; n * n], n, n, 1, n, quirks);
+    assert_eq!(mean(256, true).unwrap(), [u16::MAX]);
+    assert_eq!(mean(257, true).unwrap(), [508]);
+    assert_eq!(mean(257, false).unwrap(), [u16::MAX]);
 }
 
 #[test]
@@ -328,6 +341,6 @@ fn invalid_buffers_are_rejected() {
     assert!(gaussian_rgba_in_place(&[1; 16], 2, 2, 3).is_none());
     assert!(gaussian_rgba_in_place(&[1; 16], 1, 4, 2).is_none());
     assert!(gaussian_rgba_in_place(&[1; 16], 2, 2, 17).is_none());
-    assert!(downsample_u16(&[1; 4], 2, 2, 1, 3).is_none());
-    assert!(downsample_u16(&[1; 5], 5, 1, 5, 1).is_none());
+    assert!(downsample_u16(&[1; 4], 2, 2, 1, 3, false).is_none());
+    assert!(downsample_u16(&[1; 5], 5, 1, 5, 1, false).is_none());
 }

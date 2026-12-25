@@ -86,14 +86,15 @@ pub fn downsample_f32(
 
 /// Average disjoint squares of interleaved 16-bit pixels (one to four
 /// channels) with the truncated integer mean of image_alias_rgba16_kernel. The
-/// sum has 64 bits; the one of the kernel has 32 and can wrap around above the
-/// factor 256.
+/// sum has 64 bits. With `compiled_quirks` it has 32 bits, as in the kernel
+/// (image_ops.cu:580), and wraps around for a bright square above the factor 256.
 pub fn downsample_u16(
     values: &[u16],
     width: usize,
     height: usize,
     channels: usize,
     factor: usize,
+    compiled_quirks: bool,
 ) -> Option<Vec<u16>> {
     let length = sampled_len(values.len(), width, height, channels, factor)?;
     let mut out = Vec::new();
@@ -106,6 +107,9 @@ pub fn downsample_u16(
                     for j in x..x + factor {
                         sum += u64::from(values[(i * width + j) * channels + c]);
                     }
+                }
+                if compiled_quirks {
+                    sum = u64::from(sum as u32);
                 }
                 out.push((sum / (factor * factor) as u64) as u16);
             }

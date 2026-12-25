@@ -86,6 +86,10 @@ const second = filters.cloudNoise(points.subarray(4), { ...deviations, seed: fir
 assert.deepEqual([...first.points, ...second.points], [...whole.points]);
 assert.equal(second.nextSeed, whole.nextSeed);
 
+// The 32-bit sum of the kernel wraps around from the factor 257 on.
+const white = (n, options) => [...filters.downsample16(new Uint16Array(n * n).fill(65535), n, n, 1, n, options)];
+assert.deepEqual([white(256, { compiledQuirks: true }), white(257, { compiledQuirks: true }), white(257)], [[65535], [508], [65535]]);
+
 for (const call of [
     () => filters.reduceReturns(f32(1, 1), 1, 1, { radius: 0 }),
     () => filters.reduceReturns(f32(1, 1), 1, 1, { mode: "median" }),
@@ -103,6 +107,7 @@ for (const call of [
     () => filters.radarPoints(new Float32Array(8), { compact: 1 }),
     () => filters.downsample16(new Uint16Array(4), 2, 2, 1, 3),
     () => filters.downsample16(new Uint8Array(4), 2, 2, 1, 1),
+    () => filters.downsample16(new Uint16Array(4), 2, 2, 1, 1, { compiledQuirks: 1 }),
     () => filters.gaussianRgba(new Uint8Array(16), 2, 2, 3, { compiledQuirks: true }),
 ]) assert.throws(call, RangeError);
 

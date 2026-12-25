@@ -207,12 +207,14 @@ export async function createImageFilters(source) {
             return run(values, Float32Array, Float32Array, wasm.image_normalize, add, mult);
         },
         downsampleRgba: (rgba, w, h, factor) => sample(rgba, 0, w, h, 4, factor),
-        // cuda_image_alias_rgba16: the truncated mean of 16-bit pixels.
-        downsample16(pixels, w, h, channels, factor) {
+        // cuda_image_alias_rgba16: the truncated mean of 16-bit pixels. compiledQuirks gives the sum of the kernel, which has
+        // 32 bits and wraps around for a bright square above the factor 256.
+        downsample16(pixels, w, h, channels, factor, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
             check(pixels instanceof Uint16Array && size(w) && size(h) && size(channels) && channels <= 4 && size(factor));
             check(w * h * channels === pixels.length && 2 * pixels.length <= 4 * limit);
             const input = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
-            return new Uint16Array(run(input, Uint8Array, Uint8Array, wasm.image_sample, 3, w, h, channels, factor).buffer);
+            return new Uint16Array(run(input, Uint8Array, Uint8Array, wasm.image_sample, compiledQuirks ? 5 : 3, w, h, channels, factor).buffer);
         },
         // The raw buffers of a lidar or a radar as Float32Array: PixelDI (range in metres, intensity), PixelXYZI,
         // RadarReturn and RadarXYZReturn (8 values). { formulas: "cpu" } takes the code of the back-ends without CUDA.

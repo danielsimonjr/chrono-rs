@@ -255,14 +255,14 @@ pub extern "C" fn image_sample(
             &FLOATS,
             FLOATS.with_borrow(|v| image::downsample_f32(v, w, h, channels, factor)),
         ),
-        // The 16-bit pixels are little-endian bytes.
-        3 => {
+        // The 16-bit pixels are little-endian bytes. 5 sums as the kernel.
+        3 | 5 => {
             let result = BYTES.with_borrow(|v| {
                 let (pixels, []) = v.as_chunks::<2>() else {
                     return None;
                 };
                 let pixels: Vec<u16> = pixels.iter().map(|&b| u16::from_le_bytes(b)).collect();
-                let out = image::downsample_u16(&pixels, w, h, channels, factor)?;
+                let out = image::downsample_u16(&pixels, w, h, channels, factor, mode == 5)?;
                 Some(out.into_iter().flat_map(u16::to_le_bytes).collect())
             });
             replace(&BYTES, result)
