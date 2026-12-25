@@ -148,14 +148,31 @@ for (const integrator of ["rk2", "implicit"]) {
     assert.deepEqual(run.freeSurfaceFlags(), all.map(() => false));
     assert.throws(() => run.freeSurfaceFlags("WALLS"));
 }
-// The open tank: the top layer, also for the FLUID group alone; the implicit scheme does not compute the flags.
+// The open tank: CfdCalcRHS_D flags a particle whose position divergence, the sum of -volume0 r . grad W over its neighbors,
+// is below the threshold 2.4 (SphForceWCSPH.cu:1529 and :1574). The sum is formed here from the positions with the gradient
+// of the cubic spline. The side walls rise above the fluid, so that the four corner columns stay above the threshold.
+// The implicit scheme does not compute the flags.
 for (const integrator of ["euler", "rk2", "implicit"]) {
-    const run = await createSphRun(source, { spacing: 0.05, h: 0.06, integrator, implicit: { maxIter: 20 }, box: { size: [0.2, 0.2, 0.2], sides: 47 } });
+    const d0 = 0.05, h = 0.06, support = 2 * h;
+    const run = await createSphRun(source, { spacing: d0, h, integrator, implicit: { maxIter: 20 }, box: { size: [0.2, 0.2, 0.2], sides: 47 } });
     assert.ok(run.freeSurfaceFlags().every(f => !f));
+    const before = run.state(), at = before.markers.map(m => m.position);
+    const slope = q => (q < 1 ? -3 * q + 2.25 * q * q : q < 2 ? -0.75 * (2 - q) ** 2 : 0) / (Math.PI * h ** 4);  // dW/dr
+    const divergence = p => at.reduce((sum, x) => {
+        const r = Math.hypot(...p.map((v, k) => v - x[k]));
+        return r > 0 && r < support ? sum - d0 ** 3 * r * slope(r / h) : sum;
+    }, 0);
+    const near = at.map((p, i) => integrator !== "implicit" && i < before.fluid && divergence(p) < 2.4);
     run.step(1e-4);
-    const { markers, fluid } = run.state(), high = Math.max(...markers.slice(0, fluid).map(m => m.position[2]));
-    const top = markers.map((m, i) => integrator !== "implicit" && i < fluid && m.position[2] > high - 0.02);
-    assert.deepEqual(run.freeSurfaceFlags(), top);
-    assert.deepEqual(run.freeSurfaceFlags("FLUID"), top.slice(0, fluid));
+    assert.deepEqual(run.freeSurfaceFlags(), near);
+    assert.deepEqual(run.freeSurfaceFlags("FLUID"), near.slice(0, before.fluid));
+    if (integrator !== "implicit") {
+        const top = Math.max(...at.slice(0, before.fluid).map(p => p[2]));
+        const flagged = at.filter((_, i) => near[i]);
+        assert.equal(flagged.length, 21);
+        assert.ok(flagged.every(p => p[2] > top - d0 / 2));
+        const margin = Math.min(...at.slice(0, before.fluid).map(p => Math.abs(divergence(p) - 2.4)));
+        assert.ok(margin > 1e-3, `margin ${margin}`);
+    }
 }
 console.log(`sph_output: ${checks} rows and ${files} files equal`);
