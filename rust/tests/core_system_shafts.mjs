@@ -89,3 +89,13 @@ const { exports: raw } = await WebAssembly.instantiate(module);
 assert.equal(raw.system_shaft_coupling(2, 0, 0, 0, 0, 1, 0, 0, 0), -1);
 assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
 console.log(`core-system-shafts: ${rows.length} rows, Wasm matches (largest error ${worst.toExponential(2)})`);
+
+// ChAssembly::ForceToRest stops the bodies and the shafts at the same pose.
+const resting = await createSystem(module, [0, 0, -1]);
+const r = scene(resting);
+resting.step(DT);
+const pose = resting.movingFrame(r.body).position;
+resting.forceToRestAll();
+assert.deepEqual(resting.movingFrame(r.body).velocity, [0, 0, 0]);
+assert.deepEqual(resting.movingFrame(r.body).position, pose);
+assert.ok(r.ids.every(i => resting.systemShaft(i).speed === 0));

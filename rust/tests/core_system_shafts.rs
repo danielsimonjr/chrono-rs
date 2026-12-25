@@ -239,3 +239,18 @@ fn the_shaft_items_have_a_limit() {
     assert_eq!(world.shaft_counts().total, 0);
     assert!(world.shaft_train().is_none());
 }
+
+#[test]
+fn force_to_rest_all_stops_the_bodies_and_the_shafts() {
+    // ChAssembly::ForceToRest: ChBody::ForceToRest on each body and ChShaft::ForceToRest on each shaft.
+    let (mut world, ids) = scene();
+    world.step(DT).unwrap();
+    let before = world.body(0).unwrap().position;
+    world.force_to_rest_all();
+    let b = world.body(0).unwrap();
+    assert_eq!(
+        (b.velocity, b.angular_velocity, b.position),
+        (Vec3::ZERO, Vec3::ZERO, before)
+    );
+    assert!(ids.iter().all(|&i| world.shaft(i).unwrap().speed == 0.));
+}

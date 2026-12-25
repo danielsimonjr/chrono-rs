@@ -3409,6 +3409,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const i = wasm.force_search(id(body));
             return i < 0 ? null : i;
         },
+        // ChAssembly::ForceToRest: every body and every shaft of the system at rest at the same pose.
+        forceToRestAll() { wasm.system_force_to_rest(); },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
         forceToRest(body) {
             check(wasm.body_force_to_rest?.(id(body)));

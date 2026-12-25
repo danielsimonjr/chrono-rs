@@ -284,6 +284,23 @@ impl System {
         true
     }
 
+    /// `ChAssembly::ForceToRest`: every body (`ChBody::ForceToRest`) and every shaft of the system (`ChShaft::ForceToRest`:
+    /// speed and acceleration zero) at rest at the same pose. Links, markers and forces hold no state of their own to
+    /// clear. Loads stay.
+    pub fn force_to_rest_all(&mut self) {
+        for body in self.bodies.iter_mut().filter(|b| !b.removed) {
+            body.force_to_rest();
+        }
+        if let Some(items) = self.shafts.as_mut() {
+            for shaft in &mut items.train.shafts {
+                shaft.speed = 0.;
+            }
+            for motion in items.train.motion.values_mut() {
+                motion.acceleration = 0.;
+            }
+        }
+    }
+
     /// `ChSystem::RemoveAllShafts`: remove every shaft, with the links between shafts and the shaft-to-body
     /// constraints, which the C++ would leave without their shafts. Returns the number of shafts removed.
     pub fn remove_all_shafts(&mut self) -> usize {

@@ -136,3 +136,9 @@ pub extern "C" fn system_shaft_search() -> i32 {
         WORLD.with_borrow(|world| world.search_shaft(name))
     }))
 }
+
+/// `ChAssembly::ForceToRest`: every body and every shaft of the system at rest at the same pose.
+#[no_mangle]
+pub extern "C" fn system_force_to_rest() {
+    WORLD.with_borrow_mut(|world| world.force_to_rest_all());
+}
