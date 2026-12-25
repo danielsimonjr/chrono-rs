@@ -63,6 +63,9 @@ const close = (v, e) => v.forEach((x, k) => {
 });
 for (const id of [0, 1, 2]) {
     const sim = await createPeridynamicsComposite(wasm, scene(id, surfaces(id)));
+    // GetContactMaterial of each matter, in single precision.
+    assert.deepEqual(sim.surfaces(), surfaces(id).map(s => Object.fromEntries(
+        Object.entries({ cohesion: 0, ...s }).map(([k, v]) => [k, Math.fround(v)]))));
     let hits = 0;
     for (let step = 0; step <= 50; ++step) {
         const [s, i, n, ...reference] = rows.shift();
