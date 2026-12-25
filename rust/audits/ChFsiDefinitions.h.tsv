@@ -6,4 +6,6 @@ NodeDirectionsMode	70	rust/src/mbs_yaml/fsi.rs NodeDirections; rust/src/bce.rs c
 FsiMeshState	78	rust/src/fsi/interface.rs FsiMeshState	createFsiSpringCoupling().fsiInterface.storeSolidStates	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: positions, velocities, accelerations and directions
 FsiMeshForce	88	rust/src/fsi/interface.rs FsiMeshForce	createFsiSpringCoupling().fsiInterface.loadSolidForces	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: node forces of three meshes
 FsiMesh1D	93	rust/src/bce.rs CableSegment (contact segments and node ownership)	bceCable	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — The marker generation only.
+GetNumElements() const	94	rust/src/fsi/interface.rs FsiMesh::elements	createFsiSpringCoupling().addFeaMesh1D	rust/tests/fsi_interface.rs
+GetNumNodes() const	95	rust/src/fsi/interface.rs FsiMesh::nodes	createFsiSpringCoupling().addFeaMesh1D	rust/tests/fsi_interface.rs
 FsiMesh2D	105	rust/src/bce.rs ShellTriangle (contact triangles and ownership)	bceShell	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — The marker generation only.

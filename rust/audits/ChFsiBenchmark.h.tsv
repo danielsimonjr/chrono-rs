@@ -11,6 +11,6 @@ ResetTimers()	52	rust/src/fsi/benchmark.rs BenchmarkTimers::reset	createFsiSprin
 UpdateTimers()	58	rust/src/fsi/benchmark.rs BenchmarkTimers::update	createFsiSpringCoupling().benchmark	rust/tests/fsi_benchmark.rs + rust/tests/fsi_benchmark.mjs — fsi-benchmark.csv: the sums of each batch of the real UpdateTimers
 UpdateTimers()	59	rust/src/fsi/benchmark.rs BenchmarkTimers::update	createFsiSpringCoupling().benchmark	rust/tests/fsi_benchmark.rs + rust/tests/fsi_benchmark.mjs — fsi-benchmark.csv: the sums of each batch of the real UpdateTimers
 ChFsiBenchmarkFixture	109	rust/src/fsi/benchmark.rs Benchmark	createFsiSpringCoupling().benchmark	rust/tests/fsi_benchmark.rs + rust/tests/fsi_benchmark.mjs — fsi-benchmark.csv: the hot start and the batches of the fixture
-ChFsiBenchmarkFixture()	112	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+~ChFsiBenchmarkFixture()	112	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Report(benchmark::State& st)	114	rust/src/fsi/benchmark.rs BenchmarkTimers::report	createFsiSpringCoupling().benchmark	rust/tests/fsi_benchmark.rs + rust/tests/fsi_benchmark.mjs — fsi-benchmark.csv: the counters Step_Total, CFD_Total and MBS_Total of the real Report
 Report(st)	115	rust/src/fsi/benchmark.rs BenchmarkTimers::report	createFsiSpringCoupling().benchmark	rust/tests/fsi_benchmark.rs + rust/tests/fsi_benchmark.mjs — fsi-benchmark.csv: the counters Step_Total, CFD_Total and MBS_Total of the real Report
