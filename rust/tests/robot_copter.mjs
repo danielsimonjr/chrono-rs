@@ -99,6 +99,9 @@ for (const v of rows.filter(r => r[0] === 3)) {
     assert.equal(c.parameters().groundAirDensity, 1.1);
     assert.throws(() => c.setGroundAirDensity(NaN), RangeError);
     assert.equal(c.parameters().groundAirDensity, 1.1);
+    const asCompiled = await createCopter(module, { ...settings[v[1]], compiledQuirks: true });
+    asCompiled.setGroundAirDensity(1.1);
+    assert.equal(asCompiled.parameters().groundAirDensity, v[5]);
 }
 
 // RotateCopter as compiled, then the rigid default.
@@ -139,10 +142,10 @@ let rest;
 for (let i = 0; i < 128; ++i) rest = landing.step(1 / 256);
 assert.ok(Math.abs(rest.chassis.position[2] - 0.46) < 1e-3, `${rest.chassis.position}`);
 assert.throws(() => landing.addFloor({ height: NaN }), RangeError);
+assert.throws(() => landing.addFloor({ height: 0 }), RangeError); // one floor only
 // A custom model has no mesh files unless it names them.
 const custom = {
     chassisMass: 1, chassisInertia: [1, 1, 1], positions: [[1, 0, 0]], clockwise: [false],
-assert.throws(() => landing.addFloor({ height: 0 }), RangeError); // one floor only
     propeller: { mass: 0.1, inertia: [0.1, 0.1, 0.1], diameter: 0.5, thrustCoeff: 0.05, powerCoeff: 0.02, maxRpm: 1000 },
 };
 const bare = await createCopter(module, { model: custom });

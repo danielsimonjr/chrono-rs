@@ -278,7 +278,14 @@ fn turns() -> [Quat; 3] {
 // The getters before and after the setters. The C++ keeps the ground density (Copter.h:95), the port stores it.
 #[test]
 fn replays_the_getters() {
+    for quirks in [false, true] {
+        getters(quirks);
+    }
+}
+
+fn getters(quirks: bool) {
     let mut copter = Copter::little_hexy(Vec3::new(0.25, -0.5, 3.), Vec3::ZERO).unwrap();
+    copter.set_compiled_quirks(quirks);
     let mut worst = 0f64;
     let mut count = 0;
     for (row, v) in rows(3.) {
@@ -289,7 +296,7 @@ fn replays_the_getters() {
             copter.set_ground_air_density(1.1);
             copter.set_init_altitude(250.);
             copter.set_ground_temperature(281.);
-            density = 1.1;
+            density = if quirks { v[5] } else { 1.1 };
         }
         assert_eq!(v[5], 1.225, "the C++ ignores the argument");
         assert_eq!(copter.ground_air_density(), density);
@@ -390,6 +397,7 @@ fn lands_on_its_collision_box() {
     };
     let mut copter = Copter::little_hexy(Vec3::new(1., 2., 0.47), weight).unwrap();
     assert!(copter.add_floor(0., material));
+    assert!(!copter.add_floor(0., material), "one floor only");
     assert_eq!(copter.bodies().len(), 7);
     let mut falling = copter.clone();
     assert!(copter.add_collision_shapes(material));
@@ -397,7 +405,6 @@ fn lands_on_its_collision_box() {
         for _ in 0..128 {
             c.step(1. / 256.).unwrap();
         }
-    assert!(!copter.add_floor(0., material), "one floor only");
     }
     let rest = copter.bodies()[0].position.z;
     assert!((rest - 0.46).abs() < 1e-3, "{rest}");

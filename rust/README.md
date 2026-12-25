@@ -2252,7 +2252,7 @@ console.log(state.thrusts, state.altitude, state.chassis.position);
   fixed floor to land on; a second floor is refused.
 - `parameters()` returns the drag and ground-air values, and
   `setGroundAirDensity` stores its argument, which the C++ ignores
-  (`Copter.h:95`).
+  (`Copter.h:95`); `compiledQuirks` gives that.
 - The replay against the C++ covers the assembly, the laws, the getters, the
   compiled rotation, the shapes and 240 stepped steps of the motor speeds and
   the chassis motion with the compiled quirk.

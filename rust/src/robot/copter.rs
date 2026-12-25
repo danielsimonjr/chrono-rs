@@ -506,9 +506,15 @@ impl Copter {
     }
 
     /// `SetGroundAirDensity` in kg/m^3, stored as documented. The thrust
-    /// law keeps using the density `air_density`, which never changes.
+    /// law keeps using the density `air_density`, which never changes. The
+    /// compiled function ignores its argument and assigns that density
+    /// (`Copter.h:95`), which the compiled quirks reproduce.
     pub fn set_ground_air_density(&mut self, density: f64) {
-        self.rho0 = density;
+        self.rho0 = if self.compiled_quirks {
+            self.rho
+        } else {
+            density
+        };
     }
 
     /// Fraction of the maximum speed of each propeller.
