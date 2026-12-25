@@ -11846,6 +11846,19 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   the results of the C++ code. The particles are not wired into
   `particle::Emitter` or a `System`. The replay particle-factory checks
   them, with the number of draws.
+- `force_functors::ForceFunctor` holds the translational functors of
+  ChForceFunctors for a ChLinkTSDA (`linear_spring`, `nonlinear_spring`,
+  `linear_damper`, `nonlinear_damper`, `degressive_damper`,
+  `linear_spring_damper`, `nonlinear_spring_damper`, `map_spring_damper`)
+  with `evaluate(time, rest_length, length, vel)`, the C++ setters, the bump
+  stops, `export_json` in the text of the rapidjson Writer and `print_data`.
+  `law(rest_length)` gives the `ForceLaw` for `System::add_tsda`.
+  `await createForceFunctors(source)` creates them by C++ class name. Set
+  other stop curves after `enable_stops`, which adds its default points to
+  the curves and, as in C++, is refused where it would repeat one. As in C++,
+  the stops of a map appear in the JSON but do not act. The replay
+  utils-force-functors checks forces within 1.4e-15 and the texts byte for
+  byte.
 - `torque_functors::TorqueFunctor` holds the rotational functors of
   ChForceFunctors for a ChLinkRSDA (`linear_spring`, `nonlinear_spring`,
   `linear_damper`, `nonlinear_damper`, `linear_spring_damper`,

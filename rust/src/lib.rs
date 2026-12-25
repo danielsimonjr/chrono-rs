@@ -57,6 +57,7 @@ pub mod fluid;
 pub mod fmi2;
 pub mod fmi3;
 pub mod fmi_output;
+pub mod force_functors;
 pub mod fsi;
 pub mod function_analysis;
 pub mod function_law;

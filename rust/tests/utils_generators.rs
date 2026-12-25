@@ -8,7 +8,8 @@ use chrono_rs::physics::contact_material::{
 use chrono_rs::physics::{Nsc, Smc, System};
 use chrono_rs::sampling::{RandomEngine, Sampler};
 use chrono_rs::utils::generators::{
-    GeneratedBody, Generator, MixtureIngredient, MixtureType, MAX_INGREDIENTS,
+    AddBodyCallback, CreateObjectsCallback, GeneratedBody, Generator, MixtureIngredient,
+    MixtureType, MAX_INGREDIENTS,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -161,9 +162,8 @@ fn generator_makes_the_bodies_of_chrono() {
                     .add_mixture_ingredient(KINDS[r[3] as usize], r[4])
                     .unwrap();
                 assert_eq!((m.kind(), m.ratio()), (KINDS[r[3] as usize], r[4]));
-                m.register_add_body_callback(Some(Box::new(move |b| {
-                    list.borrow_mut().push(b.tag);
-                })));
+                let note: AddBodyCallback = Box::new(move |b| list.borrow_mut().push(b.tag));
+                m.register_add_body_callback(Some(note));
             }
             for r in kind(2.) {
                 let m = &mut g.mixture_mut()[r[2] as usize];
@@ -173,12 +173,11 @@ fn generator_makes_the_bodies_of_chrono() {
             for (r, after) in kind(3.).zip(kind(4.)) {
                 let x = r[9];
                 g.register_create_objects_callback((r[8] == 1.).then(|| {
-                    let refuse: chrono_rs::utils::generators::CreateObjectsCallback =
-                        Box::new(move |points, flags| {
-                            for (p, flag) in points.iter().zip(flags) {
-                                *flag = *flag && p.x <= x;
-                            }
-                        });
+                    let refuse: CreateObjectsCallback = Box::new(move |points, flags| {
+                        for (p, flag) in points.iter().zip(flags) {
+                            *flag = *flag && p.x <= x;
+                        }
+                    });
                     refuse
                 }));
                 let mut sampler = match r[4] as u8 {

@@ -21921,6 +21921,72 @@ export async function createParticleFactory(source, seed = 5489) {
     };
 }
 
+// The translational functors of ChForceFunctors for a ChLinkTSDA, with the C++ class names, setters, bump stops, exportJSON
+// and print_data. Tables are lists of [x, y], and can start empty.
+export async function createForceFunctors(source) {
+    const wasm = await instantiate(source);
+    const number = v => { check(Number.isFinite(v)); return v; };
+    const points = list => {
+        check(Array.isArray(list) && list.every(p => p?.length === 2));
+        return list.flat();
+    };
+    const make = (kind, values, n = 0, m = 0) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        const h = wasm.force_functor_create(kind, n, m) >>> 0;
+        check(h !== 0xffffffff);
+        const apply = (operation, list, count = 0) => {
+            writeVectors(wasm, wasm.mesh_values, list);
+            check(wasm.force_functor_apply(h, operation, count));
+        };
+        return {
+            typeName: () => pathString(wasm, wasm.force_functor_text(h, 2)),
+            evaluate(time, restLength, length, vel) {
+                const f = wasm.force_functor_evaluate(h, number(time), number(restLength), number(length), number(vel));
+                check(!Number.isNaN(f));
+                return f;
+            },
+            evaluateStops: length => wasm.force_functor_stops(h, number(length)),
+            setSpringCoefficient: v => apply(0, [v]),
+            setDampingCoefficient: v => apply(1, [v]),
+            setPreload: v => apply(2, [v]),
+            addPointK: (x, y) => apply(3, [x, y]),
+            // y: the force, or for a map the force at each deformation.
+            addPointC: (x, y) => Array.isArray(y) ? apply(5, [x, ...y]) : apply(4, [x, y]),
+            setDeformations: defs => apply(6, defs),
+            // The lengths of the bump and the rebound stop; adds the default points to both curves.
+            enableStops: (minLength, maxLength) => apply(7, [minLength, maxLength]),
+            // Two curves, or two coefficients for the points of the present ones. Call enableStops first.
+            setStops(bump, rebound) {
+                if (Array.isArray(bump)) apply(8, [...points(bump), ...points(rebound)], bump.length);
+                else apply(9, [bump, rebound]);
+            },
+            exportJSON: () => pathString(wasm, wasm.force_functor_text(h, 0)),
+            printData: () => pathString(wasm, wasm.force_functor_text(h, 1)),
+        };
+    };
+    return {
+        linearSpringForce: (k, preload = 0) => make(0, [k, preload]),
+        nonlinearSpringForce: (dataK = [], preload = 0) => make(1, [preload, ...points(dataK)], dataK.length),
+        linearDamperForce: c => make(2, [c]),
+        nonlinearDamperForce: (dataC = []) => make(3, [0, ...points(dataC)], dataC.length),
+        // Without an expansion coefficient that of the compression counts.
+        degressiveDamperForce({ compression, expansion = compression, degressivityCompression = 0, degressivityExpansion = 0 }) {
+            return make(4, [compression, degressivityCompression, expansion, degressivityExpansion]);
+        },
+        linearSpringDamperForce: (k, c, preload = 0) => make(5, [k, c, preload]),
+        nonlinearSpringDamperForce: (dataK = [], dataC = [], preload = 0) =>
+            make(6, [preload, ...points(dataK), ...points(dataC)], dataK.length, dataC.length),
+        // data: for each speed a list with the force at each deformation.
+        mapSpringDamperForce(defs = [], vels = [], data = [], preload = 0) {
+            check([defs, vels, data].every(Array.isArray) && data.length === vels.length);
+            check(data.every(r => Array.isArray(r) && r.length === defs.length));
+            return make(7, [preload, ...defs, ...vels, ...data.flat()], defs.length, vels.length);
+        },
+        clear: () => wasm.force_functor_clear(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // The rotational torque functors of ChForceFunctors for a ChLinkRSDA, with
 // the C++ class names, setters and exportJSON text.
 export async function createTorqueFunctors(source) {

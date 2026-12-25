@@ -633,6 +633,7 @@ pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod asset_shape;
 mod color;
+mod force_functors;
 mod gps_utils;
 mod math_utils;
 mod mesh_io;
