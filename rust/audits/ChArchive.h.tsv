@@ -3,7 +3,7 @@ class ChArchiveOut	39	rust/src/chrono_serialization/model.rs ArchiveOut	archiveA
 class ChArchiveIn	40	rust/src/chrono_serialization/archive_in.rs ArchiveIn	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — ArchiveIn reads 117 ChArchiveOutJSON documents into the model with the results and messages of the compiled ChArchiveInJSON.
 MAKE_GETSET_FUNPAIR(returnType, codeGet, codeSet)	62	rust/src/chrono_serialization/model.rs GetSet	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — GetSet stands for a getter and setter pair, which the heads of this module skip as the compiled ones do.
 class ChFunctorArchiveIn	70	rust/src/chrono_serialization/archive_in.rs ArchiveIn::templates	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — templates: the classes a pointer written in full creates.
-~ChFunctorArchiveIn()	72	missing	missing	missing — n/a: destructor
+~ChFunctorArchiveIn()	72	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 CallArchiveIn(ChArchiveIn& archive_in, const std::string& classname)	75	rust/src/chrono_serialization/archive_in.rs ArchiveIn::read	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — read: a pointer with a registered _type reads the members of that class (sp-leafb: LeafB with k).
 CallArchiveIn(ChArchiveIn& archive_in)	77	rust/src/chrono_serialization/archive_in.rs ArchiveIn::read_json	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — read_json: by-value objects read their own members (pr, cx, nested, tracked).
 CallConstructor(ChArchiveIn& archive_in, const std::string& classname)	85	rust/src/chrono_serialization/archive_in.rs ArchiveIn::templates	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — templates: CallConstructor copies the registered _type, else the static type.
@@ -21,8 +21,8 @@ ChFunctorArchiveInSpecificPtr(TClass** _pt2Object)	178	rust/src/chrono_serializa
 template <class Tc = TClass>	207	rust/src/chrono_serialization/archive_in.rs ArchiveIn::templates	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — templates: registered _type, else the static type (poly-unregistered constructs Leaf).
 class ChNameValue	316	rust/src/chrono_serialization/model.rs NameValue	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — NameValue holds the name, value, flags, causality and variability.
 ChNameValue(const std::string& mname,	318	rust/src/chrono_serialization/model.rs NameValue::new	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — NameValue::new: no flags, local and continuous.
-ChNameValue(const ChNameValue<T>& other)	325	missing	missing	missing — n/a: copy/assignment of value type (NameValue is Clone)
-~ChNameValue()	333	missing	missing	missing — n/a: destructor
+ChNameValue(const ChNameValue<T>& other)	325	missing — n/a: copy/assignment of value type (NameValue is Clone).	missing — n/a: copy/assignment of value type (NameValue is Clone).	missing — n/a: copy/assignment of value type (NameValue is Clone).
+~ChNameValue()	333	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 name()	335	rust/src/chrono_archive/math_archive.rs MathArchive::name	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Name of a by-value archive member.
 GetCausality()	338	rust/src/chrono_serialization/model.rs NameValue::causality	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — causality of a pair: local by default.
 GetVariability()	339	rust/src/chrono_serialization/model.rs NameValue::variability	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — variability of a pair: continuous by default.
@@ -35,8 +35,8 @@ make_ChNameValue(const std::string& auto_name,	368	rust/src/chrono_serialization
 make_ChNameValue(const std::string& auto_name,	379	rust/src/chrono_serialization/model.rs NameValue::new	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — NameValue::new with the given name.
 CHNVP(...)	409	rust/src/chrono_serialization/model.rs NameValue::new	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — NameValue::new: CHNVP(value, name).
 class ChValue	416	rust/src/chrono_serialization/model.rs Value	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — Value: the ten scalar kinds, enums, containers, objects, pointers and versions.
-~ChValue()	418	missing	missing	missing — n/a: destructor
-new_clone()	420	missing	missing	missing — n/a: copy/assignment of value type (Value is Clone)
+~ChValue()	418	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+new_clone()	420	missing — n/a: copy/assignment of value type (Value is Clone).	missing — n/a: copy/assignment of value type (Value is Clone).	missing — n/a: copy/assignment of value type (Value is Clone).
 GetTypeidName()	433	rust/src/chrono_serialization/model.rs Value::type_name	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — type_name: the GCC typeid names of the compiled class.
 GetTypeid()	436	rust/src/chrono_serialization/model.rs Value::type_name	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — type_name stands for GetTypeid.
 IsNull()	439	rust/src/chrono_serialization/model.rs Value::is_null	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — is_null: a null pointer.
@@ -75,7 +75,7 @@ ChEnumNamePair(const std::string& mname, Te menumid)	729	rust/src/chrono_seriali
 class ChEnumMapper : public ChEnumMapperBase	736	rust/src/chrono_serialization/model.rs EnumMapper	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — EnumMapper: the names of the Mode enum.
 ChEnumMapper()	738	rust/src/chrono_serialization/model.rs EnumMapper::new	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — EnumMapper::new.
 ChEnumMapper(std::shared_ptr<std::vector<ChEnumNamePair<Te>>> mmap)	742	rust/src/chrono_serialization/model.rs EnumMapper::add_mapping	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — add_mapping: a mapper with the pairs of another.
-~ChEnumMapper()	744	missing	missing	missing — n/a: destructor
+~ChEnumMapper()	744	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 AddMapping(const std::string& name, Te enumid)	746	rust/src/chrono_serialization/model.rs EnumMapper::add_mapping	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — add_mapping.
 AddMapping(const std::string& auto_name, Te enumid, const std::string& custom_name)	750	rust/src/chrono_serialization/model.rs EnumMapper::add_mapping_custom	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — add_mapping_custom: "fast!" for FAST.
 CH_ENUM_MAPPER_BEGIN(__mymapper_name, __enum_type)	818	rust/src/chrono_serialization/model.rs EnumMapper::new	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — EnumMapper::new: the mapper class of the enum.
@@ -85,12 +85,12 @@ class _wrap_pair	845	rust/src/chrono_serialization/model.rs Archive::pair	archiv
 class _wrap_complex	866	rust/src/chrono_serialization/model.rs Archive::complex	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — Archive::complex: _wrap_complex with real and imag.
 class ChApi ChArchive	886	rust/src/chrono_serialization/model.rs ArchiveOut	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — ArchiveOut carries the settings of ChArchive: use_versions and cluster_class_versions.
 ChArchive()	895	rust/src/chrono_serialization/model.rs ArchiveOut::new	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — ArchiveOut::new: versions on and clustered, as ChArchive().
-~ChArchive()	897	missing	missing	missing — n/a: destructor
+~ChArchive()	897	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetUseVersions(bool muse)	902	rust/src/chrono_serialization/model.rs ArchiveOut::use_versions	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — use_versions: the versions case writes _version_ members; archive_in.rs: ArchiveIn::use_versions false skips them (no-version-unversioned).
 SetClusterClassVersions(bool mcl)	907	rust/src/chrono_serialization/model.rs ArchiveOut::cluster_class_versions	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — cluster_class_versions: versions-unclustered writes every version; archive_in.rs: unclustered reads every version.
 class ChApi ChArchiveOut : public ChArchive	911	rust/src/chrono_serialization/model.rs ArchiveOut	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — ArchiveOut: the traversal of ChArchiveOut.
 ChArchiveOut()	928	rust/src/chrono_serialization/model.rs ArchiveOut::new	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — ArchiveOut::new: object IDs from 1,000,000,001.
-~ChArchiveOut()	939	missing	missing	missing — n/a: destructor
+~ChArchiveOut()	939	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetCutAllPointers(bool mcut)	947	rust/src/chrono_serialization/model.rs ArchiveOut::cut_all_pointers	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — cut_all_pointers (cut-all).
 SetCutShallowPointers(bool mcut)	958	rust/src/chrono_serialization/model.rs ArchiveOut::cut_shallow_pointers	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — cut_shallow_pointers (cut-shallow).
 CutPointers()	968	rust/src/chrono_serialization/model.rs ArchiveOut::cut_pointers	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — cut_pointers (cut-some).
@@ -145,7 +145,7 @@ VersionWrite()	1322	rust/src/chrono_serialization/model.rs Value::Version	archiv
 out_version(int mver, const std::type_index mtypeid)	1336	rust/src/chrono_serialization/model.rs ArchiveOut::write	archiveAscii	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — write: out_version names _version_ with < > space and : as _.
 class ChApi ChArchiveIn : public ChArchive	1340	rust/src/chrono_serialization/archive_in.rs ArchiveIn	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — ArchiveIn: the reader of ChArchiveIn.
 ChArchiveIn()	1356	rust/src/chrono_serialization/archive_in.rs ArchiveIn::json	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — ArchiveIn::json: ID 0 is the null pointer (sp-zero-id, tracked-zero-id), rebind on conflict by default.
-~ChArchiveIn()	1358	missing	missing	missing — n/a: destructor
+~ChArchiveIn()	1358	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 RebindExternalPointer(Ty*   mptr, size_t ID)	1366	rust/src/chrono_archive/functions/library.rs FunctionLibrary::load	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — _external_ID resolved through explicit bindings.
 RebindExternalPointer(std::shared_ptr<Ty> mptr, size_t ID, std::string true_classname ="")	1374	rust/src/chrono_archive/functions/library.rs FunctionLibrary::load	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Binding of the same class required.
 ExternalPointersMap()	1386	rust/src/chrono_archive/functions/library.rs FunctionLibrary	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Bindings passed per load.

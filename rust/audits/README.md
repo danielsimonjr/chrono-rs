@@ -36,7 +36,7 @@ item or a test that never names the item.
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
 | src/chrono/physics | 110 | 3593 | 1615 | 191 | 1787 | 52.5% |
-| src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
+| src/chrono/serialization | 7 | 417 | 28 | 15 | 374 | 93.0% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
 | src/chrono/utils | 18 | 658 | 209 | 93 | 356 | 63.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5995 | 3794 | 21076 | 77.9% |
+| **All folders** | 1528 | 30865 | 5980 | 3809 | 21076 | 77.9% |
 
 ## Entries by header
 
@@ -614,13 +614,13 @@ item or a test that never names the item.
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 4 | 1 | 5 | 1 / 1 / 8 | 4 / 3 / 3 | 4 / 3 / 3 | 88.9% | 42.9% | 42.9% |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 4 | 4 | 18 | 3 / 4 / 19 | 3 / 4 / 19 | 4 / 4 / 18 | 86.4% | 86.4% | 81.8% |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
-| [ChArchive.h](ChArchive.h.tsv) | 189 | 9 | 0 | 180 | 9 / 0 / 180 | 9 / 0 / 180 | 0 / 9 / 180 | 95.2% | 95.2% | 100.0% |
-| [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 1 | 0 | 21 | 1 / 0 / 21 | 1 / 0 / 21 | 0 / 1 / 21 | 95.5% | 95.5% | 100.0% |
+| [ChArchive.h](ChArchive.h.tsv) | 189 | 0 | 9 | 180 | 0 / 9 / 180 | 0 / 9 / 180 | 0 / 9 / 180 | 100.0% | 100.0% | 100.0% |
+| [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 0 | 1 | 21 | 0 / 1 / 21 | 0 / 1 / 21 | 0 / 1 / 21 | 100.0% | 100.0% | 100.0% |
 | [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 6 | 0 | 34 | 4 / 0 / 36 | 6 / 0 / 34 | 0 / 0 / 40 | 90.0% | 85.0% | 100.0% |
-| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 24 | 0 | 19 | 5 / 0 / 38 | 5 / 0 / 38 | 22 / 2 / 19 | 88.4% | 88.4% | 46.3% |
-| [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 2 | 0 | 48 | 2 / 0 / 48 | 2 / 0 / 48 | 0 / 2 / 48 | 96.0% | 96.0% | 100.0% |
+| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 22 | 2 | 19 | 3 / 2 / 38 | 3 / 2 / 38 | 22 / 2 / 19 | 92.7% | 92.7% | 46.3% |
+| [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 0 | 2 | 48 | 0 / 2 / 48 | 0 / 2 / 48 | 0 / 2 / 48 | 100.0% | 100.0% | 100.0% |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 0 | 0 | 40 | 0 / 0 / 40 | 0 / 0 / 40 | 0 / 0 / 40 | 100.0% | 100.0% | 100.0% |
-| [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 1 | 0 | 32 | 1 / 0 / 32 | 1 / 0 / 32 | 0 / 1 / 32 | 97.0% | 97.0% | 100.0% |
+| [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 0 | 1 | 32 | 0 / 1 / 32 | 0 / 1 / 32 | 0 / 1 / 32 | 100.0% | 100.0% | 100.0% |
 | [ChConstraint.h](ChConstraint.h.tsv) | 45 | 0 | 3 | 42 | 0 / 3 / 42 | 0 / 3 / 42 | 0 / 3 / 42 | 100.0% | 100.0% | 100.0% |
 | [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 0 | 3 | 11 | 0 / 3 / 11 | 0 / 3 / 11 | 0 / 3 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChConstraintContactTangential.h](ChConstraintContactTangential.h.tsv) | 7 | 0 | 3 | 4 | 0 / 3 / 4 | 0 / 3 / 4 | 0 / 3 / 4 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5995 | 3794 | 21076 | 4730 / 3799 / 22336 | 5321 / 3823 / 21721 | 5604 / 3840 / 21421 | 82.5% | 80.3% | 79.3% |
+| **All reviewed declarations** | 30865 | 5980 | 3809 | 21076 | 4715 / 3814 / 22336 | 5306 / 3838 / 21721 | 5604 / 3840 / 21421 | 82.6% | 80.4% | 79.3% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

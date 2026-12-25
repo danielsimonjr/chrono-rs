@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChArchiveOutJSON	32	rust/src/vehicle_json.rs Object::to_archive	writeMathArchive · loadSystemArchive().toJson	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Per-class writers build the archive model; C++ reads the written text back. Compact layout without the C++ tabs.
 using ChArchiveOut::out	34	missing	missing	missing — open: the JSON writer has no getter and setter pairs to make visible; ChArchiveOutJSON ignores the FunGetSet overloads of ChArchiveOut
 ChArchiveOutJSON(std::ostream& stream_out, bool full_precision = true)	36	rust/src/vehicle_json.rs Object::to_archive	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Always full precision: shortest text that reads back exactly. The six-digit mode (full_precision false) is missing.
-~ChArchiveOutJSON()	38	missing	missing	missing — n/a: destructor
+~ChArchiveOutJSON()	38	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 indent()	40	missing	missing	missing — open: ChArchiveOutJSON indents each line with tabs (ChArchiveJSON.cpp:24); the Rust writer writes compact text, so its text differs
 comma_cr()	42	missing	missing	missing — open: ChArchiveOutJSON writes ",\n" between items (comma_cr); the Rust writer writes compact text, so its text differs
 out(ChNameValue<bool> bVal)	44	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — true and false.
@@ -23,7 +23,7 @@ out(ChValue& bVal, bool tracked, size_t obj_ID)	61	rust/src/vehicle_json.rs Obje
 out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	63	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — _reference_ID for shared objects; _external_ID through explicit bindings in rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs.
 class ChApi ChArchiveInJSON	75	rust/src/chrono_serialization/archive_in.rs ArchiveIn::json	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — ArchiveIn::json: the reader of ChArchiveInJSON over 117 documents.
 ChArchiveInJSON(std::istream& stream_in, bool full_precision = true)	79	rust/src/chrono_serialization/archive_in.rs ArchiveIn::read_json	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — read_json: a document that is not an object or not JSON is refused (not-object, syntax).
-~ChArchiveInJSON()	81	missing	missing	missing — n/a: destructor
+~ChArchiveInJSON()	81	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetValueFromNameOrArray(const std::string& mname)	83	rust/src/chrono_serialization/archive_in.rs ArchiveIn::read	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — read: members by name, array items by index; a missing name is "Cannot find" (no-i).
 in(ChNameValue<bool> bVal)	85	rust/src/chrono_serialization/archive_in.rs ArchiveIn::read	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — read of a bool (b-number) with the message of the compiled reader.
 in(ChNameValue<int> bVal)	86	rust/src/chrono_serialization/archive_in.rs ArchiveIn::read	readArchiveJson	rust/tests/archive_in.rs + rust/tests/archive_in.mjs — read of an int (i-fraction, i-big) with the message of the compiled reader.
