@@ -361,6 +361,35 @@ fn a_removal_after_a_break_renumbers_the_broken_bonds() {
     assert_eq!(copy, model);
 }
 
+/// The radii of the surfaces replace the contact radius, so an envelope that
+/// is too narrow for the contact radius alone is valid beside them.
+#[test]
+fn envelopes_that_need_the_surfaces_survive_a_restart() {
+    for fragments in [false, true] {
+        let mut model = composite(whole(Matter::Brittle(brittle(0.02))), true, 0.1);
+        let contact = Contact {
+            radius: 1e30,
+            material: Nsc::default(),
+        };
+        model.set_contact(contact, &[]).unwrap();
+        let alone = if fragments {
+            model.clone().set_fragment_envelopes([0.03, 0.02, 0.01])
+        } else {
+            model.clone().set_projectile_envelopes([0.03, 0.02])
+        };
+        assert!(alone.is_err());
+        model
+            .set_surfaces(vec![ContactMaterialNsc::default()], vec![0.1; 18])
+            .unwrap();
+        if fragments {
+            model.set_fragment_envelopes([0.03, 0.02, 0.01]).unwrap();
+        } else {
+            model.set_projectile_envelopes([0.03, 0.02]).unwrap();
+        }
+        continued(model, 2, 4);
+    }
+}
+
 /// Pages of any size join to the whole file, with the checksum cut at every
 /// place.
 #[test]

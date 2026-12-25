@@ -490,18 +490,20 @@ impl System {
             .into_iter()
             .try_for_each(|v| w.f64(v))?;
             w.bool(self.contact_quirks)?;
-            w.bool(self.projectile_envelopes.is_some())?;
-            let envelopes = self.projectile_envelopes.iter().flatten();
-            envelopes.copied().try_for_each(|v| w.f64(v))?;
-            w.bool(self.fragment_envelopes.is_some())?;
-            let envelopes = self.fragment_envelopes.iter().flatten();
-            envelopes.copied().try_for_each(|v| w.f64(v))?;
+            // The envelopes are valid for the radii of the surfaces, so the
+            // reader needs those first.
             w.bool(self.surfaces.is_some())?;
             if let Some(surfaces) = &self.surfaces {
                 let mut materials = surfaces.materials.iter();
                 materials.try_for_each(|m| put_surface(w, m))?;
                 surfaces.radii.iter().try_for_each(|&v| w.f64(v))?;
             }
+            w.bool(self.projectile_envelopes.is_some())?;
+            let envelopes = self.projectile_envelopes.iter().flatten();
+            envelopes.copied().try_for_each(|v| w.f64(v))?;
+            w.bool(self.fragment_envelopes.is_some())?;
+            let envelopes = self.fragment_envelopes.iter().flatten();
+            envelopes.copied().try_for_each(|v| w.f64(v))?;
             w.usize(self.obstacles.len())?;
             let mut bodies = self.obstacles.iter();
             bodies.try_for_each(|b| put_obstacle(w, b))?;
@@ -692,17 +694,17 @@ impl System {
         self.set_contact(contact, &[]).ok()?;
         self.set_contact_quirks(r.bool()?).ok()?;
         if r.bool()? {
+            let materials = list(r, self.parts().len().max(1), get_surface)?;
+            let radii = values(r, n, true)?;
+            self.set_surfaces(materials, radii).ok()?;
+        }
+        if r.bool()? {
             let envelopes = [r.f64()?, r.f64()?];
             self.set_projectile_envelopes(envelopes).ok()?;
         }
         if r.bool()? {
             let envelopes = [r.f64()?, r.f64()?, r.f64()?];
             self.set_fragment_envelopes(envelopes).ok()?;
-        }
-        if r.bool()? {
-            let materials = list(r, self.parts().len().max(1), get_surface)?;
-            let radii = values(r, n, true)?;
-            self.set_surfaces(materials, radii).ok()?;
         }
         let count = r.usize().filter(|c| *c <= 256)?;
         let bodies = list(r, count, get_obstacle)?;
