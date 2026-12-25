@@ -53,4 +53,25 @@ assert.equal(rims, 6);
 await assert.rejects(wheelRimCollision(module, wheel, { offset: NaN }));
 await assert.rejects(wheelRimCollision(module, wheel, { side: "middle" }));
 await assert.rejects(wheelRimCollision(module, "{}"));
-console.log(`${count} records, largest error ${largest.toExponential(1)}, 4 plot files`);
+// Raw exports: the largest input, one byte more and the largest buffer.
+const raw = (await WebAssembly.instantiate(module, {})).exports;
+const fill = (text, size) => {
+    const pointer = raw.input_buffer(size);
+    assert.ok(pointer > 0);
+    new Uint8Array(raw.memory.buffer, pointer, size).fill(32).set(new TextEncoder().encode(text));
+};
+for (const [size, expected] of [[2 ** 20, 9], [2 ** 20 + 1, 0], [2 ** 26, 0]]) {
+    fill(wheel, size);
+    assert.equal(raw.wheel_rim_collision(0, 0.1, 0), expected, `${size}`);
+}
+fill(wheel, wheel.length);
+assert.equal(raw.wheel_rim_collision(2, 0.1, 0), 0);
+assert.equal(raw.wheel_rim_collision(0, NaN, 0), 0);
+for (const [directory, part, size] of [[1024, 1024, 0], [1025, 1024, 0], [1024, 1025, 0], [1, 1, 2 ** 26]]) {
+    const text = ["Generic_TMeasyTire", "d".repeat(directory), "p".repeat(part)].join("\0");
+    fill(text, Math.max(size, text.length));
+    assert.equal(raw.vehicle_model_tire_plots(0) > 0, directory === 1024 && part === 1024, `${directory} ${part}`);
+}
+const bytes = raw.memory.buffer.byteLength;
+assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
+console.log(`${count} records, largest error ${largest.toExponential(1)}, 4 plot files, ${bytes} bytes`);

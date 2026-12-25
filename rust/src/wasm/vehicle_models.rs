@@ -202,7 +202,10 @@ pub extern "C" fn vehicle_model_feda_suspension_json(
 /// for another class or invalid input.
 #[no_mangle]
 pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
-    let input = INPUT.with_borrow(|bytes| std::str::from_utf8(bytes).map(str::to_owned).ok());
+    let input = INPUT.with_borrow(|bytes| {
+        // A class name, a directory and a part name of at most 1024 bytes each, and two separators.
+        (bytes.len() <= 3 * 1024 + 2).then(|| std::str::from_utf8(bytes).map(str::to_owned).ok())?
+    });
     let plot = input.and_then(|input| {
         let mut fields = input.split('\0');
         let (class, directory, part) = (fields.next()?, fields.next()?, fields.next()?);

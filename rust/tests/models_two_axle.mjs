@@ -243,6 +243,32 @@ assert.throws(() => system.addTwoAxleModel("Generic_Vehicle", generic), RangeErr
 const raw = (await WebAssembly.instantiate(module, {})).exports;
 const pose = [0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0], codes = [1, 2, 3, 2, 2, 1, 1, 0, 0];
 raw.reset(0, 0, -9.81);
+// Codes outside the lists change nothing: the last code of the FEDA has no meaning and is 0.
+for (const bad of [[0, 1, 1, 0, 0, 2, 0, 0, 7], [0, 1, 1, 0, 0, 2, 2, 0, 0], [0, -1, 1, 0, 0, 2, 0, 0, 0], [1, 2, 3, 2, 2, 1, 1, 0, 4],
+    [1, 8, 3, 2, 2, 1, 1, 0, 0], [2, ...codes.slice(1)]]) {
+    assert.equal(raw.model_car_files(...bad), -1, String(bad));
+    assert.equal(raw.model_car_add(...bad, ...pose), 0, String(bad));
+    assert.ok(raw.system_counts() > 0);
+    assert.equal(new Float64Array(raw.memory.buffer, raw.output_buffer(), 1)[0], 0);
+}
+assert.ok(raw.model_car_files(0, 1, 1, 0, 0, 2, 0, 0, 0) > 0);
+// The mesh text of a rigid tire: the largest one is read, one byte more is refused and changes nothing.
+const fill = (text, size) => {
+    const pointer = raw.input_buffer(size);
+    assert.ok(pointer > 0);
+    const view = new Uint8Array(raw.memory.buffer, pointer, size).fill(10);
+    view.set(new TextEncoder().encode(text));
+};
+const obj = await readFile(new URL("../../data/vehicle/generic/tire/generic_tire_coarse.obj", import.meta.url), "utf8");
+assert.ok(raw.model_car_add(...codes, ...pose) > 0);
+for (const size of [2 ** 20 + 1, 2 ** 26]) {
+    fill(obj, size);
+    assert.equal(raw.model_car_fit_tires(0, 1), 0, `${size}`);
+}
+fill(obj, 2 ** 20);
+assert.equal(raw.model_car_fit_tires(0, 1), 1);
+assert.equal(raw.model_car_fit_tires(0, 1), 0);
+raw.reset(0, 0, -9.81);
 for (let i = 0; i < 64; i++) assert.ok(raw.model_car_add(...codes, ...pose) > 0);
 assert.equal(raw.model_car_add(...codes, ...pose), 0);
 assert.equal(raw.model_car_suspension(63, 1, 1), 6);

@@ -20,6 +20,9 @@ use std::cell::RefCell;
 /// Largest number of vehicles that [model_car_add] keeps for one world.
 pub const MAX_CARS: usize = 64;
 
+/// Largest Wavefront text in bytes that [model_car_fit_tires] reads; the mesh of the class has 32082 bytes.
+pub const MAX_MESH_BYTES: usize = 1 << 20;
+
 thread_local! {
     // The vehicles of model_car_add with the number of their world (super::world_source). An add in another world drops
     // those of the earlier worlds.
@@ -82,7 +85,9 @@ fn pick<T: Copy>(list: &[T], code: i32) -> Option<T> {
 const FLAGS: [bool; 2] = [false, true];
 
 fn feda(o: [i32; 8]) -> Option<FedaVehicle> {
-    let [brake, ride_height, set, height, damper_mode, fixed, quirks, _] = o;
+    let [brake, ride_height, set, height, damper_mode, fixed, quirks, 0] = o else {
+        return None;
+    };
     let brake = pick(&[BrakeType::Shafts, BrakeType::Simple], brake)?;
     let mut v = FedaVehicle::new(brake, ride_height, damper_mode);
     v.fixed = pick(&FLAGS, fixed)?;
@@ -158,7 +163,7 @@ pub extern "C" fn model_car_files(
 
 /// Install a vehicle class with [CarSpec::install]. `model` 0 is `FEDA_Vehicle`: `o0` the brake (0 shafts, 1 simple),
 /// `o1` the ride height, `o2` whether `SetRideHeight(o3)` follows, `o4` the damper mode, `o5` a fixed chassis and `o6`
-/// `compiled_quirks`. `model` 1 is `Generic_Vehicle`: `o0` and `o1` the front and rear suspension (0 double wishbone, 1
+/// `compiled_quirks`; `o7` is 0. `model` 1 is `Generic_Vehicle`: `o0` and `o1` the front and rear suspension (0 double wishbone, 1
 /// reduced double wishbone, 2 solid axle, 3 multi-link, 4 Hendrickson PRIMAXX, 5 MacPherson strut, 6 rigid suspension, 7
 /// rigid pinned axle), `o2` the steering (0 Pitman arm, 2 rack and pinion), `o3` the driveline (0 front, 1 rear, 2 all
 /// wheels, 5 simple), `o4` the brake, `o5` tierod bodies, `o6` the anti-roll bar and `o7` 1 for a fixed chassis plus 2 for
@@ -334,13 +339,17 @@ pub extern "C" fn model_car_log(car: usize) -> i32 {
 /// the tires of type `tire` (0 rigid, 1 rigid with a mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 to 9 the
 /// finite element types, which take Pac02) with [fit_tires]. For type 1 INPUT holds the text of
 /// `data/vehicle/generic/tire/generic_tire_coarse.obj`. False, with the scene unchanged, for a type or vehicle out of
-/// range, an unusable mesh or wheels that have tires.
+/// range, an unusable mesh, a mesh text above [MAX_MESH_BYTES] or wheels that have tires.
 #[no_mangle]
 pub extern "C" fn model_car_fit_tires(car: usize, tire: i32) -> bool {
     with_car(car, |car| {
         let text = generic::tire_json(pick(&TIRES, tire)?)?;
-        let mesh =
-            |_: &str| INPUT.with_borrow(|bytes| std::str::from_utf8(bytes).ok().map(str::to_owned));
+        let mesh = |_: &str| {
+            INPUT.with_borrow(|bytes| {
+                (bytes.len() <= MAX_MESH_BYTES)
+                    .then(|| std::str::from_utf8(bytes).ok().map(str::to_owned))?
+            })
+        };
         WORLD.with_borrow_mut(|world| fit_tires(world, car.wheels, &text, mesh))
     })
     .is_some()
