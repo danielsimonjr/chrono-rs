@@ -295,6 +295,17 @@ pub extern "C" fn contact_object(handle: usize, operation: u32, index: usize) ->
     })
 }
 
+/// Run `f` on the contact container `handle` and the world. None for a handle of another object.
+pub(super) fn with_container<T>(
+    handle: usize,
+    f: impl FnOnce(&mut ContactContainer, &mut System) -> Option<T>,
+) -> Option<T> {
+    OBJECTS.with_borrow_mut(|all| match all.get_mut(handle)?.as_mut()? {
+        Object::List(container) => WORLD.with_borrow_mut(|world| f(container, world)),
+        _ => None,
+    })
+}
+
 fn flag(v: f64) -> Option<bool> {
     (v == 0. || v == 1.).then_some(v == 1.)
 }

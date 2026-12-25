@@ -24,15 +24,13 @@ use crate::{
         archive::{Node, Reader, Writer},
         AnyGeometry,
     },
-    physics::contact_material::{
-        ContactMaterial, ContactMaterialNsc, ContactMaterialSmc, SurfaceFriction,
+    physics::{
+        contact_material::ContactMaterial,
+        item_archive::{self, NSC, SMC},
     },
 };
 
 const SHAPE: &str = "ChCollisionShape";
-const MATERIAL: &str = "ChContactMaterial";
-const NSC: &str = "ChContactMaterialNSC";
-const SMC: &str = "ChContactMaterialSMC";
 const MODEL: &str = "N6chrono16ChCollisionModelE";
 const INSTANCE: &str = "N6chrono24ChCollisionShapeInstanceE";
 const MESH: &str = "ChTriangleMeshConnected";
@@ -102,40 +100,7 @@ fn write_material(
     }
     w.object(key, |w| {
         seen.push((w.identity(class), *material));
-        w.version(class, 0);
-        w.version(MATERIAL, 0);
-        let friction = match material {
-            ContactMaterial::Nsc(m) => &m.friction,
-            ContactMaterial::Smc(m) => &m.friction,
-        };
-        w.raw("static_friction", friction.static_friction);
-        w.raw("sliding_friction", friction.sliding_friction);
-        w.raw("rolling_friction", friction.rolling_friction);
-        w.raw("spinning_friction", friction.spinning_friction);
-        w.raw("restitution", friction.restitution);
-        match material {
-            ContactMaterial::Nsc(m) => {
-                w.raw("cohesion", m.cohesion);
-                w.raw("dampingf", m.dampingf);
-                w.raw("compliance", m.compliance);
-                w.raw("complianceT", m.compliance_t);
-                w.raw("complianceRoll", m.compliance_rolling);
-                w.raw("complianceSpin", m.compliance_spinning);
-                m.valid().then_some(())
-            }
-            ContactMaterial::Smc(m) => {
-                w.raw("young_modulus", m.young_modulus);
-                w.raw("poisson_ratio", m.poisson_ratio);
-                w.raw("constant_adhesion", m.constant_adhesion);
-                w.raw("adhesionMultDMT", m.adhesion_mult_dmt);
-                w.raw("adhesionSPerko", m.adhesion_s_perko);
-                w.raw("kn", m.kn);
-                w.raw("kt", m.kt);
-                w.raw("gn", m.gn);
-                w.raw("gt", m.gt);
-                m.valid().then_some(())
-            }
-        }
+        item_archive::write_material(w, material)
     })
 }
 
@@ -156,42 +121,7 @@ fn read_material(r: &mut Reader, n: &Node) -> Option<Option<ContactMaterial>> {
             return (matches!(material, ContactMaterial::Smc(_)) == smc).then_some(material);
         }
         let id = r.identity(n)?;
-        r.version(n, if smc { SMC } else { NSC }, 0)?;
-        r.version(n, MATERIAL, 0)?;
-        let f = |key: &str| Some(n.number(key)? as f32);
-        let friction = SurfaceFriction {
-            static_friction: f("static_friction")?,
-            sliding_friction: f("sliding_friction")?,
-            rolling_friction: f("rolling_friction")?,
-            spinning_friction: f("spinning_friction")?,
-            restitution: f("restitution")?,
-        };
-        let material = if smc {
-            let m = ContactMaterialSmc {
-                friction,
-                young_modulus: f("young_modulus")?,
-                poisson_ratio: f("poisson_ratio")?,
-                constant_adhesion: f("constant_adhesion")?,
-                adhesion_mult_dmt: f("adhesionMultDMT")?,
-                adhesion_s_perko: f("adhesionSPerko")?,
-                kn: f("kn")?,
-                kt: f("kt")?,
-                gn: f("gn")?,
-                gt: f("gt")?,
-            };
-            m.valid().then_some(ContactMaterial::Smc(m))?
-        } else {
-            let m = ContactMaterialNsc {
-                friction,
-                cohesion: f("cohesion")?,
-                dampingf: f("dampingf")?,
-                compliance: f("compliance")?,
-                compliance_t: f("complianceT")?,
-                compliance_rolling: f("complianceRoll")?,
-                compliance_spinning: f("complianceSpin")?,
-            };
-            m.valid().then_some(ContactMaterial::Nsc(m))?
-        };
+        let material = item_archive::read_material(r, n, smc)?;
         r.materials.insert(id, material);
         Some(material)
     })

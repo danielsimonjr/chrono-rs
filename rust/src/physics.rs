@@ -3339,6 +3339,7 @@ mod contact_container;
 mod contact_hooks;
 mod contact_nsc;
 mod contact_smc;
+pub mod item_archive;
 pub use contact_container::{ContactContainer, ReportedContact, MAX_CONTAINER_CONTACTS};
 pub use contact_hooks::Composite;
 pub use contact_nsc::NscContact;

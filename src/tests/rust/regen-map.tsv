@@ -535,6 +535,7 @@ particle-cloud.csv	particle-cloud		cpp.csv
 conveyor.csv	conveyor		cpp.csv
 load-hooks.csv	load-hooks		cpp.csv
 core-loaders.csv	core-loaders		cpp.csv
+core-contact-archives.txt	core-contact-archives		core-contact-archives.txt
 core-body-mesh.csv	core-body-mesh		cpp.csv
 core-hydrodynamics.csv	core-hydrodynamics		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv

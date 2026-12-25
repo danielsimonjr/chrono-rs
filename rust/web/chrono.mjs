@@ -2226,8 +2226,33 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             // InjectConstraints: the rows that go into the system descriptor.
             injectConstraints: () => contactRows(run(12)),
         };
-        return { run, flag, shared, penalty, constraints };
+        return { handle, run, flag, shared, penalty, constraints };
     }
+    // ArchiveOut, ArchiveIn and SupportsCheckpoint of an item, by the kind of item_archive. An item is { name, tag, time },
+    // which the reader returns; its name has no quotes, backslashes or control characters.
+    const itemArchive = {
+        write(kind, handle, item = {}) {
+            check(isArchiveRecord(item));
+            const { name = "", tag = -1, time = 0, ...unknown } = item;
+            check(!Object.keys(unknown).length && typeof name === "string" && Number.isInteger(tag));
+            writeBytes(wasm, new TextEncoder().encode(name));
+            writeVectors(wasm, wasm.mesh_values, [tag, time]);
+            return readText(wasm, wasm.item_archive(kind, handle));
+        },
+        read(kind, handle, text) {
+            writeText(wasm, text);
+            const size = wasm.item_from_archive(kind, handle);
+            check(size > 0);
+            const name = size > 1 ? readText(wasm, size - 1) : "";
+            const [tag, time] = geometryResult(wasm, 2);
+            return { name, tag, time };
+        },
+        supportsCheckpoint(kind, handle) {
+            const answer = wasm.item_supports_checkpoint(kind, handle);
+            check(answer >= 0);
+            return answer === 1;
+        },
+    };
     function runFiltered(dt, {broadphase, narrowphase, ...extra} = {}, registered) {
         check(Number.isFinite(dt) && dt > 0 && !Object.keys(extra).length);
         check(broadphase === undefined || typeof broadphase === "function");
@@ -4174,7 +4199,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 beltVelocity: Array.from(d.slice(20, 23)), compiledQuirks: d[23] === 1 };
         },
         // ChFeeder of the body `object`, with a zero vibration: in the NSC step it sets the tangential speed of the
-        // contacts of that body. Returns the feeder index. A system with a feeder has no checkpoint.
+        // contacts of that body. Returns the feeder index. A checkpoint holds the feeders.
         addFeeder(object) {
             check(Number.isInteger(object) && object >= 0 && object <= 0xffffffff);
             const id = wasm.feeder_add(object);
@@ -4205,6 +4230,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 angularVelocity: Array.from(d.slice(11, 14)) }, compiledQuirks: d[14] === 1,
                 numCoordsPosLevel: d[15], numCoordsVelLevel: d[16], numConstraintsBilateral: d[17] };
         },
+        // ChFeeder::ArchiveOut with the { name, tag, time } of the feeder, and ArchiveIn, which takes the vibration, keeps the
+        // feeder object and returns the item. As in C++ the text does not hold the feeder object.
+        feederArchive: (handle, item) => itemArchive.write(1, index(handle, 1024), item),
+        feederFromArchive: (handle, text) => itemArchive.read(1, index(handle, 1024), text),
+        feederSupportsCheckpoint: handle => itemArchive.supportsCheckpoint(1, index(handle, 1024)),
+        // ArchiveOut and ArchiveIn of ChLoadContainer (an empty object; the loads of the world stay), and of the base classes
+        // ChIndexedNodes and ChIndexedParticles ({ name, tag, time }).
+        loadContainerArchive: () => itemArchive.write(2, 0),
+        loadContainerFromArchive(text) { itemArchive.read(2, 0, text); },
+        indexedNodesArchive: item => itemArchive.write(3, 0, item),
+        indexedNodesFromArchive: text => itemArchive.read(3, 0, text),
+        indexedParticlesArchive: item => itemArchive.write(4, 0, item),
+        indexedParticlesFromArchive: text => itemArchive.read(4, 0, text),
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
         // analytic (Jacobian of the model, else finite differences). Returns the item index.
@@ -5034,11 +5072,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         createContactContainer() {
             const method = worldMethod();
             const names = contactFields(method).composite;
-            const { run, shared, penalty, constraints } = contactHandle(2, []);
+            const { handle, run, shared, penalty, constraints } = contactHandle(2, []);
             const state = d => method === "nsc" ? nscContactState(d) : smcContactState(d);
             const counts = () => Array.from(run(0));
             return {
                 ...shared, ...(method === "nsc" ? constraints : penalty), method,
+                // ArchiveOut with the { name, tag, time } of the container: the item and, for NSC, the minimum bounce speed
+                // of the world. fromArchive sets that speed, removes the contacts and returns the item.
+                archive: item => itemArchive.write(0, handle, item),
+                fromArchive: text => itemArchive.read(0, handle, text),
+                supportsCheckpoint: () => itemArchive.supportsCheckpoint(0, handle),
                 // InjectKRMMatrices of stiff contacts: the two bodies and the row-major 12x12 matrix of each.
                 ...(method === "smc" ? {
                     injectKrm() {
@@ -23807,6 +23850,32 @@ export async function createContactMaterial(source, method, data = {}) {
     const count = wasm.contact_material_create(code);
     check(count === CONTACT_MATERIAL_FIELDS[method].length);
     return contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], geometryResult(wasm, count));
+}
+
+// ArchiveOut of a contact material class as ChArchiveOutJSON text. kind: "nsc", "smc", "data" or "nscComposite" with all
+// the fields of the class, "smcComposite" or "strategy", of which C++ writes the class version alone.
+export async function contactMaterialArchive(source, kind, values = {}) {
+    const code = ["nsc", "smc", "data", "nscComposite", "smcComposite", "strategy"].indexOf(kind);
+    const names = code < 4 ? CONTACT_MATERIAL_FIELDS[kind] : [];
+    check(code >= 0 && isArchiveRecord(values) && Object.keys(values).length === names.length);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, names.map(k => values[k]));
+    return readText(wasm, wasm.contact_material_archive(code));
+}
+
+// ArchiveIn of a text of contactMaterialArchive or of C++. kind: "material" returns { method, material }, "data" and
+// "nscComposite" the fields; "smcComposite" and "strategy" return nothing. A text that the class refuses throws.
+export async function contactMaterialFromArchive(source, kind, text) {
+    const code = { material: 0, data: 2, nscComposite: 3, smcComposite: 4, strategy: 5 }[kind];
+    check(code !== undefined);
+    const wasm = await instantiate(source);
+    writeText(wasm, text);
+    const count = wasm.contact_material_from_archive(code);
+    check(count >= 0);
+    if (code > 3) return undefined;
+    const method = count === CONTACT_MATERIAL_FIELDS.nsc.length ? "nsc" : "smc";
+    const fields = contactMaterialObject(CONTACT_MATERIAL_FIELDS[code === 0 ? method : kind], geometryResult(wasm, count));
+    return code === 0 ? { method, material: fields } : fields;
 }
 
 // ChContactMaterialCompositeNSC or ChContactMaterialCompositeSMC of two surfaces.

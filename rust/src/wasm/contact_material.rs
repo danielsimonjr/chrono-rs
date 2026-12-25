@@ -16,7 +16,7 @@ fn method(code: u32) -> Option<ContactMethod> {
 
 // Every value must survive the conversion to single precision unchanged in
 // kind: a finite double that overflows a float is rejected.
-fn floats<const N: usize>(values: &[f64]) -> Option<[f32; N]> {
+pub(super) fn floats<const N: usize>(values: &[f64]) -> Option<[f32; N]> {
     let values: &[f64; N] = values.try_into().ok()?;
     let out = values.map(|v| v as f32);
     out.iter().all(|v| v.is_finite()).then_some(out)
@@ -110,7 +110,7 @@ fn friction_values(f: &SurfaceFriction) -> [f32; 5] {
     ]
 }
 
-fn material_values(material: &ContactMaterial) -> Vec<f32> {
+pub(super) fn material_values(material: &ContactMaterial) -> Vec<f32> {
     match material {
         ContactMaterial::Nsc(m) => {
             let mut out = friction_values(&m.friction).to_vec();

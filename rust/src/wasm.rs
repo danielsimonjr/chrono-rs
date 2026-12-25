@@ -532,6 +532,7 @@ mod image;
 mod independent;
 mod industrial_arm;
 mod integral;
+mod item_archive;
 mod joint_links;
 mod joint_trajectory;
 mod kirchhoff;
