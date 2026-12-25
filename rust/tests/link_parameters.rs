@@ -279,3 +279,63 @@ fn checkpoint_and_from_checkpoint_keep_each_lock_joint_with_a_law() {
         assert_eq!(pose(&restored), pose(&w));
     }
 }
+
+#[test]
+fn shaft_getters_transform_points_and_axes_off_the_axes_of_turned_bodies() {
+    // Body 0 turned about X and body 1 about Y, with shafts off both axes of rotation: a transform with the wrong
+    // rotation, its inverse or no offset changes every value.
+    let mut world = System::new(Vec3::ZERO);
+    for (position, axis, angle) in [
+        (Vec3::new(0.2, -0.1, 0.3), Vec3::X, 1.1),
+        (Vec3::new(1., 0.5, 0.), Vec3::Y, -0.7),
+    ] {
+        let mut body = Body::new(1., position).unwrap();
+        body.orientation = Quat::from_axis_angle(axis, angle);
+        world.add_body(body);
+    }
+    let bodies = world.bodies();
+    let (a, b) = (Vec3::new(0.1, 0.2, -0.4), Vec3::new(1.5, 0.1, 0.6));
+    let (za, zb) = (Vec3::new(0.48, 0.6, 0.64), Vec3::new(-0.6, 0.48, 0.64));
+    let pulley = Joint::pulley(0, 1, a, za, b, zb, 0.3, 0.1, bodies).unwrap();
+    let Some(LinkParameters::Pulley {
+        positions,
+        directions,
+        ..
+    }) = pulley.link_parameters(bodies)
+    else {
+        panic!("not a pulley");
+    };
+    assert!(close(positions[0], a) && close(positions[1], b));
+    assert!(close(directions[0], za) && close(directions[1], zb));
+
+    // The gear moves the shaft origins along the shafts into one plane; these two are in one plane already.
+    let tilt = Quat::from_axis_angle(za, 0.4);
+    let (fa, fb) = (
+        Frame::new(a, tilt),
+        Frame::new(a + tilt.rotate(Vec3::new(1.2, 0.5, 0.)), tilt),
+    );
+    let gear = Joint::lock_gear(0, 1, fa, fb, GearSpec::default(), bodies).unwrap();
+    let Some(LinkParameters::Gear {
+        frames,
+        positions,
+        directions,
+        ..
+    }) = gear.link_parameters(bodies)
+    else {
+        panic!("not a gear");
+    };
+    for (i, f) in [fa, fb].into_iter().enumerate() {
+        assert!(close(positions[i], f.position));
+        assert!(close(directions[i], f.rotation.rotate(Vec3::Z)));
+        // GetFrameShaft: the same frame in the axes of the body.
+        let body = &bodies[i];
+        assert!(close(
+            body.position + body.orientation.rotate(frames[i].position),
+            f.position
+        ));
+        assert!(close(
+            (body.orientation * frames[i].rotation).rotate(Vec3::X),
+            f.rotation.rotate(Vec3::X)
+        ));
+    }
+}

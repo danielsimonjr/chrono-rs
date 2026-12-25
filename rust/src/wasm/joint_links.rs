@@ -341,7 +341,8 @@ pub extern "C" fn lock_gear_joint(
 /// ratio), 2 linear actuator (law, offset), 3 trajectory (line ends, law, modulo), 4 point spline (line ends,
 /// tolerance), 5 pulley (radii, ratio, world shaft points and directions), 6 clearance (clearance), 7 gear (ratio,
 /// pressure angle, pitch angle, epicyclic, enforce phase, phase, world shaft points and directions, shaft frames in
-/// the body axes). A law is five values (kind and four parameters). 0 for another joint.
+/// the body axes). A law is five values (kind and four parameters): 0 constant, 1 ramp, 2 sine, and 6 to 8 the states
+/// of a setpoint (value, rate and two times or values of its last call). 0 for another joint.
 #[no_mangle]
 pub extern "C" fn link_parameters(id: usize) -> usize {
     use crate::joints::LinkParameters as P;

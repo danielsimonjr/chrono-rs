@@ -4465,19 +4465,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 axis: r.slice(10, 13), shaftA: r.slice(13, 16), phase: r[16] };
         },
         // The settings of a screw or of a lock joint with a law (the getters of the C++ class): {kind, ...}. Laws are
-        // modulation objects; lines are two points in B's axes; shaft points and directions are in world axes at the
+        // modulation objects, or {kind: "setpoint", value, rate} for a setpoint of a restored world; lines are two points in B's axes; shaft points and directions are in world axes at the
         // present poses, shaft frames ({position, rotation}) in the body axes.
         linkParameters(handle) {
             const count = wasm.link_parameters(index(handle, wasm.joint_count()));
             check(count > 0);
             const r = Array.from(geometryResult(wasm, count));
             const line = at => [r.slice(at, at + 3), r.slice(at + 3, at + 6)];
+            // A motor function: kinds 0 to 2 are modulations, the others a setpoint with its value and rate.
+            const motorLaw = v => v[0] <= 2 ? modulationObject(v) : { kind: "setpoint", value: v[1], rate: v[2] };
             const shafts = at => ({ positions: [r.slice(at, at + 3), r.slice(at + 6, at + 9)],
                 directions: [r.slice(at + 3, at + 6), r.slice(at + 9, at + 12)] });
             switch (r[0]) {
                 case 1: return { kind: "screw", thread: r[1], transmissionRatio: r[2] };
-                case 2: return { kind: "lin-actuator", law: modulationObject(r.slice(1, 6)), offset: r[6] };
-                case 3: return { kind: "trajectory", line: line(1), law: modulationObject(r.slice(7, 12)),
+                case 2: return { kind: "lin-actuator", law: motorLaw(r.slice(1, 6)), offset: r[6] };
+                case 3: return { kind: "trajectory", line: line(1), law: motorLaw(r.slice(7, 12)),
                     modulo: r[12] === 1 };
                 case 4: return { kind: "point-spline", line: line(1), tolerance: r[7] };
                 case 5: return { kind: "pulley", radii: r.slice(1, 3), transmissionRatio: r[3], ...shafts(4) };
