@@ -296,6 +296,38 @@ fn derivatives(m: Modulation, time: f64) -> Option<[f64; 3]> {
     out.iter().all(|v| v.is_finite()).then_some(out)
 }
 
+/// The first and second time derivatives of the rotation `q` of an angle set, with the value, rate and second derivative
+/// of each angle. The rotation is a product of three turns about fixed axes; the product rule gives the derivatives.
+fn angle_set_derivatives(seq: AngleSequence, angles: [[f64; 3]; 3], q: Quat) -> [Quat; 2] {
+    // The axes of the factors of the matrices ChMatrix33::SetFromEulerAnglesZXZ and SetFromCardanAngles.
+    let axes = match seq {
+        AngleSequence::EulerZxz => [Vec3::Z, Vec3::X, Vec3::Z],
+        AngleSequence::CardanZxy => [Vec3::Z, Vec3::X, Vec3::Y],
+        AngleSequence::CardanZyx => [-Vec3::Y, Vec3::X, Vec3::Z],
+        AngleSequence::CardanXyz => [-Vec3::X, -Vec3::Y, -Vec3::Z],
+    };
+    let turn = |i: usize| {
+        let [a, a_dt, a_dtdt] = angles[i];
+        let (s, c) = (0.5 * a).sin_cos();
+        let f = Quat::from_scalar_vector(c, axes[i] * s);
+        let f_dt = f * pure(axes[i] * (0.5 * a_dt));
+        let f_dtdt = f * pure(axes[i] * (0.5 * a_dtdt)) + f_dt * pure(axes[i] * (0.5 * a_dt));
+        [f, f_dt, f_dtdt]
+    };
+    let [a, b, c] = [turn(0), turn(1), turn(2)];
+    let product = |i: usize, j: usize, k: usize| a[i] * b[j] * c[k];
+    let first = product(1, 0, 0) + product(0, 1, 0) + product(0, 0, 1);
+    let second = product(2, 0, 0)
+        + product(0, 2, 0)
+        + product(0, 0, 2)
+        + (product(1, 1, 0) + product(1, 0, 1) + product(0, 1, 1)) * 2.;
+    // `q` comes from the matrix of the angle set and can have the other sign.
+    let p = product(0, 0, 0);
+    let dot = p.w * q.w + p.vector().dot(q.vector());
+    let sign = if dot < 0. { -1. } else { 1. };
+    [first * sign, second * sign]
+}
+
 /// A position and a rotation (a ChCoordsys); for the derivatives the rotation is a quaternion rate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LockCoords {
@@ -675,6 +707,9 @@ impl LinkLock {
     /// - `IntStateScatterReactions` does not step over a locked E0 row (ChLinkLock.cpp:854), so the torque takes the
     ///   rows E0, E1 and E2 in place of E1, E2 and E3, and the limits read the multiplier before their own
     ///   ([Self::int_state_scatter_reactions]).
+    /// - The derivatives of the rotation of an angle set ([RotRepresentation]) are the finite differences of
+    ///   `QuatDtFromAngleSet` and `QuatDt2FromAngleSet`. The second one (ChRotation.cpp:304) divides once by its step of
+    ///   1e-4 and steps by the second derivatives of the angles, so it is near zero ([Self::update_time]).
     ///
     /// False, the default, gives the documented constraint.
     pub fn set_compiled_quirks(&mut self, on: bool) {
@@ -1006,11 +1041,16 @@ impl LinkLock {
                 let (a1, a2, a3) = (a1?, a2?, a3?);
                 let v = |i: usize| Vec3::new(a1[i], a2[i], a3[i]);
                 let q = quat_from_angles(seq, v(0))?;
-                [
-                    q,
-                    quat_dt_from_angles(seq, v(1), q)?,
-                    quat_dt2_from_angles(seq, v(2), q)?,
-                ]
+                if self.compiled_quirks {
+                    [
+                        q,
+                        quat_dt_from_angles(seq, v(1), q)?,
+                        quat_dt2_from_angles(seq, v(2), q)?,
+                    ]
+                } else {
+                    let [q_dt, q_dtdt] = angle_set_derivatives(seq, [a1, a2, a3], q);
+                    [q, q_dt, q_dtdt]
+                }
             }
         };
         self.state.time = time;

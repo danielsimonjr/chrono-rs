@@ -792,3 +792,38 @@ fn motion_functions_need_an_increasing_sine_step() {
     }
     assert!(LinkLock::read_archive(&link.write_archive()).is_some());
 }
+
+#[test]
+fn angle_sets_impose_their_time_derivatives() {
+    // The imposed rotation of an angle set and its derivatives against central differences of the rotation in time.
+    // As compiled, QuatDt2FromAngleSet (ChRotation.cpp:304) divides once by its step and takes the second derivatives
+    // of the angles as the increment: its result is of the order of the step.
+    use RotRepresentation::*;
+    for rep in [
+        EulerAnglesZxz,
+        CardanAnglesZxy,
+        CardanAnglesZyx,
+        CardanAnglesXyz,
+    ] {
+        let mut link = LinkLock::lock_lock();
+        impose_angle_set(&mut link, rep);
+        let mut at = |t: f64| {
+            link.update_time(t).unwrap();
+            let s = link.lock_state();
+            [s.delta_c.rot, s.delta_c_dt.rot, s.delta_c_dtdt.rot]
+        };
+        for t in [0.2, 0.37, 0.55] {
+            let h = 1e-4;
+            let (a, b, c) = (at(t - h), at(t), at(t + h));
+            let first = (c[0] + a[0] * -1.) * (0.5 / h);
+            let second = (c[1] + a[1] * -1.) * (0.5 / h);
+            // The differences have an error of h² times the third derivatives, which are below 1e3.
+            assert!((b[1] + first * -1.).norm() < 1e-5, "{rep:?} {t}");
+            assert!((b[2] + second * -1.).norm() < 1e-4, "{rep:?} {t}");
+            assert!(b[2].norm() > 0.5, "{rep:?} {t}");
+        }
+        link.set_compiled_quirks(true);
+        link.update_time(0.37).unwrap();
+        assert!(link.lock_state().delta_c_dtdt.rot.norm() < 0.05);
+    }
+}
