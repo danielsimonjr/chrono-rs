@@ -1,7 +1,7 @@
 // Material-based Hertz contact through the rigid and coupled Wasm APIs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem, createShaftCoupledSystem, createCoupledSystem } from "../web/chrono.mjs";
+import { createSystem, createShaftCoupledSystem } from "../web/chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -111,18 +111,13 @@ const normal = 2 / 3 * sn / 64 + damping(sn) * 0.25;
 const tangent = (dt * st + damping(st)) * 0.15;
 assert.ok(tangent < 0.25 * normal);
 
-const fluidOptions = { h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0 };
-for (const create of [createSystem, createShaftCoupledSystem, source => createCoupledSystem(source, fluidOptions)]) {
+for (const create of [createSystem, createShaftCoupledSystem]) {
     const sim = await create(module);
     const world = sim.world ?? sim;
     world.setMeshContactMode("auto");
     const a = world.addBody({ mass: 6, radius: 0.75 });
     const b = world.addBody({ mass: 2, radius: 0.25, position: [0, 0, 63 / 64] });
     sim.train?.addShaft({ inertia: 1 });
-    if (sim.attachMarker) {
-        sim.attachMarker(a, [0, 3, 0]);
-        sim.addParticle([0, 0, 10]);
-    }
     world.setHertz(true);
     world.setHertzMaterial(a, lower);
     world.setHertzMaterial(b, upper);

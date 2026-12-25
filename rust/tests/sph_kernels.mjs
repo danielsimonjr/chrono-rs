@@ -49,6 +49,11 @@ for (const [tag, ...v] of rows) {
     default: assert.fail(what);
     }
 }
+assert.equal(sph.epsilon, 1e-8);
+for (const kernel of ["quadratic", "cubic"]) {
+    assert.deepEqual(sph.kernelGradient(kernel, [0.99e-8, 0, 0], 1), [0, 0, 0]);
+    assert.ok(sph.kernelGradient(kernel, [1.01e-8, 0, 0], 1)[0] < 0);
+}
 console.log(`largest error of ${rows.length} rows: ${largest().toExponential()}`);
 assert.equal(seen.size, 15);
 assert.equal(rows.length, 1593);
