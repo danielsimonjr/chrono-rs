@@ -28,17 +28,17 @@ GetFrameCOMToAbs() const	142	rust/src/physics.rs Body::position and Body::orient
 GetFrameRefToAbs() const	146	rust/src/kinematics.rs Body::reference_moving_frame	createSystem world.referenceFrame	rust/tests/mesh_balance.rs + rust/tests/body_reference.mjs — The reference frame is Body::reference_to_com relative to the COM; identity for a plain body.
 GetVisualModelFrame(unsigned int nclone = 0) const	150	missing	missing	missing — No visual model on a rigid body.
 GetTotalAABB() const	154	rust/src/physics/collision_bounds.rs System::collision_bounds	createSystem world.collisionBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Bounds of the whole system; no per-body query.
-AddMarker(std::shared_ptr<ChMarker> amarker)	159	missing — markers exist only in the archive replay: rust/src/chrono_archive/marker.rs (crate-private)	missing	missing — No public marker API on a rigid body.
-AddForce(std::shared_ptr<ChForce> aforce)	162	missing — ChForce exists only in the archive replay: rust/src/chrono_archive/force.rs (crate-private)	missing	missing — No public ChForce API; Body::apply_force adds a load for one step.
-RemoveMarker(std::shared_ptr<ChMarker> amarker)	166	missing	missing	missing — No public marker API.
-RemoveForce(std::shared_ptr<ChForce> aforce)	170	missing	missing	missing — No public ChForce API.
-RemoveAllForces()	174	missing	missing	missing — No public ChForce API.
-RemoveAllMarkers()	178	missing	missing	missing — No public marker API.
-SearchMarker(const std::string& name) const	181	missing	missing	missing — No public marker API.
-SearchMarker(int id) const	184	missing	missing	missing — No public marker API.
-SearchForce(const std::string& name) const	187	missing	missing	missing — No public ChForce API.
-GetMarkers() const	192	missing	missing	missing — No public marker API.
-GetForces() const	197	missing	missing	missing — No public ChForce API.
+AddMarker(std::shared_ptr<ChMarker> amarker)	159	rust/src/physics/marker.rs System::add_marker	world.addMarker	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the absolute frame follows the body at once; the system is out of date.
+AddForce(std::shared_ptr<ChForce> aforce)	162	rust/src/physics/force.rs System::add_force	world.addForce	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the force is updated at once; the system is out of date.
+RemoveMarker(std::shared_ptr<ChMarker> amarker)	166	rust/src/physics/marker.rs System::remove_marker	world.removeMarker	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the index stays reserved; a removed marker refused.
+RemoveForce(std::shared_ptr<ChForce> aforce)	170	rust/src/physics/force.rs System::remove_force	world.removeForce	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the index stays reserved; a removed force refused.
+RemoveAllForces()	174	rust/src/physics/force.rs System::remove_all_forces	world.removeAllForces	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — returns the count.
+RemoveAllMarkers()	178	rust/src/physics/marker.rs System::remove_all_markers	world.removeAllMarkers	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — returns the count.
+SearchMarker(const std::string& name) const	181	rust/src/physics/marker.rs System::search_marker	world.searchMarker	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — with the body.
+SearchMarker(int id) const	184	rust/src/physics/marker.rs System::search_marker_id	world.searchMarkerId	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — by ChObj identifier, with the body.
+SearchForce(const std::string& name) const	187	rust/src/physics/force.rs System::search_force	world.searchForce	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — by name on the body.
+GetMarkers() const	192	rust/src/physics/marker.rs System::body_markers	world.markerIds	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — indices in the order of AddMarker.
+GetForces() const	197	rust/src/physics/force.rs System::body_forces	world.forceIds	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — indices in the order of AddForce.
 SetMass(double newmass)	201	rust/src/physics.rs Body::set_mass	world.setMass	rust/tests/core_gravity_update.rs + rust/tests/core_gravity_update.mjs — kg; a mass that is not positive and finite is refused. The inertia is unchanged. With CompiledQuirks::cached_weight the weight of the last update is divided by the new mass, as compiled.
 GetMass() const	204	rust/src/physics.rs Body::mass	createSystem world.massProperties	rust/tests/archive_free.rs — kg.
 SetInertia(const ChMatrix33<>& newXInertia)	214	rust/src/physics.rs Body::from_local_inertia	createSystem world.addBody inertiaXY	rust/tests/core_body_inertia.rs + rust/tests/core_body_inertia.mjs — Full tensor in the given axes (kg m²), when the body is made. Rust diagonalizes it: the principal axes become the COM axes and the given axes become the reference frame.
@@ -61,8 +61,8 @@ SetSleepMinAngVel(float m_t)	283	rust/src/physics/sleep.rs Sleep::min_angular_sp
 GetSleepMinAngVel() const	284	rust/src/physics/sleep.rs Sleep::min_angular_speed	world.sleepLimits	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Default 0.04, stored in single precision.
 ComputeQInertia(ChMatrix44<>& mQInertia)	287	rust/src/kinematics.rs Body::quaternion_inertia	inertiaTensors	rust/tests/core_body_inertia.rs + rust/tests/core_body_inertia.mjs
 ComputeGyro()	293	rust/src/chrono_archive/body.rs gyro	loadSystemArchive, step, checkpointJson	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Recompute from nonzero initial angular velocity before motion even when the archive has a zero cached vector.
-UpdateMarkers(double time, UpdateFlags update_flags)	298	missing	missing	missing — No public marker API.
-UpdateForces(double time, UpdateFlags update_flags)	301	missing	missing	missing — No public ChForce API; gravity and loads enter System::step.
+UpdateMarkers(double time, UpdateFlags update_flags)	298	rust/src/physics/marker.rs System::update_markers	world.step	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — after each step; no public UpdateFlags.
+UpdateForces(double time, UpdateFlags update_flags)	301	rust/src/physics/force.rs System::update_forces	world.step	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — at the start and the end of each step; with CompiledQuirks::cached_weight the step applies the sums of the last update.
 Update(double time, UpdateFlags update_flags)	304	rust/src/physics.rs System::step	createSystem world.step	rust/tests/body_speed.rs (not named) — Part of the step; no separate update of one body.
 GetAppliedForce()	310	rust/src/physics/applied.rs System::applied_load	world.appliedLoad	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — World force includes gravity, accumulators, springs and penalty contacts. NSC reactions are excluded.
 GetAppliedTorque()	316	rust/src/physics/applied.rs System::applied_load	world.appliedLoad	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Torque in body axes includes the optional gyroscopic term. Accumulators sampled once per step.

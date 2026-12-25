@@ -1605,6 +1605,32 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         const [inertia, angle, speed, torque, fixed] = geometryResult(wasm, 5);
         return { inertia, angle, speed, torque, fixed: fixed === 1 };
     }
+    // A ChMarker moving frame of marker_read, 19 values from `at`.
+    function markerMotion(d, at) {
+        const v = k => Array.from(d.subarray(at + k, at + k + 3));
+        return { position: v(0), orientation: Array.from(d.subarray(at + 3, at + 7)), velocity: v(7),
+            angularVelocity: v(10), acceleration: v(13), angularAcceleration: v(16) };
+    }
+    function readMarker(marker) {
+        check(wasm.marker_read(index(marker, 2 ** 31)) === 51);
+        const d = geometryResult(wasm, 51);
+        return { body: d[0], motionType: MARKER_MOTION_TYPES[d[1]], local: markerMotion(d, 2),
+            absolute: markerMotion(d, 21), rest: { position: Array.from(d.subarray(40, 43)),
+                orientation: Array.from(d.subarray(43, 47)) }, axis: Array.from(d.subarray(47, 50)), identifier: d[50] };
+    }
+    function readForce(force) {
+        check(wasm.force_read(index(force, 2 ** 31)) === 42);
+        const d = geometryResult(wasm, 42);
+        const v = k => Array.from(d.subarray(k, k + 3));
+        return { body: d[0], mode: d[1] ? "torque" : "force", frame: d[2] ? "world" : "body",
+            alignment: d[3] ? "world" : "body", magnitude: d[4], rest: v(5), direction: v(8), pointAbs: v(11),
+            pointRel: v(14), dirAbs: v(17), dirRel: v(20), totalAbs: v(23), totalRel: v(26), bodyForce: v(29),
+            bodyTorque: v(32), qf: Array.from(d.subarray(35, 42)) };
+    }
+    function nameBytes(name) {
+        check(typeof name === "string");
+        writeBytes(wasm, new TextEncoder().encode(name));
+    }
     // A bare pose as [position, orientation] for bodyMotion.
     function posePair(frame) {
         const { p, q, rest } = poseFields(frame);
@@ -3249,6 +3275,138 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof name === "string");
             writeBytes(wasm, new TextEncoder().encode(name));
             const i = wasm.system_shaft_search();
+            return i < 0 ? null : i;
+        },
+        // ChBody::AddMarker: a ChMarker at the center of mass of `body`; laws are modulations ({ kind: "constant" |
+        // "ramp" | "sine" | "sineStep", ... }) of x, y, z (m) and the angle (rad) about `axis` (body axes). The marker
+        // moves with the step; marker(m) reads its frames, relative to the body and absolute.
+        addMarker(body, { name, axis, laws = [] } = {}) {
+            check(Array.isArray(laws) && laws.length <= 4);
+            const m = wasm.marker_add(id(body));
+            check(m >= 0);
+            if (name !== undefined) this.setMarkerName(m, name);
+            if (axis !== undefined) this.setMarkerAxis(m, axis);
+            laws.forEach((law, k) => law == null || this.setMarkerLaw(m, k, law));
+            return m;
+        },
+        // ChMarker::SetMotionX (0), Y (1), Z (2), SetMotionAngle (3).
+        setMarkerLaw(marker, law, modulation) {
+            check(wasm.marker_set_law(index(marker, 2 ** 31), index(law, 4), ...modulationArguments(modulation)));
+        },
+        setMarkerAxis(marker, axis) {
+            check(wasm.marker_set_axis(index(marker, 2 ** 31), ...vector(axis)));
+        },
+        // ChMarker::SetMotionType: "functions", "keyframed" or "external".
+        setMarkerMotionType(marker, type) {
+            check(wasm.marker_set_motion_type(index(marker, 2 ** 31), index(MARKER_MOTION_TYPES.indexOf(type), 3)));
+        },
+        // ChMarker::ImposeRelativeTransform, or ImposeAbsoluteTransform with { absolute: true }: the rest frame
+        // follows so that the laws at the current time put the marker at `frame`.
+        imposeMarkerTransform(marker, frame, { absolute = false } = {}) {
+            check(typeof absolute === "boolean");
+            writeVectors(wasm, wasm.mesh_values, ...posePair(frame));
+            check(wasm.marker_impose(index(marker, 2 ** 31), absolute));
+        },
+        // ChMarker::UpdatedExternalTime(prevtime, time): a frame changed from outside since the last call, with laws
+        // constant zero, gets finite-difference rates and the motion type "keyframed".
+        markerUpdatedExternalTime(marker, prevtime, time) {
+            check(Number.isFinite(prevtime) && Number.isFinite(time));
+            check(wasm.marker_external_time(index(marker, 2 ** 31), prevtime, time));
+        },
+        // ChMarker::SetAbsCoordsys, SetAbsCoordsysDt and SetAbsCoordsysDt2: the absolute frame (world axes) until the
+        // next update.
+        setMarkerAbsFrame(marker, frame) {
+            const { velocity = [0, 0, 0], angularVelocity = [0, 0, 0], acceleration = [0, 0, 0],
+                angularAcceleration = [0, 0, 0], ...pose } = frame ?? {};
+            writeVectors(wasm, wasm.mesh_values, ...posePair(pose), ...[velocity, angularVelocity, acceleration,
+                angularAcceleration].map(vector));
+            check(wasm.marker_set_abs_frame(index(marker, 2 ** 31)));
+        },
+        setMarkerBody(marker, body) {
+            check(wasm.marker_set_body(index(marker, 2 ** 31), id(body)));
+        },
+        marker: readMarker,
+        removeMarker(marker) {
+            check(wasm.marker_remove(index(marker, 2 ** 31)));
+        },
+        removeAllMarkers: body => wasm.markers_remove_all(id(body)),
+        markerIds(body) {
+            const n = wasm.marker_ids(id(body));
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setMarkerName(marker, name) {
+            nameBytes(name);
+            check(wasm.marker_set_name(index(marker, 2 ** 31)));
+        },
+        // ChBody::SearchMarker on `body`, or ChSystem::SearchMarker over every body without it.
+        searchMarker(name, body) {
+            nameBytes(name);
+            const i = wasm.marker_search(body === undefined ? -1 : id(body));
+            return i < 0 ? null : i;
+        },
+        // SearchMarker(int id) of ChBody on `body`, or of ChSystem without it: the marker with the identifier of
+        // marker(m).identifier.
+        searchMarkerId(identifier, body) {
+            check(Number.isInteger(identifier) && identifier >= 0 && identifier < 2 ** 32);
+            const i = wasm.marker_search_id(identifier, body === undefined ? -1 : id(body));
+            return i < 0 ? null : i;
+        },
+        // ChBody::AddForce: a ChForce ("force", N, or "torque", N m) on `body`, its direction and component laws
+        // fixed in the body ("body") or world ("world") axes. The forces act in each step at its start;
+        // setCompiledQuirks({ cachedWeight }) applies the sums of the last update, as the compiled ChBody.
+        addForce(body, { mode = "force", alignment = "body", name } = {}) {
+            const f = wasm.force_add(id(body), index(FORCE_MODES.indexOf(mode), 2), index(FORCE_FRAMES.indexOf(alignment), 2));
+            check(f >= 0);
+            if (name !== undefined) this.setForceName(f, name);
+            return f;
+        },
+        // ChForce::SetApplicationPointModulationX (0), Y (1), Z (2), SetForceModulationX (3), Y (4), Z (5),
+        // SetMagnitudeModulation (6).
+        setForceLaw(force, law, modulation) {
+            check(wasm.force_set_law(index(force, 2 ** 31), index(law, 7), ...modulationArguments(modulation)));
+        },
+        // ChForce::SetApplicationPointAbs ({ world: true }) or SetApplicationPointRel, in m.
+        setForcePoint(force, point, { world = false } = {}) {
+            check(typeof world === "boolean" && wasm.force_set_point(index(force, 2 ** 31), ...vector(point), world));
+        },
+        // ChForce::SetDirAbs ({ world: true }) or SetDirRel; the direction is normalized.
+        setForceDirection(force, direction, { world = false } = {}) {
+            check(typeof world === "boolean" && wasm.force_set_direction(index(force, 2 ** 31), ...vector(direction), world));
+        },
+        setForceMagnitude(force, magnitude) {
+            check(Number.isFinite(magnitude) && wasm.force_set_magnitude(index(force, 2 ** 31), magnitude));
+        },
+        // ChForce::SetMode ("force", "torque"), SetFrame ("body", "world") and SetAlignment ("body", "world").
+        setForceOptions(force, options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { mode, frame, alignment, ...unknown } = options;
+            check(Object.keys(unknown).length === 0);
+            const f = index(force, 2 ** 31);
+            if (mode !== undefined) check(wasm.force_set_option(f, 0, index(FORCE_MODES.indexOf(mode), 2)));
+            if (frame !== undefined) check(wasm.force_set_option(f, 1, index(FORCE_FRAMES.indexOf(frame), 2)));
+            if (alignment !== undefined) check(wasm.force_set_option(f, 2, index(FORCE_FRAMES.indexOf(alignment), 2)));
+        },
+        setForceBody(force, body) {
+            check(wasm.force_set_body(index(force, 2 ** 31), id(body)));
+        },
+        // The setup and the state of the last update: points, directions, total force, body force (world axes)
+        // and torque (body axes), and GetQf.
+        force: readForce,
+        removeForce(force) {
+            check(wasm.force_remove(index(force, 2 ** 31)));
+        },
+        removeAllForces: body => wasm.forces_remove_all(id(body)),
+        forceIds(body) {
+            const n = wasm.force_ids(id(body));
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setForceName(force, name) {
+            nameBytes(name);
+            check(wasm.force_set_name(index(force, 2 ** 31)));
+        },
+        searchForce(body, name) {
+            nameBytes(name);
+            const i = wasm.force_search(id(body));
             return i < 0 ? null : i;
         },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
@@ -25967,6 +26125,9 @@ export async function createRectangularBatch(source, {
 }
 
 const MODULATION_KINDS = ["constant", "ramp", "sine", "sineStep"];
+const MARKER_MOTION_TYPES = ["functions", "keyframed", "external"];
+const FORCE_MODES = ["force", "torque"];
+const FORCE_FRAMES = ["body", "world"];
 
 // A modulation is { kind: "constant", value } | { kind: "ramp", intercept, slope } |
 // { kind: "sine", amplitude, frequencyHz, phase, shift } | { kind: "sineStep", start, end, from, to }.

@@ -1084,7 +1084,10 @@ pub struct CompiledQuirks {
     /// in this step or the last. Otherwise a change of gravity or of a mass acts one step late; the weight of the
     /// last update is divided by the new mass. SetGravitationalAcceleration (ChSystem.h:157) documents no delay, so
     /// the default applies the current gravity and mass in each step. Only the EULER_IMPLICIT_LINEARIZED step reads
-    /// this switch.
+    /// this switch. The sums of the ChForce of each body (ChBody::UpdateForces, ChBody.cpp:556) are cached the same
+    /// way: a ChForce setter between two steps (SetForceMagnitude, SetDirAbs, SetAlignment and the others) reaches the
+    /// body one step late. The forces are summed before the contacts of the step are known, so a step of an NSC
+    /// system whose first contacts begin in it takes the cached sums.
     pub cached_weight: bool,
     /// Solve the corrections of an implicit type with the mass matrix `M` in place of `c_a M` when the solver is
     /// [crate::joints::Solver::ChronoPsor], as ChSolverPSOR does: it inverts the masses of the variables and never
@@ -1115,6 +1118,8 @@ pub struct CompiledQuirks {
 #[derive(Clone, Debug, Default)]
 struct WeightCache {
     weights: Vec<Vec3>,
+    /// The ChForce sums of the last update as `(body, force in world axes, torque in body axes)`.
+    forces: Vec<(usize, Vec3, Vec3)>,
     /// Item counts at the last update; None while the system is out of date.
     items: Option<[usize; 9]>,
 }
@@ -1209,6 +1214,11 @@ pub struct System {
     smc_force: Option<PhysicalSmcLaw>,
     // ChAssembly::shaftlist with the shaft links and shaft-to-body constraints, stepped with the bodies.
     shafts: Option<Box<shafts::ShaftItems>>,
+    // `ChBody::GetMarkers` and `GetForces` of every body, by index in the system; removed ones stay reserved.
+    markers: Vec<Option<marker::Marker>>,
+    forces: Vec<Option<force::Force>>,
+    // The q̈ of each body after the last step of the default timestepper (ChBody::IntStateScatterAcceleration).
+    step_qddot: Vec<Option<Quat>>,
 }
 
 impl Default for System {
@@ -1290,6 +1300,9 @@ impl System {
             smc: None,
             smc_force: None,
             shafts: None,
+            markers: Vec::new(),
+            forces: Vec::new(),
+            step_qddot: Vec::new(),
         }
     }
 
@@ -2548,6 +2561,15 @@ impl System {
         )
     }
 
+    // The ChForce sums of the last update when [CompiledQuirks::cached_weight] holds and the system is up to date.
+    fn cached_force_sums(&self) -> Option<Vec<(usize, Vec3, Vec3)>> {
+        let cache = &self.weight_cache;
+        let current = self.compiled_quirks.cached_weight
+            && cache.items == Some(self.item_counts())
+            && !(self.nsc.is_some() && !self.contact_reports.is_empty());
+        current.then(|| cache.forces.clone())
+    }
+
     /// `ChSystem::GetTimestepperType`. A new system uses EULER_IMPLICIT_LINEARIZED, as a ChSystem does.
     pub fn timestepper_type(&self) -> crate::timestepper::Type {
         self.timestepper
@@ -2569,6 +2591,49 @@ impl System {
     ///   with ChSolverSparseLU does. [Self::step_filtered] and the coupled steps of other modules refuse any type
     ///   but the default with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        let markers = self.markers.iter().any(Option::is_some);
+        let forces = self.forces.iter().any(Option::is_some);
+        // The default timestepper updates the markers before it scatters the new accelerations.
+        let linearized = self.timestepper == crate::timestepper::Type::EulerImplicitLinearized;
+        let old = (markers && linearized).then(|| self.held_accelerations());
+        let result = if forces {
+            self.step_with_forces(dt)
+        } else {
+            self.step_items(dt)
+        };
+        // ChBody::Update updates the markers and the forces at the new state: a law that is not finite there leaves
+        // them as they were.
+        if result.is_ok() {
+            self.step_qddot = if linearized {
+                self.bodies
+                    .iter()
+                    .map(|b| {
+                        let local = |v| b.direction_to_local(v);
+                        crate::quaternion_rate::QuaternionRate::from_local(
+                            b.orientation,
+                            local(b.angular_velocity),
+                            local(b.angular_acceleration),
+                        )
+                        .map(crate::quaternion_rate::QuaternionRate::dt2)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if markers {
+                self.update_markers_after(self.time, old.as_deref());
+            }
+            if forces {
+                self.update_forces(self.time);
+            }
+            if self.compiled_quirks.cached_weight {
+                self.weight_cache.forces = self.force_sums();
+            }
+        }
+        result
+    }
+
+    fn step_items(&mut self, dt: f64) -> Result<(), Error> {
         use crate::timestepper::Type;
         if self.shafts.is_some() {
             return self.step_with_shafts(dt);
@@ -3137,6 +3202,13 @@ mod body_frame;
 mod checkpoint;
 mod shafts;
 pub use shafts::{ShaftItems, MAX_SHAFT_ITEMS};
+mod force;
+pub use force::{
+    AlignmentFrame, Force, ForceSetup, ForceState, ForceType, ReferenceFrame, MAX_FORCES,
+};
+mod marker;
+pub(crate) use marker::{stale_acceleration, stale_world};
+pub use marker::{Marker, MarkerMotion, MotionType, MAX_MARKERS};
 mod distance;
 pub use distance::{DistanceLink, DistanceRow};
 mod explicit;

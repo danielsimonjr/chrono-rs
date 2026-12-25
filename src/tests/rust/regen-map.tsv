@@ -1063,3 +1063,4 @@ models-trucks-configs.csv	models-trucks		configs.csv
 models-trucks-defaults.csv	models-trucks		defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv
 models-trucks-stabilizer.csv	models-trucks		stabilizer.csv
+core-marker-force.csv	core-marker-force		core-marker-force.csv

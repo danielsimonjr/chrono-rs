@@ -2078,13 +2078,15 @@ impl System {
     /// spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Jacobi settings persist even when another solver is selected.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
-    /// Returns None for an invalid state, with sleeping allowed, or with a body
-    /// whose sleep state or thresholds differ from the defaults.
+    /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, shafts, markers or
+    /// forces, or with a body whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
-        // with compiled quirks.
+        // with compiled quirks, nor the shafts, markers and forces.
         if self.compiled_quirks != super::CompiledQuirks::default()
             || self.shafts.is_some()
+            || self.markers.iter().any(Option::is_some)
+            || self.forces.iter().any(Option::is_some)
             || self.sleeping
             || self
                 .bodies

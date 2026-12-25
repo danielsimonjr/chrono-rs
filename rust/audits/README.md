@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1532 | 213 | 1848 | 54.7% |
+| src/chrono/physics | 110 | 3593 | 1467 | 218 | 1908 | 56.5% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 6502 | 3748 | 20615 | 76.0% |
+| **All folders** | 1528 | 30865 | 6437 | 3753 | 20675 | 76.3% |
 
 ## Entries by header
 
@@ -504,8 +504,8 @@ item or a test that never names the item.
 | [ChRandomParticlePosition.h](ChRandomParticlePosition.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChRandomParticleVelocity.h](ChRandomParticleVelocity.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChRandomShapeCreator.h](ChRandomShapeCreator.h.tsv) | 57 | 0 | 1 | 56 | 0 / 1 / 56 | 0 / 1 / 56 | 0 / 1 / 56 | 100.0% | 100.0% | 100.0% |
-| [ChAssembly.h](ChAssembly.h.tsv) | 110 | 36 | 15 | 59 | 36 / 15 / 59 | 36 / 15 / 59 | 36 / 15 / 59 | 62.1% | 62.1% | 62.1% |
-| [ChBody.h](ChBody.h.tsv) | 92 | 25 | 5 | 62 | 21 / 5 / 66 | 23 / 7 / 62 | 25 / 7 / 60 | 75.9% | 72.9% | 70.6% |
+| [ChAssembly.h](ChAssembly.h.tsv) | 110 | 34 | 15 | 61 | 34 / 15 / 61 | 34 / 15 / 61 | 34 / 15 / 61 | 64.2% | 64.2% | 64.2% |
+| [ChBody.h](ChBody.h.tsv) | 92 | 12 | 5 | 75 | 8 / 5 / 79 | 10 / 7 / 75 | 12 / 7 / 73 | 90.8% | 88.2% | 85.9% |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 0 | 1 | 24 | 0 / 1 / 24 | 0 / 2 / 23 | 0 / 2 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 24 | 0 | 20 | 19 / 0 / 25 | 24 / 0 / 20 | 24 / 0 / 20 | 56.8% | 45.5% | 45.5% |
 | [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 0 | 2 | 15 | 0 / 2 / 15 | 0 / 2 / 15 | 0 / 2 / 15 | 100.0% | 100.0% | 100.0% |
@@ -525,7 +525,7 @@ item or a test that never names the item.
 | [ChExternalDynamicsDAE.h](ChExternalDynamicsDAE.h.tsv) | 56 | 0 | 6 | 50 | 0 / 6 / 50 | 0 / 6 / 50 | 0 / 6 / 50 | 100.0% | 100.0% | 100.0% |
 | [ChExternalDynamicsODE.h](ChExternalDynamicsODE.h.tsv) | 37 | 0 | 14 | 23 | 0 / 14 / 23 | 0 / 14 / 23 | 0 / 14 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChFeeder.h](ChFeeder.h.tsv) | 24 | 24 | 0 | 0 | 24 / 0 / 0 | 24 / 0 / 0 | 24 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChForce.h](ChForce.h.tsv) | 48 | 28 | 0 | 20 | 24 / 0 / 24 | 28 / 0 / 20 | 28 / 0 / 20 | 50.0% | 41.7% | 41.7% |
+| [ChForce.h](ChForce.h.tsv) | 48 | 0 | 3 | 45 | 0 / 3 / 45 | 0 / 3 / 45 | 0 / 3 / 45 | 100.0% | 100.0% | 100.0% |
 | [ChHydraulicActuator.h](ChHydraulicActuator.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChHydraulicCircuit.h](ChHydraulicCircuit.h.tsv) | 23 | 6 | 0 | 17 | 1 / 0 / 22 | 5 / 0 / 18 | 2 / 0 / 21 | 95.7% | 78.3% | 91.3% |
 | [ChIndexedNodes.h](ChIndexedNodes.h.tsv) | 8 | 5 | 0 | 3 | 5 / 0 / 3 | 5 / 0 / 3 | 5 / 0 / 3 | 37.5% | 37.5% | 37.5% |
@@ -580,7 +580,7 @@ item or a test that never names the item.
 | [ChLoaderUVW.h](ChLoaderUVW.h.tsv) | 14 | 4 | 0 | 10 | 4 / 0 / 10 | 4 / 0 / 10 | 4 / 0 / 10 | 71.4% | 71.4% | 71.4% |
 | [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 38 | 1 | 48 | 9 / 1 / 77 | 29 / 1 / 57 | 38 / 1 / 48 | 89.5% | 66.3% | 55.8% |
 | [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 25 | 0 | 56 | 23 / 0 / 58 | 25 / 0 / 56 | 25 / 0 / 56 | 71.6% | 69.1% | 69.1% |
-| [ChMarker.h](ChMarker.h.tsv) | 37 | 20 | 1 | 16 | 11 / 1 / 25 | 14 / 2 / 21 | 17 / 1 / 19 | 69.4% | 60.0% | 52.8% |
+| [ChMarker.h](ChMarker.h.tsv) | 37 | 0 | 3 | 34 | 0 / 3 / 34 | 0 / 3 / 34 | 0 / 3 / 34 | 100.0% | 100.0% | 100.0% |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 2 | 0 | 23 | 1 / 0 / 24 | 1 / 0 / 24 | 2 / 0 / 23 | 96.0% | 96.0% | 92.0% |
 | [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 11 | 0 | 8 | 10 / 0 / 9 | 10 / 0 / 9 | 11 / 0 / 8 | 47.4% | 47.4% | 42.1% |
 | [ChModalAnalysisDamped.h](ChModalAnalysisDamped.h.tsv) | 8 | 3 | 0 | 5 | 2 / 0 / 6 | 3 / 0 / 5 | 2 / 0 / 6 | 75.0% | 62.5% | 75.0% |
@@ -610,7 +610,7 @@ item or a test that never names the item.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 6 | 0 | 6 | 5 / 0 / 7 | 5 / 0 / 7 | 6 / 0 / 6 | 58.3% | 58.3% | 50.0% |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 6 | 0 | 20 | 3 / 0 / 23 | 3 / 0 / 23 | 6 / 0 / 20 | 88.5% | 88.5% | 76.9% |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 0 | 8 | 3 / 0 / 8 | 3 / 0 / 8 | 3 / 0 / 8 | 72.7% | 72.7% | 72.7% |
-| [ChSystem.h](ChSystem.h.tsv) | 194 | 69 | 11 | 114 | 60 / 11 / 123 | 64 / 11 / 119 | 68 / 11 / 115 | 67.2% | 65.0% | 62.8% |
+| [ChSystem.h](ChSystem.h.tsv) | 194 | 67 | 11 | 116 | 58 / 11 / 125 | 62 / 11 / 121 | 66 / 11 / 117 | 68.3% | 66.1% | 63.9% |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 4 | 1 | 5 | 1 / 1 / 8 | 4 / 3 / 3 | 4 / 3 / 3 | 88.9% | 42.9% | 42.9% |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 4 | 4 | 18 | 3 / 4 / 19 | 3 / 4 / 19 | 4 / 4 / 18 | 86.4% | 86.4% | 81.8% |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 6502 | 3748 | 20615 | 5204 / 3753 / 21908 | 5832 / 3777 / 21256 | 6071 / 3794 / 21000 | 80.8% | 78.5% | 77.6% |
+| **All reviewed declarations** | 30865 | 6437 | 3753 | 20675 | 5152 / 3758 / 21955 | 5773 / 3781 / 21311 | 6009 / 3799 / 21057 | 81.0% | 78.7% | 77.8% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

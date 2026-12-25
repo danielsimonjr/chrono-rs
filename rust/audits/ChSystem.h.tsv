@@ -88,8 +88,8 @@ SearchShaft(const std::string& name) const	464	rust/src/physics/shafts.rs System
 SearchLink(const std::string& name) const	466	missing	missing	missing — No names.
 SearchMesh(const std::string& name) const	469	missing	missing	missing — No names.
 SearchOtherPhysicsItem(const std::string& name) const	472	missing	missing	missing — No names.
-SearchMarker(const std::string& name) const	474	missing	missing	missing — No public markers.
-SearchMarker(int id) const	476	missing	missing	missing — No public markers.
+SearchMarker(const std::string& name) const	474	rust/src/physics/marker.rs System::search_marker	world.searchMarker	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — over the markers of every body without a body.
+SearchMarker(int id) const	476	rust/src/physics/marker.rs System::search_marker_id	world.searchMarkerId	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — by ChObj identifier over every body.
 Search(const std::string& name) const	478	missing	missing	missing — No names.
 GetNumBodies() const	481	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
 GetNumBodiesActive() const	484	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs

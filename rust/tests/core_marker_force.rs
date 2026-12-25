@@ -1,0 +1,473 @@
+//! Replay core-marker-force.csv: ChMarker (motion laws, ImposeRelativeTransform, ImposeAbsoluteTransform,
+//! UpdatedExternalTime, GetAbsFrame, GetMotionType) and ChForce (FORCE and TORQUE, BODY and WORLD frames, BODY_DIR and
+//! WORLD_DIR, SetDirRel, SetDirAbs, SetApplicationPointRel, SetApplicationPointAbs, SetForceMagnitude, SetAlignment,
+//! SetFrame, GetQf, GetBodyForceTorque) on a free body of a compiled ChSystemNSC, with ChBody AddMarker, AddForce,
+//! RemoveMarker, RemoveForce, SearchMarker, SearchForce, GetMarkers and GetForces. The C++ solves with SPARSE_QR and
+//! the port with Chrono PSOR on the same rows; the tolerance is 1e-12 times the larger of 1 and the magnitude of the
+//! reference value, declared before the comparison (the finite differences of UpdatedExternalTime reach 1.3e3 m/s²).
+use chrono_rs::{
+    joints::Solver,
+    loads::Modulation,
+    math::{Frame, Quat, Vec3},
+    physics::{
+        AlignmentFrame, Body, CompiledQuirks, Force, ForceType, Marker, MotionType, ReferenceFrame,
+        System,
+    },
+};
+
+const TOLERANCE: f64 = 1e-12;
+const DT: f64 = 1. / 128.;
+
+fn rows() -> Vec<Vec<f64>> {
+    include_str!("core-marker-force.csv")
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect()
+}
+
+fn ramp(intercept: f64, slope: f64) -> Modulation {
+    Modulation::Ramp { intercept, slope }
+}
+
+fn sine(amplitude: f64, frequency_hz: f64, phase: f64) -> Modulation {
+    Modulation::Sine {
+        amplitude,
+        frequency_hz,
+        phase,
+        shift: 0.,
+    }
+}
+
+/// Markers m1, m2 and forces f1, f2, f3 of the generator.
+struct Scene {
+    world: System,
+    markers: [usize; 2],
+    forces: [usize; 3],
+}
+
+fn scene() -> Scene {
+    let mut world = System::new(-Vec3::Z);
+    world.joint_solver = Solver::ChronoPsor;
+    // ChBody sums its forces in the update at the end of a step: the setters between steps act one step late.
+    world.set_compiled_quirks(CompiledQuirks {
+        cached_weight: true,
+        ..CompiledQuirks::default()
+    });
+    let mut body = Body::new(3., Vec3::new(1., -0.5, 2.)).unwrap();
+    body.inertia = Vec3::new(2., 3., 4.);
+    body.orientation = Quat::from_axis_angle(Vec3::X, 0.3);
+    body.velocity = Vec3::new(0.5, 0.25, -0.5);
+    body.angular_velocity = Vec3::new(0.25, -0.125, 0.5);
+    world.add_body(body);
+
+    let mut m1 = Marker::new();
+    assert!(m1.set_name("m1"));
+    assert!(m1.set_motion_axis(Vec3::new(0., 0.6, 0.8)));
+    for (k, law) in [
+        ramp(0.1, 0.5),
+        sine(0.2, 1.5, 0.3),
+        Modulation::Constant(0.05),
+        ramp(0.2, 0.75),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(m1.set_motion_law(k, law));
+    }
+    let m1 = world.add_marker(0, m1).unwrap();
+    let pose = Frame::new(
+        Vec3::new(0.3, -0.2, 0.1),
+        Quat::from_axis_angle(Vec3::Y, 0.4),
+    );
+    assert!(world.impose_marker_transform(m1, pose, false));
+
+    let mut m2 = Marker::new();
+    assert!(m2.set_name("m2"));
+    let m2 = world.add_marker(0, m2).unwrap();
+    let pose = Frame::new(
+        Vec3::new(1.5, -0.25, 2.5),
+        Quat::from_axis_angle(Vec3::Z, 0.2),
+    );
+    assert!(world.impose_marker_transform(m2, pose, true));
+    assert!(world.marker_updated_external_time(m2, 0., 0.));
+
+    let mut f1 = Force::new();
+    assert!(f1.set_name("f1"));
+    let f1 = world.add_force(0, f1).unwrap();
+    assert!(world.set_force_direction(f1, Vec3::new(1., 1., 0.), false));
+    assert!(world.set_force_point(f1, Vec3::new(0.1, 0., 0.2), false));
+    assert!(world.set_force_magnitude(f1, 3.));
+    assert!(world.edit_force(f1, |f| {
+        assert!(f.set_law(6, ramp(1., -0.5)));
+        assert!(f.set_law(3, Modulation::Constant(0.25)));
+    }));
+
+    let mut f2 = Force::new();
+    assert!(f2.set_name("f2"));
+    f2.set_mode(ForceType::Torque);
+    f2.set_alignment(AlignmentFrame::WorldDir);
+    let f2 = world.add_force(0, f2).unwrap();
+    assert!(world.set_force_direction(f2, Vec3::Z, true));
+    assert!(world.set_force_magnitude(f2, 0.5));
+    assert!(world.edit_force(f2, |f| assert!(f.set_law(6, sine(1., 2., 0.1)))));
+
+    let mut f3 = Force::new();
+    assert!(f3.set_name("f3"));
+    f3.set_alignment(AlignmentFrame::WorldDir);
+    let f3 = world.add_force(0, f3).unwrap();
+    assert!(world.set_force_frame(f3, ReferenceFrame::World));
+    assert!(world.set_force_point(f3, Vec3::new(1.2, -0.4, 2.1), true));
+    assert!(world.set_force_direction(f3, Vec3::new(0., 1., 1.), true));
+    assert!(world.set_force_magnitude(f3, 1.));
+    assert!(world.edit_force(f3, |f| {
+        assert!(f.set_law(0, sine(0.1, 1., 0.)));
+        assert!(f.set_law(5, Modulation::Constant(-0.5)));
+    }));
+    Scene {
+        world,
+        markers: [m1, m2],
+        forces: [f1, f2, f3],
+    }
+}
+
+fn push(out: &mut Vec<f64>, v: Vec3) {
+    out.extend([v.x, v.y, v.z]);
+}
+
+fn push_q(out: &mut Vec<f64>, q: Quat) {
+    out.extend([q.w, q.x, q.y, q.z]);
+}
+
+/// The values of one row after step and time, in the order of the CSV.
+fn observe(s: &Scene, live: bool) -> Vec<f64> {
+    let w = &s.world;
+    let flag = |b: bool| f64::from(u8::from(b));
+    let mut out = vec![
+        w.body_markers(0).len() as f64,
+        w.body_forces(0).len() as f64,
+        flag(w.search_marker("m2", Some(0)).is_some()),
+        flag(w.search_force(0, "f3").is_some()),
+    ];
+    let b = w.body(0).unwrap();
+    push(&mut out, b.position);
+    push_q(&mut out, b.orientation);
+    push(&mut out, b.velocity);
+    push(&mut out, b.direction_to_local(b.angular_velocity));
+    for (k, &id) in s.markers.iter().enumerate() {
+        let Some(m) = w.marker(id).filter(|_| live || k == 1) else {
+            out.extend([0.; 27]);
+            continue;
+        };
+        out.push(match m.motion_type() {
+            MotionType::Functions => 0.,
+            MotionType::Keyframed => 1.,
+            MotionType::External => 2.,
+        });
+        let (l, a) = (m.local_frame(), m.abs_frame());
+        push(&mut out, l.frame.position);
+        push_q(&mut out, l.frame.rotation);
+        push(&mut out, a.frame.position);
+        push_q(&mut out, a.frame.rotation);
+        push(&mut out, a.velocity);
+        push(&mut out, a.angular_velocity);
+        push(&mut out, a.acceleration);
+        push(&mut out, a.angular_acceleration);
+    }
+    for (k, &id) in s.forces.iter().enumerate() {
+        let Some(f) = w.force(id).filter(|_| live || k != 1) else {
+            out.extend([0.; 28]);
+            continue;
+        };
+        let st = f.state();
+        for v in [
+            st.point_abs,
+            st.point_rel,
+            st.dir_abs,
+            st.dir_rel,
+            st.total_abs,
+            st.body_force,
+            st.body_torque,
+        ] {
+            push(&mut out, v);
+        }
+        out.extend(st.qf);
+    }
+    out
+}
+
+#[test]
+fn markers_and_forces_match_the_compiled_system() {
+    let rows = rows();
+    assert_eq!(rows.len(), 40);
+    let mut s = scene();
+    let mut worst: f64 = 0.;
+    for r in &rows {
+        let n = r[0] as usize;
+        if n == 11 {
+            assert!(s.world.set_force_magnitude(s.forces[0], -2.));
+            assert!(s
+                .world
+                .edit_force(s.forces[0], |f| f.set_alignment(AlignmentFrame::WorldDir)));
+        }
+        if n == 21 {
+            assert!(s.world.set_force_frame(s.forces[2], ReferenceFrame::Body));
+            let pose = Frame::new(
+                Vec3::new(0.4, 0.1, -0.3),
+                Quat::from_axis_angle(Vec3::X, 0.25),
+            );
+            assert!(s.world.impose_marker_transform(s.markers[1], pose, false));
+            let t = s.world.time();
+            assert!(s
+                .world
+                .marker_updated_external_time(s.markers[1], t - DT, t));
+        }
+        if n == 31 {
+            assert!(s.world.remove_force(s.forces[1]));
+            assert!(s.world.remove_marker(s.markers[0]));
+        }
+        s.world.step(DT).unwrap();
+        assert!((s.world.time() - r[1]).abs() < 1e-15);
+        let actual = observe(&s, n < 31);
+        assert_eq!(actual.len() + 2, r.len());
+        for (k, (a, e)) in actual.iter().zip(&r[2..]).enumerate() {
+            let error = (a - e).abs() / e.abs().max(1.);
+            worst = worst.max(error);
+            assert!(error <= TOLERANCE, "step {n} value {}: {a} vs {e}", k + 2);
+        }
+    }
+    println!("largest scaled error {worst:e}");
+}
+
+/// The forces, markers and bodies of a scene as text, for the checks that a refused call changes nothing.
+fn state(s: &Scene) -> String {
+    let w = &s.world;
+    let forces: Vec<_> = s
+        .forces
+        .iter()
+        .map(|&i| w.force(i).map(|f| (f.setup(), f.state(), f.laws())))
+        .collect();
+    let markers: Vec<_> = s
+        .markers
+        .iter()
+        .map(|&i| {
+            w.marker(i).map(|m| {
+                (
+                    m.motion_type(),
+                    m.local_frame(),
+                    m.abs_frame(),
+                    m.rest_coordsys(),
+                )
+            })
+        })
+        .collect();
+    format!("{forces:?} {markers:?} {:?} {}", w.body(0), w.time())
+}
+
+#[test]
+fn refused_marker_and_force_calls_leave_the_system_unchanged() {
+    let mut s = scene();
+    let before = state(&s);
+    let [m1, _] = s.markers;
+    let [f1, f2, _] = s.forces;
+    // A missing body, a direction without length, points and values that are not finite, a law index out of range.
+    assert!(s.world.add_marker(7, Marker::new()).is_none());
+    assert!(s.world.add_force(7, Force::new()).is_none());
+    assert!(!s.world.set_force_direction(f1, Vec3::ZERO, true));
+    assert!(!s
+        .world
+        .set_force_direction(f1, Vec3::new(f64::NAN, 0., 0.), false));
+    assert!(!s
+        .world
+        .set_force_point(f1, Vec3::new(0., f64::INFINITY, 0.), false));
+    assert!(!s.world.set_force_magnitude(f2, f64::NAN));
+    assert!(!s.world.set_force_body(f2, 7));
+    assert!(!s.world.edit_force(
+        f1,
+        |f| assert!(f.set_law(6, Modulation::Constant(f64::NAN)))
+    ));
+    assert!(!s.world.edit_force(99, |_| {}));
+    assert!(!Force::new().set_law(7, Modulation::Constant(1.)));
+    assert!(!Marker::new().set_motion_axis(Vec3::ZERO));
+    assert!(!Marker::new().set_motion_law(4, Modulation::Constant(1.)));
+    assert!(!s.world.impose_marker_transform(99, Frame::IDENTITY, false));
+    assert!(!s.world.set_marker_body(m1, 7));
+    assert!(!s.world.marker_updated_external_time(99, 0., 0.01));
+    // A system with forces refuses another timestepper.
+    s.world
+        .set_timestepper_type(chrono_rs::timestepper::Type::Hht)
+        .unwrap();
+    assert!(s.world.step(DT).is_err());
+    s.world
+        .set_timestepper_type(chrono_rs::timestepper::Type::EulerImplicitLinearized)
+        .unwrap();
+    assert_eq!(before, state(&s));
+    // A removed force or marker cannot be removed again; removing the body removes the rest.
+    assert!(s.world.remove_force(f2));
+    assert!(!s.world.remove_force(f2));
+    assert!(s.world.remove_marker(m1));
+    assert!(!s.world.remove_marker(m1));
+    assert_eq!(s.world.body_forces(0).len(), 2);
+    assert!(s.world.remove_body(0));
+    assert!(s.world.body_forces(0).is_empty() && s.world.body_markers(0).is_empty());
+    assert!(s.world.search_force(0, "f1").is_none() && s.world.search_marker("m2", None).is_none());
+}
+
+#[test]
+fn without_the_compiled_cache_a_force_setter_acts_in_the_next_step() {
+    // The default sums the forces at the start of each step: a magnitude set between two steps acts at once.
+    let mut cached = scene();
+    let mut current = scene();
+    current.world.set_compiled_quirks(CompiledQuirks::default());
+    for s in [&mut cached, &mut current] {
+        s.world.step(DT).unwrap();
+        assert!(s.world.set_force_magnitude(s.forces[0], -20.));
+        s.world.step(DT).unwrap();
+    }
+    let (a, b) = (
+        cached.world.body(0).unwrap(),
+        current.world.body(0).unwrap(),
+    );
+    assert!((a.velocity - b.velocity).norm() > 1e-3);
+    // Both hold the new magnitude.
+    let f = |s: &Scene| s.world.force(s.forces[0]).unwrap().magnitude();
+    assert_eq!((f(&cached), f(&current)), (-20., -20.));
+}
+
+#[test]
+fn a_marker_with_frame_follows_its_body_and_takes_an_absolute_frame() {
+    use chrono_rs::kinematics::MovingFrame;
+    let mut s = scene();
+    let local = MovingFrame {
+        frame: Frame::new(
+            Vec3::new(0.1, 0.2, 0.3),
+            Quat::from_axis_angle(Vec3::Z, 0.5),
+        ),
+        velocity: Vec3::new(0.5, 0., 0.),
+        angular_velocity: Vec3::new(0., 0., 0.25),
+        ..MovingFrame::default()
+    };
+    assert!(Marker::with_frame(
+        "bad",
+        MovingFrame {
+            velocity: Vec3::new(f64::NAN, 0., 0.),
+            ..local
+        }
+    )
+    .is_none());
+    let m = s
+        .world
+        .add_marker(0, Marker::with_frame("w", local).unwrap())
+        .unwrap();
+    let body = s.world.body(0).unwrap().clone();
+    let expected = body.moving_frame().to_world(local);
+    let marker = s.world.marker(m).unwrap();
+    assert_eq!(
+        (marker.local_frame(), marker.abs_frame()),
+        (local, expected)
+    );
+    assert_eq!(
+        s.world
+            .search_marker_id(marker.info().identifier(), Some(0)),
+        Some(m)
+    );
+    // ChMarker::SetAbsCoordsys and the derivatives keep the absolute frame until the next update.
+    let abs = MovingFrame {
+        velocity: Vec3::new(1., 2., 3.),
+        ..expected
+    };
+    assert!(s.world.set_marker_abs_frame(m, abs));
+    assert_eq!(s.world.marker(m).unwrap().abs_frame(), abs);
+    assert!(!s.world.set_marker_abs_frame(
+        m,
+        MovingFrame {
+            velocity: Vec3::new(f64::NAN, 0., 0.),
+            ..abs
+        }
+    ));
+    // ChMarker::SetBody moves the marker to another body with the same relative frame.
+    let other = s
+        .world
+        .add_body(Body::new(1., Vec3::new(5., 0., 0.)).unwrap());
+    assert!(s.world.set_marker_body(m, other));
+    let marker = s.world.marker(m).unwrap();
+    assert_eq!(marker.body(), other);
+    assert_eq!(marker.abs_frame().frame.position, Vec3::new(5.1, 0.2, 0.3));
+    assert_eq!(s.world.body_markers(other), vec![m]);
+}
+
+#[test]
+fn only_the_functions_motion_type_applies_the_laws() {
+    let mut s = scene();
+    let m1 = s.markers[0];
+    let laws = s.world.marker(m1).unwrap().motion_laws();
+    assert_eq!(laws[0], ramp(0.1, 0.5));
+    assert_eq!(
+        s.world.marker(m1).unwrap().motion_axis(),
+        Vec3::new(0., 0.6, 0.8)
+    );
+    // ChMarker::UpdateTime at t = 1 s moves the frame by the laws; System::update_markers updates every marker.
+    let mut copy = s.world.marker(m1).unwrap().clone();
+    assert!(copy.update_time(1.));
+    let rest = copy.rest_coordsys();
+    assert!(
+        (copy.local_frame().frame.position
+            - (rest.position
+                + Vec3::new(0.6, 0.2 * (3. * std::f64::consts::PI + 0.3).sin(), 0.05)))
+        .norm()
+            < 1e-15
+    );
+    assert!(s.world.update_markers(1.));
+    assert_eq!(
+        s.world.marker(m1).unwrap().local_frame(),
+        copy.local_frame()
+    );
+    // EXTERNAL keeps the frame.
+    assert!(s
+        .world
+        .edit_marker(m1, |m| m.set_motion_type(MotionType::External)));
+    let before = s.world.marker(m1).unwrap().local_frame();
+    assert!(s.world.update_markers(2.));
+    assert_eq!(s.world.marker(m1).unwrap().local_frame(), before);
+}
+
+#[test]
+fn a_force_reads_back_its_setup_and_its_state() {
+    let s = scene();
+    let f3 = s.world.force(s.forces[2]).unwrap();
+    assert_eq!(
+        (f3.mode(), f3.frame(), f3.alignment()),
+        (
+            ForceType::Force,
+            ReferenceFrame::World,
+            AlignmentFrame::WorldDir
+        )
+    );
+    let st = f3.state();
+    let body = s.world.body(f3.body()).unwrap();
+    // The relative total force is the absolute one in body axes.
+    assert!((body.direction_to_local(st.total_abs) - st.total_rel).norm() < 1e-15);
+    // ForceSetup::evaluate with the law values at the time gives the stored state; Force::update recomputes it.
+    let laws = f3.laws().map(|l| l.value(s.world.time()).unwrap());
+    assert_eq!(
+        f3.setup().evaluate(body.position, body.orientation, laws),
+        Some(st)
+    );
+    let mut copy = f3.clone();
+    assert!(copy.update(body, s.world.time()));
+    assert_eq!(copy.state(), st);
+    assert!(!copy.update(body, f64::NAN));
+    assert_eq!(copy.state(), st);
+}
+
+#[test]
+fn removing_all_markers_and_forces_of_a_body_counts_them() {
+    let mut s = scene();
+    assert!(s.world.update_forces(s.world.time()));
+    assert!(!s.world.update_forces(f64::NAN));
+    assert_eq!(s.world.remove_all_markers(0), 2);
+    assert_eq!(s.world.remove_all_forces(0), 3);
+    assert_eq!(s.world.remove_all_forces(0), 0);
+    assert!(s.world.body_markers(0).is_empty() && s.world.body_forces(0).is_empty());
+    // Without forces and markers the body moves as a plain body.
+    s.world.step(DT).unwrap();
+}

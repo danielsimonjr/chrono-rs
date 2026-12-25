@@ -65,6 +65,9 @@ impl System {
         body.fixed = true;
         body.sleep.asleep = false;
         body.removed = true;
+        // The markers and forces of the body go with it, as ChBody owns them.
+        self.remove_all_markers(id);
+        self.remove_all_forces(id);
         self.force_update();
         true
     }
