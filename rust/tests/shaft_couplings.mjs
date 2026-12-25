@@ -1,11 +1,12 @@
 // Shaft couplings outside a step of the system: the replay of shaft_couplings.rs on the same compiled rows
-// (shaft-couplings.csv), rejection of bad input with the state unchanged, and the memory. Tolerance as shaft_couplings.rs.
+// (shaft-couplings.csv), and rejection of bad input with the state unchanged. No input has a length of its own. Tolerance as
+// shaft_couplings.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftsLoad, createSystemFreewheel, shaftCouplingCounts } from "../web/chrono.mjs";
 
 const source = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
-const TOL = 1e-15, TOL_MATRIX = 2e-7;
+const TOL = 1e-15;
 const rows = (await readFile(new URL("shaft-couplings.csv", import.meta.url), "utf8")).trim().split("\n").map(l => l.split(",").map(Number));
 const of = kind => rows.filter(v => v[0] === kind).map(v => v.slice(1));
 function compare(got, want, tolerance, what) {
@@ -60,7 +61,7 @@ for (const compiledQuirks of [false, true]) {
 }
 await assert.rejects(createSystemFreewheel(source, { pitch: -0.1 }), RangeError);
 
-const law = (rotation, speed) => -5 * Math.sin(rotation) - 0.3 * speed * Math.abs(speed);
+const law = (rotation, speed) => -5 * rotation + 0.7 * rotation * rotation * rotation - 0.3 * speed * Math.abs(speed);
 const compiled = await createShaftsLoad(source, { computeShaftShaftTorque: law, compiledQuirks: true });
 const documented = await createShaftsLoad(source, { computeShaftShaftTorque: law });
 let loadError = 0, matrixError = 0;
@@ -68,7 +69,7 @@ for (const v of of(2)) {
     const state = { angles: v.slice(1, 3), speeds: v.slice(3, 5) };
     const { torque, q, stiffness, damping } = compiled.update(state);
     loadError = Math.max(loadError, compare([torque, ...q], v.slice(5, 8), TOL, "load"));
-    matrixError = Math.max(matrixError, compare([...stiffness.flat(), ...damping.flat()], v.slice(8), TOL_MATRIX, "matrices"));
+    matrixError = Math.max(matrixError, compare([...stiffness.flat(), ...damping.flat()], v.slice(8), TOL, "matrices"));
     assert.equal(documented.update(state).torque, law(v[1] - v[2], v[3] - v[4]));
 }
 assert.throws(() => compiled.update({ angles: [0, NaN], speeds: [0, 0] }), RangeError);

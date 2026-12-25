@@ -8,7 +8,7 @@
 #   shaft 1 and 2, speeds of shaft 1 and 2, then after Setup: IsEngaged, IsFree, the largest rotation reached, the reaction, the
 #   Jacobian (2), the compliance, IntLoadConstraint_C with c = 2 at shaft 1 turned 0.01 rad further back, the same within 0.05;
 #   the multiplier given to IntStateScatterReactions and the reaction that it leaves.
-# Kind 2: ChShaftsLoad with the torque -5 sin(r) - 0.3 w |w|: 2, case, angles (2), speeds (2), GetTorque, load (2), K (4), R (4).
+# Kind 2: ChShaftsLoad with the torque -5 r + 0.7 r^3 - 0.3 w |w|: 2, case, angles (2), speeds (2), GetTorque, load (2), K (4), R (4).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -50,7 +50,7 @@ class Law : public ChShaftsLoad {
     using ChShaftsLoad::ChShaftsLoad;
     Law* Clone() const override { return new Law(*this); }
     bool IsStiff() override { return true; }
-    void ComputeShaftShaftTorque(const double r, const double w, double& t) override { t = -5 * std::sin(r) - 0.3 * w * std::abs(w); }
+    void ComputeShaftShaftTorque(const double r, const double w, double& t) override { t = -5 * r + 0.7 * r * r * r - 0.3 * w * std::abs(w); }
 };
 
 template <class T> static void counts(int k, bool affected) {

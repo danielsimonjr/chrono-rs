@@ -2,14 +2,12 @@
 //! the sizes that six couplings report, the row of ChShaftsFreewheel with VI, iterative and direct solvers over fourteen
 //! steps of eight cases, and ChShaftsLoad with a law of its own at four states.
 //!
-//! Tolerance, relative above one: 1e-15 for the freewheel and the load, and 2e-7 for the matrices of the load, whose
-//! differences of step 1e-8 magnify the last bit of the sine of a platform by 1e8 (measured 0 for all, native and Wasm).
+//! Tolerance, relative above one: 1e-15 (measured 0, native and Wasm: the law has no function of the platform).
 use chrono_rs::shaft::{
     FreewheelSolver, Shaft, ShaftCoupling, ShaftShaftTorque, ShaftsLoad, SystemFreewheel,
 };
 
 const TOL: f64 = 1e-15;
-const TOL_MATRIX: f64 = 2e-7;
 
 fn rows(kind: f64) -> Vec<Vec<f64>> {
     include_str!("shaft-couplings.csv")
@@ -144,7 +142,7 @@ fn a_freewheel_refuses_bad_parameters_and_shafts() {
 }
 
 fn law(rotation: f64, speed: f64) -> f64 {
-    -5. * rotation.sin() - 0.3 * speed * speed.abs()
+    -5. * rotation + 0.7 * rotation * rotation * rotation - 0.3 * speed * speed.abs()
 }
 
 struct Law;
@@ -167,7 +165,7 @@ fn a_load_with_its_own_law_follows_the_compiled_class() {
         compare(&values, &v[5..8], TOL, "load");
         let matrices = [load.stiffness, load.damping];
         let values = matrices.as_flattened().as_flattened();
-        worst = worst.max(compare(values, &v[8..], TOL_MATRIX, "matrices"));
+        worst = worst.max(compare(values, &v[8..], TOL, "matrices"));
         // By default the torque is the law at the state, not at the last difference.
         let load = ShaftsLoad::update(&law, &shafts, false).unwrap();
         let torque = law(v[1] - v[2], v[3] - v[4]);
