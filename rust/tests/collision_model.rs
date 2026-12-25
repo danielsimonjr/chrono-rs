@@ -2,7 +2,9 @@
 //! shapes added by frame, by end points and from another model, the family
 //! calls, envelope and margin, the copy, `SetAllShapesMaterial` and `Clear`.
 use chrono_rs::{
-    collision::{CollisionModel, CollisionShape, CollisionShapeInstance, CollisionShapeType},
+    collision::{
+        CollisionModel, CollisionShape, CollisionShapeInstance, CollisionShapeType, ModelDefaults,
+    },
     math::{Frame, Quat, Vec3},
     physics::{
         contact_material::{ContactMaterial, ContactMethod},
@@ -184,4 +186,27 @@ fn collision_model_rejects_without_change() {
     assert!(!m.set_all_shapes_material(ContactMaterial::default_material(ContactMethod::Smc)));
     assert_eq!(m.shape_instance(0).unwrap().shape.material(), nsc.as_ref());
     assert!(m.shape_instance(1).is_none());
+}
+
+#[test]
+fn suggested_defaults_match_cpp() {
+    let rows: Vec<Vec<f64>> = include_str!("collision-model-defaults.csv")
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    let row = |d: &ModelDefaults| {
+        let m = d.model();
+        let own = [m.envelope(), m.safe_margin()].map(f64::from);
+        vec![d.envelope(), d.margin(), own[0], own[1]]
+    };
+    let mut d = ModelDefaults::default();
+    assert_eq!(row(&d), rows[0]);
+    assert!(d.set_envelope(0.02) && d.set_margin(0.004));
+    assert_eq!(row(&d), rows[1]);
+    assert_eq!(row(&ModelDefaults::for_system(ContactMethod::Smc)), rows[2]);
+    assert_eq!(row(&ModelDefaults::for_system(ContactMethod::Nsc)), rows[3]);
+    for bad in [-1e-9, f64::NAN, f64::INFINITY, 1e39] {
+        assert!(!d.set_envelope(bad) && !d.set_margin(bad));
+        assert_eq!(row(&d), rows[1]);
+    }
 }

@@ -1,8 +1,8 @@
 // Copyright (c) 2016 projectchrono.org. BSD license, see LICENSE.
 //! `ChTimerMulticore` and `TimerData` of ChTimerMulticore.h: named timers
 //! that count their runs. The clock is an argument in nanoseconds, as in
-//! [`crate::timer`], so the same set works in Wasm and in a replay. A step
-//! of [`super::system`] reads no clock: the caller times the calls it makes.
+//! [`crate::timer`], so the same set works in Wasm and in a replay. The
+//! timers of a step are those of [`super::step_timers`].
 
 use crate::cxx_text::stream;
 use crate::timer::Timer;

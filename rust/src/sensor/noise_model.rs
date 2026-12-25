@@ -14,6 +14,19 @@ const WALK_LIMIT: f64 = 1e7;
 /// `std::minstd_rand` with libstdc++'s distributions: Marsaglia polar normals and the downscaling
 /// `uniform_int_distribution`.
 impl Minstd {
+    /// One value of a freshly constructed `std::normal_distribution(mean, stdev)`.
+    pub fn normal(&mut self, mean: f64, stdev: f64) -> f64 {
+        self.polar().0 * stdev + mean
+    }
+
+    /// One value of `std::uniform_int_distribution<int>(-1, 1)`.
+    pub fn sign(&mut self) -> i32 {
+        self.uniform(2) as i32 - 1
+    }
+}
+
+/// The parts of libstdc++ that work with any Lehmer engine.
+impl<const A: u32> crate::noise::Lehmer<A> {
     /// Both variates of one Marsaglia polar draw: the returned one and the
     /// one that a `std::normal_distribution` object keeps for its next call.
     pub fn polar(&mut self) -> (f64, f64) {
@@ -28,19 +41,6 @@ impl Minstd {
         }
     }
 
-    /// One value of a freshly constructed `std::normal_distribution(mean, stdev)`.
-    pub fn normal(&mut self, mean: f64, stdev: f64) -> f64 {
-        self.polar().0 * stdev + mean
-    }
-
-    /// One value of `std::uniform_int_distribution<int>(-1, 1)`.
-    pub fn sign(&mut self) -> i32 {
-        self.uniform(2) as i32 - 1
-    }
-}
-
-/// The parts of libstdc++ that draw integers from a Lehmer engine.
-impl<const A: u32> crate::noise::Lehmer<A> {
     /// One value of `std::uniform_int_distribution` over `[0, range]` with
     /// the two-division downscaling of libstdc++, which applies because the
     /// engine range `2³¹ − 3` is not a full word. A larger `range` gives a

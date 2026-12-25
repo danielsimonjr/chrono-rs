@@ -412,10 +412,10 @@ fn hull_aabb_follows_the_offset_shape() {
 fn grid_size_selects_the_bin_size() {
     let mut sys = CollisionSystem::new(false);
     sys.set_grid_size(Vec3::new(0.5, 0.5, 0.5)).unwrap();
-    assert!(matches!(
+    assert_eq!(
         sys.grid(),
-        chrono_rs::collision::broadphase::GridType::FixedBinSize(_)
-    ));
+        chrono_rs::collision::broadphase::GridType::FixedBinSize(Vec3::new(0.5, 0.5, 0.5))
+    );
     let mut sys = CollisionSystem::new(true);
     sys.set_grid_resolution([4, 3, 2]).unwrap();
     sys.set_grid_size(Vec3::new(0.5, 0.5, 0.5)).unwrap();
