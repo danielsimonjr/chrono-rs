@@ -21411,23 +21411,38 @@ export async function createFieldFrameLink(source) {
         // rightHandSideLoadC, rightHandSideLoadCt, frame1Abs, frame2Abs, archive:
         // [offset, rate, reaction], restoredReaction (another link with
         // previousReaction after ArchiveIn), reactionOnNode (+ reaction, what
-        // the constraint adds to the first node)}. compiledQuirks adds the
+        // the constraint adds to the first node)}. offsetFunction [value,
+        // derivative] at time takes the place of offset + rate t (createScalarFunctions
+        // gives them as the first two values of a sample). The solver exchange:
+        // numAffectedCoords, numConstraintsBilateral, jacobian (Cq per node),
+        // cqL, residualFactor Cqᵀ multiplier per node (0 on a node with fixed:
+        // true), descriptor {multiplier, rightHandSide} after IntToDescriptor
+        // of multiplier and rightHandSide, fetchedReaction, reactFactor times
+        // the multiplier, and fetchedReactionOnNode2, its opposite (null
+        // without second). compiledQuirks adds the
         // offset in the violation of a pair, ignores the clamp on one node and
         // turns the sign of its reactionOnNode.
         scalarLink({ first, second = null, offset = 0, rate = 0, time = 0, c = 1, cVel = 1, recoveryClamp = null, factor = 1,
-            rateFactor = 1, reaction = 0, previousReaction = 0 }, { compiledQuirks = false } = {}) {
+            rateFactor = 1, reaction = 0, previousReaction = 0, offsetFunction = null, residualFactor = 1, multiplier = 0,
+            rightHandSide = 0, reactFactor = 1 }, { compiledQuirks = false } = {}) {
             const kinds = { scalar: 0, temperature: 1, potential: 2 };
             const state = f => (check(f?.kind in kinds, "field"), [kinds[f.kind], f.state, f.stateDt]);
             check(typeof compiledQuirks === "boolean" && (recoveryClamp === null || recoveryClamp >= 0), "recoveryClamp");
             const values = [...state(first), ...(second === null ? [0, 0, 0] : state(second)), offset, rate, time, c, cVel,
-                recoveryClamp ?? -1, factor, rateFactor, reaction, previousReaction];
+                recoveryClamp ?? -1, factor, rateFactor, reaction, previousReaction, offsetFunction === null ? 0 : 1,
+                ...(offsetFunction ?? [0, 0]), first.fixed === true ? 1 : 0, second?.fixed === true ? 1 : 0, residualFactor,
+                multiplier, rightHandSide, reactFactor];
+            check(values.length === 25, "offsetFunction");
             check(values.every(x => typeof x === "number"), "values");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
             const d = geometryResult(wasm, wasm.field_scalar_link_query(second !== null, compiledQuirks));
             const frame = i => ({ position: Array.from(d.slice(i, i + 3)), rotation: Array.from(d.slice(i + 3, i + 7)) });
             return { time: d[0], violation: d[1], loadC: d[2], loadCt: d[3], rightHandSideReset: d[4], rightHandSideLoadC: d[5],
                 rightHandSideLoadCt: d[6], frame1Abs: frame(7), frame2Abs: frame(14), archive: Array.from(d.slice(21, 24)),
-                restoredReaction: d[24], reactionOnNode: d[25] };
+                restoredReaction: d[24], reactionOnNode: d[25], numAffectedCoords: d[26], numConstraintsBilateral: d[27],
+                jacobian: Array.from(d.slice(28, 28 + d[26])), cqL: Array.from(d.slice(30, 30 + d[26])),
+                descriptor: { multiplier: d[32], rightHandSide: d[33] }, fetchedReaction: d[34],
+                fetchedReactionOnNode2: second === null ? null : d[35] };
         },
     };
 }

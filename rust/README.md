@@ -9010,8 +9010,13 @@ option of `model` in `createFieldHeat` runs it in chrono.mjs.
 `field::scalar_link::ScalarFieldLink` is one such link outside of a model, on
 any fields with one state per node: its violation, the loads of
 IntLoadConstraint_C and IntLoadConstraint_Ct, the right-hand side of the older
-descriptor calls, the identity frames, and an archive of the offset and the
-reaction, which the empty archive methods of the class do not write. It acts
+descriptor calls, the Jacobian and the residual c Cqᵀ L, the exchange of the
+multiplier with the descriptor, the identity frames, and an archive of the
+offset and the reaction, which the empty archive methods of the class do not
+write. `update_function` takes any `ScalarFunction` as offset, where the
+model solves with a constant or a ramp. A copy keeps its nodes; the compiled
+copy constructors drop node and field (ChLinkFieldNode.cpp:31, :234 and :439),
+so that a copied link cannot be evaluated. The link acts
 on StateDt with the factor c_vel where every field is first order, and on
 State with c otherwise. The compiled ChLinkField ignores the clamp that its
 header documents (ChLinkFieldNode.cpp:130) while the pair applies it; the
@@ -9019,7 +9024,7 @@ default clamps both. ChLinkField also gives its reaction on the node with the
 opposite sign of the pair (ChLinkFieldNode.h:79); the default is what the
 constraint adds to the node. `compiled_quirks` repeats the class. In
 JavaScript, `scalarLink` of `createFieldFrameLink`. The [field-scalar-link](PARITY.md)
-replay matches six compiled rows exactly.
+replay matches twelve compiled rows exactly, a sine offset within 1e-14.
 
 ### Thermal materials and heat loads
 

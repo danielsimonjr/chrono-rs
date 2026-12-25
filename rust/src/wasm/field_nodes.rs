@@ -992,24 +992,32 @@ pub extern "C" fn field_frame_link_query(body_index: usize, time: f64) -> usize 
 }
 
 /// ChLinkField (`pair` false) or ChLinkFieldField (field::scalar_link) on
-/// node 0, and node 1 for a pair, of one-state fields. The input holds 16
+/// node 0, and node 1 for a pair, of one-state fields. The input holds 25
 /// values: per field its kind (0 ChFieldScalar, 1 ChFieldTemperature, 2
 /// ChFieldElectricPotential) and the State and StateDt of its node (6; the
 /// second field is ignored without `pair`), the offset and its rate, the time of
 /// Update, c and c_vel, the clamp of IntLoadConstraint_C (−1 for none), the
 /// factors of ConstraintsBiLoad_C and ConstraintsBiLoad_Ct, the multiplier
 /// of IntStateScatterReactions and the reaction that ArchiveIn replaces in
-/// another link. The answer: GetChTime, GetConstraintViolation, the
+/// another link; 1 when the offset is a function of which value and
+/// derivative at the time follow (3); 1 per node that is fixed (2); the
+/// factor of IntLoadResidual_CqL, the multiplier and the right-hand side of
+/// IntToDescriptor and the factor of ConstraintsFetch_react. The answer: GetChTime, GetConstraintViolation, the
 /// loads of IntLoadConstraint_C and IntLoadConstraint_Ct, the right-hand
 /// side after ConstraintsBiReset, ConstraintsBiLoad_C and
 /// ConstraintsBiLoad_Ct, GetFrame1Abs and GetFrame2Abs as position and
 /// rotation (14), the archive (3) and the reaction of a link with the given
-/// reaction after ArchiveIn. Zero means rejected.
+/// reaction after ArchiveIn, GetReactionOnNode (or GetReactionOnNode1);
+/// GetNumAffectedCoords, GetNumConstraintsBilateral, Cq of the two nodes,
+/// c Cqᵀ L at the two nodes with that multiplier, the multiplier of
+/// IntFromDescriptor and the right-hand side, the reaction after
+/// ConstraintsFetch_react and GetReactionOnNode2 then (0 without `pair`).
+/// Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> usize {
     use crate::field::scalar_link::ScalarFieldLink;
     use crate::field::thermal_model::TemperatureLink;
-    let Some(v) = input(16).filter(|v| v.len() == 16 && v.iter().all(|x| x.is_finite())) else {
+    let Some(v) = input(25).filter(|v| v.len() == 25 && v.iter().all(|x| x.is_finite())) else {
         return 0;
     };
     let run = || -> Option<Vec<f64>> {
@@ -1025,6 +1033,8 @@ pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> 
             let data = f.node_data_mut(node)?;
             data.set_state(&[v[at + 1]]).ok()?;
             data.set_state_dt(&[v[at + 2]]).ok()?;
+            data.set_fixed(v[19 + node] == 1.);
+            data.set_offset_vel_level(node);
             Some(f)
         };
         let (offset, rate) = (v[6], v[7]);
@@ -1051,7 +1061,11 @@ pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> 
         };
         let fields = [&first, &second];
         let mut l = ScalarFieldLink::new(link, fields).ok()?;
-        l.update(v[8]).ok()?;
+        if v[16] == 1. {
+            l.update_offset(v[8], v[17], v[18]).ok()?;
+        } else {
+            l.update(v[8]).ok()?;
+        }
         let mut out = vec![
             l.time(),
             l.constraint_violation(fields, compiled_quirks).ok()?,
@@ -1067,7 +1081,7 @@ pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> 
         out.push(l.right_hand_side());
         l.bi_load_c(fields, v[12], compiled_quirks).ok()?;
         out.push(l.right_hand_side());
-        l.bi_load_ct(v[13]);
+        l.bi_load_ct(v[13]).ok()?;
         out.push(l.right_hand_side());
         for f in [l.frame1_abs(), l.frame2_abs()] {
             let (p, q) = (f.position, f.rotation);
@@ -1079,6 +1093,19 @@ pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> 
         other.set_reaction(v[15]).ok()?;
         other.archive_in(&l.archive_out()).ok()?;
         out.extend([other.reaction(), l.reaction_on_node(compiled_quirks)]);
+        out.push(l.num_affected_coords() as f64);
+        out.push(ScalarFieldLink::NUM_CONSTRAINTS_BILATERAL as f64);
+        let cq = l.load_constraint_jacobians();
+        out.extend([cq[0], cq.get(1).copied().unwrap_or(0.)]);
+        let (mut r, mut multiplier) = ([0.; 2], [0.]);
+        l.load_residual_cql(fields, 0, &mut r, &v[22..23], v[21])
+            .ok()?;
+        out.extend(r);
+        l.to_descriptor(0, &v[22..23], &v[23..24]).ok()?;
+        l.from_descriptor(0, &mut multiplier).ok()?;
+        l.fetch_react(v[24]).ok()?;
+        out.extend([multiplier[0], l.right_hand_side(), l.reaction()]);
+        out.push(l.reaction_on_node2().unwrap_or(0.));
         out.iter().all(|x| x.is_finite()).then_some(out)
     };
     run().map_or(0, publish)
