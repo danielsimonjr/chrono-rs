@@ -122,7 +122,7 @@ fn frame_link_matches_the_class() {
         got.extend(l.right_hand_sides());
         l.bi_load_ct(2.);
         got.extend(l.right_hand_sides());
-        l.fetch_react(0.5);
+        l.fetch_react(0.5).unwrap();
         got.extend(v3(l.reaction_on_node()));
         worst = worst.max(compare("reactions", &got, &row(2.)[2..]));
 
@@ -150,6 +150,23 @@ fn frame_link_matches_the_class() {
             got.extend(v3(copy.reaction_on_node()));
         }
         worst = worst.max(compare("attachment", &got, &row(3.)[2..]));
+
+        // GetConstrainedBodyFrame is the body of the link; Update stores the
+        // time. The compiled ArchiveOut writes no character and ArchiveIn
+        // reads nothing; the archive here holds the attachment and the
+        // reaction.
+        let row = row(4.);
+        let mut l = l.with_body(7);
+        assert_eq!((row[2], l.constrained_body()), (1., 7));
+        l.update(0.25).unwrap();
+        assert_eq!(l.time(), row[3]);
+        assert_eq!(row[4], 0.);
+        assert_eq!(v3(l.reaction_on_node()), row[5..8]);
+        let saved = l.archive_out();
+        let mut other = FieldFrameLink::new(&f, 0, body, None).unwrap();
+        other.archive_in(&saved).unwrap();
+        assert_eq!(other.attach_reference(), l.attach_reference());
+        assert_eq!(other.reaction_on_node(), l.reaction_on_node());
     }
     println!("largest relative error {worst:e}");
 }
@@ -176,6 +193,15 @@ fn frame_link_rejects_bad_input() {
     assert!(l
         .set_attach_position_in_body_coords(Vec3::new(f64::INFINITY, 0., 0.))
         .is_err());
+    assert!(l.update(f64::NAN).is_err());
+    let saved = l.archive_out();
+    assert!(l.archive_in(&saved[1..]).is_err());
+    for (i, v) in [(0, f64::NAN), (3, 2.), (9, f64::INFINITY)] {
+        let mut bad = saved;
+        bad[7] = 5.;
+        bad[i] = v;
+        assert!(l.archive_in(&bad).is_err());
+    }
     assert_eq!(l, before);
     // Out-of-range offsets leave the vectors unchanged.
     let mut r = [1.; 8];
@@ -198,6 +224,32 @@ fn frame_link_rejects_bad_input() {
     );
     assert_eq!(l.to_descriptor(1, &g, &g), Err(Error::OutOfRange));
     assert_eq!(l.right_hand_sides(), [0.; 3]);
+    // Values that are not finite, given or computed, change nothing.
+    l.to_descriptor(0, &[2.; 3], &[3.; 3]).unwrap();
+    let (before, mut full, big) = (l.clone(), [1.; 9], f64::MAX);
+    let mut qc = [1.; 3];
+    let invalid = Err(Error::InvalidInput);
+    for bad in [f64::NAN, f64::INFINITY] {
+        assert_eq!(l.state_scatter_reactions(0, &[1., bad, 1.]), invalid);
+        assert_eq!(l.to_descriptor(0, &[1., bad, 1.], &[1.; 3]), invalid);
+        assert_eq!(l.to_descriptor(0, &[1.; 3], &[1., 1., bad]), invalid);
+        assert_eq!(l.bi_load_c(&f, body, bad), invalid);
+        assert_eq!(l.fetch_react(bad), invalid);
+        let l3 = [bad, 1., 1.];
+        assert_eq!(l.load_residual_cql(0, 3, 0, &mut full, &l3, 1.), invalid);
+        let load = l.load_constraint_c(&f, body, 0, &mut qc, bad, false, 0.);
+        assert_eq!(load, invalid);
+    }
+    assert_eq!(l.fetch_react(big), invalid);
+    assert_eq!(
+        l.load_residual_cql(0, 3, 0, &mut full, &[big; 3], 2.),
+        invalid
+    );
+    for clamp in [f64::NAN, -0.1] {
+        let load = l.load_constraint_c(&f, body, 0, &mut qc, 1., true, clamp);
+        assert_eq!(load, invalid);
+    }
+    assert_eq!((&l, full, qc), (&before, [1.; 9], [1.; 3]));
     // Before LoadConstraintJacobians the residual takes nothing.
     let fresh = FieldFrameLink::new(&f, 0, body, None).unwrap();
     let mut r = [0.; 9];

@@ -5,6 +5,7 @@
 
 use chrono_rs::chrono_serialization::archive_in::{ArchiveIn, MAX_DOCUMENT};
 use chrono_rs::chrono_serialization::ascii::ArchiveOutAscii;
+use chrono_rs::chrono_serialization::binary::LongWidth;
 use chrono_rs::chrono_serialization::model::*;
 use chrono_rs::chrono_serialization::model_json::archive_from_value;
 use chrono_rs::json::Value as Json;
@@ -12,6 +13,7 @@ use std::collections::HashMap;
 
 const CSV: &str = include_str!("archive-in.csv");
 const XML: &str = include_str!("archive-in-xml.csv");
+const BINARY: &str = include_str!("archive-in-binary.csv");
 const MODEL: &str = include_str!("archive-in.json");
 
 /// The cases of the reference, in order.
@@ -157,13 +159,14 @@ fn setup(c: &Case) -> (Archive, usize, ArchiveIn) {
 fn setup_reader(c: &Case, mut reader: ArchiveIn) -> (Archive, usize, ArchiveIn) {
     let j = Json::parse(MODEL).unwrap();
     let (archive, root) = archive_from_value(&j).unwrap();
-    reader.templates = j
+    let templates: Vec<usize> = j
         .get("templates")
         .and_then(Json::as_array)
         .unwrap()
         .iter()
         .map(|t| t.as_i64().unwrap() as usize)
         .collect();
+    reader.set_templates(&archive, &templates).unwrap();
     let tried = reader.try_tolerate_missing_tokens(c.tolerate);
     assert_eq!(tried, c.tolerate);
     reader.use_versions = c.versions;
@@ -200,6 +203,97 @@ fn documents_read_as_the_compiled_charchivein_xml_reads_them() {
     assert_eq!(all.len(), 552);
     let counts = compare(&all, ArchiveIn::xml, ArchiveIn::read_xml);
     assert_eq!(counts, (290, 262));
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .map(|k| u8::from_str_radix(&text[2 * k..2 * k + 2], 16).unwrap())
+        .collect()
+}
+
+fn read_hex(
+    reader: &mut ArchiveIn,
+    archive: &mut Archive,
+    value: &mut NameValue,
+    doc: &str,
+) -> Result<bool, String> {
+    let bytes = unhex(doc);
+    let used = reader.read_binary(archive, value, &bytes, LongWidth::Lp64)?;
+    // Only the case "trailing" has bytes after the value.
+    assert!(used == bytes.len() || bytes[used..] == *b"tail");
+    Ok(true)
+}
+
+/// ChArchiveInBinary: the pointer tags, the IDs and the messages of the refusals. The
+/// damaged streams, which the compiled reader takes, runs out of memory on or crashes
+/// on, are refused with the model unchanged.
+#[test]
+fn streams_read_as_the_compiled_charchivein_binary_reads_them() {
+    let (outcomes, rows): (Vec<&str>, Vec<&str>) =
+        BINARY.lines().partition(|l| l.starts_with("damaged,"));
+    let outcomes: HashMap<&str, &str> = outcomes
+        .iter()
+        .map(|l| l[8..].split_once(',').unwrap())
+        .collect();
+    let (damaged, sound): (Vec<Case>, Vec<Case>) = parse(&rows.join("\n"))
+        .into_iter()
+        .partition(|c| outcomes.contains_key(c.name.as_str()));
+    let counts = compare(&sound, ArchiveIn::binary, read_hex);
+    assert_eq!(counts, (10, 4));
+    // Case, what the compiled reader does, and the message here.
+    let messages = [
+        ("ends-in-number", "taken", "Invalid number after 'f'"),
+        ("ends-in-size", "std::bad_alloc", "Invalid string after 's'"),
+        (
+            "tag-unknown",
+            "signal 11",
+            "Invalid pointer tag after 'nul'",
+        ),
+        ("bool-two", "taken", "Invalid true/false flag after 'b'"),
+        (
+            "string-huge",
+            "basic_string::_M_replace_aux",
+            "Invalid string after 's'",
+        ),
+        (
+            "class-derived",
+            "std::bad_alloc",
+            "Invalid string after 's'",
+        ),
+        (
+            "class-unknown",
+            "std::bad_alloc",
+            "Invalid string after 's'",
+        ),
+    ];
+    assert_eq!(damaged.len(), messages.len());
+    for (c, (name, outcome, message)) in damaged.iter().zip(messages) {
+        assert_eq!((c.name.as_str(), outcomes[name]), (name, outcome));
+        let (mut archive, root, mut reader) = setup_reader(c, ArchiveIn::binary());
+        let mut value = NameValue::new("root", Value::Object(root));
+        let result = read_hex(&mut reader, &mut archive, &mut value, &c.doc);
+        assert_eq!(result, Err(message.into()), "{name}");
+        assert_eq!(archive, setup(c).0, "{name}");
+    }
+    // Every shorter stream is refused, and the largest stream is 1 MiB.
+    let base = unhex(&sound[0].doc);
+    for n in 0..base.len() {
+        let (mut archive, root, mut reader) = setup_reader(&sound[0], ArchiveIn::binary());
+        let mut value = NameValue::new("root", Value::Object(root));
+        let long = LongWidth::Lp64;
+        assert!(reader
+            .read_binary(&mut archive, &mut value, &base[..n], long)
+            .is_err());
+    }
+    let mut padded = base.clone();
+    for (n, ok) in [(MAX_DOCUMENT, true), (MAX_DOCUMENT + 1, false)] {
+        padded.resize(n, 0);
+        let (mut archive, root, mut reader) = setup_reader(&sound[0], ArchiveIn::binary());
+        let mut value = NameValue::new("root", Value::Object(root));
+        let read = reader.read_binary(&mut archive, &mut value, &padded, LongWidth::Lp64);
+        assert_eq!(read.is_ok(), ok);
+        assert!(!ok || read == Ok(base.len()));
+    }
 }
 
 type Read = fn(&mut ArchiveIn, &mut Archive, &mut NameValue, &str) -> Result<bool, String>;
@@ -409,9 +503,48 @@ fn reader_state_maps_and_limits() {
         reader.read_json(&mut archive, &mut value, &long),
         Err("the document is over 1 MiB".into())
     );
-    reader.templates.push(archive.objects.len());
+    let mut larger = archive.clone();
+    let last = larger.add(archive.objects[0].clone());
+    assert!(reader.set_templates(&archive, &[last]).is_err());
+    reader.set_templates(&larger, &[last]).unwrap();
     assert!(reader.read(&mut archive, &mut value, &level).is_err());
     assert_eq!(archive, before);
+
+    // The deepest object is at the depth of the model: a chain of pointers, whose stream
+    // has no other limit.
+    let chain = |links: usize| {
+        let mut archive = Archive::default();
+        let next = NameValue::new("n", Value::Shared(Pointer::null("1M")));
+        let class = archive.add(ClassObject::new("1M", vec![next]));
+        archive.objects[class].registered = Some("M".into());
+        let number = |n: usize| (n as u64).to_le_bytes();
+        let text = |bytes: &mut Vec<u8>, t: &str| {
+            bytes.extend(number(t.len()));
+            bytes.extend(t.as_bytes());
+        };
+        let mut stream = Vec::new();
+        for id in 1..=links {
+            text(&mut stream, "typ");
+            text(&mut stream, "M");
+            text(&mut stream, "oID");
+            stream.extend(number(id));
+        }
+        text(&mut stream, "rID");
+        stream.extend(number(0));
+        let mut reader = ArchiveIn::binary();
+        reader.set_templates(&archive, &[class]).unwrap();
+        let mut value = NameValue::new("p", Value::Shared(Pointer::null("1M")));
+        let before = archive.clone();
+        let result = reader.read_binary(&mut archive, &mut value, &stream, LongWidth::Lp64);
+        assert_eq!(archive == before, result.is_err());
+        result.map(|used| assert_eq!(used, stream.len()))
+    };
+    let deepest = (1..100).take_while(|links| chain(*links).is_ok()).count();
+    assert_eq!(deepest, MAX_DEPTH);
+    assert_eq!(
+        chain(MAX_DEPTH + 1),
+        Err("the archive nests too deep".into())
+    );
 
     // Nesting beyond the depth of the model and a container with no item to read into.
     let mut deep = Archive::default();

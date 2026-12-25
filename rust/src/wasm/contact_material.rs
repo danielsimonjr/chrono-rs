@@ -6,7 +6,7 @@ use crate::physics::contact_material::{
     ContactMaterialNsc, ContactMaterialSmc, ContactMethod, SurfaceFriction,
 };
 
-fn method(code: u32) -> Option<ContactMethod> {
+pub(super) fn method(code: u32) -> Option<ContactMethod> {
     match code {
         0 => Some(ContactMethod::Nsc),
         1 => Some(ContactMethod::Smc),
@@ -32,7 +32,7 @@ fn friction(v: &[f32]) -> SurfaceFriction {
     }
 }
 
-fn nsc(values: &[f64]) -> Option<ContactMaterialNsc> {
+pub(super) fn nsc(values: &[f64]) -> Option<ContactMaterialNsc> {
     let v = floats::<11>(values)?;
     Some(ContactMaterialNsc {
         friction: friction(&v),
@@ -45,7 +45,7 @@ fn nsc(values: &[f64]) -> Option<ContactMaterialNsc> {
     })
 }
 
-fn smc(values: &[f64]) -> Option<ContactMaterialSmc> {
+pub(super) fn smc(values: &[f64]) -> Option<ContactMaterialSmc> {
     let v = floats::<14>(values)?;
     Some(ContactMaterialSmc {
         friction: friction(&v),
@@ -71,7 +71,7 @@ fn friction_values(f: &SurfaceFriction) -> [f32; 5] {
     ]
 }
 
-fn material_values(material: &ContactMaterial) -> Vec<f32> {
+pub(super) fn material_values(material: &ContactMaterial) -> Vec<f32> {
     match material {
         ContactMaterial::Nsc(m) => {
             let mut out = friction_values(&m.friction).to_vec();

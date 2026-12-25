@@ -291,6 +291,32 @@ fn strain_matrix(dndx: &[[f64; 3]], f: &Matrix3) -> Vec<[f64; 6]> {
     b
 }
 
+/// ChFEModelThermoDeformation::ComputeB: the 9 × 4n matrix that maps the
+/// variations of [x, y, z, T] of n nodes to those of the Green-Lagrange
+/// strain (xx, yy, zz, yz, xz, xy, engineering shear) and of ∇T, from the
+/// shape gradients dN/dX (1/m) and the deformation gradient F. One entry per
+/// column, node by node; None for nonfinite input.
+pub fn thermo_strain_matrix(dndx: &[[f64; 3]], f: &Matrix3) -> Option<Vec<[f64; 9]>> {
+    let finite = dndx.iter().chain(f).flatten().all(|v| v.is_finite());
+    let strain = strain_matrix(dndx, f);
+    let b: Vec<[f64; 9]> = strain
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(dndx)
+        .flat_map(|(columns, g)| {
+            std::array::from_fn::<_, 4, _>(|c| {
+                std::array::from_fn(|r| match (c, r) {
+                    (0..3, 0..6) => columns[c][r],
+                    (3, 6..) => g[r - 6],
+                    _ => 0.,
+                })
+            })
+        })
+        .collect();
+    (finite && b.iter().flatten().all(|v| v.is_finite())).then_some(b)
+}
+
 struct State<'a> {
     element: &'a FieldElement,
     material: &'a StressMaterial,

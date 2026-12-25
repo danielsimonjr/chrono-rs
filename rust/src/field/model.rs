@@ -36,6 +36,7 @@ use super::deformation::{
 use super::fe_model::FieldModel;
 use super::node_field::{free_offsets, FieldData, FieldKind};
 use super::stress::{self, StressMaterial};
+use super::visual::AuxiliaryData;
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
 use crate::math::Vec3;
@@ -487,8 +488,7 @@ impl DeformationModel {
         if !self.compiled_quirks && !self.committed.is_empty() {
             self.record_residual()?;
         }
-        self.committed.clone_from(&self.trial);
-        Ok(())
+        Ok(self.material.end_step(&mut self.committed, &self.trial)?)
     }
 
     // Offsets of the free nodes in the system vector.
@@ -926,6 +926,22 @@ impl FieldModel for DeformationModel {
             }
             _ => false,
         }
+    }
+    fn node_reference(&self, node: usize) -> Option<Vec3> {
+        self.reference.get(node).copied()
+    }
+    fn quadrature_order(&self, id: usize) -> Option<usize> {
+        let e = self.elements.get(id).filter(|e| !e.removed)?;
+        Some(e.order.unwrap_or(e.shape.default_order()))
+    }
+    /// ChFieldDataAuxiliaryDeformation.
+    fn auxiliary_data(&self, id: usize) -> Result<Vec<AuxiliaryData>, Error> {
+        let all = self.point_tensors(id).transpose()?.unwrap_or_default();
+        let one = |t| AuxiliaryData {
+            tensors: Some(t),
+            heat_flux: None,
+        };
+        Ok(all.into_iter().map(one).collect())
     }
     fn model_nodes(&self) -> usize {
         self.reference.len()

@@ -1547,6 +1547,12 @@ thread_local! {
     static CASTS: RefCell<crate::chrono_archive::CastingMap> = RefCell::new(Default::default());
 }
 
+fn cast(
+    convert: impl FnOnce(&crate::chrono_archive::CastingMap) -> Result<(), ()>,
+) -> Option<String> {
+    CASTS.with_borrow(convert).ok().map(|()| String::from("1"))
+}
+
 /// Registry-level upcasts use tag names, never addresses from the guest.
 #[no_mangle]
 pub extern "C" fn archive_cast(op: u32) -> usize {
@@ -1572,6 +1578,20 @@ pub extern "C" fn archive_cast(op: u32) -> usize {
             2 => CASTS
                 .with_borrow(|map| map.path(from, to))
                 .map(|path| path.join("\n")),
+            // Convert by the pointer type of `from` (3), of `to` (4) or of both (5).
+            3 => cast(|map| map.convert_from_type(from, to, ())),
+            4 => cast(|map| map.convert_to_type(from, to, ())),
+            5 => cast(|map| map.convert_types(from, to, ())),
+            // Register: from, its pointer type, to, its pointer type.
+            6 => {
+                let [from_type, to, to_type]: [&str; 3] =
+                    to.split('\0').collect::<Vec<_>>().try_into().ok()?;
+                CASTS
+                    .with_borrow_mut(|map| map.register_types(from, from_type, to, to_type))
+                    .map(|()| String::from("1"))
+            }
+            // The tag of the pointer type `from`.
+            7 if to.is_empty() => CASTS.with_borrow(|map| map.class_name(from).map(str::to_owned)),
             _ => None,
         }
     });

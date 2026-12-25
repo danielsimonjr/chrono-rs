@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChMaterial3DThermalNonlinear	36	rust/src/field/heat.rs ThermalMaterial::nonlinear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Material 2 with ChFunctionInterp curves.
 ChMaterial3DThermalNonlinear()	39	rust/src/field/heat.rs ThermalMaterial::default	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Constant 1 and 1000.
-~ChMaterial3DThermalNonlinear()	45	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
+~ChMaterial3DThermalNonlinear()	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetThermalConductivity(std::shared_ptr<ChFunction> mk)	51	rust/src/field/heat.rs ThermalMaterial::nonlinear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Interpolated knots only; other ChFunction types are not accepted.
 SetThermalConductivity(double mk)	55	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Constant.
 GetThermalConductivity()	61	rust/src/field/heat.rs ThermalMaterial::conductivity	createFieldHeat material.properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — The function evaluated at T, below, between and above the knots.

@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChMaterial3DThermalLinear	33	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Materials 1 and 3.
 ChMaterial3DThermalLinear()	36	rust/src/field/heat.rs ThermalMaterial::default	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k = 1, c = 1000, ρ = 1000.
-~ChMaterial3DThermalLinear()	38	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
+~ChMaterial3DThermalLinear()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetThermalConductivity(double mk)	44	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k ≤ 0 rejected (rust/src/field/heat/tests.rs).
 GetThermalConductivity()	52	rust/src/field/heat.rs ThermalMaterial::conductivity	createFieldHeat material.properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Default 1 W/(m K) and 2.5.
 SetSpecificHeatCapacity(double mc)	56	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — c.

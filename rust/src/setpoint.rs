@@ -22,6 +22,11 @@ pub struct Setpoint {
 }
 
 impl Setpoint {
+    /// The value and derivatives that every sample returns: `Y`, `Y_dx` and `Y_dxdx`.
+    pub fn held(&self) -> [f64; 3] {
+        self.held
+    }
+
     /// Set the value. On repeated or decreasing x, retain the derivatives
     /// but use this call as the reference for the next increasing sample.
     pub fn set(&mut self, value: f64, x: f64) -> bool {
@@ -111,6 +116,12 @@ pub type RotationSetpoint = MotionSetpoint<Quat>;
 impl<T: Copy + Default> MotionSetpoint<T> {
     pub fn mode(&self) -> SetpointMode {
         self.mode
+    }
+
+    /// The stored value, velocity and acceleration: `P`, `P_ds` and `P_dsds`, or `Q`, `W`
+    /// and `A`.
+    pub fn stored(&self) -> (T, Vec3, Vec3) {
+        (self.value, self.velocity, self.acceleration)
     }
 
     /// Reset motion and history at s, preserving the current mode.

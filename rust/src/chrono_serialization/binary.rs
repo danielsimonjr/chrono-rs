@@ -119,6 +119,16 @@ impl BinaryWriter {
         self.put(text.as_bytes())
     }
 
+    /// Bytes written so far.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// True when nothing has been written.
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
     pub fn finish(self) -> Vec<u8> {
         self.bytes
     }
@@ -140,6 +150,11 @@ impl<'a> BinaryReader<'a> {
         let (head, tail) = self.rest.split_at_checked(N)?;
         self.rest = tail;
         head.try_into().ok()
+    }
+
+    /// Bytes left to read.
+    pub fn remaining(&self) -> usize {
+        self.rest.len()
     }
 
     /// True when every byte has been read.
