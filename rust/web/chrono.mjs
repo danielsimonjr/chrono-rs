@@ -31608,7 +31608,8 @@ function motionLaws({ position, angles, sequence = "cardan-xyz", ...rest }) {
 // respect to frame 2 that it holds, of "x", "y", "z", "rx", "ry" and "rz" (all by default). With `revolute: true` a
 // ChLinkMateRevolute, free only about Z. With `motion` { position, angles, sequence } a ChLinkMotionImposed: three laws
 // (constant, ramp or sine modulations) for the position in the axes of frame 2 and three for the angles, in the order "euler-zxz",
-// "cardan-zxy", "cardan-zyx" or "cardan-xyz" (default).
+// "cardan-zxy", "cardan-zyx" or "cardan-xyz" (default). With `flipped: true` the Z axes point in opposite directions; the
+// compiled class loses the choice in `initialize`.
 export async function createLinkMate(source, options = {}) {
     const { constrain, revolute = false, motion, flipped = false, tangentStiffness = false, compiledQuirks = false } = options;
     check([revolute, flipped, tangentStiffness, compiledQuirks].every(f => typeof f === "boolean"));
@@ -32497,7 +32498,8 @@ async function lawObject(source, law, extra, options, setters) {
 const rotationZ = ([w, x, y, z]) => [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
 
 // ChLinkLockPulley: two pulleys with an open belt, whose length the joint holds. With setCompiledQuirks(true) the
-// imposed length is lost, as in the compiled class. Options: radius1, radius2 (m), phase (rad), enforcePhase.
+// imposed length is lost and a phase error below -PI is corrected the long way, as in the compiled class. Options:
+// radius1, radius2 (m), phase (rad), enforcePhase.
 export async function createLinkLockPulley(source, options = {}) {
     return lawObject(source, 0, ({ read, number, flag, shafts }) => ({
         setRadius1(radius) { number(0, radius); },
@@ -32524,7 +32526,7 @@ export async function createLinkLockPulley(source, options = {}) {
 }
 
 // ChLinkLockGear: two gears whose teeth are a constraint, or a spring and damper along the tooth normal. Options: ratio,
-// pressureAngle, pitchAngle, phase (rad), epicyclic, enforcePhase.
+// pressureAngle, pitchAngle, phase (rad), epicyclic, enforcePhase. The compiled quirk of the phase is that of the pulley.
 export async function createLinkLockGear(source, options = {}) {
     return lawObject(source, 1, ({ wasm, read, number, flag, shafts }) => ({
         // The ratio, or the tooth counts (or radii) of gear 1 and gear 2.
@@ -32603,7 +32605,7 @@ export async function createLinkLockClearance(source, options = {}) {
 
 // ChLinkLockBrake: a dry friction torque about Z of marker 2 (mode "rotation") or force along X ("translateX"). With a
 // sticking coefficient above one the brake holds at zero speed until the reaction exceeds the coefficient times the
-// torque; with setCompiledQuirks(true) it never holds, as compiled. Options: torque, stickingCoeff, mode.
+// torque; with setCompiledQuirks(true) it never holds and pushes along its axis at rest, as compiled. Options: torque, stickingCoeff, mode.
 export async function createLinkLockBrake(source, options = {}) {
     const MODES = ["rotation", "translateX"];
     return lawObject(source, 3, ({ read, number }) => ({
