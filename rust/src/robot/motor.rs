@@ -42,12 +42,26 @@ impl AngleDrive {
     /// the rate `rate` in rad/s, at the simulation time `time`. `None` for a value
     /// that is not finite.
     pub fn command(&self, held: f64, rate: f64, time: f64) -> Option<Drive> {
-        let turns = (held / TAU).round();
-        let mut drive = self.0[usize::from(turns.rem_euclid(2.) == 1.)];
+        let (mut drive, held) = self.reduced(held);
         // The motor turns frame 1 back by the setpoint about Z, so the turn of body 2
         // relative to body 1 is the negated setpoint.
-        let state = held_setpoint(turns * TAU - held, -rate, time);
+        let state = held_setpoint(held, -rate, time);
         drive.set_setpoint(state).then_some(drive)
+    }
+
+    /// Scalar part of the residual quaternion of the motor at the poses of `bodies`, for the
+    /// setpoint `held` in rad.
+    pub fn residual_scalar(&self, held: f64, bodies: &[Body]) -> Option<f64> {
+        let (drive, held) = self.reduced(held);
+        drive.residual_scalar(held, bodies)
+    }
+
+    /// The drive that covers the turn of the setpoint `held`, and the turn of body 2 relative
+    /// to body 1 that it holds.
+    fn reduced(&self, held: f64) -> (Drive, f64) {
+        let turns = (held / TAU).round();
+        let odd = usize::from(turns.rem_euclid(2.) == 1.);
+        (self.0[odd], turns * TAU - held)
     }
 }
 

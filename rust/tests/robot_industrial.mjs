@@ -21,10 +21,9 @@ const frame = v => ({ position: v.slice(0, 3), rotation: v.slice(3, 7) });
 const gap = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 const distance = (a, b) => Math.max(gap(a.position, b.position), Math.min(gap(a.rotation, b.rotation), gap(a.rotation, b.rotation.map(v => -v))));
 
-// The angle error of the drive after a step in which a joint turns by `turn` rad: see robot_industrial.rs.
-const drift = turn => turn ** 5 / 8;
-const angle = drift(15 / 256);
-const bounds = [angle, 256 * angle, 2 * 256 ** 2 * angle, 20 * 256 ** 2 * angle, angle];
+// The bounds of robot_industrial.rs, from the tolerance of the joint solver over 90 steps.
+const rate = 1e-9, angle = 90 * 1e-10 / 256;
+const bounds = [angle, rate, 2 * 256 * rate, 20 * 256 * rate, angle];
 const worst = [0, 0, 0, 0, 0];
 let samples = 0;
 
@@ -123,6 +122,7 @@ for (const run of [3, 5]) {
     robot.add1dShapes();
     robot.add3dShapes(0.05);
     assert.deepEqual(robot.visualShapes(), []);
+    robot.setCompiledQuirks(true);
     drive(robot, run);
 }
 {
@@ -136,8 +136,9 @@ for (const run of [3, 5]) {
     drive(robot, 4);
 }
 {
-    const robot = await createIndustrialRobot(module, { lengths: LENGTHS });
+    const robot = await createIndustrialRobot(module, { lengths: LENGTHS, compiledQuirks: true });
     drive(robot, 6);
+    robot.setCompiledQuirks(false);
     robot.setBaseFrame(base);
     layout(robot, 6, bounds[4]);
     assert.ok(distance(robot.state().baseFrame, base) === 0);
@@ -153,7 +154,12 @@ for (const run of [10, 11, 12, 13, 14, 15]) {
     const start = async compiledQuirks => {
         const robot = await createIndustrialRobot(module, { lengths: LENGTHS, base, bodies: run === 13 ? [load] : [], compiledQuirks });
         if (run === 13) robot.attachBody(0, robot.getEndEffector(), robot.getMarkerTCP());
-        if (run === 15) drive(robot, run);
+        if (run === 15) {
+            // The efforts of the table are the compiled ones.
+            robot.setCompiledQuirks(true);
+            drive(robot, run);
+            robot.setCompiledQuirks(compiledQuirks);
+        }
         return robot;
     };
     const robot = await start(true);
@@ -188,7 +194,7 @@ let wrapped = 0;
         robot.setCompiledQuirks(true);
         wrapped = Math.max(wrapped, gap(angles, row.slice(2, 8)), gap(robot.getMotorsPos(true), row.slice(8)));
         robot.setCompiledQuirks(false);
-        assert.ok(wrapped < drift(0.1), `step ${i}: ${wrapped}`);
+        assert.ok(wrapped < angle, `step ${i}: ${wrapped}`);
     }
     assert.equal(expected.length, 10);
 }

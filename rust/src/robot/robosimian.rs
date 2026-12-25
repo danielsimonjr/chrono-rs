@@ -32,10 +32,8 @@
 //! takes its position residual from the last `Update`, after the previous
 //! step, so it holds the previous setpoint while the rate is the backward
 //! difference of the current one; the port feeds the drive that pair. With
-//! the driving tables the replay holds to 1e-11 except near the fastest
-//! swing of the pose phase (steps 110 to 140), where the chassis velocity
-//! differs by up to 7.0e-10 through a second-order term that is not
-//! isolated. Contacts act after [`RoboSimian::add_floor`]; the `parts` module
+//! the driving tables the replay holds to 1e-11 as well, and to 2.6e-11 near
+//! the fastest swing of the pose phase and where the hold ends. Contacts act after [`RoboSimian::add_floor`]; the `parts` module
 //! gives the shapes, the collision filters and the contact settings.
 //!
 //! The C++ `RoboSimian::GetMass` dereferences the sled body without a check,
@@ -458,10 +456,10 @@ pub struct RoboSimian {
     applied: [[f64; 8]; 4],
     // Elasticity of the parts under smooth contacts.
     elasticity: HertzMaterial,
-    // Friction of the floor, infinite without one.
-    floor_friction: f64,
     // Sled and wheel friction of `SetFrictionCoefficients`.
     friction: (f32, f32),
+    // Friction of the floor, infinite without one.
+    floor_friction: f64,
     // Body 1 (the parent) and body 2 (the child) of each motor, the joint
     // frame on each in the center-of-mass frames of the bodies, and the
     // multi-turn motor angle `mrot` of `ChLinkMotorRotation` after the last step.
@@ -693,9 +691,9 @@ impl RoboSimian {
             assembled,
             stepped: false,
             applied: [[0.; 8]; 4],
-            floor_friction: f64::INFINITY,
             elasticity: parts::ELASTICITY,
             friction: (0.8, 0.8),
+            floor_friction: f64::INFINITY,
             motor_gauges,
             setpoints: [[Setpoint::default(); 8]; 4],
             wheel_angles: [0.; 4],

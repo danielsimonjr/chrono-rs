@@ -405,13 +405,11 @@ fn free_robot_in_the_air_matches_the_converged_cpp_motion() {
     let still = free_flight(6., false, |_| STEP_TOLERANCE);
     // With the driving tables the limbs swing to the first pose: the logistic rate of the Pose
     // phase peaks at half its 0.25 s, step 125, and the rates jump at the change from Hold to
-    // Start at 0.3 s, step 301. There the chassis velocity differs by up to 7.0e-10 (step 123)
-    // and 2.6e-11. Neither solve explains it: the C++ direct solve gives the same difference,
-    // and a Rust stop at 1e-12 changes it by less than 1e-12. It is a second-order term of the
-    // motor rows that is not isolated. Every other step, the wheels turning in Start and Cycle
-    // included, holds to the step tolerance. A ChLinkLockLock weld without the -omega_B x C
-    // term of its translation rows gives 5.1e-7; a wrong wheel speed sign gives 2.8e-4.
-    const SWING_TOLERANCE: f64 = 1e-9;
+    // Start at 0.3 s, step 301. There the chassis velocity differs by up to 2.6e-11, within the
+    // stops of the two solves. Every other step, the wheels turning in Start and Cycle included,
+    // holds to the step tolerance. A ChLinkLockLock weld without the -omega_B x C term of its
+    // translation rows gives 5.1e-7; a wrong wheel speed sign gives 2.8e-4.
+    const SWING_TOLERANCE: f64 = 5e-11;
     let fastest = |step: usize| (100..160).contains(&step) || step == 301;
     let driven = free_flight(4., true, |step| {
         if fastest(step) {

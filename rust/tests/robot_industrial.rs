@@ -84,29 +84,15 @@ fn command(t: f64, n: usize) -> Vec<f64> {
     (0..n).map(value).collect()
 }
 
-/// Largest angle error in rad after a step in which a joint turns by `turn` rad.
-///
-/// Every row, pose and rate agrees to 1e-13 when the motor row holds the tilt of the hinge. `Drive` takes the axis of one
-/// body and the scalar part of the turn alone, which is right to first order in that tilt. A linearized step leaves a tilt of
-/// at most turn^2 / 2, half of it enters the scalar part 1 - tilt^2 / 8 and the axis, so the error of the turn is below
-/// turn * (turn^2 / 2)^2 / 2.
-fn drift(turn: f64) -> f64 {
-    turn.powi(5) / 8.
-}
-
-/// Bounds of angle, rate, acceleration, effort and pose for joints up to 15 rad/s at 1/256 s, declared from [`drift`]: the
-/// rate has the error over the step, the acceleration that of two rates over the step, the effort that times 10 kg m^2, the
-/// inertia of the arm about its base.
-fn bounds() -> [f64; 5] {
-    let angle = drift(15. / 256.);
-    [
-        angle,
-        256. * angle,
-        2. * 256. * 256. * angle,
-        20. * 256. * 256. * angle,
-        angle,
-    ]
-}
+/// Longest run of the table, in steps of 1/256 s.
+const STEPS: f64 = 90.;
+/// Bounds of angle, rate, acceleration, effort and pose. The rows are those of the C++, and the C++ solves them directly,
+/// so the errors are those of the joint solver here, which stops at 1e-10 m/s for a row. The rate takes ten of them, one
+/// for each part of the arm that adds up at the wrist, the angle adds one for each step, the acceleration is the
+/// difference of two rates over the step, and the effort has the inertia of the arm, below 10 kg m^2.
+const RATE: f64 = 1e-9;
+const ANGLE: f64 = STEPS * 1e-10 / 256.;
+const BOUNDS: [f64; 5] = [ANGLE, RATE, 2. * 256. * RATE, 20. * 256. * RATE, ANGLE];
 
 #[derive(Default)]
 struct Worst([f64; 5]);
@@ -141,7 +127,7 @@ impl Worst {
     fn error(&mut self, group: usize, error: f64, row: &[f64]) {
         self.0[group] = self.0[group].max(error);
         assert!(
-            error <= bounds()[group],
+            error <= BOUNDS[group],
             "run {} step {} group {group}: {error:e}",
             row[1],
             row[2]
@@ -198,7 +184,7 @@ fn layout(robot: &IndustrialRobot, run: f64) {
     let bound = if robot.system().time() == 0. {
         1e-11
     } else {
-        bounds()[4]
+        BOUNDS[4]
     };
     let expected = rows(2., run);
     assert_eq!(expected.len(), robot.bodies().len());
@@ -324,6 +310,7 @@ fn cad_robots_match_the_compiled_ones() {
         robot.add_1d_shapes(Color::BLACK);
         assert!(robot.add_3d_shapes(0.05, Color::BLACK));
         assert!(robot.visual_shapes().is_empty());
+        assert!(robot.set_compiled_quirks(true));
         drive(&mut robot, run, None, &mut worst);
     }
     let up = Quat::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0., 0.);
@@ -347,7 +334,9 @@ fn cad_robots_match_the_compiled_ones() {
 fn base_frame_moves_the_robot() {
     let mut worst = Worst::default();
     let mut robot = IndustrialRobot::six_axis(system(), LENGTHS, Frame::IDENTITY).unwrap();
+    assert!(robot.set_compiled_quirks(true));
     drive(&mut robot, 6., None, &mut worst);
+    assert!(robot.set_compiled_quirks(false));
     let mut placed = robot.clone();
     robot.set_base_frame(base()).unwrap();
     layout(&robot, 6.);
@@ -383,7 +372,9 @@ fn pose_of_the_tool_matches_the_compiled_assembly() {
                 .unwrap();
         }
         if run == 15. {
+            assert!(robot.set_compiled_quirks(true));
             drive(&mut robot, run, None, &mut worst);
+            assert!(robot.set_compiled_quirks(false));
         }
         let row = &rows(1., run)[0];
         let mut exact = robot.clone();
@@ -458,7 +449,7 @@ fn wrapped_angles_match_the_compiled_remainder() {
             largest = largest.max((compiled[j] - row[8 + j]).abs());
             assert!(wrapped[j].abs() <= PI && (wrapped[j].sin() - angles[j].sin()).abs() < 1e-14);
         }
-        assert!(largest < drift(0.1), "step {i}: {largest:e}");
+        assert!(largest < ANGLE, "step {i}: {largest:e}");
     }
     assert_eq!(samples.len(), 10);
     println!("robot-industrial wrapped angles: 10 samples, largest error {largest:e}");

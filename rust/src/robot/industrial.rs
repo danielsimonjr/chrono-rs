@@ -1059,14 +1059,12 @@ impl IndustrialRobot {
             if !self.disabled {
                 // The compiled torque has the scalar part of the residual quaternion after
                 // the step in place of the one that the row was solved with.
-                let scalar = |angle: f64, held: Option<f64>| {
-                    held.map_or(1., |held| (0.5 * (angle - held)).cos())
-                };
-                let ratio = if motor.gauge.travel {
-                    1.
-                } else {
-                    let solved = motor.held.or(next);
-                    scalar(angle, next) / scalar(motor.gauge.angle, solved)
+                let ratio = match (&motor.drive, motor.held.or(next), next) {
+                    (MotorDrive::Angle(drive), Some(solved), Some(next)) => drive
+                        .residual_scalar(next, system.bodies())
+                        .zip(drive.residual_scalar(solved, self.system.bodies()))
+                        .map_or(1., |(after, before)| after / before),
+                    _ => 1.,
                 };
                 motor.compiled_force = motor.force * ratio;
             }
