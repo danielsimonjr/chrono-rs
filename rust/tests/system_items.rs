@@ -7,8 +7,8 @@ use chrono_rs::{
     multicore_contact::contacts::AddContactCallback,
     physics::{
         contact_material::{ContactMaterial, ContactMaterialNsc, ContactMethod},
-        Body, Composite, Error, ExternalOde, Force, Hit, Item, LinearOde, Marker, NewItem, System,
-        MAX_BATCH, MAX_COLLISION_CALLBACKS,
+        Body, Composite, EndOfStepCallback, Error, ExternalOde, Force, Hit, Item, LinearOde,
+        Marker, NewItem, System, MAX_BATCH, MAX_COLLISION_CALLBACKS,
     },
     shaft::Shaft,
     timestepper::{ExplicitMethod, ExplicitStepper},
@@ -457,4 +457,36 @@ fn collision_callbacks_keep_the_added_contacts() {
     assert!(plain.add_contact(hit(0.), None) && plain.add_contact(hit(0.25), None));
     plain.step(DT).unwrap();
     assert_ne!(state(&plain), state(&added));
+}
+
+/// A callback of the end of a step that takes itself out runs once, and one that sets another hands over to it.
+#[test]
+fn an_end_of_step_callback_can_remove_itself() {
+    let mut w = System::new(Vec3::ZERO);
+    let (first, second) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let counts = || {
+        (
+            first.load(Ordering::Relaxed),
+            second.load(Ordering::Relaxed),
+        )
+    };
+    let count = first.clone();
+    let once: EndOfStepCallback = Arc::new(move |s: &mut System| {
+        count.fetch_add(1, Ordering::Relaxed);
+        s.set_end_of_step_callback(None);
+    });
+    w.set_end_of_step_callback(Some(once.clone()));
+    for _ in 0..3 {
+        w.step(DT).unwrap();
+    }
+    assert_eq!(counts(), (1, 0));
+    let count = second.clone();
+    w.set_end_of_step_callback(Some(Arc::new(move |s: &mut System| {
+        count.fetch_add(1, Ordering::Relaxed);
+        s.set_end_of_step_callback(Some(once.clone()));
+    })));
+    for _ in 0..3 {
+        w.step(DT).unwrap();
+    }
+    assert_eq!(counts(), (2, 1));
 }

@@ -51,6 +51,8 @@ pub(super) struct Registry {
     info: BTreeMap<Item, ObjectInfo>,
     batch: Vec<NewItem>,
     end_of_step: Option<EndOfStepCallback>,
+    /// Whether [System::set_end_of_step_callback] ran since the last callback started.
+    end_of_step_set: bool,
     collision: Vec<(u32, CustomCollisionCallback)>,
     next_callback: u32,
     /// Whether a step runs: the steps inside it, as those of the coupled solve with shafts, run no hooks.
@@ -66,6 +68,7 @@ impl Clone for Registry {
             info: info.collect(),
             batch: self.batch.clone(),
             end_of_step: self.end_of_step.clone(),
+            end_of_step_set: self.end_of_step_set,
             collision: self.collision.clone(),
             next_callback: self.next_callback,
             stepping: self.stepping,
@@ -384,6 +387,7 @@ impl System {
     /// Clones share it, and a checkpoint does not store it.
     pub fn set_end_of_step_callback(&mut self, callback: Option<EndOfStepCallback>) {
         self.items.end_of_step = callback;
+        self.items.end_of_step_set = true;
     }
 
     /// `ChSystem::RegisterCustomCollisionCallback`: call `callback` in each [Self::step] and [Self::compute_collisions], in
@@ -458,9 +462,12 @@ impl System {
         }
         self.items.updated = Some(self.update_counts());
         if let Some(callback) = self.items.end_of_step.take() {
+            self.items.end_of_step_set = false;
             callback(self);
-            // The callback can set another one.
-            self.items.end_of_step.get_or_insert(callback);
+            // The callback can set another one or none.
+            if !self.items.end_of_step_set {
+                self.items.end_of_step.get_or_insert(callback);
+            }
         }
         report
     }
