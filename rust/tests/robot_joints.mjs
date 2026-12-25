@@ -40,3 +40,20 @@ for (const invalid of [{}, { durations: [1] }, { durations: [0, 1] }, { duration
     { waypoints: [[0], [1, 2]] }, { waypoints: [[1], [Infinity]] }, { waypoints, law: "unknown" }]) {
     await assert.rejects(createJointTrajectory(source, { ...options, ...invalid }), RangeError);
 }
+
+// The largest motion takes less than 96 MiB over two calls and a sample; one more waypoint fails.
+{
+    const instance = await WebAssembly.instantiate(source, {}), wasm = instance.exports ?? instance;
+    const create = (count, width) => {
+        const at = wasm.mesh_values(count * width) >>> 0;
+        new Float64Array(wasm.memory.buffer, at, count * width).forEach((_, i, a) => { a[i] = i % 11; });
+        return wasm.joint_trajectory_create(1, count, width, 0);
+    };
+    for (const [count, width] of [[26666, 15], [400, 1000]]) {
+        assert.ok(create(count, width) > 0 && create(count, width) > 0 && wasm.joint_trajectory_sample(0.5) > 0);
+        assert.equal(create(count + 1, width), 0);
+    }
+    const size = wasm.memory.buffer.byteLength;
+    assert.ok(size < 96 * 2 ** 20, `${size} bytes`);
+    console.log(`robot-joints memory: ${(size / 2 ** 20).toFixed(1)} MiB`);
+}

@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-class CH_MODELS_API IndustrialRobot6dofCAD	30	missing — CAD import not ported	missing	missing — Requires CAD-imported bodies and markers.
-IndustrialRobot6dofCAD()	33	missing	missing	missing — No empty state; construction requires the full geometry.
-IndustrialRobot6dofCAD(ChSystem* sys, const ChFramed& base_frame = ChFramed(), unsigned int id = 0, const std::vector<std::string>& bodynames = {...})	36	missing	missing	missing — Searches bodies by name in a system; not ported.
-GetGround()	49	missing	missing	missing — Not ported.
-Add1dShapes(const ChColor& col = ChColor(0.0f, 0.0f, 0.0f)) override	53	missing	missing	missing — Visual shapes only; no numeric effect.
-Add3dShapes(double rad, const ChColor& col = ChColor(0.2f, 0.2f, 0.2f)) override	54	missing	missing	missing — Visual shapes only; no numeric effect.
+class CH_MODELS_API IndustrialRobot6dofCAD	30	rust/src/robot/industrial.rs IndustrialRobot::from_cad	createIndustrialRobot() with markers	rust/tests/robot_industrial.rs + rust/tests/robot_industrial.mjs — Bodies, markers and 60 compiled steps, with a base body and on the ground.
+IndustrialRobot6dofCAD()	33	rust/src/robot/industrial.rs IndustrialRobot::empty	createIndustrialRobot() without lengths	rust/tests/robot_industrial.rs + rust/tests/robot_industrial.mjs — default_constructor_makes_an_empty_robot.
+IndustrialRobot6dofCAD(ChSystem* sys, const ChFramed& base_frame = ChFramed(), unsigned int id = 0, const std::vector<std::string>& bodynames = {...})	36	rust/src/robot/industrial.rs IndustrialRobot::from_cad	createIndustrialRobot() with markers	rust/tests/robot_industrial.rs + rust/tests/robot_industrial.mjs — Default and own body names, id, base frame; missing bodies and markers rejected.
+GetGround()	49	rust/src/robot/industrial.rs IndustrialRobot::ground	getGround()	rust/tests/robot_industrial.rs + rust/tests/robot_industrial.mjs — Name robot7_ground; equal to the base without a base body.
+Add1dShapes(const ChColor& col = ChColor(0.0f, 0.0f, 0.0f)) override	53	rust/src/robot/industrial.rs IndustrialRobot::add_1d_shapes	add1dShapes()	rust/tests/robot_industrial.rs + rust/tests/robot_industrial.mjs — Adds nothing to a CAD robot.
+Add3dShapes(double rad, const ChColor& col = ChColor(0.2f, 0.2f, 0.2f)) override	54	rust/src/robot/industrial.rs IndustrialRobot::add_3d_shapes	add3dShapes()	rust/tests/robot_industrial.rs + rust/tests/robot_industrial.mjs — Adds nothing to a CAD robot.

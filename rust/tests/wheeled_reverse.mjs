@@ -1,13 +1,12 @@
 // The JSON HMMWV driven in reverse and forward again by car.setDriveMode (ChAutomaticTransmission::SetDriveMode)
 // through Wasm, against the compiled vehicle table of rust/tests/wheeled_reverse.rs (wheeled-reverse.csv), with the
-// same declared tolerances: the gear exactly on every row; x 0.02 m, y 3e-3 m, z 2e-4 m, speed 0.05 m/s, spindle
-// omegas 1 rad/s, motorshaft 0.5 rad/s, driveshaft 1 rad/s, output torque 60 N m. The driver reads the time as a sum of steps.
+// same tolerances (TOLERANCE) and the gear exactly on every row. The driver reads the time as a sum of steps.
 // Usage: node wheeled_reverse.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [0.02, 3e-3, 2e-4, 0.05, 1, 1, 1, 1, 0, 0.5, 1, 60];
+const TOLERANCE = [4e-3, 3e-4, 1.5e-4, 0.012, 0.2, 0.3, 0.05, 0.05, 0, 0.04, 0.25, 60];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -27,8 +26,12 @@ const { world } = system;
 world.setJointSolver("chrono-bb");
 world.setBbContactSettings({ maxIterations: 150 });
 world.setMaxPenetrationRecoverySpeed(0.6);
+// The compiled terms of the vehicle without contacts, as in wheeled_sync.mjs.
+world.setCompiledQuirks({ revoluteSphericalJacobian: true });
 world.resetWheelTerrain(0, Math.fround(0.9));
 const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+car.setBrakeLag(true);
+car.setPowertrainLag(true);
 for (const wheel of car.wheels) {
     world.fitTMeasy(wheel, tire);
     world.setTireForceLag(wheel, true);

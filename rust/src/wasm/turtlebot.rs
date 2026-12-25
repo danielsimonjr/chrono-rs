@@ -1,10 +1,16 @@
 //! `TurtleBot` exports. The input array holds the eight OBJ meshes separated by
 //! NUL bytes in the order of `robot::turtlebot::Meshes`. Part rows have 17
 //! values, link rows 10 and a state row 26.
-use super::geometry::{DATA, INPUT};
+use super::{
+    geometry::{DATA, INPUT},
+    robot_shapes::{contact_material, publish_pairs, publish_text},
+};
 use crate::{
     math::{Quat, Vec3},
-    robot::turtlebot::{Meshes, Turtlebot, Wheel},
+    robot::{
+        shapes::json_shapes,
+        turtlebot::{Meshes, Turtlebot, Wheel},
+    },
 };
 use std::cell::RefCell;
 
@@ -153,4 +159,60 @@ pub extern "C" fn turtlebot_step(dt: f64) -> usize {
             out.len()
         })
     })
+}
+
+fn with<T>(run: impl FnOnce(&mut Turtlebot) -> T) -> Option<T> {
+    ROBOT.with_borrow_mut(|state| state.as_mut().map(run))
+}
+
+/// Shapes of the parts as JSON text in the byte buffer: 0 visual, 1 collision. Returns its size.
+#[no_mangle]
+pub extern "C" fn turtlebot_text(what: u32) -> usize {
+    let shapes = with(|robot| match what {
+        0 => Some(robot.visual_shapes()),
+        1 => Some(robot.collision_shapes()),
+        _ => None,
+    });
+    publish_text(shapes.flatten().map(|s| json_shapes(&s)))
+}
+
+/// Family, family mask and collision flag of every part.
+#[no_mangle]
+pub extern "C" fn turtlebot_filters() -> usize {
+    let rows = with(|robot| {
+        (0..robot.body_count())
+            .filter_map(|i| robot.collision_filter(i))
+            .flat_map(|(family, mask, on)| {
+                [f64::from(family), f64::from(mask), f64::from(u8::from(on))]
+            })
+            .collect::<Vec<_>>()
+    });
+    let Some(rows) = rows else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        *out = rows;
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn turtlebot_enable_collision(part: usize, state: bool) -> bool {
+    with(|robot| robot.enable_collision(part, state)).unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn turtlebot_translate(part: usize, x: f64, y: f64, z: f64) -> bool {
+    with(|robot| robot.translate(part, Vec3::new(x, y, z))).unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn turtlebot_floor(height: f64, friction: f64, restitution: f64) -> bool {
+    with(|robot| robot.add_floor(height, contact_material(friction, restitution))).unwrap_or(false)
+}
+
+/// Contacts of each body pair, see `publish_pairs`. -1 without a robot or after a failure.
+#[no_mangle]
+pub extern "C" fn turtlebot_contacts() -> i32 {
+    publish_pairs(with(Turtlebot::contacts).flatten())
 }
