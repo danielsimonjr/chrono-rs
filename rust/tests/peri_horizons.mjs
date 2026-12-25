@@ -30,7 +30,7 @@ for (const run of [0, 1]) {
         nodes[rank[j]] = { position, horizon, volume: 0.1, mass: 1,
             velocity: [0.2 * Math.sin(1.3 * j), 0.1 * Math.cos(0.7 * j), -0.05 * j] };
     });
-    const sim = await createPeridynamicsComposite(wasm, { nodes, gravity: [0, -9.81, 0],
+    const sim = await createPeridynamicsComposite(wasm, { nodes, compiledHorizons: true, gravity: [0, -9.81, 0],
         parts: [{ linearElastic, nodes: [...nodes.keys()] }] });
     const creation = [];
     rank.forEach((r, j) => { creation[r] = j; });

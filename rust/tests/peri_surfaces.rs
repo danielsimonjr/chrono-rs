@@ -270,6 +270,9 @@ fn one_surface_for_all_matters_is_the_single_contact() {
     surfaced
         .set_surfaces(vec![surface(0., 0.75, 0., 0., 0.); 2], vec![1. / 16.; 4])
         .unwrap();
+    // GetContactMaterial: none before the matters have their own surfaces.
+    assert!(plain.surfaces().is_empty());
+    assert_eq!(surfaced.surfaces(), [surface(0., 0.75, 0., 0., 0.); 2]);
     let mut hits = 0;
     for _ in 0..50 {
         plain.step(DT, &[]).unwrap();
