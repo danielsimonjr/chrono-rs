@@ -303,6 +303,18 @@ impl RoboSimianUrdf {
         self.driver.set_phase(phase);
     }
 
+    /// `SetVerbose`: [`Self::message`] then gives the line that the driver prints. The C++ also
+    /// lists the parsed bodies and joints, which [`Self::model`] holds.
+    pub fn set_verbose(&mut self, verbose: bool) {
+        self.driver.set_verbose(verbose);
+    }
+
+    /// The line that a verbose C++ object prints for the last [`Self::update_actuation`], None
+    /// without a change of the phase.
+    pub fn message(&self) -> Option<&str> {
+        self.driver.message()
+    }
+
     /// The driver of the 32 motors.
     pub fn driver(&self) -> &RobotActuation {
         &self.driver

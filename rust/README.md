@@ -2209,6 +2209,8 @@ robot.step(1e-3);
   `LoadCheckpoint` gives each motor its whole angle in one start time, so a
   free robot jumps. Here the robot takes `position` and `rotation`, and the
   motors start at rest. `compiledQuirks: true` repeats the C++.
+- After `setVerbose(true)`, `message()` gives the line that the C++ driver
+  prints for a change of the phase.
 - 18 steps on a floor match the C++ to 3.1e-9 m. Later the step in which a
   wheel takes one more contact point can differ, and the pose holds to 1.7e-5 m.
   The C++ itself moves by up to 2.4e-4 m when its floor slides sideways.

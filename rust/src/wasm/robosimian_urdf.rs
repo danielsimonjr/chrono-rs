@@ -74,13 +74,25 @@ pub extern "C" fn robosimian_urdf_init(
     true
 }
 
-/// Name of link `index` in the URDF file, or for `what` 1 the path of the checkpoint file.
+/// `SetVerbose`.
+#[no_mangle]
+pub extern "C" fn robosimian_urdf_verbose(verbose: bool) -> bool {
+    with_robot(|robot| {
+        robot.set_verbose(verbose);
+        Some(())
+    })
+    .is_some()
+}
+
+/// Name of link `index` in the URDF file, for `what` 1 the path of the checkpoint file, or for 2 the
+/// line that a verbose object prints for the last update.
 /// Returns the size of the text, 0 without one.
 #[no_mangle]
 pub extern "C" fn robosimian_urdf_text(what: u32, index: usize) -> usize {
     publish_text(with_robot(|robot| match what {
         0 => robot.robot().name(index).map(String::from),
         1 => Some(robot.checkpoint_path()),
+        2 => robot.message().map(String::from),
         _ => None,
     }))
 }

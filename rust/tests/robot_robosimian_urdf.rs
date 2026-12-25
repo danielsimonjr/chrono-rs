@@ -469,6 +469,34 @@ fn rejections_leave_the_robot_unchanged() {
     robot.fix_torso(true);
     assert!(robot.add_floor(0., ground()) && !robot.add_floor(0., ground()));
     assert!(robot.checkpoint().is_err() && robot.load_checkpoint(&good).is_err());
+    let before = picture(&robot);
+    let pose = robot.simulate_to_start_pose(STEP);
+    assert_eq!(pose, Err(RoboSimianError::Checkpoint));
+    assert_eq!(picture(&robot), before);
+}
+
+// The lines of a verbose ChRobotActuation, whose texts robot-setup.csv holds.
+#[test]
+fn a_verbose_robot_gives_the_line_of_a_phase_change() {
+    let mut robot = robot(false);
+    let mut twin = RobotActuation::clone(robot.driver());
+    twin.set_verbose(true);
+    let mut lines = 0;
+    for verbose in [false, true] {
+        robot.set_verbose(verbose);
+        for i in 0..40 {
+            let time = 0.05 * f64::from(i) + 1e-3;
+            let change = robot.update_actuation(time).unwrap();
+            twin.update(time).unwrap();
+            let line = robot.message();
+            assert_eq!(line, twin.message().filter(|_| verbose));
+            assert_eq!(line.is_some(), verbose && change.is_some());
+            lines += usize::from(line.is_some());
+        }
+        robot.set_locomotion_phase(Phase::Pose);
+        twin.set_phase(Phase::Pose);
+    }
+    assert!(lines > 1, "{lines}");
 }
 
 #[test]

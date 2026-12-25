@@ -144,6 +144,23 @@ const compiled = `SYSTEM\n${head[1]}\n${head[2]} ${head[3]}\n${rows(6).map(v => 
     assert.equal((await create()).checkpointPath(), "./checkpoint.Drive.txt");
 }
 
+// A verbose robot gives the line that the driver prints for a change of the phase.
+{
+    const robot = await create();
+    let lines = 0;
+    for (const on of [false, true]) {
+        robot.setVerbose(on);
+        for (let i = 0; i < 40; i++) {
+            const { change } = robot.updateActuation(0.05 * i + 1e-3), line = robot.message();
+            assert.equal(line !== null, on && change !== null);
+            if (line) lines++;
+        }
+        robot.setLocomotionPhase("pose");
+    }
+    assert.ok(lines > 1);
+    assert.throws(() => robot.setVerbose(1), RangeError);
+}
+
 // Rejections leave the robot unchanged.
 {
     const robot = await create();

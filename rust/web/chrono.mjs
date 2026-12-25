@@ -26641,6 +26641,14 @@ export async function createRoboSimianUrdf(source, files, options = {}) {
             const r = geometryResult(wasm, wasm.robosimian_urdf_update(time));
             return { phase: ROBOT_PHASES[r[0]], change: r[1] < 0 ? null : { from: ROBOT_PHASES[r[1]], to: ROBOT_PHASES[r[2]] } };
         },
+        // SetVerbose: message() then gives the line that the driver prints for a change of the phase, null without one.
+        setVerbose(on) {
+            check(typeof on === "boolean" && wasm.robosimian_urdf_verbose(on));
+        },
+        message() {
+            const size = wasm.robosimian_urdf_text(2, 0);
+            return size ? readText(wasm, size) : null;
+        },
         setLocomotionPhase(name) {
             check(ROBOT_PHASES.includes(name) && wasm.robosimian_urdf_phase(ROBOT_PHASES.indexOf(name)));
         },
