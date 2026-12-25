@@ -1904,7 +1904,8 @@ pub extern "C" fn contact_geometry_pairs() -> bool {
 }
 
 /// The narrow phase after `contact_geometry_pairs`, with the result of
-/// `contact_geometry`; -1 also when another query or a step came between.
+/// `contact_geometry`; -1 also when another query, a step or a change of the
+/// number of bodies came between.
 #[no_mangle]
 pub extern "C" fn contact_geometry_staged() -> i32 {
     WORLD.with_borrow_mut(|system| {

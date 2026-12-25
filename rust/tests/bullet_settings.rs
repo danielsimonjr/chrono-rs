@@ -171,6 +171,13 @@ fn staged_contacts_are_those_of_one_run() {
     assert!(w.stage_contacts().is_err());
     assert!(w.staged_contacts().is_err());
     w.body_mut(0).unwrap().velocity.x = 0.;
+    // So does a body that comes or goes: the hits would name other bodies.
+    w.stage_contacts().unwrap();
+    w.add_body(ball());
+    assert!(w.staged_contacts().is_err());
+    w.stage_contacts().unwrap();
+    assert!(w.remove_body(1));
+    assert!(w.staged_contacts().is_err());
     w.stage_contacts().unwrap();
     w.clear();
     assert!(w.staged_contacts().is_err());
