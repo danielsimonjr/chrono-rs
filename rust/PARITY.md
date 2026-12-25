@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6437 | 3753 | 20675 | 76.3% |
-| Rust items | 5152 | 3758 | 21955 | 81.0% |
-| JavaScript items | 5773 | 3781 | 21311 | 78.7% |
-| Tests | 6009 | 3799 | 21057 | 77.8% |
+| Entries | 6346 | 3811 | 20708 | 76.5% |
+| Rust items | 5080 | 3816 | 21969 | 81.2% |
+| JavaScript items | 5694 | 3839 | 21332 | 78.9% |
+| Tests | 5923 | 3857 | 21085 | 78.1% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -206,6 +206,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-system-settings](tests/core-system-settings.csv) | 16 × 4 | ChSystem::GetGravitationalAcceleration, SetGravityX, SetGravityY, SetGravityZ, SetNumThreads with its three getters, SetChTime with one step of a free ChBody from a set clock, SetName with GetName, and GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal with a sleeping body on a ChSystemNSC | [Rust](tests/core_system_settings.rs) · [Wasm](tests/core_system_settings.mjs) | [Generator](../src/tests/rust/core-system-settings.sh) |
 | [core-system-shafts](tests/core-system-shafts.csv) | 48 × 25 | ChSystem::AddShaft, RemoveShaft, RemoveAllShafts, SearchShaft, GetShafts and the shaft counts, with a ChShaftsGear and a ChShaftBodyRotation that Add takes, stepped in one solve with a free body | [Rust](tests/core_system_shafts.rs) · [Wasm](tests/core_system_shafts.mjs) | [Generator](../src/tests/rust/core-system-shafts.sh) |
 | [core-marker-force](tests/core-marker-force.csv) | 40 × 157 | ChMarker motion laws, ImposeRelativeTransform, ImposeAbsoluteTransform, UpdatedExternalTime and GetAbsFrame, and ChForce (FORCE and TORQUE, BODY and WORLD frames and directions, SetFrame, SetAlignment, GetQf, GetBodyForceTorque) on a free body, with AddMarker, AddForce, RemoveMarker, RemoveForce, SearchMarker, SearchForce, GetMarkers and GetForces | [Rust](tests/core_marker_force.rs) · [Wasm](tests/core_marker_force.mjs) | [Generator](../src/tests/rust/core-marker-force.sh) |
+| [core-cluster-spheres](tests/core-cluster-spheres.csv) | 5 × 28 | ChBodyEasyClusterOfSpheres mass, inertia and collision sphere centers relative to the barycenter | [Rust](tests/core_cluster_spheres.rs) · [Wasm](tests/core_cluster_spheres.mjs) | [Generator](../src/tests/rust/core-cluster-spheres.sh) |
 | [core-update-flags](tests/core-update-flags.csv) | 864 × 4 | UpdateFlags of ChUpdateFlags.h: the six constants and operator|, operator&, operator^, operator~, operator|=, operator&=, operator^= and has_flag over 121 pairs of 8-bit sets | [Rust](tests/core_update_flags.rs) · [Wasm](tests/core_update_flags.mjs) | [Generator](../src/tests/rust/core-update-flags.sh) |
 | [core-gravity-update](tests/core-gravity-update.csv) | 30 × 8 | Gravity and mass changed between steps of a ChSystemNSC and a ChSystemSMC: the weight cached at ChSystem::Update, an NSC step with contacts, ForceUpdate, a body added and a mass changed | [Rust](tests/core_gravity_update.rs) · [Wasm](tests/core_gravity_update.mjs) | [Generator](../src/tests/rust/core-gravity-update.sh) |
 | [core-collision-switch](tests/core-collision-switch.csv) | 1560 × 20 | ChBody::EnableCollision during a run of ChSystemNSC and ChSystemSMC: a floor, a box and a sphere of a stack disabled and enabled in turn, a body that starts disabled, three bodies enabled between two steps, and ChCollisionSystem::RayHit through a disabled body | [Rust](tests/core_collision_switch.rs) · [Wasm](tests/core_collision_switch.mjs) | [Generator](../src/tests/rust/core-collision-switch.sh) |
@@ -1572,7 +1573,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 20782 samples from
+The [core reference tables](#reference-replays) contain 20787 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1886,6 +1887,7 @@ the C++ links when run in a full checkout.
 | [ChSystem.cpp](../src/chrono/physics/ChSystem.cpp) | [physics](src/physics.rs) | `createSystem` | [core-system-settings](tests/core-system-settings.csv) |
 | [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) | [physics](src/physics.rs) | `createSystem` | [core-system-shafts](tests/core-system-shafts.csv) |
 | [ChMarker.cpp](../src/chrono/physics/ChMarker.cpp) · [ChForce.cpp](../src/chrono/physics/ChForce.cpp) · [ChBody.cpp](../src/chrono/physics/ChBody.cpp) | [physics](src/physics.rs) | `createSystem` | [core-marker-force](tests/core-marker-force.csv) |
+| [ChBodyEasy.cpp](../src/chrono/physics/ChBodyEasy.cpp) | [physics](src/physics.rs) | `clusterOfSpheres` | [core-cluster-spheres](tests/core-cluster-spheres.csv) |
 | [ChUpdateFlags.h](../src/chrono/physics/ChUpdateFlags.h) | [physics](src/physics.rs) | `updateFlags` | [core-update-flags](tests/core-update-flags.csv) |
 | [ChBody.cpp](../src/chrono/physics/ChBody.cpp) · [ChSystem.cpp](../src/chrono/physics/ChSystem.cpp) | [physics](src/physics.rs) | `createSystem` | [core-gravity-update](tests/core-gravity-update.csv) |
 | [ChBody.cpp](../src/chrono/physics/ChBody.cpp) · [ChCollisionSystemBullet.cpp](../src/chrono/collision/bullet/ChCollisionSystemBullet.cpp) | [physics](src/physics.rs) | `createSystem` | [core-collision-switch](tests/core-collision-switch.csv) |

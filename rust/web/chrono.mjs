@@ -3992,6 +3992,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const size = wasm.model_bounds(id(body), local);
             return size === 0 ? null : readBounds(size);
         },
+        // ChPhysicsItem::GetCenter: the midpoint of the world bounds of modelBounds, or null without them.
+        modelCenter(body) {
+            const b = this.modelBounds(body);
+            return b && b.min.map((v, k) => (v + b.max[k]) / 2);
+        },
         collisionBounds() {
             return readBounds(wasm.collision_bounds());
         },
@@ -8458,6 +8463,18 @@ export async function createModalEigen(source) {
                 scaledModes: columns(v.slice(start, start + count * n), n),
                 modes: columns(v.slice(start + count * n), n),
             };
+        },
+        // ChModalAnalysis(freq_spans, scaleCq): the spans [count, frequency in Hz] with GetNumRequestedModes and the
+        // position clipping that the C++ starts with (SetClipPositionCoords; positionsOnly of the solves).
+        analysis(spans, { scaleConstraints = true } = {}) {
+            check(Array.isArray(spans) && spans.length > 0 && spans.length <= 1024 && typeof scaleConstraints === "boolean");
+            check(spans.every(s => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite)));
+            writeVectors(wasm, wasm.mesh_values, ...spans);
+            const count = wasm.modal_analysis_spans(spans.length, scaleConstraints);
+            check(count === 2 + 2 * spans.length);
+            const d = geometryResult(wasm, count);
+            return { numRequestedModes: d[0], clipPositionCoords: d[1] === 1, scaleConstraints,
+                frequencySpans: spans.map((_, k) => [d[2 + 2 * k], d[3 + 2 * k]]) };
         },
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
         // request [count, frequency], the base frequency in Hz as ChModalAnalysis::ChFreqSpan; the module turns it
@@ -26141,6 +26158,26 @@ function modulationArguments(modulation) {
     const values = fields.map(name => modulation[name]);
     check(values.every(Number.isFinite));
     return [kind, ...values, 0, 0, 0].slice(0, 5);
+}
+
+// ChBodyEasyClusterOfSpheres: mass (kg), barycenter (m), inertia about it (kg m², rows) and the sphere centers
+// relative to the barycenter, for spheres { position, radius } of one density (kg/m³). Overlaps count twice, as in
+// the C++. Pass mass, inertia diagonal and inertiaXY to addBody for the body.
+export async function clusterOfSpheres(source, spheres, density) {
+    check(Array.isArray(spheres) && spheres.length > 0 && spheres.length <= 65536 && Number.isFinite(density));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...spheres.map(({ position, radius, ...rest }) => {
+        check(Object.keys(rest).length === 0 && Number.isFinite(radius));
+        return [...vector(position), radius];
+    }));
+    const n = wasm.cluster_of_spheres(spheres.length, density);
+    check(n === 13 + 3 * spheres.length);
+    const d = geometryResult(wasm, n);
+    const inertia = [0, 3, 6].map(r => Array.from(d.slice(4 + r, 7 + r)));
+    return { mass: d[0], barycenter: Array.from(d.slice(1, 4)), inertia,
+        inertiaDiagonal: [inertia[0][0], inertia[1][1], inertia[2][2]],
+        inertiaXY: [inertia[0][1], inertia[0][2], inertia[1][2]],
+        offsets: spheres.map((_, k) => Array.from(d.slice(13 + 3 * k, 16 + 3 * k))) };
 }
 
 // ChLinkForce: actuator, spring and damper terms of one link coordinate.

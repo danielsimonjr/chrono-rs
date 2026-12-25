@@ -1,4 +1,5 @@
 //! Multibody assembly operations on the instance's rigid-body system.
+mod body_easy;
 mod markers_forces;
 mod moving;
 mod system_shafts;

@@ -3206,6 +3206,8 @@ mod force;
 pub use force::{
     AlignmentFrame, Force, ForceSetup, ForceState, ForceType, ReferenceFrame, MAX_FORCES,
 };
+mod body_easy;
+pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
 pub(crate) use marker::{stale_acceleration, stale_world};
 pub use marker::{Marker, MarkerMotion, MotionType, MAX_MARKERS};

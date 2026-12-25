@@ -1064,3 +1064,4 @@ models-trucks-defaults.csv	models-trucks		defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv
 models-trucks-stabilizer.csv	models-trucks		stabilizer.csv
 core-marker-force.csv	core-marker-force		core-marker-force.csv
+core-cluster-spheres.csv	core-cluster-spheres		core-cluster-spheres.csv
