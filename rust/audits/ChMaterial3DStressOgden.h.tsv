@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 class ChMaterial3DStressOgden	35	rust/src/field/stress.rs Ogden	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Ogden variant.
 ChMaterial3DStressOgden()	42	rust/src/field/stress.rs Ogden::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — κ has no initial value in the class; Rust requires κ > 0 and μα > 0 for each term, at most 64 terms.
-~ChMaterial3DStressOgden()	46	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
+~ChMaterial3DStressOgden()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 CoefficientsMu()	49	rust/src/field/stress.rs Ogden::coefficients	createFieldStressMaterial ogdenEquivalent	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Read with the α values as pairs; the class indexes α by the length of μ without a check.
 CoefficientsAlpha()	54	rust/src/field/stress.rs Ogden::coefficients	createFieldStressMaterial ogdenEquivalent	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Paired with μ.
-SetKappa(double mk)	59	rust/src/field/stress.rs Ogden::new	createFieldStressMaterial evaluate	rust/src/field/stress/tests.rs — κ ≤ 0 rejected.
+SetKappa(double mk)	59	rust/src/field/stress.rs Ogden::new	createFieldStressMaterial evaluate	rust/src/field/stress/tests.rs + rust/tests/field_materials.mjs — κ ≤ 0 rejected.
 GetKappa()	64	rust/src/field/stress.rs Ogden::kappa	createFieldStressMaterial ogdenEquivalent	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — κ.
 SetAsEquivalentNeoHookean(double E	71	rust/src/field/stress.rs Ogden::equivalent_neo_hookean	createFieldStressMaterial ogdenEquivalent	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Three E, ν pairs.
 ComputeElasticStress(ChStressTensor<>& stress, const ChMatrix33d& C_deformation)	86	rust/src/field/stress.rs StressMaterial::elastic_stress	createFieldStressMaterial evaluate	rust/tests/field_materials.rs (not named) + rust/tests/field_materials.mjs — Eigenvectors of eigen3::symmetric_eigen; the spectral sum is basis-independent (repeated stretches included).

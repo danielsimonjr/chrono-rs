@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChFieldTetrahedron4Face	38	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Face functions of a node array.
 ChFieldTetrahedron4Face(std::shared_ptr<ChFieldElementTetrahedron4> element	46	rust/src/field/heat.rs tetra_face_nodes	createFieldHeat faceLoad	rust/tests/field_heat.rs (not named) + rust/tests/field_heat.mjs — Face index 0–3.
-~ChFieldTetrahedron4Face()	48	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
+~ChFieldTetrahedron4Face()	48	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumNodes()	54	rust/src/field/heat.rs tetra_face_nodes	createFieldHeat faceLoad	rust/tests/field_heat.rs (not named) + rust/tests/field_heat.mjs — Three.
 GetNode(unsigned int i)	56	rust/src/field/heat.rs tetra_face_nodes	createFieldHeat faceLoad	rust/src/field/heat/tests.rs — Face node mapping.
 GetSpatialDimensions()	61	rust/src/field/face.rs FieldFace::spatial_dimensions	createNodeField element.face	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Three, read back from the class.
@@ -11,7 +11,7 @@ ComputeJ(const ChVector3d eta, ChMatrix33d& J)	83	rust/src/field/heat.rs tetra_f
 ComputeJinv(const ChVector3d eta, ChMatrix33d& Jinv)	102	rust/src/field/face.rs FieldFace::jacobian_inverse	createNodeField element.face	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — None where the class throws.
 GetNumQuadraturePointsForOrder(const int order)	103	rust/src/field/face.rs FieldFace::quadrature_point_count	createNodeField element.face	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — None where the class throws.
 GetMaterialPointWeight(const int order, const int i, double& weight	104	rust/src/field/face.rs FieldFace::material_point_weight	createNodeField element.face	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — None where the class throws.
-IsTriangleIntegrationCompatible()	107	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Triangle rules.
+IsTriangleIntegrationCompatible()	107	rust/src/field/face.rs FieldFace::is_triangle_integration_compatible	createNodeField element.face	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — True, read back from the class.
 ComputeNormal(const double U, const double V)	109	rust/src/field/heat.rs tetra_face_normal	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Normal columns.
 GetFaceNodeMapping(int faceId)	120	rust/src/field/heat.rs tetra_face_nodes	createFieldHeat faceLoad	rust/src/field/heat/tests.rs — Opposite node excluded.
 ConvertFaceToVolumeCoords(int faceId, const ChVector3d& eta_face)	135	rust/src/field/heat.rs tetra_face_shape	createFieldHeat faceLoad	rust/tests/field_heat.rs (not named) + rust/tests/field_heat.mjs — Inside tetra_face_shape.

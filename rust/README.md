@@ -9251,7 +9251,8 @@ decomposition), placed by a frame, with the boundary faces of each side;
 deformation, thermal and thermo-deformation models) in the order of
 AddToModel, so the side lists feed `ElementLoad::Face`.
 `faces_from_node_set` and `faces_from_boundary` are the face searches of
-ChSurfaceOfModel. The class keys each face for the boundary search by its
+ChSurfaceOfModel, and `ModelSurface` (`surface` of `createFieldHeat`) is the
+class itself: a model and a list of its faces. The class keys each face for the boundary search by its
 first node repeated, not its node set, so it keeps only faces whose first
 node no other face starts with (14 of the 32 faces of a 3 × 2 × 2 box of
 hexahedra); the default returns the whole boundary and `compiled_quirks`
@@ -9276,6 +9277,25 @@ IntLoadConstraint_C subtracts, so a satisfied pair with offset 4 reports 8
 (`link_violation(_, true)` repeats it). The [field-links](PARITY.md) replay
 matches six steps within 1e-11 and the reactions within 1e-12; the `links`
 option of `model` in `createFieldHeat` runs it in chrono.mjs.
+
+`field::scalar_link::ScalarFieldLink` is one such link outside of a model, on
+any fields with one state per node: its violation, the loads of
+IntLoadConstraint_C and IntLoadConstraint_Ct, the right-hand side of the older
+descriptor calls, the Jacobian and the residual c Cqᵀ L, the exchange of the
+multiplier with the descriptor, the identity frames, and an archive of the
+offset and the reaction, which the empty archive methods of the class do not
+write. `update_function` takes any `ScalarFunction` as offset, where the
+model solves with a constant or a ramp. A copy keeps its nodes; the compiled
+copy constructors drop node and field (ChLinkFieldNode.cpp:31, :234 and :439),
+so that a copied link cannot be evaluated. The link acts
+on StateDt with the factor c_vel where every field is first order, and on
+State with c otherwise. The compiled ChLinkField ignores the clamp that its
+header documents (ChLinkFieldNode.cpp:130) while the pair applies it; the
+default clamps both. ChLinkField also gives its reaction on the node with the
+opposite sign of the pair (ChLinkFieldNode.h:79); the default is what the
+constraint adds to the node. `compiled_quirks` repeats the class. In
+JavaScript, `scalarLink` of `createFieldFrameLink`. The [field-scalar-link](PARITY.md)
+replay matches twelve compiled rows exactly, a sine offset within 1e-14.
 
 ### Thermal materials and heat loads
 
@@ -9348,7 +9368,12 @@ of the n-th smallest eigenvalue (NaN when negative), as compiled.
 `is_data_at_node` of a wrapper answers where its extractor lives;
 `compiled_quirks` gives the compiled answer, the extractor's
 material-point flag. In JavaScript, `evaluate` of `createFieldVisual`.
-The [field-visual](PARITY.md) replay matches 9 rows within 1e-14.
+`VisualExtractor::Quaternion` (`quaternion` of `createFieldVisual`) is the
+quaternion template of the class on data of four states. On the data of a
+compound material the first datum of the type counts; the walk of the class
+does not stop at a match (ChFieldData.h:80) and keeps the last one, which
+`compiled_quirks` repeats.
+The [field-visual](PARITY.md) replay matches 14 rows within 1e-14.
 
 ### Triangle mesh of the field models
 
@@ -9358,12 +9383,42 @@ ChDrawerHexahedron_8 (`buffer_sizes`, `update_buffers`), `auto_compute_normals`
 is ChDrawer::AutoComputeNormals, `DrawerDispatcher` is
 ChElementDrawerDispatcher and `MeshModel::update` gives the vertices (the
 reference positions, or those of a position extractor), the shrinking,
-the index triples, the normals and the properties per vertex of node data.
-The colormap colors and the extrapolation of material-point properties
-are not ported, nor ChVisualModelGlyphs. The class takes the elements in
+the index triples, the normals, the properties per vertex and the colors.
+A property of the material points, as VonMises of the stress, is
+extrapolated to the nodes with the quadrature weights and shape functions.
+`set_colormap` takes a uniform color or a colormap over the min and max of
+the last property. The class takes the elements in
 the order of an unordered map; the port takes them in id order. In
 JavaScript, `build` of `createFieldDrawer`. The [field-drawer](PARITY.md)
 replay matches 28 rows within 1e-14.
+
+### Glyphs of the field models
+
+`field::glyph_model::GlyphModel` is ChVisualModelGlyphs of ChDrawer.h:
+points for scalars, arrows for vectors and principal axes for tensors, at
+the nodes and at the material points of a field model. `add_property`
+takes any scalar, vector or tensor extractor, `add_position_extractor` the
+current positions, and `update` gives the positions, the colors and the
+values of all properties. `GlyphData::glyphs` turns them into the batch of
+`glyphs::Glyphs`. One update has at most 32,768 glyphs and 8 properties.
+In JavaScript, `glyphs` of `createFieldDrawer`.
+
+The default follows the documentation where the compiled class does not;
+`compiled_quirks` repeats the class:
+
+- A wrapper such as `Length()` of node data draws no glyph, and one of
+  material-point data draws the nodes too (ChVisualDataExtractor.h:149,
+  :269).
+- A scalar at the material points without a wrapper stays 0
+  (ChDrawer.h:543).
+- A tensor property takes the colors of the last vector property, or the
+  uniform color, not its own (ChDrawer.h:378).
+- A vector of the material points stays 0 on the vertices of
+  `MeshModel` (ChDrawer.h:859).
+
+The [field-glyphs](PARITY.md) replay matches 88 rows of both classes within
+3e-14 of the largest entry of a row, and the colors to one unit of single
+precision.
 
 ### Arrays of the volume builder
 
@@ -9387,9 +9442,11 @@ the classes throw on return None. `field::face::line_jacobian` and
 ChFieldElementSurface. `FieldLoadable` is ChFieldElementLoadableVolume and
 ChFieldElementLoadableSurface: an element or face with the field nodes of
 its nodes, which reads their state blocks and variables from a `NodeField`
-given to each query. In JavaScript, `element`, `lineJacobian` and
-`surfaceJacobian` of `createNodeField` and `loadable` of its fields. The
-[field-elements](PARITY.md) replay matches 24 rows of the compiled classes
+given to each query, so another field takes the place of SetField
+(`setField` of the JavaScript wrapper). `thermo_strain_matrix` is the ComputeB
+of ChFEModelThermoDeformation. In JavaScript, `element`, `lineJacobian` and
+`surfaceJacobian` and `thermoStrainMatrix` of `createNodeField` and `loadable` of its fields. The
+[field-elements](PARITY.md) replay matches 26 rows of the compiled classes
 within 1e-15, natively and through WebAssembly. Two compiled results
 differ from the documented ones and come with `compiled_quirks`: the
 tetrahedron face 3 takes the tangents of face 2, and the surface fallback
@@ -9425,6 +9482,29 @@ thermo-deformation model read the data type of the deformation model and
 return nothing (ChFEModelThermoDeformation.h:505 and :515); with
 `compiled_quirks` they return None, by default the stress.
 
+### Models on any set of fields
+
+`field::generic_model::GenericModel` is ChFEModelImpl of
+src/chrono/fea/multiphysics/ChFEModel.h: a model on up to eight `NodeField`s
+with an element law of the caller. An `ElementLaw` gives the internal loads
+and K, R and M of one element (ChFEModelGeneric); `Integrating` makes one
+from a `PointLaw` with the quadrature loop of ChFEModelIntegrating, of the
+order that `set_quadrature_order` gives an element; a new order sizes the
+point states again, where the class reads past the end of its point data.
+`ElementMatrices` and `PointCoefficients` are the linear laws of the two
+kinds. The states that a material keeps at its points are degrees of freedom
+of the model: `setup` numbers the free ones, and the IntState, IntLoad and
+descriptor calls pass them to the system vectors, while the element loads go
+to the offsets of the field nodes. `ElementData::Krm` holds the tangent block
+of an element (ChElementDataKRM). The lumped mass scales the diagonal of the
+consistent matrix to its whole sum; an element whose diagonal sum is not
+positive is refused, where a release build of the class divides by zero. A
+call that is refused leaves the model and the vectors as they were. In
+JavaScript, `genericModel` of `createNodeField` builds such a model with a
+linear law and `evaluate` answers all of these calls. The
+[field-generic-model](PARITY.md) replay matches five compiled models within
+1e-14, natively and through WebAssembly.
+
 ### Field node joined to a body
 
 `field::frame_link::FieldFrameLink` is ChLinkFieldFrame: a node of a
@@ -9435,8 +9515,10 @@ blocks of the node and of the body translation and rotation, the residual
 c Cqᵀ L and the constraint term c C (clamped on request), the reactions,
 the descriptor exchange and the four attachment setters. In JavaScript,
 `evaluate` of `createFieldFrameLink`. The [field-frame-link](PARITY.md)
-replay matches 8 rows of the compiled class within 1e-15, natively and
-through WebAssembly. A test compares the three Jacobian blocks with
+replay matches 10 rows of the compiled class within 1e-15, natively and
+through WebAssembly. `constrained_body` is the index of the body in the list
+of the owner, and `archive_out` and `archive_in` keep the attachment and the
+reaction, for which the class has empty methods. A test compares the three Jacobian blocks with
 central differences of the violation at a pose where the constraint does
 not hold.
 

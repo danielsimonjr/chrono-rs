@@ -506,6 +506,9 @@ field-properties.csv	field-properties		cpp.csv
 field-extractors.csv	field-extractors		cpp.csv
 field-visual.csv	field-visual		cpp.csv
 field-drawer.csv	field-drawer		cpp.csv
+field-glyphs.csv	field-glyphs		cpp.csv
+field-scalar-link.csv	field-scalar-link		cpp.csv
+field-generic-model.csv	field-generic-model		cpp.csv
 field-frame-link.csv	field-frame-link		cpp.csv
 field-arrays.csv	field-arrays		cpp.csv
 field-elements.csv	field-elements		cpp.csv
@@ -514,6 +517,7 @@ field-nodes.csv	field-nodes		cpp.csv
 field-model.csv	field-model		cpp.csv
 field-newton.csv	field-newton		cpp.csv
 field-thermo-model.csv	field-thermo-model		cpp.csv
+field-thermo-plastic.csv	field-thermo-plastic		cpp.csv
 field-faces.csv	field-faces		cpp.csv
 field-plastic-newton.csv	field-point-data	--consistent	cpp.csv
 field-point-data.csv	field-point-data		cpp.csv

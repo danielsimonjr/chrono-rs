@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChFieldHexahedron8Face	36	rust/src/field/heat.rs hexa_face_load	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Face functions take the hexahedron nodes and a face id; the face is not an object.
 ChFieldHexahedron8Face(std::shared_ptr<ChFieldElementHexahedron8> element, char id)	46	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — The face id selects the node mapping.
-~ChFieldHexahedron8Face()	48	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — No object to destroy.
+~ChFieldHexahedron8Face()	48	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumNodes()	54	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Four nodes.
 GetNode(unsigned int i)	56	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Node indices of all six faces against the compiled GetNode.
 GetSpatialDimensions()	62	rust/src/field/face.rs FieldFace::spatial_dimensions	createNodeField element.face	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Three, read back from the class.

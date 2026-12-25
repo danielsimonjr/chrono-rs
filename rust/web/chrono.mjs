@@ -21392,6 +21392,40 @@ export async function createFieldHeat(source) {
         writeBytes(wasm, new Uint8Array(Float64Array.from([...nodes.flat(), ...extra]).buffer));
     };
     const rows = d => [0, 1, 2].map(i => Array.from(d.slice(3 * i, 3 * i + 3)));
+    // ChSurfaceOfModel: a list of element faces of a mesh {nodes: [[x, y,
+    // z], ...], elements: lists of 4 or 8 node indices}, or null for no
+    // model. getModel and setModel read and replace the mesh, faces() gives
+    // [[element, face], ...], addFace appends a face (a second time too),
+    // addFacesFromNodeSet the faces whose nodes are all in the list, and
+    // addFacesFromBoundary those no other face shares (compiledQuirks keys
+    // them on their first node, as the class). A refused call throws and
+    // leaves the list unchanged; without a model every add is refused.
+    const surface = (model = null) => {
+        let mesh = null, faces = [];
+        const encode = m => {
+            check(Array.isArray(m?.nodes) && m.nodes.length <= 2000 && m.nodes.every(p => p?.length === 3));
+            check(Array.isArray(m.elements) && m.elements.length <= 2000 && m.elements.every(e => e?.length === 4 || e?.length === 8));
+            return [m.nodes.length, ...m.nodes.flat(), m.elements.length, ...m.elements.flatMap(e => [e.length, ...e, 0])];
+        };
+        const run = (operation, data, compiledQuirks = false) => {
+            check(mesh !== null && typeof compiledQuirks === "boolean", "model");
+            const values = [...mesh.values, faces.length, ...faces.flat(), ...data];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_surface_faces(operation, compiledQuirks));
+            faces = Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
+        };
+        const self = {
+            getModel: () => mesh?.model ?? null,
+            setModel(model) { mesh = model === null ? null : { model, values: encode(model) }; },
+            faces: () => faces.map(f => [...f]),
+            addFace(face) { check(face?.length === 2, "face"); run(0, face); },
+            addFacesFromNodeSet(nodeSet) { check(Array.isArray(nodeSet), "nodeSet"); run(1, [nodeSet.length, ...nodeSet]); },
+            addFacesFromBoundary({ compiledQuirks = false } = {}) { run(2, [], compiledQuirks); },
+        };
+        self.setModel(model);
+        return self;
+    };
     return {
         material({ density = 1000, conductivity = 1, specificHeat = 1000 } = {}) {
             const values = [density, ...property(conductivity), ...property(specificHeat)];
@@ -21507,27 +21541,23 @@ export async function createFieldHeat(source) {
             const faces = Array.from({ length: 6 }, () => Array.from({ length: take(1)[0] }, () => take(2)));
             return { nodes, elements, faces };
         },
-        // The face search of ChSurfaceOfModel over nodes [[x, y, z], ...] and
-        // elements of 4 or 8 node indices: the faces whose nodes are all in
-        // nodeSet, or with boundary the faces no other face shares
-        // (compiledQuirks keys them on their first node, as the class).
-        // Returns [[element, face], ...].
+        surface,
+        // The faces of one search of surface(): with boundary those of
+        // addFacesFromBoundary, else those of addFacesFromNodeSet(nodeSet).
         surfaceFaces(nodes, elements, { nodeSet = [], boundary = false, compiledQuirks = false } = {}) {
-            check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
-            check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
-            check(Array.isArray(nodeSet) && typeof boundary === "boolean" && typeof compiledQuirks === "boolean");
-            const values = [nodes.length, ...nodes.flat(), elements.length, ...elements.flatMap(e => [e.length, ...e, 0]),
-                nodeSet.length, ...nodeSet];
-            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
-            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_surface_faces(boundary, compiledQuirks));
-            return Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
+            check(typeof boundary === "boolean");
+            const found = surface({ nodes, elements });
+            if (boundary) found.addFacesFromBoundary({ compiledQuirks });
+            else found.addFacesFromNodeSet(nodeSet);
+            return found.faces();
         },
         // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
         // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
         // keeps those of the parts), expansion (1/K), rest (K) and the stress
         // material of createFieldStressMaterial. Each state adds positions,
-        // velocities and residual per node.
+        // velocities and residual per node, and pointData as newton() of
+        // createFieldStressMaterial: what CreateMaterialPointData gives each
+        // integration point and PointUpdateEndStep commits after a step.
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
             fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
             maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
@@ -21541,14 +21571,18 @@ export async function createFieldHeat(source) {
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
-            const width = 3 + 11 * n;
+            const out = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
+            const counts = Array.from(out.subarray(0, elements.length)), d = out.subarray(elements.length);
+            const width = d.length / (steps + 1);
+            const pointData = at => counts.map(c => (at += c, Array.from({ length: c / 6 }, (_, i) =>
+                Array.from(d.slice(at - c + 6 * i, at - c + 6 * i + 6)))));
             const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
             return Array.from({ length: d.length / width }, (_, k) => {
                 const at = k * width;
                 return { time: d[at], iterations: d[at + 1], converged: d[at + 2] === 1,
                     temperatures: Array.from(d.slice(at + 3, at + 3 + n)), heat: Array.from(d.slice(at + 3 + n, at + 3 + 2 * n)),
-                    positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n) };
+                    positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n),
+                    pointData: pointData(at + 3 + 11 * n) };
             });
         },
         continuum(kind, { density = 1000, conductivity = 1, specificHeat = 1000, relativePermittivity = 1 } = {}) {
@@ -21601,9 +21635,103 @@ export async function createNodeField(source) {
         return positions.flatMap(p => Array.from(p));
     };
     const points = d => Array.from({ length: d.length / 3 }, (_, i) => Array.from(d.slice(3 * i, 3 * i + 3)));
+    const handles = new WeakMap();
     return {
         maxNodes: wasm.node_field_max_nodes(),
         clear() { wasm.node_field_clear(); },
+        // ChFEModelGeneric and ChFEModelIntegrating: a model on fields [kind or
+        // ["generic", n], ...] with a linear law. law is { matrices: [{ K, R, M },
+        // ...] } with row-major matrices per element (Fi = -(K S + R dS/dt),
+        // local coordinates over fields, nodes, components), or { coefficients:
+        // [[k, r, m], ...] } per field and unit of volume, integrated over the
+        // element. nodes: [{ position, data: [{ fixed, state, stateDt }, ...] per
+        // field }], elements: lists of 4 or 8 node indices, orders: the quadrature
+        // order per element (0 or left out for the default, 1 of a tetrahedron and
+        // 2 of a hexahedron), krm: tangent blocks (ChElementDataKRM). pointStates are the kinds of the states that the
+        // material keeps at each quadrature point, states their data { fixed,
+        // mass, state, stateDt, load, acceleration } per element, point and state,
+        // zero when left out. offsets [x, w] of the model and fieldOffsets per
+        // field place them in the system vectors.
+        // evaluate({ time, c, factors: [K, R, M], scatterTime, x, x2 [nx], v, w, a,
+        // dv [nv] }) answers the calls of the model: the counts and the offsets of
+        // the point states after Setup, stateGather, stateGatherAcceleration,
+        // stateIncrement (x + dv), stateGetIncrement (x2 - x), residualF,
+        // residualMv (c M w), lumpedMass { md, error } (null when an element has no
+        // positive mass), per element { points, nodes, lumpedMass, krm: { variables,
+        // matrix } or null }, toDescriptor and fromDescriptor, and scattered, the
+        // time and point states after IntStateScatter(x2, w) with a.
+        genericModel({ fields, pointStates = [], krm = false, law, nodes, elements, orders = [], states = [], offsets = [0, 0], fieldOffsets }) {
+            const code = k => {
+                const [name, n] = Array.isArray(k) ? k : [k, 0];
+                check(Object.hasOwn(kinds, name) && Number.isInteger(n), "kind");
+                return { code: kinds[name], n, size: name === "generic" ? n : name === "vector" || name === "displacement" ? 3 : 1 };
+            };
+            check([fields, pointStates, nodes, elements, orders, states].every(Array.isArray) && typeof krm === "boolean", "model");
+            const all = fields.map(code), points = pointStates.map(code);
+            const vector = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite), "values"), v);
+            const some = (v, n) => v === undefined ? new Array(n).fill(0) : vector(v, n);
+            const width = all.reduce((sum, k) => sum + k.size, 0);
+            const head = [all.length, ...all.flatMap(k => [k.code, k.n]), points.length, ...points.flatMap(k => [k.code, k.n]),
+                Number(krm), law?.matrices ? 1 : 2, nodes.length];
+            for (const n of nodes) {
+                head.push(...vector(n?.position, 3));
+                check(n.data === undefined || n.data?.length === all.length, "node data");
+                all.forEach((k, f) => {
+                    const d = n.data?.[f] ?? {};
+                    head.push(Number(d.fixed === true), ...some(d.state, k.size), ...some(d.stateDt, k.size));
+                });
+            }
+            head.push(elements.length);
+            elements.forEach((e, i) => {
+                check(e?.length === 4 || e?.length === 8, "element");
+                head.push(e.length, ...e, orders[i] ?? 0);
+                const size = (e.length * width) ** 2;
+                if (law?.matrices) for (const m of ["K", "R", "M"]) for (const v of vector(law.matrices[i]?.[m], size)) head.push(v);
+            });
+            if (!law?.matrices) all.forEach((_, f) => head.push(...vector(law?.coefficients?.[f], 3)));
+            // The quadrature points of an element; the rules of a tetrahedron end at order 5.
+            const count = (e, order) => e.length === 8 ? (order || 2) ** 3 : [1, 1, 4, 5, 11, 15][order];
+            check(orders.length <= elements.length && elements.every((e, i) => {
+                const order = orders[i] ?? 0;
+                return Number.isInteger(order) && order >= 0 && order <= (e.length === 8 ? 10 : 5);
+            }), "orders");
+            const expected = points.length * elements.reduce((sum, e, i) => sum + count(e, orders[i] ?? 0), 0);
+            check(states.length === 0 || states.length === expected, "states");
+            for (let i = 0; i < expected; ++i) {
+                const s = states[i] ?? {}, k = points[i % points.length];
+                head.push(Number(s.fixed === true), s.mass ?? 0, ...some(s.state, k.size), ...some(s.stateDt, k.size),
+                    ...some(s.load, k.size), ...some(s.acceleration, k.size));
+            }
+            check(fieldOffsets?.length === all.length, "fieldOffsets");
+            for (const o of [...fieldOffsets, offsets]) head.push(...vector(o, 2));
+            return {
+                evaluate({ time = 0, c = 1, factors = [1, 0, 0], scatterTime = time, x, x2 = x, v, w = v, a = v, dv = v }) {
+                    const [nx, nv] = [x?.length, v?.length];
+                    write([...head, time, c, ...vector(factors, 3), scatterTime, nx, nv, ...vector(x, nx), ...vector(x2, nx),
+                        ...vector(v, nv), ...vector(w, nv), ...vector(a, nv), ...vector(dv, nv)]);
+                    const d = geometryResult(wasm, wasm.field_generic_model());
+                    let at = 0;
+                    const take = n => Array.from(d.slice(at, (at += n))), one = () => d[at++];
+                    const [count, numCoordsPosLevel, numCoordsVelLevel] = take(3);
+                    const each = f => Array.from({ length: count }, (_, i) => f(points[i % points.length]));
+                    const lumped = n => one() === 1 ? { md: take(n), error: one() } : null;
+                    return {
+                        numCoordsPosLevel, numCoordsVelLevel, stateOffsets: each(() => take(2)),
+                        stateGather: { x: take(nx), v: take(nv), time: one() }, stateGatherAcceleration: take(nv),
+                        stateIncrement: take(nx), stateGetIncrement: take(nv), residualF: take(nv), residualMv: take(nv),
+                        lumpedMass: lumped(nv),
+                        elements: elements.map(e => {
+                            const size = e.length * width;
+                            return { points: one(), nodes: one(), lumpedMass: lumped(size),
+                                krm: one() === 1 ? { variables: take(e.length * all.length), matrix: take(size * size) } : null };
+                        }),
+                        toDescriptor: each(k => ({ q: take(k.size), f: take(k.size) })), fromDescriptor: take(nv),
+                        scattered: { time: one(), states: each(k => ({ state: take(k.size), stateDt: take(k.size),
+                            acceleration: k.code === 5 ? take(3) : null })) },
+                    };
+                },
+            };
+        },
         field(kind, n = 0) {
             check(kind in kinds && Number.isInteger(n));
             const h = wasm.node_field_create(kinds[kind], n) >>> 0;
@@ -21685,12 +21813,16 @@ export async function createNodeField(source) {
                     const element = elementKinds[kind];
                     check(element !== undefined && (face === undefined || Number.isInteger(face)), "loadable");
                     const code = face === undefined ? element : element + 2;
+                    let on = h;
                     const call = (op, offA, offB, n, parts) => {
                         write([...elementValues(element, positions), ...list(fieldNodes).map(index), ...parts.flat()]);
-                        return geometryResult(wasm, wasm.node_field_loadable(h, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
+                        return geometryResult(wasm, wasm.node_field_loadable(on, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
                     };
                     const vector = (v, name) => list(v, name);
                     const loadable = {
+                        // SetField: the later queries read another field of this
+                        // module, with the same field node numbers.
+                        setField(field) { check(handles.has(field), "field"); on = handles.get(field); },
                         // {numCoordsPosLevel, numCoordsVelLevel, density (NaN for a
                         // surface), isTetrahedronIntegrationNeeded,
                         // isTrianglePrismIntegrationNeeded, isTriangleIntegrationNeeded,
@@ -21721,6 +21853,7 @@ export async function createNodeField(source) {
                     return loadable;
                 },
             };
+            handles.set(self, h);
             return self;
         },
         // ChFieldElementTetrahedron4 or ChFieldElementHexahedron8 ("tetrahedron"
@@ -21780,6 +21913,18 @@ export async function createNodeField(source) {
             write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde.flatMap(d => (check(d?.length === 2), d))]);
             const d = geometryResult(wasm, wasm.field_element_query(6, 0, 0, 0, compiledQuirks));
             return { manifoldDimensions: d[0], scale: d[1], j: Array.from(d.slice(2)) };
+        },
+        // ComputeB of ChFEModelThermoDeformation from the shape gradients
+        // dN/dX [[x, y, z], ...] of at most 64 nodes and F as three rows: the
+        // 9 x 4n matrix (rows) from the variations of [x, y, z, T] of each node to
+        // those of the Green-Lagrange strain xx, yy, zz, yz, xz, xy (engineering
+        // shear) and of the temperature gradient.
+        thermoStrainMatrix(dNdX, f) {
+            const triples = v => Array.isArray(v) && v.every(p => p?.length === 3);
+            check(triples(dNdX) && triples(f) && f.length === 3 && dNdX.length > 0 && dNdX.length <= 64, "gradients");
+            write([...f, ...dNdX].flatMap(p => Array.from(p)));
+            const d = geometryResult(wasm, wasm.field_element_query(7, 0, 0, 0, false)), width = 4 * dNdX.length;
+            return Array.from({ length: 9 }, (_, r) => Array.from(d.slice(r * width, (r + 1) * width)));
         },
         // ChNodeFEAfieldXYZ after SetReferencePos(next), Relax, ForceToRest and
         // SetFixed(true): {referencePos, isFixed, numCoordsPosLevel,
@@ -21917,7 +22062,8 @@ export async function createFieldFrameLink(source) {
         evaluate({ node, body, at = null, moved, multipliers, c = 1, recoveryClamp = 0.1, rightHandSides = [0, 0, 0],
             factor = 1, reactFactor = 1, attachInBody = [0, 0, 0], attachAbsolute = [0, 0, 0],
             referenceInBody = { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
-            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] } }) {
+            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, bodyIndex = 0, time = 0 }) {
+            check(Number.isInteger(bodyIndex) && bodyIndex >= 0 && bodyIndex <= 0xffffffff && typeof time === "number", "bodyIndex");
             const values = [...v3(node, "node"), ...pose(body, "body"), at ? 1 : 0, ...(at ? v3(at, "at") : [0, 0, 0]),
                 ...v3(moved?.node, "moved node"), ...pose(moved?.body, "moved body"), ...v3(multipliers, "multipliers"),
                 c, recoveryClamp, ...v3(rightHandSides, "rightHandSides"), factor, reactFactor, ...v3(attachInBody, "attachInBody"),
@@ -21925,7 +22071,7 @@ export async function createFieldFrameLink(source) {
                 ...pose(referenceAbsolute, "referenceAbsolute")];
             check(values.every(x => typeof x === "number"), "values");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_frame_link_query());
+            const d = geometryResult(wasm, wasm.field_frame_link_query(bodyIndex, time));
             let i = 0;
             const take = n => Array.from(d.slice(i, (i += n)));
             const frame = () => ({ position: take(3), rotation: take(4) });
@@ -21935,38 +22081,151 @@ export async function createFieldFrameLink(source) {
                 descriptorRightHandSides: take(3), fromDescriptor: take(3), rightHandSidesReset: take(3),
                 rightHandSidesLoadC: take(3), rightHandSidesLoadCt: take(3), fetchedReaction: take(3),
                 attachInBodyPosition: take(3), attachAbsolutePosition: take(3), referenceInBody: frame(),
-                referenceAbsolute: frame() };
+                referenceAbsolute: frame(),
+                // Of the Clone after Update(time): GetConstrainedBodyFrame (the
+                // bodyIndex), GetChTime, ArchiveOut, and what ArchiveIn gives a
+                // new link.
+                clone: { bodyIndex: take(1)[0], time: take(1)[0], archive: take(10),
+                    restored: { reference: frame(), reactionOnNode: take(3) } } };
+        },
+        // ChLinkField on one node, or with second ChLinkFieldField between two
+        // nodes, outside of a model: first and second {kind ("scalar",
+        // "temperature" or "potential"), state, stateDt}, offset + rate t, time
+        // of Update, c and cVel of IntLoadConstraint_C (recoveryClamp null for no
+        // clamping) and IntLoadConstraint_Ct, factor of ConstraintsBiLoad_C,
+        // rateFactor of ConstraintsBiLoad_Ct, reaction the multiplier. Returns
+        // {time, violation, loadC, loadCt, rightHandSideReset,
+        // rightHandSideLoadC, rightHandSideLoadCt, frame1Abs, frame2Abs, archive:
+        // [offset, rate, reaction], restoredReaction (another link with
+        // previousReaction after ArchiveIn), reactionOnNode (+ reaction, what
+        // the constraint adds to the first node)}. offsetFunction [value,
+        // derivative] at time takes the place of offset + rate t (createScalarFunctions
+        // gives them as the first two values of a sample). The solver exchange:
+        // numAffectedCoords, numConstraintsBilateral, jacobian (Cq per node),
+        // cqL, residualFactor Cqᵀ multiplier per node (0 on a node with fixed:
+        // true), descriptor {multiplier, rightHandSide} after IntToDescriptor
+        // of multiplier and rightHandSide, fetchedReaction, reactFactor times
+        // the multiplier, and fetchedReactionOnNode2, its opposite (null
+        // without second). compiledQuirks adds the
+        // offset in the violation of a pair, ignores the clamp on one node and
+        // turns the sign of its reactionOnNode.
+        scalarLink({ first, second = null, offset = 0, rate = 0, time = 0, c = 1, cVel = 1, recoveryClamp = null, factor = 1,
+            rateFactor = 1, reaction = 0, previousReaction = 0, offsetFunction = null, residualFactor = 1, multiplier = 0,
+            rightHandSide = 0, reactFactor = 1 }, { compiledQuirks = false } = {}) {
+            const kinds = { scalar: 0, temperature: 1, potential: 2 };
+            const state = f => (check(f?.kind in kinds, "field"), [kinds[f.kind], f.state, f.stateDt]);
+            check(typeof compiledQuirks === "boolean" && (recoveryClamp === null || recoveryClamp >= 0), "recoveryClamp");
+            const values = [...state(first), ...(second === null ? [0, 0, 0] : state(second)), offset, rate, time, c, cVel,
+                recoveryClamp ?? -1, factor, rateFactor, reaction, previousReaction, offsetFunction === null ? 0 : 1,
+                ...(offsetFunction ?? [0, 0]), first.fixed === true ? 1 : 0, second?.fixed === true ? 1 : 0, residualFactor,
+                multiplier, rightHandSide, reactFactor];
+            check(values.length === 25, "offsetFunction");
+            check(values.every(x => typeof x === "number"), "values");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_scalar_link_query(second !== null, compiledQuirks));
+            const frame = i => ({ position: Array.from(d.slice(i, i + 3)), rotation: Array.from(d.slice(i + 3, i + 7)) });
+            return { time: d[0], violation: d[1], loadC: d[2], loadCt: d[3], rightHandSideReset: d[4], rightHandSideLoadC: d[5],
+                rightHandSideLoadCt: d[6], frame1Abs: frame(7), frame2Abs: frame(14), archive: Array.from(d.slice(21, 24)),
+                restoredReaction: d[24], reactionOnNode: d[25], numAffectedCoords: d[26], numConstraintsBilateral: d[27],
+                jacobian: Array.from(d.slice(28, 28 + d[26])), cqL: Array.from(d.slice(30, 30 + d[26])),
+                descriptor: { multiplier: d[32], rightHandSide: d[33] }, fetchedReaction: d[34],
+                fetchedReactionOnNode2: second === null ? null : d[35] };
         },
     };
 }
 
-// ChVisualModelMesh::Update of ChDrawer.h on a ChFEModelDeformation: the triangle mesh of the tetrahedra and
-// hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals). build({ nodes, elements,
-// extractPosition, shrink, scalar, vector }) takes nodes as { reference, pos, vel } ([x, y, z] in m and m/s, at most
-// 4,000), elements as arrays of 4 or 8 node indices (at most 2,000), and returns { vertices, triangles, normals,
-// normalIndices, scalars, vectors } with the elements in input order, or throws.
+// ChVisualModelMesh and ChVisualModelGlyphs of ChDrawer.h on a field model: build gives the triangle mesh of the
+// tetrahedra and hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals), glyphs the points of
+// the nodes and material points. Both take
+//   model: "deformation" (default), "thermal", "thermoDeformation" with expansion (1/K) and rest (K), or "generic", a
+//     temperature and a displacement field with pointStates, per element and point {temperature, pos};
+//   nodes: at most 4,000 {reference, pos, vel, temperature} (m, m/s, K); elements: at most 2,000 arrays of 4 or 8 node
+//     indices; order: the quadrature order of the hexahedra, 0 for the default;
+//   extractPosition: ExtractPos as position extractor; color: [r, g, b]; colormap: a name of colormapTypes or null;
+//   properties: at most 8 {extract, of, min, max}: extract is a name of fieldExtractors, of null or a name of
+//     fieldWrappers, which turns a vector or tensor into a scalar. A colormap shows the last property.
+// compiledQuirks repeats the compiled class: glyphs of a wrapper of node data alone are missing, those of a wrapper of
+// point data are also at the nodes, a scalar at the points stays 0 without a wrapper, a tensor takes the colors of the
+// last vector, and a vector at the points of a mesh stays 0.
+// build also takes shrink (0 for none) and the shorthands scalar and vector for the length of ExtractPos and for
+// ExtractPosDt as first properties; it returns {vertices, triangles, normals, normalIndices, colors, values, scalars,
+// vectors}, the elements in input order, values with one array per property and scalars and vectors those of the
+// shorthands or null. glyphs returns {mode, points, colors, values, names}: mode "POINT", "VECTOR" or "TENSOR" of the
+// last property, the nodes before the points of the elements, a tensor as {eigenvalues, rotation: [w, x, y, z]} (null
+// where there is none), names the properties of the ChGlyphs as "color", "V" or an index into properties. Both throw
+// for a rejected input and glyphs above 32,768 glyphs.
+export const fieldExtractors = Object.freeze(["pos", "posDt", "posDt2", "temperature", "electricPotential", "pointPos",
+    "pointPosDt", "pointPosDt2", "pointTemperature", "pointElectricPotential", "heatFlux", "deformationGradientF",
+    "rightCauchyGreenC", "leftCauchyGreenB", "greenLagrangeStrain", "eulerAlmansiStrain", "stress2ndPiolaKirchhoff",
+    "stressCauchy"]);
+export const fieldWrappers = Object.freeze(["x", "y", "z", "length", "vonMises", "principal1", "principal2", "principal3",
+    "i1", "i2", "i3"]);
+
 export async function createFieldDrawer(source) {
     const wasm = await instantiate(source);
     const vec = v => (check(v?.length === 3 && v.every(Number.isFinite), "vector"), v);
-    const triples = (d, k, n) => Array.from({ length: n }, (_, i) => Array.from(d.slice(k + 3 * i, k + 3 * i + 3)));
+    const models = { thermal: 1, deformation: 2, thermoDeformation: 3, generic: 4 };
+    const run = (glyphs, { model = "deformation", nodes, elements, pointStates = [], order = 0, expansion = 0, rest = 0,
+        extractPosition = false, shrink = 0, colormap = null, color = [1, 1, 1], properties = [], compiledQuirks = false }) => {
+        check(model in models && typeof compiledQuirks === "boolean", "model");
+        check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
+        check(Array.isArray(pointStates) && pointStates.length <= 2000 && Array.isArray(properties) && properties.length <= 8, "properties");
+        const map = colormap === null ? -1 : colormapTypes.indexOf(colormap);
+        check(colormap === null || map >= 0, "colormap");
+        const values = [nodes.length];
+        for (const n of nodes) {
+            const reference = vec(n?.reference);
+            values.push(...reference, ...vec(n.pos ?? reference), ...vec(n.vel ?? [0, 0, 0]), n.temperature ?? 0);
+        }
+        values.push(elements.length);
+        for (const e of elements) {
+            check(e?.length === 4 || e?.length === 8, "element");
+            values.push(e.length, ...e);
+        }
+        values.push(order, expansion, rest);
+        for (const points of pointStates) {
+            check(Array.isArray(points) && points.length <= 1000, "pointStates");
+            for (const p of points) values.push(p?.temperature, ...vec(p?.pos));
+        }
+        values.push(extractPosition ? 1 : 0, shrink, map, ...vec(color), properties.length);
+        for (const { extract, of = null, min = 0, max = 1 } of properties) {
+            const code = fieldExtractors.indexOf(extract), wrapper = of === null ? 0 : fieldWrappers.indexOf(of) + 1;
+            check(code >= 0 && (of === null || wrapper > 0), "property");
+            values.push(code, wrapper, min, max);
+        }
+        check(values.every(Number.isFinite), "not finite");
+        writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+        const d = geometryResult(wasm, wasm.field_drawer_query(models[model], glyphs, compiledQuirks));
+        let k = 0;
+        const take = n => Array.from(d.subarray(k, (k += n)));
+        const triples = n => Array.from({ length: n }, () => take(3));
+        // The colors and one array per property.
+        const paint = n => ({ colors: triples(n), values: properties.map(() => {
+            const width = take(1)[0];
+            if (width === 1) return take(n);
+            if (width === 3) return triples(n);
+            return Array.from({ length: n }, () => {
+                const eigenvalues = take(3), rotation = take(4);
+                return rotation.some(x => x !== 0) ? { eigenvalues, rotation } : null;
+            });
+        }) });
+        return { take, triples, paint };
+    };
     return {
-        build({ nodes, elements, extractPosition = false, shrink = 0, scalar = false, vector = false }) {
-            check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
-            const values = [nodes.length, ...nodes.flatMap(n => [...vec(n?.reference), ...vec(n?.pos), ...vec(n?.vel)]),
-                elements.length, ...elements.flatMap(e => (check(e?.length === 4 || e?.length === 8, "element"), [e.length, ...e])),
-                extractPosition ? 1 : 0, shrink, scalar ? 1 : 0, vector ? 1 : 0];
-            check(values.every(Number.isFinite), "not finite");
-            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_drawer_query());
-            const [nv, nt, nn] = d;
-            let k = 3;
-            const triangles = triples(d, k, nt); k += 3 * nt;
-            const normalIndices = triples(d, k, nt); k += 3 * nt;
-            const vertices = triples(d, k, nv); k += 3 * nv;
-            const normals = triples(d, k, nn); k += 3 * nn;
-            const scalars = scalar ? Array.from(d.slice(k, k + nv)) : null; if (scalar) k += nv;
-            const vectors = vector ? triples(d, k, nv) : null;
-            return { vertices, triangles, normals, normalIndices, scalars, vectors };
+        build({ scalar = false, vector = false, properties = [], ...rest }) {
+            const first = [...(scalar ? [{ extract: "pos", of: "length" }] : []), ...(vector ? [{ extract: "posDt" }] : [])];
+            const { take, triples, paint } = run(false, { ...rest, properties: [...first, ...properties] });
+            const [nv, nt, nn] = take(3);
+            const triangles = triples(nt), normalIndices = triples(nt), vertices = triples(nv), normals = triples(nn);
+            const { colors, values } = paint(nv);
+            const scalars = scalar ? values.shift() : null, vectors = vector ? values.shift() : null;
+            return { vertices, triangles, normals, normalIndices, colors, values, scalars, vectors };
+        },
+        glyphs(options) {
+            const { take, triples, paint } = run(true, options);
+            const [mode, n, count] = take(3);
+            const names = take(count).map(i => (i === -1 ? "color" : i === -2 ? "V" : i));
+            return { mode: ["POINT", "VECTOR", "COORDSYS", "TENSOR"][mode], names, points: triples(n), ...paint(n) };
         },
     };
 }
@@ -21980,11 +22239,23 @@ export async function createFieldDrawer(source) {
 // as {x, y, z, length}, tensor: {vonMises, principal1, principal2,
 // principal3, i1, i2, i3} (principal n is √ of the n-th smallest
 // eigenvalue), location: {pos, posX, tensor, tensorVonMises} as
-// {isDataAtNode, isDataAtMaterialpoint}}.
+// {isDataAtNode, isDataAtMaterialpoint}}. quaternion(states,
+// {atMaterialpoint, compiledQuirks}) is ChVisualDataExtractorQuaternion on data that hold a
+// quaternion: states lists the state arrays of the ChFieldDataGeneric data
+// of a node or point, and the first of four states (with compiledQuirks the
+// last, as the walk of the class does not stop) gives value {w, x, y, z}
+// (null where there is none), with isDataAtNode and isDataAtMaterialpoint.
 export async function createFieldVisual(source) {
     const wasm = await instantiate(source);
     const vector = (v, what) => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite), what), v);
     return {
+        quaternion(states, { atMaterialpoint = false, compiledQuirks = false } = {}) {
+            check(Array.isArray(states) && states.every(s => Array.isArray(s) && s.every(Number.isFinite)), "states");
+            check(typeof atMaterialpoint === "boolean" && typeof compiledQuirks === "boolean", "atMaterialpoint");
+            writeBytes(wasm, new Uint8Array(Float64Array.from([states.length, ...states.flatMap(s => [s.length, ...s])]).buffer));
+            const [found, w, x, y, z, node, point] = geometryResult(wasm, wasm.field_quaternion_query(atMaterialpoint, compiledQuirks));
+            return { value: found ? { w, x, y, z } : null, isDataAtNode: node === 1, isDataAtMaterialpoint: point === 1 };
+        },
         evaluate({ data, tensor }, { compiledQuirks = false } = {}) {
             check(data && typeof data === "object" && Array.isArray(tensor) && tensor.length === 3, "visual input");
             const rows = tensor.map(r => vector(r, "tensor row"));
