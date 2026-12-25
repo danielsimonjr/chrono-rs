@@ -146,3 +146,13 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 1. Port the functions of SphForceISPH.cu and SphGeneral.cuh that no compiled step reaches, as the last group, each against a host build of the kernel function. Mark a function "n/a" only when the C++ has no definition for it or it does not compile, with that reason.
 2. Remove the code of the second coupling implementation (`fluid::Fluid`, `fsi::Coupling`) from the shared files. Do not delete files. List each file that is now without content in REPORT.md under the heading "Files for the lead to delete". The lead deletes them when the pull request is built.
 3. This file is the right channel. A cloud session cannot reach the lead by name.
+
+### sensor-rest2: no shim; both items are "n/a" with a reason (2026-12-24 22:45)
+
+1. CameraVolumetricShader (camera_volumetric_shader.cuh): do NOT port it against a shim. A shim gives names to things that the C++ does not define, so the result is not the compiled behaviour and not a documented behaviour. Mark its rows "n/a" with this reason: the C++ does not compile as it stands (the type `Light` and the members absorption_coefficient and scattering_coefficient are not defined in the tree; the NanoVDB headers are not in the repository) and no ray reaches the shader (nvdb_vol_intersect.cu:63 never reports an intersection; ContextParameters::density_grid_ptr is assigned nowhere). List it under the C++ defects of your report with these lines.
+2. m_num_keyframes (ChSensorManager.h:291): "n/a" with the reason: a private field that no code initializes, reads or writes; it has no behaviour.
+
+### All lanes: two more accepted reasons for "n/a" (2026-12-24 22:45)
+
+- C++ code that does not compile as it stands in the reference tree (a name without a definition, a header that the repository does not hold) AND that no compiled path reaches. Both facts go in the reason, with file and line. If only one of the two is true, port the item.
+- A private data member that no code initializes, reads or writes.
