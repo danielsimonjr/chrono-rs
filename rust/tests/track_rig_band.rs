@@ -170,6 +170,7 @@ fn a_web_of_three_segments_is_a_closed_chain() {
     shoe.web_segments = 3;
     let (mass, inertia, length) = shoe.web_segment();
     assert_eq!((mass, length), (shoe.web_mass / 3., shoe.web_length / 3.));
+    assert_eq!(inertia, shoe.web_inertia);
     for &segment in &a.connectors[0] {
         let b = rig.world.body(segment).unwrap();
         assert_eq!((b.mass(), b.inertia), (mass, inertia));

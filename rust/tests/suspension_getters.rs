@@ -191,6 +191,31 @@ fn every_getter_matches_chrono() {
             }
         }
     }
+    // SAELeafspringAxle.cpp:166-168 and SAEToeBarLeafspringAxle.cpp:207-209 store "Leafspring Bushing Data" in the
+    // shackle bushing. By default the data belong to the leaf spring joints: getLeafspringBushingData gives the values
+    // that the compiled getShackleBushingData reports.
+    let mut stored = 0;
+    for row in rows
+        .iter()
+        .filter(|r| r[1] == "getShackleBushingData" && r[2] != "none")
+    {
+        let (name, text) = &cases[row[0].parse::<usize>().unwrap()];
+        let spec = SuspensionSpec::from_json(text).unwrap();
+        let Some(Getter::Bushing(Some(leaf))) = spec.getter("getLeafspringBushingData") else {
+            continue;
+        };
+        stored += 1;
+        for (a, b) in leaf.iter().zip(&row[2..]) {
+            let what = format!("{name} documented leaf spring bushing");
+            close(*a, b.parse().unwrap(), NUMBER, &mut worst[0], &what);
+        }
+        assert_ne!(
+            spec.getter("getShackleBushingData"),
+            Some(Getter::Bushing(Some(leaf))),
+            "{name}"
+        );
+    }
+    assert_eq!(stored, 2);
     // Every case is answered, the variants included.
     let last: usize = rows.last().unwrap()[0].parse().unwrap();
     assert_eq!(last + 1, cases.len());

@@ -88,7 +88,57 @@ assert.throws(() => system.suspensionGetter(handles[18], "getAxleTubeMass"));
 assert.throws(() => system.suspensionGetter(handles[18], ""));
 assert.throws(() => system.suspensionGetter(handles[18], "getSpringForceFunctor", [[NaN, 0]]));
 assert.throws(() => system.suspensionGetter(63, "getSpindleMass"));
+// "Leafspring Bushing Data" of the SAE axles: by default the data of the leaf spring joints, with the compiled quirks the
+// shackle data that SAELeafspringAxle.cpp:166-168 and SAEToeBarLeafspringAxle.cpp:207-209 store.
+{
+    const names = ["getShackleBushingData", "getLeafspringBushingData"];
+    let read = 0;
+    for (const [i, text] of texts.entries()) {
+        if (!/"Template":\s*"SAE/.test(text) || !text.includes("Leafspring Bushing Data")) continue;
+        read++;
+        const s = await createShaftCoupledSystem(module, [0, 0, 0]);
+        const chassis = s.world.addBody({ mass: 2000, position: [0, 0, 0], fixed: true });
+        const add = options => {
+            const { handle } = s.addSuspension(chassis, text, [0, 0, 0], [0, 0], undefined, options);
+            return names.map(name => s.suspensionGetter(handle, name));
+        };
+        const [shackle, leaf] = add();
+        const [compiledShackle, compiledLeaf] = add({ compiledQuirks: true });
+        assert.ok(leaf !== null, CASES[i]);
+        assert.deepEqual(compiledShackle, leaf);
+        assert.equal(compiledLeaf, null);
+        assert.notDeepEqual(shackle, leaf);
+        // Rejected calls leave the bodies as they were.
+        const states = () => {
+            const all = [];
+            while (true) try { all.push(s.world.state(all.length)); } catch { return all; }
+        };
+        const before = states();
+        for (const [location, spin, link, options] of [
+            [[0, 0, NaN], [0, 0], undefined, { compiledQuirks: true }],
+            [[0, 0, 0], [Infinity, 0], undefined, { compiledQuirks: true }],
+            [[0, 0, 0], [0, 0], 1e6, { compiledQuirks: true }],
+            [[0, 0, 0], [0, 0], undefined, { compiledQuirks: 1 }],
+            [[0, 0, 0], [0, 0], undefined, { compiledQuirks: true, subchassis: [1, 2] }],
+        ]) {
+            assert.throws(() => s.addSuspension(chassis, text, location, spin, link, options));
+            assert.deepEqual(states(), before);
+        }
+        const damaged = text.replace('"Leafspring Bushing Data"', '"Leafspring Bushing Data": 1, "Unused"');
+        assert.throws(() => s.addSuspension(chassis, damaged, [0, 0, 0], [0, 0], undefined, { compiledQuirks: true }));
+        assert.deepEqual(states(), before);
+        while (true) {
+            try { add({ compiledQuirks: true }); } catch { break; }
+            assert.ok(states().length < 1e4);
+        }
+        assert.throws(() => s.suspensionGetter(64, "getSpindleMass"));
+        assert.ok(s.suspensionGetter(63, "getSpindleMass") > 0);
+    }
+    assert.equal(read, 2);
+}
 const raw = (await WebAssembly.instantiate(module, {})).exports;
+assert.equal(raw.suspension_add_compiled(0, 0, 0, 0, 0, 0, -1), -1);
+assert.equal(raw.suspension_add_compiled(4294967295, NaN, 0, 0, 0, 0, -2), -1);
 assert.equal(raw.suspension_getter(0, 0, 0), 0);
 assert.equal(raw.suspension_getter(4294967295, Infinity, 0), 0);
 console.log(`suspension getters ${rows.length} rows: values ${worst.number.toExponential(2)}, functors ${worst.functor.toExponential(2)}`);
