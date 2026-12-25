@@ -278,8 +278,9 @@ impl MotorLink {
     }
 
     /// Whether the motor does what the compiled classes do against their documentation: the stiffness of a motor other
-    /// than ChLinkMotorRotationAngle and -Speed is that of [MateLink::compiled_quirks], and [Self::angle_wrapped] lies in
-    /// (−2π, 2π).
+    /// than ChLinkMotorRotationAngle and -Speed is that of [MateLink::compiled_quirks], [Self::angle_wrapped] lies in
+    /// (−2π, 2π), and `GetMotorPosDt` and `GetMotorPosDt2` do not follow a solve
+    /// ([Self::int_state_scatter_acceleration]).
     pub fn compiled_quirks(&self) -> bool {
         self.compiled
     }
@@ -393,8 +394,8 @@ impl MotorLink {
     }
 
     /// `IntStateScatterAcceleration` after a solve: the rate and the second derivative of the angle or position at the new
-    /// velocities and accelerations of the bodies, and the rate of the hidden variable. The compiled linear motors keep
-    /// those of the last `Update`. None, unchanged, for an invalid state.
+    /// velocities and accelerations of the bodies, and the rate of the hidden variable. The linear motors with
+    /// [Self::compiled_quirks] keep the derivatives of the last `Update`. None, unchanged, for an invalid state.
     pub fn int_state_scatter_acceleration(&mut self, bodies: [LockBodyState; 2]) -> Option<()> {
         if !bodies.iter().all(LockBodyState::valid) {
             return None;
@@ -402,7 +403,9 @@ impl MotorLink {
         let mut next = self.clone();
         next.bodies = bodies;
         next.set_motion()?;
-        self.motion[1..].copy_from_slice(&next.motion[1..]);
+        if self.kind.is_rotation() || !self.compiled {
+            self.motion[1..].copy_from_slice(&next.motion[1..]);
+        }
         if self.kind.is_speed() {
             self.hidden_rate = self.sample[0];
         }

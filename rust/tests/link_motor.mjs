@@ -98,6 +98,14 @@ const still = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
     assert.equal(turn.saveInternalState(), 4.5 + 4 * Math.PI);
     const slide = await createLinkMotor(source, { kind: "linear-force" });
     assert.deepEqual(slide.getFunction(), { kind: "constant", value: 0 });
+    // The compiled linear motors keep their rates in a solve.
+    for (const [compiled, rates] of [[true, [0, 0]], [false, [3, 4]]]) {
+        slide.setCompiledQuirks(compiled);
+        slide.initialize(still, still, still);
+        slide.update(0, still, still);
+        slide.scatterAcceleration({ ...still, velocity: [0, 0, 3], acceleration: [0, 0, 4] }, still);
+        assert.deepEqual([slide.getPositionDt(), slide.getPositionDt2()], rates);
+    }
     for (const [name, held] of Object.entries({ free: [], prismatic: ["x", "y", "rx", "ry", "rz"], spherical: ["x", "y"] })) {
         slide.setConstraint(name);
         assert.deepEqual([slide.getConstraint(), slide.getNumConstraints()], [held, held.length]);

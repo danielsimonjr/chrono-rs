@@ -339,6 +339,32 @@ fn the_angle_changes_only_with_an_update() {
     assert_eq!((turn.position(), turn.position_dt()), (5., 3.));
 }
 
+/// New velocities and accelerations reach the rates of every motor by default. The compiled linear motors keep those of the
+/// last update (ChLinkMotorLinearSpeed.cpp, `IntStateScatterAcceleration`; the other two have no such function).
+#[test]
+fn a_solve_gives_new_rates() {
+    let still = [LockBodyState::at_rest(Frame::IDENTITY); 2];
+    let mut moved = still;
+    moved[0].velocity = Vec3::Z * 3.;
+    moved[0].angular_velocity = Vec3::Z * 3.;
+    moved[0].acceleration = Vec3::Z * 4.;
+    moved[0].angular_acceleration = Vec3::Z * 4.;
+    for kind in MotorKind::ALL {
+        for compiled in [false, true] {
+            let mut link = MotorLink::new(kind);
+            link.set_compiled_quirks(compiled);
+            assert!(link.set_function(MotorFunction::Constant(2.)));
+            link.update(0., still).unwrap();
+            link.int_state_scatter_acceleration(moved).unwrap();
+            let kept = compiled && !kind.is_rotation();
+            let want = if kept { (0., 0.) } else { (3., 4.) };
+            assert_eq!((link.position_dt(), link.position_dt2()), want, "{kind:?}");
+            let speed = matches!(kind, MotorKind::RotationSpeed | MotorKind::LinearSpeed);
+            assert_eq!(link.hidden_rate(), if speed { 2. } else { 0. });
+        }
+    }
+}
+
 #[test]
 fn settings_and_named_constraints() {
     let still = [LockBodyState::at_rest(Frame::IDENTITY); 2];
