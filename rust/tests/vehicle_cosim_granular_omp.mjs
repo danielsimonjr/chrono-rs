@@ -260,19 +260,16 @@ for (const t of ["OneStep", "MultiStep"]) {
     assert.ok(first < 96 * MIB, `${t}: ${first} bytes`);
     assert.equal(top.reopen(sized(4, 1.65, t)), false);
     assert.equal(top.summary().particles, particles);
-    const later = [];
+    // The heap takes a few more blocks while its layout settles, at reopenings that depend on the compiled code:
+    // measured 4.8 MiB in the first 17 of 100 reopenings and none after. So only the limit is checked here; the
+    // small bed below shows that nothing is kept.
     for (let k = 0; k < 5; k++) {
         assert.equal(top.reopen(sized(4, 1.6, t)), true);
         assert.equal(top.settle(), 1);
         top.advance(1e-3);
-        later.push(top.memoryBytes());
+        memory = Math.max(memory, top.memoryBytes());
+        assert.ok(memory < 96 * MIB, `${t}: ${memory} bytes after ${k + 1} reopenings`);
     }
-    // A bed that kept memory would grow at each reopening, so the five sizes must be equal. The heap may take one
-    // more block for its new layout at the first reopening: measured 1,769,472 bytes (1.69 MiB) for both bed types
-    // since the multicore systems hold shaft and motor columns, timers and the force network, and less than 1 MiB
-    // before. The allowance is 2 MiB.
-    assert.ok(later[4] - first <= 2 * MIB && later.every(m => m === later[0]), `${t}: ${first} bytes, then ${later}`);
-    memory = Math.max(memory, later[4]);
     if (t === "MultiStep") {
         // Its checkpoint read back, then settling files up to their limit of 8 MiB, which refuses the settling.
         const state = top.checkpoint();
@@ -283,5 +280,23 @@ for (const t of ["OneStep", "MultiStep"]) {
         memory = Math.max(memory, top.memoryBytes());
         assert.ok(memory < 96 * MIB, `${memory} bytes with settling files`);
     }
+}
+// A bed that kept memory would grow with every opening. A small one is opened 600 times. The layout of the heap may
+// still change late: measured at most 0.75 MiB in 6000 openings of three builds. The allowance is 1 MiB, so that 4 KiB
+// kept by each opening fail.
+for (const t of ["OneStep", "MultiStep"]) {
+    const bed = await createGranularTerrain(wasm, sized(0.4, 0.8, t), { stepSize: 5e-4, settlingTime: 5e-4 });
+    const cycle = () => {
+        assert.equal(bed.settle(), 1);
+        bed.advance(1e-3);
+        return bed.memoryBytes();
+    };
+    const first = cycle();
+    let last = first;
+    for (let k = 0; k < 600; k++) {
+        assert.equal(bed.reopen(sized(0.4, 0.8, t)), true);
+        last = cycle();
+    }
+    assert.ok(last - first <= MIB, `${t}: ${first} bytes, then ${last} after 600 reopenings`);
 }
 console.log(`vehicle_cosim_granular_omp.mjs: four SMC and two NSC beds and three mesh runs within tolerance; ${particles} particles in ${(memory / MIB).toFixed(0)} MiB`);
