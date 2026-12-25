@@ -6891,3 +6891,1103 @@
 3,check,35,1 0
 3,check,36,1 0
 3,check,37,1 0
+4,query,Name,"Ultra Tow 40x48"
+4,in,/name,"rear unit"
+4,in,/template,"WheeledTrailer"
+4,in,/chassis/name,"HMMWV chassis"
+4,in,/chassis/template,"RigidChassis"
+4,in,/chassis/partTag,56576
+4,in,/chassis/output,false
+4,in,/chassis/frame/0,0
+4,in,/chassis/frame/1,0
+4,in,/chassis/frame/2,0
+4,in,/chassis/frame/3,1
+4,in,/chassis/frame/4,0
+4,in,/chassis/frame/5,0
+4,in,/chassis/frame/6,0
+4,in,/chassis/components/bodies/0/name,"HMMWV chassis body"
+4,in,/chassis/components/bodies/0/id,461
+4,in,/chassis/components/bodies/0/mass,2086.52
+4,in,/chassis/components/bodies/0/frame/0,1.0534988433910339
+4,in,/chassis/components/bodies/0/frame/1,2.0165491315730351
+4,in,/chassis/components/bodies/0/frame/2,1.113
+4,in,/chassis/components/bodies/0/frame/3,0.98877107793604224
+4,in,/chassis/components/bodies/0/frame/4,0
+4,in,/chassis/components/bodies/0/frame/5,0
+4,in,/chassis/components/bodies/0/frame/6,0.14943813247359922
+4,in,/chassis/components/bodies/0/moments/0,1078.52
+4,in,/chassis/components/bodies/0/moments/1,2955.6599999999999
+4,in,/chassis/components/bodies/0/moments/2,3570.1999999999998
+4,in,/chassis/components/bodies/0/products/0,0
+4,in,/chassis/components/bodies/0/products/1,-3.5527136788005009e-15
+4,in,/chassis/components/bodies/0/products/2,0
+4,in,/chassis/components/markers/0/name,"HMMWV chassis driver position"
+4,in,/chassis/components/markers/0/id,462
+4,in,/chassis/components/markers/0/body/name,"HMMWV chassis body"
+4,in,/chassis/components/markers/0/body/id,461
+4,in,/chassis/components/markers/0/frame/0,0.81400000000000006
+4,in,/chassis/components/markers/0/frame/1,0.69999999999999996
+4,in,/chassis/components/markers/0/frame/2,0.83700000000000008
+4,in,/chassis/components/markers/0/frame/3,1
+4,in,/chassis/components/markers/0/frame/4,0
+4,in,/chassis/components/markers/0/frame/5,0
+4,in,/chassis/components/markers/0/frame/6,0
+4,in,/chassis/components/markers/1/name,"HMMWV chassis COM"
+4,in,/chassis/components/markers/1/id,463
+4,in,/chassis/components/markers/1/body/name,"HMMWV chassis body"
+4,in,/chassis/components/markers/1/body/id,461
+4,in,/chassis/components/markers/1/frame/0,-0.055999999999999994
+4,in,/chassis/components/markers/1/frame/1,0
+4,in,/chassis/components/markers/1/frame/2,-0.21299999999999999
+4,in,/chassis/components/markers/1/frame/3,1
+4,in,/chassis/components/markers/1/frame/4,0
+4,in,/chassis/components/markers/1/frame/5,0
+4,in,/chassis/components/markers/1/frame/6,0
+4,in,/rearChassis/0/name,"Trailer chassis"
+4,in,/rearChassis/0/template,"RigidChassisRear"
+4,in,/rearChassis/0/partTag,56577
+4,in,/rearChassis/0/output,false
+4,in,/rearChassis/0/frame/0,0
+4,in,/rearChassis/0/frame/1,0
+4,in,/rearChassis/0/frame/2,0
+4,in,/rearChassis/0/frame/3,1
+4,in,/rearChassis/0/frame/4,0
+4,in,/rearChassis/0/frame/5,0
+4,in,/rearChassis/0/frame/6,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/frame/0,1.6599999999999999
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/frame/1,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/frame/2,-0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/frame/3,1
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/frame/4,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/frame/5,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/frame/6,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/kind,"sphere"
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/0/radius,0.029999999999999999
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/frame/0,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/frame/1,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/frame/2,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/frame/3,1
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/frame/4,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/frame/5,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/frame/6,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/kind,"box"
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/lengths/0,1.02
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/lengths/1,1.22
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/1/lengths/2,0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/frame/0,1.0700000000000001
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/frame/1,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/frame/2,-0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/frame/3,1
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/frame/4,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/frame/5,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/frame/6,0
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/kind,"box"
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/lengths/0,1.1200000000000001
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/lengths/1,0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/primitives/2/lengths/2,0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/frame/0,1.6599999999999999
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/frame/1,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/frame/2,-0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/frame/3,1
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/frame/4,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/frame/5,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/frame/6,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/kind,"sphere"
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/0/radius,0.029999999999999999
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/frame/0,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/frame/1,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/frame/2,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/frame/3,1
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/frame/4,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/frame/5,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/frame/6,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/kind,"box"
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/lengths/0,1.02
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/lengths/1,1.22
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/1/lengths/2,0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/frame/0,1.0700000000000001
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/frame/1,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/frame/2,-0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/frame/3,1
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/frame/4,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/frame/5,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/frame/6,0
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/kind,"box"
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/lengths/0,1.1200000000000001
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/lengths/1,0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/assets/mesh/2/lengths/2,0.050000000000000003
+4,in,/rearChassis/0/components/bodies/0/name,"Trailer chassis body"
+4,in,/rearChassis/0/components/bodies/0/id,467
+4,in,/rearChassis/0/components/bodies/0/mass,50
+4,in,/rearChassis/0/components/bodies/0/frame/0,-2.9741997947625203
+4,in,/rearChassis/0/components/bodies/0/frame/1,0.77063594028882743
+4,in,/rearChassis/0/components/bodies/0/frame/2,0.77000000000000002
+4,in,/rearChassis/0/components/bodies/0/frame/3,0.98877107793604224
+4,in,/rearChassis/0/components/bodies/0/frame/4,0
+4,in,/rearChassis/0/components/bodies/0/frame/5,0
+4,in,/rearChassis/0/components/bodies/0/frame/6,0.14943813247359922
+4,in,/rearChassis/0/components/bodies/0/moments/0,2
+4,in,/rearChassis/0/components/bodies/0/moments/1,3
+4,in,/rearChassis/0/components/bodies/0/moments/2,10
+4,in,/rearChassis/0/components/bodies/0/products/0,0
+4,in,/rearChassis/0/components/bodies/0/products/1,0
+4,in,/rearChassis/0/components/bodies/0/products/2,0
+4,in,/rearChassis/0/components/bodies/0/shown,[]
+4,in,/rearChassis/0/components/markers/0/name,"Trailer chassis COM"
+4,in,/rearChassis/0/components/markers/0/id,468
+4,in,/rearChassis/0/components/markers/0/body/name,"Trailer chassis body"
+4,in,/rearChassis/0/components/markers/0/body/id,467
+4,in,/rearChassis/0/components/markers/0/frame/0,0
+4,in,/rearChassis/0/components/markers/0/frame/1,0
+4,in,/rearChassis/0/components/markers/0/frame/2,0
+4,in,/rearChassis/0/components/markers/0/frame/3,1
+4,in,/rearChassis/0/components/markers/0/frame/4,0
+4,in,/rearChassis/0/components/markers/0/frame/5,0
+4,in,/rearChassis/0/components/markers/0/frame/6,0
+4,in,/connectors/0/name,"Trailer hitch"
+4,in,/connectors/0/template,"ChassisConnectorHitch"
+4,in,/connectors/0/partTag,0
+4,in,/connectors/0/output,false
+4,in,/connectors/0/frame/0,0
+4,in,/connectors/0/frame/1,0
+4,in,/connectors/0/frame/2,0
+4,in,/connectors/0/frame/3,1
+4,in,/connectors/0/frame/4,0
+4,in,/connectors/0/frame/5,0
+4,in,/connectors/0/frame/6,0
+4,in,/connectors/0/components/joints/0/name,"Trailer hitch joint"
+4,in,/connectors/0/components/joints/0/id,469
+4,in,/connectors/0/components/joints/0/body1/name,"HMMWV chassis body"
+4,in,/connectors/0/components/joints/0/body1/id,461
+4,in,/connectors/0/components/joints/0/body2/name,"Trailer chassis body"
+4,in,/connectors/0/components/joints/0/body2/id,467
+4,in,/connectors/0/components/joints/0/frame/0,-1.3883412228140157
+4,in,/connectors/0/components/joints/0/frame/1,1.2611994833466509
+4,in,/connectors/0/components/joints/0/frame/2,0.65000000000000013
+4,in,/connectors/0/components/joints/0/frame/3,0.99999999999999989
+4,in,/connectors/0/components/joints/0/frame/4,0
+4,in,/connectors/0/components/joints/0/frame/5,0
+4,in,/connectors/0/components/joints/0/frame/6,0
+4,in,/connectors/0/components/joints/0/relative/0,1.659999999999999
+4,in,/connectors/0/components/joints/0/relative/1,5.5511151231257827e-17
+4,in,/connectors/0/components/joints/0/relative/2,-0.11999999999999997
+4,in,/connectors/0/components/joints/0/relative/3,0.98877107793604224
+4,in,/connectors/0/components/joints/0/relative/4,0
+4,in,/connectors/0/components/joints/0/relative/5,0
+4,in,/connectors/0/components/joints/0/relative/6,-0.14943813247359922
+4,in,/connectors/0/components/joints/0/violations/0,1.998401444325281e-15
+4,in,/connectors/0/components/joints/0/violations/1,6.6613381477509373e-16
+4,in,/connectors/0/components/joints/0/violations/2,1.110223024625156e-16
+4,in,/axles/0/suspension/name,"Trailer Leafspring Axle"
+4,in,/axles/0/suspension/template,"LeafspringAxle"
+4,in,/axles/0/suspension/partTag,60929
+4,in,/axles/0/suspension/output,false
+4,in,/axles/0/suspension/frame/0,0
+4,in,/axles/0/suspension/frame/1,0
+4,in,/axles/0/suspension/frame/2,0
+4,in,/axles/0/suspension/frame/3,1
+4,in,/axles/0/suspension/frame/4,0
+4,in,/axles/0/suspension/frame/5,0
+4,in,/axles/0/suspension/frame/6,0
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/frame/0,0
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/frame/1,0
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/frame/2,0
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/frame/3,0.70710678118654757
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/frame/4,0.70710678118654746
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/frame/5,0
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/frame/6,0
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/kind,"cylinder"
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/radius,0.050000000000000003
+4,in,/axles/0/suspension/components/bodies/0/assets/primitives/0/height,0.059999999999999998
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/frame/0,0
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/frame/1,0
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/frame/2,0
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/frame/3,0.70710678118654757
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/frame/4,0.70710678118654746
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/frame/5,0
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/frame/6,0
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/kind,"cylinder"
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/radius,0.050000000000000003
+4,in,/axles/0/suspension/components/bodies/1/assets/primitives/0/height,0.059999999999999998
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/frame/0,0
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/frame/1,0
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/frame/2,0
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/frame/3,-8.7878309254688944e-17
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/frame/4,8.7878309254688944e-17
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/frame/5,0.70710678118654757
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/frame/6,-0.70710678118654746
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/kind,"cylinder"
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/radius,0.040000000000000001
+4,in,/axles/0/suspension/components/bodies/2/assets/primitives/0/height,1.3399999999999994
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/frame/0,0
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/frame/1,0
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/frame/2,0
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/frame/3,0.70710678118654757
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/frame/4,0.70710678118654746
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/frame/5,0
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/frame/6,0
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/kind,"cylinder"
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/radius,0.050000000000000003
+4,in,/axles/0/suspension/components/bodies/0/assets/mesh/0/height,0.059999999999999998
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/frame/0,0
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/frame/1,0
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/frame/2,0
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/frame/3,0.70710678118654757
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/frame/4,0.70710678118654746
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/frame/5,0
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/frame/6,0
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/kind,"cylinder"
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/radius,0.050000000000000003
+4,in,/axles/0/suspension/components/bodies/1/assets/mesh/0/height,0.059999999999999998
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/frame/0,0
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/frame/1,0
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/frame/2,0
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/frame/3,-8.7878309254688944e-17
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/frame/4,8.7878309254688944e-17
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/frame/5,0.70710678118654757
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/frame/6,-0.70710678118654746
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/kind,"cylinder"
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/radius,0.040000000000000001
+4,in,/axles/0/suspension/components/bodies/2/assets/mesh/0/height,1.3399999999999994
+4,in,/axles/0/suspension/components/bodies/0/name,"Trailer Leafspring Axle_spindle_L"
+4,in,/axles/0/suspension/components/bodies/0/id,472
+4,in,/axles/0/suspension/components/bodies/0/mass,9
+4,in,/axles/0/suspension/components/bodies/0/frame/0,-3.1721983332256176
+4,in,/axles/0/suspension/components/bodies/0/frame/1,1.4107113880029833
+4,in,/axles/0/suspension/components/bodies/0/frame/2,0.52000000000000002
+4,in,/axles/0/suspension/components/bodies/0/frame/3,0.98877107793604224
+4,in,/axles/0/suspension/components/bodies/0/frame/4,0
+4,in,/axles/0/suspension/components/bodies/0/frame/5,0
+4,in,/axles/0/suspension/components/bodies/0/frame/6,0.14943813247359922
+4,in,/axles/0/suspension/components/bodies/0/moments/0,0.54000000000000004
+4,in,/axles/0/suspension/components/bodies/0/moments/1,1.02
+4,in,/axles/0/suspension/components/bodies/0/moments/2,0.54000000000000004
+4,in,/axles/0/suspension/components/bodies/0/products/0,0
+4,in,/axles/0/suspension/components/bodies/0/products/1,0
+4,in,/axles/0/suspension/components/bodies/0/products/2,0
+4,in,/axles/0/suspension/components/bodies/0/shown,[]
+4,in,/axles/0/suspension/components/bodies/1/name,"Trailer Leafspring Axle_spindle_R"
+4,in,/axles/0/suspension/components/bodies/1/id,473
+4,in,/axles/0/suspension/components/bodies/1/mass,9
+4,in,/axles/0/suspension/components/bodies/1/frame/0,-2.7762012562994229
+4,in,/axles/0/suspension/components/bodies/1/frame/1,0.13056049257467151
+4,in,/axles/0/suspension/components/bodies/1/frame/2,0.52000000000000002
+4,in,/axles/0/suspension/components/bodies/1/frame/3,0.98877107793604224
+4,in,/axles/0/suspension/components/bodies/1/frame/4,0
+4,in,/axles/0/suspension/components/bodies/1/frame/5,0
+4,in,/axles/0/suspension/components/bodies/1/frame/6,0.14943813247359922
+4,in,/axles/0/suspension/components/bodies/1/moments/0,0.54000000000000004
+4,in,/axles/0/suspension/components/bodies/1/moments/1,1.02
+4,in,/axles/0/suspension/components/bodies/1/moments/2,0.54000000000000004
+4,in,/axles/0/suspension/components/bodies/1/products/0,0
+4,in,/axles/0/suspension/components/bodies/1/products/1,0
+4,in,/axles/0/suspension/components/bodies/1/products/2,0
+4,in,/axles/0/suspension/components/bodies/1/shown,[]
+4,in,/axles/0/suspension/components/bodies/2/name,"Trailer Leafspring Axle_axleTube"
+4,in,/axles/0/suspension/components/bodies/2/id,474
+4,in,/axles/0/suspension/components/bodies/2/mass,2
+4,in,/axles/0/suspension/components/bodies/2/frame/0,-2.9741997947625203
+4,in,/axles/0/suspension/components/bodies/2/frame/1,0.77063594028882743
+4,in,/axles/0/suspension/components/bodies/2/frame/2,0.52000000000000002
+4,in,/axles/0/suspension/components/bodies/2/frame/3,0.98877107793604224
+4,in,/axles/0/suspension/components/bodies/2/frame/4,0
+4,in,/axles/0/suspension/components/bodies/2/frame/5,0
+4,in,/axles/0/suspension/components/bodies/2/frame/6,0.14943813247359922
+4,in,/axles/0/suspension/components/bodies/2/moments/0,1
+4,in,/axles/0/suspension/components/bodies/2/moments/1,0.20000000000000001
+4,in,/axles/0/suspension/components/bodies/2/moments/2,1
+4,in,/axles/0/suspension/components/bodies/2/products/0,0
+4,in,/axles/0/suspension/components/bodies/2/products/1,0
+4,in,/axles/0/suspension/components/bodies/2/products/2,0
+4,in,/axles/0/suspension/components/bodies/2/shown,[]
+4,in,/axles/0/suspension/components/shafts/0/name,"Trailer Leafspring Axle_axle_L"
+4,in,/axles/0/suspension/components/shafts/0/id,483
+4,in,/axles/0/suspension/components/shafts/0/inertia,1
+4,in,/axles/0/suspension/components/shafts/1/name,"Trailer Leafspring Axle_axle_R"
+4,in,/axles/0/suspension/components/shafts/1/id,490
+4,in,/axles/0/suspension/components/shafts/1/inertia,1
+4,in,/axles/0/suspension/components/joints/0/name,"Trailer Leafspring Axle_revolute_L"
+4,in,/axles/0/suspension/components/joints/0/id,478
+4,in,/axles/0/suspension/components/joints/0/body1/name,"Trailer Leafspring Axle_spindle_L"
+4,in,/axles/0/suspension/components/joints/0/body1/id,472
+4,in,/axles/0/suspension/components/joints/0/body2/name,"Trailer Leafspring Axle_axleTube"
+4,in,/axles/0/suspension/components/joints/0/body2/id,474
+4,in,/axles/0/suspension/components/joints/0/frame/0,-3.1721983332256176
+4,in,/axles/0/suspension/components/joints/0/frame/1,1.4107113880029831
+4,in,/axles/0/suspension/components/joints/0/frame/2,0.52000000000000002
+4,in,/axles/0/suspension/components/joints/0/frame/3,0.69916673424970766
+4,in,/axles/0/suspension/components/joints/0/frame/4,0.69916673424970754
+4,in,/axles/0/suspension/components/joints/0/frame/5,0.10566871683993562
+4,in,/axles/0/suspension/components/joints/0/frame/6,0.10566871683993562
+4,in,/axles/0/suspension/components/joints/0/relative/0,1.6653345369377348e-16
+4,in,/axles/0/suspension/components/joints/0/relative/1,0.66999999999999971
+4,in,/axles/0/suspension/components/joints/0/relative/2,0
+4,in,/axles/0/suspension/components/joints/0/relative/3,0.70710678118654746
+4,in,/axles/0/suspension/components/joints/0/relative/4,0.70710678118654735
+4,in,/axles/0/suspension/components/joints/0/relative/5,1.3877787807814457e-17
+4,in,/axles/0/suspension/components/joints/0/relative/6,0
+4,in,/axles/0/suspension/components/joints/0/violations/0,6.5618667535480696e-17
+4,in,/axles/0/suspension/components/joints/0/violations/1,-4.5813883287063838e-32
+4,in,/axles/0/suspension/components/joints/0/violations/2,-2.1212731329836153e-16
+4,in,/axles/0/suspension/components/joints/0/violations/3,-1.9259299443872359e-34
+4,in,/axles/0/suspension/components/joints/0/violations/4,1.9626155733547187e-17
+4,in,/axles/0/suspension/components/joints/1/name,"Trailer Leafspring Axle_revolute_R"
+4,in,/axles/0/suspension/components/joints/1/id,485
+4,in,/axles/0/suspension/components/joints/1/body1/name,"Trailer Leafspring Axle_spindle_R"
+4,in,/axles/0/suspension/components/joints/1/body1/id,473
+4,in,/axles/0/suspension/components/joints/1/body2/name,"Trailer Leafspring Axle_axleTube"
+4,in,/axles/0/suspension/components/joints/1/body2/id,474
+4,in,/axles/0/suspension/components/joints/1/frame/0,-2.7762012562994229
+4,in,/axles/0/suspension/components/joints/1/frame/1,0.13056049257467184
+4,in,/axles/0/suspension/components/joints/1/frame/2,0.52000000000000002
+4,in,/axles/0/suspension/components/joints/1/frame/3,0.69916673424970766
+4,in,/axles/0/suspension/components/joints/1/frame/4,0.69916673424970754
+4,in,/axles/0/suspension/components/joints/1/frame/5,0.10566871683993562
+4,in,/axles/0/suspension/components/joints/1/frame/6,0.10566871683993562
+4,in,/axles/0/suspension/components/joints/1/relative/0,-1.6653345369377348e-16
+4,in,/axles/0/suspension/components/joints/1/relative/1,-0.66999999999999971
+4,in,/axles/0/suspension/components/joints/1/relative/2,0
+4,in,/axles/0/suspension/components/joints/1/relative/3,0.70710678118654746
+4,in,/axles/0/suspension/components/joints/1/relative/4,0.70710678118654735
+4,in,/axles/0/suspension/components/joints/1/relative/5,1.3877787807814457e-17
+4,in,/axles/0/suspension/components/joints/1/relative/6,0
+4,in,/axles/0/suspension/components/joints/1/violations/0,-9.8428001303221062e-17
+4,in,/axles/0/suspension/components/joints/1/violations/1,6.8720824930595757e-32
+4,in,/axles/0/suspension/components/joints/1/violations/2,3.181909699475423e-16
+4,in,/axles/0/suspension/components/joints/1/violations/3,-1.9259299443872359e-34
+4,in,/axles/0/suspension/components/joints/1/violations/4,1.9626155733547187e-17
+4,in,/axles/0/suspension/components/rotations/0/name,"Trailer Leafspring Axle_axle_to_spindle_L"
+4,in,/axles/0/suspension/components/rotations/0/id,484
+4,in,/axles/0/suspension/components/rotations/0/shaft/name,"Trailer Leafspring Axle_axle_L"
+4,in,/axles/0/suspension/components/rotations/0/shaft/id,483
+4,in,/axles/0/suspension/components/rotations/0/direction/0,0
+4,in,/axles/0/suspension/components/rotations/0/direction/1,-1
+4,in,/axles/0/suspension/components/rotations/0/direction/2,0
+4,in,/axles/0/suspension/components/rotations/1/name,"Trailer Leafspring Axle_axle_to_spindle_R"
+4,in,/axles/0/suspension/components/rotations/1/id,491
+4,in,/axles/0/suspension/components/rotations/1/shaft/name,"Trailer Leafspring Axle_axle_R"
+4,in,/axles/0/suspension/components/rotations/1/shaft/id,490
+4,in,/axles/0/suspension/components/rotations/1/direction/0,0
+4,in,/axles/0/suspension/components/rotations/1/direction/1,-1
+4,in,/axles/0/suspension/components/rotations/1/direction/2,0
+4,in,/axles/0/suspension/components/springs/0/name,"Trailer Leafspring Axle_spring_L"
+4,in,/axles/0/suspension/components/springs/0/id,482
+4,in,/axles/0/suspension/components/springs/0/body1/name,"Trailer chassis body"
+4,in,/axles/0/suspension/components/springs/0/body1/id,467
+4,in,/axles/0/suspension/components/springs/0/body2/name,"Trailer Leafspring Axle_axleTube"
+4,in,/axles/0/suspension/components/springs/0/body2/id,474
+4,in,/axles/0/suspension/components/springs/0/point1/0,-3.12195989809319
+4,in,/axles/0/suspension/components/springs/0/point1/1,1.2483041848516301
+4,in,/axles/0/suspension/components/springs/0/point1/2,0.71999999999999997
+4,in,/axles/0/suspension/components/springs/0/point2/0,-3.12195989809319
+4,in,/axles/0/suspension/components/springs/0/point2/1,1.2483041848516301
+4,in,/axles/0/suspension/components/springs/0/point2/2,0.52000000000000002
+4,in,/axles/0/suspension/components/springs/0/rest,0.20000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/type,"LinearSpringForce"
+4,in,/axles/0/suspension/components/springs/0/functor/spring coefficient,50000
+4,in,/axles/0/suspension/components/springs/0/functor/preload,0
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/min length,0.29999999999999999
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/max length,0.10000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/0/0,0
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/0/1,0
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/1/0,0.002
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/1/1,200
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/2/0,0.0040000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/2/1,400
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/3/0,0.0060000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/3/1,600
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/4/0,0.0080000000000000002
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/4/1,800
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/5/0,0.01
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/5/1,1000
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/6/0,0.02
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/6/1,2500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/7/0,0.029999999999999999
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/7/1,4500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/8/0,0.040000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/8/1,7500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/9/0,0.050000000000000003
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/9/1,12500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/10/0,0.059999999999999998
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/bump curve data/10/1,125000
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/0/0,0
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/0/1,0
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/1/0,0.002
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/1/1,200
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/2/0,0.0040000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/2/1,400
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/3/0,0.0060000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/3/1,600
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/4/0,0.0080000000000000002
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/4/1,800
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/5/0,0.01
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/5/1,1000
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/6/0,0.02
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/6/1,2500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/7/0,0.029999999999999999
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/7/1,4500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/8/0,0.040000000000000001
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/8/1,7500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/9/0,0.050000000000000003
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/9/1,12500
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/10/0,0.059999999999999998
+4,in,/axles/0/suspension/components/springs/0/functor/Stops/rebound curve data/10/1,125000
+4,in,/axles/0/suspension/components/springs/1/name,"Trailer Leafspring Axle_spring_R"
+4,in,/axles/0/suspension/components/springs/1/id,489
+4,in,/axles/0/suspension/components/springs/1/body1/name,"Trailer chassis body"
+4,in,/axles/0/suspension/components/springs/1/body1/id,467
+4,in,/axles/0/suspension/components/springs/1/body2/name,"Trailer Leafspring Axle_axleTube"
+4,in,/axles/0/suspension/components/springs/1/body2/id,474
+4,in,/axles/0/suspension/components/springs/1/point1/0,-2.8264396914318506
+4,in,/axles/0/suspension/components/springs/1/point1/1,0.29296769572602482
+4,in,/axles/0/suspension/components/springs/1/point1/2,0.71999999999999997
+4,in,/axles/0/suspension/components/springs/1/point2/0,-2.8264396914318506
+4,in,/axles/0/suspension/components/springs/1/point2/1,0.29296769572602482
+4,in,/axles/0/suspension/components/springs/1/point2/2,0.52000000000000002
+4,in,/axles/0/suspension/components/springs/1/rest,0.20000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/type,"LinearSpringForce"
+4,in,/axles/0/suspension/components/springs/1/functor/spring coefficient,50000
+4,in,/axles/0/suspension/components/springs/1/functor/preload,0
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/min length,0.29999999999999999
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/max length,0.10000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/0/0,0
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/0/1,0
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/1/0,0.002
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/1/1,200
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/2/0,0.0040000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/2/1,400
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/3/0,0.0060000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/3/1,600
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/4/0,0.0080000000000000002
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/4/1,800
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/5/0,0.01
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/5/1,1000
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/6/0,0.02
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/6/1,2500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/7/0,0.029999999999999999
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/7/1,4500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/8/0,0.040000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/8/1,7500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/9/0,0.050000000000000003
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/9/1,12500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/10/0,0.059999999999999998
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/bump curve data/10/1,125000
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/0/0,0
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/0/1,0
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/1/0,0.002
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/1/1,200
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/2/0,0.0040000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/2/1,400
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/3/0,0.0060000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/3/1,600
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/4/0,0.0080000000000000002
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/4/1,800
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/5/0,0.01
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/5/1,1000
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/6/0,0.02
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/6/1,2500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/7/0,0.029999999999999999
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/7/1,4500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/8/0,0.040000000000000001
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/8/1,7500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/9/0,0.050000000000000003
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/9/1,12500
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/10/0,0.059999999999999998
+4,in,/axles/0/suspension/components/springs/1/functor/Stops/rebound curve data/10/1,125000
+4,in,/axles/0/suspension/components/springs/2/name,"Trailer Leafspring Axle_shock_L"
+4,in,/axles/0/suspension/components/springs/2/id,481
+4,in,/axles/0/suspension/components/springs/2/body1/name,"Trailer chassis body"
+4,in,/axles/0/suspension/components/springs/2/body1/id,467
+4,in,/axles/0/suspension/components/springs/2/body2/name,"Trailer Leafspring Axle_axleTube"
+4,in,/axles/0/suspension/components/springs/2/body2/id,474
+4,in,/axles/0/suspension/components/springs/2/point1/0,-3.12195989809319
+4,in,/axles/0/suspension/components/springs/2/point1/1,1.2483041848516301
+4,in,/axles/0/suspension/components/springs/2/point1/2,0.71999999999999997
+4,in,/axles/0/suspension/components/springs/2/point2/0,-3.12195989809319
+4,in,/axles/0/suspension/components/springs/2/point2/1,1.2483041848516301
+4,in,/axles/0/suspension/components/springs/2/point2/2,0.52000000000000002
+4,in,/axles/0/suspension/components/springs/2/rest,0
+4,in,/axles/0/suspension/components/springs/2/functor/type,"DegressiveDamperForce"
+4,in,/axles/0/suspension/components/springs/2/functor/damping coefficient compression,5000
+4,in,/axles/0/suspension/components/springs/2/functor/damping coefficient expansion,5000
+4,in,/axles/0/suspension/components/springs/2/functor/degression coefficient compression,3
+4,in,/axles/0/suspension/components/springs/2/functor/degression coefficient expansion,1
+4,in,/axles/0/suspension/components/springs/3/name,"Trailer Leafspring Axle_shock_R"
+4,in,/axles/0/suspension/components/springs/3/id,488
+4,in,/axles/0/suspension/components/springs/3/body1/name,"Trailer chassis body"
+4,in,/axles/0/suspension/components/springs/3/body1/id,467
+4,in,/axles/0/suspension/components/springs/3/body2/name,"Trailer Leafspring Axle_axleTube"
+4,in,/axles/0/suspension/components/springs/3/body2/id,474
+4,in,/axles/0/suspension/components/springs/3/point1/0,-2.8264396914318506
+4,in,/axles/0/suspension/components/springs/3/point1/1,0.29296769572602482
+4,in,/axles/0/suspension/components/springs/3/point1/2,0.71999999999999997
+4,in,/axles/0/suspension/components/springs/3/point2/0,-2.8264396914318506
+4,in,/axles/0/suspension/components/springs/3/point2/1,0.29296769572602482
+4,in,/axles/0/suspension/components/springs/3/point2/2,0.52000000000000002
+4,in,/axles/0/suspension/components/springs/3/rest,0
+4,in,/axles/0/suspension/components/springs/3/functor/type,"DegressiveDamperForce"
+4,in,/axles/0/suspension/components/springs/3/functor/damping coefficient compression,5000
+4,in,/axles/0/suspension/components/springs/3/functor/damping coefficient expansion,5000
+4,in,/axles/0/suspension/components/springs/3/functor/degression coefficient compression,3
+4,in,/axles/0/suspension/components/springs/3/functor/degression coefficient expansion,1
+4,in,/axles/0/wheels/0/part/name,"Trailer wheel"
+4,in,/axles/0/wheels/0/part/template,"Wheel"
+4,in,/axles/0/wheels/0/part/partTag,60932
+4,in,/axles/0/wheels/0/part/output,false
+4,in,/axles/0/wheels/0/part/frame/0,0
+4,in,/axles/0/wheels/0/part/frame/1,0
+4,in,/axles/0/wheels/0/part/frame/2,0
+4,in,/axles/0/wheels/0/part/frame/3,1
+4,in,/axles/0/wheels/0/part/frame/4,0
+4,in,/axles/0/wheels/0/part/frame/5,0
+4,in,/axles/0/wheels/0/part/frame/6,0
+4,in,/axles/0/wheels/0/tire/name,"Trailer TMeasy Tire"
+4,in,/axles/0/wheels/0/tire/template,"TMeasyTire"
+4,in,/axles/0/wheels/0/tire/partTag,60933
+4,in,/axles/0/wheels/0/tire/output,false
+4,in,/axles/0/wheels/0/tire/frame/0,0
+4,in,/axles/0/wheels/0/tire/frame/1,0
+4,in,/axles/0/wheels/0/tire/frame/2,0
+4,in,/axles/0/wheels/0/tire/frame/3,1
+4,in,/axles/0/wheels/0/tire/frame/4,0
+4,in,/axles/0/wheels/0/tire/frame/5,0
+4,in,/axles/0/wheels/0/tire/frame/6,0
+4,in,/axles/0/wheels/1/part/name,"Trailer wheel"
+4,in,/axles/0/wheels/1/part/template,"Wheel"
+4,in,/axles/0/wheels/1/part/partTag,60932
+4,in,/axles/0/wheels/1/part/output,false
+4,in,/axles/0/wheels/1/part/frame/0,0
+4,in,/axles/0/wheels/1/part/frame/1,0
+4,in,/axles/0/wheels/1/part/frame/2,0
+4,in,/axles/0/wheels/1/part/frame/3,1
+4,in,/axles/0/wheels/1/part/frame/4,0
+4,in,/axles/0/wheels/1/part/frame/5,0
+4,in,/axles/0/wheels/1/part/frame/6,0
+4,in,/axles/0/wheels/1/tire/name,"Trailer TMeasy Tire"
+4,in,/axles/0/wheels/1/tire/template,"TMeasyTire"
+4,in,/axles/0/wheels/1/tire/partTag,60933
+4,in,/axles/0/wheels/1/tire/output,false
+4,in,/axles/0/wheels/1/tire/frame/0,0
+4,in,/axles/0/wheels/1/tire/frame/1,0
+4,in,/axles/0/wheels/1/tire/frame/2,0
+4,in,/axles/0/wheels/1/tire/frame/3,1
+4,in,/axles/0/wheels/1/tire/frame/4,0
+4,in,/axles/0/wheels/1/tire/frame/5,0
+4,in,/axles/0/wheels/1/tire/frame/6,0
+4,query,NumberAxles,1
+4,out,/chassis/name,"Trailer chassis"
+4,out,/chassis/template,"RigidChassisRear"
+4,out,/chassis/output,false
+4,out,/chassis/position/0,0
+4,out,/chassis/position/1,0
+4,out,/chassis/position/2,0
+4,out,/chassis/rotation/0,1
+4,out,/chassis/rotation/1,0
+4,out,/chassis/rotation/2,0
+4,out,/chassis/rotation/3,0
+4,out,/chassis/bodies/0/name,"Trailer chassis body"
+4,out,/chassis/bodies/0/id,467
+4,out,/chassis/bodies/0/mass,50
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/pos/0,-2.9741997947625203
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/pos/1,0.77063594028882743
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/pos/2,0.77000000000000002
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot quat/0,0.98877107793604224
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot quat/1,0
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot quat/2,0
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot quat/3,0.14943813247359922
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot u/0,0.95533648912560576
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot u/1,0.29552020666133955
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot u/2,0
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot v/0,-0.29552020666133955
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot v/1,0.95533648912560576
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot v/2,0
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot w/0,0
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot w/1,0
+4,out,/chassis/bodies/0/coordinates w.r.t. subsystem/rot w/2,0.99999999999999978
+4,out,/chassis/bodies/0/moments of inertia/0,2
+4,out,/chassis/bodies/0/moments of inertia/1,3
+4,out,/chassis/bodies/0/moments of inertia/2,10
+4,out,/chassis/bodies/0/products of inertia/0,0
+4,out,/chassis/bodies/0/products of inertia/1,0
+4,out,/chassis/bodies/0/products of inertia/2,0
+4,out,/chassis/bodies/0/visualization/0/type,"SPHERE"
+4,out,/chassis/bodies/0/visualization/0/center/0,1.6599999999999999
+4,out,/chassis/bodies/0/visualization/0/center/1,0
+4,out,/chassis/bodies/0/visualization/0/center/2,-0.050000000000000003
+4,out,/chassis/bodies/0/visualization/0/radius,0.029999999999999999
+4,out,/chassis/bodies/0/visualization/1/type,"BOX"
+4,out,/chassis/bodies/0/visualization/1/center/0,0
+4,out,/chassis/bodies/0/visualization/1/center/1,0
+4,out,/chassis/bodies/0/visualization/1/center/2,0
+4,out,/chassis/bodies/0/visualization/1/orientation/0,1
+4,out,/chassis/bodies/0/visualization/1/orientation/1,0
+4,out,/chassis/bodies/0/visualization/1/orientation/2,0
+4,out,/chassis/bodies/0/visualization/1/orientation/3,0
+4,out,/chassis/bodies/0/visualization/1/lengths/0,1.02
+4,out,/chassis/bodies/0/visualization/1/lengths/1,1.22
+4,out,/chassis/bodies/0/visualization/1/lengths/2,0.050000000000000003
+4,out,/chassis/bodies/0/visualization/2/type,"BOX"
+4,out,/chassis/bodies/0/visualization/2/center/0,1.0700000000000001
+4,out,/chassis/bodies/0/visualization/2/center/1,0
+4,out,/chassis/bodies/0/visualization/2/center/2,-0.050000000000000003
+4,out,/chassis/bodies/0/visualization/2/orientation/0,1
+4,out,/chassis/bodies/0/visualization/2/orientation/1,0
+4,out,/chassis/bodies/0/visualization/2/orientation/2,0
+4,out,/chassis/bodies/0/visualization/2/orientation/3,0
+4,out,/chassis/bodies/0/visualization/2/lengths/0,1.1200000000000001
+4,out,/chassis/bodies/0/visualization/2/lengths/1,0.050000000000000003
+4,out,/chassis/bodies/0/visualization/2/lengths/2,0.050000000000000003
+4,out,/chassis/markers/0/name,"Trailer chassis COM"
+4,out,/chassis/markers/0/id,468
+4,out,/chassis/markers/0/body name,"Trailer chassis body"
+4,out,/chassis/markers/0/body id,467
+4,out,/chassis/markers/0/relative coordinates/pos/0,0
+4,out,/chassis/markers/0/relative coordinates/pos/1,0
+4,out,/chassis/markers/0/relative coordinates/pos/2,0
+4,out,/chassis/markers/0/relative coordinates/rot quat/0,1
+4,out,/chassis/markers/0/relative coordinates/rot quat/1,0
+4,out,/chassis/markers/0/relative coordinates/rot quat/2,0
+4,out,/chassis/markers/0/relative coordinates/rot quat/3,0
+4,out,/chassis/markers/0/relative coordinates/rot u/0,1
+4,out,/chassis/markers/0/relative coordinates/rot u/1,0
+4,out,/chassis/markers/0/relative coordinates/rot u/2,0
+4,out,/chassis/markers/0/relative coordinates/rot v/0,0
+4,out,/chassis/markers/0/relative coordinates/rot v/1,1
+4,out,/chassis/markers/0/relative coordinates/rot v/2,0
+4,out,/chassis/markers/0/relative coordinates/rot w/0,0
+4,out,/chassis/markers/0/relative coordinates/rot w/1,0
+4,out,/chassis/markers/0/relative coordinates/rot w/2,1
+4,out,/chassis/shafts,[]
+4,out,/chassis/joints,[]
+4,out,/chassis/couples,[]
+4,out,/chassis/shaft-body constraints,[]
+4,out,/chassis/linear spring-dampers,[]
+4,out,/chassis/rotational spring-dampers,[]
+4,out,/chassis/bushings,[]
+4,out,/suspension/name,"Trailer Leafspring Axle"
+4,out,/suspension/template,"LeafspringAxle"
+4,out,/suspension/output,false
+4,out,/suspension/position/0,0
+4,out,/suspension/position/1,0
+4,out,/suspension/position/2,0
+4,out,/suspension/rotation/0,1
+4,out,/suspension/rotation/1,0
+4,out,/suspension/rotation/2,0
+4,out,/suspension/rotation/3,0
+4,out,/suspension/bodies/0/name,"Trailer Leafspring Axle_spindle_L"
+4,out,/suspension/bodies/0/id,472
+4,out,/suspension/bodies/0/mass,9
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/pos/0,-3.1721983332256176
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/pos/1,1.4107113880029833
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/pos/2,0.52000000000000002
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot quat/0,0.98877107793604224
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot quat/1,0
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot quat/2,0
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot quat/3,0.14943813247359922
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot u/0,0.95533648912560576
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot u/1,0.29552020666133955
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot u/2,0
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot v/0,-0.29552020666133955
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot v/1,0.95533648912560576
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot v/2,0
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot w/0,0
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot w/1,0
+4,out,/suspension/bodies/0/coordinates w.r.t. subsystem/rot w/2,0.99999999999999978
+4,out,/suspension/bodies/0/moments of inertia/0,0.54000000000000004
+4,out,/suspension/bodies/0/moments of inertia/1,1.02
+4,out,/suspension/bodies/0/moments of inertia/2,0.54000000000000004
+4,out,/suspension/bodies/0/products of inertia/0,0
+4,out,/suspension/bodies/0/products of inertia/1,0
+4,out,/suspension/bodies/0/products of inertia/2,0
+4,out,/suspension/bodies/0/visualization/0/type,"CYLINDER"
+4,out,/suspension/bodies/0/visualization/0/center/0,0
+4,out,/suspension/bodies/0/visualization/0/center/1,0
+4,out,/suspension/bodies/0/visualization/0/center/2,0
+4,out,/suspension/bodies/0/visualization/0/orientation/0,0.70710678118654757
+4,out,/suspension/bodies/0/visualization/0/orientation/1,0.70710678118654746
+4,out,/suspension/bodies/0/visualization/0/orientation/2,0
+4,out,/suspension/bodies/0/visualization/0/orientation/3,0
+4,out,/suspension/bodies/0/visualization/0/radius,0.050000000000000003
+4,out,/suspension/bodies/0/visualization/0/height,0.059999999999999998
+4,out,/suspension/bodies/1/name,"Trailer Leafspring Axle_spindle_R"
+4,out,/suspension/bodies/1/id,473
+4,out,/suspension/bodies/1/mass,9
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/pos/0,-2.7762012562994229
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/pos/1,0.13056049257467151
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/pos/2,0.52000000000000002
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot quat/0,0.98877107793604224
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot quat/1,0
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot quat/2,0
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot quat/3,0.14943813247359922
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot u/0,0.95533648912560576
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot u/1,0.29552020666133955
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot u/2,0
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot v/0,-0.29552020666133955
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot v/1,0.95533648912560576
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot v/2,0
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot w/0,0
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot w/1,0
+4,out,/suspension/bodies/1/coordinates w.r.t. subsystem/rot w/2,0.99999999999999978
+4,out,/suspension/bodies/1/moments of inertia/0,0.54000000000000004
+4,out,/suspension/bodies/1/moments of inertia/1,1.02
+4,out,/suspension/bodies/1/moments of inertia/2,0.54000000000000004
+4,out,/suspension/bodies/1/products of inertia/0,0
+4,out,/suspension/bodies/1/products of inertia/1,0
+4,out,/suspension/bodies/1/products of inertia/2,0
+4,out,/suspension/bodies/1/visualization/0/type,"CYLINDER"
+4,out,/suspension/bodies/1/visualization/0/center/0,0
+4,out,/suspension/bodies/1/visualization/0/center/1,0
+4,out,/suspension/bodies/1/visualization/0/center/2,0
+4,out,/suspension/bodies/1/visualization/0/orientation/0,0.70710678118654757
+4,out,/suspension/bodies/1/visualization/0/orientation/1,0.70710678118654746
+4,out,/suspension/bodies/1/visualization/0/orientation/2,0
+4,out,/suspension/bodies/1/visualization/0/orientation/3,0
+4,out,/suspension/bodies/1/visualization/0/radius,0.050000000000000003
+4,out,/suspension/bodies/1/visualization/0/height,0.059999999999999998
+4,out,/suspension/bodies/2/name,"Trailer Leafspring Axle_axleTube"
+4,out,/suspension/bodies/2/id,474
+4,out,/suspension/bodies/2/mass,2
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/pos/0,-2.9741997947625203
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/pos/1,0.77063594028882743
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/pos/2,0.52000000000000002
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot quat/0,0.98877107793604224
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot quat/1,0
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot quat/2,0
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot quat/3,0.14943813247359922
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot u/0,0.95533648912560576
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot u/1,0.29552020666133955
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot u/2,0
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot v/0,-0.29552020666133955
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot v/1,0.95533648912560576
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot v/2,0
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot w/0,0
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot w/1,0
+4,out,/suspension/bodies/2/coordinates w.r.t. subsystem/rot w/2,0.99999999999999978
+4,out,/suspension/bodies/2/moments of inertia/0,1
+4,out,/suspension/bodies/2/moments of inertia/1,0.20000000000000001
+4,out,/suspension/bodies/2/moments of inertia/2,1
+4,out,/suspension/bodies/2/products of inertia/0,0
+4,out,/suspension/bodies/2/products of inertia/1,0
+4,out,/suspension/bodies/2/products of inertia/2,0
+4,out,/suspension/bodies/2/visualization/0/type,"CYLINDER"
+4,out,/suspension/bodies/2/visualization/0/center/0,0
+4,out,/suspension/bodies/2/visualization/0/center/1,0
+4,out,/suspension/bodies/2/visualization/0/center/2,0
+4,out,/suspension/bodies/2/visualization/0/orientation/0,-8.7878309254688944e-17
+4,out,/suspension/bodies/2/visualization/0/orientation/1,8.7878309254688944e-17
+4,out,/suspension/bodies/2/visualization/0/orientation/2,0.70710678118654757
+4,out,/suspension/bodies/2/visualization/0/orientation/3,-0.70710678118654746
+4,out,/suspension/bodies/2/visualization/0/radius,0.040000000000000001
+4,out,/suspension/bodies/2/visualization/0/height,1.3399999999999994
+4,out,/suspension/markers,[]
+4,out,/suspension/shafts/0/name,"Trailer Leafspring Axle_axle_L"
+4,out,/suspension/shafts/0/id,483
+4,out,/suspension/shafts/0/inertia,1
+4,out,/suspension/shafts/1/name,"Trailer Leafspring Axle_axle_R"
+4,out,/suspension/shafts/1/id,490
+4,out,/suspension/shafts/1/inertia,1
+4,out,/suspension/joints/0/name,"Trailer Leafspring Axle_revolute_L"
+4,out,/suspension/joints/0/id,478
+4,out,/suspension/joints/0/body1 name,"Trailer Leafspring Axle_spindle_L"
+4,out,/suspension/joints/0/body2 name,"Trailer Leafspring Axle_axleTube"
+4,out,/suspension/joints/0/body1 id,472
+4,out,/suspension/joints/0/body2 id,474
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/pos/0,-3.1721983332256176
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/pos/1,1.4107113880029831
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/pos/2,0.52000000000000002
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot quat/0,0.69916673424970766
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot quat/1,0.69916673424970754
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot quat/2,0.10566871683993562
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot quat/3,0.10566871683993562
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot u/0,0.95533648912560487
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot u/1,0.29552020666133949
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot u/2,-2.7755575615628914e-17
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot v/0,-2.7755575615628914e-17
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot v/1,-3.3306690738754696e-16
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot v/2,0.99999999999999956
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot w/0,0.29552020666133949
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot w/1,-0.95533648912560554
+4,out,/suspension/joints/0/coordinates w.r.t. subsystem/rot w/2,-3.3306690738754696e-16
+4,out,/suspension/joints/0/relative link coordinates/pos/0,1.6653345369377348e-16
+4,out,/suspension/joints/0/relative link coordinates/pos/1,0.66999999999999971
+4,out,/suspension/joints/0/relative link coordinates/pos/2,0
+4,out,/suspension/joints/0/relative link coordinates/rot quat/0,0.70710678118654746
+4,out,/suspension/joints/0/relative link coordinates/rot quat/1,0.70710678118654735
+4,out,/suspension/joints/0/relative link coordinates/rot quat/2,1.3877787807814457e-17
+4,out,/suspension/joints/0/relative link coordinates/rot quat/3,0
+4,out,/suspension/joints/0/relative link coordinates/rot u/0,0.99999999999999933
+4,out,/suspension/joints/0/relative link coordinates/rot u/1,1.9626155733547183e-17
+4,out,/suspension/joints/0/relative link coordinates/rot u/2,-1.9626155733547187e-17
+4,out,/suspension/joints/0/relative link coordinates/rot v/0,1.9626155733547183e-17
+4,out,/suspension/joints/0/relative link coordinates/rot v/1,-2.2204460492503131e-16
+4,out,/suspension/joints/0/relative link coordinates/rot v/2,0.99999999999999967
+4,out,/suspension/joints/0/relative link coordinates/rot w/0,1.9626155733547187e-17
+4,out,/suspension/joints/0/relative link coordinates/rot w/1,-0.99999999999999967
+4,out,/suspension/joints/0/relative link coordinates/rot w/2,-2.2204460492503131e-16
+4,out,/suspension/joints/1/name,"Trailer Leafspring Axle_revolute_R"
+4,out,/suspension/joints/1/id,485
+4,out,/suspension/joints/1/body1 name,"Trailer Leafspring Axle_spindle_R"
+4,out,/suspension/joints/1/body2 name,"Trailer Leafspring Axle_axleTube"
+4,out,/suspension/joints/1/body1 id,473
+4,out,/suspension/joints/1/body2 id,474
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/pos/0,-2.7762012562994229
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/pos/1,0.13056049257467184
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/pos/2,0.52000000000000002
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot quat/0,0.69916673424970766
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot quat/1,0.69916673424970754
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot quat/2,0.10566871683993562
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot quat/3,0.10566871683993562
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot u/0,0.95533648912560487
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot u/1,0.29552020666133949
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot u/2,-2.7755575615628914e-17
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot v/0,-2.7755575615628914e-17
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot v/1,-3.3306690738754696e-16
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot v/2,0.99999999999999956
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot w/0,0.29552020666133949
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot w/1,-0.95533648912560554
+4,out,/suspension/joints/1/coordinates w.r.t. subsystem/rot w/2,-3.3306690738754696e-16
+4,out,/suspension/joints/1/relative link coordinates/pos/0,-1.6653345369377348e-16
+4,out,/suspension/joints/1/relative link coordinates/pos/1,-0.66999999999999971
+4,out,/suspension/joints/1/relative link coordinates/pos/2,0
+4,out,/suspension/joints/1/relative link coordinates/rot quat/0,0.70710678118654746
+4,out,/suspension/joints/1/relative link coordinates/rot quat/1,0.70710678118654735
+4,out,/suspension/joints/1/relative link coordinates/rot quat/2,1.3877787807814457e-17
+4,out,/suspension/joints/1/relative link coordinates/rot quat/3,0
+4,out,/suspension/joints/1/relative link coordinates/rot u/0,0.99999999999999933
+4,out,/suspension/joints/1/relative link coordinates/rot u/1,1.9626155733547183e-17
+4,out,/suspension/joints/1/relative link coordinates/rot u/2,-1.9626155733547187e-17
+4,out,/suspension/joints/1/relative link coordinates/rot v/0,1.9626155733547183e-17
+4,out,/suspension/joints/1/relative link coordinates/rot v/1,-2.2204460492503131e-16
+4,out,/suspension/joints/1/relative link coordinates/rot v/2,0.99999999999999967
+4,out,/suspension/joints/1/relative link coordinates/rot w/0,1.9626155733547187e-17
+4,out,/suspension/joints/1/relative link coordinates/rot w/1,-0.99999999999999967
+4,out,/suspension/joints/1/relative link coordinates/rot w/2,-2.2204460492503131e-16
+4,out,/suspension/couples,[]
+4,out,/suspension/shaft-body constraints/0/name,"Trailer Leafspring Axle_axle_to_spindle_L"
+4,out,/suspension/shaft-body constraints/0/type,"shaft-body rotation constraint"
+4,out,/suspension/shaft-body constraints/0/id,484
+4,out,/suspension/shaft-body constraints/0/shaft name,"Trailer Leafspring Axle_axle_L"
+4,out,/suspension/shaft-body constraints/0/shaft id,483
+4,out,/suspension/shaft-body constraints/0/constraint direction/0,0
+4,out,/suspension/shaft-body constraints/0/constraint direction/1,-1
+4,out,/suspension/shaft-body constraints/0/constraint direction/2,0
+4,out,/suspension/shaft-body constraints/1/name,"Trailer Leafspring Axle_axle_to_spindle_R"
+4,out,/suspension/shaft-body constraints/1/type,"shaft-body rotation constraint"
+4,out,/suspension/shaft-body constraints/1/id,491
+4,out,/suspension/shaft-body constraints/1/shaft name,"Trailer Leafspring Axle_axle_R"
+4,out,/suspension/shaft-body constraints/1/shaft id,490
+4,out,/suspension/shaft-body constraints/1/constraint direction/0,0
+4,out,/suspension/shaft-body constraints/1/constraint direction/1,-1
+4,out,/suspension/shaft-body constraints/1/constraint direction/2,0
+4,out,/suspension/linear spring-dampers/0/name,"Trailer Leafspring Axle_spring_L"
+4,out,/suspension/linear spring-dampers/0/id,482
+4,out,/suspension/linear spring-dampers/0/body1 name,"Trailer chassis body"
+4,out,/suspension/linear spring-dampers/0/body2 name,"Trailer Leafspring Axle_axleTube"
+4,out,/suspension/linear spring-dampers/0/body1 id,467
+4,out,/suspension/linear spring-dampers/0/body2 id,474
+4,out,/suspension/linear spring-dampers/0/point1/0,-3.12195989809319
+4,out,/suspension/linear spring-dampers/0/point1/1,1.2483041848516301
+4,out,/suspension/linear spring-dampers/0/point1/2,0.71999999999999997
+4,out,/suspension/linear spring-dampers/0/point2/0,-3.12195989809319
+4,out,/suspension/linear spring-dampers/0/point2/1,1.2483041848516301
+4,out,/suspension/linear spring-dampers/0/point2/2,0.52000000000000002
+4,out,/suspension/linear spring-dampers/0/has functor,true
+4,out,/suspension/linear spring-dampers/0/force functor/type,"LinearSpringForce"
+4,out,/suspension/linear spring-dampers/0/force functor/spring coefficient,50000
+4,out,/suspension/linear spring-dampers/0/force functor/preload,0
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/min length,0.29999999999999999
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/max length,0.10000000000000001
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/0/0,0
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/0/1,0
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/1/0,0.002
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/1/1,200
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/2/0,0.0040000000000000001
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/2/1,400
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/3/0,0.0060000000000000001
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/3/1,600
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/4/0,0.0080000000000000002
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/4/1,800
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/5/0,0.01
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/5/1,1000
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/6/0,0.02
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/6/1,2500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/7/0,0.029999999999999999
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/7/1,4500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/8/0,0.040000000000000001
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/8/1,7500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/9/0,0.050000000000000003
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/9/1,12500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/10/0,0.059999999999999998
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/bump curve data/10/1,125000
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/0/0,0
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/0/1,0
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/1/0,0.002
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/1/1,200
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/2/0,0.0040000000000000001
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/2/1,400
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/3/0,0.0060000000000000001
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/3/1,600
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/4/0,0.0080000000000000002
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/4/1,800
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/5/0,0.01
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/5/1,1000
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/6/0,0.02
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/6/1,2500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/7/0,0.029999999999999999
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/7/1,4500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/8/0,0.040000000000000001
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/8/1,7500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/9/0,0.050000000000000003
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/9/1,12500
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/10/0,0.059999999999999998
+4,out,/suspension/linear spring-dampers/0/force functor/Stops/rebound curve data/10/1,125000
+4,out,/suspension/linear spring-dampers/0/rest length,0.20000000000000001
+4,out,/suspension/linear spring-dampers/1/name,"Trailer Leafspring Axle_spring_R"
+4,out,/suspension/linear spring-dampers/1/id,489
+4,out,/suspension/linear spring-dampers/1/body1 name,"Trailer chassis body"
+4,out,/suspension/linear spring-dampers/1/body2 name,"Trailer Leafspring Axle_axleTube"
+4,out,/suspension/linear spring-dampers/1/body1 id,467
+4,out,/suspension/linear spring-dampers/1/body2 id,474
+4,out,/suspension/linear spring-dampers/1/point1/0,-2.8264396914318506
+4,out,/suspension/linear spring-dampers/1/point1/1,0.29296769572602482
+4,out,/suspension/linear spring-dampers/1/point1/2,0.71999999999999997
+4,out,/suspension/linear spring-dampers/1/point2/0,-2.8264396914318506
+4,out,/suspension/linear spring-dampers/1/point2/1,0.29296769572602482
+4,out,/suspension/linear spring-dampers/1/point2/2,0.52000000000000002
+4,out,/suspension/linear spring-dampers/1/has functor,true
+4,out,/suspension/linear spring-dampers/1/force functor/type,"LinearSpringForce"
+4,out,/suspension/linear spring-dampers/1/force functor/spring coefficient,50000
+4,out,/suspension/linear spring-dampers/1/force functor/preload,0
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/min length,0.29999999999999999
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/max length,0.10000000000000001
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/0/0,0
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/0/1,0
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/1/0,0.002
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/1/1,200
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/2/0,0.0040000000000000001
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/2/1,400
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/3/0,0.0060000000000000001
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/3/1,600
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/4/0,0.0080000000000000002
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/4/1,800
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/5/0,0.01
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/5/1,1000
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/6/0,0.02
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/6/1,2500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/7/0,0.029999999999999999
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/7/1,4500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/8/0,0.040000000000000001
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/8/1,7500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/9/0,0.050000000000000003
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/9/1,12500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/10/0,0.059999999999999998
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/bump curve data/10/1,125000
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/0/0,0
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/0/1,0
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/1/0,0.002
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/1/1,200
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/2/0,0.0040000000000000001
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/2/1,400
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/3/0,0.0060000000000000001
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/3/1,600
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/4/0,0.0080000000000000002
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/4/1,800
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/5/0,0.01
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/5/1,1000
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/6/0,0.02
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/6/1,2500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/7/0,0.029999999999999999
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/7/1,4500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/8/0,0.040000000000000001
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/8/1,7500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/9/0,0.050000000000000003
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/9/1,12500
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/10/0,0.059999999999999998
+4,out,/suspension/linear spring-dampers/1/force functor/Stops/rebound curve data/10/1,125000
+4,out,/suspension/linear spring-dampers/1/rest length,0.20000000000000001
+4,out,/suspension/linear spring-dampers/2/name,"Trailer Leafspring Axle_shock_L"
+4,out,/suspension/linear spring-dampers/2/id,481
+4,out,/suspension/linear spring-dampers/2/body1 name,"Trailer chassis body"
+4,out,/suspension/linear spring-dampers/2/body2 name,"Trailer Leafspring Axle_axleTube"
+4,out,/suspension/linear spring-dampers/2/body1 id,467
+4,out,/suspension/linear spring-dampers/2/body2 id,474
+4,out,/suspension/linear spring-dampers/2/point1/0,-3.12195989809319
+4,out,/suspension/linear spring-dampers/2/point1/1,1.2483041848516301
+4,out,/suspension/linear spring-dampers/2/point1/2,0.71999999999999997
+4,out,/suspension/linear spring-dampers/2/point2/0,-3.12195989809319
+4,out,/suspension/linear spring-dampers/2/point2/1,1.2483041848516301
+4,out,/suspension/linear spring-dampers/2/point2/2,0.52000000000000002
+4,out,/suspension/linear spring-dampers/2/has functor,true
+4,out,/suspension/linear spring-dampers/2/force functor/type,"DegressiveDamperForce"
+4,out,/suspension/linear spring-dampers/2/force functor/damping coefficient compression,5000
+4,out,/suspension/linear spring-dampers/2/force functor/damping coefficient expansion,5000
+4,out,/suspension/linear spring-dampers/2/force functor/degression coefficient compression,3
+4,out,/suspension/linear spring-dampers/2/force functor/degression coefficient expansion,1
+4,out,/suspension/linear spring-dampers/2/rest length,0
+4,out,/suspension/linear spring-dampers/3/name,"Trailer Leafspring Axle_shock_R"
+4,out,/suspension/linear spring-dampers/3/id,488
+4,out,/suspension/linear spring-dampers/3/body1 name,"Trailer chassis body"
+4,out,/suspension/linear spring-dampers/3/body2 name,"Trailer Leafspring Axle_axleTube"
+4,out,/suspension/linear spring-dampers/3/body1 id,467
+4,out,/suspension/linear spring-dampers/3/body2 id,474
+4,out,/suspension/linear spring-dampers/3/point1/0,-2.8264396914318506
+4,out,/suspension/linear spring-dampers/3/point1/1,0.29296769572602482
+4,out,/suspension/linear spring-dampers/3/point1/2,0.71999999999999997
+4,out,/suspension/linear spring-dampers/3/point2/0,-2.8264396914318506
+4,out,/suspension/linear spring-dampers/3/point2/1,0.29296769572602482
+4,out,/suspension/linear spring-dampers/3/point2/2,0.52000000000000002
+4,out,/suspension/linear spring-dampers/3/has functor,true
+4,out,/suspension/linear spring-dampers/3/force functor/type,"DegressiveDamperForce"
+4,out,/suspension/linear spring-dampers/3/force functor/damping coefficient compression,5000
+4,out,/suspension/linear spring-dampers/3/force functor/damping coefficient expansion,5000
+4,out,/suspension/linear spring-dampers/3/force functor/degression coefficient compression,3
+4,out,/suspension/linear spring-dampers/3/force functor/degression coefficient expansion,1
+4,out,/suspension/linear spring-dampers/3/rest length,0
+4,out,/suspension/rotational spring-dampers,[]
+4,out,/suspension/bushings,[]
+4,spindle,wheel/0/0/radius,0.12
+4,spindle,wheel/0/0/height,0.10000000000000001
+4,spindle,wheel/0/0/pos/0,0
+4,spindle,wheel/0/0/pos/1,0
+4,spindle,wheel/0/0/pos/2,0
+4,spindle,wheel/0/count,1
+4,spindle,wheel/1/0/radius,0.12
+4,spindle,wheel/1/0/height,0.10000000000000001
+4,spindle,wheel/1/0/pos/0,0
+4,spindle,wheel/1/0/pos/1,0
+4,spindle,wheel/1/0/pos/2,0
+4,spindle,wheel/1/count,1
+4,spindle,both/0/0/radius,0.12
+4,spindle,both/0/0/height,0.10000000000000001
+4,spindle,both/0/0/pos/0,0
+4,spindle,both/0/0/pos/1,0
+4,spindle,both/0/0/pos/2,0
+4,spindle,both/0/1/radius,0.16
+4,spindle,both/0/1/height,0.122
+4,spindle,both/0/1/pos/0,0
+4,spindle,both/0/1/pos/1,0
+4,spindle,both/0/1/pos/2,0
+4,spindle,both/0/count,2
+4,spindle,both/1/0/radius,0.12
+4,spindle,both/1/0/height,0.10000000000000001
+4,spindle,both/1/0/pos/0,0
+4,spindle,both/1/0/pos/1,0
+4,spindle,both/1/0/pos/2,0
+4,spindle,both/1/1/radius,0.16
+4,spindle,both/1/1/height,0.122
+4,spindle,both/1/1/pos/0,0
+4,spindle,both/1/1/pos/1,0
+4,spindle,both/1/1/pos/2,0
+4,spindle,both/1/count,2
+4,spindle,tire/0/0/radius,0.16
+4,spindle,tire/0/0/height,0.122
+4,spindle,tire/0/0/pos/0,0
+4,spindle,tire/0/0/pos/1,0
+4,spindle,tire/0/0/pos/2,0
+4,spindle,tire/0/count,1
+4,spindle,tire/1/0/radius,0.16
+4,spindle,tire/1/0/height,0.122
+4,spindle,tire/1/0/pos/0,0
+4,spindle,tire/1/0/pos/1,0
+4,spindle,tire/1/0/pos/2,0
+4,spindle,tire/1/count,1

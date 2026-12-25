@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-virtual ~ChSubchassis()	34	rust/src/wheeled/balancer.rs Balancer drop	placeBalancer	missing — Rust drop; nothing to compare.
+virtual ~ChSubchassis()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetLocation()	38	rust/src/wheeled/balancer.rs BalancerSpec::install location argument	placeBalancer option location	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — The location (-4.1, 0, 0.26) in chassis axes places all 48 beams. The port keeps no copy of it.
 GetBeam(VehicleSide side)	41	rust/src/wheeled/balancer.rs Balancer::beams	placeBalancer()[side]	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Left (index 0) and right beam bodies compared on every row.
 Initialize(std::shared_ptr<ChChassis> chassis, const ChVector3d& location)	47	rust/src/wheeled/balancer.rs BalancerSpec::install and install_with	placeBalancer	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Three chassis poses, at rest and at 3 m/s. The port installs both sides or nothing (invalid specs, mounts and a non-unit chassis rotation are rejected).

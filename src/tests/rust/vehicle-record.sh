@@ -22,6 +22,11 @@
 # Case 2: mtv/vehicle/MTV_Vehicle_WalkingBeam.json (rear chassis, connector, subchassis, shaft brakes) at rest,
 #   3 steps; SetOutput(ASCII, SERIES, dir, "beam", 1 ms), SetChassisOutput, SetSubchassisOutput(0), SetAxleOutput(0).
 # Case 3: generic/vehicle/Vehicle_DoubleWishbones_ARB.json (anti-roll bars) at rest, not stepped, no calls.
+# Case 4: ultra_tow/UT_Trailer.json renamed with SetName, behind a fixed HMMWV chassis at (1, 2, 0.9) with yaw 0.3 rad, on
+#   TMeasy tires, not stepped. `out` holds ExportComponentList of the trailer chassis and suspension after
+#   SetChassisVisualizationType(PRIMITIVES) and SetSuspensionVisualizationType(PRIMITIVES). Table `spindle` holds the
+#   cylinders on the spindles (<set>/<side>/<index>) after SetWheelVisualizationType(PRIMITIVES), then also
+#   SetTireVisualizationType(MESH) (the tire file names no mesh), then the tires alone.
 # Cases 2 and 3 have no `out` table and only names, identifiers, tags and body states in table `in`.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
@@ -58,6 +63,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/ChPowertrainAssembly.h"
 #include "chrono_vehicle/utils/ChVehicleUtilsJSON.h"
+#include "chrono_vehicle/wheeled_vehicle/vehicle/WheeledTrailer.h"
 #include "chrono_vehicle/wheeled_vehicle/vehicle/WheeledVehicle.h"
 #include "chrono_thirdparty/rapidjson/writer.h"
 
@@ -500,6 +506,78 @@ static void stepped(WheeledVehicle& v, int steps, double time) {
     }
 }
 
+struct Bench : public ChVehicle {
+    Bench(ChSystem* system) : ChVehicle("bench", system) {}
+    string GetTemplateName() const override { return "Bench"; }
+    void InitializeInertiaProperties() override {}
+    void UpdateInertiaProperties() override {}
+};
+
+// The systems are leaked: destroying a suspension assembly without its vehicle can crash inside the library.
+static void trailer_case() {
+    auto& sys = *new ChSystemNSC;
+    auto& bench = *new Bench(&sys);
+    auto& front = *new std::shared_ptr<ChChassis>(ReadChassisJSON(GetVehicleDataFile("hmmwv/chassis/HMMWV_Chassis.json")));
+    front->Initialize(&bench, ChCoordsys<>(ChVector3d(1, 2, 0.9), QuatFromAngleZ(0.3)), 0);
+    front->SetFixed(true);
+    auto& t = *new WheeledTrailer(&sys, GetVehicleDataFile("ultra_tow/UT_Trailer.json"), false);
+    row("query", "Name", str(t.GetName()));
+    t.SetName("rear unit");
+    t.Initialize(front);
+    for (auto& axle : t.GetAxles())
+        for (auto& wheel : axle->GetWheels())
+            t.InitializeTire(ReadTireJSON(GetVehicleDataFile("ultra_tow/UT_TMeasyTire.json")), wheel, VisualizationType::NONE);
+    sys.Update();
+    in("/name", str(t.GetName()));
+    in("/template", str(t.GetTemplateName()));
+    part("/chassis", *front, CHASSIS, false);
+    part("/rearChassis/0", *t.GetChassis(), CHASSIS_REAR, true);
+    part("/connectors/0", *t.m_connector, 0, false);
+    for (unsigned int i = 0; i < t.GetNumberAxles(); i++) {
+        string k = "/axles/" + to_string(i);
+        auto& a = *t.GetAxle(i);
+        part(k + "/suspension", *a.m_suspension, SUSPENSION, true);
+        for (size_t j = 0; j < a.m_wheels.size(); j++) {
+            part(k + "/wheels/" + to_string(j) + "/part", *a.m_wheels[j], WHEEL, false);
+            part(k + "/wheels/" + to_string(j) + "/tire", *a.m_wheels[j]->GetTire(), TIRE, false);
+        }
+    }
+    t.SetChassisVisualizationType(VisualizationType::PRIMITIVES);
+    t.SetSuspensionVisualizationType(VisualizationType::PRIMITIVES);
+    row("query", "NumberAxles", to_string(t.GetNumberAxles()));
+    auto& a = *t.GetAxle(0);
+    std::pair<const char*, ChPart*> shown[] = {{"/chassis", t.GetChassis().get()}, {"/suspension", a.m_suspension.get()}};
+    for (auto& [name, x] : shown) {
+        rapidjson::Document e;
+        e.SetObject();
+        x->ExportComponentList(e);
+        leaves(name, e);
+    }
+    // The shapes of a wheel and of its tire go to the spindle.
+    t.SetSuspensionVisualizationType(VisualizationType::NONE);
+    auto spindle = [&](const string& name) {
+        for (int side = 0; side < 2; side++) {
+            auto model = a.m_suspension->GetSpindle((VehicleSide)side)->GetVisualModel();
+            int i = 0;
+            for (const auto& s : model->GetShapeInstances()) {
+                string k = name + "/" + to_string(side) + "/" + to_string(i++);
+                auto c = std::dynamic_pointer_cast<ChVisualShapeCylinder>(s.shape);
+                row("spindle", k + "/radius", num(c->GetRadius()));
+                row("spindle", k + "/height", num(c->GetHeight()));
+                for (int j = 0; j < 3; j++)
+                    row("spindle", k + "/pos/" + to_string(j), num(s.frame.GetPos()[j]));
+            }
+            row("spindle", name + "/" + to_string(side) + "/count", to_string(i));
+        }
+    };
+    t.SetWheelVisualizationType(VisualizationType::PRIMITIVES);
+    spindle("wheel");
+    t.SetTireVisualizationType(VisualizationType::MESH);
+    spindle("both");
+    t.SetWheelVisualizationType(VisualizationType::NONE);
+    spindle("tire");
+}
+
 int main(int argc, char** argv) {
     SetChronoDataPath(string(argv[1]) + "/data/");
     SetVehicleDataPath(string(argv[1]) + "/data/vehicle/");
@@ -580,6 +658,11 @@ int main(int argc, char** argv) {
         record(v);
         results(v);
     }
+    the_case = 4;
+    full = true;
+    trailer_case();
+    std::fflush(stdout);
+    std::quick_exit(0);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -fno-access-control -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \

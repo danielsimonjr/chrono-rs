@@ -280,6 +280,15 @@ pub extern "C" fn driveline_json(
     }))
 }
 
+/// GetCentralDifferentialBoxInertia of the description in the JSON input buffer: kg·m², or 0 for a description that is
+/// invalid or has no such box.
+#[no_mangle]
+pub extern "C" fn driveline_central_box_inertia() -> f64 {
+    read_json(ShaftSpec::from_json)
+        .and_then(|spec| spec.central_box_inertia())
+        .unwrap_or(0.)
+}
+
 /// Replace the shaft speeds in DATA with the drive speed followed by
 /// wheel torques when available. Return zero on invalid input.
 #[no_mangle]

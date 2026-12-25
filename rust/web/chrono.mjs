@@ -14931,6 +14931,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const names = ["ShaftsDriveline2WD", "ShaftsDriveline4WD", "ShaftsDriveline6WD", "ShaftsDriveline8WD"];
             return { template: names[d[0]], numDrivenAxles: d[1], outputDriveshaftSpeed: d[2] };
         },
+        // GetCentralDifferentialBoxInertia (kg·m²) of a ShaftsDriveline4WD or 6WD description. No shaft has it: the C++
+        // class attaches the central differential to the driveshaft.
+        centralBoxInertia(json) {
+            writeText(wasm, json);
+            const inertia = wasm.driveline_central_box_inertia();
+            check(inertia > 0);
+            return inertia;
+        },
         // Synchronize: the driveshaft torque (N·m) of the next steps.
         synchronizeDriveline(line, torque) {
             check(Number.isFinite(torque) && wasm.driveline_synchronize(lineHandle(line), torque));

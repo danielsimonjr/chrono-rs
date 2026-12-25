@@ -209,7 +209,8 @@ fn model_drivelines_match_cpp() {
             _ => shaft_values(&json, 8),
         };
         if kind == 1 || kind == 4 {
-            actual[9] = row[2 + 9];
+            let spec = ShaftSpec::from_json(&json).unwrap();
+            actual[9] = spec.central_box_inertia().unwrap();
         }
         assert!(row[2 + actual.len()..].iter().all(|&x| x == 0.), "{class}");
         for (i, a) in actual.iter().enumerate() {

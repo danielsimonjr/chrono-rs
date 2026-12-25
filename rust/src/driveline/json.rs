@@ -8,6 +8,7 @@ use crate::{coupled::Couplings, physics::System, shaft::checkpoint::Train, vehic
 pub struct ShaftSpec {
     wheels: usize,
     parameters: Parameters,
+    central_box: Option<f64>,
 }
 
 impl ShaftSpec {
@@ -45,6 +46,7 @@ impl ShaftSpec {
             let value = root.number_or(name, 100.)?;
             (value >= 0.).then_some(value)
         };
+        let mut central_box = None;
         let mut parameters = Parameters {
             motor_axis: axis("Motor Block")?,
             axle_axis: axis("Axle")?,
@@ -65,7 +67,7 @@ impl ShaftSpec {
         } else {
             // Chrono reads the center box parameter but attaches the center
             // differential directly to the driveshaft. Do not count it twice.
-            positive(inertia, "Central Differential Box")?;
+            central_box = Some(positive(inertia, "Central Differential Box")?);
             parameters.center_limit = limit("Central Differential Locking Limit")?;
             for (i, end) in ["Front", "Rear"].into_iter().enumerate() {
                 parameters.branch_inertias[i] = positive(inertia, &format!("{end} Driveshaft"))?;
@@ -77,7 +79,11 @@ impl ShaftSpec {
             parameters.box_inertias[2] = parameters.box_inertias[1];
             parameters.ratios[2] = parameters.ratios[1];
         }
-        Some(Self { wheels, parameters })
+        Some(Self {
+            wheels,
+            parameters,
+            central_box,
+        })
     }
 
     /// Convert reaction axes from vehicle coordinates to principal body axes.
@@ -90,6 +96,12 @@ impl ShaftSpec {
     /// Number of driven wheels required by this driveline.
     pub fn wheel_count(&self) -> usize {
         self.wheels
+    }
+
+    /// `GetCentralDifferentialBoxInertia` of a 4WD or 6WD driveline, in kg·m². No shaft of the assembly has this
+    /// inertia (see [Self::from_json]).
+    pub fn central_box_inertia(&self) -> Option<f64> {
+        self.central_box
     }
 
     /// Attach existing axle shafts in left/right pairs from front to back.
