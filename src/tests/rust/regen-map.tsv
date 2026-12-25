@@ -1203,3 +1203,10 @@ models-trucks-springs.csv	models-trucks		springs.csv
 models-trucks-stabilizer.csv	models-trucks		stabilizer.csv
 core-marker-force.csv	core-marker-force		core-marker-force.csv
 core-cluster-spheres.csv	core-cluster-spheres		core-cluster-spheres.csv
+models-generic-suspension.csv	models-generic-suspension		models-generic-suspension.csv
+models-two-axle.csv	models-two-axle		models-two-axle.csv
+models-tire-visual.csv	models-tire-visual		models-tire-visual.csv
+models-tire-plots.csv	models-tire-visual		models-tire-plots.csv
+models-feda-suspension.csv	models-feda-suspension		models-feda-suspension.csv
+models-feda-strut.csv	models-feda-suspension		models-feda-strut.csv
+models-rim-shape.csv	models-tire-visual		models-rim-shape.csv

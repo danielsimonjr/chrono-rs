@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 FEDA_TMsimpleTire(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
 ~FEDA_TMsimpleTire()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetVisualizationWidth()	39	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	39	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the width of the class against the compiled class, exact
 SetTMsimpleParams()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	45	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	46	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-GenerateCharacteristicPlots(const std::string& dirname)	48	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	45	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the side mesh of the class for MESH, else the cylinder, on both sides with two wheel offsets, against the compiled class, exact
+RemoveVisualizationAssets()	46	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the shapes left on the spindle after the call are those of the compiled class
+GenerateCharacteristicPlots(const std::string& dirname)	48	rust/src/vehicle_models/plots.rs characteristic_plots	createVehicleModels models.tirePlots	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the path and text of the compiled file with compiled_quirks; by default with the separator, the closing quotes and the curves that the compiled file lacks
