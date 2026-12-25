@@ -235,4 +235,7 @@ fn custom_loads_are_refused_with_the_system_unchanged() {
     assert!(load.jacobians().is_some() && load.q().iter().any(|q| *q != 0.));
     // A system with a custom load has no checkpoint: its model is code.
     assert!(world.checkpoint().is_none());
+    // A body that a custom load uses stays in the system, as for the other loads.
+    assert!(!world.remove_body(0));
+    assert!(world.body(0).is_some());
 }

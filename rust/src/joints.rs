@@ -613,6 +613,8 @@ pub(crate) struct ContactStep<'a> {
     pub loads: &'a mut [ContactLoad],
     pub reactions: &'a mut [ContactLoad],
     pub local_spins: &'a [Vec3],
+    /// ChFeeder items: they write the `Ct` terms of the contacts of their bodies.
+    pub feeders: &'a [crate::physics::Feeder],
 }
 
 /// World-space reaction on body A about the anchor specified by the query.
@@ -1135,14 +1137,22 @@ pub(crate) fn project_stiff(
     let contact_start = constraints.len();
     let mut friction = Vec::new();
     let mut contact_bodies = Vec::new();
-    if let Some(&ContactStep { material, hits, .. }) = contacts.as_ref() {
+    if let Some(&ContactStep {
+        material,
+        hits,
+        feeders,
+        ..
+    }) = contacts.as_ref()
+    {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
         friction.reserve(hits.len());
         for hit in hits {
+            let first = constraints.len();
             let coefficients =
                 contact::append(hit, material, previous, dt, &mut constraints, coupled)
                     .map_err(|()| StepFailure::Contact([hit.a, hit.b]))?;
+            contact::feed(hit, feeders, coupled, &mut constraints[first..]);
             if coupled {
                 if contact_bodies.is_empty() {
                     contact_bodies.resize(bodies.len(), false);

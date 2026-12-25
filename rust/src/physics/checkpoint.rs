@@ -2079,12 +2079,13 @@ impl System {
     /// Jacobi settings persist even when another solver is selected.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state, with sleeping allowed, with a custom load (its model is code, which no
-    /// record holds), or with a body whose sleep state or thresholds differ from the defaults.
+    /// record holds), with a feeder (no record holds it), or with a body whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
         // with compiled quirks.
         if self.compiled_quirks != super::CompiledQuirks::default()
             || !self.custom_loads.is_empty()
+            || !self.feeders.is_empty()
             || self.sleeping
             || self
                 .bodies

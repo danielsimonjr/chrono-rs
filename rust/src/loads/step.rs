@@ -40,6 +40,13 @@ impl SystemLoad {
     }
 }
 
+impl SystemLoad {
+    /// The bodies of the load, in the order of its loadables.
+    pub fn bodies(&self) -> &[usize] {
+        &self.bodies
+    }
+}
+
 impl System {
     /// Add a custom load on `bodies` (one or two distinct bodies, in the order of the loadables of `load`), as
     /// `ChLoadContainer::Add` of a container of the system. Its loadables take the states of the bodies at each step.

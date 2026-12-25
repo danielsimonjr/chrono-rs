@@ -20,6 +20,9 @@ pub use external_dynamics::{
     MAX_STATES as MAX_EXTERNAL_STATES, MAX_TOTAL_STATES as MAX_EXTERNAL_TOTAL,
 };
 mod conveyor;
+mod feeder;
+pub(crate) use feeder::feed;
+pub use feeder::{Feeder, MAX_FEEDERS};
 mod hydraulic_implicit;
 pub use conveyor::{Conveyor, CONVEYOR_PLATE_MASS};
 mod particle_cloud;
@@ -1178,6 +1181,8 @@ pub struct System {
     pub(crate) bushings: Vec<Bushing>,
     /// Custom loads of a ChLoadContainer (ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia) on body ids.
     pub(crate) custom_loads: Vec<crate::loads::SystemLoad>,
+    /// ChFeeder items, which set the tangential speed of the NSC contacts of their bodies.
+    pub(crate) feeders: Vec<Feeder>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
     scm: Option<crate::scm::Grid>,
@@ -1264,6 +1269,7 @@ impl System {
             link_loads: Vec::new(),
             bushings: Vec::new(),
             custom_loads: Vec::new(),
+            feeders: Vec::new(),
             trial_plastic: Vec::new(),
             scm: None,
             wheels: Vec::new(),
@@ -2868,6 +2874,7 @@ impl System {
             loads: &mut self.trial_contact_loads,
             reactions: &mut self.trial_contact_reactions,
             local_spins: &local_spins,
+            feeders: &self.feeders,
         });
         let projection = if !self.joints.is_empty()
             || contacts.is_some()
