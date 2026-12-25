@@ -14,6 +14,7 @@
 # quaternion (e0..e3), cylinder radius and height (0 for a mesh), then the shape count after the
 # RemoveVisualizationAssets of the tire and of the wheel.
 set -euo pipefail
+here=$(dirname "$(realpath "$0")")
 build=$(realpath "${1:?Provide the Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -27,12 +28,6 @@ cat > "$out/visual.cpp" <<'CPP'
 #include <memory>
 #include <string>
 
-#include "chrono/assets/ChVisualShapeCylinder.h"
-#include "chrono/assets/ChVisualShapeTriangleMesh.h"
-#include "chrono/physics/ChSystemNSC.h"
-#include "chrono_vehicle/ChVehicleDataPath.h"
-#include "chrono_vehicle/wheeled_vehicle/ChSpindle.h"
-#include "chrono_vehicle/wheeled_vehicle/tire/ChForceElementTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/FialaTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/Pac89Tire.h"
@@ -40,6 +35,7 @@ cat > "$out/visual.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/tire/TMeasyTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h"
 #include "chrono_vehicle/wheeled_vehicle/wheel/Wheel.h"
+#include "tire-visual.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -64,86 +60,29 @@ static std::shared_ptr<ChTire> make(int i) {
     }
 }
 
-static int mesh_index(const std::string& name, const std::string& left, const std::string& right) {
-    if (name.empty())
-        return -1;
-    return name == left ? 0 : name == right ? 1 : 2;
+template <class T>
+static void names(ChTire& tire, std::pair<std::string, std::string>& files) {
+    if (auto* t = dynamic_cast<T*>(&tire))
+        files = {t->m_meshFile_left, t->m_meshFile_right};
 }
 
 int main(int, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
     SetChronoDataPath(std::string(argv[1]) + "/data/");
     std::cout << std::setprecision(17);
-    for (int i = 0; i < 7; i++) {
-        std::shared_ptr<ChTire> tire;
-        for (double offset : {0.0, 0.1})
-            for (int side = 0; side < 2; side++)
-                for (auto vis : {VisualizationType::PRIMITIVES, VisualizationType::MESH, VisualizationType::COLLISION}) {
-                    ChSystemNSC sys;
-                    auto spindle = chrono_types::make_shared<ChSpindle>();
-                    sys.AddBody(spindle);
-                    auto wheel = chrono_types::make_shared<Wheel>(GetVehicleDataFile("hmmwv/wheel/HMMWV_Wheel.json"));
-                    tire = make(i);
-                    wheel->Initialize(nullptr, spindle, side == 0 ? LEFT : RIGHT, offset);
-                    wheel->SetTire(tire);
-                    tire->Initialize(wheel);
-                    if (offset == 0 && side == 0 && vis == VisualizationType::PRIMITIVES)
-                        std::cout << 0 << ',' << i << ','
-                                  << (i < 5 ? std::dynamic_pointer_cast<ChForceElementTire>(tire)->GetVisualizationWidth()
-                                            : tire->GetWidth())
-                                  << ','
-                                  << tire->GetRadius() << '\n';
-                    wheel->AddVisualizationAssets(vis);
-                    tire->AddVisualizationAssets(vis);
-                    std::string left, right;
-                    if (auto t = std::dynamic_pointer_cast<TMeasyTire>(tire)) {
-                        left = t->m_meshFile_left;
-                        right = t->m_meshFile_right;
-                    }
-                    if (auto t = std::dynamic_pointer_cast<FialaTire>(tire)) {
-                        left = t->m_meshFile_left;
-                        right = t->m_meshFile_right;
-                    }
-                    if (auto t = std::dynamic_pointer_cast<Pac89Tire>(tire)) {
-                        left = t->m_meshFile_left;
-                        right = t->m_meshFile_right;
-                    }
-                    if (auto t = std::dynamic_pointer_cast<Pac02Tire>(tire)) {
-                        left = t->m_meshFile_left;
-                        right = t->m_meshFile_right;
-                    }
-                    if (auto t = std::dynamic_pointer_cast<TMsimpleTire>(tire)) {
-                        left = t->m_meshFile_left;
-                        right = t->m_meshFile_right;
-                    }
-                    if (auto t = std::dynamic_pointer_cast<RigidTire>(tire)) {
-                        left = t->m_meshFile_left;
-                        right = t->m_meshFile_right;
-                    }
-                    std::cout << 1 << ',' << i << ',' << offset << ',' << side << ',' << int(vis) << ','
-                              << mesh_index(tire->GetMeshFilename(), left, right) << ','
-                              << mesh_index(wheel->GetMeshFilename(), wheel->m_vis_mesh_file, "");
-                    auto model = spindle->GetVisualModel();
-                    const auto& shapes = model->GetShapeInstances();
-                    std::cout << ',' << shapes.size();
-                    for (const auto& s : shapes) {
-                        auto cyl = std::dynamic_pointer_cast<ChVisualShapeCylinder>(s.shape);
-                        const auto& fr = s.frame;
-                        std::cout << ',' << (cyl ? 0 : 1);
-                        for (int k = 0; k < 3; k++)
-                            std::cout << ',' << fr.GetPos()[k];
-                        for (int k = 0; k < 4; k++)
-                            std::cout << ',' << fr.GetRot()[k];
-                        std::cout << ',' << (cyl ? cyl->GetRadius() : 0) << ',' << (cyl ? cyl->GetHeight() : 0);
-                    }
-                    tire->RemoveVisualizationAssets();
-                    wheel->RemoveVisualizationAssets();
-                    std::cout << ',' << model->GetShapeInstances().size() << '\n';
-                }
-    }
+    for (int i = 0; i < 7; i++)
+        tirevisual::records(
+            i, [i] { return make(i); },
+            [] { return chrono_types::make_shared<Wheel>(GetVehicleDataFile("hmmwv/wheel/HMMWV_Wheel.json")); },
+            [](ChTire& tire) {
+                std::pair<std::string, std::string> files;
+                names<TMeasyTire>(tire, files), names<FialaTire>(tire, files), names<Pac89Tire>(tire, files);
+                names<Pac02Tire>(tire, files), names<TMsimpleTire>(tire, files), names<RigidTire>(tire, files);
+                return files;
+            });
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O1 -g0 -fno-access-control -I"$root/src" -I"$root/src/chrono/collision/bullet" \
+"${CXX:-$compiler}" -std=c++17 -O1 -g0 -fno-access-control -I"$here" -I"$root/src" -I"$root/src/chrono/collision/bullet" \
     -I"$build" -isystem "$eigen" "$out/visual.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle \
     -lChrono_core -o "$out/visual"
 "$out/visual" "$root" | grep -v "^Loaded JSON" > "$out/visual.csv"

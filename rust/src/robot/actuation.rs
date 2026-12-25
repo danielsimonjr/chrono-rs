@@ -37,6 +37,7 @@
 //! when the object is built: fewer than two lines, a line with a wrong number
 //! of values, a non-finite number or time stamps that do not increase.
 
+use crate::cxx_text;
 use std::fmt;
 
 /// Actuation phase, following `ChRobotActuation::Phase`.
@@ -178,6 +179,8 @@ pub struct RobotActuation {
     stop: Option<Table>,
     repeat: bool,
     driven: bool,
+    verbose: bool,
+    message: Option<String>,
     time_pose: f64,
     time_hold: f64,
     offset: f64,
@@ -226,6 +229,8 @@ impl RobotActuation {
             stop,
             repeat,
             driven: false,
+            verbose: false,
+            message: None,
             time_pose: 1.0,
             time_hold: 1.0,
             offset: 2.0,
@@ -251,6 +256,17 @@ impl RobotActuation {
     /// True when the stop table was supplied. The table is not read.
     pub fn has_stop_table(&self) -> bool {
         self.stop.is_some()
+    }
+
+    /// `SetVerbose`: record a line for each phase change, off by default.
+    pub fn set_verbose(&mut self, verbose: bool) {
+        self.verbose = verbose;
+    }
+
+    /// The line that a verbose C++ object prints for the last `update`, or
+    /// `None` when the phase did not change or the object is not verbose.
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
     }
 
     /// Accepts external actuations when `driven` is true. The tables then no
@@ -367,6 +383,19 @@ impl RobotActuation {
         if !time.is_finite() {
             return Err(ActuationError::Time);
         }
+        let change = self.advance(time);
+        self.message = change.filter(|_| self.verbose).map(|(old, new)| {
+            let time = cxx_text::stream(time);
+            if old == Phase::Cycle && new == Phase::Cycle {
+                format!("time = {time} | New cycle")
+            } else {
+                format!("time = {time} | Switch to phase: {}", new.name())
+            }
+        });
+        Ok(change)
+    }
+
+    fn advance(&mut self, time: f64) -> Option<(Phase, Phase)> {
         match self.phase {
             Phase::Pose => {
                 let tau = 20.0 * (time / self.time_pose) - 10.0;
@@ -377,9 +406,9 @@ impl RobotActuation {
                 }
                 if time >= self.time_pose {
                     self.phase = Phase::Hold;
-                    return Ok(Some((Phase::Pose, Phase::Hold)));
+                    return Some((Phase::Pose, Phase::Hold));
                 }
-                return Ok(None);
+                return None;
             }
             Phase::Hold => {
                 self.actuation.clone_from(&self.values_1);
@@ -390,9 +419,9 @@ impl RobotActuation {
                     } else {
                         Phase::Cycle
                     };
-                    return Ok(Some((old, self.phase)));
+                    return Some((old, self.phase));
                 }
-                return Ok(None);
+                return None;
             }
             _ => {}
         }
@@ -413,7 +442,7 @@ impl RobotActuation {
                         self.load(false);
                         self.load(true);
                         self.offset = time;
-                        return Ok(Some((Phase::Start, Phase::Cycle)));
+                        return Some((Phase::Start, Phase::Cycle));
                     }
                 }
             }
@@ -430,7 +459,7 @@ impl RobotActuation {
                             self.offset = time;
                             change = Some((Phase::Cycle, Phase::Cycle));
                         }
-                        return Ok(change);
+                        return change;
                     }
                     self.load(true);
                 }
@@ -454,7 +483,7 @@ impl RobotActuation {
                 }
             }
         }
-        Ok(change)
+        change
     }
 }
 

@@ -278,7 +278,7 @@ impl Axle {
 
 impl SuspensionSpec {
     /// LogHardpointLocations: the left hardpoints of the data file by their PointId names, `offset` (in the output
-    /// unit) plus the point, in metres or inches. None for a template without the method: the C++ has it on the leaf
+    /// unit) plus the point, in metres or inches. None for the templates other than the double wishbone, the leaf
     /// spring axle, the multi-link, the semi-trailing arm, the single wishbone and the three-link suspension.
     ///
     /// ChThreeLinkIRS::LogHardpointLocations prints the first nine points under the names of the semi-trailing arm
@@ -298,6 +298,23 @@ impl SuspensionSpec {
                 points.extend(leaf(["SHOCK_A", "SHOCK_C"], &s.shock));
                 points.extend(leaf(["SPRING_A", "SPRING_C"], &s.spring));
                 points.push(("SPINDLE", s.spindle.com));
+            }
+            Self::Double(s) => {
+                points.extend([
+                    ("SPINDLE", s.spindle.com),
+                    ("UPRIGHT", s.upright.com),
+                    ("UCA_F", s.upper.points.front),
+                    ("UCA_B", s.upper.points.back),
+                    ("UCA_U", s.upper.points.upright),
+                    ("UCA_CM", s.upper.com),
+                    ("LCA_F", s.lower.points.front),
+                    ("LCA_B", s.lower.points.back),
+                    ("LCA_U", s.lower.points.upright),
+                    ("LCA_CM", s.lower.com),
+                ]);
+                points.extend(pair(["SHOCK_C", "SHOCK_A"], &s.shock));
+                points.extend(pair(["SPRING_C", "SPRING_A"], &s.spring));
+                points.extend([("TIEROD_C", s.tierod[0]), ("TIEROD_U", s.tierod[1])]);
             }
             Self::Multi(s) => {
                 points.extend([

@@ -5,7 +5,7 @@ GetNormalStiffnessForce(double depth)	39	rust/src/vehicle_models.rs json	createV
 GetNormalDampingForce(double depth, double velocity)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireInertia()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-GetVisualizationWidth()	47	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	47	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the width of the class against the compiled class, exact
 SetPac89Params()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	51	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	52	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	51	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the side mesh of the class for MESH, else the cylinder, on both sides with two wheel offsets, against the compiled class, exact
+RemoveVisualizationAssets()	52	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the shapes left on the spindle after the call are those of the compiled class

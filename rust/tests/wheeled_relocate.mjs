@@ -1,13 +1,13 @@
 // car.relocate (ChVehicle::Relocate) through Wasm, against the compiled vehicle table of rust/tests/wheeled_relocate.rs
-// (wheeled-relocate.csv), with the same declared tolerances: x and y 1e-3 m, z 8.1e-4 m, quaternion 1e-3, speed
-// 0.0124 m/s, spindle omegas 2.6 rad/s front and 0.28 rad/s rear; the row after the relocation puts the reference frame
+// (wheeled-relocate.csv), with the same tolerances (TOLERANCE);
+// the row after the relocation puts the reference frame
 // exactly on (10, -5). The driver reads the time as a sum of steps.
 // Usage: node wheeled_relocate.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [1e-3, 1e-3, 8.1e-4, 1e-3, 1e-3, 1e-3, 1e-3, 0.0124, 2.6, 2.6, 0.28, 0.28];
+const TOLERANCE = [1e-3, 1e-3, 2e-4, 3e-4, 1e-4, 2e-4, 5e-4, 4.5e-3, 0.035, 0.035, 0.06, 0.03];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -27,8 +27,12 @@ const { world } = system;
 world.setJointSolver("chrono-bb");
 world.setBbContactSettings({ maxIterations: 150 });
 world.setMaxPenetrationRecoverySpeed(0.6);
+// The compiled terms of the vehicle without contacts, as in wheeled_sync.mjs.
+world.setCompiledQuirks({ revoluteSphericalJacobian: true });
 world.resetWheelTerrain(0, Math.fround(0.9));
 const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+car.setBrakeLag(true);
+car.setPowertrainLag(true);
 for (const wheel of car.wheels) {
     world.fitTMeasy(wheel, tire);
     world.setTireForceLag(wheel, true);
@@ -64,6 +68,8 @@ for (let i = 0; i <= 1500; ++i) {
         const r = compare(-1);
         assert.deepEqual(r.slice(0, 2), [10, -5]);
     }
+    // The steering jumps at 0.3 s: 4096 sweeps for 0.1 s on both sides.
+    world.setBbContactSettings({ maxIterations: time >= 0.3 && time < 0.4 ? 4096 : 150 });
     car.synchronize({ throttle: 0.5, steering: time >= 0.3 ? 0.3 : 0 });
     time += 1e-3;
     car.advance(1e-3);

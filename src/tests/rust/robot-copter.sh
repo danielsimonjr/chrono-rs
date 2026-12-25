@@ -7,6 +7,10 @@
 #   kind 2, one row per step of 1/256 s: 2, step, time, six propeller rotation fractions, six thrusts, six back torques,
 #     six motor speeds (rad/s), altitude, temperature, pressure, air density, drag force magnitude, chassis position xyz,
 #     rotation wxyz, velocity xyz and angular velocity xyz. Commands change at steps 1, 40, 60, 100, 140, 180 and 200.
+#   kind 3, the getters: 3, 0, drag coefficient, drag surface, ground pressure, ground density, initial altitude, ground
+#     temperature, for a new copter and after the setters (row 1; SetGroundAirDensity(1.1) keeps 1.225, Copter.h:95).
+#   kind 4, one row per body after each of three RotateCopter calls on a new copter: 4, call, index, position xyz,
+#     rotation wxyz.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -108,6 +112,33 @@ int main() {
         Put(chassis->GetPosDt());
         Put(chassis->GetAngVelParent());
         std::cout << '\n';
+    }
+    ChSystemNSC other;
+    Probe still(other, ChVector3d(0.25, -0.5, 3));
+    auto getters = [&](int row) {
+        std::cout << "3," << row << ',' << still.GetLinearDragCoeff() << ',' << still.GetLinearDragSurf() << ','
+                  << still.GetGroundAirPressure() << ',' << still.GetGroundAirDensity() << ',' << still.GetInitAltitude()
+                  << ',' << still.GetGroundTemperature() << '\n';
+    };
+    getters(0);
+    still.SetLinearDragCoeff(0.75);
+    still.SetLinearDragSurf(0.375);
+    still.SetGroundPressure(99000);
+    still.SetGroundAirDensity(1.1);
+    still.SetInitAltitude(250);
+    still.SetGroundTemperature(281);
+    getters(1);
+    const ChQuaternion<> turns[3] = {QuatFromAngleZ(0.7), QuatFromAngleX(-1.1), QuatFromAngleAxis(2.5, ChVector3d(1, 2, -2) / 3)};
+    for (int call = 0; call < 3; ++call) {
+        ChMatrix33<> A(turns[call]);
+        still.RotateCopter(A);
+        for (int i = 0; i <= 6; ++i) {
+            auto b = i ? still.GetProps()[i - 1] : still.GetChassis();
+            std::cout << "4," << call << ',' << i;
+            Put(b->GetPos());
+            Put(b->GetRot());
+            std::cout << '\n';
+        }
     }
 }
 CPP

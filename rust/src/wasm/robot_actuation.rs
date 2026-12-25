@@ -2,7 +2,10 @@
 //! tables separated by NUL bytes. An empty start or stop field means that the
 //! table does not exist. The output array holds the phase number, the old and
 //! new phase of a change (-1 without one) and then the motor actuations.
-use super::geometry::{DATA, INPUT};
+use super::{
+    geometry::{DATA, INPUT},
+    robot_shapes::publish_text,
+};
 use crate::robot::{Phase, RobotActuation};
 use std::cell::RefCell;
 
@@ -80,4 +83,15 @@ pub extern "C" fn robot_actuation_update(time: f64) -> usize {
             out.len()
         })
     })
+}
+
+#[no_mangle]
+pub extern "C" fn robot_actuation_verbose(verbose: bool) -> bool {
+    DRIVER.with_borrow_mut(|d| d.as_mut().map(|d| d.set_verbose(verbose)).is_some())
+}
+
+// The line that a verbose C++ object prints for the last update, in the byte buffer. Returns its size, 0 without a line.
+#[no_mangle]
+pub extern "C" fn robot_actuation_message() -> usize {
+    publish_text(DRIVER.with_borrow(|d| d.as_ref()?.message().map(str::to_string)))
 }

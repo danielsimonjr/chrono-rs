@@ -71,17 +71,10 @@ fn relative(got: &[Vec<f64>], want: &[Vec<f64>]) -> Vec<f64> {
 
 // The C++ soil rays meet the tire mesh through cbtChTriangleShape::rayTest: each
 // face moved by the 2 mm proxy radius, a 2 mm cylinder around each edge and a
-// sphere at each vertex (ChSystemSMC sets no collision envelope). ScmTerrain
-// moves the faces only. Of the 5512 ray hits of the run 97 are on an edge
-// cylinder; there the ray of ScmTerrain meets the face itself, 2.1 to 2.5 mm
-// higher. Most of these nodes are in soil already pressed deeper; three
-// exchanges (223, 224 and 287) are not: force errors of 20 %, 19 % and 2.8 %.
-// Bullet returns hit points in single precision: before the first such
-// exchange the forces agree within 1e-4 (6.1e-5 measured), after it the
-// plastic sinkage of the edge nodes leaves 3e-4 (2.6e-4 measured).
-const BEFORE_TOL: f64 = 1e-4;
-const FACE_TOL: f64 = 3e-4;
-const EDGE_TOL: f64 = 0.21;
+// sphere at each vertex (ChSystemSMC sets no collision envelope), as
+// scm::Mesh::rounded does. Of the 5512 ray hits of the run 97 are on an edge
+// cylinder. Bullet returns hit points in single precision.
+const TOL: f64 = 1e-4;
 
 #[test]
 fn scm_terrain_against_recorded_spindle_states() {
@@ -103,15 +96,9 @@ fn scm_terrain_against_recorded_spindle_states() {
     let e = traffic_error(&terrain.traffic, &trace.ranks[1]).unwrap();
     assert_eq!([e[0], e[1], e[3]], [0.; 3]);
     let rel = relative(&forces(&terrain.traffic), &forces(&trace.ranks[1]));
-    let edges: Vec<usize> = (0..rel.len()).filter(|&k| rel[k] > FACE_TOL).collect();
-    assert_eq!(
-        edges,
-        [223, 224, 287],
-        "{:?}",
-        edges.iter().map(|&k| rel[k]).collect::<Vec<_>>()
-    );
-    assert!(edges.iter().all(|&k| rel[k] <= EDGE_TOL));
-    assert!(rel[..223].iter().all(|&r| r <= BEFORE_TOL));
+    let worst = rel.iter().copied().fold(0., f64::max);
+    println!("SCM forces of recorded states: largest relative error {worst:e}");
+    assert!(worst <= TOL, "{worst:e}");
     // Contact starts at the same exchange.
     let first = |f: &[Vec<f64>]| f.iter().position(|v| v[2] > 0.);
     assert_eq!(
@@ -140,13 +127,15 @@ fn closed_nodes() -> Vec<RigReplayNode> {
     nodes
 }
 
-// Closed loop the edge exchanges change the sinkage history: the spindle stays
-// within 6e-5 m and 5e-3 m/s of the C++ run, the forces within 140 N.
+// Closed loop only the single precision of the hit points is left. The forces
+// hold TOL of the largest force, 2315 N; on the 100 kg of the rig 0.24 N change
+// the speed by 2.4e-6 m/s in one step, over 40 steps 1e-4 m/s. A coordinate of
+// 1 m in single precision holds 6e-8 m, a few of them 1e-6 m.
 const CLOSED: TraceTolerance = TraceTolerance {
-    pose: 6e-5,
-    velocity: 5e-3,
-    force: 140.,
-    other: 6e-5,
+    pose: 1e-6,
+    velocity: 1e-4,
+    force: 0.24,
+    other: 1e-6,
 };
 
 #[test]
@@ -163,14 +152,10 @@ fn rig_tire_and_scm_terrain_without_a_recording() {
         let e = traffic_error(node.traffic(), &trace.ranks[k]).unwrap();
         assert!(CLOSED.admits(&e), "rank {k}: {e:?}");
     }
-    // Up to the first edge crossing the closed loop agrees as the open loop does.
     let got = forces(nodes[1].traffic());
-    let rel = relative(&got[..223], &forces(&trace.ranks[1])[..223]);
-    assert!(
-        rel.iter().all(|&r| r <= 1e-4),
-        "{:?}",
-        rel.iter().cloned().fold(0., f64::max)
-    );
+    let rel = relative(&got, &forces(&trace.ranks[1]));
+    let worst = rel.iter().copied().fold(0., f64::max);
+    assert!(worst <= TOL, "{worst:e}");
     let done = run::threads(closed_nodes(), 300, 1e-3, Duration::from_secs(120)).unwrap();
     for (k, node) in done.iter().enumerate() {
         assert_eq!(node.traffic(), nodes[k].traffic(), "rank {k}");
