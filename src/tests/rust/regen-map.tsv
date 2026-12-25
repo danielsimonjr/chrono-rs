@@ -798,6 +798,7 @@ robot-turtlebot.csv	robot-turtlebot		cpp.csv
 robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv
 robot-curiosity-step.csv	robot-curiosity-step		cpp.csv
+robot-viper-scm.csv	robot-viper-scm		cpp.csv
 robot-viper-step.csv	robot-viper-step		cpp.csv
 ros-cdr.csv	ros-cdr		ros-cdr.csv
 ros-message.csv	ros-message		ros-message.csv

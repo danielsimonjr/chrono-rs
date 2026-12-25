@@ -14323,6 +14323,18 @@ function scmDomainData(domains) {
     return values;
 }
 
+// Reference frame, bulldozing, active domains and compiled quirks of a grid, after its bodies.
+function scmSettingsData(wasm, options) {
+    const values = [];
+    if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
+    if (options.bulldozing !== undefined) values.push(...scmBulldozingData(wasm, options.bulldozing));
+    if (options.activeDomains !== undefined) values.push(...scmDomainData(options.activeDomains));
+    // Reproduce SCMTerrain.cpp where it contradicts the contact law (see scm::Grid).
+    check(options.compiledQuirks === undefined || typeof options.compiledQuirks === "boolean");
+    if (options.compiledQuirks) values.push(-4);
+    return values;
+}
+
 function setScm(wasm, id, options) {
     if (options === null) {
         check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
@@ -14368,12 +14380,7 @@ function setScm(wasm, id, options) {
         }
         appendTriangles(values, vertices, triangles);
     }
-    if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
-    if (options.bulldozing !== undefined) values.push(...scmBulldozingData(wasm, options.bulldozing));
-    if (options.activeDomains !== undefined) values.push(...scmDomainData(options.activeDomains));
-    // Reproduce SCMTerrain.cpp where it contradicts the contact law (see scm::Grid).
-    check(options.compiledQuirks === undefined || typeof options.compiledQuirks === "boolean");
-    if (options.compiledQuirks) values.push(-4);
+    values.push(...scmSettingsData(wasm, options));
     // Heights are relative to local origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
     if (terrain) {
@@ -24880,6 +24887,38 @@ async function createRover(source, kind, names, meshes, options) {
         // A fixed floor of 20 m x 20 m with its top at the world height `height`, the last body of the system.
         addFloor({ height, ...material }) {
             check(Number.isFinite(height) && wasm.rover_floor(height, ...robotMaterial(material, Math.fround(0.4))));
+        },
+        // The wheels on a Soil Contact Model grid (SCMTerrain), with the options of the scm of a system except the bodies.
+        // The active domains name the wheels by their part index. `rays` is "bullet" or "reference", the double
+        // precision rays of EnableRaycastGpuReference. The shapes have no envelope, as after useSmoothContacts().
+        setSoil({ rays = "bullet", ...options }) {
+            const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, soilMap, heights } = options;
+            const known = ["origin", "columns", "rows", "spacing", "soil", "soilMap", "heights", "referenceFrame", "bulldozing", "activeDomains", "compiledQuirks"];
+            check(Object.keys(options).every(key => known.includes(key)) && ["bullet", "reference"].includes(rays));
+            check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= 2 ** 18 && Number.isFinite(spacing));
+            check(heights === undefined || ((Array.isArray(heights) || ArrayBuffer.isView(heights)) && heights.length === columns * rows));
+            writeVectors(wasm, wasm.mesh_values, [...vector(origin), spacing, ...soilProperties(soil)], scmSettingsData(wasm, options),
+                soilMap === undefined ? [] : scmSoilMapData(soilMap), heights ?? []);
+            check(wasm.rover_soil(columns, rows, heights !== undefined, rays === "reference"));
+        },
+        // Counts of the last step on the soil, null without one.
+        soil() {
+            const n = wasm.rover_soil_stats();
+            if (n === 0) return null;
+            const [rayCasts, hits, patches, active, erosionNodes] = geometryResult(wasm, n);
+            return { rayCasts, hits, patches, active, erosionNodes };
+        },
+        // GetContactForceBody: force in N and torque in N m about the center of mass of one part, null without a soil.
+        soilLoad(index) {
+            const n = wasm.rover_soil_load(part(index));
+            if (n === 0) return null;
+            const r = Array.from(geometryResult(wasm, n));
+            return { force: r.slice(0, 3), torque: r.slice(3) };
+        },
+        soilNode(column, row) {
+            check([column, row].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 18));
+            const [level, plasticSinkage, yieldPressure, shearDisplacement, pressure, shear] = geometryResult(wasm, wasm.rover_soil_node(column, row));
+            return { level, plasticSinkage, yieldPressure, shearDisplacement, pressure, shear };
         },
         contacts: () => robotContacts(wasm, wasm.rover_contacts()),
         // Iterations of the solver with non-smooth contacts, 1 to 4096.

@@ -19,7 +19,7 @@ use crate::{
         curiosity::{self, Chassis, Curiosity},
         part::PartState,
         rover::{DriveMode, Link, RoverControl},
-        rover_parts::{RoverModel, WheelType},
+        rover_parts::{RoverModel, SoilRays, WheelType},
         shapes::json_shapes,
         viper::{self, Part, Viper},
     },
@@ -640,6 +640,67 @@ pub extern "C" fn rover_load(
 #[no_mangle]
 pub extern "C" fn rover_smooth() -> bool {
     with(|rover| rover.model().use_smooth_contacts()).unwrap_or(false)
+}
+
+/// Places the wheels on the soil grid of the input values: the layout of `scm_set` (or `scm_set_heights`) without
+/// bodies, with active domains that name parts. `reference` selects the double precision reference rays.
+#[no_mangle]
+pub extern "C" fn rover_soil(columns: usize, rows: usize, heights: bool, reference: bool) -> bool {
+    let rays = if reference {
+        SoilRays::Reference
+    } else {
+        SoilRays::Bullet
+    };
+    let grid = DATA.with_borrow(|v| super::scm::bare_grid(v, columns, rows, heights));
+    grid.is_some_and(|grid| with(|rover| rover.model().set_soil(grid, rays)).unwrap_or(false))
+}
+
+/// Ray casts, hits, contact patches, loaded nodes and erosion nodes of the last step. Empty without a soil.
+#[no_mangle]
+pub extern "C" fn rover_soil_stats() -> usize {
+    let stats = with(|rover| {
+        let grid = rover.model().soil()?;
+        let s = grid.stats();
+        Some([
+            s.ray_casts,
+            s.hits,
+            s.patches,
+            s.active,
+            grid.erosion_node_count(),
+        ])
+    });
+    publish(stats.flatten().map(|v| v.map(|n| n as f64)))
+}
+
+/// Soil force in N and torque in N m about the center of mass of one part in the last step.
+#[no_mangle]
+pub extern "C" fn rover_soil_load(index: usize) -> usize {
+    let load = with(|rover| rover.model().soil_load(index)).flatten();
+    publish(load.map(|(f, t)| [f.x, f.y, f.z, t.x, t.y, t.z]))
+}
+
+/// Level, plastic sinkage, yield pressure, shear travel, pressure and shear stress of one node.
+#[no_mangle]
+pub extern "C" fn rover_soil_node(column: usize, row: usize) -> usize {
+    let node = with(|rover| rover.model().soil()?.node(column, row)).flatten();
+    publish(node.map(|c| {
+        [
+            c.level,
+            c.history.plastic_sinkage,
+            c.history.yield_pressure,
+            c.history.shear_displacement,
+            c.stress.pressure,
+            c.stress.shear,
+        ]
+    }))
+}
+
+fn publish<const N: usize>(values: Option<[f64; N]>) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(values.iter().flatten());
+        out.len()
+    })
 }
 
 /// Iterations of the solver with non-smooth contacts, 1 to 4096.
