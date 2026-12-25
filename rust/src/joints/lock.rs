@@ -374,6 +374,53 @@ pub struct LockState {
     pub c_torque: Vec3,
 }
 
+impl LockState {
+    /// True when every value is finite.
+    fn is_finite(&self) -> bool {
+        let vectors = [
+            self.rel_axis,
+            self.rel_rotaxis,
+            self.rel_wvel,
+            self.rel_wacc,
+            self.pq_w,
+            self.pq_w_dt,
+            self.c_force,
+            self.c_torque,
+        ];
+        let coords = [
+            self.rel_m,
+            self.rel_m_dt,
+            self.rel_m_dtdt,
+            self.delta_c,
+            self.delta_c_dt,
+            self.delta_c_dtdt,
+            self.rel_c,
+            self.rel_c_dt,
+            self.rel_c_dtdt,
+        ];
+        let rows = [&self.c, &self.c_dt, &self.c_dtdt, &self.ct, &self.qc];
+        let finite = |v: &f64| v.is_finite();
+        [self.time, self.rel_angle, self.dist, self.dist_dt]
+            .iter()
+            .all(finite)
+            && vectors.iter().all(|v| v.is_finite())
+            && coords
+                .iter()
+                .all(|c| c.pos.is_finite() && c.rot.is_finite())
+            && rows.iter().all(|r| r.iter().all(finite))
+            && [&self.cq1, &self.cq2]
+                .iter()
+                .all(|m| m.iter().flatten().all(finite))
+            && [&self.cqw1, &self.cqw2]
+                .iter()
+                .all(|m| m.iter().flatten().all(finite))
+            && [&self.cq1_temp, &self.cq2_temp]
+                .iter()
+                .all(|m| m.iter().flatten().all(finite))
+            && self.qc_temp.iter().all(finite)
+    }
+}
+
 impl Default for LockState {
     fn default() -> Self {
         Self {
@@ -979,13 +1026,7 @@ impl LinkLock {
         let known = next.update_rel_marker_coords(body1, body2);
         next.update_state(body1, body2, known);
         next.update_forces();
-        let s = &next.state;
-        let finite = [s.rel_m_dtdt.pos, s.rel_wacc, s.c_force, s.c_torque]
-            .iter()
-            .all(|v| v.is_finite())
-            && s.qc.iter().chain(&s.ct).all(|v| v.is_finite())
-            && s.cq2.iter().flatten().all(|v| v.is_finite());
-        finite.then(|| *self = next)
+        next.state.is_finite().then(|| *self = next)
     }
 
     /// `UpdateRelMarkerCoords` of ChLinkMarkers, with markers fixed on their bodies.

@@ -487,3 +487,39 @@ fn the_polar_limit_holds_at_every_turn_about_the_x_axis() {
         assert_eq!(link.lock_state().c_torque, Vec3::ZERO);
     }
 }
+
+#[test]
+fn update_rejects_every_result_that_is_not_finite() {
+    // The square of the distance overflows while the forces, the known terms and the Jacobians stay finite.
+    let [b1, b2] = bodies(false);
+    let mut link = LinkLock::with_type(LockType::Free);
+    let frame = Frame::new(Vec3::new(0.7, 0.1, 0.2), Quat::IDENTITY);
+    assert!(link.initialize(&b1, &b2, frame));
+    link.update(0.2, &b1, &b2).unwrap();
+    let before = link.clone();
+    for scale in [1e155, 1e200, 1e307, 1.7e308] {
+        let mut far = b1;
+        far.position = Vec3::new(scale, -scale, scale);
+        if link.update(0.3, &far, &b2).is_some() {
+            let s = link.lock_state();
+            assert!(s.dist.is_finite() && s.dist_dt.is_finite(), "{scale:e}");
+            assert!(coords(&s.rel_c).iter().all(|v| v.is_finite()));
+            assert!(s.cq2_temp.iter().flatten().all(|v| v.is_finite()));
+            link = before.clone();
+        }
+        assert_eq!(link, before);
+        let mut fast = b1;
+        fast.angular_velocity = Vec3::new(scale, 0., -scale);
+        assert!(link.update(0.3, &fast, &b2).is_none(), "{scale:e}");
+        assert_eq!(link, before);
+    }
+    // Only the rate of the distance overflows: the speed along the line of the markers is sqrt(3) times 1.7e308.
+    let rest = LockBodyState::at_rest(Frame::IDENTITY);
+    let mut moving = LockBodyState::at_rest(Frame::new(Vec3::new(1., 1., 1.), Quat::IDENTITY));
+    let mut link = LinkLock::with_type(LockType::Free);
+    assert!(link.initialize_frames(&moving, &rest, true, Frame::IDENTITY, Frame::IDENTITY));
+    moving.velocity = Vec3::new(1.7e308, 1.7e308, 1.7e308);
+    let before = link.clone();
+    assert!(link.update(0.3, &moving, &rest).is_none());
+    assert_eq!(link, before);
+}
