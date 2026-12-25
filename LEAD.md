@@ -236,3 +236,9 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Condition 2: a recorded value may change only where the record is the port's own earlier output (as in `rust/tests/joint_weld_turning.rs:240`). Regenerate that record, and say in the commit message which values moved and by how much. A table that a C++ generator wrote never changes.
 - Run the whole suite and every Wasm replay after the change.
 - The other separate row code that you listed stays as it is, with your reasons in REPORT.md.
+
+### review models-feda: YES, keep the compiled universal joint of ChMultiLink (2026-12-25 12:16)
+
+- Keep the commit "Add the compiled universal joints of the multi-link". It adds code and changes no existing joint: that is inside the rule for shared files.
+- Conditions: the compiled quaternion is used only under `compiled_quirks`, and the default stays the unit axes. The quirk bit and the checkpoint subtag 7 do not clash with `origin/main` at your last merge: check both again after `git merge origin/main`.
+- Tests: one replay with the quirk against the compiled values, and one without the quirk that shows the documented behaviour. A checkpoint that holds the new variant loads and takes the same step.
