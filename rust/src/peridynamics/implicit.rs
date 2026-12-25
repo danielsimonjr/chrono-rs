@@ -169,7 +169,7 @@ fn append_bonds(
                     let start = model.bonds.partition_point(|b| b.material < k);
                     let end = model.bonds.partition_point(|b| b.material <= k);
                     let group = &model.bonds[start..end];
-                    let family = forces::intact_volumes_of(model, group)?;
+                    let family = forces::intact_volumes_of(model, k, group)?;
                     bond_rows(
                         model,
                         group,
