@@ -195,6 +195,11 @@ pub fn file_from_program(program: &str) -> Option<String> {
                         csv.set_delimiter(value)?;
                         &mut csv
                     }
+                    // GetDelimiter, written as a text.
+                    "q" if value.is_empty() => {
+                        let delimiter = csv.delimiter().to_owned();
+                        csv.text(&delimiter)?
+                    }
                     _ => return None,
                 };
             }
@@ -214,6 +219,10 @@ mod tests {
         assert_eq!(text, "x;y\n0.5;2;1;a;\n\n1.23e+06;\n");
         assert!(file_from_program(";\t3\tq\t\n").is_none());
         assert!(file_from_program(";\t3\tg\t\nr1\tx\n").is_none());
+        // GetDelimiter follows a change of the delimiter and takes no value.
+        let text = file_from_program(";\t3\tg\t\nq\td|\tq\n").unwrap();
+        assert_eq!(text, ";;||\n");
+        assert!(file_from_program(";\t3\tg\t\nq1\n").is_none());
     }
 
     #[test]

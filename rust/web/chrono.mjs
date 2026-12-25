@@ -25594,6 +25594,8 @@ export async function writeCsv(source, { delimiter = ",", precision = 6, format 
         if (typeof c === "string") { check(!/[\t\n\r\0\uD800-\uDFFF]/u.test(c)); return `s${c}`; }
         // SetDelimiter: { delimiter } changes the delimiter of the values that follow.
         if (c && typeof c.delimiter === "string") { check(!/[\t\n\r\0\uD800-\uDFFF]/u.test(c.delimiter)); return `d${c.delimiter}`; }
+        // GetDelimiter: { getDelimiter: true } writes the current delimiter as a text.
+        if (c && c.getDelimiter === true) return "q";
         check(c && Number.isSafeInteger(c.int));
         return `i${c.int}`;
     };
