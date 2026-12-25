@@ -129,6 +129,16 @@ impl AddedMass {
         self.frame
     }
 
+    /// `SetAddedMassFrame`: the axes in which the coefficients are constant from now on.
+    pub fn set_frame(&mut self, frame: AddedMassFrame) {
+        self.frame = frame;
+    }
+
+    /// The coefficients, 6n × 6n row-major: the blocks of the bodies one after the other.
+    pub fn coefficients(&self) -> &[f64] {
+        &self.a
+    }
+
     /// `SetBodyAddedMassBlocks`. `Err` (coefficients kept) for a count or
     /// size that differs (the C++ asserts) or a nonfinite value.
     pub fn set_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), String> {

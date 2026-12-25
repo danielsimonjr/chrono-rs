@@ -1,8 +1,7 @@
 //! The node-to-node loads of `src/chrono/physics/ChLoadsNodeXYZ.h`: ChLoadNodeXYZNodeXYZSpring,
 //! ChLoadNodeXYZNodeXYZBushing and the force of ChLoadNodeXYZForceAbs. Each evaluates `ComputeForce` for the position
 //! and velocity of node A relative to node B, in m and m/s, and `ComputeQ` puts the force in N on node A and its
-//! opposite on node B. The forces are applied at the start of a step; the Jacobians of the C++ stiff loads (numerical,
-//! and off by default for these classes) are not formed.
+//! opposite on node B. [super::NodeLoad] is the load object with its hooks and the numerical Jacobians of a stiff load.
 use super::Modulation;
 use crate::math::Vec3;
 

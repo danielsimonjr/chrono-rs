@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use super::{geometry::DATA, WORLD};
 use crate::math::{Frame, Quat, Vec3};
-use crate::physics::{Body, Material, ParticleCloud, SmcMaterial};
+use crate::physics::{Body, CloudRecord, Material, ParticleCloud, SmcMaterial};
 
 /// Largest number of clouds of one instance.
 const MAX_CLOUDS: usize = 64;
@@ -108,11 +108,42 @@ pub extern "C" fn particle_cloud_new() -> i32 {
     })
 }
 
-fn with_cloud<T>(
+pub(super) fn with_cloud<T>(
     cloud: usize,
     f: impl FnOnce(&mut ParticleCloud, &mut crate::physics::System) -> Option<T>,
 ) -> Option<T> {
     CLOUDS.with_borrow_mut(|c| WORLD.with_borrow_mut(|w| f(c.get_mut(cloud)?, w)))
+}
+
+/// ArchiveIn of a cloud, whose particles must fit next to those of the other clouds.
+pub(super) fn restore_cloud(cloud: usize, text: &str) -> Option<CloudRecord> {
+    let limit = CLOUDS.with_borrow(|c| {
+        // The bodies of this cloud, live or parked, are used again.
+        let others = c.iter().enumerate().filter(|&(i, _)| i != cloud);
+        MAX_CLOUD_BODIES.checked_sub(others.map(|(_, c)| c.num_bodies()).sum())
+    })?;
+    with_cloud(cloud, |c, w| c.restore_within(w, text, limit))
+}
+
+/// The copy constructor and Clone of ChParticleCloud: new bodies at rest at the origin with the settings of the cloud.
+/// Returns the index of the copy, or -1.
+#[no_mangle]
+pub extern "C" fn particle_cloud_copy(cloud: usize) -> i32 {
+    let fits = CLOUDS.with_borrow(|c| {
+        c.len() < MAX_CLOUDS
+            && c.get(cloud)
+                .is_some_and(|this| room(c, c.len(), this.num_particles()))
+    });
+    if !fits {
+        return -1;
+    }
+    let Some(copy) = with_cloud(cloud, |c, w| c.duplicate(w).ok()) else {
+        return -1;
+    };
+    CLOUDS.with_borrow_mut(|c| {
+        c.push(copy);
+        c.len() as i32 - 1
+    })
 }
 
 /// ChParticleCloud::AddParticle at the pose x, y, z, qw, qx, qy, qz of the values buffer. Returns the particle
