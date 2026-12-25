@@ -33,6 +33,23 @@
 #    max(1, |value|), between the 93 values of the class and those of the C++
 #    JSON template that reads the description (without the port keys, which the
 #    template ignores).
+#  - vehicles.tsv: MAN_5t_Vehicle, MAN_7t_Vehicle and MAN_10t_Vehicle as keys of
+#    the WheeledVehicle template, committed as
+#    rust/src/vehicle_models/man-vehicles.tsv. The part names are the class names
+#    of the compiled subsystems; locations and limits come from the getters. A
+#    name that ends in _6WD, _8WD or _Shafts is the class constructed with
+#    use_6WD_drivetrain, use_8WD_drivetrain or BrakeType::SHAFTS. GetWheelbase of
+#    the three axles (4.5 m) and four axles (6.3 m) is the "average wheelbase"
+#    that the headers name, not the distance of the first and last axle.
+#  - man-vehicles.csv: per variant of vehicles.tsv, in its order, after
+#    SetInitWheelAngVel(1, 2, ..., 2 n) and Initialize at (1, 2, 0.5), turned by
+#    0.3 rad about Z, with 3 m/s: variant, number of axles, GetMass, mass of all
+#    bodies [kg], center of mass of the chassis xyz [m], wheelbase [m], minimum
+#    turning radius [m], maximum steering angle [rad], four driven axle indexes
+#    (-1 for none), brake kind (0 simple, 1 shafts) and maximum brake torque
+#    [N.m], the two steering links xyz [m] (zero for none), then for four axles
+#    (zero for none) the left and right spindle xyz [m] and the left and right
+#    axle shaft speed [rad/s] (54 columns).
 # The build needs Chrono_vehicle; the model sources are compiled here.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
@@ -263,3 +280,174 @@ CPP
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"
+cat > "$tmp/vehicles.cpp" <<'CPP'
+#include <cxxabi.h>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <numeric>
+#include <stdexcept>
+#include <typeinfo>
+#include "models-doc.h"
+
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeShafts.h"
+#include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeSimple.h"
+#include "chrono_models/vehicle/man/MAN_10t_Vehicle.h"
+#include "chrono_models/vehicle/man/MAN_5t_Vehicle.h"
+#include "chrono_models/vehicle/man/MAN_7t_Vehicle.h"
+
+using namespace chrono;
+using namespace chrono::vehicle;
+using modeldoc::Doc;
+
+// Class name of a part, without its namespace.
+template <class P>
+static std::string cls(const std::shared_ptr<P>& p) {
+    if (!p)
+        throw std::runtime_error("missing part");
+    int status = 0;
+    const auto& part = *p;
+    std::unique_ptr<char, void (*)(void*)> name(abi::__cxa_demangle(typeid(part).name(), nullptr, nullptr, &status),
+                                               std::free);
+    if (status != 0)
+        throw std::runtime_error("demangle failed");
+    std::string s = name.get();
+    return s.substr(s.rfind(':') + 1);
+}
+
+// Whether a link joins the steering link to a body of the named suspension:
+// the steering index of the axle, which ChAxle does not keep.
+static bool steered(ChSystem& sys, const ChSteering& steering, const std::string& suspension) {
+    const ChBody* link = steering.GetSteeringLink().get();
+    auto in = [&](ChBodyFrame* f) {
+        auto* b = dynamic_cast<ChBody*>(f);
+        return b && b != link && b->GetName().rfind(suspension + "_", 0) == 0;
+    };
+    for (const auto& l : sys.GetLinks()) {
+        auto* c = dynamic_cast<ChLink*>(l.get());
+        if (c && ((c->GetBody1() == link && in(c->GetBody2())) || (c->GetBody2() == link && in(c->GetBody1()))))
+            return true;
+    }
+    return false;
+}
+
+static std::ofstream table, csv;
+static int variant = 0;
+
+static void push(const ChVector3d& x) {
+    csv << ',' << x.x() << ',' << x.y() << ',' << x.z();
+}
+
+template <class V>
+static void record(const std::string& name, V& v) {
+    const auto& axles = v.GetAxles();
+    const auto& steerings = v.GetSteerings();
+    std::vector<double> omega(2 * axles.size());
+    std::iota(omega.begin(), omega.end(), 1.0);
+    v.SetInitWheelAngVel(omega);
+    v.Initialize(ChCoordsys<>(ChVector3d(1, 2, 0.5), QuatFromAngleZ(0.3)), 3);
+    Doc d;
+    modeldoc::header(d, "man", name, "Vehicle", "WheeledVehicle");
+    d.s("Chassis|Input File", cls(v.GetChassis()));
+    int kind = -1;
+    double torque = 0;
+    for (size_t i = 0; i < axles.size(); i++) {
+        const auto& a = axles[i];
+        const std::string k = "Axles[" + std::to_string(i) + "]|";
+        d.s(k + "Suspension Input File", cls(a->m_suspension));
+        d.v3(k + "Suspension Location", a->m_suspension->GetRelPosition());
+        for (size_t s = 0; s < steerings.size(); s++)
+            if (steered(*v.GetSystem(), *steerings[s], a->m_suspension->GetName()))
+                d.n(k + "Steering Index", (double)s);
+        d.s(k + "Left Wheel Input File", cls(a->GetWheels().at(0)));
+        d.s(k + "Right Wheel Input File", cls(a->GetWheels().at(1)));
+        d.s(k + "Left Brake Input File", cls(a->m_brake_left));
+        d.s(k + "Right Brake Input File", cls(a->m_brake_right));
+        for (auto& brake : {a->m_brake_left, a->m_brake_right}) {
+            auto* simple = dynamic_cast<ChBrakeSimple*>(brake.get());
+            auto* shafts = dynamic_cast<ChBrakeShafts*>(brake.get());
+            if (a->GetWheels().size() != 2 || !(simple || shafts))
+                throw std::runtime_error("unexpected axle");
+            const int new_kind = shafts ? 1 : 0;
+            const double new_torque = shafts ? shafts->GetMaxBrakingTorque() : simple->GetMaxBrakingTorque();
+            if (kind >= 0 && (kind != new_kind || torque != new_torque))
+                throw std::runtime_error("unequal brakes");
+            kind = new_kind;
+            torque = new_torque;
+        }
+    }
+    for (size_t s = 0; s < steerings.size(); s++) {
+        const std::string k = "Steering Subsystems[" + std::to_string(s) + "]|";
+        const auto& x = steerings[s]->GetRelTransform();
+        d.s(k + "Input File", cls(steerings[s]));
+        d.v3(k + "Location", x.GetPos());
+        const auto q = x.GetRot();
+        d.v(k + "Orientation", {q.e0(), q.e1(), q.e2(), q.e3()});
+    }
+    d.n("Wheelbase", v.GetWheelbase());
+    d.n("Minimum Turning Radius", v.GetMinTurningRadius());
+    d.n("Maximum Steering Angle (deg)", v.GetMaxSteeringAngle() * CH_RAD_TO_DEG);
+    d.s("Driveline|Input File", cls(v.GetDriveline()));
+    const auto& driven = v.GetDriveline()->GetDrivenAxleIndexes();
+    d.v("Driveline|Suspension Indexes", std::vector<double>(driven.begin(), driven.end()));
+    d.tsv(table);
+
+    double mass = 0;
+    for (const auto& b : v.GetSystem()->GetBodies())
+        mass += b->GetMass();
+    if (v.GetNumberAxles() != axles.size())
+        throw std::runtime_error("axle count");
+    csv << variant++ << ',' << v.GetNumberAxles() << ',' << v.GetMass() << ',' << mass;
+    push(v.GetChassisBody()->GetFrameCOMToAbs().GetPos());
+    csv << ',' << v.GetWheelbase() << ',' << v.GetMinTurningRadius() << ',' << v.GetMaxSteeringAngle();
+    for (size_t i = 0; i < 4; i++)
+        csv << ',' << (i < driven.size() ? driven[i] : -1);
+    csv << ',' << kind << ',' << torque;
+    for (size_t i = 0; i < 2; i++)
+        push(i < steerings.size() ? steerings[i]->GetSteeringLink()->GetPos() : ChVector3d(0));
+    for (size_t i = 0; i < 4; i++) {
+        const bool has = i < axles.size();
+        for (auto side : {LEFT, RIGHT})
+            push(has ? axles[i]->m_suspension->GetSpindlePos(side) : ChVector3d(0));
+        for (auto side : {LEFT, RIGHT})
+            csv << ',' << (has ? axles[i]->m_suspension->GetAxleSpeed(side) : 0.0);
+    }
+    csv << '\n';
+}
+
+int main(int, char** argv) {
+    const std::string dir = argv[1];
+    table.open(dir + "/vehicles.tsv");
+    csv.open(dir + "/man-vehicles.csv");
+    csv << std::setprecision(17);
+    const auto nsc = ChContactMethod::NSC;
+    const auto none = CollisionType::NONE;
+    for (auto brake : {BrakeType::SIMPLE, BrakeType::SHAFTS}) {
+        man::MAN_5t_Vehicle v(false, brake, nsc, none);
+        record(std::string("MAN_5t_Vehicle") + (brake == BrakeType::SHAFTS ? "_Shafts" : ""), v);
+    }
+    for (bool all : {false, true})
+        for (auto brake : {BrakeType::SIMPLE, BrakeType::SHAFTS}) {
+            man::MAN_7t_Vehicle v(false, brake, nsc, none, all);
+            record(std::string("MAN_7t_Vehicle") + (all ? "_6WD" : "") + (brake == BrakeType::SHAFTS ? "_Shafts" : ""), v);
+        }
+    for (bool all : {false, true})
+        for (auto brake : {BrakeType::SIMPLE, BrakeType::SHAFTS}) {
+            man::MAN_10t_Vehicle v(false, brake, nsc, none, all);
+            record(std::string("MAN_10t_Vehicle") + (all ? "_8WD" : "") + (brake == BrakeType::SHAFTS ? "_Shafts" : ""), v);
+        }
+    if (!table || !csv)
+        throw std::runtime_error("failed to write the outputs");
+}
+CPP
+models="$root/src/chrono_models/vehicle/man"
+sources=()
+for f in "$models"/*.cpp "$models"/suspension/*.cpp; do
+    case "$f" in */MAN_5t.cpp | */MAN_7t.cpp | */MAN_10t.cpp) ;; *) sources+=("$f") ;; esac
+done
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
+    -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
+    -isystem "$eigen" "$tmp/vehicles.cpp" "${sources[@]}" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/vehicles"
+"$tmp/vehicles" "$out"
