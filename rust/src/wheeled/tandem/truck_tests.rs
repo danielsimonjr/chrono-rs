@@ -82,7 +82,7 @@ fn check_axle(
             a,
             b,
             local_b,
-            rotation: Rotation::Free,
+            rotation: Rotation::LockSpherical { .. },
             ..
         } = world.joints[linkage.draglink_ball]
         else {

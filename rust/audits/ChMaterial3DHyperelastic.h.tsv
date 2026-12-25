@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChMaterial3DHyperelastic	36	rust/src/field/stress.rs StressMaterial::elastic_stress	createFieldStressMaterial	rust/tests/field_materials.rs (not named) + rust/tests/field_materials.mjs — St Venant, Neo-Hookean and Ogden variants.
 ChMaterial3DHyperelastic()	38	rust/src/field/stress.rs StressMaterial	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Variant constructors.
-~ChMaterial3DHyperelastic()	40	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
+~ChMaterial3DHyperelastic()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 ComputeStress(ChStressTensor<>& S_stress	43	rust/src/field/stress.rs StressMaterial::stress	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — S from C = FᵀF.
 ComputeTangentModulus(ChMatrixNM<double, 6, 6>& C	58	rust/src/field/stress.rs StressMaterial::tangent	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — D is zero.
 IsSpatialVelocityGradientNeeded()	59	rust/src/field/stress.rs StressMaterial::needs_velocity_gradient	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — False.

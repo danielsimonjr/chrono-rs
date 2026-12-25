@@ -344,6 +344,80 @@ pub(crate) fn unshared<T: Copy, K: Ord>(faces: &[(T, K)]) -> Vec<T> {
         .collect()
 }
 
+/// Most faces of one [ModelSurface]; a longer list is refused.
+pub const MAX_SURFACE_FACES: usize = 1 << 16;
+
+/// ChSurfaceOfModel: a list of element faces of a model, which may hold a
+/// face twice, with the model that the searches scan.
+#[derive(Clone, Debug)]
+pub struct ModelSurface<'m, M> {
+    model: Option<&'m M>,
+    faces: Vec<Face>,
+}
+
+impl<'m, M: VolumeModel> ModelSurface<'m, M> {
+    /// An empty surface; without a model it takes no face.
+    pub fn new(model: Option<&'m M>) -> Self {
+        Self {
+            model,
+            faces: Vec::new(),
+        }
+    }
+
+    /// A surface that holds `faces` already, which may name elements of an
+    /// earlier model; refused above [MAX_SURFACE_FACES].
+    pub fn with_faces(model: Option<&'m M>, faces: &[Face]) -> Result<Self, Error> {
+        let mut surface = Self::new(model);
+        surface.extend(faces)?;
+        Ok(surface)
+    }
+
+    /// Getmodel.
+    pub fn model(&self) -> Option<&'m M> {
+        self.model
+    }
+
+    /// Setmodel: the model of the later calls. The faces stay, as in the
+    /// class, with their element and face indices.
+    pub fn set_model(&mut self, model: Option<&'m M>) {
+        self.model = model;
+    }
+
+    /// GetFaces.
+    pub fn faces(&self) -> &[Face] {
+        &self.faces
+    }
+
+    fn extend(&mut self, faces: &[Face]) -> Result<(), Error> {
+        if faces.len() > MAX_SURFACE_FACES - self.faces.len() {
+            return Err(Error::InvalidInput);
+        }
+        self.faces.extend_from_slice(faces);
+        Ok(())
+    }
+
+    /// AddFace: a face of the model, also when the list holds it already.
+    pub fn add_face(&mut self, face: Face) -> Result<(), Error> {
+        let model = self.model.ok_or(Error::InvalidInput)?;
+        face_nodes(model, face).ok_or(Error::InvalidInput)?;
+        self.extend(&[face])
+    }
+
+    /// AddFacesFromNodeSet: appends [faces_from_node_set]. Refused without
+    /// a model, where the class reads a null pointer.
+    pub fn add_faces_from_node_set(&mut self, nodes: &[usize]) -> Result<(), Error> {
+        let model = self.model.ok_or(Error::InvalidInput)?;
+        self.extend(&faces_from_node_set(model, nodes))
+    }
+
+    /// AddFacesFromBoundary: appends [faces_from_boundary]. Refused without
+    /// a model.
+    pub fn add_faces_from_boundary(&mut self, compiled_quirks: bool) -> Result<(), Error> {
+        let model = self.model.ok_or(Error::InvalidInput)?;
+        self.extend(&faces_from_boundary(model, compiled_quirks))
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

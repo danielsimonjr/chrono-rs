@@ -52,6 +52,23 @@ fn rotated_primaxx_geometry_steering_and_spindle_drives() {
     assert_eq!(axle.distances.len(), 2);
     assert_eq!(axle.springs.len(), 4);
     assert!(axle.torsions.is_empty());
+    // The order of LogConstraintViolations (ChHendricksonPRIMAXX.cpp:427-504): the lower beam revolute comes first.
+    let named = crate::wheeled::Axle::Generic(Box::new(axle.clone()));
+    for side in 0..2 {
+        let j = &axle.joints[5 * side..5 * side + 5];
+        let expected = [
+            ("Spindle revolute", axle.hubs[side]),
+            ("Kingpin revolute", j[0]),
+            ("Torquerod spherical", j[1]),
+            ("Lowerbeam spherical", j[2]),
+            ("Lowerbeam revolute", j[4]),
+            ("Torquerod revolute", j[3]),
+            ("Tierod distance", axle.distances[side]),
+        ];
+        let got = named.named_joints(side).unwrap();
+        let got: Vec<_> = got.iter().map(|(n, id)| (n.as_ref(), *id)).collect();
+        assert_eq!(got, expected);
+    }
     let body = |id| world.body(id).unwrap();
     let base = body(0);
     let dir = |v| base.direction_to_world(v);
@@ -76,12 +93,8 @@ fn rotated_primaxx_geometry_steering_and_spindle_drives() {
         near(body(a).point_to_world(local_a), point(p));
         near(body(b).point_to_world(local_b), point(p));
         match (rotation, axis) {
-            (Rotation::Free, None) => (),
-            (Rotation::Hinge { axis_a, axis_b }, Some(v)) => {
-                near(body(a).direction_to_world(axis_a), dir(v));
-                near(body(b).direction_to_world(axis_b), dir(v));
-            }
-            // The hub: a ChLinkLockRevolute(spindle, knuckle) whose marker Z is the hinge.
+            (Rotation::LockSpherical { .. }, None) => (),
+            // ChLinkLockRevolute, the hub (spindle, knuckle) included: marker Z is the hinge.
             (Rotation::LockRevolute { marker_a, marker_b }, Some(v)) => {
                 near(body(a).direction_to_world(marker_a.rotate(Vec3::Z)), dir(v));
                 near(body(b).direction_to_world(marker_b.rotate(Vec3::Z)), dir(v));
@@ -234,7 +247,7 @@ fn unsteered_tierods_attach_to_chassis_and_transverse_beam_moves_freely() {
 }
 
 #[test]
-fn invalid_geometry_and_unsupported_tierod_bodies_are_rejected() {
+fn invalid_geometry_and_tierod_bodies_are_rejected() {
     for (from, to) in [
         ("44.958", "0"),
         ("0.000142", "-1"),
@@ -247,9 +260,13 @@ fn invalid_geometry_and_unsupported_tierod_bodies_are_rejected() {
         ("[ -0.1, 0.65, -0.1 ]", "[ -0.1, 0.65, 0.15 ]"),
         (
             r#""Tierod": {"#,
-            r#""Tierod": {"Mass":1,"Radius":0.02,"Inertia":[1,1,1],"#,
+            r#""Tierod": {"Mass":-1,"Radius":0.02,"Inertia":[1,1,1],"#,
         ),
-        (r#""Tierod": {"#, r#""Tierod": {"Bushing Data":{},"#),
+        (r#""Tierod": {"#, r#""Tierod": {"Mass":1,"Radius":0.02,"#),
+        (
+            r#""Tierod": {"#,
+            r#""Tierod": {"Mass":1,"Radius":0.02,"Inertia":[1,1,1],"Bushing Data":{},"#,
+        ),
         (
             r#""Axle Housing": {"#,
             r#""Toe Angle (deg)":3,"Axle Housing": {"#,
@@ -258,5 +275,41 @@ fn invalid_geometry_and_unsupported_tierod_bodies_are_rejected() {
         let bad = PRIMAXX.replacen(from, to, 1);
         assert_ne!(bad, PRIMAXX);
         assert!(GenericSpec::from_json(&bad).is_none(), "{from} -> {to}");
+    }
+}
+
+/// HendricksonPRIMAXX::Create reads a tie rod body when the tie rod has "Mass"; ChHendricksonPRIMAXX.cpp:298-324 then adds
+/// it after the lower beam of each side with a spherical joint to the knuckle and a universal joint to the chassis in place
+/// of the distance constraint. "Bushing Data" without "Mass" is not read.
+#[test]
+fn tie_rod_mass_builds_tie_rod_bodies() {
+    let ignored = PRIMAXX.replacen(r#""Tierod": {"#, r#""Tierod": {"Bushing Data":{},"#, 1);
+    assert_eq!(
+        GenericSpec::from_json(&ignored),
+        GenericSpec::from_json(PRIMAXX)
+    );
+    let text = PRIMAXX.replacen(
+        r#""Tierod": {"#,
+        r#""Tierod": {"Mass":2.5,"Radius":0.02,"Inertia":[0.05,0.05,0.002],"#,
+        1,
+    );
+    let spec = GenericSpec::from_json(&text).unwrap();
+    assert_eq!(spec.tierod_body.map(|b| b.mass), Some(2.5));
+    let (mut world, mut train, mut links) = setup();
+    let axle = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
+        .unwrap();
+    assert!(axle.distances.is_empty() && axle.bushings.is_empty());
+    assert_eq!((axle.bodies.len(), axle.joints.len()), (10, 14));
+    for side in 0..2 {
+        assert_eq!(world.body(axle.bodies[5 + 4 * side]).unwrap().mass(), 2.5);
     }
 }

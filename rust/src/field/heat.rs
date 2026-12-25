@@ -300,6 +300,15 @@ impl ThermoelasticMaterial {
         self.density = density;
         Ok(())
     }
+    /// CreateMaterialPointData: the point data of the stress part
+    /// ([StressMaterial::point_width]); the thermal part has none.
+    pub fn point_width(&self) -> usize {
+        self.stress.point_width()
+    }
+    /// ComputeUpdateEndStep: [StressMaterial::end_step] of the stress part.
+    pub fn end_step(&self, committed: &mut [f64], trial: &[f64]) -> Result<(), Error> {
+        self.stress.end_step(committed, trial)
+    }
 }
 
 /// Surface heat load evaluated at a point of a face (ChLoaderUVdistributed::ComputeF).

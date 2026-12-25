@@ -4,8 +4,8 @@
 //! rotations of coordinates below 1 m); colors are equal.
 use chrono_rs::{
     driveline::track::{
-        RigDynamics, TrackAssemblyDescription, TrackAssemblyParts, TrackTestRig, VisualLink,
-        VisualPart, VisualSelection, VisualShape,
+        DoublePinTopology, RigDynamics, TrackAssemblyDescription, TrackAssemblyParts, TrackShoe,
+        TrackTestRig, VisualLink, VisualPart, VisualSelection, VisualShape,
     },
     math::{Quat, Vec3},
 };
@@ -269,4 +269,62 @@ fn the_primitives_of_a_shoe_are_grouped_by_type() {
     assert!(with("{}").unwrap().shoe_primitives.is_empty());
     let bad = r#"{ "Primitives": [ { "Type": "SPHERE", "Location": [1, 2, 3], "Radius": -1 } ] }"#;
     assert!(with(bad).is_none());
+}
+
+// AddConnectorVisualization1 and 2 (DoublePinShoeSpec::connector_visual_shapes): per connector
+// body two end caps of connector_width and a box; one body spans the shoe width with two
+// connectors, each of two bodies carries one connector at its side.
+#[test]
+fn connector_shapes_follow_the_connector_width_and_topology() {
+    for file in [FILES[1], FILES[6]] {
+        let (parts, _) = build(file);
+        let TrackShoe::DoublePin(shoe) = &parts.shoe else {
+            panic!("{file}")
+        };
+        let (shapes, color) = shoe.connector_visual_shapes();
+        let two = shoe.shoe.topology == DoublePinTopology::TwoConnectors;
+        assert_eq!(shapes.len(), if two { 3 } else { 6 }, "{file}");
+        assert_eq!(color.is_none(), two);
+        for shape in &shapes {
+            match shape {
+                VisualShape::Cylinder {
+                    ends: [a, b],
+                    radius,
+                } => {
+                    assert!(((b.y - a.y) - shoe.connector_width).abs() < 1e-15);
+                    assert_eq!(*radius, shoe.shoe.connector_radius);
+                }
+                VisualShape::Box { size, .. } => assert_eq!(size.y, shoe.connector_width),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+}
+
+// ChTrackShoeBandBushing::AddWebVisualization (BandShoe::web_visual_shapes) draws a web segment
+// of BandShoe::web_segment length; ChTrackShoeBand::ToothMesh (BandShoe::tooth_mesh) gives the
+// two faces of the profile and the tooth surface between them.
+#[test]
+fn web_and_tooth_shapes_of_the_band_shoe() {
+    let (parts, _) = build(FILES[2]);
+    let TrackShoe::Band(shoe) = &parts.shoe else {
+        panic!()
+    };
+    let (_, _, length) = shoe.web_segment();
+    let [web, hinge] = shoe.web_visual_shapes();
+    let VisualShape::Box { size, .. } = web else {
+        panic!("{web:?}")
+    };
+    assert_eq!(size.x, length);
+    assert!(matches!(hinge, VisualShape::Cylinder { ends: [a, _], .. } if a.x == length / 2.));
+    let Some(VisualShape::Mesh { vertices, faces }) = shoe.tooth_mesh(0.1) else {
+        panic!()
+    };
+    let n = vertices.len() / 2 - 1;
+    assert!(n > 1);
+    assert_eq!(faces.len(), 4 * (n - 1));
+    assert!(vertices[..n + 1]
+        .iter()
+        .all(|v| (v.y - (0.1 + shoe.tooth_width / 2.)).abs() < 1e-15));
+    assert!(faces.iter().flatten().all(|&i| i < vertices.len()));
 }

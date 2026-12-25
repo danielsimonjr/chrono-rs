@@ -85,6 +85,8 @@ fn preserves_tensor_orientation_and_cross_product_sign() {
 
 #[test]
 fn only_proper_rotations_admit_conversion() {
+    // ChMatrix33() leaves its numbers unset; the zero matrix takes its place.
+    assert_eq!(Matrix33::scale(0.).columns(), [Vec3::ZERO; 3]);
     for m in [
         Matrix33::scale(0.),
         Matrix33::diagonal(Vec3::new(-1., 1., 1.)),

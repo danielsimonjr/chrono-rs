@@ -12864,12 +12864,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
-        if (data.length === 22) {
-            // Each group is contiguous in JSON order, excluding the spindles and hubs.
+        if (data.length === 24) {
+            // Each group is contiguous in JSON order, excluding the spindles and hubs. `bushings` are the joints with
+            // bushing data, for world.bushingState.
             const ids = i => Array.from({ length: data[i + 1] }, (_, j) => data[i] + j);
             return { ...axle, bodies: ids(8), joints: ids(10), distances: ids(12),
-                springs: ids(14), torsions: ids(16),
-                antiroll: data[18] === 0 ? null : data.slice(19, 21), track: data[21] };
+                springs: ids(14), torsions: ids(16), bushings: ids(18),
+                antiroll: data[20] === 0 ? null : data.slice(21, 23), track: data[23] };
         }
         if (data.length === 38) {
             const steering = data[22] < 0 ? null : {
@@ -12894,7 +12895,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 tierodBall: data[35], tierodUniversal: data[36], draglinkBall: data[37],
                 draglinkUniversal: data[38], bellHinge: data[39], bellPlane: data[40], track: data[41] };
         }
-        if (data.length === 26 || data.length === 36 || data.length === 58) {
+        if (data.length === 26 || data.length === 36 || data.length === 68) {
             const deDion = data.length === 36 && data[26] === 1;
             const steering = data[14] < 0 ? null : {
                 knuckles: data.slice(14, 16), kingpins: data.slice(16, 18),
@@ -12905,16 +12906,20 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const base = { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
                 tube: data[12], guide: data[13], steering, track: data[25] };
             if (data.length === 26) return base;
-            if (data.length === 58) {
-                // SAE leaf assemblies are left/right with front/rear component pairs.
-                const side = i => ({
-                    shackle: data[i], shackleHinge: data[i + 1],
+            if (data.length === 68) {
+                // SAE leaf assemblies are left/right with front/rear component pairs. A revolute with bushing data is
+                // null and its bushing ID is in shackleBushing, leafBushings or clampBushings (world.bushingState).
+                const id = v => v < 0 ? null : v;
+                const side = (i, k) => ({
+                    shackle: data[i], shackleHinge: id(data[i + 1]),
                     leaves: data.slice(i + 2, i + 4), clamps: data.slice(i + 4, i + 6),
-                    balls: data.slice(i + 6, i + 8), leafHinges: data.slice(i + 8, i + 10),
-                    clampHinges: data.slice(i + 10, i + 12),
+                    balls: data.slice(i + 6, i + 8), leafHinges: data.slice(i + 8, i + 10).map(id),
+                    clampHinges: data.slice(i + 10, i + 12).map(id),
                     vertical: data.slice(i + 12, i + 14), lateral: data.slice(i + 14, i + 16),
+                    shackleBushing: id(data[k]), leafBushings: data.slice(k + 1, k + 3).map(id),
+                    clampBushings: data.slice(k + 3, k + 5).map(id),
                 });
-                return { ...base, sides: [side(26), side(42)] };
+                return { ...base, sides: [side(26, 58), side(42, 63)] };
             }
             if (deDion) {
                 base.guidance = { kind: "deDion", center: data[27], sides: data.slice(28, 30),
@@ -12927,46 +12932,70 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             }
             return base;
         }
-        if (data.length === 17) {
-            return { ...axle, arms: data.slice(8, 10), hinges: data.slice(10, 12),
-                springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16] };
+        if (data.length === 19) {
+            // A semi-trailing arm: the pivot of each arm is a revolute hinge or, with bushing data, a bushing.
+            const optional = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
+            return { ...axle, arms: data.slice(8, 10), hinges: optional(10),
+                springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16], bushings: optional(17) };
         }
-        if (data.length === 29) {
-            // Ball joints on each side connect the arm to chassis, upper link and lower link.
+        if (data.length === 39) {
+            // Ball joints on each side connect the arm to chassis, upper link and lower link. A joint with bushing data
+            // is null and its bushing is in `bushings` (arm-chassis, upper-arm, lower-arm, upper-chassis,
+            // lower-chassis), for world.bushingState.
+            const ids = (i, n) => data.slice(i, i + n).map(id => id < 0 ? null : id);
             return { ...axle, arms: data.slice(8, 10), upper: data.slice(10, 12), lower: data.slice(12, 14),
                 springs: data.slice(14, 16), shocks: data.slice(16, 18),
-                balls: [data.slice(18, 21), data.slice(21, 24)],
-                universals: [data.slice(24, 26), data.slice(26, 28)], track: data[28] };
+                balls: [ids(18, 3), ids(21, 3)],
+                universals: [ids(24, 2), ids(26, 2)], track: data[28],
+                bushings: [ids(29, 5), ids(34, 5)] };
         }
         axle.uprights = data.slice(8, 10);
         axle.shocks = data.slice(10, 12);
-        if (data.length === 21) {
-            return { ...axle, arms: data.slice(12, 14), hinges: data.slice(14, 16),
-                kingpins: data.slice(16, 18), tierods: data.slice(18, 20), track: data[20] };
+        // A pair of optional IDs: -1 is null.
+        const optional = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
+        // The tail of the strut, multi-link and single wishbone layouts: for each side the bushing of the arm pivot,
+        // then the tie rod body, its universal and spherical joints and its spherical and universal bushings.
+        const armAndTierods = (k, armKey) => {
+            const [left, right] = [data.slice(k, k + 6), data.slice(k + 6, k + 12)];
+            const id = v => v < 0 ? null : v;
+            const link = v => ({ body: v[1], universal: id(v[2]), ball: id(v[3]), bushings: v[4] < 0 ? null : v.slice(4, 6) });
+            return { [armKey]: [id(left[0]), id(right[0])], links: left[1] < 0 ? null : [link(left), link(right)] };
+        };
+        if (data.length === 41) {
+            // MacPherson strut: a pivot that is a bushing and a tie rod that is a body have null joint IDs.
+            return { ...axle, springs: data.slice(12, 14), hinges: optional(14), tierods: optional(16),
+                lower: data.slice(18, 20), struts: data.slice(20, 22), balls: data.slice(22, 24),
+                cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[28],
+                ...armAndTierods(29, "bushings") };
+        }
+        if (data.length === 33) {
+            // Single wishbone: a pivot that is a bushing and a tie rod that is a body have null joint IDs.
+            return { ...axle, arms: data.slice(12, 14), hinges: optional(14),
+                kingpins: data.slice(16, 18), tierods: optional(18), track: data[20],
+                ...armAndTierods(21, "bushings") };
         }
         if (data.length === 23) {
             return { ...axle, rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
         }
-        if (data.length === 30 || data.length === 35) {
-            axle.springs = data.slice(12, 14);
-            axle.hinges = data.slice(14, 16);
-            axle.tierods = data.slice(16, 18);
-            if (data.length === 30) {
-                return { ...axle, lower: data.slice(18, 20), struts: data.slice(20, 22), balls: data.slice(22, 24),
-                    cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[29] };
-            }
-            return { ...axle, upper: data.slice(18, 20), lateral: data.slice(20, 22), trailing: data.slice(22, 24),
+        if (data.length === 47) {
+            // Multi-link: a tie rod that is a body has null distance constraint IDs; the arm pivot has no bushing.
+            const { links } = armAndTierods(35, "bushings");
+            return { ...axle, springs: data.slice(12, 14), hinges: data.slice(14, 16), tierods: optional(16),
+                upper: data.slice(18, 20), lateral: data.slice(20, 22), trailing: data.slice(22, 24),
                 balls: [data.slice(24, 27), data.slice(27, 30)],
-                universals: [data.slice(30, 32), data.slice(32, 34)], track: data[34] };
+                universals: [data.slice(30, 32), data.slice(32, 34)], track: data[34], links };
         }
-        const optionalPair = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
-        const link = i => ({ body: data[i], universal: data[i + 1], ball: data[i + 2] });
+        const optionalPair = optional;
+        // A tie rod body: its universal and spherical joints, null where both are bushings (then `bushings` holds the
+        // spherical and universal bushing IDs).
+        const link = (i, k) => ({ body: data[i], universal: data[i + 1] < 0 ? null : data[i + 1],
+            ball: data[i + 2] < 0 ? null : data[i + 2], bushings: data[k] < 0 ? null : data.slice(k, k + 2) });
         return { ...axle, upper: data.slice(12, 14), lower: data.slice(14, 16),
             springs: data.slice(16, 18), tierods: optionalPair(18),
             hinges: [optionalPair(20), optionalPair(22)],
             balls: [data.slice(24, 26), data.slice(26, 28)], track: data[28],
             bushings: [optionalPair(29), optionalPair(31)],
-            links: data[33] < 0 ? null : [link(33), link(36)] };
+            links: data[33] < 0 ? null : [link(33, 39), link(36, 41)] };
     }
     function powerHandles([motor, block, input, engine, converter, transmission, clutch, coupling]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
@@ -13174,13 +13203,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     function installHmmwv(options, full) {
         const install = full ? wasm.hmmwv_full_add : wasm.hmmwv_reduced_add;
         const size = install(...vehicleMotion(options, full ? 0.466 : 0.44, true));
-        check(size === (full ? 114 : 79));
+        check(size === (full ? 122 : 79));
         const data = Array.from(geometryResult(wasm, size));
         const chassis = data[0];
         const start = full ? 7 : 4;
         const ids = data.slice(1, start);
         const steering = full ? { pitman: pitmanHandles(ids) } : { rack: rackHandles(ids) };
-        const width = full ? 39 : 23;
+        const width = full ? 43 : 23;
         const front = axleHandles(data.slice(start, start + width));
         const rear = axleHandles(data.slice(start + width, start + 2 * width));
         counts.bodies += (full ? 19 : 10) + (front.links?.length ?? 0) + (rear.links?.length ?? 0);
@@ -13204,17 +13233,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             rigid: [wasm.rigid_axle_add, 11, false],
             leaf: [wasm.leaf_axle_add, 26, true],
             guided: [wasm.guided_axle_add, 36, true],
-            sae: [wasm.sae_axle_add, 58, true],
-            generic: [wasm.generic_axle_add, 22, true],
+            sae: [wasm.sae_axle_add, 68, true],
+            generic: [wasm.generic_axle_add, 24, true],
             solid: [wasm.solid_axle_add, 42, true],
             truck: [wasm.truck_axle_add, 38, true],
-            three: [wasm.three_axle_add, 29, false],
-            semi: [wasm.semi_axle_add, 17, false],
+            three: [wasm.three_axle_add, 39, false],
+            semi: [wasm.semi_axle_add, 19, false],
             reduced: [lockHubs ? wasm.reduced_axle_add_with_hubs : wasm.reduced_axle_add, 23, true],
-            double: [wasm.double_axle_add, 39, true],
-            strut: [wasm.strut_axle_add, 30, true],
-            multi: [wasm.multi_axle_add, 35, true],
-            single: [wasm.single_axle_add, 21, true],
+            double: [wasm.double_axle_add, 43, true],
+            strut: [wasm.strut_axle_add, 41, true],
+            multi: [wasm.multi_axle_add, 47, true],
+            single: [wasm.single_axle_add, 33, true],
         }[kind];
         // A browser may still have the previous binary cached. Check for
         // newer constructors before they can change the coupled system.
@@ -13542,7 +13571,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
         // with GetTemplateName, IsSteerable, IsIndependent, GetTrack (m) and the spindle and axle shaft IDs. At most 64
         // per world. subchassis: the left and right beams of addBalancer, for a GenericWheeledSuspension that names it.
-        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis } = {}) {
+        // `compiledQuirks` installs the spec as the compiled C++ reader stores it (the SAE leaf spring bushing data).
+        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis, compiledQuirks = false } = {}) {
             index(chassis, counts.bodies);
             const point = vector(location);
             check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
@@ -13550,7 +13580,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, json);
             const beams = subchassis?.map(id => index(id, counts.bodies)) ?? [];
             check(beams.length === 0 || beams.length === 2);
-            const add = beams.length ? wasm.suspension_add_on : wasm.suspension_add;
+            check(typeof compiledQuirks === "boolean" && !(compiledQuirks && beams.length));
+            const add = beams.length ? wasm.suspension_add_on : compiledQuirks ? wasm.suspension_add_compiled : wasm.suspension_add;
             const handle = add(chassis, ...point, spin[0], spin[1], link, ...beams);
             check(handle >= 0);
             counts.bodies = wasm.body_count();
@@ -18921,12 +18952,15 @@ export async function createBSplineFunction(source, options) {
     check(size === 3 * count + degree + 1);
     const values = geometryResult(wasm, size);
     const knotValues = values.slice(2 * count);
+    const basisKnots = knotValues.slice();
     return {
         degree,
         controlPoints: values.slice(0, count),
         abscissae: values.slice(count, 2 * count),
         knots: knotValues,
         domain: [knotValues[degree], knotValues[count]],
+        // GetBasisTool: the basis of the degree and knots (createBSplineBasis).
+        basisTool: () => createBSplineBasis(source, { degree, count, knots: basisKnots }),
         evaluate(x, derivative = 0) {
             check(Number.isFinite(x) && Number.isInteger(derivative) && derivative >= 0 && derivative <= 1024);
             const result = wasm.spline_function_evaluate(x, derivative);
@@ -21830,6 +21864,40 @@ export async function createFieldHeat(source) {
         writeBytes(wasm, new Uint8Array(Float64Array.from([...nodes.flat(), ...extra]).buffer));
     };
     const rows = d => [0, 1, 2].map(i => Array.from(d.slice(3 * i, 3 * i + 3)));
+    // ChSurfaceOfModel: a list of element faces of a mesh {nodes: [[x, y,
+    // z], ...], elements: lists of 4 or 8 node indices}, or null for no
+    // model. getModel and setModel read and replace the mesh, faces() gives
+    // [[element, face], ...], addFace appends a face (a second time too),
+    // addFacesFromNodeSet the faces whose nodes are all in the list, and
+    // addFacesFromBoundary those no other face shares (compiledQuirks keys
+    // them on their first node, as the class). A refused call throws and
+    // leaves the list unchanged; without a model every add is refused.
+    const surface = (model = null) => {
+        let mesh = null, faces = [];
+        const encode = m => {
+            check(Array.isArray(m?.nodes) && m.nodes.length <= 2000 && m.nodes.every(p => p?.length === 3));
+            check(Array.isArray(m.elements) && m.elements.length <= 2000 && m.elements.every(e => e?.length === 4 || e?.length === 8));
+            return [m.nodes.length, ...m.nodes.flat(), m.elements.length, ...m.elements.flatMap(e => [e.length, ...e, 0])];
+        };
+        const run = (operation, data, compiledQuirks = false) => {
+            check(mesh !== null && typeof compiledQuirks === "boolean", "model");
+            const values = [...mesh.values, faces.length, ...faces.flat(), ...data];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_surface_faces(operation, compiledQuirks));
+            faces = Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
+        };
+        const self = {
+            getModel: () => mesh?.model ?? null,
+            setModel(model) { mesh = model === null ? null : { model, values: encode(model) }; },
+            faces: () => faces.map(f => [...f]),
+            addFace(face) { check(face?.length === 2, "face"); run(0, face); },
+            addFacesFromNodeSet(nodeSet) { check(Array.isArray(nodeSet), "nodeSet"); run(1, [nodeSet.length, ...nodeSet]); },
+            addFacesFromBoundary({ compiledQuirks = false } = {}) { run(2, [], compiledQuirks); },
+        };
+        self.setModel(model);
+        return self;
+    };
     return {
         material({ density = 1000, conductivity = 1, specificHeat = 1000 } = {}) {
             const values = [density, ...property(conductivity), ...property(specificHeat)];
@@ -21945,27 +22013,23 @@ export async function createFieldHeat(source) {
             const faces = Array.from({ length: 6 }, () => Array.from({ length: take(1)[0] }, () => take(2)));
             return { nodes, elements, faces };
         },
-        // The face search of ChSurfaceOfModel over nodes [[x, y, z], ...] and
-        // elements of 4 or 8 node indices: the faces whose nodes are all in
-        // nodeSet, or with boundary the faces no other face shares
-        // (compiledQuirks keys them on their first node, as the class).
-        // Returns [[element, face], ...].
+        surface,
+        // The faces of one search of surface(): with boundary those of
+        // addFacesFromBoundary, else those of addFacesFromNodeSet(nodeSet).
         surfaceFaces(nodes, elements, { nodeSet = [], boundary = false, compiledQuirks = false } = {}) {
-            check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
-            check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
-            check(Array.isArray(nodeSet) && typeof boundary === "boolean" && typeof compiledQuirks === "boolean");
-            const values = [nodes.length, ...nodes.flat(), elements.length, ...elements.flatMap(e => [e.length, ...e, 0]),
-                nodeSet.length, ...nodeSet];
-            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
-            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_surface_faces(boundary, compiledQuirks));
-            return Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
+            check(typeof boundary === "boolean");
+            const found = surface({ nodes, elements });
+            if (boundary) found.addFacesFromBoundary({ compiledQuirks });
+            else found.addFacesFromNodeSet(nodeSet);
+            return found.faces();
         },
         // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
         // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
         // keeps those of the parts), expansion (1/K), rest (K) and the stress
         // material of createFieldStressMaterial. Each state adds positions,
-        // velocities and residual per node.
+        // velocities and residual per node, and pointData as newton() of
+        // createFieldStressMaterial: what CreateMaterialPointData gives each
+        // integration point and PointUpdateEndStep commits after a step.
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
             fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
             maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
@@ -21979,14 +22043,18 @@ export async function createFieldHeat(source) {
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
-            const width = 3 + 11 * n;
+            const out = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
+            const counts = Array.from(out.subarray(0, elements.length)), d = out.subarray(elements.length);
+            const width = d.length / (steps + 1);
+            const pointData = at => counts.map(c => (at += c, Array.from({ length: c / 6 }, (_, i) =>
+                Array.from(d.slice(at - c + 6 * i, at - c + 6 * i + 6)))));
             const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
             return Array.from({ length: d.length / width }, (_, k) => {
                 const at = k * width;
                 return { time: d[at], iterations: d[at + 1], converged: d[at + 2] === 1,
                     temperatures: Array.from(d.slice(at + 3, at + 3 + n)), heat: Array.from(d.slice(at + 3 + n, at + 3 + 2 * n)),
-                    positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n) };
+                    positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n),
+                    pointData: pointData(at + 3 + 11 * n) };
             });
         },
         // permittivity is the absolute one in F/m (SetPermittivity), in place of relativePermittivity. constant is
@@ -22043,9 +22111,103 @@ export async function createNodeField(source) {
         return positions.flatMap(p => Array.from(p));
     };
     const points = d => Array.from({ length: d.length / 3 }, (_, i) => Array.from(d.slice(3 * i, 3 * i + 3)));
+    const handles = new WeakMap();
     return {
         maxNodes: wasm.node_field_max_nodes(),
         clear() { wasm.node_field_clear(); },
+        // ChFEModelGeneric and ChFEModelIntegrating: a model on fields [kind or
+        // ["generic", n], ...] with a linear law. law is { matrices: [{ K, R, M },
+        // ...] } with row-major matrices per element (Fi = -(K S + R dS/dt),
+        // local coordinates over fields, nodes, components), or { coefficients:
+        // [[k, r, m], ...] } per field and unit of volume, integrated over the
+        // element. nodes: [{ position, data: [{ fixed, state, stateDt }, ...] per
+        // field }], elements: lists of 4 or 8 node indices, orders: the quadrature
+        // order per element (0 or left out for the default, 1 of a tetrahedron and
+        // 2 of a hexahedron), krm: tangent blocks (ChElementDataKRM). pointStates are the kinds of the states that the
+        // material keeps at each quadrature point, states their data { fixed,
+        // mass, state, stateDt, load, acceleration } per element, point and state,
+        // zero when left out. offsets [x, w] of the model and fieldOffsets per
+        // field place them in the system vectors.
+        // evaluate({ time, c, factors: [K, R, M], scatterTime, x, x2 [nx], v, w, a,
+        // dv [nv] }) answers the calls of the model: the counts and the offsets of
+        // the point states after Setup, stateGather, stateGatherAcceleration,
+        // stateIncrement (x + dv), stateGetIncrement (x2 - x), residualF,
+        // residualMv (c M w), lumpedMass { md, error } (null when an element has no
+        // positive mass), per element { points, nodes, lumpedMass, krm: { variables,
+        // matrix } or null }, toDescriptor and fromDescriptor, and scattered, the
+        // time and point states after IntStateScatter(x2, w) with a.
+        genericModel({ fields, pointStates = [], krm = false, law, nodes, elements, orders = [], states = [], offsets = [0, 0], fieldOffsets }) {
+            const code = k => {
+                const [name, n] = Array.isArray(k) ? k : [k, 0];
+                check(Object.hasOwn(kinds, name) && Number.isInteger(n), "kind");
+                return { code: kinds[name], n, size: name === "generic" ? n : name === "vector" || name === "displacement" ? 3 : 1 };
+            };
+            check([fields, pointStates, nodes, elements, orders, states].every(Array.isArray) && typeof krm === "boolean", "model");
+            const all = fields.map(code), points = pointStates.map(code);
+            const vector = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite), "values"), v);
+            const some = (v, n) => v === undefined ? new Array(n).fill(0) : vector(v, n);
+            const width = all.reduce((sum, k) => sum + k.size, 0);
+            const head = [all.length, ...all.flatMap(k => [k.code, k.n]), points.length, ...points.flatMap(k => [k.code, k.n]),
+                Number(krm), law?.matrices ? 1 : 2, nodes.length];
+            for (const n of nodes) {
+                head.push(...vector(n?.position, 3));
+                check(n.data === undefined || n.data?.length === all.length, "node data");
+                all.forEach((k, f) => {
+                    const d = n.data?.[f] ?? {};
+                    head.push(Number(d.fixed === true), ...some(d.state, k.size), ...some(d.stateDt, k.size));
+                });
+            }
+            head.push(elements.length);
+            elements.forEach((e, i) => {
+                check(e?.length === 4 || e?.length === 8, "element");
+                head.push(e.length, ...e, orders[i] ?? 0);
+                const size = (e.length * width) ** 2;
+                if (law?.matrices) for (const m of ["K", "R", "M"]) for (const v of vector(law.matrices[i]?.[m], size)) head.push(v);
+            });
+            if (!law?.matrices) all.forEach((_, f) => head.push(...vector(law?.coefficients?.[f], 3)));
+            // The quadrature points of an element; the rules of a tetrahedron end at order 5.
+            const count = (e, order) => e.length === 8 ? (order || 2) ** 3 : [1, 1, 4, 5, 11, 15][order];
+            check(orders.length <= elements.length && elements.every((e, i) => {
+                const order = orders[i] ?? 0;
+                return Number.isInteger(order) && order >= 0 && order <= (e.length === 8 ? 10 : 5);
+            }), "orders");
+            const expected = points.length * elements.reduce((sum, e, i) => sum + count(e, orders[i] ?? 0), 0);
+            check(states.length === 0 || states.length === expected, "states");
+            for (let i = 0; i < expected; ++i) {
+                const s = states[i] ?? {}, k = points[i % points.length];
+                head.push(Number(s.fixed === true), s.mass ?? 0, ...some(s.state, k.size), ...some(s.stateDt, k.size),
+                    ...some(s.load, k.size), ...some(s.acceleration, k.size));
+            }
+            check(fieldOffsets?.length === all.length, "fieldOffsets");
+            for (const o of [...fieldOffsets, offsets]) head.push(...vector(o, 2));
+            return {
+                evaluate({ time = 0, c = 1, factors = [1, 0, 0], scatterTime = time, x, x2 = x, v, w = v, a = v, dv = v }) {
+                    const [nx, nv] = [x?.length, v?.length];
+                    write([...head, time, c, ...vector(factors, 3), scatterTime, nx, nv, ...vector(x, nx), ...vector(x2, nx),
+                        ...vector(v, nv), ...vector(w, nv), ...vector(a, nv), ...vector(dv, nv)]);
+                    const d = geometryResult(wasm, wasm.field_generic_model());
+                    let at = 0;
+                    const take = n => Array.from(d.slice(at, (at += n))), one = () => d[at++];
+                    const [count, numCoordsPosLevel, numCoordsVelLevel] = take(3);
+                    const each = f => Array.from({ length: count }, (_, i) => f(points[i % points.length]));
+                    const lumped = n => one() === 1 ? { md: take(n), error: one() } : null;
+                    return {
+                        numCoordsPosLevel, numCoordsVelLevel, stateOffsets: each(() => take(2)),
+                        stateGather: { x: take(nx), v: take(nv), time: one() }, stateGatherAcceleration: take(nv),
+                        stateIncrement: take(nx), stateGetIncrement: take(nv), residualF: take(nv), residualMv: take(nv),
+                        lumpedMass: lumped(nv),
+                        elements: elements.map(e => {
+                            const size = e.length * width;
+                            return { points: one(), nodes: one(), lumpedMass: lumped(size),
+                                krm: one() === 1 ? { variables: take(e.length * all.length), matrix: take(size * size) } : null };
+                        }),
+                        toDescriptor: each(k => ({ q: take(k.size), f: take(k.size) })), fromDescriptor: take(nv),
+                        scattered: { time: one(), states: each(k => ({ state: take(k.size), stateDt: take(k.size),
+                            acceleration: k.code === 5 ? take(3) : null })) },
+                    };
+                },
+            };
+        },
         field(kind, n = 0) {
             check(kind in kinds && Number.isInteger(n));
             const h = wasm.node_field_create(kinds[kind], n) >>> 0;
@@ -22127,12 +22289,16 @@ export async function createNodeField(source) {
                     const element = elementKinds[kind];
                     check(element !== undefined && (face === undefined || Number.isInteger(face)), "loadable");
                     const code = face === undefined ? element : element + 2;
+                    let on = h;
                     const call = (op, offA, offB, n, parts) => {
                         write([...elementValues(element, positions), ...list(fieldNodes).map(index), ...parts.flat()]);
-                        return geometryResult(wasm, wasm.node_field_loadable(h, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
+                        return geometryResult(wasm, wasm.node_field_loadable(on, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
                     };
                     const vector = (v, name) => list(v, name);
                     const loadable = {
+                        // SetField: the later queries read another field of this
+                        // module, with the same field node numbers.
+                        setField(field) { check(handles.has(field), "field"); on = handles.get(field); },
                         // {numCoordsPosLevel, numCoordsVelLevel, density (NaN for a
                         // surface), isTetrahedronIntegrationNeeded,
                         // isTrianglePrismIntegrationNeeded, isTriangleIntegrationNeeded,
@@ -22163,6 +22329,7 @@ export async function createNodeField(source) {
                     return loadable;
                 },
             };
+            handles.set(self, h);
             return self;
         },
         // ChFieldElementTetrahedron4 or ChFieldElementHexahedron8 ("tetrahedron"
@@ -22222,6 +22389,18 @@ export async function createNodeField(source) {
             write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde.flatMap(d => (check(d?.length === 2), d))]);
             const d = geometryResult(wasm, wasm.field_element_query(6, 0, 0, 0, compiledQuirks));
             return { manifoldDimensions: d[0], scale: d[1], j: Array.from(d.slice(2)) };
+        },
+        // ComputeB of ChFEModelThermoDeformation from the shape gradients
+        // dN/dX [[x, y, z], ...] of at most 64 nodes and F as three rows: the
+        // 9 x 4n matrix (rows) from the variations of [x, y, z, T] of each node to
+        // those of the Green-Lagrange strain xx, yy, zz, yz, xz, xy (engineering
+        // shear) and of the temperature gradient.
+        thermoStrainMatrix(dNdX, f) {
+            const triples = v => Array.isArray(v) && v.every(p => p?.length === 3);
+            check(triples(dNdX) && triples(f) && f.length === 3 && dNdX.length > 0 && dNdX.length <= 64, "gradients");
+            write([...f, ...dNdX].flatMap(p => Array.from(p)));
+            const d = geometryResult(wasm, wasm.field_element_query(7, 0, 0, 0, false)), width = 4 * dNdX.length;
+            return Array.from({ length: 9 }, (_, r) => Array.from(d.slice(r * width, (r + 1) * width)));
         },
         // ChNodeFEAfieldXYZ after SetReferencePos(next), Relax, ForceToRest and
         // SetFixed(true): {referencePos, isFixed, numCoordsPosLevel,
@@ -22359,7 +22538,8 @@ export async function createFieldFrameLink(source) {
         evaluate({ node, body, at = null, moved, multipliers, c = 1, recoveryClamp = 0.1, rightHandSides = [0, 0, 0],
             factor = 1, reactFactor = 1, attachInBody = [0, 0, 0], attachAbsolute = [0, 0, 0],
             referenceInBody = { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
-            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] } }) {
+            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, bodyIndex = 0, time = 0 }) {
+            check(Number.isInteger(bodyIndex) && bodyIndex >= 0 && bodyIndex <= 0xffffffff && typeof time === "number", "bodyIndex");
             const values = [...v3(node, "node"), ...pose(body, "body"), at ? 1 : 0, ...(at ? v3(at, "at") : [0, 0, 0]),
                 ...v3(moved?.node, "moved node"), ...pose(moved?.body, "moved body"), ...v3(multipliers, "multipliers"),
                 c, recoveryClamp, ...v3(rightHandSides, "rightHandSides"), factor, reactFactor, ...v3(attachInBody, "attachInBody"),
@@ -22367,7 +22547,7 @@ export async function createFieldFrameLink(source) {
                 ...pose(referenceAbsolute, "referenceAbsolute")];
             check(values.every(x => typeof x === "number"), "values");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_frame_link_query());
+            const d = geometryResult(wasm, wasm.field_frame_link_query(bodyIndex, time));
             let i = 0;
             const take = n => Array.from(d.slice(i, (i += n)));
             const frame = () => ({ position: take(3), rotation: take(4) });
@@ -22377,38 +22557,151 @@ export async function createFieldFrameLink(source) {
                 descriptorRightHandSides: take(3), fromDescriptor: take(3), rightHandSidesReset: take(3),
                 rightHandSidesLoadC: take(3), rightHandSidesLoadCt: take(3), fetchedReaction: take(3),
                 attachInBodyPosition: take(3), attachAbsolutePosition: take(3), referenceInBody: frame(),
-                referenceAbsolute: frame() };
+                referenceAbsolute: frame(),
+                // Of the Clone after Update(time): GetConstrainedBodyFrame (the
+                // bodyIndex), GetChTime, ArchiveOut, and what ArchiveIn gives a
+                // new link.
+                clone: { bodyIndex: take(1)[0], time: take(1)[0], archive: take(10),
+                    restored: { reference: frame(), reactionOnNode: take(3) } } };
+        },
+        // ChLinkField on one node, or with second ChLinkFieldField between two
+        // nodes, outside of a model: first and second {kind ("scalar",
+        // "temperature" or "potential"), state, stateDt}, offset + rate t, time
+        // of Update, c and cVel of IntLoadConstraint_C (recoveryClamp null for no
+        // clamping) and IntLoadConstraint_Ct, factor of ConstraintsBiLoad_C,
+        // rateFactor of ConstraintsBiLoad_Ct, reaction the multiplier. Returns
+        // {time, violation, loadC, loadCt, rightHandSideReset,
+        // rightHandSideLoadC, rightHandSideLoadCt, frame1Abs, frame2Abs, archive:
+        // [offset, rate, reaction], restoredReaction (another link with
+        // previousReaction after ArchiveIn), reactionOnNode (+ reaction, what
+        // the constraint adds to the first node)}. offsetFunction [value,
+        // derivative] at time takes the place of offset + rate t (createScalarFunctions
+        // gives them as the first two values of a sample). The solver exchange:
+        // numAffectedCoords, numConstraintsBilateral, jacobian (Cq per node),
+        // cqL, residualFactor Cqᵀ multiplier per node (0 on a node with fixed:
+        // true), descriptor {multiplier, rightHandSide} after IntToDescriptor
+        // of multiplier and rightHandSide, fetchedReaction, reactFactor times
+        // the multiplier, and fetchedReactionOnNode2, its opposite (null
+        // without second). compiledQuirks adds the
+        // offset in the violation of a pair, ignores the clamp on one node and
+        // turns the sign of its reactionOnNode.
+        scalarLink({ first, second = null, offset = 0, rate = 0, time = 0, c = 1, cVel = 1, recoveryClamp = null, factor = 1,
+            rateFactor = 1, reaction = 0, previousReaction = 0, offsetFunction = null, residualFactor = 1, multiplier = 0,
+            rightHandSide = 0, reactFactor = 1 }, { compiledQuirks = false } = {}) {
+            const kinds = { scalar: 0, temperature: 1, potential: 2 };
+            const state = f => (check(f?.kind in kinds, "field"), [kinds[f.kind], f.state, f.stateDt]);
+            check(typeof compiledQuirks === "boolean" && (recoveryClamp === null || recoveryClamp >= 0), "recoveryClamp");
+            const values = [...state(first), ...(second === null ? [0, 0, 0] : state(second)), offset, rate, time, c, cVel,
+                recoveryClamp ?? -1, factor, rateFactor, reaction, previousReaction, offsetFunction === null ? 0 : 1,
+                ...(offsetFunction ?? [0, 0]), first.fixed === true ? 1 : 0, second?.fixed === true ? 1 : 0, residualFactor,
+                multiplier, rightHandSide, reactFactor];
+            check(values.length === 25, "offsetFunction");
+            check(values.every(x => typeof x === "number"), "values");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_scalar_link_query(second !== null, compiledQuirks));
+            const frame = i => ({ position: Array.from(d.slice(i, i + 3)), rotation: Array.from(d.slice(i + 3, i + 7)) });
+            return { time: d[0], violation: d[1], loadC: d[2], loadCt: d[3], rightHandSideReset: d[4], rightHandSideLoadC: d[5],
+                rightHandSideLoadCt: d[6], frame1Abs: frame(7), frame2Abs: frame(14), archive: Array.from(d.slice(21, 24)),
+                restoredReaction: d[24], reactionOnNode: d[25], numAffectedCoords: d[26], numConstraintsBilateral: d[27],
+                jacobian: Array.from(d.slice(28, 28 + d[26])), cqL: Array.from(d.slice(30, 30 + d[26])),
+                descriptor: { multiplier: d[32], rightHandSide: d[33] }, fetchedReaction: d[34],
+                fetchedReactionOnNode2: second === null ? null : d[35] };
         },
     };
 }
 
-// ChVisualModelMesh::Update of ChDrawer.h on a ChFEModelDeformation: the triangle mesh of the tetrahedra and
-// hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals). build({ nodes, elements,
-// extractPosition, shrink, scalar, vector }) takes nodes as { reference, pos, vel } ([x, y, z] in m and m/s, at most
-// 4,000), elements as arrays of 4 or 8 node indices (at most 2,000), and returns { vertices, triangles, normals,
-// normalIndices, scalars, vectors } with the elements in input order, or throws.
+// ChVisualModelMesh and ChVisualModelGlyphs of ChDrawer.h on a field model: build gives the triangle mesh of the
+// tetrahedra and hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals), glyphs the points of
+// the nodes and material points. Both take
+//   model: "deformation" (default), "thermal", "thermoDeformation" with expansion (1/K) and rest (K), or "generic", a
+//     temperature and a displacement field with pointStates, per element and point {temperature, pos};
+//   nodes: at most 4,000 {reference, pos, vel, temperature} (m, m/s, K); elements: at most 2,000 arrays of 4 or 8 node
+//     indices; order: the quadrature order of the hexahedra, 0 for the default;
+//   extractPosition: ExtractPos as position extractor; color: [r, g, b]; colormap: a name of colormapTypes or null;
+//   properties: at most 8 {extract, of, min, max}: extract is a name of fieldExtractors, of null or a name of
+//     fieldWrappers, which turns a vector or tensor into a scalar. A colormap shows the last property.
+// compiledQuirks repeats the compiled class: glyphs of a wrapper of node data alone are missing, those of a wrapper of
+// point data are also at the nodes, a scalar at the points stays 0 without a wrapper, a tensor takes the colors of the
+// last vector, and a vector at the points of a mesh stays 0.
+// build also takes shrink (0 for none) and the shorthands scalar and vector for the length of ExtractPos and for
+// ExtractPosDt as first properties; it returns {vertices, triangles, normals, normalIndices, colors, values, scalars,
+// vectors}, the elements in input order, values with one array per property and scalars and vectors those of the
+// shorthands or null. glyphs returns {mode, points, colors, values, names}: mode "POINT", "VECTOR" or "TENSOR" of the
+// last property, the nodes before the points of the elements, a tensor as {eigenvalues, rotation: [w, x, y, z]} (null
+// where there is none), names the properties of the ChGlyphs as "color", "V" or an index into properties. Both throw
+// for a rejected input and glyphs above 32,768 glyphs.
+export const fieldExtractors = Object.freeze(["pos", "posDt", "posDt2", "temperature", "electricPotential", "pointPos",
+    "pointPosDt", "pointPosDt2", "pointTemperature", "pointElectricPotential", "heatFlux", "deformationGradientF",
+    "rightCauchyGreenC", "leftCauchyGreenB", "greenLagrangeStrain", "eulerAlmansiStrain", "stress2ndPiolaKirchhoff",
+    "stressCauchy"]);
+export const fieldWrappers = Object.freeze(["x", "y", "z", "length", "vonMises", "principal1", "principal2", "principal3",
+    "i1", "i2", "i3"]);
+
 export async function createFieldDrawer(source) {
     const wasm = await instantiate(source);
     const vec = v => (check(v?.length === 3 && v.every(Number.isFinite), "vector"), v);
-    const triples = (d, k, n) => Array.from({ length: n }, (_, i) => Array.from(d.slice(k + 3 * i, k + 3 * i + 3)));
+    const models = { thermal: 1, deformation: 2, thermoDeformation: 3, generic: 4 };
+    const run = (glyphs, { model = "deformation", nodes, elements, pointStates = [], order = 0, expansion = 0, rest = 0,
+        extractPosition = false, shrink = 0, colormap = null, color = [1, 1, 1], properties = [], compiledQuirks = false }) => {
+        check(model in models && typeof compiledQuirks === "boolean", "model");
+        check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
+        check(Array.isArray(pointStates) && pointStates.length <= 2000 && Array.isArray(properties) && properties.length <= 8, "properties");
+        const map = colormap === null ? -1 : colormapTypes.indexOf(colormap);
+        check(colormap === null || map >= 0, "colormap");
+        const values = [nodes.length];
+        for (const n of nodes) {
+            const reference = vec(n?.reference);
+            values.push(...reference, ...vec(n.pos ?? reference), ...vec(n.vel ?? [0, 0, 0]), n.temperature ?? 0);
+        }
+        values.push(elements.length);
+        for (const e of elements) {
+            check(e?.length === 4 || e?.length === 8, "element");
+            values.push(e.length, ...e);
+        }
+        values.push(order, expansion, rest);
+        for (const points of pointStates) {
+            check(Array.isArray(points) && points.length <= 1000, "pointStates");
+            for (const p of points) values.push(p?.temperature, ...vec(p?.pos));
+        }
+        values.push(extractPosition ? 1 : 0, shrink, map, ...vec(color), properties.length);
+        for (const { extract, of = null, min = 0, max = 1 } of properties) {
+            const code = fieldExtractors.indexOf(extract), wrapper = of === null ? 0 : fieldWrappers.indexOf(of) + 1;
+            check(code >= 0 && (of === null || wrapper > 0), "property");
+            values.push(code, wrapper, min, max);
+        }
+        check(values.every(Number.isFinite), "not finite");
+        writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+        const d = geometryResult(wasm, wasm.field_drawer_query(models[model], glyphs, compiledQuirks));
+        let k = 0;
+        const take = n => Array.from(d.subarray(k, (k += n)));
+        const triples = n => Array.from({ length: n }, () => take(3));
+        // The colors and one array per property.
+        const paint = n => ({ colors: triples(n), values: properties.map(() => {
+            const width = take(1)[0];
+            if (width === 1) return take(n);
+            if (width === 3) return triples(n);
+            return Array.from({ length: n }, () => {
+                const eigenvalues = take(3), rotation = take(4);
+                return rotation.some(x => x !== 0) ? { eigenvalues, rotation } : null;
+            });
+        }) });
+        return { take, triples, paint };
+    };
     return {
-        build({ nodes, elements, extractPosition = false, shrink = 0, scalar = false, vector = false }) {
-            check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
-            const values = [nodes.length, ...nodes.flatMap(n => [...vec(n?.reference), ...vec(n?.pos), ...vec(n?.vel)]),
-                elements.length, ...elements.flatMap(e => (check(e?.length === 4 || e?.length === 8, "element"), [e.length, ...e])),
-                extractPosition ? 1 : 0, shrink, scalar ? 1 : 0, vector ? 1 : 0];
-            check(values.every(Number.isFinite), "not finite");
-            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_drawer_query());
-            const [nv, nt, nn] = d;
-            let k = 3;
-            const triangles = triples(d, k, nt); k += 3 * nt;
-            const normalIndices = triples(d, k, nt); k += 3 * nt;
-            const vertices = triples(d, k, nv); k += 3 * nv;
-            const normals = triples(d, k, nn); k += 3 * nn;
-            const scalars = scalar ? Array.from(d.slice(k, k + nv)) : null; if (scalar) k += nv;
-            const vectors = vector ? triples(d, k, nv) : null;
-            return { vertices, triangles, normals, normalIndices, scalars, vectors };
+        build({ scalar = false, vector = false, properties = [], ...rest }) {
+            const first = [...(scalar ? [{ extract: "pos", of: "length" }] : []), ...(vector ? [{ extract: "posDt" }] : [])];
+            const { take, triples, paint } = run(false, { ...rest, properties: [...first, ...properties] });
+            const [nv, nt, nn] = take(3);
+            const triangles = triples(nt), normalIndices = triples(nt), vertices = triples(nv), normals = triples(nn);
+            const { colors, values } = paint(nv);
+            const scalars = scalar ? values.shift() : null, vectors = vector ? values.shift() : null;
+            return { vertices, triangles, normals, normalIndices, colors, values, scalars, vectors };
+        },
+        glyphs(options) {
+            const { take, triples, paint } = run(true, options);
+            const [mode, n, count] = take(3);
+            const names = take(count).map(i => (i === -1 ? "color" : i === -2 ? "V" : i));
+            return { mode: ["POINT", "VECTOR", "COORDSYS", "TENSOR"][mode], names, points: triples(n), ...paint(n) };
         },
     };
 }
@@ -22422,11 +22715,23 @@ export async function createFieldDrawer(source) {
 // as {x, y, z, length}, tensor: {vonMises, principal1, principal2,
 // principal3, i1, i2, i3} (principal n is √ of the n-th smallest
 // eigenvalue), location: {pos, posX, tensor, tensorVonMises} as
-// {isDataAtNode, isDataAtMaterialpoint}}.
+// {isDataAtNode, isDataAtMaterialpoint}}. quaternion(states,
+// {atMaterialpoint, compiledQuirks}) is ChVisualDataExtractorQuaternion on data that hold a
+// quaternion: states lists the state arrays of the ChFieldDataGeneric data
+// of a node or point, and the first of four states (with compiledQuirks the
+// last, as the walk of the class does not stop) gives value {w, x, y, z}
+// (null where there is none), with isDataAtNode and isDataAtMaterialpoint.
 export async function createFieldVisual(source) {
     const wasm = await instantiate(source);
     const vector = (v, what) => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite), what), v);
     return {
+        quaternion(states, { atMaterialpoint = false, compiledQuirks = false } = {}) {
+            check(Array.isArray(states) && states.every(s => Array.isArray(s) && s.every(Number.isFinite)), "states");
+            check(typeof atMaterialpoint === "boolean" && typeof compiledQuirks === "boolean", "atMaterialpoint");
+            writeBytes(wasm, new Uint8Array(Float64Array.from([states.length, ...states.flatMap(s => [s.length, ...s])]).buffer));
+            const [found, w, x, y, z, node, point] = geometryResult(wasm, wasm.field_quaternion_query(atMaterialpoint, compiledQuirks));
+            return { value: found ? { w, x, y, z } : null, isDataAtNode: node === 1, isDataAtMaterialpoint: point === 1 };
+        },
         evaluate({ data, tensor }, { compiledQuirks = false } = {}) {
             check(data && typeof data === "object" && Array.isArray(tensor) && tensor.length === 3, "visual input");
             const rows = tensor.map(r => vector(r, "tensor row"));
@@ -25403,7 +25708,8 @@ export async function createFunctionOperator(source, kind, first, second, option
 }
 
 // ChFunctionSequence. Supply a deterministic sample(localTime) returning
-// [value, d1, d2, d3] per segment, or fillet:true for an automatic cubic.
+// [value, d1, d2, d3] per segment, or fillet:true for an automatic cubic. A segment lasts
+// 1 with weight 1 and no continuity by default, as ChFseqNode().
 export async function createSequence(source, segments, options = {}) {
     check(Array.isArray(segments) && segments.length > 0 && segments.length <= 100_000);
     check(Object.prototype.toString.call(options) === "[object Object]");
@@ -25411,7 +25717,7 @@ export async function createSequence(source, segments, options = {}) {
     check(!Object.keys(unknown).length && Number.isFinite(start) && typeof clamped === "boolean");
     function definition(segment, edit) {
         check(Object.prototype.toString.call(segment) === "[object Object]");
-        const { duration, weight = 1, c0 = false, c1 = false, c2 = false,
+        const { duration = 1, weight = 1, c0 = false, c1 = false, c2 = false,
             fillet = false, sample, ...rest } = segment;
         check(!Object.keys(rest).length && Number.isFinite(duration) && Number.isFinite(weight));
         check([c0, c1, c2, fillet].every(v => typeof v === "boolean"));
@@ -25731,14 +26037,26 @@ function scalarDifferences(wasm) {
 }
 
 // Custom ChFunction overrides are optional. Missing derivatives difference
-// the nearest lower callback, matching the virtual GetDer/GetDer2 calls.
-export async function createFunctionLambda(source, f, overrides = {}) {
-    check(typeof f === "function" && Object.prototype.toString.call(overrides) === "[object Object]");
+// the nearest lower callback, matching the virtual GetDer/GetDer2 calls. setFunction and
+// getFunction are those of ChFunctionLambda; without a function (null, the default) a call
+// throws a RangeError.
+export async function createFunctionLambda(source, f = null, overrides = {}) {
+    let held = f;
+    check((f === null || typeof f === "function") && Object.prototype.toString.call(overrides) === "[object Object]");
     const { first, second, third, weight = () => 1, update = () => {}, ...extra } = overrides;
     check(!Object.keys(extra).length && typeof weight === "function" && typeof update === "function");
     check([first, second, third].every(v => v === undefined || typeof v === "function"));
     const { finite, wrap } = scalarDifferences(await instantiate(source));
-    const value = wrap(x => finite(f(finite(x))), { first, second, third });
+    const value = wrap(x => {
+        finite(x);
+        check(held !== null);
+        return finite(held(x));
+    }, { first, second, third });
+    value.setFunction = other => {
+        check(typeof other === "function");
+        held = other;
+    };
+    value.getFunction = () => held;
     value.weight = x => finite(weight(finite(x)));
     value.update = x => { update(finite(x)); };
     return value;
@@ -27272,12 +27590,12 @@ export async function jsonArchiveToXml(source, json) {
 // The generic archive of chrono/serialization over a model { objects, root } (the JSON form
 // of crate::chrono_serialization::model_json: objects { type, registered, version, tag,
 // settableTag, containerName, members } and members { name, kind, value, flags }).
-async function archiveModel(source, kind, model, options) {
+async function archiveModel(source, kind, model, options, decode = fmiText) {
     check(model && typeof model === "object" && options && typeof options === "object");
     const wasm = await geometryInput(source, JSON.stringify({ model, options }));
     const size = wasm.archive_model_run(kind);
     if (size < 0) throw new RangeError(fmiText(wasm, -size));
-    return fmiText(wasm, size);
+    return decode(wasm, size);
 }
 
 // ChArchiveOutASCII text of the root object. Options: useVersions (false),
@@ -27286,6 +27604,22 @@ async function archiveModel(source, kind, model, options) {
 // [[object, id]], externalTags [tag], rootName ("root") and compiledQuirks.
 export async function archiveAscii(source, model, options = {}) {
     return archiveModel(source, 0, model, options);
+}
+
+// ChArchiveOutJSON text of the root object, as the C++ class writes it. Options: those of
+// archiveAscii without suppressNames (useVersions is true by default) and fullPrecision
+// (true: the shortest text that reads back exactly; false: six digits). A string is escaped
+// and a number that is not finite refused; compiledQuirks writes both as the C++ class does.
+export async function archiveJson(source, model, options = {}) {
+    return archiveModel(source, 5, model, options);
+}
+
+// ChArchiveOutBinary stream (Uint8Array) of the root object. Options: those of archiveJson
+// without fullPrecision, and longBytes, the width of C++ unsigned long: 8 (default, Linux
+// and macOS) or 4 (Windows). compiledQuirks cuts a string at its first NUL.
+export async function archiveBinary(source, model, options = {}) {
+    return archiveModel(source, 6, model, options, (wasm, size) =>
+        new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size).slice());
 }
 
 // ChObjectExplorer: FetchValues results [{ name, type, isArray, isClass, isPointer, value }]
@@ -27329,6 +27663,184 @@ export async function readArchiveJson(source, model, document, options = {}) {
 export async function readArchiveXml(source, model, document, options = {}) {
     check(typeof document === "string");
     return JSON.parse(await archiveModel(source, 4, model, { ...options, document, binary: false, xml: true }));
+}
+
+// ChArchiveInBinary: readArchiveJson for the ChArchiveOutBinary stream `bytes` (a
+// Uint8Array of at most 1 MiB), whose values stand in the order of the members of the
+// model. Options: templates, useVersions, clusterClassVersions, rebindOnConflict and
+// externals as in readArchiveJson, and longBytes as in archiveBinary. A stream that ends
+// early, has bytes after the root or an unknown pointer tag throws a RangeError.
+export async function readArchiveBinary(source, model, bytes, options = {}) {
+    check(bytes instanceof Uint8Array);
+    if (bytes.length > 1 << 20) throw new RangeError("the document is over 1 MiB");
+    const text = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    return JSON.parse(await archiveModel(source, 4, model, { ...options, bytes: text }));
+}
+
+// ChClassFactory: a registry of classes over the objects of an archive model (see
+// rust/src/chrono_serialization/model_json.rs; text of at most 1 MiB), each of which stands
+// for a default-constructed class. Every instance has its own registry. A class that is not
+// registered throws a RangeError with its name, as the C++ exception. compiledQuirks keeps
+// and loses types as the compiled registry does when a name or a type is registered twice.
+//
+// `format` is "json" (ChArchiveOutJSON text), "binary" (ChArchiveOutBinary, a Uint8Array)
+// or "ascii" (ChArchiveOutASCII text). A `document` is a JSON text, { xml: text } or a
+// Uint8Array, of at most 1 MiB; the calls that read one return the archive of a shared
+// pointer "p" to the object, and leave the objects of the model as they are.
+export async function createClassFactory(source, model, { compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.class_factory_run === "function");
+    function run(op, input) {
+        writeBytes(wasm, new TextEncoder().encode(JSON.stringify({ ...input, op })));
+        const size = wasm.class_factory_run();
+        if (size < 0) throw new RangeError(fmiText(wasm, -size));
+        return new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size).slice();
+    }
+    const ask = (op, input = {}) => JSON.parse(new TextDecoder().decode(run(op, input)));
+    const archive = (op, input, format) => {
+        const bytes = run(op, { ...input, format });
+        return format === "binary" ? bytes : new TextDecoder().decode(bytes);
+    };
+    const from = document => {
+        if (document instanceof Uint8Array) {
+            if (document.length > 1 << 20) throw new RangeError("the document is over 1 MiB");
+            return { bytes: Array.from(document, b => b.toString(16).padStart(2, "0")).join("") };
+        }
+        const xml = document?.xml !== undefined;
+        const text = xml ? document.xml : document;
+        check(typeof text === "string");
+        return { document: text, xml };
+    };
+    ask("open", { model, compiledQuirks });
+    return Object.freeze({
+        // ClassRegister of the class of an object: its registered name, or traits.name.
+        // Traits: polymorphic, defaultConstructible, isAbstract, archiveInConstructor,
+        // archiveIn, archiveOutConstructor, archiveOut and getTag. Returns the registration
+        // that the name had before, or null.
+        register: (object, traits = {}) => ask("register", { ...traits, object }),
+        // ClassUnregister: the registration removed.
+        unregister: name => ask("unregister", { name }),
+        // GetClass by name and by typeid name: the registration, or null.
+        getClass: name => ask("class", { name }),
+        getClassOfType: type => ask("classOfType", { type }),
+        // IsClassRegistered(keyName), IsClassRegistered(type_index), GetClassTagName.
+        isClassRegistered: name => ask("isRegistered", { name }),
+        isTypeRegistered: type => ask("isTypeRegistered", { type }),
+        classTagName: type => ask("classTagName", { type }),
+        names: () => ask("names"),
+        // create(keyName), create(keyName, archive_in) and archive_in(keyName, archive_in,
+        // object), which read the members from the top level of the document.
+        create: (name, format = "json") => archive("create", { name }, format),
+        createFrom: (name, document, format = "json") =>
+            archive("createFrom", { name, ...from(document) }, format),
+        archiveIn: (name, object, document, format = "json") =>
+            archive("archiveIn", { name, object, ...from(document) }, format),
+        // archive_out and archive_out_constructor of an object by class name.
+        archiveOut: (name, object, format = "json") => archive("archiveOut", { name, object }, format),
+        archiveOutConstructor: (name, object, format = "json") =>
+            archive("archiveOutConstructor", { name, object }, format),
+        // archive_out << and archive_in >> of a shared pointer named `pointer`: to an
+        // object, and to the class with the typeid name `type`.
+        write: (object, format = "json", pointer = "p") => archive("write", { object, pointer }, format),
+        read: (type, document, format = "json", pointer = "p") =>
+            archive("read", { type, pointer, ...from(document) }, format),
+    });
+}
+
+// A law of chrono/functions as an archived object, whose archive is `source` (see
+// rust/src/wasm/function_archive.rs).
+async function functionLawObject(source, input) {
+    const wasm = await instantiate(source);
+    function run(kind, options) {
+        writeBytes(wasm, new TextEncoder().encode(JSON.stringify({ ...input, ...options })));
+        const size = wasm.function_archive_run(kind);
+        if (size < 0) throw new RangeError(fmiText(wasm, -size));
+        return new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size).slice();
+    }
+    const text = (kind, options) => new TextDecoder().decode(run(kind, options));
+    const about = JSON.parse(text(0, {}));
+    const held = member => async () => {
+        if (!about.functions.includes(member)) return null;
+        return functionLawObject(source, { family: "ChFunction", json: text(1, { function: member }) });
+    };
+    const width = { ChFunction: 4, ChFunctionPosition: 9, ChFunctionRotation: 10 }[about.family];
+    return {
+        className: about.class,
+        family: about.family,
+        // Per argument: GetVal, GetDer, GetDer2, GetDer3; or GetPos, GetLinVel, GetLinAcc
+        // (x, y, z each); or GetQuat, GetAngVel, GetAngAcc (local). NaN without a value.
+        // compiledQuirks: the compiled results of a line and of a setpoint.
+        sample(xs, { compiledQuirks = false } = {}) {
+            check(Array.isArray(xs) && xs.every(Number.isFinite));
+            const data = new Float64Array(run(3, { xs, compiledQuirks }).buffer);
+            return xs.map((_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+        },
+        // ChArchiveOutJSON text of a std::shared_ptr to the base class.
+        json({ name = "fun", fullPrecision = true, compiledQuirks = false } = {}) {
+            check(typeof name === "string");
+            return text(1, { outName: name, fullPrecision, compiledQuirks });
+        },
+        // ChArchiveOutBinary stream; longBytes is the width of C++ unsigned long, 8 or 4.
+        binary({ longBytes = 8, compiledQuirks = false } = {}) {
+            check(longBytes === 8 || longBytes === 4);
+            return run(2, { outLongBytes: longBytes, compiledQuirks });
+        },
+        // GetLine() of ChFunctionPositionLine: { start, end, closed }, else null.
+        line: () => about.line ?? null,
+        // GetSpaceFunction() of ChFunctionPositionLine and the rotation curves, else null.
+        spaceFunction: held(about.family === "ChFunctionPosition" ? "m_space_fun" : "space_fx"),
+        // GetFunctionAngleA(), B and C of ChFunctionRotationABCFunctions, else null.
+        functionAngleA: held("angleA"),
+        functionAngleB: held("angleB"),
+        functionAngleC: held("angleC"),
+        // GetRotationRepresentation() of ChFunctionRotationABCFunctions, else null.
+        rotationRepresentation: () => about.representation ?? null,
+        // GetFunctionAngle() of ChFunctionRotationAxis, else null.
+        functionAngle: held("fangle"),
+        // Update(t) of ChFunctionPosition and ChFunctionRotation: empty in the base class
+        // and in every class that is archived.
+        update(t) { check(Number.isFinite(t)); },
+    };
+}
+
+const FUNCTION_FAMILIES = ["ChFunction", "ChFunctionPosition", "ChFunctionRotation"];
+
+// ArchiveIn of the classes of chrono/functions: read a std::shared_ptr to `family`
+// (ChFunction, ChFunctionPosition or ChFunctionRotation) from ChArchiveOutJSON text (its
+// `name` is "fun" by default) or from a ChArchiveOutBinary stream (a Uint8Array, with
+// `longBytes`), of at most 1 MiB. Damaged archives, a class that is not registered (the
+// message has its name) and values that the class refuses throw a RangeError.
+export async function loadFunctionArchive(source, archive, { family = "ChFunction", name = "fun", longBytes = 8 } = {}) {
+    check(FUNCTION_FAMILIES.includes(family) && typeof name === "string" && (longBytes === 8 || longBytes === 4));
+    if (typeof archive === "string") return functionLawObject(source, { family, name, json: archive });
+    check(archive instanceof Uint8Array);
+    if (archive.length > 1 << 20) throw new RangeError("the document is over 1 MiB");
+    const bytes = Array.from(archive, b => b.toString(16).padStart(2, "0")).join("");
+    return functionLawObject(source, { family, bytes, longBytes });
+}
+
+// The same object from the members that the class archives, by the names of the archive:
+// { type: "ChFunctionMirror", m_operand_fun: { type: "ChFunctionRamp", m_y0: 0,
+// m_ang_coeff: 1 }, m_mirror_axis: 2 }. A law that several members hold is shared.
+export async function createArchivedFunction(source, law, { family = "ChFunction" } = {}) {
+    check(FUNCTION_FAMILIES.includes(family));
+    const ids = new Map();
+    const convert = value => {
+        if (value === null || typeof value !== "object") return value;
+        if (Array.isArray(value)) return value.map(convert);
+        const { type, ...members } = value;
+        const head = {};
+        if (type !== undefined) {
+            check(typeof type === "string");
+            if (ids.has(value)) return { _type: type, _reference_ID: ids.get(value) };
+            ids.set(value, ids.size + 1);
+            Object.assign(head, { _type: type, _object_ID: ids.size });
+        }
+        for (const [key, member] of Object.entries(members)) head[key] = convert(member);
+        return head;
+    };
+    check(law && typeof law === "object" && typeof law.type === "string");
+    return functionLawObject(source, { family, members: JSON.stringify({ fun: convert(law) }) });
 }
 
 const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];
@@ -36453,9 +36965,10 @@ export async function createArchiveRegistry(source) {
     // in the host, while Rust checks direct and transitive registrations.
     function casting(op, from, to) {
         if (op !== 0) {
-            for (const tag of [from,to])
+            const tags = [from,to].flat();
+            for (const tag of op === 7 ? [from] : tags)
                 check(typeof tag === "string" && /^[A-Za-z0-9_.:<>-]{1,128}$/.test(tag));
-            writeText(wasm,from+"\0"+to);
+            writeText(wasm,tags.join("\0"));
         }
         const size = wasm.archive_cast(op);
         if (!size) return null;
@@ -36467,6 +36980,18 @@ export async function createArchiveRegistry(source) {
         path(from,to) { return casting(2,from,to)?.split("\n") ?? null; },
         convert(from,to,object) {
             check(casting(2,from,to) !== null);
+            return object;
+        },
+        // CH_UPCASTING with the typeid names of the two pointer types, and the conversions
+        // that name a class by the pointer type: { type } stands for a class tag.
+        registerTypes(from,fromType,to,toType) {
+            check(casting(6,from,[fromType,to,toType]) !== null);
+        },
+        className(type) { return casting(7,type,""); },
+        convertTypes(from,to,object) {
+            const byType = from?.type !== undefined ? (to?.type !== undefined ? 5 : 3) : 4;
+            check(byType !== 4 || to?.type !== undefined);
+            check(casting(byType,from?.type ?? from,to?.type ?? to) !== null);
             return object;
         },
     });

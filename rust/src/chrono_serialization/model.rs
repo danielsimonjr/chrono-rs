@@ -390,8 +390,12 @@ pub struct ClassObject {
     pub settable_tag: bool,
     /// `ArchiveContainerName()` of a class that has one.
     pub container_name: Option<String>,
-    /// What `ArchiveOut` writes, in order.
+    /// What `ArchiveOutConstructor` and then `ArchiveOut` write, in order.
     pub members: Vec<NameValue>,
+    /// How many of the first members are the constructor parameters, which
+    /// `ArchiveOutConstructor` writes and `ArchiveInConstructor` reads: only behind a
+    /// pointer, not for an object written by value.
+    pub constructor_members: usize,
 }
 
 impl ClassObject {
@@ -405,7 +409,18 @@ impl ClassObject {
             settable_tag: false,
             container_name: None,
             members,
+            constructor_members: 0,
         }
+    }
+
+    /// The constructor parameters that `ArchiveOutConstructor` writes.
+    pub fn constructor_parameters(&self) -> &[NameValue] {
+        &self.members[..self.constructor_members.min(self.members.len())]
+    }
+
+    /// The members that `ArchiveOut` writes.
+    pub fn archived_members(&self) -> &[NameValue] {
+        &self.members[self.constructor_members.min(self.members.len())..]
     }
 
     /// `GetClassRegisteredName()`: empty for a class that is not registered.
@@ -516,6 +531,13 @@ impl Archive {
         if self.size() > MAX_VALUES {
             return Err("the archive model holds too many values".into());
         }
+        if self
+            .objects
+            .iter()
+            .any(|o| o.constructor_members > o.members.len())
+        {
+            return Err("an object has more constructor parameters than members".into());
+        }
         let n = self.objects.len();
         if self
             .objects
@@ -558,6 +580,11 @@ pub trait Sink {
         id: i64,
         external: usize,
     ) -> Result<bool, String>;
+    /// The head calls `CallArchiveOutConstructor` for a new pointed object: ChArchiveOutJSON
+    /// and ChArchiveOutBinary do, ChArchiveOutASCII and the search heads do not.
+    fn takes_constructor_parameters(&self) -> bool {
+        false
+    }
     /// The end of a pointed object whose members the head read.
     fn end_ref(&mut self) {}
     /// `out_array_pre(ChValue&, size)`.
@@ -682,15 +709,15 @@ impl ArchiveOut {
         self.out(archive, sink, value, 0)
     }
 
-    /// Write the members of an object, as its `ArchiveOut` does.
+    /// Write members of an object, as its `ArchiveOut` does.
     fn members(
         &mut self,
         archive: &Archive,
         sink: &mut dyn Sink,
-        object: usize,
+        members: &[NameValue],
         depth: usize,
     ) -> Result<(), String> {
-        for member in &archive.objects[object].members {
+        for member in members {
             self.out(archive, sink, member, depth + 1)?;
         }
         Ok(())
@@ -761,7 +788,7 @@ impl ArchiveOut {
                     id = obj_id;
                 }
                 if sink.begin_object(nv, *i, &archive.objects[*i], tracked, id)? {
-                    self.members(archive, sink, *i, depth)?;
+                    self.members(archive, sink, archive.objects[*i].archived_members(), depth)?;
                     sink.end_object();
                 }
                 Ok(())
@@ -812,7 +839,11 @@ impl ArchiveOut {
                     let i = target.ok_or_else(|| {
                         format!("the head reads through the null pointer '{}'", nv.name)
                     })?;
-                    self.members(archive, sink, i, depth)?;
+                    let object = &archive.objects[i];
+                    if sink.takes_constructor_parameters() {
+                        self.members(archive, sink, object.constructor_parameters(), depth)?;
+                    }
+                    self.members(archive, sink, object.archived_members(), depth)?;
                     sink.end_ref();
                 }
                 Ok(())

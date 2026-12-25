@@ -213,7 +213,7 @@ fn uaz_rotary_arm_steers_both_wheels_through_either_knuckle() {
             a,
             b,
             local_a,
-            rotation: Rotation::Free,
+            rotation: Rotation::LockSpherical { .. },
             ..
         } = world.joints[bar.draglink_ball]
         else {
