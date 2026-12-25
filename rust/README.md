@@ -8501,6 +8501,12 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   `fea-mixed-mate` holds the Reissner edge to the body by two `ChLinkMateFix` instead: 1.7e-10 on the states and
   3.6e-10 on the reactions. A finite-difference
   test checks every link row with offset frames, which `Initialize(node, body)` never builds.
+- The state functions of ChMesh work on the free nodes as one vector: `state`, `set_state` (`setState`), `accelerations`,
+  `increment_state` (`incrementState`), `state_increment` (`stateIncrement`), `applied_forces` (`appliedForces`),
+  `mass_product` (`massProduct`), `lumped_mass` (`lumpedMass`) and `mass_properties` (`massProperties`), with the counts
+  of `counts()`. The table `fea-mixed-state` agrees to 5.5e-11 of the largest value of a record. The compiled mesh
+  counts no mass for elements without ComputeNodalMass and keeps the lumping error of the last element only; both are
+  behind `set_compiled_quirks`. `clear_elements` and `clear_nodes` (`clearElements`, `clearNodes`) empty a mesh.
 - `addBar(nodes, { area, density, young, damping })` (`Element::Bar` with `AxialBar`) adds a `ChElementBar` between two
   xyz nodes, the element of `fea::Mesh` with the same force and matrix. It has mass but no weight, as in Chrono.
   `fea-bar-step` holds a node with a body on a `ChLinkNodeFrame` by three bars, one of them to a tetrahedron, for 60

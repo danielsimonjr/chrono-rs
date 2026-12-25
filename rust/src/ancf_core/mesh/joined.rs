@@ -65,9 +65,14 @@ impl<E: Element> Mesh<E> {
         self.time = time;
     }
 
-    /// The gravity (m/s²) that acts on the elements and the node masses.
-    pub(crate) fn set_gravity(&mut self, gravity: [f64; 3]) {
+    /// The gravity (m/s²) that acts on the elements and the node masses; zero is `SetAutomaticGravity(false)`. A mesh of a
+    /// system takes the gravity of the system at each step.
+    pub fn set_gravity(&mut self, gravity: [f64; 3]) -> Result<(), Error> {
+        if !gravity.iter().all(|g| g.is_finite()) {
+            return Err(Error::InvalidInput);
+        }
         self.gravity = gravity;
+        Ok(())
     }
 
     /// The part of this mesh and its matrix in the step `dt` of a world with the recovery speed `recovery` (m/s) of the links.

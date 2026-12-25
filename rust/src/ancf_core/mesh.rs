@@ -25,7 +25,9 @@ use crate::shell_reissner::advance_rotation;
 
 mod contact;
 mod joined;
+mod state;
 pub(crate) use joined::{BodyPose, JoinedStep};
+pub use state::MeshMassProperties;
 mod loads;
 pub use contact::{
     ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
@@ -299,6 +301,11 @@ pub trait Element {
     }
     /// The accelerations of the nodes in the last step (`GetPosDt2`, `GetAngAccLocal`), in velocity coordinates.
     fn set_accelerations(&mut self, _a: &[f64]) {}
+    /// Whether the C++ element overrides `ChElementBase::ComputeNodalMass`. The compiled `ChMesh` counts no mass for one that
+    /// does not.
+    fn reports_nodal_mass(&self) -> bool {
+        true
+    }
     /// `Kfactor K + Rfactor R + Mfactor M`, row-major in velocity coordinates, for the last evaluated state.
     fn krm(&self, k: f64, r: f64, m: f64) -> Result<Vec<f64>, Error>;
     /// Generalised gravity force for the acceleration `g`, in velocity coordinates.
@@ -503,6 +510,8 @@ pub struct Mesh<E: Element> {
     contact: Option<contact::Contacts>,
     body_loads: Vec<loads::BodyLoad>,
     face_pressures: Vec<loads::FacePressure>,
+    /// Calls of the internal forces and of the matrices of the elements by the implicit steps.
+    calls: [usize; 2],
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -576,6 +585,7 @@ impl<E: Element> Mesh<E> {
             contact: None,
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
+            calls: [0; 2],
         })
     }
 
@@ -2064,6 +2074,7 @@ impl<E: Element> Mesh<E> {
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
             (c / dt).clamp(-recovery, recovery)
         });
+        self.calls = self.calls.map(|n| n.saturating_add(1));
         Ok(ImplicitSystem {
             h,
             rhs,

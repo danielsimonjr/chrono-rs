@@ -101,6 +101,19 @@ pub(super) struct Contacts {
     reports: Vec<MeshContact>,
 }
 
+impl Contacts {
+    pub(super) fn clouds(&self) -> usize {
+        self.clouds.len()
+    }
+
+    /// Remove the node clouds with their contacts; the boxes and the settings stay.
+    pub(super) fn clear_clouds(&mut self) {
+        self.clouds.clear();
+        self.manifolds.clear();
+        self.reports.clear();
+    }
+}
+
 /// What one step adds: generalised forces by node (force, torque in the node frame), the next manifolds and reports.
 pub(super) struct Evaluation {
     pub loads: Vec<(usize, [f64; 6])>,

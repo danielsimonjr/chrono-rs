@@ -403,6 +403,7 @@ fea-mixed-loads.csv	fea-mixed-loads		fea-mixed-loads.csv
 fea-mixed-mate.csv	fea-mixed-step	--mate	fea-mixed-mate.csv
 fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv
 fea-mixed-rows.csv	fea-mixed-step	--rows	fea-mixed-rows.csv
+fea-mixed-state.csv	fea-mixed-step	--state	fea-mixed-state.csv
 fea-mixed-step.csv	fea-mixed-step		fea-mixed-step.csv
 fea-mixed-surface.csv	fea-mixed-surface		fea-mixed-surface.csv
 fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mixed-step.sh BUILD OUT [--mate | --pressure | --rows] (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mixed-step.sh BUILD OUT [--mate | --pressure | --rows | --state] (FEA-enabled shared Chrono_core)
 # One ChMesh with every node type, together with a rigid body, in a ChSystemSMC with
 # ChTimestepperEulerImplicitLinearized and ChSolverSparseLU, gravity (0, 0, -9.81), 40 steps of 1 ms:
 #   node 0       ChBody, mass 1, inertia [[0.02, 0.002, -0.001], [0.002, 0.03, 0.0015], [-0.001, 0.0015, 0.04]],
@@ -32,6 +32,19 @@
 # each node in element order) and "4, R" with the 24 values of the residual after ChLoadContainer::IntLoadResidual_F
 # (ChLoad::LoadIntLoadResidual_F), in the order of the system coordinates of the three free nodes (18 values) padded
 # with 6 zeros.
+# With --state, no step is made. The state functions of the ChMesh run on the initial state after Setup and Update, and
+# OUT/fea-mixed-state.csv holds one record for each, on the coordinates of the free nodes in order. The patterns are
+# w_i = sin(1 + i), the increment 1e-2 w and the acceleration 3 cos(i):
+#   10, GetNumCoordsPosLevel, GetNumCoordsVelLevel, GetNumNodes, GetNumElements;
+#   11, x; 12, v (IntStateGather); 13, a (IntStateGatherAcceleration after IntStateScatterAcceleration of the pattern);
+#   14, the state x + 1e-2 w (IntStateIncrement); 15, its increment from x (IntStateGetIncrement);
+#   16, IntLoadResidual_F with c = 1; 17, the same without automatic gravity; 18, IntLoadResidual_F_applied with c = 2;
+#   19, IntLoadResidual_Mv of w with c = 0.7; 20, IntLoadLumpedMass_Md with c = 1, then its error;
+#   21, mass, center of mass and inertia tensor (rows) of ComputeMassProperties;
+#   22, IntLoadResidual_F with c = 1 after IntStateScatter of the state of record 14 with the velocities v + w;
+#   23, GetNumCallsInternalForces and GetNumCallsJacobianLoad after ResetCounters, three calls of IntLoadResidual_F and
+#       two of LoadKRMMatrices;
+#   24, the same two counts after ResetCounters and two steps of 1 ms.
 # OUT/fea-mixed-step.csv, headerless, 17 significant digits:
 #   1, node, kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body), fixed, position-level coordinates, velocity-level
 #      coordinates (the initial state);
@@ -57,12 +70,16 @@ elif [ "${3:-}" = "--pressure" ]; then
 elif [ "${3:-}" = "--rows" ]; then
     mate=3
     table=fea-mixed-rows
+elif [ "${3:-}" = "--state" ]; then
+    mate=4
+    table=fea-mixed-state
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/mixed.cpp" <<'CPP'
+#include <cmath>
 #include <iomanip>
 #include <string>
 #include <iostream>
@@ -318,6 +335,85 @@ int main(int argc, char** argv) {
             std::cout << (i ? "," : "") << row[i];
         std::cout << '\n';
     };
+    if (mode == 4) {
+        sys.Setup();
+        sys.Update(false);
+        const unsigned int ox = mesh->GetOffset_x(), ow = mesh->GetOffset_w();
+        const int nx = mesh->GetNumCoordsPosLevel(), nw = mesh->GetNumCoordsVelLevel();
+        const int sx = sys.GetNumCoordsPosLevel(), sw = sys.GetNumCoordsVelLevel();
+        auto record = [&](double id, const auto& values, int first, int count, std::vector<double> more = {}) {
+            std::vector<double> row{id};
+            for (int i = 0; i < count; ++i)
+                row.push_back(values(first + i));
+            row.insert(row.end(), more.begin(), more.end());
+            print(row);
+        };
+        print({10., double(nx), double(nw), double(mesh->GetNumNodes()), double(mesh->GetNumElements())});
+        ChState x(sx, &sys), x_new(sx, &sys);
+        ChStateDelta v(sw, &sys), a(sw, &sys), back(sw, &sys), w(sw, &sys), dv(sw, &sys);
+        x.setZero(sx, &sys), x_new.setZero(sx, &sys);
+        for (auto* d : {&v, &a, &back, &w, &dv})
+            d->setZero(sw, &sys);
+        double T;
+        mesh->IntStateGather(ox, x, ow, v, T);
+        record(11., x, ox, nx);
+        record(12., v, ow, nw);
+        for (int i = 0; i < nw; ++i) {
+            w(ow + i) = std::sin(1. + i);
+            dv(ow + i) = 1e-2 * w(ow + i);
+            a(ow + i) = 3. * std::cos(double(i));
+        }
+        mesh->IntStateScatterAcceleration(ow, a);
+        a.setZero(sw, &sys);
+        mesh->IntStateGatherAcceleration(ow, a);
+        record(13., a, ow, nw);
+        mesh->IntStateIncrement(ox, x_new, x, ow, dv);
+        record(14., x_new, ox, nx);
+        mesh->IntStateGetIncrement(ox, x_new, x, ow, back);
+        record(15., back, ow, nw);
+        ChVectorDynamic<> R(sw);
+        R.setZero();
+        mesh->IntLoadResidual_F(ow, R, 1.);
+        record(16., R, ow, nw);
+        mesh->SetAutomaticGravity(false);
+        R.setZero();
+        mesh->IntLoadResidual_F(ow, R, 1.);
+        record(17., R, ow, nw);
+        mesh->SetAutomaticGravity(true);
+        R.setZero();
+        mesh->IntLoadResidual_F_applied(ow, R, 2.);
+        record(18., R, ow, nw);
+        R.setZero();
+        mesh->IntLoadResidual_Mv(ow, R, w, 0.7);
+        record(19., R, ow, nw);
+        double error = 0;
+        R.setZero();
+        mesh->IntLoadLumpedMass_Md(ow, R, error, 1.);
+        record(20., R, ow, nw, {error});
+        const auto mass = mesh->ComputeMassProperties();
+        std::vector<double> row{21., mass.mass};
+        put(row, mass.com);
+        for (int i = 0; i < 9; ++i)
+            row.push_back(mass.inertia(i / 3, i % 3));
+        print(row);
+        v += w;
+        mesh->IntStateScatter(ox, x_new, ow, v, 0., UpdateFlags::UPDATE_ALL);
+        R.setZero();
+        mesh->IntLoadResidual_F(ow, R, 1.);
+        record(22., R, ow, nw);
+        mesh->ResetCounters();
+        for (int i = 0; i < 3; ++i)
+            mesh->IntLoadResidual_F(ow, R, 1.);
+        for (int i = 0; i < 2; ++i)
+            mesh->LoadKRMMatrices(1., 1., 1.);
+        print({23., double(mesh->GetNumCallsInternalForces()), double(mesh->GetNumCallsJacobianLoad())});
+        mesh->IntStateScatter(ox, x, ow, dv, 0., UpdateFlags::UPDATE_ALL);
+        mesh->ResetCounters();
+        sys.DoStepDynamics(1e-3);
+        sys.DoStepDynamics(1e-3);
+        print({24., double(mesh->GetNumCallsInternalForces()), double(mesh->GetNumCallsJacobianLoad())});
+        return 0;
+    }
     for (int node = 0; node <= 20; ++node) {
         const double kind = node == 0 ? 4 : node <= 4 ? 0 : node <= 8 ? 1 : node <= 16 ? 2 : 3;
         bool fixed = node == 0 ? body->IsFixed() : std::dynamic_pointer_cast<ChNodeFEAbase>(mesh->GetNode(node - 1))->IsFixed();

@@ -3326,7 +3326,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.fea_step_select(i));
             const methods = mixedMeshMethods(wasm);
             return Object.fromEntries(["node", "setNodeState", "nodeAcceleration", "setLoad", "reaction", "residual", "contacts",
-                "contactForce", "bodyLoadOutput", "setCompiledQuirks"].map(name => [name, (...values) => {
+                "contactForce", "bodyLoadOutput", "setCompiledQuirks", "counts", "resetCallCounts", "state", "setState", "accelerations",
+                "setAccelerations", "incrementState", "stateIncrement", "appliedForces", "massProduct", "lumpedMass",
+                "massProperties"].map(name => [name, (...values) => {
                 check(wasm.fea_step_select(i));
                 return methods[name](...values);
             }]));
@@ -19942,6 +19944,64 @@ function mixedMeshMethods(wasm) {
         residual() {
             return read(wasm.fea_step_residual());
         },
+        // The state functions of ChMesh on the free nodes in order: position coordinates (a quaternion, scalar first, for an
+        // xyzrot node) and velocity coordinates (the angular velocity in the axes of the node).
+        // GetNumCoordsPosLevel, GetNumCoordsVelLevel, GetNumNodes, GetNumElements, GetNumContactSurfaces,
+        // GetNumCallsInternalForces and GetNumCallsJacobianLoad.
+        counts() {
+            const [positions, velocities, nodes, elements, contactSurfaces, forceCalls, matrixCalls] = read(wasm.fea_step_vector(0, 0));
+            return { positions, velocities, nodes, elements, contactSurfaces, forceCalls, matrixCalls };
+        },
+        resetCallCounts() { check(wasm.fea_step_clear(3)); },
+        // IntStateGather and IntStateScatter.
+        state() {
+            const { positions, velocities } = this.counts();
+            const d = positions ? read(wasm.fea_step_vector(1, 0)) : [];
+            check(d.length === positions + velocities);
+            return { x: d.slice(0, positions), v: d.slice(positions) };
+        },
+        setState({ x, v }) {
+            const { positions, velocities } = this.counts();
+            check(x?.length === positions && v?.length === velocities);
+            write([...x, ...v]);
+            check(wasm.fea_step_scatter(0));
+        },
+        accelerations: () => read(wasm.fea_step_vector(2, 0)),
+        setAccelerations(a) {
+            write(Array.from(a));
+            check(wasm.fea_step_scatter(1));
+        },
+        // IntStateIncrement and IntStateGetIncrement: the positions x moved by d, and the increment from x to `to`.
+        incrementState(x, d) {
+            check(x?.length === this.counts().positions);
+            write([...x, ...d]);
+            return read(wasm.fea_step_vector(7, 0));
+        },
+        stateIncrement(to, x) {
+            check(to?.length === this.counts().positions);
+            write([...to, ...x]);
+            return read(wasm.fea_step_vector(8, 0));
+        },
+        // IntLoadResidual_F_applied, IntLoadResidual_Mv (c M w) and IntLoadLumpedMass_Md, whose `error` is the sum of the
+        // entries that lumping drops.
+        appliedForces: (c = 1) => read(wasm.fea_step_vector(3, c)),
+        massProduct(w, c = 1) {
+            write(Array.from(w));
+            return read(wasm.fea_step_vector(4, c));
+        },
+        lumpedMass(c = 1) {
+            const mass = read(wasm.fea_step_vector(5, c));
+            check(mass.length > 0);
+            return { mass: mass.slice(0, -1), error: mass.at(-1) };
+        },
+        // ComputeMassProperties: kg, m and kg m² about the origin in the world axes.
+        massProperties() {
+            const [mass, ...d] = read(wasm.fea_step_vector(6, 0));
+            return { mass, center: d.slice(0, 3), inertia: [d.slice(3, 6), d.slice(6, 9), d.slice(9, 12)] };
+        },
+        clearElements() { check(wasm.fea_step_clear(0)); },
+        clearNodes() { check(wasm.fea_step_clear(1)); },
+        clearContactSurfaces() { check(wasm.fea_step_clear(2)); },
         memoryBytes() {
             return wasm.memory.buffer.byteLength;
         },

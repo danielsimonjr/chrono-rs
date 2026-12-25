@@ -306,11 +306,12 @@ impl System {
         for (id, item) in items.meshes.iter_mut().enumerate() {
             let Some(item) = item else { continue };
             item.mesh.set_time(self.time);
-            item.mesh.set_gravity(if item.automatic_gravity {
+            let gravity = if item.automatic_gravity {
                 [gravity.x, gravity.y, gravity.z]
             } else {
                 [0.; 3]
-            });
+            };
+            item.mesh.set_gravity(gravity).map_err(|_| fail(Some(id)))?;
             let first = block.rhs.len();
             let (mut part, matrix) = match item.mesh.begin_joined(dt, recovery) {
                 Ok(found) => found,

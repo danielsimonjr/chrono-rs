@@ -1022,6 +1022,120 @@ pub extern "C" fn fea_step_residual() -> usize {
     with_target(|mesh| Ok(publish(mesh.residual_forces()?))).unwrap_or(0)
 }
 
+/// Write a vector of the state functions of `ChMesh` and return its length, 0 for a refusal. `kind`: 0 the numbers of
+/// position and velocity coordinates, nodes, elements, contact surfaces, force calls and matrix calls; 1 the positions
+/// and then the velocities; 2 the accelerations; 3 the applied forces times `c`; 4 `c M w` for the input `w`; 5 `c` times
+/// the lumped mass, then the lumping error; 6 the mass, its center and its inertia; 7 the positions of the input moved
+/// by the increment behind them; 8 the increment to the first positions of the input from the second ones.
+#[no_mangle]
+pub extern "C" fn fea_step_vector(kind: u32, c: f64) -> usize {
+    let input = input();
+    with_target(|mesh| {
+        let (nx, nv) = mesh.coordinate_counts();
+        let split = |at: usize, len: usize| {
+            if input.len() == len {
+                Ok(input.split_at(at))
+            } else {
+                Err(Error::InvalidInput)
+            }
+        };
+        Ok(publish(match kind {
+            0 => {
+                let (forces, matrices) = mesh.call_counts();
+                let nodes = mesh.node_count();
+                let surfaces = mesh.contact_surface_count();
+                [
+                    nx,
+                    nv,
+                    nodes,
+                    mesh.element_count(),
+                    surfaces,
+                    forces,
+                    matrices,
+                ]
+                .map(|n| n as f64)
+                .to_vec()
+            }
+            1 => {
+                let (mut x, v) = mesh.state();
+                x.extend(v);
+                x
+            }
+            2 => mesh.accelerations(),
+            3 if c.is_finite() => mesh.applied_forces(c),
+            4 => mesh.mass_product(&input, c)?,
+            5 => {
+                let (mut mass, error) = mesh.lumped_mass(c)?;
+                mass.push(error);
+                mass
+            }
+            6 => {
+                let p = mesh.mass_properties()?;
+                let inertia = p.inertia.into_iter().flatten();
+                [p.mass]
+                    .into_iter()
+                    .chain(p.center)
+                    .chain(inertia)
+                    .collect()
+            }
+            7 => {
+                let (x, d) = split(nx, nx + nv)?;
+                mesh.increment_state(x, d)?
+            }
+            8 => {
+                let (to, x) = split(nx, 2 * nx)?;
+                mesh.state_increment(to, x)?
+            }
+            _ => return Err(Error::InvalidInput),
+        }))
+    })
+    .unwrap_or(0)
+}
+
+/// Set the positions and velocities of all free nodes from the input (`kind` 0), or their accelerations (1).
+#[no_mangle]
+pub extern "C" fn fea_step_scatter(kind: u32) -> bool {
+    let values = input();
+    with_target(|mesh| match kind {
+        0 => {
+            let (nx, nv) = mesh.coordinate_counts();
+            if values.len() != nx + nv {
+                return Err(Error::InvalidInput);
+            }
+            mesh.set_state(&values[..nx], &values[nx..])
+        }
+        1 => mesh.set_accelerations(&values),
+        _ => Err(Error::InvalidInput),
+    })
+    .is_ok()
+}
+
+/// Remove the elements (`kind` 0), the nodes with all that uses them (1) or the contact surfaces (2) of the mesh, or set
+/// its call counts to zero (3).
+#[no_mangle]
+pub extern "C" fn fea_step_clear(kind: u32) -> bool {
+    let done = with_target(|mesh| {
+        match kind {
+            0 => mesh.clear_elements(),
+            1 => mesh.clear_nodes(),
+            2 => mesh.clear_contact_surfaces(),
+            3 => mesh.reset_call_counts(),
+            _ => return Err(Error::InvalidInput),
+        }
+        Ok(())
+    })
+    .is_ok();
+    // The mesh that is being built gives its budget back.
+    if done && kind < 2 && TARGET.get().is_none() {
+        LAYERS.set(0);
+        if kind == 1 {
+            TABLE_POINTS.set(0);
+            LOAD_POINTS.with_borrow_mut(Vec::clear);
+        }
+    }
+    done
+}
+
 /// `GetReactionOnNode` of a link after the last step (three values): the force in the link frame of a frame link,
 /// the torque of a slope link.
 #[no_mangle]
