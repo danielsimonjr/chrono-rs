@@ -1037,6 +1037,13 @@ function rigidStateApi(wasm, counts) {
             return d.length === nq ? { q: d } : { q: d.slice(0, nq), k: rows(nq), r: rows(nq + nq * nq),
                 m: rows(nq + 2 * nq * nq) };
         },
+        // ChLoadBase::SupportsCheckpoint of a custom load: true for an inertia load, which checkpoint() stores.
+        customLoadSupportsCheckpoint(index) {
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff);
+            const answer = wasm.custom_load_supports_checkpoint(index);
+            check(answer >= 0);
+            return answer === 1;
+        },
         // ChLoadHydrodynamics on bodies of this world: for each body, its 6 rows of 6n added-mass coefficients (kg, kg m,
         // kg m^2) in `blocks`, about the reference frame of the body, in the axes "inertial" or "body". Each step adds the
         // mass to the system matrix and the velocity force to the bodies. compiledQuirks loads the first moving body with
@@ -1753,6 +1760,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(Number.isInteger(i) && i >= 0 && i < counts.bodies && !counts.removed.has(i));
         return i;
     };
+    let functionLaws;
     // ChContactable user data by body. A reset, clear or restore starts a new generation of handles.
     let userData = { map: new Map() };
     const bodyData = () => {
@@ -2375,7 +2383,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 }
             },
         }),
-        ...loadApi(wasm, id),
+        ...loadApi(wasm, id, law => functionLaws?.handle(law)),
+        // ChFunction objects of this world, as createFunctionLaw makes them, for setLoadModulation.
+        functionLaws() { return (functionLaws ??= functionLawFactory(wasm)).laws; },
         ...(standalone ? {
             // World reaction on the first body, about its anchor, by joint insertion index.
             hydraulicJointReaction(handle) {
@@ -25002,7 +25012,11 @@ const functionLawFields = {
 // sample, like shared C++ operands. At most 256 laws and one million
 // coefficients and table values in one factory.
 export async function createFunctionLaw(source) {
-    const wasm = await instantiate(source);
+    return functionLawFactory(await instantiate(source)).laws;
+}
+
+// The factory of an instance, and the handle of one of its laws.
+function functionLawFactory(wasm) {
     check(typeof wasm.function_law_create === "function");
     const handles = new Map();
     const list = handle => {
@@ -25091,7 +25105,7 @@ export async function createFunctionLaw(source) {
         handles.set(law, handle);
         return law;
     }
-    return {
+    const laws = {
         // Default construction by the C++ type name, such as "SINE".
         create(type) {
             const kind = functionTypes.indexOf(type);
@@ -25105,6 +25119,7 @@ export async function createFunctionLaw(source) {
         types: functionTypes,
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
+    return { laws, handle: law => handles.get(law) };
 }
 
 // Callbacks return [value, velocity, acceleration, jerk]. Copy the grid before

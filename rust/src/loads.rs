@@ -128,6 +128,8 @@ pub struct Response {
 }
 
 mod body;
+pub use body::LoadFunction;
+pub(crate) use body::{apply_body_loads, LoadFunctions};
 mod body_mesh;
 pub use body_mesh::{BodyForceLoad, BodyMeshLoad};
 mod bushing;

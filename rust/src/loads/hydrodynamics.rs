@@ -312,15 +312,15 @@ impl SystemLoad {
     /// The fewest bytes of a record: the count, one body, two flags and 36 coefficients.
     pub(crate) const MIN_BYTES: usize = 4 + 4 + 2 + 36 * 8;
 
-    /// Whether [Self::write] has a record for the load: a custom load is code.
-    pub(crate) fn has_record(&self) -> bool {
+    pub(crate) fn is_hydrodynamic(&self) -> bool {
         matches!(self.kind, LoadKind::Hydrodynamic(_))
     }
 
-    /// The record of a hydrodynamic load.
+    /// The record of a hydrodynamic load or a ChLoadBodyInertia, None for another load.
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
-        let LoadKind::Hydrodynamic(load) = &self.kind else {
-            return None;
+        let load = match &self.kind {
+            LoadKind::Hydrodynamic(load) => load,
+            LoadKind::Custom(_) => return self.write_inertia(w),
         };
         w.usize(self.bodies.len())?;
         self.bodies.iter().try_for_each(|&id| w.usize(id))?;

@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4543 | 4204 | 22118 | 83.0% |
-| Rust items | 3675 | 4209 | 22981 | 86.2% |
-| JavaScript items | 4059 | 4233 | 22573 | 84.8% |
-| Tests | 4242 | 4254 | 22369 | 84.1% |
+| Entries | 4527 | 4207 | 22131 | 83.0% |
+| Rust items | 3668 | 4212 | 22985 | 86.2% |
+| JavaScript items | 4052 | 4236 | 22577 | 84.8% |
+| Tests | 4229 | 4254 | 22382 | 84.1% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -956,6 +956,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [core-hydrodynamics](tests/core-hydrodynamics.csv) | 144 × 20/26/41/54/147/226/326/327/432 | ChLoadHydrodynamics in inertial and body axes on bodies with offset reference frames: the residuals and the matrix, 60 steps with ChSolverSparseLU, ChSolverBB and ChSolverAPGD with new blocks and axes at step 31, a revolute joint, a fixed hydrodynamic body as compiled, and a ball that lands and slides on a floor | [Rust](tests/core_hydrodynamics.rs) · [Wasm](tests/core_hydrodynamics.mjs) | [Generator](../src/tests/rust/core-hydrodynamics.sh) |
 | [core-loaders](tests/core-loaders.csv) | 712 × 5/8/9/11/12/14/15/17/18/20/21/24/26/32/33/38/50/56/59/62/66/71/78/79/82/83/89/100/104/133/146/227/578 | ChLoad with the loaders of ChLoaderU.h, ChLoaderUV.h and ChLoaderUVW.h (distributed with 1 to 10 points, atomic, ChLoaderForceOnSurface, ChLoaderGravity) on an ANCF cable, a hexahedron and its faces, a tetrahedron and its faces, a BST shell, two kinds of nodes and two bodies: Q at two states, the counts and blocks, K and R by differences, the residual and mass hooks, the KRM block and the increment, also behind fixed nodes; the triangle prism as compiled and with its thickness points; two custom loads with a mass matrix behind an inactive block | [Rust](tests/core_loaders.rs) · [Wasm](tests/core_loaders.mjs) | [Generator](../src/tests/rust/core-loaders.sh) |
 | [core-node-loads](tests/core-node-loads.csv) | 72 × 8/11/22/25/34/35/41/49/60/70/119/277 | The load objects of ChLoadsNodeXYZ.h on ChNodeFEAxyz and ChBody: ChLoadNodeXYZForceAbs with four modulations, the spring and bushing classes between two nodes and between a node and a body, and classes derived from ChLoadNodeXYZForce, ChLoadNodeXYZNodeXYZ and ChLoadNodeXYZBody, plain and stiff, with fixed participants and with the default and an own application frame: Q and GetForce after Update and at the state, the frames, K and R by differences, the KRM block and the residual | [Rust](tests/core_node_loads.rs) · [Wasm](tests/core_node_loads.mjs) | [Generator](../src/tests/rust/core-node-loads.sh) |
+| [core-load-modulation](tests/core-load-modulation.csv) | 31 × 50 | SetModulationFunction of ChLoadBodyForce, ChLoadBodyTorque and ChLoadBodyBodyTorque with a ChFunctionPoly345, a ChFunctionInterp, a product of a sine and a ramp and a ChFunctionRepeat set between two steps, and on a fixed body: GetForce, GetTorque and the motion of three bodies over 30 steps | [Rust](tests/core_load_modulation.rs) · [Wasm](tests/core_load_modulation.mjs) | [Generator](../src/tests/rust/core-load-modulation.sh) |
 | [load-hooks](tests/load-hooks.csv) | 59 × 4/7/9/10/11/15/16/17/39/147 | The hooks of ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia and ChLoadContainer and the ChLoadable of ChBody at one state of a ChSystemNSC with two free bodies and a fixed one: Q, K, R, M (analytic and finite-difference), the residual, Mv, Md and the lumping error, the KRM block and the state increment of an added inertia on a free and on a fixed body, a stiff spring on one body and a spring-damper between two | [Rust](tests/load_hooks.rs) · [Wasm](tests/load_hooks.mjs) | [Generator](../src/tests/rust/load-hooks.sh) |
 | [mesh-channel-split](tests/mesh-channel-split.csv) | 10 × 90/106/107/112/126/152/258/387/420/648 | Edge subdivision and marked refinement with corner attributes and seams | [Rust](tests/mesh_channel_split.rs) · [Wasm](tests/mesh_channel_split.mjs) | [Generator](../src/tests/rust/mesh-channel-split.sh) |
 | [mesh-repair](tests/mesh-repair.csv) | 7 × 65/71/100/112/130/216 | Weld maps, collapsed and repeated faces and component winding corrections | [Rust](tests/mesh_repair.rs) · [Wasm](tests/mesh_repair.mjs) | [Generator](../src/tests/rust/mesh-repair.sh) |
@@ -1609,7 +1610,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 24675 samples from
+The [core reference tables](#reference-replays) contain 24706 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1938,6 +1939,7 @@ the C++ links when run in a full checkout.
 | [ChLoadHydrodynamics.cpp](../src/chrono/physics/ChLoadHydrodynamics.cpp) | [loads](src/loads.rs) | `createSystem` | [core-hydrodynamics](tests/core-hydrodynamics.csv) |
 | [ChLoader.h](../src/chrono/physics/ChLoader.h) · [ChLoaderU.cpp](../src/chrono/physics/ChLoaderU.cpp) · [ChLoaderUV.cpp](../src/chrono/physics/ChLoaderUV.cpp) · [ChLoaderUVW.cpp](../src/chrono/physics/ChLoaderUVW.cpp) · [ChLoad.cpp](../src/chrono/physics/ChLoad.cpp) | [loads](src/loads.rs) | `createSystem` | [core-loaders](tests/core-loaders.csv) |
 | [ChLoadsNodeXYZ.h](../src/chrono/physics/ChLoadsNodeXYZ.h) · [ChLoadsNodeXYZ.cpp](../src/chrono/physics/ChLoadsNodeXYZ.cpp) | [loads](src/loads.rs) | `createNodeLoad` | [core-node-loads](tests/core-node-loads.csv) |
+| [ChLoadsBody.h](../src/chrono/physics/ChLoadsBody.h) · [ChLoadsBody.cpp](../src/chrono/physics/ChLoadsBody.cpp) | [loads](src/loads.rs) | `createSystem` | [core-load-modulation](tests/core-load-modulation.csv) |
 | [ChContactNSC.cpp](../src/chrono/physics/ChContactNSC.cpp) · [ChContactNSCrolling.cpp](../src/chrono/physics/ChContactNSCrolling.cpp) · [ChContactSMC.cpp](../src/chrono/physics/ChContactSMC.cpp) · [ChContactContainer.cpp](../src/chrono/physics/ChContactContainer.cpp) · [ChContactContainerNSC.cpp](../src/chrono/physics/ChContactContainerNSC.cpp) · [ChContactContainerSMC.cpp](../src/chrono/physics/ChContactContainerSMC.cpp) | [physics](src/physics.rs) | `createSystem` | [core-contact-objects](tests/core-contact-objects.csv) |
 | [ChContactNSC.cpp](../src/chrono/physics/ChContactNSC.cpp) | [physics](src/physics.rs) | `createSystem` | [core-nsc-restitution](tests/core-nsc-restitution.csv) |
 | [ChLinkMask.cpp](../src/chrono/physics/ChLinkMask.cpp) | [physics](src/physics.rs) | `createLinkMasks` | [core-link-mask](tests/core-link-mask.csv) |

@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChLoadBodyMesh(std::shared_ptr<ChBody> body, const ChTriangleMeshConnected& mesh)	32	rust/src/physics.rs System::add_body_mesh	world.addBodyMesh	rust/tests/body_mesh_load.rs — Mesh given as vertices in the body frame and triangle indices.
 ~ChLoadBodyMesh()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-SupportsCheckpoint() const	37	rust/src/loads/link.rs LinkLoad::write	world.checkpoint	rust/tests/body_mesh_load.rs (not named) — Restart at steps 3 and 17 inside a force set.
+SupportsCheckpoint() const	37	rust/src/loads/body_mesh.rs BodyMeshLoad::supports_checkpoint	createSystem world.bodyMeshLoad.supportsCheckpoint	rust/tests/core_body_mesh.rs + rust/tests/core_body_mesh.mjs — True; the body_mesh_load tests restart at steps 3 and 17 inside a force set.
 Clone() const	40	missing — n/a: copy of a value type; BodyMeshLoad is Clone	missing — n/a: copy of a value type; BodyMeshLoad is Clone	missing — n/a: copy of a value type; BodyMeshLoad is Clone
 OutputSimpleMesh(std::vector<ChVector3d>& vert_pos, std::vector<ChVector3d>& vert_vel, std::vector<ChVector3i>& triangles)	48	rust/src/physics.rs System::mesh_state	world.bodyMeshState; world.bodyMeshTriangles	rust/tests/body_mesh_load.rs — 24 steps of vertex positions and velocities. Triangles are read from the load list.
 InputSimpleForces(const std::vector<ChVector3d> vert_forces, const std::vector<int> vert_indices)	56	rust/src/physics.rs System::set_mesh_forces	world.setBodyMeshForces	rust/tests/body_mesh_load.rs — The set replaces the previous one, including an empty set. A length mismatch is rejected; C++ only asserts.

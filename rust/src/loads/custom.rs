@@ -236,6 +236,10 @@ pub trait LoadModel<L = BodyLoadable>: fmt::Debug + Send {
     fn supports_checkpoint(&self) -> bool {
         false
     }
+    /// The parameters of a [BodyInertiaLoad], which a checkpoint of the system stores; None for a model that is code.
+    fn inertia_load(&self) -> Option<BodyInertiaLoad> {
+        None
+    }
     /// `ComputeQ`: write `Q` (velocity size) at the states `x` and `w` of the loadables; None refuses the state.
     fn compute_q(&self, loadables: &[L], x: &[f64], w: &[f64], q: &mut [f64]) -> Option<()>;
     /// An analytic `ComputeJacobian` written into `jacobians`; Some(false) asks for finite differences.
@@ -375,6 +379,10 @@ impl LoadModel for BodyInertiaLoad {
     /// `ChLoadBodyInertia::SupportsCheckpoint`: true.
     fn supports_checkpoint(&self) -> bool {
         true
+    }
+
+    fn inertia_load(&self) -> Option<BodyInertiaLoad> {
+        Some(*self)
     }
 
     /// `ChLoadBodyInertia::ComputeQ`: nothing for an inactive body.

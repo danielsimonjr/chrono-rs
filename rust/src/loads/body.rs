@@ -7,6 +7,60 @@ use crate::{
     math::Vec3,
     physics::{Body, System},
 };
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::{Arc, Mutex},
+};
+
+/// The function of time of `SetModulationFunction` when it is not one of the four laws of [Modulation]: any
+/// [functions::ScalarFunction], a closure included. Clones share it, as the `shared_ptr` of C++.
+#[derive(Clone)]
+pub struct LoadFunction(Arc<Mutex<dyn functions::ScalarFunction + Send>>);
+
+impl LoadFunction {
+    /// The function of the time in s that multiplies a load.
+    pub fn new(function: impl functions::ScalarFunction + Send + 'static) -> Self {
+        Self(Arc::new(Mutex::new(function)))
+    }
+
+    /// `Update(time)`, then `GetVal(time)`. None for a value or a time that is not finite.
+    pub fn value(&self, time: f64) -> Option<f64> {
+        time.is_finite().then_some(())?;
+        let mut function = self.0.lock().ok()?;
+        function.update(time);
+        Some(function.value(time)).filter(|v| v.is_finite())
+    }
+}
+
+impl fmt::Debug for LoadFunction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LoadFunction")
+    }
+}
+
+/// The functions that replace the modulation of a load, by load index.
+pub(crate) type LoadFunctions = BTreeMap<usize, LoadFunction>;
+
+/// The scale of load `id` at the time in s.
+fn load_scale(functions: &LoadFunctions, id: usize, load: &BodyLoad, time: f64) -> Option<f64> {
+    match functions.get(&id) {
+        Some(function) => function.value(time),
+        None => load.modulation.value(time),
+    }
+}
+
+/// Add the loads at the time in s to the forces of their free bodies.
+pub(crate) fn apply_body_loads(
+    loads: &[BodyLoad],
+    functions: &LoadFunctions,
+    bodies: &mut [Body],
+    time: f64,
+) -> Option<()> {
+    loads.iter().enumerate().try_for_each(|(id, load)| {
+        load.apply_scaled(bodies, load_scale(functions, id, load, time)?)
+    })
+}
 
 impl Modulation {
     /// Scalar multiplier at the current simulation time in seconds.
@@ -105,7 +159,7 @@ impl BodyLoad {
 
     /// The direction and application point have independent coordinate
     /// choices. A local torque is expressed in the primary body's frame.
-    pub(crate) fn apply(&self, bodies: &mut [Body], time: f64) -> Option<()> {
+    fn apply_scaled(&self, bodies: &mut [Body], scale: f64) -> Option<()> {
         if !self.valid_geometry(bodies) {
             return None;
         }
@@ -121,7 +175,7 @@ impl BodyLoad {
             None if self.local => rotation.rotate(self.vector),
             None => self.vector,
         };
-        let load = direction * self.modulation.value(time)?;
+        let load = direction * scale;
         if !load.is_finite() {
             return None;
         }
@@ -167,12 +221,37 @@ impl System {
         self.loads.get(id)
     }
 
-    fn body_load_scale(&self, load: &BodyLoad) -> Option<f64> {
+    /// The [LoadFunction] of load `id`, None for one with the modulation of its [BodyLoad].
+    pub fn body_load_function(&self, id: usize) -> Option<&LoadFunction> {
+        self.load_functions.get(&id)
+    }
+
+    /// `SetModulationFunction` of ChLoadBodyForce, ChLoadBodyTorque and ChLoadBodyBodyTorque with one of the four laws.
+    /// None, with the load unchanged, for an unknown index or a law that is not finite.
+    pub fn set_body_load_modulation(&mut self, id: usize, modulation: Modulation) -> Option<()> {
+        modulation.is_finite().then_some(())?;
+        self.edit_body_load(id, |l| l.modulation = modulation)?;
+        self.load_functions.remove(&id);
+        Some(())
+    }
+
+    /// `SetModulationFunction` with any other function. It replaces the modulation of the load until the next
+    /// [Self::set_body_load_modulation]. None, with the load unchanged, for an unknown index or a function without a
+    /// finite value at the time of the system. A step at a time without a finite value fails and leaves the system.
+    /// [Self::checkpoint] refuses a system with one: a function is code.
+    pub fn set_body_load_function(&mut self, id: usize, function: LoadFunction) -> Option<()> {
+        self.loads.get(id)?;
+        function.value(self.time())?;
+        self.load_functions.insert(id, function);
+        Some(())
+    }
+
+    fn body_load_scale(&self, id: usize, load: &BodyLoad) -> Option<f64> {
         let fixed = self.bodies().get(load.body)?.fixed;
         if fixed {
             Some(1.)
         } else {
-            load.modulation.value(self.time())
+            load_scale(&self.load_functions, id, load, self.time())
         }
     }
 
@@ -180,14 +259,14 @@ impl System {
     /// was given. None for an unknown index or a torque load.
     pub fn body_load_force(&self, id: usize) -> Option<Vec3> {
         let load = self.loads.get(id).filter(|l| l.point.is_some())?;
-        Some(load.vector * self.body_load_scale(load)?)
+        Some(load.vector * self.body_load_scale(id, load)?)
     }
 
     /// `ChLoadBodyTorque::GetTorque`: the base torque (N·m) of torque load `id` times its scale. None for an unknown
     /// index or a force load.
     pub fn body_load_torque(&self, id: usize) -> Option<Vec3> {
         let load = self.loads.get(id).filter(|l| l.point.is_none())?;
-        Some(load.vector * self.body_load_scale(load)?)
+        Some(load.vector * self.body_load_scale(id, load)?)
     }
 
     /// `ChLoadBodyForce::GetApplicationPoint`: the point (m) and whether it is in body axes. None for an unknown index
@@ -281,6 +360,10 @@ mod tests {
         }
     }
 
+    fn apply(load: &BodyLoad, bodies: &mut [Body], time: f64) -> Option<()> {
+        apply_body_loads(&[*load], &LoadFunctions::new(), bodies, time)
+    }
+
     fn load() -> BodyLoad {
         BodyLoad {
             body: 0,
@@ -330,7 +413,7 @@ mod tests {
                     },
                     ..load()
                 };
-                force.apply(&mut b, 1.5).unwrap();
+                apply(&force, &mut b, 1.5).unwrap();
                 let result = advance(b);
                 assert!((result[0].velocity - Vec3::Y * 0.5).norm() < 1e-12);
                 assert!((result[0].angular_velocity - Vec3::Z).norm() < 1e-12);
@@ -347,7 +430,7 @@ mod tests {
         for fixed in [false, true] {
             let mut b = bodies();
             b[0].fixed = fixed;
-            torque.apply(&mut b, 0.).unwrap();
+            apply(&torque, &mut b, 0.).unwrap();
             let result = advance(b);
             let expected = if fixed { Vec3::ZERO } else { Vec3::Y * 0.25 };
             assert!((result[0].angular_velocity - expected).norm() < 1e-12);
@@ -434,14 +517,14 @@ mod tests {
             },
         ] {
             assert!(!bad.valid(&b));
-            assert!(bad.apply(&mut b, 1.).is_none());
+            assert!(apply(&bad, &mut b, 1.).is_none());
         }
         let overflow = BodyLoad {
             vector: Vec3::X * 2.,
             modulation: Modulation::Constant(f64::MAX),
             ..load()
         };
-        assert!(overflow.apply(&mut b, 1.).is_none());
+        assert!(apply(&overflow, &mut b, 1.).is_none());
         for body in advance(b) {
             assert_eq!(body.velocity, Vec3::ZERO);
             assert_eq!(body.angular_velocity, Vec3::ZERO);

@@ -260,6 +260,14 @@ pub extern "C" fn custom_load_add(kind: f64) -> i32 {
     i32::try_from(id).unwrap_or(-1)
 }
 
+/// `SupportsCheckpoint` of custom load `id` of the world: 1 or 0, or -1 for an unknown load.
+#[no_mangle]
+pub extern "C" fn custom_load_supports_checkpoint(id: usize) -> i32 {
+    super::WORLD
+        .with_borrow(|world| world.custom_load(id))
+        .map_or(-1, |load| i32::from(load.supports_checkpoint()))
+}
+
 /// Custom load `id` of the world updated at the body states (System::custom_load): Q, then K, R and M (row-major)
 /// when the load is stiff. Returns the length, or -1 for an unknown load or a refused state.
 #[no_mangle]

@@ -34,7 +34,8 @@ function modulationArgs(modulation) {
     }
 }
 
-export function loadApi(wasm, id) {
+// `functionHandle` gives the handle of a law of world.functionLaws(), undefined for anything else.
+export function loadApi(wasm, id, functionHandle) {
     function buffer() {
         const ptr = wasm.load_buffer() >>> 0;
         return new Float64Array(wasm.memory.buffer, ptr, 104);
@@ -154,6 +155,23 @@ export function loadApi(wasm, id) {
         setLoadForce(index, force, { local = false } = {}) { setLoad(index, 0, force, local, "load force"); },
         setLoadPoint(index, point, { local = true } = {}) { setLoad(index, 1, point, local, "application point"); },
         setLoadTorque(index, torque, { local = false } = {}) { setLoad(index, 2, torque, local, "load torque"); },
+
+        // SetModulationFunction of ChLoadBodyForce, ChLoadBodyTorque and ChLoadBodyBodyTorque: a modulation as addLoad takes
+        // it, or a law of world.functionLaws(), which the load reads at each step.
+        setLoadModulation(index, modulation) {
+            checkIndex(index, "load index");
+            const handle = functionHandle(modulation);
+            if (handle !== undefined) {
+                check(wasm.load_set_function(index, handle), "load index or modulation law");
+                return;
+            }
+            const data = new Float64Array(5);
+            const args = modulationArgs(modulation);
+            check(args.every(Number.isFinite), "load modulation");
+            data.set(args);
+            buffer().set(data);
+            check(wasm.load_set_modulation(index), "load index or modulation");
+        },
 
         // The parameters of a bushing (ChLoadBodyBody and its bushings): the application frames in the axes of A and
         // B, the bodies, the neutral frame, preload (force then torque), yield limit (undefined without plasticity),

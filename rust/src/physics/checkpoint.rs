@@ -89,6 +89,8 @@ const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 const OBJECT_TAG: [u8; 4] = *b"OB01";
 // The ChLoadHydrodynamics of the system.
 const HYDRODYNAMIC_TAG: [u8; 4] = *b"HL01";
+/// The custom loads of a system with a ChLoadBodyInertia, the hydrodynamic loads among them.
+const CUSTOM_LOAD_TAG: [u8; 4] = *b"CL01";
 /// The feeders of the system.
 const FEEDER_TAG: [u8; 4] = *b"FD01";
 // The ChTimestepper::Type value of a system whose type is not the default.
@@ -2087,7 +2089,8 @@ impl System {
     /// The shafts of the system are saved with their links, constraints and last reactions.
     /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, markers or
     /// forces, with a [crate::loads::LoadCustom] (its model is code, which no record holds; a
-    /// hydrodynamic load has a record), or with a body whose sleep state or thresholds differ from the defaults.
+    /// hydrodynamic load and a [crate::loads::BodyInertiaLoad] have a record) or a
+    /// [crate::loads::LoadFunction], or with a body whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
         // with compiled quirks, nor the markers and forces.
@@ -2095,6 +2098,7 @@ impl System {
             || self.markers.iter().any(Option::is_some)
             || self.forces.iter().any(Option::is_some)
             || self.custom_loads.iter().any(|load| !load.has_record())
+            || !self.load_functions.is_empty()
             || self.sleeping
             || self
                 .bodies
@@ -2538,11 +2542,20 @@ impl System {
             }
         }
         if !self.custom_loads.is_empty() {
-            for byte in HYDRODYNAMIC_TAG {
+            // A section of hydrodynamic loads alone has no kind in front of each record.
+            let mixed = !self.custom_loads.iter().all(|load| load.is_hydrodynamic());
+            for byte in if mixed {
+                CUSTOM_LOAD_TAG
+            } else {
+                HYDRODYNAMIC_TAG
+            } {
                 w.u8(byte)?;
             }
             w.usize(self.custom_loads.len())?;
             for load in &self.custom_loads {
+                if mixed {
+                    w.bool(load.is_hydrodynamic())?;
+                }
                 load.write(&mut w)?;
             }
         }
@@ -2757,6 +2770,7 @@ impl System {
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
             HYDRODYNAMIC_TAG,
+            CUSTOM_LOAD_TAG,
             FEEDER_TAG,
             PROXIMITY_TAG,
             TIMESTEPPER_TAG,
@@ -3239,6 +3253,24 @@ impl System {
                     }
                     for _ in 0..count {
                         system.read_hydrodynamic_load(&mut r)?;
+                    }
+                }
+                CUSTOM_LOAD_TAG => {
+                    let count = r.count(crate::loads::SystemLoad::MIN_MIXED_BYTES)?;
+                    for _ in 0..count {
+                        if r.bool()? {
+                            system.read_hydrodynamic_load(&mut r)?;
+                        } else {
+                            system.read_inertia_load(&mut r)?;
+                        }
+                    }
+                    // Hydrodynamic loads alone have the section before.
+                    if system
+                        .custom_loads
+                        .iter()
+                        .all(|load| load.is_hydrodynamic())
+                    {
+                        return None;
                     }
                 }
                 FEEDER_TAG => {

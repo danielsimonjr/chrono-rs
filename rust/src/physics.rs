@@ -1222,6 +1222,7 @@ pub struct System {
     link_order: Vec<LinkMark>,
     pub(crate) removed_links: remove::Links,
     pub(crate) loads: Vec<BodyLoad>,
+    pub(crate) load_functions: crate::loads::LoadFunctions,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
     /// Custom loads of a ChLoadContainer (ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia) on body ids.
@@ -1322,6 +1323,7 @@ impl System {
             link_order: Vec::new(),
             removed_links: remove::Links::default(),
             loads: Vec::new(),
+            load_functions: Default::default(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
             custom_loads: Vec::new(),
@@ -2847,9 +2849,14 @@ impl System {
         force::apply_sums(&mut self.next, forces);
         let mut applied = applied::Applied::start(&self.next, self.gravity, self.nsc.is_none());
         let cached = self.current_held_loads().is_some();
-        for load in self.loads.iter().filter(|_| !cached) {
-            load.apply(&mut self.next, self.time)
-                .ok_or(Error::InvalidBody)?;
+        if !cached {
+            crate::loads::apply_body_loads(
+                &self.loads,
+                &self.load_functions,
+                &mut self.next,
+                self.time,
+            )
+            .ok_or(Error::InvalidBody)?;
         }
         for load in &self.link_loads {
             load.apply(&self.joints, &mut self.next, self.time)

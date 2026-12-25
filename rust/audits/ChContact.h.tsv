@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChContact	27	rust/src/physics/contact.rs ContactReport and Hit	contactReports	rust/tests/body_applied.rs (not named) + rust/tests/body_applied.mjs — Report count and per-body contact wrenches compared with C++ for NSC and SMC. Reports carry world-frame force, not contact-plane components.
 ChContact()	29	rust/src/physics/contact_nsc.rs NscContact::new	createSystem world.createNscContact	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — A contact object starts from two bodies, a hit and a composite; there is no object without them.
-virtual ~ChContact()	31	missing	missing	missing — n/a: destructor; Rust drops the value and dispose() frees the Wasm object.
+virtual ~ChContact()	31	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Reset_cinfo(ChContactable* obj_A, ChContactable* obj_B, const ChCollisionInfo& cinfo)	34	rust/src/physics/contact_nsc.rs NscContact::reset	createSystem world.createNscContact.reset	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — The plane, coordinates and rows after the reuse of an object. As compiled, NSC rows keep old compliance terms; the default clears them.
 GetObjA()	40	rust/src/physics/contact.rs Hit.a	contactReports a	rust/tests/custom_contacts.rs — Bodies as given in the custom Hit; reported force acts on B.
 GetObjB()	43	rust/src/physics/contact.rs Hit.b	contactReports b	rust/tests/custom_contacts.rs — Bodies as given in the custom Hit; reported force acts on B.

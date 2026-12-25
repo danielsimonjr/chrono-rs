@@ -5,7 +5,10 @@
 //! of a step, before `StateScatterAcceleration` (ChTimestepperImplicit.cpp:593-594), and the next step updates again only
 //! when the system is out of date (ChSystem.cpp:1662-1672). A setter called between two steps therefore acts one step
 //! late, and a load that reads the acceleration of a body takes that of the step before.
-use super::{hydrodynamics::apply_hydrodynamics, step::apply_updated_loads, BodyLoad, Bushing};
+use super::{
+    apply_body_loads, hydrodynamics::apply_hydrodynamics, step::apply_updated_loads, BodyLoad,
+    Bushing, LoadFunctions,
+};
 use crate::{
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -20,6 +23,7 @@ pub(crate) struct HeldLoads {
     /// The bodies at the update, with the accelerations of the step before it.
     bodies: Vec<Body>,
     loads: Vec<BodyLoad>,
+    functions: LoadFunctions,
     bushings: Vec<Bushing>,
     /// The second derivative of the quaternion of each body, which `ChFrameMoving` keeps between the scatters.
     rates: Vec<Quat>,
@@ -51,9 +55,7 @@ impl HeldLoads {
         plastic: &mut Vec<Vec3>,
     ) -> Option<()> {
         let mut work = self.bodies.clone();
-        for load in &self.loads {
-            load.apply(&mut work, self.time)?;
-        }
+        apply_body_loads(&self.loads, &self.functions, &mut work, self.time)?;
         for mount in &self.bushings {
             plastic.push(mount.apply(&mut work)?);
         }
@@ -111,6 +113,7 @@ impl System {
             items: Some(items),
             bodies,
             loads: self.loads.clone(),
+            functions: self.load_functions.clone(),
             bushings: self.bushings.clone(),
             rates,
         })

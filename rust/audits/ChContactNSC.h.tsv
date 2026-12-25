@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChContactNSC : public ChContact	28	rust/src/joints/contact.rs append	setNsc	rust/tests/nsc.rs + rust/src/joints/contact.rs (unit tests) — Three or six rows per contact.
+class ChApi ChContactNSC : public ChContact	28	rust/src/physics/contact_nsc.rs NscContact	createSystem world.createNscContact	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — Sliding contacts with three rows.
 ChContactNSC()	30	rust/src/physics/contact_nsc.rs NscContact::new	createSystem world.createNscContact	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — From two bodies, a hit and a composite.
 ChContactNSC(ChContactContainer* contact_container,	32	rust/src/physics/contact_nsc.rs NscContact::new	createSystem world.createNscContact	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — 78 contacts of two bodies.
 ~ChContactNSC()	40	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
