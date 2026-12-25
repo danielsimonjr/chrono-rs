@@ -1,6 +1,12 @@
 // ChVehicleCosimTerrainNodeGranularOMP through Wasm (createGranularTerrain) against the
 // table of vehicle_cosim_granular_omp.rs (src/tests/rust/vehicle-cosim-granular-omp.sh),
 // with the same tolerances, then the limits and rejections of the exports.
+//
+// Kept memory is checked with a small bed that is opened 600 times, not with equal sizes of the large bed. The heap
+// takes blocks while its layout settles, at an opening that depends on the compiled code. Measured with 8000
+// particles: 4.8 MiB, the last block at opening 17 of 100, in one optimized build, and 3.1 MiB at opening 5 of 60 in
+// another build. The small bed takes at most 0.75 MiB in 6000 openings of three builds. A planted leak of 4 KiB for
+// each opening takes 3.5 MiB in 600 openings and fails; five openings of the large bed did not show it.
 // Usage: node rust/tests/vehicle_cosim_granular_omp.mjs WASM
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
