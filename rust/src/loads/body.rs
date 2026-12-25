@@ -2,7 +2,11 @@
 //! `src/chrono/physics/ChLoadsBody.cpp`.
 
 use super::{BodyLoad, Modulation};
-use crate::{functions, math::Vec3, physics::Body};
+use crate::{
+    functions,
+    math::Vec3,
+    physics::{Body, System},
+};
 
 impl Modulation {
     /// Scalar multiplier at the current simulation time in seconds.
@@ -137,6 +141,88 @@ impl BodyLoad {
             }
         }
         Some(())
+    }
+}
+
+/// The accessors of a registered ChLoadBodyForce or ChLoadBodyTorque (a [BodyLoad] of [System::add_load]).
+///
+/// `GetForce` and `GetTorque` return the base vector times the scale of the last `Update`. A load updates at the
+/// start time of each step, and `Update` returns before the scale for a fixed body (ChLoadsBody.cpp:71-73,
+/// :131-133), whose scale keeps the initial 1. Here the scale is the modulation at the system time, or 1 on a fixed
+/// body. The two differ only for a body fixed after it ran free, whose compiled scale stays at its last free update.
+impl System {
+    /// The registered load `id`, None for an unknown index.
+    pub fn body_load(&self, id: usize) -> Option<&BodyLoad> {
+        self.loads.get(id)
+    }
+
+    fn body_load_scale(&self, load: &BodyLoad) -> Option<f64> {
+        let fixed = self.bodies().get(load.body)?.fixed;
+        if fixed {
+            Some(1.)
+        } else {
+            load.modulation.value(self.time())
+        }
+    }
+
+    /// `ChLoadBodyForce::GetForce`: the base force (N) of force load `id` times its scale, in the axes in which it
+    /// was given. None for an unknown index or a torque load.
+    pub fn body_load_force(&self, id: usize) -> Option<Vec3> {
+        let load = self.loads.get(id).filter(|l| l.point.is_some())?;
+        Some(load.vector * self.body_load_scale(load)?)
+    }
+
+    /// `ChLoadBodyTorque::GetTorque`: the base torque (N·m) of torque load `id` times its scale. None for an unknown
+    /// index or a force load.
+    pub fn body_load_torque(&self, id: usize) -> Option<Vec3> {
+        let load = self.loads.get(id).filter(|l| l.point.is_none())?;
+        Some(load.vector * self.body_load_scale(load)?)
+    }
+
+    /// `ChLoadBodyForce::GetApplicationPoint`: the point (m) and whether it is in body axes. None for an unknown index
+    /// or a torque load.
+    pub fn body_load_application_point(&self, id: usize) -> Option<(Vec3, bool)> {
+        let load = self.loads.get(id)?;
+        Some((load.point?, load.point_local))
+    }
+
+    fn edit_body_load(&mut self, id: usize, edit: impl FnOnce(&mut BodyLoad)) -> Option<()> {
+        let mut load = *self.loads.get(id)?;
+        edit(&mut load);
+        if !load.valid(self.bodies()) {
+            return None;
+        }
+        self.loads[id] = load;
+        Some(())
+    }
+
+    /// `ChLoadBodyForce::SetForce`: the base force (N) of force load `id`, in body axes when `local`, else in world
+    /// axes. None, with the load unchanged, for an unknown index, a torque load or a non-finite force.
+    pub fn set_body_load_force(&mut self, id: usize, force: Vec3, local: bool) -> Option<()> {
+        self.loads.get(id)?.point?;
+        self.edit_body_load(id, |l| (l.vector, l.local) = (force, local))
+    }
+
+    /// `ChLoadBodyForce::SetApplicationPoint`: the point (m) of force load `id`, in body axes when `local`, else in
+    /// world axes. None, with the load unchanged, for an unknown index, a torque load or a non-finite point.
+    pub fn set_body_load_application_point(
+        &mut self,
+        id: usize,
+        point: Vec3,
+        local: bool,
+    ) -> Option<()> {
+        self.loads.get(id)?.point?;
+        self.edit_body_load(id, |l| (l.point, l.point_local) = (Some(point), local))
+    }
+
+    /// `ChLoadBodyTorque::SetTorque`: the base torque (N·m) of torque load `id`, in body axes when `local`, else in
+    /// world axes. None, with the load unchanged, for an unknown index, a force load or a non-finite torque. A
+    /// torque pair with the compiled frame keeps it.
+    pub fn set_body_load_torque(&mut self, id: usize, torque: Vec3, local: bool) -> Option<()> {
+        if self.loads.get(id)?.point.is_some() {
+            return None;
+        }
+        self.edit_body_load(id, |l| (l.vector, l.local) = (torque, local))
     }
 }
 

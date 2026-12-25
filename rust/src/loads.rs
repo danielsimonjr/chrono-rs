@@ -49,6 +49,26 @@ impl Modulation {
             _ => return None,
         })
     }
+
+    /// The flat record of [Self::unpack]: the kind, then four parameters, the unused ones zero.
+    pub fn pack(self) -> [f64; 5] {
+        match self {
+            Self::Constant(a) => [0., a, 0., 0., 0.],
+            Self::Ramp { intercept, slope } => [1., intercept, slope, 0., 0.],
+            Self::Sine {
+                amplitude,
+                frequency_hz,
+                phase,
+                shift,
+            } => [2., amplitude, frequency_hz, phase, shift],
+            Self::SineStep {
+                start,
+                end,
+                from,
+                to,
+            } => [3., start, end, from, to],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,9 +140,14 @@ pub use custom::{
     BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadJacobians,
     LoadModel, PairSpringLoad, LOAD_FD_DELTA, MAX_LOADABLES,
 };
+mod held;
+pub(crate) use held::HeldLoads;
 mod link;
 mod node;
 pub use link::LinkLoad;
 pub use node::{node_force, node_pair_loads, NodeBushing, NodeSpring};
 mod relative;
+mod step;
 use relative::relative;
+pub(crate) use step::{add_custom_load_terms, apply_custom_loads};
+pub use step::{SystemLoad, MAX_SYSTEM_LOADS};

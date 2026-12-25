@@ -49,8 +49,8 @@ impl Body {
 impl System {
     /// ChSystem::RemoveBody. The body leaves the dynamics and the collision detection; its index is not used again and
     /// [System::body] returns None for it. Returns false without a change for an unknown or removed body, and for one
-    /// that a joint, spring, torsion link, load, bushing, hydraulic actuator, wheel or SCM terrain of the system still
-    /// uses: a ChSystem would keep such an item with a body outside of the system.
+    /// that a joint, spring, torsion link, load, custom load, bushing, feeder, hydraulic actuator, wheel or SCM terrain of
+    /// the system still uses: a ChSystem would keep such an item with a body outside of the system.
     pub fn remove_body(&mut self, id: usize) -> bool {
         if self.body(id).is_none() || self.uses_body(id) {
             return false;
@@ -93,6 +93,11 @@ impl System {
                 .iter()
                 .any(|load| load.uses_body(id, &self.joints))
             || self.bushings.iter().any(|b| [b.a, b.b].contains(&id))
+            || self
+                .custom_loads
+                .iter()
+                .any(|load| load.bodies().contains(&id))
+            || self.feeders.iter().any(|feeder| feeder.body() == id)
             || self.hydraulics.iter().any(|m| [m.a, m.b].contains(&id))
             || self.wheels.iter().any(|wheel| wheel.spindle() == id)
             || self.scm.as_ref().is_some_and(|grid| grid.uses_body(id))

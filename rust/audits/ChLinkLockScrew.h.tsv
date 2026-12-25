@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 ChLinkLockScrew()	30	rust/src/joints/screw.rs Joint::screw	world.addScrew	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Four scenes, 204 rows, both handednesses, both quaternion branches and a start off the thread. No 0.05 m default thread: the lead is a required argument.
-ChLinkLockScrew(const ChLinkLockScrew& other)	31	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — Joint is a plain value. Wasm keeps joints inside the world.
-~ChLinkLockScrew()	32	missing	missing	missing — The world owns its joints. Not needed in Rust.
-Clone() const	35	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — No polymorphic copy. Rust copies the enum value.
+ChLinkLockScrew(const ChLinkLockScrew& other)	31	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
+~ChLinkLockScrew()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	35	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
 UpdateState()	40	rust/src/joints/screw.rs append, rows and twist	world.step	rust/tests/joint_screw.rs (not named) + rust/tests/joint_screw.mjs — Axial row z = tau * angle with the thread-modulus correction, compared through 1,000 steps per scene. Scene 3 starts 2 mrad off the thread and checks the correction of the coupling error.
-GetTransmissionRatio() const	42	rust/src/joints.rs Joint::Screw { lead } / 2π	missing	rust/tests/joint_screw.rs — The stored value is the lead per turn. JavaScript does not read it back.
+GetTransmissionRatio() const	42	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Screw transmission_ratio)	linkParameters().transmissionRatio	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The thread over 2π, m/rad.
 SetTransmissionRatio(double mset)	43	rust/src/joints/screw.rs Joint::screw(lead = 2π mset)	world.addScrew(lead)	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Set at creation. A zero, subnormal or nonfinite lead is rejected.
-GetThread() const	44	rust/src/joints.rs Joint::Screw { lead }	missing	rust/tests/joint_screw.rs — Signed travel in metres per positive turn.
+GetThread() const	44	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Screw thread)	linkParameters().thread	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Signed travel in metres per positive turn.
 SetThread(double mset)	45	rust/src/joints/screw.rs Joint::screw	world.addScrew	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Negative leads give left-handed threads (scene 1).
-ArchiveOut(ChArchiveOut& archive_out)	48	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	missing — Rust checkpoint, not the Chrono archive layout.
-ArchiveIn(ChArchiveIn& archive_in)	51	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	missing — Rust checkpoint, not the Chrono archive layout.
-CH_CLASS_VERSION(ChLinkLockScrew, 0)	54	missing	missing	missing — Class factory versioning. Not needed in Rust.
+ArchiveOut(ChArchiveOut& archive_out)	48	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.
+ArchiveIn(ChArchiveIn& archive_in)	51	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.
+CH_CLASS_VERSION(ChLinkLockScrew, 0)	54	missing — n/a: header class version macro of the C++ class factory	missing — n/a: header class version macro of the C++ class factory	missing — n/a: header class version macro of the C++ class factory

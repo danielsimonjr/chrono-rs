@@ -187,6 +187,7 @@ core-gravity-update.csv	core-gravity-update		core-gravity-update.csv
 core-inactive-load.csv	core-inactive-load		cpp.csv
 core-sleeping-order.csv	core-sleeping-order		core-sleeping-order.csv
 core-nsc-restitution.csv	core-nsc-restitution		core-nsc-restitution.csv
+core-feeder.csv	core-feeder		core-feeder.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
 core-collision-switch.csv	core-collision-switch		core-collision-switch.csv
@@ -238,6 +239,10 @@ core-utils.csv	core-utils		cpp.csv
 assets-color.csv	assets-color		cpp.csv
 assets-data-shapes.csv	assets-data-shapes		cpp.csv
 assets-material.csv	assets-material		cpp.csv
+assets-point-point.csv	assets-point-point		cpp.csv
+assets-shape-geometry.txt	assets-shape-geometry		cpp.txt
+assets-visual-settings.txt	assets-visual-settings		cpp.txt
+assets-visual-model.txt	assets-visual-model		cpp.txt
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv
 core-sequence-splice.csv	core-sequence-splice		cpp.csv
@@ -301,6 +306,8 @@ euler-stiff.csv	euler-frame		euler-stiff.csv
 euler-support.csv	euler-frame		euler-support.csv
 euler-winding.csv	euler-frame		euler-winding.csv
 exchange-path-samples.csv	exchange-text		path-samples.csv
+exchange-writer-csv-delimiter.txt	exchange-text		writer-csv-delimiter.txt
+io-checkpoint-block.txt	io-checkpoint-block		cpp.txt
 exchange-povray-program.csv	exchange-povray		povray-program.csv
 exchange-povray-names-files.txt	exchange-povray-names		povray-names-files.txt
 exchange-povray-names-program.csv	exchange-povray-names		povray-names-program.csv
@@ -402,6 +409,8 @@ fea-mixed-step.csv	fea-mixed-step		fea-mixed-step.csv
 fea-mixed-surface.csv	fea-mixed-surface		fea-mixed-surface.csv
 fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv
 loads-body-jacobian.csv	loads-body-jacobian		cpp.csv
+load-step.csv	load-step		cpp.csv
+loads-body-access.csv	loads-body-access		cpp.csv
 loads-body-torque.csv	loads-body-torque		cpp.csv
 fea-node-loads.csv	fea-node-loads		fea-node-loads.csv
 fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
@@ -560,8 +569,10 @@ lidar-occlusion.csv	lidar-occlusion	?	-
 lidar-window.csv	lidar-window		lidar-window.csv
 line-bezier.csv	line-bezier		line-bezier.csv
 line-poly.csv	line-poly		line-poly.csv
+link-bushing.csv	link-bushing		cpp.csv
 link-force-prismatic.csv	link-force-prismatic		cpp.csv
 link-force.csv	link-force		cpp.csv
+link-lock.csv	link-lock		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv
 lumped-psor.csv	lumped		lumped-psor.csv
 lumped-scalar.csv	lumped		lumped-scalar.csv
@@ -765,6 +776,7 @@ pjacobi-rigid.csv	pjacobi-rigid		cpp.csv
 pjacobi-stack.csv	pjacobi-stack		cpp.csv
 pjacobi.csv	pjacobi		cpp.csv
 planar-hull.csv	core-planar		planar-hull.csv
+planar-hull-methods.csv	core-planar		planar-hull-methods.csv
 precice-adapter.csv	precice-adapter		precice-adapter.csv
 precice-output.csv	precice-output		precice-output.csv
 precice-mbs.csv	precice-mbs		precice-mbs.csv
