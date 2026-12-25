@@ -36949,6 +36949,30 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
         },
         tir(file) { return get(2, file); },
+        // The description of a rigid tire class constructed with use_mesh: its "Contact Mesh" names the mesh. With
+        // json(name) it feeds tireVisualization, which gives GetVisualizationWidth and the shapes of
+        // AddVisualizationAssets and RemoveVisualizationAssets.
+        meshTireJson(name) {
+            check(typeof wasm.vehicle_model_mesh_tire === "function");
+            check(typeof name === "string" && name.length > 0 && name.length <= 1024);
+            writeBytes(wasm, encoder.encode(name));
+            const n = wasm.vehicle_model_mesh_tire();
+            if (n < 0) throw new RangeError(`no contact mesh: ${name}`);
+            return pathString(wasm, n);
+        },
+        // GenerateCharacteristicPlots(directory) of a tire class with the part name partName: { path, script }, the
+        // Gnuplot file to write. The compiled TMeasy script is empty and the compiled TMsimple script has open
+        // quotes; compiledQuirks returns those.
+        tirePlots(name, directory, partName, { compiledQuirks = false } = {}) {
+            check(typeof wasm.vehicle_model_tire_plots === "function" && typeof compiledQuirks === "boolean");
+            const fields = [name, directory, partName];
+            check(fields.every(t => typeof t === "string" && !t.includes("\0") && t.length <= 1024) && name.length > 0);
+            writeBytes(wasm, encoder.encode(fields.join("\0")));
+            const n = wasm.vehicle_model_tire_plots(compiledQuirks);
+            if (n < 0) throw new RangeError(`no tire plots: ${name}`);
+            const [path, script] = pathString(wasm, n).split("\0");
+            return { path, script };
+        },
         // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
         // pressure in Pa, and the description with that file.
         fedaPac02File(pressure) {

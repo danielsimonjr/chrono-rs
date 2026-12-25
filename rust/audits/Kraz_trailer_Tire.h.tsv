@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 Kraz_trailer_Tire(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
 ~Kraz_trailer_Tire()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
-GetVisualizationWidth()	39	missing	missing	missing — Visualization, plotting and logging are not ported.
+GetVisualizationWidth()	39	rust/src/vehicle_models/tire_output.rs tire_visual	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The width of the class description, compared with the compiled class.
 SetTMeasyParams()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
 GetTireMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
 GetTireInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	45	missing	missing	missing — Visualization, plotting and logging are not ported.
-RemoveVisualizationAssets()	46	missing	missing	missing — Visualization, plotting and logging are not ported.
-GenerateCharacteristicPlots(const std::string& dirname)	48	missing	missing	missing — Visualization, plotting and logging are not ported.
+AddVisualizationAssets(VisualizationType vis)	45	rust/src/wheel/visual.rs SpindleVisual::add_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — Every shape of the four visualization types on both sides at two wheel offsets, compared with the compiled class.
+RemoveVisualizationAssets()	46	rust/src/wheel/visual.rs SpindleVisual::remove_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The shape count after the removal, compared with the compiled class.
+GenerateCharacteristicPlots(const std::string& dirname)	48	rust/src/vehicle_models/tire_output.rs tire_plots	createVehicleModels tirePlots	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The file name and the script, compared with the file that the compiled class writes.

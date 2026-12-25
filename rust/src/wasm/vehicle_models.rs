@@ -167,6 +167,35 @@ fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String
     )
 }
 
+/// [crate::vehicle_models::tire_output::tire_plots] of the class, directory and
+/// part name in INPUT, separated by NUL. Replaces INPUT with the file name, a
+/// NUL and the script and returns the length in bytes, or -1 for a class
+/// without plots, a name that is too long or another number of fields.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
+    output(INPUT.with_borrow(|bytes| {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+        let (class, dirname, name) = (fields.next()?, fields.next()?, fields.next()?);
+        if fields.next().is_some() {
+            return None;
+        }
+        let plots =
+            crate::vehicle_models::tire_output::tire_plots(class, dirname, name, compiled_quirks)?;
+        Some(format!("{}\0{}", plots.path, plots.script))
+    }))
+}
+
+/// The description of the tire class named in INPUT with the contact mesh of
+/// `use_mesh`, see [crate::vehicle_models::tire_output::tire_visual]: a JSON
+/// `RigidTire` with "Contact Mesh". Replaces INPUT and returns the length in
+/// bytes, or -1 for a class without a contact mesh.
+#[no_mangle]
+pub extern "C" fn vehicle_model_mesh_tire() -> i32 {
+    output(INPUT.with_borrow(|bytes| {
+        crate::vehicle_models::tire_output::mesh_tire_json(std::str::from_utf8(bytes).ok()?)
+    }))
+}
+
 /// [crate::vehicle_models::feda::pac02_file]: the index (0 to 3) of the TIR
 /// file that `FEDA_Pac02Tire` loads at the inflation `pressure` in Pa, or -1
 /// for a pressure that is not finite.

@@ -75,9 +75,10 @@
 //! the documented value and [compiled_json] gives the compiled one.
 //!
 //! The descriptions leave out what the C++ classes also hold: the chassis
-//! contact shapes and their material, the `use_mesh` option of the rigid tires,
-//! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
-//! and the visualization meshes. The roll stabilizer that
+//! contact shapes and their material, the collision cylinder that `HMMWV_Wheel`
+//! adds to the spindle for the rim, and the visualization meshes and the
+//! `use_mesh` option of the tires, except for the tires of the Duro, Kraz, MTV,
+//! Unimog, UAZBUS and mrole ([tire_output]). The roll stabilizer that
 //! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
 //! rods, 90 kg) has no key. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs
 //! are not in the table: no reader takes a rear chassis on a torsion connector
@@ -109,7 +110,7 @@ pub mod trucks;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 26] = [
+const TABLES: [&str; 27] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -136,6 +137,7 @@ const TABLES: [&str; 26] = [
     include_str!("vehicle_models/jeep.tsv"),
     include_str!("vehicle_models/gclass.tsv"),
     include_str!("vehicle_models/citybus.tsv"),
+    include_str!("vehicle_models/trucks-visual.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -179,6 +181,7 @@ const TIR: [(&str, &str); 9] = [
 ];
 
 pub mod feda;
+pub mod tire_output;
 pub mod wrapper;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

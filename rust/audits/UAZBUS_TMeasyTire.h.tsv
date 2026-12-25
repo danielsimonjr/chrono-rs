@@ -1,19 +1,19 @@
 name	line	rust	js	evidence
 UAZBUS_TMeasyTireFront(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
 ~UAZBUS_TMeasyTireFront()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetVisualizationWidth()	40	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	40	rust/src/vehicle_models/tire_output.rs tire_visual	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The width of the class description, compared with the compiled class.
 SetTMeasyParams()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
 GetTireMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
 GetTireInertia()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	46	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	47	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-GenerateCharacteristicPlots(const std::string& dirname)	49	missing — output only	missing	missing — Diagnostic output of the C++ class; the port writes no plots or logs.
+AddVisualizationAssets(VisualizationType vis)	46	rust/src/wheel/visual.rs SpindleVisual::add_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — Every shape of the four visualization types on both sides at two wheel offsets, compared with the compiled class.
+RemoveVisualizationAssets()	47	rust/src/wheel/visual.rs SpindleVisual::remove_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The shape count after the removal, compared with the compiled class.
+GenerateCharacteristicPlots(const std::string& dirname)	49	rust/src/vehicle_models/tire_output.rs tire_plots	createVehicleModels tirePlots	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The file name and the script, compared with the file that the compiled class writes.
 UAZBUS_TMeasyTireRear(const std::string& name)	64	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
 ~UAZBUS_TMeasyTireRear()	65	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetVisualizationWidth()	67	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	67	rust/src/vehicle_models/tire_output.rs tire_visual	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The width of the class description, compared with the compiled class.
 SetTMeasyParams()	69	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
 GetTireMass()	70	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
 GetTireInertia()	71	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	73	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	74	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-GenerateCharacteristicPlots(const std::string& dirname)	76	missing — output only	missing	missing — Diagnostic output of the C++ class; the port writes no plots or logs.
+AddVisualizationAssets(VisualizationType vis)	73	rust/src/wheel/visual.rs SpindleVisual::add_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — Every shape of the four visualization types on both sides at two wheel offsets, compared with the compiled class.
+RemoveVisualizationAssets()	74	rust/src/wheel/visual.rs SpindleVisual::remove_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The shape count after the removal, compared with the compiled class.
+GenerateCharacteristicPlots(const std::string& dirname)	76	rust/src/vehicle_models/tire_output.rs tire_plots	createVehicleModels tirePlots	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The file name and the script, compared with the file that the compiled class writes.

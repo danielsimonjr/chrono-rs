@@ -1157,6 +1157,8 @@ models-cars2-driveline.csv	models-cars2		cars2-driveline.csv
 models-cars2-vehicle.csv	models-cars2		cars2-vehicle.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
+models-tire-output.csv	models-tire-output		visual.csv
+models-tire-plots.txt	models-tire-output		plots.txt
 models-trucks-configs.csv	models-trucks		configs.csv
 models-trucks-defaults.csv	models-trucks		defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv
