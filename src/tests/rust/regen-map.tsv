@@ -425,6 +425,10 @@ fea-beam-queries.csv	fea-beam-queries		cpp.csv
 fea-element-queries.csv	fea-element-queries		cpp.csv
 fea-kirchhoff.csv	fea-kirchhoff		cpp.csv
 fea-shell-bst.csv	fea-shell-bst		cpp.csv
+fea-continuum-0.json	fea-continuum		fea-continuum-0.json
+fea-continuum-1.json	fea-continuum		fea-continuum-1.json
+fea-continuum-2.json	fea-continuum		fea-continuum-2.json
+fea-continuum-3.json	fea-continuum		fea-continuum-3.json
 fea-continuum.csv	fea-continuum		cpp.csv
 fea-ffrf-body-history.txt	fea-ffrf-body		fea-ffrf-body-history.txt
 fea-ffrf-body-rot.json	fea-ffrf-body		fea-ffrf-body-rot.json
