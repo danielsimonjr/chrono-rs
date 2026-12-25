@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-SurfaceBuilder	37	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
-AddSolidFace()	40	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
-AddTetrahedron()	43	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
-Build()	52	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
-Face	96	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
-num_nodes	98	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
-center	99	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
+SurfaceBuilder	37	rust/src/ffrf/surface.rs SurfaceBuilder	ffrfSurface	rust/tests/fea_ffrf_surface.rs and rust/tests/fea_ffrf_surface.mjs replay ten compiled builders of fea-ffrf-surface.csv: triangles exact
+AddSolidFace()	40	rust/src/ffrf/surface.rs SurfaceBuilder::add_solid_face; false and no change for a node count other than 3 or 4 or a non-finite center	ffrfSurface	rust/tests/fea_ffrf_surface.rs and rust/tests/fea_ffrf_surface.mjs replay four compiled face sets (hexahedra in both turns, faces shared by two and three elements, empty)
+AddTetrahedron()	43	rust/src/ffrf/surface.rs SurfaceBuilder::add_tetrahedron; false and no change for a node outside the table	ffrfSurface	rust/tests/fea_ffrf_surface.rs and rust/tests/fea_ffrf_surface.mjs replay six compiled tetrahedron sets (both node orders, shared faces, a cube of five, a repeated element, empty)
+Build()	52	rust/src/ffrf/surface.rs SurfaceBuilder::build; None for a node outside the table	ffrfSurface	rust/tests/fea_ffrf_surface.rs and rust/tests/fea_ffrf_surface.mjs compare every triangle of the ten compiled builders exactly
+Face	96	rust/src/ffrf/surface.rs Face, read with SurfaceBuilder::faces	ffrfSurface	rust/tests/fea_ffrf_surface.rs reads the faces of each replayed builder
+num_nodes	98	rust/src/ffrf/surface.rs Face::num_nodes	ffrfSurface	rust/tests/fea_ffrf_surface.rs checks num_nodes of every replayed face; rust/tests/fea_ffrf_surface.mjs passes numNodes of each compiled face
+center	99	rust/src/ffrf/surface.rs Face::center	ffrfSurface	rust/tests/fea_ffrf_surface.rs checks center of every replayed face; rust/tests/fea_ffrf_surface.mjs passes the compiled element centers

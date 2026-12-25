@@ -2,6 +2,13 @@
 //! ChFfrfBody::Evaluate and ChFfrfRotation.h (Project Chrono, BSD-3-Clause).
 //! All matrices are row-major. The offline reduction and time integrator
 //! are separate from this instantaneous mass, force and constraint map.
+pub mod body;
+pub mod component;
+pub mod dtoa;
+pub mod nastran;
+pub mod reduction;
+pub mod surface;
+
 use crate::dense::dot;
 use crate::{
     dense,
@@ -39,6 +46,10 @@ pub struct Evaluation {
     pub constraint: [f64; 6],
     pub constraint_rate: [f64; 6],
     pub jacobian: Vec<f64>,
+    /// `B`: the (6 + n) square map from solver speeds to `z`, row-major, and `z` = B speed (frame-basis translation
+    /// and angular velocity, then the elastic rates).
+    pub map: Vec<f64>,
+    pub z: Vec<f64>,
 }
 
 fn vec3(x: &[f64]) -> Vec3 {
@@ -105,6 +116,23 @@ pub fn measured_limit(measured: f64, limit: f64) -> String {
         crate::cxx_text::scientific_point(measured, 6),
         crate::cxx_text::scientific_point(limit, 6)
     )
+}
+
+/// `ffrf_tolerances::ScaleOperator`: each entry `(row, column, value)` of a sparse operator times
+/// `inverse_scale[row] * inverse_scale[column]` (that product first, as compiled), in place. The reduction uses it
+/// to compare rotational and translational rows in one unit (rotations divided by a reference length). `false` and no
+/// change when an index lies outside `inverse_scale`.
+pub fn scale_operator(entries: &mut [(usize, usize, f64)], inverse_scale: &[f64]) -> bool {
+    if entries
+        .iter()
+        .any(|&(r, c, _)| r >= inverse_scale.len() || c >= inverse_scale.len())
+    {
+        return false;
+    }
+    for (r, c, v) in entries.iter_mut() {
+        *v *= inverse_scale[*r] * inverse_scale[*c];
+    }
+    true
 }
 
 impl Model<'_> {
@@ -433,6 +461,8 @@ impl Model<'_> {
             constraint,
             constraint_rate,
             jacobian,
+            map: b,
+            z,
         })
     }
 }

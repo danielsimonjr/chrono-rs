@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChFfrfHistoryWriter	45	missing — no history file of the floating-frame component; rust/src/ffrf.rs returns each evaluation to the caller	missing — not ported	missing — not ported
-ChFfrfHistoryWriter()	48	missing — not ported	missing — not ported	missing — not ported
-Write()	51	missing — not ported	missing — not ported	missing — not ported
-Close()	55	missing — not ported	missing — not ported	missing — not ported
+ChFfrfHistoryWriter	45	rust/src/ffrf/body.rs HistoryWriter (the history as text: no file system in WebAssembly)	createFfrfBody().historyWriter	rust/tests/fea_ffrf_body.rs and rust/tests/fea_ffrf_body.mjs compare the HistoryWriter text with the compiled history file
+ChFfrfHistoryWriter()	48	rust/src/ffrf/body.rs HistoryWriter::new (the header row)	createFfrfBody().historyWriter	rust/tests/fea_ffrf_body.rs and rust/tests/fea_ffrf_body.mjs compare the header of HistoryWriter::new
+Write()	51	rust/src/ffrf/body.rs HistoryWriter::write	createFfrfBody().historyWriter().write	rust/tests/fea_ffrf_body.rs and rust/tests/fea_ffrf_body.mjs compare three rows of write with the compiled ones
+Close()	55	rust/src/ffrf/body.rs HistoryWriter::close (returns the text)	createFfrfBody().historyWriter().close	rust/tests/fea_ffrf_body.rs and rust/tests/fea_ffrf_body.mjs compare the text of close
