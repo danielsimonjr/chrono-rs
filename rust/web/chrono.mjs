@@ -11441,6 +11441,23 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         }
         axle.uprights = data.slice(8, 10);
         axle.shocks = data.slice(10, 12);
+        // A pair of optional IDs: -1 is null.
+        const optional = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
+        // The tail of the strut, multi-link and single wishbone layouts: for each side the bushing of the arm pivot,
+        // then the tie rod body, its universal and spherical joints and its spherical and universal bushings.
+        const armAndTierods = (k, armKey) => {
+            const [left, right] = [data.slice(k, k + 6), data.slice(k + 6, k + 12)];
+            const id = v => v < 0 ? null : v;
+            const link = v => ({ body: v[1], universal: id(v[2]), ball: id(v[3]), bushings: v[4] < 0 ? null : v.slice(4, 6) });
+            return { [armKey]: [id(left[0]), id(right[0])], links: left[1] < 0 ? null : [link(left), link(right)] };
+        };
+        if (data.length === 41) {
+            // MacPherson strut: a pivot that is a bushing and a tie rod that is a body have null joint IDs.
+            return { ...axle, springs: data.slice(12, 14), hinges: optional(14), tierods: optional(16),
+                lower: data.slice(18, 20), struts: data.slice(20, 22), balls: data.slice(22, 24),
+                cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[28],
+                ...armAndTierods(29, "bushings") };
+        }
         if (data.length === 21) {
             return { ...axle, arms: data.slice(12, 14), hinges: data.slice(14, 16),
                 kingpins: data.slice(16, 18), tierods: data.slice(18, 20), track: data[20] };
@@ -11448,26 +11465,25 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (data.length === 23) {
             return { ...axle, rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
         }
-        if (data.length === 30 || data.length === 35) {
-            axle.springs = data.slice(12, 14);
-            axle.hinges = data.slice(14, 16);
-            axle.tierods = data.slice(16, 18);
-            if (data.length === 30) {
-                return { ...axle, lower: data.slice(18, 20), struts: data.slice(20, 22), balls: data.slice(22, 24),
-                    cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[29] };
-            }
-            return { ...axle, upper: data.slice(18, 20), lateral: data.slice(20, 22), trailing: data.slice(22, 24),
+        if (data.length === 47) {
+            // Multi-link: a tie rod that is a body has null distance constraint IDs; the arm pivot has no bushing.
+            const { links } = armAndTierods(35, "bushings");
+            return { ...axle, springs: data.slice(12, 14), hinges: data.slice(14, 16), tierods: optional(16),
+                upper: data.slice(18, 20), lateral: data.slice(20, 22), trailing: data.slice(22, 24),
                 balls: [data.slice(24, 27), data.slice(27, 30)],
-                universals: [data.slice(30, 32), data.slice(32, 34)], track: data[34] };
+                universals: [data.slice(30, 32), data.slice(32, 34)], track: data[34], links };
         }
-        const optionalPair = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
-        const link = i => ({ body: data[i], universal: data[i + 1], ball: data[i + 2] });
+        const optionalPair = optional;
+        // A tie rod body: its universal and spherical joints, null where both are bushings (then `bushings` holds the
+        // spherical and universal bushing IDs).
+        const link = (i, k) => ({ body: data[i], universal: data[i + 1] < 0 ? null : data[i + 1],
+            ball: data[i + 2] < 0 ? null : data[i + 2], bushings: data[k] < 0 ? null : data.slice(k, k + 2) });
         return { ...axle, upper: data.slice(12, 14), lower: data.slice(14, 16),
             springs: data.slice(16, 18), tierods: optionalPair(18),
             hinges: [optionalPair(20), optionalPair(22)],
             balls: [data.slice(24, 26), data.slice(26, 28)], track: data[28],
             bushings: [optionalPair(29), optionalPair(31)],
-            links: data[33] < 0 ? null : [link(33), link(36)] };
+            links: data[33] < 0 ? null : [link(33, 39), link(36, 41)] };
     }
     function powerHandles([motor, block, input, engine, converter, transmission, clutch, coupling]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
@@ -11675,13 +11691,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     function installHmmwv(options, full) {
         const install = full ? wasm.hmmwv_full_add : wasm.hmmwv_reduced_add;
         const size = install(...vehicleMotion(options, full ? 0.466 : 0.44, true));
-        check(size === (full ? 114 : 79));
+        check(size === (full ? 122 : 79));
         const data = Array.from(geometryResult(wasm, size));
         const chassis = data[0];
         const start = full ? 7 : 4;
         const ids = data.slice(1, start);
         const steering = full ? { pitman: pitmanHandles(ids) } : { rack: rackHandles(ids) };
-        const width = full ? 39 : 23;
+        const width = full ? 43 : 23;
         const front = axleHandles(data.slice(start, start + width));
         const rear = axleHandles(data.slice(start + width, start + 2 * width));
         counts.bodies += (full ? 19 : 10) + (front.links?.length ?? 0) + (rear.links?.length ?? 0);
@@ -11712,9 +11728,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             three: [wasm.three_axle_add, 29, false],
             semi: [wasm.semi_axle_add, 19, false],
             reduced: [lockHubs ? wasm.reduced_axle_add_with_hubs : wasm.reduced_axle_add, 23, true],
-            double: [wasm.double_axle_add, 39, true],
-            strut: [wasm.strut_axle_add, 30, true],
-            multi: [wasm.multi_axle_add, 35, true],
+            double: [wasm.double_axle_add, 43, true],
+            strut: [wasm.strut_axle_add, 41, true],
+            multi: [wasm.multi_axle_add, 47, true],
             single: [wasm.single_axle_add, 21, true],
         }[kind];
         // A browser may still have the previous binary cached. Check for

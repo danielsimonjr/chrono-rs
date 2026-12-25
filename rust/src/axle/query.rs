@@ -495,12 +495,18 @@ impl Axle {
                 out.extend(a.uprights);
                 out.extend(a.lower);
                 out.extend(a.struts);
+                if let Some(links) = a.links {
+                    out.extend(links.map(|l| l.body));
+                }
             }
             Self::Multi(a) => {
                 out.extend(a.uprights);
                 out.extend(a.upper);
                 out.extend(a.lateral);
                 out.extend(a.trailing);
+                if let Some(links) = a.links {
+                    out.extend(links.map(|l| l.body));
+                }
             }
             Self::Three(a) => {
                 out.extend(a.arms);

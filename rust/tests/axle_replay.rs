@@ -30,7 +30,7 @@ const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 /// Data files with text replacements, named as in the VARIANT table of axle-assembly.sh: (name, source, pairs of old and
 /// new text). Each pair replaces every occurrence of its old text, in order.
 #[allow(clippy::type_complexity)]
-const VARIANTS: [(&str, &str, &[(&str, &str)]); 5] = [
+const VARIANTS: [(&str, &str, &[(&str, &str)]); 10] = [
     (
         "arm-level",
         "gator/json/Gator_SingleWishboneFront.json",
@@ -74,6 +74,31 @@ const VARIANTS: [(&str, &str, &[(&str, &str)]); 5] = [
                 "\"Damping Coefficient\":      1500.000",
             ),
         ],
+    ),
+    (
+        "tierod-bushing",
+        "hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json",
+        &[("\"Inertia\": [ 0.05, 0.05, 0.5 ],", "\"Inertia\": [ 0.05, 0.05, 0.5 ], \"Bushing Data\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } },")],
+    ),
+    (
+        "multilink-tierod-body",
+        "generic/suspension/MultiLink.json",
+        &[("\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]", "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]"), ("\"Location Chassis\":             [-0.257, 0.320, -0.116],", "\"Mass\": 2.2, \"Radius\": 0.014, \"Inertia\": [0.035, 0.035, 0.0018], \"Location Chassis\": [-0.257, 0.320, -0.116],")],
+    ),
+    (
+        "multilink-bushings",
+        "generic/suspension/MultiLink.json",
+        &[("\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]", "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]"), ("\"Location Chassis\":             [-0.257, 0.320, -0.116],", "\"Mass\": 2.2, \"Radius\": 0.014, \"Inertia\": [0.035, 0.035, 0.0018], \"Bushing Data\": { \"Stiffness Linear\": 6e7, \"Damping Linear\": 3e4, \"Stiffness Rotational\": 9e4, \"Damping Rotational\": 450, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 600, \"Damping Rotational\": 35 } }, \"Location Chassis\": [-0.257, 0.320, -0.116],")],
+    ),
+    (
+        "strut-tierod-body",
+        "generic/suspension/MacPhersonStrut.json",
+        &[("\"Location Chassis\":         [-0.300, 0.520, -0.059],", "\"Mass\": 2.5, \"Radius\": 0.015, \"Inertia\": [0.04, 0.04, 0.002], \"Location Chassis\": [-0.300, 0.520, -0.059],")],
+    ),
+    (
+        "strut-bushings",
+        "generic/suspension/MacPhersonStrut.json",
+        &[("\"Location Chassis\":         [-0.300, 0.520, -0.059],", "\"Mass\": 2.5, \"Radius\": 0.015, \"Inertia\": [0.04, 0.04, 0.002], \"Bushing Data\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } }, \"Location Chassis\": [-0.300, 0.520, -0.059],"), ("\"Location Chassis Front\":   [0.220, 0.520, -0.156],", "\"Bushing Data\": { \"Stiffness Linear\": 7e7, \"Damping Linear\": 3.5e4, \"Stiffness Rotational\": 1e5, \"Damping Rotational\": 500, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 900, \"Damping Rotational\": 45 } }, \"Location Chassis Front\": [0.220, 0.520, -0.156],")],
     ),
     (
         "vehicle-frame",
@@ -812,7 +837,11 @@ fn double_suspensions_match_chrono_vehicle() {
     replay("double", include_str!("axle-double.csv"), &DOUBLE);
 }
 
-const STRUT: [&str; 1] = ["generic/suspension/MacPhersonStrut.json"];
+const STRUT: [&str; 3] = [
+    "generic/suspension/MacPhersonStrut.json",
+    "variant:strut-tierod-body",
+    "variant:strut-bushings",
+];
 
 #[test]
 fn strut_suspensions_match_chrono_vehicle() {
@@ -953,10 +982,12 @@ fn single_wishbone_arm_frame_of_chrono_is_not_a_rotation() {
     );
 }
 
-const MULTILINK: [&str; 3] = [
+const MULTILINK: [&str; 5] = [
     "generic/suspension/MultiLink.json",
     "audi/json/audi_MultiLink.json",
     "variant:univ-unit",
+    "variant:multilink-tierod-body",
+    "variant:multilink-bushings",
 ];
 
 #[test]
@@ -965,7 +996,7 @@ fn multilink_matches_chrono_vehicle() {
         "multilink",
         include_str!("axle-multilink.csv"),
         &MULTILINK,
-        &[2],
+        &[2, 3, 4],
     );
 }
 
@@ -1090,9 +1121,10 @@ fn hmmwv_front_with_antiroll_bar_passes_a_dead_centre_of_the_droplink() {
     assert!(alignment[..33].iter().all(|&c| c > alignment[33]));
 }
 
-const UNSOLVED: [&str; 2] = [
+const UNSOLVED: [&str; 3] = [
     "hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json",
     "VW_microbus/json/van_SemiTrailingArm.json",
+    "variant:tierod-bushing",
 ];
 
 /// Chrono integrates the bushings of a ChJoint implicitly: ChLoadBodyBodyBushing* are stiff loads, so the linearized implicit
@@ -1105,7 +1137,7 @@ fn bushed_wishbone_follows_chrono() {
         "unsolved",
         include_str!("axle-unsolved.csv"),
         &UNSOLVED,
-        &[0],
+        &[0, 2],
     );
 }
 

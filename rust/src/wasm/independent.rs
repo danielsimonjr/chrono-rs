@@ -6,7 +6,7 @@ use super::{
     WORLD,
 };
 use crate::{
-    axle::{MultiLinkAxle, MultiLinkSpec, SingleAxle, SingleSpec, StrutAxle, StrutSpec},
+    axle::{MultiLinkAxle, MultiLinkSpec, SingleAxle, SingleSpec, StrutAxle, StrutSpec, Tierod},
     coupled::Couplings,
     math::Vec3,
     physics::System,
@@ -59,7 +59,7 @@ pub extern "C" fn strut_axle_add(
     steering: i32,
 ) -> usize {
     install(
-        30,
+        41,
         steering,
         StrutSpec::from_json,
         |spec, world, train, couplings, rack| {
@@ -119,7 +119,7 @@ pub extern "C" fn multi_axle_add(
     steering: i32,
 ) -> usize {
     install(
-        35,
+        47,
         steering,
         MultiLinkSpec::from_json,
         |spec, world, train, couplings, rack| {
@@ -143,8 +143,8 @@ fn write_pairs(data: &mut Vec<f64>, pairs: impl IntoIterator<Item = [usize; 2]>)
     }
 }
 
-/// Left/right pairs, one reserved value and track. The reserved slot
-/// distinguishes this record from the 29-value three-link layout.
+/// Left/right pairs with the arm revolutes and tie rod distance constraints optional (-1), track width, then the arm
+/// bushing and tie rod tail of [`write_arm_and_tierods`] (41 values).
 pub(super) fn write_strut(data: &mut Vec<f64>, axle: StrutAxle) {
     write_pairs(
         data,
@@ -156,8 +156,13 @@ pub(super) fn write_strut(data: &mut Vec<f64>, axle: StrutAxle) {
             axle.uprights,
             axle.shocks,
             axle.springs,
-            axle.hinges,
-            axle.tierods,
+        ],
+    );
+    data.extend(axle.hinges.map(optional));
+    data.extend(axle.tierods.map(optional));
+    write_pairs(
+        data,
+        [
             axle.lower,
             axle.struts,
             axle.balls,
@@ -165,11 +170,32 @@ pub(super) fn write_strut(data: &mut Vec<f64>, axle: StrutAxle) {
             axle.universals,
         ],
     );
-    data.extend([0., axle.track]);
+    data.push(axle.track);
+    write_arm_and_tierods(data, axle.bushings, axle.links);
 }
 
-/// Left/right pairs, followed by left then right ball joint triples and
-/// left then right universal joint pairs. Track width is last.
+/// An optional ID, -1 for None.
+fn optional(id: Option<usize>) -> f64 {
+    id.map_or(-1., |id| id as f64)
+}
+
+/// The tail of the layouts of the MacPherson strut, multi-link and single wishbone: for the left then the right side,
+/// the bushing of the arm pivot, then the tie rod body, its universal and spherical joints and its spherical and
+/// universal bushings (12 values, -1 for an absent item).
+fn write_arm_and_tierods(data: &mut Vec<f64>, arm: [Option<usize>; 2], links: Option<[Tierod; 2]>) {
+    for side in 0..2 {
+        data.push(optional(arm[side]));
+        let link = links.map(|l| l[side]);
+        data.push(optional(link.map(|l| l.body)));
+        data.extend([link.and_then(|l| l.universal), link.and_then(|l| l.ball)].map(optional));
+        let pair = link.and_then(|l| l.bushings);
+        data.extend(pair.map_or([-1.; 2], |ids| ids.map(|id| id as f64)));
+    }
+}
+
+/// Left/right pairs with the tie rod distance constraints optional (-1), left then right ball joint triples, left then
+/// right universal joint pairs, track width, then the tie rod tail of [`write_arm_and_tierods`] with no arm bushing
+/// (47 values).
 pub(super) fn write_multi(data: &mut Vec<f64>, axle: MultiLinkAxle) {
     write_pairs(
         data,
@@ -182,17 +208,16 @@ pub(super) fn write_multi(data: &mut Vec<f64>, axle: MultiLinkAxle) {
             axle.shocks,
             axle.springs,
             axle.hinges,
-            axle.tierods,
-            axle.upper,
-            axle.lateral,
-            axle.trailing,
         ],
     );
+    data.extend(axle.tierods.map(optional));
+    write_pairs(data, [axle.upper, axle.lateral, axle.trailing]);
     for row in axle.balls {
         data.extend(row.map(|id| id as f64));
     }
     write_pairs(data, axle.universals);
     data.push(axle.track);
+    write_arm_and_tierods(data, [None; 2], axle.links);
 }
 
 /// Left/right component IDs followed by track width in metres.

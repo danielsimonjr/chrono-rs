@@ -33,13 +33,13 @@ const families = {
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json", "hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneRear.json", "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json", "variant:wishbone-products", "variant:vehicle-frame"],
-    strut: ["generic/suspension/MacPhersonStrut.json"],
+    strut: ["generic/suspension/MacPhersonStrut.json", "variant:strut-tierod-body", "variant:strut-bushings"],
     // A null entry is a data file of the table that only the native replay checks (axle_replay.rs explains why).
     single: [null, "variant:arm-level"],
-    multilink: [null, null, "variant:univ-unit"],
+    multilink: [null, null, "variant:univ-unit", "variant:multilink-tierod-body", "variant:multilink-bushings"],
     three: ["generic/suspension/ThreeLinkIRS.json", "hmmwv/suspension/HMMWV_ThreeLinkIRS.json", "Polaris/Polaris_Rear_TrailingArm.json"],
     semi: ["generic/suspension/SemiTrailingArm.json", "variant:semi-bushing"],
-    unsolved: ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", null],
+    unsolved: ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", null, "variant:tierod-bushing"],
     arb: [
         "generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json",
@@ -58,6 +58,12 @@ const variants = {
     "semi-bushing": ["generic/suspension/SemiTrailingArm.json", '"Location Spindle":         [0.0, 0.9, 0.0]',
         '"Location Spindle": [0.0, 0.9, 0.0], "Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 800, "Damping Rotational": 40 } }',
         '"Damping Coefficient":      20000.000', '"Damping Coefficient":      1500.000'],
+    "tierod-bushing": ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", '"Inertia": [ 0.05, 0.05, 0.5 ],',
+        '"Inertia": [ 0.05, 0.05, 0.5 ], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } },'],
+    "strut-tierod-body": ["generic/suspension/MacPhersonStrut.json", '"Location Chassis":         [-0.300, 0.520, -0.059],', '"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.04, 0.002], "Location Chassis": [-0.300, 0.520, -0.059],'],
+    "multilink-tierod-body": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]', '"Location Chassis":             [-0.257, 0.320, -0.116],', '"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.035, 0.0018], "Location Chassis": [-0.257, 0.320, -0.116],'],
+    "multilink-bushings": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]', '"Location Chassis":             [-0.257, 0.320, -0.116],', '"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.035, 0.0018], "Bushing Data": { "Stiffness Linear": 6e7, "Damping Linear": 3e4, "Stiffness Rotational": 9e4, "Damping Rotational": 450, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 600, "Damping Rotational": 35 } }, "Location Chassis": [-0.257, 0.320, -0.116],'],
+    "strut-bushings": ["generic/suspension/MacPhersonStrut.json", '"Location Chassis":         [-0.300, 0.520, -0.059],', '"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.04, 0.002], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Location Chassis": [-0.300, 0.520, -0.059],', '"Location Chassis Front":   [0.220, 0.520, -0.156],', '"Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Location Chassis Front": [0.220, 0.520, -0.156],'],
     "vehicle-frame": ["hmmwv/suspension/HMMWV_DoubleWishboneFront.json", '"Vehicle-Frame Inertia": false', '"Vehicle-Frame Inertia": true'],
 };
 const tables = {

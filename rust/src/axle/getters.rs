@@ -218,7 +218,7 @@ fn double(s: &DoubleSpec) -> Table {
     t.tierod(s.tierod_body.as_ref());
     t.bushing("getUCABushingData", s.upper.bushing);
     t.bushing("getLCABushingData", s.lower.bushing);
-    t.bushing("getTierodBushingData", None);
+    t.bushing("getTierodBushingData", s.tierod_bushing);
     t
 }
 
@@ -398,9 +398,9 @@ impl SuspensionSpec {
                     Some(s.lower.radius),
                 ));
                 t.parts.push(upright("Upright", &s.upright));
-                t.tierod(None);
+                t.tierod(s.tierod_body.as_ref());
                 t.bushing("getLCABushingData", s.lower.bushing);
-                t.bushing("getTierodBushingData", None);
+                t.bushing("getTierodBushingData", s.tierod_bushing);
                 t
             }
             SuspensionSpec::Multi(s) => {
@@ -418,8 +418,8 @@ impl SuspensionSpec {
                 t.parts.push(link("Lateral", &s.lateral));
                 t.parts.push(link("TrailingLink", &s.trailing));
                 t.parts.push(upright("Upright", &s.upright));
-                t.tierod(None);
-                t.bushing("getTierodBushingData", None);
+                t.tierod(s.tierod_body.as_ref());
+                t.bushing("getTierodBushingData", s.tierod_bushing);
                 t
             }
             SuspensionSpec::Three(s) => {

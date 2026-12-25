@@ -42,9 +42,14 @@ fn generic_strut_and_unsupported_variants() {
             r#""Location Chassis Front":"#,
             r#""Bushing Data":{}, "Location Chassis Front":"#,
         ),
+        // A tie rod body needs a positive mass, radius and inertia, and complete bushing data.
         GENERIC.replace(
             "[-0.300, 0.520, -0.059]",
-            r#"[0,0,0],"Mass":1,"Radius":0.01,"Inertia":[1,1,1]"#,
+            r#"[0,0,0],"Mass":-1,"Radius":0.01,"Inertia":[1,1,1]"#,
+        ),
+        GENERIC.replace(
+            "[-0.300, 0.520, -0.059]",
+            r#"[0,0,0],"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{}"#,
         ),
     ] {
         assert!(StrutSpec::from_json(&invalid).is_none(), "{invalid}");
@@ -121,7 +126,7 @@ fn mirrored_joint_frames_moving_chassis_and_steering_mount() {
         near(base.point_to_world(local_a), top);
         near(base.direction_to_world(axis_a), y.cross(z));
         near(strut.direction_to_world(axis_b), y);
-        let Joint::DistanceAt { a, b, local_a, .. } = world.joints[axle.tierods[i]] else {
+        let Joint::DistanceAt { a, b, local_a, .. } = world.joints[axle.tierods[i].unwrap()] else {
             panic!()
         };
         assert_eq!((a, b), (steering, axle.uprights[i]));

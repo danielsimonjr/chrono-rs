@@ -31,12 +31,16 @@ fn principal_frame(body: &mut Body, rotation: Quat, moments: Vec3, products: Vec
     body.validate().ok()
 }
 
-/// A rigid tie rod from the inboard universal joint to the upright ball joint.
+/// A tie rod body (UseTierodBodies) from the inboard universal joint to the outboard ball joint. Without bushing data
+/// the two are a ChLinkUniversal and a ChLinkLockSpherical (joint IDs); with getTierodBushingData both are bushings
+/// (IDs of [System::bushing]), ball first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tierod {
     pub body: usize,
-    pub universal: usize,
-    pub ball: usize,
+    pub universal: Option<usize>,
+    pub ball: Option<usize>,
+    /// The spherical and universal bushings when the tie rod has bushing data.
+    pub bushings: Option<[usize; 2]>,
 }
 
 /// Component IDs in left, right order. Retain with the coupled checkpoint.
@@ -70,7 +74,7 @@ pub struct DoubleAxle {
 pub(super) struct ArmAssembly {
     pub(super) body: usize,
     pub(super) hinge: Option<usize>,
-    bushing: Option<usize>,
+    pub(super) bushing: Option<usize>,
     pub(super) ball: usize,
 }
 
@@ -91,18 +95,27 @@ pub(crate) fn pivot_matrix(values: [f64; 3]) -> Matrix6 {
 }
 
 impl TierodSpec {
-    fn install(
+    /// Add the tie rod body between `support` (the chassis or the steering link) and `outboard` (the upright or the
+    /// knuckle), at the inboard and outboard hardpoints `points` (suspension frame). The body has Z along the rod and
+    /// X in the plane of the rod and chassis X; the universal joint has the axes of the body at the inboard point and
+    /// the spherical joint the axes `ball_axes` at the outboard point: the chassis axes in ChDoubleWishbone.cpp:271-276,
+    /// the world axes (QUNIT) in ChMacPhersonStrut.cpp:257-262, ChMultiLink.cpp:303-308, ChSingleWishbone.cpp:198-203
+    /// and ChHendricksonPRIMAXX.cpp:317-322. With `bushing` both joints are bushings (ChJoint::CreateBushing).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn install(
         &self,
         mount: &Mount<'_>,
         trial: &mut System,
         support: usize,
-        upright: usize,
+        outboard: usize,
         points: [Vec3; 2],
+        ball_axes: Quat,
+        bushing: Option<&PivotSpec>,
     ) -> Option<Tierod> {
-        let [inboard, outboard] = points.map(|p| mount.base.point_to_world(mount.location + p));
-        // ChDoubleWishbone aligns the body's Z with the rod, then projects
-        // chassis X onto the plane normal to it for the first universal axis.
-        let direction = outboard - inboard;
+        let [inboard, outer] = points.map(|p| mount.base.point_to_world(mount.location + p));
+        // The body aligns Z with the rod, then projects chassis X onto the plane normal to it for the first universal
+        // axis.
+        let direction = outer - inboard;
         if !direction.is_finite() || direction.norm() < f64::MIN_POSITIVE {
             return None;
         }
@@ -115,19 +128,32 @@ impl TierodSpec {
         let x = y.cross(z);
         let center = (points[0] + points[1]) * 0.5;
         let mut rod = mount.component(self.mass, self.inertia, center)?;
-        rod.orientation = Quat::from_axes(x, y, z);
+        let rotation = Quat::from_axes(x, y, z);
+        rod.orientation = rotation;
         let body = trial.add_body(rod);
-        let ball = trial.joints.len();
-        // ChJoint::SPHERICAL is a ChLinkLockSpherical(upright, tierod) on the chassis axes
-        // (ChDoubleWishbone.cpp:271-272): the separation in the axes of the tie-rod marker.
-        let marker = Frame::new(outboard, mount.base.frame().rotation);
-        let spherical = Joint::lock_spherical_frame(upright, body, marker, trial.bodies())?;
-        let universal = Joint::universal(support, body, inboard, x, y, trial.bodies())?;
-        trial.joints.extend([spherical, universal]);
+        let (ball, ball_bushing) = add_vehicle_joint(
+            trial,
+            JointType::Spherical,
+            [outboard, body],
+            Frame::new(outer, ball_axes),
+            bushing,
+        )?;
+        let (universal, universal_bushing) = add_vehicle_joint(
+            trial,
+            JointType::Universal,
+            [support, body],
+            Frame::new(inboard, rotation),
+            bushing,
+        )?;
+        let bushings = match (ball_bushing, universal_bushing) {
+            (Some(a), Some(b)) => Some([a, b]),
+            _ => None,
+        };
         Some(Tierod {
             body,
+            universal,
             ball,
-            universal: ball + 1,
+            bushings,
         })
     }
 }
@@ -265,7 +291,15 @@ impl DoubleSpec {
             )?;
             let (tierod, link) = if let Some(spec) = &self.tierod_body {
                 let points = self.tierod.map(|p| mirror(p, side));
-                let link = spec.install(&mount, &mut trial, tie_mount, upright, points)?;
+                let link = spec.install(
+                    &mount,
+                    &mut trial,
+                    tie_mount,
+                    upright,
+                    points,
+                    chassis_axes,
+                    self.tierod_bushing.as_ref(),
+                )?;
                 (None, Some(link))
             } else {
                 let rod = mount.rod(&mut trial, tie_mount, upright, side, self.tierod)?;

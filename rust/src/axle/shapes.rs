@@ -514,12 +514,13 @@ impl SuspensionSpec {
                         s.strut.radius,
                     );
                     c.arm(a.lower[i], &s.lower, side);
+                    if let (Some(ids), Some(rod)) = (a.links, &s.tierod_body) {
+                        c.cylinder(ids[i].body, m(s.tierod[0]), m(s.tierod[1]), rod.radius);
+                    }
                 }
                 elements(a.springs, a.shocks, COIL);
-                links.extend(
-                    a.tierods
-                        .map(|id| VisualLink::Distance(id, LinkShape::Segment)),
-                );
+                let rods = a.tierods.into_iter().flatten();
+                links.extend(rods.map(|id| VisualLink::Distance(id, LinkShape::Segment)));
             }
             (Self::Multi(s), Axle::Multi(a)) => {
                 for (i, side) in SIDES.into_iter().enumerate() {
@@ -538,12 +539,13 @@ impl SuspensionSpec {
                     let (rod, middle) = (&s.trailing, s.spring.arm);
                     c.cylinder(a.trailing[i], m(rod.chassis), m(middle), rod.radius);
                     c.cylinder(a.trailing[i], m(middle), m(rod.upright), rod.radius);
+                    if let (Some(ids), Some(rod)) = (a.links, &s.tierod_body) {
+                        c.cylinder(ids[i].body, m(s.tierod[0]), m(s.tierod[1]), rod.radius);
+                    }
                 }
                 elements(a.springs, a.shocks, COIL);
-                links.extend(
-                    a.tierods
-                        .map(|id| VisualLink::Distance(id, LinkShape::Segment)),
-                );
+                let rods = a.tierods.into_iter().flatten();
+                links.extend(rods.map(|id| VisualLink::Distance(id, LinkShape::Segment)));
             }
             (Self::Three(s), Axle::Three(a)) => {
                 for (i, side) in SIDES.into_iter().enumerate() {

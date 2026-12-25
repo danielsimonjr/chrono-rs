@@ -85,15 +85,19 @@ wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Stif
 wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Linear": 0,	"Damping Linear": 310,
 wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Stiffness Rotational": 0,	"Stiffness Rotational": 970,
 wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Rotational": 0	"Damping Rotational": 53
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Inertia": [ 0.05, 0.05, 0.5 ],	"Inertia": [ 0.05, 0.05, 0.5 ], "Bushing Data": { "Stiffness Linear": 53000000, "Damping Linear": 27000, "Stiffness Rotational": 86000, "Damping Rotational": 430, "DOF": { "Stiffness Linear": 11000, "Damping Linear": 190, "Stiffness Rotational": 540, "Damping Rotational": 33 } },
 wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Coefficient": 19015.5692	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 19015.5692
 wishbone-reduced	hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
 wishbone-reduced	hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
 strut	generic/suspension/MacPhersonStrut.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
 strut	generic/suspension/MacPhersonStrut.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
 strut	generic/suspension/MacPhersonStrut.json	"Damping Coefficient":      22459.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 22459.000
+strut	generic/suspension/MacPhersonStrut.json	"Location Chassis Front":   [0.220, 0.520, -0.156],	"Bushing Data": { "Stiffness Linear": 71000000, "Damping Linear": 33000, "Stiffness Rotational": 120000, "Damping Rotational": 610, "DOF": { "Stiffness Linear": 19000, "Damping Linear": 270, "Stiffness Rotational": 830, "Damping Rotational": 41 } }, "Location Chassis Front": [0.220, 0.520, -0.156],
+strut	generic/suspension/MacPhersonStrut.json	"Location Chassis":         [-0.300, 0.520, -0.059],	"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.045, 0.002], "Bushing Data": { "Stiffness Linear": 53000000, "Damping Linear": 27000, "Stiffness Rotational": 86000, "Damping Rotational": 430, "DOF": { "Stiffness Linear": 11000, "Damping Linear": 190, "Stiffness Rotational": 540, "Damping Rotational": 33 } }, "Location Chassis": [-0.300, 0.520, -0.059],
 multilink	generic/suspension/MultiLink.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
 multilink	generic/suspension/MultiLink.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
 multilink	generic/suspension/MultiLink.json	"Damping Coefficient":          12000.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 12000.000
+multilink	generic/suspension/MultiLink.json	"Location Chassis":             [-0.257, 0.320, -0.116],	"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.038, 0.0018], "Bushing Data": { "Stiffness Linear": 59000000, "Damping Linear": 29000, "Stiffness Rotational": 91000, "Damping Rotational": 440, "DOF": { "Stiffness Linear": 12000, "Damping Linear": 200, "Stiffness Rotational": 580, "Damping Rotational": 36 } }, "Location Chassis": [-0.257, 0.320, -0.116],
 three-link-irs	generic/suspension/ThreeLinkIRS.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
 three-link-irs	generic/suspension/ThreeLinkIRS.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
 three-link-irs	generic/suspension/ThreeLinkIRS.json	"Damping Coefficient":      5000.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 5000.000

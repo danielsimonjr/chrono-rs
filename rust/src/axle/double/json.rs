@@ -24,6 +24,8 @@ pub struct DoubleSpec {
     pub tierod: [Vec3; 2],
     /// Omit for a massless distance constraint.
     pub tierod_body: Option<TierodSpec>,
+    /// The "Bushing Data" of a tie rod body (DoubleWishbone::getTierodBushingData): both tie rod joints are bushings.
+    pub tierod_bushing: Option<PivotSpec>,
     pub spring: Element,
     pub shock: Element,
     /// Inertia of one axle shaft in kg·m².
@@ -151,6 +153,23 @@ fn valid_tensor(moments: Vec3, products: Vec3) -> bool {
 }
 
 impl TierodSpec {
+    /// The tie rod of DoubleWishbone, MacPhersonStrut, MultiLink, SingleWishbone and HendricksonPRIMAXX::Create: a body
+    /// when the object has "Mass" (then "Inertia" and "Radius" are required), with its optional "Bushing Data", or a
+    /// distance constraint (None, None), whose bushing data the classes do not read.
+    pub(in crate::axle) fn body_from_object(
+        part: &Object,
+    ) -> Option<(Option<Self>, Option<PivotSpec>)> {
+        if !part.contains("Mass") {
+            return Some((None, None));
+        }
+        let bushing = if part.contains("Bushing Data") {
+            Some(PivotSpec::from_object(part.object("Bushing Data")?)?)
+        } else {
+            None
+        };
+        Some((Some(Self::from_object(part)?), bushing))
+    }
+
     pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
         Some(Self {
             mass: part.number("Mass")?,
@@ -167,6 +186,14 @@ impl TierodSpec {
             self.inertia.y,
             self.inertia.z,
         ])
+    }
+
+    /// A tie rod body (UseTierodBodies): a positive mass and inertia. Its radius sizes the visualization cylinder
+    /// only, and a zero radius is accepted as in C++ (BMW_E90_MacPhersonStrut has one).
+    pub(in crate::axle) fn valid_body(self) -> bool {
+        positive(&[self.mass, self.inertia.x, self.inertia.y, self.inertia.z])
+            && self.radius.is_finite()
+            && self.radius >= 0.
     }
 }
 
@@ -255,16 +282,12 @@ impl DoubleSpec {
         let spindle = part.object("Spindle")?;
         let upright = part.object("Upright")?;
         let tierod = part.object("Tierod")?;
-        if [spindle, tierod].iter().any(|p| p.contains("Bushing Data")) {
+        if spindle.contains("Bushing Data") {
             return None;
         }
-        // DoubleWishbone::Create builds tie rod bodies when "Mass" is
-        // present, and then requires "Inertia" and "Radius".
-        let tierod_body = if tierod.contains("Mass") {
-            Some(TierodSpec::from_object(tierod)?)
-        } else {
-            None
-        };
+        // DoubleWishbone::Create builds tie rod bodies when "Mass" is present, and then requires "Inertia" and
+        // "Radius"; it reads the tie rod "Bushing Data" only then.
+        let (tierod_body, tierod_bushing) = TierodSpec::body_from_object(tierod)?;
         let (upright, upright_products) = Upright::with_products(upright)?;
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
@@ -274,6 +297,7 @@ impl DoubleSpec {
             upper: ControlArm::from_object(part.object("Upper Control Arm")?)?,
             lower: ControlArm::from_object(part.object("Lower Control Arm")?)?,
             tierod_body,
+            tierod_bushing,
             tierod: [
                 tierod.vector("Location Chassis")?,
                 tierod.vector("Location Upright")?,
@@ -291,7 +315,7 @@ impl DoubleSpec {
         self.spindle.valid()
             && self.upright.valid()
             && valid_tensor(self.upright.inertia, self.upright_products)
-            && self.tierod_body.is_none_or(TierodSpec::valid)
+            && self.tierod_body.is_none_or(TierodSpec::valid_body)
             && self.upper.valid()
             && self.lower.valid()
             && self.spring.valid()

@@ -1,6 +1,10 @@
 //! Install complete HMMWVs in the coupled rigid-body and shaft system.
 use super::{
-    axle::write_reduced, coupled::COUPLINGS, double::write_double, geometry::DATA, shafts::TRAIN,
+    axle::write_reduced,
+    coupled::COUPLINGS,
+    double::{write_double, DOUBLE_SIZE},
+    geometry::DATA,
+    shafts::TRAIN,
     WORLD,
 };
 use crate::{
@@ -114,7 +118,7 @@ pub extern "C" fn hmmwv_reduced_add(
 }
 
 /// Wheel spins are ordered front left, front right, rear left, rear right.
-/// Return 114 values in DATA or zero on failure. Missing component IDs use -1.
+/// Return 122 values in DATA or zero on failure. Missing component IDs use -1.
 #[no_mangle]
 pub extern "C" fn hmmwv_full_add(
     x: f64,
@@ -135,7 +139,7 @@ pub extern "C" fn hmmwv_full_add(
         rotation: Quat::new(qw, qx, qy, qz),
     };
     install(
-        7 + 2 * 39 + SHARED,
+        7 + 2 * DOUBLE_SIZE + SHARED,
         |world, train, couplings| {
             HmmwvFull::install(world, train, couplings, frame, speed, [fl, fr, rl, rr])
         },

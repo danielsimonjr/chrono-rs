@@ -170,10 +170,8 @@ impl Axle {
                 ]);
                 out.extend(a.tierods[side].map(|id| ("Tierod distance", id)));
                 if let Some(links) = a.links {
-                    out.extend([
-                        ("Tierod spherical", links[side].ball),
-                        ("Tierod universal", links[side].universal),
-                    ]);
+                    out.extend(links[side].ball.map(|id| ("Tierod spherical", id)));
+                    out.extend(links[side].universal.map(|id| ("Tierod universal", id)));
                 }
             }
             Self::Reduced(a) => out.extend(
@@ -187,22 +185,34 @@ impl Axle {
                 .into_iter()
                 .zip(a.rods[side]),
             ),
-            Self::Strut(a) => out.extend([
-                ("LCA revolute", a.hinges[side]),
-                ("LCA spherical", a.balls[side]),
-                ("Strut universal", a.universals[side]),
-                ("Strut cylindrical", a.cylinders[side]),
-                ("Tierod distance", a.tierods[side]),
-            ]),
-            Self::Multi(a) => out.extend([
-                ("Upper arm revolute", a.hinges[side]),
-                ("Upper arm spherical", a.balls[side][0]),
-                ("Lateral-Upright spherical", a.balls[side][1]),
-                ("TL-Upright spherical", a.balls[side][2]),
-                ("Lateral-Chassis universal", a.universals[side][0]),
-                ("TL-Chassis universal", a.universals[side][1]),
-                ("Tierod distance", a.tierods[side]),
-            ]),
+            Self::Strut(a) => {
+                out.extend(a.hinges[side].map(|id| ("LCA revolute", id)));
+                out.extend([
+                    ("LCA spherical", a.balls[side]),
+                    ("Strut universal", a.universals[side]),
+                    ("Strut cylindrical", a.cylinders[side]),
+                ]);
+                out.extend(a.tierods[side].map(|id| ("Tierod distance", id)));
+                if let Some(links) = a.links {
+                    out.extend(links[side].ball.map(|id| ("Tierod spherical", id)));
+                    out.extend(links[side].universal.map(|id| ("Tierod universal", id)));
+                }
+            }
+            Self::Multi(a) => {
+                out.extend([
+                    ("Upper arm revolute", a.hinges[side]),
+                    ("Upper arm spherical", a.balls[side][0]),
+                    ("Lateral-Upright spherical", a.balls[side][1]),
+                    ("TL-Upright spherical", a.balls[side][2]),
+                    ("Lateral-Chassis universal", a.universals[side][0]),
+                    ("TL-Chassis universal", a.universals[side][1]),
+                ]);
+                out.extend(a.tierods[side].map(|id| ("Tierod distance", id)));
+                if let Some(links) = a.links {
+                    out.extend(links[side].ball.map(|id| ("Tierod spherical", id)));
+                    out.extend(links[side].universal.map(|id| ("Tierod universal", id)));
+                }
+            }
             Self::Three(a) => out.extend([
                 ("Arm spherical", a.balls[side][0]),
                 ("Upper spherical", a.balls[side][1]),

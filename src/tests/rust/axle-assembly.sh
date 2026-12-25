@@ -33,13 +33,13 @@ FILES[truck]="MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json MAN/suspension/M
 FILES[solid]="generic/suspension/SolidAxle.json"
 FILES[generic]="generic/suspension/HendricksonPRIMAXX.json"
 FILES[double]="generic/suspension/DoubleWishbone.json generic/suspension/DoubleWishboneCurve.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json hmmwv/suspension/HMMWV_DoubleWishboneRear.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json variant:wishbone-products variant:vehicle-frame"
-FILES[strut]="generic/suspension/MacPhersonStrut.json"
-FILES[multilink]="generic/suspension/MultiLink.json audi/json/audi_MultiLink.json variant:univ-unit"
+FILES[strut]="generic/suspension/MacPhersonStrut.json variant:strut-tierod-body variant:strut-bushings"
+FILES[multilink]="generic/suspension/MultiLink.json audi/json/audi_MultiLink.json variant:univ-unit variant:multilink-tierod-body variant:multilink-bushings"
 FILES[three]="generic/suspension/ThreeLinkIRS.json hmmwv/suspension/HMMWV_ThreeLinkIRS.json Polaris/Polaris_Rear_TrailingArm.json"
 FILES[semi]="generic/suspension/SemiTrailingArm.json variant:semi-bushing"
 FILES[arb]="generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json+generic/antirollbar/AntirollBarRSD.json"
 FILES[single]="gator/json/Gator_SingleWishboneFront.json variant:arm-level"
-FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_microbus/json/van_SemiTrailingArm.json"
+FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_microbus/json/van_SemiTrailingArm.json variant:tierod-bushing"
 # "variant:NAME" is a data file with one text replacement (source file | old text | new text). The Rust tests carry the same table.
 # arm-level: ChSingleWishbone builds the arm rotation from the axes v, u = v x up and w = u x v of a slanted arm, which are not unit
 #   vectors, and stores a quaternion of length below one: Chrono then holds an arm frame that is not a rotation. A horizontal arm
@@ -54,12 +54,24 @@ FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_mic
 #   that ChJoint builds a ChLoadBodyBodyBushingGeneric with a free rotational stiffness and damping about the pivot axis.
 #   Its shock damping is 1.5 kN s/m: the explicit 20 kN s/m shock of the file on the arm, which the bushing lets translate
 #   (about 3 kg), has c dt / m near 7 and makes both codes diverge within 40 steps.
+# tierod-bushing: the bushed HMMWV front double wishbone with bushing data on its tie rod bodies as well
+#   (DoubleWishbone::getTierodBushingData): both tie rod joints become bushings.
+# strut-tierod-body: the generic MacPherson strut with tie rod bodies (MacPhersonStrut::UseTierodBodies), joined by a
+#   ChLinkLockSpherical and a ChLinkUniversal. strut-bushings: the same with bushing data on the tie rod bodies and on
+#   the control arm pivot.
+# multilink-tierod-body: univ-unit with tie rod bodies (MultiLink::UseTierodBodies), joined to the upright by a
+#   ChLinkLockSpherical and to the chassis by a ChLinkUniversal. multilink-bushings: the same with bushing data on both.
 # A VARIANT is source|old|new, with more old|new pairs after it; each pair replaces every occurrence, in order.
 declare -A VARIANT
 VARIANT[arm-level]='gator/json/Gator_SingleWishboneFront.json|"Location Upright": [ 0, 0.48, -0.02 ]|"Location Upright": [ 0, 0.48, 0 ]'
 VARIANT[univ-unit]='generic/suspension/MultiLink.json|"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]|"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'
 VARIANT[wishbone-products]='hmmwv/suspension/HMMWV_DoubleWishboneFront.json|"Products of Inertia": [ 0, 0, 0 ]|"Products of Inertia": [ 0.005, -0.004, 0.003 ]'
 VARIANT[semi-bushing]='generic/suspension/SemiTrailingArm.json|"Location Spindle":         [0.0, 0.9, 0.0]|"Location Spindle": [0.0, 0.9, 0.0], "Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 800, "Damping Rotational": 40 } }|"Damping Coefficient":      20000.000|"Damping Coefficient":      1500.000'
+VARIANT[tierod-bushing]='hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json|"Inertia": [ 0.05, 0.05, 0.5 ],|"Inertia": [ 0.05, 0.05, 0.5 ], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } },'
+VARIANT[strut-tierod-body]='generic/suspension/MacPhersonStrut.json|"Location Chassis":         [-0.300, 0.520, -0.059],|"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.04, 0.002], "Location Chassis": [-0.300, 0.520, -0.059],'
+VARIANT[strut-bushings]='generic/suspension/MacPhersonStrut.json|"Location Chassis":         [-0.300, 0.520, -0.059],|"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.04, 0.002], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Location Chassis": [-0.300, 0.520, -0.059],|"Location Chassis Front":   [0.220, 0.520, -0.156],|"Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Location Chassis Front": [0.220, 0.520, -0.156],'
+VARIANT[multilink-tierod-body]='generic/suspension/MultiLink.json|"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]|"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]|"Location Chassis":             [-0.257, 0.320, -0.116],|"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.035, 0.0018], "Location Chassis": [-0.257, 0.320, -0.116],'
+VARIANT[multilink-bushings]='generic/suspension/MultiLink.json|"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]|"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]|"Location Chassis":             [-0.257, 0.320, -0.116],|"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.035, 0.0018], "Bushing Data": { "Stiffness Linear": 6e7, "Damping Linear": 3e4, "Stiffness Rotational": 9e4, "Damping Rotational": 450, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 600, "Damping Rotational": 35 } }, "Location Chassis": [-0.257, 0.320, -0.116],'
 VARIANT[vehicle-frame]='hmmwv/suspension/HMMWV_DoubleWishboneFront.json|"Vehicle-Frame Inertia": false|"Vehicle-Frame Inertia": true'
 [[ $families == all ]] && families="${!FILES[*]}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/axle-assembly.XXXXXXXX")
