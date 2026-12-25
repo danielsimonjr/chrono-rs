@@ -452,6 +452,11 @@ fea-projected.csv	fea-projected		cpp.csv
 fea-rebound.csv	fea-plane	--rebound	cpp.csv
 fea-reissner-plastic.csv	fea-reissner-plastic		reissner-plastic.csv
 fea-seam.csv	fea-seam		cpp.csv
+fea-sections-builder.csv	fea-sections		fea-sections-builder.csv
+fea-sections-cosserat.csv	fea-sections		fea-sections-cosserat.csv
+fea-sections-misc.csv	fea-sections		fea-sections-misc.csv
+fea-sections-shape.csv	fea-sections		fea-sections-shape.csv
+fea-sections-tapered.csv	fea-sections		fea-sections-tapered.csv
 fea-smc-face.csv	fea-smc-face		cpp.csv
 fea-smc-laws.csv	fea-smc-laws		cpp.csv
 fea-smc-linked.csv	fea-smc-linked		cpp.csv

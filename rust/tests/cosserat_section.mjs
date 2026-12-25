@@ -67,8 +67,8 @@ write([...zeros, ...zeros]);
 assert.equal(wasm.cosserat_resultants(), 0);
 const input = [...zeros, ...model.rigidities, 0];
 write(input);
-assert.equal(wasm.cosserat_section(2), 108);
-for (const [type, values] of [[4,input],[2,input.slice(1)],[2,[...input,1]],[2,[...zeros,...zeros,0]]]) {
+assert.equal(wasm.cosserat_section(2), 130);
+for (const [type, values] of [[6,input],[2,input.slice(1)],[2,[...input,1]],[2,[...zeros,...zeros,0]]]) {
     write(values);
     assert.equal(wasm.cosserat_section(type), 0);
 }
@@ -136,7 +136,7 @@ for (const extra of [{young: 2e7}, {rotation: 1}, {rigidities: strain}, {matrix}
 
 const packed = [10,2, ...single.vertices.flat(), ...single.triangles.flat(), 0];
 write(packed);
-assert.equal(wasm.cosserat_mesh(0,3,1,1), 108);
+assert.equal(wasm.cosserat_mesh(0,3,1,1), 130);
 for (const params of [[0,3,1,2], [0,3,0,1], [3,3,1,1], [0,2**32-1,1,1]]) {
     write(packed);
     assert.equal(wasm.cosserat_mesh(...params), 0);
@@ -224,7 +224,7 @@ for (let trial = 0; trial < 3; ++trial) {
         const strain = row.slice(2,8);
         const incoming = point.checkpoint();
         const proposed = point.trial(strain);
-        const k = point.stiffness(strain);
+        const k = point.stiffness(strain, {compiledQuirks: true});
         assert.deepEqual(point.checkpoint(), incoming);
         const r = point.advance(strain);
         assert.deepEqual(r, proposed);
@@ -241,7 +241,7 @@ for (let trial = 0; trial < 3; ++trial) {
         const actual = [...r.force,...r.torque,...r.elastic,...block,...k.flat()];
         actual.forEach((x,i) => {
             const y = row[i+8];
-            assert.ok(Math.abs(x-y) < (i < 25 ? 1e-12 : 1e-6), [trial,sample,i,x,y].join(", "));
+            assert.ok(Math.abs(x-y) < (i < 25 ? 1e-12 : 1e-14 * Math.max(1, Math.abs(y))), [trial,sample,i,x,y].join(", "));
         });
     }
     point.reset();
@@ -269,7 +269,7 @@ for (const bad of [Array(12).fill(0), [1,...Array(12).fill(0)], [...Array(12).fi
     assert.deepEqual(limited.checkpoint(), frozen);
 }
 const rawLaw = [...hardening.yieldLimits, ...zeros, ...zeros, 1e-7, 5];
-for (const [mode, payload] of [[0,[...frozen,0]], [1,frozen], [2,[...frozen,0]], [3,[...frozen,...zeros]]]) {
+for (const [mode, payload] of [[0,[...frozen,0]], [1,frozen], [2,[...frozen,0]], [3,[...frozen,0]], [4,[...frozen,...zeros]]]) {
     write([...rawLaw, ...payload]);
     assert.equal(wasm.cosserat_plastic(mode), 0);
 }

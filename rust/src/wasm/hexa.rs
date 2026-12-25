@@ -5,6 +5,7 @@
 //! left the stored state unchanged.
 use super::geometry::{DATA, INPUT};
 use crate::{
+    fea::element_traits::CorotationalElement,
     hexa::{Element, Error, Jacobian, Kind, Material, Mesh},
     math::Vec3,
     tetra::Rayleigh,
@@ -182,6 +183,20 @@ pub extern "C" fn hexa_state() -> usize {
         result = publish(out);
     });
     result
+}
+
+/// `UpdateRotation` (`ChElementCorotational`) of the element at the current
+/// positions in the input buffer: the 3 x 3 rotation, row major. It leaves
+/// the stored state unchanged.
+#[no_mangle]
+pub extern "C" fn hexa_update_rotation() -> usize {
+    let values = input();
+    let rotation = ELEMENT.with_borrow(|slot| {
+        let c = slot.as_ref()?;
+        (values.len() == 3 * c.element.kind().nodes())
+            .then(|| CorotationalElement::update_rotation(&c.element, &vectors(&values)))?
+    });
+    rotation.map_or(0, |r| publish(r.into_iter().flatten()))
 }
 
 /// Output: strain then stress at natural coordinates for the stored positions.
