@@ -15,7 +15,15 @@ impl System {
     pub(super) fn check_rigid_solve(&self, projected: bool) -> Result<(), Error> {
         if !self.joints.iter().all(|joint| {
             matches!(joint, Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. } if projected || *mode == Mode::Rod)
-        }) || self.stiff_custom_loads()
+        }) {
+            return Err(Error::ConstraintFailure);
+        }
+        self.check_rigid_items()
+    }
+
+    /// Refuse what is neither a rigid body nor a joint and adds unknowns, stiffness or contacts.
+    pub(super) fn check_rigid_items(&self) -> Result<(), Error> {
+        if self.stiff_custom_loads()
             || !self.hydraulics.is_empty()
             || !self.wheels.is_empty()
             || self.scm.is_some()

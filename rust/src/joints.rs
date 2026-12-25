@@ -471,6 +471,8 @@ pub(crate) struct SolverSettings {
     pub apgd: crate::solver::Apgd,
     /// [crate::physics::CompiledQuirks::revolute_spherical_jacobian].
     pub compiled_revolute_spherical: bool,
+    /// Stop when the rows of the joints are built, for [rows]. The value tells whether the system has no recovery speed.
+    pub rows_only: Option<bool>,
 }
 
 impl Solver {
@@ -710,6 +712,10 @@ pub(crate) struct Projection {
     pub bb_trace: Option<crate::solver::BbContactTrace>,
     /// The part of the finite element meshes in the solution.
     pub block: Option<implicit::BlockSolution>,
+    /// The multipliers of the rows of each joint, per second of the step (`StateGatherReactions`).
+    pub multipliers: Vec<Vec<f64>>,
+    /// The rows of each joint, for [rows].
+    pub rows: Vec<Vec<Constraint>>,
 }
 
 /// [project_stiff] without stiff loads, for the contact tests.
@@ -857,10 +863,12 @@ pub(crate) fn project_stiff(
     let mut universals = Vec::new();
     let mut distances = Vec::new();
     let mut links = Vec::new();
+    let mut starts = Vec::with_capacity(joints.len());
     // ChLink rows clamp C/dt at the system recovery speed, 0.6 by default.
     let link_speed = settings.recovery_speed.unwrap_or(0.6);
     for (index, &joint) in joints.iter().enumerate() {
         let start = constraints.len();
+        starts.push(start);
         let fail = StepFailure::Joint(index);
         match joint {
             Joint::Distance { a, b, length, mode }
@@ -1048,7 +1056,10 @@ pub(crate) fn project_stiff(
                 local_b,
                 axis_a,
                 relative,
-            } if settings.recovery_speed.is_none() => {
+            } if settings
+                .rows_only
+                .unwrap_or(settings.recovery_speed.is_none()) =>
+            {
                 let (first, second) = pair(a, b, previous).ok_or(fail)?;
                 if !axis_a.is_finite() || axis_a.norm() < f64::MIN_POSITIVE {
                     return Err(fail);
@@ -1127,6 +1138,12 @@ pub(crate) fn project_stiff(
             }
             row.bias = row.bias.clamp(-limit, upper);
         }
+    }
+    if settings.rows_only.is_some() {
+        let tail = |&start: &usize| constraints.split_off(start);
+        result.rows = starts.iter().rev().map(tail).collect();
+        result.rows.reverse();
+        return Ok(result);
     }
     let start = constraints.len();
     if let Some(extra) = &mut shafts {
@@ -1528,6 +1545,13 @@ pub(crate) fn project_stiff(
         )
         .map_err(|()| StepFailure::NotFinite)?;
     }
+    let ends = starts.iter().skip(1).chain([&start]);
+    let multipliers = |rows: &[Constraint]| rows.iter().map(|c| c.lambda / dt).collect();
+    result.multipliers = starts
+        .iter()
+        .zip(ends)
+        .map(|(&s, &e)| multipliers(&constraints[s..e]))
+        .collect();
     result.stats = stats;
     Ok(result)
 }
@@ -1593,6 +1617,64 @@ fn chrono_bb(
         max_violation: solution.relative_residual,
         converged: solution.converged,
     })
+}
+
+/// The rows that [project_stiff] builds for each joint, with `C` and `Ct` of the constraint at the pose of `bodies`. A row
+/// holds `C / dt + Ct` with the first term inside the recovery speed: the speed zero leaves `Ct`.
+pub(crate) fn rows(
+    joints: &[Joint],
+    reactions: &[f64],
+    settings: SolverSettings,
+    bodies: &[Body],
+) -> Result<Vec<Vec<(Constraint, [f64; 2])>>, StepFailure> {
+    let build = |speed: f64| {
+        let settings = SolverSettings {
+            recovery_speed: Some(speed),
+            rows_only: Some(settings.recovery_speed.is_none()),
+            ..settings
+        };
+        let input = (joints, reactions, None);
+        let mut scratch = bodies.to_vec();
+        project_stiff(
+            (Solver::Psor, settings),
+            input,
+            None,
+            None,
+            bodies,
+            &mut scratch,
+            1.,
+        )
+        .map(|p| p.rows)
+    };
+    let split = |(row, rate): (Constraint, Constraint)| {
+        // A one-sided row keeps its distance to the limit in the second set too, and its `Ct` is zero.
+        let ct = if row.is_unilateral() { 0. } else { rate.bias };
+        let c = row.bias - ct;
+        (row, [c, ct])
+    };
+    let (full, rates) = (build(f64::MAX)?, build(0.)?);
+    let joint = |(rows, rates): (Vec<_>, Vec<_>)| rows.into_iter().zip(rates).map(split).collect();
+    Ok(full.into_iter().zip(rates).map(joint).collect())
+}
+
+/// The [LinkReaction] of a joint at the pose of `bodies` for given multipliers of its [rows]. None for a joint that reports
+/// none.
+pub(crate) fn link_reaction(
+    joint: Joint,
+    rows: &mut [Constraint],
+    multipliers: &[f64],
+    bodies: &[Body],
+) -> Option<LinkReaction> {
+    joint.link_mounts()?;
+    for (row, l) in rows.iter_mut().zip(multipliers) {
+        row.lambda = *l;
+    }
+    let all = link::LinkRows {
+        index: 0,
+        start: 0,
+        count: rows.len(),
+    };
+    link::reaction(all, joint, bodies, bodies, rows, 1.).ok()
 }
 
 #[cfg(test)]

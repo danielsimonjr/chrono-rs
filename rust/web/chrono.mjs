@@ -844,16 +844,25 @@ function rigidStateApi(wasm, counts) {
         setDistanceMode(handle, mode) {
             check(modes.includes(mode) && wasm.system_distance_mode(jointId(handle), modes.indexOf(mode)));
         },
-        // Sparse distance rows in joint order. Only active body velocity columns appear.
+        // The scalar constraints of all joints in joint order: joint index, unilateral, violation gap (C), its partial time
+        // derivative rate (Ct) and the entries [column, value] of Cq. Only active bodies have columns. The row of a
+        // distance joint also has its mode and its current distance.
         loadConstraintJacobians() {
             const data = geometryResult(wasm, wasm.system_distance_rows());
             let cursor = 1;
             return Array.from({ length: data[0] }, () => {
-                const mode = modes[data[cursor++]];
-                const distance = data[cursor++], gap = data[cursor++], width = data[cursor++];
+                const joint = data[cursor++], unilateral = data[cursor++] === 1;
+                const gap = data[cursor++], rate = data[cursor++];
+                const mode = modes[data[cursor++]], distance = data[cursor++], width = data[cursor++];
                 const jacobian = Array.from({ length: width }, () => [data[cursor++], data[cursor++]]);
-                return { mode, distance, gap, jacobian };
+                return { joint, unilateral, gap, rate, jacobian, ...(mode === undefined ? {} : { mode, distance }) };
             });
+        },
+        // GetNumConstraints, GetNumConstraintsBilateral and GetNumConstraintsUnilateral of the joints.
+        numConstraints() {
+            const rows = this.loadConstraintJacobians();
+            const unilateral = rows.filter(row => row.unilateral).length;
+            return { all: rows.length, bilateral: rows.length - unilateral, unilateral };
         },
         loadConstraintC: (qc, scale, clamp = null) =>
             distanceResidual(0, qc, scale, [], clamp ?? 0, clamp !== null),
@@ -22722,6 +22731,10 @@ function descriptorApi(wasm, options, rigid) {
             constraintsBiLoadC(factor = 1, clamp = null) {
                 check(Number.isFinite(factor) && (clamp === null || Number.isFinite(clamp)));
                 check(wasm.descriptor_rigid_constraints(1, factor, clamp ?? 0, clamp !== null));
+                revision++;
+            },
+            constraintsBiLoadCt(factor = 1) {
+                check(Number.isFinite(factor) && wasm.descriptor_rigid_constraints(3, factor, 0, false));
                 revision++;
             },
             constraintsFetchReactions(factor = 1) {

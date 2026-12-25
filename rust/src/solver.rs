@@ -88,6 +88,11 @@ impl Constraint {
         &self.jacobian
     }
 
+    /// A row that only pushes.
+    pub(crate) fn is_unilateral(&self) -> bool {
+        self.unilateral
+    }
+
     /// A scalar row without limits on its impulse.
     pub(crate) fn is_bilateral(&self) -> bool {
         !self.unilateral && self.lower == f64::NEG_INFINITY && self.upper == f64::INFINITY

@@ -351,6 +351,7 @@ impl System {
         self.sweep = Default::default();
         self.contact_stats = None;
         self.reactions.clear();
+        self.multipliers.clear();
         self.distance_reactions.clear();
         self.prismatic_reactions.clear();
         self.universal_reactions.clear();

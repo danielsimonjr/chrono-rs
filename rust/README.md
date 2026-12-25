@@ -12742,6 +12742,28 @@ no constraint links or only spherical constraints, PSOR accepts initial
 linear velocity and quaternion rates tangent to the stored rotation.
 See [floating assemblies](tests/archive_free.mjs).
 
+### Constraint rows of all joints
+
+`world.loadConstraintJacobians()` (`System::load_constraint_jacobians`) returns the scalar constraints that a step solves for
+the joints, in joint order: `{joint, unilateral, gap, rate, jacobian}` with the violation `C`, its partial time derivative
+`Ct` and the entries `[column, value]` of `Cq`. A distance joint also has `mode` and `distance`. `world.numConstraints()`
+counts them. `loadConstraintC`, `loadConstraintCt`, `loadConstraintCqv`, `loadConstraintBias` and `loadResidualCqL` take one
+value for each row, and so do `stateGatherReactions`, which returns the multipliers of the last step, and
+`stateScatterReactions`. `world.descriptor()` holds the same rows.
+
+The [replay](tests/system_constraint_rows.rs) compares 22 link types and a system with four links with the compiled links. The
+rows are equal except for these:
+
+- The three point rows of a universal joint have the opposite sign.
+- The rows of prismatic, point-line, cylindrical, revolute-prismatic and screw joints use other normals of the same axis.
+- The rotation rows of cylindrical, planar, revolute-prismatic and screw joints measure the angle in radians. The compiled
+  rows hold half of its sine, so away from the assembled pose the two agree to first order only.
+- A prismatic joint without limits has its force at the mass center, unless the system has a maximum recovery speed.
+- A linear position motor is a prismatic joint and a drive, so its driven row comes last.
+
+The multipliers are not part of a checkpoint. `systemMatrix("Cq")`, the `stateSolve` functions and the implicit and explicit
+steppers still accept distance joints only.
+
 ### Link forces, linear motors and mesh loads
 
 `createLinkForce` follows `ChLinkForce`. A term returns

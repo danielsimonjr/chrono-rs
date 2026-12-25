@@ -125,6 +125,9 @@ impl System {
         if let Some(reaction) = self.reactions.get_mut(id) {
             *reaction = 0.;
         }
+        if let Some(multipliers) = self.multipliers.get_mut(id) {
+            multipliers.clear();
+        }
         self.removed_links.joints.insert(id);
         self.force_update();
         true

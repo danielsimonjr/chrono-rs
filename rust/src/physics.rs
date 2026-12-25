@@ -1194,6 +1194,8 @@ pub struct System {
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
+    /// The multipliers of the rows of each joint, except those of the distance joints.
+    multipliers: Vec<Vec<f64>>,
     distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
@@ -1294,6 +1296,7 @@ impl System {
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
+            multipliers: Vec::new(),
             distance_reactions: Vec::new(),
             hydraulic_reactions: Vec::new(),
             prismatic_reactions: Vec::new(),
@@ -3071,6 +3074,12 @@ impl System {
                     drives[i] = r;
                 }
                 reactions.drives = drives;
+                let mut multipliers = self.multipliers.clone();
+                multipliers.resize(self.joints.len(), Vec::new());
+                for (&i, l) in kept.iter().zip(std::mem::take(&mut reactions.multipliers)) {
+                    multipliers[i] = l;
+                }
+                reactions.multipliers = multipliers;
                 let full = |i: &mut usize| *i = kept[*i];
                 reactions.sliders.iter_mut().for_each(|(i, _)| full(i));
                 reactions.universals.iter_mut().for_each(|(i, _)| full(i));
@@ -3245,6 +3254,7 @@ impl System {
             }
         }
         self.reactions = projection.drives;
+        self.multipliers = projection.multipliers;
         self.hydraulic_samples.clear();
         self.hydraulic_reactions.clear();
         self.prismatic_reactions = projection.sliders;
@@ -3302,8 +3312,10 @@ pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
 pub(crate) use marker::{stale_acceleration, stale_world};
 pub use marker::{Marker, MarkerMotion, MotionType, MAX_LONG_NAME_BYTES, MAX_MARKERS, SHORT_NAME};
+mod rows;
+pub use rows::ConstraintRow;
 mod distance;
-pub use distance::{DistanceLink, DistanceRow};
+pub use distance::DistanceLink;
 mod explicit;
 mod failure;
 mod implicit;

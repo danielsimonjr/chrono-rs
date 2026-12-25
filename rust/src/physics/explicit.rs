@@ -3,7 +3,6 @@
 use super::{applied::Applied, Error, System};
 use crate::{
     constrained_hht::{ExplicitReport, ProjectedReport},
-    joints::Mode,
     solver::Constraint,
     timestepper::{ExplicitMethod, ExplicitStepper, Projection, StateLayout},
 };
@@ -233,10 +232,10 @@ impl System {
             // Autonomous links have zero Ct. Limit rows only cap recovery
             // from the infeasible side of the interval.
             let bias = row.scaled_gap(scale, Some(projection.max_recovery_speed));
-            let mut constraint = if row.mode == Mode::Rod {
-                Constraint::bilateral(row.jacobian, bias)
-            } else {
+            let mut constraint = if row.unilateral {
                 Constraint::unilateral(row.jacobian, bias)
+            } else {
+                Constraint::bilateral(row.jacobian, bias)
             };
             // Warm starts use the inner predictor's reactions in impulse
             // units. Previous accepted forces are not reused.
