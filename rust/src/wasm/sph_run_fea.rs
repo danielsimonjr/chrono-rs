@@ -1,4 +1,4 @@
-//! The FEA meshes and the added boundaries of the system of [super::sph_run::sph_run_create].
+//! The FEA meshes, the added boundaries and the added bodies of the system of [super::sph_run::sph_run_create].
 use super::{
     fsi_interface::{input, read, Reader},
     sph_run::run_mut,
@@ -7,7 +7,7 @@ use crate::{
     fsi::{FsiMeshForce, FsiMeshState},
     math::{Frame, Quat, Vec3},
     mbs_yaml::fsi::NodeDirections,
-    sph::run::System,
+    sph::run::{BodyState, System},
 };
 
 fn edit(f: impl FnOnce(&mut System) -> bool) -> i32 {
@@ -44,6 +44,41 @@ pub extern "C" fn sph_run_add_boundary(
         run_mut(|s| {
             s.add_boundary(&p, frame)
                 .then(|| s.state().position.len() as i32)
+        })
+    });
+    count.flatten().unwrap_or(-1)
+}
+
+/// `ChFsiSystemSPH::AddRigidBody` with explicit markers. DATA: the frame of the points relative to the
+/// body (position in m, quaternion), the body state in the order of
+/// [super::sph_run::sph_run_set_body], then the points (3 values each, m). Returns the marker count of
+/// the system, or -1 (unchanged) without a system, after the first step or for refused input.
+#[no_mangle]
+pub extern "C" fn sph_run_add_rigid_body() -> i32 {
+    let body = input(|r| {
+        let mut pose = || {
+            let position = r.vector()?;
+            let q = r.take(4)?;
+            Some((position, Quat::new(q[0], q[1], q[2], q[3])))
+        };
+        let ((position, rotation), (at, orientation)) = (pose()?, pose()?);
+        let state = BodyState {
+            position: at,
+            orientation,
+            velocity: r.vector()?,
+            acceleration: r.vector()?,
+            angular_velocity: r.vector()?,
+            angular_acceleration: r.vector()?,
+        };
+        let points = (0..r.len() / 3)
+            .map(|_| r.vector())
+            .collect::<Option<Vec<_>>>()?;
+        Some((points, Frame { position, rotation }, state))
+    });
+    let count = body.and_then(|(points, frame, state)| {
+        run_mut(|s| {
+            s.add_rigid_body(&points, frame, state)
+                .map(|_| s.state().position.len() as i32)
         })
     });
     count.flatten().unwrap_or(-1)

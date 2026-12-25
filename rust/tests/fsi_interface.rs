@@ -17,8 +17,8 @@ use chrono_rs::{
         ContactNode, NodeKind,
     },
     fsi::{
-        CouplingScheme, Error, FeaMesh, FluidPhase, FsiBodyState, FsiMeshForce, FsiMeshState,
-        FsiSystem, Interface, InterfaceKind, NodeState, SpringFluid,
+        CouplingScheme, Error, FeaMesh, FluidPhase, FsiBody, FsiBodyState, FsiMeshForce,
+        FsiMeshState, FsiSystem, Interface, InterfaceKind, Load, NodeState, SpringFluid,
     },
     math::{Quat, Vec3},
     mbs_yaml::{
@@ -212,7 +212,7 @@ fn the_solids_have_the_compiled_counts_numbers_and_text() {
     assert_eq!(
         i.bodies()
             .iter()
-            .map(|b| (b.body, b.accumulator))
+            .map(|b: &FsiBody| (b.body, b.accumulator))
             .collect::<Vec<_>>(),
         [(0, 0), (1, 0)]
     );
@@ -433,7 +433,7 @@ fn the_generic_interface_reports_the_applied_load() {
     fsi.step(&mut system, 1e-3).unwrap();
     for i in 0..2 {
         let (force, torque) = fsi.body_load(i).unwrap();
-        let load = fsi.interface().body_load(i).unwrap();
+        let load: Load = fsi.interface().body_load(i).unwrap();
         assert_eq!((force, torque), (load.force, load.torque));
         assert_eq!(force, system.body(i).unwrap().accumulator(0).unwrap().force);
         assert!(force.norm() > 0.1 && torque.norm() > 0.01);

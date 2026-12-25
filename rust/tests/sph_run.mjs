@@ -375,6 +375,25 @@ await assert.rejects(createSphRun(module, { ...caseOptions(22), boundaryMethod: 
     assert.throws(() => run.timeStep(1));
 }
 await assert.rejects(createSphRun(module, caseOptions(2)));
+// ChFsiSystemSPH::AddRigidBody with explicit markers: points in a frame against the same points in body axes.
+{
+    const head = caseRows(24).find(r => r[0] === 1), half = Math.SQRT1_2, points = [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1, i >> 1 & 1, i >> 2].map(x => 0.02 * x));
+    const body = { pos: head.slice(22, 25), velocity: [0.1, 0.2, -0.3], angularVelocity: [1, -2, 0.5] };
+    const [a, b] = [await createSphRun(module, caseOptions(24)), await createSphRun(module, caseOptions(24))];
+    const id = a.addRigidBody(points.map(([x, y, z]) => [0.02 - y, x, z]), body), before = b.markers;
+    // A quarter turn about z.
+    assert.equal(b.addRigidBody(points, body, { pos: [0.02, 0, 0], rot: [half, 0, 0, half] }), id);
+    assert.equal(b.markers, before + 8);
+    for (const run of [a, b]) run.step(1e-4);
+    const [p, q] = [a, b].map(run => run.state());
+    p.markers.forEach((m, i) => { close3(q.markers[i].position, m.position, "explicit markers"); close3(q.markers[i].velocity, m.velocity, "explicit markers"); });
+    close3(q.loads[id].force, p.loads[id].force, "explicit markers");
+    assert.ok(Math.max(...p.loads[id].force.map(Math.abs)) > 1e-3);
+    const kept = JSON.stringify(b.state());
+    assert.throws(() => b.addRigidBody(points, body));
+    assert.throws(() => a.addRigidBody([], body));
+    assert.equal(JSON.stringify(b.state()), kept);
+}
 // Refused mesh input leaves the system unchanged: states of other sizes, not finite or of no length, EXACT without directions,
 // boxes of unknown meshes or inverted, points that are not finite; the boundary and the directions are fixed by the first step.
 {

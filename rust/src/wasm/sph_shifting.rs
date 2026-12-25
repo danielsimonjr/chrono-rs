@@ -64,3 +64,28 @@ pub extern "C" fn sph_density_reinit(count: usize) -> usize {
     });
     out.map_or(0, publish)
 }
+
+/// `collideCellDensityReInit` for every marker, 2 values each: the density of ReCalcDensityD_F1 and
+/// the volume fraction.
+#[no_mangle]
+pub extern "C" fn sph_density_sums(count: usize) -> usize {
+    let out = DATA.with_borrow(|v| {
+        let p = Params::from_values(v.get(..Params::VALUES)?)?;
+        let Block { body, start, list } = block(v, Params::VALUES, count)?;
+        let position = marker_vectors(body, count, 0);
+        let velocity = marker_vectors(body, count, 3);
+        let rho_pres_mu = marker_rho_pres_mu(body, count);
+        let s = State {
+            position: &position,
+            velocity: &velocity,
+            rho_pres_mu: &rho_pres_mu,
+        };
+        let mut out = Vec::with_capacity(2 * count);
+        for i in 0..count {
+            let (density, volume) = shifting::density_sums(&p, &s, &start, &list, i).ok()?;
+            out.extend([density, volume]);
+        }
+        Some(out)
+    });
+    out.map_or(0, publish)
+}

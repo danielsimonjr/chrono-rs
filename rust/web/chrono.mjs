@@ -6732,6 +6732,13 @@ export async function createSph(source) {
             const n = shiftingWrite(wasm, { method: "ppst", ...parameters }, markers, neighbors);
             return Array.from(geometryResult(wasm, wasm.sph_density_reinit(n)));
         },
+        // The sums of collideCellDensityReInit over all markers inside the support, the marker itself included: the
+        // density that ReCalcDensityD_F1 writes and the volume fraction by which it does not divide.
+        densitySums(parameters, markers, neighbors) {
+            const n = shiftingWrite(wasm, { method: "ppst", ...parameters }, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_density_sums(n));
+            return Array.from({ length: n }, (_, i) => ({ density: out[2 * i], volume: out[2 * i + 1] }));
+        },
         // Host half of rust/web/sph-gpu.mjs: the f32 buffers of sph.wgsl for a fluid state, with
         // shifting parameters for the shifting kernel. Throws a RangeError for parameters or values
         // without a usable f32 approximation, and for the consistent operators, which the GPU lacks.
@@ -7681,6 +7688,19 @@ function sphRunHandle(wasm, markers) {
             const n = wasm.sph_run_add_boundary(...at, ...q);
             check(n > 0);
             markers = n;
+        },
+        // ChFsiSystemSPH::AddRigidBody with explicit boundary markers at `points` (m) in the frame { pos, rot } relative to
+        // the body, before the first step; the body state is that of setBody. Returns the index of the body.
+        addRigidBody(points, { pos, rot = [1, 0, 0, 0], velocity = [0, 0, 0], acceleration = [0, 0, 0], angularVelocity = [0, 0, 0],
+            angularAcceleration = [0, 0, 0] }, frame = {}) {
+            check(Array.isArray(points) && points.length > 0 && points.length <= 2 ** 16);
+            writeVectors(wasm, wasm.mesh_values, [...vector(frame.pos ?? [0, 0, 0]), ...quaternionTuple(frame.rot ?? [1, 0, 0, 0], 4),
+                ...vector(pos), ...quaternionTuple(rot, 4), ...[velocity, acceleration, angularVelocity, angularAcceleration].flatMap(vector)],
+                points.flatMap(vector));
+            const n = wasm.sph_run_add_rigid_body();
+            check(n > 0);
+            markers = n;
+            return geometryResult(wasm, wasm.sph_run_state())[4] - 1;
         },
         // UseNodeDirections, before the first step: how the 1-D meshes curve between their nodes, "none" (default, or
         // "average" for meshes built with average: true) or "exact", with the directions of setMeshStates.

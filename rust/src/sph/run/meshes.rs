@@ -1,7 +1,7 @@
 //! The FEA meshes and the extra fixed boundaries of a [System]: `AddFeaMesh1DBce`,
 //! `AddFeaMesh2DBce`, `AddBCEBoundary` and the mesh part of the exchanges of
 //! `ChFsiFluidSystemSPH`.
-use super::{Arrays, System, MAX_MARKERS};
+use super::{Arrays, BodyState, System, MAX_MARKERS};
 use crate::{
     fsi::{FsiMesh1D, FsiMesh2D, FsiMeshForce, FsiMeshState},
     math::{Frame, Vec3},
@@ -204,6 +204,23 @@ impl System {
         self.state.position[at..at + placed.len()].copy_from_slice(&placed);
         self.num_wall += placed.len();
         true
+    }
+
+    /// `ChFsiSystemSPH::AddRigidBody` with explicit markers: `points` are given in `frame`, which is
+    /// relative to the body frame (m). The C++ takes `check_embedded` here too, but it removes no
+    /// particles, because the body has no geometry. Returns the body index of [Self::add_body]; None,
+    /// unchanged, after the first step or for refused input.
+    pub fn add_rigid_body(
+        &mut self,
+        points: &[Vec3],
+        frame: Frame,
+        state: BodyState,
+    ) -> Option<usize> {
+        if self.frame != 0 {
+            return None;
+        }
+        let local: Vec<Vec3> = points.iter().map(|&p| frame.transform_point(p)).collect();
+        self.add_body(&local, state)
     }
 
     /// `AddFeaMesh1D` or `AddFeaMesh2D`: the BCE markers of an FEA surface with nodes at rest

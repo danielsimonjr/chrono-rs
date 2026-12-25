@@ -10186,7 +10186,8 @@ and `set_active_domain_mesh_2d` give the nodes of one mesh their own active box.
 `meshes` and the functions `setMeshStates`, `meshForces`, `useNodeDirections`, `addFsiBoundary`, `setActiveDomainMesh1D`
 and `setActiveDomainMesh2D` of `createSphRun`. `sph-fea-run` replays four runs of the real kernels with two cables and two
 shells: RK2 with averaged directions, the implicit step with given directions, boxes of single meshes, and a Cam-Clay
-block. A coupling with given directions (EXACT) places the markers on straight elements until the first states with
+block. `add_rigid_body` (`addRigidBody`) is `ChFsiSystemSPH::AddRigidBody` with explicit markers at points in a frame
+relative to the body. A coupling with given directions (EXACT) places the markers on straight elements until the first states with
 directions arrive, because the C++ reads an empty direction array there. The boundary and the direction mode are fixed
 once the run has stepped.
 

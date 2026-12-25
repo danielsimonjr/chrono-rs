@@ -29,7 +29,7 @@ impl Reader<'_> {
         self.0.len()
     }
 
-    fn take(&mut self, n: usize) -> Option<&[f64]> {
+    pub(super) fn take(&mut self, n: usize) -> Option<&[f64]> {
         let (head, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
         Some(head)

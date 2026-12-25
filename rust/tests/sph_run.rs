@@ -1499,6 +1499,51 @@ fn refused_mesh_input_leaves_the_system_unchanged() {
     assert_eq!(sys, stepped);
 }
 
+/// `ChFsiSystemSPH::AddRigidBody` with explicit markers in a frame: the body with the same markers in
+/// its own axes, whose steps are those of the compiled cases.
+#[test]
+fn a_body_with_explicit_markers_takes_their_frame() {
+    let rows = replay::rows(include_str!("sph-fea-run.csv"));
+    let (scene, _, position, dt) = mesh_scene(&rows);
+    let turned = |x: f64, y: f64, z: f64| Quat::new(1., x, y, z).normalized();
+    let state = BodyState {
+        position,
+        orientation: turned(0.2, -0.1, 0.4),
+        velocity: Vec3::new(0.1, 0.2, -0.3),
+        acceleration: Vec3::ZERO,
+        angular_velocity: Vec3::new(1., -2., 0.5),
+        angular_acceleration: Vec3::ZERO,
+    };
+    let frame = Frame::new(Vec3::new(0.02, -0.03, 0.01), turned(-0.3, 0.5, 0.1));
+    let points: Vec<Vec3> = (0..8)
+        .map(|i| Vec3::new(f64::from(i % 2), f64::from(i / 2 % 2), f64::from(i / 4)) * 0.02)
+        .collect();
+    let local: Vec<Vec3> = points.iter().map(|&p| frame.transform_point(p)).collect();
+    let (mut a, mut b) = (scene.clone(), scene.clone());
+    let id = a.add_body(&local, state).unwrap();
+    assert_eq!(b.add_rigid_body(&points, frame, state), Some(id));
+    assert_eq!(b.num_body_markers(id), Some(8));
+    let first = b.state().position.len() - 8;
+    for (i, &p) in points.iter().enumerate() {
+        let q = state
+            .orientation
+            .rotate(frame.rotation.rotate(p) + frame.position);
+        assert!((b.state().position[first + i] - (position + q)).norm() < 1e-15);
+    }
+    a.step(dt).unwrap();
+    b.step(dt).unwrap();
+    assert_eq!(a, b);
+    assert!(b.body_load(id).unwrap().0.norm() > 1e-3);
+    // Refused, unchanged: after a step, without markers, and a frame that is not finite.
+    assert_eq!(b.add_rigid_body(&points, frame, state), None);
+    assert_eq!(a, b);
+    let mut c = scene.clone();
+    let nan = Frame::new(Vec3::splat(f64::NAN), Quat::IDENTITY);
+    assert_eq!(c.add_rigid_body(&[], frame, state), None);
+    assert_eq!(c.add_rigid_body(&points, nan, state), None);
+    assert_eq!(c, scene);
+}
+
 /// `SetBcePattern1D` and `SetBcePattern2D` for the meshes of a coupling.
 #[test]
 fn a_coupled_mesh_takes_the_patterns_of_the_fluid() {
