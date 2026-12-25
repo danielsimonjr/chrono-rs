@@ -236,6 +236,7 @@ core-rotation-rates.csv	core-rotation-rates		cpp.csv
 core-rotation.csv	core-rotation		cpp.csv
 core-scalar.csv	core-scalar		cpp.csv
 core-function-law.csv	core-function-law		cpp.csv
+utils-force-functors.csv	utils-force-functors		utils-force-functors.csv
 utils-torque-functors.csv	utils-torque-functors		cpp.csv
 core-utils.csv	core-utils		cpp.csv
 assets-color.csv	assets-color		cpp.csv
@@ -1072,8 +1073,16 @@ track-wheels.csv	track-drive	?	-
 triangle-soup.csv	triangle-soup		triangle-soup.csv
 triangle-sweep.csv	triangle-sweep		triangle-sweep.csv
 universal-swing.csv	universal-swing		cpp.csv
+utils-body-geometry.csv	utils-body-shapes		utils-body-geometry.csv
+utils-body-shapes.obj	utils-body-shapes		utils-body-shapes.obj
+utils-creators.csv	utils-body-shapes		utils-creators.csv
+utils-benchmark.csv	utils-benchmark		utils-benchmark.csv
+utils-generators.csv	utils-generators		utils-generators.csv
+utils-poisson.csv	utils-poisson		utils-poisson.csv
 utils-samplers.csv	utils-samplers		utils-samplers.csv
 utils-validation.csv	utils-validation		utils-validation.csv
+utils-validation-state.csv	utils-validation-state		utils-validation-state.csv
+utils-seat-plot.txt	utils-validation-state		utils-seat-plot.txt
 vehicle-cosim-bypass.csv	vehicle-cosim		vehicle-cosim-bypass.csv
 vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv

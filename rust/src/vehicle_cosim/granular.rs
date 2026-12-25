@@ -8,7 +8,7 @@ use super::nodes::TerrainSetup;
 use super::CosimError;
 use crate::math::Vec3;
 use crate::physics::contact_material::{ContactMaterial, ContactMaterialSmc, ContactMethod};
-use crate::sampling::{self, Volume};
+use crate::sampling::{RandomEngine, Sampler, Volume};
 use crate::surface::TriangleMesh;
 use crate::vehicle_json::Object;
 
@@ -24,8 +24,8 @@ pub const MAX_SETTLING_OUTPUT_BYTES: usize = 1 << 23;
 /// `utils::SamplingType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sampling {
-    /// `POISSON_DISK`. The C++ sampler draws from an unseeded engine; this one
-    /// draws from the `seed` of the terrain.
+    /// `POISSON_DISK`. The engine starts from the `seed` of the terrain; the
+    /// C++ sampler always starts from 0.
     PoissonDisk,
     /// `HCP_PACK`.
     HcpPack,
@@ -108,8 +108,9 @@ pub(crate) enum Layout {
 /// at most extent / delta + 2 points along each axis; a close packing (and a
 /// Poisson disk, which is sparser) rows at delta, delta sqrt(3)/2 and
 /// delta sqrt(2/3) along X, Y and Z. A bed without particles is refused.
-/// With `single` the grid and close-packing samplers run in `float`
-/// (`ChSampler<float>` of the DEM node), otherwise in `double`.
+/// With `single` the sampler runs in `float` (`ChSampler<float>` of the DEM
+/// node), otherwise in `double` and with the numbers that `ChGenerator` draws
+/// between the layers (OMP node).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sample_bed(
     sampling: Sampling,
@@ -139,18 +140,26 @@ pub(crate) fn sample_bed(
     if estimate.is_nan() || estimate > limit as f64 {
         return Err(too_many);
     }
-    let box_sample = |c: Vec3, h: Vec3| -> Result<Vec<Vec3>, CosimError> {
-        let volume = Volume::Box(h);
-        match sampling {
-            Sampling::PoissonDisk => sampling::poisson(c, volume, delta, seed),
-            Sampling::HcpPack if single => sampling::hcp_single(c, volume, delta),
-            Sampling::HcpPack => sampling::hcp(c, volume, delta),
-            Sampling::RegularGrid if single => {
-                sampling::grid_single(c, volume, Vec3::new(delta, delta, delta))
+    let mut sampler = match sampling {
+        Sampling::PoissonDisk => Sampler::poisson_disk(delta, Sampler::POINTS_PER_ITERATION),
+        Sampling::HcpPack => Sampler::hcp(delta),
+        Sampling::RegularGrid => Sampler::grid(Vec3::new(delta, delta, delta)),
+    }
+    .ok_or_else(spec_error)?;
+    if single {
+        sampler = sampler.in_single_precision();
+    }
+    let mut engine = RandomEngine::new(seed as u32);
+    let mut box_sample = |c: Vec3, h: Vec3| -> Result<Vec<Vec3>, CosimError> {
+        let points = sampler
+            .sample(&mut engine, c, Volume::Box(h))
+            .ok_or_else(spec_error)?;
+        if !single {
+            for _ in &points {
+                engine.canonical();
             }
-            Sampling::RegularGrid => sampling::grid(c, volume, Vec3::new(delta, delta, delta)),
         }
-        .ok_or_else(spec_error)
+        Ok(points)
     };
     let mut points = Vec::new();
     match layout {
