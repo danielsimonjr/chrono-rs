@@ -23,7 +23,7 @@ use super::node_field::{FieldData, FieldKind, NodeField};
 /// ChFEModel: the elements and fields of a field model.
 pub trait FieldModel {
     /// The kinds of the fields, in the order of GetField.
-    fn field_kinds(&self) -> &'static [FieldKind];
+    fn field_kinds(&self) -> &[FieldKind];
 
     /// The number of element ids issued, removed ones included.
     fn element_slots(&self) -> usize;

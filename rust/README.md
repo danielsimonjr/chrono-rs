@@ -9169,6 +9169,27 @@ thermo-deformation model read the data type of the deformation model and
 return nothing (ChFEModelThermoDeformation.h:505 and :515); with
 `compiled_quirks` they return None, by default the stress.
 
+### Models on any set of fields
+
+`field::generic_model::GenericModel` is ChFEModelImpl of
+src/chrono/fea/multiphysics/ChFEModel.h: a model on up to eight `NodeField`s
+with an element law of the caller. An `ElementLaw` gives the internal loads
+and K, R and M of one element (ChFEModelGeneric); `Integrating` makes one
+from a `PointLaw` with the quadrature loop of ChFEModelIntegrating.
+`ElementMatrices` and `PointCoefficients` are the linear laws of the two
+kinds. The states that a material keeps at its points are degrees of freedom
+of the model: `setup` numbers the free ones, and the IntState, IntLoad and
+descriptor calls pass them to the system vectors, while the element loads go
+to the offsets of the field nodes. `ElementData::Krm` holds the tangent block
+of an element (ChElementDataKRM). The lumped mass scales the diagonal of the
+consistent matrix to its whole sum; an element whose diagonal sum is not
+positive is refused, where a release build of the class divides by zero. A
+call that is refused leaves the model and the vectors as they were. In
+JavaScript, `genericModel` of `createNodeField` builds such a model with a
+linear law and `evaluate` answers all of these calls. The
+[field-generic-model](PARITY.md) replay matches four compiled models within
+1e-14, natively and through WebAssembly.
+
 ### Field node joined to a body
 
 `field::frame_link::FieldFrameLink` is ChLinkFieldFrame: a node of a

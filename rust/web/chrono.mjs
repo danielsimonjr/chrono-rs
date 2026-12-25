@@ -20952,6 +20952,92 @@ export async function createNodeField(source) {
     return {
         maxNodes: wasm.node_field_max_nodes(),
         clear() { wasm.node_field_clear(); },
+        // ChFEModelGeneric and ChFEModelIntegrating: a model on fields [kind or
+        // ["generic", n], ...] with a linear law. law is { matrices: [{ K, R, M },
+        // ...] } with row-major matrices per element (Fi = -(K S + R dS/dt),
+        // local coordinates over fields, nodes, components), or { coefficients:
+        // [[k, r, m], ...] } per field and unit of volume, integrated over the
+        // element. nodes: [{ position, data: [{ fixed, state, stateDt }, ...] per
+        // field }], elements: lists of 4 or 8 node indices, krm: tangent blocks
+        // (ChElementDataKRM). pointStates are the kinds of the states that the
+        // material keeps at each quadrature point, states their data { fixed,
+        // mass, state, stateDt, load, acceleration } per element, point and state,
+        // zero when left out. offsets [x, w] of the model and fieldOffsets per
+        // field place them in the system vectors.
+        // evaluate({ time, c, factors: [K, R, M], scatterTime, x, x2 [nx], v, w, a,
+        // dv [nv] }) answers the calls of the model: the counts and the offsets of
+        // the point states after Setup, stateGather, stateGatherAcceleration,
+        // stateIncrement (x + dv), stateGetIncrement (x2 - x), residualF,
+        // residualMv (c M w), lumpedMass { md, error } (null when an element has no
+        // positive mass), per element { points, nodes, lumpedMass, krm: { variables,
+        // matrix } or null }, toDescriptor and fromDescriptor, and scattered, the
+        // time and point states after IntStateScatter(x2, w) with a.
+        genericModel({ fields, pointStates = [], krm = false, law, nodes, elements, states = [], offsets = [0, 0], fieldOffsets }) {
+            const code = k => {
+                const [name, n] = Array.isArray(k) ? k : [k, 0];
+                check(Object.hasOwn(kinds, name) && Number.isInteger(n), "kind");
+                return { code: kinds[name], n, size: name === "generic" ? n : name === "vector" || name === "displacement" ? 3 : 1 };
+            };
+            check([fields, pointStates, nodes, elements, states].every(Array.isArray) && typeof krm === "boolean", "model");
+            const all = fields.map(code), points = pointStates.map(code);
+            const vector = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite), "values"), v);
+            const some = (v, n) => v === undefined ? new Array(n).fill(0) : vector(v, n);
+            const width = all.reduce((sum, k) => sum + k.size, 0);
+            const head = [all.length, ...all.flatMap(k => [k.code, k.n]), points.length, ...points.flatMap(k => [k.code, k.n]),
+                Number(krm), law?.matrices ? 1 : 2, nodes.length];
+            for (const n of nodes) {
+                head.push(...vector(n?.position, 3));
+                check(n.data === undefined || n.data?.length === all.length, "node data");
+                all.forEach((k, f) => {
+                    const d = n.data?.[f] ?? {};
+                    head.push(Number(d.fixed === true), ...some(d.state, k.size), ...some(d.stateDt, k.size));
+                });
+            }
+            head.push(elements.length);
+            elements.forEach((e, i) => {
+                check(e?.length === 4 || e?.length === 8, "element");
+                head.push(e.length, ...e);
+                const size = (e.length * width) ** 2;
+                if (law?.matrices) for (const m of ["K", "R", "M"]) for (const v of vector(law.matrices[i]?.[m], size)) head.push(v);
+            });
+            if (!law?.matrices) all.forEach((_, f) => head.push(...vector(law?.coefficients?.[f], 3)));
+            const expected = points.length * elements.reduce((sum, e) => sum + (e.length === 8 ? 8 : 1), 0);
+            check(states.length === 0 || states.length === expected, "states");
+            for (let i = 0; i < expected; ++i) {
+                const s = states[i] ?? {}, k = points[i % points.length];
+                head.push(Number(s.fixed === true), s.mass ?? 0, ...some(s.state, k.size), ...some(s.stateDt, k.size),
+                    ...some(s.load, k.size), ...some(s.acceleration, k.size));
+            }
+            check(fieldOffsets?.length === all.length, "fieldOffsets");
+            for (const o of [...fieldOffsets, offsets]) head.push(...vector(o, 2));
+            return {
+                evaluate({ time = 0, c = 1, factors = [1, 0, 0], scatterTime = time, x, x2 = x, v, w = v, a = v, dv = v }) {
+                    const [nx, nv] = [x?.length, v?.length];
+                    write([...head, time, c, ...vector(factors, 3), scatterTime, nx, nv, ...vector(x, nx), ...vector(x2, nx),
+                        ...vector(v, nv), ...vector(w, nv), ...vector(a, nv), ...vector(dv, nv)]);
+                    const d = geometryResult(wasm, wasm.field_generic_model());
+                    let at = 0;
+                    const take = n => Array.from(d.slice(at, (at += n))), one = () => d[at++];
+                    const [count, numCoordsPosLevel, numCoordsVelLevel] = take(3);
+                    const each = f => Array.from({ length: count }, (_, i) => f(points[i % points.length]));
+                    const lumped = n => one() === 1 ? { md: take(n), error: one() } : null;
+                    return {
+                        numCoordsPosLevel, numCoordsVelLevel, stateOffsets: each(() => take(2)),
+                        stateGather: { x: take(nx), v: take(nv), time: one() }, stateGatherAcceleration: take(nv),
+                        stateIncrement: take(nx), stateGetIncrement: take(nv), residualF: take(nv), residualMv: take(nv),
+                        lumpedMass: lumped(nv),
+                        elements: elements.map(e => {
+                            const size = e.length * width;
+                            return { points: one(), nodes: one(), lumpedMass: lumped(size),
+                                krm: one() === 1 ? { variables: take(e.length * all.length), matrix: take(size * size) } : null };
+                        }),
+                        toDescriptor: each(k => ({ q: take(k.size), f: take(k.size) })), fromDescriptor: take(nv),
+                        scattered: { time: one(), states: each(k => ({ state: take(k.size), stateDt: take(k.size),
+                            acceleration: k.code === 5 ? take(3) : null })) },
+                    };
+                },
+            };
+        },
         field(kind, n = 0) {
             check(kind in kinds && Number.isInteger(n));
             const h = wasm.node_field_create(kinds[kind], n) >>> 0;

@@ -24,7 +24,7 @@ thread_local! {
     static FIELDS: RefCell<Vec<NodeField>> = const { RefCell::new(Vec::new()) };
 }
 
-fn publish(values: impl IntoIterator<Item = f64>) -> usize {
+pub(super) fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend(values);
@@ -32,7 +32,7 @@ fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     })
 }
 
-fn input(limit: usize) -> Option<Vec<f64>> {
+pub(super) fn input(limit: usize) -> Option<Vec<f64>> {
     INPUT.with_borrow(|bytes| {
         let (chunks, rest) = bytes.as_chunks::<8>();
         (rest.is_empty() && chunks.len() <= limit)
@@ -44,7 +44,7 @@ fn with<R>(handle: u32, f: impl FnOnce(&mut NodeField) -> Option<R>) -> Option<R
     FIELDS.with_borrow_mut(|all| all.get_mut(handle as usize).and_then(f))
 }
 
-fn kind(code: u32, n: u32) -> Option<FieldKind> {
+pub(super) fn kind(code: u32, n: u32) -> Option<FieldKind> {
     Some(match code {
         1 => FieldKind::Scalar,
         2 => FieldKind::Vector,
@@ -670,12 +670,12 @@ pub extern "C" fn node_field_loadable(
 const MAX_MODEL_INPUT: usize = 1 << 20;
 
 // Reads the next value as a count or index of at most `max`.
-fn take_index(values: &mut std::slice::Iter<'_, f64>, max: usize) -> Option<usize> {
+pub(super) fn take_index(values: &mut std::slice::Iter<'_, f64>, max: usize) -> Option<usize> {
     let v = *values.next()?;
     (v >= 0. && v.fract() == 0. && v <= max as f64).then_some(v as usize)
 }
 
-fn take_vec3(values: &mut std::slice::Iter<'_, f64>) -> Option<Vec3> {
+pub(super) fn take_vec3(values: &mut std::slice::Iter<'_, f64>) -> Option<Vec3> {
     let (x, y, z) = (*values.next()?, *values.next()?, *values.next()?);
     Some(Vec3::new(x, y, z))
 }
