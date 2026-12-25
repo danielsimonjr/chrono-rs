@@ -401,12 +401,13 @@ fn pick(numbers: &[f64], n: usize) -> Option<usize> {
 /// BDS), the gyration mode, the brakes left and right (0 simple, 1 shafts),
 /// the engine and the transmission (0 shafts, 1 simple map, 2 simple, -1
 /// none), the track bushings and RSDA flags, the double-pin connectors per
-/// shoe (0 for other shoes) and the drag force along x in N; then 11
+/// shoe (0 for other shoes) and the drag force along x in N; then 13
 /// numbers per body: side (-1 chassis, 0 left, 1 right), kind (0 chassis, 1
 /// sprocket, 2 idler carrier, 3 idler wheel, 4 arm, 5 road wheel, 6 roller,
 /// 7 shoe, 8 and 9 the first and second double-pin connector, 10 band web
-/// with index shoe·1000 + web), index, mass in kg, position xyz in m and
-/// rotation e0 e1 e2 e3. Returns the number of values, or 0 with DATA
+/// with index shoe·1000 + web), index, mass in kg, position xyz in m,
+/// rotation e0 e1 e2 e3, and the friction and restitution of its contact
+/// material (-1 for a body without contacts). Returns the number of values, or 0 with DATA
 /// unchanged for an unknown name or option, a value that the setter refuses
 /// or an option that the port does not build yet.
 #[no_mangle]
@@ -739,3 +740,5 @@ fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> 
     }
     Some(out)
 }
+        let m = b.material;
+        out.extend([m.friction, m.restitution].map(|v| v.unwrap_or(-1.)));

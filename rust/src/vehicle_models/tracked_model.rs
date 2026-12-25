@@ -703,6 +703,7 @@ pub struct TrackedVisualization {
     pub roller: VisualizationType,
     pub track_shoe: VisualizationType,
 }
+            installed.set_materials(&mut w, track).ok_or(invalid)?;
 
 impl Default for TrackedVisualization {
     fn default() -> Self {

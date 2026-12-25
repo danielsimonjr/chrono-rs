@@ -37228,7 +37228,8 @@ export async function createVehicleModels(source) {
         // compiled assemblies), position, rotation, speed (m/s) and aerodynamicDrag [cd, area m^2, air density
         // kg/m^3]. Returns { shoes [left, right], fixed, velocity, bds, gyration, brakes ["simple"|"shafts" per
         // side], engine, transmission (null when none), trackBushings, trackRsda, connectors, dragForce (N along x),
-        // bodies: [{ side (-1 chassis, 0 left, 1 right), kind, index, mass, position, rotation }] } with kind
+        // bodies: [{ side (-1 chassis, 0 left, 1 right), kind, index, mass, position, rotation, material { friction,
+        // restitution } or null without contacts }] } with kind
         // "chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe", "connector0",
         // "connector1" or "web" (index shoe * 1000 + web). Options the port does not build yet throw.
         trackedModel(name, options = {}) {
@@ -37241,9 +37242,10 @@ export async function createVehicleModels(source) {
                 "connector0", "connector1", "web"];
             const parts = ["shafts", "simpleMap", "simple"];
             const bodies = [];
-            for (let i = 16; i + 11 <= n; i += 11) {
+            for (let i = 16; i + 13 <= n; i += 13) {
                 bodies.push({ side: d[i], kind: kinds[d[i + 1]], index: d[i + 2], mass: d[i + 3],
-                    position: [d[i + 4], d[i + 5], d[i + 6]], rotation: [d[i + 7], d[i + 8], d[i + 9], d[i + 10]] });
+                    position: [d[i + 4], d[i + 5], d[i + 6]], rotation: [d[i + 7], d[i + 8], d[i + 9], d[i + 10]],
+                    material: d[i + 11] < 0 ? null : { friction: d[i + 11], restitution: d[i + 12] } });
             }
             return { shoes: [d[0], d[1]], fixed: d[2] === 1, velocity: [d[3], d[4], d[5]], bds: d[6] === 1,
                 gyration: d[7] === 1, brakes: [d[8], d[9]].map(b => (b === 1 ? "shafts" : "simple")),

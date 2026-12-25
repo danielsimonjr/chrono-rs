@@ -263,6 +263,10 @@ fn initialize_matches_the_compiled_wrappers() {
             bodies += 1;
         }
         worst = worst.max(near(&format!("{what} mass"), mass, r[19]));
+            // The contact material, in the single precision of Chrono.
+            let m = body.material;
+            let got = [m.friction, m.restitution].map(|x| x.unwrap_or(-1.));
+            assert_eq!(got, b[13..], "{at} material");
         // The system of ChVehicle: ChSolverBB with 150 iterations, gravity and the
         // recovery speed of ChSystem.
         let bb = f64::from(w.joint_solver == Solver::ChronoBb);

@@ -13,7 +13,8 @@
 #  - 1, case, side (-1 chassis, 0 left, 1 right), kind (0 chassis, 1 sprocket gear, 2 idler carrier, 3 idler wheel,
 #    4 suspension arm, 5 road wheel, 6 roller, 7 shoe, 8 left and 9 right double-pin connector, 10 band web segment),
 #    index (a web segment: shoe index * 1000 + segment), mass [kg], centre of mass xyz [m] and the rotation of the
-#    centre of mass frame e0..e3, after Initialize. Shoes and their connectors: the first two and the last of each
+#    centre of mass frame e0..e3, then the friction and restitution of its contact material (-1 for a body without
+#    contacts), after Initialize. Shoes and their connectors: the first two and the last of each
 #    side; web segments of the first shoe.
 # and OUT/wrapper-visual.csv, the shapes that the Set*VisualizationType methods of the wrappers add after Initialize,
 # one row per shape: vehicle (0 M113 single pin, 1 M113 band bushing, 2 Marder, 3 M113 double pin with one connector,
@@ -256,9 +257,19 @@ static void record(int c, ChTrackedVehicle& t) {
         const ChQuaternion<> q = com.GetRot();
         csv << 1 << ',' << c << ',' << r.side << ',' << r.kind << ',' << r.index << ',' << r.body->GetMass() << ','
             << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ','
-            << q.e3() << '\n';
+            << q.e3() << ',' << (material ? material->GetStaticFriction() : -1) << ',' << (material ? material->GetRestitution() : -1) << '\n';
     }
 }
+        // The first collision shape names the material; a sprocket and a connector meet in custom contacts with
+        // their own materials.
+        std::shared_ptr<ChContactMaterial> material;
+        if (r.kind == 1)
+            material = t.GetTrackAssembly(VehicleSide(r.side))->GetSprocket()->GetContactMaterial();
+        else if (r.kind == 8 || r.kind == 9)
+            material = std::dynamic_pointer_cast<ChTrackShoeSegmented>(t.GetTrackAssembly(VehicleSide(r.side))->GetTrackShoe(r.index))
+                           ->GetSprocketContactMaterial();
+        else if (auto model = r.body->GetCollisionModel(); model && model->GetNumShapes() > 0)
+            material = model->GetShapeInstance(0).shape->GetMaterial();
 
 int main(int, char** argv) {
     SetChronoDataPath(std::string(argv[2]) + "/");

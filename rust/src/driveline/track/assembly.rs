@@ -2,14 +2,14 @@ use super::{
     damper::{RateLaw, Shock, SuspensionForce},
     idler::Tensioner,
     BandShoe, BandWeb, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology,
-    SinglePinLayout, TrackAssemblyParts, TrackShoe,
+    ShoeContact, SinglePinLayout, TrackAssemblyParts, TrackShoe,
 };
 use crate::{
     coupled::Coupling,
     joints::{Joint, Rotation},
     loads::Bushing,
     math::{Frame, Quat, Vec3},
-    physics::{Body, System},
+    physics::{Body, Material, System},
     shaft::MotorFunction,
     tsda::{ForceLaw, Response},
 };
@@ -209,7 +209,55 @@ fn joint(world: &mut System, joint: Option<Joint>) -> Option<usize> {
     Some(world.joints.len() - 1)
 }
 
+/// Round a material to the `float` values of Chrono.
+pub(super) fn float(m: Material) -> Material {
+    let f = |v: Option<f64>| v.map(|v| f64::from(v as f32));
+    Material {
+        friction: f(m.friction),
+        restitution: f(m.restitution),
+        stiffness: m.stiffness,
+        damping: m.damping,
+    }
+}
+
 impl TrackAssembly {
+    /// The contact materials of the parts on the bodies, in the single precision of Chrono: the
+    /// gear, the road wheels, the idler wheel, the rollers, and the shoes with their connectors.
+    /// A shoe has the material of its first contact shape (a band shoe that of its body); the
+    /// connectors of a double-pin shoe have the one that meets the sprocket. `None`, with the
+    /// materials before it set, for a shoe without contact shapes.
+    pub(crate) fn set_materials(
+        &self,
+        world: &mut System,
+        parts: &TrackAssemblyParts,
+    ) -> Option<()> {
+        let first = |c: &ShoeContact| c.materials.get(c.shapes.first()?.material).copied();
+        let (shoe, link) = match &parts.shoe {
+            TrackShoe::SinglePin(shoe) => (first(&shoe.contact)?, None),
+            TrackShoe::DoublePin(shoe) => (first(&shoe.contact)?, Some(shoe.connector_material)),
+            TrackShoe::Band(shoe) => (shoe.body_material, Some(shoe.body_material)),
+        };
+        let mut set = |id: usize, m: Material| -> Option<()> {
+            world.body_mut(id)?.material = float(m);
+            Some(())
+        };
+        set(self.sprocket, parts.sprocket.material)?;
+        for (&w, s) in self.road_wheels.iter().zip(&parts.suspensions) {
+            set(w, s.wheel.material)?;
+        }
+        set(self.idler_wheel, parts.idler_wheel.material)?;
+        for (&r, p) in self.rollers.iter().zip(&parts.rollers) {
+            set(r, p.material)?;
+        }
+        for &s in &self.shoes {
+            set(s, shoe)?;
+        }
+        for &c in self.connectors.iter().flatten() {
+            set(c, link?)?;
+        }
+        Some(())
+    }
+
     /// Build the assembly of `parts` on the body `chassis` of `world`, at `location`
     /// in the chassis reference frame, with its shoes when `create_shoes` is set.
     /// `shaft` names the axle shaft of [Self::coupling]. On `None` the world may hold

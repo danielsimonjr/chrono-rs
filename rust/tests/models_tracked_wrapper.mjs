@@ -76,6 +76,7 @@ for (const r of rows.filter(row => row[0] === 0)) {
         const q = body.rotation;
         const s = q[0] * b[9] + q[1] * b[10] + q[2] * b[11] + q[3] * b[12] < 0 ? -1 : 1;
         q.forEach((x, k) => near(at, s * x, b[9 + k]));
+        assert.deepEqual([body.material?.friction ?? -1, body.material?.restitution ?? -1], b.slice(13), at);
         bodies++;
     }
     near(`${what} mass`, mass, r[19]);
