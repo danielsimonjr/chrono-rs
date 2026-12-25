@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 101 | 2 | 111 | 52.4% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 481 | 609 | 2503 | 83.9% |
+| src/chrono/physics | 110 | 3593 | 441 | 609 | 2543 | 85.2% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4570 | 4241 | 22054 | 82.8% |
+| **All folders** | 1528 | 30865 | 4530 | 4241 | 22094 | 83.0% |
 
 ## Entries by header
 
@@ -550,18 +550,18 @@ item or a test that never names the item.
 | [ChLinkMask.h](ChLinkMask.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 16 | 0 | 2 | 14 | 0 / 2 / 14 | 0 / 2 / 14 | 0 / 2 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMotionImposed.h](ChLinkMotionImposed.h.tsv) | 15 | 0 | 3 | 12 | 0 / 3 / 12 | 0 / 3 / 12 | 0 / 3 / 12 | 100.0% | 100.0% | 100.0% |
-| [ChLinkMotor.h](ChLinkMotor.h.tsv) | 10 | 1 | 3 | 6 | 1 / 3 / 6 | 1 / 3 / 6 | 1 / 3 / 6 | 85.7% | 85.7% | 85.7% |
+| [ChLinkMotor.h](ChLinkMotor.h.tsv) | 10 | 0 | 3 | 7 | 0 / 3 / 7 | 0 / 3 / 7 | 0 / 3 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMotorAll.h](ChLinkMotorAll.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [ChLinkMotorLinear.h](ChLinkMotorLinear.h.tsv) | 15 | 6 | 2 | 7 | 3 / 2 / 10 | 3 / 2 / 10 | 6 / 2 / 7 | 76.9% | 76.9% | 53.8% |
+| [ChLinkMotorLinear.h](ChLinkMotorLinear.h.tsv) | 15 | 0 | 2 | 13 | 0 / 2 / 13 | 0 / 2 / 13 | 0 / 2 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMotorLinearDriveline.h](ChLinkMotorLinearDriveline.h.tsv) | 53 | 0 | 33 | 20 | 0 / 33 / 20 | 0 / 33 / 20 | 0 / 33 / 20 | 100.0% | 100.0% | 100.0% |
-| [ChLinkMotorLinearForce.h](ChLinkMotorLinearForce.h.tsv) | 12 | 5 | 5 | 2 | 0 / 5 / 7 | 2 / 5 / 5 | 5 / 5 / 2 | 100.0% | 71.4% | 28.6% |
-| [ChLinkMotorLinearPosition.h](ChLinkMotorLinearPosition.h.tsv) | 14 | 5 | 4 | 5 | 2 / 4 / 8 | 3 / 4 / 7 | 4 / 4 / 6 | 80.0% | 70.0% | 60.0% |
-| [ChLinkMotorLinearSpeed.h](ChLinkMotorLinearSpeed.h.tsv) | 22 | 5 | 8 | 9 | 4 / 8 / 10 | 4 / 8 / 10 | 5 / 8 / 9 | 71.4% | 71.4% | 64.3% |
-| [ChLinkMotorRotation.h](ChLinkMotorRotation.h.tsv) | 20 | 6 | 2 | 12 | 5 / 2 / 13 | 5 / 2 / 13 | 6 / 2 / 12 | 72.2% | 72.2% | 66.7% |
-| [ChLinkMotorRotationAngle.h](ChLinkMotorRotationAngle.h.tsv) | 16 | 3 | 4 | 9 | 2 / 4 / 10 | 2 / 4 / 10 | 3 / 4 / 9 | 83.3% | 83.3% | 75.0% |
+| [ChLinkMotorLinearForce.h](ChLinkMotorLinearForce.h.tsv) | 12 | 0 | 5 | 7 | 0 / 5 / 7 | 0 / 5 / 7 | 0 / 5 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChLinkMotorLinearPosition.h](ChLinkMotorLinearPosition.h.tsv) | 14 | 0 | 4 | 10 | 0 / 4 / 10 | 0 / 4 / 10 | 0 / 4 / 10 | 100.0% | 100.0% | 100.0% |
+| [ChLinkMotorLinearSpeed.h](ChLinkMotorLinearSpeed.h.tsv) | 22 | 0 | 8 | 14 | 0 / 8 / 14 | 0 / 8 / 14 | 0 / 8 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChLinkMotorRotation.h](ChLinkMotorRotation.h.tsv) | 20 | 0 | 2 | 18 | 0 / 2 / 18 | 0 / 2 / 18 | 0 / 2 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChLinkMotorRotationAngle.h](ChLinkMotorRotationAngle.h.tsv) | 16 | 0 | 4 | 12 | 0 / 4 / 12 | 0 / 4 / 12 | 0 / 4 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMotorRotationDriveline.h](ChLinkMotorRotationDriveline.h.tsv) | 49 | 0 | 33 | 16 | 0 / 33 / 16 | 0 / 33 / 16 | 0 / 33 / 16 | 100.0% | 100.0% | 100.0% |
-| [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 7 | 8 | 4 | 2 / 8 / 9 | 6 / 8 / 5 | 4 / 8 / 7 | 81.8% | 45.5% | 63.6% |
-| [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 2 | 5 | 5 | 1 / 5 / 6 | 1 / 5 / 6 | 2 / 5 / 5 | 85.7% | 85.7% | 71.4% |
+| [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 0 | 8 | 11 | 0 / 8 / 11 | 0 / 8 / 11 | 0 / 8 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 0 | 5 | 7 | 0 / 5 / 7 | 0 / 5 / 7 | 0 / 5 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 0 | 2 | 31 | 0 / 2 / 31 | 0 / 2 / 31 | 0 / 2 / 31 | 100.0% | 100.0% | 100.0% |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 0 | 10 | 14 | 0 / 10 / 14 | 0 / 10 / 14 | 0 / 10 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChLinkRevoluteSpherical.h](ChLinkRevoluteSpherical.h.tsv) | 26 | 0 | 4 | 22 | 0 / 4 / 22 | 0 / 4 / 22 | 0 / 4 / 22 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4570 | 4241 | 22054 | 3710 / 4246 / 22909 | 4113 / 4270 / 22482 | 4249 / 4288 / 22328 | 86.1% | 84.5% | 84.0% |
+| **All reviewed declarations** | 30865 | 4530 | 4241 | 22094 | 3690 / 4246 / 22929 | 4086 / 4270 / 22509 | 4213 / 4288 / 22364 | 86.1% | 84.6% | 84.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

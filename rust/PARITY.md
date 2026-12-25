@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4570 | 4241 | 22054 | 82.8% |
-| Rust items | 3710 | 4246 | 22909 | 86.1% |
-| JavaScript items | 4113 | 4270 | 22482 | 84.5% |
-| Tests | 4249 | 4288 | 22328 | 84.0% |
+| Entries | 4530 | 4241 | 22094 | 83.0% |
+| Rust items | 3690 | 4246 | 22929 | 86.1% |
+| JavaScript items | 4086 | 4270 | 22509 | 84.6% |
+| Tests | 4213 | 4288 | 22364 | 84.1% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -1090,6 +1090,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [link-direct](tests/link-direct.csv) | 109 × 14/20/114/144/159 | ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational and ChLinkUniversal as standalone joints: each form of Initialize, then eight poses of two turned bodies, the last with the joint disabled: counts, link frames, points and directions, the imposed and the current distance, the reactions on both bodies, and the violation, Jacobian and solver terms of each row; a ChLinkDistance that is not initialized | [Rust](tests/link_direct.rs) · [Wasm](tests/link_direct.mjs) | [Generator](../src/tests/rust/link-direct.sh) |
 | [link-mate](tests/link-mate.csv) | 108 × 56/73/265/297/313 | ChLinkMateGeneric, ChLinkMateRevolute and ChLinkMotionImposed as standalone joints: each form of Initialize, flipped hinges, and laws of position and angle in four sequences, at eight poses of two turned bodies, the last with the joint disabled: the link frames with the moving frame, the reactions on both bodies, the violation, rate, Jacobian and solver terms of each row, and the tangent stiffness | [Rust](tests/link_mate.rs) · [Wasm](tests/link_mate.mjs) | [Generator](../src/tests/rust/link-mate.sh) |
 | [link-joint](tests/link-joint.csv) | 84 × 19/36/37/38/39/40/41/42 | ChJoint: the eight kinematic joints and the four bushings between two moving bodies at six poses: the joint point, the force and the constraint violation | [Rust](tests/link_joint.rs) · [Wasm](tests/link_joint.mjs) | [Generator](../src/tests/rust/link-joint.sh) |
+| [link-motor](tests/link-motor.csv) | 160 × 29/76/236/252/268/284/300/316 | ChLinkMotorRotationAngle, -Speed, -Torque and ChLinkMotorLinearPosition, -Speed, -Force as standalone joints: spindles and guides, offsets, drift avoidance and three laws at nine poses over more than one turn, the last with the motor disabled: the angle or position with two derivatives, the torque or force, the reactions, the loads, the rows and the tangent stiffness | [Rust](tests/link_motor.rs) · [Wasm](tests/link_motor.mjs) | [Generator](../src/tests/rust/link-motor.sh) |
 | [link-force-prismatic](tests/link-force-prismatic.csv) | 96 × 31 | ForceZ and LimitZ cushions on a prismatic guide: fixed and moving guide, with and without hard stops | [Rust](tests/link_force_prismatic.rs) · [Wasm](tests/link_force_prismatic.mjs) | [Generator](../src/tests/rust/link-force-prismatic.sh) |
 | [motor-linear](tests/motor-linear.csv) | 96 × 31 | ChLinkMotorLinearForce and ChLinkMotorLinearPosition on a prismatic guide, fixed and moving | [Rust](tests/motor_linear.rs) · [Wasm](tests/motor_linear.mjs) | [Generator](../src/tests/rust/motor-linear.sh) |
 | [joint-revolute-translational](tests/joint-revolute-translational.csv) | 153 × 45 | ChLinkRevoluteTranslational: four multipliers, free and fixed pivot body, recovery clamp, momentum-balance loads | [Rust](tests/joint_revolute_translational.rs) · [Wasm](tests/joint_revolute_translational.mjs) | [Generator](../src/tests/rust/joint-revolute-translational.sh) |

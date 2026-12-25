@@ -258,6 +258,26 @@ impl MateLink {
         ok.then(|| *self = next)
     }
 
+    /// [Self::update] with frame 1 at `frame1` on its body.
+    pub(super) fn update_with_frame1(
+        &mut self,
+        time: f64,
+        bodies: [Frame; 2],
+        frame1: Frame,
+    ) -> Option<()> {
+        let mut next = self.clone();
+        next.frames[0] = frame1;
+        next.update(time, bodies)?;
+        *self = next;
+        Some(())
+    }
+
+    /// Set the violation of constrained movement `row`, until the next update. None, unchanged, without that row.
+    pub(super) fn set_violation(&mut self, row: usize, violation: f64) -> Option<()> {
+        self.rows.get_mut(row).filter(|_| violation.is_finite())?[0] = violation;
+        Some(())
+    }
+
     /// `GetFrameM2`: the moving frame in the axes of frame 2, as last updated; the identity for a mate.
     pub fn frame_m2(&self) -> Frame {
         self.moving
@@ -397,6 +417,11 @@ impl MateLink {
     /// `SetUseTangentStiffness`: whether [Self::load_krm] has a matrix.
     pub fn set_use_tangent_stiffness(&mut self, on: bool) {
         self.stiff = on;
+    }
+
+    /// Whether [Self::load_krm] has a matrix.
+    pub fn use_tangent_stiffness(&self) -> bool {
+        self.stiff
     }
 
     /// `LoadKRMMatrices`: `kfactor` times the derivative of −Cqᵀ L with respect to the coordinates of the bodies

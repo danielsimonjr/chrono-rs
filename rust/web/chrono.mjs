@@ -27937,6 +27937,148 @@ export async function createJoint(source, { type, body1, body2, frame, bushing, 
     return joint;
 }
 
+const LINK_MOTOR_KINDS = ["rotation-angle", "rotation-speed", "rotation-torque", "linear-position", "linear-speed", "linear-force"];
+// The movements that a named spindle (x, y, z, rx, ry) or guide (x, y, rx, ry, rz) holds.
+const SPINDLE_ROWS = { free: [], revolute: ["x", "y", "z", "rx", "ry"], cylindrical: ["x", "y", "rx", "ry"], oldham: ["rx", "ry"] };
+const GUIDE_ROWS = { free: [], prismatic: ["x", "y", "rx", "ry", "rz"], spherical: ["x", "y"] };
+
+// A motor between two bodies { position, rotation, velocity, angularVelocity, acceleration, angularAcceleration }: `kind` is
+// "rotation-angle", "rotation-speed", "rotation-torque" (ChLinkMotorRotationAngle, -Speed, -Torque: frame 1 turns about Z of
+// frame 2), "linear-position", "linear-speed" or "linear-force" (ChLinkMotorLinearPosition, -Speed, -Force: frame 1 moves along
+// it). `law` is a constant, ramp or sine modulation; `constraint` a spindle ("free", "revolute", "cylindrical", "oldham"), a
+// guide ("free", "prismatic", "spherical") or the names of the movements that the motor holds.
+export async function createLinkMotor(source, options) {
+    const { kind, law, constraint, offset, avoidDrift, tangentStiffness = false, compiledQuirks = false } = options;
+    const code = LINK_MOTOR_KINDS.indexOf(kind);
+    check(code >= 0 && [tangentStiffness, compiledQuirks].every(f => typeof f === "boolean"));
+    const rotation = code < 3, axes = rotation ? SPINDLE_ROWS.revolute : GUIDE_ROWS.prismatic;
+    const heldBits = names => {
+        const list = typeof names === "string" ? Object.entries(rotation ? SPINDLE_ROWS : GUIDE_ROWS).find(([n]) => n === names)?.[1] : names;
+        check(Array.isArray(list) && new Set(list).size === list.length && list.every(n => axes.includes(n)));
+        return list.reduce((m, n) => m | 1 << axes.indexOf(n), 0);
+    };
+    const wasm = await instantiate(source);
+    check(wasm.link_motor_create(code));
+    const put = values => writeVectors(wasm, wasm.mesh_values, values);
+    const flag = (op, on) => { check(typeof on === "boolean"); check(wasm.link_motor_flag(op, on)); };
+    const value = (op, v) => { check(Number.isFinite(v)); check(wasm.link_motor_value(op, v)); };
+    const read = () => Array.from(geometryResult(wasm, wasm.link_motor_state()));
+    const at = i => () => read()[i];
+    const frameAt = i => () => { const v = read(); return { position: v.slice(i, i + 3), rotation: v.slice(i + 3, i + 7) }; };
+    const wrenchAt = i => () => { const v = read(); return { force: v.slice(i, i + 3), torque: v.slice(i + 3, i + 6) }; };
+    const multipliers = l => { check(Array.isArray(l) && l.length <= 6 && l.every(Number.isFinite)); put(l); return l.length; };
+    const motor = {
+        // SetAngleFunction, SetSpeedFunction, SetTorqueFunction, SetMotionFunction or SetForceFunction, from the next update.
+        setFunction(law) {
+            const [kind, ...values] = modulationArguments(law);
+            put(values);
+            check(wasm.link_motor_function(kind));
+        },
+        getFunction: () => modulationObject(read().slice(6, 11)),
+        // SetSpindleConstraint or SetGuideConstraint, by name or by the names of the held movements.
+        setConstraint(names) { check(wasm.link_motor_constraint(heldBits(names))); },
+        getConstraint() { const m = read()[2]; return axes.filter((_, i) => m >> i & 1); },
+        // SetAngleOffset (rad) or SetMotionOffset (m).
+        setOffset(offset) { value(0, offset); },
+        getOffset: at(11),
+        // AvoidAngleDrift or SetAvoidPositionDrift, for a speed motor.
+        setAvoidDrift(on) { flag(3, on); },
+        getAvoidDrift: () => read()[5] === 1,
+        setDisabled(on) { flag(0, on); },
+        isDisabled: () => read()[3] === 1,
+        setCompiledQuirks(on) { flag(1, on); },
+        getCompiledQuirks: () => read()[4] === 1,
+        setUseTangentStiffness(on) { flag(2, on); },
+        // Initialize(body1, body2, frame) with one world frame, or with two frames on the bodies when `local`.
+        initialize(body1, body2, frame1, frame2 = frame1, { local = false } = {}) {
+            check(typeof local === "boolean");
+            put([...lockBody(body1), ...lockBody(body2), ...lockFrame(frame1), ...lockFrame(frame2)]);
+            check(wasm.link_motor_initialize(local));
+        },
+        update(time, body1, body2) {
+            check(Number.isFinite(time));
+            put([...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_motor_update(time));
+        },
+        // IntStateScatterAcceleration after a solve: new rates and accelerations, at the angle of the last update.
+        scatterAcceleration(body1, body2) {
+            put([...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_motor_accelerate());
+        },
+        // GetMotorAngle with full turns (rad) or GetMotorPos (m), and the two derivatives.
+        getPosition: at(14),
+        getPositionDt: at(15),
+        getPositionDt2: at(16),
+        // GetMotorTorque (N m) or GetMotorForce (N) on body 1 along Z.
+        getLoad: at(17),
+        // GetMotorAngleWrapped and GetMotorNumTurns of a rotation motor.
+        getAngleWrapped() { check(rotation); return read()[18]; },
+        getNumTurns() { check(rotation); return read()[19]; },
+        // The hidden variable in which a speed motor integrates its speed, and a step of `dt` seconds of that integration.
+        getNumCoordsPosLevel: at(20),
+        setHidden(v) { value(1, v); },
+        getHidden: at(12),
+        getHiddenRate: at(13),
+        advance(dt) { value(2, dt); },
+        // SaveInternalState and LoadInternalState: the angle with full turns of a rotation motor.
+        saveInternalState() { check(rotation); return read()[14]; },
+        loadInternalState(angle) { value(3, angle); },
+        getNumConstraints: at(0),
+        // The active rows: the violation, the multiplier and the Jacobian (translation in world axes, rotation in body axes).
+        rows() {
+            const v = read();
+            return Array.from({ length: v[0] }, (_, i) => v.slice(61 + 14 * i, 75 + 14 * i))
+                .map(r => ({ violation: r[0], multiplier: r[1], cq1: r.slice(2, 8), cq2: r.slice(8) }));
+        },
+        getFrame1Rel: frameAt(21),
+        getFrame2Rel: frameAt(28),
+        getFrame1Abs: frameAt(35),
+        getFrame2Abs: frameAt(42),
+        // Force and torque on body 1 in link frame 1, on body 2 in link frame 2, after scatterReactions.
+        getReaction1: wrenchAt(49),
+        getReaction2: wrenchAt(55),
+        // IntStateScatterReactions: one multiplier for each active row.
+        scatterReactions(l) { check(wasm.link_motor_scatter(multipliers(l))); },
+        // IntLoadResidual_CqL (12) for the multipliers, IntLoadResidual_F on the bodies (12) and on the hidden variable,
+        // IntLoadConstraint_C, within ±recoveryClamp when that is given, and IntLoadConstraint_Ct.
+        loads(l, { cCqL = 1, cF = 1, c = 1, cCt = 1, recoveryClamp } = {}) {
+            check([cCqL, cF, c, cCt].every(Number.isFinite)
+                && (recoveryClamp === undefined || recoveryClamp >= 0 && recoveryClamp < Infinity));
+            const n = multipliers(l);
+            const v = Array.from(geometryResult(wasm, wasm.link_motor_loads(n, cCqL, cF, c, recoveryClamp ?? -1, cCt)));
+            return { residualCqL: v.slice(0, 12), residualF: v.slice(12, 24), hiddenLoad: v[24], constraintC: v.slice(25, 25 + n),
+                constraintCt: v.slice(25 + n) };
+        },
+        // LoadKRMMatrices: 12 rows of 12, or null without the tangent stiffness or when disabled.
+        loadKRM(kFactor = 1) {
+            check(Number.isFinite(kFactor));
+            const n = wasm.link_motor_krm(kFactor);
+            if (n === 0) return null;
+            const v = Array.from(geometryResult(wasm, n));
+            return Array.from({ length: 12 }, (_, i) => v.slice(12 * i, 12 * i + 12));
+        },
+        // ArchiveOut and ArchiveIn, with the state of the last update; the archive must hold a motor of the same kind.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_motor_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 4096);
+            const before = motor.checkpoint();
+            const load = b => { put(Array.from(b)); return wasm.link_motor_restore(b.length); };
+            check(load(bytes));
+            if (read()[1] !== code) {
+                load(before);
+                check(false);
+            }
+        },
+    };
+    if (law !== undefined) motor.setFunction(law);
+    if (constraint !== undefined) motor.setConstraint(constraint);
+    if (offset !== undefined) motor.setOffset(offset);
+    if (avoidDrift !== undefined) motor.setAvoidDrift(avoidDrift);
+    motor.setUseTangentStiffness(tangentStiffness);
+    motor.setCompiledQuirks(compiledQuirks);
+    return motor;
+}
+
 // ChLinkTSDA: a spring-damper-actuator between a point of body 1 and a point of body 2. A force functor and an ODE get a
 // sample { time, restLength, length, velocity, states, points }. An ODE is { initialConditions, rhs(sample),
 // jacobian(sample, rhs) }: the first an array or a function that returns one, the last optional (rows of df/dy).
