@@ -1,9 +1,8 @@
 //! The scalar constraints of all joints of a system: what ChAssembly gathers from its links.
 use super::{distance::LinkBlocks, Body, Error, System};
 use crate::{
-    joints::{self, Joint, Mode},
+    joints::{self, Joint, JointRows, Mode},
     math::Frame,
-    solver::Constraint,
 };
 
 /// One scalar constraint of a joint at the current pose and time, in the row that a step solves. The columns are those of
@@ -64,11 +63,7 @@ pub(super) struct JointRow {
 
 impl System {
     /// For each joint the rows of a step with their `C` and `Ct`; none for a distance joint, which has a row of its own.
-    fn solved_rows(
-        &self,
-        bodies: &[Body],
-        time: f64,
-    ) -> Result<Vec<Vec<(Constraint, [f64; 2])>>, Error> {
+    fn solved_rows(&self, bodies: &[Body], time: f64) -> Result<Vec<JointRows>, Error> {
         let mut result = vec![Vec::new(); self.joints.len()];
         let others: Vec<usize> = (0..self.joints.len())
             .filter(|&i| self.joints[i].distance_data().is_none())

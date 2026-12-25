@@ -1619,6 +1619,9 @@ fn chrono_bb(
     })
 }
 
+/// The rows of one joint, each with its `C` and `Ct`.
+pub(crate) type JointRows = Vec<(Constraint, [f64; 2])>;
+
 /// The rows that [project_stiff] builds for each joint, with `C` and `Ct` of the constraint at the pose of `bodies`. A row
 /// holds `C / dt + Ct` with the first term inside the recovery speed: the speed zero leaves `Ct`.
 pub(crate) fn rows(
@@ -1626,7 +1629,7 @@ pub(crate) fn rows(
     reactions: &[f64],
     settings: SolverSettings,
     bodies: &[Body],
-) -> Result<Vec<Vec<(Constraint, [f64; 2])>>, StepFailure> {
+) -> Result<Vec<JointRows>, StepFailure> {
     let build = |speed: f64| {
         let settings = SolverSettings {
             recovery_speed: Some(speed),
