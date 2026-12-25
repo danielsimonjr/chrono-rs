@@ -183,4 +183,4 @@ for (const [create, options, contacts] of [
     mib.push(sim.memory() / 2 ** 20);
     assert(mib.at(-1) < 96, `${mib.at(-1)} MiB`);
 }
-console.log(`multicore run: 12 timed steps, 1040 tuning calls, 4 thread counts and 6 containers match C++; largest timed steps in ${mib.map(m => m.toFixed(1)).join(", ")} MiB`);
+console.log(`multicore run: 12 timed steps, 1040 tuning calls, 4 thread counts and ${kind(4).length} containers match C++; largest timed steps in ${mib.map(m => m.toFixed(1)).join(", ")} MiB`);
