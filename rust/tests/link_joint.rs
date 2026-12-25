@@ -104,6 +104,7 @@ fn compiled_joints_match_chrono() {
     for (c, (input, rows)) in cases().iter().enumerate() {
         let mut joint = make(input, bodies(&rows[0]));
         joint.set_compiled_quirks(true);
+        assert!(joint.compiled_quirks());
         for row in rows {
             let (got, want) = (step(&mut joint, row), &row[27..]);
             assert_eq!(got.len(), want.len());

@@ -92,6 +92,8 @@ fn cases() -> Vec<Vec<Vec<f64>>> {
 fn link(v: &[f64], compiled: bool) -> (LinkTsda, f64, [LockBodyState; 2]) {
     let mut link = LinkTsda::new();
     link.set_compiled_quirks(compiled);
+    assert_eq!(link.compiled_quirks(), compiled);
+    assert!(!link.stiff());
     if v[4] == 1. {
         assert!(link.set_rest_length(v[5]));
     }

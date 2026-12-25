@@ -76,6 +76,7 @@ fn table() -> (Vec<Case>, Vec<Vec<f64>>) {
 fn link(v: &[f64], compiled: bool) -> LinkRsda {
     let mut l = LinkRsda::new();
     l.set_compiled_quirks(compiled);
+    assert_eq!(l.compiled_quirks(), compiled);
     if v[3] == 1. {
         assert!(l.set_rest_angle(v[4]));
     }

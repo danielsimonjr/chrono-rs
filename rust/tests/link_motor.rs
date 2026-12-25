@@ -76,11 +76,13 @@ fn make(v: &[f64], start: [LockBodyState; 2], compiled: bool) -> MotorLink {
     assert_eq!(link.set_offset(v[6]), !load);
     let speed = matches!(kind, MotorKind::RotationSpeed | MotorKind::LinearSpeed);
     assert_eq!(link.set_avoid_drift(v[7] == 1.), speed);
+    assert!(!speed || link.avoid_drift() == (v[7] == 1.));
     assert!(link.set_function(law(&v[8..13])));
     link.set_constraint(std::array::from_fn(|i| v[1 + i] == 1.));
     assert!(link.initialize(start, true, [frame(&v[13..]), frame(&v[20..])]));
     link.set_use_tangent_stiffness(true);
     link.set_compiled_quirks(compiled);
+    assert_eq!(link.compiled_quirks(), compiled);
     link
 }
 

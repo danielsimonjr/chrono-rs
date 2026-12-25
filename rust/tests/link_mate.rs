@@ -88,6 +88,7 @@ fn make(v: &[f64], start: [Frame; 2], compiled: bool) -> MateLink {
     assert_eq!(link.is_flipped(), flip != 0.);
     link.set_use_tangent_stiffness(true);
     link.set_compiled_quirks(compiled);
+    assert_eq!(link.compiled_quirks(), compiled);
     link
 }
 
@@ -279,7 +280,7 @@ fn settings_and_rejected_input() {
     let mut link = MateLink::motion_imposed(MotionLaws::default()).unwrap();
     assert_eq!(link.laws(), Some(MotionLaws::default()));
     assert_eq!((link.num_constraints(), link.is_flipped()), (6, false));
-    assert!(!link.is_disabled() && !link.compiled_quirks());
+    assert!(!link.is_disabled() && !link.compiled_quirks() && !link.use_tangent_stiffness());
     let lift = MotionLaws {
         position: [0., 0., 2.].map(MotorFunction::Constant),
         ..MotionLaws::default()

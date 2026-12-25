@@ -63,6 +63,7 @@ fn make(v: &[f64], start: [Frame; 2], compiled: bool) -> DirectLink {
     }
     .unwrap();
     link.set_compiled_quirks(compiled);
+    assert_eq!(link.compiled_quirks(), compiled);
     link
 }
 
