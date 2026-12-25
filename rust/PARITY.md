@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 5976 | 3794 | 21095 | 77.9% |
-| Rust items | 4713 | 3799 | 22353 | 82.6% |
-| JavaScript items | 5302 | 3823 | 21740 | 80.4% |
-| Tests | 5587 | 3840 | 21438 | 79.3% |
+| Entries | 5921 | 3797 | 21147 | 78.1% |
+| Rust items | 4658 | 3802 | 22405 | 82.8% |
+| JavaScript items | 5247 | 3826 | 21792 | 80.6% |
+| Tests | 5532 | 3843 | 21490 | 79.5% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -976,6 +976,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [collision-mpr](tests/collision-mpr.csv) | 853 × 47/57/59/62/65/68/69/71/72/74/75/77/78/80/81/83/84/86/87/89/90/93/95/98/99/102/111/114 | Multicore MPR narrowphase on every ordered pair of spheres, ellipsoids, boxes, cylinders, cones, capsules, rounded boxes and cylinders, hulls, triangles and tetrahedra, with coincident centers and envelopes | [Rust](tests/collision_mpr.rs) · [Wasm](tests/collision_mpr.mjs) | [Generator](../src/tests/rust/collision-prims.sh) |
 | [collision-system](tests/collision-system.csv) | 780 × 6/9/12/14/15/16/17/18/19/23/27/32/38/449/509 | ChCollisionSystemMulticore in a ChSystemNSC: storage, AABBs, grid, the MPR, PRIMS and hybrid narrowphase and ChRayTest on a 30-shape cluster of every type, fixed bodies, family masks, an active box, a density and a bin-size grid, a turned box on a mesh floor and offset hulls; 311 contacts and 54 rays | [Rust](tests/collision_system.rs) · [Wasm](tests/collision_system.mjs) | [Generator](../src/tests/rust/collision-system.sh) |
 | [collision-utils](tests/collision-utils.csv) | 729 × 6/7/8/10/12/13/20/26/27/32/35/38/240/270/400/596/676/880 | Functions of ChCollisionUtils.h: the support function and center of every convex shape and of the plane, disk and rectangle over 22 directions with the axes and the thresholds of cylinder and cone, projections on a triangle and a tetrahedron with their weights, box faces and corners, bin decoding, and the two-level grid functions on six scenes | [Rust](tests/collision_utils.rs) · [Wasm](tests/collision_utils.mjs) | [Generator](../src/tests/rust/collision-utils.sh) |
+| [collision-queries](tests/collision-queries.csv) | 572 × 3/4/5/8/9/11/12/13/14/15/20/26 | ChCollisionSystemMulticore around a run of eleven shapes on two bodies: the ConvexShape accessors, the 533 lines of Visualize, the counters of ChRayTest on eight rays, the active box and the model boxes, the contacts after a change of family and after Clear, the timers, and the archives of both collision system classes | [Rust](tests/collision_queries.rs) · [Wasm](tests/collision_queries.mjs) | [Generator](../src/tests/rust/collision-queries.sh) |
 | [core-state](tests/core-state.csv) | 18 × 36/146/256 | Position and tangent vector operators on shafts and noncommuting rigid rotations | [Rust](tests/core_state.rs) · [Wasm](tests/core_state.mjs) | [Generator](../src/tests/rust/core-state.sh) |
 | [cosserat-inertia](tests/cosserat-inertia.csv) | 40 × 138 | Section inertia, tensor transport and analytic and numerical inertial tangents | [Rust](tests/cosserat_section.rs) · [Wasm](tests/cosserat_section.mjs) | [Generator](../src/tests/rust/cosserat-section.sh) |
 | [cosserat-plastic](tests/cosserat-plastic.csv) | 48 × 69 | Lumped plasticity histories and tangents during cyclic loading, unloading and restart | [Rust](tests/cosserat_section.rs) · [Wasm](tests/cosserat_section.mjs) | [Generator](../src/tests/rust/cosserat-section.sh) |

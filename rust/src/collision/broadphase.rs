@@ -37,6 +37,13 @@ pub enum GridType {
     FixedDensity(f64),
 }
 
+impl Default for GridType {
+    /// The grid of a new `ChBroadphase`: 10 bins per axis.
+    fn default() -> Self {
+        Self::FixedResolution([10, 10, 10])
+    }
+}
+
 /// One collision shape seen by the broadphase: its AABB, the body it belongs
 /// to (`None` for an inactive shape, `UINT_MAX` in C++) and its collision
 /// family bits and mask (`short2` of `ChCollisionData::shape_data.fam_rigid`).

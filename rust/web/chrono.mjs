@@ -26338,54 +26338,56 @@ export async function gridLeaves(source, scene, density, {compiledQuirks = false
     return {leaves: [...out.subarray(1, 1 + bins)], intersections: [...out.subarray(1 + bins, 1 + 2 * bins)], entries};
 }
 
-// The multicore collision system (ChCollisionSystemMulticore with its
-// models, AABBs, grid broadphase and MPR, PRIMS or hybrid narrowphase) and
-// its ray test (ChRayTest). bodies are {position, rotation [w, x, y, z],
-// active, collide}; models are {body, family, mask, shapes}, each shape
-// {type, position, rotation, params}: 0 sphere [r], 1 ellipsoid [semi-axes],
-// 2 box [half-lengths], 3 rounded box [half-lengths, sweep], 4 cylinder [r,
-// h], 5 rounded cylinder [r, h, sweep], 6 capsule [r, h], 7 hull [points],
-// 8 mesh [triangles], 12 triangle [three points], 14 cone [r, h]. rays are
-// [start, end]. Returns the contacts, each shape's AABB minus the grid
-// origin, the grid with its pairs, the body active flags and one hit or
-// null per ray. compiledQuirks gives the C++ results (see the Rust docs).
-export async function collisionSystem(source, {algorithm = "hybrid", envelope = 0.03, grid = {bins: [10, 10, 10]},
-    activeBox = null, bodies, models, rays = []}, {compiledQuirks = false} = {}) {
-    const wasm = await instantiate(source);
+// The settings, bodies, models and rays of collisionSystem as records.
+function systemSettings({algorithm = "hybrid", envelope = 0.03, grid = {bins: [10, 10, 10]}, activeBox = null}) {
     const algorithms = {mpr: 0, prims: 1, hybrid: 2};
-    check(algorithm in algorithms && Array.isArray(bodies) && Array.isArray(models) && Array.isArray(rays));
-    check(grid && typeof grid === "object" && typeof compiledQuirks === "boolean");
-    check(bodies.length <= 1 << 16 && models.length <= 1 << 20 && rays.length <= 1 << 16);
+    check(Object.hasOwn(algorithms, algorithm) && grid && typeof grid === "object");
     const head = grid.bins ? [0, ...grid.bins] : grid.binSize ? [1, ...grid.binSize] : [2, grid.density, 0, 0];
-    check(head.length === 4);
     const box = activeBox ? [1, ...activeBox.min, ...activeBox.max] : [0, 0, 0, 0, 0, 0, 0];
-    check(box.length === 7);
-    const values = [algorithms[algorithm], envelope, ...head, ...box, bodies.length];
+    check(head.length === 4 && box.length === 7);
+    return [algorithms[algorithm], envelope, ...head, ...box];
+}
+
+function systemBodies(bodies) {
+    check(Array.isArray(bodies) && bodies.length <= 1 << 16);
+    const values = [bodies.length];
     for (const b of bodies) {
         check(b && b.position?.length === 3 && b.rotation?.length === 4);
         values.push(...b.position, ...b.rotation, b.active ? 1 : 0, b.collide ? 1 : 0);
     }
-    values.push(models.length);
+    return values;
+}
+
+function systemModels(models) {
+    check(Array.isArray(models) && models.length <= 1 << 20);
+    const values = [models.length];
     for (const m of models) {
         check(m && Array.isArray(m.shapes) && m.shapes.length <= 1 << 20);
         values.push(m.body, m.family ?? 1, m.mask ?? 0x7fff, m.shapes.length);
         for (const s of m.shapes) {
             const params = s.params.flat(2);
             check(s.position?.length === 3 && s.rotation?.length === 4 && params.length <= 1 << 20);
-            values.push(s.type, ...s.position, ...s.rotation, params.length, ...params);
+            values.push(s.type, ...s.position, ...s.rotation, params.length);
+            for (const x of params) values.push(x);
             check(values.length <= 1 << 20);
         }
     }
-    values.push(rays.length);
+    return values;
+}
+
+function systemRays(rays) {
+    check(Array.isArray(rays) && rays.length <= 1 << 16);
+    const values = [rays.length];
     for (const [start, end] of rays) {
         check(start?.length === 3 && end?.length === 3);
         values.push(...start, ...end);
     }
-    check(values.length <= 1 << 20);
-    writeVectors(wasm, wasm.mesh_values, values);
-    const size = wasm.collision_system(compiledQuirks);
-    check(size >= 0);
-    const out = geometryResult(wasm, size);
+    return values;
+}
+
+// The contacts, AABBs, grid and active flags at the start of `out`, and the
+// rest of it.
+function systemOutcome(out) {
     let at = 0;
     const take = (n) => [...out.subarray(at, (at += n))];
     const contacts = [];
@@ -26403,13 +26405,154 @@ export async function collisionSystem(source, {algorithm = "hybrid", envelope = 
     const pairs = [];
     for (let i = 0, n = take(1)[0]; i < n; i++) pairs.push(take(2));
     const active = take(take(1)[0]).map((a) => a !== 0);
-    const hits = rays.map(() => {
-        const h = take(11);
-        return h[0] ? {shape: h[1], body: h[2], point: h.slice(3, 6), normal: h.slice(6, 9), fraction: h[9], distance: h[10]}
-            : null;
-    });
-    return {contacts, aabbs, grid: {binsPerAxis: g.slice(0, 3), binSize: g.slice(3, 6), origin: g.slice(6, 9),
-        top: g.slice(9, 12), pairs}, active, hits};
+    return {result: {contacts, aabbs, grid: {binsPerAxis: g.slice(0, 3), binSize: g.slice(3, 6), origin: g.slice(6, 9),
+        top: g.slice(9, 12), pairs}, active}, rest: out.subarray(at)};
+}
+
+function systemHits(out) {
+    const hits = [];
+    for (let i = 0; i < out.length; i += 11) {
+        const h = [...out.subarray(i, i + 11)];
+        hits.push(h[0] ? {shape: h[1], body: h[2], point: h.slice(3, 6), normal: h.slice(6, 9), fraction: h[9],
+            distance: h[10]} : null);
+    }
+    return hits;
+}
+
+// The multicore collision system (ChCollisionSystemMulticore with its
+// models, AABBs, grid broadphase and MPR, PRIMS or hybrid narrowphase) and
+// its ray test (ChRayTest). bodies are {position, rotation [w, x, y, z],
+// active, collide}; models are {body, family, mask, shapes}, each shape
+// {type, position, rotation, params}: 0 sphere [r], 1 ellipsoid [semi-axes],
+// 2 box [half-lengths], 3 rounded box [half-lengths, sweep], 4 cylinder [r,
+// h], 5 rounded cylinder [r, h, sweep], 6 capsule [r, h], 7 hull [points],
+// 8 mesh [triangles], 12 triangle [three points], 14 cone [r, h]. rays are
+// [start, end]. Returns the contacts, each shape's AABB minus the grid
+// origin, the grid with its pairs, the body active flags and one hit or
+// null per ray. compiledQuirks gives the C++ results (see the Rust docs).
+export async function collisionSystem(source, {bodies, models, rays = [], ...settings}, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    const parts = [systemSettings(settings), systemBodies(bodies), systemModels(models), systemRays(rays)];
+    check(parts.reduce((n, p) => n + p.length, 0) <= 1 << 20);
+    writeVectors(wasm, wasm.mesh_values, parts.flat());
+    const size = wasm.collision_system(compiledQuirks);
+    check(size >= 0);
+    const {result, rest} = systemOutcome(geometryResult(wasm, size));
+    return {...result, hits: systemHits(rest)};
+}
+
+// ChCollisionSystemMulticore as an object, for models that come and go and
+// for what it offers besides a run. The settings, bodies and models are
+// those of collisionSystem. run(bodies) returns its result without rays; the
+// other queries read the last run, and add, clear and remove drop it.
+// - rays(rays): the hits; binTests and shapeTests count the work of every
+//   ray of this object (ChRayTest)
+// - shape(index): the ConvexShape of the last run with its global pose
+// - visualize({shapes, aabbs, contacts, normalScale}): the lines of
+//   Visualize as {from, to, color}
+// - modelBox(body): the box around the shapes of a body
+// - setClock(read): a function that returns milliseconds, such as
+//   () => performance.now(). timers() gives the seconds of the broadphase
+//   and the narrowphase of the last run, 0 without a clock
+// A rejected call throws and changes nothing. compiledQuirks gives the C++
+// results: clear keeps the shapes, remove throws, a change of family has no
+// effect, the model box is inverted and capsules and cones are drawn wrong.
+export async function createCollisionSystem(source, settings = {}, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, systemSettings(settings));
+    check(wasm.multicore_collision_new(compiledQuirks));
+    let clock = null, broad = 0, narrow = 0;
+    const edit = (kind, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.multicore_collision_edit(kind));
+    };
+    const index = (i) => (check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff), i);
+    const read = (kind, i = 0, scale = 0) => {
+        const size = wasm.multicore_collision_read(kind, i, scale);
+        check(size >= 0);
+        return size ? [...geometryResult(wasm, size)] : [];
+    };
+    const triples = (v) => Array.from({length: v.length / 3}, (_, i) => v.slice(3 * i, 3 * i + 3));
+    const resetTimers = () => { broad = narrow = 0; };
+    return {
+        type: "MULTICORE",
+        add(models) { edit(0, systemModels(models)); },
+        clear() { edit(1, []); },
+        remove(body) { edit(2, [index(body)]); },
+        setFamily(body, family, mask) { edit(3, [index(body), family, mask]); },
+        run(bodies) {
+            writeVectors(wasm, wasm.mesh_values, systemBodies(bodies));
+            const now = clock ?? (() => 0);
+            const t0 = now();
+            check(wasm.multicore_collision_run(0));
+            const t1 = now();
+            check(wasm.multicore_collision_run(1));
+            const t2 = now();
+            [broad, narrow] = [(t1 - t0) / 1000, (t2 - t1) / 1000];
+            const size = wasm.multicore_collision_read(0, 0, 0);
+            check(size >= 0);
+            return systemOutcome(geometryResult(wasm, size)).result;
+        },
+        rays(rays) {
+            writeVectors(wasm, wasm.mesh_values, systemRays(rays));
+            const size = wasm.multicore_collision_read(5, 0, 0);
+            check(size >= 0);
+            const out = geometryResult(wasm, size);
+            return {hits: systemHits(out.subarray(2)), binTests: out[0], shapeTests: out[1]};
+        },
+        shape(i) {
+            const o = read(1, index(i)), d = o.slice(9);
+            const sizes = {
+                0: () => ({radius: d[0]}), 1: () => ({semiAxes: d}), 2: () => ({half: d}),
+                3: () => ({half: d.slice(0, 3), sweep: d[3]}), 4: () => ({radius: d[0], halfLength: d[1]}),
+                5: () => ({radius: d[0], halfLength: d[1], sweep: d[2]}), 6: () => ({radius: d[0], halfLength: d[1]}),
+                7: () => ({points: triples(d)}), 12: () => ({triangle: triples(d)}),
+                14: () => ({radius: d[0], halfHeight: d[1]}),
+            }[o[0]]();
+            return {type: o[0], size: o[1], position: o.slice(2, 5), rotation: o.slice(5, 9), ...sizes};
+        },
+        visualize({shapes = false, aabbs = false, contacts = false, normalScale = 1} = {}) {
+            check([shapes, aabbs, contacts].every((x) => typeof x === "boolean"));
+            const v = triples(read(2, shapes | (aabbs << 1) | (contacts << 2), normalScale));
+            return Array.from({length: v.length / 3}, (_, i) => ({from: v[3 * i], to: v[3 * i + 1], color: v[3 * i + 2]}));
+        },
+        activeBox() {
+            const o = read(3);
+            return o[0] ? {min: o.slice(1, 4), max: o.slice(4)} : null;
+        },
+        modelBox(body) {
+            const o = read(4, index(body));
+            return {min: o.slice(0, 3), max: o.slice(3)};
+        },
+        setClock(readClock) {
+            check(readClock === null || typeof readClock === "function");
+            clock = readClock;
+        },
+        timers: () => ({broad, narrow}),
+        resetTimers,
+    };
+}
+
+// The JSON archive of a collision system class, "BULLET" or "MULTICORE". C++
+// writes the class versions and no state. parse returns the class of an
+// archive.
+export async function createCollisionSystemArchive(source) {
+    const wasm = await instantiate(source);
+    const types = ["BULLET", "MULTICORE"];
+    return {
+        write(type) {
+            check(types.includes(type));
+            return readText(wasm, wasm.collision_system_archive(types.indexOf(type)));
+        },
+        parse(text) {
+            writeText(wasm, text);
+            const type = wasm.collision_system_archive(2);
+            check(type >= 0);
+            return types[type];
+        },
+    };
 }
 
 // Compact column-major Mat33 batches, with no SIMD padding. Each method

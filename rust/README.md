@@ -2948,6 +2948,29 @@ capsule caps and gives unit normals. A segment of zero length misses
 2^26 ray bin steps, 2^28 ray shape tests (rays times shape–bin entries)
 and, in Wasm, 2^20 input values.
 
+### Models, debug lines and timers of the multicore collision system
+
+`createCollisionSystem(module, settings, {compiledQuirks})` keeps a multicore
+collision system with the settings of `collisionSystem`. `add`, `remove`,
+`clear` and `setFamily` change its models and `run(bodies)` returns the
+contacts, AABBs, grid and active flags. Other queries read the last run:
+`rays` with the bins and shapes tested so far, `shape(index)` with the global
+pose and sizes of a `ConvexShape`, `modelBox(body)`, `activeBox()` and
+`visualize({shapes, aabbs, contacts, normalScale})` with the lines that Chrono
+sends to its visualization callback, at most 2^18. With `setClock`, `timers()`
+gives the seconds of the broadphase and the narrowphase. Natively these are
+methods of `CollisionSystem` in `collision::query`.
+`createCollisionSystemArchive(module)` writes and reads the archives of the
+Bullet and multicore classes, which hold class versions only.
+
+The [C++ comparison](tests/collision_queries.rs) replays 572 rows with
+`compiledQuirks`, within 1e-12. By default the port does what the C++
+interface documents where Chrono does not: `clear` removes the shapes (Chrono
+keeps them and reads freed models in its next contact report), `remove`
+works (Chrono throws), a change of family takes effect, the box of a model
+holds its shapes (Chrono leaves it inverted), and capsules and cones are
+drawn where they collide.
+
 ### Multicore smooth contact forces
 
 `createMulticoreSmc(module, {bodies})` returns `forces(settings, states,

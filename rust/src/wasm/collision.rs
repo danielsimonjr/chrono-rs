@@ -7,8 +7,13 @@
 //! The grid broadphase takes AABB records; see `collision_grid`. The
 //! whole multicore collision system with its ray test is `collision_system`.
 use super::geometry::DATA;
+use crate::collision::broadphase::MAX_GRID_BODIES;
 use crate::collision::prims::{
     prims_collision, ConvexBody, ConvexShape, PrimsOptions, MAX_CONTACTS,
+};
+use crate::collision::ray::{ray_hits, RayHit, MAX_RAYS};
+use crate::collision::system::{
+    BodyState, CollisionOutcome, CollisionSystem, ModelShape, Narrowphase, ShapeInstance,
 };
 use crate::math::{Quat, Vec3};
 
@@ -388,8 +393,7 @@ pub extern "C" fn collision_utility(kind: u32, quirks: bool) -> i32 {
 pub(super) const MAX_SYSTEM_VALUES: usize = 1 << 20;
 
 // One shape instance of a `collision_system` record at `at`, advanced past it.
-fn system_shape(data: &[f64], at: &mut usize) -> Option<crate::collision::system::ShapeInstance> {
-    use crate::collision::system::{ModelShape, ShapeInstance};
+fn system_shape(data: &[f64], at: &mut usize) -> Option<ShapeInstance> {
     let head = data.get(*at..*at + 9)?;
     let n = head[8];
     if n.fract() != 0. || !(0. ..=(9 * MAX_SYSTEM_VALUES) as f64).contains(&n) {
@@ -443,6 +447,143 @@ fn system_shape(data: &[f64], at: &mut usize) -> Option<crate::collision::system
     })
 }
 
+/// A whole number of `x` up to `hi`.
+pub(super) fn system_count(x: f64, hi: usize) -> Option<usize> {
+    (x.fract() == 0. && (0. ..=hi as f64).contains(&x)).then_some(x as usize)
+}
+
+/// An empty system with the 13 settings of `collision_system`.
+pub(super) fn system_settings(s: &[f64], quirks: bool) -> Option<CollisionSystem> {
+    let s = s.get(..13)?;
+    let bins = |x| system_count(x, u32::MAX as usize).map(|x| x as u32);
+    let mut sys = CollisionSystem::new(quirks);
+    sys.set_narrowphase(match s[0] {
+        0. => Narrowphase::Mpr,
+        1. => Narrowphase::Prims,
+        2. => Narrowphase::Hybrid,
+        _ => return None,
+    });
+    sys.set_envelope(s[1])?;
+    match s[2] {
+        0. => sys.set_grid_resolution([bins(s[3])?, bins(s[4])?, bins(s[5])?])?,
+        1. => sys.set_grid_size(v(&s[3..6]))?,
+        2. => sys.set_grid_density(s[3])?,
+        _ => return None,
+    }
+    if s[6] != 0. {
+        sys.enable_active_box(v(&s[7..10]), v(&s[10..13]))?;
+    }
+    Some(sys)
+}
+
+/// The body count and the bodies of a `collision_system` record at `at`.
+pub(super) fn system_bodies(data: &[f64], at: &mut usize) -> Option<Vec<BodyState>> {
+    let n = system_count(*data.get(*at)?, MAX_GRID_BODIES)?;
+    let rows = data.get(*at + 1..*at + 1 + 9 * n)?;
+    *at += 1 + 9 * n;
+    Some(
+        rows.as_chunks::<9>()
+            .0
+            .iter()
+            .map(|r| BodyState {
+                position: v(&r[0..3]),
+                rotation: Quat::new(r[3], r[4], r[5], r[6]),
+                active: r[7] != 0.,
+                collide: r[8] != 0.,
+            })
+            .collect(),
+    )
+}
+
+/// Family bits or mask of a model.
+pub(super) fn system_family(x: f64) -> Option<i16> {
+    (x.fract() == 0. && (-32768. ..=32767.).contains(&x)).then_some(x as i16)
+}
+
+/// Add the model count and models of a `collision_system` record at `at`.
+pub(super) fn system_models(sys: &mut CollisionSystem, data: &[f64], at: &mut usize) -> Option<()> {
+    let count = system_count(*data.get(*at)?, MAX_SYSTEM_VALUES)?;
+    *at += 1;
+    for _ in 0..count {
+        let h = data.get(*at..*at + 4)?;
+        let body = system_count(h[0], MAX_GRID_BODIES)?;
+        let (family, mask) = (system_family(h[1])?, system_family(h[2])?);
+        let shapes = system_count(h[3], MAX_SYSTEM_VALUES)?;
+        *at += 4;
+        let mut instances = Vec::new();
+        for _ in 0..shapes {
+            instances.push(system_shape(data, at)?);
+        }
+        sys.add(body, family, mask, &instances)?;
+    }
+    Some(())
+}
+
+/// The ray count and rays that end a `collision_system` record.
+pub(super) fn system_rays(data: &[f64], at: usize) -> Option<Vec<(Vec3, Vec3)>> {
+    let n = system_count(*data.get(at)?, MAX_RAYS)?;
+    let rows = data.get(at + 1..)?;
+    (rows.len() == 6 * n).then(|| {
+        rows.as_chunks::<6>()
+            .0
+            .iter()
+            .map(|r| (v(&r[0..3]), v(&r[3..6])))
+            .collect()
+    })
+}
+
+/// The output of `collision_system` up to the active flags, with room for
+/// `more` values.
+pub(super) fn system_outcome(out: &CollisionOutcome, more: usize) -> Vec<f64> {
+    let pairs = out.grid.as_ref().map_or(0, |g| g.pairs.len());
+    let mut o = Vec::with_capacity(
+        17 + 15 * out.contacts.len() + 6 * out.aabb_min.len() + 2 * pairs + out.active.len() + more,
+    );
+    let flat = |p: Vec3| [p.x, p.y, p.z];
+    o.push(out.contacts.len() as f64);
+    for c in &out.contacts {
+        o.extend([c.bodies.0, c.bodies.1, c.shapes.0, c.shapes.1].map(|x| x as f64));
+        o.extend([c.normal, c.point_a, c.point_b].into_iter().flat_map(flat));
+        o.extend([c.depth, c.effective_radius]);
+    }
+    let origin = out.grid.as_ref().map_or(Vec3::ZERO, |g| g.origin);
+    o.push(out.aabb_min.len() as f64);
+    for (lo, hi) in out.aabb_min.iter().zip(&out.aabb_max) {
+        o.extend([*lo - origin, *hi - origin].into_iter().flat_map(flat));
+    }
+    match &out.grid {
+        Some(g) => {
+            o.extend(g.bins_per_axis.map(f64::from));
+            o.extend([g.bin_size, g.origin, g.top].into_iter().flat_map(flat));
+            o.push(g.pairs.len() as f64);
+            o.extend(g.pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
+        }
+        None => o.extend([0.; 13]),
+    }
+    o.push(out.active.len() as f64);
+    o.extend(out.active.iter().map(|&a| f64::from(u8::from(a))));
+    o
+}
+
+/// The 11 output values of one ray.
+pub(super) fn system_hit(hit: Option<RayHit>) -> [f64; 11] {
+    let Some(h) = hit else { return [0.; 11] };
+    let (p, n) = (h.point, h.normal);
+    [
+        1.,
+        h.shape as f64,
+        h.body as f64,
+        p.x,
+        p.y,
+        p.z,
+        n.x,
+        n.y,
+        n.z,
+        h.fraction,
+        h.distance,
+    ]
+}
+
 /// ChCollisionSystemMulticore with ChRayTest on one scene. Input: the
 /// algorithm (0 MPR, 1 PRIMS, 2 hybrid), envelope, grid type (0 bins, 1 bin
 /// size, 2 density) with three parameters, an active-box flag with its
@@ -460,134 +601,20 @@ fn system_shape(data: &[f64], at: &mut usize) -> Option<crate::collision::system
 /// malformed record or a rejected scene.
 #[no_mangle]
 pub extern "C" fn collision_system(quirks: bool) -> i32 {
-    use crate::collision::broadphase::MAX_GRID_BODIES;
-    use crate::collision::ray::{ray_hits, MAX_RAYS};
-    use crate::collision::system::{BodyState, CollisionSystem, Narrowphase};
     DATA.with_borrow_mut(|data| {
         let run = || -> Option<Vec<f64>> {
             if data.len() > MAX_SYSTEM_VALUES {
                 return None;
             }
-            let int = |x: f64, hi: usize| {
-                (x.fract() == 0. && (0. ..=hi as f64).contains(&x)).then_some(x as usize)
-            };
-            let s = data.get(..13)?;
-            let mut sys = CollisionSystem::new(quirks);
-            sys.set_narrowphase(match s[0] {
-                0. => Narrowphase::Mpr,
-                1. => Narrowphase::Prims,
-                2. => Narrowphase::Hybrid,
-                _ => return None,
-            });
-            sys.set_envelope(s[1])?;
-            match s[2] {
-                0. => {
-                    let b = [
-                        int(s[3], u32::MAX as usize)?,
-                        int(s[4], u32::MAX as usize)?,
-                        int(s[5], u32::MAX as usize)?,
-                    ];
-                    sys.set_grid_resolution(b.map(|x| x as u32))?
-                }
-                1. => sys.set_grid_size(v(&s[3..6]))?,
-                2. => sys.set_grid_density(s[3])?,
-                _ => return None,
-            }
-            if s[6] != 0. {
-                sys.enable_active_box(v(&s[7..10]), v(&s[10..13]))?;
-            }
+            let mut sys = system_settings(data, quirks)?;
             let mut at = 13;
-            let nb = int(*data.get(at)?, MAX_GRID_BODIES)?;
-            at += 1;
-            let mut bodies = Vec::with_capacity(nb);
-            for r in data.get(at..at + 9 * nb)?.as_chunks::<9>().0 {
-                bodies.push(BodyState {
-                    position: v(&r[0..3]),
-                    rotation: Quat::new(r[3], r[4], r[5], r[6]),
-                    active: r[7] != 0.,
-                    collide: r[8] != 0.,
-                });
-            }
-            at += 9 * nb;
-            let nm = int(*data.get(at)?, MAX_SYSTEM_VALUES)?;
-            at += 1;
-            for _ in 0..nm {
-                let h = data.get(at..at + 4)?;
-                let family = |x: f64| {
-                    (x.fract() == 0. && (-32768. ..=32767.).contains(&x)).then_some(x as i16)
-                };
-                let (body, fam, mask) = (int(h[0], MAX_GRID_BODIES)?, family(h[1])?, family(h[2])?);
-                let count = int(h[3], MAX_SYSTEM_VALUES)?;
-                at += 4;
-                let mut shapes = Vec::new();
-                for _ in 0..count {
-                    shapes.push(system_shape(data, &mut at)?);
-                }
-                sys.add(body, fam, mask, &shapes)?;
-            }
-            let nr = int(*data.get(at)?, MAX_RAYS)?;
-            at += 1;
-            let rays: Vec<(Vec3, Vec3)> = data
-                .get(at..at + 6 * nr)?
-                .as_chunks::<6>()
-                .0
-                .iter()
-                .map(|r| (v(&r[0..3]), v(&r[3..6])))
-                .collect();
-            if at + 6 * nr != data.len() {
-                return None;
-            }
+            let bodies = system_bodies(data, &mut at)?;
+            system_models(&mut sys, data, &mut at)?;
+            let rays = system_rays(data, at)?;
             let out = sys.run(&bodies)?;
             let hits = ray_hits(&sys, &out, &rays, quirks)?;
-            let pairs = out.grid.as_ref().map_or(0, |g| g.pairs.len());
-            let mut o = Vec::with_capacity(
-                17 + 15 * out.contacts.len()
-                    + 6 * out.aabb_min.len()
-                    + 2 * pairs
-                    + out.active.len()
-                    + 11 * hits.len(),
-            );
-            o.push(out.contacts.len() as f64);
-            for c in &out.contacts {
-                o.extend([c.bodies.0, c.bodies.1, c.shapes.0, c.shapes.1].map(|x| x as f64));
-                o.extend(
-                    [c.normal, c.point_a, c.point_b]
-                        .iter()
-                        .flat_map(|p| [p.x, p.y, p.z]),
-                );
-                o.extend([c.depth, c.effective_radius]);
-            }
-            let origin = out.grid.as_ref().map_or(Vec3::ZERO, |g| g.origin);
-            o.push(out.aabb_min.len() as f64);
-            for (lo, hi) in out.aabb_min.iter().zip(&out.aabb_max) {
-                let (lo, hi) = (*lo - origin, *hi - origin);
-                o.extend([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]);
-            }
-            match &out.grid {
-                Some(g) => {
-                    o.extend(g.bins_per_axis.map(f64::from));
-                    o.extend(
-                        [g.bin_size, g.origin, g.top]
-                            .iter()
-                            .flat_map(|p| [p.x, p.y, p.z]),
-                    );
-                    o.push(g.pairs.len() as f64);
-                    o.extend(g.pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
-                }
-                None => o.extend([0.; 13]),
-            }
-            o.push(out.active.len() as f64);
-            o.extend(out.active.iter().map(|&a| f64::from(u8::from(a))));
-            for h in &hits {
-                match h {
-                    Some(h) => {
-                        o.extend([1., h.shape as f64, h.body as f64]);
-                        o.extend([h.point, h.normal].iter().flat_map(|p| [p.x, p.y, p.z]));
-                        o.extend([h.fraction, h.distance]);
-                    }
-                    None => o.extend([0.; 11]),
-                }
-            }
+            let mut o = system_outcome(&out, 11 * hits.len());
+            o.extend(hits.into_iter().flat_map(system_hit));
             Some(o)
         };
         match run() {

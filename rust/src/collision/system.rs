@@ -195,15 +195,15 @@ pub struct CollisionOutcome {
 /// The MPR capsule axis follows the same flag (see [`mpr_collision`]).
 #[derive(Clone, Debug)]
 pub struct CollisionSystem {
-    shapes: Vec<StoredShape>,
-    convex: Vec<Vec3>,
-    envelope: f64,
+    pub(super) shapes: Vec<StoredShape>,
+    pub(super) convex: Vec<Vec3>,
+    pub(super) envelope: f64,
     edge_radius: f64,
     effective_radius: f64,
     grid: GridType,
     algorithm: Narrowphase,
-    active_box: Option<(Vec3, Vec3)>,
-    compiled_quirks: bool,
+    pub(super) active_box: Option<(Vec3, Vec3)>,
+    pub(super) compiled_quirks: bool,
 }
 
 fn finite_unit(q: Quat) -> bool {
@@ -212,7 +212,7 @@ fn finite_unit(q: Quat) -> bool {
 }
 
 // ChQuaternion::Rotate (matrix polynomial of Chrono core).
-fn chrono_rotate(q: Quat, v: Vec3) -> Vec3 {
+pub(super) fn chrono_rotate(q: Quat, v: Vec3) -> Vec3 {
     let m = crate::rotation::raw_quat_matrix(q);
     Vec3::new(
         m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
@@ -243,11 +243,11 @@ fn splat(x: f64) -> Vec3 {
     Vec3::new(x, x, x)
 }
 
-fn vmin(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn vmin(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z))
 }
 
-fn vmax(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn vmax(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z))
 }
 
@@ -262,7 +262,7 @@ impl CollisionSystem {
             envelope: 0.03,
             edge_radius: DEFAULT_EDGE_RADIUS,
             effective_radius: 0.1,
-            grid: GridType::FixedResolution([10, 10, 10]),
+            grid: GridType::default(),
             algorithm: Narrowphase::Hybrid,
             active_box: None,
             compiled_quirks,
@@ -301,7 +301,7 @@ impl CollisionSystem {
         self.grid = if self.compiled_quirks {
             match self.grid {
                 GridType::FixedResolution(r) => GridType::FixedResolution(r),
-                _ => GridType::FixedResolution([10, 10, 10]),
+                _ => GridType::default(),
             }
         } else {
             GridType::FixedBinSize(size)
@@ -702,6 +702,19 @@ impl CollisionSystem {
         bodies: &[BodyState],
         particles: Option<(Vec3, Vec3)>,
     ) -> Option<CollisionOutcome> {
+        let stage = self.run_broadphase(bodies, particles)?;
+        self.run_narrowphase(bodies, stage)
+    }
+
+    /// The first part of [`Self::run_bounded`]: the active bounding box, the
+    /// AABBs and the grid with its pairs. The poses, triangles and contacts
+    /// stay empty until [`Self::run_narrowphase`]. A caller that measures
+    /// the two parts reads its clock between them.
+    pub fn run_broadphase(
+        &self,
+        bodies: &[BodyState],
+        particles: Option<(Vec3, Vec3)>,
+    ) -> Option<CollisionOutcome> {
         if bodies.len() > MAX_GRID_BODIES
             || self.shapes.iter().any(|s| s.body >= bodies.len())
             || bodies
@@ -768,6 +781,32 @@ impl CollisionSystem {
             self.compiled_quirks,
             particles,
         )?;
+        Some(CollisionOutcome {
+            active,
+            aabb_min,
+            aabb_max,
+            grid: (grid.bins_per_axis != [0; 3]).then_some(grid),
+            ..CollisionOutcome::default()
+        })
+    }
+
+    /// The second part of [`Self::run_bounded`]: the global poses and the
+    /// contacts of the pairs in `stage`, the result of
+    /// [`Self::run_broadphase`] for the same `bodies`. None for the result
+    /// of another number of bodies or shapes and for more than
+    /// [`MAX_SYSTEM_CONTACTS`] contacts.
+    pub fn run_narrowphase(
+        &self,
+        bodies: &[BodyState],
+        mut stage: CollisionOutcome,
+    ) -> Option<CollisionOutcome> {
+        let n = self.shapes.len();
+        if stage.active.len() != bodies.len()
+            || stage.aabb_min.len() != n
+            || self.shapes.iter().any(|s| s.body >= bodies.len())
+        {
+            return None;
+        }
         // PreprocessLocalToParent.
         let mut shape_position = Vec::with_capacity(n);
         let mut shape_rotation = Vec::with_capacity(n);
@@ -782,25 +821,14 @@ impl CollisionSystem {
                 triangles.push([s.a, s.b, s.c].map(|p| rotate(p, b.rotation) + b.position));
             }
         }
-        let pairs = if grid.bins_per_axis == [0; 3] {
-            &[][..]
-        } else {
-            &grid.pairs[..]
-        };
-        let contacts =
+        let pairs = stage.grid.as_ref().map_or(&[][..], |g| &g.pairs[..]);
+        stage.contacts =
             self.narrowphase(pairs, &shape_position, &shape_rotation, &triangles, &tri_of)?;
-        let grid = (grid.bins_per_axis != [0; 3]).then_some(grid);
-        Some(CollisionOutcome {
-            active,
-            aabb_min,
-            aabb_max,
-            shape_position,
-            shape_rotation,
-            triangles,
-            triangle_of: tri_of,
-            grid,
-            contacts,
-        })
+        stage.shape_position = shape_position;
+        stage.shape_rotation = shape_rotation;
+        stage.triangles = triangles;
+        stage.triangle_of = tri_of;
+        Some(stage)
     }
 
     /// `ChNarrowphase::ProcessRigidParticle`: contacts between the shapes of

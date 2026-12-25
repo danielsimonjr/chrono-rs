@@ -460,6 +460,7 @@ mod collision;
 mod collision_info;
 mod collision_model;
 mod collision_pair;
+mod collision_query;
 mod collision_shape;
 mod composite;
 mod connected;

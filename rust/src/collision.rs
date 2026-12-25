@@ -11,6 +11,7 @@ pub mod model;
 pub mod mpr;
 pub mod pair;
 pub mod prims;
+pub mod query;
 pub mod ray;
 pub mod shape;
 pub mod system;

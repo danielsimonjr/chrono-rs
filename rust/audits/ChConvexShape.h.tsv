@@ -14,22 +14,22 @@ Rbox()	41	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives 
 Capsule()	42	rust/src/collision/prims.rs ConvexShape::Capsule	collidePrimitives radius halfLength	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Radius and half-length.
 TetIndex()	43	rust/src/collision/prims.rs ConvexShape::tetrahedron	convexSupport indices	rust/tests/collision_utils.rs + rust/tests/collision_utils.mjs — The indices select four nodes of a list.
 TetNodes()	44	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex nodes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Four global nodes.
-class ConvexShape	48	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-ConvexShape()	50	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-ConvexShape(int i, shape_container* d)	51	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+class ConvexShape	48	rust/src/collision/query.rs CollisionSystem::shape_view	createCollisionSystem shape	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp: eleven shapes of ten types after a run.
+ConvexShape()	50	missing — n/a: solver hook done by rust/src/collision/query.rs CollisionSystem::shape_view, which takes the index at the call	missing — n/a: solver hook done by rust/src/collision/query.rs CollisionSystem::shape_view, which takes the index at the call	missing — n/a: solver hook done by rust/src/collision/query.rs CollisionSystem::shape_view, which takes the index at the call
+ConvexShape(int i, shape_container* d)	51	rust/src/collision/query.rs CollisionSystem::shape_view	createCollisionSystem shape	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — The view owns its values; an index out of range is refused.
 ~ConvexShape()	52	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-Type()	53	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-A()	54	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-R()	55	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-Size()	56	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-Convex()	57	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-Triangles()	58	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-Radius()	59	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-Box()	60	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-Rbox()	61	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-Capsule()	62	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-index	63	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
-data	64	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Type()	53	rust/src/collision/system.rs StoredShape.kind	createCollisionSystem shape type	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp
+A()	54	rust/src/collision/prims.rs ConvexBody.position	createCollisionSystem shape position	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp
+R()	55	rust/src/collision/prims.rs ConvexBody.rotation	createCollisionSystem shape rotation	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp
+Size()	56	rust/src/collision/query.rs CollisionSystem::shape_size	createCollisionSystem shape size	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp
+Convex()	57	rust/src/collision/prims.rs ConvexShape::ConvexHull	createCollisionSystem shape points	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp: two hulls, the second behind the points of the first.
+Triangles()	58	rust/src/collision/prims.rs ConvexShape::Triangle	createCollisionSystem shape triangle	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp: global vertices.
+Radius()	59	rust/src/collision/prims.rs ConvexShape::Sphere	createCollisionSystem shape radius	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp
+Box()	60	rust/src/collision/prims.rs ConvexShape::Box	createCollisionSystem shape half	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp: box, ellipsoid, cylinder and cone.
+Rbox()	61	rust/src/collision/prims.rs ConvexShape::RoundedBox	createCollisionSystem shape sweep	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp: rounded box and rounded cylinder.
+Capsule()	62	rust/src/collision/prims.rs ConvexShape::Capsule	createCollisionSystem shape halfLength	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — shape_views_match_cpp; C++ stores the radius as half-length, the default half the height.
+index	63	rust/src/collision/query.rs CollisionSystem::shape_view	createCollisionSystem shape	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — The index argument.
+data	64	rust/src/collision/system.rs CollisionSystem::shapes	createCollisionSystem shape	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — The stored shapes of the system.
 class ConvexShapeSphere	70	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives type sphere	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — With a ConvexBody pose.
 ConvexShapeSphere(p, r)	72	rust/src/collision/prims.rs ConvexBody	collidePrimitives type sphere	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Sphere variant at a position.
 ~ConvexShapeSphere()	73	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
