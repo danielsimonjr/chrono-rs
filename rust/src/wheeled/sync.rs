@@ -265,7 +265,7 @@ impl WheeledVehicle {
     /// `true` it starts in the state of the C++ Initialize: only the chassis
     /// moves at `speed`, the other bodies start at rest apart from the
     /// spindle spin, the powertrain and brake shafts start at rest and the
-    /// driveline shafts at the speeds of [ShaftDriveline::compiled_quirks]:
+    /// driveline shafts at the speeds of [crate::driveline::ShaftDriveline::compiled_quirks]:
     /// those of two or more driven axles follow the axle shafts, those of one
     /// driven axle start at rest, so that the first step takes up the axle
     /// speeds in the driveline (a rear wheel set to 8 rad/s on the Sedan at

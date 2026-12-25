@@ -237,12 +237,14 @@ pub extern "C" fn vehicle_model_plot(compiled_quirks: bool) -> i32 {
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
 /// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `position` (x, y,
 /// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (rad/s,
-/// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0,
-/// 1) and `quirks` (0, 1: [VehicleModel::set_compiled_quirks]); lists are comma-separated. DATA receives the values of
-/// `wheeled_sync_add`. Returns their number, or 0 with the system unchanged
-/// for an unknown name or option, a value that the setter refuses, an option
-/// that the port does not build yet or while the bodies of an installed
-/// vehicle are in the world.
+/// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0
+/// or 1) and `quirks` (0 or 1: [VehicleModel::set_compiled_quirks]). Lists are
+/// comma-separated. DATA receives the values of `wheeled_sync_add`. Returns
+/// their number, or 0 with the system unchanged for an unknown name or option,
+/// a value that the setter refuses, an option that the port does not build yet
+/// or while the bodies of an installed vehicle are in the world.
+///
+/// [VehicleModel::set_compiled_quirks]: crate::vehicle_models::wrapper::VehicleModel::set_compiled_quirks
 #[no_mangle]
 pub extern "C" fn vehicle_model_add() -> usize {
     let Some(model) = INPUT.with_borrow(|bytes| read_model(std::str::from_utf8(bytes).ok()?))
