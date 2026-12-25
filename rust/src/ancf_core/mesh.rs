@@ -316,6 +316,11 @@ pub trait Element {
     fn slot_dofs(&self, _slot: usize) -> usize {
         self.node_dofs()
     }
+    /// Whether the first three coordinates of the node in the slot `slot` are its position; not so for the
+    /// `ChNodeFEAcurv` of a brick, which holds curvatures.
+    fn slot_has_position(&self, _slot: usize) -> bool {
+        true
+    }
     /// Whether the node in the slot `slot` is a rotation node (seven position and six velocity coordinates).
     fn slot_rotates(&self, _slot: usize) -> bool {
         false

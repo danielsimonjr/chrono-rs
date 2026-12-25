@@ -410,9 +410,8 @@ impl ancf_core::Element for Element {
     fn reports_nodal_mass(&self) -> bool {
         match self {
             Self::Tetra(_) | Self::Bar(_) | Self::ShellAncf(_) | Self::Euler(_) => true,
+            Self::Solid(e) => MeshElement::reports_nodal_mass(&**e),
             Self::Reissner(_) | Self::Cable(_) | Self::Hexa(_) => false,
-            // ChElementHexaANCF_3813 and 3813_9, whose nodes have no slopes, do not override it.
-            Self::Solid(e) => MeshElement::node_dofs(&**e) > 3,
         }
     }
 

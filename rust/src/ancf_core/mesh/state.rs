@@ -294,17 +294,18 @@ impl<E: Element + Clone> Mesh<E> {
             if self.compiled_quirks && !element.reports_nodal_mass() {
                 continue;
             }
+            // The nodes that translate with the element, with their first rows.
             let mut starts = Vec::with_capacity(ids.len());
             let mut local = 0;
-            for &id in ids {
-                starts.push(local);
+            for (slot, &id) in ids.iter().enumerate() {
+                if element.slot_has_position(slot) {
+                    starts.push((id, local));
+                }
                 local += self.nodes[id].v.len();
             }
-            for (&id, &row) in ids.iter().zip(&starts) {
-                masses[id] += starts
-                    .iter()
-                    .map(|&column| m[row * n + column])
-                    .sum::<f64>();
+            for &(id, row) in &starts {
+                let entries = starts.iter().map(|&(_, column)| m[row * n + column]);
+                masses[id] += entries.sum::<f64>();
             }
         }
         let mass: f64 = masses.iter().sum();

@@ -614,6 +614,14 @@ impl Element for Hexa3813x9 {
         3
     }
 
+    fn slot_has_position(&self, slot: usize) -> bool {
+        slot < 8
+    }
+
+    fn reports_nodal_mass(&self) -> bool {
+        false
+    }
+
     fn slot_dofs(&self, slot: usize) -> usize {
         if slot < 8 {
             3
@@ -910,6 +918,32 @@ mod tests {
         nodes[8] = full;
         assert!(mesh.add_element(&nodes, element(0.)).is_ok());
         mesh.solve_static_linear().unwrap();
+    }
+
+    /// The mass and its center come from the corners: the coordinates of the central node are curvatures, not a position.
+    /// The compiled mesh counts no mass, as the element does not override `ComputeNodalMass`.
+    #[test]
+    fn the_mass_properties_leave_the_curvature_node_out() {
+        let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+        let x = reference();
+        let mut nodes: Vec<usize> = (0..8)
+            .map(|i| {
+                mesh.add_node(&x[3 * i..3 * i + 3], &[0.; 3], false)
+                    .unwrap()
+            })
+            .collect();
+        nodes.push(mesh.add_node(&[7.; 9], &[0.; 9], false).unwrap());
+        let e = Hexa3813x9::new(&x, L, &Material::new(2.0e7, 0.3, 1200.).unwrap(), 0.).unwrap();
+        mesh.add_element(&nodes, e).unwrap();
+        let p = mesh.mass_properties().unwrap();
+        let mass = 1200. * L[0] * L[1] * L[2];
+        assert!((p.mass - mass).abs() < 1e-9 * mass, "{} {mass}", p.mass);
+        for (j, c) in p.center.iter().enumerate() {
+            let middle = (0..8).map(|i| x[3 * i + j]).sum::<f64>() / 8.;
+            assert!((c - middle).abs() < 1e-9, "{c} {middle}");
+        }
+        mesh.set_compiled_quirks(true);
+        assert_eq!(mesh.mass_properties().unwrap().mass, 0.);
     }
 
     /// A brick that is clamped at its face x = 0 sags as a beam of constant curvature: the element cannot hold

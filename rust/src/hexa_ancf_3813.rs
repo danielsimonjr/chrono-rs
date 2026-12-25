@@ -683,6 +683,10 @@ impl Hexa3813 {
 }
 
 impl Element for Hexa3813 {
+    fn reports_nodal_mass(&self) -> bool {
+        false
+    }
+
     fn node_count(&self) -> usize {
         8
     }
