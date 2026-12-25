@@ -1,0 +1,51 @@
+// Replay the shapes of the C++ robot classes (src/tests/rust/robot-shapes.sh) through Wasm. Tolerance 1e-12 absolute,
+// declared before the comparison: every value is a constant or one product of trigonometric functions.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createCopter } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const rows = (await readFile(new URL("robot-shapes.csv", import.meta.url), "utf8")).trim().split("\n").map(l => l.split(","));
+
+const dimensions = {
+    box: s => s.lengths, sphere: s => [s.radius, 0, 0], cylinder: s => [s.radius, s.height, 0],
+    mesh: s => [s.sweepRadius, 0, 0], hull: () => [0, 0, 0],
+};
+// Compares the shapes with the rows of one robot in one layer (0 visual, 1 collision) in body order.
+function compare(name, layer, shapes) {
+    const expected = rows.filter(v => v[0] === name && v[2] === layer);
+    assert.equal(shapes.length, expected.length, `${name} layer ${layer}`);
+    let worst = 0;
+    [...shapes].sort((a, b) => a.body - b.body).forEach((s, n) => {
+        const v = expected[n], number = v.slice(4, 18).map(Number);
+        assert.deepEqual([String(s.body), s.kind], [v[1], v[3]]);
+        const sign = s.rotation.reduce((d, q, i) => d + q * number[6 + i], 0) < 0 ? -1 : 1;
+        [...dimensions[s.kind](s), ...s.position, ...s.rotation.map(q => sign * q)].forEach((a, i) => {
+            worst = Math.max(worst, Math.abs(a - number[i]));
+            assert.ok(Math.abs(a - number[i]) < 1e-12, `${name} ${n} field ${i}: ${a} vs ${number[i]}`);
+        });
+        assert.deepEqual(s.color?.map(Math.fround) ?? null, number[10] ? number.slice(11, 14).map(Math.fround) : null);
+        if (s.kind === "mesh") assert.equal(s.file, v[18]);
+    });
+    console.log(`robot-shapes ${name} layer ${layer}: ${expected.length} samples, largest error ${worst}`);
+}
+
+{
+    const hexy = await createCopter(module, { position: [0, 0, 1], gravity: 0 });
+    assert.deepEqual([hexy.visualShapes(), hexy.collisionShapes()], [[], []]);
+    assert.deepEqual(hexy.meshFilenames(),
+        { chassisMeshFilename: "robot/copters/hexi_body.obj", propellerMeshFilename: "robot/copters/prop.obj" });
+    hexy.addVisualizationAssets();
+    hexy.addCollisionShapes({ friction: 0.4 });
+    compare("hexy", "0", hexy.visualShapes());
+    compare("hexy", "1", hexy.collisionShapes());
+    const about = (axis, angle) => [Math.cos(angle / 2), ...axis.map(a => a * Math.sin(angle / 2))];
+    hexy.addVisualizationAssets({ chassisFrame: { position: [0.1, 0.2, -0.3], rotation: about([1, 0, 0], 0.25) },
+        propellerFrame: { position: [0, 0, 0.05], rotation: about([0, 0, 1], -0.5) } });
+    compare("hexy-frames", "0", hexy.visualShapes());
+    assert.throws(() => hexy.addVisualizationAssets({ chassisFrame: { rotation: [0, 0, 0, 0] } }), RangeError);
+    assert.throws(() => hexy.addCollisionShapes(), RangeError);
+    assert.equal(hexy.visualShapes().length, 14);
+    assert.equal(hexy.collisionShapes().length, 2);
+}

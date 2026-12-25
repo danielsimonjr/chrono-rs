@@ -1,11 +1,20 @@
 //! `Copter<nop>` exports. Model 0 is `Little_Hexy`. Model 1 reads the
 //! description from the number array: chassis mass and inertia xyz, propeller
 //! mass, inertia xyz, diameter, thrust and power coefficients, maximum rpm, a
-//! z-up flag, then x, y, z and a clockwise flag for each propeller.
-use super::geometry::DATA;
+//! z-up flag, then x, y, z and a clockwise flag for each propeller. Its text
+//! input holds the chassis and propeller mesh files, separated by a NUL byte.
+use super::{
+    geometry::{Input, DATA, INPUT},
+    robot_shapes::publish_text,
+};
 use crate::{
-    math::Vec3,
-    robot::copter::{Copter, CopterSpec, Propeller},
+    math::{Frame, Quat, Vec3},
+    mbd_matrix::{Matrix, Matrix33},
+    physics::Material,
+    robot::{
+        copter::{Copter, CopterSpec, Propeller},
+        shapes::json_shapes,
+    },
 };
 use std::cell::RefCell;
 
@@ -13,7 +22,19 @@ thread_local! {
     static COPTER: RefCell<Option<Copter>> = const { RefCell::new(None) };
 }
 
-fn spec(values: &[f64]) -> Option<CopterSpec> {
+// Bytes of the two mesh file names together.
+const MAX_NAMES: usize = 4096;
+
+fn with<T>(run: impl FnOnce(&mut Copter) -> T) -> Option<T> {
+    COPTER.with_borrow_mut(|state| state.as_mut().map(run))
+}
+
+fn spec(values: &[f64], names: &[u8]) -> Option<CopterSpec> {
+    let names = std::str::from_utf8(names).ok()?;
+    let (chassis_mesh, propeller_mesh) = names.split_once('\0')?;
+    if names.len() > MAX_NAMES || propeller_mesh.contains('\0') {
+        return None;
+    }
     let (head, rest) = values.split_first_chunk::<13>()?;
     let [mass, ix, iy, iz, pm, pix, piy, piz, diameter, ct, cp, rpm, z_up] = *head;
     let (props, []) = rest.as_chunks::<4>() else {
@@ -33,6 +54,9 @@ fn spec(values: &[f64]) -> Option<CopterSpec> {
         positions: props.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect(),
         clockwise: props.iter().map(|p| p[3] != 0.).collect(),
         z_up: z_up != 0.,
+        chassis_mesh: chassis_mesh.to_string(),
+        propeller_mesh: propeller_mesh.to_string(),
+        collision: Vec::new(),
     })
 }
 
@@ -40,7 +64,7 @@ fn spec(values: &[f64]) -> Option<CopterSpec> {
 pub extern "C" fn copter_init(model: usize, x: f64, y: f64, z: f64, gravity_z: f64) -> bool {
     let description = match model {
         0 => Some(CopterSpec::little_hexy()),
-        1 => DATA.with_borrow(|v| spec(v)),
+        1 => INPUT.with_borrow(|names| DATA.with_borrow(|v| spec(v, names))),
         _ => None,
     };
     let Some(copter) = description
@@ -211,4 +235,92 @@ pub extern "C" fn copter_laws(vx: f64, vy: f64, vz: f64, x: f64, y: f64, z: f64)
             data.len()
         })
     })
+}
+
+// Drag coefficient, drag surface, ground pressure, ground density, initial
+// altitude and ground temperature.
+#[no_mangle]
+pub extern "C" fn copter_parameters() -> usize {
+    let values = with(|c| {
+        vec![
+            c.linear_drag_coeff(),
+            c.linear_drag_surface(),
+            c.ground_air_pressure(),
+            c.ground_air_density(),
+            c.init_altitude(),
+            c.ground_temperature(),
+        ]
+    });
+    values.map_or(0, |v| Input::take().publish_within(v, 6))
+}
+
+// `SetGroundAirDensity`. False without a copter or for a density that is not finite.
+#[no_mangle]
+pub extern "C" fn copter_ground_density(density: f64) -> bool {
+    density.is_finite() && with(|c| c.set_ground_air_density(density)).is_some()
+}
+
+// Rotates the copter by the row-major matrix in the input array.
+#[no_mangle]
+pub extern "C" fn copter_rotate() -> bool {
+    let input = Input::take();
+    let ([a, b, c], []) = input.as_chunks::<3>() else {
+        return false;
+    };
+    let m: Matrix33 = Matrix([*a, *b, *c]);
+    with(|copter| copter.rotate(m)).unwrap_or(false)
+}
+
+// The input array holds position and rotation of the chassis mesh and of the propeller mesh.
+#[no_mangle]
+pub extern "C" fn copter_add_visual() -> bool {
+    let input = Input::take();
+    let ([a, b], []) = input.as_chunks::<7>() else {
+        return false;
+    };
+    let frame = |f: &[f64; 7]| {
+        let q = Quat::new(f[3], f[4], f[5], f[6]);
+        q.norm()
+            .is_normal()
+            .then(|| Frame::new(Vec3::new(f[0], f[1], f[2]), q))
+    };
+    let (Some(chassis), Some(propeller)) = (frame(a), frame(b)) else {
+        return false;
+    };
+    with(|c| c.add_visualization_assets(chassis, propeller)).unwrap_or(false)
+}
+
+fn material(friction: f64, restitution: f64) -> Material {
+    Material {
+        friction: Some(friction),
+        restitution: Some(restitution),
+        ..Default::default()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn copter_add_collision(friction: f64, restitution: f64) -> bool {
+    with(|c| c.add_collision_shapes(material(friction, restitution))).unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn copter_floor(height: f64, friction: f64, restitution: f64) -> bool {
+    with(|c| c.add_floor(height, material(friction, restitution))).unwrap_or(false)
+}
+
+// JSON text in the byte buffer: 0 visual shapes, 1 collision shapes, 2 the two mesh files. Returns its size.
+#[no_mangle]
+pub extern "C" fn copter_text(what: u32) -> usize {
+    use crate::robot::shapes::json_text;
+    let text = with(|c| match what {
+        0 => Some(json_shapes(c.visual_shapes())),
+        1 => Some(json_shapes(c.collision_shapes())),
+        2 => Some(format!(
+            "[{},{}]",
+            json_text(c.chassis_mesh_filename()),
+            json_text(c.propeller_mesh_filename())
+        )),
+        _ => None,
+    });
+    publish_text(text.flatten())
 }

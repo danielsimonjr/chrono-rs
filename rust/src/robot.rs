@@ -7,6 +7,7 @@ pub mod part;
 pub mod robosimian;
 pub mod rover;
 pub(crate) mod rover_step;
+pub mod shapes;
 pub mod turtlebot;
 pub mod viper;
 pub use actuation::{ActuationError, Phase, RobotActuation};

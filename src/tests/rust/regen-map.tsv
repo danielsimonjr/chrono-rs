@@ -779,6 +779,7 @@ quadric-solids.csv	quadric-solids		quadric-solids.csv
 radar-process.csv	radar-process		cpp.csv
 rheonomic-static.csv	static-analysis	--rheonomic	rheonomic-static.csv
 robot-arm.csv	robot-arm		cpp.csv
+robot-copter.csv	robot-copter		cpp.csv
 robot-curiosity.csv	robot-curiosity		cpp.csv
 robot-gravity.csv	robot-gravity	?	-
 robot-joints.csv	robot-joints		cpp.csv
@@ -787,6 +788,7 @@ robot-pose.csv	robot-pose		cpp.csv
 robot-robosimian.csv	robot-robosimian		robot-robosimian.csv
 robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
+robot-shapes.csv	robot-shapes		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv

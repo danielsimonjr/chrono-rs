@@ -410,6 +410,15 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
             continue;
         }
+        if (name === "robot-shapes") {
+            // Robot and case, body and layer; a shape row then has its kind, 14 numbers and the mesh file (empty for other shapes).
+            const [robot, body, layer, ...rest] = fields;
+            const numbers = layer === "2" ? rest : rest.slice(1, -1);
+            assert.ok(/^[a-z0-9-]+$/.test(robot) && /^\d+$/.test(body) && /^[012]$/.test(layer) &&
+                numbers.length === (layer === "2" ? 3 : 14) && numbers.every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (layer === "2" || (/^[a-z]+$/.test(rest[0]) && /^[A-Za-z0-9_./-]*$/.test(rest.at(-1)))), "Invalid robot shape row");
+            continue;
+        }
         if (name === "sensor-image-ops") {
             // Images with values that are not finite.
             assert.ok(fields.every(x => x.trim() && (/^-?(nan|inf)$/.test(x) || Number.isFinite(Number(x)))), "Invalid image row");

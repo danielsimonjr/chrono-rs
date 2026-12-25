@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class CH_MODELS_API IndustrialKinematics	33	missing — No shared base type; SphericalArm, Scara and NumericalArm are standalone structs	missing	missing — Base holds only a joint count and a verbosity flag.
 IndustrialKinematics()	36	missing	missing	missing — No empty state; construction requires the full geometry.
-~IndustrialKinematics()	39	missing	missing	missing — Rust and Wasm own the value lifetime; no explicit destruction.
+~IndustrialKinematics()	39	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 GetNumJoints() const	42	rust/src/numerical_arm.rs NumericalArm::dof (fixed array sizes 6 in SphericalArm and 4 in Scara)	createNumericalArm().dof	rust/tests/robot_numerical.rs + rust/tests/robot_numerical.mjs — dof equals frame count minus one for 1, 3, 6 and 7 joints.
 SetVerbose(bool verbose)	45	missing — No console output; failures are returned as None or Err	missing	missing — Only toggles console warnings; no numeric effect.

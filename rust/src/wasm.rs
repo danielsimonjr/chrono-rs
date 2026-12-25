@@ -566,6 +566,7 @@ mod reissner;
 mod render;
 mod robosimian;
 mod robot_actuation;
+mod robot_shapes;
 mod ros;
 mod ros_cdr;
 mod ros_handlers;

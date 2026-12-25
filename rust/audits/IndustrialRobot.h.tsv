@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class CH_MODELS_API IndustrialRobot	34	missing — No common robot base; IndustrialArm (6dof) and ScaraModel (SCARA) are separate	missing	missing — Abstract base.
 IndustrialRobot()	37	missing	missing	missing — No empty state; construction requires the full geometry.
-~IndustrialRobot()	40	missing	missing	missing — Rust and Wasm own the value lifetime; no explicit destruction.
+~IndustrialRobot()	40	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 GetSystem()	43	missing — No ChSystem; ArmDrive owns its bodies	missing	missing — No numeric effect.
 GetBodies()	46	rust/src/industrial_arm.rs ArmState::centers; rust/src/scara_model.rs ScaraState::bodies	createIndustrialArm().sample().centers; createScaraModel().sample().bodies	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs + rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs (not named) — Six 6dof body positions vs C++ GetBodies()[1..6] within 1e-10; five SCARA body poses (base included) within 1e-13; the SCARA poses are read through ScaraState::bodies.
 GetMarkers()	49	rust/src/spherical_arm.rs SphericalArm::frames via IndustrialArm::kinematics; rust/src/scara_model.rs ScaraState::markers	createIndustrialArm().frames; createScaraModel().sample().markers	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs (not named) — Five SCARA marker poses vs C++ GetMarkers() within 1e-13. The 6dof frames only build a createSphericalArm in rust/tests/robot_arm.mjs and are not compared with C++ markers.

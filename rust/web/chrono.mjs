@@ -23875,13 +23875,15 @@ export async function createCopter(source, options = {}) {
     if (model === "littleHexy") {
         check(wasm.copter_init(0, x, y, z, gravity));
     } else {
-        const { chassisMass, chassisInertia, propeller, positions, clockwise, zUp = true } = model;
+        const { chassisMass, chassisInertia, propeller, positions, clockwise, zUp = true, chassisMesh = "", propellerMesh = "" } = model;
+        check([chassisMesh, propellerMesh].every(name => typeof name === "string" && name.length <= 1024 && !name.includes("\0")));
         check(propeller && Array.isArray(positions) && positions.length > 0 && positions.length <= 64 &&
             Array.isArray(clockwise) && clockwise.length === positions.length && typeof zUp === "boolean" &&
             clockwise.every(c => typeof c === "boolean"));
         const { mass, inertia, diameter, thrustCoeff, powerCoeff, maxRpm } = propeller;
         const values = [chassisMass, ...vector(chassisInertia), mass, ...vector(inertia), diameter, thrustCoeff, powerCoeff,
             maxRpm, Number(zUp), ...positions.flatMap((p, i) => [...vector(p), Number(clockwise[i])])];
+        writeText(wasm, `${chassisMesh}\0${propellerMesh}`);
         writeVectors(wasm, wasm.mesh_values, values);
         check(wasm.copter_init(1, x, y, z, gravity));
     }
@@ -23891,6 +23893,11 @@ export async function createCopter(source, options = {}) {
         check(wasm.copter_air(coefficient, surface, initialAltitude, groundTemperature, temperature, groundPressure));
     }
     check(wasm.copter_compiled_quirks(Number(compiledQuirks)));
+    const text = what => JSON.parse(readText(wasm, wasm.copter_text(what)));
+    const contact = ({ friction = 0.6, restitution = 0 } = {}) => {
+        check(Number.isFinite(friction) && Number.isFinite(restitution));
+        return [friction, restitution];
+    };
     const control = (values, absolute) => {
         check(Array.isArray(values));
         writeVectors(wasm, wasm.mesh_values, values);
@@ -23920,6 +23927,46 @@ export async function createCopter(source, options = {}) {
             const at = k => Array.from(r.slice(k * n, (k + 1) * n));
             return { fractions: at(0), thrusts: at(1), torques: at(2), altitude: r[3 * n], temperature: r[3 * n + 1],
                 pressure: r[3 * n + 2], density: r[3 * n + 3], drag: r[3 * n + 4] };
+        },
+        // The values of the getters: drag coefficient and surface, and the ground and initial air data.
+        parameters() {
+            const r = geometryResult(wasm, wasm.copter_parameters());
+            return { linearDragCoeff: r[0], linearDragSurface: r[1], groundAirPressure: r[2], groundAirDensity: r[3],
+                initAltitude: r[4], groundTemperature: r[5] };
+        },
+        // SetGroundAirDensity stores the density in kg/m^3; the C++ ignores its argument.
+        setGroundAirDensity(density) {
+            check(wasm.copter_ground_density(density));
+        },
+        // RotateCopter: a rigid turn about the chassis by a 3x3 matrix of rows. With compiledQuirks the poses are those of the C++.
+        rotateCopter(matrix) {
+            check(Array.isArray(matrix) && matrix.length === 3);
+            writeVectors(wasm, wasm.mesh_values, matrix.flatMap(row => vector(row)));
+            check(wasm.copter_rotate());
+        },
+        // Mesh files relative to the data directory, empty without a mesh.
+        meshFilenames() {
+            const [chassisMeshFilename, propellerMeshFilename] = text(2);
+            return { chassisMeshFilename, propellerMeshFilename };
+        },
+        // AddVisualizationAssets: the meshes at the frames { position, rotation } in the body frames.
+        addVisualizationAssets({ chassisFrame = {}, propellerFrame = {} } = {}) {
+            const frame = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }) => {
+                check(Array.isArray(rotation) && rotation.length === 4 && rotation.every(Number.isFinite));
+                return [...vector(position), ...rotation];
+            };
+            writeVectors(wasm, wasm.mesh_values, [...frame(chassisFrame), ...frame(propellerFrame)]);
+            check(wasm.copter_add_visual());
+        },
+        visualShapes: () => text(0),
+        // AddCollisionShapes of Little_Hexy. Contacts act on the box; the cylinder around the propellers is reported only.
+        addCollisionShapes(material) {
+            check(wasm.copter_add_collision(...contact(material)));
+        },
+        collisionShapes: () => text(1),
+        // A fixed floor of 20 m x 20 m with its top at `height` along the vertical axis.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.copter_floor(height, ...contact(material)));
         },
         controlIncremental: values => control(values, false),
         controlAbsolute: values => control(values, true),

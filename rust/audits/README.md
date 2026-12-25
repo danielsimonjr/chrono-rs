@@ -58,13 +58,13 @@ item or a test that never names the item.
 | src/chrono_irrlicht | 12 | 347 | 19 | 323 | 5 | 20.8% |
 | src/chrono_modal | 3 | 152 | 16 | 17 | 119 | 88.1% |
 | src/chrono_models | 1 | 4 | 4 | 0 | 0 | 0.0% |
-| src/chrono_models/robot | 1 | 21 | 4 | 0 | 17 | 81.0% |
-| src/chrono_models/robot/copters | 2 | 46 | 16 | 0 | 30 | 65.2% |
+| src/chrono_models/robot | 1 | 21 | 2 | 2 | 17 | 89.5% |
+| src/chrono_models/robot/copters | 2 | 46 | 0 | 1 | 45 | 100.0% |
 | src/chrono_models/robot/curiosity | 1 | 89 | 20 | 0 | 69 | 77.5% |
-| src/chrono_models/robot/industrial | 10 | 170 | 87 | 0 | 83 | 48.8% |
+| src/chrono_models/robot/industrial | 10 | 170 | 79 | 8 | 83 | 51.2% |
 | src/chrono_models/robot/robosimian | 1 | 97 | 42 | 0 | 55 | 56.7% |
-| src/chrono_models/robot/turtlebot | 1 | 77 | 35 | 0 | 42 | 54.5% |
-| src/chrono_models/robot/viper | 1 | 109 | 31 | 0 | 78 | 71.6% |
+| src/chrono_models/robot/turtlebot | 1 | 77 | 26 | 9 | 42 | 61.8% |
+| src/chrono_models/robot/viper | 1 | 109 | 22 | 9 | 78 | 78.0% |
 | src/chrono_models/vehicle/artcar | 13 | 175 | 60 | 15 | 100 | 62.5% |
 | src/chrono_models/vehicle/bmw | 18 | 181 | 64 | 16 | 101 | 61.2% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 45 | 16 | 158 | 77.8% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5995 | 3794 | 21076 | 77.9% |
+| **All folders** | 1528 | 30865 | 5951 | 3823 | 21091 | 78.0% |
 
 ## Entries by header
 
@@ -772,23 +772,23 @@ item or a test that never names the item.
 | [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 142 | 16 | 16 | 110 | 12 / 16 / 114 | 16 / 18 / 108 | 12 / 18 / 112 | 90.5% | 87.1% | 90.3% |
 | [ChCmsDamping.h](ChCmsDamping.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChApiModels.h](ChApiModels.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 4 | 0 | 17 | 4 / 0 / 17 | 4 / 0 / 17 | 4 / 0 / 17 | 81.0% | 81.0% | 81.0% |
-| [Copter.h](Copter.h.tsv) | 32 | 12 | 0 | 20 | 10 / 0 / 22 | 12 / 0 / 20 | 10 / 0 / 22 | 68.8% | 62.5% | 68.8% |
-| [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 0 | 10 | 4 / 0 / 10 | 4 / 0 / 10 | 4 / 0 / 10 | 71.4% | 71.4% | 71.4% |
+| [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 2 | 2 | 17 | 2 / 2 / 17 | 2 / 2 / 17 | 2 / 2 / 17 | 89.5% | 89.5% | 89.5% |
+| [Copter.h](Copter.h.tsv) | 32 | 0 | 1 | 31 | 0 / 1 / 31 | 0 / 1 / 31 | 0 / 1 / 31 | 100.0% | 100.0% | 100.0% |
+| [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 0 | 0 | 14 | 0 / 0 / 14 | 0 / 0 / 14 | 0 / 0 / 14 | 100.0% | 100.0% | 100.0% |
 | [Curiosity.h](Curiosity.h.tsv) | 89 | 20 | 0 | 69 | 10 / 0 / 79 | 15 / 0 / 74 | 15 / 0 / 74 | 88.8% | 83.1% | 83.1% |
-| [IndustrialKinematics.h](IndustrialKinematics.h.tsv) | 5 | 4 | 0 | 1 | 4 / 0 / 1 | 4 / 0 / 1 | 4 / 0 / 1 | 20.0% | 20.0% | 20.0% |
-| [IndustrialKinematics6dofSpherical.h](IndustrialKinematics6dofSpherical.h.tsv) | 13 | 4 | 0 | 9 | 3 / 0 / 10 | 4 / 0 / 9 | 4 / 0 / 9 | 76.9% | 69.2% | 69.2% |
-| [IndustrialKinematicsNdofNumerical.h](IndustrialKinematicsNdofNumerical.h.tsv) | 9 | 2 | 0 | 7 | 2 / 0 / 7 | 2 / 0 / 7 | 2 / 0 / 7 | 77.8% | 77.8% | 77.8% |
-| [IndustrialKinematicsSCARA.h](IndustrialKinematicsSCARA.h.tsv) | 9 | 4 | 0 | 5 | 3 / 0 / 6 | 3 / 0 / 6 | 3 / 0 / 6 | 66.7% | 66.7% | 66.7% |
-| [IndustrialRobot.h](IndustrialRobot.h.tsv) | 34 | 26 | 0 | 8 | 26 / 0 / 8 | 26 / 0 / 8 | 26 / 0 / 8 | 23.5% | 23.5% | 23.5% |
+| [IndustrialKinematics.h](IndustrialKinematics.h.tsv) | 5 | 3 | 1 | 1 | 3 / 1 / 1 | 3 / 1 / 1 | 3 / 1 / 1 | 25.0% | 25.0% | 25.0% |
+| [IndustrialKinematics6dofSpherical.h](IndustrialKinematics6dofSpherical.h.tsv) | 13 | 3 | 1 | 9 | 2 / 1 / 10 | 3 / 1 / 9 | 3 / 1 / 9 | 83.3% | 75.0% | 75.0% |
+| [IndustrialKinematicsNdofNumerical.h](IndustrialKinematicsNdofNumerical.h.tsv) | 9 | 1 | 1 | 7 | 1 / 1 / 7 | 1 / 1 / 7 | 1 / 1 / 7 | 87.5% | 87.5% | 87.5% |
+| [IndustrialKinematicsSCARA.h](IndustrialKinematicsSCARA.h.tsv) | 9 | 3 | 1 | 5 | 2 / 1 / 6 | 2 / 1 / 6 | 2 / 1 / 6 | 75.0% | 75.0% | 75.0% |
+| [IndustrialRobot.h](IndustrialRobot.h.tsv) | 34 | 25 | 1 | 8 | 25 / 1 / 8 | 25 / 1 / 8 | 25 / 1 / 8 | 24.2% | 24.2% | 24.2% |
 | [IndustrialRobot6dof.h](IndustrialRobot6dof.h.tsv) | 30 | 11 | 0 | 19 | 10 / 0 / 20 | 11 / 0 / 19 | 10 / 0 / 20 | 66.7% | 63.3% | 66.7% |
 | [IndustrialRobot6dofCAD.h](IndustrialRobot6dofCAD.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [IndustrialRobotSCARA.h](IndustrialRobotSCARA.h.tsv) | 24 | 12 | 0 | 12 | 12 / 0 / 12 | 11 / 0 / 13 | 11 / 0 / 13 | 50.0% | 54.2% | 54.2% |
 | [IndustrialRobotSCARA_CAD.h](IndustrialRobotSCARA_CAD.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 12 | 0 | 22 | 12 / 0 / 22 | 12 / 0 / 22 | 12 / 0 / 22 | 64.7% | 64.7% | 64.7% |
+| [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 9 | 3 | 22 | 9 / 3 / 22 | 9 / 3 / 22 | 9 / 3 / 22 | 71.0% | 71.0% | 71.0% |
 | [RoboSimian.h](RoboSimian.h.tsv) | 97 | 42 | 0 | 55 | 32 / 0 / 65 | 42 / 0 / 55 | 33 / 0 / 64 | 67.0% | 56.7% | 66.0% |
-| [Turtlebot.h](Turtlebot.h.tsv) | 77 | 35 | 0 | 42 | 35 / 0 / 42 | 35 / 0 / 42 | 35 / 0 / 42 | 54.5% | 54.5% | 54.5% |
-| [Viper.h](Viper.h.tsv) | 109 | 31 | 0 | 78 | 22 / 0 / 87 | 26 / 0 / 83 | 27 / 0 / 82 | 79.8% | 76.1% | 75.2% |
+| [Turtlebot.h](Turtlebot.h.tsv) | 77 | 26 | 9 | 42 | 26 / 9 / 42 | 26 / 9 / 42 | 26 / 9 / 42 | 61.8% | 61.8% | 61.8% |
+| [Viper.h](Viper.h.tsv) | 109 | 22 | 9 | 78 | 13 / 9 / 87 | 17 / 9 / 83 | 18 / 9 / 82 | 87.0% | 83.0% | 82.0% |
 | [ARTcar.h](ARTcar.h.tsv) | 33 | 31 | 2 | 0 | 31 / 2 / 0 | 31 / 2 / 0 | 31 / 2 / 0 | 0.0% | 0.0% | 0.0% |
 | [ARTcar_AutomaticTransmissionSimpleMap.h](ARTcar_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_BrakeShafts.h](ARTcar_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5995 | 3794 | 21076 | 4730 / 3799 / 22336 | 5321 / 3823 / 21721 | 5604 / 3840 / 21421 | 82.5% | 80.3% | 79.3% |
+| **All reviewed declarations** | 30865 | 5951 | 3823 | 21091 | 4688 / 3828 / 22349 | 5277 / 3852 / 21736 | 5562 / 3869 / 21434 | 82.7% | 80.5% | 79.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

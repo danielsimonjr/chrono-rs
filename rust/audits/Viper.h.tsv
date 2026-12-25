@@ -92,19 +92,19 @@ Update()	446	rust/src/robot/rover.rs RoverControl::update	update()	rust/tests/ro
 ViperPart(const std::string& name,	63	missing — no part object; rust/src/robot/viper.rs Viper::new creates every part as a PartState, without a name, material or collision flag	missing	missing — no test compares it.
 virtual ~ViperPart()	68	missing — no Drop impl; PartState is a plain value	missing	missing — nothing to compare.
 ViperChassis(const std::string& name,	139	rust/src/robot/viper.rs Viper::new — the chassis is part 0 at density 165 kg/m^3; no name or material	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — chassis mass, frame and inertia compared with robot-viper.csv.
-~ViperChassis()	142	missing — no Drop impl	missing	missing — nothing to compare.
+~ViperChassis()	142	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 ViperWheel(const std::string& name,	151	rust/src/robot/viper.rs Viper::new — the wheels are parts 1, 5, 9 and 13 at 800 kg/m^3; the wheel type is chosen by the mesh text passed in Meshes::wheel	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — wheel masses, frames and inertias compared with robot-viper.csv.
-~ViperWheel()	156	missing — no Drop impl	missing	missing — nothing to compare.
+~ViperWheel()	156	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 ViperUpperArm(const std::string& name,	164	rust/src/robot/viper.rs Viper::new — upper arms at 2000 kg/m^3 from Meshes::upper_left and upper_right by side	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — part masses, frames and inertias compared with robot-viper.csv.
-~ViperUpperArm()	169	missing — no Drop impl	missing	missing — nothing to compare.
+~ViperUpperArm()	169	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 ViperLowerArm(const std::string& name,	175	rust/src/robot/viper.rs Viper::new — lower arms at 4500 kg/m^3 from Meshes::lower_left and lower_right by side	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — part masses, frames and inertias compared with robot-viper.csv.
-~ViperLowerArm()	180	missing — no Drop impl	missing	missing — nothing to compare.
+~ViperLowerArm()	180	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 ViperUpright(const std::string& name,	188	rust/src/robot/viper.rs Viper::new — uprights at 4500 kg/m^3 from Meshes::upright_left and upright_right by side	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — part masses, frames and inertias compared with robot-viper.csv.
-~ViperUpright()	193	missing — no Drop impl	missing	missing — nothing to compare.
+~ViperUpright()	193	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 class ViperDriver	198	missing — forward declaration; see the class at line 353	missing	missing — nothing to compare.
-~Viper()	207	missing — no Drop impl; Viper is a plain value	missing	missing — nothing to compare.
+~Viper()	207	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 virtual ~ViperDriver()	360	missing — no Drop impl; RoverControl is a plain value	missing	missing — nothing to compare.
-~ViperDCMotorControl()	399	missing — no Drop impl	missing	missing — nothing to compare.
-~ViperSpeedDriver()	420	missing — no Drop impl	missing	missing — nothing to compare.
-~ViperDirectControl()	436	missing — no Drop impl	missing	missing — nothing to compare.
+~ViperDCMotorControl()	399	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
+~ViperSpeedDriver()	420	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
+~ViperDirectControl()	436	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 void SetDirectControl(	439	rust/src/robot/viper.rs Viper::set_direct_control — refuses when the driver is not direct control (C++ declares the method only on ViperDirectControl) and for non-finite values	missing — createViper has no direct-control setter	rust/tests/robot_viper.rs — analytic: drive speeds, steering within its limit and lift of the next update, and the refusals.

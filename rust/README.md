@@ -2056,8 +2056,21 @@ console.log(state.thrusts, state.altitude, state.chassis.position);
 - The C++ never attaches the drag force to the chassis (`Copter.h:258-261`),
   so its drag is reported and does not act. Here it acts unless
   `compiledQuirks: true` (`set_compiled_quirks(true)` in Rust).
-- The replay against the C++ covers the assembly, the laws and 240 stepped
-  steps of the motor speeds and the chassis motion with the compiled quirk.
+- `rotateCopter(matrix)` turns the copter rigidly about its chassis. The
+  compiled `RotateCopter` (`Copter.h:347-357`) turns every body by the
+  transposed matrix and moves the propellers off their joints; `compiledQuirks`
+  gives those poses.
+- `addVisualizationAssets()` and `visualShapes()` give the mesh files, frames
+  and colors of the C++ visual models. `addCollisionShapes({ friction })` adds
+  the box and cylinder of `Little_Hexy`; `collisionShapes()` lists them.
+  Contacts act on the box, the lowest shape. `addFloor({ height })` adds a
+  fixed floor to land on.
+- `parameters()` returns the drag and ground-air values, and
+  `setGroundAirDensity` stores its argument, which the C++ ignores
+  (`Copter.h:95`).
+- The replay against the C++ covers the assembly, the laws, the getters, the
+  compiled rotation, the shapes and 240 stepped steps of the motor speeds and
+  the chassis motion with the compiled quirk.
 
 Native Rust provides `robot::copter::Copter`.
 
