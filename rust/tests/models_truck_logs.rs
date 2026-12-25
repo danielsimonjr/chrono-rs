@@ -31,7 +31,8 @@ const LENGTH: f64 = 4e-15; // 4.4e-16
 const MASS: f64 = 2e-15; // 4.1e-16
 const FORCE: f64 = 1e-9; // 1.1e-10
 const VIOLATION: f64 = 2e-14; // 2.7e-15
-                              // The rack actuator: the travel along the chassis axis against the distance of two points 2 m apart, for turns of 1e-2.
+
+// The rack actuator: the travel along the chassis axis against the distance of two points 2 m apart, for turns of 1e-2.
 const AXIS: f64 = 5e-5; // 7.2e-6
 const EVERYTHING: u32 = OUT_SPRINGS | OUT_SHOCKS | OUT_CONSTRAINTS;
 
@@ -162,6 +163,51 @@ fn installed_vehicles_match_chrono() {
     }
     assert_eq!(count, 7);
     println!("installed: largest error {largest:.2} of its bound");
+}
+
+// The compiled Kraz_tractor and Kraz_trailer start their wheels at rest; here they take the speeds of the caller. The
+// axle shafts turn against the wheels, as in models-truck-placement.csv.
+#[test]
+fn kraz_holds_the_tractor_before_the_trailer() {
+    let mut s = Scene::new();
+    let up = Frame::new(Vec3::new(0., 0., 0.5), Quat::IDENTITY);
+    let truck = s.add("Kraz", up, 3., [1., 2., 3., 4.]).unwrap();
+    let chassis_mass = |class: &str| {
+        let json = Value::parse(&vehicle_models::json(class).unwrap()).unwrap();
+        let part = &json.get("Components").unwrap().as_array().unwrap()[0];
+        part.get("Mass").unwrap().as_f64().unwrap()
+    };
+    let masses: Vec<f64> = truck
+        .chassis
+        .iter()
+        .map(|&id| s.world.body(id).unwrap().mass())
+        .collect();
+    assert_eq!(
+        masses,
+        ["Kraz_tractor_Chassis", "Kraz_trailer_Chassis"].map(chassis_mass)
+    );
+    let speeds: Vec<_> = truck
+        .axles
+        .iter()
+        .map(|a| a.shafts().map(|id| s.train.shafts[id].speed))
+        .collect();
+    assert_eq!(
+        speeds,
+        [
+            [-1., -2.],
+            [-3., -4.],
+            [-3., -4.],
+            [-3., -4.],
+            [-3., -4.],
+            [-3., -4.]
+        ]
+    );
+    let x: Vec<f64> = truck
+        .axles
+        .iter()
+        .map(|a| s.world.body(a.spindles()[0]).unwrap().position.x)
+        .collect();
+    assert!(x.is_sorted_by(|a, b| a > b), "{x:?}");
 }
 
 #[test]

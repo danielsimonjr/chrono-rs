@@ -100,7 +100,8 @@ fn steerings(
 /// reference frame at `frame`, the forward speed `speed` (m/s) and the
 /// spindle speeds `spin` (rad/s) of `SetInitWheelAngVel`: front left, front
 /// right, rear left, rear right. Every steered axle takes the front speeds and
-/// every other axle the rear ones, as `mrole_VehicleFull::Initialize` does.
+/// every other axle the rear ones, as `mrole_VehicleFull::Initialize` does; so
+/// do `Kraz_tractor` and its trailer, whose C++ classes start at rest.
 /// None, with the three systems unchanged, for another name, an invalid pose
 /// or a value that is not finite.
 pub fn install(
