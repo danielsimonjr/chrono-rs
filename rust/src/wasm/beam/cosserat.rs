@@ -259,7 +259,7 @@ pub(super) fn read_inertia(kind: u32, properties: &[f64]) -> Option<Inertia> {
 // differences respectively.
 #[no_mangle]
 pub extern "C" fn cosserat_inertia(kind: u32, flags: u32) -> usize {
-    use crate::{beam::cosserat::InertiaOptions, math::Vec3};
+    use crate::math::Vec3;
     if flags > 7 {
         return 0;
     }
@@ -271,11 +271,7 @@ pub extern "C" fn cosserat_inertia(kind: u32, flags: u32) -> usize {
         let Some(model) = read_inertia(kind, properties) else {
             return 0;
         };
-        let options = InertiaOptions {
-            damping: flags & 1 != 0,
-            stiffness: flags & 2 != 0,
-            numerical: flags & 4 != 0,
-        };
+        let options = super::inertia_options(flags);
         let Some(r) = model.evaluate(
             Vec3::new(wx, wy, wz),
             Vec3::new(ax, ay, az),

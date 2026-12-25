@@ -257,6 +257,8 @@ fn collision_models_and_physics_item() {
         .unwrap();
     s.add_face([11, 12, 13], [None; 3], [true, false, true], [false; 3], 0.)
         .unwrap();
+    // AddFace without wing nodes points at the first vertex of each edge (ChContactSurfaceMesh.cpp:897-899).
+    assert_eq!(s.wing_nodes(1), Some([11, 12, 13]));
     assert_eq!(s.num_triangles(), 2);
     assert_eq!(s.collision_models().len(), 2);
     let b = s.collision_model(0).unwrap().bounding_box(true);

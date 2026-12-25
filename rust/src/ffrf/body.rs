@@ -13,9 +13,10 @@
 //! `Evaluate(true)`, the damping block, the state increments and the linear solve of a step. The C++ solves the
 //! step with the direct solver of its system; this port solves the dense saddle-point system of the body.
 use super::reduction::ReducedModel;
-use crate::ffrf::{inverse_left, left_coefficients, measured_limit, Model};
+use crate::ffrf::{inverse_left, left_coefficients, measured_limit};
 use crate::linear::LinearError;
 use crate::math::{Frame, Quat, Vec3};
+use crate::timer::Timer;
 use crate::timestepper::{Correction, Integrable};
 use std::fmt;
 
@@ -130,6 +131,10 @@ pub struct BoundaryNode {
     pub rotation: Quat,
     pub angular_velocity: Vec3,
     pub angular_acceleration: Vec3,
+    /// `GetForce` and `GetTorque`: the applied load, the force in absolute axes and the torque in node axes; see
+    /// [Body::set_boundary_load].
+    pub force: Vec3,
+    pub torque: Vec3,
 }
 
 /// `ChFfrfBody::Evaluation`: the instantaneous terms of the body at its state. Matrices are row-major.
@@ -159,15 +164,47 @@ pub struct Evaluation {
     pub stiffness: Vec<f64>,
 }
 
-/// `ChFfrfBody::EvaluationStatistics`: the counters of [Body::evaluate]. The C++ also times the parts of an
-/// evaluation when asked to; this port keeps the counters only.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `ChFfrfBody::EvaluationStatistics`: the counters of [Body::evaluate] and the times of its parts in seconds, which
+/// stay zero without a clock ([Body::reset_evaluation_statistics]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EvaluationStatistics {
     /// `requests`: calls of evaluate; `evaluations`: calls that found a changed state; `tangents`: tangent
     /// computations.
     pub requests: u64,
     pub evaluations: u64,
     pub tangents: u64,
+    /// `lookup`: building and comparing the state key.
+    pub lookup: f64,
+    /// `mapping`: the kinematic map and the convective terms, with the checks of the model.
+    pub mapping: f64,
+    /// `invariants`: the inertia invariants and the generalized forces.
+    pub invariants: f64,
+    /// `projection`: the mass, forces and constraints in solver order.
+    pub projection: f64,
+    /// `tangent`: the stiffness.
+    pub tangent: f64,
+}
+
+/// The kinematics of the state of a [Body].
+#[derive(Clone, Debug)]
+struct Trial {
+    rotation: Quat,
+    gravity: Vec3,
+    q: Vec<f64>,
+    speed: Vec<f64>,
+    kinematics: super::Kinematics,
+}
+
+/// The part of [Body::evaluate] that ran last, with the data of the next one.
+#[derive(Clone, Debug, Default)]
+enum Part {
+    #[default]
+    None,
+    Lookup(Vec<f64>),
+    Mapping(Vec<f64>, Trial),
+    Invariants(Vec<f64>, Trial, (Vec<f64>, Vec<f64>)),
+    Projection,
+    Tangent,
 }
 
 /// `ChFfrfBody`.
@@ -190,8 +227,16 @@ pub struct Body {
     gravity: Vec3,
     time: f64,
     statistics: EvaluationStatistics,
+    time_evaluation: bool,
+    clock: Option<fn() -> u64>,
+    timer: Timer,
+    part: Part,
     cache: Option<(Vec<f64>, Evaluation)>,
     tangent_valid: bool,
+}
+
+fn outside_limits() -> BodyError {
+    BodyError("FFRF evaluation is nonfinite or outside the limits of this port".into())
 }
 
 // Rank of a row-major matrix by Gaussian elimination with full pivoting and Eigen's FullPivLU threshold.
@@ -373,6 +418,10 @@ impl Body {
             gravity: Vec3::ZERO,
             time: 0.,
             statistics: EvaluationStatistics::default(),
+            time_evaluation: false,
+            clock: None,
+            timer: Timer::default(),
+            part: Part::None,
             cache: None,
             tangent_valid: false,
         })
@@ -421,6 +470,37 @@ impl Body {
         }
         self.gravity = gravity;
         Ok(())
+    }
+
+    /// `SetForce` and `SetTorque` of boundary node `index`: a force (absolute axes) and, for a node with rotations, a
+    /// torque (node axes) that act until they are changed. Refused, with the load unchanged, for an unknown node,
+    /// nonfinite values and a torque on a node without rotations.
+    pub fn set_boundary_load(
+        &mut self,
+        index: usize,
+        force: Vec3,
+        torque: Vec3,
+    ) -> Result<(), BodyError> {
+        let rotations = self.per_node == 6;
+        if !force.is_finite() || !torque.is_finite() || (!rotations && torque != Vec3::ZERO) {
+            return fail("FFRF boundary load is nonfinite or a torque on a node without rotations");
+        }
+        let Some(node) = self.nodes.get_mut(index) else {
+            return fail("FFRF boundary load is on an unknown node");
+        };
+        (node.force, node.torque) = (force, torque);
+        Ok(())
+    }
+
+    /// `IntLoadResidual_F_applied`: `r += c F` with the loads on the boundary nodes only, without the forces of the
+    /// body itself.
+    pub fn load_residual_f_applied(&self, r: &mut [f64], c: f64) {
+        for (node, r) in self.nodes.iter().zip(r.chunks_exact_mut(self.per_node)) {
+            let load = [node.force, node.torque];
+            for (out, f) in r.iter_mut().zip(load.iter().flat_map(|v| [v.x, v.y, v.z])) {
+                *out += c * f;
+            }
+        }
     }
 
     /// The time of the state (`ChPhysicsItem::GetChTime`), in seconds.
@@ -624,9 +704,18 @@ impl Body {
         s
     }
 
-    /// `ResetEvaluationStatistics`: zero the counters (the cached evaluation stays valid).
-    pub fn reset_evaluation_statistics(&mut self) {
+    /// `ResetEvaluationStatistics`: zero the counters and times (the cached evaluation stays valid).
+    /// `time_evaluation` times the parts of the evaluations until the next reset, with the clock of
+    /// [Self::set_evaluation_clock].
+    pub fn reset_evaluation_statistics(&mut self, time_evaluation: bool) {
         self.statistics = EvaluationStatistics::default();
+        self.time_evaluation = time_evaluation;
+    }
+
+    /// The monotonic clock of the timed evaluations, in nanoseconds; the C++ reads `std::chrono::steady_clock`. The
+    /// times stay zero without a clock.
+    pub fn set_evaluation_clock(&mut self, clock: Option<fn() -> u64>) {
+        self.clock = clock;
     }
 
     /// `GetEvaluationStatistics`.
@@ -655,31 +744,107 @@ impl Body {
     /// `Evaluate`: the instantaneous terms at the state, recomputed only when the state or the gravity changed, and
     /// the tangent when `with_stiffness` asks for it. Refuses a boundary rotation at the chart cut.
     pub fn evaluate(&mut self, with_stiffness: bool) -> Result<&Evaluation, BodyError> {
-        self.statistics.requests += 1;
+        self.start_evaluation();
+        let clock = self.clock.filter(|_| self.time_evaluation);
+        while self.evaluate_part(with_stiffness, clock.map(|c| c()))? {}
+        self.evaluation()
+    }
+
+    /// The last evaluation, without a request to [Self::evaluate]; refused when the state has changed since.
+    pub(crate) fn evaluation(&self) -> Result<&Evaluation, BodyError> {
         let key = self.state_key();
-        if self.cache.as_ref().is_none_or(|(cached, _)| *cached != key) {
-            self.statistics.evaluations += 1;
-            self.cache = None;
-            self.tangent_valid = false;
-            let e = self.compute()?;
-            self.cache = Some((key, e));
+        match &self.cache {
+            Some((cached, e)) if *cached == key => Ok(e),
+            _ => fail("FFRF evaluation is missing"),
         }
-        if with_stiffness && !self.tangent_valid {
-            self.statistics.tangents += 1;
-            let stiffness = self.tangent()?;
-            if let Some((_, e)) = self.cache.as_mut() {
-                e.stiffness = stiffness;
+    }
+
+    /// Drop an evaluation in parts that was not finished.
+    pub(crate) fn start_evaluation(&mut self) {
+        self.part = Part::None;
+    }
+
+    /// Run the next part of [Self::evaluate], for a caller that reads the clock itself: `now` in nanoseconds ends the
+    /// part of the call before and starts this one. True while a part is left or its time is open. The state must stay
+    /// the same between the calls, or the evaluation is refused.
+    pub(crate) fn evaluate_part(
+        &mut self,
+        with_stiffness: bool,
+        now: Option<u64>,
+    ) -> Result<bool, BodyError> {
+        let mut seconds = 0.;
+        if let Some(now) = now.filter(|_| self.time_evaluation) {
+            if !matches!(self.part, Part::None) {
+                seconds = self.timer.read_at(now).map_or(0., |r| r.seconds);
             }
-            self.tangent_valid = true;
+            self.timer.start_at(now, true);
         }
-        Ok(&self
-            .cache
-            .as_ref()
-            .ok_or_else(|| BodyError("FFRF evaluation is missing".into()))?
-            .1)
+        match std::mem::take(&mut self.part) {
+            Part::None => {
+                self.statistics.requests += 1;
+                self.part = Part::Lookup(self.state_key());
+            }
+            Part::Lookup(key) => {
+                self.statistics.lookup += seconds;
+                if self
+                    .cache
+                    .as_ref()
+                    .is_some_and(|(cached, _)| *cached == key)
+                {
+                    return self.start_tangent(with_stiffness);
+                }
+                if key != self.state_key() {
+                    return fail("FFRF state changed during an evaluation");
+                }
+                self.statistics.evaluations += 1;
+                self.cache = None;
+                self.tangent_valid = false;
+                self.part = Part::Mapping(key, self.trial()?);
+            }
+            Part::Mapping(key, trial) => {
+                self.statistics.mapping += seconds;
+                let loads = self.loads(&trial);
+                self.part = Part::Invariants(key, trial, loads);
+            }
+            Part::Invariants(key, trial, loads) => {
+                self.statistics.invariants += seconds;
+                let e = self.project(trial, loads)?;
+                self.cache = Some((key, e));
+                self.part = Part::Projection;
+            }
+            Part::Projection => {
+                self.statistics.projection += seconds;
+                return self.start_tangent(with_stiffness);
+            }
+            Part::Tangent => {
+                self.statistics.tangent += seconds;
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn start_tangent(&mut self, with_stiffness: bool) -> Result<bool, BodyError> {
+        if !with_stiffness || self.tangent_valid {
+            return Ok(false);
+        }
+        self.statistics.tangents += 1;
+        let stiffness = self.tangent()?;
+        if let Some((_, e)) = self.cache.as_mut() {
+            e.stiffness = stiffness;
+        }
+        self.tangent_valid = true;
+        self.part = Part::Tangent;
+        Ok(true)
     }
 
     fn compute(&self) -> Result<Evaluation, BodyError> {
+        let trial = self.trial()?;
+        let loads = self.loads(&trial);
+        self.project(trial, loads)
+    }
+
+    fn trial(&self) -> Result<Trial, BodyError> {
         let (nq, nb) = (self.nq, self.nb);
         let frame = self.frame();
         let rt = frame.rotation.normalized().conjugate();
@@ -698,12 +863,38 @@ impl Body {
             }
         }
         let speed = self.local_speed();
-        let online: Model = self.model.online();
-        let e = online
-            .evaluate(frame.rotation.normalized(), self.gravity, &q, &speed)
-            .ok_or_else(|| {
-                BodyError("FFRF evaluation is nonfinite or outside the limits of this port".into())
-            })?;
+        let kinematics = self
+            .model
+            .online()
+            .kinematics(frame.rotation.normalized(), &q, &speed)
+            .ok_or_else(outside_limits)?;
+        Ok(Trial {
+            rotation: frame.rotation.normalized(),
+            gravity: self.gravity,
+            q,
+            speed,
+            kinematics,
+        })
+    }
+
+    fn loads(&self, trial: &Trial) -> (Vec<f64>, Vec<f64>) {
+        let online = self.model.online();
+        online.loads(&trial.kinematics, trial.rotation, trial.gravity, &trial.q)
+    }
+
+    fn project(&self, trial: Trial, loads: (Vec<f64>, Vec<f64>)) -> Result<Evaluation, BodyError> {
+        let Trial {
+            rotation,
+            q,
+            speed,
+            kinematics,
+            ..
+        } = trial;
+        let e = self
+            .model
+            .online()
+            .project(kinematics, loads, &q, &speed)
+            .ok_or_else(outside_limits)?;
         Ok(Evaluation {
             qd: e.elastic_rate,
             z: e.z,
@@ -711,7 +902,7 @@ impl Body {
             force: e.force,
             constraint: e.constraint,
             constraint_rate: e.constraint_rate,
-            r: mat(frame.rotation.normalized()),
+            r: mat(rotation),
             b: e.map,
             mz: e.local_mass,
             mass: e.mass,
@@ -725,11 +916,7 @@ impl Body {
     fn tangent(&self) -> Result<Vec<f64>, BodyError> {
         let (nq, nb) = (self.nq, self.nb);
         let nv = nb + 6 + self.nd;
-        let e = &self
-            .cache
-            .as_ref()
-            .ok_or_else(|| BodyError("FFRF evaluation is missing".into()))?
-            .1;
+        let e = self.evaluation()?;
         let bq = &e.b[6 * nv..];
         let q = &e.q;
         let elastic: Vec<f64> = self
@@ -977,6 +1164,7 @@ impl Integrable for Body {
         for (out, f) in r.iter_mut().zip(force) {
             *out += c * f;
         }
+        self.load_residual_f_applied(r, c);
     }
 
     fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {

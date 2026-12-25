@@ -34,28 +34,10 @@ async function initialized(m) {
         angularVelocity: init.slice(10, 13), elastic: init.slice(13, 13 + nd), elasticVelocity: init.slice(13 + nd, 13 + 2 * nd) });
     return body;
 }
-for (const m of [0, 1]) {
-    const body = await initialized(m);
-    body.resetEvaluationStatistics();
-    body.evaluate();
-    const e = body.evaluate(true);
-    const positions = Math.max(...body.boundaryNodes().map(n => Math.hypot(...n.position)));
-    compare("q", e.q, row(m, 2), EVALUATION_TOLERANCE, positions);
-    for (const [name, code] of [["qd", 3], ["z", 4], ["conv", 5], ["force", 6], ["R", 9]]) compare(name, e[name], row(m, code), EVALUATION_TOLERANCE);
-    for (const [name, code] of [["B", 10], ["Mz", 11], ["mass", 12], ["jac", 13], ["stiffness", 14]]) compare(name, e[name], row(m, code).slice(2), EVALUATION_TOLERANCE);
-    const qScale = Math.max(...e.q.map(Math.abs)), qdScale = Math.max(...e.qd.map(Math.abs));
-    e.constraint.forEach((c, i) => assert.ok(Math.abs(c - row(m, 7)[i]) <= 1e-12 * qScale, "constraint"));
-    e.constraintRate.forEach((c, i) => assert.ok(Math.abs(c - row(m, 8)[i]) <= 1e-12 * qdScale, "constraint_rate"));
-    compare("local speed", body.localSpeed(), row(m, 15), EVALUATION_TOLERANCE);
-    // evaluate() asks Evaluate once per field: 13 requests, one evaluation and one tangent, as the C++ counts them.
-    assert.deepEqual(body.evaluationStatistics(), { requests: 26, evaluations: 1, tangents: 1 });
-    const f = body.frame();
-    compare("frame", [...f.position, ...f.rotation], row(m, 17), EVALUATION_TOLERANCE);
-    assert.deepEqual([body.numCoordinatesModal, body.numCoordinates, body.numPositions, body.numVelocities, 6], row(m, 18));
-    // Twenty steps, each restarted from the compiled state of the row before.
-    const states = rows.get(`${m},1`), np = body.numPositions, nv = body.numVelocities;
-    const history = m === 1 ? body.historyWriter() : null;
-    for (let k = 1; k <= 20; k++) {
+// Each step of the states from the compiled state before it.
+function steps(body, states, history = null) {
+    const np = body.numPositions, nv = body.numVelocities;
+    for (let k = 1; k < states.length; k++) {
         const s = states[k - 1];
         body.scatter({ time: s[1], x: s.slice(2, 2 + np), v: s.slice(2 + np, 2 + np + nv), a: new Array(nv).fill(0), reactions: s.slice(2 + np + nv) });
         if (history && (k - 1) % 10 === 0) history.write(s[1]);
@@ -67,6 +49,30 @@ for (const m of [0, 1]) {
         compare(`step ${k} v`, state.v, after.slice(2 + np, 2 + np + nv), STEP_TOLERANCE);
         compare(`step ${k} reactions`, state.reactions, after.slice(2 + np + nv), STEP_TOLERANCE, forces);
     }
+}
+for (const m of [0, 1]) {
+    const body = await initialized(m);
+    body.resetEvaluationStatistics();
+    body.evaluate();
+    body.evaluate();
+    const e = body.evaluate(true);
+    const positions = Math.max(...body.boundaryNodes().map(n => Math.hypot(...n.position)));
+    compare("q", e.q, row(m, 2), EVALUATION_TOLERANCE, positions);
+    for (const [name, code] of [["qd", 3], ["z", 4], ["conv", 5], ["force", 6], ["R", 9]]) compare(name, e[name], row(m, code), EVALUATION_TOLERANCE);
+    for (const [name, code] of [["B", 10], ["Mz", 11], ["mass", 12], ["jac", 13], ["stiffness", 14]]) compare(name, e[name], row(m, code).slice(2), EVALUATION_TOLERANCE);
+    const qScale = Math.max(...e.q.map(Math.abs)), qdScale = Math.max(...e.qd.map(Math.abs));
+    e.constraint.forEach((c, i) => assert.ok(Math.abs(c - row(m, 7)[i]) <= 1e-12 * qScale, "constraint"));
+    e.constraintRate.forEach((c, i) => assert.ok(Math.abs(c - row(m, 8)[i]) <= 1e-12 * qdScale, "constraint_rate"));
+    compare("local speed", body.localSpeed(), row(m, 15), EVALUATION_TOLERANCE);
+    const statistics = body.evaluationStatistics();
+    assert.deepEqual([statistics.requests, statistics.evaluations, statistics.tangents], row(m, 16));
+    const f = body.frame();
+    compare("frame", [...f.position, ...f.rotation], row(m, 17), EVALUATION_TOLERANCE);
+    assert.deepEqual([body.numCoordinatesModal, body.numCoordinates, body.numPositions, body.numVelocities, 6], row(m, 18));
+    // Twenty steps, each restarted from the compiled state of the row before.
+    const states = rows.get(`${m},1`), np = body.numPositions, nv = body.numVelocities;
+    const history = m === 1 ? body.historyWriter() : null;
+    steps(body, states, history);
     if (history) {
         const s = states[20];
         body.scatter({ time: s[1], x: s.slice(2, 2 + np), v: s.slice(2 + np, 2 + np + nv), a: new Array(nv).fill(0), reactions: s.slice(2 + np + nv) });
@@ -76,6 +82,59 @@ for (const m of [0, 1]) {
         assert.equal(text.length, expected.length);
         for (let i = 1; i < text.length; i++) compare("history", text[i].split(",").map(Number), expected[i].split(",").map(Number), EVALUATION_TOLERANCE);
     }
+}
+
+// Loads on every boundary node: the residuals and five steps under them.
+for (const m of [0, 1]) {
+    const body = await initialized(m);
+    const states = rows.get(`${m},22`), np = body.numPositions, nv = body.numVelocities, s = states[0], width = m === 0 ? 3 : 6;
+    const loads = row(m, 19);
+    for (let i = 0; i < loads.length / width; i++) {
+        const load = loads.slice(width * i, width * i + width);
+        body.setBoundaryLoad(i, { force: load.slice(0, 3), ...(m === 1 ? { torque: load.slice(3) } : {}) });
+    }
+    body.scatter({ time: s[1], x: s.slice(2, 2 + np), v: s.slice(2 + np, 2 + np + nv), a: new Array(nv).fill(0), reactions: s.slice(2 + np + nv) });
+    assert.throws(() => body.setBoundaryLoad(0, { force: [NaN, 0, 0] }), RangeError);
+    assert.throws(() => body.setBoundaryLoad(loads.length / width, {}), /unknown node/);
+    if (m === 0) assert.throws(() => body.setBoundaryLoad(0, { torque: [1, 0, 0] }), /node without rotations/);
+    assert.throws(() => body.loadResidualF(NaN), RangeError);
+    // The compiled call adds to a vector of ones.
+    compare("F", body.loadResidualF(0.7).map(x => 1 + x), row(m, 20), EVALUATION_TOLERANCE);
+    compare("applied", body.loadResidualFApplied(0.7).map(x => 1 + x), row(m, 21), 1e-15);
+    steps(body, states);
+}
+
+// Timed evaluations: reading n of the clock is n (n + 1) / 2 seconds, so the interval after it takes n + 1 seconds.
+{
+    let n = 0, time = 0n, broken = false;
+    const now = () => {
+        if (broken) throw new Error("clock");
+        const t = time;
+        time += BigInt(++n) * 1000000000n;
+        return t;
+    };
+    const body = await createFfrfBody(module, { text: documents[1], gravity: [0, 0, -9.81], now });
+    const times = () => { const s = body.evaluationStatistics(); return [s.lookup, s.mapping, s.invariants, s.projection, s.tangent]; };
+    body.evaluate(true);
+    assert.deepEqual([n, ...times()], [0, 0, 0, 0, 0, 0]);
+    body.setGravity([0, 0, -1]);
+    body.resetEvaluationStatistics({ timeEvaluation: true });
+    body.evaluate(true);
+    assert.deepEqual(times(), [1, 2, 3, 4, 5]);
+    body.evaluate(true);
+    assert.deepEqual(times(), [8, 2, 3, 4, 5]);
+    // An evaluation that its clock interrupts is dropped, and the next one starts again.
+    body.setGravity([0, 0, -2]);
+    broken = true;
+    assert.throws(() => body.evaluate(), /clock/);
+    broken = false;
+    body.evaluate();
+    assert.deepEqual(times(), [17, 12, 14, 16, 5]);
+    body.step(1e-3);
+    assert.deepEqual(times(), [17, 12, 14, 16, 5]);
+    body.resetEvaluationStatistics();
+    body.evaluate();
+    assert.deepEqual([n, ...times()], [13, 0, 0, 0, 0, 0]);
 }
 
 // Refusals, with the body unchanged after each.
@@ -106,11 +165,22 @@ const raw = values => { const at = wasm.mesh_values(values.length) >>> 0; new Fl
 const rawError = () => { const n = wasm.ffrf_reduction_error(); return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, n)); };
 // Without a tangent the stiffness is empty: 0 with an empty message, and DATA as it was.
 raw([7.5]);
-assert.equal(wasm.ffrf_body_get(12, false), 0);
+const evaluate = () => { let more = 1; for (let start = 1; more === 1; start = 0) more = wasm.ffrf_body_evaluate(0, start, 0n); return more; };
+assert.equal(wasm.ffrf_body_get(0), 0);
+assert.equal(rawError(), "FFRF evaluation is missing");
+assert.equal(evaluate(), 2);
+assert.equal(wasm.ffrf_body_get(12), 0);
 assert.equal(wasm.ffrf_reduction_error(), 0);
 assert.equal(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 1)[0], 7.5);
-assert.equal(wasm.ffrf_body_get(99, false), 0);
+assert.equal(wasm.ffrf_body_get(99), 0);
 assert.ok(wasm.ffrf_reduction_error() > 0);
+// A change of the state between the parts of an evaluation is refused.
+assert.ok(wasm.ffrf_body_gravity(0, 0, -3));
+assert.equal(wasm.ffrf_body_evaluate(0, 1, 0n), 1);
+assert.ok(wasm.ffrf_body_gravity(0, 0, -4));
+assert.equal(wasm.ffrf_body_evaluate(0, 0, 0n), 0);
+assert.equal(rawError(), "FFRF state changed during an evaluation");
+assert.equal(evaluate(), 2);
 // A NaN recovery speed is refused, not read as "no clamp", and the body keeps its state.
 {
     const count = wasm.ffrf_body_state();

@@ -1,6 +1,6 @@
 mod ancf;
 mod cosserat;
-mod euler;
+pub(super) mod euler;
 mod iga;
 mod parts;
 mod timoshenko;
@@ -238,7 +238,7 @@ pub extern "C" fn motion_assemble(solid: bool, count: usize) -> usize {
 }
 
 fn section_mass(
-    &[mu, polar, my, mz, custom, jyy, jzz, jyz]: &[f64; 8],
+    &[mu, polar, my, mz, custom, jyy, jzz, jyz, artificial, quadratic]: &[f64; 10],
 ) -> Option<beam::SectionMass> {
     Some(beam::SectionMass {
         mass_per_length: mu,
@@ -247,6 +247,12 @@ fn section_mass(
         transverse_inertia_per_length: match custom {
             0. => None,
             1. => Some([jyy, jzz, jyz]),
+            _ => return None,
+        },
+        artificial_inertia: artificial,
+        quadratic_terms: match quadratic {
+            0. => false,
+            1. => true,
             _ => return None,
         },
     })
@@ -265,10 +271,64 @@ fn write_inertia(data: &mut Vec<f64>, r: beam::SectionInertia) {
     }
 }
 
+/// Section mass in DATA (10 values: mass per length, polar moment, center (Y, Z), 1 with transverse moments, those
+/// three, artificial inertia, 1 with quadratic terms), then `argument`. `op` 0: the polar moment about the nodal line,
+/// then the principal moments and their angle of a Rayleigh section. 1 sets the principal moments and the angle, 2 the
+/// polar moment about the nodal line: both return the 10 values of the new mass.
 #[no_mangle]
-pub extern "C" fn beam_section_inertia() -> usize {
+pub extern "C" fn beam_section_mass_op(op: u32) -> usize {
     DATA.with_borrow_mut(|data| {
-        let Some((properties, state)) = data.split_first_chunk::<8>() else {
+        let Some((mut m, argument)) = data
+            .split_first_chunk::<10>()
+            .and_then(|(p, rest)| Some((section_mass(p)?, rest)))
+        else {
+            return 0;
+        };
+        // The evaluation at rest checks the mass.
+        if m.inertia(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO).is_err() {
+            return 0;
+        }
+        let done = match (op, argument) {
+            (0, []) => {
+                let mut out = vec![m.polar_inertia_about_line()];
+                out.extend(m.main_inertias().into_iter().flatten());
+                *data = out;
+                return data.len();
+            }
+            (1, &[yy, zz, angle]) => m.set_main_inertias([yy, zz, angle]),
+            (2, &[jxx]) => m.set_polar_inertia_about_line(jxx),
+            _ => None,
+        };
+        if done.is_none() {
+            return 0;
+        }
+        let transverse = m.transverse_inertia_per_length;
+        data.clear();
+        data.extend([m.mass_per_length, m.polar_inertia_per_length]);
+        data.extend(m.mass_center);
+        data.push(f64::from(u8::from(transverse.is_some())));
+        data.extend(transverse.unwrap_or_default());
+        data.extend([m.artificial_inertia, f64::from(u8::from(m.quadratic_terms))]);
+        data.len()
+    })
+}
+
+/// Bits of `flags`: 1 gyroscopic damping, 2 inertial stiffness, 4 forward differences.
+fn inertia_options(flags: u32) -> beam::InertiaOptions {
+    beam::InertiaOptions {
+        damping: flags & 1 != 0,
+        stiffness: flags & 2 != 0,
+        numerical: flags & 4 != 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn beam_section_inertia(flags: u32) -> usize {
+    if flags > 7 {
+        return 0;
+    }
+    DATA.with_borrow_mut(|data| {
+        let Some((properties, state)) = data.split_first_chunk::<10>() else {
             return 0;
         };
         let Some(m) = section_mass(properties) else {
@@ -277,10 +337,11 @@ pub extern "C" fn beam_section_inertia() -> usize {
         let &[wx, wy, wz, ax, ay, az, x, y, z] = state else {
             return 0;
         };
-        let Ok(r) = m.inertia(
+        let Ok(r) = m.inertia_with(
             Vec3::new(wx, wy, wz),
             Vec3::new(ax, ay, az),
             Vec3::new(x, y, z),
+            inertia_options(flags),
         ) else {
             return 0;
         };
@@ -293,7 +354,7 @@ pub extern "C" fn beam_section_inertia() -> usize {
 #[no_mangle]
 pub extern "C" fn beam_lumped_support(length: f64, gx: f64, gy: f64, gz: f64) -> usize {
     DATA.with_borrow_mut(|data| {
-        let Some((properties, state)) = data.split_first_chunk::<8>() else {
+        let Some((properties, state)) = data.split_first_chunk::<10>() else {
             return 0;
         };
         let Some(m) = section_mass(properties) else {
@@ -316,11 +377,11 @@ pub extern "C" fn beam_lumped_support(length: f64, gx: f64, gy: f64, gz: f64) ->
 pub extern "C" fn motion_assemble_lumped(count: usize) -> usize {
     FRAME.with_borrow_mut(|f| {
         let matrices = DATA.with_borrow(|data| {
-            if data.len() != 8 * f.beams.len() {
+            if data.len() != 10 * f.beams.len() {
                 return None;
             }
             let masses = data
-                .as_chunks::<8>()
+                .as_chunks::<10>()
                 .0
                 .iter()
                 .map(section_mass)

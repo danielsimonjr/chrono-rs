@@ -360,6 +360,18 @@ struct Integrals {
     kte: Vec<f64>,
 }
 
+/// How the element treats its enhanced parameters in a force evaluation (`JacobianType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JacobianType {
+    /// Iterate the enhanced parameters, store them and the stiffness with their condensed part. Chrono always uses this
+    /// one: its flag has no setter.
+    #[default]
+    Analytical,
+    /// Evaluate the forces once at the stored parameters and store nothing: the mode for a stiffness from differences of
+    /// the forces.
+    Numerical,
+}
+
 /// An eight-node brick element `ChElementHexaANCF_3813` with enhanced assumed strain.
 #[derive(Clone, Debug)]
 pub struct Hexa3813 {
@@ -372,6 +384,8 @@ pub struct Hexa3813 {
     gravity: [f64; 8],
     alpha: [f64; 9],
     stiffness: Option<Vec<f64>>,
+    number: i32,
+    jacobian: JacobianType,
 }
 
 impl Hexa3813 {
@@ -458,7 +472,35 @@ impl Hexa3813 {
             gravity,
             alpha: [0.; 9],
             stiffness: None,
+            number: 0,
+            jacobian: JacobianType::Analytical,
         })
+    }
+
+    /// The element number of `GetElemNum`, zero until [`Hexa3813::set_number`]. Chrono prints it when the iteration of the
+    /// enhanced parameters is slow; no result depends on it.
+    pub fn number(&self) -> i32 {
+        self.number
+    }
+
+    /// Set the element number (`SetElemNum`).
+    pub fn set_number(&mut self, number: i32) {
+        self.number = number;
+    }
+
+    /// The reference positions in m of the eight nodes (`GetInitialPos`).
+    pub fn initial_positions(&self) -> [[f64; 3]; 8] {
+        self.d0
+    }
+
+    /// The element lengths in m along x, y and z (`GetLengthX`, `GetLengthY`, `GetLengthZ`).
+    pub fn lengths(&self) -> [f64; 3] {
+        self.lengths
+    }
+
+    /// Select the treatment of the enhanced parameters.
+    pub fn set_jacobian_type(&mut self, kind: JacobianType) {
+        self.jacobian = kind;
     }
 
     /// The stored enhanced parameters (`m_stock_alpha_EAS`).
@@ -698,6 +740,19 @@ impl Element for Hexa3813 {
             return Err(Error::InvalidInput);
         }
         let d = Self::nodes_of(x);
+        if self.jacobian == JacobianType::Numerical {
+            let fi: Vec<f64> = self
+                .integrate(&d, &self.alpha)
+                .fint
+                .iter()
+                .map(|f| -f)
+                .collect();
+            return if fi.iter().all(|a| a.is_finite()) {
+                Ok(fi)
+            } else {
+                Err(Error::NumericalFailure)
+            };
+        }
         let mut alpha = self.alpha;
         let mut residual = [0.; 9];
         for _ in 0..MAX_ITERATIONS {

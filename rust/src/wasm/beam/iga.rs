@@ -145,6 +145,52 @@ fn nodes(beam: &Iga, data: &[f64]) -> Option<Vec<Node>> {
         .collect()
 }
 
+/// Queries at `eta` for the nodes in DATA: section position and quaternion, displacement and rotation vector, six strains,
+/// then force and torque (absent for a span with a plasticity law).
+#[no_mangle]
+pub extern "C" fn iga_section(eta: f64) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(beam) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            let Some(nodes) = nodes(beam, data) else {
+                return 0;
+            };
+            let (Some(f), Some([u, turn]), Some(strain)) = (
+                beam.section_frame(&nodes, eta),
+                beam.section_displacement(&nodes, eta),
+                beam.section_deformation(&nodes, eta),
+            ) else {
+                return 0;
+            };
+            let (p, q) = (f.position, f.rotation);
+            data.clear();
+            data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            data.extend([u.x, u.y, u.z, turn.x, turn.y, turn.z]);
+            data.extend(strain);
+            if let Some([f, t]) = beam.section_force_torque(&nodes, eta) {
+                data.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+            }
+            data.len()
+        })
+    })
+}
+
+/// The section of the span (`GetSection`): stiffness and damping matrices, row by row, and the mass per length.
+#[no_mangle]
+pub extern "C" fn iga_section_law() -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(beam) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            for matrix in [beam.section().stiffness(), beam.section().damping()] {
+                data.extend_from_slice(matrix.as_flattened());
+            }
+            data.push(beam.mass_per_length());
+            data.len()
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn iga_forces(commit: u32) -> usize {
     BEAM.with_borrow_mut(|slot| {

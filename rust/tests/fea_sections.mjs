@@ -265,6 +265,9 @@ const elastic = s => e => {
     // (entries 7 and 14); the port takes the diagonal of Klaw.
     beam.averageStiffness.flat().forEach((x, n) => assert.equal(x, n === 7 || n === 14 ? 1 : tap[1][1 + n], `average ${n}`));
     assert.deepEqual([7, 14].map(n => tap[1][1 + n]), [0, 0]);
+    assert.deepEqual(beam.compiledAverageStiffness().flat(), tap[1].slice(1));
+    const mixed = await createTaperedTimoshenko(module, {length: 2.5, sections: [{}, {stiffness: beam.sectionA().stiffness}]});
+    assert.deepEqual([0, 1, 2].map(i => mixed.compiledAverageStiffness()[i][i]), [1, 0.2, 0.2]);
     const station = beam.station(0.3);
     [...station.stiffness.flat(), ...station.mass.flat()].forEach((x, n) =>
         assert.ok(Math.abs(x - tap[2][1 + n]) <= 1e-15, `law at 0.3, ${n}`));

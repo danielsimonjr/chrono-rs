@@ -9,7 +9,7 @@
 use super::ancf_shell::{code, input, publish, take};
 use crate::ancf_core::{Error, Mesh};
 use crate::hexa::Material;
-use crate::hexa_ancf_3813::{Hexa3813, Law};
+use crate::hexa_ancf_3813::{Hexa3813, JacobianType, Law};
 use crate::tetra::Rayleigh;
 use std::cell::RefCell;
 
@@ -135,12 +135,48 @@ pub extern "C" fn ancf_hexa3813_shape(u: f64, v: f64, w: f64) -> usize {
     })
 }
 
-/// Output: the density and the enhanced parameters (9).
+/// Set the element number and the treatment of the enhanced parameters: 0 iterates them, 1 evaluates the forces at the
+/// stored ones.
+#[no_mangle]
+pub extern "C" fn ancf_hexa3813_options(number: i32, numerical: u32) -> bool {
+    ELEMENT.with_borrow_mut(|slot| {
+        let (Some(e), 0..=1) = (slot.as_mut(), numerical) else {
+            return false;
+        };
+        e.set_number(number);
+        e.set_jacobian_type(if numerical == 1 {
+            JacobianType::Numerical
+        } else {
+            JacobianType::Analytical
+        });
+        true
+    })
+}
+
+/// Input: the coordinates (24). Output: the internal forces (24) and the enhanced parameters (9) after the call. Unlike
+/// `ancf_hexa3813_state` it needs no stiffness.
+#[no_mangle]
+pub extern "C" fn ancf_hexa3813_forces() -> usize {
+    let values = input();
+    ELEMENT.with_borrow_mut(|slot| {
+        let Some(e) = slot.as_mut() else { return 0 };
+        e.internal_forces(&values, &[0.; 24])
+            .map_or(0, |f| publish(f.into_iter().chain(e.eas_parameters())))
+    })
+}
+
+/// Output: the density, the enhanced parameters (9), the element number, the lengths (3) and the reference positions (24).
 #[no_mangle]
 pub extern "C" fn ancf_hexa3813_properties() -> usize {
     ELEMENT.with_borrow(|slot| {
         slot.as_ref().map_or(0, |e| {
-            publish(std::iter::once(e.density()).chain(e.eas_parameters()))
+            publish(
+                std::iter::once(e.density())
+                    .chain(e.eas_parameters())
+                    .chain([f64::from(e.number())])
+                    .chain(e.lengths())
+                    .chain(e.initial_positions().into_iter().flatten()),
+            )
         })
     })
 }

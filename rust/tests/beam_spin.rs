@@ -17,6 +17,8 @@ fn properties(id: usize) -> SectionMass {
             0.02 * c * c + 0.01 * s * s,
             0.01 * s * c,
         ]),
+        artificial_inertia: if id == 2 { 0. } else { 1. / 500. },
+        quadratic_terms: true,
     }
 }
 
