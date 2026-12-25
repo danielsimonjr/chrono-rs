@@ -1512,6 +1512,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(Number.isInteger(i) && i >= 0 && i < counts.bodies && !counts.removed.has(i));
         return i;
     };
+    // ChContactable user data by body. A reset, clear or restore starts a new generation of handles.
+    let userData = { map: new Map() };
+    const bodyData = () => {
+        if (userData.generation !== counts.scanGeneration) userData = { generation: counts.scanGeneration, map: new Map() };
+        return userData.map;
+    };
     // SCMTerrain friction functor (ChTerrain::RegisterFrictionFunctor), evaluated in JavaScript.
     let scmFriction = null;
     const scmText = n => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
@@ -4152,6 +4158,83 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(count === 8);
             const data = Array.from(geometryResult(wasm, count));
             return {body: data[0], fraction: data[1], point: data.slice(2, 5), normal: data.slice(5)};
+        },
+        // ChContactable of a rigid body, as ChBody implements it: the queries that a contact asks of the body. The view
+        // reads the body at each call. A position state x is the position and the rotation [w, x, y, z], a speed state w
+        // the velocity in world axes and the angular velocity in body axes; forces, torques and points are in world axes
+        // unless named local.
+        contactable(body) {
+            const b = id(body);
+            const query = (operation, values = [], flag = false, offset = 0) => {
+                check(typeof flag === "boolean" && Number.isInteger(offset) && offset >= 0 && offset <= 0x7fffffff);
+                writeVectors(wasm, wasm.mesh_values, values);
+                const n = wasm.body_contactable(id(b), operation, +flag, offset);
+                check(n > 0);
+                return Array.from(geometryResult(wasm, n));
+            };
+            const numbers = (a, n = a?.length) => {
+                check((Array.isArray(a) || ArrayBuffer.isView(a)) && a.length === n && n <= 1 << 20);
+                return Array.from(a);
+            };
+            const info = () => query(0);
+            const load = (force, torque, point) => [...vector(force), ...vector(torque), ...vector(point)];
+            const rows = d => ({ n: d.slice(0, 6), u: d.slice(6, 12), v: d.slice(12, 18) });
+            const plane = axes => (check(axes?.length === 3), Array.from(axes, vector).flat());
+            return {
+                contactableType: () => CONTACTABLE_TYPES[info()[0]],
+                numCoordsPos: () => info()[1],
+                numCoordsVel: () => info()[2],
+                isContactActive: () => info()[3] === 1,
+                contactableMass: () => info()[4],
+                // GetPhysicsItem: the body handle.
+                physicsItem: () => info()[5],
+                collisionModelFrame() {
+                    const d = info();
+                    return { position: d.slice(6, 9), rotation: d.slice(9, 13) };
+                },
+                // GetCollisionModel: the state of a ChCollisionModel with the shape of the body, or null without one.
+                collisionModel() {
+                    const n = wasm.body_collision_model(id(b));
+                    if (n === 0) return null;
+                    const d = geometryResult(wasm, n);
+                    return { ...collisionModelState(d), shape: collisionShapeState(d.slice(19)) };
+                },
+                stateBlockPos: () => info().slice(13, 20),
+                stateBlockVel: () => info().slice(20, 26),
+                incrementState: (x, dw) => query(1, [...numbers(x, 7), ...numbers(dw, 6)]),
+                contactPoint: (local, x) => query(2, [...vector(local), ...numbers(x, 7), 0, 0, 0, 0, 0, 0]).slice(0, 3),
+                // The world speed of a local point. compiledQuirks: true leaves the arm in body axes, as the compiled
+                // ChBody::GetContactPointSpeed, which is wrong on a turned body.
+                contactPointSpeed: (local, x, w, { compiledQuirks = false } = {}) =>
+                    query(2, [...vector(local), ...numbers(x, 7), ...numbers(w, 6)], compiledQuirks).slice(3),
+                contactPointSpeedAbs: point => query(3, vector(point)),
+                // ContactForceLoadResidual_F: a copy of the system residual with the load added. Throws for a fixed or
+                // sleeping body.
+                loadResidualF: ({ force, torque = [0, 0, 0], point }, residual) =>
+                    query(4, [...load(force, torque, point), ...numbers(residual)]),
+                // ContactComputeQ for the state x: a copy of q with the 6 generalized forces written from offset.
+                computeQ: ({ force, torque = [0, 0, 0], point }, x, q = [0, 0, 0, 0, 0, 0], offset = 0) =>
+                    query(5, [...load(force, torque, point), ...numbers(x, 7), ...numbers(q)], false, offset),
+                // The rows of the contact axes [normal, u, v] over the 6 speeds, negated for the first object.
+                jacobianForContactPart: (point, axes, second) => rows(query(6, [...vector(point), ...plane(axes)], second)),
+                jacobianForRollingContactPart: (axes, second) => rows(query(7, plane(axes), second)),
+                // ArchiveOut and ArchiveIn of ChContactable hold the class version alone.
+                archive: () => readText(wasm, wasm.body_contactable_archive(id(b))),
+                fromArchive(text) {
+                    id(b);
+                    writeText(wasm, text);
+                    check(wasm.body_contactable_from_archive(b) === 1);
+                },
+                // SetUserData, HasData and GetUserData: any JavaScript value, dropped with undefined or null, when the
+                // body goes and when the world is reset or restored.
+                setUserData(data) {
+                    id(b);
+                    if (data === undefined || data === null) bodyData().delete(b);
+                    else bodyData().set(b, data);
+                },
+                hasData: () => bodyData().has(id(b)),
+                userData: () => bodyData().get(id(b)) ?? null,
+            };
         },
         // Chrono's force moment about the accepted center excludes the
         // direct rolling and spinning couple, reported separately here.
@@ -26975,6 +27058,21 @@ export async function createGeometry(source, options) {
     };
 }
 
+const collisionBox = d => ({min: Array.from(d.slice(0, 3)), max: Array.from(d.slice(3, 6))});
+// The values of collision_model_state and of collision_shape_state.
+const collisionModelState = d => ({
+    numShapes: d[0], family: d[1], familyGroup: d[2], familyMask: d[3], envelope: d[4], safeMargin: d[5],
+    contactable: d[6] === -1 ? null : d[6], localBoundingBox: collisionBox(d.slice(7, 13)), boundingBox: collisionBox(d.slice(13, 19)),
+});
+const collisionShapeState = d => {
+    const value = x => Number.isNaN(x) ? null : x;
+    return {
+        type: COLLISION_SHAPE_TYPES[d[0]], typeName: COLLISION_SHAPE_NAMES[d[0]], hasMaterial: d[1] === 1,
+        contactMethod: [null, "nsc", "smc"][d[2] + 1], boundingBox: collisionBox(d.slice(5, 11)), radius: value(d[11]),
+        height: value(d[12]), sweepRadius: value(d[20]), parameters: Array.from(d.slice(21)),
+    };
+};
+
 // ChCollisionModel: up to 64 models in one instance. create() returns a
 // model; its shapes take the options of createCollisionShape, placed by a
 // frame {position = [0, 0, 0], rotation = [1, 0, 0, 0]} (unit quaternion
@@ -26986,17 +27084,8 @@ export async function createCollisionModels(source) {
         return [...vector(position), ...rotation];
     };
     const methodCode = m => { const c = [null, "nsc", "smc"].indexOf(m) - 1; check(c >= -1); return c; };
-    const box = d => ({min: Array.from(d.slice(0, 3)), max: Array.from(d.slice(3, 6))});
     const wrap = index => {
         check(index >= 0);
-        const shapeState = d => {
-            const value = x => Number.isNaN(x) ? null : x;
-            return {
-                type: COLLISION_SHAPE_TYPES[d[0]], typeName: COLLISION_SHAPE_NAMES[d[0]], hasMaterial: d[1] === 1,
-                contactMethod: [null, "nsc", "smc"][d[2] + 1], boundingBox: box(d.slice(5, 11)), radius: value(d[11]),
-                height: value(d[12]), sweepRadius: value(d[20]), parameters: Array.from(d.slice(21)),
-            };
-        };
         return {
             index,
             copy: () => wrap(wasm.collision_model_copy(index)),
@@ -27042,10 +27131,7 @@ export async function createCollisionModels(source) {
             state() {
                 const d = geometryResult(wasm, wasm.collision_model_state(index));
                 check(d.length === 19);
-                return {
-                    numShapes: d[0], family: d[1], familyGroup: d[2], familyMask: d[3], envelope: d[4], safeMargin: d[5],
-                    contactable: d[6] === -1 ? null : d[6], localBoundingBox: box(d.slice(7, 13)), boundingBox: box(d.slice(13, 19)),
-                };
+                return collisionModelState(d);
             },
             shapeInstance(k) {
                 check(Number.isInteger(k) && k >= 0);
@@ -27053,7 +27139,7 @@ export async function createCollisionModels(source) {
                 const n = wasm.collision_model_shape(index, k);
                 if (n === 0) return null;
                 const d = geometryResult(wasm, n);
-                return {frame: {position: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7))}, shape: shapeState(d.slice(7))};
+                return {frame: {position: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7))}, shape: collisionShapeState(d.slice(7))};
             },
         };
     };

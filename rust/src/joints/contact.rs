@@ -193,7 +193,7 @@ fn local_rows(q: Quat) -> [Vec3; 3] {
 
 // ChBody::ComputeJacobianForContactPart explicitly rotates both vectors
 // before crossing them, using a left-to-right sum for each projection.
-fn angular_row(q: Quat, arm: Vec3, n: Vec3, coupled: bool) -> Vec3 {
+pub(crate) fn angular_row(q: Quat, arm: Vec3, n: Vec3, coupled: bool) -> Vec3 {
     if !coupled {
         return q.rotate(arm.cross(n));
     }
@@ -205,7 +205,7 @@ fn angular_row(q: Quat, arm: Vec3, n: Vec3, coupled: bool) -> Vec3 {
 // ComputeJacobianForRollingContactPart uses Eigen's small matrix product
 // contact_plane.transpose() * GetRotMat(). Its three-term scalar reduction
 // groups the final two products before adding the first.
-fn torque_row(q: Quat, n: Vec3) -> Vec3 {
+pub(crate) fn torque_row(q: Quat, n: Vec3) -> Vec3 {
     let [x, y, z] = local_rows(q).map(|r| n.x * r.x + (n.y * r.y + n.z * r.z));
     Vec3::new(x, y, z)
 }

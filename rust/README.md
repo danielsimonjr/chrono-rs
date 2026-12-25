@@ -1368,6 +1368,14 @@ world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], sp
 console.log(world.conveyorState(belt).beltVelocity);
 ```
 
+`System::contactable(index)` (`world.contactable(body)`) is the ChContactable interface of a ChBody: its type, activity and mass, the frame and the collision model of its shape, its state blocks and their increment, contact points and speeds at a given or the stored state, the wrench of a contact added to a residual or to generalized forces, and its half of the contact and rolling Jacobians. `Body::set_user_data` attaches any value to a body. The compiled `ChBody::GetContactPointSpeed` at a given state crosses the angular velocity with an arm in body axes; the default rotates the arm first, as the stored-state overload does, and `with_compiled_quirks(true)` (`{ compiledQuirks: true }`) gives the compiled value. The [core-contactable](tests/core-contactable.csv) table compares five bodies.
+
+```js
+const contactable = world.contactable(body);
+contactable.setUserData({ soil: "clay" });
+const { n, u, v } = contactable.jacobianForContactPart([0, 0, 0.5], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], false);
+```
+
 `physics::Feeder` (ChFeeder, `addFeeder`, `configureFeeder`, `feederState`) drives the NSC contacts of one body: each contact row gets the tangential speed of the screw motion `v + w × r` of the vibration frame at the contact point, with its sign chosen by the normal part, as the compiled `IntLoadConstraint_Ct`. The compiled feeder also writes zero over the gap term of the normal row, so a contact on the feeder neither closes a gap nor recovers an overlap; `compiledQuirks: true` keeps that, and the default keeps the gap term. A system with a feeder has no checkpoint. The [core-feeder](tests/core-feeder.csv) table compares eight scenes with the compiled feeder. The compiled feeder reads the speed at the witness point of body B and the sign along the normal from A to B, so the port takes the body order of the Bullet manifold: the body that was added first, a compound before a single shape, a capsule before a box. A vibration without a normal part therefore drives the object the other way when the bodies are added in the other order.
 
 ```js
