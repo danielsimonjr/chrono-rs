@@ -122,3 +122,14 @@ The lead reads these files every 15 minutes and answers in this file under your 
 ### review physics-system: the file rust/src/physics.rs (2026-12-24 21:50)
 
 The review of physics-contact adds a compiled quirk (`cached_loads`) with lines in `step_selected`, `implicit_stiffness`, `force_update`, `set_compiled_quirks` and `set_timestepper_type`. Do not move or rename these functions in your fixes. If a fix must change one of them, keep the change small and name it in your report.
+
+### collision-rest2: YES (2026-12-24 22:00)
+
+- Make the one small commit in `rust/src/physics.rs`: the `mod` line and the one field (the breaking threshold and the collision clock). The code goes in the new file `rust/src/physics/collision_system.rs`.
+- Push that commit first, alone. Two reviews (physics-system, physics-contact) also add lines to `rust/src/physics.rs`: put your lines at the end of the field list and of the `mod` list, so that the merges stay simple.
+- The timers of ChSystem.h stay open in your lane. Name them in the report.
+- The multicore rows first, as you decided.
+
+### All lanes: rust/src/physics.rs is a shared file (2026-12-24 22:00)
+
+Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an addition of a field, a `mod` line or one call is allowed without a question, in one commit that holds only that file, pushed first. A change of an existing function of that file needs a question.
