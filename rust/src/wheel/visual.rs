@@ -6,7 +6,7 @@
 //! The record holds the shapes, frames and mesh file names that the C++ parts put on the spindle
 //! body: a mesh file is named, never read. Lengths are in metres; frames are in spindle axes.
 
-use super::{FialaTire, Pac02Tire, Pac89Tire, Side, TMeasyTire, TMsimpleTire, WheelSpec};
+use super::{FialaTire, Pac02Tire, Pac89Tire, Side, TMeasyModel, TMsimpleTire, WheelSpec};
 use crate::{
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
@@ -134,7 +134,9 @@ impl TireVisual {
     pub fn from_json_with(text: &str, tir: impl FnOnce(&str) -> Option<String>) -> Option<Self> {
         let part = Object::parse_tabulated(text)?;
         let (radius, width) = match part.part()? {
-            ("Tire", "TMeasyTire") => TMeasyTire::from_json(text).map(|t| (t.radius, t.width))?,
+            ("Tire", "TMeasyTire") => {
+                TMeasyModel::from_json(text).map(|t| (t.design.radius, t.design.width))?
+            }
             ("Tire", "FialaTire") => {
                 FialaTire::from_json(text).map(|t| (t.radius, t.patch.width))?
             }
