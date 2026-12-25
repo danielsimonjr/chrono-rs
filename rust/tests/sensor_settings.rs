@@ -505,6 +505,10 @@ fn settings_match_the_sensor_classes() {
             assert!(step(s, row.class, row.step), "{},{}", row.class, row.step);
         }
         compare(s, row, &bodies);
+        // The rays of a physics-based camera take the lens of its settings.
+        if let Some(RaySettings::PhysCamera(c)) = s.settings() {
+            assert_eq!(c.camera().lens(), c.lens().lens());
+        }
     }
     assert!(build(11, 0).parent_velocities(&[]).is_none());
 }
