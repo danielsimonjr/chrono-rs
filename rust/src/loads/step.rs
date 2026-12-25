@@ -76,6 +76,12 @@ impl System {
         self.custom_loads.get(id)?.updated(self.bodies())
     }
 
+    /// Whether a custom load has Jacobians. The steppers, matrices and solves that hold only the masses of the bodies
+    /// refuse such a system: they have no place for the `M`, `R` and `K` of the load.
+    pub(crate) fn stiff_custom_loads(&self) -> bool {
+        self.custom_loads.iter().any(|entry| entry.load.is_stiff())
+    }
+
     /// The bodies of custom load `id`.
     pub fn custom_load_bodies(&self, id: usize) -> Option<&[usize]> {
         Some(&self.custom_loads.get(id)?.bodies)

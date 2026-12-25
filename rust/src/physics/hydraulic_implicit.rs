@@ -181,6 +181,7 @@ impl System {
             || !self.gravity.is_finite()
             || !self.wheels.is_empty()
             || !self.loads.is_empty()
+            || !self.custom_loads.is_empty()
             || !self.springs.is_empty()
             || !self.torsion.is_empty()
             || !self.bushings.is_empty()

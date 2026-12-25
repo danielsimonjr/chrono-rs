@@ -5,6 +5,7 @@
 use chrono_rs::{
     loads::{
         BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadCustom, LoadModel, PairSpringLoad,
+        MAX_SYSTEM_LOADS,
     },
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -301,4 +302,130 @@ fn the_offset_mass_keeps_the_linear_momentum() {
     // The step is of first order in 1e-6 s.
     assert!(sum(false) < 1e-5, "{}", sum(false));
     assert!(sum(true) > 0.1, "{}", sum(true));
+}
+
+/// The applied load of a body (ChSystem::GetBodyAppliedForce) holds the `Q` of its custom loads. The steppers and
+/// matrices without the `M`, `R` and `K` blocks of a custom load refuse the system in place of dropping the load.
+#[test]
+fn custom_loads_are_applied_or_refused_everywhere() {
+    use chrono_rs::physics::Error;
+    use chrono_rs::timestepper::Type;
+    let mut world = scene(1, &rows()[41]);
+    world.step(DT).unwrap();
+    let load = world.custom_load(0).unwrap();
+    let applied = world.applied_load(0).unwrap();
+    let body = &world.bodies()[0];
+    let bare = {
+        let (i, w) = (body.inertia, body.direction_to_local(body.angular_velocity));
+        -w.cross(Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z))
+    };
+    let q = load.q();
+    assert!(v3(q).norm() > 0.1);
+    let weight = Vec3::Z * (-9.81 * body.mass());
+    assert!((applied.force - weight - v3(q)).norm() < 1e-13);
+    assert!((applied.torque - bare - v3(&q[3..])).norm() < 1e-13);
+
+    let n = 12;
+    let failed = Err(Error::ConstraintFailure);
+    let mut r = vec![0.; n];
+    assert_eq!(world.load_residual_mv(&mut r, &vec![1.; n], 1.), failed);
+    assert_eq!(
+        world.load_lumped_mass_md(&mut r, 0., 1.),
+        Err(Error::ConstraintFailure)
+    );
+    assert_eq!(r, vec![0.; n]);
+    assert_eq!(world.mass_matrix().unwrap_err(), Error::ConstraintFailure);
+    assert_eq!(
+        world.stiffness_matrix().unwrap_err(),
+        Error::ConstraintFailure
+    );
+    let before = world.bodies()[0].clone();
+    for kind in [
+        Type::EulerImplicit,
+        Type::Hht,
+        Type::Newmark,
+        Type::RungeKutta,
+        Type::Heun,
+    ] {
+        let mut other = world.clone();
+        other.set_timestepper_type(kind).unwrap();
+        assert_eq!(other.step(DT), failed, "{kind:?}");
+        assert_eq!(other.bodies()[0].velocity, before.velocity, "{kind:?}");
+    }
+}
+
+/// A load without Jacobians has only `Q`, which every stepper applies.
+#[test]
+fn a_custom_load_without_jacobians_moves_the_body_in_every_stepper() {
+    use chrono_rs::timestepper::Type;
+    #[derive(Debug, Clone)]
+    struct Push;
+    impl LoadModel for Push {
+        fn clone_model(&self) -> Box<dyn LoadModel> {
+            Box::new(Push)
+        }
+        fn compute_q(&self, _: &[BodyLoadable], _: &[f64], _: &[f64], q: &mut [f64]) -> Option<()> {
+            q[0] = 3.;
+            Some(())
+        }
+    }
+    for kind in [
+        Type::EulerImplicitLinearized,
+        Type::EulerImplicit,
+        Type::Hht,
+        Type::RungeKutta,
+        Type::Heun,
+    ] {
+        let mut world = System::new(Vec3::ZERO);
+        world.add_body(Body::new(2., Vec3::ZERO).unwrap());
+        let load = custom(&world, &[0], Box::new(Push), false);
+        world.add_custom_load(&[0], load).unwrap();
+        world.set_timestepper_type(kind).unwrap();
+        for _ in 0..10 {
+            world.step(DT).unwrap();
+        }
+        // 3 N on 2 kg over 0.1 s. HHT starts from a zero acceleration, which its first step weighs with
+        // 1 - gamma = 0.3 at alpha = -0.2.
+        let expected = if kind == Type::Hht { 0.1455 } else { 0.15 };
+        let v = world.bodies()[0].velocity;
+        assert!((v - Vec3::X * expected).norm() < 1e-12, "{kind:?}: {v:?}");
+    }
+}
+
+/// CompiledQuirks::cached_weight: a new item marks the system out of date, so the next step reads the current gravity.
+#[test]
+fn a_custom_load_marks_the_system_out_of_date() {
+    let velocity = |add: bool| {
+        let mut world = System::new(Vec3::ZERO);
+        world.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+            cached_weight: true,
+            ..Default::default()
+        });
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        world.step(DT).unwrap();
+        world.gravity = Vec3::Z;
+        if add {
+            let none = BodyInertiaLoad::new(Vec3::ZERO, 0., Vec3::ZERO, Vec3::ZERO).unwrap();
+            let load = custom(&world, &[0], Box::new(none), false);
+            world.add_custom_load(&[0], load).unwrap();
+        }
+        world.step(DT).unwrap();
+        world.bodies()[0].velocity.z
+    };
+    assert_eq!(velocity(false), 0.);
+    assert_eq!(velocity(true), DT);
+}
+
+#[test]
+fn a_system_holds_max_system_loads() {
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let none = BodyInertiaLoad::new(Vec3::ZERO, 1e-3, Vec3::ZERO, Vec3::ZERO).unwrap();
+    let load = custom(&world, &[0], Box::new(none), false);
+    for i in 0..MAX_SYSTEM_LOADS {
+        assert_eq!(world.add_custom_load(&[0], load.clone()), Some(i));
+    }
+    assert_eq!(world.add_custom_load(&[0], load), None);
+    assert!(world.custom_load(MAX_SYSTEM_LOADS).is_none());
+    world.step(DT).unwrap();
 }

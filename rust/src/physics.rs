@@ -2527,7 +2527,7 @@ impl System {
             self.joints.len(),
             self.springs.len(),
             self.torsion.len(),
-            self.loads.len(),
+            self.loads.len() + self.custom_loads.len() + self.feeders.len(),
             self.link_loads.len(),
             self.bushings.len(),
             self.hydraulics.len(),

@@ -101,3 +101,36 @@ for (let variant = 0; variant < 3; variant++) {
     }
 }
 console.log(`load-step: ${table.length} rows, largest error ${worst.map(x => x.toExponential(2)).join(", ")}`);
+
+// The raw exports: each malformed record is refused with the world unchanged, a system takes MAX_SYSTEM_LOADS (4096)
+// loads and no more, repeated queries keep the memory, and the steps without the blocks of a stiff load refuse it.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    assert.ok(raw.reset(0, 0, 0));
+    for (let i = 0; i < 2; i++) assert.equal(raw.add_body(1, i, 0, 0, false, 0), i);
+    const put = values => new Float64Array(raw.memory.buffer, raw.mesh_values(values.length) >>> 0, values.length).set(values);
+    const adds = (kind, values) => (put(values), raw.custom_load_add(kind));
+    // Count, bodies, rest, stiffness, damping, quirks; and count, body, offset, mass, xx, xy, three switches, quirks.
+    const pair = [2, 0, 1, 0.5, 0, 0, 10, 1, 0], inertia = [1, 0, 0.1, 0, 0, 0.5, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0];
+    const refused = [[2, []], [2, [2]], [2, pair.slice(1)], [2, pair.slice(0, -1)], [2, [...pair, 0]], [1, pair], [3, pair],
+        [NaN, pair], [0.5, pair], ...[0, 3, 1.5, 1e300].map(n => [2, pair.with(0, n)]),
+        ...[2, -1, 0.5, 2 ** 40].map(b => [2, pair.with(1, b)]), [2, pair.with(1, 1)], [2, pair.with(8, 2)],
+        ...pair.map((_, i) => [2, pair.with(i, NaN)]), ...inertia.map((_, i) => [0, inertia.with(i, NaN)]),
+        [0, inertia.with(12, 2)], [0, inertia.with(15, 0.5)]];
+    for (const [kind, values] of refused) assert.equal(adds(kind, values), -1, `${kind}: ${values}`);
+    assert.equal(raw.custom_load_query(0), -1);
+    for (let i = 0; i < 4096; i++) assert.equal(adds(2, pair), i);
+    assert.equal(adds(2, pair), -1);
+    assert.equal(raw.custom_load_query(4095), 12 + 3 * 144);
+    for (const id of [4096, 0xffffffff]) assert.equal(raw.custom_load_query(id), -1);
+    const memory = raw.memory.buffer.byteLength;
+    assert.ok(memory <= 96 * 2 ** 20, `${memory} bytes`);
+    for (let i = 0; i < 1000; i++) raw.custom_load_query(i);
+    assert.equal(raw.memory.buffer.byteLength, memory);
+    assert.ok(raw.step(1e-3));
+    const w = await createSystem(module, [0, 0, 0]);
+    w.addBody({ mass: 1, inertia: [1, 1, 1] });
+    w.addCustomLoad({ kind: "inertia", bodies: [0], offset: [0.1, 0, 0], mass: 0.5, inertiaXX: [1, 1, 1] });
+    assert.throws(() => w.massMatrix(), RangeError);
+    assert.throws(() => w.loadResidualMv(Array(6).fill(0), Array(6).fill(1), 1), RangeError);
+}
