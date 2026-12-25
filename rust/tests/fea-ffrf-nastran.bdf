@@ -1,0 +1,20 @@
+SOL 103
+CEND
+BEGIN BULK
+$ comment line
+PARAM,PRTDOF,1
+EIGRL   1                       4
+GRID    30              1.-1    0.      .5
+GRID    12              1.0     0.      0.
+GRID,55,,1.0,1.0D0,1.0
+GRID    7               0.      0.      0.      
+GRID    41              0.      1.25+0  0.      
++       continued card is skipped
+SPC1    1       123     7
+PSOLID  1       11
+PSOLID,2,22
+MAT1    11      2.1+5           .27     7.8-3
+MAT1,22,7.0E4,2.6E4,,2.7-3
+CTETRA  101     1       7       12      30      41
+CTETRA,102,2,12,30,41,55
+ENDDATA

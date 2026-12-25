@@ -1,0 +1,20 @@
+recover_incomplete	FFRF recovery q is nonfinite or incomplete
+rayleigh_negative	FFRF Rayleigh alpha or beta is negative or nonfinite
+modal_negative	FFRF damping ratio is negative or nonfinite
+modal_axis	FFRF mean-axis row 2 is invalid
+two_boundary	FFRF node table is not a finite N x 3 array or the boundary count is out of range
+nonfinite_position	FFRF node table is not a finite N x 3 array or the boundary count is out of range
+mass_size	FFRF mass or stiffness is nonfinite or does not match the node table; expected 3N x 3N, row 3i + k for node i and axis k
+rigid_motion	FFRF stiffness does not annihilate all six rigid motions of the node table (1.006463e+03, limit 6.759472e-04)
+nonsymmetric_mass	FFRF assembled reference mass is nonsymmetric (1.414214e-03, limit 6.839846e-15)
+anisotropic_mass	FFRF node pair (1, 1) has anisotropic translational mass (7.408843e-04, limit 6.966207e-15)
+indefinite_mass	FFRF assembled FE mass is not positive definite
+too_many_modes	FFRF requested mode count exceeds the internal coordinate count
+boundary_range	FFRF boundary node 2 is out of range or duplicated
+boundary_duplicate	FFRF boundary node 2 is out of range or duplicated
+degenerate_tet	FFRF tetrahedron 0 is degenerate or has an invalid material; need E > 0, -1 < nu < 0.5 and a nonzero volume
+tet_material	FFRF tetrahedron 1 is degenerate or has an invalid material; need E > 0, -1 < nu < 0.5 and a nonzero volume
+tet_node	FFRF tetrahedron 2 references a node outside the table or with rotations
+collinear_boundary	FFRF fixed-interface stiffness is singular or indefinite; the boundary must restrain all internal rigid motions and mechanisms
+sparse_end	FFRF sparse eigensolution has fewer than two unretained internal coordinates
+sparse_cutoff_end	FFRF cutoff group reaches the uncertifiable end of the sparse spectrum; request fewer modes
