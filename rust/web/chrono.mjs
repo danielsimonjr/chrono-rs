@@ -31803,7 +31803,7 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
         },
         // DoStepDynamics(dt) with EULER_IMPLICIT_LINEARIZED; recoverySpeed clamps the stabilization (null: none).
         step(dt, { recoverySpeed = 0.6 } = {}) {
-            check(Number.isFinite(dt));
+            check(Number.isFinite(dt) && (recoverySpeed === null || (typeof recoverySpeed === "number" && !Number.isNaN(recoverySpeed))));
             if (!wasm.ffrf_body_step(dt, recoverySpeed ?? -1)) fail();
         },
         // Evaluate: the terms of ChFfrfBody::Evaluation at the state (matrices row-major).

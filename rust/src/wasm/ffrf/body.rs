@@ -167,10 +167,13 @@ pub extern "C" fn ffrf_body_increment() -> usize {
 }
 
 /// One step of `dt` seconds with the EULER_IMPLICIT_LINEARIZED timestepper (`DoStepDynamics`), the stabilization
-/// clamped at `recovery` (the system's maximum penetration recovery speed; negative for no clamp). False with the
+/// clamped at `recovery` (the system's maximum penetration recovery speed; negative for no clamp; NaN is refused). False with the
 /// body unchanged for a failed step.
 #[no_mangle]
 pub extern "C" fn ffrf_body_step(dt: f64, recovery: f64) -> bool {
+    if recovery.is_nan() {
+        return refused(BodyError("FFRF step recovery speed is NaN".into()));
+    }
     let done = BODY.with_borrow_mut(|slot| {
         let body = slot.take().ok_or_else(missing)?;
         let backup = body.clone();
