@@ -595,7 +595,7 @@ pub extern "C" fn sph_fsi_state() -> i32 {
         let a = fluid.state();
         let n = a.position.len();
         let mut out = Vec::new();
-        out.try_reserve_exact(7 + 20 * f.bodies.len() + 19 * n)
+        out.try_reserve_exact(7 + 20 * f.fsi.bodies().count() + 19 * n)
             .ok()?;
         let (cfd, mbd) = f.fsi.step_sizes();
         out.extend([
@@ -603,11 +603,11 @@ pub extern "C" fn sph_fsi_state() -> i32 {
             f.step,
             cfd,
             mbd,
-            f.bodies.len() as f64,
+            f.fsi.bodies().count() as f64,
             fluid.num_fluid() as f64,
             fluid.num_wall() as f64,
         ]);
-        for (i, &(_, id)) in f.bodies.iter().enumerate() {
+        for (i, id) in f.fsi.bodies().enumerate() {
             let b = f.system.body(id)?;
             let (force, torque) = f.fsi.body_load(i)?;
             let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
@@ -1074,6 +1074,93 @@ pub extern "C" fn sph_run_set_body(
             _ => -1,
         },
     )
+}
+
+/// `BCEShift` (`System::shift_walls`) of the wall markers by a vector (m). Returns 1, or -1.
+#[no_mangle]
+pub extern "C" fn sph_run_shift_walls(x: f64, y: f64, z: f64, quirks: bool) -> i32 {
+    let moved = RUN.with_borrow_mut(|slot| {
+        let (s, ..) = slot.as_mut()?;
+        s.shift_walls(Vec3::new(x, y, z), quirks).then_some(1)
+    });
+    moved.unwrap_or(-1)
+}
+
+/// `SPHMoveAABB2AABB` (`System::move_particles`) with 13 values of the input block
+/// (`mesh_values`): the source box (m), the destination box (grid indices) and the spacing (m).
+/// Returns the number of moved particles, or -1 with the system unchanged.
+#[no_mangle]
+pub extern "C" fn sph_run_move_particles(quirks: bool) -> i32 {
+    let v = DATA.with_borrow_mut(std::mem::take);
+    let moved = (|| {
+        let v = <&[f64; 13]>::try_from(v.as_slice()).ok()?;
+        let cell = |x: f64| (f64::from(x as i32) == x).then_some(x as i32);
+        let corner = |k: usize| Some([cell(v[k])?, cell(v[k + 1])?, cell(v[k + 2])?]);
+        let dest = crate::geometry::IntAabb {
+            min: corner(6)?,
+            max: corner(9)?,
+        };
+        RUN.with_borrow_mut(|slot| {
+            let (s, ..) = slot.as_mut()?;
+            s.move_particles(v3(&v[..3]), v3(&v[3..6]), dest, v[12], quirks)
+        })
+    })();
+    moved.map_or(-1, |n| n as i32)
+}
+
+/// `GetNumBCE`: the BCE markers of body `id`, or -1 for no such body.
+#[no_mangle]
+pub extern "C" fn sph_run_num_bce(id: usize) -> i32 {
+    RUN.with_borrow(|slot| {
+        let n = slot.as_ref().and_then(|(s, ..)| s.num_body_markers(id));
+        n.map_or(-1, |n| n as i32)
+    })
+}
+
+/// [sph_run_num_bce] for the coupled system and the multibody index `id`: -1 when that body is no
+/// FSI solid (`IsFsiSolid`).
+#[no_mangle]
+pub extern "C" fn sph_fsi_num_bce(id: usize) -> i32 {
+    FSI.with_borrow(|slot| {
+        let n = slot.as_ref().and_then(|f| {
+            let i = f.fsi.fsi_body(id)?;
+            f.fsi.fluid().num_body_markers(i)
+        });
+        n.map_or(-1, |n| n as i32)
+    })
+}
+
+/// `WriteReconstructedSurface` (`System::reconstructed_surface`) with the settings of
+/// `SetSplashsurfParameters`. The byte buffer holds the executable, the folder and the name,
+/// separated by NUL, and receives the name and the text of the particle file and the command.
+/// Returns its length, or -1.
+#[no_mangle]
+pub extern "C" fn sph_run_surface(
+    smoothing_length: f64,
+    cube_size: f64,
+    surface_threshold: f64,
+    quiet: bool,
+) -> i32 {
+    let input = super::geometry::INPUT.with_borrow(Clone::clone);
+    let text = (|| {
+        let v: Vec<&str> = std::str::from_utf8(&input).ok()?.splitn(4, '\0').collect();
+        let &[executable, dir, name] = v.as_slice() else {
+            return None;
+        };
+        let settings = crate::sph::splashsurf::Splashsurf {
+            smoothing_length,
+            cube_size,
+            surface_threshold,
+            ..Default::default()
+        };
+        RUN.with_borrow(|slot| {
+            let (s, ..) = slot.as_ref()?;
+            let ((path, file), command) =
+                s.reconstructed_surface(&settings, executable, dir, name, quiet)?;
+            Some([path, file, command].join("\0"))
+        })
+    })();
+    text.map_or(-1, super::mesh_io::text)
 }
 
 /// `CRMTerrain::Synchronize` of the moving patch with the monitored body at `body_x` (m), on the

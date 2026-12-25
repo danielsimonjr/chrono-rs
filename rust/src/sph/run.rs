@@ -54,7 +54,7 @@ use super::problem::{self, ParticleProperties, Problem as Grids, Shape};
 use super::shifting;
 use super::types::{MarkerGroup, MarkerSet, OutputLevel};
 use super::{cfd, dynamics, is_bce, output, Eos, Kernel};
-use crate::math::{Frame, Quat, Vec3};
+use crate::math::{Quat, Vec3};
 
 /// Most markers of one system. A wasm32 instance holds 2^15 of them, about 1 KiB each with
 /// the neighbor lists and the three state copies of a step, so one system stays well below
@@ -750,37 +750,70 @@ impl System {
         spacing: f64,
         compiled_quirks: bool,
     ) -> Option<usize> {
-        use super::relocator;
-        let nf = self.num_fluid;
-        let (order, n_move) =
-            relocator::move_plan(&self.state.position[..nf], src_min, src_max, dest, spacing)?;
-        if !wall_shift.is_finite() {
-            return None;
-        }
         let (min, max) = (
             self.config.domain_min + wall_shift,
             self.config.domain_max + wall_shift,
         );
         let mut next = self.clone();
-        if !next.set_domain(min, max) {
+        let moved = next.move_particles(src_min, src_max, dest, spacing, compiled_quirks)?;
+        if !next.shift_walls(wall_shift, compiled_quirks) || !next.set_domain(min, max) {
             return None;
         }
-        let c = self.config;
-        let reset = |a: &mut Arrays, i: usize| {
-            a.velocity[i] = Vec3::ZERO;
-            a.rho_pres_mu[i] = [c.rho0, 0., c.mu0, a.rho_pres_mu[i][3]];
-            a.tau_diag[i] = Vec3::ZERO;
-            a.tau_off[i] = Vec3::ZERO;
-            if !compiled_quirks {
-                a.pc_ev_sv[i] = Vec3::ZERO;
-            }
-        };
-        let a = &mut next.state;
-        for i in nf..nf + self.num_wall {
-            a.position[i] += wall_shift;
-            reset(a, i);
+        *self = next;
+        Some(moved)
+    }
+
+    // The state that the relocator gives to a moved marker.
+    fn reset_marker(&mut self, i: usize, compiled_quirks: bool) {
+        let (a, c) = (&mut self.state, &self.config);
+        a.velocity[i] = Vec3::ZERO;
+        a.rho_pres_mu[i] = [c.rho0, 0., c.mu0, a.rho_pres_mu[i][3]];
+        a.tau_diag[i] = Vec3::ZERO;
+        a.tau_off[i] = Vec3::ZERO;
+        if !compiled_quirks {
+            a.pc_ev_sv[i] = Vec3::ZERO;
         }
-        let old = a.clone();
+    }
+
+    /// `ChFsiProblemSPH::BCEShift`: move the wall markers by `shift` (m) and reset them as
+    /// [Self::move_patch] does; the computational domain stays. False, with the system unchanged,
+    /// for a value that is not finite.
+    pub fn shift_walls(&mut self, shift: Vec3, compiled_quirks: bool) -> bool {
+        let walls = self.num_fluid..self.num_fluid + self.num_wall;
+        let mut at = self.state.position[walls.clone()].iter();
+        if !at.all(|&p| (p + shift).is_finite()) {
+            return false;
+        }
+        for i in walls {
+            self.state.position[i] += shift;
+            self.reset_marker(i, compiled_quirks);
+        }
+        self.neighbors = None;
+        true
+    }
+
+    /// `ChFsiProblemSPH::SPHMoveAABB2AABB`: move the fluid particles inside the closed box `src_min`
+    /// to `src_max` (m) onto the grid points of `dest` at `spacing` (m) and reset them as
+    /// [Self::move_patch] does. The moved particles come first afterwards. Returns their number, or
+    /// None, with the system unchanged, for the input that the relocator rejects.
+    pub fn move_particles(
+        &mut self,
+        src_min: Vec3,
+        src_max: Vec3,
+        dest: crate::geometry::IntAabb,
+        spacing: f64,
+        compiled_quirks: bool,
+    ) -> Option<usize> {
+        use super::relocator;
+        let nf = self.num_fluid;
+        let (order, moved) =
+            relocator::move_plan(&self.state.position[..nf], src_min, src_max, dest, spacing)?;
+        let target = |k: usize| relocator::grid_point(k, dest, spacing);
+        if !(0..moved).all(|k| target(k).is_finite()) {
+            return None;
+        }
+        let old = self.state.clone();
+        let a = &mut self.state;
         for (k, &i) in order.iter().enumerate() {
             a.position[k] = old.position[i];
             a.velocity[k] = old.velocity[i];
@@ -789,16 +822,36 @@ impl System {
             a.tau_off[k] = old.tau_off[i];
             a.pc_ev_sv[k] = old.pc_ev_sv[i];
         }
-        for k in 0..n_move {
-            a.position[k] = relocator::grid_point(k, dest, spacing);
-            reset(a, k);
+        for k in 0..moved {
+            self.state.position[k] = target(k);
+            self.reset_marker(k, compiled_quirks);
         }
-        if !a.position[..n_move].iter().all(|p| p.is_finite()) {
-            return None;
-        }
-        next.neighbors = None;
-        *self = next;
-        Some(n_move)
+        self.neighbors = None;
+        Some(moved)
+    }
+
+    /// `ChFsiProblemSPH::WriteReconstructedSurface(dir, name, quiet)`: the file `dir/name.json` with
+    /// the particle positions and the command that writes the surface to `dir/name.obj`, both as
+    /// (name, text) and text. `settings` are those of `SetSplashsurfParameters`; the particle radius
+    /// is half the spacing, as `Initialize` sets it. The C++ starts the command; here it is returned.
+    pub fn reconstructed_surface(
+        &self,
+        settings: &super::splashsurf::Splashsurf,
+        executable: &str,
+        dir: &str,
+        name: &str,
+        quiet: bool,
+    ) -> Option<((String, String), String)> {
+        let path = |extension: &str| format!("{dir}/{name}.{extension}");
+        let settings = super::splashsurf::Splashsurf {
+            radius: self.config.d0 / 2.,
+            ..settings.clone()
+        };
+        let input = path("json");
+        let command = settings.command(executable, &input, &path("obj"), quiet)?;
+        let points = &self.state.position[..self.num_fluid];
+        let file = super::splashsurf::particle_file_json(points)?;
+        Some(((input, file), command))
     }
 
     /// `ChFsiFluidSystemSPH::AddRigidBody` with its BCE markers: `local` holds the marker
@@ -850,6 +903,11 @@ impl System {
         self.bodies[id].state = state;
         self.place_body(id);
         true
+    }
+
+    /// `GetNumBCE`: the number of BCE markers of body `id`.
+    pub fn num_body_markers(&self, id: usize) -> Option<usize> {
+        self.bodies.get(id).map(|b| b.local.len())
     }
 
     fn body_range(&self, id: usize) -> std::ops::Range<usize> {
@@ -1701,25 +1759,13 @@ impl System {
             return Err(problem::Error::InvalidInput);
         }
         let mut work = problem.clone();
-        let mut local = Vec::with_capacity(bodies.len());
-        let mut removed = Vec::with_capacity(bodies.len());
-        for b in bodies {
-            if !b.shapes.iter().all(Shape::valid) {
-                return Err(problem::Error::InvalidInput);
-            }
-            let markers = problem::body_markers(&b.shapes, d0, work.num_bce_layers())?;
-            let frame = Frame::new(b.state.position, b.state.orientation);
-            let abs: Vec<Vec3> = markers.iter().map(|&p| frame.transform_point(p)).collect();
-            removed.push(if b.check_embedded {
-                work.remove_inside(frame, &b.shapes, &abs)?
-            } else {
-                0
-            });
-            local.push(markers);
-        }
-        let m = work.initialize()?;
-        // This driver has no inlet boundary.
-        if m.bc.contains(&problem::BcType::InletOutlet) {
+        let problem::Prepared {
+            markers: m,
+            bodies: local,
+            removed,
+        } = work.prepare(bodies)?;
+        // This driver has no inlet boundary and no markers on FEA surfaces.
+        if m.bc.contains(&problem::BcType::InletOutlet) || problem.num_fea_surfaces() > 0 {
             return Err(problem::Error::Unsupported);
         }
         let particles = m

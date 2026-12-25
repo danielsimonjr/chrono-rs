@@ -6496,6 +6496,12 @@ export async function createSph(source) {
             const out = sample(wasm.sph_distance, 6, ...vector(a), ...vector(b), ...vector(periods), minDistance);
             return { separation: out.slice(0, 3), moved: out.slice(3) };
         },
+        // Snap2Grid of ChFsiProblemCartesian and ChFsiProblemCylindrical: the grid point [i, j, k] nearest to `point` (m).
+        snapToGrid(point, { grid = "cartesian", spacing }) {
+            const g = ["cartesian", "cylindrical"].indexOf(grid);
+            check(g >= 0);
+            return sample(wasm.sph_snap_to_grid, 3, g, spacing, ...vector(point));
+        },
         gridPosition(point, { origin, cellSize }) {
             return sample(wasm.sph_grid_position, 3, ...vector(origin), cellSize, ...vector(point));
         },
@@ -7001,21 +7007,45 @@ export async function createSph(source) {
 //   { op: "heightMap", columns, levels, length, width, heightRange, depth, uniformDepth, pos, sides },
 //   { op: "cylinder", innerRadius, outerRadius, height, pos, sides }, { op: "cylindricalContainer", ... },
 //   { op: "domain", min, max, bc: ["none" | "periodic" | "inletOutlet" per axis] },
-//   { op: "body", pos, rot, shapes: [{ kind: "sphere" | "box" | "cylinder", center, rot, radius, dims, length }], bce }.
+//   { op: "body", pos, rot, shapes: [{ kind: "sphere" | "box" | "cylinder", center, rot, radius, dims, length }], bce },
+//   { op: "waveTank", type: "PISTON" | "FLAP", size, pos, depth, periodic, endWall, profile } (ChFsiProblemWavetank; profile is
+//     the height of the bottom (m) as a function of the distance downstream of the wave maker (m), or null),
+//   { op: "points", sph: { name, text }, bce: { name, text }, pos, gridCoordinates } (Construct from data files),
+//   { op: "solid", pos, rot, com: { pos, rot }, shapes, meshes: [{ vertices, faces, interior, scale, pos, rot }], checkEmbedded }
+//     (AddRigidBody and AddRigidBodyMesh: the pose of the reference frame, the center of mass in it, and geometry in it),
+//   { op: "feaMesh", nodes, segments: [{ nodes, owns }] or triangles: [{ nodes, ownsNode, ownsEdge }], pattern, average,
+//     checkEmbedded } (AddFeaMesh: pattern "FULL", "STAR", "CENTERED", "OUTWARD" or "INWARD").
 // sides are the BoxSide or CylSide bits; levels are 16-bit gray levels in reading order. Returns { sph, bce, removed,
-// offsets, sphAabb, aabb, domain, bc } with { grid, position } per particle and marker, at most 2^16 in all.
-// compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer.
-export async function buildSphProblem(source, { grid = "cartesian", spacing, layers = 3, compiledQuirks = false, ops = [] }) {
+// offsets, sphAabb, aabb, domain, bc, bodies, wavemaker, log, files } with { grid, position } per particle and marker, at most
+// 2^16 in all. bodies holds { numBce, removed } of each solid, the wave maker last; wavemaker is { size, pos, motor } or null;
+// log is what the C++ prints with SetVerbose(true) (verbose: true) and files the texts of SaveInitialMarkers.
+// compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer, the narrow periodic domain of the wave
+// tank and the center-of-mass frame of the pruned solids.
+export async function buildSphProblem(source, { grid = "cartesian", spacing, layers = 3, compiledQuirks = false, verbose = false, ops = [] }) {
     const wasm = await instantiate(source);
+    check(typeof verbose === "boolean");
     check(typeof wasm.sph_problem_build === "function");
     const g = ["cartesian", "cylindrical"].indexOf(grid);
     check(g >= 0 && Number.isFinite(spacing) && Number.isInteger(layers) && typeof compiledQuirks === "boolean");
     check(Array.isArray(ops) && ops.length <= 64);
-    const codes = ["box", "boxContainer", "heightMap", "cylinder", "cylindricalContainer", "domain", "body"];
+    const codes = ["box", "boxContainer", "heightMap", "cylinder", "cylindricalContainer", "domain", "body", "waveTank", "points", "solid", "feaMesh"];
     const bcs = ["none", "periodic", "inletOutlet"];
     const kinds = ["sphere", "box", "cylinder"];
     let levels = [];
-    const shapes = [], bce = [], rows = [];
+    const shapes = [], bce = [], rows = [], data = [];
+    let files = null;
+    const quat = q => { const v = quaternionTuple(q, 4); check(v.every(Number.isFinite)); return v; };
+    const list = (x, most) => { check(Array.isArray(x) && x.length <= most); return x; };
+    const put = v => { check(data.length + v.length <= 2 ** 20); for (const x of v) data.push(Number(x)); };
+    const addShapes = l => {
+        check(shapes.length + list(l, 1024).length <= 1024);
+        for (const s of l) {
+            const k = kinds.indexOf(s?.kind);
+            check(k >= 0);
+            const dims = k === 1 ? vector(s.dims) : [s.radius, k === 2 ? s.length : 0, 0];
+            shapes.push([k, ...vector(s.center ?? [0, 0, 0]), ...(s.rot ?? [1, 0, 0, 0]), ...dims]);
+        }
+    };
     for (const o of ops) {
         const code = codes.indexOf(o?.op);
         check(code >= 0);
@@ -7032,30 +7062,78 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
             const b = (o.bc ?? ["none", "none", "none"]).map(x => bcs.indexOf(x));
             check(b.length === 3 && b.every(x => x >= 0));
             a = [...vector(o.min), ...vector(o.max), ...b];
-        } else {
-            check(Array.isArray(o.shapes) && Array.isArray(o.bce) && shapes.length + o.shapes.length <= 1024);
+        } else if (code === 6) {
+            check(Array.isArray(o.shapes) && Array.isArray(o.bce));
             check(o.bce.length <= 2 ** 16 && bce.length + o.bce.length <= 2 ** 16);
             a = [...vector(o.pos), ...(o.rot ?? [1, 0, 0, 0]), shapes.length, o.shapes.length, bce.length, o.bce.length];
-            for (const s of o.shapes) {
-                const k = kinds.indexOf(s?.kind);
-                check(k >= 0);
-                const dims = k === 1 ? vector(s.dims) : [s.radius, k === 2 ? s.length : 0, 0];
-                shapes.push([k, ...vector(s.center ?? [0, 0, 0]), ...(s.rot ?? [1, 0, 0, 0]), ...dims]);
-            }
+            addShapes(o.shapes);
             bce.push(...o.bce.map(vector));
+        } else if (code === 7) {
+            const kind = ["PISTON", "FLAP"].indexOf(o.type), size = vector(o.size), profile = o.profile ?? null;
+            const { periodic = false, endWall = true } = o;
+            check(kind >= 0 && typeof periodic === "boolean" && typeof endWall === "boolean");
+            check(profile === null || typeof profile === "function");
+            const columns = profile ? Math.round(size[0] / spacing) + 1 : 0;
+            check(columns >= 0 && columns <= 2 ** 16);
+            const heights = Array.from({ length: columns }, (_, i) => profile(i * spacing));
+            check(heights.every(Number.isFinite));
+            put(heights);
+            a = [kind, ...size, ...vector(o.pos ?? [0, 0, 0]), o.depth, Number(periodic), Number(endWall), columns];
+        } else if (code === 8) {
+            const { gridCoordinates = true } = o;
+            check(files === null && typeof gridCoordinates === "boolean");
+            files = [o.sph?.name ?? "", o.sph?.text, o.bce?.name ?? "", o.bce?.text ?? ""];
+            check(files.every(t => typeof t === "string" && !t.includes("\0")) && files.reduce((n, t) => n + t.length, 0) <= 2 ** 22);
+            a = [...vector(o.pos ?? [0, 0, 0]), Number(gridCoordinates)];
+        } else if (code === 9) {
+            const { com = {}, meshes = [], shapes: own = [], checkEmbedded = true } = o;
+            check(typeof checkEmbedded === "boolean");
+            a = [...vector(o.pos), ...quat(o.rot ?? [1, 0, 0, 0]), shapes.length, own.length, Number(checkEmbedded), list(meshes, 64).length];
+            addShapes(own);
+            put([...vector(com.pos ?? [0, 0, 0]), ...quat(com.rot ?? [1, 0, 0, 0])]);
+            for (const m of meshes) {
+                // TrimeshShape: scaled, then turned and moved into the reference frame.
+                const [w, x, y, z] = quat(m.rot ?? [1, 0, 0, 0]), at = vector(m.pos ?? [0, 0, 0]), scale = m.scale ?? 1;
+                check(Number.isFinite(scale));
+                const place = p => {
+                    const [a0, b0, c0] = vector(p).map(v => v * scale);
+                    const t = [2 * (y * c0 - z * b0), 2 * (z * a0 - x * c0), 2 * (x * b0 - y * a0)];
+                    return [at[0] + a0 + w * t[0] + y * t[2] - z * t[1], at[1] + b0 + w * t[1] + z * t[0] - x * t[2],
+                        at[2] + c0 + w * t[2] + x * t[1] - y * t[0]];
+                };
+                put([list(m.vertices, 2 ** 16).length, list(m.faces, 2 ** 16).length, ...place(m.interior ?? [0, 0, 0])]);
+                m.vertices.forEach(v => put(place(v)));
+                m.faces.forEach(f => put(vector(f)));
+            }
+        } else {
+            const { pattern, average = false, checkEmbedded = true } = o, shell = Array.isArray(o.triangles);
+            const code2 = (shell ? ["CENTERED", "OUTWARD", "INWARD"] : ["FULL", "STAR"]).indexOf(pattern);
+            const flags = (f, n) => { check(Array.isArray(f) && f.length === n && f.every(x => typeof x === "boolean")); return f; };
+            check(code2 >= 0 && typeof average === "boolean" && typeof checkEmbedded === "boolean");
+            const elements = list(shell ? o.triangles : o.segments, 2 ** 16);
+            put([shell ? 2 : 1, code2, average, list(o.nodes, 2 ** 16).length, elements.length]);
+            o.nodes.forEach(p => put(vector(p)));
+            for (const e of elements) {
+                put(list(e?.nodes, 3));
+                put(shell ? [...flags(e.ownsNode, 3), ...flags(e.ownsEdge, 3)] : flags(e.owns, 2));
+            }
+            a = [Number(checkEmbedded)];
         }
         check(a.length <= 12);
         rows.push([code, ...a, ...Array(12 - a.length).fill(0)]);
     }
-    writeVectors(wasm, wasm.mesh_values, [g, spacing, layers, Number(compiledQuirks), rows.length, levels.length, shapes.length, bce.length],
-        rows.flat(), levels, shapes.flat(), bce.flat());
+    writeVectors(wasm, wasm.mesh_values, [g, spacing, layers, Number(compiledQuirks), rows.length, levels.length, shapes.length, bce.length,
+        data.length, Number(verbose)], rows.flat(), levels, shapes.flat(), bce.flat(), data);
+    if (files) writeText(wasm, files.join("\0"));
     const n = wasm.sph_problem_build();
     check(n > 0);
     const out = geometryResult(wasm, n);
-    const [ns, nb, nr] = out;
-    const removed = Array.from(out.subarray(3, 3 + nr));
-    let at = 3 + nr;
+    const [ns, nb, nr, solids, nw] = out;
+    let at = 5;
     const take = k => Array.from(out.subarray(at, (at += k)));
+    const removed = take(nr);
+    const bodies = Array.from({ length: solids }, () => { const [numBce, gone] = take(2); return { numBce, removed: gone }; });
+    const wavemaker = nw === 0 ? null : { size: take(3), pos: take(3), motor: { pos: take(3), rot: take(4) } };
     const offsets = { sph: take(3), bce: take(3) };
     const box = () => ({ min: take(3), max: take(3) });
     const sphAabb = box(), aabb = box(), domain = box();
@@ -7063,7 +7141,12 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
     const point = () => { const r = take(6); return { grid: r.slice(0, 3), position: r.slice(3) }; };
     const sph = Array.from({ length: ns }, point);
     const bceOut = Array.from({ length: nb }, point);
-    return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc };
+    const [log, sphGrid, bceGrid, bodyBce] = [0, 1, 2, 3].map(i => {
+        const size = wasm.sph_problem_text(i);
+        return size === 0 ? "" : readText(wasm, size);
+    });
+    return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc, bodies, wavemaker, log,
+        files: { "sph_grid.txt": sphGrid, "bce_grid.txt": bceGrid, "body_bce.txt": bodyBce } };
 }
 
 // ChFsiFluidSystemSPH explicit step (sph::run): the WCSPH (problem "cfd") or CRM (problem "crm") step of
@@ -7489,6 +7572,17 @@ export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { refe
         setCouplingScheme(scheme) {
             check(wasm.sph_fsi_scheme(["concurrent", "sequential"].indexOf(scheme)) === 1);
         },
+        // IsFsiSolid and GetNumBCE of the body with the multibody index `id` (the ids of state().bodies).
+        isFsiSolid(id) {
+            check(Number.isInteger(id) && id >= 0);
+            return wasm.sph_fsi_num_bce(id) >= 0;
+        },
+        numBce(id) {
+            check(Number.isInteger(id) && id >= 0);
+            const n = wasm.sph_fsi_num_bce(id);
+            check(n >= 0);
+            return n;
+        },
         // ChFsiSystem::SetGravitationalAcceleration (m/s^2) of both phases; throws for a refused value.
         setGravity(gravity) {
             check(wasm.sph_fsi_gravity(...vector(gravity)) === 1);
@@ -7533,6 +7627,40 @@ function sphRunHandle(wasm, markers) {
         // SetActiveDomainBody: the active box { min, max } of body `id` in its frame (m).
         setActiveDomainBody(id, { min, max }) {
             check(Number.isInteger(id) && id >= 0 && wasm.sph_run_active_domain_body(id, ...vector(min), ...vector(max)) === 1);
+        },
+        // GetNumBCE of body `id`.
+        numBce(id) {
+            check(Number.isInteger(id) && id >= 0);
+            const n = wasm.sph_run_num_bce(id);
+            check(n >= 0);
+            return n;
+        },
+        // BCEShift: the wall markers move by `shift` (m) and lose their state. compiledQuirks keeps their pcEvSv.
+        shiftBoundary(shift, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            check(wasm.sph_run_shift_walls(...vector(shift), compiledQuirks) === 1);
+        },
+        // SPHMoveAABB2AABB: the particles inside the box { min, max } (m) move to the grid points of `dest` ({ min, max } in
+        // grid indices) at `spacing` (m), lose their state and come first. Returns their number.
+        moveParticles({ min, max }, dest, spacing, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean" && Number.isFinite(spacing));
+            writeVectors(wasm, wasm.mesh_values, [...vector(min), ...vector(max), ...vector(dest.min), ...vector(dest.max), spacing]);
+            const n = wasm.sph_run_move_particles(compiledQuirks);
+            check(n >= 0);
+            return n;
+        },
+        // WriteReconstructedSurface with the settings of SetSplashsurfParameters (in particle radii): the particle file
+        // { name, text } and the command that turns it into dir/name.obj, which the C++ starts.
+        reconstructedSurface(dir, name, { smoothingLength = 1.5, cubeSize = 0.5, surfaceThreshold = 0.6, quiet = false,
+            executable = "splashsurf" } = {}) {
+            const texts = [executable, dir, name];
+            check(texts.every(t => typeof t === "string" && t.length <= 4096 && !t.includes("\0")) && typeof quiet === "boolean");
+            check([smoothingLength, cubeSize, surfaceThreshold].every(Number.isFinite));
+            writeText(wasm, texts.join("\0"));
+            const n = wasm.sph_run_surface(smoothingLength, cubeSize, surfaceThreshold, quiet);
+            check(n > 0);
+            const [path, text, command] = readText(wasm, n).split("\0");
+            return { file: { name: path, text }, command };
         },
         // The ChTerrain queries of the moving patch at `location` (m): { height, point, normal, friction } (GetHeight, GetPoint,
         // GetNormal, GetCoefficientFriction of CRMTerrain: 0, the projection on the horizontal plane, Z, 0).

@@ -921,6 +921,7 @@ sph-bce.csv	sph-bce		sph-bce.csv
 sph-fea-markers.csv	sph-fea-markers		sph-fea-markers.csv
 sph-parts.csv	sph-parts		sph-parts.csv
 sph-problem.csv	sph-problem		sph-problem.csv
+sph-wavetank.csv	sph-wavetank		sph-wavetank.csv
 crm-terrain.csv	sph-problem		crm-terrain.csv
 sph-run.csv	sph-run		sph-run.csv
 sph-output.csv	sph-output		sph-output.csv

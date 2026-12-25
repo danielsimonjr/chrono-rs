@@ -15,7 +15,10 @@ use crate::{
     fluid::{self, Fluid, Integrator, Marker},
     math::Vec3,
     physics::{self, Body, System},
-    sph::run::{self, BodyState},
+    sph::{
+        problem::wavetank::FunctionMotor,
+        run::{self, BodyState},
+    },
 };
 use crate::{
     fea::contact::surface::ContactSurface, functions::ScalarFunction,
@@ -366,6 +369,8 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     interface: Interface,
     /// The node table of the FEA meshes.
     nodes: Vec<NodeState>,
+    /// The position and angle motors of `system` that follow a function of time.
+    motors: Vec<FunctionMotor>,
     scheme: CouplingScheme,
     step_cfd: f64,
     step_mbd: f64,
@@ -397,6 +402,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
         self.fluid == o.fluid
             && self.interface == o.interface
             && self.nodes == o.nodes
+            && self.motors == o.motors
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
             && self.step_mbd == o.step_mbd
@@ -465,11 +471,25 @@ impl<F: FluidPhase> FsiSystem<F> {
             cached_gravity: None,
             interface,
             nodes: Vec::new(),
+            motors: Vec::new(),
             scheme: CouplingScheme::Concurrent,
             step_cfd,
             step_mbd: step_cfd,
             time: 0.,
         })
+    }
+
+    /// Let the position or angle motor of `system` follow its function of time from now on: it is
+    /// commanded before every multibody sub-step, or once before an [MbdAdvance]. False, with
+    /// nothing changed, for a joint that is not such a motor, a motor added before or a function
+    /// value that the motor cannot take.
+    pub fn add_motor(&mut self, system: &System, motor: FunctionMotor) -> bool {
+        let ok = self.motors.iter().all(|m| m.drive != motor.drive)
+            && motor.command(&mut system.clone());
+        if ok {
+            self.motors.push(motor);
+        }
+        ok
     }
 
     /// `SetCouplingScheme`.
@@ -678,6 +698,11 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// The multibody index of each FSI body.
     pub fn bodies(&self) -> impl Iterator<Item = usize> + '_ {
         self.interface.bodies().iter().map(|b| b.body)
+    }
+
+    /// The number of the FSI body with multibody index `body`: `IsFsiSolid` is whether there is one.
+    pub fn fsi_body(&self, body: usize) -> Option<usize> {
+        self.bodies().position(|id| id == body)
     }
 
     pub fn time(&self) -> f64 {
@@ -992,7 +1017,13 @@ impl<F: FluidPhase> StagedStep<F> {
         if self.t >= self.step {
             return Ok(None);
         }
+        let motors = &work.motors;
+        let command = |system: &mut System| {
+            let done = motors.iter().all(|m| m.command(system));
+            done.then_some(()).ok_or(Error::InvalidInput)
+        };
         if let (Stage::Mbs, Some(advance)) = (stage, &work.mbd) {
+            command(&mut self.system)?;
             let start = work.now();
             advance(&mut self.system, self.step, 1e-6 * work.step_mbd)?;
             self.t = self.step;
@@ -1024,6 +1055,7 @@ impl<F: FluidPhase> StagedStep<F> {
             {
                 self.system.gravity = g;
             }
+            command(&mut self.system)?;
             start = work.now();
             self.system.step(h).map_err(Error::Rigid)?;
             self.system.gravity = gravity;
