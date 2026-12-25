@@ -458,7 +458,7 @@ impl Checkpoint {
     fn next_block(&mut self, what: &'static str) -> Done<CheckpointReader> {
         let quirks = self.compiled_quirks;
         let line = self.next_line().ok_or(Error::Missing(what))?;
-        Ok(parse_block(line, quirks)?)
+        parse_block(line, quirks)
     }
 
     /// `SaveState`: the coordinates and, in one line, what they do not hold.

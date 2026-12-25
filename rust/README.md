@@ -4079,7 +4079,9 @@ again.writeFile();                        // equal to text
 A load takes the components as they are, because the file does not name the kinds. A refused call
 throws the message of the C++ exception and changes nothing; C++ leaves the lists before the failure
 loaded. Files of the two older `SYSTEM` layouts load too. In C++ a second `ReadFile` on one object reads
-the first file again (ChCheckpointASCII.cpp:175); here it replaces the file. C++ writes two or more ODE
+the first file again (ChCheckpointASCII.cpp:175); here it replaces the file. C++ takes `nan` and `inf` in a
+line of internal states, cuts the fraction of an integer off, and reads a file that was cut inside its last
+number. Here all three are errors; `compiledQuirks: true` keeps the last two. C++ writes two or more ODE
 states of a `ChLinkTSDA` in a column that it cannot read back (ChCheckpointASCII.cpp:438 and :653). They
 are written on one line and read in both forms; `compiledQuirks: true` keeps the column. A native file has
 at most 64 MiB, and one call in JavaScript at most 4 MiB of text and 2 MiB of values.
