@@ -160,13 +160,7 @@ impl LinkRsda {
         local: bool,
         frames: [Frame; 2],
     ) -> bool {
-        // The rotation as it comes: Frame::new would normalize it.
-        let valid = |f: &Frame| {
-            f.position.is_finite()
-                && f.rotation.is_finite()
-                && (f.rotation.norm() - 1.).abs() <= 1e-10
-        };
-        if !bodies.iter().all(LockBodyState::valid) || !frames.iter().all(valid) {
+        if !bodies.iter().all(LockBodyState::valid) || !frames.iter().all(valid_frame) {
             return false;
         }
         let frames = if local {
@@ -582,6 +576,28 @@ impl LinkRsda {
         ] {
             *v = r.bool()?;
         }
-        r.done().then_some(link)
+        (link.frames.iter().all(valid_frame) && r.done()).then_some(link)
+    }
+}
+
+/// A finite frame whose rotation has the length 1 as it comes: [Frame::new] would normalize it.
+fn valid_frame(f: &Frame) -> bool {
+    f.position.is_finite() && f.rotation.is_finite() && (f.rotation.norm() - 1.).abs() <= 1e-10
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The archive refuses the frames that `initialize_frames` refuses.
+    #[test]
+    fn an_archive_with_a_frame_that_is_no_rotation_is_refused() {
+        let mut link = LinkRsda::new();
+        assert!(LinkRsda::read_archive(&link.write_archive()).is_some());
+        for i in 0..2 {
+            link.frames = [Frame::IDENTITY; 2];
+            link.frames[i].rotation.w = 2.;
+            assert!(LinkRsda::read_archive(&link.write_archive()).is_none());
+        }
     }
 }
