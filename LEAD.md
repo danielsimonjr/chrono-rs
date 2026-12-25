@@ -228,3 +228,11 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 
 - Do not merge `origin/rust-robot-rest2` or `origin/rust-assets-io2`, and do not copy their files. They have no review yet.
 - Port the other rows. At your last gate run `git merge origin/main`: if `Mesh::rounded` or `write_visualization_assets` is in main then, use it. If not, leave those rows open and name them with the item that they wait for.
+
+### physics-links2: the lock rows may change in the last bit, on two conditions (2026-12-25 11:00)
+
+- One implementation is the rule: route `lock_rows` of `rust/src/joints.rs` through `lock_jacobians` and `cqw_row`.
+- Condition 1: every replay against compiled C++ stays inside its bound, and no bound is raised. State the largest error of the lock replays before and after.
+- Condition 2: a recorded value may change only where the record is the port's own earlier output (as in `rust/tests/joint_weld_turning.rs:240`). Regenerate that record, and say in the commit message which values moved and by how much. A table that a C++ generator wrote never changes.
+- Run the whole suite and every Wasm replay after the change.
+- The other separate row code that you listed stays as it is, with your reasons in REPORT.md.
