@@ -4,15 +4,14 @@
 //! wheels are the spindles, in the order of the C++ `wheel_id` maps (Viper LF,
 //! RF, LB, RB; Curiosity LF, RF, LM, RM, LB, RB). A spindle state is the pose
 //! of the wheel reference frame (`GetPos`, `GetRot` of the rover parts) with
-//! the velocities of the rover, zero at initialization. Each tire node gets
+//! the velocities of the rover. Each tire node gets
 //! the load (rover mass less the wheels) / wheel count, in kg.
 //!
-//! The rover models of [crate::robot] build the assembly but do not step
-//! (their dynamics and the drive motors are not ported), so [WheeledMbs::advance]
-//! is an error: the node runs the initialization exchange and the
-//! synchronization of step 0, as the C++ node does before its first advance.
-//! Terrain forces are kept per wheel, as the `ChLoadBodyForce` and
-//! `ChLoadBodyTorque` of the C++ node hold them. Units are SI.
+//! [WheeledMbs::advance] is `PreAdvance` (the `Update` of the rover) and
+//! `DoStepDynamics`. The last terrain force of each wheel acts on it, as the
+//! `ChLoadBodyForce` and `ChLoadBodyTorque` of the C++ node hold it: a force at a
+//! world point and a torque, both in world axes. A drawbar-pull rig is refused: its
+//! carrier mechanism does not exist for the rovers. Units are SI.
 //!
 //! The C++ nodes pass their driver to the rover unchecked: without
 //! `SetDriver` the rover dereferences a null driver (Viper.cpp:589,
@@ -22,11 +21,12 @@
 //! ChVehicleCosimCuriosityNode.cpp:88); here it starts at zero.
 
 use super::nodes::WheeledMbs;
-use super::{BodyState, CosimError, TerrainForce};
+use super::{BodyState, CosimError, DbpRig, TerrainForce};
 use crate::math::{Quat, Vec3};
 use crate::robot::curiosity::{self, Chassis, Curiosity};
 use crate::robot::part::PartState;
 use crate::robot::rover::DriveMode;
+use crate::robot::rover_parts::RoverModel;
 use crate::robot::viper::{self, Viper};
 
 /// Largest text of one rover mesh accepted, in bytes.
@@ -78,6 +78,28 @@ impl Rover {
         match self {
             Self::Viper(v) => (v.rover_mass(), v.wheel_mass()),
             Self::Curiosity(c) => (c.rover_mass(), c.wheel_mass()),
+        }
+    }
+
+    fn model(&self) -> &dyn RoverModel {
+        match self {
+            Self::Viper(v) => v,
+            Self::Curiosity(c) => c,
+        }
+    }
+
+    fn model_mut(&mut self) -> &mut dyn RoverModel {
+        match self {
+            Self::Viper(v) => v,
+            Self::Curiosity(c) => c,
+        }
+    }
+
+    // `Update` and `DoStepDynamics(h)`.
+    fn step(&mut self, h: f64) -> bool {
+        match self {
+            Self::Viper(v) => v.step(h).is_ok(),
+            Self::Curiosity(c) => c.step(h).is_ok(),
         }
     }
 
@@ -179,9 +201,17 @@ impl RoverNode {
         })
     }
 
-    fn part(&self, i: usize) -> Option<&PartState> {
-        let r = self.rover.as_ref()?;
-        r.parts().get(r.wheel_part(i))
+    /// The rover, for its getters, after the initialization.
+    pub fn rover(&self) -> Option<&dyn RoverModel> {
+        self.rover.as_ref().map(Rover::model)
+    }
+
+    // Center of mass of part `index` of the rover.
+    fn center(&self, index: impl Fn(&Rover) -> usize) -> Vec3 {
+        let rover = self.rover.as_ref();
+        rover
+            .and_then(|r| r.model().state().body(index(r)))
+            .map_or(Vec3::ZERO, |body| body.position)
     }
 }
 
@@ -213,11 +243,16 @@ impl WheeledMbs for RoverNode {
     }
 
     fn spindle_state(&self, i: usize) -> BodyState {
-        self.part(i).map_or_else(BodyState::default, |p| BodyState {
-            pos: p.reference.position,
-            rot: p.reference.rotation,
-            lin_vel: Vec3::ZERO,
-            ang_vel: Vec3::ZERO,
+        let motion = self
+            .rover
+            .as_ref()
+            .filter(|_| i < self.kind.wheels())
+            .and_then(|r| r.model().state().motion(r.wheel_part(i), false));
+        motion.map_or_else(BodyState::default, |m| BodyState {
+            pos: m.frame.position,
+            rot: m.frame.rotation,
+            lin_vel: m.velocity,
+            ang_vel: m.angular_velocity,
         })
     }
 
@@ -230,7 +265,10 @@ impl WheeledMbs for RoverNode {
 
     /// `GetSpindleBody(i)->GetPos()`: the wheel center of mass.
     fn spindle_position(&self, i: usize) -> Vec3 {
-        self.part(i).map_or(Vec3::ZERO, |p| p.com)
+        if i >= self.kind.wheels() {
+            return Vec3::ZERO;
+        }
+        self.center(|r| r.wheel_part(i))
     }
 
     fn apply_spindle_force(&mut self, i: usize, force: &TerrainForce) {
@@ -241,13 +279,35 @@ impl WheeledMbs for RoverNode {
 
     /// `GetChassisBody()->GetPos()`: the chassis center of mass.
     fn chassis_position(&self) -> Vec3 {
-        self.rover
-            .as_ref()
-            .and_then(|r| r.parts().first())
-            .map_or(Vec3::ZERO, |p| p.com)
+        self.center(|_| 0)
     }
 
-    fn advance(&mut self, _h: f64) -> Result<(), CosimError> {
-        Err(CosimError::Invalid("the rover dynamics are not ported"))
+    /// The rover is unchanged after an error.
+    fn advance(&mut self, h: f64) -> Result<(), CosimError> {
+        let Some(rover) = &self.rover else {
+            return Err(CosimError::Phase("the rover is not initialized"));
+        };
+        let mut next = rover.clone();
+        for (i, f) in self.forces.iter().enumerate() {
+            let wheel = next.wheel_part(i);
+            if !next
+                .model_mut()
+                .apply_load(wheel, f.force, f.point, f.moment)
+            {
+                return Err(CosimError::Invalid("terrain force"));
+            }
+        }
+        if !next.step(h) {
+            return Err(CosimError::Invalid("rover step"));
+        }
+        self.rover = Some(next);
+        Ok(())
+    }
+
+    /// Refused: the carrier of the rig is not modeled for the rovers.
+    fn initialize_dbp_rig(&mut self, _rig: &DbpRig) -> Result<(), CosimError> {
+        Err(CosimError::Invalid(
+            "a rover node takes no drawbar-pull rig",
+        ))
     }
 }

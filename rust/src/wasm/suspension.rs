@@ -61,7 +61,7 @@ pub extern "C" fn suspension_add(
     )
 }
 
-/// [suspension_add] with the spec as the compiled C++ reader stores it (SuspensionSpec::with_compiled_quirks).
+/// [suspension_add] with the spec as the compiled C++ reads and installs it (SuspensionSpec::with_compiled_quirks).
 #[no_mangle]
 pub extern "C" fn suspension_add_compiled(
     chassis: usize,

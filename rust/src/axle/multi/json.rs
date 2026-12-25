@@ -99,6 +99,7 @@ impl MultiLinkSpec {
             axle_inertia: root.object("Axle")?.number("Inertia")?,
             camber: root.number_or("Camber Angle (deg)", 0.)?.to_radians(),
             toe: root.number_or("Toe Angle (deg)", 0.)?.to_radians(),
+            compiled_quirks: false,
         };
         spec.valid().then_some(spec)
     }

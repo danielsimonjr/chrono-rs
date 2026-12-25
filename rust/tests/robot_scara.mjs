@@ -29,6 +29,8 @@ function near(actual, expected) {
 assert.equal(rows.length, 18);
 for (let setup = 0; setup < 3; setup++) {
     const robot = await createScara(module, { frames: frames(setup), lengths });
+    const right = await createScara(module, { frames: frames(setup), lengths });
+    robot.setCompiledQuirks(true);
     for (const row of rows.slice(6*setup, 6*setup+6)) {
         assert.equal(row.length, 27);
         assert.equal(row[0], setup);
@@ -38,6 +40,14 @@ for (let setup = 0; setup < 3; setup++) {
         const target = { position: row.slice(12, 15), rotation: row.slice(15, 19) };
         near(robot.inverse(target), row.slice(19, 23));
         near(robot.inverse(target, false), row.slice(23));
+        // The compiled result loses the sign of the tool turn (IndustrialKinematicsSCARA.cpp:81) and the travel of a
+        // home tool that is turned about x (:98). The default does not. Row 5 is out of reach.
+        if (row !== rows[6*setup + 5]) for (const elbow of [true, false]) {
+            const tool = right.forward(right.inverse(target, elbow));
+            near(tool.position, target.position);
+            const dot = tool.rotation.reduce((sum, v, i) => sum + v * target.rotation[i], 0);
+            near(tool.rotation.map(v => v * Math.sign(dot)), target.rotation);
+        }
     }
 }
 const home = frames(0);

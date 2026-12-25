@@ -9,6 +9,16 @@
 //! by the C++ class: the file follows the pressure only. [pac02_json] gives
 //! the description with the file of a pressure; the table holds the one of
 //! the constructor default, 0 Pa.
+//!
+//! `FEDA_DoubleWishboneFront` and `FEDA_DoubleWishboneRear` take the ride height, which sets the pressure of the air
+//! spring, and the damper mode: [suspension_json].
+//!
+//! [FedaVehicle] is `FEDA_Vehicle`.
+use super::{
+    cars::{brake_class, CarSpec},
+    BrakeType,
+};
+use crate::math::Vec3;
 
 /// The TIR files of `FEDA_Pac02Tire` by `data/vehicle` path, for 40, 60, 70
 /// and 95 psi.
@@ -65,6 +75,140 @@ pub fn pac02_json(pressure: f64) -> Option<String> {
     super::render("FEDA_Pac02Tire", false, |r| {
         (r.path == "TIR Specification File").then(|| format!("\"{file}\""))
     })
+}
+
+/// The axle of a FED-alpha double wishbone: `FEDA_DoubleWishboneFront` or `FEDA_DoubleWishboneRear`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axle {
+    Front,
+    Rear,
+}
+
+impl Axle {
+    /// The C++ class of the axle.
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Front => "FEDA_DoubleWishboneFront",
+            Self::Rear => "FEDA_DoubleWishboneRear",
+        }
+    }
+}
+
+/// The constant `psi2pascal` of FEDA_DoubleWishbone.cpp, in Pa/psi.
+pub const PSI_TO_PASCAL: f64 = 6894.7572932;
+
+/// `m_air_pressure`: the pressure in psi of the front and the rear air springs at the rest length for the ride heights
+/// 0 (low), 1 (on road) and 2 (obstacle crossing).
+pub const AIR_PRESSURE: [[f64; 3]; 2] = [[18., 41.5, 110.], [41., 72., 150.]];
+
+/// Coefficient in N·s/m, for both strokes, and degressivity in s/m in compression and in extension of the passive
+/// shocks of the damper modes 2 (low damping) and 3 (high damping).
+pub const PASSIVE_SHOCK: [[f64; 3]; 2] = [[38097.1, 2.45786, 2.83566], [160650., 11.579, 7.46883]];
+
+/// The description of `FEDA_DoubleWishboneFront` or `FEDA_DoubleWishboneRear` for the constructor arguments
+/// `ride_height`, which the class clamps to 0 to 2, and `damper_mode`: 2 and 3 are the passive shocks of
+/// [PASSIVE_SHOCK]. The table holds the arguments (2, 2), the defaults of the rear class.
+///
+/// `None` for the damper mode 1, the default of the front class: its frequency selective shock (`FEDA_ShockODE`) has
+/// two internal states, and the springs of [crate::physics::System] have none. `None` also for a mode outside 1 to 3,
+/// for which the class leaves the shock without a force functor (FEDA_DoubleWishbone.cpp:352 and 393: the `switch` has
+/// no `default`), so that `ChLinkTSDA` applies no force of it.
+pub fn suspension_json(axle: Axle, ride_height: i32, damper_mode: i32) -> Option<String> {
+    let index = usize::try_from(damper_mode).ok()?.checked_sub(2)?;
+    let [coefficient, compression, expansion] = *PASSIVE_SHOCK.get(index)?;
+    let pressure = AIR_PRESSURE[axle as usize][ride_height.clamp(0, 2) as usize] * PSI_TO_PASCAL;
+    super::render(axle.class(), false, |r| {
+        let value = match r.path {
+            "Spring|Air Spring Pressure" => pressure,
+            "Shock|Damping Coefficient" => coefficient,
+            "Shock|Degressivity Compression" => compression,
+            "Shock|Degressivity Expansion" => expansion,
+            _ => return None,
+        };
+        Some(format!("{value:?}"))
+    })
+}
+
+/// `FEDA_Vehicle`: the FED-alpha with double wishbones on both axles, a Pitman arm steering, an anti-roll bar in front and
+/// a 4WD shaft driveline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FedaVehicle {
+    /// `brake_type`.
+    pub brake: BrakeType,
+    /// `damperMode`: 2 or 3, see [suspension_json].
+    pub damper_mode: i32,
+    /// `fixed`: the chassis is fixed to the ground.
+    pub fixed: bool,
+    /// Keep the ride height of the constructor after [Self::set_ride_height]. `FEDA_Vehicle::SetRideHeight`
+    /// (FEDA_Vehicle.h:79) stores a value that only the constructor reads (FEDA_Vehicle.cpp:73-76), so the compiled
+    /// setter has no effect. The vehicle also starts as the compiled `Initialize`: [CarSpec::install].
+    pub compiled_quirks: bool,
+    built: i32,
+    ride_height: i32,
+}
+
+impl Default for FedaVehicle {
+    /// The default arguments of the constructor: simple brakes, ride height 1, damper mode 2.
+    fn default() -> Self {
+        Self::new(BrakeType::Simple, 1, 2)
+    }
+}
+
+impl FedaVehicle {
+    /// The constructor: `ride_height` is clamped to 0 (low), 1 (on road) or 2 (obstacle crossing).
+    pub fn new(brake: BrakeType, ride_height: i32, damper_mode: i32) -> Self {
+        let ride_height = ride_height.clamp(0, 2);
+        Self {
+            brake,
+            damper_mode,
+            fixed: false,
+            compiled_quirks: false,
+            built: ride_height,
+            ride_height,
+        }
+    }
+
+    /// `SetRideHeight`, clamped to 0 to 2, for the next [Self::spec].
+    pub fn set_ride_height(&mut self, ride_height: i32) {
+        self.ride_height = ride_height.clamp(0, 2);
+    }
+
+    /// The ride height that [Self::spec] builds.
+    pub fn ride_height(&self) -> i32 {
+        if self.compiled_quirks {
+            self.built
+        } else {
+            self.ride_height
+        }
+    }
+
+    /// The vehicle with its parts. None for a damper mode that [suspension_json] refuses.
+    pub fn spec(&self) -> Option<CarSpec> {
+        let brake = brake_class("FEDA", self.brake);
+        let manifest = super::render("FEDA_Vehicle", false, |r| {
+            r.path
+                .ends_with("Brake Input File")
+                .then(|| format!("\"{brake}\""))
+        })?;
+        let mut files = super::owned_files("FEDA_Vehicle")?;
+        files.insert(brake.clone(), super::json(&brake)?);
+        for axle in [Axle::Front, Axle::Rear] {
+            let text = suspension_json(axle, self.ride_height(), self.damper_mode)?;
+            files.insert(axle.class().to_owned(), text);
+        }
+        CarSpec::new(manifest, files, self.fixed, self.compiled_quirks)
+    }
+
+    /// `LogHardpointLocations`: the left hardpoints in m of the front, then of the rear suspension by their
+    /// `ChDoubleWishbone::PointId` names, in the frame of the suspension. None as [Self::spec].
+    pub fn hardpoint_locations(&self) -> Option<[Vec<(&'static str, Vec3)>; 2]> {
+        let spec = self.spec()?;
+        let points = |axle| {
+            spec.suspension(axle)?
+                .hardpoint_locations(Vec3::ZERO, false)
+        };
+        Some([points(0)?, points(1)?])
+    }
 }
 
 #[cfg(test)]

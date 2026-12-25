@@ -1606,7 +1606,9 @@ impl System {
     /// and center of mass. Unavailable before stepping or after a restore.
     pub fn universal_reactions(&self, id: usize) -> Option<[crate::joints::UniversalReaction; 2]> {
         let crate::joints::Joint::Anchored {
-            rotation: crate::joints::Rotation::Universal { .. },
+            rotation:
+                crate::joints::Rotation::Universal { .. }
+                | crate::joints::Rotation::UniversalMarkers { .. },
             ..
         } = self.joints.get(id)?
         else {

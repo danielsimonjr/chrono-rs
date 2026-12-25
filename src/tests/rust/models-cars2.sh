@@ -116,6 +116,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "models-doc.h"
 #include "models-tsda.h"
 #include "models-powertrain.h"
+#include "models-suspension.h"
 
 #include "chrono_vehicle/wheeled_vehicle/antirollbar/AntirollBarRSD.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/MacPhersonStrut.h"
@@ -151,21 +152,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 using modeldoc::Doc;
-
-// The damper keys of a linear, tabulated or degressive damper; the degressive
-// one takes port keys unless the description is for the C++ template.
-static void damper(Doc& d, const std::string& p, ChLinkTSDA::ForceFunctor* f, bool port) {
-    if (auto* g = dynamic_cast<utils::DegressiveDamperForce*>(f)) {
-        if (!port)
-            return d.n(p + "|Damping Coefficient", g->m_c_compression);
-        d.n(p + "|Damping Coefficient Compression", g->m_c_compression);
-        d.n(p + "|Damping Coefficient Expansion", g->m_c_expansion);
-        d.n(p + "|Degressivity Compression", g->m_degr_compression);
-        d.n(p + "|Degressivity Expansion", g->m_degr_expansion);
-        return;
-    }
-    modeldoc::damper(d, p, f);
-}
+using namespace modelsusp;
 
 static void push(std::vector<double>& v, const ChVector3d& x) {
     v.insert(v.end(), {x.x(), x.y(), x.z()});
@@ -193,52 +180,6 @@ static std::vector<double> antiroll_values(ChAntirollBarRSD& a) {
                      a.getSpringCoefficient(), a.getDampingCoefficient()})
         v.push_back(x);
     return v;
-}
-
-// ---- MacPhersonStrut
-using M = ChMacPhersonStrut;
-static Doc strut_doc(const std::string& vehicle, const std::string& name, M& x, bool port) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Suspension", "MacPhersonStrut");
-    d.n("Camber Angle (deg)", x.getCamberAngle() * CH_RAD_TO_DEG);
-    d.n("Toe Angle (deg)", x.getToeAngle() * CH_RAD_TO_DEG);
-    d.n("Spindle|Mass", x.getSpindleMass());
-    d.v3("Spindle|COM", x.getLocation(M::SPINDLE));
-    d.v3("Spindle|Inertia", x.getSpindleInertia());
-    d.n("Spindle|Radius", x.getSpindleRadius());
-    d.n("Spindle|Width", x.getSpindleWidth());
-    d.n("Upright|Mass", x.getUprightMass());
-    d.v3("Upright|COM", x.getLocation(M::UPRIGHT));
-    d.v3("Upright|Inertia", x.getUprightInertia());
-    d.n("Upright|Radius", x.getUprightRadius());
-    d.n("Control Arm|Mass", x.getLCAMass());
-    d.v3("Control Arm|COM", x.getLocation(M::LCA_CM));
-    d.v3("Control Arm|Inertia", x.getLCAInertia());
-    d.n("Control Arm|Radius", x.getLCARadius());
-    d.v3("Control Arm|Location Chassis Front", x.getLocation(M::LCA_F));
-    d.v3("Control Arm|Location Chassis Back", x.getLocation(M::LCA_B));
-    d.v3("Control Arm|Location Upright", x.getLocation(M::LCA_U));
-    if (x.getLCABushingData() || x.getTierodBushingData())
-        throw std::runtime_error("bushings are not exported");
-    d.n("Strut|Mass", x.getStrutMass());
-    d.v3("Strut|Inertia", x.getStrutInertia());
-    d.n("Strut|Radius", x.getStrutRadius());
-    if (x.UseTierodBodies()) {
-        d.n("Tierod|Mass", x.getTierodMass());
-        d.n("Tierod|Radius", x.getTierodRadius());
-        d.v3("Tierod|Inertia", x.getTierodInertia());
-    }
-    d.v3("Tierod|Location Chassis", x.getLocation(M::TIEROD_C));
-    d.v3("Tierod|Location Upright", x.getLocation(M::TIEROD_U));
-    d.v3("Spring|Location Chassis", x.getLocation(M::SPRING_C));
-    d.v3("Spring|Location Upright", x.getLocation(M::SPRING_U));
-    // Stop curves other than those of enable_stops take the port keys of models-tsda.h.
-    modeldoc::spring(d, "Spring", x.getSpringForceFunctor().get(), x.getSpringRestLength());
-    d.v3("Shock|Location Chassis", x.getLocation(M::SHOCK_C));
-    d.v3("Shock|Location Upright", x.getLocation(M::SHOCK_U));
-    damper(d, "Shock", x.getShockForceFunctor().get(), port);
-    d.n("Axle|Inertia", x.getAxleInertia());
-    return d;
 }
 
 static std::vector<double> strut_values(M& x) {
@@ -330,19 +271,6 @@ static std::vector<double> single_values(S& x) {
     return v;
 }
 
-// ---- RigidSuspension
-static Doc rigid_doc(const std::string& vehicle, const std::string& name, ChRigidSuspension& x, bool) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Suspension", "RigidSuspension");
-    d.n("Spindle|Mass", x.getSpindleMass());
-    d.v3("Spindle|COM", x.getLocation(ChRigidSuspension::SPINDLE));
-    d.v3("Spindle|Inertia", x.getSpindleInertia());
-    d.n("Spindle|Radius", x.getSpindleRadius());
-    d.n("Spindle|Width", x.getSpindleWidth());
-    d.n("Axle|Inertia", x.getAxleInertia());
-    return d;
-}
-
 static std::vector<double> rigid_values(ChRigidSuspension& x) {
     std::vector<double> v{x.getSpindleMass()};
     push(v, x.getLocation(ChRigidSuspension::SPINDLE));
@@ -351,21 +279,6 @@ static std::vector<double> rigid_values(ChRigidSuspension& x) {
     return v;
 }
 
-// ---- SolidAxle and LeafspringAxle
-template <class A>
-static void spindle_tube(Doc& d, A& x) {
-    d.n("Camber Angle (deg)", x.getCamberAngle() * CH_RAD_TO_DEG);
-    d.n("Toe Angle (deg)", x.getToeAngle() * CH_RAD_TO_DEG);
-    d.n("Spindle|Mass", x.getSpindleMass());
-    d.v3("Spindle|COM", x.getLocation(A::SPINDLE));
-    d.v3("Spindle|Inertia", x.getSpindleInertia());
-    d.n("Spindle|Radius", x.getSpindleRadius());
-    d.n("Spindle|Width", x.getSpindleWidth());
-    d.n("Axle Tube|Mass", x.getAxleTubeMass());
-    d.v3("Axle Tube|COM", x.getAxleTubeCOM());
-    d.v3("Axle Tube|Inertia", x.getAxleTubeInertia());
-    d.n("Axle Tube|Radius", x.getAxleTubeRadius());
-}
 template <class A>
 static void spindle_tube_values(std::vector<double>& v, A& x) {
     v.push_back(x.getSpindleMass());
@@ -377,67 +290,11 @@ static void spindle_tube_values(std::vector<double>& v, A& x) {
     v.push_back(x.getAxleTubeRadius());
 }
 template <class A>
-static void elements(Doc& d, A& x, bool port) {
-    d.v3("Spring|Location Chassis", x.getLocation(A::SPRING_C));
-    d.v3("Spring|Location Axle", x.getLocation(A::SPRING_A));
-    // Stop curves other than those of enable_stops take the port keys of models-tsda.h.
-    modeldoc::spring(d, "Spring", x.getSpringForceFunctor().get(), x.getSpringRestLength());
-    d.v3("Shock|Location Chassis", x.getLocation(A::SHOCK_C));
-    d.v3("Shock|Location Axle", x.getLocation(A::SHOCK_A));
-    damper(d, "Shock", x.getShockForceFunctor().get(), port);
-    d.n("Axle|Inertia", x.getAxleInertia());
-}
-template <class A>
 static void element_values(std::vector<double>& v, A& x) {
     for (auto p : {A::SPRING_C, A::SPRING_A, A::SHOCK_C, A::SHOCK_A})
         push(v, x.getLocation(p));
     v.insert(v.end(), {x.getAxleInertia(), x.getCamberAngle(), x.getToeAngle(), x.getSpringRestLength(),
                        x.getShockRestLength()});
-}
-
-using SA = ChSolidAxle;
-static void link(Doc& d, const std::string& p, double mass, const ChVector3d& inertia, double radius) {
-    d.n(p + "|Mass", mass);
-    d.v3(p + "|Inertia", inertia);
-    d.n(p + "|Radius", radius);
-}
-static Doc solid_doc(const std::string& vehicle, const std::string& name, SA& x, bool port, bool trackbar = true) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Suspension", "SolidAxle");
-    spindle_tube(d, x);
-    d.n("Knuckle|Mass", x.getKnuckleMass());
-    d.v3("Knuckle|COM", x.getLocation(SA::KNUCKLE_CM));
-    d.v3("Knuckle|Inertia", x.getKnuckleInertia());
-    d.n("Knuckle|Radius", x.getKnuckleRadius());
-    d.v3("Knuckle|Location Lower", x.getLocation(SA::KNUCKLE_L));
-    d.v3("Knuckle|Location Upper", x.getLocation(SA::KNUCKLE_U));
-    d.n("Upper Link|Mass", x.getULMass());
-    d.v3("Upper Link|COM", x.getLocation(SA::UL_CM));
-    d.v3("Upper Link|Inertia", x.getULInertia());
-    d.n("Upper Link|Radius", x.getULRadius());
-    d.v3("Upper Link|Location Chassis", x.getLocation(SA::UL_C));
-    d.v3("Upper Link|Location Axle", x.getLocation(SA::UL_A));
-    d.n("Lower Link|Mass", x.getLLMass());
-    d.v3("Lower Link|COM", x.getLocation(SA::LL_CM));
-    d.v3("Lower Link|Inertia", x.getLLInertia());
-    d.n("Lower Link|Radius", x.getLLRadius());
-    d.v3("Lower Link|Location Chassis", x.getLocation(SA::LL_C));
-    d.v3("Lower Link|Location Axle", x.getLocation(SA::LL_A));
-    if (trackbar) {
-        link(d, "Trackbar", x.getTrackbarMass(), x.getTrackbarInertia(), x.getTrackbarRadius());
-        d.v3("Trackbar|Location Axle", x.getLocation(SA::TRACKBAR_A));
-        d.v3("Trackbar|Location Chassis", x.getLocation(SA::TRACKBAR_C));
-    }
-    link(d, "Tierod", x.getTierodMass(), x.getTierodInertia(), x.getTierodRadius());
-    d.v3("Tierod|Location Knuckle", x.getLocation(SA::TIEROD_K));
-    link(d, "Draglink", x.getDraglinkMass(), x.getDraglinkInertia(), x.getDraglinkRadius());
-    d.v3("Draglink|Location Chassis", x.getLocation(SA::DRAGLINK_C));
-    d.v3("Draglink|Location Bell Crank", x.getLocation(SA::BELLCRANK_DRAGLINK));
-    link(d, "Bell Crank", x.getBellCrankMass(), x.getBellCrankInertia(), x.getBellCrankRadius());
-    d.v3("Bell Crank|Location Tierod", x.getLocation(SA::BELLCRANK_TIEROD));
-    d.v3("Bell Crank|Location Axle", x.getLocation(SA::BELLCRANK_AXLE));
-    elements(d, x, port);
-    return d;
 }
 
 static std::vector<double> solid_values(SA& x, bool trackbar = true) {

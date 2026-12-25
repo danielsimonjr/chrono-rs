@@ -22,7 +22,7 @@ pub(super) fn reactions(
         rotation: Rotation::Universal { axis_a, axis_b },
     } = joint
     else {
-        return Err(());
+        return super::universal_markers::reactions(joint, bodies, rows, dt);
     };
     let first = &bodies[a];
     let second = &bodies[b];

@@ -1,4 +1,4 @@
-use chrono_rs::joint_trajectory::{JointTrajectory, TimeLaw};
+use chrono_rs::joint_trajectory::{JointTrajectory, TimeLaw, MAX_LEGS, MAX_SCALARS};
 
 #[test]
 fn matches_industrial_interpolator() {
@@ -55,4 +55,28 @@ fn checks_waypoints_and_stationary_segments() {
     assert_eq!(trajectory.evaluate(0.75).unwrap(), [0.5]);
     assert_eq!(trajectory.evaluate(1.).unwrap(), [0.]);
     assert!(trajectory.evaluate(f64::NAN).is_none());
+}
+
+// The largest numbers of joint values and of appended legs, and one above.
+#[test]
+fn takes_the_largest_motion_and_no_larger_one() {
+    let rows = |count: usize, width: usize| -> Vec<Vec<f64>> {
+        let value = |i: usize, j: usize| ((i * 7 + j) % 11) as f64;
+        (0..count)
+            .map(|i| (0..width).map(|j| value(i, j)).collect())
+            .collect()
+    };
+    let make = |count, width| JointTrajectory::new(1., &rows(count, width), TimeLaw::Linear, None);
+    assert_eq!(400 * 1000, MAX_SCALARS);
+    assert_eq!(make(400, 1000).unwrap().durations().len(), 399);
+    assert!(make(401, 1000).is_none());
+    assert!(make(65536, 1).is_some() && make(65537, 1).is_none());
+    let mut compiled = JointTrajectory::default();
+    compiled.set_compiled_quirks(true);
+    let (half, two) = (rows(65536, 1), rows(3, 1));
+    let mut setup = |rows: &[Vec<f64>]| compiled.setup(1., rows, TimeLaw::Linear, None);
+    assert!(setup(&half) && setup(&half) && setup(&two));
+    assert_eq!(2 * 65535 + 2, MAX_LEGS);
+    assert!(!setup(&rows(2, 1)));
+    assert!(compiled.evaluate(0.5).is_some());
 }
