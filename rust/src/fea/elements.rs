@@ -6,13 +6,16 @@
 
 pub mod continuum;
 pub mod generic;
+pub mod loadable;
 pub mod node;
 pub mod node_rot;
 pub mod shell_bst;
 pub use continuum::{
-    ContinuumDruckerPrager, ContinuumElastic, ContinuumElastoplastic, ContinuumVonMises,
+    ContinuumDruckerPrager, ContinuumElastic, ContinuumElastoplastic, ContinuumMaterial,
+    ContinuumVonMises,
 };
 pub use generic::{FeaElement, GenericState, ShellElement};
+pub use loadable::{ElementClass, ElementNodes, NodeRef};
 pub use node::{FeaNode, NodeKind};
 pub use node_rot::FeaFrameNode;
 pub use shell_bst::ShellBst;

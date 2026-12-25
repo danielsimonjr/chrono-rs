@@ -32,8 +32,8 @@ mod face;
 mod mesh;
 
 pub use face::{
-    jacobian_determinant as face_determinant, normal as face_normal, pressure_forces, Jacobian,
-    FACE_NODES,
+    jacobian_determinant as face_determinant, normal as face_normal, pressure_forces,
+    shape_functions as face_shape_functions, Jacobian, FACE_NODES,
 };
 pub use mesh::Mesh;
 

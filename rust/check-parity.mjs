@@ -446,6 +446,17 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (list === "" || list.split(";").every(f => /^[A-Za-z0-9]+:[A-Za-z0-9() ]*$/.test(f))), "Invalid sensor state row");
             continue;
         }
+        if (name === "sensor-defaults") {
+            // Filter code and default name; the image operations of the CUDA build have no name.
+            assert.ok(/^\d+$/.test(fields[0]) && /^[A-Za-z0-9 ]*$/.test(fields[1]), "Invalid default name row");
+            continue;
+        }
+        if (name === "sensor-save-paths") {
+            // Filter, path, changed path or "-", then the three files.
+            assert.ok(/^[01]$/.test(fields[0]) && fields.slice(1, 3).every(x => /^[a-z_/-]*$/.test(x)) &&
+                fields.slice(3).every(x => /^([a-z_]+\/)*[a-z_]*frame_[012]\.(png|csv)$/.test(x)), "Invalid save path row");
+            continue;
+        }
         if (name === "utils-validation-state") {
             // A row kind; file, path, norm and header rows hold text, the others numbers.
             const [kind, ...values] = fields;
@@ -461,7 +472,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid filter graph row");
             continue;
         }
-        if (name.startsWith("optix-")) {
+        if (name.startsWith("optix-") || name === "sensor-scene") {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid ray tracing record");
@@ -2212,10 +2223,7 @@ const pendingAudits = new Set([
     "src/chrono/fea/ChMesh.h",
     "src/chrono/fea/multiphysics/ChFEModelThermal.h",
     "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
-    "src/chrono/physics/ChContactForcePhysicalSMC.h",
-    "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
-    "src/chrono/physics/ChSystemSMC.h",
 ]);
 let findings = [];
 const reviewedAudits = [...audits.keys()].filter(path =>

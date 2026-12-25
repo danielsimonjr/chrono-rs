@@ -170,6 +170,15 @@ for (const malformed of [Array(8).fill(0),Array(9).fill(0),Array(10).fill(0),Arr
 write(rows[0].slice(3,169));
 assert.equal(raw.tapered_fpm_lumped(2,4),0);
 assert.equal(raw.tapered_averages(),180);
+// One bit for each end: 3 is the largest value. A refused call leaves the averages of the element.
+for (const ends of [0,1,2,3]) assert.equal(raw.tapered_compiled_average(ends),36);
+const averages = () => { assert.equal(raw.tapered_averages(),180);
+    return Array.from(new Float64Array(raw.memory.buffer,raw.output_buffer()>>>0,180)); };
+const kept = averages();
+for (const ends of [4,-1]) assert.equal(raw.tapered_compiled_average(ends),0);
+assert.deepEqual(averages(),kept);
+const empty = (await WebAssembly.instantiate(source,{})).exports;
+assert.equal(empty.tapered_compiled_average(0),0);
 
 const rest = [{},{position:[2,0,0]}];
 const pulled = [{},{position:[2.25,0,0]}];
@@ -185,5 +194,5 @@ assert.deepEqual(uniform.response(rest,pulled),response);
 const packet = [...frames[0].slice(3,63),0,0,.002,0,0,.002];
 write(packet);
 assert.equal(raw.tapered_response(0,2),0);
-assert.equal(raw.tapered_response(0,1),57);
+assert.equal(raw.tapered_response(0,1),61);
 assert.equal(raw.tapered_response(0,1),0);

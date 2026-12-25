@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
-ChMeshExporter	31	rust/src/mesh_io/vtk.rs MeshData::vtk and field_vtk write legacy ASCII VTK	parseMesh().vtk	missing — no test compares the text with the compiled exporter
-WriteMesh()	37	rust/src/mesh_io/vtk.rs MeshData::vtk writes the points and cells	parseMesh().vtk	missing — no test compares the text with the compiled exporter
-WriteFrame()	47	rust/src/mesh_io/vtk.rs MeshData::vtk with a displacement and a scalar field	parseMesh().vtk({ displacement, scalar })	missing — no test compares the text with the compiled exporter
+ChMeshExporter	31	rust/src/fea/export.rs write_mesh, write_frame and ExportCell	writeFeaMesh and writeFeaFrame	rust/tests/fea_mesh_files.rs + rust/tests/fea_mesh_files.mjs — write_mesh and write_frame give the compiled text of two meshes byte for byte
+WriteMesh()	37	rust/src/fea/export.rs write_mesh	writeFeaMesh	rust/tests/fea_mesh_files.rs + rust/tests/fea_mesh_files.mjs — write_mesh with compiled_quirks equals the compiled cells0 and cells1; the default leaves a tetrahedron out of the counts
+WriteFrame()	47	rust/src/fea/export.rs write_frame	writeFeaFrame	rust/tests/fea_mesh_files.rs + rust/tests/fea_mesh_files.mjs — write_frame with compiled_quirks equals the compiled frame0 and frame1; the default counts the bricks

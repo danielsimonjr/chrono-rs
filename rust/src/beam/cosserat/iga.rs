@@ -12,6 +12,7 @@ use crate::{
 use std::sync::Arc;
 mod krm;
 mod motion;
+mod section;
 pub use krm::{Acceleration, Krm};
 pub use motion::{Motion, Projection};
 
@@ -92,6 +93,25 @@ fn pair(a: Vec3, b: Vec3) -> [f64; 6] {
 }
 
 impl Sample {
+    // `rows` are the shape functions and their derivatives. The strains of the
+    // reference nodes are subtracted from those of a deformed span.
+    fn new(rows: Vec<Vec<f64>>, reference: &[Node], weight: f64) -> Option<Self> {
+        let [values, derivatives]: [Vec<f64>; 2] = rows.try_into().ok()?;
+        let jacobian = weighted(reference, &derivatives, |n| n.frame.position).norm();
+        if !jacobian.is_normal() {
+            return None;
+        }
+        let mut sample = Self {
+            values,
+            derivatives,
+            jacobian,
+            weight,
+            reference: [0.; 6],
+        };
+        sample.reference = sample.geometry(reference, reference[0].frame.rotation)?.2;
+        Some(sample)
+    }
+
     // Chrono interpolates the signed angle-axis vectors relative to
     // node zero. Curvature uses a second pass relative to this cut.
     fn geometry(&self, nodes: &[Node], q0: Quat) -> Option<(Quat, Vec3, [f64; 6])> {
@@ -112,6 +132,7 @@ impl Sample {
 #[derive(Clone, Debug)]
 pub struct Iga {
     basis: Basis,
+    reference: Vec<Node>,
     samples: Vec<Sample>,
     length: f64,
     section: Arc<Section>,
@@ -166,20 +187,8 @@ impl Iga {
         let mut samples = Vec::with_capacity(count);
         for &[eta, w] in GaussLegendre::new(count)?.points() {
             let (_, rows) = basis.evaluate(half * eta + mid, 1)?;
-            let [values, derivatives]: [Vec<f64>; 2] = rows.try_into().ok()?;
-            let jacobian = weighted(&nodes, &derivatives, |n| n.frame.position).norm();
-            if !jacobian.is_normal() {
-                return None;
-            }
-            let mut sample = Sample {
-                values,
-                derivatives,
-                jacobian,
-                weight: w * half,
-                reference: [0.; 6],
-            };
-            sample.reference = sample.geometry(&nodes, nodes[0].frame.rotation)?.2;
-            length += w * jacobian * half;
+            let sample = Sample::new(rows, &nodes, w * half)?;
+            length += w * sample.jacobian * half;
             samples.push(sample);
         }
         if !(length * inertia.section_mass().mass_per_length).is_normal() {
@@ -192,6 +201,7 @@ impl Iga {
         };
         Some(Self {
             basis,
+            reference: nodes,
             samples,
             length,
             section,

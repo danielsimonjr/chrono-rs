@@ -10,6 +10,7 @@
 //! gap term there, so a contact on the feeder neither closes a gap nor recovers an overlap. `compiled_quirks`
 //! keeps that; by default the normal row keeps its gap term.
 use crate::{
+    archive::{Reader, Writer},
     math::{Frame, Vec3},
     physics::{Error, Hit, System},
     solver::Constraint,
@@ -100,6 +101,20 @@ impl Feeder {
     }
 }
 
+impl Feeder {
+    /// Size of [Self::write].
+    pub(super) const BYTES: usize = 4 + 13 * 8 + 1;
+
+    pub(super) fn write(&self, w: &mut Writer) -> Option<()> {
+        w.usize(self.body)?;
+        w.vec3(self.reference.position)?;
+        w.quat(self.reference.rotation)?;
+        w.vec3(self.velocity)?;
+        w.vec3(self.angular_velocity)?;
+        w.bool(self.compiled_quirks)
+    }
+}
+
 /// Writes the `Ct` terms of every feeder that touches `hit` into its rows: the normal row, then the two tangents
 /// with the directions `axes`. The last feeder wins, as each compiled feeder assigns its entries.
 ///
@@ -155,6 +170,22 @@ impl System {
         }
         self.feeders.push(Feeder::new(body));
         Some(self.feeders.len() - 1)
+    }
+
+    /// Read a record of [Feeder::write] and add its feeder.
+    pub(super) fn read_feeder(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let id = self.add_feeder(r.usize()?)?;
+        // Not [Frame::new], which would normalize the rotation again.
+        let reference = Frame {
+            position: r.vec3()?,
+            rotation: r.quat()?,
+        };
+        let feeder = self.feeders.get_mut(id)?;
+        feeder
+            .set_vibration(reference, r.vec3()?, r.vec3()?)
+            .then_some(())?;
+        feeder.compiled_quirks = r.bool()?;
+        Some(())
     }
 
     /// The feeder `id`.

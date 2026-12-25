@@ -1,6 +1,8 @@
 //! Each loader owns its compact mesh. Numeric arrays cross the Wasm boundary
 //! in bulk. The shared byte buffer carries source text, diagnostics and VTK.
+mod export;
 mod field;
+mod shells;
 mod thermoelastic;
 use super::geometry::{DATA, INPUT};
 use crate::{
@@ -12,6 +14,8 @@ use std::cell::RefCell;
 thread_local! {
     static MODEL: RefCell<MeshData> = RefCell::new(MeshData::default());
 }
+
+pub(super) use shells::placement;
 
 pub(super) fn text(value: String) -> i32 {
     let len = value.len();
