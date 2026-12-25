@@ -108,7 +108,7 @@ and their replay tests do. None is moved yet.
 | `truss/smooth.rs` step_smc_linked, step_smc_pair | wasm/mesh.rs; fea_smc_* | needs mesh contact in the joined step (open) |
 | `fea/projection/mobile.rs` step_rigid_* | wasm/mesh.rs; fea_mobile*, fea_multiple | a projection method, not the solve of a ChSystem; contact of a free rigid mesh with a surface |
 | `shell/contact/rigid.rs` step_with_* | wasm/shell.rs; shell_rigid_*, shell_sphere, shell_capsule | needs mesh contact in the joined step (open) |
-| `mbs_yaml/cable/motion.rs` Motion::step (rows of the node links and the KKT solve, about 170 lines) | wasm/mbs_yaml.rs; parser_cable_motion, parser_cable_spatial, precice_cable | the element is shared (`beam::ancf::Element`, also in the joined step); the rows and the solve are a second implementation. It can move: ANCF cable nodes, the links ChLinkNodeFrame and ChLinkNodeSlopeFrame, free and fixed bodies are all in the joined step. Not moved: its files belong to the YAML and preCICE lanes, and its replays have bounds of 5e-11 to 2e-6 that must hold after the move |
+| `mbs_yaml/cable/motion.rs` Motion::step (rows of the node links and the KKT solve, about 170 lines) | wasm/mbs_yaml.rs; parser_cable_motion, parser_cable_spatial, precice_cable | the element is shared (`beam::ancf::Element`, also in the joined step); the rows and the solve are a second implementation. It can move: ANCF cable nodes, the links ChLinkNodeFrame and ChLinkNodeSlopeFrame, free and fixed bodies are all in the joined step. Not moved: its files are outside the file list of this lane, and its replays have bounds of 5e-11 to 2e-6 that must hold after the move |
 | internal bodies of `ancf_core::Mesh` | terrain/fea.rs, hexa/mesh.rs, shell_reissner/mesh.rs, wasm/fea_step.rs | shares the implementation: both paths use `prepare_implicit` and `commit_implicit` |
 
 ## A rule broken: one delete outside the clone
@@ -163,8 +163,8 @@ that time are run again before their results count.
 
 ## Items, bodies of ChBodyEasy, mesh checkpoint, copies of a system
 
-Open rows of the lane: 212 at the start, 39 now (ChMesh 8, ChMassProperties 1, ChModalAnalysis 5, ChPhysicsItem 1,
-ChProximityContainer 2, ChSystem 19, ChSystemSMC 3; ChAssembly, ChBodyEasy, ChObject and ChSystemNSC 0).
+Open rows of the lane: 212 at the start, 37 now (ChMesh 8, ChMassProperties 1, ChModalAnalysis 5, ChPhysicsItem 1,
+ChProximityContainer 2, ChSystem 17, ChSystemSMC 3; ChAssembly, ChBodyEasy, ChObject and ChSystemNSC 0).
 
 | Fixture | Content | Native samples, largest error | Wasm |
 |---|---|---|---|
@@ -183,9 +183,40 @@ ChProximityContainer 2, ChSystem 19, ChSystemSMC 3; ChAssembly, ChBodyEasy, ChOb
   - `ChContactContainerNSC.cpp:23` leaves `min_bounce_speed` without a value. Input: `ChSystemNSC().GetMinBounceSpeed()`. The port has
     the documented 0.15 m/s. The value is left out of the fixture of the copies.
   - `ChMesh::LoadInternalState` keeps what it read before an error. The port changes nothing.
+- **A broken commit in the history.** `rust/web/chrono.mjs` does not load at 42e5d42eba: its hunks were staged by a script that put
+  them at the wrong lines. The next commit, 044b09d296, repairs it, and both were pushed together. Skip 42e5d42eba in a bisection.
+- **Defect of this branch, repaired after the merge of main:** a copy of a system kept the collision timers of the original. The test
+  `copies_have_no_items` failed first; it has one item of every kind in the original.
+- **Limit of the replay of the copies.** The iteration limit read for the SMC system with the Barzilai-Borwein solver is that of
+  `chrono_psor_settings`. The own limit of that solver has no public setter, so its reset is not shown.
+- **Rows closed by an edit of the item columns, for a second look.** ChSystem 926 (ManageSleepingBodies) now names
+  `System::set_sleeping_allowed` beside the private function `manage`, which no test can name. ChMesh 42 names the mixed mesh only; the
+  older mesh of `fea.rs` (`createMesh`) stands in the evidence. The work of both rows is tested by the files that they cite.
+- ChSystem 611 and 614 cite the collision timers of main, to which C++ forwards.
 - `ChSystem(const ChSystem&)` copies no items (a TODO in ChAssembly). The port gives this result as `System::empty_copy`; Rust `Clone`
   stays a full copy.
 - For the merge with `rust-fea-rest3`: that branch adds `internal_state` and `load_internal_state` to `shell_ancf.rs` with the same layout.
   The trait implementation of this branch should then call it.
 - Files of other lanes edited here: `rust/src/chrono_archive/{body,factory,auxref}.rs` (archive lane), element files `shell_ancf.rs`,
   `hexa_ancf_3813.rs`, `hexa_ancf_3813_9.rs` (the trait method only).
+
+## What remains open, with the reason
+
+| Rows | Reason |
+|---|---|
+| ChSystem 586-608, 621-627; ChMesh 116, 121, 123; ChModalAnalysis 74, 77, 80 | Timers, left open as agreed. The clock of `set_collision_clock` could serve them |
+| ChModalAnalysis 85, 114 | The verbose output and its guard |
+| ChSystem 117, 120 | A composition strategy of the caller; the rules are fixed functions (contact lane) |
+| ChSystem 333 | RemoveRedundantConstraints edits the masks of ChLinkMateGeneric, which are on `rust-physics-links2` only |
+| ChSystem 652, 655 | Matrix files of each solve. The texts exist (`SystemDescriptor::diagnostic`), but a joined step or a step with contacts has no descriptor to print |
+| ChSystem 684 | WriteOutput. The writers of main take ready records. Missing: reactions in the link frames for all joints (five kinds of accessor now), and angle, speed and effort of every motor |
+| ChMesh 103, 170, 173, 176 | Contact of a mesh in the step of a system |
+| ChMesh 295 | ResetInitialization: an element of the port is initialized when it is made |
+| ChSystemSMC 102, 105 | The stiff contact formulation (contact lane) |
+| ChSystemSMC 127 | Ported as `surface_force`, which is private; no test names it (contact lane) |
+| ChPhysicsItem 46, ChMassProperties 30 | Default constructors: no Rust item without a kind; the C++ tensor has no value |
+| ChProximityContainer 99, 102 | Archives of the container |
+
+Not done: implicit timesteppers (HHT, Newmark, Euler implicit), static and modal analyses of a system with meshes. None of the older coupled
+solvers in the table above was moved to the joined step. Two of them can move: the node-to-body links of `truss/dynamics.rs` and
+`mbs_yaml/cable/motion.rs`.
