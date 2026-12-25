@@ -1189,6 +1189,14 @@ impl<E: Element> Mesh<E> {
         })
     }
 
+    /// Set the velocities and accelerations of all nodes to zero (`ChMesh::ForceToRest`).
+    pub fn force_to_rest(&mut self) {
+        for node in &mut self.nodes {
+            node.v.fill(0.);
+            node.a.fill(0.);
+        }
+    }
+
     /// Set the velocities of a node (as many values as the node has velocity coordinates).
     pub fn set_velocity(&mut self, id: usize, v: &[f64]) -> Result<(), Error> {
         let node = self.nodes.get_mut(id).ok_or(Error::InvalidInput)?;

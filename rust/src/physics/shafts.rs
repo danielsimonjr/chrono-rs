@@ -347,7 +347,7 @@ impl System {
     }
 
     /// `ChAssembly::ForceToRest`: every body (`ChBody::ForceToRest`) and every shaft of the system (`ChShaft::ForceToRest`:
-    /// speed and acceleration zero) at rest at the same pose. Links, markers and forces hold no state of their own to
+    /// speed and acceleration zero) and every mesh (`ChMesh::ForceToRest`) at rest at the same pose. Links, markers and forces hold no state of their own to
     /// clear. Loads stay.
     pub fn force_to_rest_all(&mut self) {
         for body in self.bodies.iter_mut().filter(|b| !b.removed) {
@@ -361,6 +361,7 @@ impl System {
                 motion.acceleration = 0.;
             }
         }
+        self.force_meshes_to_rest();
     }
 
     /// `ChSystem::RemoveAllShafts`: remove every shaft, with the links between shafts and the shaft-to-body

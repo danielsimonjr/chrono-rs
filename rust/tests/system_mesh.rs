@@ -497,3 +497,28 @@ fn the_steps_of_rigid_bodies_refuse_a_mesh_and_a_shaft() {
         );
     }
 }
+
+/// `ChAssembly::ForceToRest` stops the nodes of the meshes with the bodies: speeds and accelerations zero, positions kept.
+#[test]
+fn force_to_rest_stops_the_meshes() {
+    let rows = csv::rows(include_str!("fea-mixed-step.csv"));
+    let (mut world, mesh, _) = scene(&rows);
+    world.step(1e-3).unwrap();
+    let nodes = |w: &System| -> Vec<_> {
+        let m = w.mesh(mesh).unwrap();
+        let node = |i| {
+            let (x, v) = m.node(i).unwrap();
+            (x.to_vec(), v.to_vec(), m.node_acceleration(i).unwrap())
+        };
+        (0..m.node_count()).map(node).collect()
+    };
+    let before = nodes(&world);
+    world.force_to_rest_all();
+    for ((x, v, a), (old, speed, acceleration)) in nodes(&world).iter().zip(&before) {
+        assert_eq!(x, old);
+        assert!(v.iter().chain(a).all(|&c| c == 0.));
+        assert_eq!((v.len(), a.len()), (speed.len(), acceleration.len()));
+    }
+    let moved = |(_, v, a): &(Vec<f64>, Vec<f64>, Vec<f64>)| v.iter().chain(a).any(|&c| c != 0.);
+    assert!(before.iter().any(moved));
+}

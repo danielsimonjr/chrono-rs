@@ -286,6 +286,12 @@ impl System {
         Some(&link.reaction)
     }
 
+    /// `ChMesh::ForceToRest` of every mesh.
+    pub(super) fn force_meshes_to_rest(&mut self) {
+        let items = self.meshes.iter_mut().flat_map(|items| &mut items.meshes);
+        items.flatten().for_each(|m| m.mesh.force_to_rest());
+    }
+
     pub(super) fn uses_body_in_meshes(&self, id: usize) -> bool {
         self.meshes
             .as_deref()
