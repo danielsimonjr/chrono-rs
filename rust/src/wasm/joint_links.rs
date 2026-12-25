@@ -482,3 +482,16 @@ pub extern "C" fn motion_imposed_joint(
         true
     })
 }
+
+/// ChLinkMotorRotation::GetMotorNumTurns of the motor angle `angle` (rad), or NaN when undefined.
+#[no_mangle]
+pub extern "C" fn motor_angle_turns(angle: f64) -> f64 {
+    crate::joints::motor_num_turns(angle).map_or(f64::NAN, f64::from)
+}
+
+/// ChLinkMotorRotation::GetMotorAngleWrapped of the motor angle `angle` (rad): in [-pi, pi] as documented, or the compiled
+/// value with `compiled_quirks`. NaN for an angle that is not finite.
+#[no_mangle]
+pub extern "C" fn motor_angle_wrapped(angle: f64, compiled_quirks: bool) -> f64 {
+    crate::joints::motor_angle_wrapped(angle, compiled_quirks).unwrap_or(f64::NAN)
+}

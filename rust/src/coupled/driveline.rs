@@ -144,6 +144,17 @@ impl Spindle {
         }
     }
 
+    /// ChLinkMotorRotation::GetSpindleTypeString: "free", "revolute", "cylindrical" or "oldham", the names that the Wasm
+    /// interface takes.
+    pub fn type_string(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::Revolute => "revolute",
+            Self::Cylindrical => "cylindrical",
+            Self::Oldham => "oldham",
+        }
+    }
+
     /// ChLinkMotorRotationDriveline::GetNumConstraints (and GetNumConstraintsBilateral, every row being bilateral): the rows of
     /// the spindle and one row for each of the two inner shafts.
     pub fn driveline_constraints(self) -> usize {
@@ -175,6 +186,15 @@ impl Guide {
 
     /// Every guide, in the order of the C++ enumeration and of the Wasm codes.
     pub const ALL: [Self; 3] = [Self::Free, Self::Prismatic, Self::Spherical];
+
+    /// ChLinkMotorLinear::GetGuideTypeString: "free", "prismatic" or "spherical", the names that the Wasm interface takes.
+    pub fn type_string(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::Prismatic => "prismatic",
+            Self::Spherical => "spherical",
+        }
+    }
 
     /// ChLinkMotorLinearDriveline::GetNumConstraints (and GetNumConstraintsBilateral): the rows of the guide and one row for
     /// each of the three inner shafts.

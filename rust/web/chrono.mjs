@@ -11355,6 +11355,16 @@ export async function swingBalancer(source, chassisJson, balancerJson,
 }
 
 // Both the coupling axis and the translation anchor are body-local.
+// GetMotorNumTurns and GetMotorAngleWrapped of a rotation motor whose multi-turn angle (GetMotorAngle) is angle, in rad.
+// wrapped lies in [-pi, pi] as the C++ documentation states; compiledQuirks gives the compiled fmod(angle, 2 pi).
+export async function motorAngleParts(source, angle, { compiledQuirks = false } = {}) {
+    check(Number.isFinite(angle) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const turns = wasm.motor_angle_turns(angle), wrapped = wasm.motor_angle_wrapped(angle, compiledQuirks);
+    check(Number.isFinite(turns) && Number.isFinite(wrapped));
+    return { turns, wrapped };
+}
+
 export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
     const counts = { bodies: 0, shafts: 0, links: 0 };
