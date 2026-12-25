@@ -1,0 +1,5 @@
+UAZBUS,nsc,none,0,simpleMap,automaticSimpleMap,rigid,shafts,pitmanArm,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+UAZBUS_SAE,nsc,none,0,simpleMap,automaticSimpleMap,rigid,-,pitmanArm,-,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+LMTV,nsc,none,0,shafts,automaticShafts,rigid,simple,pitmanArm,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+mrole_Full,nsc,none,0,shafts,automaticShafts,rigid,simple,pitmanArm,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+mrole_Reduced,nsc,none,0,shafts,automaticShafts,rigid,simple,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0

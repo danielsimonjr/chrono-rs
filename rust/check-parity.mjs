@@ -232,6 +232,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (i === label ? /^[A-Za-z_ ]+$/.test(x) : x.trim() && Number.isFinite(Number(x)))), "Invalid truck log row");
             continue;
         }
+        if (/^models-truck-wrappers-(choices|defaults)$/.test(name)) {
+            // Wrapper, option and class names, "-" for a member that the wrapper lacks, then numbers.
+            const words = name.endsWith("choices") ? 12 : 10;
+            assert.ok(fields.every((x, i) => i < words ? /^[A-Za-z0-9_|-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
+                "Invalid truck wrapper row");
+            continue;
+        }
         if (name === "suspension-getters") {
             // Case, C++ getter name, then numbers or "none" for an empty functor or bushing pointer.
             const [index, getter, ...values] = fields;

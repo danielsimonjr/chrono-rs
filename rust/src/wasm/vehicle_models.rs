@@ -224,7 +224,7 @@ pub extern "C" fn vehicle_model_feda_pac02_json(pressure: f64) -> i32 {
 /// map, 2 automatic simple CVT, 3 manual shafts), `tire` (0 rigid, 1 rigid
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
 /// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `position` (x, y,
-/// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (four
+/// z m), `operation` (0 road, 1 soil, 2 sand), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (four
 /// rad/s), `drag` (cd, area m², air density kg/m³) and `brakeLocking` (0,
 /// 1); lists are comma-separated. DATA receives the values of
 /// `wheeled_sync_add`. Returns their number, or 0 with the system unchanged
@@ -240,6 +240,58 @@ pub extern "C" fn vehicle_model_add() -> usize {
     super::wheeled_sync::install(|world, train, links| {
         model.initialize_in(world, train, links).ok()
     })
+}
+
+/// The classes that the wrapper of `vehicle_model_add` builds with its options, without an installation: INPUT
+/// holds the same fields. Replaces INPUT with the vehicle, engine, transmission and tire class (empty where the
+/// wrapper builds none), then the largest tire speed in m/s (`mrole::GetMaxTireSpeed`, empty for a wrapper without
+/// it), then the options in force as comma-separated numbers: contact, fixed, collision, brake, drive, steering,
+/// engine, transmission, tire, operation (codes of `vehicle_model_add`), tire step size, position, rotation, speed,
+/// the four wheel speeds, brake locking and 1 where a drag is set; the fields are separated by NUL. Returns the
+/// length in bytes, or -1 for options that `vehicle_model_add` cannot read or that no class of the wrapper serves.
+#[no_mangle]
+pub extern "C" fn vehicle_model_parts() -> i32 {
+    output(INPUT.with_borrow(|bytes| {
+        let model = read_model(std::str::from_utf8(bytes).ok()?)?;
+        let parts = model.parts().ok()?;
+        let o = model.options();
+        let (p, q) = (o.init_position.position, o.init_position.rotation);
+        let mut numbers = vec![
+            f64::from(u8::from(
+                o.contact_method == crate::physics::contact_material::ContactMethod::Smc,
+            )),
+            f64::from(u8::from(o.chassis_fixed)),
+            f64::from(o.chassis_collision as u8),
+            f64::from(u8::from(
+                o.brake == crate::vehicle_models::BrakeType::Shafts,
+            )),
+            f64::from(o.drive as u8),
+            f64::from(o.steering as u8),
+            f64::from(o.engine as u8),
+            f64::from(o.transmission as u8),
+            f64::from(o.tire as u8),
+            f64::from(o.operation as u8),
+            o.tire_step_size,
+        ];
+        numbers.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z, o.init_fwd_vel]);
+        numbers.extend(o.init_wheel_ang_vel);
+        numbers.extend([
+            f64::from(u8::from(o.brake_locking)),
+            f64::from(u8::from(o.aerodynamic_drag.is_some())),
+        ]);
+        let numbers: Vec<String> = numbers.iter().map(|v| format!("{v:?}")).collect();
+        Some(format!(
+            "{}\0{}\0{}\0{}\0{}\0{}",
+            parts.vehicle,
+            parts.engine.unwrap_or(""),
+            parts.transmission.unwrap_or(""),
+            parts.tire,
+            model
+                .max_tire_speed()
+                .map_or(String::new(), |v| format!("{v:?}")),
+            numbers.join(","),
+        ))
+    }))
 }
 
 fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel> {
@@ -360,6 +412,11 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
             }
             "brakeLocking" => {
                 model.enable_brake_locking(pick(2)? == 1);
+                true
+            }
+            "operation" => {
+                use TireOperation as O;
+                model.select_operation([O::Road, O::Soil, O::Sand][pick(3)?]);
                 true
             }
             _ => false,

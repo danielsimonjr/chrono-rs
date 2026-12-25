@@ -13779,8 +13779,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return syncedVehicle(wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0,
                 (createPowertrain ? 1 : 0) + (createTires ? 2 : 0)));
         },
-        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
-        // refused until the wheeled vehicle builds shaft brakes) with the options of its
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "mrole_Reduced"; "Duro",
+        // "U401", "UAZBUS", "UAZBUS_SAE", "LMTV" and "mrole_Full" are refused until the wheeled vehicle builds their
+        // brakes, chassis and axles, and vehicleModelParts gives their classes) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -13788,41 +13789,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
         // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
         // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, FL FR RL RR), aerodynamicDrag [cd, area m^2, air
-        // density kg/m^3] and brakeLocking. The tires are fitted; options that the port does not build yet throw.
+        // density kg/m^3], brakeLocking and operation ("road", "soil", "sand": the tire inflation of mrole). The tires are fitted; options that the port does not build yet throw.
         addVehicleModel(name, options = {}) {
-            check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);
-            check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
-            const choices = {
-                contactMethod: ["contact", ["nsc", "smc"]],
-                chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
-                brake: ["brake", ["simple", "shafts"]],
-                drive: ["drive", ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]],
-                steering: ["steering", ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]],
-                engine: ["engine", ["shafts", "simpleMap", "simple"]],
-                transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
-                    "manualShafts"]],
-                tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf",
-                    "ancfLumped", "reissner"]],
-            };
-            const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
-                rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
-                aerodynamicDrag: ["drag", 3] };
-            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
-            const fields = [name];
-            for (const [key, value] of Object.entries(options)) {
-                if (Object.hasOwn(choices, key)) {
-                    const code = choices[key][1].indexOf(value);
-                    check(code >= 0);
-                    fields.push(`${choices[key][0]}=${code}`);
-                } else if (Object.hasOwn(numbers, key)) {
-                    const list = numbers[key][1] === 1 ? [value] : value;
-                    check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
-                    fields.push(`${numbers[key][0]}=${list.join(",")}`);
-                } else {
-                    check(Object.hasOwn(flags, key) && typeof value === "boolean");
-                    fields.push(`${flags[key]}=${value ? 1 : 0}`);
-                }
-            }
+            check(typeof wasm.vehicle_model_add === "function");
+            const fields = wrapperFields(name, options);
             writeText(wasm, fields.join("\0"));
             return syncedVehicle(wasm.vehicle_model_add());
         },
@@ -36856,6 +36826,45 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
 // fitTMeasy, addHandlingWheel, addRigidWheel or createPowertrain; tir(file)
 // returns the TIR file that a Pac02 description names. Unknown names throw a
 // RangeError.
+// The codes of the options of addVehicleModel and vehicleModelParts, in the order of rust/src/wasm/vehicle_models.rs.
+const WRAPPER_CHOICES = {
+    contactMethod: ["contact", ["nsc", "smc"]],
+    chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
+    brake: ["brake", ["simple", "shafts"]],
+    drive: ["drive", ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]],
+    steering: ["steering", ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]],
+    engine: ["engine", ["shafts", "simpleMap", "simple"]],
+    transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt", "manualShafts"]],
+    tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped",
+        "reissner"]],
+    operation: ["operation", ["road", "soil", "sand"]],
+};
+// The NUL-separated INPUT of vehicle_model_add and vehicle_model_parts: the wrapper name and the options of
+// addVehicleModel.
+function wrapperFields(name, options) {
+    check(typeof name === "string" && name.length > 0);
+    check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
+    const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
+        rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
+        aerodynamicDrag: ["drag", 3] };
+    const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
+    const fields = [name];
+    for (const [key, value] of Object.entries(options)) {
+        if (Object.hasOwn(WRAPPER_CHOICES, key)) {
+            const code = WRAPPER_CHOICES[key][1].indexOf(value);
+            check(code >= 0);
+            fields.push(`${WRAPPER_CHOICES[key][0]}=${code}`);
+        } else if (Object.hasOwn(numbers, key)) {
+            const list = numbers[key][1] === 1 ? [value] : value;
+            check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+            fields.push(`${numbers[key][0]}=${list.join(",")}`);
+        } else {
+            check(Object.hasOwn(flags, key) && typeof value === "boolean");
+            fields.push(`${flags[key]}=${value ? 1 : 0}`);
+        }
+    }
+    return fields;
+}
 export async function createVehicleModels(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.vehicle_model_get === "function");
@@ -37006,6 +37015,33 @@ export async function createVehicleModels(source) {
         // The description of a rigid tire class constructed with use_mesh: its "Contact Mesh" names the mesh. With
         // json(name) it feeds tireVisualization, which gives GetVisualizationWidth and the shapes of
         // AddVisualizationAssets and RemoveVisualizationAssets.
+        // The classes that the wrapper `name` of addVehicleModel builds with its options, without an installation:
+        // vehicle, engine and transmission (null without the type), tire, maxTireSpeed (m/s, mrole::GetMaxTireSpeed;
+        // null for the other wrappers) and the options in force, those of the wrapper's constructor where none is
+        // given. The description of a vehicle class whose name ends in "_Shafts" is that class with shaft brakes.
+        // Throws for options that no class of the wrapper serves.
+        vehicleModelParts(name, options = {}) {
+            check(typeof wasm.vehicle_model_parts === "function");
+            writeText(wasm, wrapperFields(name, options).join("\0"));
+            const n = wasm.vehicle_model_parts();
+            check(n > 0);
+            const [vehicle, engine, transmission, tire, speed, text] = pathString(wasm, n).split("\0");
+            const v = text.split(",").map(Number);
+            const chosen = (key, code) => WRAPPER_CHOICES[key][1][code];
+            return {
+                vehicle, engine: engine || null, transmission: transmission || null, tire,
+                maxTireSpeed: speed === "" ? null : Number(speed),
+                options: {
+                    contactMethod: chosen("contactMethod", v[0]), chassisFixed: v[1] === 1,
+                    chassisCollision: chosen("chassisCollision", v[2]), brake: chosen("brake", v[3]),
+                    drive: chosen("drive", v[4]), steering: chosen("steering", v[5]), engine: chosen("engine", v[6]),
+                    transmission: chosen("transmission", v[7]), tire: chosen("tire", v[8]),
+                    operation: chosen("operation", v[9]), tireStepSize: v[10], position: v.slice(11, 14),
+                    rotation: v.slice(14, 18), speed: v[18], wheelSpeeds: v.slice(19, 23), brakeLocking: v[23] === 1,
+                    aerodynamicDrag: v[24] === 1,
+                },
+            };
+        },
         meshTireJson(name) {
             check(typeof wasm.vehicle_model_mesh_tire === "function");
             check(typeof name === "string" && name.length > 0 && name.length <= 1024);

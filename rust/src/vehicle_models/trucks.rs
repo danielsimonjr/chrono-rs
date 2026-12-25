@@ -277,18 +277,27 @@ pub fn shock_query(axles: &[&Axle], world: &System, axle: usize, side: usize) ->
 const fn truck_vehicles(
     class: &'static str,
 ) -> [((DriveKind, BrakeType, SteeringKind), &'static str); 8] {
+    truck_vehicles_by_brake(class, class)
+}
+
+/// [truck_vehicles] of a wrapper whose vehicle class builds the brakes that `SetBrakeType` asks for: `simple` and
+/// `shafts` are the descriptions of the class with each kind of brake.
+const fn truck_vehicles_by_brake(
+    simple: &'static str,
+    shafts: &'static str,
+) -> [((DriveKind, BrakeType, SteeringKind), &'static str); 8] {
     use BrakeType::{Shafts, Simple};
     use SteeringKind::{PitmanArm, PitmanArmShafts, RackPinion, RotaryArm};
     let d = DriveKind::Awd;
     [
-        ((d, Simple, PitmanArm), class),
-        ((d, Simple, PitmanArmShafts), class),
-        ((d, Simple, RackPinion), class),
-        ((d, Simple, RotaryArm), class),
-        ((d, Shafts, PitmanArm), class),
-        ((d, Shafts, PitmanArmShafts), class),
-        ((d, Shafts, RackPinion), class),
-        ((d, Shafts, RotaryArm), class),
+        ((d, Simple, PitmanArm), simple),
+        ((d, Simple, PitmanArmShafts), simple),
+        ((d, Simple, RackPinion), simple),
+        ((d, Simple, RotaryArm), simple),
+        ((d, Shafts, PitmanArm), shafts),
+        ((d, Shafts, PitmanArmShafts), shafts),
+        ((d, Shafts, RackPinion), shafts),
+        ((d, Shafts, RotaryArm), shafts),
     ]
 }
 
@@ -296,6 +305,102 @@ const DURO_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
     truck_vehicles("Duro_Vehicle");
 const U401_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
     truck_vehicles("U401_Vehicle");
+
+const LMTV_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
+    truck_vehicles_by_brake("LMTV_Vehicle", "LMTV_Vehicle_Shafts");
+const UAZBUS_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
+    truck_vehicles_by_brake("UAZBUS_Vehicle", "UAZBUS_Vehicle_Shafts");
+const UAZBUS_SAE_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
+    truck_vehicles("UAZBUS_SAEVehicle");
+/// `mrole_VehicleFull` builds its two rack-pinions whatever `SetSteeringType` and `SetRigidSteeringColumn` say
+/// (mrole_VehicleFull.cpp:79-81).
+const MROLE_FULL_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
+    truck_vehicles_by_brake("mrole_VehicleFull", "mrole_VehicleFull_Shafts");
+
+const UAZBUS_ENGINES: &[(EngineKind, &str)] = &[(EngineKind::SimpleMap, "UAZBUS_EngineSimpleMap")];
+const UAZBUS_TRANSMISSIONS: &[(TransmissionKind, &str)] = &[(
+    TransmissionKind::AutomaticSimpleMap,
+    "UAZBUS_AutomaticTransmissionSimpleMap",
+)];
+/// Every wheel takes the front TMeasy tire (UAZBUS.cpp, UAZBUS_SAE.cpp), also for a type that they do not handle.
+const UAZBUS_TIRES: &[(TireKind, &str)] = &[
+    (TireKind::Rigid, "UAZBUS_RigidTire"),
+    (TireKind::RigidMesh, "UAZBUS_RigidTire"),
+    (TireKind::TMeasy, "UAZBUS_TMeasyTireFront"),
+    (TireKind::Pac02, "UAZBUS_Pac02Tire"),
+    (TireKind::Fiala, "UAZBUS_TMeasyTireFront"),
+    (TireKind::TMsimple, "UAZBUS_TMeasyTireFront"),
+    (TireKind::Pac89, "UAZBUS_TMeasyTireFront"),
+    (TireKind::Ancf, "UAZBUS_TMeasyTireFront"),
+    (TireKind::Ancf4Lumped, "UAZBUS_TMeasyTireFront"),
+    (TireKind::Reissner, "UAZBUS_TMeasyTireFront"),
+];
+const MROLE_ENGINES: &[(EngineKind, &str)] = &[
+    (EngineKind::Shafts, "mrole_EngineShafts"),
+    (EngineKind::SimpleMap, "mrole_EngineSimpleMap"),
+    (EngineKind::Simple, "mrole_EngineSimple"),
+];
+const MROLE_TRANSMISSIONS: &[(TransmissionKind, &str)] = &[
+    (
+        TransmissionKind::AutomaticShafts,
+        "mrole_AutomaticTransmissionShafts",
+    ),
+    (
+        TransmissionKind::AutomaticSimpleMap,
+        "mrole_AutomaticTransmissionSimpleMap",
+    ),
+];
+/// The TMeasy class follows the operation mode, see [TireOperation::tire_class].
+const MROLE_TIRES: &[(TireKind, &str)] = &[
+    (TireKind::Rigid, "mrole_RigidTire"),
+    (TireKind::RigidMesh, "mrole_RigidTire"),
+    (TireKind::TMeasy, "mrole_TMeasyTire"),
+];
+
+/// The transmission that a wrapper builds with its simple engine whatever `SetTransmissionType` says
+/// (LMTV.cpp:109-112); None for an engine class that leaves the choice open.
+pub fn own_transmission(engine: &str) -> Option<&'static str> {
+    (engine == "FMTV_EngineSimple").then_some("FMTV_AutomaticTransmissionSimple")
+}
+
+/// The central tire inflation mode of `mrole::mrole` (`CTIS`): `SelectRoadOperation`, `SelectOffroadSoilOperation`
+/// and `SelectOffroadSandOperation`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TireOperation {
+    #[default]
+    Road,
+    Soil,
+    Sand,
+}
+
+impl TireOperation {
+    /// The tire class that the wrapper builds in this mode in place of `class`: `mrole_TMeasyTire` has one class
+    /// for each mode, every other tire class is the same in all of them.
+    pub fn tire_class(self, class: &'static str) -> &'static str {
+        match (class, self) {
+            ("mrole_TMeasyTire", Self::Soil) => "mrole_TMeasyTireSoil",
+            ("mrole_TMeasyTire", Self::Sand) => "mrole_TMeasyTireSand",
+            _ => class,
+        }
+    }
+
+    /// `mrole::GetMaxTireSpeed` in m/s: 110, 70 and 30 km/h.
+    pub fn max_tire_speed(self) -> f64 {
+        match self {
+            Self::Road => 110. / 3.6,
+            Self::Soil => 70. / 3.6,
+            Self::Sand => 30. / 3.6,
+        }
+    }
+}
+
+/// The defaults of the `fmtv::LMTV` and `mrole::mrole` constructors (LMTV.cpp, mrole.cpp): those of
+/// [TRUCK_DEFAULTS] with the shaft engine and the shaft automatic transmission.
+const SHAFT_DEFAULTS: ModelOptions = ModelOptions {
+    engine: EngineKind::Shafts,
+    transmission: TransmissionKind::AutomaticShafts,
+    ..TRUCK_DEFAULTS
+};
 
 /// The defaults of the `duro::Duro` and `unimog::U401` constructors
 /// (Duro.cpp, U401.cpp): NSC, simple-map engine and automatic simple-map
@@ -321,19 +426,25 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
     init_wheel_ang_vel: [0.; 4],
     aerodynamic_drag: None,
     brake_locking: false,
+    operation: TireOperation::Road,
 };
 
-/// The truck wrappers of [super::wrapper], data of [super::wrapper::VehicleModel]:
-/// `duro::Duro` and `unimog::U401`. Each lists the classes that its
-/// `Initialize` builds as compiled. Duro builds only the shaft engine and the
-/// shaft automatic transmission (the simple-map and simple cases are commented
-/// out in Duro.cpp), so its default simple-map choice leaves the vehicle
-/// without powertrain; U401 builds only the simple-map pair (U401.cpp). A tire
-/// type that a wrapper does not handle falls through to its TMsimple tire.
-/// [super::wrapper::VehicleModel::initialize] refuses both vehicles for now:
-/// their vehicle classes have shaft brakes and De Dion or push-pipe axles,
-/// which [crate::wheeled::WheeledVehicle] does not build.
-pub const WRAPPERS: [ModelClasses; 2] = [
+/// The truck wrappers of [super::wrapper], data of [super::wrapper::VehicleModel]: `duro::Duro`, `unimog::U401`,
+/// `uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`, `mrole::mrole_Full` and `mrole::mrole_Reduced`. Each lists the
+/// classes that its `Initialize` builds as compiled. Duro builds only the shaft engine and the shaft automatic
+/// transmission (the simple-map and simple cases are commented out in Duro.cpp), so its default simple-map choice
+/// leaves the vehicle without powertrain; U401 and the UAZBUS build only the simple-map pair. A tire type that Duro
+/// or U401 does not handle falls through to the TMsimple tire, one that the UAZBUS does not handle to its TMeasy
+/// tire; LMTV and mrole leave the wheels without tires, which their `Initialize` then calls: such a type is refused.
+///
+/// The compiled `mrole_Reduced::Initialize` crashes: `mrole::Initialize` puts tires on the axles 2 and 3 of every
+/// vehicle (mrole.cpp:158, 202, 228, 254) and `mrole_VehicleReduced` has two. The port puts them on those two.
+/// [super::wrapper::VehicleModel::initialize] builds `mrole_Reduced`. It refuses the others for now:
+/// [crate::wheeled::WheeledVehicle] has neither shaft brakes (Duro, U401, UAZBUS_SAE, the default of UAZBUS), the
+/// torsion chassis of the LMTV nor the four axles of `mrole_VehicleFull`, and the wrapper has no simple-map
+/// powertrain. `mrole` has a class for each `SetDriveType`; the descriptions hold the default 4WD, and
+/// `mrole_VehicleReduced` with simple brakes.
+pub const WRAPPERS: [ModelClasses; 7] = [
     ModelClasses {
         name: "Duro",
         vehicles: &DURO_VEHICLES,
@@ -377,5 +488,71 @@ pub const WRAPPERS: [ModelClasses; 2] = [
             (TireKind::Reissner, "U401_TMsimpleTire"),
         ],
         defaults: TRUCK_DEFAULTS,
+    },
+    ModelClasses {
+        name: "UAZBUS",
+        vehicles: &UAZBUS_VEHICLES,
+        engines: UAZBUS_ENGINES,
+        transmissions: UAZBUS_TRANSMISSIONS,
+        tires: UAZBUS_TIRES,
+        defaults: ModelOptions {
+            brake: BrakeType::Shafts,
+            ..TRUCK_DEFAULTS
+        },
+    },
+    ModelClasses {
+        name: "UAZBUS_SAE",
+        vehicles: &UAZBUS_SAE_VEHICLES,
+        engines: UAZBUS_ENGINES,
+        transmissions: UAZBUS_TRANSMISSIONS,
+        tires: UAZBUS_TIRES,
+        defaults: ModelOptions {
+            brake: BrakeType::Shafts,
+            ..TRUCK_DEFAULTS
+        },
+    },
+    ModelClasses {
+        name: "LMTV",
+        vehicles: &LMTV_VEHICLES,
+        engines: &[
+            (EngineKind::Shafts, "FMTV_EngineShafts"),
+            (EngineKind::SimpleMap, "FMTV_EngineSimpleMap"),
+            (EngineKind::Simple, "FMTV_EngineSimple"),
+        ],
+        transmissions: &[
+            (
+                TransmissionKind::AutomaticShafts,
+                "FMTV_AutomaticTransmissionShafts",
+            ),
+            (
+                TransmissionKind::AutomaticSimpleMap,
+                "FMTV_AutomaticTransmissionSimpleMap",
+            ),
+        ],
+        tires: &[
+            (TireKind::Rigid, "FMTV_RigidTire"),
+            (TireKind::RigidMesh, "FMTV_RigidTire"),
+            (TireKind::TMeasy, "FMTV_TMeasyTire"),
+        ],
+        defaults: SHAFT_DEFAULTS,
+    },
+    ModelClasses {
+        name: "mrole_Full",
+        vehicles: &MROLE_FULL_VEHICLES,
+        engines: MROLE_ENGINES,
+        transmissions: MROLE_TRANSMISSIONS,
+        tires: MROLE_TIRES,
+        defaults: SHAFT_DEFAULTS,
+    },
+    ModelClasses {
+        name: "mrole_Reduced",
+        vehicles: &[(
+            (DriveKind::Awd, BrakeType::Simple, SteeringKind::PitmanArm),
+            "mrole_VehicleReduced",
+        )],
+        engines: MROLE_ENGINES,
+        transmissions: MROLE_TRANSMISSIONS,
+        tires: MROLE_TIRES,
+        defaults: SHAFT_DEFAULTS,
     },
 ];

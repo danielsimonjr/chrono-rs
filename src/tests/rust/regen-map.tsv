@@ -690,6 +690,10 @@ models-tires.csv	models-tires		tires.csv
 models-feda-tire-pressure.csv	models-feda-tire		pressure.csv
 models-feda-tire.csv	models-feda-tire		sweep.csv
 models-wrapper.csv	models-wrapper		run.csv
+models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv
+models-truck-wrappers-defaults.csv	models-truck-wrappers		defaults.csv
+models-truck-wrappers-run.csv	models-truck-wrappers		run.csv
+models-truck-wrappers-states.csv	models-truck-wrappers		states.csv
 models-wishbones-bodies.csv	models-wishbones		wishbones-bodies.csv
 models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv
