@@ -311,6 +311,24 @@ const elastic = s => e => {
     assert.throws(() => c.computeCK([], r1, 0), RangeError);
     assert.throws(() => c.computeCK(Array.from({length: 3073}, () => [1]), r1, 1), RangeError);
     assert.deepEqual(c.computeCK(k, r1, 0).flat(), Array(35).fill(0));
+    // The raw export refuses more than 2^18 entries of K or 1024 rotations
+    // before it copies the input, so one call stays far below 96 MiB.
+    const raw = (await WebAssembly.instantiate(module)).exports;
+    const call = (rows, cols, count) => {
+        const n = rows * cols + 9 * count;
+        const offset = raw.mesh_values(n) >>> 0;
+        const view = new Float64Array(raw.memory.buffer, offset, n);
+        view.fill(0.5);
+        for (let b = 0; b < count; ++b) view.set([1, 0, 0, 0, 1, 0, 0, 0, 1], rows * cols + 9 * b);
+        return raw.fea_corotation(count > 1 ? 2 : 0, rows, cols, 1, count);
+    };
+    assert.equal(call(512, 512, 1), 512 * 512);
+    assert.equal(call(3, 3, 1024), 9);
+    assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
+    assert.equal(call(513, 512, 1), 0);
+    assert.equal(call(3, 3, 1025), 0);
+    assert.equal(call(2800, 2800, 1), 0);
+    assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
 }
 {
     // ChElementTetrahedron::GetTetrahedronNode and ChElementCorotational::UpdateRotation.

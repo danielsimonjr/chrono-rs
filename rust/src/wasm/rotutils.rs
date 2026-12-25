@@ -91,8 +91,9 @@ pub extern "C" fn rotutils_series() -> usize {
 /// `ChMatrixCorotation`. Input in the shared buffer: K (`rows` x `cols`, row
 /// major), then `count` rotations of 9 values (row major). Mode 0 is
 /// `ComputeCK` and 1 `ComputeKCt` with one shared rotation (`count` 1); 2
-/// and 3 are the overloads with one rotation per block. Output: the result,
-/// row major; 0 for invalid input.
+/// and 3 are the overloads with one rotation per block. At most
+/// `MAX_ENTRIES` entries of K and `MAX_SIZE / 3` rotations. Output: the
+/// result, row major; 0 for invalid input.
 #[no_mangle]
 pub extern "C" fn fea_corotation(
     mode: u32,
@@ -104,7 +105,10 @@ pub extern "C" fn fea_corotation(
     DATA.with_borrow_mut(|data| {
         let result = (|| {
             let n = rows.checked_mul(cols)?;
-            if data.len() != n.checked_add(count.checked_mul(9)?)? {
+            if n > corotation::MAX_ENTRIES
+                || count > corotation::MAX_SIZE / 3
+                || data.len() != n.checked_add(count.checked_mul(9)?)?
+            {
                 return None;
             }
             let k = DenseMatrix::new(rows, cols, data[..n].to_vec(), StorageOrder::RowMajor)?;

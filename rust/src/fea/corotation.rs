@@ -10,8 +10,12 @@ use crate::matrix::{DenseMatrix, StorageOrder};
 /// A 3 x 3 rotation (any finite matrix is accepted).
 pub type Block = [[f64; 3]; 3];
 
-/// The largest number of rows or columns of K.
+/// The largest number of rows or columns of K, and three times the
+/// largest number of rotations of one list.
 pub const MAX_SIZE: usize = 3 * 1024;
+/// The largest number of entries of K: that of a [`DenseMatrix`] (2 MiB of
+/// values).
+pub const MAX_ENTRIES: usize = crate::matrix::MAX_ELEMENTS;
 
 fn finite(blocks: &[Block]) -> bool {
     blocks.iter().flatten().flatten().all(|x| x.is_finite())
@@ -27,6 +31,7 @@ fn checked(
 ) -> Option<()> {
     let ok = k.rows() <= MAX_SIZE
         && k.columns() <= MAX_SIZE
+        && rotations.len() <= MAX_SIZE / 3
         && blocks.checked_mul(3)? <= size
         && (!listed || blocks <= rotations.len())
         && finite(rotations);

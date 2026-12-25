@@ -783,6 +783,25 @@ mod matrix_corotation {
         assert!((0..5).all(|i| table[6][1 + 7 * i + 6] == 0.));
     }
 
+    // One call holds K, its copy and the result: at most 2^18 entries each
+    // (2 MiB), the limit of createMatrixCorotation.
+    #[test]
+    fn corotation_bounds_the_matrix_size() {
+        use chrono_rs::fea::corotation::MAX_ENTRIES;
+        let r = block(&[1., 0., 0., 0., 1., 0., 0., 0., 1.]);
+        assert_eq!(MAX_ENTRIES, 1 << 18);
+        let largest = dense(512, 512, &vec![0.5; MAX_ENTRIES]);
+        assert_eq!(compute_ck(&largest, &r, 1).unwrap().values()[0], 0.5);
+        assert!(compute_kct_blocks(&largest, &[r; 2], 2).is_some());
+        assert_eq!(MAX_ENTRIES, chrono_rs::matrix::MAX_ELEMENTS);
+        let above = DenseMatrix::new(513, 512, vec![0.5; 513 * 512], StorageOrder::RowMajor);
+        assert!(above.is_none());
+        // More rotations than MAX_SIZE / 3 blocks can use.
+        let k = dense(3, 3, &[1.; 9]);
+        assert!(compute_ck_blocks(&k, &vec![r; 1024], 1).is_some());
+        assert!(compute_ck_blocks(&k, &vec![r; 1025], 1).is_none());
+    }
+
     #[test]
     fn corotation_rejects_bad_blocks() {
         let k = dense(7, 5, &[1.; 35]);
