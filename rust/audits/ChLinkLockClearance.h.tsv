@@ -3,25 +3,25 @@ ChLinkLockClearance()	38	rust/src/joints/marker.rs Joint::clearance	world.addCle
 ChLinkLockClearance(const ChLinkLockClearance& other)	39	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
 ~ChLinkLockClearance()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone() const	43	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
-UpdateTime(double time)	46	rust/src/joints/marker.rs append	world.step	rust/tests/joint_clearance.rs (not named) — Marker 2 turns to the pin at every step. A centered start works in every direction.
-UpdateForces(double time)	49	missing	missing	missing — C++ adds friction only on an active X row, and the constructor turns that row off. The function has no effect on the motion.
+UpdateTime(double time)	46	rust/src/joints/lock/clearance.rs LinkLockClearance::update	createLinkLockClearance update	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Marker 2 turns to the pin at every update.
+UpdateForces(double time)	49	rust/src/joints/lock/clearance.rs LinkLockClearance::update	createLinkLockClearance update	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Friction at the wall; the compiled class gives it only with a locked X row, along the sliding (set_compiled_quirks).
 GetClearance() const	52	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Clearance clearance)	linkParameters().clearance	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Difference of the radii, m.
 SetClearance(double mset)	53	rust/src/joints/marker.rs Joint::clearance	world.addClearance	rust/tests/joint_clearance.rs — Clearances of 0.05 and 0.1 m. C++ defaults to 0.1 m.
-GetFriction() const	54	missing	missing	missing — No C++ code path applies the coefficient.
-SetFriction(double mset)	55	missing	missing	missing — No C++ code path applies the coefficient. The generator measures a change of zero.
-GetRestitution() const	56	missing	missing	missing — No C++ code path applies the coefficient.
-SetRestitution(double mset)	57	missing	missing	missing — No C++ code path applies the coefficient. The generator measures a change of zero.
-GetDiameter() const	58	missing	missing	missing — Used by the C++ contact point only.
-SetDiameter(double mset)	59	missing	missing	missing — Used by the C++ contact point only.
-GetEccentricity() const	61	missing	missing	missing — Derive the distance from the body poses.
-GetAxisAngularLocation() const	62	missing	missing	missing — Derive the angle from the body poses.
-GetRotationAngle() const	63	missing	missing	missing — Derive the angle from the body poses.
-GetContactPosAbs() const	64	missing	missing	missing — Derive the point from the body poses.
-GetContactNormalAbs() const	65	missing	missing	missing — Derive the normal from the body poses.
+GetFriction() const	54	rust/src/joints/lock/clearance.rs LinkLockClearance::friction	createLinkLockClearance getFriction	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — As set.
+SetFriction(double mset)	55	rust/src/joints/lock/clearance.rs LinkLockClearance::set_friction	createLinkLockClearance setFriction	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — 0.3 times 50 N at the wall.
+GetRestitution() const	56	rust/src/joints/lock/clearance.rs LinkLockClearance::restitution	createLinkLockClearance getRestitution	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — As set.
+SetRestitution(double mset)	57	rust/src/joints/lock/clearance.rs LinkLockClearance::set_restitution	createLinkLockClearance setRestitution	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Written, as compiled, to the spring coefficient of the limit.
+GetDiameter() const	58	rust/src/joints/lock/clearance.rs LinkLockClearance::diameter	createLinkLockClearance getDiameter	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — As set.
+SetDiameter(double mset)	59	rust/src/joints/lock/clearance.rs LinkLockClearance::set_diameter	createLinkLockClearance setDiameter	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Moves the contact point.
+GetEccentricity() const	61	rust/src/joints/lock/clearance.rs LinkLockClearance::eccentricity	createLinkLockClearance getEccentricity	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Every update.
+GetAxisAngularLocation() const	62	rust/src/joints/lock/clearance.rs LinkLockClearance::axis_angular_location	createLinkLockClearance getAxisAngularLocation	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Every update.
+GetRotationAngle() const	63	rust/src/joints/lock/clearance.rs LinkLockClearance::rotation_angle	createLinkLockClearance getRotationAngle	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Every update.
+GetContactPosAbs() const	64	rust/src/joints/lock/clearance.rs LinkLockClearance::contact_pos_abs	createLinkLockClearance getContactPosAbs	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — World axes, every update.
+GetContactNormalAbs() const	65	rust/src/joints/lock/clearance.rs LinkLockClearance::contact_normal_abs	createLinkLockClearance getContactNormalAbs	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — World axes, every update.
 GetContactForceAbs() const	66	rust/src/physics.rs System::link_reaction	world.linkReactions	rust/tests/joint_clearance.rs — World force on both bodies, checked against the momentum balance.
 GetContactForceNormal() const	67	rust/src/physics.rs System::link_reaction	world.linkMultipliers	rust/tests/joint_clearance.rs — Third multiplier: the normal force of the wall.
-GetContactForceTangential() const	68	missing	missing	missing — Always zero in C++, because friction never acts.
-GetContactSpeedTangential() const	69	missing	missing	missing — Always zero in C++, because friction never acts.
+GetContactForceTangential() const	68	rust/src/joints/lock/clearance.rs LinkLockClearance::contact_force_tangential	createLinkLockClearance getContactForceTangential	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — 15 N against the sliding; compiled with a locked X row.
+GetContactSpeedTangential() const	69	rust/src/joints/lock/clearance.rs LinkLockClearance::contact_speed_tangential	createLinkLockClearance getContactSpeedTangential	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — 2 m/s; compiled with a locked X row.
 SupportsCheckpoint() const	72	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — C++ returns false. Rust restarts bit for bit, because marker 2 follows the pin from the body poses.
 ArchiveOut(ChArchiveOut& archive_out)	75	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.
 ArchiveIn(ChArchiveIn& archive_in)	78	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.

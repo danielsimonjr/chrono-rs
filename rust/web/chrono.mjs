@@ -27980,6 +27980,11 @@ export async function createLinkLock(source, { type = "lock", motion = false } =
     check(kind >= 0 && typeof motion === "boolean");
     const wasm = await instantiate(source);
     check(wasm.link_lock_create(kind, motion));
+    return lockObject(wasm);
+}
+
+// The object of createLinkLock on the lock joint of `wasm`; the lock joints with a law extend it.
+function lockObject(wasm) {
     const pick = (list, name) => { const i = list.indexOf(name); check(i >= 0); return i; };
     const coords = (v, i) => ({ pos: Array.from(v.slice(i, i + 3)), rot: Array.from(v.slice(i + 3, i + 7)) });
     return {
@@ -28102,6 +28107,172 @@ export async function createLinkLock(source, { type = "lock", motion = false } =
             };
         },
     };
+}
+
+// The lock joints with a law: the object of createLinkLock with the methods `extra(tools)`. `update(time, { visualAssets })`
+// is Update(time, flags): a system sets the flag VISUAL_ASSETS at the end of a step.
+async function lawObject(source, law, extra, options, setters) {
+    check(options && typeof options === "object" && Object.keys(options).every(k => Object.hasOwn(setters, k)));
+    const wasm = await instantiate(source);
+    check(wasm.link_law_create(law));
+    const read = () => Array.from(geometryResult(wasm, wasm.link_law_state()));
+    const frameAt = at => { const v = read(); return { position: v.slice(at, at + 3), rotation: v.slice(at + 3, at + 7) }; };
+    const tools = {
+        wasm, read, frameAt,
+        number: (field, value) => { check(Number.isFinite(value)); check(wasm.link_law_set(field, value)); },
+        flag: (field, value) => { check(typeof value === "boolean"); check(wasm.link_law_set(field, Number(value))); },
+        // Get or set a shaft of a pulley or a gear, whose frames in the body and in world axes start at `at`.
+        shafts: at => ({
+            setFrameShaft1(frame) { writeVectors(wasm, wasm.mesh_values, lockFrame(frame)); check(wasm.link_law_shaft(0)); },
+            setFrameShaft2(frame) { writeVectors(wasm, wasm.mesh_values, lockFrame(frame)); check(wasm.link_law_shaft(1)); },
+            getFrameShaft1: () => frameAt(at),
+            getFrameShaft2: () => frameAt(at + 7),
+            getPosShaft1: () => frameAt(at + 14).position,
+            getPosShaft2: () => frameAt(at + 21).position,
+            getDirShaft1: () => rotationZ(frameAt(at + 14).rotation),
+            getDirShaft2: () => rotationZ(frameAt(at + 21).rotation),
+            // SaveInternalState and LoadInternalState: the values of the C++ checkpoint in its order.
+            saveInternalState: () => Array.from(geometryResult(wasm, wasm.link_law_internal_state())),
+            loadInternalState(values) {
+                check(Array.isArray(values) && values.length <= 64);
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.link_law_load_internal_state(values.length));
+            },
+        }),
+    };
+    const link = Object.assign(lockObject(wasm), {
+        update(time, { visualAssets = true } = {}) {
+            check(Number.isFinite(time) && typeof visualAssets === "boolean" && wasm.link_law_update(time, visualAssets));
+        },
+    }, extra(tools));
+    for (const [name, value] of Object.entries(options)) if (value !== undefined) link[setters[name]](value);
+    return link;
+}
+// The Z axis of a unit quaternion.
+const rotationZ = ([w, x, y, z]) => [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+
+// ChLinkLockPulley: two pulleys with an open belt, whose length the joint holds. With setCompiledQuirks(true) the
+// imposed length is lost, as in the compiled class. Options: radius1, radius2 (m), phase (rad), enforcePhase.
+export async function createLinkLockPulley(source, options = {}) {
+    return lawObject(source, 0, ({ read, number, flag, shafts }) => ({
+        setRadius1(radius) { number(0, radius); },
+        setRadius2(radius) { number(1, radius); },
+        getRadius1: () => read()[0],
+        getRadius2: () => read()[1],
+        getTransmissionRatio: () => read()[2],
+        setPhase(phase) { number(2, phase); },
+        getPhase: () => read()[3],
+        setEnforcePhase(on) { flag(3, on); },
+        getEnforcePhase: () => read()[4] === 1,
+        // The total rotations of the line between the shafts in the axes of each shaft, in rad.
+        getRotation1: () => read()[5],
+        getRotation2: () => read()[6],
+        resetRotations() { number(4, 0); },
+        getShaftsDistance: () => read()[7],
+        // The ends of the upper and the lower belt segment in world axes.
+        getBeltUpPos1: () => read().slice(8, 11),
+        getBeltUpPos2: () => read().slice(11, 14),
+        getBeltBottomPos1: () => read().slice(14, 17),
+        getBeltBottomPos2: () => read().slice(17, 20),
+        ...shafts(20),
+    }), options, { radius1: "setRadius1", radius2: "setRadius2", phase: "setPhase", enforcePhase: "setEnforcePhase" });
+}
+
+// ChLinkLockGear: two gears whose teeth are a constraint, or a spring and damper along the tooth normal. Options: ratio,
+// pressureAngle, pitchAngle, phase (rad), epicyclic, enforcePhase.
+export async function createLinkLockGear(source, options = {}) {
+    return lawObject(source, 1, ({ wasm, read, number, flag, shafts }) => ({
+        // The ratio, or the tooth counts (or radii) of gear 1 and gear 2.
+        setTransmissionRatio(ratio, teeth2) {
+            if (teeth2 === undefined) number(0, ratio);
+            else check(Number.isFinite(ratio) && Number.isFinite(teeth2) && wasm.link_law_teeth_ratio(ratio, teeth2));
+        },
+        getTransmissionRatio: () => read()[0],
+        setPressureAngle(angle) { number(1, angle); },
+        getPressureAngle: () => read()[1],
+        setPitchAngle(angle) { number(2, angle); },
+        getPitchAngle: () => read()[2],
+        setPhase(phase) { number(3, phase); },
+        getPhase: () => read()[3],
+        setPhaseAutomatically() { flag(4, true); },
+        setEpicyclic(on) { flag(5, on); },
+        getEpicyclic: () => read()[5] === 1,
+        setEnforcePhase(on) { flag(6, on); },
+        getEnforcePhase: () => read()[6] === 1,
+        getRotation1: () => read()[7],
+        getRotation2: () => read()[8],
+        resetRotations() { number(7, 0); },
+        getRadius1: () => read()[9],
+        getRadius2: () => read()[10],
+        getContactPoint: () => read().slice(11, 14),
+        setTeethCompliant(on, stiffness = 1e4, damping = 1) {
+            check(typeof on === "boolean" && Number.isFinite(stiffness) && Number.isFinite(damping));
+            check(wasm.link_law_teeth_compliant(on, stiffness, damping));
+        },
+        setTeethRigid() { number(8, 0); },
+        isTeethCompliant: () => read()[14] === 1,
+        setTeethStiffness(stiffness) { number(9, stiffness); },
+        setTeethStiffnessTangential(stiffness) { number(10, stiffness); },
+        getTeethStiffness: () => read()[15],
+        setTeethDamping(damping) { number(11, damping); },
+        getTeethDamping: () => read()[16],
+        getContactForce: () => read()[17],
+        // LoadKRMMatrices: the compliance of the row, zero with rigid teeth.
+        loadKRM(kfactor, rfactor) {
+            check(Number.isFinite(kfactor) && Number.isFinite(rfactor));
+            const compliance = wasm.link_law_krm(kfactor, rfactor);
+            check(Number.isFinite(compliance));
+            return compliance;
+        },
+        ...shafts(18),
+    }), options, { ratio: "setTransmissionRatio", pressureAngle: "setPressureAngle", pitchAngle: "setPitchAngle",
+        phase: "setPhase", epicyclic: "setEpicyclic", enforcePhase: "setEnforcePhase" });
+}
+
+// ChLinkLockClearance: a pin of body 1 in a hole of body 2. Friction acts on the wall contact; with
+// setCompiledQuirks(true) only while the X row of the mask is locked, as compiled. Options: clearance, friction, restitution, diameter.
+export async function createLinkLockClearance(source, options = {}) {
+    return lawObject(source, 2, ({ read, number }) => ({
+        setClearance(value) { number(0, value); },
+        getClearance: () => read()[0],
+        setFriction(value) { number(1, value); },
+        getFriction: () => read()[1],
+        setRestitution(value) { number(2, value); },
+        getRestitution: () => read()[2],
+        setDiameter(value) { number(3, value); },
+        getDiameter: () => read()[3],
+        getEccentricity: () => read()[4],
+        getAxisAngularLocation: () => read()[5],
+        getRotationAngle: () => read()[6],
+        getContactPosAbs: () => read().slice(7, 10),
+        getContactNormalAbs: () => read().slice(10, 13),
+        getContactForceAbs: () => read().slice(13, 16),
+        getContactForceNormal: () => read()[16],
+        getContactForceTangential: () => read()[17],
+        getContactSpeedTangential: () => read()[18],
+        // C++ gives false, because its checkpoint does not hold marker 2; `checkpoint` holds it.
+        supportsCheckpoint: () => true,
+    }), options, { clearance: "setClearance", friction: "setFriction", restitution: "setRestitution",
+        diameter: "setDiameter" });
+}
+
+// ChLinkLockBrake: a dry friction torque about Z of marker 2 (mode "rotation") or force along X ("translateX"). With a
+// sticking coefficient above one the brake holds at zero speed until the reaction exceeds the coefficient times the
+// torque; with setCompiledQuirks(true) it never holds, as compiled. Options: torque, stickingCoeff, mode.
+export async function createLinkLockBrake(source, options = {}) {
+    const MODES = ["rotation", "translateX"];
+    return lawObject(source, 3, ({ read, number }) => ({
+        setBrakeTorque(torque) { number(0, torque); },
+        getBrakeTorque: () => read()[0],
+        setStickingCoeff(ratio) { number(1, ratio); },
+        getStickingCoeff: () => read()[1],
+        setBrakeMode(mode) { check(MODES.includes(mode)); number(2, MODES.indexOf(mode)); },
+        getBrakeMode: () => MODES[read()[2]],
+        // 0 when the last torque was along Z (or X), 1 against it; whether the direction changed; whether the brake holds.
+        getLastDirection: () => read()[3],
+        mustStick: () => read()[4] === 1,
+        isStuck: () => read()[5] === 1,
+    }), options, { torque: "setBrakeTorque", stickingCoeff: "setStickingCoeff", mode: "setBrakeMode" });
 }
 
 // ChPathSteeringControllerPID on a Chrono 3-column or 9-column Bezier path.

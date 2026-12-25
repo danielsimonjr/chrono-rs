@@ -1526,8 +1526,9 @@ pub use bushing::{BushingType, LinkBushing};
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use lock::{
-    LinkLock, LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState,
-    LockType, RotRepresentation,
+    BrakeMode, LinkLock, LinkLockBrake, LinkLockClearance, LinkLockGear, LinkLockPulley,
+    LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState, LockType,
+    RotRepresentation,
 };
 pub use marker::{LineSegment, LinkParameters, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;

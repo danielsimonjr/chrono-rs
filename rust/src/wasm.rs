@@ -536,6 +536,7 @@ mod kirchhoff;
 mod line_path;
 mod linear;
 mod link_lock;
+mod link_lock_law;
 mod link_rsda;
 mod link_tsda;
 mod links;

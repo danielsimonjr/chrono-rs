@@ -24,6 +24,15 @@ use crate::{
     },
 };
 
+mod brake;
+mod clearance;
+mod gear;
+mod pulley;
+pub use brake::{BrakeMode, LinkLockBrake};
+pub use clearance::LinkLockClearance;
+pub use gear::LinkLockGear;
+pub use pulley::LinkLockPulley;
+
 /// `ChLinkLock::Type`, in the order of the C++ enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockType {
@@ -1083,14 +1092,26 @@ impl LinkLock {
         body1: &LockBodyState,
         body2: &LockBodyState,
     ) -> Option<()> {
+        self.update_with(body1, body2, |l| l.update_time(time), Self::update_forces)
+    }
+
+    /// The update of a subclass that overrides `UpdateTime` (`before`: the time, the markers and the imposed
+    /// coordinates) or `UpdateForces` (`forces`). None, with the joint unchanged, as [Self::update].
+    fn update_with(
+        &mut self,
+        body1: &LockBodyState,
+        body2: &LockBodyState,
+        before: impl FnOnce(&mut Self) -> Option<()>,
+        forces: impl FnOnce(&mut Self),
+    ) -> Option<()> {
         if !body1.valid() || !body2.valid() {
             return None;
         }
         let mut next = self.clone();
-        next.update_time(time)?;
+        before(&mut next)?;
         let known = next.update_rel_marker_coords(body1, body2);
         next.update_state(body1, body2, known);
-        next.update_forces();
+        forces(&mut next);
         next.state.is_finite().then(|| *self = next)
     }
 
@@ -1389,9 +1410,6 @@ impl LinkLock {
                 5 => torque.y += sign * 0.5 * value,
                 _ => torque.z += sign * 0.5 * value,
             }
-        }
-        if !force.is_finite() || !torque.is_finite() {
-            return false;
         }
         if !force.is_finite() || !torque.is_finite() {
             return false;

@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
-class ChApi ChLinkLockBrake : public ChLinkLock	28	rust/src/drive.rs Drive::brake, rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	addSimpleBrake, stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs (not named) + rust/tests/simple_brake.rs — Brake torque of ChTrackBrakeSimple compared with the C++ in track-brakes.csv; wheel brake self-tested.
-enum class Mode { ROTATION, TRANSLATEX }	30	rust/src/drive.rs Drive::brake (ROTATION only)	addSimpleBrake	rust/tests/simple_brake.rs — ROTATION only; TRANSLATEX missing.
-ChLinkLockBrake()	32	rust/src/drive.rs Drive::brake (starts released, modulation 0)	addSimpleBrake	rust/tests/simple_brake.rs — Zero command after install, as brake_torque 0. A brake row on an existing revolute; the C++ link is a free ChLinkLock.
-ChLinkLockBrake(const ChLinkLockBrake& other)	33	rust/src/drive.rs Drive (Copy)	missing	missing — Value copy; no test.
-~ChLinkLockBrake()	34	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-Clone() const	37	rust/src/drive.rs Drive (Copy)	missing	missing — No virtual clone API.
-UpdateForces(double time)	39	rust/src/brake/simple.rs set_brake_lag, rust/src/drive.rs Drive::append (Brake branch), rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	setBrakeLag, step, stepDriven	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs + rust/tests/track_pair.rs + rust/tests/track_pair.mjs (not named) — Torque opposed to the pre-step relative spin, applied as an equal-bound impulse row. The compiled torque is the one of the Update that ends the previous step (ChSystem::DoStepDynamics updates at the start of a step only for an NSC system with contacts, ChSystem.cpp:1660-1670), so a new command acts one step later; set_brake_lag (setBrakeLag) gives that lag, which the restarts of wheeled-sync match at the step after braking starts (1.2e-4 rad/s instead of 0.19 rad/s); off by default, the command then acts in the step after it. The positive torque at exactly zero spin is self-tested only.
-SetDisabled(bool mdis)	41	missing	missing	missing — No disable flag.
-GetBrakeTorque() const	43	rust/src/drive.rs Drive::brake_state (capacity)	brakeState	rust/tests/simple_brake.rs — capacity = max_torque * modulation.
-SetBrakeTorque(double mset)	45	rust/src/drive.rs Drive::set_braking, rust/src/brake/simple.rs set_braking	setBraking	rust/tests/simple_brake.rs — Set as a command in [0, 1] times the maximum torque; negative torques refused.
-GetStickingCoeff() const	47	missing	missing	missing — Sticking is never applied in the C++ (must_stick is not read): no numeric effect.
-SetStickingCoeff(double mset)	51	missing	missing	missing — No numeric effect in the C++; the 0.99 lock of ChBrakeSimple is a different feature.
-GetBrakeMode() const	53	missing	missing	missing — ROTATION only.
-SetBrakeMode(Mode mmode)	55	missing	missing	missing — No TRANSLATEX brake force along X.
-ArchiveOut(ChArchiveOut& archive_out)	58	rust/src/drive/checkpoint.rs Drive::write (Brake)	checkpoint	rust/tests/simple_brake.rs (not named) — Binary checkpoint of max torque, modulation and lock flag; no C++ JSON archive.
-ArchiveIn(ChArchiveIn& archive_in)	61	rust/src/drive/checkpoint.rs Drive::read (Brake)	restore	rust/tests/simple_brake.rs (not named) — Replay from a checkpoint matches the original.
+class ChApi ChLinkLockBrake : public ChLinkLock	28	rust/src/joints/lock/brake.rs LinkLockBrake	createLinkLockBrake	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Three cases of 20 updates.
+enum class Mode { ROTATION, TRANSLATEX }	30	rust/src/joints/lock/brake.rs BrakeMode	createLinkLockBrake setBrakeMode	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — ROTATION and TRANSLATEX.
+ChLinkLockBrake()	32	rust/src/joints/lock/brake.rs LinkLockBrake::new	createLinkLockBrake	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — A free joint with zero torque and sticking coefficient 1.1.
+ChLinkLockBrake(const ChLinkLockBrake& other)	33	missing — n/a: copy of a value type; LinkLockBrake derives Clone.	missing — n/a: copy of a value type; LinkLockBrake derives Clone.	missing — n/a: copy of a value type; LinkLockBrake derives Clone.
+~ChLinkLockBrake()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	37	missing — n/a: copy of a value type; LinkLockBrake derives Clone.	missing — n/a: copy of a value type; LinkLockBrake derives Clone.	missing — n/a: copy of a value type; LinkLockBrake derives Clone.
+UpdateForces(double time)	39	rust/src/joints/lock/brake.rs LinkLockBrake::update	createLinkLockBrake update	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Rotation and translation; the compiled class never sticks (set_compiled_quirks).
+SetDisabled(bool mdis)	41	rust/src/joints/lock/brake.rs LinkLockBrake::set_disabled	createLinkLockBrake setDisabled	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Disabled for four updates, then on again.
+GetBrakeTorque() const	43	rust/src/joints/lock/brake.rs LinkLockBrake::brake_torque	createLinkLockBrake getBrakeTorque	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — As set.
+SetBrakeTorque(double mset)	45	rust/src/joints/lock/brake.rs LinkLockBrake::set_brake_torque	createLinkLockBrake setBrakeTorque	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Also a negative torque, as compiled.
+GetStickingCoeff() const	47	rust/src/joints/lock/brake.rs LinkLockBrake::sticking_coeff	createLinkLockBrake getStickingCoeff	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — As set.
+SetStickingCoeff(double mset)	51	rust/src/joints/lock/brake.rs LinkLockBrake::set_sticking_coeff	createLinkLockBrake setStickingCoeff	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Holds up to the coefficient times the torque.
+GetBrakeMode() const	53	rust/src/joints/lock/brake.rs LinkLockBrake::brake_mode	createLinkLockBrake getBrakeMode	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — As set.
+SetBrakeMode(Mode mmode)	55	rust/src/joints/lock/brake.rs LinkLockBrake::set_brake_mode	createLinkLockBrake setBrakeMode	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — Torque about Z or force along X.
+ArchiveOut(ChArchiveOut& archive_out)	58	rust/src/joints/lock/brake.rs LinkLockBrake::write_archive	createLinkLockBrake checkpoint	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — The restored brake goes on with the same bits.
+ArchiveIn(ChArchiveIn& archive_in)	61	rust/src/joints/lock/brake.rs LinkLockBrake::read_archive	createLinkLockBrake restore	rust/tests/link_lock_law.rs + rust/tests/link_lock_law.mjs — A damaged archive is refused.

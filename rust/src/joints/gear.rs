@@ -12,7 +12,8 @@
 //! Bevel gears whose shaft axes point away from the common apex settle after one shift. With both axes pointing toward
 //! the apex the radii come out negative and the shift moves shaft 1 back and forth at every step, as in the C++.
 //!
-//! The compliant teeth (`SetTeethCompliant`) are not ported. C++ body 1 is A and C++ body 2 is B.
+//! A [Joint] has rigid teeth; the compliant teeth (`SetTeethCompliant`) are in
+//! [LinkLockGear](super::lock::LinkLockGear). C++ body 1 is A and C++ body 2 is B.
 use super::{marker::MarkerRule, pair, Joint, MarkerLink};
 use crate::{
     math::{Frame, Quat, Vec3},
@@ -89,11 +90,20 @@ impl GearState {
             && self.reaction.is_finite()
     }
 
-    /// `ChLinkLockGear::Update` with VISUAL_ASSETS at the poses `bodies`: the new marker positions in the axes of A and
-    /// B. Updates the rotations, radii, phase, shaft 1 and the axis of marker 2.
+    /// [Self::place] at the poses `bodies`: the new marker positions in the axes of A and B; updates the axis of
+    /// marker 2 too.
     fn update(&mut self, a: usize, b: usize, bodies: &[Body]) -> Option<(Vec3, Vec3)> {
         let (first, second) = pair(a, b, bodies)?;
-        let (frame_a, frame_b) = (first.frame(), second.frame());
+        let mut next = *self;
+        let [m1, m2] = next.place(first.frame(), second.frame())?;
+        next.axis_b = m2.rotation.rotate(Vec3::X).normalized();
+        *self = next;
+        Some((m1.position, m2.position))
+    }
+
+    /// `ChLinkLockGear::Update` with VISUAL_ASSETS at the body frames `frame_a` and `frame_b`: marker 1 in the axes of
+    /// A and marker 2 in the axes of B. Updates the rotations, radii, phase and shaft 1.
+    pub(super) fn place(&mut self, frame_a: Frame, frame_b: Frame) -> Option<[Frame; 2]> {
         let shaft1 = Frame::new(
             frame_a.transform_point(self.shaft_a.position),
             frame_a.rotation * self.shaft_a.rotation,
@@ -116,25 +126,7 @@ impl GearState {
         {
             return None;
         }
-        // Total rotations about the interaxis, unwrapped against the last ones as the C++ does (its third candidate is
-        // compared with the chosen one, so it never wins; the result is the same for steps below half a turn).
-        let unwrap = |old: f64, md: Vec3| {
-            let periodic = md.y.atan2(md.x);
-            let turns = (old / TAU).floor();
-            let (upper, middle, lower) = (
-                turns * TAU + periodic + TAU,
-                turns * TAU + periodic,
-                turns * TAU + periodic - TAU,
-            );
-            let mut angle = middle;
-            if (upper - old).abs() < (middle - old).abs() {
-                angle = upper;
-            }
-            if (lower - angle).abs() < (middle - angle).abs() {
-                angle = lower;
-            }
-            angle
-        };
+        // Total rotations about the interaxis.
         let a1 = unwrap(
             self.rotations[0],
             shaft1.rotation.conjugate().rotate(-vbdist),
@@ -208,15 +200,14 @@ impl GearState {
         if offset.abs() > 0.0001 {
             self.shaft_a.position += frame_a.rotation.conjugate().rotate(dir1 * offset);
         }
-        let axis_b = frame_b.rotation.conjugate().rotate(axes.rotate(Vec3::X));
-        let result = (
-            frame_a.inverse_transform_point(mark1),
-            frame_b.inverse_transform_point(contact),
-        );
+        let markers = [(frame_a, mark1), (frame_b, contact)].map(|(body, point)| Frame {
+            position: body.inverse_transform_point(point),
+            rotation: (body.rotation.conjugate() * axes).normalized(),
+        });
         let finite = [a1, a2, r1, r2].iter().all(|v| v.is_finite())
-            && axis_b.is_finite()
-            && result.0.is_finite()
-            && result.1.is_finite()
+            && markers
+                .iter()
+                .all(|m| m.position.is_finite() && m.rotation.is_finite())
             && self.shaft_a.position.is_finite()
             && self.spec.phase.is_finite();
         if !finite {
@@ -224,8 +215,20 @@ impl GearState {
         }
         self.rotations = [a1, a2];
         self.radii = [r1, r2];
-        self.axis_b = axis_b.normalized();
-        Some(result)
+        Some(markers)
+    }
+}
+
+/// The total rotation of a shaft about the interaxis at the direction `md` of the interaxis in the shaft axes,
+/// unwrapped against the last one, `old`, as ChLinkLockGear and ChLinkLockPulley do. Their third candidate, one turn
+/// lower, is compared with the chosen one, so it never wins; the result is the same for steps below half a turn.
+pub(super) fn unwrap(old: f64, md: Vec3) -> f64 {
+    let middle = (old / TAU).floor() * TAU + md.y.atan2(md.x);
+    let upper = middle + TAU;
+    if (upper - old).abs() < (middle - old).abs() {
+        upper
+    } else {
+        middle
     }
 }
 

@@ -570,6 +570,7 @@ link-bushing.csv	link-bushing		cpp.csv
 link-force-prismatic.csv	link-force-prismatic		cpp.csv
 link-force.csv	link-force		cpp.csv
 link-lock.csv	link-lock		cpp.csv
+link-lock-law.csv	link-lock-law		cpp.csv
 link-rsda.csv	link-rsda		cpp.csv
 link-tsda.csv	link-tsda		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv

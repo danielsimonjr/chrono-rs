@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4731 | 4206 | 21928 | 82.3% |
-| Rust items | 3815 | 4211 | 22839 | 85.7% |
-| JavaScript items | 4242 | 4235 | 22388 | 84.1% |
-| Tests | 4399 | 4253 | 22213 | 83.5% |
+| Entries | 4677 | 4209 | 21979 | 82.5% |
+| Rust items | 3770 | 4214 | 22881 | 85.9% |
+| JavaScript items | 4195 | 4238 | 22432 | 84.2% |
+| Tests | 4345 | 4256 | 22264 | 83.7% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -1086,6 +1086,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [link-tsda](tests/link-tsda.csv) | 43 × 54/66/73/146/198 | ChLinkTSDA between two moving bodies in 11 cases: the linear law, a force functor and internal states with an ODE, stiff and not, points that coincide, a fixed body and a disabled link: every getter, the generalized force, the state and residual terms, dQ/dx, dQ/dv and LoadKRMMatrices | [Rust](tests/link_tsda.rs) · [Wasm](tests/link_tsda.mjs) | [Generator](../src/tests/rust/link-tsda.sh) |
 | [link-rsda](tests/link-rsda.csv) | 204 × 11/51/67/146 | ChLinkRSDA between two turning bodies in 6 cases of 25 updates through several full turns of both signs: the linear law and a torque functor, stiff and not, one frame, frames on the bodies and in world axes, a fixed body, a disabled link: every getter, the frames, the internal state, the residual, dQ/dx, dQ/dv and LoadKRMMatrices; and three quarter turns whose compiled angle is not a number | [Rust](tests/link_rsda.rs) · [Wasm](tests/link_rsda.mjs) | [Generator](../src/tests/rust/link-rsda.sh) |
 | [link-lock](tests/link-lock.csv) | 466 × 7/17/23/32/34/54 | ChLinkLock::Update of every lock type and of ChLinkLockLock with motion functions and angle sets, force and limit terms of each degree of freedom (each limit below, in both cushions and above), a locked E0 row, a FREE joint with limits, markers at one pose, SetDisabled and ChangeType on two moving bodies, and Lock(true) and Lock(false) of the 13 subclasses: relative coordinates, residuals, Jacobians, Ct, Qc, accumulated loads and the solver terms | [Rust](tests/link_lock.rs) · [Wasm](tests/link_lock.mjs) | [Generator](../src/tests/rust/link-lock.sh) |
+| [link-lock-law](tests/link-lock-law.csv) | 273 × 26/122/135/170/178 | ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake as standalone joints in 13 cases of 20 updates: belts with an enforced phase, the belt length held and lost, a limit; spur, internal and bevel gears with rigid and compliant teeth; a pin with friction and with a locked X row; a brake torque and a brake force, also disabled: every getter, residual, Jacobian, solver term and the values of the C++ checkpoint | [Rust](tests/link_lock_law.rs) · [Wasm](tests/link_lock_law.mjs) | [Generator](../src/tests/rust/link-lock-law.sh) |
 | [link-force-prismatic](tests/link-force-prismatic.csv) | 96 × 31 | ForceZ and LimitZ cushions on a prismatic guide: fixed and moving guide, with and without hard stops | [Rust](tests/link_force_prismatic.rs) · [Wasm](tests/link_force_prismatic.mjs) | [Generator](../src/tests/rust/link-force-prismatic.sh) |
 | [motor-linear](tests/motor-linear.csv) | 96 × 31 | ChLinkMotorLinearForce and ChLinkMotorLinearPosition on a prismatic guide, fixed and moving | [Rust](tests/motor_linear.rs) · [Wasm](tests/motor_linear.mjs) | [Generator](../src/tests/rust/motor-linear.sh) |
 | [joint-revolute-translational](tests/joint-revolute-translational.csv) | 153 × 45 | ChLinkRevoluteTranslational: four multipliers, free and fixed pivot body, recovery clamp, momentum-balance loads | [Rust](tests/joint_revolute_translational.rs) · [Wasm](tests/joint_revolute_translational.mjs) | [Generator](../src/tests/rust/joint-revolute-translational.sh) |
