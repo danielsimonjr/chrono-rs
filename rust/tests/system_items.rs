@@ -1,6 +1,7 @@
 //! Replay of src/tests/rust/system-items.sh: the items of a System as one list (ChAssembly and ChSystem GetLinks, Search,
 //! AddBatch, Remove, ShowHierarchy), its hooks (CustomEndOfStep, CustomCollisionCallback) and its update flag.
 use chrono_rs::{
+    fea::step::Mesh,
     geometry::Contact,
     joints::Joint,
     math::Vec3,
@@ -489,4 +490,29 @@ fn an_end_of_step_callback_can_remove_itself() {
         w.step(DT).unwrap();
     }
     assert_eq!(counts(), (2, 1));
+}
+
+/// Every removal of an item leaves the system out of date, also when an item of the same kind takes its place
+/// (ChAssembly.cpp:146-415 clears `is_updated` in each Add and Remove function).
+#[test]
+fn an_exchanged_item_leaves_the_system_out_of_date() {
+    let mut w = System::new(Vec3::ZERO);
+    let mesh = || NewItem::Mesh(Box::new(Mesh::new_mixed([0.; 3]).unwrap()));
+    for new in
+        [&|| NewItem::Shaft(Shaft::default()), &mesh, &|| ode(0.5)] as [&dyn Fn() -> NewItem; 3]
+    {
+        let old = w.add(new()).unwrap();
+        w.step(DT).unwrap();
+        assert!(w.is_updated());
+        assert!(w.remove(old));
+        assert!(!w.is_updated(), "{old:?} removed");
+        w.add(new()).unwrap();
+        assert!(!w.is_updated(), "{old:?} exchanged");
+        w.step(DT).unwrap();
+        assert!(w.is_updated());
+    }
+    assert_eq!((w.remove_all_shafts(), w.remove_all_meshes()), (1, 1));
+    w.add(NewItem::Shaft(Shaft::default())).unwrap();
+    w.add(mesh()).unwrap();
+    assert!(!w.is_updated());
 }

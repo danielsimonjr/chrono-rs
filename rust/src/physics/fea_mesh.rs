@@ -189,7 +189,11 @@ impl System {
         if items.links.iter().any(|l| l.mesh == id) {
             return false;
         }
-        items.meshes.get_mut(id).and_then(Option::take).is_some()
+        let removed = items.meshes.get_mut(id).and_then(Option::take).is_some();
+        if removed {
+            self.force_update();
+        }
+        removed
     }
 
     /// `ChSystem::RemoveAllMeshes`: remove every mesh with the links to its nodes, which the C++ would keep without
@@ -197,6 +201,7 @@ impl System {
     pub fn remove_all_meshes(&mut self) -> usize {
         let count = self.mesh_count();
         self.meshes = None;
+        self.force_update();
         count
     }
 

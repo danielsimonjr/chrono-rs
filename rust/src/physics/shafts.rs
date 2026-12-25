@@ -342,6 +342,7 @@ impl System {
         s.fixed = true;
         s.speed = 0.;
         s.torque = 0.;
+        self.force_update();
         true
     }
 
@@ -365,6 +366,7 @@ impl System {
     /// `ChSystem::RemoveAllShafts`: remove every shaft, with the links between shafts and the shaft-to-body
     /// constraints, which the C++ would leave without their shafts. Returns the number of shafts removed.
     pub fn remove_all_shafts(&mut self) -> usize {
+        self.force_update();
         self.shafts
             .take()
             .map_or(0, |items| items.train.shafts.len() - items.removed.len())
