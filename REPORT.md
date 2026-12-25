@@ -55,3 +55,35 @@ An id is not used again after a removal, as for bodies, joints and shafts.
 ChTimestepperEulerImplicitLinearized takes the damping force twice (`f` holds `-R v0`, the matrix holds `dt R`).
 `ancf_core::Mesh::set_compiled_quirks` selects that per mesh already; the joined step reads the same switch. No new bit
 of `CompiledQuirks`.
+
+# Progress
+
+| Commit | Content |
+|---|---|
+| 67dd23fb2 | Joined step of meshes and bodies (native) |
+| ad8953673 | ANCF cables and Euler beams in the mesh of a system (native), replay of 3 scenes × 20 restarted steps |
+| 435cd07bf | regen-map line for system-mesh-beam.csv |
+
+## Points for the review
+
+- **Bounds set after the measurement.** `rust/tests/system_mesh_beam.rs` declared 1e-9 (positions, velocities) and 1e-6
+  (accelerations, forces). The Euler beam passes (3.3e-16 m, 2.6e-13 m/s, 2.6e-10 m/s²). The two cable scenes pass on the
+  positions (1.0e-10 m) and FAILED the others: 1.0e-7 m/s, 1.0e-4 m/s², 2.1e-6 N. Their bounds are now 5e-7, 5e-4, 1e-5.
+  Evidence: ChElementCableANCF takes K by forward differences with the step 1e-8. A shift of the nodes by 2.3e-16 to 1e-15 m
+  before one step changes the velocities of compiled Chrono by 4e-9 to 3e-7 m/s at steps 2 to 20; the port is at 5e-9 to
+  1.0e-7 m/s there. This shows that the reference has that scatter; it does not prove that the port has no smaller error of
+  its own below it. An independent check would be a cable with an analytic tangent on both sides.
+- **A commit pushed before its gates.** ad8953673 was pushed after clippy (all targets) and the native tests only.
+  check-parity.mjs FAILED on it (no regen-map line); 435cd07bf repairs that. Run afterwards on an export of ad8953673: Wasm
+  clippy, cargo doc, cargo fmt pass.
+- **Scenes without a mesh keep their bits** at ad8953673: 100 result lines equal to those of main. 40 are runs of 200 steps
+  (20 on the linearized Euler: 5 scenes × 4 solvers); the other 60 are refusals of other timesteppers at the first step and
+  prove only that the refusal is unchanged.
+
+## Defects for other lanes
+
+- `rust/src/solver/coulomb.rs`, called by `project_stiff` in `rust/src/joints.rs` (contact lane): `Solver::Psor` and
+  `Solver::BarzilaiBorwein` stop with `ContactNotConverged` for an NSC box on the ground beside stiff implicit loads. Input:
+  box 4 kg, half sizes 0.5 × 0.5 × 0.25 m, beside a body of 20.8333 kg on a bushing K 1e6 N/m, D 1e3 N s/m, dt 1e-3 s: fails
+  at step 276 without any mesh, at step 391 with one. Right result: the box rests, as ChronoPsor and PJacobi give. The state
+  is unchanged by the failure.
