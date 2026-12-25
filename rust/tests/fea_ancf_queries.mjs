@@ -126,7 +126,9 @@ for (const [kind, create, spec] of solids) {
     const p = e.properties();
     assert.deepEqual([...p.lengths], row(3813, 3)[0]);
     assert.deepEqual([p.number, ...p.initialPositions.flatMap(v => [...v])], row(3813, 11)[0]);
-    e.setEas(Array.from({ length: 9 }, (_, i) => 0.01 * (i + 1)));
+    const eas = Array.from({ length: 9 }, (_, i) => 0.01 * (i + 1));
+    e.setEas(eas);
+    assert.deepEqual([p.density, ...p.eas, ...e.properties().eas], [1000, ...new Array(9).fill(0), ...eas]);
     const f = e.forces(x);
     near("brick", [...f.forces, ...f.eas], row(3813, 12)[0], 1.5e-12);
     for (const bad of [{ number: 1.5 }, { number: 2 ** 31 }, { jacobianType: "other" }]) assert.throws(() => e.setOptions(bad));
@@ -135,7 +137,7 @@ for (const [kind, create, spec] of solids) {
     assert.notDeepEqual([...e.forces(x).eas], row(3813, 12)[0].slice(24));
 
     const nine = (await createAncfHexa3813x9(bytes)).element([...x0, ...new Array(9).fill(0)], { ...lengths, young: 2e6, poisson: 0.3, density: 1000 });
-    assert.deepEqual([...nine.properties().dimensions], row(38139, 3)[0]);
+    assert.deepEqual([nine.properties().density, ...nine.properties().dimensions], [1000, ...row(38139, 3)[0]]);
 }
 {
     const vectors = v => [0, 3, 6, 9].map(i => v.slice(i, i + 3));
