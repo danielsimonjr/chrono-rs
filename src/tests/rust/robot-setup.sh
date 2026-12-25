@@ -13,6 +13,7 @@
 # 21 the same object after SetupCoords: joints, tool pose
 # 22 a constructed arm after SetupCoords with moved frames: joints, tool pose
 # 23, 24, 25 GetIK without a solution (no substeps, failing substeps, quiet): the joints, 26 GetIK by the substeps
+# 27 GetIK of a reachable pose with 1 to 8 iterations and no substeps: the joints of each
 # 33, 34, 35, 36 the size and the characters printed by the cases 23 to 26
 # 40 joint space default: total, durations and cumulative counts
 # 41 after Setup, SetTotalMotionTime and SetDurations: times and the motion at 4 times
@@ -191,6 +192,11 @@ int main() {
             });
             Table(23 + i) << result;
             Table(33 + i) << double(text.size()) << text;
+        }
+        Table limited(27);
+        for (unsigned int n = 1; n <= 8; ++n) {
+            Numerical solver(frames, 1e-8, n, false, 0);
+            limited << solver.GetIK(solver.GetFK(q), seed);
         }
     }
     {

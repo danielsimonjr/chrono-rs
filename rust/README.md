@@ -1926,7 +1926,13 @@ For a pure rotation, set durations explicitly.
   `setupCoords`, `setupGeomData` and `setup` fill or change them. The compiled
   setters keep the joint count of the kinematics and the tool reference of the
   SCARA inverse, and a second joint-space `setup` appends to the old motion;
-  `compiledQuirks` gives that.
+  `compiledQuirks` gives that. It also gives the compiled inverse
+  kinematics: the wrist lock at -90 degrees of the spherical arm with the
+  wrong sign (`IndustrialKinematics6dofSpherical.cpp:146`), the tool turn of
+  the SCARA without its sign and the travel measured from the unturned home
+  tool (`IndustrialKinematicsSCARA.cpp:81,98`), and a numerical solution that
+  needs the last allowed correction reported as a failure
+  (`IndustrialKinematicsNdofNumerical.cpp:106`).
 - `inverseOrSeed` of the numerical arm returns the seed when no stage
   converges, as `GetIK` does, with the warnings that a verbose object prints.
 - `createPoseTrajectory` accepts frame waypoints and combines

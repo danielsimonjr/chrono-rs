@@ -14,7 +14,8 @@ pub struct Scara {
     lengths: [f64; 5],
     tool_rotation: Quat,
     tool_offset: Vec3,
-    reference_z: f64,
+    // Travel reference along the shoulder axis, right and as compiled.
+    reference_z: [f64; 2],
     right_elbow: bool,
     joints: usize,
     verbose: bool,
@@ -30,7 +31,7 @@ impl Default for Scara {
             lengths: [0.; 5],
             tool_rotation: Quat::IDENTITY,
             tool_offset: Vec3::ZERO,
-            reference_z: 0.,
+            reference_z: [0.; 2],
             right_elbow: true,
             joints: 0,
             verbose: false,
@@ -99,21 +100,22 @@ impl Scara {
         } else {
             (rotation, offset, 4)
         };
-        // GetIK transforms the initial world TCP offset as a point, including
-        // the inverse base translation, even when the shoulder is displaced.
-        let reference_z = relative[0].inverse_transform_point(offset).z;
-        if !reference_z.is_finite() {
+        let base = relative[0];
+        let reference_z = base.rotation.conjugate().rotate(offset).z;
+        let compiled_z = base.inverse_transform_point(offset).z;
+        if !(reference_z.is_finite() && compiled_z.is_finite()) {
             return false;
         }
         self.relative = relative;
         self.tool_rotation = rotation;
         self.tool_offset = offset;
-        self.reference_z = reference_z;
+        self.reference_z = [reference_z, compiled_z];
         self.joints = joints;
         true
     }
 
-    /// With `true`, `setup_coords` keeps the joint count and the tool reference, as compiled.
+    /// With `true`, `setup_coords` keeps the joint count and the tool reference, and `inverse`
+    /// measures the turn and the travel, as compiled.
     pub fn set_compiled_quirks(&mut self, compiled: bool) {
         self.compiled_quirks = compiled;
     }
@@ -167,10 +169,12 @@ impl Scara {
     }
 
     /// Chrono's analytical inverse. The right elbow gives a nonnegative
-    /// second angle. Unreachable wrist radii are clamped, and tool rotation
-    /// is measured as the magnitude of a rotation vector, not signed yaw.
-    /// For translated shoulders the original axial offset convention also
-    /// affects travel. Check the forward pose when exact reach is required.
+    /// second angle. Unreachable wrist radii are clamped; check the forward pose
+    /// when exact reach is required. The tool turn is the signed turn about the
+    /// axis of the shoulder. The C++ takes the length of the rotation vector and so
+    /// loses the sign of a negative turn, and it subtracts the position of a
+    /// displaced shoulder from the reference of the travel
+    /// (`IndustrialKinematicsSCARA.cpp:81`, `:98`); `set_compiled_quirks(true)` gives that.
     pub fn inverse(&self, target: Frame, right_elbow: bool) -> Option<[f64; 4]> {
         // The C++ writes past the end of an empty vector for an object without joints.
         if self.joints == 0 {
@@ -180,8 +184,13 @@ impl Scara {
         let t = self.relative[0].inverse_transform_point(target.position);
         let delta = self.tool_rotation.conjugate() * target.rotation;
         let s2 = delta.vector().norm_squared();
-        // ChQuaternion::GetRotVec uses a linear expansion at either pole.
-        let phi = if s2 > 1e-30 {
+        let phi = if !self.compiled_quirks {
+            // The axis of the shoulder in the axes of the initial tool.
+            let axis = self.relative[0].rotation.rotate(Vec3::Z);
+            let axis = self.tool_rotation.conjugate().rotate(axis);
+            2. * delta.vector().dot(axis).atan2(delta.w)
+        } else if s2 > 1e-30 {
+            // ChQuaternion::GetRotVec uses a linear expansion at either pole.
             2. * s2.sqrt().atan2(delta.w)
         } else {
             2. * s2.sqrt()
@@ -196,11 +205,16 @@ impl Scara {
         let elbow = cosine.clamp(-1., 1.).acos();
         let elbow = if right_elbow { elbow } else { -elbow };
         let shoulder = y.atan2(x) - (b * elbow.sin()).atan2(a + b * elbow.cos());
+        let [reference_z, compiled_z] = self.reference_z;
         let q = [
             shoulder,
             elbow,
             phi - shoulder - elbow,
-            t.z - self.reference_z,
+            t.z - if self.compiled_quirks {
+                compiled_z
+            } else {
+                reference_z
+            },
         ];
         q.into_iter().all(f64::is_finite).then_some(q)
     }

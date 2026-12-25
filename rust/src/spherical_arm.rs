@@ -212,14 +212,16 @@ impl SphericalArm {
             + self.vertical_angles[0];
         let c = -elbow + self.vertical_angles[1];
         let q03 = base.rotation.conjugate() * self.link([a, b, c, 0., 0., 0.], 3)?.rotation;
-        let [d, e, f] = wrist_angles(q03.conjugate() * q06);
+        let [d, e, f] = wrist_angles(q03.conjugate() * q06, self.compiled_quirks);
         let result = [a, b, c, d, e, f];
         result.into_iter().all(f64::is_finite).then_some(result)
     }
 }
 
-// Extract the final three angles directly from the R36 matrix entries.
-fn wrist_angles(Quat { w, x, y, z }: Quat) -> [f64; 3] {
+// Extract the final three angles directly from the R36 matrix entries. At the lock with the fifth angle at -pi/2,
+// R36 = [[cos, sin, 0], [sin, -cos, 0], [0, 0, -1]] of the fourth angle; the C++ takes -R36_01 for its sine
+// (IndustrialKinematics6dofSpherical.cpp:146), which turns the tool by twice that angle.
+fn wrist_angles(Quat { w, x, y, z }: Quat, compiled: bool) -> [f64; 3] {
     let clamp = |v: f64| v.clamp(-1., 1.);
     let r22 = clamp(w * w - x * x - y * y + z * z);
     if (r22.abs() - 1.).abs() > 1e-6 {
@@ -238,7 +240,8 @@ fn wrist_angles(Quat { w, x, y, z }: Quat) -> [f64; 3] {
         let r00 = clamp(w * w + x * x - y * y - z * z);
         let r01 = clamp(2. * (x * y - z * w));
         if (r22 + 1.).abs() < 1e-5 {
-            [(-r01).atan2(r00), -FRAC_PI_2, 0.]
+            let sine = if compiled { -r01 } else { r01 };
+            [sine.atan2(r00), -FRAC_PI_2, 0.]
         } else {
             [r01.atan2(-r00), FRAC_PI_2, 0.]
         }

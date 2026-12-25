@@ -25892,7 +25892,7 @@ export async function createIndustrialRobot(source, options = {}) {
 }
 
 // The two flags of an IndustrialKinematics object. setVerbose is SetVerbose; compiled quirks keep the joint count
-// (and the SCARA tool reference) in setupCoords, as compiled.
+// (and the SCARA tool reference) in setupCoords, and give the inverse kinematics as compiled.
 function kinematicsFlags(apply) {
     let verbose = false, compiled = false;
     return {
@@ -25948,7 +25948,7 @@ export async function createScara(source, { frames, lengths } = {}) {
             const pose = Array.from(geometryResult(wasm, wasm.scara_forward(...q)));
             return armPose(pose);
         },
-        // Chrono clamps unreachable wrist radii and uses rotation magnitude.
+        // Chrono clamps unreachable wrist radii. With compiled quirks the tool turn loses its sign.
         inverse(target, rightElbow = true) {
             check(typeof rightElbow === "boolean");
             writeVectors(wasm, wasm.mesh_values, packArmPose(target));

@@ -89,7 +89,16 @@ const quarter = Math.PI / 2;
         made.setupGeomData(lengths, false);
         made.setVerbose(true);
         const tool = made.forward(q);
-        compare(quirks ? 12 : 13, [made.state().joints, ...seven(tool), ...made.inverseSelected(tool)]);
+        if (quirks) {
+            compare(12, [made.state().joints, ...seven(tool), ...made.inverseSelected(tool)]);
+            const fresh = await createScara(module, { frames: frames.map(moved), lengths });
+            fresh.setCompiledQuirks(true);
+            fresh.setupGeomData(lengths, false);
+            compare(13, [fresh.state().joints, ...seven(fresh.forward(q)), ...fresh.inverseSelected(tool)]);
+        } else {
+            seven(made.forward(made.inverseSelected(tool))).forEach((v, i) =>
+                assert.ok(Math.abs(v - seven(tool)[i]) < 1e-12, `${v} vs ${seven(tool)[i]}`));
+        }
         assert.deepEqual(made.inverseSelected(tool), made.inverse(tool, false));
         assert.throws(() => made.setupGeomData([1, 0, 1, 1, 1]), RangeError);
         assert.throws(() => made.setupCoords([]), RangeError);
@@ -124,6 +133,17 @@ const quarter = Math.PI / 2;
         compare(23 + i, joints, 0);
         compare(33 + i, sized(print(warnings)), 0);
     });
+    // As compiled, a solution that needs the last allowed correction gives the seed.
+    const target = arm.forward(q), limited = [];
+    const least = [false, true].map(quirks => {
+        arm.setCompiledQuirks(quirks);
+        const runs = [1, 2, 3, 4, 5, 6, 7, 8].map(maxIterations =>
+            arm.inverseOrSeed(target, [0, -0.25, 0], { tolerance: 1e-8, maxIterations, substeps: 0 }));
+        if (quirks) limited.push(...runs.flatMap(run => [...run.joints]));
+        return runs.findIndex(run => run.converged);
+    });
+    compare(27, limited, 1e-8);
+    assert.equal(least[1], least[0] + 1);
     const single = await createNumericalArm(module, [plain([0, 0, 0]), plain([0, 0, 0])]);
     single.setVerbose(true);
     const result = single.inverseOrSeed(single.forward([2.4]), [0], { tolerance: 1e-8, maxIterations: 3, substeps: 24 });

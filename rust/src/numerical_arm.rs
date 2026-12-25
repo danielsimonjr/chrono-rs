@@ -126,7 +126,8 @@ impl NumericalArm {
         Ok(())
     }
 
-    /// With `true`, `setup_coords` keeps the joint count, as compiled.
+    /// With `true`, `setup_coords` keeps the joint count and a solution that needs the last
+    /// allowed correction counts as a failure (`IndustrialKinematicsNdofNumerical.cpp:106`), as compiled.
     pub fn set_compiled_quirks(&mut self, compiled: bool) {
         self.compiled_quirks = compiled;
     }
@@ -181,6 +182,10 @@ impl NumericalArm {
                 .fold(0_f64, |s, &v| crate::math::hypot(s, v))
                 <= options.tolerance
             {
+                // SolveNewtonRaphson reports the last allowed correction as a failure.
+                if self.compiled_quirks && step == options.max_iterations {
+                    break;
+                }
                 return Ok(());
             }
             if step == options.max_iterations {

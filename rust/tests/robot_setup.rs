@@ -189,7 +189,20 @@ fn scara_default_and_setters() {
         assert!(made.setup_coords(moved) && made.setup_geometry(SCARA, false));
         assert_eq!((made.lengths(), made.right_elbow()), (SCARA, false));
         // As compiled the inverse keeps the old tool frame; otherwise it is that of a new robot.
-        compare(if quirks { 12 } else { 13 }, &run(&made), 1e-12);
+        if quirks {
+            compare(12, &run(&made), 1e-12);
+            let mut fresh = fresh.clone();
+            fresh.set_compiled_quirks(true);
+            fresh.setup_geometry(SCARA, false);
+            compare(13, &run(&fresh), 1e-12);
+        } else {
+            let q = made.inverse_selected(made.forward(P).unwrap()).unwrap();
+            let tool = seven(made.forward(q).unwrap());
+            let target = seven(fresh.forward(P).unwrap());
+            for (a, b) in tool.iter().zip(target) {
+                assert!((a - b).abs() < 1e-12, "{tool:?} vs {target:?}");
+            }
+        }
         let tool = made.forward(P).unwrap();
         assert_eq!(made.inverse_selected(tool), made.inverse(tool, false));
         if !quirks {
@@ -269,6 +282,28 @@ fn numerical_default_setters_and_warnings() {
         compare(33 + i, &sized(&print(&outcome.warnings)), 0.);
         assert!(fixed.inverse(far, &seed, options(8, substeps)).is_err());
     }
+    // As compiled, a solution that needs the last allowed correction gives the seed.
+    let target = fixed.forward(&q).unwrap();
+    let mut results = [vec![], vec![]];
+    let mut first = [0; 2];
+    for (quirks, (result, first)) in results.iter_mut().zip(&mut first).enumerate() {
+        fixed.set_compiled_quirks(quirks == 1);
+        for n in 1..=8 {
+            let seed = [0., -0.25, 0.];
+            let outcome = fixed.inverse_or_seed(target, &seed, options(n, 0)).unwrap();
+            if outcome.converged && *first == 0 {
+                *first = n;
+                let reached = fixed.forward(&outcome.joints).unwrap();
+                assert!((reached.position - target.position).norm() < 1e-8);
+            }
+            assert_eq!(outcome.converged, *first != 0);
+            result.extend(outcome.joints);
+        }
+    }
+    compare(27, &results[1], 1e-8);
+    assert_eq!(first[1], first[0] + 1);
+    assert_eq!(results[0][3 * first[0] - 3..21], results[1][3 * first[0]..]);
+
     let mut turn = NumericalArm::new(&[Frame::IDENTITY; 2]).unwrap();
     turn.set_verbose(true);
     let target = turn.forward(&[2.4]).unwrap();
