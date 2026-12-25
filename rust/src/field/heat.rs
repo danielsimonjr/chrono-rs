@@ -173,13 +173,36 @@ impl Continuum {
         }
     }
 
+    /// SetPermittivity: the absolute permittivity ε > 0 in F/m.
+    pub fn electrostatics(permittivity: f64) -> Result<Self, Error> {
+        positive(&[permittivity])?;
+        Ok(Self::Electrostatics {
+            permittivity,
+            density: 1000.,
+        })
+    }
+
     /// SetRelativePermettivity: ε = εᵣ ε₀ with εᵣ > 0.
     pub fn electrostatics_relative(relative: f64) -> Result<Self, Error> {
         positive(&[relative])?;
-        Ok(Self::Electrostatics {
-            permittivity: relative * VACUUM_PERMITTIVITY,
-            density: 1000.,
-        })
+        Self::electrostatics(relative * VACUUM_PERMITTIVITY)
+    }
+
+    /// GetThermalConductivity in W/(m K) or GetPermittivity in F/m; NaN for a Poisson continuum, which has none.
+    pub fn constant(&self) -> f64 {
+        match self {
+            Self::Poisson { .. } => f64::NAN,
+            Self::Thermal(t) => t.conductivity(0.),
+            Self::Electrostatics { permittivity, .. } => *permittivity,
+        }
+    }
+
+    /// GetSpecificHeatCapacity in J/(kg K); NaN except for a thermal continuum.
+    pub fn specific_heat(&self) -> f64 {
+        match self {
+            Self::Thermal(t) => t.specific_heat(0.),
+            _ => f64::NAN,
+        }
     }
 
     /// GetConstitutiveMatrix, GetConductivityMatrix or GetPermittivityMatrix.

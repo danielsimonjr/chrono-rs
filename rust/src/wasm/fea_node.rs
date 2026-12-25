@@ -819,6 +819,10 @@ fn element_op(el: &ElementNodes, op: u32, a: &mut Args) -> Option<Vec<f64>> {
             .into_iter()
             .flat_map(|(n, k)| [n as f64, k as f64])
             .collect(),
+        6 => vec![
+            b(el.is_tetrahedron_integration_needed()),
+            el.loadable_density(a.num()?),
+        ],
         _ => return None,
     };
     a.done()?;
@@ -828,8 +832,8 @@ fn element_op(el: &ElementNodes, op: u32, a: &mut Args) -> Option<Vec<f64>> {
 /// Run query `op` of the nodes of one element (crate::fea::elements::ElementNodes): `class` is the position in
 /// `ElementClass::ALL`; `mesh_values` holds the number of nodes, their handles (frame nodes for the beam and
 /// Reissner classes, other nodes otherwise) and the arguments. 0 the seven counts, 1 the counts of node n, 2 and 3
-/// the position and velocity block, 4 the increment, 5 the solver proxies as (node, proxy) pairs. Returns the number
-/// of outputs in `output_buffer`, or 0 for a rejected call. No node changes.
+/// the position and velocity block, 4 the increment, 5 the solver proxies as (node, proxy) pairs, 6 whether loads
+/// integrate over a tetrahedron and the density of the loads for that of the material. Returns the number of outputs in `output_buffer`, or 0 for a rejected call. No node changes.
 #[no_mangle]
 pub extern "C" fn fea_element_nodes_op(class: u32, op: u32, compiled_quirks: bool) -> usize {
     let input = Input::take();

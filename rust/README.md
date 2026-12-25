@@ -231,6 +231,21 @@ frame.sectionStrain(0, 0.25);               // [extension, curvature Y, curvatur
 - `EvaluateSectionStrain` of the Euler, FPM and IGA beams and `EvaluateSectionDisplacement` and `EvaluateSectionForceTorque` of the IGA beam have empty bodies in C++; the port returns the documented values.
 - `fea-beam-queries.csv` replays 65 rows natively and in Wasm: internal forces within 2.0e-11 N (up to 535 N), section forces within 2.6e-11, tangents within 1.2e-12, IGA strains within 4.5e-16.
 
+### Section queries of the Reissner shell and element data
+
+```js
+const shell = (await createReissnerShell(source)).element(reference, layers);
+shell.section(nodes, 0.5, -0.5);  // { point, rotation, displacement, rotationVector, velocity }
+shell.points(nodes);              // { averageRotation, gaussPoints, nodePoints, easDofs }
+shell.setAsNeutral(nodes);        // these nodes are now the state of zero strain
+```
+
+- The rotation of `section` is the frame that the element interpolates for its strains, equal to the compiled `T_i` at the Gauss points. The compiled `EvaluateSectionFrame` returns the identity and `EvaluateSectionDisplacement` the absolute position (ChElementShellReissner4.cpp:1106 and 1116); `compiledQuirks` selects them.
+- The compiled `SetAsNeutral` has no effect on an element in use, because the element never reads the reference poses that it writes (ChElementShellReissner4.cpp:404). By default the port moves the state of zero strain.
+- `Corotational::strain_matrix` of the quadratic tetrahedron is `GetMatrB` of the four Gauss points.
+- `ContinuumMaterial` is the base class of the continuum materials with its archive. `ContinuumElastic::set_stress_strain_matrix` writes over the matrix that C++ exposes by reference; the element types of the port take `hexa::Material` and do not read it.
+- `fea-element-queries.csv` replays 36 rows natively and in Wasm: points and frames within 1.1e-15, forces within 1.2e-10 N of up to 7.0e4 N.
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.

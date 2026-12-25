@@ -10819,7 +10819,9 @@ export async function createShellBst(source) {
     }
     function material(kind, values, density) {
         check(kinds.includes(kind) && Array.isArray(values) && Number.isFinite(density));
-        return { handle: make(wasm.bst_material, [kinds.indexOf(kind), ...values.flat(), density]), kind, density };
+        const handle = make(wasm.bst_material, [kinds.indexOf(kind), ...values.flat(), density]);
+        // getDensity reads the value of the Rust material (ChMaterialFEA::GetDensity).
+        return { handle, kind, density, getDensity: () => wasm.bst_material_density(handle) };
     }
     function element() {
         const handle = make(wasm.bst_element, []);
@@ -14910,7 +14912,7 @@ export async function createContinuumMaterials(source) {
         const getter = i => () => op(0)[i];
         const material = {
             handle,
-            kind: () => ["elastic", "vonMises", "druckerPrager"][op(10)[0]],
+            kind: () => ["elastic", "vonMises", "druckerPrager", "base"][op(10)[0]],
             getDensity: getter(0),
             getYoungModulus: getter(1),
             getPoissonRatio: getter(2),
@@ -14923,6 +14925,12 @@ export async function createContinuumMaterials(source) {
             getStressStrainMatrix: () => {
                 const d = op(0).slice(9);
                 return [0, 1, 2, 3, 4, 5].map(i => d.slice(6 * i, 6 * i + 6));
+            },
+            // Writes over the matrix that GetStressStrainMatrix refers to (six rows). It stays until E, nu or G is set;
+            // the stress and strain laws keep the constants.
+            setStressStrainMatrix(matrix) {
+                check(Array.isArray(matrix) && matrix.length === 6);
+                op(12, matrix.flatMap(six));
             },
             setDensity: set(0),
             setYoungModulus: set(1),
@@ -14949,6 +14957,10 @@ export async function createContinuumMaterials(source) {
                 check(wasm.continuum_read_archive(handle, new TextEncoder().encode(name).length));
             },
         };
+        if (kind === 3) {
+            const { getDensity, setDensity, archiveJSON, readArchive } = material;
+            return { handle, kind: material.kind, getDensity, setDensity, archiveJSON, readArchive };
+        }
         if (kind === 0) return material;
         const plasticSet = code => value => (op(8, [code, value]), undefined);
         const plasticGet = i => () => op(7)[i];
@@ -14985,12 +14997,17 @@ export async function createContinuumMaterials(source) {
             },
         });
     }
+    // Without arguments each material takes the defaults of its C++ constructor from the Rust type.
+    const some = (kind, defaults) => (...values) => {
+        check(values.length <= defaults.length);
+        return make(kind, values.length === 0 ? [] : defaults.map((d, i) => values[i] ?? d));
+    };
     return {
-        elastic: (young = 1e7, poisson = 0.4, density = 1000) => make(0, [young, poisson, density]),
-        vonMises: (young = 1e7, poisson = 0.4, density = 1000, elasticYield = 0.1, plasticYield = 0.2) =>
-            make(1, [young, poisson, density, elasticYield, plasticYield]),
-        druckerPrager: (young = 1e7, poisson = 0.4, density = 1000, elasticYield = 0.1, alpha = 0.5, dilatancy = 0) =>
-            make(2, [young, poisson, density, elasticYield, alpha, dilatancy]),
+        // ChContinuumMaterial(density).
+        base: some(3, [1000]),
+        elastic: some(0, [1e7, 0.4, 1000]),
+        vonMises: some(1, [1e7, 0.4, 1000, 0.1, 0.2]),
+        druckerPrager: some(2, [1e7, 0.4, 1000, 0.1, 0.5, 0]),
         clear: () => wasm.continuum_clear(),
     };
 }
@@ -18465,6 +18482,9 @@ export async function createFeaNodes(source) {
                 subBlockOffset: n => op(1, [int(n)])[2],
                 subBlockSize: n => op(1, [int(n)])[3],
                 isSubBlockActive: n => op(1, [int(n)])[4] === 1,
+                isTetrahedronIntegrationNeeded: () => op(6, [0])[0] === 1,
+                // GetDensity for the density of the material in kg/m³: zero for the scalar field TetraCorot_4_P.
+                loadableDensity: density => op(6, [num(density)])[1],
                 // The solver proxies as [node, proxy of that node]: 0 the position (or the only proxy), k slope k.
                 loadableGetVariables() {
                     const o = op(5);
@@ -18980,6 +19000,34 @@ export async function createReissnerShell(source) {
                 properties() {
                     const d = read(wasm.reissner_properties());
                     return { thickness: d[0], density: d[1], lengthX: d[2], lengthY: d[3] };
+                },
+                // For the given nodes, which are not stored: GetAvgRot, EvaluateGP and EvaluatePT of the four points,
+                // and iGetNumDof, the enhanced strain parameters that the forces do not use.
+                points(nodes) {
+                    check(Array.isArray(nodes) && nodes.length === 4);
+                    write(nodes.flatMap(nodeValues));
+                    const d = read(wasm.reissner_points());
+                    const four = k => [0, 1, 2, 3].map(i => Array.from(d.slice(k + 3 * i, k + 3 * i + 3)));
+                    return { averageRotation: Array.from(d.slice(0, 4)), gaussPoints: four(4), nodePoints: four(16), easDofs: d[28] };
+                },
+                // The section at (u, v) in -1..1 for the given nodes: the position and rotation of its frame, the
+                // displacement and rotation vector from the reference, and the velocity. With compiledQuirks the
+                // results of the class: no rotation, the position as the displacement and the velocity added to
+                // incomingVelocity.
+                section(nodes, u, v, { compiledQuirks = false, incomingVelocity = [0, 0, 0] } = {}) {
+                    check(Array.isArray(nodes) && nodes.length === 4 && typeof compiledQuirks === "boolean");
+                    check(Number.isFinite(u) && Number.isFinite(v));
+                    write([...nodes.flatMap(nodeValues), ...(compiledQuirks ? triple(incomingVelocity) : [])]);
+                    const d = read(wasm.reissner_section(u, v));
+                    const at = (k, n = 3) => Array.from(d.slice(k, k + n));
+                    return { point: at(0), rotation: at(3, 4), displacement: at(7), rotationVector: at(10), velocity: at(13) };
+                },
+                // SetAsNeutral: the given nodes become the state of zero strain. The compiled method leaves the
+                // forces of an element in use as they were: compiledQuirks.
+                setAsNeutral(nodes, { compiledQuirks = false } = {}) {
+                    check(Array.isArray(nodes) && nodes.length === 4 && typeof compiledQuirks === "boolean");
+                    write(nodes.flatMap(nodeValues));
+                    check(wasm.reissner_neutral(compiledQuirks) === 0);
                 },
                 // Evaluates and stores the state of the four nodes. Returns internal forces and the K, R, M matrices.
                 state(nodes) {
@@ -21039,12 +21087,16 @@ export async function createFieldHeat(source) {
                     positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n) };
             });
         },
-        continuum(kind, { density = 1000, conductivity = 1, specificHeat = 1000, relativePermittivity = 1 } = {}) {
+        // permittivity is the absolute one in F/m (SetPermittivity), in place of relativePermittivity. constant is
+        // GetThermalConductivity or GetPermittivity; it and specificHeat are null for a continuum without them.
+        continuum(kind, { density = 1000, conductivity = 1, specificHeat = 1000, relativePermittivity, permittivity } = {}) {
+            check(permittivity === undefined || relativePermittivity === undefined);
             const args = { poisson: [1, density, 0, 0], thermal: [2, conductivity, specificHeat, density],
-                electrostatics: [3, relativePermittivity, 0, 0] }[kind];
-            check(args !== undefined);
+                electrostatics: permittivity === undefined ? [3, relativePermittivity ?? 1, 0, 0] : [4, permittivity, 0, 0] }[kind];
+            check(args !== undefined && args.every(Number.isFinite));
             const d = geometryResult(wasm, wasm.field_continuum(...args));
-            return { matrix: rows(d), dtMultiplier: d[9], density: d[10] };
+            const value = v => Number.isNaN(v) ? null : v;
+            return { matrix: rows(d), dtMultiplier: d[9], density: d[10], constant: value(d[11]), specificHeat: value(d[12]) };
         },
         faceLoad(nodes, temperatures, face, load, order = 1, { compiledQuirks = false } = {}) {
             check(temperatures?.length === nodes?.length && typeof compiledQuirks === "boolean");
@@ -37644,6 +37696,19 @@ export async function createCorotationalTetra10(source) {
                 tetrahedronNode(n) {
                     check(Number.isInteger(n) && n >= 0 && n <= 3);
                     return Array.from(own(5, [], n));
+                },
+                // The ten ShapeFunctions at the volume coordinates r, s, t of nodes 1, 2, 3.
+                shapeFunctions: (r, s, t) => Array.from(own(6, [], r, s, t)),
+                // GetMatrB: the flat 6 x 30 strain matrix (1/m) of Gauss point 0 to 3 in the reference shape, rows
+                // xx, yy, zz, xy, yz, xz.
+                strainMatrix(point) {
+                    check(Number.isInteger(point) && point >= 0 && point <= 3);
+                    return Array.from(own(7, [], point).slice(0, 180));
+                },
+                // GetMaterial.
+                material() {
+                    const [young, poisson, density, rayleighAlpha, rayleighBeta] = own(7, []).slice(180);
+                    return { young, poisson, density, rayleighAlpha, rayleighBeta };
                 },
             };
         },

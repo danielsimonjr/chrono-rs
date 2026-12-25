@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChApi ChElementTetraCorot_10	33	rust/src/tetra10/corot.rs Corotational	createCorotationalTetra10 element	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Three elements (straight, curved, nu = 0) in four states each. The reference-configuration assembly of rust/src/tetra10.rs stays for meshes.
-using ShapeVector	38	rust/src/tetra10/corot.rs shape_functions	missing	rust/tests/fea_tetra10_corot.rs — Ten values.
+using ShapeVector	38	rust/src/tetra10/corot.rs shape_functions	createCorotationalTetra10 element.shapeFunctions	rust/tests/fea_element_queries.rs + rust/tests/fea_element_queries.mjs — Ten values at three points.
 ChElementTetraCorot_10()	40	rust/src/tetra10/corot.rs Corotational::new	createCorotationalTetra10 element	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Material and reference at construction.
 ~ChElementTetraCorot_10()	41	rust/src/tetra10/corot.rs Corotational drop	createCorotationalTetra10	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Automatic cleanup.
 GetNumNodes()	43	rust/src/tetra10/corot.rs Corotational::new	element	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Ten nodes.
@@ -24,8 +24,8 @@ UpdateRotation()	120	rust/src/tetra10/corot.rs Corotational::rotation	element.st
 ComputeKRMmatricesGlobal(ChMatrixRef H,	124	rust/src/tetra10/corot.rs Corotational::krm	element.state(…,k,r,m).matrix	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — (k + r beta) C K C^T plus (m + r alpha) times the lumped mass V rho / 10.
 ComputeInternalForces(ChVectorDynamic<>& Fi)	131	rust/src/tetra10/corot.rs Corotational::internal_forces	element.state().forces	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Elastic, stiffness-proportional and mass-proportional damping forces, rotated back.
 SetMaterial(std::shared_ptr<ChContinuumElastic> my_material)	138	rust/src/tetra10/corot.rs Material	element(…,material)	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Young's modulus, Poisson ratio, density, Rayleigh alpha and beta.
-GetMaterial()	139	missing — a constructor argument	missing	missing — No accessor.
-GetMatrB(int n)	142	rust/src/tetra10/compiled.rs matrix_b	missing	rust/tests/fea_tetra10_corot.rs (not named) — Internal; the strain at the first Gauss point replays B of point 0.
+GetMaterial()	139	rust/src/tetra10/corot.rs Corotational::material	createCorotationalTetra10 element.material	rust/tests/fea_element_queries.rs + rust/tests/fea_element_queries.mjs — The material of the element.
+GetMatrB(int n)	142	rust/src/tetra10/corot.rs Corotational::strain_matrix	createCorotationalTetra10 element.strainMatrix	rust/tests/fea_element_queries.rs + rust/tests/fea_element_queries.mjs — The four compiled matrices of a straight and a curved element.
 GetStiffnessMatrix()	143	rust/src/tetra10/corot.rs Corotational::stiffness	element.stiffness	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30 x 30 row-major.
 GetLoadableNumCoordsPosLevel()	154	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30.
 GetLoadableNumCoordsVelLevel()	157	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30.

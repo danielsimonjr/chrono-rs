@@ -417,6 +417,7 @@ fea-node-rot.csv	fea-node-rot		cpp.csv
 fea-element-nodes.csv	fea-element-nodes		cpp.csv
 fea-ancf-queries.csv	fea-ancf-queries		cpp.csv
 fea-beam-queries.csv	fea-beam-queries		cpp.csv
+fea-element-queries.csv	fea-element-queries		cpp.csv
 fea-kirchhoff.csv	fea-kirchhoff		cpp.csv
 fea-shell-bst.csv	fea-shell-bst		cpp.csv
 fea-continuum.csv	fea-continuum		cpp.csv

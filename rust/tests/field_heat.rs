@@ -88,6 +88,15 @@ fn heat_replay() {
                     Continuum::Electrostatics { permittivity, .. } => *permittivity,
                     Continuum::Poisson { .. } => 0.,
                 };
+                // The absolute permittivity gives the continuum of the compiled relative one.
+                if row[1] == 3. {
+                    let absolute = Continuum::electrostatics(scalar).unwrap();
+                    assert_eq!(absolute.matrix(), c.matrix());
+                    assert!(Continuum::electrostatics(0.).is_err());
+                }
+                assert!(row[1] == 1. && c.constant().is_nan() || c.constant() == scalar);
+                let heat = c.specific_heat();
+                assert!(row[1] != 2. && heat.is_nan() || heat == 450.);
                 let mut v = vec![c.density()];
                 v.extend(c.matrix().iter().flatten());
                 v.extend([c.dt_multiplier(), scalar]);

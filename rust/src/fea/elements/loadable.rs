@@ -285,6 +285,24 @@ impl<'a> ElementNodes<'a> {
         }
     }
 
+    /// `IsTetrahedronIntegrationNeeded`: whether loads integrate over the volume coordinates of a tetrahedron, in
+    /// 0..1, in place of those of a box, in -1..1.
+    pub fn is_tetrahedron_integration_needed(&self) -> bool {
+        matches!(
+            self.class,
+            ElementClass::TetraCorot4 | ElementClass::TetraCorot4P | ElementClass::TetraCorot10
+        )
+    }
+    /// `GetDensity` for the density of the material in kg/m³: zero for `ChElementTetraCorot_4_P`, whose scalar field
+    /// takes no gravity load.
+    pub fn loadable_density(&self, material_density: f64) -> f64 {
+        if self.class == ElementClass::TetraCorot4P {
+            0.
+        } else {
+            material_density
+        }
+    }
+
     /// `GetLoadableNumCoordsPosLevel`: the length of the position block.
     pub fn loadable_num_coords_pos_level(&self) -> usize {
         if self.compiled_quirks && self.class == ElementClass::TetraCorot4P {

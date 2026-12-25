@@ -63,6 +63,16 @@ pub extern "C" fn bst_material() -> i32 {
     STORE.with_borrow_mut(|s| push(&mut s.materials, Rc::new(m)))
 }
 
+/// `GetDensity` of a material in kg/m³, NaN for an unknown handle.
+#[no_mangle]
+pub extern "C" fn bst_material_density(handle: u32) -> f64 {
+    STORE.with_borrow(|s| {
+        s.materials
+            .get(handle as usize)
+            .map_or(f64::NAN, |m| m.density())
+    })
+}
+
 /// A new element without nodes; returns its handle or -1.
 #[no_mangle]
 pub extern "C" fn bst_element() -> i32 {
