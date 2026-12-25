@@ -161,6 +161,25 @@ assert.throws(() => world.bushingFrames(9), RangeError);
 assert.deepEqual([world.bodyLoad(l0), world.bodyLoad(l2)], loadBefore);
 assert.deepEqual(world.bushingParameters(bushings[0]), framesBefore);
 assert.equal(world.bodyLoad(l2).torque.length, 3);
+// setBushingLaw: a value left out keeps its setting, and a refused law changes nothing.
+{
+    const law = world.bushingParameters(bushings[3]);
+    world.setBushingLaw(bushings[3], { stiffness: [1, 2, 3, 4, 5, 6], preload: [6, 5, 4, 3, 2, 1] });
+    const now = world.bushingParameters(bushings[3]);
+    assert.deepEqual(now.stiffness.map((row, i) => row[i]), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(now, { ...law, stiffness: now.stiffness, preload: [6, 5, 4, 3, 2, 1] });
+    for (const bad of [{ stiffness: [1, 2, 3] }, { damping: [NaN, 0, 0, 0, 0, 0] }, { preload: [0] },
+        { neutralRotation: [0, 0, 0, 0] }, { yieldForce: [1, 0, 1] }, { yieldForce: [1, 1, 1] }])
+        assert.throws(() => world.setBushingLaw(bushings[3], bad), RangeError, JSON.stringify(bad));
+    assert.throws(() => world.setBushingLaw(9, {}), RangeError);
+    assert.deepEqual(world.bushingParameters(bushings[3]), now);
+    world.setBushingLaw(bushings[3], { stiffness: law.stiffness.flat(), preload: law.preload });
+    assert.deepEqual(world.bushingParameters(bushings[3]), law);
+    world.setBushingLaw(bushings[2], { yieldForce: [7, 8, 9] });
+    assert.deepEqual(world.bushingParameters(bushings[2]).yieldForce, [7, 8, 9]);
+    world.setBushingLaw(bushings[2], { yieldForce: null });
+    assert.equal(world.bushingParameters(bushings[2]).yieldForce, undefined);
+}
 // The raw exports, past the checks of JavaScript: each refuses a malformed buffer, an unknown index and an unknown kind
 // or part, with the load and the bushing unchanged, and all of them share one buffer of 104 values.
 {
@@ -203,6 +222,13 @@ assert.equal(world.bodyLoad(l2).torque.length, 3);
         }
         put(frames);
         for (const id of [1, last]) assert.equal(raw.bushing_set_frames(id), 0);
+        const law = [...eye, ...eye, ...unit, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for (const [at, value] of [[0, NaN], [36, Infinity], [72, NaN], [75, 0], [79, NaN], [85, 2], [85, 1], [88, NaN]]) {
+            put(law.with(at, value));
+            assert.equal(raw.bushing_set_law(0), 0, `bushing_set_law ${at} ${value}`);
+        }
+        put(law);
+        for (const id of [1, last]) assert.equal(raw.bushing_set_law(id), 0);
         // A refused query leaves the buffer.
         put([7]);
         for (const id of [2, last]) assert.equal(raw.load_query(id), 0);

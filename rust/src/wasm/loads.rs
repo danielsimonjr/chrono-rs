@@ -315,3 +315,27 @@ pub extern "C" fn bushing_set_frames(id: usize) -> bool {
         .with_borrow_mut(|system| system.set_bushing_application_frames(id, a, b))
         .is_some()
 }
+
+/// The law of bushing `id` (System::set_bushing_law) from the first 89 values of the buffer: the stiffness and the damping
+/// matrix (36 each, row-major, translation then rotation), the neutral frame (7), the neutral force and torque (6), the
+/// yield flag (0 or 1) and the yield force (3). False, changing nothing, for an unknown bushing or an invalid value.
+#[no_mangle]
+pub extern "C" fn bushing_set_law(id: usize) -> bool {
+    BUFFER
+        .with_borrow(|data| {
+            data[..89].iter().all(|v| v.is_finite()).then_some(())?;
+            let preload = std::array::from_fn(|i| data[79 + i]);
+            let yield_force = flag(data[85])?.then(|| vector(data, 86));
+            WORLD.with_borrow_mut(|system| {
+                system.set_bushing_law(
+                    id,
+                    matrix(data, 0),
+                    matrix(data, 36),
+                    frame(data, 72)?,
+                    preload,
+                    yield_force,
+                )
+            })
+        })
+        .is_some()
+}

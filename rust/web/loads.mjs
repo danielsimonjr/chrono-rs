@@ -196,5 +196,25 @@ export function loadApi(wasm, id) {
             buffer().set(data);
             check(wasm.bushing_set_frames(index), "bushing index or frames");
         },
+
+        // SetStiffness, SetDamping, SetRotationalStiffness, SetRotationalDamping, SetStiffnessMatrix, SetDampingMatrix,
+        // NeutralDisplacement, SetNeutralForce, SetNeutralTorque and SetYield. A value left out keeps its setting, and
+        // yieldForce: null removes the limit of a bushing that has not yielded. The plastic deformation stays.
+        setBushingLaw(index, { stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce } = {}) {
+            const now = this.bushingParameters(index);
+            const data = new Float64Array(89);
+            matrix(data, 0, stiffness ?? now.stiffness.flat(), "stiffness matrix");
+            matrix(data, 36, damping ?? now.damping.flat(), "damping matrix");
+            data.set(numbers(neutralPosition ?? now.neutral.position, 3, "neutral position"), 72);
+            data.set(numbers(neutralRotation ?? now.neutral.rotation, 4, "neutral rotation"), 75);
+            data.set(numbers(preload ?? now.preload, 6, "preload"), 79);
+            const limit = yieldForce === undefined ? now.yieldForce : yieldForce ?? undefined;
+            if (limit !== undefined) {
+                data[85] = 1;
+                data.set(numbers(limit, 3, "yield force"), 86);
+            }
+            buffer().set(data);
+            check(wasm.bushing_set_law(index), "bushing law");
+        },
     };
 }

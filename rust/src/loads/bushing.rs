@@ -351,6 +351,35 @@ impl System {
         self.bushings[id] = mount;
         Some(())
     }
+
+    /// The law of bushing `id`: `SetStiffness`, `SetDamping`, `SetRotationalStiffness` and `SetRotationalDamping` (the
+    /// diagonals), `SetStiffnessMatrix` and `SetDampingMatrix`, `NeutralDisplacement`, `SetNeutralForce` and
+    /// `SetNeutralTorque` (`preload`) and `SetYield`. The plastic history stays, as in C++. None, with the bushing
+    /// unchanged, for an unknown index, a law that [Bushing::valid] refuses, or no yield limit on a bushing that
+    /// has yielded.
+    pub fn set_bushing_law(
+        &mut self,
+        id: usize,
+        stiffness: Matrix6,
+        damping: Matrix6,
+        neutral: Frame,
+        preload: [f64; 6],
+        yield_force: Option<Vec3>,
+    ) -> Option<()> {
+        let mount = Bushing {
+            stiffness,
+            damping,
+            neutral,
+            preload,
+            yield_force,
+            ..self.bushings.get(id)?.clone()
+        };
+        if !mount.valid(self.bodies()) {
+            return None;
+        }
+        self.bushings[id] = mount;
+        Some(())
+    }
 }
 
 #[cfg(test)]

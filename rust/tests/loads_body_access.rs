@@ -597,3 +597,91 @@ fn checkpoints_keep_changed_loads_and_bushings() {
         assert_eq!((a.position, a.velocity), (b.position, b.velocity));
     }
 }
+
+/// `SetStiffness`, `SetDamping`, `SetRotationalStiffness`, `SetRotationalDamping`, `SetStiffnessMatrix`,
+/// `SetDampingMatrix`, `SetNeutralForce`, `SetNeutralTorque` and `SetYield` on a registered bushing: the changed system
+/// steps bit for bit as one built with the new values, whose steps the replay compares with the compiled classes.
+#[test]
+fn a_changed_bushing_law_steps_as_one_built_with_it() {
+    let rows = rows();
+    let mut built = scene(&rows);
+    let mut changed = scene(&rows);
+    let mut plain = scene(&rows);
+    for (k, &id) in built.bushings.iter().enumerate() {
+        let law = built.world.bushing(id).unwrap().clone();
+        // Start from another law in the same class: half the coefficients, no preload and twice the limit.
+        let half = |m: [[f64; 6]; 6]| m.map(|r| r.map(|v| 0.5 * v));
+        let set = |w: &mut System, b: &Bushing| {
+            w.set_bushing_law(
+                id,
+                b.stiffness,
+                b.damping,
+                b.neutral,
+                b.preload,
+                b.yield_force,
+            )
+        };
+        let mut other = law.clone();
+        (other.stiffness, other.damping) = (half(law.stiffness), half(law.damping));
+        (other.neutral, other.preload) = (Frame::IDENTITY, [0.; 6]);
+        other.yield_force = law.yield_force.map(|y| y * 2.);
+        for w in [&mut changed.world, &mut plain.world] {
+            set(w, &other).unwrap();
+            assert_eq!(w.bushing(id), Some(&other), "bushing {k}");
+        }
+        set(&mut changed.world, &law).unwrap();
+        assert_eq!(changed.world.bushing(id), Some(&law), "bushing {k}");
+    }
+    for s in [&mut built, &mut changed, &mut plain] {
+        for _ in 0..5 {
+            s.world.step(DT).unwrap();
+        }
+    }
+    let state = |s: &Scene| -> Vec<_> {
+        let bodies = s.world.bodies();
+        bodies.iter().map(|b| (b.position, b.velocity)).collect()
+    };
+    assert_eq!(state(&built), state(&changed));
+    assert_ne!(state(&built), state(&plain));
+}
+
+/// A plastic bushing keeps its history through a new law, and a refused law changes nothing.
+#[test]
+fn a_bushing_law_keeps_the_plastic_history_and_refuses_invalid_values() {
+    let mut w = System::new(Vec3::ZERO);
+    let mut fixed = Body::new(1., Vec3::ZERO).unwrap();
+    fixed.fixed = true;
+    let a = w.add_body(fixed);
+    let b = w.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let (k, r) = (diagonal([100.; 3], [0.; 3]), diagonal([1.; 3], [0.; 3]));
+    let mut mount = Bushing::new(a, b, Frame::IDENTITY, k, r, w.bodies()).unwrap();
+    mount.yield_force = Some(Vec3::new(1., 1., 1.));
+    let id = w.add_bushing(mount).unwrap();
+    w.body_mut(b).unwrap().position = Vec3::X * 0.5;
+    w.step(0.001).unwrap();
+    let yielded = w.bushing(id).unwrap().clone();
+    assert!(yielded.plastic.x < -0.4, "{:?}", yielded.plastic);
+    let limit = Some(Vec3::new(2., 3., 4.));
+    w.set_bushing_law(id, k, r, Frame::IDENTITY, [0.; 6], limit)
+        .unwrap();
+    let now = w.bushing(id).unwrap().clone();
+    assert_eq!((now.plastic, now.yield_force), (yielded.plastic, limit));
+    let mut nan = k;
+    nan[2][2] = f64::NAN;
+    let mut coupled = k;
+    coupled[0][1] = 1.;
+    let one = Frame::IDENTITY;
+    let bad = frame(&[0., 0., 0., 2., 0., 0., 0.]);
+    assert_eq!(w.set_bushing_law(id, nan, r, one, [0.; 6], limit), None);
+    assert_eq!(w.set_bushing_law(id, k, nan, one, [0.; 6], limit), None);
+    assert_eq!(w.set_bushing_law(id, coupled, r, one, [0.; 6], limit), None);
+    assert_eq!(w.set_bushing_law(id, k, r, bad, [0.; 6], limit), None);
+    let mut torque = [0.; 6];
+    torque[3] = 1.;
+    assert_eq!(w.set_bushing_law(id, k, r, one, torque, limit), None);
+    assert_eq!(w.set_bushing_law(id, k, r, one, [0.; 6], None), None);
+    let zero = Some(Vec3::ZERO);
+    assert_eq!(w.set_bushing_law(id, k, r, one, [0.; 6], zero), None);
+    assert_eq!(w.set_bushing_law(id + 1, k, r, one, [0.; 6], limit), None);
+    assert_eq!(w.bushing(id), Some(&now));
+}
