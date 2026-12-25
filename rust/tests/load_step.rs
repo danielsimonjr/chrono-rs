@@ -4,12 +4,13 @@
 //! with finite-difference Jacobians, in the system matrix of each step.
 use chrono_rs::{
     loads::{
-        BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadCustom, LoadModel, PairSpringLoad,
-        MAX_SYSTEM_LOADS,
+        BodyInertiaLoad, BodyLoadable, CenterSpringLoad, HydrodynamicLoad, LoadCustom, LoadModel,
+        PairSpringLoad, MAX_SYSTEM_LOADS,
     },
     math::{Quat, Vec3},
     physics::{Body, System},
     quaternion_rate::QuaternionRate,
+    tdpf::added_mass::{AddedMass, AddedMassFrame},
 };
 
 const TABLE: &str = include_str!("load-step.csv");
@@ -236,11 +237,70 @@ fn custom_loads_are_refused_with_the_system_unchanged() {
     // The stored load updates at the body state: Q of the inertia load is the centrifugal force and gyroscopic torque.
     let load = world.custom_load(0).unwrap();
     assert!(load.jacobians().is_some() && load.q().iter().any(|q| *q != 0.));
-    // A system with a custom load has no checkpoint: its model is code.
-    assert!(world.checkpoint().is_none());
+    // A system with a load whose model is code has no checkpoint.
+    assert!(load.supports_checkpoint() && world.checkpoint().is_some());
+    let pair = PairSpringLoad {
+        rest: Vec3::ZERO,
+        stiffness: 1.,
+        damping: 0.,
+    };
+    let two = custom(&world, &[0, 1], Box::new(pair), false);
+    let mut other = world.clone();
+    other.add_custom_load(&[0, 1], two).unwrap();
+    assert!(other.checkpoint().is_none());
     // A body that a custom load uses stays in the system, as for the other loads.
     assert!(!world.remove_body(0));
     assert!(world.body(0).is_some());
+}
+
+/// `ChLoadBodyInertia::SupportsCheckpoint`: a checkpoint of the system stores the load, beside a hydrodynamic load too, and
+/// the restored system moves alike.
+#[test]
+fn a_checkpoint_restores_an_inertia_load() {
+    for hydrodynamic in [false, true] {
+        let mut world = scene(1, &rows()[41]);
+        let tensor = [[0.02, 0.001, 0.], [0.002, 0.03, 0.], [0., 0.003, 0.04]];
+        let mut inertia = BodyInertiaLoad::new(OFFSET, 0.7, Vec3::ZERO, Vec3::ZERO).unwrap();
+        inertia.set_inertia(tensor).unwrap();
+        inertia.stiffness_matrix = false;
+        inertia.compiled_quirks = true;
+        let load = custom(&world, &[1], Box::new(inertia), true);
+        assert_eq!(world.add_custom_load(&[1], load), Some(1));
+        if hydrodynamic {
+            let blocks = [(0..36).map(|i| f64::from(u8::from(i % 7 == 0))).collect()];
+            let mass = AddedMass::new(&blocks, AddedMassFrame::Body).unwrap();
+            let load = HydrodynamicLoad {
+                mass,
+                compiled_quirks: false,
+            };
+            assert_eq!(world.add_hydrodynamic_load(&[0], load), Some(2));
+        }
+        for _ in 0..3 {
+            world.step(DT).unwrap();
+        }
+        let saved = world.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.checkpoint().as_ref(), Some(&saved));
+        assert_eq!(restored.custom_load_bodies(1), Some(&[1usize][..]));
+        let [own, other] = [&world, &restored].map(|w| w.custom_load(1).unwrap());
+        assert!(other.compiled_quirks() && own.q() == other.q());
+        assert_eq!(own.jacobians().unwrap().k, other.jacobians().unwrap().k);
+        for _ in 0..5 {
+            world.step(DT).unwrap();
+            restored.step(DT).unwrap();
+        }
+        for (a, b) in world.bodies().iter().zip(restored.bodies()) {
+            assert_eq!(state(a), state(b));
+        }
+        // A cut record and an unknown body are refused.
+        let at = saved.windows(4).position(|w| w == b"CL01").unwrap();
+        for end in at + 1..saved.len() {
+            assert!(System::from_checkpoint(&saved[..end]).is_none(), "{end}");
+        }
+        let mut bad = saved.clone();
+        bad[at + 9] = 200;
+        assert!(System::from_checkpoint(&bad).is_none());
+    }
 }
 
 /// ChLoadBodyInertia on a body turned by `q`, in a scene turned with it, for a step of `dt` without gravity: the linear

@@ -37,6 +37,10 @@ for (const row of rows) {
             heat.continuum("thermal", { conductivity: 3.5, specificHeat: 450, density: 7850 }),
             heat.continuum("electrostatics", { relativePermittivity: 4.5 })][row[1] - 1];
         compare([c.density, ...c.matrix.flat(), c.dtMultiplier], row.slice(2, 13), "continuum");
+        // The conductivity or the permittivity is the diagonal of the matrix; the specific heat gives the multiplier.
+        const [, , xx] = row.slice(1);
+        assert.deepEqual([c.constant, c.specificHeat], [[null, null], [xx, 450], [xx, null]][row[1] - 1]);
+        if (row[1] === 3) assert.deepEqual(heat.continuum("electrostatics", { permittivity: xx }), c);
     } else if (row[0] === 2) {
         const [, kind, face, order, a, b] = row;
         const load = kind === 1 ? { flux: a } : kind === 2 ? { convection: a, fluid: b } : { emissivity: a, environment: b };
@@ -63,6 +67,8 @@ assert.throws(() => heat.faceLoad(unit, [300, 300, 300, 300], 0, { emissivity: 1
 assert.throws(() => heat.volumeSource([[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], 1));
 assert.throws(() => heat.material({ conductivity: 0 }).flux(0, [0, 0, 0]));
 assert.throws(() => heat.continuum("electrostatics", { relativePermittivity: -1 }));
+assert.throws(() => heat.continuum("electrostatics", { permittivity: 0 }));
+assert.throws(() => heat.continuum("electrostatics", { permittivity: 1, relativePermittivity: 1 }));
 const longest = Array.from({ length: 1024 }, (_, i) => [i, 1]);
 assert.equal(heat.material({ conductivity: longest }).flux(5, [1, 0, 0]).flux[0], -1);
 {

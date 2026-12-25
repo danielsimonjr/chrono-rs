@@ -34,7 +34,7 @@ impl Body {
     }
 
     /// The first and second quaternion derivatives that `ChFrameMoving` stores for this body.
-    fn quaternion_derivatives(&self) -> Result<(Quat, Quat), Error> {
+    pub(super) fn quaternion_derivatives(&self) -> Result<(Quat, Quat), Error> {
         let dd = self.retained_qddot();
         let rate = QuaternionRate::from_parent(
             self.orientation,
@@ -113,6 +113,20 @@ impl Body {
         self.angular_velocity = w;
         self.scatter_qddot = Some(dt2);
         self.keep_along(q_dt);
+        Ok(())
+    }
+
+    /// `ChFrameMoving::SetCoordsysDt2`: the linear acceleration of the center of mass in m/s² and the second derivative of
+    /// the quaternion in 1/s², as an archive holds them. The speeds stay. Rejected with the body kept when either is not
+    /// finite.
+    pub fn set_coordsys_dt2(&mut self, acceleration: Vec3, q_dtdt: Quat) -> Result<(), Error> {
+        let angular = parent_rate(self.orientation, q_dtdt);
+        if !acceleration.is_finite() || !q_dtdt.is_finite() || !angular.is_finite() {
+            return Err(Error::InvalidBody);
+        }
+        self.acceleration = acceleration;
+        self.angular_acceleration = angular;
+        self.scatter_qddot = Some(q_dtdt);
         Ok(())
     }
 

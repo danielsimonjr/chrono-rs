@@ -97,8 +97,8 @@ impl Kit for Beam3333 {
 ///
 /// `reference` holds the 27 reference coordinates, `thick_y` and `thick_z` the cross-section sizes,
 /// `alpha` the structural damping coefficient in seconds (not negative) and `method` selects Chrono's
-/// internal force style. Chrono's `SetDimensions` also takes the element length; it only enters
-/// `EvaluateSectionFrame`, which is not ported, so the length is not an argument.
+/// internal force style. Chrono's `SetDimensions` also takes the element length, which no result
+/// depends on: set it with [`Solid::with_lengths`](crate::ancf_core::solid::Solid::with_lengths).
 pub fn new(
     reference: &[f64],
     thickness: [f64; 2],
@@ -114,14 +114,15 @@ pub fn new(
         thick_z: thickness[1],
     });
     crate::beam_ancf::assemble(kit, reference, material, alpha, method, 5)
+        .map(|e| e.with_dimensions([0., thickness[0], thickness[1]]))
 }
 
 /// `ChBuilderBeamANCF_3333::BuildBeam`: `n` elements from `a` to `b` (m) in the mixed mesh `mesh` on new xyzDD nodes,
 /// in the order of the builder: the node at `a`, then for each element its middle node at `a + (b - a) (i - 1/2) / n`
 /// and its end node at `a + (b - a) i / n`. Every node takes the gradients `direction` and `curvature`, each normalized
 /// as `ChVector3::Normalize` does; the elements have the cross section `height` x `width` (m), the material
-/// `material`, the damping `alpha` (s) and the style `method` (the length of `SetDimensions` only enters the section
-/// frame, see [`new`]). The mesh gravity stands in for the builder's gravity switch and `fix_first` fixes the node at
+/// `material`, the damping `alpha` (s) and the style `method` (no result depends on the length of `SetDimensions`,
+/// see [`new`]). The mesh gravity stands in for the builder's gravity switch and `fix_first` fixes the node at
 /// `a`. A refusal leaves the mesh unchanged.
 #[allow(clippy::too_many_arguments)]
 pub fn build_beam(

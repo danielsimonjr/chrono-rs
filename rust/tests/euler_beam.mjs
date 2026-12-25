@@ -26,7 +26,8 @@ const generic = {
     alpha: .5, beta: .004,
 };
 const rayleigh = {...generic, transverseInertiaPerLength: [.0001, .00015, -.00003]};
-const defaults = {corotate: true, geometricStiffness: true, symmetricStiffness: false, numericalTangent: false};
+const defaults = {corotate: true, geometricStiffness: true, symmetricStiffness: false, numericalTangent: false,
+    inertiaDamping: true, inertiaStiffness: true, numericalInertia: false};
 const cases = [circle, rect, {...rect, ...offsets}, generic, ...Array(5).fill(rayleigh)];
 for (const [trial, setup] of cases.entries()) {
     const build = trial >= 3 ? createGenericEulerBeam : createEulerBeam;

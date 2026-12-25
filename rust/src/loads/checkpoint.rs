@@ -1,9 +1,12 @@
 //! Persistent-load records in the optional rigid-system checkpoint trailer.
-use super::{BodyLoad, Bushing, Matrix6, Modulation};
+use super::{
+    step::LoadKind, BodyInertiaLoad, BodyLoad, BodyLoadable, Bushing, LoadCustom, Matrix6,
+    Modulation, SystemLoad,
+};
 use crate::{
     archive::{Reader, Writer},
-    math::Frame,
-    physics::Body,
+    math::{Frame, Vec3},
+    physics::{Body, System},
 };
 
 impl Modulation {
@@ -196,6 +199,63 @@ impl Bushing {
         }
         mount.plastic = r.vec3()?;
         mount.valid(bodies).then_some(mount)
+    }
+}
+
+impl SystemLoad {
+    /// The fewest bytes of a record with its kind: the kind, the body, 13 numbers and five flags.
+    pub(crate) const MIN_MIXED_BYTES: usize = 1 + 4 + 13 * 8 + 5;
+
+    fn inertia(&self) -> Option<(BodyInertiaLoad, bool)> {
+        match &self.kind {
+            LoadKind::Custom(load) => Some((load.model().inertia_load()?, load.compiled_quirks())),
+            LoadKind::Hydrodynamic(_) => None,
+        }
+    }
+
+    /// Whether [Self::write] has a record for the load: another custom load is code.
+    pub(crate) fn has_record(&self) -> bool {
+        self.is_hydrodynamic() || self.inertia().is_some()
+    }
+
+    /// The record of a ChLoadBodyInertia.
+    pub(super) fn write_inertia(&self, w: &mut Writer) -> Option<()> {
+        let (load, quirks) = self.inertia()?;
+        w.usize(*self.bodies.first()?)?;
+        w.vec3(load.offset)?;
+        w.f64(load.mass)?;
+        load.inertia
+            .as_flattened()
+            .iter()
+            .try_for_each(|&v| w.f64(v))?;
+        w.bool(load.damping_matrix)?;
+        w.bool(load.stiffness_matrix)?;
+        w.bool(load.gyroscopic_torque)?;
+        w.bool(load.compiled_quirks)?;
+        w.bool(quirks)
+    }
+}
+
+impl System {
+    /// Read a record of [SystemLoad::write_inertia] and add its load.
+    pub(crate) fn read_inertia_load(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let id = r.usize()?;
+        let (offset, mass) = (r.vec3()?, r.f64()?);
+        let mut tensor = [[0.; 3]; 3];
+        for v in tensor.as_flattened_mut() {
+            *v = r.f64()?;
+        }
+        let mut model = BodyInertiaLoad::new(offset, mass, Vec3::ZERO, Vec3::ZERO)?;
+        model.set_inertia(tensor)?;
+        model.damping_matrix = r.bool()?;
+        model.stiffness_matrix = r.bool()?;
+        model.gyroscopic_torque = r.bool()?;
+        model.compiled_quirks = r.bool()?;
+        let quirks = r.bool()?;
+        let on = BodyLoadable::from_body(self.bodies().get(id)?, 0)?;
+        let mut load = LoadCustom::new(vec![on], Box::new(model))?;
+        load.set_compiled_quirks(quirks);
+        self.add_custom_load(&[id], load).map(|_| ())
     }
 }
 

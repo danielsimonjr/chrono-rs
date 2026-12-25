@@ -18,6 +18,9 @@
 //! A fixed cloud keeps its particles as fixed bodies. A contact with a fixed particle then pushes the other object
 //! only, as a contact with a fixed body does (`ChParticle::IsContactActive` returns true for a fixed cloud, whose
 //! particles have no state offset: the C++ loads that contact force in the slot of another item).
+pub(super) mod archive;
+
+pub use archive::CloudRecord;
 use std::fmt;
 use std::sync::Arc;
 

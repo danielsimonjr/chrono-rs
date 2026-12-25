@@ -205,17 +205,89 @@ pub extern "C" fn ffrf_body_step(dt: f64, recovery: f64) -> bool {
     done.map_or_else(refused, |()| true)
 }
 
-/// One field of the body into DATA; returns its count, or 0 with the message (an empty stiffness returns 0 with an empty message and DATA kept). Fields 0 to 12 come from `Evaluate`
-/// (with the tangent when `with_stiffness`): q, qd, z, conv, force, constraint, constraint_rate, R (row-major), B,
-/// Mz, mass, jac, stiffness; then 13 GetLocalSpeed, 14 the statistics (requests, evaluations, tangents), 15 GetFrame
+/// `Evaluate` in parts, so that the host can read its clock between them: each call runs one part, and `ns`
+/// (nanoseconds) ends the part of the call before when the evaluation is timed. Returns 1 while a part is left or its
+/// time is open, 2 at the end,
+/// `start` begins a new evaluation, and 0 with the message for a refused evaluation.
+#[no_mangle]
+pub extern "C" fn ffrf_body_evaluate(with_stiffness: bool, start: bool, ns: u64) -> u32 {
+    let part = with_body(|b| {
+        if start {
+            b.start_evaluation();
+        }
+        b.evaluate_part(with_stiffness, Some(ns))
+    });
+    match part {
+        Ok(more) => {
+            if more {
+                1
+            } else {
+                2
+            }
+        }
+        Err(e) => {
+            refused(e);
+            0
+        }
+    }
+}
+
+/// `SetForce` and `SetTorque` of a boundary node.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn ffrf_body_load(
+    node: usize,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> bool {
+    let (force, torque) = (Vec3::new(fx, fy, fz), Vec3::new(tx, ty, tz));
+    with_body(|b| b.set_boundary_load(node, force, torque)).map_or_else(refused, |()| true)
+}
+
+/// `c IntLoadResidual_F`, or `c IntLoadResidual_F_applied` for `applied`, into DATA; returns its length, or 0 with the
+/// message.
+#[no_mangle]
+pub extern "C" fn ffrf_body_residual(applied: bool, c: f64) -> usize {
+    let result = with_body(|b| {
+        let mut r = vec![0.; b.num_velocities()];
+        if applied {
+            b.load_residual_f_applied(&mut r, c);
+        } else {
+            b.evaluate(false)?;
+            b.load_residual_f(&mut r, c);
+        }
+        if r.iter().all(|x| x.is_finite()) {
+            Ok(r)
+        } else {
+            Err(BodyError("FFRF residual is nonfinite".into()))
+        }
+    });
+    result.map_or_else(
+        |e| {
+            refused(e);
+            0
+        },
+        publish,
+    )
+}
+
+/// One field of the body into DATA; returns its count, or 0 with the message (an empty stiffness returns 0 with an
+/// empty message and DATA kept). Fields 0 to 12 are those of the last `ffrf_body_evaluate`, refused after a change of
+/// the state: q, qd, z, conv, force, constraint, constraint_rate, R (row-major), B,
+/// Mz, mass, jac, stiffness; then 13 GetLocalSpeed, 14 the statistics (requests, evaluations, tangents
+/// and the seconds of lookup, mapping, invariants, projection, tangent), 15 GetFrame
 /// (position, wxyz), 16 the counts (modal, nq, positions, velocities, constraints), 17 the boundary nodes (position,
 /// orientation wxyz, velocity, angular velocity in node axes, 13 values each).
 #[no_mangle]
-pub extern "C" fn ffrf_body_get(field: usize, with_stiffness: bool) -> usize {
+pub extern "C" fn ffrf_body_get(field: usize) -> usize {
     let values = with_body(|b| {
         Ok(match field {
             0..=12 => {
-                let e = b.evaluate(with_stiffness)?;
+                let e = b.evaluation()?;
                 match field {
                     0 => e.q.clone(),
                     1 => e.qd.clone(),
@@ -235,7 +307,16 @@ pub extern "C" fn ffrf_body_get(field: usize, with_stiffness: bool) -> usize {
             13 => b.local_speed(),
             14 => {
                 let s = b.evaluation_statistics();
-                vec![s.requests as f64, s.evaluations as f64, s.tangents as f64]
+                vec![
+                    s.requests as f64,
+                    s.evaluations as f64,
+                    s.tangents as f64,
+                    s.lookup,
+                    s.mapping,
+                    s.invariants,
+                    s.projection,
+                    s.tangent,
+                ]
             }
             15 => super::super::geometry::fields(b.frame()).to_vec(),
             16 => [
@@ -274,13 +355,13 @@ pub extern "C" fn ffrf_body_get(field: usize, with_stiffness: bool) -> usize {
     }
 }
 
-/// `ResetEvaluationStatistics` (`kind` 0), `ForceToRest` (1); the refused `Clone` (2), `ArchiveOut` (3), `ArchiveIn`
+/// `ResetEvaluationStatistics` (`kind` 0, or 6 to time the evaluations), `ForceToRest` (1); the refused `Clone` (2), `ArchiveOut` (3), `ArchiveIn`
 /// (4) and `IntLoadLumpedMass_Md` (5) keep their message. True when done.
 #[no_mangle]
 pub extern "C" fn ffrf_body_action(kind: u32) -> bool {
     let done = with_body(|b| match kind {
-        0 => {
-            b.reset_evaluation_statistics();
+        0 | 6 => {
+            b.reset_evaluation_statistics(kind == 6);
             Ok(())
         }
         1 => {

@@ -32,6 +32,7 @@ function build(c) {
     }
     const a = bst.material("isotropic", [70, 0.3], 1000);
     const b = bst.material("orthotropic", [50, 20, 0.25, 8], 1500);
+    assert.deepEqual([a.getDensity(), b.getDensity()], [1000, 1500]);
     const el = bst.element();
     el.setNodes(index.slice(0, 3), index.slice(3));
     el.addLayer(0.04, 0, a);

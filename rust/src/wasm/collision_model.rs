@@ -357,22 +357,27 @@ pub extern "C" fn collision_model_state(index: u32) -> usize {
         };
         DATA.with_borrow_mut(|out| {
             out.clear();
-            out.extend([
-                m.num_shapes() as f64,
-                f64::from(m.family()),
-                f64::from(m.family_group()),
-                f64::from(m.family_mask()),
-                f64::from(m.envelope()),
-                f64::from(m.safe_margin()),
-                m.contactable().map_or(-1., |c| c as f64),
-            ]);
-            for local in [true, false] {
-                let b = m.bounding_box(local);
-                out.extend([b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]);
-            }
+            write_model(m, out);
             out.len()
         })
     })
+}
+
+/// Append the 19 values of `collision_model_state`.
+pub(super) fn write_model(m: &CollisionModel, out: &mut Vec<f64>) {
+    out.extend([
+        m.num_shapes() as f64,
+        f64::from(m.family()),
+        f64::from(m.family_group()),
+        f64::from(m.family_mask()),
+        f64::from(m.envelope()),
+        f64::from(m.safe_margin()),
+        m.contactable().map_or(-1., |c| c as f64),
+    ]);
+    for local in [true, false] {
+        let b = m.bounding_box(local);
+        out.extend([b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]);
+    }
 }
 
 /// `GetShapeInstance`: the frame and shape state of shape `shape` of model

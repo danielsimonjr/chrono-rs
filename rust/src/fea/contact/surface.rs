@@ -212,8 +212,8 @@ impl ContactSurface {
     }
 
     /// The wing node of each edge of triangle `i` as its connected triangle
-    /// shape holds it (`eP1`..`eP3`): the far vertex of the neighbour face, or
-    /// for a free edge the vertex of the triangle across it.
+    /// shape holds it (`eP1`..`eP3`). An edge that [`ContactSurface::add_face`]
+    /// got no wing node for has its own first vertex.
     pub fn wing_nodes(&self, i: usize) -> Option<[usize; 3]> {
         let p = self
             .proxies
@@ -221,9 +221,9 @@ impl ContactSurface {
             .filter(|p| p.shape == ProxyShape::Triangle)?;
         let w = self.wings[i];
         Some([
-            w[0].unwrap_or(p.nodes[2]),
-            w[1].unwrap_or(p.nodes[0]),
-            w[2].unwrap_or(p.nodes[1]),
+            w[0].unwrap_or(p.nodes[0]),
+            w[1].unwrap_or(p.nodes[1]),
+            w[2].unwrap_or(p.nodes[2]),
         ])
     }
 
@@ -382,7 +382,7 @@ impl ContactSurface {
     }
 
     /// `ChContactSurfaceMesh::AddFace`: a triangle of three nodes, the wing
-    /// node across each edge (None: the triangle has no neighbour there), its
+    /// node across each edge (None: the shape takes the first vertex of the edge), its
     /// node and edge ownership and the sweep radius.
     pub fn add_face(
         &mut self,
@@ -404,7 +404,8 @@ impl ContactSurface {
     /// `AddFacesFromTripletsXYZ` (and its xyzrot and field forms): faces of
     /// node triples with the winged edges of shared edges. A face owns each
     /// node and each edge that no earlier face owns; the wing node of an edge
-    /// shared by two faces is the far vertex of the other face. All or nothing.
+    /// shared by two faces is the far vertex of the other face, and that of a free
+    /// edge the vertex of the triangle across it. All or nothing.
     pub fn add_faces_from_triplets(
         &mut self,
         triangles: &[[usize; 3]],
@@ -454,7 +455,7 @@ impl ContactSurface {
                     }
                     w
                 });
-                wings[k] = if second.is_some() { wing } else { None };
+                wings[k] = second.and(wing).or(Some(t[(k + 2) % 3]));
             }
             let owns_node = [
                 !added.contains(&t[0]),
@@ -696,8 +697,7 @@ impl ContactSurface {
     /// The collision model of proxy `i` at the current node positions (the
     /// work of `SyncCollisionModels`): a point shape at the origin of the
     /// node frame for a cloud node, a segment for a segment, a connected
-    /// triangle (the wing node of a free edge is the vertex across it, as
-    /// C++) for a triangle; with the surface family when self collisions
+    /// triangle with the [`ContactSurface::wing_nodes`] for a triangle; with the surface family when self collisions
     /// were disabled before the proxy was added.
     pub fn collision_model(&self, i: usize) -> Option<CollisionModel> {
         let p = self.proxies.get(i)?;

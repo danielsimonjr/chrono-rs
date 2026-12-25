@@ -18,6 +18,9 @@ use crate::{
 };
 use std::fmt;
 
+mod mesh;
+pub use mesh::{SourceElement, SourceMesh, SourceNode};
+
 /// Largest number of FE velocity coordinates of a reduced model (the rows of `Psi`).
 pub const MAX_FULL_COORDINATES: usize = 512;
 /// Largest number of internal (not retained) coordinates, solved densely.
@@ -524,7 +527,8 @@ fn inverse4(a: &[[f64; 4]; 4], det: f64) -> [[f64; 4]; 4] {
     inv
 }
 
-/// `ChFfrfReduction`: Craig–Bampton reduction of an unconstrained, unstressed FE model.
+/// `ChFfrfReduction`: Craig–Bampton reduction of an unconstrained, unstressed FE model, given as matrices or as a
+/// [SourceMesh].
 pub struct Reduction;
 
 impl Reduction {
@@ -1203,5 +1207,24 @@ impl ReductionResult {
             let _ = writeln!(out, "{}", t.join(" "));
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `same_group` of ChFfrfReduction.cpp:781: a tolerance relative to the larger eigenvalue, of either sign.
+    #[test]
+    fn a_mode_group_ends_at_its_relative_tolerance() {
+        for scale in [1e-3, 1., 1e9] {
+            for (step, same) in [(0., true), (0.99e-6, true), (1.01e-6, false)] {
+                let (a, b) = (scale, scale * (1. + step));
+                assert_eq!([same_group(a, b), same_group(b, a)], [same; 2], "{step}");
+                assert_eq!(same_group(-a, -b), same);
+            }
+            assert!(!same_group(scale, -scale) && !same_group(scale, f64::NAN));
+        }
+        assert!(same_group(0., 0.));
     }
 }

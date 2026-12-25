@@ -19,6 +19,11 @@
 #    SetElasticYield(0.06), SetInternalFriction(0.25), SetDilatancy(0.05), SetHardeningLimit(0.08),
 #    SetHardeningSpeed(0.3), SetPlasticFlowRate(1.5)), then for Drucker-Prager SetFromMohrCoulomb(0.5, 0.02,
 #    true) and (0.5, 0.02, false), each friction and yield
+#  5 k: the density, E, nu and the plastic getters of 4 of a default ChContinuumPlasticVonMises or DruckerPrager
+#  6: ChContinuumElastic(200, 0.3, 7800) after an entry (0, 1) of GetStressStrainMatrix() is set to 12.5: the matrix, the
+#     matrix after SetDensity(900), the matrix after SetPoissonRatio(0.3), and the stress of the strain
+#     (0.001, 0, 0, 0, 0, 0) with the changed matrix
+#  7: the density of a default ChContinuumMaterial and after SetDensity(1234.5); fea-continuum-3.json is its archive
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -182,12 +187,42 @@ int main(int argc, char** argv) {
         put(d.GetInternalFriction()), put(d.GetElasticYield());
         emit(4, {2});
     }
-    for (int k = 0; k < 3; k++) {
+    {
+        ChContinuumPlasticVonMises v;
+        put(v.GetDensity()), put(v.GetYoungModulus()), put(v.GetPoissonRatio());
+        put(v.GetElasticYield()), put(v.GetPlasticYield()), put(v.GetPlasticFlowRate()), emit(5, {1});
+        ChContinuumDruckerPrager d;
+        put(d.GetDensity()), put(d.GetYoungModulus()), put(d.GetPoissonRatio());
+        put(d.GetElasticYield()), put(d.GetInternalFriction()), put(d.GetDilatancy()), put(d.GetHardeningLimit()),
+            put(d.GetHardeningSpeed()), put(d.GetPlasticFlowRate()), emit(5, {2});
+    }
+    {
+        ChContinuumElastic e(200, 0.3, 7800);
+        auto dump = [&]() {
+            for (int i = 0; i < 6; i++)
+                for (int j = 0; j < 6; j++) put(e.GetStressStrainMatrix()(i, j));
+        };
+        ChStrainTensor<> strain;
+        strain.setZero();
+        strain.XX() = 0.001;
+        ChStressTensor<> stress;
+        e.GetStressStrainMatrix()(0, 1) = 12.5, dump();
+        e.ComputeElasticStress(stress, strain);
+        e.SetDensity(900), dump();
+        e.SetPoissonRatio(0.3), dump();
+        put6(stress), emit(6, {});
+    }
+    ChContinuumMaterial base;
+    put(base.GetDensity());
+    base.SetDensity(1234.5);
+    put(base.GetDensity()), emit(7, {});
+    for (int k = 0; k < 4; k++) {
         std::ofstream file(dir + "/fea-continuum-" + std::to_string(k) + ".json");
         ChArchiveOutJSON archive(file);
         if (k == 0) archive << CHNVP(el, "material");
         if (k == 1) archive << CHNVP(vm, "material");
         if (k == 2) archive << CHNVP(dp, "material");
+        if (k == 3) archive << CHNVP(base, "material");
     }
 }
 CPP
