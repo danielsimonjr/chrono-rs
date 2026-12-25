@@ -43,6 +43,7 @@ const install = async (name, z, options = {}) => {
     const car = system.addSyncedWheeledVehicle(models.json(name), inputFiles(name), { position: [0, 0, z], ...options });
     return { system, car };
 };
+let rods = 0;
 const SIDES = ["left", "right"];
 for (const [k, name] of VARIANTS.entries()) {
     const rows = kind => table.filter(r => r[0] === String(k) && r[1] === String(kind)).map(r => r.slice(2));
@@ -114,6 +115,14 @@ for (const [k, name] of VARIANTS.entries()) {
         assert.deepEqual(system.checkpoint(), before);
     }
 
+    // The tie rods of the HMMWV with tierod bodies.
+    for (const r of rows(8).map(x => x.map(Number))) {
+        const rod = JSON.parse(models.json(description.Axles[r[0]]["Suspension Input File"])).Tierod;
+        assert.deepEqual([r[0], rod.Mass, rod.Radius, ...rod.Inertia], r, name);
+        worst.compared += 5;
+        rods++;
+    }
+
     // Hardpoints by name.
     {
         const ours = models.hardpoints(name), expected = [null, null];
@@ -132,5 +141,6 @@ for (const [k, name] of VARIANTS.entries()) {
 }
 for (const name of ["", "Sedan", "Sedan_Wheel", "M113_Vehicle", "Sedan_Vehicle\0", 1])
     assert.throws(() => models.hardpoints(name));
+assert.equal(rods, 4);
 console.log(`models cars3 vehicles: ${VARIANTS.length} vehicles, ${worst.compared} values, largest errors ` +
     `${worst.length.toExponential(1)} (m, m/s, rad), ${worst.ratio.toExponential(1)} relative`);

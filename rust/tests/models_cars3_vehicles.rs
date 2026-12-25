@@ -2,11 +2,16 @@
 //! spring and shock getters, LogHardpointLocations, LogConstraintViolations and SetInitWheelAngVel against the
 //! compiled classes (models-cars3-vehicles.csv, written by src/tests/rust/models-cars3-vehicles.sh).
 use chrono_rs::{
+    axle::DoubleSpec,
     coupled::Couplings,
     math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
-    vehicle_models::car_vehicles::{hardpoint_locations, vehicle_spec},
+    vehicle_core::DriverCommands,
+    vehicle_models::{
+        self,
+        car_vehicles::{hardpoint_locations, vehicle_spec},
+    },
     wheel::Side,
     wheeled::{BrakePart, LoggedPart, WheeledVehicle},
 };
@@ -209,6 +214,29 @@ fn bodies_match_chrono() {
     );
 }
 
+/// The tie rods of the HMMWV with tierod bodies: mass, radius and inertia of the getters.
+#[test]
+fn tierod_bodies_match_the_getters() {
+    let mut count = 0;
+    for (k, name) in VARIANTS.iter().enumerate() {
+        for row in rows(k, 8) {
+            let class = format!(
+                "HMMWV_DoubleWishbone{}_Tierods",
+                ["Front", "Rear"][count % 2]
+            );
+            let files = vehicle_models::input_files(name).unwrap();
+            assert!(files.contains_key(&*class));
+            let spec = DoubleSpec::from_json(&vehicle_models::json(&class).unwrap()).unwrap();
+            let (rod, axle) = (spec.tierod_body.unwrap(), count % 2);
+            let j = rod.inertia;
+            let ours = [axle as f64, rod.mass, rod.radius, j.x, j.y, j.z];
+            assert_eq!(ours[..], numbers(&row[2..]), "{name}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, 4);
+}
+
 /// The state of the generator: the chassis rolled by 0.02 rad about the world X axis and turning about it.
 fn rolled(name: &str) -> Stand {
     let mut s = stand(name, 0.5, 0., [0.; 4]);
@@ -353,6 +381,24 @@ fn constraint_logs_match_chrono() {
     }
     assert_eq!(count, 348);
     eprintln!("{count} joints, {:.1e} m", largest.0);
+}
+
+/// The driveshaft speed of a restart belongs to an analytical driveline, and a disconnected one stays disconnected.
+#[test]
+fn a_restarted_driveline_keeps_its_connection() {
+    let mut s = stand("Gator_Vehicle", 0.5, 0., [0.; 4]);
+    assert_eq!(s.car.set_driveshaft_speed(f64::NAN), None);
+    s.car.set_driveshaft_speed(3.).unwrap();
+    assert_eq!(s.car.driveshaft_speed(&s.train), Some(3.));
+    s.car.disconnect_driveline(&mut s.train).unwrap();
+    s.car.set_driveshaft_speed(4.).unwrap();
+    s.car
+        .synchronize(&mut s.world, &mut s.train, &DriverCommands::default())
+        .unwrap();
+    // Synchronize of a disconnected driveline returns at once; a connected one would take the speed 0 of the wheels.
+    assert_eq!(s.car.driveshaft_speed(&s.train), Some(4.));
+    let mut shafts = stand("Sedan_Vehicle", 0.5, 0., [0.; 4]);
+    assert_eq!(shafts.car.set_driveshaft_speed(3.), None);
 }
 
 #[test]

@@ -31,6 +31,8 @@
 #       joints and shocks are initialized again at the hardpoints.
 #     7 body of the vehicle after Initialize at the origin (arms of single wishbones as for kind 2): mass [kg], position
 #       xyz [m], inertia tensor about its center in world axes xx, yy, zz, xy, xz, yz [kg.m2]
+#     8 tierod of a HMMWV suspension with tierod bodies: axle, getTierodMass [kg], getTierodRadius [m],
+#       getTierodInertia [kg.m2]
 # Variants (names in the tables): 0 Sedan_Vehicle, 1 Sedan_Vehicle_Shafts, 2 BMW_E90_Vehicle, 3 ARTcar_Vehicle,
 # 4 G500_Vehicle, 5 G500_Vehicle_Shafts, 6 Gator_Vehicle (DrivelineTypeWV::SIMPLE), 7 Gator_Vehicle_Shafts,
 # 8 Gator_Vehicle_RWD, 9 Gator_Vehicle_RWD_Shafts, 10 CityBus_Vehicle, 11 CityBus_Vehicle_Shafts, 12 Cherokee_Vehicle,
@@ -350,6 +352,12 @@ static void record(int variant, const std::string& model, const std::string& nam
             row(variant, 7, {b->GetMass(), p.x(), p.y(), p.z(), t(0, 0), t(1, 1), t(2, 2), t(0, 1), t(0, 2), t(1, 2)});
         }
         const bool hmmwv = model == "hmmwv";
+        for (int a = 0; a < 2; a++)
+            if (auto& s = *v->GetAxle(a)->m_suspension; tierods(model, s)) {
+                auto& w = dynamic_cast<ChDoubleWishbone&>(s);
+                const auto j = w.getTierodInertia();
+                row(variant, 8, {(double)a, w.getTierodMass(), w.getTierodRadius(), j.x(), j.y(), j.z()});
+            }
         for (int a = 0; a < 2; a++)
             hardpoints(variant, a, *v->GetAxle(a)->m_suspension, own[a],
                        hmmwv ? ChVector3d(a == 0 ? -37.78 : -170.77, 0, 30.77) : ChVector3d(0, 0, 0), hmmwv);

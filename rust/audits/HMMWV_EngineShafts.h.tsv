@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 HMMWV_EngineShafts(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — The description holds the values of the constructed class.
-~HMMWV_EngineShafts()	39	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Automatic cleanup.
+~HMMWV_EngineShafts()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMotorBlockInertia()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Read from the compiled class by models-tracked-powertrain.sh and compared after the port reader.
 GetMotorshaftInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Read from the compiled class by models-tracked-powertrain.sh and compared after the port reader.
 SetEngineTorqueMap(std::shared_ptr<ChFunctionInterp>& map)	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Read from the compiled class by models-tracked-powertrain.sh and compared after the port reader.
