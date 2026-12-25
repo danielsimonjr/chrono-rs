@@ -15,7 +15,17 @@ impl<E: Element> Mesh<E> {
         faces: &[MeshFace],
         nodes: Option<&[usize]>,
     ) -> Result<usize, Error> {
-        let held: usize = self.surfaces.iter().map(Vec::len).sum();
+        let most = MAX_FACES.saturating_sub(self.surface_face_count());
+        self.add_surface_within(faces, nodes, most)
+    }
+
+    /// [`Mesh::add_mesh_surface`] that refuses a surface of more than `most` faces.
+    pub(crate) fn add_surface_within(
+        &mut self,
+        faces: &[MeshFace],
+        nodes: Option<&[usize]>,
+        most: usize,
+    ) -> Result<usize, Error> {
         let known = |n: &[usize]| n.iter().all(|&i| i < self.nodes.len());
         if self.surfaces.len() >= MAX_MESH_SURFACES || !nodes.is_none_or(known) {
             return Err(Error::InvalidInput);
@@ -30,11 +40,16 @@ impl<E: Element> Mesh<E> {
         if let Some(nodes) = nodes {
             surface.add_faces_from_node_set(nodes).map_err(refused)?;
         }
-        if held + surface.faces().len() > MAX_FACES {
+        if surface.faces().len() > most {
             return Err(Error::InvalidInput);
         }
         self.surfaces.push(surface.faces().to_vec());
         Ok(self.surfaces.len() - 1)
+    }
+
+    /// Number of faces of all mesh surfaces.
+    pub(crate) fn surface_face_count(&self) -> usize {
+        self.surfaces.iter().map(Vec::len).sum()
     }
 
     /// The faces of all mesh surfaces (`GetMeshSurfaces`, `GetNumMeshSurfaces`).

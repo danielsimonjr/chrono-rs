@@ -26,7 +26,7 @@ use crate::{
     },
     beam_ancf, beam_ancf_3243, beam_ancf_3333,
     chrono_io::checkpoint_block::{CheckpointEntry, CheckpointReader, CheckpointWriter},
-    fea::contact::mesh_surface::MeshFace,
+    fea::contact::mesh_surface::{MeshFace, MAX_FACES},
     fea::step::{AncfCable, AxialBar, CorotTetra, Element, Mesh, ReissnerShell},
     math::{Frame, Quat, Vec3},
     physics::{HertzMaterial, Material, Smc},
@@ -1142,11 +1142,24 @@ pub extern "C" fn fea_step_set_gravity(x: f64, y: f64, z: f64) -> bool {
     with_target(|mesh| mesh.set_gravity([x, y, z])).is_ok()
 }
 
+/// The sum of `count` over the mesh of `fea_step_new` and the meshes of the system.
+fn held(count: fn(&Mesh) -> usize) -> usize {
+    let own = MESH.with_borrow(|mesh| mesh.as_ref().map_or(0, count));
+    WORLD.with_borrow(|world| {
+        let ids = world.mesh_ids().into_iter();
+        own + ids.filter_map(|i| world.mesh(i)).map(count).sum::<usize>()
+    })
+}
+
 /// Add one force accumulator to each node and return the number of published indices, one for each node with -1 for
-/// `NO_ACCUMULATOR`; 0 for a refusal.
+/// `NO_ACCUMULATOR`; 0 for a refusal. All meshes of the instance together hold at most [MAX_ACCUMULATORS] of them.
 #[no_mangle]
 pub extern "C" fn fea_step_add_accumulators() -> usize {
+    let used = held(Mesh::accumulator_count);
     with_target(|mesh| {
+        if used + mesh.node_count() > MAX_ACCUMULATORS {
+            return Err(Error::InvalidInput);
+        }
         let index = |i: Option<usize>| i.map_or(-1., |i| i as f64);
         let indices = mesh.add_accumulators()?;
         Ok(publish(indices.into_iter().map(index)))
@@ -1154,9 +1167,12 @@ pub extern "C" fn fea_step_add_accumulators() -> usize {
     .unwrap_or(0)
 }
 
-/// Add one force accumulator to a node and return its index.
+/// Add one force accumulator to a node and return its index, within the budget of `fea_step_add_accumulators`.
 #[no_mangle]
 pub extern "C" fn fea_step_add_accumulator(node: usize) -> i32 {
+    if held(Mesh::accumulator_count) >= MAX_ACCUMULATORS {
+        return -code(Error::InvalidInput);
+    }
     id_result(with_target(|mesh| mesh.add_accumulator(node)))
 }
 
@@ -1183,11 +1199,13 @@ pub extern "C" fn fea_step_accumulate(node: usize, index: usize) -> bool {
 }
 
 /// Add a mesh surface from the input: the number of faces, three values for each (kind 0 tetrahedron, 1 hexahedron or 2
-/// shell, element, face) and, with `node_set`, the nodes of `AddFacesFromNodeSet`. Returns its index.
+/// shell, element, face) and, with `node_set`, the nodes of `AddFacesFromNodeSet`. Returns its index. All meshes of the instance together hold at most
+/// [MAX_FACES] faces.
 #[no_mangle]
 pub extern "C" fn fea_step_add_mesh_surface(node_set: bool) -> i32 {
     let whole = |v: &f64| (*v >= 0. && *v < 4294967296. && v.fract() == 0.).then_some(*v as usize);
     let values: Option<Vec<usize>> = input().iter().map(whole).collect();
+    let used = held(Mesh::surface_face_count);
     id_result(with_target(|mesh| {
         let values = values.ok_or(Error::InvalidInput)?;
         let (&count, rest) = values.split_first().ok_or(Error::InvalidInput)?;
@@ -1208,7 +1226,11 @@ pub extern "C" fn fea_step_add_mesh_surface(node_set: bool) -> i32 {
             .iter()
             .map(face)
             .collect::<Result<_, _>>()?;
-        mesh.add_mesh_surface(&faces, node_set.then_some(nodes))
+        mesh.add_surface_within(
+            &faces,
+            node_set.then_some(nodes),
+            MAX_FACES.saturating_sub(used),
+        )
     }))
 }
 

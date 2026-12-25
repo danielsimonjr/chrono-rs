@@ -6,7 +6,8 @@
 //! Tolerances, declared before the comparison, those of fea_mixed_step.rs, where the same tables are replayed by the mesh
 //! alone: 1e-9 on positions (m), velocities (m/s, rad/s) and reactions (N, N m).
 use chrono_rs::{
-    ancf_core::Link,
+    ancf_core::{Link, MAX_ACCUMULATORS},
+    fea::contact::mesh_surface::{MeshFace, MAX_FACES},
     fea::step::{CorotTetra, Element, Mesh},
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
@@ -598,4 +599,37 @@ fn a_system_with_a_mesh_and_nothing_free_steps() {
     assert_eq!(world.time(), 2e-3);
     assert_eq!(world.mesh(mesh).unwrap().node(1).unwrap().0, [1., 0., 0.]);
     assert_eq!(world.mesh_link_reaction(0), Some(&[0.; 3][..]));
+}
+
+/// The meshes of one system share the budgets of force accumulators and of surface faces.
+#[test]
+fn a_full_system_refuses_a_mesh_with_accumulators_or_faces() {
+    let mut world = System::new(Vec3::ZERO);
+    let half = |z| {
+        let mut mesh = tetra(z).0;
+        for _ in 0..MAX_ACCUMULATORS / 8 {
+            mesh.add_accumulators().unwrap();
+        }
+        let face = MeshFace::Tetrahedron {
+            element: 0,
+            face: 0,
+        };
+        mesh.add_mesh_surface(&vec![face; MAX_FACES / 2], None)
+            .unwrap();
+        mesh
+    };
+    assert!(world.add_mesh(half(0.)).is_some());
+    assert!(world.add_mesh(half(1.)).is_some());
+    let mut mesh = tetra(2.).0;
+    mesh.add_accumulator(0).unwrap();
+    assert_eq!(world.add_mesh(mesh), None);
+    let mut mesh = tetra(2.).0;
+    let face = MeshFace::Tetrahedron {
+        element: 0,
+        face: 0,
+    };
+    mesh.add_mesh_surface(&[face], None).unwrap();
+    assert_eq!(world.add_mesh(mesh), None);
+    assert!(world.add_mesh(tetra(2.).0).is_some());
+    assert_eq!(world.mesh_count(), 3);
 }

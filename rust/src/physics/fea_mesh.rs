@@ -8,8 +8,11 @@
 //! body does, until [System::remove_all_meshes] frees all indices. Units: m, kg, s, N.
 use super::{object::ObjectInfo, Body, Error, LinkKind, StepFailure, System};
 use crate::{
-    ancf_core::{BodyPose, JoinedStep, Link, MAX_ELEMENTS, MAX_MATRIX_ENTRIES, MAX_UNKNOWNS},
-    fea::step::Mesh,
+    ancf_core::{
+        BodyPose, JoinedStep, Link, MAX_ACCUMULATORS, MAX_ELEMENTS, MAX_MATRIX_ENTRIES,
+        MAX_UNKNOWNS,
+    },
+    fea::{contact::mesh_surface::MAX_FACES, step::Mesh},
     joints::implicit::{Block, BlockSolution, WorldRow},
     math::Vec3,
 };
@@ -92,7 +95,8 @@ impl System {
     /// `ChSystem::AddMesh`: add a mesh and return its index. The mesh takes the time of the system, its name is the
     /// default `_obj_<identifier>` of a new `ChObj`, and the gravity of the system acts on it
     /// ([Self::set_mesh_automatic_gravity]). None, with the system unchanged, for a system that holds [MAX_MESHES]
-    /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns or [MAX_ELEMENTS] elements together.
+    /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns, [MAX_ELEMENTS] elements, [MAX_ACCUMULATORS]
+    /// force accumulators or [MAX_FACES] faces of mesh surfaces together.
     pub fn add_mesh(&mut self, mut mesh: Mesh) -> Option<usize> {
         let held = self.meshes.as_deref();
         let total = |count: fn(&Mesh) -> usize| {
@@ -102,6 +106,8 @@ impl System {
         if held.is_some_and(|items| items.meshes.len() >= MAX_MESHES)
             || total(unknowns) > MAX_UNKNOWNS
             || total(Mesh::element_count) > MAX_ELEMENTS
+            || total(Mesh::accumulator_count) > MAX_ACCUMULATORS
+            || total(Mesh::surface_face_count) > MAX_FACES
         {
             return None;
         }

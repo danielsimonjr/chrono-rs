@@ -1,7 +1,7 @@
 //! The force accumulators of `ChMesh`: slots of the nodes that sum forces for the next steps until they are emptied.
 use super::{Element, Error, Mesh};
 
-/// The most accumulators of all nodes of one mesh.
+/// The most accumulators of all nodes of one mesh, and of a system when a mesh is added to it.
 pub const MAX_ACCUMULATORS: usize = 65536;
 
 impl<E: Element> Mesh<E> {
@@ -39,7 +39,8 @@ impl<E: Element> Mesh<E> {
         Ok(node.accumulators.len() - 1)
     }
 
-    fn accumulator_count(&self) -> usize {
+    /// Number of accumulators of all nodes.
+    pub(crate) fn accumulator_count(&self) -> usize {
         self.nodes.iter().map(|n| n.accumulators.len()).sum()
     }
 

@@ -323,3 +323,36 @@ for (const scene of [0, 1, 2]) {
     w.step(1e-3);
     assert.equal(m.counts().matrixCalls, 1);
 }
+
+// The meshes of a system share the budgets of 65536 accumulators and 200000 surface faces: the largest amounts stay below
+// 96 MiB, and one more is refused and changes nothing.
+{
+    const w = await world();
+    const build = m => {
+        for (const x of [[0, 0, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5]]) m.addNode("xyz", { x, v: [0, 0, 0] });
+        m.addTetra([0, 1, 2, 3], { density: 1000, young: 2e6, poisson: 0.3, alpha: 0, beta: 0 });
+    };
+    const [a, b] = [0, 1].map(() => w.mesh(w.addMesh(build)));
+    for (const m of [a, b]) {
+        for (let i = 0; i < 8192; i++) m.addAccumulators();
+        m.addMeshSurface({ faces: new Array(100000).fill({ kind: "tetrahedron", element: 0, face: 0 }) });
+    }
+    for (const m of [a, b]) {
+        assert.throws(() => m.addAccumulator(0));
+        assert.throws(() => m.addAccumulators());
+        assert.throws(() => m.addMeshSurface({ nodes: [0, 1, 2] }));
+        assert.equal(m.meshSurfaceCount(), 1);
+        m.accumulate(3, 8191, [0, 0, 1]);
+        assert.throws(() => m.accumulate(3, 8192, [0, 0, 1]));
+    }
+    // The mesh of a build call counts too.
+    w.addMesh(m => {
+        build(m);
+        assert.throws(() => m.addAccumulator(0));
+    });
+    b.clearMeshSurfaces();
+    assert.equal(b.addMeshSurface({ nodes: [0, 1, 2] }), 0);
+    w.step(1e-3);
+    console.log(`full accumulators and faces: memory ${w.memoryBytes()} bytes`);
+    assert.ok(w.memoryBytes() < 96 * 2 ** 20, `memory ${w.memoryBytes()}`);
+}
