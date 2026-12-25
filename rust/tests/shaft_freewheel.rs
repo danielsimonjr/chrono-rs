@@ -1,14 +1,15 @@
 //! ChShaftsFreewheel against the compiled class (src/tests/rust/shaft-freewheel.sh): four ratchets that run free, engage
-//! on a tooth, drag the second shaft and run free again, and every getter of the class at each sampled step.
+//! on a tooth, drag the second shaft and run free again, and two that are set past their tooth and recover at 0.6 rad/s;
+//! every getter of the class at each sampled step.
 //! Tolerances: the train stops its projected sweeps at 1e-10 rad/s per step and the C++ PSOR at 1e-15, over 1200 steps of
-//! 1e-3 s: angles, speeds and angle queries take 1e-10 rad and the reactions (impulses over the step) 1e-6 N m. Tooth
+//! 1e-3 s: angles, speeds and angle queries take 1e-10 rad and the reactions (impulses over the step) 1e-7 N m. Tooth
 //! indices, flags, the step, the phase and the row count are exact.
 use chrono_rs::shaft::{advance, ratcheting_step, FreewheelState, Link, Shaft};
 use std::f64::consts::TAU;
 
 const DT: f64 = 1e-3;
 const ANGLE: f64 = 1e-10;
-const TORQUE: f64 = 1e-6;
+const TORQUE: f64 = 1e-7;
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("shaft-freewheel.csv")
@@ -23,13 +24,14 @@ fn case(id: usize) -> ([Shaft; 2], Link) {
         inertia,
         ..Shaft::default()
     });
-    shafts[0].speed = [1., -1., 1., 0.5][id];
+    shafts[0].speed = [1., -1., 1., 0.5, 1., -1.][id];
     shafts[0].angle = if id == 3 { 0.3 } else { 0. };
     let (forward, pitch, phase) = match id {
         0 => (true, ratcheting_step(24).unwrap(), 0.),
         1 => (false, ratcheting_step(16).unwrap(), 0.05),
         2 => (true, 0., 0.),
-        _ => (true, 0.5, -0.2),
+        3 => (true, 0.5, -0.2),
+        _ => (id == 4, ratcheting_step(24).unwrap(), 0.),
     };
     let link = Link::freewheel(0, 1, forward, pitch, phase, &shafts).unwrap();
     assert!(
@@ -41,17 +43,20 @@ fn case(id: usize) -> ([Shaft; 2], Link) {
 #[test]
 fn freewheel_follows_the_compiled_class() {
     let rows = rows();
-    assert_eq!(rows.len(), 4 * 122);
+    assert_eq!(rows.len(), 6 * 122);
     let mut worst = [0_f64; 2];
-    for id in 0..4 {
+    for id in 0..6 {
         let (mut shafts, link) = case(id);
         let mut links = [link];
         let (mut done, mut reaction) = (0, 0.);
-        let sign = if id == 1 { -1. } else { 1. };
+        let sign = if matches!(id, 1 | 5) { -1. } else { 1. };
         for row in rows.iter().filter(|r| r[0] == id as f64) {
             assert_eq!(row.len(), 19);
             while done < row[1] as usize {
                 let t = done as f64 * DT;
+                if done == 500 && matches!(id, 4 | 5) {
+                    shafts[0].angle -= sign * 0.4;
+                }
                 shafts[0].torque = sign * (40. * (TAU * t / 0.6).sin() - 10.);
                 shafts[1].torque = -1.;
                 reaction = advance(&mut shafts, &mut links, DT).unwrap()[0];

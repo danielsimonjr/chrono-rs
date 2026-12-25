@@ -5,21 +5,25 @@ import { createShaftSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const DT = 1e-3, ANGLE = 1e-10, TORQUE = 1e-6;
+const DT = 1e-3, ANGLE = 1e-10, TORQUE = 1e-7;
 const rows = (await readFile(new URL("shaft-freewheel.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 4 * 122);
-const options = [{ teeth: 24 }, { teeth: 16, phase: 0.05, forward: false }, { pitch: 0 }, { pitch: 0.5, phase: -0.2 }];
+assert.equal(rows.length, 6 * 122);
+const options = [{ teeth: 24 }, { teeth: 16, phase: 0.05, forward: false }, { pitch: 0 }, { pitch: 0.5, phase: -0.2 }, {},
+    { forward: false }];
 const worst = [0, 0];
-for (let id = 0; id < 4; id++) {
+for (let id = 0; id < 6; id++) {
     const train = await createShaftSystem(module);
-    const a = train.addShaft({ inertia: 2, speed: [1, -1, 1, 0.5][id], angle: id === 3 ? 0.3 : 0 });
+    const a = train.addShaft({ inertia: 2, speed: [1, -1, 1, 0.5, 1, -1][id], angle: id === 3 ? 0.3 : 0 });
     const b = train.addShaft({ inertia: 3 });
     const wheel = train.addFreewheel(a, b, options[id]);
-    const sign = id === 1 ? -1 : 1;
+    const sign = id === 1 || id === 5 ? -1 : 1;
     let done = 0;
     for (const row of rows.filter(r => r[0] === id)) {
         for (; done < row[1]; done++) {
+            if (done === 500 && (id === 4 || id === 5)) {
+                train.setShaftMotion(a, { angle: train.state(a).angle - sign * 0.4 });
+            }
             train.setTorque(a, sign * (40 * Math.sin(2 * Math.PI * done * DT / 0.6) - 10));
             train.setTorque(b, -1);
             train.step(DT);

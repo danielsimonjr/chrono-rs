@@ -596,6 +596,13 @@ fn solve(
                 if !bias.is_finite() {
                     return Err(Error::Overflow);
                 }
+                // A penetrated tooth is recovered at 0.6 rad/s at most (ChShaftsFreewheel::IntLoadConstraint_C with the
+                // default recovery speed of ChSystem). The free side of the gap is not limited.
+                let bias = if forward {
+                    bias.max(-0.6)
+                } else {
+                    bias.min(0.6)
+                };
                 let jacobian = vec![(a, 1.), (b, -1.)];
                 let row = if forward {
                     Constraint::unilateral(jacobian, bias)

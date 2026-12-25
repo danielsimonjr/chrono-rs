@@ -3,11 +3,13 @@
 # ChShaftsFreewheel between two free shafts (inertias 2 and 3 kg m^2), with a converged ChSolverPSOR, so that the
 # freewheel is the one-sided row of a variational inequality (IsEngaged false, as the class documents for a VI solver),
 # and EULER_IMPLICIT_LINEARIZED with dt = 1e-3 s. Shaft A takes s (40 sin(2 pi t / 0.6) - 10) N m (s = -1 in case 1,
-# 1 otherwise) and shaft B -1 N m, so the freewheel runs free, engages on a tooth, drags B and runs free again. Cases:
+# 1 otherwise; the same sign rule in case 5) and shaft B -1 N m, so the freewheel runs free, engages on a tooth, drags B and runs free again. Cases:
 #  0: default (24 teeth, free forward, phase 0), A at 1 rad/s
 #  1: SetRatchetingModeTeeth(16), SetPhase(0.05), SetFreeBackward, A at -1 rad/s
 #  2: SetJammingMode, free forward, A at 1 rad/s
 #  3: SetRatchetingModeStep(0.5), SetPhase(-0.2), free forward, A at angle 0.3 rad and 0.5 rad/s
+#  4: case 0, but A is set back by 0.4 rad after step 500, past the last tooth: the recovery is limited to 0.6 rad/s
+#  5: case 4 mirrored: SetFreeBackward, A at -1 rad/s, A set forward by 0.4 rad after step 500
 # Headerless cpp.csv, one row before the first step and then after step 1 and every 10th of 1200 steps: case, step,
 # time, angle A, angle B, speed A, speed B, GetReaction1, GetReaction2, GetConstraintViolation,
 # GetMaxReachedRelativeRotation, GetCurrentTeethVane, IsEngaged, GetRatchetingStep, IsModeJamming, IsModeRatcheting,
@@ -35,7 +37,7 @@ using namespace chrono;
 int main() {
     std::cout << std::setprecision(17);
     const double dt = 1e-3;
-    for (int id = 0; id < 4; id++) {
+    for (int id = 0; id < 6; id++) {
         ChSystemNSC sys;
         auto solver = chrono_types::make_shared<ChSolverPSOR>();
         solver->SetMaxIterations(5000);
@@ -46,7 +48,8 @@ int main() {
         auto b = chrono_types::make_shared<ChShaft>();
         a->SetInertia(2);
         b->SetInertia(3);
-        a->SetPosDt(id == 1 ? -1 : id == 3 ? 0.5 : 1);
+        const double sign = id == 1 || id == 5 ? -1 : 1;
+        a->SetPosDt(id == 3 ? 0.5 : sign);
         if (id == 3) a->SetPos(0.3);
         sys.AddShaft(a);
         sys.AddShaft(b);
@@ -60,6 +63,8 @@ int main() {
         } else if (id == 3) {
             wheel->SetRatchetingModeStep(0.5);
             wheel->SetPhase(-0.2);
+        } else if (id == 5) {
+            wheel->SetFreeBackward();
         }
         wheel->Initialize(a, b);
         sys.Add(wheel);
@@ -75,7 +80,9 @@ int main() {
         };
         row(0);
         for (int step = 1; step <= 1200; step++) {
-            a->SetAppliedLoad((id == 1 ? -1 : 1) * (40 * std::sin(CH_2PI * sys.GetChTime() / 0.6) - 10));
+            if (step == 501 && (id == 4 || id == 5))
+                a->SetPos(a->GetPos() - sign * 0.4);
+            a->SetAppliedLoad(sign * (40 * std::sin(CH_2PI * sys.GetChTime() / 0.6) - 10));
             b->SetAppliedLoad(-1);
             sys.DoStepDynamics(dt);
             if (step == 1 || step % 10 == 0)

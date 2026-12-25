@@ -11767,7 +11767,8 @@ them back for the 56 loads of `shafts-loads.csv`.
 phase, the record, the violation past the last tooth, the tooth index and both reactions. The train solves the
 freewheel as a one-sided row, where the C++ class has no engaged state, so `engaged` and `free` are false as with a
 C++ VI solver; the engage and release decision that the class makes with a linear solver has no counterpart.
-`shaft-freewheel.sh` steps four ratchets with a converged PSOR; the [replay](tests/shaft_freewheel.rs) agrees to
+A shaft that is set back past the last tooth returns to it at 0.6 rad/s at most, the default recovery speed of
+ChSystem. `shaft-freewheel.sh` steps six ratchets with a converged PSOR; the [replay](tests/shaft_freewheel.rs) agrees to
 1.4e-11 rad and 2.7e-8 N·m. `addFreewheel(a, b, {teeth})` takes its step from `shaft::ratcheting_step`.
 
 `shaftCoordinates(block)` gives the counts of ChShaft (`Shaft::COORDINATES`, `Shaft::SUB_BLOCKS`,
