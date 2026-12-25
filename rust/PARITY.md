@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 5921 | 3797 | 21147 | 78.1% |
-| Rust items | 4658 | 3802 | 22405 | 82.8% |
-| JavaScript items | 5247 | 3826 | 21792 | 80.6% |
-| Tests | 5532 | 3843 | 21490 | 79.5% |
+| Entries | 5919 | 3797 | 21149 | 78.1% |
+| Rust items | 4656 | 3802 | 22407 | 82.8% |
+| JavaScript items | 5245 | 3826 | 21794 | 80.6% |
+| Tests | 5530 | 3843 | 21492 | 79.5% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -1023,6 +1023,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [convex-decomposition-hacd](tests/convex-decomposition-hacd.csv) | 3806 × 5/6/11/12/13 | ChConvexDecompositionHACDv2 on an L prism, three tori, three star prisms, two loose sets of triangles and two pyramids with gaps between them: 16 parameter sets, with and without merging, every hull vertex and triangle; the counts of a second call and of a call after Reset; .chulls and .obj text | [Rust](tests/convex_decomposition_hacd.rs) · [Wasm](tests/convex_decomposition_hacd.mjs) | [Generator](../src/tests/rust/convex-decomposition-hacd.sh) |
 | [collision-shapes](tests/collision-shapes.csv) | 46 × 23 | Every ChCollisionShape class: default and geometry constructors, type, material and contact method, mutable flag, parent link, GetBoundingBox and the class getters | [Rust](tests/collision_shapes.rs) · [Wasm](tests/collision_shapes.mjs) | [Generator](../src/tests/rust/collision-shapes.sh) |
 | [collision-model](tests/collision-model.csv) | 11 × 32 | ChCollisionModel: shapes added by frame, end points and from another model, family calls and bits, envelope and safe margin, both GetBoundingBox calls, copy, SetAllShapesMaterial and Clear | [Rust](tests/collision_model.rs) · [Wasm](tests/collision_model.mjs) | [Generator](../src/tests/rust/collision-model.sh) |
+| [collision-model-defaults](tests/collision-model-defaults.csv) | 4 × 4 | The suggested envelope and margin of new collision models: initial, after both setters and after a new ChSystemSMC and ChSystemNSC | [Rust](tests/collision_model.rs) · [Wasm](tests/collision_model.mjs) | [Generator](../src/tests/rust/collision-model.sh) |
 | [geometry-any](tests/geometry-any.csv) | 77 × 9/17/19/21/24/60 | ChGeometry, ChVolume, ChSurface and ChLine calls of the 24 concrete classes, cam getters and weights, ChPropertyT::SetSize and the B-spline and NURBS surface bases with two derivatives; class archives in [26 documents](tests/geometry-archive.txt), shape and model archives in [26 documents](tests/collision-archive.txt) | [Rust](tests/geometry_any.rs) · [archives](tests/collision_archive.rs) · [Wasm](tests/geometry_any.mjs) | [Generator](../src/tests/rust/geometry-any.sh) |
 | [collision-pair](tests/collision-pair.csv) | 10 × 37 | ChCollisionPair constructors, Set with its float distance, SwapGeometries and the reaction cache with and without a cache | [Rust](tests/collision_pair.rs) · [Wasm](tests/collision_pair.mjs) | [Generator](../src/tests/rust/collision-pair.sh) |
 | [mesh-viper-box](tests/mesh-viper-box.csv) | 8538 × 25 | Viper wheel collision mesh over a box, Bullet narrow phase: the whole mesh and each of the 2499 triangles alone, with Viper's envelope and margin in both insertion orders and with the ChSystemNSC defaults | [Rust](tests/mesh_viper_box.rs) · [Wasm](tests/mesh_viper_box.mjs) | [Generator](../src/tests/rust/mesh-viper-box.sh) |

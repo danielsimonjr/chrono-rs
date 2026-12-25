@@ -26004,6 +26004,19 @@ export async function createCollisionModels(source) {
     };
     return {
         create: () => wrap(wasm.collision_model_new()),
+        // The suggested envelope and margin of models created later. setDefaults takes either or both, or the
+        // contact method of a new system, which sets both: "nsc" or "smc" (no envelope).
+        defaults: () => ({envelope: wasm.collision_model_default(false), margin: wasm.collision_model_default(true)}),
+        setDefaults(options) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const {system, envelope, margin, ...rest} = options;
+            check(Object.keys(rest).length === 0 && [undefined, "nsc", "smc"].includes(system));
+            const valid = x => x === undefined || (Number.isFinite(x) && x >= 0 && Number.isFinite(Math.fround(x)));
+            check(valid(envelope) && valid(margin));
+            if (system) check(wasm.collision_model_set_default(system === "smc" ? 3 : 2, 0));
+            if (envelope !== undefined) check(wasm.collision_model_set_default(0, envelope));
+            if (margin !== undefined) check(wasm.collision_model_set_default(1, margin));
+        },
         fromArchive(text) { writeText(wasm, text); return wrap(wasm.collision_model_new_archive()); },
     };
 }

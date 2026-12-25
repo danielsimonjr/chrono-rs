@@ -20,7 +20,7 @@ mod vhacd;
 pub use convex_decomposition::{ConvexDecomposition, ConvexDecompositionHacd, DecompositionHull};
 pub use hacd::HacdParameters;
 pub use info::CollisionInfo;
-pub use model::{CollisionModel, CollisionShapeInstance};
+pub use model::{CollisionModel, CollisionShapeInstance, ModelDefaults};
 pub use pair::CollisionPair;
 pub use prims::{ConvexBody, ConvexShape};
 pub use shape::{CollisionShape, CollisionShapeType, ShapeGeometry, UnsupportedShapes};
