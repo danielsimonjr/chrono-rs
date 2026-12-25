@@ -49,11 +49,12 @@ use crate::drive::Drive;
 use crate::joints::{Joint as SystemJoint, Solver};
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbd_matrix::Matrix33;
-use crate::physics::{Nsc, System};
+use crate::physics::{HertzMaterial, Nsc, System};
 use crate::setpoint::Setpoint;
 use std::fmt;
 
 mod parts;
+pub mod urdf;
 pub use parts::*;
 
 /// Limb of `LimbID`.
@@ -145,6 +146,10 @@ pub enum RoboSimianError {
     Actuation,
     /// A step is not positive and finite, or the solve failed.
     Step,
+    /// The URDF model, a name in the motor list or the sled mesh does not describe a RoboSimian.
+    Model,
+    /// A checkpoint is not of this robot, or the root is not fixed.
+    Checkpoint,
 }
 
 impl fmt::Display for RoboSimianError {
@@ -154,6 +159,8 @@ impl fmt::Display for RoboSimianError {
             RoboSimianError::Assembly => f.write_str("the robot assembly is invalid"),
             RoboSimianError::Actuation => f.write_str("the actuation is invalid"),
             RoboSimianError::Step => f.write_str("the step failed"),
+            RoboSimianError::Model => f.write_str("the model is not a RoboSimian"),
+            RoboSimianError::Checkpoint => f.write_str("the checkpoint does not fit the robot"),
         }
     }
 }
@@ -404,10 +411,19 @@ pub fn joint_frame(base: Frame, axis: Vec3) -> Option<Frame> {
     Frame::from_rotation_matrix(base.position, b)
 }
 
+// Places of the bodies in the system: the chassis or torso, the sled and the
+// first of the 40 limb bodies.
+#[derive(Clone, Copy, Debug)]
+struct Layout {
+    chassis: usize,
+    sled: Option<usize>,
+    limbs: usize,
+}
+
 /// A RoboSimian robot.
 #[derive(Clone, Debug)]
 pub struct RoboSimian {
-    has_sled: bool,
+    layout: Layout,
     wheel_mode: ActuationMode,
     parts: Vec<PartState>,
     names: Vec<String>,
@@ -440,6 +456,8 @@ pub struct RoboSimian {
     stepped: bool,
     // Motor function values of the last step, which the C++ residual holds.
     applied: [[f64; 8]; 4],
+    // Elasticity of the parts under smooth contacts.
+    elasticity: HertzMaterial,
     // Sled and wheel friction of `SetFrictionCoefficients`.
     friction: (f32, f32),
     // Body 1 (the parent) and body 2 (the child) of each motor, the joint
@@ -591,6 +609,25 @@ impl RoboSimian {
                 });
             }
         }
+        let layout = Layout {
+            chassis,
+            sled: has_sled.then_some(1),
+            limbs: 1 + usize::from(has_sled),
+        };
+        let mut robot = RoboSimian::assemble(system, parts, names, joints, wheel_mode, layout)?;
+        robot.furnish()?;
+        Ok(robot)
+    }
+
+    // The rows of the links and the state of the motors on the bodies of `system`.
+    fn assemble(
+        mut system: System,
+        parts: Vec<PartState>,
+        names: Vec<String>,
+        joints: Vec<Joint>,
+        wheel_mode: ActuationMode,
+        layout: Layout,
+    ) -> Result<RoboSimian, RoboSimianError> {
         if !system.set_nsc(Some(Nsc::default())) {
             return Err(RoboSimianError::Assembly);
         }
@@ -643,8 +680,8 @@ impl RoboSimian {
             rows.push(SystemJoint::Drive(row.ok_or(RoboSimianError::Assembly)?));
         }
         system.joints = rows;
-        let mut robot = RoboSimian {
-            has_sled,
+        Ok(RoboSimian {
+            layout,
             wheel_mode,
             parts,
             names,
@@ -654,6 +691,7 @@ impl RoboSimian {
             assembled,
             stepped: false,
             applied: [[0.; 8]; 4],
+            elasticity: parts::ELASTICITY,
             friction: (0.8, 0.8),
             motor_gauges,
             setpoints: [[Setpoint::default(); 8]; 4],
@@ -667,9 +705,7 @@ impl RoboSimian {
             progress: DriverCallback::default(),
             change: None,
             contacted: false,
-        };
-        robot.furnish()?;
-        Ok(robot)
+        })
     }
 
     /// `SetFixed` on the chassis body, as the `is_fixed` argument of the
@@ -781,7 +817,10 @@ impl RoboSimian {
         }
         self.change = next.as_ref().and_then(|n| n.change);
         if let Some((old, new)) = self.change {
-            let x = self.system.bodies()[0].collision_frame().position.x;
+            let x = self.system.bodies()[self.layout.chassis]
+                .collision_frame()
+                .position
+                .x;
             self.progress.on_phase_change(old, new, x, self.time());
         }
         self.system = system;
@@ -850,7 +889,7 @@ impl RoboSimian {
         material: &mut NscComposite,
     ) -> bool {
         let involves = |body: usize| a == Some(body) || b == Some(body);
-        let friction = if self.has_sled && involves(1) {
+        let friction = if self.layout.sled.is_some_and(involves) {
             self.friction.0
         } else if Limb::ALL
             .iter()
@@ -1068,7 +1107,7 @@ impl RoboSimian {
 
     /// True when the robot has the sled.
     pub fn has_sled(&self) -> bool {
-        self.has_sled
+        self.layout.sled.is_some()
     }
 
     /// Wheel motor actuation mode.
@@ -1095,7 +1134,7 @@ impl RoboSimian {
     /// Index of the first body of `limb`; its ten bodies follow in
     /// [`LINK_NAMES`] order.
     pub fn limb_first_body(&self, limb: Limb) -> usize {
-        1 + usize::from(self.has_sled) + 10 * limb as usize
+        self.layout.limbs + 10 * limb as usize
     }
 
     /// Index of the wheel body (`link8`) of `limb`.
@@ -1114,12 +1153,8 @@ impl RoboSimian {
     /// in the C++ order (chassis, sled, FR, FL, RR, RL). Without a sled the
     /// C++ crashes; here the sled term is left out.
     pub fn mass(&self) -> f64 {
-        let sled = if self.has_sled {
-            self.parts[1].mass
-        } else {
-            0.
-        };
-        self.parts[0].mass
+        let sled = self.layout.sled.map_or(0., |i| self.parts[i].mass);
+        self.parts[self.layout.chassis].mass
             + sled
             + self.limb_mass(Limb::FrontRight)
             + self.limb_mass(Limb::FrontLeft)

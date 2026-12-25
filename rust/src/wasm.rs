@@ -571,6 +571,7 @@ mod rays;
 mod reissner;
 mod render;
 mod robosimian;
+mod robosimian_urdf;
 mod robot_actuation;
 mod robot_shapes;
 mod ros;

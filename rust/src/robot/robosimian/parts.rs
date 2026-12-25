@@ -40,7 +40,7 @@ const BREAKING: f64 = 0.3;
 /// Default margin of `ChCollisionModel` under smooth contacts in m.
 const SMOOTH_MARGIN: f64 = 0.01;
 /// Elasticity of the SMC material of `DefaultContactMaterial`.
-const ELASTICITY: HertzMaterial = HertzMaterial {
+pub(super) const ELASTICITY: HertzMaterial = HertzMaterial {
     young: 2e7,
     poisson: 0.3_f32 as f64,
 };
@@ -188,7 +188,9 @@ impl MeshShapeType {
 
 // Part of the robot in body order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role {
+pub(super) enum Role {
+    /// The root of the URDF tree, a body without shapes.
+    Base,
     Chassis,
     Sled,
     Link(Limb, usize),
@@ -218,6 +220,7 @@ fn cylinder(at: [f64; 3], rotation: Quat, radius: f64, height: f64) -> (ShapeFor
 impl Role {
     fn look(self) -> Look {
         match self {
+            Role::Base => Look("", 0., GRAY),
             Role::Chassis => Look("robosim_chassis", 0., [0.4, 0.4, 0.7]),
             Role::Sled => Look("robosim_sled", 0., [0.7, 0.7, 0.7]),
             Role::DirectDrive => Look("robosim_dd_wheel", 0., [0.3, 0.3, 0.3]),
@@ -270,6 +273,7 @@ impl Role {
                 }
                 shapes
             }
+            Role::Base => Vec::new(),
             Role::Sled => {
                 let file = "robot/robosimian/obj/robosim_sled_coll.obj";
                 MeshShapeType::ConvexHull.forms(file, &[], Frame::IDENTITY)
@@ -302,6 +306,7 @@ impl Role {
         use CollisionFamily::{Chassis, Sled, WheelDd};
         let limbs = CollisionFamily::LIMBS.map(|f| f as u8);
         match self {
+            Role::Base => (Chassis, Vec::new()),
             Role::Chassis => (Chassis, [&limbs[..], &[Sled as u8]].concat()),
             Role::Sled => (Sled, limbs.to_vec()),
             Role::DirectDrive => (WheelDd, vec![Chassis as u8, Sled as u8]),
@@ -319,7 +324,7 @@ impl Role {
             Role::Sled => CollisionFlags::SLED,
             Role::Link(_, 9) => CollisionFlags::WHEELS,
             Role::Link(..) => CollisionFlags::LIMBS,
-            Role::DirectDrive => 0,
+            Role::Base | Role::DirectDrive => 0,
         }
     }
 }
@@ -327,9 +332,15 @@ impl Role {
 // One body per collision shape, and the part and the frame that each has.
 #[derive(Clone, Debug)]
 pub(super) struct Shapes {
+    // Detects the contacts and never steps. Its non-smooth mode reads the envelopes,
+    // which are zero under smooth contacts but for the held cylinders.
     system: System,
+    // The robot has smooth contacts.
+    smooth: bool,
     owners: Vec<(usize, Frame)>,
     sled: Option<SledHull>,
+    // Shape index and contact points of each cylinder whose points are held.
+    wheels: Vec<(usize, ContactManifold)>,
 }
 
 // Shape index, hull and contact points with the floor of the sled.
@@ -359,12 +370,14 @@ impl Shapes {
             system: System::new(Vec3::ZERO),
             owners: Vec::new(),
             sled: None,
+            wheels: Vec::new(),
+            smooth: false,
         }
     }
 
     fn push(&mut self, part: usize, frame: Frame, mut body: Body, model: (u8, u16)) {
         (body.family, body.mask) = model;
-        shape_settings(&mut body, self.system.smc().is_some());
+        shape_settings(&mut body, self.smooth);
         self.system.add_body(body);
         self.owners.push((part, frame));
     }
@@ -383,6 +396,7 @@ impl Shapes {
         let sled = self.sled.as_ref().map(|s| s.index);
         let mut hits = Vec::new();
         let mut deepest: Option<Hit> = None;
+        let mut lines: Vec<Option<Hit>> = vec![None; self.wheels.len()];
         for hit in found {
             // Bullet gives unit vectors in single precision.
             let mut hit = *hit;
@@ -391,6 +405,13 @@ impl Shapes {
                 // The surface gives a contact for every triangle, the hull one point per pass.
                 if deepest.is_none_or(|d| hit.contact.depth < d.contact.depth) {
                     deepest = Some(hit);
+                }
+                continue;
+            }
+            let of = |(index, _): &(usize, ContactManifold)| *index == hit.a || *index == hit.b;
+            if let Some(wheel) = self.wheels.iter().position(of) {
+                if lines[wheel].is_none_or(|d: Hit| hit.contact.depth < d.contact.depth) {
+                    lines[wheel] = Some(hit);
                 }
                 continue;
             }
@@ -403,39 +424,58 @@ impl Shapes {
             index, manifold, ..
         }) = &mut self.sled
         {
-            hits.extend(sled_contacts(
+            hits.extend(held_contacts(
                 *index,
                 manifold,
                 deepest,
                 &self.system,
                 &self.owners,
+                self.smooth,
             )?);
+        }
+        for ((index, manifold), deepest) in self.wheels.iter_mut().zip(lines) {
+            let (system, owners) = (&self.system, &self.owners);
+            let held = held_contacts(*index, manifold, deepest, system, owners, self.smooth)?;
+            hits.extend(held);
         }
         Some(hits)
     }
+
+    // Holds the contact points of the cylinders of `part` from pass to pass.
+    pub(super) fn hold_contacts(&mut self, part: usize) {
+        let owned = |(index, &(owner, _))| (owner == part).then_some(index);
+        let indices: Vec<_> = self.owners.iter().enumerate().filter_map(owned).collect();
+        for index in indices {
+            if let Some(shape) = self.system.body_mut(index) {
+                // Bullet holds points across a gap up to the breaking threshold.
+                shape.collision_envelope = BREAKING * SMOOTH_MARGIN;
+            }
+            self.wheels.push((index, ContactManifold::default()));
+        }
+    }
 }
 
-// The up to four points that `cbtPersistentManifold` holds of a hull that
-// finds its deepest point in each pass.
-fn sled_contacts(
-    sled: usize,
+// The up to four points that `cbtPersistentManifold` holds of a hull or a cylinder
+// that finds its deepest point in each pass.
+fn held_contacts(
+    shape: usize,
     manifold: &mut ContactManifold,
     deepest: Option<Hit>,
     shapes: &System,
     owners: &[(usize, Frame)],
+    smooth: bool,
 ) -> Option<Vec<Hit>> {
     let Some(hit) = deepest else {
         *manifold = ContactManifold::default();
         return Some(Vec::new());
     };
-    let other = if hit.a == sled { hit.b } else { hit.a };
+    let other = if hit.a == shape { hit.b } else { hit.a };
     let [a, b] = [hit.a, hit.b].map(|i| shapes.bodies()[i].collision_frame());
     let c = hit.contact;
     let candidate = CachedContact {
         point: ManifoldPoint::from_world(a, b, c.point_a, c.point_b, -c.normal)?,
         distance: c.depth,
     };
-    let smooth = shapes.smc().is_some();
     let threshold = BREAKING
         * if smooth {
             SMOOTH_MARGIN
@@ -443,8 +483,11 @@ fn sled_contacts(
             contact::ENVELOPE + contact::MARGIN
         };
     manifold.update(a, b, Some(candidate), threshold)?;
-    let margin =
-        shapes.bodies()[sled].collision_envelope + shapes.bodies()[other].collision_envelope;
+    let margin = if smooth {
+        0.
+    } else {
+        shapes.bodies()[shape].collision_envelope + shapes.bodies()[other].collision_envelope
+    };
     let points = manifold.points().iter().filter_map(|cached| {
         let point = cached
             .point
@@ -470,7 +513,7 @@ impl RoboSimian {
     /// set them: the sled and the wheels collide.
     pub(super) fn furnish(&mut self) -> Result<(), RoboSimianError> {
         let mut roles = vec![Role::Chassis];
-        roles.extend(self.has_sled.then_some(Role::Sled));
+        roles.extend(self.layout.sled.map(|_| Role::Sled));
         for limb in Limb::ALL {
             roles.extend((0..LINK_NAMES.len()).map(|link| Role::Link(limb, link)));
         }
@@ -488,15 +531,29 @@ impl RoboSimian {
         role: Role,
         name: String,
     ) -> Result<(), RoboSimianError> {
+        let (family, excluded) = role.filter();
+        let filter = (family as u8, contact::family_mask(&excluded));
+        self.furnish_shapes(index, role, name, role.shapes(), filter)
+    }
+
+    // As `furnish_part` with the given shapes, family and excluded families.
+    pub(super) fn furnish_shapes(
+        &mut self,
+        index: usize,
+        role: Role,
+        name: String,
+        shapes: Vec<(ShapeForm, Frame)>,
+        (family, mask): (u8, u16),
+    ) -> Result<(), RoboSimianError> {
         let friction = self.role_friction(role);
         let smooth = self.system.smc().is_some();
+        let elasticity = self.elasticity;
         let body = self
             .system
             .body_mut(index)
             .ok_or(RoboSimianError::Assembly)?;
-        let (family, excluded) = role.filter();
-        body.family = family as u8;
-        body.mask = contact::family_mask(&excluded);
+        body.family = family;
+        body.mask = mask;
         body.material = Material {
             friction: Some(friction),
             restitution: Some(0.),
@@ -504,10 +561,10 @@ impl RoboSimian {
         };
         body.collide = false;
         if smooth {
-            body.hertz_material = ELASTICITY;
+            body.hertz_material = elasticity;
         }
         let model = (body.family, body.mask);
-        for (form, frame) in role.shapes() {
+        for (form, frame) in shapes {
             let shape = match form {
                 ShapeForm::Cuboid(lengths) => Body::cuboid(1., Vec3::ZERO, lengths),
                 ShapeForm::Cylinder { radius, height } => {
@@ -672,10 +729,14 @@ impl RoboSimian {
     /// The sled makes no contact before this call. False, with nothing
     /// changed, without a sled, on a floor or for text whose vertices span no volume.
     pub fn set_sled_mesh(&mut self, text: &str) -> bool {
+        ConnectedAsset::from_obj(text, false, false)
+            .is_ok_and(|asset| self.set_sled_hull(asset.mesh.vertices().to_vec()))
+    }
+
+    pub(super) fn set_sled_hull(&mut self, vertices: Vec<Vec3>) -> bool {
         let smooth = self.system.smc().is_some();
         let hull = || {
-            let asset = ConnectedAsset::from_obj(text, false, false).ok()?;
-            let hull = HullPoints::new(asset.mesh.vertices().to_vec())?.bullet_mesh()?;
+            let hull = HullPoints::new(vertices)?.bullet_mesh()?;
             let one = Vec3::new(1., 1., 1.);
             let mut body = Body::from_local_inertia(1., Frame::IDENTITY, one, Vec3::ZERO).ok()?;
             // Both contact methods must accept the hull.
@@ -684,7 +745,7 @@ impl RoboSimian {
             Some((hull, body))
         };
         let floor = self.system.bodies().len() > self.items.len();
-        let (true, false, Some((hull, body))) = (self.has_sled, floor, hull()) else {
+        let (Some(part), false, Some((hull, body))) = (self.layout.sled, floor, hull()) else {
             return false;
         };
         let index = match &self.shapes.sled {
@@ -696,9 +757,9 @@ impl RoboSimian {
                 index
             }
             None => {
-                let (family, excluded) = Role::Sled.filter();
-                let model = (family as u8, contact::family_mask(&excluded));
-                self.shapes.push(1, Frame::IDENTITY, body, model);
+                let owner = &self.system.bodies()[part];
+                let model = (owner.family, owner.mask);
+                self.shapes.push(part, Frame::IDENTITY, body, model);
                 self.shapes.owners.len() - 1
             }
         };
@@ -722,7 +783,7 @@ impl RoboSimian {
         }
     }
 
-    fn enable_part(&mut self, index: usize, state: bool) {
+    pub(super) fn enable_part(&mut self, index: usize, state: bool) {
         if let Some(body) = self.system.body_mut(index) {
             body.collide = state;
         }
@@ -748,13 +809,13 @@ impl RoboSimian {
     pub fn use_smooth_contacts(&mut self) -> bool {
         if self.system.bodies().len() > self.items.len()
             || !self.system.set_smc(Some(Smc::default()))
-            || !self.shapes.system.set_smc(Some(Smc::default()))
         {
             return false;
         }
+        self.shapes.smooth = true;
         for index in 0..self.items.len() {
             if let Some(body) = self.system.body_mut(index) {
-                body.hertz_material = ELASTICITY;
+                body.hertz_material = self.elasticity;
             }
         }
         for index in 0..self.shapes.owners.len() {

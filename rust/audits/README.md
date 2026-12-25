@@ -62,7 +62,7 @@ item or a test that never names the item.
 | src/chrono_models/robot/copters | 2 | 46 | 0 | 1 | 45 | 100.0% |
 | src/chrono_models/robot/curiosity | 1 | 89 | 0 | 0 | 89 | 100.0% |
 | src/chrono_models/robot/industrial | 10 | 170 | 0 | 10 | 160 | 100.0% |
-| src/chrono_models/robot/robosimian | 1 | 97 | 0 | 0 | 97 | 100.0% |
+| src/chrono_models/robot/robosimian | 2 | 120 | 0 | 1 | 119 | 100.0% |
 | src/chrono_models/robot/turtlebot | 1 | 77 | 0 | 9 | 68 | 100.0% |
 | src/chrono_models/robot/viper | 1 | 109 | 0 | 12 | 97 | 100.0% |
 | src/chrono_models/vehicle/artcar | 13 | 175 | 60 | 15 | 100 | 62.5% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5073 | 3932 | 21860 | 81.2% |
+| **All folders** | 1529 | 30888 | 5073 | 3933 | 21882 | 81.2% |
 
 ## Entries by header
 
@@ -787,6 +787,7 @@ item or a test that never names the item.
 | [IndustrialRobotSCARA_CAD.h](IndustrialRobotSCARA_CAD.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 0 | 3 | 31 | 0 / 3 / 31 | 0 / 3 / 31 | 0 / 3 / 31 | 100.0% | 100.0% | 100.0% |
 | [RoboSimian.h](RoboSimian.h.tsv) | 97 | 0 | 0 | 97 | 0 / 0 / 97 | 0 / 0 / 97 | 0 / 0 / 97 | 100.0% | 100.0% | 100.0% |
+| [RoboSimianURDF.h](RoboSimianURDF.h.tsv) | 23 | 0 | 1 | 22 | 0 / 1 / 22 | 0 / 1 / 22 | 0 / 1 / 22 | 100.0% | 100.0% | 100.0% |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 0 | 9 | 68 | 0 / 9 / 68 | 0 / 9 / 68 | 0 / 9 / 68 | 100.0% | 100.0% | 100.0% |
 | [Viper.h](Viper.h.tsv) | 109 | 0 | 12 | 97 | 0 / 12 / 97 | 0 / 13 / 96 | 0 / 12 / 97 | 100.0% | 100.0% | 100.0% |
 | [ARTcar.h](ARTcar.h.tsv) | 33 | 31 | 2 | 0 | 31 / 2 / 0 | 31 / 2 / 0 | 31 / 2 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1729,7 +1730,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5073 | 3932 | 21860 | 4060 / 3937 / 22868 | 4514 / 3964 / 22387 | 4744 / 3979 / 22142 | 84.9% | 83.2% | 82.4% |
+| **All reviewed declarations** | 30888 | 5073 | 3933 | 21882 | 4060 / 3938 / 22890 | 4514 / 3965 / 22409 | 4744 / 3980 / 22164 | 84.9% | 83.2% | 82.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

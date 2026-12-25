@@ -25169,6 +25169,126 @@ export async function createRoboSimian(source, options = {}) {
     };
 }
 
+// RoboSimianURDF: the RoboSimian that ChParserURDF builds from robot/robosimian/rs.urdf, with a fixed root, the smooth contacts
+// of ChSystemSMC and speed motors on the wheels. `files` holds the texts `urdf` and `motorNames` (actuation/motor_names.txt), the
+// bytes `sled` (stl/robosim_sled_coll.stl) and the actuation tables `start`, `cycle` and `stop` of locomotionModes. The compiled
+// class ignores the initial pose and gives the motors a false rate after loadCheckpoint; `compiledQuirks` repeats both.
+// `locomotionMode` and `outputDirectory` name the file of checkpointPath.
+export async function createRoboSimianUrdf(source, files, options = {}) {
+    const record = v => Object.prototype.toString.call(v) === "[object Object]";
+    check(record(files) && record(options));
+    const { urdf, sled, motorNames, start, cycle, stop, ...extra } = files;
+    const { position = [0, 0, 1.5], rotation = [1, 0, 0, 0], poseDuration = 1, holdDuration = 0.5, compiledQuirks = false,
+        locomotionMode = "Drive", outputDirectory = ".", ...unknown } = options;
+    const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
+    check(!Object.keys(extra).length && !Object.keys(unknown).length && text(urdf) && text(motorNames) && text(cycle) &&
+        (start === undefined || text(start)) && (stop === undefined || text(stop)) && sled instanceof Uint8Array &&
+        typeof compiledQuirks === "boolean" && position?.length === 3 && rotation?.length === 4 &&
+        Number.isFinite(poseDuration) && Number.isFinite(holdDuration));
+    const p = vector(position), q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    const wasm = await instantiate(source);
+    const encode = t => new TextEncoder().encode(t);
+    const parts = [encode(urdf), sled, encode(motorNames), encode([start ?? "", cycle, stop ?? ""].join("\0"))];
+    const input = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
+    parts.reduce((at, b) => (input.set(b, at), at + b.length), 0);
+    writeBytes(wasm, input);
+    check(wasm.robosimian_urdf_init(parts[0].length, parts[1].length, parts[2].length, ...p, ...q, compiledQuirks));
+    check(wasm.robosimian_urdf_durations(poseDuration, holdDuration));
+    writeText(wasm, outputDirectory);
+    check(wasm.robosimian_urdf_output(["Walk", "Scull", "Inchworm", "Drive"].indexOf(locomotionMode)));
+    const table = (what, width) => {
+        const data = geometryResult(wasm, wasm.robosimian_urdf_rows(what));
+        check(data.length % width === 0);
+        return Array.from({ length: data.length / width }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+    };
+    return {
+        // Name in the URDF file, mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz) at construction,
+        // and the flags now.
+        // Body 0 is the root, body 1 the torso, bodies 2 to 41 the limbs FR, RR, RL and FL, body 42 the sled.
+        parts() {
+            const flags = table(6, 2);
+            return table(0, 17).map((r, i) => ({ name: readText(wasm, wasm.robosimian_urdf_text(0, i)), mass: r[0], position: r.slice(1, 4),
+                rotation: r.slice(4, 8), com: r.slice(8, 11), inertia: r.slice(11, 17), fixed: flags[i][0] === 1, collides: flags[i][1] === 1 }));
+        },
+        // World frame of each link at construction; Z is the joint axis.
+        links() {
+            return table(1, 10).map(r => ({ kind: ROBOSIMIAN_LINKS[r[0]], first: r[1], second: r[2], position: r.slice(3, 6),
+                rotation: r.slice(6, 10) }));
+        },
+        // GetWheelRadius, GetWheelGeometry and the vertices of GetSledGeometry.
+        geometry() {
+            const r = Array.from(geometryResult(wasm, wasm.robosimian_urdf_geometry())), end = 2 + 11 * r[1];
+            const wheel = Array.from({ length: r[1] }, (_, i) => {
+                const s = r.slice(2 + 11 * i, 13 + 11 * i), pose = { position: s.slice(4, 7), rotation: s.slice(7, 11) };
+                if (s[0] === 0) return { kind: "box", lengths: s.slice(1, 4), ...pose };
+                return s[0] === 1 ? { kind: "sphere", radius: s[1], ...pose } : { kind: "cylinder", radius: s[1], height: s[2], ...pose };
+            });
+            return { wheelRadius: r[0], wheel, sled: Array.from({ length: (r.length - end) / 3 }, (_, i) => r.slice(end + 3 * i, end + 3 * i + 3)) };
+        },
+        // UpdateActuation: the driver tables at `time` in s go to the motors. Call it before each step.
+        updateActuation(time) {
+            check(Number.isFinite(time));
+            const r = geometryResult(wasm, wasm.robosimian_urdf_update(time));
+            return { phase: ROBOT_PHASES[r[0]], change: r[1] < 0 ? null : { from: ROBOT_PHASES[r[1]], to: ROBOT_PHASES[r[2]] } };
+        },
+        setLocomotionPhase(name) {
+            check(ROBOT_PHASES.includes(name) && wasm.robosimian_urdf_phase(ROBOT_PHASES.indexOf(name)));
+        },
+        // Motor 0..7 (joint1..joint8) of limb "FR", "RR", "RL" or "FL"; the motor function takes the negated value.
+        activate(limb, motor, time, value) {
+            check(ROBOSIMIAN_LIMBS.includes(limb) && Number.isInteger(motor) && motor >= 0 && Number.isFinite(time) &&
+                Number.isFinite(value) && wasm.robosimian_urdf_activate(ROBOSIMIAN_LIMBS.indexOf(limb), motor, time, value));
+        },
+        // Value, rate and second derivative of the 32 motor functions.
+        motors: () => table(4, 3),
+        // Angles in rad and rates in rad/s of the 32 motors.
+        motorAngles() {
+            const r = table(3, 32);
+            return { angles: r[0], omegas: r[1] };
+        },
+        step(step) {
+            check(Number.isFinite(step) && step > 0 && wasm.robosimian_urdf_step(step));
+        },
+        // Fixes or releases the root, to which the torso is welded.
+        fixTorso(on) {
+            check(typeof on === "boolean" && wasm.robosimian_urdf_fix(on));
+        },
+        // One fixed floor of 20 m x 20 m with its top at the world height `height`.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.robosimian_urdf_floor(height, ...robotMaterial(material, Math.fround(0.8))));
+        },
+        // Steps of `step` s with a fixed root until the time exceeds the pose duration: the text of the checkpoint file and
+        // wheel_bottom, the height of wheel FR less its radius.
+        simulateToStartPose(step) {
+            check(Number.isFinite(step) && step > 0);
+            const size = wasm.robosimian_urdf_start_pose(step);
+            check(size > 0);
+            return { checkpoint: readText(wasm, size), wheelBottom: geometryResult(wasm, 1)[0] };
+        },
+        // The file of the C++ checkpoint. The caller reads and writes it.
+        checkpointPath: () => readText(wasm, wasm.robosimian_urdf_text(1, 0)),
+        // A ChCheckpointASCII file of the type SYSTEM, of this port or of the C++. The root must be fixed and no floor added.
+        checkpoint: () => readText(wasm, wasm.robosimian_urdf_checkpoint()),
+        loadCheckpoint(checkpoint) {
+            writeText(wasm, checkpoint);
+            check(wasm.robosimian_urdf_load());
+        },
+        // Time and, per body, reference position and rotation, center of mass, its velocity and angular velocity.
+        state() {
+            const r = Array.from(geometryResult(wasm, wasm.robosimian_urdf_rows(2)));
+            check((r.length - 1) % 16 === 0);
+            return { time: r[0], bodies: Array.from({ length: (r.length - 1) / 16 }, (_, i) => {
+                const b = r.slice(1 + 16 * i, 17 + 16 * i);
+                return { position: b.slice(0, 3), rotation: b.slice(3, 7), com: b.slice(7, 10), velocity: b.slice(10, 13),
+                    angularVelocity: b.slice(13, 16) };
+            }) };
+        },
+        // GetWheelPos, the center of mass of each wheel, and the contact force in N, in FR, RR, RL, FL order.
+        wheels: () => table(5, 6).map((r, i) => ({ name: ROBOSIMIAN_LIMBS[i], position: r.slice(0, 3), contactForce: r.slice(3, 6) })),
+    };
+}
+
 const TURTLEBOT_MESHES = ["chassis", "activeWheel", "passiveWheel", "rodShort", "rodLong", "plate1", "plate2", "plate3"];
 const TURTLEBOT_LINKS = ["lock", "revolute", "motor"];
 // turtlebot::CollisionFamily.

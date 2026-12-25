@@ -2114,6 +2114,39 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
 
 Native Rust provides `robot::robosimian::RoboSimian`.
 
+#### RoboSimian of the URDF file
+
+`createRoboSimianUrdf` builds the robot of `RoboSimianURDF` from the files of
+`data/robot/robosimian`: `rs.urdf`, the sled mesh, `motor_names.txt` and the
+tables of a locomotion mode.
+
+```js
+import { createRoboSimianUrdf } from "./chrono.mjs";
+
+const robot = await createRoboSimianUrdf(source, { urdf, sled, motorNames, start, cycle, stop }, { poseDuration: 1 });
+const { checkpoint, wheelBottom } = robot.simulateToStartPose(1e-3);
+robot.fixTorso(false);
+robot.addFloor({ height: wheelBottom });
+robot.updateActuation(robot.state().time);
+robot.step(1e-3);
+```
+
+- The root is fixed at first. `simulateToStartPose(step)` steps until the
+  pose duration is over and returns the text of the checkpoint file;
+  `loadCheckpoint(text)` takes it, or a file of the C++, before a floor is
+  added. `checkpointPath()` names the file; the caller reads and writes it.
+- The contacts are those of `ChSystemSMC` with an elastic modulus of 1e7 Pa.
+  The wheels and the sled collide.
+- The C++ class ignores `SetInitialPose`, and the first actuation after
+  `LoadCheckpoint` gives each motor its whole angle in one start time, so a
+  free robot jumps. Here the robot takes `position` and `rotation`, and the
+  motors start at rest. `compiledQuirks: true` repeats the C++.
+- 18 steps on a floor match the C++ to 3.1e-9 m. Later the step in which a
+  wheel takes one more contact point can differ, and the pose holds to 1.7e-5 m.
+  The C++ itself moves by up to 2.4e-4 m when its floor slides sideways.
+
+Native Rust provides `robot::robosimian::urdf::RoboSimianUrdf`.
+
 ### Copter
 
 `createCopter` builds a multirotor of `Copter<nop>`: a chassis and one

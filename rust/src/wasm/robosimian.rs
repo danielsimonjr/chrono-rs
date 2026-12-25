@@ -68,7 +68,7 @@ fn with_robot<T>(f: impl FnOnce(&mut RoboSimian) -> Option<T>) -> Option<T> {
     ROBOT.with_borrow_mut(|state| state.as_mut().and_then(f))
 }
 
-fn output(values: impl IntoIterator<Item = f64>) -> usize {
+pub(super) fn output(values: impl IntoIterator<Item = f64>) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend(values);
@@ -78,43 +78,47 @@ fn output(values: impl IntoIterator<Item = f64>) -> usize {
 
 #[no_mangle]
 pub extern "C" fn robosimian_parts() -> usize {
-    with_robot(|robot| {
-        Some(output(robot.parts().iter().flat_map(|part| {
-            let (p, q, c) = (part.reference.position, part.reference.rotation, part.com);
-            [part.mass, p.x, p.y, p.z, q.w, q.x, q.y, q.z, c.x, c.y, c.z]
-                .into_iter()
-                .chain(part.inertia)
-        })))
-    })
-    .unwrap_or(0)
+    with_robot(|robot| part_rows(robot)).unwrap_or(0)
+}
+
+// Output of `robosimian_parts`.
+pub(super) fn part_rows(robot: &RoboSimian) -> Option<usize> {
+    Some(output(robot.parts().iter().flat_map(|part| {
+        let (p, q, c) = (part.reference.position, part.reference.rotation, part.com);
+        [part.mass, p.x, p.y, p.z, q.w, q.x, q.y, q.z, c.x, c.y, c.z]
+            .into_iter()
+            .chain(part.inertia)
+    })))
 }
 
 #[no_mangle]
 pub extern "C" fn robosimian_links() -> usize {
-    with_robot(|robot| {
-        Some(output(robot.joints().iter().flat_map(|joint| {
-            let (p, q) = (joint.frame.position, joint.frame.rotation);
-            let kind = match joint.kind {
-                JointKind::Lock => 0.,
-                JointKind::Revolute => 1.,
-                JointKind::SpeedMotor => 2.,
-                JointKind::AngleMotor => 3.,
-            };
-            [
-                kind,
-                joint.first as f64,
-                joint.second as f64,
-                p.x,
-                p.y,
-                p.z,
-                q.w,
-                q.x,
-                q.y,
-                q.z,
-            ]
-        })))
-    })
-    .unwrap_or(0)
+    with_robot(|robot| link_rows(robot)).unwrap_or(0)
+}
+
+// Output of `robosimian_links`.
+pub(super) fn link_rows(robot: &RoboSimian) -> Option<usize> {
+    Some(output(robot.joints().iter().flat_map(|joint| {
+        let (p, q) = (joint.frame.position, joint.frame.rotation);
+        let kind = match joint.kind {
+            JointKind::Lock => 0.,
+            JointKind::Revolute => 1.,
+            JointKind::SpeedMotor => 2.,
+            JointKind::AngleMotor => 3.,
+        };
+        [
+            kind,
+            joint.first as f64,
+            joint.second as f64,
+            p.x,
+            p.y,
+            p.z,
+            q.w,
+            q.x,
+            q.y,
+            q.z,
+        ]
+    })))
 }
 
 /// Robot mass, then the four limb masses in `LimbID` order.
@@ -135,30 +139,33 @@ pub extern "C" fn robosimian_masses() -> usize {
 /// `driving` is true.
 #[no_mangle]
 pub extern "C" fn robosimian_driver(repeat: bool, driving: bool, pose: f64, hold: f64) -> bool {
-    let Some(mut driver) = INPUT.with_borrow(|bytes| {
-        if bytes.len() > MAX_TABLES || bytes.iter().filter(|&&b| b == b'\n').count() > MAX_LINES {
-            return None;
-        }
-        let text = std::str::from_utf8(bytes).ok()?;
-        let mut fields = text.split('\0');
-        let (start, cycle, stop) = (fields.next()?, fields.next()?, fields.next()?);
-        if fields.next().is_some() {
-            return None;
-        }
-        RobotActuation::new(
-            MOTORS,
-            (!start.is_empty()).then_some(start),
-            cycle,
-            (!stop.is_empty()).then_some(stop),
-            repeat,
-        )
-        .ok()
-    }) else {
+    let Some(mut driver) = INPUT.with_borrow(|bytes| tables_driver(bytes, repeat)) else {
         return false;
     };
     driver.set_driving_mode(driving);
     driver.set_time_offsets(pose, hold)
         && with_robot(|robot| robot.set_driver(driver).ok()).is_some()
+}
+
+// A driver of 32 motors from its start, cycle and stop table separated by NUL bytes.
+pub(super) fn tables_driver(bytes: &[u8], repeat: bool) -> Option<RobotActuation> {
+    if bytes.len() > MAX_TABLES || bytes.iter().filter(|&&b| b == b'\n').count() > MAX_LINES {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut fields = text.split('\0');
+    let (start, cycle, stop) = (fields.next()?, fields.next()?, fields.next()?);
+    if fields.next().is_some() {
+        return None;
+    }
+    RobotActuation::new(
+        MOTORS,
+        (!start.is_empty()).then_some(start),
+        cycle,
+        (!stop.is_empty()).then_some(stop),
+        repeat,
+    )
+    .ok()
 }
 
 #[no_mangle]
@@ -232,17 +239,19 @@ pub extern "C" fn robosimian_motors() -> usize {
 /// `LimbID` order), then `GetMotorOmegas` in rad/s (32 values).
 #[no_mangle]
 pub extern "C" fn robosimian_motor_angles() -> usize {
-    with_robot(|robot| {
-        let omegas = Limb::ALL.map(|limb| robot.motor_omegas(limb));
-        let omegas: Vec<[f64; 8]> = omegas.into_iter().collect::<Option<_>>()?;
-        Some(output(
-            Limb::ALL
-                .into_iter()
-                .flat_map(|limb| robot.motor_angles(limb))
-                .chain(omegas.into_iter().flatten()),
-        ))
-    })
-    .unwrap_or(0)
+    with_robot(|robot| motor_angle_rows(robot)).unwrap_or(0)
+}
+
+// Output of `robosimian_motor_angles`.
+pub(super) fn motor_angle_rows(robot: &RoboSimian) -> Option<usize> {
+    let omegas = Limb::ALL.map(|limb| robot.motor_omegas(limb));
+    let omegas: Vec<[f64; 8]> = omegas.into_iter().collect::<Option<_>>()?;
+    Some(output(
+        Limb::ALL
+            .into_iter()
+            .flat_map(|limb| robot.motor_angles(limb))
+            .chain(omegas.into_iter().flatten()),
+    ))
 }
 
 /// `DoStepDynamics(step)`: the driver update, the motor functions and one
@@ -278,25 +287,27 @@ pub extern "C" fn robosimian_gravity(x: f64, y: f64, z: f64) -> bool {
 /// mass, its velocity and the angular velocity in world axes (16 values).
 #[no_mangle]
 pub extern "C" fn robosimian_state() -> usize {
-    with_robot(|robot| {
-        let bodies = robot.system().bodies();
-        Some(output([robot.time()].into_iter().chain(
-            bodies.iter().flat_map(|b| {
-                let r = b.collision_frame();
-                let (p, q, c, v, w) = (
-                    r.position,
-                    r.rotation,
-                    b.position,
-                    b.velocity,
-                    b.angular_velocity,
-                );
-                [
-                    p.x, p.y, p.z, q.w, q.x, q.y, q.z, c.x, c.y, c.z, v.x, v.y, v.z, w.x, w.y, w.z,
-                ]
-            }),
-        )))
-    })
-    .unwrap_or(0)
+    with_robot(|robot| state_rows(robot)).unwrap_or(0)
+}
+
+// Output of `robosimian_state`.
+pub(super) fn state_rows(robot: &RoboSimian) -> Option<usize> {
+    let bodies = robot.system().bodies();
+    Some(output([robot.time()].into_iter().chain(
+        bodies.iter().flat_map(|b| {
+            let r = b.collision_frame();
+            let (p, q, c, v, w) = (
+                r.position,
+                r.rotation,
+                b.position,
+                b.velocity,
+                b.angular_velocity,
+            );
+            [
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, c.x, c.y, c.z, v.x, v.y, v.z, w.x, w.y, w.z,
+            ]
+        }),
+    )))
 }
 
 /// `SetFrictionCoefficients(sled, wheel)`.
