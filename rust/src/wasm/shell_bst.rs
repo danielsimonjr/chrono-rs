@@ -1,10 +1,12 @@
 //! WebAssembly exports of `ChElementShellBST` ([crate::fea::elements::ShellBst]): xyz nodes, Kirchhoff materials
 //! and elements of one instance, addressed by handle. Arguments arrive in `mesh_values`; results leave there.
 
-use super::geometry::{index, Input};
+use super::geometry::{index, Input, INPUT};
 use super::kirchhoff::elasticity;
+use super::mesh_io::placement;
 use crate::fea::elements::{generic, FeaElement, FeaNode, ShellBst};
 use crate::math::Vec3;
+use crate::mesh_io::BstShellMesh;
 use crate::shell_material::KirchhoffMaterial;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,6 +17,9 @@ const MAX_ITEMS: usize = 4096;
 const MAX_LAYERS: usize = 256;
 /// Entries of a state, residual or mass vector of one call: three per node.
 const MAX_VECTOR: usize = 3 * MAX_ITEMS;
+
+/// The longest Wavefront text.
+const MAX_OBJ_BYTES: usize = 1 << 20;
 
 #[derive(Default)]
 struct Store {
@@ -63,6 +68,16 @@ pub extern "C" fn bst_material() -> i32 {
     STORE.with_borrow_mut(|s| push(&mut s.materials, Rc::new(m)))
 }
 
+/// `GetDensity` of a material in kg/m³, NaN for an unknown handle.
+#[no_mangle]
+pub extern "C" fn bst_material_density(handle: u32) -> f64 {
+    STORE.with_borrow(|s| {
+        s.materials
+            .get(handle as usize)
+            .map_or(f64::NAN, |m| m.density())
+    })
+}
+
 /// A new element without nodes; returns its handle or -1.
 #[no_mangle]
 pub extern "C" fn bst_element() -> i32 {
@@ -74,6 +89,49 @@ pub extern "C" fn bst_element() -> i32 {
 #[no_mangle]
 pub extern "C" fn bst_clear() {
     STORE.with_borrow_mut(|s| *s = Store::default());
+}
+
+/// `ChMeshFileLoader::BSTShellFromObjFile` of the Wavefront text in the byte input, placed by the twelve numbers of
+/// `mesh_values` (position, then the rotation by rows): one node for each vertex and one element for each triangle,
+/// with a layer of `thickness` and the material `material`. Leaves the first node handle, the node count, the first
+/// element handle and the element count, then for each element its main nodes and the far nodes across the edges 1-2,
+/// 2-0 and 0-1, counted from the first node (-1: none). Returns the count of numbers, 0 with nothing added for a refused
+/// file.
+#[no_mangle]
+pub extern "C" fn bst_from_obj(material: u32, thickness: f64) -> usize {
+    let input = Input::take();
+    let Some(mesh) = placement(&[&[1.], &input[..]].concat()).and_then(|placement| {
+        INPUT.with_borrow(|bytes| {
+            (bytes.len() <= MAX_OBJ_BYTES).then_some(())?;
+            BstShellMesh::wavefront(std::str::from_utf8(bytes).ok()?, placement).ok()
+        })
+    }) else {
+        return 0;
+    };
+    STORE.with_borrow_mut(|s| {
+        let (nodes, elements) = (s.nodes.len(), s.elements.len());
+        if mesh.points.len() > MAX_ITEMS - nodes || mesh.elements.len() > MAX_ITEMS - elements {
+            return 0;
+        }
+        let built =
+            (s.materials.get(material as usize)).and_then(|m| mesh.build(nodes, thickness, m));
+        let Some((new_nodes, shells)) = built else {
+            return 0;
+        };
+        let mut out = [nodes, new_nodes.len(), elements, shells.len()]
+            .map(|x| x as f64)
+            .to_vec();
+        for (main, far) in &mesh.elements {
+            out.extend(main.map(|n| n as f64));
+            out.extend(far.map(|n| n.map_or(-1., |n| n as f64)));
+        }
+        let count = input.publish_within(out, 4 + 6 * MAX_ITEMS);
+        if count > 0 {
+            s.nodes.extend(new_nodes);
+            s.elements.extend(shells);
+        }
+        count
+    })
 }
 
 fn v3(a: &[f64]) -> Option<Vec3> {

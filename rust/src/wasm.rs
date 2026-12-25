@@ -505,6 +505,7 @@ mod emitter;
 mod explicit;
 mod external_dynamics;
 mod fea_contact;
+mod fea_extruder;
 mod fea_link;
 mod fea_lu;
 mod fea_node;

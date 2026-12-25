@@ -3,7 +3,8 @@
 //! count, the arguments and the outputs of the compiled classes; the operations are listed in the
 //! generator, and fea-continuum-K.json is the ArchiveOutJSON of material K.
 use chrono_rs::fea::elements::{
-    ContinuumDruckerPrager, ContinuumElastic, ContinuumElastoplastic, ContinuumVonMises,
+    ContinuumDruckerPrager, ContinuumElastic, ContinuumElastoplastic, ContinuumMaterial,
+    ContinuumVonMises,
 };
 use chrono_rs::variables::canonical_archive;
 
@@ -158,11 +159,13 @@ fn replays_the_compiled_continuum_materials() {
                 out.extend([d.internal_friction(), d.elastic_yield()]);
                 out
             }
+            // See defaults_base_class_and_overwritten_matrix.
+            5..=7 => continue,
             _ => panic!("unknown operation {op}"),
         };
         compare(&label, &got, want, &mut worst);
     }
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 40);
     println!(
         "fea-continuum: {} rows, largest error {worst:e} of the row scale",
         rows.len()
@@ -247,6 +250,75 @@ fn refuses_invalid_constants_with_the_state_unchanged() {
         .set_from_mohr_coulomb(0.5, f64::INFINITY, false)
         .is_none());
     assert_eq!(dp, d0);
+}
+
+#[test]
+fn defaults_base_class_and_overwritten_matrix() {
+    let mut worst = 0.;
+    let head = |e: &ContinuumElastic| vec![e.density(), e.young_modulus(), e.poisson_ratio()];
+    let row = |op: u32, k: usize| {
+        let mut found = rows().into_iter().filter(|r| r.0 == op);
+        found.nth(k).unwrap()
+    };
+    let v = ContinuumVonMises::default();
+    let mut got = head(v.elastic());
+    got.extend([v.elastic_yield(), v.plastic_yield(), v.plastic_flow_rate()]);
+    assert_eq!(got, row(5, 0).2);
+    assert_eq!(Some(v), ContinuumVonMises::new(1e7, 0.4, 1000., 0.1, 0.2));
+    let d = ContinuumDruckerPrager::default();
+    let mut got = head(d.elastic());
+    got.extend([d.elastic_yield(), d.internal_friction(), d.dilatancy()]);
+    got.extend([d.hardening_limit(), d.hardening_speed()]);
+    got.push(d.plastic_flow_rate());
+    assert_eq!(got, row(5, 1).2);
+    let same = ContinuumDruckerPrager::new(1e7, 0.4, 1000., 0.1, 0.5, 0.);
+    assert_eq!(Some(d), same);
+
+    let mut e = ContinuumElastic::new(200., 0.3, 7800.).unwrap();
+    let mut matrix = e.stress_strain_matrix();
+    matrix[0][1] = 12.5;
+    e.set_stress_strain_matrix(matrix).unwrap();
+    let mut got = e.stress_strain_matrix().concat();
+    let stress = e.compute_elastic_stress([1e-3, 0., 0., 0., 0., 0.]);
+    e.set_density(900.).unwrap();
+    got.extend(e.stress_strain_matrix().concat());
+    // Refused values keep the matrix.
+    matrix[2][3] = f64::NAN;
+    assert!(e.set_stress_strain_matrix(matrix).is_none());
+    assert!(e.set_poisson_ratio(0.6).is_none());
+    assert_eq!(e.stress_strain_matrix()[0][1], 12.5);
+    e.set_poisson_ratio(0.3).unwrap();
+    got.extend(e.stress_strain_matrix().concat());
+    got.extend(stress);
+    compare("overwritten", &got, &row(6, 0).2, &mut worst);
+
+    let mut base = ContinuumMaterial::default();
+    let mut got = vec![base.density()];
+    base.set_density(1234.5).unwrap();
+    got.push(base.density());
+    assert_eq!(got, row(7, 0).2);
+    let text = include_str!("fea-continuum-3.json");
+    assert_eq!(
+        base.archive_json("material"),
+        canonical_archive(text),
+        "the archive of the base class"
+    );
+    let mut copy = ContinuumMaterial::default();
+    copy.read_archive(text, "material").unwrap();
+    assert_eq!(copy, base);
+    for (bad, name) in [
+        (text.to_string(), "other"),
+        (text.replace("1234.5", "-1"), "material"),
+        (text.replace(": 0", ": 1"), "material"),
+        (text.replace("m_density", "m_mass"), "material"),
+        (ARCHIVES[0].to_string(), "material"),
+    ] {
+        assert!(copy.read_archive(&bad, name).is_none(), "{bad}");
+    }
+    assert!(copy.set_density(f64::NAN).is_none() && copy.set_density(-1.).is_none());
+    assert_eq!(copy, base);
+    assert!(ContinuumMaterial::new(f64::INFINITY).is_none());
+    assert!(base.archive_json("").is_none());
 }
 
 #[test]
