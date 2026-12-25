@@ -7504,7 +7504,7 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 // SphForceWCSPH after that many force evaluations; the compiled quirks keep its no-op at a non-zero counter).
 export async function createSphRun(source, {
     problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
-    basePressure = 0, viscosityMethod = "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
+    basePressure = 0, viscosityMethod = problem === "crm" ? "artificialUnilateral" : "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
     gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 0.8, shifting = null, granular = {},
     integrator = "rk2", implicit = {}, proximitySearchSteps = 1, densityReinitSteps = 2147483647, layers = 3, zeroHeight = null,
     velocity = [0, 0, 0], box, domain = null, bodies = [], patch = null, compiledQuirks = false,

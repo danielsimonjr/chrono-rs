@@ -438,6 +438,7 @@ impl Config {
             self.free_surface_threshold,
         ];
         let g = &self.granular;
+        // The settings that CheckSPHParameters refuses for a granular problem.
         let granular = self.problem == Problem::Cfd
             || (g.young_modulus > 0.
                 && g.poisson_ratio > -1.
@@ -451,11 +452,12 @@ impl Config {
                 ]
                 .iter()
                 .all(|x| x.is_finite())
+                && self.viscosity != Viscosity::Laminar
                 && (g.rheology != Rheology::Mcc
-                    || (g.mcc_kappa > 0.
-                        && g.mcc_lambda > g.mcc_kappa
-                        && g.mcc_m > 0.
-                        && g.mcc_v_lambda.is_finite())));
+                    || ([g.mcc_m, g.mcc_kappa, g.mcc_lambda, g.mcc_v_lambda]
+                        .iter()
+                        .all(|x| x.is_finite() && *x > 0.)
+                        && g.mcc_lambda > g.mcc_kappa)));
         let shifting = self
             .shifting
             .is_none_or(|(_, v)| v.iter().all(|x| x.is_finite()));
@@ -2198,6 +2200,27 @@ mod tests {
             ..p
         };
         assert!(System::new(mcc, &[loaded], &[]).is_some());
+        // The settings that CheckSPHParameters refuses for a granular problem.
+        let laminar = Config {
+            viscosity: Viscosity::Laminar,
+            ..mcc
+        };
+        assert!(System::new(laminar, &[loaded], &[]).is_none());
+        let bad: [fn(&mut Granular); 8] = [
+            |g| g.mcc_v_lambda = 0.,
+            |g| g.mcc_v_lambda = -2.,
+            |g| g.mcc_v_lambda = f64::NAN,
+            |g| g.mcc_lambda = f64::INFINITY,
+            |g| g.mcc_m = f64::INFINITY,
+            |g| g.mcc_m = 0.,
+            |g| g.mcc_kappa = 0.,
+            |g| g.mcc_lambda = g.mcc_kappa,
+        ];
+        for (i, set) in bad.iter().enumerate() {
+            let mut c = mcc;
+            set(&mut c.granular);
+            assert!(System::new(c, &[loaded], &[]).is_none(), "{i}");
+        }
         // A spacing other than the problem's leaves the problem unchanged.
         let mut grids = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
         grids

@@ -10211,6 +10211,10 @@ run.step(1e-4);
 const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
 ```
 
+`viscosityMethod` is "laminar", or "artificialUnilateral" for a granular problem, by default. The settings that
+CheckSPHParameters refuses are errors: a granular problem with the laminar viscosity or the implicit scheme, a fluid with
+the bilateral viscosity, and Cam-Clay parameters without `mccLambda > mccKappa > 0`, `mccM > 0` and `mccVLambda > 0`.
+
 `CrmTerrain::advance` (Advance: `FsiSystem::step` of the coupled system), `register_vehicle` (RegisterVehicle: an
 `fsi::MbdAdvance` closure that advances the vehicle), `set_active_domain` (SetActiveDomain with SetFreeFlowDuration on
 its SPH system) and the ChTerrain queries `height`, `point`, `normal` and `coefficient_friction` (0, the projection on

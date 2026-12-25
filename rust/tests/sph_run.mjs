@@ -552,6 +552,9 @@ await assert.rejects(createSphRun(module, { ...big, integrator: "implicit", impl
     await assert.rejects(solved({ relTol: -1 }));
 }
 await assert.rejects(createSphRun(module, { ...big, problem: "crm", integrator: "implicit" }));
+// CheckSPHParameters: a granular problem takes an artificial viscosity and a positive specific volume.
+for (const bad of [{ viscosityMethod: "laminar" }, { granular: { rheology: "mcc", mccVLambda: -2 } }])
+    await assert.rejects(createSphRun(module, { ...big, problem: "crm", zeroHeight: 40, ...bad }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 0 }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 1.5 }));
 console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support, ${implicitPeak} for the implicit step`);
