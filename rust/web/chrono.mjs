@@ -27081,7 +27081,7 @@ export async function createJointTrajectory(source, options = {}) {
             Array.isArray(waypoints) && waypoints.length >= 2 && waypoints.length <= 65536);
         const count = waypoints.length;
         const joints = waypoints[0]?.length;
-        check(Number.isInteger(joints) && joints > 0 && joints <= 4096 && count * joints <= 1000000);
+        check(Number.isInteger(joints) && joints > 0 && joints <= 4096 && count * joints <= 400000);
         const manual = durations !== undefined;
         const data = new Float64Array(count * joints + (manual ? count - 1 : 0));
         function put(values, length, offset) {

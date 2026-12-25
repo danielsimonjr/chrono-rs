@@ -1922,6 +1922,7 @@ For a pure rotation, set durations explicitly.
 - `createJointTrajectory` returns displacements **relative to the first
   waypoint**. Add the first configuration for absolute angles.
   `sample(t)` includes velocity, acceleration and jerk for each axis.
+  A motion takes at most 65,536 waypoints and 400,000 joint values.
 - Without options these factories give the default-constructed C++ objects.
   `setupCoords`, `setupGeomData` and `setup` fill or change them. The compiled
   setters keep the joint count of the kinematics and the tool reference of the

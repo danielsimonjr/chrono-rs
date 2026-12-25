@@ -1,5 +1,5 @@
 use super::geometry::DATA;
-use crate::joint_trajectory::{JointTrajectory, TimeLaw, TrajectoryInterpolator};
+use crate::joint_trajectory::{JointTrajectory, TimeLaw, TrajectoryInterpolator, MAX_SCALARS};
 use std::cell::RefCell;
 
 thread_local! {
@@ -22,7 +22,8 @@ pub extern "C" fn joint_trajectory_create(
         3 => TimeLaw::Cycloidal,
         _ => return 0,
     };
-    if !(2..=65536).contains(&count) || !(1..=4096).contains(&width) || count * width > 1_000_000 {
+    if !(2..=65536).contains(&count) || !(1..=4096).contains(&width) || count * width > MAX_SCALARS
+    {
         return 0;
     }
     DATA.with_borrow_mut(|data| {

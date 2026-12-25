@@ -7,6 +7,12 @@ use crate::functions::{cycloidal, poly345, ramp, Sample};
 use crate::motion_profile::const_acc;
 use crate::sequence::{Segment, Sequence};
 
+/// Largest number of joint values, waypoints times joints, of a trajectory with its appended legs.
+/// Two calls at the limit take about 80 MiB of Wasm memory.
+pub const MAX_SCALARS: usize = 400_000;
+/// Largest number of legs of a trajectory with the appended ones.
+pub const MAX_LEGS: usize = 1 << 17;
+
 /// Timing profile for each change of joint configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeLaw {
@@ -220,7 +226,7 @@ impl JointTrajectory {
         let width = waypoints.first()?.len();
         if !(2..=65536).contains(&count)
             || !(1..=4096).contains(&width)
-            || count * width > 1_000_000
+            || count * width > MAX_SCALARS
             || waypoints
                 .iter()
                 .any(|p| p.len() != width || p.iter().any(|x| !x.is_finite()))
@@ -245,7 +251,8 @@ impl JointTrajectory {
             Vec::new()
         };
         if legs.first().is_some_and(|leg| leg.delta.len() != width)
-            || (legs.len() + deltas.len()).saturating_mul(width) > 1_000_000
+            || legs.len() + deltas.len() > MAX_LEGS
+            || (legs.len() + deltas.len()) * width > MAX_SCALARS
         {
             return None;
         }
