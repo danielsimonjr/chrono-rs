@@ -39125,18 +39125,6 @@ export async function createVehicleModels(source) {
             return axles.map(names => names.length === 0 ? null :
                 Object.fromEntries(names.map(name => [name, Array.from(d.subarray(3 * k, 3 * ++k))])));
         },
-        // GenerateCharacteristicPlots(dirname) of a TMeasy or TMsimple tire class with the part name `name`: the
-        // path `file` of the Gnuplot file and its `text`. compiledQuirks gives the compiled result: an empty text
-        // for TMeasy, an open quote for TMsimple and, for some classes, no separator after the folder.
-        characteristicPlot(className, dirname, { name = className, compiledQuirks = false } = {}) {
-            check([className, dirname, name].every(t => typeof t === "string" && t.length <= 4096 && !t.includes("\0")));
-            check(className.length > 0 && typeof compiledQuirks === "boolean");
-            writeText(wasm, [className, dirname, name].join("\0"));
-            const n = wasm.vehicle_model_plot(compiledQuirks);
-            check(n > 0);
-            const [file, text] = pathString(wasm, n).split("\0");
-            return { file, text };
-        },
         // The data of a tracked part class of the M113 and Marder models besides its template numbers:
         // { side (GetVehicleSide: "LEFT", "RIGHT"), mesh (GetMeshFile, relative to data/vehicle), guidePin (GetType:
         // "CENTRAL_PIN", "LATERAL_PIN"), treadMeshName, armBushing ([linear stiffness, linear damping, rotational
@@ -39208,9 +39196,9 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
         },
         tir(file) { return get(2, file); },
-        // GenerateCharacteristicPlots(directory) of the TMeasy and TMsimple tire classes of the Generic vehicle and the
-        // FEDA, for a part named `part`: the path of the Gnuplot file and its text { path, script }. compiledQuirks
-        // gives the path without the separator and the unusable text that the compiled classes write.
+        // GenerateCharacteristicPlots(directory) of a TMeasy or TMsimple tire class, for a part named `part`: the path
+        // of the Gnuplot file and its text { path, script }. compiledQuirks gives the text that the compiled classes
+        // write, which is not usable, and for some classes a path without the separator after the directory.
         tirePlots(name, { directory = ".", part = "", compiledQuirks = false } = {}) {
             const fields = [name, directory, part];
             check(fields.every(t => typeof t === "string" && t.length <= 1024 && !t.includes("\0")));

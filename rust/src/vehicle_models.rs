@@ -79,11 +79,11 @@
 //!
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
-//! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
-//! and the visualization meshes, except those of the tires of the HMMWV, Sedan,
+//! the collision cylinder that the HMMWV, Cherokee and Generic wheels add to the
+//! spindle ([crate::wheel::WheelVisual::add_rim_collision]), and the visualization meshes, except those of the tires of the HMMWV, Sedan,
 //! BMW E90, ARTcar, G500, Gator, Cherokee and CityBus models and of the ARTcar
 //! wheels (`models-cars3-visual.sh`, table `cars3-visual.tsv`, which also names the
-//! plot files of [characteristic_plot]). The roll stabilizer that
+//! plot files of [plots::characteristic_plots]). The roll stabilizer that
 //! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
 //! rods, 90 kg) has no key. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs
 //! are not in the table: no reader takes a rear chassis on a torsion connector
@@ -439,47 +439,6 @@ pub fn input_files(class: &str) -> Option<std::collections::BTreeMap<&'static st
         }
     }
     found.then_some(files)
-}
-
-/// Longest folder or part name in bytes that [characteristic_plot] takes.
-pub const MAX_PLOT_NAME: usize = 4096;
-
-/// `GenerateCharacteristicPlots(dirname)` of a TMeasy or TMsimple tire class
-/// with the part name `name`: the path of the Gnuplot file in the folder
-/// `dirname` and its text. The caller writes the file.
-///
-/// The classes document a file in the output folder and the tire
-/// characteristics as its content. With `compiled_quirks` the result is that of
-/// the compiled classes: some leave out the separator after the folder
-/// (`HMMWV_TMsimpleTire`, `BMW_E90_TMsimpleTireFront` and `BMW_E90_TMsimpleTireRear`), so
-/// that the file lands beside the folder, ChTMeasyTire writes an empty file and ChTMsimpleTire leaves a
-/// quote open (see [crate::wheel::TMeasyModel::plot_script]). `None` for a
-/// class without plots in the table and for a folder or name above
-/// [MAX_PLOT_NAME] bytes.
-pub fn characteristic_plot(
-    class: &str,
-    dirname: &str,
-    name: &str,
-    compiled_quirks: bool,
-) -> Option<(String, String)> {
-    use crate::wheel::{TMeasyModel, TMsimpleTire};
-    if dirname.len().max(name.len()) > MAX_PLOT_NAME {
-        return None;
-    }
-    let get = |key: &str| rows().find(|r| r.class == class && r.path == key);
-    let mark = get("Visualization|Characteristic Plot File")?.value;
-    let title = get("Visualization|Characteristic Plot Title")?.value;
-    let text = json(class)?;
-    let script = match TMsimpleTire::from_json(&text) {
-        Some(tire) => tire.plot_script(title, compiled_quirks),
-        None => TMeasyModel::from_json(&text)?.plot_script(title, compiled_quirks),
-    }?;
-    let separator = if compiled_quirks || mark.starts_with('/') {
-        ""
-    } else {
-        "/"
-    };
-    Some((format!("{dirname}{separator}{mark}{name}.gpl"), script))
 }
 
 // [input_files] with owned names, for a description whose parts are chosen.

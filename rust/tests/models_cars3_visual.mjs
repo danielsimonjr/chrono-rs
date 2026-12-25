@@ -67,7 +67,7 @@ for (const row of rows) {
         assert.equal(removed.shapes.length, row[17], label);
     } else {
         if (!curves.has(index))
-            curves.set(index, models.characteristicPlot(CLASSES[index], "").text.split("\n")
+            curves.set(index, models.tirePlots(CLASSES[index]).script.split("\n")
                 .map(l => l.split("\t").map(Number)).filter(v => v.length === 3));
         const [slip, one, two] = curves.get(index)[101 * row[2] + Math.round(100 * row[3])];
         assert.ok(Math.abs(slip - row[3]) < 1e-12);
@@ -82,23 +82,23 @@ assert.deepEqual(seen, [21, 336, 32, 462]);
 
 const plots = (await read("models-cars3-plots.txt")).split("== ").slice(1);
 assert.equal(plots.length, 15);
+const at = { directory: "DIR", part: "NAME" };
 for (const part of plots) {
-    const [name, file] = part.split("\n", 2), text = part.slice(name.length + file.length + 2);
-    assert.deepEqual(models.characteristicPlot(name, "DIR", { name: "NAME", compiledQuirks: true }), { file, text });
-    const plot = models.characteristicPlot(name, "DIR", { name: "NAME" });
-    assert.ok(plot.file.startsWith("DIR/") && plot.text.split("\n").every(l => l.split("'").length % 2 === 1), name);
+    const [name, path] = part.split("\n", 2), script = part.slice(name.length + path.length + 2);
+    assert.deepEqual(models.tirePlots(name, { ...at, compiledQuirks: true }), { path, script });
+    const plot = models.tirePlots(name, at);
+    assert.ok(plot.path.startsWith("DIR/") && plot.script.split("\n").every(l => l.split("'").length % 2 === 1), name);
 }
-assert.ok(models.characteristicPlot("Sedan_TMeasyTire", "out").file.endsWith("Sedan_TMeasyTire.gpl"));
 
-// Rejections keep the models usable; the limit of a name is 4096 bytes, which a wide character reaches earlier.
-const long = "d".repeat(4096);
-assert.ok(models.characteristicPlot("Sedan_TMeasyTire", long, { name: long }).file.length > 8192);
-for (const [name, folder, options] of [
+// Rejections keep the models usable; the limit of a name is 1024 bytes, which a wide character reaches earlier.
+const long = "d".repeat(1024);
+assert.ok(models.tirePlots("Sedan_TMeasyTire", { directory: long, part: long }).path.length > 2048);
+for (const [name, directory, options] of [
     ["Sedan_Pac02Tire", "a"], ["ARTcar_WheelLeft", "a"], ["Sedan", "a"], ["", "a"], [7, "a"],
-    ["Sedan_TMeasyTire", `${long}d`], ["Sedan_TMeasyTire", "é".repeat(2049)], ["Sedan_TMeasyTire", "a\0b"],
-    ["Sedan_TMeasyTire", "a", { name: `${long}d` }], ["Sedan_TMeasyTire", "a", { compiledQuirks: 1 }],
+    ["Sedan_TMeasyTire", `${long}d`], ["Sedan_TMeasyTire", "é".repeat(513)], ["Sedan_TMeasyTire", "a\0b"],
+    ["Sedan_TMeasyTire", "a", { part: `${long}d` }], ["Sedan_TMeasyTire", "a", { compiledQuirks: 1 }],
 ])
-    assert.throws(() => models.characteristicPlot(name, folder, options), RangeError, `${name}`);
+    assert.throws(() => models.tirePlots(name, { directory, ...options }), RangeError, `${name}`);
 await assert.rejects(tireVisualization(module, models.json(WHEELS[0])
     .replace('"Mesh In Spindle Axes":1', '"Mesh In Spindle Axes":2'), tires[0].text), RangeError);
 // The raw export refuses a missing or an additional field and keeps INPUT.
@@ -111,10 +111,10 @@ await assert.rejects(tireVisualization(module, models.json(WHEELS[0])
     };
     for (const text of ["", "Sedan_TMeasyTire", "Sedan_TMeasyTire\0a", "Sedan_TMeasyTire\0a\0b\0c"]) {
         write(text);
-        assert.equal(raw.vehicle_model_plot(0), -1);
+        assert.equal(raw.vehicle_model_tire_plots(0), -1);
     }
     write(`Sedan_TMeasyTire\0${long}\0${long}`);
-    assert.ok(raw.vehicle_model_plot(0) > 8192);
+    assert.ok(raw.vehicle_model_tire_plots(0) > 2048);
     assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
 }
 console.log(`cars3 visual: 389 asset records, largest frame error ${frame.toExponential(1)}; ` +

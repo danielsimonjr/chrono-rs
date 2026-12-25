@@ -5,10 +5,11 @@
 # and of the two ARTcar wheels, from the compiled classes. Writes into OUT:
 #  - cars3-visual.tsv: the keys "Visualization|..." of each tire class (mesh
 #    files; the width where the class does not return its tire width) and the
-#    port keys "Visualization|Characteristic Plot File" (the text that
-#    GenerateCharacteristicPlots puts between its folder argument and the part
-#    name) and "Visualization|Characteristic Plot Title" (the title that it
-#    passes to WritePlots), then ARTcar_WheelLeft and ARTcar_WheelRight as
+#    port keys "Characteristic Plots|Title" (the title that
+#    GenerateCharacteristicPlots passes to WritePlots) and "Characteristic
+#    Plots|File Name" (the text that it puts between its folder argument and
+#    the part name; where the class leaves out the separator, the key has one
+#    and a row of kind S holds the compiled text), then ARTcar_WheelLeft and ARTcar_WheelRight as
 #    Wheel descriptions with their mesh, the port key "Visualization|Mesh Name"
 #    (GetMeshName) and "Visualization|Mesh In Spindle Axes" (0 or 1): their mesh takes
 #    neither the wheel offset nor the half turn of ChWheel. This is
@@ -245,8 +246,11 @@ int main(int, char** argv) {
                     plot_file.compare(plot_file.size() - end.size(), end.size(), end) != 0)
                     throw std::runtime_error("unexpected plot file " + plot_file);
                 const std::string mark = plot_file.substr(sub.size(), plot_file.size() - sub.size() - end.size());
-                doc.s("Visualization|Characteristic Plot File", mark);
-                doc.s("Visualization|Characteristic Plot Title", plot_title);
+                const bool separated = !mark.empty() && mark[0] == '/';
+                doc.s("Characteristic Plots|Title", plot_title);
+                doc.s("Characteristic Plots|File Name", separated ? mark : "/" + mark);
+                if (!separated)
+                    doc.compiled_s("Characteristic Plots|File Name", mark);
                 std::ifstream in(plot_file);
                 std::stringstream text;
                 text << in.rdbuf();

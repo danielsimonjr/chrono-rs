@@ -5,7 +5,7 @@
 //! files of GenerateCharacteristicPlots).
 use chrono_rs::{
     mbs_yaml::utils::VisualizationType,
-    vehicle_models::{self, MAX_PLOT_NAME},
+    vehicle_models::{self, plots::characteristic_plots},
     wheel::{Side, SpindleShape, SpindleVisual, TireVisual, WheelVisual},
 };
 use std::collections::BTreeMap;
@@ -183,12 +183,12 @@ fn the_compiled_characteristic_plots_match_cpp() {
     assert_eq!(list.len(), 15);
     let mut beside = Vec::new();
     for (class, file, text) in list {
-        let compiled = vehicle_models::characteristic_plot(class, "DIR", "NAME", true).unwrap();
-        assert_eq!(compiled.0, file, "{class}");
-        assert_eq!(compiled.1, text, "{class}");
+        let compiled = characteristic_plots(class, "DIR", "NAME", true).unwrap();
+        assert_eq!(compiled.path, file, "{class}");
+        assert_eq!(compiled.script, text, "{class}");
         // The documented file is in the folder, holds curves and closes its quotes.
-        let (path, script) =
-            vehicle_models::characteristic_plot(class, "DIR", "NAME", false).unwrap();
+        let plot = characteristic_plots(class, "DIR", "NAME", false).unwrap();
+        let (path, script) = (plot.path, plot.script);
         assert!(
             path.starts_with("DIR/") && !path.starts_with("DIR//"),
             "{path}"
@@ -220,9 +220,9 @@ fn the_tmeasy_curves_match_the_compiled_forces() {
     for row in rows().iter().filter(|r| r[0] == 3.) {
         let class = row[1] as usize;
         let curves = scripts.entry(class).or_insert_with(|| {
-            let (_, text) =
-                vehicle_models::characteristic_plot(CLASSES[class], "", "", false).unwrap();
-            text.lines()
+            let plot = characteristic_plots(CLASSES[class], "", "", false).unwrap();
+            plot.script
+                .lines()
                 .filter_map(|l| {
                     let v: Vec<f64> = l.split('\t').filter_map(|v| v.parse().ok()).collect();
                     v.try_into().ok()
@@ -251,10 +251,8 @@ fn the_tmeasy_curves_match_the_compiled_forces() {
 
 #[test]
 fn invalid_plots_are_refused() {
-    let plot = |class: &str, dir: &str, name: &str| {
-        vehicle_models::characteristic_plot(class, dir, name, false)
-    };
-    let long = "d".repeat(MAX_PLOT_NAME + 1);
+    let plot = |class: &str, dir: &str, name: &str| characteristic_plots(class, dir, name, false);
+    let long = "d".repeat(1025);
     assert!(plot("Sedan_TMeasyTire", &long[1..], &long[1..]).is_some());
     assert!(plot("Sedan_TMeasyTire", &long, "a").is_none());
     assert!(plot("Sedan_TMeasyTire", "a", &long).is_none());
