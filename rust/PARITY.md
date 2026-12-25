@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 5748 | 3883 | 21234 | 78.7% |
-| Rust items | 4528 | 3888 | 22449 | 83.2% |
-| JavaScript items | 5098 | 3911 | 21856 | 81.1% |
-| Tests | 5369 | 3929 | 21567 | 80.1% |
+| Entries | 5786 | 3876 | 21203 | 78.6% |
+| Rust items | 4564 | 3881 | 22420 | 83.1% |
+| JavaScript items | 5134 | 3904 | 21827 | 81.0% |
+| Tests | 5407 | 3922 | 21536 | 79.9% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -210,7 +210,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-system-matrices](tests/core-system-matrices.csv) | 110 × 5 | ChSystem::GetMassMatrix, GetStiffnessMatrix, GetDampingMatrix, GetConstraintJacobianMatrix and WriteSystemMatrices on a ChSystemNSC with a ground, two bodies joined by two ChLinkDistance, a ChLinkTSDA and a sleeping body, at the start and with both bodies moved: sizes, nonzero entries and the values of the written files | [Rust](tests/core_system_matrices.rs) · [Wasm](tests/core_system_matrices.mjs) | [Generator](../src/tests/rust/core-system-matrices.sh) |
 | [core-system-settings](tests/core-system-settings.csv) | 16 × 4 | ChSystem::GetGravitationalAcceleration, SetGravityX, SetGravityY, SetGravityZ, SetNumThreads with its three getters, SetChTime with one step of a free ChBody from a set clock, SetName with GetName, and GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal with a sleeping body on a ChSystemNSC | [Rust](tests/core_system_settings.rs) · [Wasm](tests/core_system_settings.mjs) | [Generator](../src/tests/rust/core-system-settings.sh) |
 | [core-system-shafts](tests/core-system-shafts.csv) | 48 × 25 | ChSystem::AddShaft, RemoveShaft, RemoveAllShafts, SearchShaft, GetShafts and the shaft counts, with a ChShaftsGear and a ChShaftBodyRotation that Add takes, stepped in one solve with a free body | [Rust](tests/core_system_shafts.rs) · [Wasm](tests/core_system_shafts.mjs) | [Generator](../src/tests/rust/core-system-shafts.sh) |
-| [core-marker-force](tests/core-marker-force.csv) | 40 × 157 | ChMarker motion laws, ImposeRelativeTransform, ImposeAbsoluteTransform, UpdatedExternalTime and GetAbsFrame, and ChForce (FORCE and TORQUE, BODY and WORLD frames and directions, SetFrame, SetAlignment, GetQf, GetBodyForceTorque) on a free body, with AddMarker, AddForce, RemoveMarker, RemoveForce, SearchMarker, SearchForce, GetMarkers and GetForces | [Rust](tests/core_marker_force.rs) · [Wasm](tests/core_marker_force.mjs) | [Generator](../src/tests/rust/core-marker-force.sh) |
+| [core-marker-force](tests/core-marker-force.csv) | 40 × 188 | ChMarker motion laws, ImposeRelativeTransform (also with an axis of length 1.53), ImposeAbsoluteTransform, UpdatedExternalTime and GetAbsFrame, and ChForce (FORCE and TORQUE, BODY and WORLD frames and directions, SetFrame, SetAlignment, GetQf, GetBodyForceTorque) on a free body, with AddMarker, AddForce, RemoveMarker, RemoveForce, SearchMarker, SearchForce, GetMarkers and GetForces | [Rust](tests/core_marker_force.rs) · [Wasm](tests/core_marker_force.mjs) | [Generator](../src/tests/rust/core-marker-force.sh) |
 | [core-cluster-spheres](tests/core-cluster-spheres.csv) | 5 × 28 | ChBodyEasyClusterOfSpheres mass, inertia and collision sphere centers relative to the barycenter | [Rust](tests/core_cluster_spheres.rs) · [Wasm](tests/core_cluster_spheres.mjs) | [Generator](../src/tests/rust/core-cluster-spheres.sh) |
 | [core-update-flags](tests/core-update-flags.csv) | 864 × 4 | UpdateFlags of ChUpdateFlags.h: the six constants and operator|, operator&, operator^, operator~, operator|=, operator&=, operator^= and has_flag over 121 pairs of 8-bit sets | [Rust](tests/core_update_flags.rs) · [Wasm](tests/core_update_flags.mjs) | [Generator](../src/tests/rust/core-update-flags.sh) |
 | [core-gravity-update](tests/core-gravity-update.csv) | 30 × 8 | Gravity and mass changed between steps of a ChSystemNSC and a ChSystemSMC: the weight cached at ChSystem::Update, an NSC step with contacts, ForceUpdate, a body added and a mass changed | [Rust](tests/core_gravity_update.rs) · [Wasm](tests/core_gravity_update.mjs) | [Generator](../src/tests/rust/core-gravity-update.sh) |
