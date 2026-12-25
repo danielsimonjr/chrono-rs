@@ -68,6 +68,7 @@ body-applied.csv	body-applied		cpp.csv
 body-mesh-load.csv	body-mesh-load		cpp.csv
 bullet-compound.csv	bullet-compound		bullet-compound.csv
 bullet-pairs.csv	bullet-pairs		bullet-pairs.csv
+bullet-settings.csv	bullet-settings		bullet-settings.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
 camera-intrinsics.csv	camera-intrinsics		camera-intrinsics.csv
 metal-despeckle.csv	metal-despeckle		metal-despeckle.csv

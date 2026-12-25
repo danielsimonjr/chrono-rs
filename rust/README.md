@@ -2963,6 +2963,17 @@ methods of `CollisionSystem` in `collision::query`.
 `createCollisionSystemArchive(module)` writes and reads the archives of the
 Bullet and multicore classes, which hold class versions only.
 
+### Settings and timers of the Bullet collision system
+
+A `physics::System` (`createSystem`) stands for the Bullet collision system.
+`set_contact_breaking_threshold` (`setContactBreakingThreshold`, 0.004 m by
+default) widens the boxes that `collision_lines` draws and moves no contact, as
+in Chrono, where a contact breaks at 0.3 times the smaller margin. With a clock
+from `set_collision_clock`, `collision_timers` gives the seconds of the
+broadphase and the narrow phase since the last reset; a step resets them. The
+WebAssembly module reads no clock: `setCollisionClock` times the two phases of
+`contacts()` and a step is not timed. `clear` keeps these settings.
+
 The [C++ comparison](tests/collision_queries.rs) replays 572 rows with
 `compiledQuirks`, within 1e-12. By default the port does what the C++
 interface documents where Chrono does not: `clear` removes the shapes (Chrono

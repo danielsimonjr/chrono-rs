@@ -1735,6 +1735,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const discMethods = ["single", "four-points", "envelope"];
     let registeredPair = null, registeredPoint = null, display = null, onProximity = null;
+    let collisionClock = null, collisionSeconds = { broad: 0, narrow: 0 };
     function collisionLines(flags, normalScale = 1) {
         check(Number.isInteger(flags) && flags >= 0 && flags <= 7 && Number.isFinite(normalScale));
         const size = wasm.collision_lines(flags, normalScale);
@@ -4145,7 +4146,31 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     normal: xyz(k + 8), depth: values[k + 11] };
             });
         },
-        contacts() { return readContacts(wasm.contact_geometry(), 13); },
+        contacts() {
+            if (!collisionClock) return readContacts(wasm.contact_geometry(), 13);
+            const start = collisionClock();
+            check(wasm.contact_geometry_pairs());
+            const middle = collisionClock();
+            const size = wasm.contact_geometry_staged();
+            collisionSeconds.broad += Math.max(0, middle - start) * 1e-3;
+            collisionSeconds.narrow += Math.max(0, collisionClock() - middle) * 1e-3;
+            return readContacts(size, 13);
+        },
+        // GetTimerCollisionBroad and GetTimerCollisionNarrow (s) of ChCollisionSystemBullet. The module reads no clock:
+        // setCollisionClock takes a function that returns milliseconds, such as () => performance.now(), read between
+        // the two phases of contacts(), whose times add up until ResetTimers; a step is not timed. null removes it.
+        setCollisionClock(read) {
+            check(read === null || typeof read === "function");
+            collisionClock = read;
+        },
+        collisionTimers: () => ({ ...collisionSeconds }),
+        resetCollisionTimers() { collisionSeconds = { broad: 0, narrow: 0 }; },
+        // SetContactBreakingThreshold in m, 0.004 by default: it widens the boxes that collisionLines draws and moves no
+        // contact, as in C++. A checkpoint omits it.
+        setContactBreakingThreshold(threshold) {
+            check(Number.isFinite(threshold) && wasm.set_contact_breaking_threshold(threshold));
+        },
+        contactBreakingThreshold: () => wasm.contact_breaking_threshold(),
         // World force and direct rolling/spinning couple on B at the last accepted step.
         contactReports() { return readContacts(wasm.contact_reports(), 19); },
         // Signed W and J into each body. Checkpoints retain integrated work

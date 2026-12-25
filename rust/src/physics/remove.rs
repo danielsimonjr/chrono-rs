@@ -235,7 +235,8 @@ impl System {
     }
 
     /// ChSystem::Clear: remove every body, link, load and terrain. The time, the gravity, the solvers, the timestepper
-    /// with its settings, the name, the thread counts, the contact law and the registered callbacks stay
+    /// with its settings, the name, the thread counts, the settings and timers of the collision system, the contact law and
+    /// the registered callbacks stay
     /// (ChSystem.cpp:166 empties the assembly only). Indices start again from 0.
     pub fn clear(&mut self) {
         let old = std::mem::replace(self, System::new(Vec3::ZERO));
@@ -247,6 +248,7 @@ impl System {
         self.implicit = old.implicit;
         self.name = old.name;
         self.threads = old.threads;
+        self.collision_engine = old.collision_engine.cleared();
         self.compiled_quirks = old.compiled_quirks;
         self.solver_settings = old.solver_settings;
         self.contact_stiffness = old.contact_stiffness;

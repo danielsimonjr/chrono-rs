@@ -1845,6 +1845,36 @@ pub extern "C" fn contact_geometry() -> i32 {
     })
 }
 
+/// The broadphase of `contact_geometry` alone. False on error.
+#[no_mangle]
+pub extern "C" fn contact_geometry_pairs() -> bool {
+    WORLD.with_borrow_mut(|system| system.stage_contacts().is_ok())
+}
+
+/// The narrow phase after `contact_geometry_pairs`, with the result of
+/// `contact_geometry`; -1 also when another query or a step came between.
+#[no_mangle]
+pub extern "C" fn contact_geometry_staged() -> i32 {
+    WORLD.with_borrow_mut(|system| {
+        system
+            .staged_contacts()
+            .map_or(-1, |hits| contact_data(hits, 13, write_hit))
+    })
+}
+
+/// `ChCollisionSystemBullet::SetContactBreakingThreshold`, m. False, with
+/// nothing changed, for an invalid value.
+#[no_mangle]
+pub extern "C" fn set_contact_breaking_threshold(threshold: f64) -> bool {
+    WORLD.with_borrow_mut(|w| w.set_contact_breaking_threshold(threshold).is_ok())
+}
+
+/// The contact breaking threshold in effect, m.
+#[no_mangle]
+pub extern "C" fn contact_breaking_threshold() -> f64 {
+    WORLD.with_borrow(|w| w.contact_breaking_threshold())
+}
+
 /// Last accepted step's geometry plus world force and direct couple on B.
 #[no_mangle]
 pub extern "C" fn contact_reports() -> i32 {

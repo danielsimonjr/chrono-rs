@@ -1,5 +1,7 @@
 //! Settings of ChCollisionSystemBullet that belong to the whole system.
-use super::{Error, System};
+use super::contact::{self, Dispatch};
+use super::{Body, Error, Hit, System};
+use crate::collision::query::CollisionTimers;
 
 /// Default of `gContactBreakingThreshold` in cbtPersistentManifold.cpp (m).
 const BREAKING_THRESHOLD: f64 = 0.004;
@@ -7,13 +9,59 @@ const BREAKING_THRESHOLD: f64 = 0.004;
 #[derive(Clone, Debug)]
 pub(super) struct Engine {
     breaking_threshold: f64,
+    /// Nanoseconds from a fixed instant; no clock reads as 0.
+    clock: Option<fn() -> u64>,
+    timers: CollisionTimers,
+    /// The bodies and settings of a broadphase whose narrow phase is due.
+    staged: Option<(Vec<Body>, Dispatch)>,
 }
 
 impl Default for Engine {
     fn default() -> Self {
         Self {
             breaking_threshold: BREAKING_THRESHOLD,
+            clock: None,
+            timers: CollisionTimers::default(),
+            staged: None,
         }
+    }
+}
+
+impl Engine {
+    /// The settings and timers, without the pairs of removed bodies.
+    pub(super) fn cleared(mut self) -> Self {
+        self.staged = None;
+        self
+    }
+
+    pub(super) fn reset_timers(&mut self) {
+        self.timers.reset();
+    }
+
+    fn timed<T>(&self, seconds: &mut f64, run: impl FnOnce() -> T) -> T {
+        let now = || self.clock.map_or(0, |read| read());
+        let start = now();
+        let out = run();
+        *seconds += now().saturating_sub(start) as f64 * 1e-9;
+        out
+    }
+
+    /// Run the broadphase under its timer. It replaces the pairs that a
+    /// staged narrow phase would read.
+    pub(super) fn find_pairs<T>(&mut self, run: impl FnOnce() -> T) -> T {
+        self.staged = None;
+        let mut seconds = self.timers.broad;
+        let out = self.timed(&mut seconds, run);
+        self.timers.broad = seconds;
+        out
+    }
+
+    /// Run the narrow phase under its timer.
+    pub(super) fn detect<T>(&mut self, run: impl FnOnce() -> T) -> T {
+        let mut seconds = self.timers.narrow;
+        let out = self.timed(&mut seconds, run);
+        self.timers.narrow = seconds;
+        out
     }
 }
 
@@ -38,5 +86,61 @@ impl System {
     /// The contact breaking threshold in effect, 0.004 m by default.
     pub fn contact_breaking_threshold(&self) -> f64 {
         self.collision_engine.breaking_threshold
+    }
+
+    /// The clock of the collision timers, in nanoseconds from a fixed
+    /// instant. The default `None` leaves the timers as they are.
+    pub fn set_collision_clock(&mut self, clock: Option<fn() -> u64>) {
+        self.collision_engine.clock = clock;
+    }
+
+    /// `ChCollisionSystemBullet::GetTimerCollisionBroad` and
+    /// `GetTimerCollisionNarrow`: seconds in both phases since the last
+    /// reset. Each step resets them first, as `ChSystem` does;
+    /// [`Self::contacts`] adds to them.
+    pub fn collision_timers(&self) -> CollisionTimers {
+        self.collision_engine.timers
+    }
+
+    /// `ChCollisionSystemBullet::ResetTimers`.
+    pub fn reset_collision_timers(&mut self) {
+        self.collision_engine.reset_timers();
+    }
+
+    pub(super) fn dispatch(&self) -> Dispatch {
+        Dispatch {
+            solver: self.nsc.as_ref().map(|_| self.joint_solver),
+            smc: self.smc.is_some(),
+            mesh_mode: self.mesh_contact_mode,
+        }
+    }
+
+    /// The broadphase of [`Self::contacts`] alone, for a caller that reads
+    /// its own clock between the phases. [`Self::staged_contacts`] ends it.
+    pub fn stage_contacts(&mut self) -> Result<(), Error> {
+        self.sweep.callbacks = None;
+        self.collision_engine.staged = None;
+        for body in &self.bodies {
+            body.validate()?;
+        }
+        let dispatch = self.dispatch();
+        contact::find_pairs(&mut self.sweep, &self.bodies, dispatch)?;
+        self.collision_engine.staged = Some((self.bodies.to_vec(), dispatch));
+        Ok(())
+    }
+
+    /// The narrow phase after [`Self::stage_contacts`], for the bodies as
+    /// they were then. An error when another query or a step came between.
+    pub fn staged_contacts(&mut self) -> Result<&[Hit], Error> {
+        let (bodies, dispatch) = (self.collision_engine.staged.take()).ok_or(Error::InvalidBody)?;
+        self.hits.clear();
+        contact::detect(
+            &mut self.sweep,
+            &bodies,
+            &mut self.hits,
+            dispatch,
+            &self.child_pairs,
+        )?;
+        Ok(&self.hits)
     }
 }

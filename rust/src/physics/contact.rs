@@ -219,41 +219,75 @@ pub(super) fn orient_apgd_mesh_hits(sweep: &Sweep, bodies: &[Body], hits: &mut [
     }
 }
 
-/// Keep manifold order within each contact list. Chrono reports sliding
-/// contacts before contacts with rolling or spinning resistance.
+/// Settings of a system that select the pairs and the narrow phase.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dispatch {
+    /// The joint solver of a nonsmooth system.
+    pub solver: Option<crate::joints::Solver>,
+    pub smc: bool,
+    pub mesh_mode: MeshContactMode,
+}
+
+impl Dispatch {
+    fn scalar_smc(self) -> bool {
+        self.smc && self.mesh_mode == MeshContactMode::Scalar
+    }
+
+    fn bullet(self) -> bool {
+        self.solver
+            .is_some_and(crate::joints::Solver::coupled_contacts)
+            || self.scalar_smc()
+    }
+
+    fn per_triangle(self) -> bool {
+        match self.mesh_mode {
+            MeshContactMode::Auto => self.bullet(),
+            MeshContactMode::Patch => false,
+            MeshContactMode::PerTriangle | MeshContactMode::Scalar => true,
+        }
+    }
+}
+
+/// The broadphase: leave the candidate pairs of `bodies` in `sweep`.
+pub(super) fn find_pairs(
+    sweep: &mut Sweep,
+    bodies: &[Body],
+    dispatch: Dispatch,
+) -> Result<(), Error> {
+    sweep
+        .try_candidates(
+            bodies,
+            dispatch.solver.is_some(),
+            dispatch.bullet(),
+            dispatch.per_triangle(),
+            dispatch.mesh_mode == MeshContactMode::Scalar,
+        )
+        .map(|_| ())
+        .ok_or(Error::InvalidBody)
+}
+
+/// The narrow phase on the pairs of [`find_pairs`] for the same bodies and
+/// settings. Keep manifold order within each contact list. Chrono reports
+/// sliding contacts before contacts with rolling or spinning resistance.
 pub(super) fn detect(
     sweep: &mut Sweep,
     bodies: &[Body],
     hits: &mut Vec<Hit>,
-    solver: Option<crate::joints::Solver>,
-    smc: bool,
-    mesh_mode: MeshContactMode,
+    dispatch: Dispatch,
     previous: &ChildPairs,
 ) -> Result<ChildPairs, Error> {
     // Rebuild from candidates so separated bodies lose their child slots.
     let mut active = ChildPairs::new();
     let mut child_hits = Vec::new();
     let mut counts = Vec::new();
-    let nsc = solver.is_some();
-    let scalar_smc = smc && mesh_mode == MeshContactMode::Scalar;
-    let bullet = solver.is_some_and(crate::joints::Solver::coupled_contacts) || scalar_smc;
-    let per_triangle = match mesh_mode {
-        MeshContactMode::Auto => bullet,
-        MeshContactMode::Patch => false,
-        MeshContactMode::PerTriangle | MeshContactMode::Scalar => true,
-    };
+    let nsc = dispatch.solver.is_some();
+    let mesh_mode = dispatch.mesh_mode;
+    let scalar_smc = dispatch.scalar_smc();
+    let (bullet, per_triangle) = (dispatch.bullet(), dispatch.per_triangle());
     hits.clear();
     // Limit narrow-phase mesh work even if many bodies share one surface.
     let mut remaining = 1usize << 24;
-    let candidates = sweep
-        .try_candidates(
-            bodies,
-            nsc,
-            bullet,
-            per_triangle,
-            mesh_mode == MeshContactMode::Scalar,
-        )
-        .ok_or(Error::InvalidBody)?;
+    let candidates: &Sweep = sweep;
     // A filter edit destroys the old collision algorithm even when
     // both masks admit the same pair after rebinding.
     let edited: std::collections::BTreeSet<_> = candidates

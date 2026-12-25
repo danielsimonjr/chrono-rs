@@ -2219,15 +2219,19 @@ impl System {
         for body in &self.bodies {
             body.validate()?;
         }
-        contact::detect(
-            &mut self.sweep,
-            &self.bodies,
-            &mut self.hits,
-            self.nsc.as_ref().map(|_| self.joint_solver),
-            self.smc.is_some(),
-            self.mesh_contact_mode,
-            &self.child_pairs,
-        )?;
+        let dispatch = self.dispatch();
+        self.hits.clear();
+        self.collision_engine
+            .find_pairs(|| contact::find_pairs(&mut self.sweep, &self.bodies, dispatch))?;
+        self.collision_engine.detect(|| {
+            contact::detect(
+                &mut self.sweep,
+                &self.bodies,
+                &mut self.hits,
+                dispatch,
+                &self.child_pairs,
+            )
+        })?;
         Ok(())
     }
 
@@ -2744,15 +2748,24 @@ impl System {
         for (body, &q) in self.next.iter_mut().zip(&set_orientations) {
             body.orientation = q;
         }
-        let child_pairs = contact::detect(
-            &mut self.sweep,
-            &self.next,
-            &mut self.hits,
-            self.nsc.as_ref().map(|_| self.joint_solver),
-            self.smc.is_some(),
-            self.mesh_contact_mode,
-            &self.child_pairs,
-        );
+        let dispatch = self.dispatch();
+        self.hits.clear();
+        // ChSystem::ResetTimers at the start of a step.
+        self.collision_engine.reset_timers();
+        let engine = &mut self.collision_engine;
+        let child_pairs = engine
+            .find_pairs(|| contact::find_pairs(&mut self.sweep, &self.next, dispatch))
+            .and_then(|()| {
+                engine.detect(|| {
+                    contact::detect(
+                        &mut self.sweep,
+                        &self.next,
+                        &mut self.hits,
+                        dispatch,
+                        &self.child_pairs,
+                    )
+                })
+            });
         for (body, q) in self.next.iter_mut().zip(normalized) {
             body.orientation = q;
         }
