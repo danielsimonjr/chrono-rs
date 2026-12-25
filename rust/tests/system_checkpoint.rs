@@ -282,8 +282,11 @@ fn far(a: &[f64], b: &[f64]) -> f64 {
 
 #[test]
 fn a_loaded_file_of_cpp_continues_as_cpp() {
-    // Measured: 6.1e-14 (the rods with Newmark).
+    // Measured: 6.1e-14, a speed of the rods with Newmark; the positions and rotations are within 8.1e-15. The step
+    // gives the speeds from the difference of two positions over h: one unit in the last place of one coordinate of the
+    // file moves the speeds of the rods by 2.5e-13.
     const TOLERANCE: f64 = 6e-13;
+    const POSE: f64 = 8e-14;
     for Scene { name, make, h, .. } in SCENES {
         let mut sys = make();
         sys.load_checkpoint(case(&format!("system-{name}")))
@@ -302,6 +305,8 @@ fn a_loaded_file_of_cpp_continues_as_cpp() {
             ];
             let error = far(&own, &c);
             assert!(error <= TOLERANCE, "{name} {error:e}");
+            let pose = far(&own[..7], &c[..7]);
+            assert!(pose <= POSE, "{name} pose {pose:e}");
         }
     }
 }
@@ -743,4 +748,56 @@ fn content_without_a_place_in_the_file_is_refused() {
         mount.yield_force = Some(Vec3::new(1., 1., 1.));
         assert!(s.add_bushing(mount).is_some());
     });
+}
+
+/// The line of the internal states of another system: the states fit, the accelerations do not.
+#[test]
+fn another_number_of_accelerations_is_refused() {
+    let saved = |mut sys: System| {
+        run(&mut sys, 3, 1e-2);
+        sys.save_checkpoint().unwrap()
+    };
+    let (text, other) = (saved(rigid()), saved(rods()));
+    let load = |internal: &str| {
+        let mut file = Checkpoint::new(FileType::System, false);
+        file.read_file(internal).unwrap();
+        let [np, nv] = file.counts();
+        file.load_state(np, nv).map(|_| ())
+    };
+    let split = |text: &str| {
+        let sum: usize = text
+            .lines()
+            .nth(2)
+            .unwrap()
+            .split(' ')
+            .map(|n| n.parse::<usize>().unwrap())
+            .sum();
+        let lines: Vec<_> = text.lines().map(str::to_owned).collect();
+        (lines[..3 + sum].join("\n"), lines[3 + sum].clone())
+    };
+    let ((states, own), (_, line)) = (split(&text), split(&other));
+    assert_eq!(load(&format!("{states}\n{own}\n")), Ok(()));
+    assert_eq!(
+        load(&format!("{states}\n{line}\n")),
+        Err(Error::Accelerations)
+    );
+}
+
+/// The loads of the joints are those of the last step, which a file does not have.
+#[test]
+fn a_restored_system_has_no_loads_of_the_last_step() {
+    let mut sys = every();
+    run(&mut sys, 3, 1e-3);
+    let text = sys.save_checkpoint().unwrap();
+    let kept = |s: &System| {
+        let ids = 0..s.joints.len();
+        let slides = ids.clone().filter(|&i| s.prismatic_reactions(i).is_some());
+        [
+            slides.count(),
+            ids.filter(|&i| s.universal_reactions(i).is_some()).count(),
+        ]
+    };
+    assert_eq!(kept(&sys), [1, 1]);
+    sys.load_checkpoint(&text).unwrap();
+    assert_eq!(kept(&sys), [0, 0]);
 }

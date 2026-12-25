@@ -583,6 +583,27 @@ fn rejections_and_limits() {
         assert!(material.contains(from));
         assert!(read(&material.replacen(from, to, 1)).is_none(), "{to}");
     }
+    // The number of segments of the curve, and the size of a matrix, are those of their data.
+    let mut counted = 0;
+    for (name, key) in [
+        ("line bezier", "\"complexityU\":"),
+        ("surface", "\"rows\":"),
+        ("surface", "\"columns\":"),
+    ] {
+        let text = text_of(name);
+        for (at, _) in text.match_indices(key) {
+            let digit = at + key.len();
+            for other in ["9", "4294967295"] {
+                let bad = format!("{}{other}{}", &text[..digit], &text[digit + 1..]);
+                assert!(
+                    read(&text).is_some() && read(&bad).is_none(),
+                    "{name} {key} {other}"
+                );
+            }
+            counted += 1;
+        }
+    }
+    assert!(counted >= 3, "{counted}");
     let model = text_of("model");
     let last = model.rfind("\"_reference_ID\":").unwrap() + 16;
     // An unknown object, and one of another class.

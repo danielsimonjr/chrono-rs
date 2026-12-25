@@ -506,3 +506,17 @@ fn the_component_checkpoint_of_bodies_and_shafts_writes_the_same_numbers() {
     assert_eq!((state.bodies.len(), state.shafts.len()), (11, 4));
     assert_eq!(state.to_ascii().unwrap(), text);
 }
+
+/// An item may have more coordinates than speeds, as a body has. Each adds to its own count.
+#[test]
+fn items_count_coordinates_and_speeds_apart() {
+    let item = Item {
+        x: vec![1., 0., 0.],
+        v: vec![0.5, 0.25],
+        acceleration: vec![2., 3.],
+        ..Default::default()
+    };
+    let mut file = Checkpoint::new(Type::Component, false);
+    file.save_items(&[item.clone(), item]).unwrap();
+    assert_eq!(file.counts(), [6, 4]);
+}

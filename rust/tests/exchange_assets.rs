@@ -137,6 +137,23 @@ fn write_visualization_assets_matches_cpp() {
     assert_eq!(some.unwrap(), include_str!("exchange-assets-selected.txt"));
 }
 
+/// The last number of the first line counts the shapes of the springs, not the springs (ChUtilsInputOutput.cpp:506-523).
+#[test]
+fn a_spring_with_two_shapes_counts_twice() {
+    let shapes = vec![SpringVisual::Coil, SpringVisual::Segment];
+    let spring = AssetLink::Tsda(Vec3::ZERO, Vec3::X, shapes);
+    let text = write_visualization_assets(&[], &[spring], |_| true, true, ",").unwrap();
+    let ends = "0,0,0,1,0,0,";
+    let lines = [
+        "0,0,1,2,",
+        "",
+        &format!("7,{ends}"),
+        &format!("1,{ends}"),
+        &format!("0,{ends}"),
+    ];
+    assert_eq!(text.split_terminator('\n').collect::<Vec<_>>(), lines);
+}
+
 #[test]
 fn write_visualization_assets_refuses_bad_records() {
     let (bodies, links) = system();
