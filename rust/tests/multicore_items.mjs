@@ -115,6 +115,20 @@ for (const create of [createMulticoreSystem, createMulticoreSmcSystem]) {
     assert.deepEqual(sys.shafts(), plain.shafts());
     // A torque pair of ChLoadBodyBodyTorque as compiled is accepted too.
     assert.equal(sys.addBodyLoad(0, { torque: [1, 0, 0], reaction: 1, compiledQuirks: true }), 0);
+
+    // A local torque turns with its body. As compiled, it takes the rotation since the load was added, so that at first it
+    // is the same torque in the world.
+    const turned = async load => {
+        const s = await create(module, { bodies: [
+            { position: [0, 0, 1], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], collide: false }, { position: [0, 0, 3], collide: false }] });
+        s.addBodyLoad(0, { reaction: 1, ...load });
+        return s.step(.01).bodies.flatMap(b => b.velocity);
+    };
+    const near = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-15);
+    const [x, y] = [await turned({ torque: [1, 0, 0] }), await turned({ torque: [0, 1, 0] })];
+    assert.ok(!near(x, y));
+    assert.ok(near(await turned({ torque: [1, 0, 0], local: true }), y));
+    assert.ok(near(await turned({ torque: [1, 0, 0], local: true, compiledQuirks: true }), x));
 }
 
 // The largest counts, and one more of each is refused.

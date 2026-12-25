@@ -94,6 +94,9 @@ const models = bodies.map((_, body) => ({body, shapes: rows(1).filter(r => r[0] 
     assert.ok(box.min.every((x, i) => x < box.max[i]));
     system.setFamily(1, 8, 0);
     assert.equal(system.run(bodies).contacts.length, 0);
+    // Family 5 may meet family 1 and no other, with its bit and mask in this order.
+    system.setFamily(1, 16, 1);
+    assert.equal(system.run(bodies).contacts.length, count);
     system.setFamily(1, 1, 0x7fff);
     assert.equal(system.run(bodies).contacts.length, count);
     system.remove(1);
