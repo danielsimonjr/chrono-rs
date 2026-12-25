@@ -236,13 +236,13 @@ assert.ok(Math.hypot(padForce[0], padForce[1] + 1, padForce[2] - 4) < 1e-12);
 // The SPH step on the CPU without a WebGPU adapter: a block that fills a periodic box takes the body force alone.
 const block = await createSphRun(wasm, {
     spacing: 0.0625, gravity: [0, 0, 0], bodyForce: [2, 0, 0], zeroHeight: 0,
-    box: { size: [0.25, 0.25, 0.25], pos: [0, 0, -0.125], sides: 0 },
-    domain: { min: [-0.15625, -0.15625, -0.15625], max: [0.15625, 0.15625, 0.15625], periodic: [true, true, true] },
+    box: { size: [0.375, 0.375, 0.375], pos: [0, 0, -0.1875], sides: 0 },
+    domain: { min: [-0.21875, -0.21875, -0.21875], max: [0.21875, 0.21875, 0.21875], periodic: [true, true, true] },
 });
 block.step(0.001);
 const wet = block.state();
-assert.equal(wet.fluid, 125);
-assert.ok(wet.markers.every(m => Math.abs(m.velocity[0] - 0.002) < 1e-12 && Math.abs(m.density ?? m.rho - 1000) < 1e-6));
+assert.equal(wet.fluid, 343);
+assert.ok(wet.markers.every(m => Math.abs(m.velocity[0] - 0.002) < 1e-12 && Math.abs(m.rho - 1000) < 1e-6));
 const grains = await createDem(wasm, {
     radius: 1, mass: 2, gravity: [0, 3, -4], stiffness: 100, damping: 0,
     min: [-5, -5, -5], max: [5, 5, 5], cohesionRatio: 2, adhesionRatio: 3,
