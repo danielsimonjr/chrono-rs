@@ -3,10 +3,11 @@ use super::{valid, Chassis, ChassisSpec};
 use crate::{
     drive::Drive,
     joints::Joint,
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
     vehicle_json::Object,
 };
+use std::f64::consts::FRAC_PI_2;
 
 /// Connector models in src/chrono_vehicle/chassis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,7 +96,8 @@ impl ChassisSpec {
         let joint = trial.joints.len();
         let mut actuator = None;
         let constraint = match connector {
-            ConnectorSpec::Hitch => Joint::spherical(a, b, point, trial.bodies())?,
+            // ChLinkLockSpherical (ChChassisConnectorHitch.cpp:44-46) and ChLinkLockRevolute (ChChassisConnectorTorsion.cpp:46-51).
+            ConnectorSpec::Hitch => Joint::lock_spherical(a, b, point, trial.bodies())?,
             ConnectorSpec::FifthWheel => {
                 Joint::universal(a, b, point, z, rotation.rotate(Vec3::Y), trial.bodies())?
             }
@@ -104,7 +106,8 @@ impl ChassisSpec {
                 trial
                     .add_torsion(a, b, x, stiffness, stiffness / 100., 0.)
                     .ok()?;
-                Joint::revolute(a, b, point, x, trial.bodies())?
+                let frame = Frame::new(point, rotation * Quat::from_axis_angle(Vec3::Y, FRAC_PI_2));
+                Joint::lock_revolute(a, b, frame, trial.bodies())?
             }
             // The motor of ChChassisConnectorArticulated has the rear chassis as body 1 and the front chassis as body 2, whose
             // axes carry the position rows.

@@ -128,7 +128,7 @@ fn two_front_axles_can_share_a_rack_or_use_distinct_actuators() {
                 a,
                 b,
                 local_a,
-                rotation: Rotation::Free,
+                rotation: Rotation::LockSpherical { .. },
                 ..
             } = world.joints[axle.draglink_ball]
             else {
