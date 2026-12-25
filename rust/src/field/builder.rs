@@ -326,7 +326,12 @@ pub fn faces_from_boundary<M: VolumeModel>(model: &M, compiled_quirks: bool) -> 
             (f, n)
         })
         .collect();
-    let mut keys: Vec<&Vec<usize>> = faces.iter().map(|(_, n)| n).collect();
+    unshared(&faces)
+}
+
+/// The items of `faces` whose key, the sorted nodes of a face, no other item has, in the order given.
+pub(crate) fn unshared<T: Copy, K: Ord>(faces: &[(T, K)]) -> Vec<T> {
+    let mut keys: Vec<&K> = faces.iter().map(|(_, n)| n).collect();
     keys.sort_unstable();
     faces
         .iter()

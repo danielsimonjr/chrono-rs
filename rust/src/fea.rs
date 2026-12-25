@@ -10,6 +10,7 @@ pub mod corotation;
 mod edge;
 pub mod element_traits;
 pub mod elements;
+pub mod export;
 pub(crate) mod jacobian;
 pub mod lu;
 pub mod node_load;

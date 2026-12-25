@@ -1,20 +1,20 @@
 name	line	rust	js	evidence
-ChFsiFluidSystem	38	rust/src/fluid.rs Fluid (the CPU fluid solver)	createFluid	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs
-SetVerbose(bool verbose)	43	missing	missing	missing
-SetGravitationalAcceleration(const ChVector3d& gravity)	46	rust/src/fluid.rs Fluid::new (gravity)	createFluid gravity	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs
-SetStepSize(double step)	49	rust/src/fluid.rs Fluid::step (step per call)	createFluid().step	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs
-Initialize()	52	rust/src/fluid.rs Fluid::new and add_particle	createFluid	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs
-DoStepDynamics(double step)	55	rust/src/fluid.rs Fluid::step	createFluid().step	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs
-GetSimTime() const	58	rust/src/fluid.rs Fluid::time	missing	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs
-GetStepSize() const	61	missing	missing	missing
-GetRtf() const	64	missing — no timers	missing	missing
-OnDoStepDynamics(double time, double step)	70	rust/src/fluid.rs Fluid::step_with	missing	rust/tests/fluid_tank.rs (not named) + rust/tests/fluid_tank.mjs
-OnExchangeSolidForces()	73	rust/src/fsi.rs Coupling::step (marker reactions to body loads)	createCoupledSystem().step	rust/tests/fluid_tank.rs (not named) + rust/tests/fluid_tank.mjs (not named)
-OnExchangeSolidStates()	76	rust/src/fsi.rs Coupling::step (body motion to markers)	createCoupledSystem().step	rust/tests/fluid_tank.rs (not named) + rust/tests/fluid_tank.mjs (not named)
-LoadSolidStates(const std::vector<FsiBodyState>& body_states)	83	rust/src/fsi.rs Coupling::step	missing	rust/tests/fluid_tank.rs (not named) + rust/tests/fluid_tank.mjs
-StoreSolidForces(std::vector<FsiBodyForce>& body_forces)	90	rust/src/fsi.rs Coupling::load	createCoupledSystem().load	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs (not named)
+ChFsiFluidSystem	38	rust/src/fsi.rs FluidPhase; rust/src/sph/run.rs System	createSphRun	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv: the SPH solver as a fluid phase, alone and in FsiSystem
+SetVerbose(bool verbose)	43	rust/src/fsi.rs FsiSystem::set_verbose	createFsiSpringCoupling().setVerbose	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: ChFsiSystem::SetVerbose sets the flag of the fluid; the port prints nothing
+SetGravitationalAcceleration(const ChVector3d& gravity)	46	rust/src/fsi.rs FluidPhase::set_gravity	createFsiSpringCoupling().setGravity	rust/tests/fsi_coupling.rs + rust/tests/fsi_coupling.mjs — fsi-coupling.csv: the gravity handed to the fluid at each coupling step
+SetStepSize(double step)	49	rust/src/fsi.rs FsiSystem::set_step_size_cfd	createFsiSpringCoupling({ stepCfd })	rust/tests/fsi_coupling.rs + rust/tests/fsi_coupling.mjs — fsi-coupling.csv: other steps for the fluid than for the bodies
+Initialize()	52	rust/src/sph/run.rs System::from_problem	createSphRun	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv: the markers of the compiled solver before the first step
+DoStepDynamics(double step)	55	rust/src/sph/run.rs System::step	createSphRun().step	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv: steps of the fluid without a multibody system
+GetSimTime() const	58	rust/src/fsi.rs SpringFluid::clock (the SPH step: rust/src/sph/run.rs System::time)	createFsiSpringCoupling().state	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: the clock after two steps and at every coupled step of fsi-coupling.csv
+GetStepSize() const	61	rust/src/fsi.rs FsiSystem::step_sizes	createFsiSpringCoupling().settings	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: the step that was set; the unset step -1 is refused by FsiSystem::new
+GetRtf() const	64	rust/src/fsi.rs FsiSystem::rtf_phases	createFsiSpringCoupling().timers	rust/tests/fsi_coupling.rs + rust/tests/fsi_coupling.mjs — the timer over the last sub-step on a counting clock; fsi-interface.csv: GetRtf times the step is GetTimerStep
+OnDoStepDynamics(double time, double step)	70	rust/src/fsi.rs FluidPhase::do_step	createFsiSpringCoupling().step	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: two steps of a fluid alone and ten coupled steps
+OnExchangeSolidForces()	73	rust/src/fsi.rs FluidPhase::solid_load	createFsiSpringCoupling().step	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: the loads of each exchange
+OnExchangeSolidStates()	76	rust/src/fsi.rs FluidPhase::load_solid_state	createFsiSpringCoupling().step	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: the states of each exchange
+LoadSolidStates(const std::vector<FsiBodyState>& body_states)	83	rust/src/fsi.rs FluidPhase::load_solid_state	createFsiSpringCoupling().step	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: the states of each exchange
+StoreSolidForces(std::vector<FsiBodyForce>& body_forces)	90	rust/src/fsi.rs FluidPhase::solid_load	createFsiSpringCoupling().state	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: the loads of each exchange
 GetCurrentStepSize()	111	rust/src/fsi.rs FluidPhase::current_step_size — System::current_step_size for the SPH step (computeTimeStep from the second step on), the fixed step otherwise	createSphRun run.timeStep	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv rows 20: computeTimeStep after each step of cases 0, 3 and 4 against the real CfdCalcRHS_D and CrmCalcRHS_D time-step arrays, to 1e-11; the coupled fluid takes those sub-steps (the_coupled_fluid_follows_its_variable_time_step).
-OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded)	117	rust/src/fsi.rs Coupling::attach; rust/src/sph/problem.rs Problem::remove_inside (check_embedded)	buildSphProblem body op (embedded check); createCoupledSystem().attachShape adds body markers	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — removed fluid particles of the body operation (Problem::remove_inside, the check_embedded pass) against the C++ fixture; build_fsi with RigidBody check_embedded. No JavaScript test calls attachShape.
+OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded)	117	rust/src/sph/run.rs System::add_body; rust/src/sph/problem.rs Problem::remove_inside (check_embedded)	buildSphProblem (body op)	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — sph-problem.csv: the markers of the body and the fluid particles removed inside it
 UseNodeDirections(NodeDirectionsMode mode)	124	rust/src/bce.rs cable and shell (averaged directions)	bceCable averageDirections	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs
 OnAddFeaMesh1D(std::shared_ptr<FsiMesh1D> mesh, bool check_embedded)	127	rust/src/bce.rs cable	bceCable	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs
 OnAddFeaMesh2D(std::shared_ptr<FsiMesh2D> mesh, bool check_embedded)	130	rust/src/bce.rs shell	bceShell	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs

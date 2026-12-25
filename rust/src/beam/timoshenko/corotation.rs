@@ -39,6 +39,8 @@ pub struct Corotated {
     binding: Binding,
     reference: Quat,
     rest: [Vec3; 2],
+    // Imposed axes: the rotation of `impose_rotation` times the free axes.
+    imposed: Option<Quat>,
 }
 
 /// Local fields in the current element frame. Rates are the projections
@@ -46,6 +48,11 @@ pub struct Corotated {
 #[derive(Debug, Clone, Copy)]
 pub struct Response {
     pub rotation: Quat,
+    /// From the axes in `rotation` to those computed from the nodes: the
+    /// identity without an imposed rotation. See [`Station::turned`].
+    ///
+    /// [`Station::turned`]: super::Station::turned
+    pub imposed_turn: Quat,
     pub displacement: [f64; 12],
     pub velocity: [f64; 12],
     pub acceleration: [f64; 12],
@@ -94,6 +101,7 @@ impl Element {
             binding,
             reference,
             rest,
+            imposed: None,
         })
     }
 }
@@ -101,6 +109,18 @@ impl Element {
 impl Corotated {
     pub fn reference_rotation(&self) -> Quat {
         self.reference
+    }
+
+    /// Impose the rotation of the element axes (`SetImposedRotation`): the axes become `rotation` times `free`, the axes
+    /// of the element before a rotation was imposed ([`Response::rotation`] of its last response, or
+    /// [`Self::reference_rotation`]). `None` computes them from the nodes again (`ClearImposedRotation`). Returns
+    /// false, with the element unchanged, for a quaternion that is not finite and of unit length.
+    pub fn set_imposed_rotation(&mut self, imposed: Option<(Quat, Quat)>) -> bool {
+        if imposed.is_some_and(|(q, free)| !valid(q) || !valid(free)) {
+            return false;
+        }
+        self.imposed = imposed.map(|(q, free)| q * free);
+        true
     }
 
     /// Both angular inputs are world vectors as in MovingFrame.
@@ -113,7 +133,7 @@ impl Corotated {
         {
             return None;
         }
-        let q = if self.binding.corotate {
+        let nodal = if self.binding.corotate {
             let y = |i: usize| {
                 nodes[i]
                     .frame
@@ -124,6 +144,7 @@ impl Corotated {
         } else {
             self.reference
         };
+        let q = self.imposed.unwrap_or(nodal);
         let local = q.conjugate();
         let mut displacement = [0.; 12];
         let mut velocity = [0.; 12];
@@ -186,6 +207,11 @@ impl Corotated {
             .all(|load| load.force.is_finite() && load.torque.is_finite())
             .then_some(Response {
                 rotation: q,
+                imposed_turn: if self.imposed.is_some() {
+                    nodal.conjugate() * q
+                } else {
+                    Quat::IDENTITY
+                },
                 displacement,
                 velocity,
                 acceleration,

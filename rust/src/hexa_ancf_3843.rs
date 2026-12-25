@@ -345,6 +345,7 @@ pub fn new(
         (mass, gravity),
         material.density(),
     )
+    .map(|e| e.with_dimensions(lengths))
 }
 
 #[cfg(test)]

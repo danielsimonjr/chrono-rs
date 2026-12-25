@@ -52,6 +52,15 @@ pub struct Evaluation {
     pub z: Vec<f64>,
 }
 
+/// The kinematics of a trial: the map to frame-basis speeds, its convective terms and the speeds `z`.
+#[derive(Clone, Debug)]
+pub(crate) struct Kinematics {
+    norms: [f64; 6],
+    map: Vec<f64>,
+    convective: Vec<f64>,
+    z: Vec<f64>,
+}
+
 fn vec3(x: &[f64]) -> Vec3 {
     Vec3::new(x[0], x[1], x[2])
 }
@@ -383,12 +392,26 @@ impl Model<'_> {
         q: &[f64],
         speed: &[f64],
     ) -> Option<Evaluation> {
+        if !gravity.is_finite() {
+            return None;
+        }
+        let kinematics = self.kinematics(rotation, q, speed)?;
+        let loads = self.loads(&kinematics, rotation, gravity, q);
+        self.project(kinematics, loads, q, speed)
+    }
+
+    /// The first part of [`Self::evaluate`]: checks the model and the trial and maps its speeds.
+    pub(crate) fn kinematics(
+        &self,
+        rotation: Quat,
+        q: &[f64],
+        speed: &[f64],
+    ) -> Option<Kinematics> {
         let n = q.len();
         let norms = self.axis_norms(n)?;
         let width = if self.rotations.is_empty() { 3 } else { 6 };
         let d = n + 6;
         if speed.len() != d
-            || !gravity.is_finite()
             || !rotation.is_finite()
             || (rotation.norm() - 1.).abs() > 1e-10
             || !q.iter().chain(speed).all(|x| x.is_finite())
@@ -396,9 +419,43 @@ impl Model<'_> {
             return None;
         }
         let rt = rotation.normalized().conjugate();
-        let (b, convective) = self.map(rt, q, speed, width)?;
-        let z = product(&b, speed);
-        let (local_mass, mut rhs) = self.inertia(q, &z, rt.rotate(gravity));
+        let (map, convective) = self.map(rt, q, speed, width)?;
+        let z = product(&map, speed);
+        Some(Kinematics {
+            norms,
+            map,
+            convective,
+            z,
+        })
+    }
+
+    /// The second part: the inertia and the forces in the frame basis.
+    pub(crate) fn loads(
+        &self,
+        kinematics: &Kinematics,
+        rotation: Quat,
+        gravity: Vec3,
+        q: &[f64],
+    ) -> (Vec<f64>, Vec<f64>) {
+        let gravity = rotation.normalized().conjugate().rotate(gravity);
+        self.inertia(q, &kinematics.z, gravity)
+    }
+
+    /// The last part: inertia, forces and mean-axis constraints in solver coordinates.
+    pub(crate) fn project(
+        &self,
+        kinematics: Kinematics,
+        (local_mass, mut rhs): (Vec<f64>, Vec<f64>),
+        q: &[f64],
+        speed: &[f64],
+    ) -> Option<Evaluation> {
+        let Kinematics {
+            norms,
+            map: b,
+            convective,
+            z,
+        } = kinematics;
+        let d = speed.len();
         for (f, a) in rhs.iter_mut().zip(product(&local_mass, &convective)) {
             *f -= a;
         }

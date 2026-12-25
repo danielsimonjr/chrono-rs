@@ -115,6 +115,8 @@ fn replay(case: usize) -> f64 {
     if case == 6 {
         assert!(fsi.set_gravity(&mut system, Vec3::new(0.5, -0.3, -9.)));
         assert_eq!(fsi.gravity(), Some(Vec3::new(0.5, -0.3, -9.)));
+        // SetGravitationalAcceleration sets the multibody system at once, before any step.
+        assert_eq!(system.gravity, Vec3::new(0.5, -0.3, -9.));
     }
     if case >= 6 {
         fsi.set_frame_acceleration(Some(frame()));

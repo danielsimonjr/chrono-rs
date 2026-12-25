@@ -36,14 +36,22 @@
 //! guard intends; `compiled_quirks` keeps the compiled term. The other kernels keep the self
 //! entry as compiled.
 //!
-//! Only the Jacobi iteration runs: SphForceISPH creates no other solver (its creation is commented
-//! out) and dereferences the missing one for BICGSTAB or GMRES (SphForceISPH.cu:1121).
+//! `LinearSolver` chooses the solver of the pressure system. The compiled step runs the Jacobi
+//! iteration only: SphForceISPH creates no other solver (its creation is commented out) and
+//! dereferences the missing one for BICGSTAB or GMRES (SphForceISPH.cu:1122). The port solves by
+//! those methods and falls back on the Jacobi iteration where they fail, as the C++ intends.
 //! `Pressure_Constraint`, `ClampPressure` and the non-Newtonian model have no setter and stay off;
 //! `PPE_relaxation` stays 1. The surface normals and the correction tensors of
 //! `calcNormalizedRho_Gi_fillInMatrixIndices` and `calc_A_tensor` feed no term of the conservative
-//! form and are not computed.
-use super::{grid::periodic_distance, length, Kernel};
-use crate::math::Vec3;
+//! form and are not computed; [kernels] holds them, with the other kernels that no step launches.
+use super::{length, types::SolverType, Kernel, EPSILON};
+use crate::{
+    linear::{CsrMatrix, KrylovMethod, KrylovOptions},
+    math::Vec3,
+};
+
+pub mod kernels;
+use kernels::{density_error, jacobi_sor_iter, update_and_calc_res, Scene};
 
 /// Largest number of neighbor list entries (markers themselves included) that one step accepts:
 /// the step holds six values per entry.
@@ -66,9 +74,6 @@ pub const MAX_WORK: u64 = MAX_ENTRIES as u64 * 1000;
 /// `PPE_relaxation` of `Update_AND_Calc_Res`, which ChFsiFluidSystemSPH fixes at 1.
 const RELAXATION: f64 = 1.;
 
-/// `EPSILON` of SphGeneral.cuh.
-const EPSILON: f64 = 1e-8;
-
 /// The parameters of `ChFsiParamsSPH` that the implicit step reads (SI units).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
@@ -90,9 +95,13 @@ pub struct Params {
     pub body_force: Vec3,
     /// `base_pressure` (Pa) of particles without full support and isolated boundary markers.
     pub base_pressure: f64,
-    /// `LinearSolver_Abs_Tol` and `LinearSolver_Max_Iter` of the pressure iteration (the velocity
-    /// iteration stops at 1e-10).
+    /// `LinearSolver`: BICGSTAB and GMRES solve the pressure system by a Krylov method, the other
+    /// types by the Jacobi iteration.
+    pub solver: SolverType,
+    /// `LinearSolver_Abs_Tol`, `LinearSolver_Rel_Tol` (Krylov solvers only) and
+    /// `LinearSolver_Max_Iter` of the pressure solve (the velocity iteration stops at 1e-10).
     pub abs_tol: f64,
+    pub rel_tol: f64,
     pub max_iter: u32,
     /// `shifting_beta_implicit` and `shifting_xsph_eps`.
     pub shifting_beta: f64,
@@ -108,6 +117,34 @@ pub struct Params {
     pub periods: Vec3,
 }
 
+/// The values of the constructor of ChFsiFluidSystemSPH: water at a spacing of 0.01 m.
+impl Default for Params {
+    fn default() -> Self {
+        Self {
+            kernel: Kernel::CubicSpline,
+            h: 0.012,
+            h_multiplier: 2.,
+            d0_multiplier: 1.2,
+            rho0: 1000.,
+            marker_mass: 0.001,
+            eps_min_dis: 0.01,
+            gravity: Vec3::ZERO,
+            body_force: Vec3::ZERO,
+            base_pressure: 0.,
+            solver: SolverType::Jacobi,
+            abs_tol: 0.,
+            rel_tol: 0.,
+            max_iter: 1000,
+            shifting_beta: 1.,
+            xsph_eps: 0.5,
+            num_neighbors: 0,
+            density_projection: false,
+            alpha: 0.012,
+            periods: Vec3::ZERO,
+        }
+    }
+}
+
 impl Params {
     fn valid(&self) -> bool {
         let finite = [
@@ -119,6 +156,7 @@ impl Params {
             self.eps_min_dis,
             self.base_pressure,
             self.abs_tol,
+            self.rel_tol,
             self.shifting_beta,
             self.xsph_eps,
             self.alpha,
@@ -133,6 +171,7 @@ impl Params {
             && self.marker_mass > 0.
             && self.eps_min_dis >= 0.
             && self.abs_tol >= 0.
+            && self.rel_tol >= 0.
             && self.max_iter <= MAX_ITERATIONS
             && self.gravity.is_finite()
             && self.body_force.is_finite()
@@ -146,6 +185,45 @@ impl Params {
 pub struct Prescribed {
     pub velocity: Vec3,
     pub acceleration: Vec3,
+}
+
+impl Prescribed {
+    /// `BCE_Vel_Acc` for a marker of a body, `local` in the body frame (m): the rotation by the
+    /// rows of `RotationMatrixFromQuaternion`, summed as `a + R (alpha x s) + R (w x (w x s))`.
+    pub fn rigid(b: &super::run::BodyState, local: Vec3) -> Self {
+        let turn = super::run::turn_by(b.orientation);
+        let w = b.angular_velocity;
+        Self {
+            velocity: b.velocity + turn(w.cross(local)),
+            acceleration: b.acceleration
+                + turn(b.angular_acceleration.cross(local))
+                + turn(w.cross(w.cross(local))),
+        }
+    }
+
+    /// `BCE_Vel_Acc` for a marker of an FEA mesh: the node velocities and accelerations
+    /// interpolated with the weights of its element coordinates, `1 - t` and `t` on a segment (N =
+    /// 2), the barycentric coordinates on a triangle (N = 3).
+    ///
+    /// The C++ gives node 0 of a segment the weight `t` and node 1 the weight `1 - t`
+    /// (SphForceISPH.cu:142), against the marker position `P0 (1 - t) + P1 t` and the acceleration
+    /// of the explicit step (`CalcFeaMesh1DBceAcceleration_D`); `compiled_quirks` keeps that.
+    pub fn mesh<const N: usize>(
+        velocity: [Vec3; N],
+        acceleration: [Vec3; N],
+        coords: Vec3,
+        compiled_quirks: bool,
+    ) -> Self {
+        let mut weight = super::fea::weights::<N>(coords);
+        if compiled_quirks && N == 2 {
+            weight.reverse();
+        }
+        let sum = |v: [Vec3; N]| (0..N).fold(Vec3::ZERO, |s, k| s + v[k] * weight[k]);
+        Self {
+            velocity: sum(velocity),
+            acceleration: sum(acceleration),
+        }
+    }
 }
 
 /// The sorted marker arrays that the step changes (`posRadD`, `velMasD`, `rhoPresMuD`).
@@ -171,6 +249,8 @@ pub struct Output {
     /// The velocity and pressure solves.
     pub predictor: Solve,
     pub pressure: Solve,
+    /// `Ave_density_Err`: the mean relative density error of the fluid ([density_error]).
+    pub density_error: f64,
 }
 
 /// Rejections of [force].
@@ -187,198 +267,6 @@ pub enum Error {
 
 fn cube(x: f64) -> f64 {
     x * x * x
-}
-
-/// The gradient and Laplacian operators of `PreProcessor` per list entry (the function operator
-/// `A_f` feeds only diagnostics of the compiled step and is left out).
-struct Operators {
-    a_g: Vec<Vec3>,
-    a_l: Vec<f64>,
-}
-
-struct Ctx<'a> {
-    p: &'a Params,
-    start: &'a [u32],
-    list: &'a [u32],
-    quirks: bool,
-}
-
-impl Ctx<'_> {
-    fn range(&self, i: usize) -> std::ops::Range<usize> {
-        self.start[i] as usize..self.start[i + 1] as usize
-    }
-
-    fn distance(&self, a: Vec3, b: Vec3) -> Vec3 {
-        periodic_distance(a, b, self.p.periods, self.p.eps_min_dis * self.p.h).0
-    }
-
-    fn mass(&self) -> f64 {
-        cube(self.p.h / self.p.d0_multiplier) * self.p.rho0
-    }
-
-    fn w(&self, d: f64) -> f64 {
-        self.p.kernel.value(d, self.p.h)
-    }
-
-    fn grad(&self, r: Vec3) -> Vec3 {
-        self.p.kernel.gradient(r, self.p.h)
-    }
-
-    /// calcRho_kernel (SphGeneral.cu) and Function_Gradient_Laplacian_Operator.
-    fn pre_process(&self, pos: &[Vec3], rpm: &mut [[f64; 4]]) -> Operators {
-        let n = pos.len();
-        let support = self.p.h_multiplier * self.p.h;
-        let mut volume = vec![1e-3; n];
-        for i in 0..n {
-            if rpm[i][3] == -2. {
-                continue;
-            }
-            let m_i = self.mass();
-            let mut sum_mw = 0.;
-            for c in self.range(i) {
-                let j = self.list[c] as usize;
-                let d = length(self.distance(pos[i], pos[j]));
-                if d > support || rpm[j][3] <= -2. {
-                    continue;
-                }
-                sum_mw += self.mass() * self.w(d);
-            }
-            volume[i] = m_i / sum_mw;
-            rpm[i][0] = sum_mw;
-        }
-        let entries = self.list.len();
-        let mut op = Operators {
-            a_g: vec![Vec3::ZERO; entries],
-            a_l: vec![0.; entries],
-        };
-        for i in 0..n {
-            if rpm[i][3] <= -2. {
-                continue;
-            }
-            let s = self.start[i] as usize;
-            let v_i = volume[i];
-            for c in self.range(i) {
-                let j = self.list[c] as usize;
-                let rij = self.distance(pos[i], pos[j]);
-                let v_j = volume[j];
-                let g = self.grad(rij);
-                op.a_g[c] = g * v_j;
-                let t = op.a_g[s] - g * v_j;
-                op.a_g[s] = t;
-            }
-            for c in self.range(i) {
-                let j = self.list[c] as usize;
-                let rij = self.distance(pos[i], pos[j]);
-                let d = length(rij);
-                let eij = rij / d;
-                let h_ij = 0.5 * (self.p.h + self.p.h);
-                let g = self.grad(rij);
-                let v_j = volume[j];
-                if d < EPSILON {
-                    continue;
-                }
-                let common = 1.0 / v_j * (v_j * v_j + v_i * v_i) * rij.dot(g);
-                let den = d * d + h_ij * h_ij * self.p.eps_min_dis;
-                op.a_l[c] -= common / den;
-                op.a_l[s] += common / den;
-                for k in self.range(i) {
-                    op.a_l[k] -= common * op.a_g[k].dot(eij);
-                }
-            }
-        }
-        op
-    }
-}
-
-fn jacobi3(
-    a: &[f64],
-    b: &[Vec3],
-    ctx: &Ctx,
-    n: usize,
-    x_old: &mut [Vec3],
-    x_new: &mut [Vec3],
-) -> f64 {
-    for i in 0..n {
-        let r = ctx.range(i);
-        let mut sum = Vec3::ZERO;
-        for c in r.start + 1..r.end {
-            sum += x_old[ctx.list[c] as usize] * a[c];
-        }
-        x_new[i] = (b[i] - sum) / a[r.start];
-    }
-    let mut largest = f64::NEG_INFINITY;
-    for i in 0..n {
-        x_new[i] = x_old[i] * (1. - RELAXATION) + x_new[i] * RELAXATION;
-        let res = length(x_old[i] - x_new[i]);
-        x_old[i] = x_new[i];
-        largest = largest.max(res);
-    }
-    largest
-}
-
-fn jacobi1(a: &[f64], b: &[f64], ctx: &Ctx, n: usize, x_old: &mut [f64], x_new: &mut [f64]) -> f64 {
-    for i in 0..n {
-        let r = ctx.range(i);
-        let mut sum = 0.;
-        for c in r.start + 1..r.end {
-            sum += a[c] * x_old[ctx.list[c] as usize];
-        }
-        x_new[i] = (b[i] - sum) / a[r.start];
-    }
-    let mut largest = f64::NEG_INFINITY;
-    for i in 0..n {
-        x_new[i] = (1. - RELAXATION) * x_old[i] + RELAXATION * x_new[i];
-        let res = (x_old[i] - x_new[i]).abs();
-        x_old[i] = x_new[i];
-        largest = largest.max(res);
-    }
-    largest
-}
-
-/// Checks the arrays and the CSR lists: `start` holds `n + 1` nondecreasing offsets into `list`,
-/// each list starts with its own marker and names markers below `n`.
-fn check(m: &Markers, prescribed: &[Prescribed], start: &[u32], list: &[u32]) -> Result<(), Error> {
-    let n = m.position.len();
-    if n == 0
-        || m.velocity.len() != n
-        || m.rho_pres_mu.len() != n
-        || prescribed.len() != n
-        || start.len() != n + 1
-    {
-        return Err(Error::InvalidInput);
-    }
-    if list.len() > MAX_ENTRIES {
-        return Err(Error::TooLarge);
-    }
-    if start[0] != 0 || start[n] as usize != list.len() {
-        return Err(Error::InvalidInput);
-    }
-    for i in 0..n {
-        let (s, e) = (start[i] as usize, start[i + 1] as usize);
-        if s >= e
-            || e > list.len()
-            || list[s] as usize != i
-            || list[s..e].iter().any(|&j| j as usize >= n)
-        {
-            return Err(Error::InvalidInput);
-        }
-    }
-    let finite = m
-        .position
-        .iter()
-        .chain(m.velocity.iter())
-        .all(|v| v.is_finite())
-        && m.rho_pres_mu
-            .iter()
-            .all(|r| r.iter().all(|x| x.is_finite()))
-        && prescribed
-            .iter()
-            .all(|b| b.velocity.is_finite() && b.acceleration.is_finite());
-    if finite {
-        Ok(())
-    } else {
-        Err(Error::InvalidInput)
-    }
 }
 
 /// One implicit step `SphForceISPH::ForceSPH(y, t, dt)` of the sorted markers `m` with the neighbor
@@ -398,30 +286,30 @@ pub fn force(
     if !p.valid() || !(dt.is_finite() && dt > 0.) {
         return Err(Error::InvalidInput);
     }
-    check(m, prescribed, start, list)?;
+    let n = m.position.len();
+    let motion = prescribed.len() == n
+        && prescribed
+            .iter()
+            .all(|b| b.velocity.is_finite() && b.acceleration.is_finite());
+    if !motion {
+        return Err(Error::InvalidInput);
+    }
+    let scene = Scene::new(p, m.position, m.velocity, m.rho_pres_mu, start, list)?;
     if list.len() as u64 * u64::from(p.max_iter) > MAX_WORK {
         return Err(Error::TooLarge);
     }
-    let n = m.position.len();
-    let ctx = Ctx {
-        p,
-        start,
-        list,
-        quirks: compiled_quirks,
-    };
     let mut pos = m.position.to_vec();
     let mut vel = m.velocity.to_vec();
-    let mut rpm = m.rho_pres_mu.to_vec();
     let max_vel = vel.iter().map(|v| length(*v)).fold(0., f64::max);
 
-    let op = ctx.pre_process(&pos, &mut rpm);
+    let (mut rpm, op) = scene.pre_process();
     let entries = list.len();
     let mut a = vec![0.; entries];
 
     // V_star_Predictor.
     let mut b3 = vec![Vec3::ZERO; n];
     for i in 0..n {
-        let r = ctx.range(i);
+        let r = scene.range(i);
         let s = r.start;
         let code = rpm[i][3];
         if code <= -2. {
@@ -434,11 +322,11 @@ pub fn force(
         if code == -1. {
             let mut laplacian_u = Vec3::ZERO;
             for c in r.clone() {
-                laplacian_u += vel[list[c] as usize] * op.a_l[c];
+                laplacian_u += vel[list[c] as usize] * op.laplacian[c];
             }
             // Crank-Nicolson with weight 1/2; the non-Newtonian terms vanish.
             for c in r.clone() {
-                a[c] = -0.5 * mu_i * op.a_l[c];
+                a[c] = -0.5 * mu_i * op.laplacian[c];
             }
             a[s] += rho_i / dt;
             let g = p.gravity + p.body_force;
@@ -450,7 +338,7 @@ pub fn force(
                 if rpm[j][3] != -1. {
                     continue;
                 }
-                let w = ctx.w(length(ctx.distance(pos[i], pos[j])));
+                let w = scene.w(length(scene.distance(i, j)));
                 a[c] = w;
                 den += w;
             }
@@ -473,7 +361,9 @@ pub fn force(
     while (predictor.residual > 1e-10 || predictor.iterations < 3)
         && predictor.iterations < p.max_iter
     {
-        predictor.residual = jacobi3(&a, &b3, &ctx, n, &mut v_old, &mut v_new);
+        jacobi_sor_iter(&a, &b3, start, list, &v_old, &mut v_new);
+        predictor.residual = update_and_calc_res(&mut v_old, &mut v_new, RELAXATION, length)
+            .ok_or(Error::InvalidInput)?;
         predictor.iterations += 1;
     }
 
@@ -486,7 +376,7 @@ pub fn force(
     let full_neighbors = (0.2 * p.num_neighbors as f64) as u32;
     let body_force = p.gravity + p.body_force;
     for i in 0..n {
-        let r = ctx.range(i);
+        let r = scene.range(i);
         let s = r.start;
         let code = rpm[i][3];
         if code <= -2. {
@@ -500,14 +390,15 @@ pub fn force(
         let mut div_star = 0.;
         for c in r.clone() {
             let j = list[c] as usize;
-            div_star += op.a_g[c].dot(v_new[j]);
-            grad_rho += op.a_g[c] * rpm[j][0];
+            div_star += op.gradient[c].dot(v_new[j]);
+            grad_rho += op.gradient[c] * rpm[j][0];
         }
         let rho_star = rho_i - p.rho0 * div_star * dt;
         if code == -1. {
             if full_support {
                 for c in r.clone() {
-                    a[c] = 1. / rho_i * op.a_l[c] - 1.0 / (rho_i * rho_i) * grad_rho.dot(op.a_g[c]);
+                    a[c] = 1. / rho_i * op.laplacian[c]
+                        - 1.0 / (rho_i * rho_i) * grad_rho.dot(op.gradient[c]);
                 }
                 b1[i] = if p.density_projection {
                     // The divergence term of the C++ carries a factor 0.
@@ -528,8 +419,8 @@ pub fn force(
                 if rpm[j][3] != -1. {
                     continue;
                 }
-                let rij = ctx.distance(pos[i], pos[j]);
-                let w = ctx.w(length(rij));
+                let rij = scene.distance(i, j);
+                let w = scene.w(length(rij));
                 a[c] = -w;
                 let rho_bar = 0.5 * (rpm[i][0] + rpm[j][0]);
                 den += w;
@@ -546,34 +437,43 @@ pub fn force(
             b1[i] *= time_scale;
         }
     }
+    let krylov = krylov_pressure(p, &a, &b1, start, list);
+    let solved = krylov.is_some();
     let mut pressure = Solve {
         iterations: 0,
         residual: 100.,
     };
-    while (pressure.residual > p.abs_tol || pressure.iterations < 3)
+    if let Some((x, solve)) = krylov {
+        q_new = x;
+        pressure = solve;
+    }
+    while !solved
+        && (pressure.residual > p.abs_tol || pressure.iterations < 3)
         && pressure.iterations < p.max_iter
     {
-        pressure.residual = jacobi1(&a, &b1, &ctx, n, &mut q_old, &mut q_new);
+        jacobi_sor_iter(&a, &b1, start, list, &q_old, &mut q_new);
+        pressure.residual = update_and_calc_res(&mut q_old, &mut q_new, RELAXATION, f64::abs)
+            .ok_or(Error::InvalidInput)?;
         pressure.iterations += 1;
     }
 
     // Velocity_Correction_and_update, on copies of the state before it.
-    let (pos_old, rpm_old, vel_old) = (pos.clone(), rpm.clone(), vel.clone());
+    let (rpm_old, vel_old) = (rpm.clone(), vel.clone());
     let mut deriv = vec![Vec3::ZERO; n];
     for i in 0..n {
         let rho_i = rpm_old[i][0];
         let mut grad_q = Vec3::ZERO;
         let mut laplacian_v = Vec3::ZERO;
-        for c in ctx.range(i) {
+        for c in scene.range(i) {
             let j = list[c] as usize;
             let m_j = p.marker_mass;
             let rho_j = rpm_old[j][0];
-            let g = ctx.grad(ctx.distance(pos_old[i], pos_old[j]));
+            let g = scene.grad(scene.distance(i, j));
             if rpm_old[j][3] > -1. && rpm_old[i][3] > -1. {
                 continue;
             }
             grad_q += g * (m_j * rho_i * (q_new[i] / (rho_i * rho_i) + q_new[j] / (rho_j * rho_j)));
-            laplacian_v += vel_old[j] * op.a_l[c];
+            laplacian_v += vel_old[j] * op.laplacian[c];
         }
         let grad_q_i = grad_q / time_scale;
         let correction = -grad_q_i * dt / p.rho0;
@@ -586,31 +486,38 @@ pub fn force(
         deriv[i] = f;
         rpm[i][1] = q_new[i] / time_scale;
         if rpm_old[i][3] == -1. {
-            pos[i] = pos_old[i] + v * dt;
+            pos[i] += v * dt;
         }
     }
 
     // PreProcessor at the new positions, then Shifting.
-    let op = ctx.pre_process(&pos, &mut rpm);
-    let (pos_old, rpm_old, vel_old) = (pos.clone(), rpm.clone(), vel.clone());
+    let (pos_old, rpm_new, vel_old) = (pos.clone(), rpm, vel.clone());
+    let scene = Scene {
+        position: &pos_old,
+        velocity: &vel_old,
+        rho_pres_mu: &rpm_new,
+        ..scene
+    };
+    let (mut rpm, op) = scene.pre_process();
+    let rpm_old = rpm.clone();
     for i in 0..n {
-        let r = ctx.range(i);
+        let r = scene.range(i);
         let mut inner = Vec3::ZERO;
         let (mut m_bar, mut r0) = (0., 0.);
         let mut xsph = Vec3::ZERO;
         for c in r.clone() {
             let j = list[c] as usize;
-            let rij = ctx.distance(pos_old[i], pos_old[j]);
+            let rij = scene.distance(i, j);
             let d = length(rij);
             let m_j = p.marker_mass;
             if rpm_old[j][3] == -1. {
-                let w = ctx.w(d);
+                let w = scene.w(d);
                 let rho_bar = 0.5 * (rpm_old[i][0] + rpm_old[j][0]);
                 xsph += (vel_old[j] - vel_old[i]) * w * m_j / rho_bar;
             }
             m_bar += m_j;
             r0 += d;
-            if d > 0. && (ctx.quirks || j != i) {
+            if d > 0. && (compiled_quirks || j != i) {
                 inner += rij * m_j / (d * d * d);
             }
         }
@@ -627,7 +534,7 @@ pub fn force(
         let (mut grad_ux, mut grad_uy, mut grad_uz) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
         for c in r.clone() {
             let j = list[c] as usize;
-            let g = op.a_g[c];
+            let g = op.gradient[c];
             grad_p += g * rpm_old[j][1];
             grad_rho += g * rpm_old[j][0];
             grad_ux += g * vel_old[j].x;
@@ -653,6 +560,8 @@ pub fn force(
     if !finite {
         return Err(Error::NotFinite);
     }
+    let num_fluid = rpm.iter().filter(|r| super::is_fluid(r[3])).count();
+    let density_error = density_error(&rpm, num_fluid, p.rho0).unwrap_or(0.);
     m.position.copy_from_slice(&pos);
     m.velocity.copy_from_slice(&vel);
     m.rho_pres_mu.copy_from_slice(&rpm);
@@ -660,7 +569,46 @@ pub fn force(
         deriv,
         predictor,
         pressure,
+        density_error,
     })
+}
+
+/// The pressure solve by `LinearSolverBiCGStab` or `LinearSolverGMRES`, preconditioned by the
+/// diagonal, to the residual `abs_tol` or `rel_tol ||b||`. None where the solver is the Jacobi
+/// iteration, where both tolerances are zero or where the solve fails: the step then falls back on
+/// the Jacobi iteration ("Falling back on Jacobi", SphForceISPH.cu:1143).
+fn krylov_pressure(
+    p: &Params,
+    a: &[f64],
+    b: &[f64],
+    start: &[u32],
+    list: &[u32],
+) -> Option<(Vec<f64>, Solve)> {
+    let method = match p.solver {
+        SolverType::Bicgstab => KrylovMethod::Bicgstab,
+        SolverType::Gmres => KrylovMethod::Gmres { restart: 10 },
+        _ => return None,
+    };
+    if !(p.abs_tol > 0. || p.rel_tol > 0.) || p.max_iter == 0 {
+        return None;
+    }
+    let entries = (0..b.len()).flat_map(|i| {
+        (start[i] as usize..start[i + 1] as usize).map(move |c| (i, list[c] as usize, a[c]))
+    });
+    let options = KrylovOptions {
+        method,
+        tolerance: p.rel_tol,
+        absolute_tolerance: p.abs_tol,
+        max_iterations: p.max_iter as usize,
+        precondition: true,
+    };
+    let matrix = CsrMatrix::from_triplets(b.len(), entries).ok()?;
+    let out = matrix.solve_krylov(b, None, options).ok()?;
+    let solve = Solve {
+        iterations: out.iterations as u32,
+        residual: out.residual,
+    };
+    Some((out.x, solve))
 }
 
 #[cfg(test)]
@@ -679,7 +627,9 @@ mod tests {
             gravity: Vec3::new(0., 0., -9.8),
             body_force: Vec3::ZERO,
             base_pressure: 0.,
+            solver: SolverType::Jacobi,
             abs_tol: 0.,
+            rel_tol: 0.,
             max_iter: 1000,
             shifting_beta: 1.,
             xsph_eps: 0.5,
@@ -906,26 +856,13 @@ mod tests {
     /// The lists may hold [MAX_ENTRIES] entries, not one more (checked before the step allocates).
     #[test]
     fn the_entry_count_is_limited() {
-        let (mut pos, mut vel, mut rpm) = (
-            vec![Vec3::ZERO],
-            vec![Vec3::ZERO],
-            vec![[1000., 0., 1e-3, -1.]],
-        );
-        let m = Markers {
-            position: &mut pos,
-            velocity: &mut vel,
-            rho_pres_mu: &mut rpm,
-        };
+        let (p, zero, rpm) = (params(), [Vec3::ZERO], [[1000., 0., 1e-3, -1.]]);
         let list = vec![0u32; MAX_ENTRIES + 1];
-        let pres = [Prescribed::default()];
-        assert_eq!(
-            check(&m, &pres, &[0, MAX_ENTRIES as u32], &list[..MAX_ENTRIES]),
-            Ok(())
-        );
-        assert_eq!(
-            check(&m, &pres, &[0, MAX_ENTRIES as u32 + 1], &list),
-            Err(Error::TooLarge)
-        );
+        let scene = |n: usize| {
+            Scene::new(&p, &zero, &zero, &rpm, &[0, n as u32], &list[..n]).map(|s| s.list.len())
+        };
+        assert_eq!(scene(MAX_ENTRIES), Ok(MAX_ENTRIES));
+        assert_eq!(scene(MAX_ENTRIES + 1), Err(Error::TooLarge));
     }
 
     /// The default 1000 iterations fit [MAX_WORK] at [MAX_ENTRIES] entries; 1001 do not, and the
