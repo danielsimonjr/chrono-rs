@@ -1,9 +1,18 @@
-READY: 5a334b8bdf05e0470410b4a8924a96e070d4533f
+READY: 6b6bf0d2773d6e29ba6e9567d03fecef0f598807
 
 # Lane fsi-rest2: src/chrono_fsi
 
 Open audit rows of src/chrono_fsi: 179 before, 0 after (533 entries). One row is newly "n/a" by the lead's decision
 (ChFsiFluidSystemTDPF.h:92, SetDiagnosticsOutputDir). The second coupling implementation is removed.
+
+"0 open" counts the 30 audited files only. These files of src/chrono_fsi have no audit, so their declarations are not
+counted; many of their functions are ported, but nobody has compared them line by line:
+
+- 15 .cuh: SphCustomMath, SphBceManager, SphCollisionSystem, SphDataManager, SphFluidDynamics, SphForce, SphForceISPH,
+  SphForceWCSPH, SphFsiInterface, SphMarkerType, SphParticleRelocator, SphUtilsDevice, SphUtilsLogging, SphUtilsPrint,
+  SphUtilsTypeConvert
+- 7 .cu: SphDataManager, SphForce, SphFsiInterface, SphGeneral, SphParticleRelocator, SphUtilsDevice, SphUtilsPrint
+- 2 .h: ChSphVisualizationVSG, ChTdpfVisualizationVSG
 
 ## Classes ported
 
@@ -54,6 +63,10 @@ The default follows the documentation; `compiled_quirks` gives the compiled resu
     cell outside (demo_FSI-SPH_DamBreak.cpp:148-149, Flexible_Cable:249-250, Poiseuille:115-116).
 14. ChFsiProblemSPH.cpp, about :445 and :487-506: ProcessBody and ProcessBodyMesh use the center-of-mass frame, while
     CreateRigidBodyBce uses the reference frame (ChFsiFluidSystemSPH.cpp:1221). Wrong for a ChBodyAuxRef with an offset center.
+    ChFsiSystemSPH.cpp:66-68, AddRigidBody with explicit markers, has the reverse mix: it stores the coordinates relative
+    to the reference frame, while CreateRigidBodyBce stores them relative to the center of mass (ChFsiFluidSystemSPH.cpp:1224-1227).
+    The markers then move by the offset of the center at the first update. Found by reading, not by a compiled run. The port
+    takes the frame relative to the center of mass.
 15. ChFsiBenchmark.h:53: ResetTimers adds the step timer of the coupling once instead of per step (case 0, batch 0: 0.005398 s).
 16. data/yaml/fsi/wave_tank/sph_solver.yaml: `shifting_method: DIFUSSION` is a typo that ChParserSphYAML.cpp:938-953 reads as XSPH.
 17. ChFsiFluidSystemSPH.cpp, CreateFeaMesh1DBce: with EXACT node directions `dir` stays empty while use_node_directions is
@@ -83,6 +96,12 @@ fluid-piston.csv and fluid-tank.csv are gone with it; the wave maker is covered 
 Rewritten: rust/web/periodic.mjs and rust/examples/periodic.rs drive `sph::run` between two walls (native against Wasm 4.8e-13).
 rust/check-portable.sh runs one periodic SPH step. The DEM limit test of fluid_limits.mjs moved to rust/tests/particles.mjs.
 
+Files outside the lane that this removal changed: rust/web/test.mjs, rust/tests/hertz.mjs, rust/tests/particles.mjs,
+rust/src/neighbors.rs (the unused `current_pairs`), rust/src/wasm/shell.rs, rust/src/wasm/points.rs,
+rust/audits/ChUtilsSamplers.h.tsv, .github/workflows/rust.yml and rust/check-portable.sh.
+
+The message of merge c04a8cdc9 has git's "# Conflicts" lines after its trailer; amending is not allowed.
+
 ## Files for the lead to delete
 
 - rust/src/flex.rs, rust/src/fluid.rs, rust/src/wasm/fluid.rs
@@ -111,8 +130,13 @@ rust/check-portable.sh runs one periodic SPH step. The DEM limit test of fluid_l
 
 ## Last gate
 
-Steps 1 to 8 ran at 1a9934b83, which holds origin/main as merged at the start of the gate. The one later commit changes
-rust/check-portable.sh only. origin/main has 38 newer commits that are not merged or tested here.
+Steps 1 to 8 ran at 1a9934b83, which holds origin/main as merged at the start of the gate. The commit after it changes
+rust/check-portable.sh only; the last commit changes doc comments, rust/PARITY.md and the COUNT list of the fuzz test. After it
+I ran fmt, doc, both clippy steps, check-parity and the fuzz test again, not the whole gate.
+
+origin/main has 38 newer commits that are not merged or tested here. They add no use of the removed code. A merge conflicts
+in the generated counts of rust/PARITY.md and rust/audits/README.md (`--write` recomputes them) and in the COUNT line of
+rust/tests/boundary_fuzz.mjs (keep the names of both sides).
 
 | Step | Result |
 | --- | --- |
@@ -123,7 +147,7 @@ rust/check-portable.sh only. origin/main has 38 newer commits that are not merge
 | 5 clippy, wasm32 | passed |
 | 6 package.sh --runtime, check-wasm.sh (with web/test.mjs and boundary_fuzz.mjs) | passed |
 | 7 standalone package | Every command passed but the last `cmp`, because target/wasm.bin comes from the earlier checkpoint step of the workflow, which I had not run. After that step both replays are equal byte for byte. |
-| 8 check-portable.sh | First run failed: the periodic box that I had added was too small. Fixed in the last commit; the full second run passed. |
+| 8 check-portable.sh | First run failed: the periodic box that I had added was too small. Fixed in 5a334b8bd; the full second run passed. |
 
 Not run: the GPU tests of rust/gpu (no WGSL kernel changed), and Python, C# and other bindings.
 
