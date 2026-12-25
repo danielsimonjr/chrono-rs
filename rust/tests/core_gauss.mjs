@@ -20,7 +20,7 @@ for (const [kind, domain, counts] of [
     }
 }
 assert.equal(i, rows.length);
-for (const [domain, count] of [["line", 2], ["triangle", 3], ["square", 8], ["cube", 0],
+for (const [domain, count] of [["line", 65], ["triangle", 3], ["square", 8], ["cube", 0],
     ["cube", 8.25], ["cube", 2 ** 32 + 8]]) {
     await assert.rejects(gaussPoints(source, domain, count), RangeError);
 }

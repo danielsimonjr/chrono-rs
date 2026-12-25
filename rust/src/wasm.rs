@@ -496,6 +496,7 @@ mod fea_contact;
 mod fea_link;
 mod fea_lu;
 mod fea_node;
+mod fea_sections;
 mod fea_step;
 mod fea_terrain;
 mod ffrf;

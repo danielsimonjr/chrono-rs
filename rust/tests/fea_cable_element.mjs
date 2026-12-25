@@ -89,6 +89,8 @@ for (const row of rows) {
     const e = use(c);
     if (kind === 0) {
         group("length", [e.restLength], [row[2]], 1e-11);
+        // ChElementBeam::GetMass: length times area times density.
+        group("totalMass", [e.totalMass], [row[2] * row[3]], 1e-11);
         group("M", e.mass, row.slice(4, 148), 1e-11);
         group("Fg", e.gravity([0.2, -9.81, 0.3]), row.slice(148, 160), 1e-11);
     } else if (kind === 1) {
@@ -106,6 +108,8 @@ for (const row of rows) {
         group("point", s.point, row.slice(4, 7), 1e-11);
         group("rotation", s.rotation, row.slice(7, 11), 1e-11);
         group("velocity", s.velocity, row.slice(11, 14), 1e-11);
+        // EvaluateSectionDisplacement: zero for the cable, as in C++.
+        assert.deepEqual(s.displacement, [[0, 0, 0], [0, 0, 0]]);
         group("strain", [s.strain], [row[14]], 1e-11, 1);
         group("curvature", [s.curvature], [row[15]], 1e-11, 1 / e.restLength);
     } else if (kind === 3) {
