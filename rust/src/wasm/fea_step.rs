@@ -18,7 +18,9 @@ use super::{
     WORLD,
 };
 use crate::{
-    ancf_core::{solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver},
+    ancf_core::{
+        solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver, MAX_ACCUMULATORS,
+    },
     beam::{
         ancf::CableSection,
         euler::{EulerBeam, MemberSection, Section, Shape},
