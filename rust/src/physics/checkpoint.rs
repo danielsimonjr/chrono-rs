@@ -87,6 +87,8 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 /// Names and tags of bodies that set them (`ChObj::ArchiveOut` writes `m_name` and `m_tag`).
 const OBJECT_TAG: [u8; 4] = *b"OB01";
+// The ChLoadHydrodynamics of the system.
+const HYDRODYNAMIC_TAG: [u8; 4] = *b"HL01";
 // The ChTimestepper::Type value of a system whose type is not the default.
 const TIMESTEPPER_TAG: [u8; 4] = *b"TT01";
 // The settings, internal step size and counts of the implicit stepper, after the type.
@@ -2082,15 +2084,15 @@ impl System {
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// The shafts of the system are saved with their links, constraints and last reactions.
     /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, markers or
-    /// forces, with a custom load (its model is code, which no record holds), with a feeder (no record
-    /// holds it), or with a body whose sleep state or thresholds differ from the defaults.
+    /// forces, with a [crate::loads::LoadCustom] (its model is code, which no record holds; a
+    /// hydrodynamic load has a record), with a feeder (no record holds it), or with a body whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
         // with compiled quirks, nor the markers and forces.
         if self.compiled_quirks != super::CompiledQuirks::default()
             || self.markers.iter().any(Option::is_some)
             || self.forces.iter().any(Option::is_some)
-            || !self.custom_loads.is_empty()
+            || self.custom_loads.iter().any(|load| !load.has_record())
             || !self.feeders.is_empty()
             || self.sleeping
             || self
@@ -2534,6 +2536,15 @@ impl System {
                 load.write(&mut w)?;
             }
         }
+        if !self.custom_loads.is_empty() {
+            for byte in HYDRODYNAMIC_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(self.custom_loads.len())?;
+            for load in &self.custom_loads {
+                load.write(&mut w)?;
+            }
+        }
         if let Some(tree) = &self.proximity.tree {
             for byte in PROXIMITY_TAG {
                 w.u8(byte)?;
@@ -2735,6 +2746,7 @@ impl System {
             RECOVERY_TAG,
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
+            HYDRODYNAMIC_TAG,
             PROXIMITY_TAG,
             TIMESTEPPER_TAG,
             IMPLICIT_TAG,
@@ -3207,6 +3219,15 @@ impl System {
                         let load =
                             crate::loads::LinkLoad::read(&mut r, &system.joints, &system.bodies)?;
                         system.link_loads.push(load);
+                    }
+                }
+                HYDRODYNAMIC_TAG => {
+                    let count = r.count(crate::loads::SystemLoad::MIN_BYTES)?;
+                    if count == 0 {
+                        return None;
+                    }
+                    for _ in 0..count {
+                        system.read_hydrodynamic_load(&mut r)?;
                     }
                 }
                 TIMESTEPPER_TAG => {

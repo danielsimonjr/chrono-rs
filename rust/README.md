@@ -4572,7 +4572,7 @@ Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation 
 - `system.bushingJacobians(index)` (`Bushing::jacobians` in Rust) returns `ChLoadCustomMultiple::ComputeJacobian` of the bushing at the current state: `q`, the generalized force (per body, the world force in N, then the torque in N·m in the body frame), and `stiffness` K = -dQ/dx and `damping` R = -dQ/dv as 12 rows of 12, by forward differences of 1e-8 with the rotation incremented in the body frame. The implicit step adds `dt R + dt² K` from the same matrices. The [replay](tests/loads_body_jacobian.rs) compares the spherical, mate, generic (coupled, with neutral force, torque and displacement) and plastic bushings with the compiled matrices in one moving state: Q within 1.9e-14 relative, K and R within 1.6% of a declared bound of `64 eps S L / 1e-8` (S the largest stiffness, L = 1 m), which is the rounding of Q divided by the difference step.
 - `system.bodyLoad(index)` returns a registered load: `force` (or `torque`), `local`, `point` and `pointLocal`, and `value`, `ChLoadBodyForce::GetForce` or `ChLoadBodyTorque::GetTorque`: the base vector times the modulation at the system time, or times 1 on a fixed body (`System::body_load_force`, `body_load_torque`, `body_load_application_point`). `system.setLoadForce(index, force, { local })`, `setLoadPoint(index, point, { local })` and `setLoadTorque(index, torque, { local })` change a registered load (`System::set_body_load_force`, `set_body_load_application_point`, `set_body_load_torque`). The next step applies the change. The compiled step loads the `Q` of the last update, so in C++ a change between steps acts one step later; `loads_body_access` replays that order and measures it.
 - `system.bushingParameters(index)` returns the application frames of a bushing in the axes of A and B, its bodies, neutral frame, preload, yield limit, plastic deformation and the stiffness and damping matrices. `system.bushingFrames(index)` returns `GetAbsoluteFrameA` and `GetAbsoluteFrameB` at the current state (`Bushing::absolute_frames`), and `system.setBushingFrames(index, { a, b })` sets `SetApplicationFrameA` and `SetApplicationFrameB` (`System::set_bushing_application_frames`). `system.setBushingLaw(index, { stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce })` changes the coefficients of a registered bushing (`System::set_bushing_law`); a value left out keeps its setting, and the plastic deformation stays. A setter acts in the next step. The compiled step reads the loads of the last `ChSystem::Update`, which runs before the accelerations are scattered (ChTimestepperImplicit.cpp:593-594), so there a setter acts one step late and the inertial stiffness of `ChLoadBodyInertia` reads the accelerations of the step before: 1 N on 2 kg changed to 4 N after the first of three steps of 0.5 s gives 1.5 m/s in place of 2.25 m/s. `CompiledQuirks { cached_loads: true }` (JavaScript `setCompiledQuirks({ cachedLoads: true })`) gives the compiled rule. Before the first update of a compiled system these getters hold their defaults (a scale of 1, identity frames); the port evaluates them at the state.
-- `system.addCustomLoad({ kind, bodies, ...parameters }, { compiledQuirks })` adds a load of a `ChLoadContainer` on one or two bodies (`System::add_custom_load` with a `loads::LoadCustom`): `inertia` (`ChLoadBodyInertia`), `centerSpring` or `pairSpring`, with the parameters of `loadCustomHooks`. Each step of the default stepper applies its `Q` and puts `M + dt R + dt² K` into the system matrix and `M w0` into the momentum, as `ChTimestepperEulerImplicitLinearized`; `system.customLoad(index)` returns `q` and, for a stiff load, `k`, `r` and `m` at the current state. `load_step` replays the three loads against the compiled container. The compiled inertial stiffness `K` of `ChLoadBodyInertia` reads the accelerations of the step before the last one, because the step updates the loads before it stores the new accelerations; the replay feeds those. The steppers, matrices and solves that hold only the masses of the bodies (`systemMatrix`, `loadResidualMv`, the explicit, implicit and hydraulic steps) refuse a system with a stiff custom load; a custom load without Jacobians works in all but the hydraulic step and the mesh impact step. A system with a custom load has no checkpoint.
+- `system.addCustomLoad({ kind, bodies, ...parameters }, { compiledQuirks })` adds a load of a `ChLoadContainer` on one or two bodies (`System::add_custom_load` with a `loads::LoadCustom`): `inertia` (`ChLoadBodyInertia`), `bodyForce` (`ChLoadBodyForce`), `centerSpring` or `pairSpring`, with the parameters of `loadCustomHooks`. Each step of the default stepper applies its `Q` and puts `M + dt R + dt² K` into the system matrix and `M w0` into the momentum, as `ChTimestepperEulerImplicitLinearized`; `system.customLoad(index)` returns `q` and, for a stiff load, `k`, `r` and `m` at the current state. `load_step` replays the three loads against the compiled container. The compiled inertial stiffness `K` of `ChLoadBodyInertia` reads the accelerations of the step before the last one, because the step updates the loads before it stores the new accelerations; the replay feeds those. The steppers, matrices and solves that hold only the masses of the bodies (`systemMatrix`, `loadResidualMv`, the explicit, implicit and hydraulic steps) refuse a system with a stiff custom load; a custom load without Jacobians works in all but the hydraulic step and the mesh impact step. A system with a custom load has no checkpoint.
 
 The mount measures A relative to B in B’s attachment axes. It adds the neutral translation and postmultiplies the relative rotation by the neutral rotation. The last three displacement components use the shortest rotation vector. The corresponding rates are relative angular velocities. Use small rotations. The matrices can be any finite linear matrices. The caller checks passivity.
 
@@ -12769,7 +12769,35 @@ Speed, torque and angle motors already exist as `Drive::rotation`,
 `bodyMeshState(id)` returns vertex positions and velocities in world axes.
 `setBodyMeshForces(id, forces, indices)` replaces the force set. The
 [mesh replay](tests/body_mesh_load.rs) covers 24 steps with a changing set.
-These loads use checkpoint section `LL01`.
+These loads use checkpoint section `LL01`. `world.bodyMeshLoad(id)`
+(`System::body_mesh_load`, a `loads::BodyMeshLoad`) is the same load as a
+`ChLoadBase`: the coordinates and states, `Q`, the Jacobians, the residuals and
+the KRM blocks of one `ChLoadBodyForce` for each force. `world.setBodyMesh`
+replaces the mesh (`SetContactMesh`). `ChLoadBodyForce` itself is the load kind
+`bodyForce` of `loadCustomHooks` and `addCustomLoad` (`loads::BodyForceLoad`).
+Its local force and point follow the state of the evaluation, so `K` is the
+derivative of `Q`; the compiled class leaves both at the state of the body
+(ChLoadsBody.cpp:39-68), and `compiledQuirks` does the same. The
+[load replay](tests/core_body_mesh.rs) covers both.
+
+### Added mass in a fluid
+
+`world.addHydrodynamicLoad({ bodies, blocks, frame })` follows
+`ChLoadHydrodynamics` (`System::add_hydrodynamic_load` with a
+`loads::HydrodynamicLoad`). Each body has a block of 6 rows and 6n columns of
+added-mass coefficients about its reference frame, constant in inertial or in
+body axes. Each step adds the matrix to the system matrix and the velocity
+force to the bodies. `world.hydrodynamicLoad(id)` changes the blocks and the
+axes between steps and gives the residuals and the matrix. The load works with
+every solver of the default stepper, also with APGD, which refuses loads with
+stiffness. The other steppers refuse it, as they refuse stiff custom loads. A
+fixed body in the load has no rows; the compiled class adds its rows to those
+of the first moving body (ChLoadHydrodynamics.cpp:266-311), which
+`compiledQuirks` reproduces. The load is in the checkpoint (section `HL01`).
+The [replay](tests/core_hydrodynamics.rs) covers steps with three solvers, a
+joint and a sliding contact. ChSolverBB runs there without its preconditioner,
+which stops short of the solution of a sliding contact when the mass matrix is
+full (ChSystemDescriptor.cpp:540-543).
 
 ### Linear actuator
 

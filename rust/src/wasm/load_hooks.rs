@@ -3,8 +3,8 @@
 //! and `output_buffer`.
 use super::geometry::DATA;
 use crate::loads::{
-    BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadModel,
-    PairSpringLoad, MAX_LOADABLES,
+    BodyForceLoad, BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom,
+    LoadModel, PairSpringLoad, MAX_LOADABLES,
 };
 use crate::math::Vec3;
 
@@ -42,7 +42,7 @@ pub(super) fn body_loadable(b: &[f64; 21]) -> Option<BodyLoadable> {
 /// Read one load record from `d`: the number of bodies, 21 values per body (x 7, w 6, acceleration 3, angular
 /// acceleration 3, offset, active), then the parameters of model `kind` (0 inertia: offset 3, mass, xx 3, xy 3,
 /// gyroscopic, damping matrix, stiffness matrix; 1 center spring: rest 3, k, k3, c, kr, cr; 2 pair spring: rest 3,
-/// k, c). Returns the load and the values read.
+/// k, c; 3 body force: force 3, in body axes, point 3, in the body frame, factor). Returns the load and the values read.
 fn record(kind: f64, d: &[f64], quirks: bool) -> Option<(LoadCustom, usize)> {
     let &n = d.first()?;
     if !(1. ..=MAX_LOADABLES as f64).contains(&n) || n.fract() != 0. {
@@ -59,7 +59,8 @@ fn record(kind: f64, d: &[f64], quirks: bool) -> Option<(LoadCustom, usize)> {
 }
 
 /// The model `kind` (see `record`) on `n` loadables from its parameters `p`, and the values read. `quirks` keeps the
-/// body-axes force rows of the compiled inertia load (BodyInertiaLoad::compiled_quirks).
+/// body-axes force rows of the compiled inertia load (BodyInertiaLoad::compiled_quirks) and the state of the compiled body
+/// force (BodyForceLoad::compiled_quirks).
 fn model(kind: f64, p: &[f64], n: usize, quirks: bool) -> Option<(Box<dyn LoadModel>, usize)> {
     let (model, used): (Box<dyn LoadModel>, usize) = match kind {
         0. => {
@@ -92,9 +93,23 @@ fn model(kind: f64, p: &[f64], n: usize, quirks: bool) -> Option<(Box<dyn LoadMo
             };
             (Box::new(m), 5)
         }
+        3. => {
+            let p = p.get(..9)?;
+            let m = BodyForceLoad {
+                force: vec3(&p[0..3]),
+                local_force: flag(p[3])?,
+                point: vec3(&p[4..7]),
+                local_point: flag(p[7])?,
+                scale: p[8],
+                compiled_quirks: quirks,
+            };
+            (Box::new(m), 9)
+        }
         _ => return None,
     };
-    if !p[..used].iter().all(|v| v.is_finite()) || (kind == 0. && n != 1) || (kind == 2. && n != 2)
+    if !p[..used].iter().all(|v| v.is_finite())
+        || (matches!(kind, 0. | 3.) && n != 1)
+        || (kind == 2. && n != 2)
     {
         return None;
     }

@@ -540,6 +540,7 @@ mod linear;
 mod link_lock;
 mod links;
 mod load_hooks;
+mod load_objects;
 mod loaders;
 mod loads;
 mod matrix;

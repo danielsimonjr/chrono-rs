@@ -1202,8 +1202,9 @@ pub(crate) fn project_stiff(
         Some(reduced) => (&mut reduced.rows, reduced.scalar),
         None => (&mut constraints, contact_start),
     };
-    if stiffness.is_some() && solver == Solver::Apgd && !rows.is_empty() {
-        // The line search of the accelerated descent needs a symmetric matrix. Chrono refuses this combination too.
+    if stiffness.is_some_and(|s| s.has_kr()) && solver == Solver::Apgd && !rows.is_empty() {
+        // The line search of the accelerated descent needs a symmetric matrix. Chrono refuses this combination too, and
+        // takes a load with mass alone.
         return Err(StepFailure::UnsupportedSolver);
     }
     let (velocity, stats) = if rows.is_empty() {

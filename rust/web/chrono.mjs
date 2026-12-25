@@ -896,10 +896,12 @@ function rigidStateApi(wasm, counts) {
         // acceleration = [0, 0, 0], angularAcceleration = [0, 0, 0] (body axes), offset, active = true }. A load is
         // { kind: "inertia", bodies: [b], offset, mass, inertiaXX, inertiaXY = [0, 0, 0], gyroscopicTorque = true,
         // dampingMatrix = true, stiffnessMatrix = true }, { kind: "centerSpring", bodies: [b], rest, stiffness, cubic,
-        // damping, rotationalStiffness, rotationalDamping } or { kind: "pairSpring", bodies: [a, b], rest, stiffness,
-        // damping }. Returns Q, K, R, M, the residual, Mv, Md and the lumping error in a system of w.length
+        // damping, rotationalStiffness, rotationalDamping }, { kind: "pairSpring", bodies: [a, b], rest, stiffness,
+        // damping } or { kind: "bodyForce", bodies: [b], force, localForce = false, point, localPoint = true, scale = 1 }
+        // (ChLoadBodyForce with its force in N, its point in m and the value of its modulation). Returns Q, K, R, M, the residual, Mv, Md and the lumping error in a system of w.length
         // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ. compiledQuirks
-        // keeps the perturbed Q in qAfterJacobian and the force rows of an inertia load in body axes, as the compiled class.
+        // keeps the perturbed Q in qAfterJacobian and the force rows of an inertia load in body axes, as the compiled class,
+        // and leaves a local force and point of a body force at the body when the Jacobian moves its state.
         loadCustomHooks(load, { w, dw, factors = [1, 1, 1, 1, 1, 1], compiledQuirks = false }) {
             const record = loadRecord(load);
             check(Array.isArray(w) && Array.isArray(dw) && factors?.length === 6 && typeof compiledQuirks === "boolean");
@@ -1034,6 +1036,58 @@ function rigidStateApi(wasm, counts) {
             const rows = at => Array.from({ length: nq }, (_, i) => d.slice(at + nq * i, at + nq * (i + 1)));
             return d.length === nq ? { q: d } : { q: d.slice(0, nq), k: rows(nq), r: rows(nq + nq * nq),
                 m: rows(nq + 2 * nq * nq) };
+        },
+        // ChLoadHydrodynamics on bodies of this world: for each body, its 6 rows of 6n added-mass coefficients (kg, kg m,
+        // kg m^2) in `blocks`, about the reference frame of the body, in the axes "inertial" or "body". Each step adds the
+        // mass to the system matrix and the velocity force to the bodies. compiledQuirks loads the first moving body with
+        // the rows of a fixed one, as the compiled class. Returns the handle of hydrodynamicLoad.
+        addHydrodynamicLoad({ bodies, blocks, frame = "inertial", compiledQuirks = false }) {
+            check(Array.isArray(bodies) && bodies.length > 0 && typeof compiledQuirks === "boolean" &&
+                bodies.every(b => Number.isInteger(b) && b >= 0 && b <= 0xffffffff));
+            writeVectors(wasm, wasm.mesh_values, bodies, addedMassBlocks(blocks, bodies.length),
+                [addedMassFrame(frame), +compiledQuirks]);
+            const handle = wasm.hydrodynamic_load_add(bodies.length);
+            check(handle >= 0);
+            return handle;
+        },
+        // A load of addHydrodynamicLoad. The setters act from the next step on. The vectors r and w have six coordinates
+        // for each moving body, in the order of the world: the velocity and the angular velocity in body axes.
+        hydrodynamicLoad(handle) {
+            const read = (op, ...input) => {
+                writeVectors(wasm, wasm.mesh_values, ...input);
+                return Array.from(geometryResult(wasm, wasm.hydrodynamic_load_query(index(handle, 2 ** 31), op)));
+            };
+            const set = (op, values) => {
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.hydrodynamic_load_set(handle, op));
+            };
+            const rows = (d, width) => Array.from({ length: d.length / width }, (_, i) => d.slice(width * i, width * (i + 1)));
+            const state = () => {
+                const [axes, quirks, checkpoint, n, ...rest] = read(0, []);
+                return { axes, quirks, checkpoint, bodies: rest.slice(0, n), blocks: rows(rest.slice(n), 36 * n) };
+            };
+            const { bodies, checkpoint, quirks } = state(), n = bodies.length;
+            return {
+                bodies, compiledQuirks: quirks === 1,
+                supportsCheckpoint: () => checkpoint === 1,
+                getAddedMassFrame: () => ADDED_MASS_FRAMES[state().axes],
+                setAddedMassFrame(frame) { set(2, [addedMassFrame(frame)]); },
+                // One list of 6 rows of 6n coefficients for each body.
+                getBodyAddedMassBlocks: () => state().blocks.map(block => rows(block, 6 * n)),
+                setBodyAddedMassBlocks(blocks) { set(0, addedMassBlocks(blocks, n)); },
+                // The 6 x 6 blocks of each body with itself; the coupling between bodies stays.
+                updateBodyAddedMassBlocks(blocks) {
+                    check(Array.isArray(blocks) && blocks.length === n);
+                    set(1, blocks.flatMap(block => matrixRows(block, 6)));
+                },
+                loadResidualF: (r, scale) => read(1, [scale], r),
+                loadResidualMv(r, w, scale) {
+                    check(r.length === w.length);
+                    return read(2, [scale], r, w);
+                },
+                // The 6n rows of the added mass at the states of the bodies.
+                loadKRM: (massFactor = 1) => rows(read(3, [massFactor]), 6 * n),
+            };
         },
         // ChLoadContainer of loads (as loadCustomHooks takes them) in a system of w.length coordinates: the summed
         // residual, Mv, Md and lumping error (summed; with compiledQuirks that of the last load, as the compiled C++),
@@ -1559,6 +1613,26 @@ function radarQuirks(compiledQuirks = false) {
     if (code < 0) throw new RangeError("compiledQuirks of a radar is false, \"optix\" or \"vulkan\"");
     return code;
 }
+// ChLoadHydrodynamics::AddedMassFrame.
+const ADDED_MASS_FRAMES = ["inertial", "body"];
+const addedMassFrame = frame => {
+    const code = ADDED_MASS_FRAMES.indexOf(frame);
+    check(code >= 0);
+    return code;
+};
+// The 6 rows of `width` numbers of a matrix, as rows or as one flat list.
+function matrixRows(matrix, width) {
+    check(Array.isArray(matrix) || ArrayBuffer.isView(matrix));
+    const nested = matrix.length === 6 && matrix[0]?.length !== undefined;
+    check(!nested || matrix.every(row => row?.length === width));
+    const flat = nested ? matrix.flatMap(row => Array.from(row)) : Array.from(matrix);
+    check(flat.length === 6 * width && flat.every(Number.isFinite));
+    return flat;
+}
+function addedMassBlocks(blocks, n) {
+    check(Array.isArray(blocks) && blocks.length === n);
+    return blocks.flatMap(block => matrixRows(block, 6 * n));
+}
 // A load of loadCustomHooks as the flat record of load_custom_hooks: kind, then the bodies and the parameters.
 function loadRecord(load) {
     check(isArchiveRecord(load) && Array.isArray(load.bodies));
@@ -1658,6 +1732,12 @@ function loadParams(kind, p) {
             const { rest, stiffness, damping, ...unknown } = p;
             check(!Object.keys(unknown).length && rest?.length === 3);
             return [2, ...rest, stiffness, damping];
+        },
+        bodyForce: () => {
+            const { force, localForce = false, point, localPoint = true, scale = 1, ...unknown } = p;
+            check(!Object.keys(unknown).length && force?.length === 3 && point?.length === 3 &&
+                typeof localForce === "boolean" && typeof localPoint === "boolean");
+            return [3, ...force, +localForce, ...point, +localPoint, scale];
         },
     };
     check(Object.hasOwn(params, kind));
@@ -5511,6 +5591,72 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(forces?.length === 3 * indices?.length);
             writeVectors(wasm, wasm.mesh_values, Array.from(forces), Array.from(indices));
             check(wasm.body_mesh_forces(index(handle, 2 ** 31), indices.length));
+        },
+        // SetContactMesh: another mesh in the body frame, without forces.
+        setBodyMesh(handle, vertices, triangles) {
+            check(vertices?.length > 0 && vertices.length % 3 === 0 && triangles?.length % 3 === 0);
+            writeVectors(wasm, wasm.mesh_values, [vertices.length / 3, triangles.length / 3],
+                Array.from(vertices), Array.from(triangles));
+            check(wasm.body_mesh_set(index(handle, 2 ** 31)));
+        },
+        // A mesh load of addBodyMesh as a ChLoadBase, with one ChLoadBodyForce for each force of setBodyMeshForces. Each
+        // method reads the world at the call and changes nothing in it. The states x and w hold those of the body once for
+        // each force; r, w of loadResidualMv and md have six coordinates for each moving body. compiledQuirks keeps the
+        // last perturbed Q after computeJacobian, as the compiled class.
+        bodyMeshLoad(handle, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const run = (op, ...input) => {
+                writeVectors(wasm, wasm.mesh_values, ...input);
+                const n = wasm.body_mesh_query(index(handle, 2 ** 31), op, +compiledQuirks);
+                check(n > 0);
+                return n === 1 ? [] : Array.from(geometryResult(wasm, n - 1));
+            };
+            const rows = (d, width) => Array.from({ length: d.length / width }, (_, i) => d.slice(width * i, width * (i + 1)));
+            const read = () => {
+                const [forces, position, velocity, field, stiff, checkpoint, ...rest] = run(0, []);
+                const take = n => rest.splice(0, n);
+                return { counts: { forces, position, velocity, field }, stiff, checkpoint, x: take(position),
+                    w: take(velocity), applied: rows(take(4 * forces), 4), q: rows(rest, 6) };
+            };
+            read();
+            return {
+                // The numbers of forces and of position, velocity (7 and 6 for each force) and field coordinates (3).
+                numCoords: () => read().counts,
+                isStiff: () => read().stiff === 1,
+                supportsCheckpoint: () => read().checkpoint === 1,
+                // GetForces: the vertex, the world force (N) and the generalized load Q of each.
+                getForces() {
+                    const { applied, q } = read();
+                    return applied.map(([vertex, ...force], i) => ({ vertex, force, q: q[i] }));
+                },
+                getContactMesh() {
+                    const [n, ...d] = run(8, []);
+                    return { vertices: d.slice(0, 3 * n), triangles: d.slice(3 * n) };
+                },
+                stateBlockX: () => read().x,
+                stateBlockW: () => read().w,
+                stateIncrement: (x, dw) => run(3, x, dw),
+                // Q of each force at the states x and w.
+                computeQ: (x, w) => rows(run(1, x, w), 6),
+                // K = -dQ/dx, R = -dQ/dw and M (6 rows) of each force by differences, and Q afterwards.
+                computeJacobian(x, w) {
+                    const d = run(2, x, w), n = d.length / 114;
+                    const block = (i, k) => rows(d.slice(108 * i + 36 * k, 108 * i + 36 * (k + 1)), 6);
+                    return Array.from({ length: n }, (_, i) => ({ k: block(i, 0), r: block(i, 1), m: block(i, 2),
+                        q: d.slice(108 * n + 6 * i, 108 * n + 6 * (i + 1)) }));
+                },
+                loadResidualF: (r, scale) => run(4, [scale], r),
+                loadResidualMv(r, w, scale) {
+                    check(r.length === w.length);
+                    return run(5, [scale], r, w);
+                },
+                loadLumpedMass(md, scale) {
+                    const d = run(6, [scale], md);
+                    return { diagonal: d.slice(0, -1), error: d.at(-1) };
+                },
+                // InjectKRMMatrices after LoadKRMMatrices: the 6 rows of the block of each force at the state of the body.
+                loadKRM: (k, r, m) => rows(run(7, [k, r, m]), 36).map(block => rows(block, 6)),
+            };
         },
         // Last step's world force and torque on A about its updated guide anchor.
         prismaticReaction(handle) {

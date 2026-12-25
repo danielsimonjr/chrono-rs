@@ -5,7 +5,7 @@
 //! of a step, before `StateScatterAcceleration` (ChTimestepperImplicit.cpp:593-594), and the next step updates again only
 //! when the system is out of date (ChSystem.cpp:1662-1672). A setter called between two steps therefore acts one step
 //! late, and a load that reads the acceleration of a body takes that of the step before.
-use super::{apply_custom_loads, BodyLoad, Bushing};
+use super::{hydrodynamics::apply_hydrodynamics, step::apply_updated_loads, BodyLoad, Bushing};
 use crate::{
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -57,14 +57,15 @@ impl HeldLoads {
         for mount in &self.bushings {
             plastic.push(mount.apply(&mut work)?);
         }
-        apply_custom_loads(custom, &mut work)?;
-        for (from, to) in work.iter().zip(next).filter(|(_, to)| !to.fixed) {
+        apply_updated_loads(custom, &mut work)?;
+        for (from, to) in work.iter().zip(&mut *next).filter(|(_, to)| !to.fixed) {
             let (force, torque) = from.accumulated_loads();
             let turn = to.orientation * from.orientation.conjugate();
             to.apply_force(force);
             to.apply_torque(turn.rotate(torque));
         }
-        Some(())
+        // ChLoadHydrodynamics::IntLoadResidual_F reads the bodies when the step asks for it.
+        apply_hydrodynamics(custom, next)
     }
 }
 
