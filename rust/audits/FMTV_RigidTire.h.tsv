@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 FMTV_RigidTire(const std::string& name, bool use_mesh = false)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~FMTV_RigidTire()	39	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~FMTV_RigidTire()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetRadius()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
 GetWidth()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
 GetTireMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.

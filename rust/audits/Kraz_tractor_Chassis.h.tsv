@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Kraz_tractor_Chassis(const std::string& name, bool fixed = false, CollisionType chassis_collision_type = CollisionType::NONE)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
-~Kraz_tractor_Chassis()	40	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Automatic cleanup.
+~Kraz_tractor_Chassis()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetLocalPosRearConnector()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read by models-parts.sh and compared after the port reader.
 GetLocalDriverCoordsys()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read by models-parts.sh and compared after the port reader.
 GetBodyMass()	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read by models-parts.sh and compared after the port reader.

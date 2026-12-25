@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Kraz_tractor(bool fixed, CollisionType chassis_collision_type = CollisionType::NONE, ChContactMethod contactMethod = ChContactMethod::NSC)	37	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description Kraz_tractor holds the parts, mounts and driveline that the constructor builds (it has no options), read by MultiAxleSpec::from_json.
 Kraz_tractor(ChSystem* system, bool fixed, CollisionType chassis_collision_type = CollisionType::NONE)	40	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description Kraz_tractor holds the parts, mounts and driveline that the constructor builds (it has no options), read by MultiAxleSpec::from_json.
-~Kraz_tractor()	41	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Automatic cleanup.
+~Kraz_tractor()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumberAxles()	43	rust/src/wheeled/json.rs MultiAxleSpec::from_json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description lists the axles; the axle count is compared.
 GetWheelbase()	45	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Read by models-vehicles.sh into the description and compared.
 GetMinTurningRadius()	46	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Read by models-vehicles.sh into the description and compared.
