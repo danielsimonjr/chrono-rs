@@ -2,7 +2,7 @@
 use super::geometry::DATA;
 use crate::{
     color::Color,
-    glyphs::Glyphs,
+    glyphs::{GlyphBuffer, Glyphs},
     math::{Frame, Quat, Vec3},
 };
 
@@ -41,13 +41,9 @@ fn read(mode: usize, data: &[f64]) -> Option<Glyphs> {
     })
 }
 
-#[no_mangle]
-pub extern "C" fn glyphs_irrlicht(mode: usize, size: f64, vector_scale: f64, depth: bool) -> usize {
+/// Writes the buffer to the number buffer and returns the count.
+pub(super) fn emit(view: GlyphBuffer) -> usize {
     DATA.with_borrow_mut(|data| {
-        let Some(view) = read(mode, data).and_then(|g| g.irrlicht(size, vector_scale, depth))
-        else {
-            return 0;
-        };
         data.clear();
         data.extend([
             view.positions.len() as f64,
@@ -62,4 +58,11 @@ pub extern "C" fn glyphs_irrlicht(mode: usize, size: f64, vector_scale: f64, dep
         data.extend(view.indices.into_iter().map(f64::from));
         data.len()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn glyphs_irrlicht(mode: usize, size: f64, vector_scale: f64, depth: bool) -> usize {
+    let glyphs = DATA.with_borrow(|data| read(mode, data));
+    let view = glyphs.and_then(|g| g.irrlicht(size, vector_scale, depth));
+    view.map_or(0, emit)
 }

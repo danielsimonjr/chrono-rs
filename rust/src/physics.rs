@@ -1275,6 +1275,7 @@ pub struct System {
     // The callback, the materials and the stiffness of the contacts of the next steps.
     contact_hooks: contact_hooks::ContactHooks,
     collision_engine: collision_system::Engine,
+    loaded_multipliers: Option<system_checkpoint::LoadedMultipliers>,
 }
 
 impl Default for System {
@@ -1365,6 +1366,7 @@ impl System {
             step_qddot: Vec::new(),
             contact_hooks: Default::default(),
             collision_engine: collision_system::Engine::default(),
+            loaded_multipliers: None,
         }
     }
 
@@ -3343,6 +3345,7 @@ impl System {
 mod body_frame;
 mod checkpoint;
 mod shafts;
+mod system_checkpoint;
 pub use shafts::{ShaftItems, MAX_SHAFT_ITEMS};
 mod force;
 pub use force::{

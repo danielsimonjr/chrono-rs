@@ -227,6 +227,7 @@ impl Link {
 mod checkpoint;
 mod force;
 mod limit;
+mod winding;
 pub use force::LinkForce;
 pub use limit::LinkLimit;
 

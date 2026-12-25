@@ -8,13 +8,14 @@
 //! - `WriteBodyShapesCheckpoint` writes `radius, radius, height` for cylinders, cones and
 //!   capsules (and the sweep radius for rounded cylinders), but `ReadBodyShapesCheckpoint`
 //!   reads `radius, height`. The reader here reads the layout the writer writes.
+//! - The C++ readers and writers keep every value; a value that is not finite is refused here.
 
 use super::csv::CsvWriter;
 use crate::{
     color::Color,
     curve::BezierCurve,
     cxx_text::general,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
 };
 use std::fmt::Write;
 
@@ -404,6 +405,10 @@ fn numbers<T: std::str::FromStr>(line: &str) -> Option<Vec<T>> {
         .collect()
 }
 
+fn reals(line: &str) -> Option<Vec<f64>> {
+    numbers(line).filter(|v: &Vec<f64>| v.iter().all(|x| x.is_finite()))
+}
+
 /// `ReadBodyShapesCheckpoint` as a pure parser. It checks the contact method against
 /// `method`, bounds the sizes, and rejects a truncated or malformed file as a whole.
 pub fn read_body_shapes_checkpoint(text: &str, method: ContactMethod) -> Option<Vec<BodyRecord>> {
@@ -416,7 +421,7 @@ pub fn read_body_shapes_checkpoint(text: &str, method: ContactMethod) -> Option<
         if bodies.len() >= MAX_BODIES {
             return None;
         }
-        let head: Vec<f64> = numbers(line)?;
+        let head = reals(line)?;
         (head.len() == 5 + 1 + 3 + 7 + 7 && head[..5].iter().all(|v| v.fract() == 0.))
             .then_some(())?;
         let int = |i: usize| head[i] as i64;
@@ -429,7 +434,7 @@ pub fn read_body_shapes_checkpoint(text: &str, method: ContactMethod) -> Option<
         (*count <= MAX_SHAPES).then_some(())?;
         let mut shapes = Vec::new();
         for _ in 0..*count {
-            let v: Vec<f64> = numbers(lines.next()?)?;
+            let v = reals(lines.next()?)?;
             let (pose, rest) = v.split_at_checked(7)?;
             let (material, rest) = rest.split_at_checked(11)?;
             let (&kind, dims) = rest.split_first()?;
@@ -458,6 +463,262 @@ pub fn read_body_shapes_checkpoint(text: &str, method: ContactMethod) -> Option<
         });
     }
     Some(bodies)
+}
+
+/// Numbers of one body and of one shape of [records_to_numbers].
+const BODY_NUMBERS: usize = 24;
+const SHAPE_NUMBERS: usize = 23;
+
+/// The records as numbers, for a host without these types. A body is its tag, fixed and
+/// collision flags, family group and mask, mass, inertia, position, rotation (WXYZ), velocity,
+/// rotation rate and number of shapes. A shape is its position, rotation, eleven material
+/// fields, `ChCollisionShape::Type` and four dimensions as written, the unused ones 0.
+pub fn records_to_numbers(bodies: &[BodyRecord]) -> Vec<f64> {
+    let shapes: usize = bodies.iter().map(|b| b.shapes.len()).sum();
+    let mut out = Vec::with_capacity(bodies.len() * BODY_NUMBERS + shapes * SHAPE_NUMBERS);
+    let put = |out: &mut Vec<f64>, v: Vec3| out.extend([v.x, v.y, v.z]);
+    let turn = |out: &mut Vec<f64>, q: Quat| out.extend([q.w, q.x, q.y, q.z]);
+    for b in bodies {
+        out.extend([
+            b.tag.into(),
+            f64::from(u8::from(b.fixed)),
+            f64::from(u8::from(b.collision)),
+            b.family_group.into(),
+            b.family_mask.into(),
+            b.mass,
+        ]);
+        put(&mut out, b.inertia_xx);
+        put(&mut out, b.position);
+        turn(&mut out, b.rotation);
+        put(&mut out, b.velocity);
+        turn(&mut out, b.rotation_dt);
+        out.push(b.shapes.len() as f64);
+        for s in &b.shapes {
+            put(&mut out, s.position);
+            turn(&mut out, s.rotation);
+            out.extend(material_fields(&s.material).map(f64::from));
+            let (kind, mut dims) = s.shape.record();
+            dims.resize(4, 0.);
+            out.push(kind as f64);
+            out.extend(dims);
+        }
+    }
+    out
+}
+
+/// The records of [records_to_numbers]. None for a number that is not finite, an integer field
+/// with a fraction or out of range, an unknown shape type or a wrong length.
+pub fn records_from_numbers(method: ContactMethod, v: &[f64]) -> Option<Vec<BodyRecord>> {
+    v.iter().all(|x| x.is_finite()).then_some(())?;
+    let whole = |x: f64| (x.fract() == 0. && x.abs() < 9e15).then_some(x as i64);
+    let flag = |x: f64| (x == 0. || x == 1.).then_some(x == 1.);
+    let vec = |v: &[f64], i: usize| Vec3::new(v[i], v[i + 1], v[i + 2]);
+    let quat = |v: &[f64], i: usize| Quat::new(v[i], v[i + 1], v[i + 2], v[i + 3]);
+    let mut bodies = Vec::new();
+    let mut rest = v;
+    while !rest.is_empty() {
+        let (b, tail) = rest.split_at_checked(BODY_NUMBERS)?;
+        let count = usize::try_from(whole(b[23])?).ok()?;
+        (count <= MAX_SHAPES && bodies.len() < MAX_BODIES).then_some(())?;
+        let (rows, tail) = tail.split_at_checked(count * SHAPE_NUMBERS)?;
+        rest = tail;
+        let shapes = rows.as_chunks::<SHAPE_NUMBERS>().0.iter().map(|s| {
+            let kind = whole(s[18])?;
+            let used = match kind {
+                0 => 1,
+                3 | 5 => 4,
+                _ => 3,
+            };
+            s[19 + used..].iter().all(|x| *x == 0.).then_some(())?;
+            Some(ShapeRecord {
+                position: vec(s, 0),
+                rotation: quat(s, 3),
+                material: material_from_fields(method, s[7..18].try_into().ok()?)?,
+                shape: CollisionShape::parse(kind, &s[19..19 + used])?,
+            })
+        });
+        bodies.push(BodyRecord {
+            tag: i32::try_from(whole(b[0])?).ok()?,
+            fixed: flag(b[1])?,
+            collision: flag(b[2])?,
+            family_group: i16::try_from(whole(b[3])?).ok()?,
+            family_mask: i16::try_from(whole(b[4])?).ok()?,
+            mass: b[5],
+            inertia_xx: vec(b, 6),
+            position: vec(b, 9),
+            rotation: quat(b, 12),
+            velocity: vec(b, 16),
+            rotation_dt: quat(b, 19),
+            shapes: shapes.collect::<Option<_>>()?,
+        });
+    }
+    Some(bodies)
+}
+
+/// A visual shape that [write_visualization_assets] writes. C++ leaves the other kinds out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssetGeometry {
+    /// Dimensions in m: radius, semi-axes, half-lengths, height and sphere radius, as the
+    /// getters of the C++ shape return them.
+    Solid(CollisionShape),
+    /// `ChVisualShapeTriangleMesh`: the name of the mesh.
+    TriangleMesh(String),
+    /// `ChVisualShapeLine` with a `ChLineBezier`: the name of the shape.
+    Bezier(String),
+}
+
+/// One instance of a visual shape.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssetShape {
+    /// Pose in the reference frame of the body.
+    pub frame: Frame,
+    /// Diffuse color of the first material; None without one gives the default material.
+    pub color: Option<Color>,
+    pub geometry: AssetGeometry,
+}
+
+/// One body of [write_visualization_assets].
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssetBody {
+    /// `GetIdentifier`.
+    pub id: i32,
+    /// `IsActive`: neither fixed nor asleep.
+    pub active: bool,
+    /// `GetFrameRefToAbs`.
+    pub frame: Frame,
+    pub shapes: Vec<AssetShape>,
+}
+
+/// The visual shape of a spring-damper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpringVisual {
+    /// `ChVisualShapeSegment`.
+    Segment,
+    /// `ChVisualShapeSpring`.
+    Coil,
+}
+
+/// A link that [write_visualization_assets] writes, in the absolute frame. C++ leaves the
+/// other kinds out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssetLink {
+    /// The frame of marker 1.
+    Revolute(Frame),
+    Spherical(Frame),
+    Prismatic(Frame),
+    Cylindrical(Frame),
+    /// `GetFrame1Abs` and the rotation of `GetFrame2Abs`.
+    Universal(Frame, Quat),
+    /// `ChLinkTSDA`: its end points and its visual shapes.
+    Tsda(Vec3, Vec3, Vec<SpringVisual>),
+    Distance(Vec3, Vec3),
+    RevoluteSpherical(Vec3, Vec3),
+}
+
+/// `WriteVisualizationAssets`: the text of a file with the poses of the bodies (with
+/// `body_info`), the visual shapes, the links and the spring-dampers, for an offline renderer.
+/// Only bodies that `selector` accepts are written; `|_| true` is the overload without one.
+/// Numbers print with six significant digits. None for a delimiter that [CsvWriter::new]
+/// refuses, a value that is not finite, or a name with a quote or a control character, which
+/// would break its row.
+pub fn write_visualization_assets(
+    bodies: &[AssetBody],
+    links: &[AssetLink],
+    selector: impl Fn(&AssetBody) -> bool,
+    body_info: bool,
+    delimiter: &str,
+) -> Option<String> {
+    let mut csv = CsvWriter::new(delimiter)?;
+    let selected: Vec<_> = bodies.iter().filter(|b| selector(b)).collect();
+    let mut counts = [0_usize; 4];
+    if body_info {
+        for b in &selected {
+            csv.int(b.id.into())?.boolean(b.active)?;
+            csv.vec3(b.frame.position)?.quat(b.frame.rotation)?.endl()?;
+        }
+        counts[0] = selected.len();
+    }
+    for b in &selected {
+        for s in &b.shapes {
+            let frame = b.frame * s.frame;
+            csv.int(b.id.into())?.boolean(b.active)?;
+            csv.vec3(frame.position)?.quat(frame.rotation)?;
+            // ChVisualMaterial::Default is white.
+            csv.color(s.color.unwrap_or(Color::new(1., 1., 1.)))?;
+            // POVRayShapeType, which is not ChCollisionShape::Type.
+            match &s.geometry {
+                AssetGeometry::Solid(solid) => {
+                    let (kind, dims) = match *solid {
+                        CollisionShape::Sphere { radius } => (0, vec![radius]),
+                        CollisionShape::Ellipsoid { axes: a } => (1, vec![a.x, a.y, a.z]),
+                        CollisionShape::Box { half_lengths: h } => (2, vec![h.x, h.y, h.z]),
+                        CollisionShape::Cylinder { radius, height } => (3, vec![radius, height]),
+                        CollisionShape::Capsule { radius, height } => (7, vec![radius, height]),
+                        CollisionShape::Cone { radius, height } => (8, vec![radius, height]),
+                        CollisionShape::RoundedBox {
+                            half_lengths: h,
+                            sweep_radius,
+                        } => (9, vec![h.x, h.y, h.z, sweep_radius]),
+                        CollisionShape::RoundedCylinder {
+                            radius,
+                            height,
+                            sweep_radius,
+                        } => (10, vec![radius, height, sweep_radius]),
+                    };
+                    csv.int(kind)?.reals(&dims)?;
+                }
+                AssetGeometry::TriangleMesh(name) => {
+                    csv.int(5)?.text(&quoted(name)?)?;
+                }
+                AssetGeometry::Bezier(name) => {
+                    csv.int(11)?.text(&quoted(name)?)?;
+                }
+            }
+            csv.endl()?;
+            counts[1] += 1;
+        }
+    }
+    for link in links {
+        match link {
+            AssetLink::Revolute(f) => axis_row(&mut csv, 0, f)?,
+            AssetLink::Spherical(f) => csv.int(1)?.vec3(f.position)?.endl()?,
+            AssetLink::Prismatic(f) => axis_row(&mut csv, 2, f)?,
+            AssetLink::Cylindrical(f) => axis_row(&mut csv, 8, f)?,
+            AssetLink::Universal(f, second) => {
+                csv.int(3)?.vec3(f.position)?;
+                csv.vec3(f.rotation.rotate(Vec3::X))?;
+                csv.vec3(second.rotate(Vec3::Y))?.endl()?
+            }
+            AssetLink::Tsda(a, b, _) => csv.int(7)?.vec3(*a)?.vec3(*b)?.endl()?,
+            AssetLink::Distance(a, b) => csv.int(4)?.vec3(*a)?.vec3(*b)?.endl()?,
+            AssetLink::RevoluteSpherical(a, b) => csv.int(9)?.vec3(*a)?.vec3(*b)?.endl()?,
+        };
+    }
+    counts[2] = links.len();
+    for link in links {
+        if let AssetLink::Tsda(a, b, visuals) = link {
+            for v in visuals {
+                csv.int(i64::from(*v == SpringVisual::Coil))?;
+                csv.vec3(*a)?.vec3(*b)?.endl()?;
+            }
+            counts[3] += visuals.len();
+        }
+    }
+    let mut header = counts.map(|n| n.to_string()).join(delimiter);
+    header.push_str(delimiter);
+    header.push('\n');
+    Some(csv.file_text(&header))
+}
+
+fn quoted(name: &str) -> Option<String> {
+    let ok = !name.contains(|c: char| c == '"' || c.is_control());
+    ok.then(|| format!("\"{name}\""))
+}
+
+/// A link type, a position and the direction of the Z axis.
+fn axis_row<'a>(csv: &'a mut CsvWriter, kind: i64, f: &Frame) -> Option<&'a mut CsvWriter> {
+    csv.int(kind)?.vec3(f.position)?;
+    csv.vec3(f.rotation.rotate(Vec3::Z))?.endl()
 }
 
 #[cfg(test)]

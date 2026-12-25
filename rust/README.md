@@ -1740,12 +1740,19 @@ class are rejected as a whole. In JavaScript use `writeMathArchiveBinary` and
 `readMathArchiveBinary`.
 
 `chrono_io::csv::CsvWriter` follows ChWriterCSV and `chrono_io::utils` writes the
-ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
-`WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
+ChUtilsInputOutput text: body checkpoints, visualization assets, `WriteMeshPovray`
+and `WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
 script. These types return text and never write files or start processes.
 `cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
-JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
-`writeGnuPlot`.
+JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray`,
+`writeBodyShapesCheckpoint`, `readBodyShapesCheckpoint`,
+`writeVisualizationAssets` and `writeGnuPlot`. A body checkpoint keeps every bit
+with `{ precision: 17 }`; the C++ writer has six digits.
+
+`outputSettings` gives the defaults of `ChOutput::Settings` and the text of
+`PrintInfo`, `outputFormatAsString` and `outputModeAsString` the names, and
+`outputNodeState` turns a node of `createFeaNodes` into an entry for
+`createOutput`.
 
 Every ChGnuPlot command matches the compiled class byte for byte
 (`gnuplot_script.rs`). The compiled `SetColorSequence(2)` sets linetype 6
@@ -1756,6 +1763,33 @@ destructor does: the file name (`GnuPlot::with_file`), the flushed script and
 the shell command with `-persist` (`set_persist`), measured against the
 compiled destructor run with a stand-in gnuplot (`gnuplot-run.sh`); the caller
 writes the file and runs the command. In JavaScript use `runGnuPlot`.
+
+### Readers of ChUtilsJSON and ChUtilsYAML
+
+`chrono_io::json_reader` and `chrono_io::yaml_reader` are the readers of `ChUtilsJSON.h` and
+`ChUtilsYAML.h`: vectors, rotations, frames, colors, contact materials, bushing data, joint types,
+body and spring geometry, force and torque laws, functions, enumerations, ChMapData and
+ChYamlFileHandler.
+
+```js
+const json = await createJsonReaders(module);
+const { freeLength, force } = json.readTsdaFunctor({ "Free Length": 0.5, "Spring Coefficient": 9000 });
+force(0.4, 0);                                                   // N, at 0.4 m and 0 m/s
+
+const doc = await createYamlDocument(module, text);
+doc.readRotation("model.bodies.0.orientation");                  // [e0, e1, e2, e3]
+const files = await createYamlFileHandler(module);
+files.setReferenceDirectory("models/rover.yaml");
+doc.readBodyGeometry("model.bodies.0", { fileHandler: files });  // materials and shapes
+```
+
+What C++ asserts or throws for is an error here, and a refused call changes nothing. A document has at
+most 1 MiB. Files are named, never opened: `files` lists the names that exist. A force or torque law with
+the members of two laws is refused, where C++ silently drops one. Three defects of C++ stay behind
+`compiledQuirks: true`: an unknown joint type becomes a LOCK joint (ChUtilsJSON.cpp:150), a second
+`ChMapData::Read` changes the point count but keeps the first table in front (ChUtilsJSON.cpp:573), and
+`ReadBodyGeometry` without the contact materials throws for every collision shape (ChUtilsYAML.cpp:389).
+YAML text is the subset of the model parsers: no tags, anchors or flow mappings.
 
 ### HDF5 files without the HDF5 library
 
@@ -4160,6 +4194,56 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
   the port reads them back, and `compiled_quirks` refuses them. The
   replay io-checkpoint-block compares the line byte for byte and the
   values to the bit.
+
+### Checkpoint files of ChCheckpointASCII
+
+`chrono_io::checkpoint::Checkpoint` and `createCheckpointFile` write and read the text of
+`ChCheckpointASCII`, byte for byte: a `SYSTEM` file with the state vectors, accelerations, internal
+states, multipliers and timestepper, or a `COMPONENT` file with bodies, shafts, joints, couples,
+springs, motors and other items.
+
+```js
+const file = await createCheckpointFile(module, "COMPONENT");
+file.readFile(text);
+const states = file.load(components);     // the same lists with the states of the file
+const again = await createCheckpointFile(module, "COMPONENT");
+again.setTime(file.getTime());
+again.save(states);
+again.writeFile();                        // equal to text
+```
+
+A load takes the components as they are, because the file does not name the kinds. A refused call
+throws the message of the C++ exception and changes nothing; C++ leaves the lists before the failure
+loaded. Files of the two older `SYSTEM` layouts load too. In C++ a second `ReadFile` on one object reads
+the first file again (ChCheckpointASCII.cpp:175); here it replaces the file. C++ takes `nan` and `inf` in a
+line of internal states, cuts the fraction of an integer off, and reads a file that was cut inside its last
+number. Here all three are errors; `compiledQuirks: true` keeps the last two. C++ writes two or more ODE
+states of a `ChLinkTSDA` in a column that it cannot read back (ChCheckpointASCII.cpp:438 and :653). They
+are written on one line and read in both forms; `compiledQuirks: true` keeps the column. A native file has
+at most 64 MiB, and one call in JavaScript at most 4 MiB of text and 2 MiB of values.
+
+`System::save_checkpoint` and `load_checkpoint`, `saveSystemCheckpoint` and `loadSystemCheckpoint` in
+JavaScript, are `Save(ChSystem*)` and `Load(ChSystem*)`: the `SYSTEM` file of a real system.
+
+```js
+const text = system.saveSystemCheckpoint();
+const next = await build();               // the same bodies, joints and links in the same order
+next.loadSystemCheckpoint(text);          // the next steps are those of system, to the bit
+```
+
+The files of C++ load, are written again byte for byte and continue as C++ does. The file holds the
+states and accelerations, the quaternion derivatives of the bodies, the turns of the torsion links, the
+multipliers and the history of an implicit timestepper. It holds no model, no contact history and no
+body accumulators, as in C++; `checkpoint` keeps them. A body of the port stores its
+angular velocity and acceleration in world axes. Where rounding does not give them back from the
+derivatives, one more line holds them, which C++ skips.
+
+Bodies, springs, torsion links, body loads, elastic bushings, markers, forces, and distance, ball,
+revolute, universal, fixed and prismatic joints are supported. Other content is refused by name:
+drives and other joints, shafts, hydraulics, wheels, SCM terrain, external dynamics, feeders, custom
+loads, plastic bushings, allowed sleeping and compiled quirks. After a step the port keeps the multipliers
+of rods, `ChLinkLockLock` and `ChLinkLockSpherical` only, so the file has zeros for the other joints; no
+step reads them. In JavaScript a system has at most 8192 bodies and links and a text at most 16 MiB.
 
 ### Sparse solves, vehicle drivers and broadcasts
 
@@ -11926,6 +12010,34 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   name (`m.set("fresnelExp", 12.5)`), reads them with `values()`, and
   keeps texture names with `setTexture` and `texture`. The replay
   assets-material checks them.
+- `render::visual_system::VisualSystem` and `await createVisualSystem(source)` hold the state of `ChVisualSystem` as records for a three.js or Babylon.js scene: attached systems with their counters, item bindings, cameras, grids, visualization-only models, sky mode, frames of the current image and image names. The page owns the window, the loop and the canvas:
+
+  ```js
+  const visual = await createVisualSystem(module);
+  visual.attachSystem(world, { contacts: world.contacts().length });
+  visual.addCamera([4, -6, 2], [0, 0, 0.5]);
+  visual.initialize();
+  while (visual.run()) {
+      world.step(0.005);
+      visual.updateSystem(world);
+      visual.render(performance.now() / 1000);
+      // Draw from visual.getCameras(), getGrids(), getBindings(); getRtf() is the real-time factor.
+  }
+  ```
+
+  `ChVisualSystem::Render` keeps the last simulation time in one static variable of all visual systems, so with two of them the factor is wrong. By default each visual system has its own; `render(clock, { compiledQuirks: true })` gives the compiled value.
+- `assets::record::Asset` reads and writes the ChArchiveOutJSON text of every serializable class of `chrono/assets`: the visual shapes, ChGlyphs, ChVisualShapeFEA, ChVisualModel, ChVisualMaterial, ChTexture, ChCamera and ChColormap. In the browser an asset is a plain record with the member names of C++:
+
+  ```js
+  const model = await readAssetArchive(module, text);          // { type: "ChVisualModel", m_shapes: [...] }
+  model.m_shapes[0].shape.material_list[0].Kd = { R: 1, G: 0.5, B: 0 };
+  const changed = await writeAssetArchive(module, model);
+  const box = await defaultAsset(module, "ChVisualShapeBox");  // the C++ default constructor
+  ```
+
+  An object that two others share is one object in Rust (`Arc`) and in JavaScript. An unknown class or member and a value out of the range of its setter are refused, and a text holds at most 2 MiB. The port writes what the C++ text loses: the class names of the ChGlyphs properties, without which C++ cannot read its own file, the glyph type of ChVisualShapeFEA, which C++ writes under the key of the data type (ChVisualShapeFEA.cpp:1228), and the color map of ChVisualShapeFEA and ChColormap. `compiledQuirks: true` gives the C++ text and the glyph type that C++ reads. As in C++ a material leaves out its emissive power, anisotropy, BSDF, Hapke parameters and labels, and a model its FEA shapes. A cam curve needs its motion law and is refused.
+- `assets::glyph_shape::GlyphShape` and `await createGlyphShape(source)` are a ChGlyphs that is filled glyph by glyph, with `reserve`, `addProperty`, `getProperties` and `irrlicht` for the buffers. `FeaShape::update_glyphs` and `updateFea(sources, { glyphType, scale, thickness, color })` fill it with the symbols of ChVisualShapeFEA for all eight glyph types from the positions, vectors and principal axes of the mesh. C++ turns the principal directions of a stress into the world frame twice (ChVisualShapeFEA.cpp:1110 and 1124), so its stress symbols point the wrong way in a turned element; the port takes world directions and turns nothing.
+- `assets::record::SurfaceShape` and `await createSurfaceShape(source, geometry)` are ChVisualShapeSurface. `assets::ModelInstance` and `await createVisualModelInstance(model)` are ChVisualModelInstance: `getModel()` and `update(frame)`.
 - `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
 - `enableWireframe(value)`, `erase(mesh)`, `clear()` and `addShapeFea(settings)` with `getNumShapesFea`, `getShapeFea` and `getShapesFea` complete ChVisualModel. `getNumShapes` counts the instances and, as AddShapeFEA does, two shapes for each FEA shape: its surface mesh and its glyphs. `erase` removes every instance of the mesh, as the C++ documentation says; ChVisualModel::Erase removes only the first (ChVisualModel.cpp:45-50), which `{ compiledQuirks: true }` reproduces. `clear` removes the instances and FEA shapes but keeps meshes and materials, whose IDs stay valid. The replay assets-visual-model compares the remaining instances, the flags, the shape counts and the FEA data types with the C++ text.
 - `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.

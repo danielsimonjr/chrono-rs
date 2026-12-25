@@ -87,7 +87,7 @@ fn rejects_versions_aliases_unknown_properties_and_invalid_meshes() {
             "\"m_face_col_indices\":[{\"x\":0",
             "\"m_face_col_indices\":[{\"x\":-1",
         ),
-        ("25.0,", ""),
+        ("[12,25,", "[12,"),
     ] {
         let bad = text.replacen(old, new, 1);
         assert_ne!(bad, text);

@@ -5,12 +5,15 @@
 //! is parsed, and [MAX_ITEMS] component sets, checked before they are built; the
 //! other limits are those of `chrono_io::output`. One document holds 4096 bodies or
 //! 16000 FEA nodes with 17-digit numbers, or [MAX_VIOLATIONS] violations.
-use super::geometry::INPUT;
+use super::geometry::{index, DATA, INPUT};
 use crate::chrono_io::output::*;
 use crate::chrono_io::output_ascii::OutputAscii;
 use crate::chrono_io::output_hdf5::OutputHdf5;
+use crate::fea::elements::node::{FeaNode, NodeKind};
+use crate::fea::elements::node_rot::FeaFrameNode;
 use crate::json::Value;
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::utils::OutputSettings;
 use std::cell::RefCell;
 
 /// Most bytes of one write document.
@@ -21,7 +24,7 @@ pub const MAX_WRITE_VALUES: usize = 1 << 19;
 
 /// One more than the number of `,`, `:` and `[` bytes: a bound of the values in a JSON
 /// document, since every value but the first follows one of them.
-fn value_bound(bytes: &[u8]) -> usize {
+pub(super) fn value_bound(bytes: &[u8]) -> usize {
     1 + bytes
         .iter()
         .filter(|&&b| matches!(b, b',' | b':' | b'['))
@@ -284,4 +287,111 @@ pub extern "C" fn output_finish() -> usize {
     let len = out.len();
     INPUT.with(|slot| slot.replace(out));
     len
+}
+
+const FORMATS: [OutputFormat; 3] = [OutputFormat::Ascii, OutputFormat::Hdf5, OutputFormat::None];
+const MODES: [OutputMode; 2] = [OutputMode::Frames, OutputMode::Series];
+
+fn give_text(text: Option<String>) -> usize {
+    let Some(text) = text else { return 0 };
+    let len = text.len();
+    INPUT.set(text.into_bytes());
+    len
+}
+
+/// `ChOutput::GetFormatAsString` (`kind` 0) or `GetModeAsString` (1) of an enumerator, into the
+/// input buffer. Returns the length, or 0 for another value.
+#[no_mangle]
+pub extern "C" fn output_name(kind: u32, value: u32) -> usize {
+    let at = value as usize;
+    give_text(match kind {
+        0 => FORMATS.get(at).map(|f| f.as_str().into()),
+        1 => MODES.get(at).map(|m| m.as_str().into()),
+        _ => None,
+    })
+}
+
+/// The default `ChOutput::Settings` in the number buffer: format, mode and frames per second.
+#[no_mangle]
+pub extern "C" fn output_settings_default() -> usize {
+    let s = OutputSettings::default();
+    let format = FORMATS.iter().position(|f| f.as_str() == s.format);
+    let mode = MODES.iter().position(|m| m.as_str() == s.mode);
+    let (Some(format), Some(mode)) = (format, mode) else {
+        return 0;
+    };
+    DATA.set(vec![format as f64, mode as f64, s.fps]);
+    3
+}
+
+/// `ChOutput::Settings::PrintInfo`, into the input buffer. Returns the length, or 0 for another
+/// format or mode or a rate that is not finite.
+#[no_mangle]
+pub extern "C" fn output_settings_info(format: u32, mode: u32, fps: f64) -> usize {
+    let settings = || {
+        Some(OutputSettings {
+            format: FORMATS.get(format as usize)?.as_str(),
+            mode: MODES.get(mode as usize)?.as_str(),
+            fps: fps.is_finite().then_some(fps)?,
+        })
+    };
+    give_text(settings().map(|s| print_info(&s)))
+}
+
+/// `ChOutput::GetMeshNodeState`. The number buffer holds the type (0 xyz, 1 xyzD, 2 xyzDD,
+/// 3 xyzDDD, 4 xyzP, 5 curv, 6 xyzrot), then the value and the rate of each block, or for
+/// xyzrot the position, rotation, velocity and angular velocity in the frame of the node. It
+/// is replaced by has rotation, has slope, position, velocity, and rotation with angular velocity
+/// in the absolute frame or slope. Returns the count, 0 for a type that C++ does not support, or
+/// -1 for an invalid input. The buffer stays without a count.
+#[no_mangle]
+pub extern "C" fn output_node_state() -> i32 {
+    let state = DATA.with_borrow(|v| {
+        let (kind, v) = v.split_first()?;
+        if index(*kind)? == 6 {
+            let v: &[f64; 13] = v.try_into().ok()?;
+            let mut node = FeaFrameNode::new(Frame::IDENTITY)?;
+            node.set_pos(v3(v))?;
+            node.set_rot(q4(&v[3..]))?;
+            node.set_pos_dt(v3(&v[7..]))?;
+            node.set_ang_vel_local(v3(&v[10..]))?;
+            return Some(Some(NodeState::from_frame_node(0, &node)));
+        }
+        let kinds = [
+            NodeKind::Xyz,
+            NodeKind::XyzD,
+            NodeKind::XyzDD,
+            NodeKind::XyzDDD,
+            NodeKind::XyzP,
+            NodeKind::Curv,
+        ];
+        let mut node = FeaNode::new(*kinds.get(index(*kind)?)?);
+        if matches!(node.kind(), NodeKind::XyzP | NodeKind::Curv) {
+            return Some(NodeState::from_node(0, &node));
+        }
+        (v.len() == 6 * node.num_blocks()).then_some(())?;
+        for (k, block) in v.as_chunks::<6>().0.iter().enumerate() {
+            node.set_value(k, v3(block))?;
+            node.set_rate(k, v3(&block[3..]))?;
+        }
+        Some(NodeState::from_node(0, &node))
+    });
+    let Some(state) = state else { return -1 };
+    let Some(s) = state else { return 0 };
+    let mut out = vec![
+        f64::from(u8::from(s.rot.is_some())),
+        f64::from(u8::from(s.slope.is_some())),
+    ];
+    let mut put = |v: Vec3| out.extend([v.x, v.y, v.z]);
+    put(s.pos);
+    put(s.lin_vel);
+    if let Some(slope) = s.slope {
+        put(slope);
+    }
+    if let Some((q, w)) = s.rot {
+        out.extend([q.w, q.x, q.y, q.z, w.x, w.y, w.z]);
+    }
+    let count = out.len() as i32;
+    DATA.set(out);
+    count
 }
