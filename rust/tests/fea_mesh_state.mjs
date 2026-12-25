@@ -113,7 +113,7 @@ mesh.addMeshSurface({});
 mesh.setContact({ envelope: 0.03, margin: 0.01 });
 const material = { friction: 0.4, restitution: 0.1, young: 1e6, poisson: 0.25 };
 const cloud = mesh.addNodeCloud([1, 2], 0.005, material);
-const sizes = [mesh.meshSurfaceCount(), mesh.meshSurface(faces).length, mesh.meshSurfaces()[1].length,
+const surfaceSizes = [mesh.meshSurfaceCount(), mesh.meshSurface(faces).length, mesh.meshSurfaces()[1].length,
     mesh.contactSurfaces().length, mesh.contactSurface(cloud).nodes.length];
 assert.deepEqual(mesh.meshSurface(faces)[0], { kind: "tetrahedron", element: 0, face: 3 });
 assert.deepEqual(mesh.contactSurface(cloud), { nodes: [1, 2], radius: 0.005, material });
@@ -126,7 +126,7 @@ assert.throws(() => mesh.contactSurface(1));
 assert.equal(mesh.meshSurfaceCount(), 2);
 mesh.clearMeshSurfaces();
 mesh.clearContactSurfaces();
-check(28, [...sizes, mesh.meshSurfaceCount(), mesh.counts().contactSurfaces]);
+check(28, [...surfaceSizes, mesh.meshSurfaceCount(), mesh.counts().contactSurfaces]);
 console.log(`fea-mixed-state.csv: ${samples} samples, largest relative error ${largest}`);
 
 // One evaluation of the forces and one of the matrices for each step.
@@ -144,28 +144,39 @@ console.log(`fea-mixed-state.csv: ${samples} samples, largest relative error ${l
     assert.equal(mesh.counts().forceCalls, records.get(23)[0]);
 }
 
-// The largest accepted mesh, a strip of 1024 shells with 72 x 72 mass matrices, and one element more.
+// The largest accepted mesh of shells with 72 x 72 mass matrices: a strip up to the limit of the nodes, then shells on the
+// last nodes up to the limit of 1024 elements; and one node and one element more.
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, 0] });
     const node = (x, y) => mesh.addNode("xyzDD", { x: [x, y, 0, 0, 0, 1, 0, 0, 0], v: Array(9).fill(0) });
     const layers = [{ thickness: 0.02, angle: 0, density: 500, young: 5e7, poisson: 0.3 }];
     let left = [node(0, 0), node(0, 0.1), node(0, 0.05)];
-    const add = i => {
-        const x = 0.1 * i;
+    let nodes, sum = 0, strip = 0;
+    const shell = () => mesh.addShell3833(nodes, { alpha: 0.01, layers });
+    // 16384 unknowns hold 1820 of these nodes.
+    for (; strip < 363; strip++) {
+        const x = 0.1 * strip;
         const right = [node(x + 0.1, 0), node(x + 0.1, 0.1), node(x + 0.1, 0.05)];
         const middle = [node(x + 0.05, 0), node(x + 0.05, 0.1)];
-        const nodes = [left[0], right[0], right[1], left[1], middle[0], right[2], middle[1], left[2]];
+        nodes = [left[0], right[0], right[1], left[1], middle[0], right[2], middle[1], left[2]];
         left = right;
-        return mesh.addShell3833(nodes, { alpha: 0.01, layers });
-    };
-    for (let i = 0; i < 1024; i++) add(i);
+        shell();
+        sum += x + 0.05;
+    }
+    node(-1, 0);
+    node(-1, 1);
+    assert.throws(() => node(-1, 2));
+    for (let i = strip; i < 1024; i++) {
+        shell();
+        sum += 0.1 * strip - 0.05;
+    }
     const built = mesh.memoryBytes();
     const { mass, center } = mesh.massProperties();
     // 0.1 x 0.1 x 0.02 m of 500 kg/m³ each.
-    assert.ok(Math.abs(mass - 102.4) < 1e-9 && Math.abs(center[0] - 51.2) < 1e-9, `${mass} ${center}`);
+    assert.ok(Math.abs(mass - 102.4) < 1e-9 && Math.abs(center[0] - sum / 1024) < 1e-9, `${mass} ${center}`);
     const lumped = mesh.lumpedMass().mass, ones = lumped.map(() => 1);
     assert.equal(mesh.massProduct(ones).length, lumped.length);
-    assert.throws(() => add(1024));
+    assert.throws(shell);
     const bytes = mesh.memoryBytes();
     console.log(`1024 shells: ${built} bytes, ${bytes} bytes after the mass functions`);
     assert.ok(bytes < 96 * 2 ** 20);
