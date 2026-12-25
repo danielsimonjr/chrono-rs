@@ -1,2 +1,2 @@
 name	line	rust	js	evidence
-cuda_update_fsi_sph_sprite_instances()	33	missing: no port of the device code; the SPH particles render as instanced spheres of rust/gpu/src/render.rs	missing: the SPH particles render as instanced spheres of rust/gpu/src/render.rs	missing — device or engine code without a numeric result; the SPH particles render as instanced spheres of rust/gpu/src/render.rs
+cuda_update_fsi_sph_sprite_instances()	33	rust/src/sensor/fsi_render.rs sprite_instances	createSensorManager manager.attachFsiSphSystem	rust/tests/fsi_sph_render.rs + rust/tests/fsi_sph_render.mjs — The compiled fsi_sph_render.cu on the 169 sprites of fsi-sph-render.csv; every position is equal. JavaScript draws them in the scene of the manager.

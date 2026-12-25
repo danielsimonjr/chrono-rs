@@ -66,6 +66,7 @@ fn material(images: &[Arc<Texture>], bsdf: usize, v: &[f64]) -> Material {
                 filling: v[22],
                 slope: v[23],
             }),
+            10 => Reflectance::VdbVol,
             _ => Reflectance::Principled,
         },
         texture_scale: [v[15], v[16]],
@@ -154,6 +155,7 @@ pub fn studios_of(text: &'static str) -> Vec<Studio> {
                     .map(|r| r.1.as_slice())
             };
             let b = of("b").next().unwrap();
+            let default = Lighting::default();
             let lighting = Lighting {
                 lights: of("l").map(|v| light(&images[i], v)).collect(),
                 ambient: vector(&b[8..]),
@@ -167,7 +169,8 @@ pub fn studios_of(text: &'static str) -> Vec<Studio> {
                 },
                 fog_color: vector(&b[11..]),
                 fog_scattering: b[14],
-                ..Lighting::default()
+                epsilon: of("e").next().map_or(default.epsilon, |e| e[0]),
+                ..default
             };
             Studio { world, lighting }
         })

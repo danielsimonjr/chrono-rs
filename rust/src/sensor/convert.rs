@@ -123,12 +123,15 @@ impl Formulas {
     }
 
     /// ChFilterRGBDHalf4ToR8: the distance of each pixel from the least
-    /// (0) to the greatest (255) one of the frame. CUDA truncates, and a frame
-    /// of one distance is black. Its caller takes the range of all four
-    /// channels, colors included (cuda_RGBDhalf4_to_uchar in image_ops.cu),
-    /// although the filter shows the distance; `compiled_quirks` gives that
-    /// image. The other back-ends round and take the range of the finite
-    /// distances. CUDA refuses values that are not finite.
+    /// (0) to the greatest (255) one of the frame. CUDA computes with half
+    /// floats and truncates, and a frame of one distance is black. Its caller
+    /// takes the range of all four channels, colors included
+    /// (cuda_RGBDhalf4_to_uchar in image_ops.cu), although the filter shows the
+    /// distance, and an image with one value everywhere is white, because the
+    /// kernel divides zero by zero and the clamp takes 1 for a NaN;
+    /// `compiled_quirks` gives these images. The other back-ends round and take
+    /// the range of the finite distances. CUDA refuses values that are not
+    /// finite as half floats.
     pub fn depth_gray(self, rgbd: &[f32], compiled_quirks: bool) -> Option<Vec<u8>> {
         pixels(rgbd.len(), 4)?;
         let distances = || rgbd.iter().skip(3).step_by(4).copied();
@@ -140,7 +143,7 @@ impl Formulas {
             let inverse = 1. / (max - min);
             return Some(distances().map(|d| unit8((d - min) * inverse)).collect());
         }
-        if !rgbd.iter().all(|v| v.is_finite()) {
+        if !rgbd.iter().all(|&v| round_half(v).is_finite()) {
             return None;
         }
         let (min, max) = if compiled_quirks {
@@ -148,11 +151,16 @@ impl Formulas {
         } else {
             finite_range(distances(), f32::MAX, -f32::MAX)
         };
-        let span = max - min;
-        let shade = |d: f32| (f64::from(((d - min) / span).clamp(0., 1.)) * 255.) as u8;
+        let [min, max] = [min, max].map(round_half);
+        let span = round_half(max - min);
+        let flat = if compiled_quirks { 255 } else { 0 };
+        let shade = |d: f32| {
+            let above = round_half(round_half(d) - min);
+            (f64::from(round_half(above / span).clamp(0., 1.)) * 255.) as u8
+        };
         Some(
             distances()
-                .map(|d| if span == 0. { 0 } else { shade(d) })
+                .map(|d| if span == 0. { flat } else { shade(d) })
                 .collect(),
         )
     }
@@ -220,6 +228,19 @@ pub enum View<'a> {
 }
 
 impl View<'_> {
+    /// The buffer kinds that ChFilterVisualize takes.
+    pub const SHOWN: [BufferKind; 9] = [
+        BufferKind::R8,
+        BufferKind::Rgba8,
+        BufferKind::Rgba16,
+        BufferKind::RgbdHalf4,
+        BufferKind::Semantic,
+        BufferKind::Depth,
+        BufferKind::Normal,
+        BufferKind::Di,
+        BufferKind::Radar,
+    ];
+
     /// The opaque RGBA8 image that `ChFilterVisualize::Apply` uploads for the
     /// buffer, in the back-ends without CUDA (ChFilterVisualize.cpp:219-331):
     /// the OptiX build hands the raw numbers to OpenGL and refuses an RGBD
@@ -296,6 +317,19 @@ pub fn half_to_f32(half: u16) -> f32 {
     }
 }
 
+/// The value of the half float nearest to `v`, ties to even, as
+/// `__float2half` rounds. Infinite from 65520.
+fn round_half(v: f32) -> f32 {
+    if v.abs() >= 65520. {
+        return f32::INFINITY.copysign(v);
+    }
+    // The spacing of the half floats around v: 11 significant bits, and
+    // 2^-24 below the least normal number.
+    let exponent = (v.to_bits() >> 23 & 255) as i32 - 127;
+    let step = 2f32.powi(exponent.max(-14) - 10);
+    (v / step).round_ties_even() * step
+}
+
 impl SensorFrame {
     /// The image of the buffer for a window or a canvas, see [View::rgba8].
     /// A dual lidar scan shows its strongest echo. None for a buffer
@@ -356,7 +390,18 @@ mod tests {
         assert!(half_to_f32(0x7e00).is_nan() && half_to_f32(0x8000).is_sign_negative());
         // Neighbours differ by one unit in the last place, in order.
         for half in 0..0x7bff {
-            assert!(half_to_f32(half) < half_to_f32(half + 1));
+            let [low, high] = [half, half + 1].map(half_to_f32);
+            assert!(low < high);
+            // The values stay, and the middle goes to the even neighbour.
+            let middle = 0.5 * (low + high);
+            assert_eq!(round_half(low), low);
+            assert_eq!(round_half(-low), -low);
+            assert_eq!(round_half(middle), if half % 2 == 0 { low } else { high });
+            assert_eq!(round_half(middle.next_down()), low);
+            assert_eq!(round_half(middle.next_up()), high);
         }
+        assert_eq!(round_half(65520f32.next_down()), 65504.);
+        assert_eq!(round_half(-65520.), f32::NEG_INFINITY);
+        assert!(round_half(f32::NAN).is_nan());
     }
 }

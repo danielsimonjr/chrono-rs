@@ -1,8 +1,5 @@
-// The world of the ray sensor tests, in Node.js and in a browser: every shape,
-// a mesh, a mounted and a free sensor. The caller supplies the wrapper.
-export async function rayWorld(createSystem, source) {
-    const world = await createSystem(source);
-    world.reset([0, 0, 0]);
+// The mesh of the world, 25 x 25 vertices.
+export function sheet() {
     const vertices = [], triangles = [];
     const n = 24;
     for (let i = 0; i <= n; ++i) {
@@ -15,6 +12,15 @@ export async function rayWorld(createSystem, source) {
             }
         }
     }
+    return { vertices, triangles };
+}
+
+// The world of the ray sensor tests, in Node.js and in a browser: every shape,
+// a mesh, a mounted and a free sensor. The caller supplies the wrapper.
+export async function rayWorld(createSystem, source) {
+    const world = await createSystem(source);
+    world.reset([0, 0, 0]);
+    const { vertices, triangles } = sheet();
     const tilt = [Math.cos(0.3), Math.sin(0.3), 0, 0];
     const bodies = [
         { mesh: { vertices, triangles }, position: [6, 0, -1.5] },

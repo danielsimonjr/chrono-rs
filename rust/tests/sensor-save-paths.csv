@@ -1,0 +1,11 @@
+0,,-,frame_0.png,frame_1.png,frame_2.png
+0,a,-,a/frame_0.png,a/frame_1.png,a/frame_2.png
+0,a/,-,a/frame_0.png,a/frame_1.png,a/frame_2.png
+0,a/b,-,a/b/frame_0.png,a/b/frame_1.png,a/b/frame_2.png
+0,a,,a/frame_0.png,frame_1.png,frame_2.png
+0,a,new/,a/frame_0.png,new/frame_1.png,new/frame_2.png
+0,a,new,a/frame_0.png,newframe_1.png,newframe_2.png
+1,,-,frame_0.csv,frame_1.csv,frame_2.csv
+1,new/,-,new/frame_0.csv,new/frame_1.csv,new/frame_2.csv
+1,new,-,newframe_0.csv,newframe_1.csv,newframe_2.csv
+1,new/scan_,-,new/scan_frame_0.csv,new/scan_frame_1.csv,new/scan_frame_2.csv
