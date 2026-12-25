@@ -1,4 +1,4 @@
-OPEN: fea-rest3: do seven rows of the beam extruders count as closed without a stepped motor?
+ANSWERED: fea-rest3: do seven rows of the beam extruders count as closed without a stepped motor?
 
 ChExtruderBeamEuler and ChExtruderBeamIGA (ChBuilderBeam.h) are ported as `fea::builder::BeamExtruder`. It gives nodes, elements, knots, motor frame and offset, and contact nodes. The replay feeds it the node positions of seven compiled stepping runs. No mesh of the port steps Euler or IGA beams with a ChLinkMotorLinearSpeed on a node, so the port does not produce these positions itself.
 
