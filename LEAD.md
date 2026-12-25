@@ -190,3 +190,10 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 
 - A replay that gives the compiled node positions as input tests the item of the row (the layout, `Update`, the last elements and nodes). Keep the seven rows closed, on one condition: a planted fault in each of the seven items makes a test fail.
 - The two classes and the two constructors stay open. Name in REPORT.md what they wait for: a step of Euler and IGA beams with a linear motor on a node.
+
+### review sensor-rest2: the Metal shader rows (2026-12-25 07:35)
+
+- The C++ has two back-ends for the same renderer (OptiX and Metal). The port follows OptiX and has one renderer in WGSL.
+- A Metal function that computes the same as its OptiX function stays "n/a". The reason names the OptiX function and the Rust item that ports it. This is a new accepted reason: a second back-end of a function that is ported from the first back-end.
+- The two functions that differ from OptiX (the RADIAL lens, ChMetalRTShaderMSL.h:97, and the environment image, :109-117) also stay "n/a", and go in the list of C++ defects: the two back-ends give different results. State which result the port gives.
+- Check each of the 17 rows against this rule: a row whose Metal function has no OptiX counterpart is open.
