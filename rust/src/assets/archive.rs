@@ -580,7 +580,7 @@ impl FeaShape {
         };
         let glyph = FEA_GLYPH_TYPES.iter().position(|name| *name == named)?;
         let glyph = if compiled_quirks {
-            // ChVisualShapeFEA.cpp:1260 finds the data type under the key. A number that
+            // ChVisualShapeFEA.cpp:1259 finds the data type under the key. A number that
             // is not a glyph type draws nothing.
             FeaGlyph::ALL.get(index).copied().unwrap_or_default()
         } else {

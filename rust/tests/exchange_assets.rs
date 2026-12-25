@@ -1,7 +1,7 @@
 //! utils::WriteVisualizationAssets and the static functions of ChOutput against
 //! src/tests/rust/exchange-assets.sh, which describes the files. The texts are compared byte for
 //! byte. Tolerance of GetMeshNodeState, declared before the comparison: exact, but 1e-15 for the
-//! angular velocity in the absolute frame (rad/s, largest value 3).
+//! angular velocity in the absolute frame (rad/s, largest value 3; measured 8.9e-16).
 use chrono_rs::{
     chrono_io::{
         output::{print_info, NodeState, OutputFormat, OutputMode},
