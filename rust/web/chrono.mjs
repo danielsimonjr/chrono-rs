@@ -13735,11 +13735,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return {
             chassis: data[1],
             wheels: data.slice(2, 6),
-            brakes: data.slice(6, 10),
+            // Hub brakes; null for a shaft brake and for a wheel without a brake.
+            brakes: data.slice(6, 10).map(id => id < 0 ? null : id),
             actuator: data[10],
             powertrain: data[11] === 1,
-            // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train.
-            driveshaft: data[12],
+            // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train; null for a driveline without
+            // shafts (ChSimpleDriveline and its kin).
+            driveshaft: data[12] < 0 ? null : data[12],
             // Driver inputs as ChDriver clamps them; NaN is rejected.
             synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
                 check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));

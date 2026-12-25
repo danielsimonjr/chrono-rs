@@ -16,7 +16,7 @@ use crate::{
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::Side,
-    wheeled::{ChassisLoad, VehicleSpec, WheeledVehicle},
+    wheeled::{ChassisLoad, ModelVehicleSpec, VehicleSpec, WheeledVehicle, NO_PART},
 };
 use std::cell::{Cell, RefCell};
 
@@ -135,9 +135,17 @@ enum Power {
     Simple(ConfiguredPowertrain),
 }
 
+/// The vehicle file of [wheeled_sync_add].
+enum AnyVehicle {
+    /// Four hub brakes and a shaft driveline.
+    Hubs(VehicleSpec),
+    /// Shaft brakes, an axle without brakes or an analytical driveline.
+    Model(ModelVehicleSpec),
+}
+
 /// The NUL-separated input of [wheeled_sync_add]: manifest, engine file,
 /// transmission file (both empty for no powertrain), then name/text pairs.
-fn read_any_vehicle() -> Option<(VehicleSpec, Option<Power>)> {
+fn read_any_vehicle() -> Option<(AnyVehicle, Option<Power>)> {
     INPUT.with_borrow(|bytes| {
         let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
         let manifest = fields.next()?;
@@ -152,16 +160,20 @@ fn read_any_vehicle() -> Option<(VehicleSpec, Option<Power>)> {
             }),
             _ => return None,
         };
-        Some((VehicleSpec::from_json(manifest, &parts)?, power))
+        let spec = match VehicleSpec::from_json(manifest, &parts) {
+            Some(spec) => AnyVehicle::Hubs(spec),
+            None => AnyVehicle::Model(ModelVehicleSpec::from_json(manifest, &parts)?),
+        };
+        Some((spec, power))
     })
 }
 
-/// [read_any_vehicle] for the readers that take a shaft powertrain only.
+/// [read_any_vehicle] for the readers that take hub brakes, a shaft driveline and a shaft powertrain only.
 pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>)> {
     match read_any_vehicle()? {
-        (spec, None) => Some((spec, None)),
-        (spec, Some(Power::Shafts(power))) => Some((spec, Some(power))),
-        (_, Some(Power::Simple(_))) => None,
+        (AnyVehicle::Hubs(spec), None) => Some((spec, None)),
+        (AnyVehicle::Hubs(spec), Some(Power::Shafts(power))) => Some((spec, Some(power))),
+        _ => None,
     }
 }
 
@@ -179,8 +191,9 @@ pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>
 /// ([WheeledVehicle::from_manifest_spinning]); the engine and transmission
 /// fields are empty then. DATA receives the
 /// body count, the chassis body, the four wheels (front left to rear right),
-/// the four hub brakes, the steering actuator, 1 with a powertrain or 0 and
-/// the driveshaft of the driveline.
+/// the four hub brakes (-1 for a wheel with a shaft brake or without a brake),
+/// the steering actuator, 1 with a powertrain or 0 and the driveshaft of the
+/// driveline (-1 for a driveline without shafts).
 /// Returns the number of values, or 0 with the system unchanged, also while
 /// the bodies of an installed vehicle are in the world.
 #[no_mangle]
@@ -216,15 +229,15 @@ pub extern "C" fn wheeled_sync_add(
                 Some(Power::Simple(p)) => (None, Some(p)),
                 None => (None, None),
             };
-            let mut car = WheeledVehicle::install_spinning(
-                &spec,
-                shafts.as_ref(),
-                systems,
-                frame,
-                speed,
-                omega,
-                quirks,
-            )?;
+            let shafts = shafts.as_ref();
+            let mut car = match &spec {
+                AnyVehicle::Hubs(spec) => WheeledVehicle::install_spinning(
+                    spec, shafts, systems, frame, speed, omega, quirks,
+                )?,
+                AnyVehicle::Model(spec) => WheeledVehicle::install_model(
+                    spec, shafts, systems, frame, speed, omega, quirks,
+                )?,
+            };
             if let Some(p) = simple {
                 car.initialize_simple_powertrain(p)?;
             }
@@ -276,16 +289,17 @@ pub(super) fn install(
     let Some((car, count)) = installed else {
         return 0;
     };
+    let part = |id: usize| if id == NO_PART { -1. } else { id as f64 };
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.push(count as f64);
         data.push(car.car.chassis.body as f64);
         data.extend(car.car.wheels.map(|id| id as f64));
-        data.extend(car.car.brakes.map(|id| id as f64));
+        data.extend(car.car.brakes.map(part));
         data.push(car.car.steering.actuator() as f64);
         let power = car.power.is_some() || car.simple_powertrain().is_some();
         data.push(f64::from(u8::from(power)));
-        data.push(car.car.line.drive as f64);
+        data.push(part(car.car.line.drive));
         let id = INSTALLS.get() + 1;
         INSTALLS.set(id);
         VEHICLE.set(Some(Installed {
@@ -607,7 +621,7 @@ pub extern "C" fn wheeled_sync_state() -> usize {
                         (None, None) => (0., 0., 0.),
                     };
                     let torque = car.powertrain_output_torque(train)?;
-                    let drive = train.shafts.get(car.car.line.drive)?.speed;
+                    let drive = car.driveshaft_speed(train)?;
                     row.extend([gear, engine, motor, drive, torque, car.mass(world)?]);
                     Some(row)
                 })();

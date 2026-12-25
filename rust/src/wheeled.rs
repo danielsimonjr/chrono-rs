@@ -24,6 +24,7 @@ use crate::{
 
 mod balancer;
 mod json;
+mod parts;
 mod restart;
 mod simple;
 mod sync;
@@ -34,6 +35,7 @@ mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
 pub use json::ManifestFiles;
+pub use parts::{LinePart, ModelVehicleSpec, NO_PART};
 pub use restart::{BodyMotion, TireHistory, VehicleState, MAX_RESTART_ITEMS};
 pub use sync::{ChassisLoad, WheeledVehicle, MAX_CHASSIS_LOADS, RELOCATION_SPACING};
 pub use test_rig::{
@@ -671,23 +673,38 @@ impl AxleSpec<BrakePart> {
     ) -> Option<[WheelBrake; 2]> {
         let mut brakes = [WheelBrake::Hub(0); 2];
         for (j, part) in self.brakes.iter().enumerate() {
-            brakes[j] = match part {
-                BrakePart::Hub(b) if !b.tracked => {
-                    WheelBrake::Hub(b.install(scene, axle.hubs()[j], false)?)
-                }
-                // These suspensions use ChBrakeShafts' chassis fallback.
-                BrakePart::Shaft(b) if !b.tracked => WheelBrake::Shaft(b.install_mounted(
-                    scene,
-                    shafts,
-                    links,
-                    support.body,
-                    axle.shafts()[j],
-                    support.reference.rotation,
-                )?),
-                _ => return None,
-            };
+            brakes[j] = part.install(scene, shafts, links, support, axle, j)?;
         }
         Some(brakes)
+    }
+}
+
+impl BrakePart {
+    /// Install the brake on the left (0) or right (1) wheel of `axle`.
+    fn install(
+        &self,
+        scene: &mut System,
+        shafts: &mut Train,
+        links: &mut Couplings,
+        support: Chassis,
+        axle: &Axle,
+        side: usize,
+    ) -> Option<WheelBrake> {
+        Some(match self {
+            Self::Hub(b) if !b.tracked => {
+                WheelBrake::Hub(b.install(scene, axle.hubs()[side], false)?)
+            }
+            // These suspensions use ChBrakeShafts' chassis fallback.
+            Self::Shaft(b) if !b.tracked => WheelBrake::Shaft(b.install_mounted(
+                scene,
+                shafts,
+                links,
+                support.body,
+                axle.shafts()[side],
+                support.reference.rotation,
+            )?),
+            _ => return None,
+        })
     }
 }
 
@@ -840,6 +857,7 @@ impl<B> AxleSpec<B> {
                 chassis.body,
                 axle.antiroll_supports()?,
                 chassis.reference.transform_point(location),
+                chassis.reference.rotation,
             )?);
         }
         // ChAxle installs the inside pair first. Right-side offsets
@@ -859,7 +877,6 @@ impl<B> AxleSpec<B> {
             let inside = pair(self.wheels, [-half, half])?;
             outer = Some(pair(dual.outer, [half, -half])?);
             inside
-                chassis.reference.rotation,
         } else {
             pair(self.wheels, [0.; 2])?
         };
