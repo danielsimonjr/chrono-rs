@@ -468,6 +468,8 @@ impl Config {
                 .iter()
                 .all(|x| x.is_finite())
                 && self.viscosity != Viscosity::Laminar
+                // SetElasticSPH: "Incorrect friction coefficients for MU(I) rheology".
+                && (g.rheology != Rheology::MuOfI || g.mu_fric_2 >= g.mu_fric_s)
                 && (g.rheology != Rheology::Mcc
                     || ([g.mcc_m, g.mcc_kappa, g.mcc_lambda, g.mcc_v_lambda]
                         .iter()
@@ -2276,6 +2278,14 @@ mod tests {
             ..p
         };
         assert!(System::new(mcc, &[loaded], &[]).is_some());
+        // SetElasticSPH refuses a dynamic friction below the static one, for mu(I) alone.
+        let mut slippery = mcc;
+        slippery.granular.mu_fric_2 = slippery.granular.mu_fric_s - 0.1;
+        assert!(System::new(slippery, &[loaded], &[]).is_some());
+        slippery.granular.rheology = Rheology::MuOfI;
+        assert!(System::new(slippery, &[loaded], &[]).is_none());
+        slippery.granular.mu_fric_2 = slippery.granular.mu_fric_s;
+        assert!(System::new(slippery, &[loaded], &[]).is_some());
         // The settings that CheckSPHParameters refuses for a granular problem.
         let laminar = Config {
             viscosity: Viscosity::Laminar,

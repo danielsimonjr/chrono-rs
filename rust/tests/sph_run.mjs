@@ -553,7 +553,23 @@ await assert.rejects(createSphRun(module, { ...big, integrator: "implicit", impl
 }
 await assert.rejects(createSphRun(module, { ...big, problem: "crm", integrator: "implicit" }));
 // CheckSPHParameters: a granular problem takes an artificial viscosity and a positive specific volume.
-for (const bad of [{ viscosityMethod: "laminar" }, { granular: { rheology: "mcc", mccVLambda: -2 } }])
+// The defaults of SPHParameters and ElasticMaterialProperties (ChFsiFluidSystemSPH.cpp:580-592 and :636-662).
+{
+    const tank = { spacing: 0.05, h: 0.06, zeroHeight: 0.2, box: { size: [0.2, 0.2, 0.2], sides: SIDES }, velocity: [0.5, 0, 0] };
+    const after = async options => {
+        const run = await createSphRun(module, { ...tank, ...options });
+        for (let k = 0; k < 3; k++) run.step(1e-3);
+        return run.state().markers;
+    };
+    const diffusion = v => ({ shifting: { method: "diffusion", ...v } });
+    const mu = v => ({ problem: "crm", granular: v });
+    assert.deepEqual(await after(diffusion({})), await after({ ...diffusion({ a: 1, afsm: 2.9, afst: 2 }), freeSurfaceThreshold: 2.4 }));
+    assert.deepEqual(await after(mu({})), await after({ ...mu({ muS: 0.7, mu2: 0.7 }), freeSurfaceThreshold: 2.4 }));
+    assert.notDeepEqual(await after(mu({})), await after(mu({ muS: 0.8, mu2: 0.8 })));
+    assert.notDeepEqual(await after(diffusion({})), await after(diffusion({ afsm: 3 })));
+}
+
+for (const bad of [{ viscosityMethod: "laminar" }, { granular: { muS: 0.7, mu2: 0.6 } }, { granular: { rheology: "mcc", mccVLambda: -2 } }])
     await assert.rejects(createSphRun(module, { ...big, problem: "crm", zeroHeight: 40, ...bad }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 0 }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 1.5 }));
