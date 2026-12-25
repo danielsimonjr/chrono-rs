@@ -3,6 +3,9 @@
 
 use std::collections::BTreeMap;
 
+pub(crate) mod document;
+use document::Event;
+
 type Result<T> = std::result::Result<T, String>;
 
 const MAX_DEPTH: usize = 64;
@@ -65,9 +68,17 @@ struct Parser<'a> {
     rest: &'a str,
     nodes: usize,
     allow_text: bool,
+    /// Everything in the order of the text, for [document::parse].
+    events: Option<Vec<Event>>,
 }
 
 impl<'a> Parser<'a> {
+    fn record(&mut self, event: impl FnOnce() -> Event) {
+        if let Some(events) = &mut self.events {
+            events.push(event());
+        }
+    }
+
     fn take(&mut self, prefix: &str) -> bool {
         if let Some(tail) = self.rest.strip_prefix(prefix) {
             self.rest = tail;
@@ -87,11 +98,12 @@ impl<'a> Parser<'a> {
         if !self.take("<!--") {
             return Ok(false);
         }
-        let (_, tail) = self
+        let (comment, tail) = self
             .rest
             .split_once("--")
             .ok_or("unterminated XML comment")?;
         self.rest = tail.strip_prefix('>').ok_or("invalid XML comment")?;
+        self.record(|| Event::Comment(comment.to_owned()));
         Ok(true)
     }
 
@@ -142,6 +154,7 @@ impl<'a> Parser<'a> {
     }
 
     fn declaration(&mut self) -> Result<()> {
+        let start = self.rest;
         if !self.take("<?xml") {
             return Ok(());
         }
@@ -153,6 +166,8 @@ impl<'a> Parser<'a> {
         loop {
             let spaced = self.space();
             if self.take("?>") {
+                let value = &start[2..start.len() - self.rest.len() - 2];
+                self.record(|| Event::Declaration(value.to_owned()));
                 return Ok(());
             }
             if !spaced {
@@ -181,9 +196,11 @@ impl<'a> Parser<'a> {
             children: Vec::new(),
             text: String::new(),
         };
+        self.record(|| Event::Open(node.name.clone()));
         loop {
             let spaced = self.space();
             if self.take("/>") {
+                self.record(|| Event::Close);
                 return Ok(node);
             }
             if self.take(">") {
@@ -193,7 +210,16 @@ impl<'a> Parser<'a> {
                 return Err("missing space before XML attribute".into());
             }
             let (key, value) = self.attribute()?;
-            if node.attrs.insert(key.to_owned(), decode(value)?).is_some() {
+            if self
+                .events
+                .as_ref()
+                .is_some_and(|e| e.len() > document::MAX_EVENTS)
+            {
+                return Err("XML tree size limit exceeded".into());
+            }
+            let decoded = decode(value)?;
+            self.record(|| Event::Attribute(key.to_owned(), decoded.clone()));
+            if node.attrs.insert(key.to_owned(), decoded).is_some() {
                 return Err(format!("duplicate XML attribute {key}"));
             }
         }
@@ -205,10 +231,14 @@ impl<'a> Parser<'a> {
                     if raw.contains("]]>") {
                         return Err("forbidden ']]>' in XML text".into());
                     }
+                    let from = node.text.len();
                     if raw.contains('&') {
                         node.text.push_str(&decode(raw)?);
                     } else {
                         node.text.push_str(raw);
+                    }
+                    if !raw.trim_matches([' ', '\t', '\n', '\r']).is_empty() {
+                        self.record(|| Event::Text(node.text[from..].to_owned()));
                     }
                     self.rest = tail;
                 }
@@ -226,6 +256,7 @@ impl<'a> Parser<'a> {
                 if !self.take(">") {
                     return Err("expected '>' after XML end tag".into());
                 }
+                self.record(|| Event::Close);
                 return Ok(node);
             }
             node.children.push(self.element(depth + 1)?);
@@ -244,6 +275,14 @@ pub(crate) fn parse_data(text: &str) -> Result<Node> {
 }
 
 fn document(text: &str, allow_text: bool) -> Result<Node> {
+    read(text, allow_text, None).map(|(root, _)| root)
+}
+
+fn read(
+    text: &str,
+    allow_text: bool,
+    events: Option<Vec<Event>>,
+) -> Result<(Node, Option<Vec<Event>>)> {
     if text.len() > MAX_BYTES || !text.chars().all(xml_char) {
         return Err("oversized XML input or invalid XML character".into());
     }
@@ -251,6 +290,7 @@ fn document(text: &str, allow_text: bool) -> Result<Node> {
         rest: text.strip_prefix('\u{feff}').unwrap_or(text),
         nodes: 0,
         allow_text,
+        events,
     };
     parser.declaration()?;
     parser.skip_comments()?;
@@ -259,7 +299,7 @@ fn document(text: &str, allow_text: bool) -> Result<Node> {
     if !parser.rest.is_empty() {
         return Err("unexpected data after XML root".into());
     }
-    Ok(root)
+    Ok((root, parser.events))
 }
 
 #[cfg(test)]

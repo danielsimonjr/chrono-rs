@@ -2317,6 +2317,30 @@ console.log(parser.model.links.filter(link => link.discarded).map(link => link.n
 - `xmlString`, `printModelBodyTree`, `printModelBodies` and `printModelJoints` return the text of the C++ functions byte for byte.
 - The reader refuses a malformed link, a repeated element, an axis of zero length, two parents for one link and a detached cycle, which urdfdom reports or ignores. It takes up to 8 MiB, 10,000 links and 256 joints in a chain. In Rust use `urdf::Parser`.
 
+`populate` is PopulateSystem. It makes `parser.world`, which has the methods of a rigid world, from the text and the mesh files of a `Map`.
+
+```js
+const meshes = new Map([["meshes/arm.obj", objText]]);
+const robot = await createUrdfParser(source, xml, { filename: "arm.urdf", meshes });
+robot.setRootInitPose({ position: [0, 0, 1] });
+robot.setJointActuationType("elbow", "speed");
+robot.setAllBodiesMeshCollisionType("convexHull");
+robot.setBodyContactMaterial("hand", { mu: 0.9 });
+const { bodies, joints, warnings } = robot.populate({ gravity: [0, 0, -9.81], contactMethod: "smc" });
+robot.setMotorFunction("elbow", { kind: "ramp", intercept: 0, slope: 0.5 });
+robot.world.step(1e-3);
+console.log(robot.world.referenceFrame(robot.body("hand")), robot.printChronoJoints());
+const text = robot.customProcess("gazebo", (element, world) => console.log(element.attributes.reference));
+```
+
+- The settings are `setRootInitPose`, `setJointActuationType`, `setAllJointsActuationType`, `setBodyMeshCollisionType`, `setAllBodiesMeshCollisionType`, `setDefaultContactMaterial`, `setBodyContactMaterial` and `enableCollisionVisualization`. They end with `populate`.
+- `rootBody`, `body`, `link`, `motor`, `collisionGeometry`, `collisionShapes`, `visualizationBoundingBox` and `collisionBoundingBox` read the result by name. `addRobot(text, options)` gives a parser whose `populate()` adds one more robot to the same world.
+- A positive motor value moves the child link against the joint axis, as the motors of the C++ class do.
+- Bodies do not collide until `world.setCollisionEnabled(body, true)`. In the contacts of the world a body has one shape, so only a sole sphere, box, cylinder or triangle mesh at the frame of its link takes part. `collisionShapes` lists every shape.
+- `customProcess` calls a function for each child element of the robot with a given name and returns the text with the changes.
+- The defaults follow the documentation of the class. `compiledQuirks: true` builds what the compiled class builds instead, such as mirrored limits of a revolute joint; `rust/src/urdf/populate.rs` lists the differences with their source lines.
+- One parser takes mesh files of 8 MiB, 100,000 mesh vertices and triangles and 20,000 shapes; the robots of one world share these limits. In Rust use `urdf::Parser::populate`.
+
 #### Fixed-base dynamics
 
 Run `node gravity.mjs > gravity.csv` to compute RoboSimian holding torques in four poses. The example checks each torque against the change in gravitational potential per radian of joint rotation.

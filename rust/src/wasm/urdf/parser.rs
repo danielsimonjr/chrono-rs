@@ -1,21 +1,64 @@
-//! ChParserURDF for JavaScript: one parser per Wasm instance. Text goes both ways through the INPUT buffer. A function
-//! that can refuse returns the length of its text or 0, or the negative length of the error text.
-use super::{error, INPUT};
+//! ChParserURDF for JavaScript: the parsers of the robots of one world, numbered from 0. Text goes both ways through the
+//! INPUT buffer and numbers through DATA. A function that can refuse returns the length of its text or 0, or the negative
+//! length of the error text.
+use super::{error, pose as push_pose, DATA, INPUT};
 use crate::{
+    collision::{CollisionModel, CollisionShape},
     json::Value,
-    math::Frame,
-    urdf::{ActuationType, Model, Parser, Shape},
+    loads::Modulation,
+    math::{Frame, Quat, Vec3},
+    physics::{
+        contact_material::{ContactMaterial, ContactMaterialData},
+        System,
+    },
+    surface::TriangleMesh,
+    urdf::{
+        ActuationType, MeshCollisionType, Model, Parser, Population, Shape, XmlContent,
+        XmlDocument, XmlElement, MAX_MESH_BYTES,
+    },
+    utils::body_geometry::BodyGeometry,
+    wasm::{collision_model::write_model, collision_shape::write_state, WORLD},
 };
 use std::{cell::RefCell, fmt::Write};
 
+/// Largest number of parsers in one instance.
+const MAX_PARSERS: usize = 16;
+/// Largest size in bytes of the URDF texts of all of them.
+const MAX_TEXT: usize = 8 * 1024 * 1024;
+
+struct Slot {
+    parser: Parser,
+    /// Number of the world that the parser has populated.
+    world: u64,
+    /// The document of a custom processing that is under way and the elements to process.
+    document: Option<(XmlDocument, Vec<usize>)>,
+}
+
 thread_local! {
-    static PARSER: RefCell<Option<Parser>> = const { RefCell::new(None) };
+    static PARSERS: RefCell<Vec<Slot>> = const { RefCell::new(Vec::new()) };
 }
 
 type Result<T> = std::result::Result<T, String>;
 
-fn with<T>(run: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
-    PARSER.with_borrow_mut(|slot| run(slot.as_mut().ok_or("missing parser")?))
+fn slot<T>(id: usize, run: impl FnOnce(&mut Slot) -> Result<T>) -> Result<T> {
+    PARSERS.with_borrow_mut(|slots| run(slots.get_mut(id).ok_or("missing parser")?))
+}
+
+fn with<T>(id: usize, run: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+    slot(id, |slot| run(&mut slot.parser))
+}
+
+/// Run on a parser whose system is still the world of this instance.
+fn built<T>(id: usize, run: impl FnOnce(&Parser, &mut System) -> Result<T>) -> Result<T> {
+    slot(id, |slot| {
+        if slot.parser.population().is_none() {
+            return Err("the system is not populated".into());
+        }
+        if slot.world != crate::wasm::world_source() {
+            return Err("the system of the parser has been replaced".into());
+        }
+        WORLD.with_borrow_mut(|world| run(&slot.parser, world))
+    })
 }
 
 fn input<T>(read: impl FnOnce(&str) -> Result<T>) -> Result<T> {
@@ -183,50 +226,442 @@ fn tree(m: &Model) -> String {
     out
 }
 
-/// Make the parser of this instance from INPUT: a file name of `name` bytes, then the URDF text. The text of the result
-/// is the model tree as JSON. A refused text leaves the present parser.
+/// Add a parser made from INPUT: a file name of `name` bytes, then the URDF text. The text of the result is the model tree
+/// as JSON.
 #[no_mangle]
 pub extern "C" fn urdf_parser_new(name: usize) -> i32 {
     let made = input(|text| {
         let parts = text.split_at_checked(name).ok_or("invalid file name")?;
+        let held = PARSERS.with_borrow(|slots| {
+            let sizes = slots.iter().map(|s| s.parser.xml_string().len());
+            (slots.len() < MAX_PARSERS).then(|| sizes.sum::<usize>())
+        });
+        let held = held.ok_or_else(|| format!("more than {MAX_PARSERS} parsers"))?;
+        if held + parts.1.len() > MAX_TEXT {
+            return Err(format!("the URDF texts exceed {MAX_TEXT} bytes"));
+        }
         Parser::new(parts.0, parts.1)
     });
     text(made.map(|parser| {
         let text = tree(parser.model());
-        PARSER.set(Some(parser));
+        PARSERS.with_borrow_mut(|slots| {
+            slots.push(Slot {
+                parser,
+                world: 0,
+                document: None,
+            });
+        });
         text
     }))
 }
 
-/// A text of the parser: 0 GetXMLstring, 1 PrintModelBodyTree, 2 PrintModelBodies, 3 PrintModelJoints.
+/// Take back the last parser.
 #[no_mangle]
-pub extern "C" fn urdf_parser_print(kind: i32) -> i32 {
-    text(with(|p| {
-        Ok(match kind {
-            0 => p.xml_string().to_owned(),
-            1 => p.print_model_body_tree(),
-            2 => p.print_model_bodies(),
-            3 => p.print_model_joints(),
-            _ => return Err("unknown text".into()),
-        })
-    }))
+pub extern "C" fn urdf_parser_drop() -> bool {
+    PARSERS.with_borrow_mut(|slots| slots.pop().is_some())
 }
 
-/// SetJointActuationType of the joint named in INPUT, or SetAllJointsActuationType for `all`. `kind` is 0 position, 1
-/// speed or 2 force.
+/// A text of the parser: 0 GetXMLstring, 1 PrintModelBodyTree, 2 PrintModelBodies, 3 PrintModelJoints, 4
+/// PrintChronoBodies, 5 PrintChronoJoints.
 #[no_mangle]
-pub extern "C" fn urdf_parser_actuate(kind: i32, all: bool) -> i32 {
-    let kind = match kind {
+pub extern "C" fn urdf_parser_print(id: usize, kind: i32) -> i32 {
+    text(if kind == 4 || kind == 5 {
+        built(id, |p, world| {
+            Ok(if kind == 4 {
+                p.print_chrono_bodies(world)
+            } else {
+                p.print_chrono_joints()
+            })
+        })
+    } else {
+        with(id, |p| {
+            Ok(match kind {
+                0 => p.xml_string().to_owned(),
+                1 => p.print_model_body_tree(),
+                2 => p.print_model_bodies(),
+                3 => p.print_model_joints(),
+                _ => return Err("unknown text".into()),
+            })
+        })
+    })
+}
+
+fn actuation(kind: i32) -> Result<ActuationType> {
+    Ok(match kind {
         0 => ActuationType::Position,
         1 => ActuationType::Speed,
         2 => ActuationType::Force,
-        _ => return error("unknown actuation type".into()),
+        _ => return Err("unknown actuation type".into()),
+    })
+}
+
+fn mesh_type(kind: i32) -> Result<MeshCollisionType> {
+    Ok(match kind {
+        0 => MeshCollisionType::TriangleMesh,
+        1 => MeshCollisionType::ConvexHull,
+        2 => MeshCollisionType::NodeCloud,
+        _ => return Err("unknown mesh collision type".into()),
+    })
+}
+
+/// A setting before the build: 0 SetJointActuationType of the joint named in INPUT, 1 SetAllJointsActuationType (`value`
+/// 0 position, 1 speed, 2 force), 2 SetBodyMeshCollisionType of the body named in INPUT, 3 SetAllBodiesMeshCollisionType
+/// (0 triangle mesh, 1 convex hull, 2 node cloud), 4 EnableCollisionVisualization, 5 the compiled quirks on or off.
+#[no_mangle]
+pub extern "C" fn urdf_parser_set(id: usize, setting: i32, value: i32) -> i32 {
+    done(with(id, |p| match setting {
+        0 => input(|name| p.set_joint_actuation_type(name, actuation(value)?)),
+        1 => p.set_all_joints_actuation_type(actuation(value)?),
+        2 => input(|name| p.set_body_mesh_collision_type(name, mesh_type(value)?)),
+        3 => p.set_all_bodies_mesh_collision_type(mesh_type(value)?),
+        4 => p.enable_collision_visualization(),
+        5 => p.set_compiled_quirks(value != 0),
+        _ => Err("unknown setting".into()),
+    }))
+}
+
+/// SetRootInitPose with the position in m and the quaternion w, x, y, z.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn urdf_parser_root_pose(
+    id: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    e0: f64,
+    e1: f64,
+    e2: f64,
+    e3: f64,
+) -> i32 {
+    let pose = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(e0, e1, e2, e3),
     };
-    done(with(|p| {
+    done(with(id, |p| p.set_root_init_pose(pose)))
+}
+
+/// SetDefaultContactMaterial for `all`, else SetBodyContactMaterial of the body named in INPUT.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn urdf_parser_material(
+    id: usize,
+    all: bool,
+    mu: f32,
+    cr: f32,
+    young: f32,
+    poisson: f32,
+    kn: f32,
+    gn: f32,
+    kt: f32,
+    gt: f32,
+) -> i32 {
+    let data = ContactMaterialData {
+        mu,
+        cr,
+        young,
+        poisson,
+        kn,
+        gn,
+        kt,
+        gt,
+    };
+    done(with(id, |p| {
         if all {
-            p.set_all_joints_actuation_type(kind)
+            p.set_default_contact_material(data)
         } else {
-            input(|name| p.set_joint_actuation_type(name, kind))
+            input(|name| p.set_body_contact_material(name, data))
         }
+    }))
+}
+
+/// Give a mesh file: INPUT holds its name of `name` bytes, then its contents.
+#[no_mangle]
+pub extern "C" fn urdf_parser_mesh(id: usize, name: usize) -> i32 {
+    done(INPUT.with_borrow(|bytes| {
+        let (name, contents) = bytes.split_at_checked(name).ok_or("invalid file name")?;
+        let name = std::str::from_utf8(name).map_err(|_| "invalid UTF-8")?;
+        let held: usize = PARSERS.with_borrow(|slots| {
+            let others = slots.iter().enumerate().filter(|(i, _)| *i != id);
+            others.map(|(_, slot)| slot.parser.mesh_bytes()).sum()
+        });
+        if held + contents.len() > MAX_MESH_BYTES {
+            return Err(format!("the mesh files exceed {MAX_MESH_BYTES} bytes"));
+        }
+        with(id, |p| p.add_mesh(name, contents))
+    }))
+}
+
+/// What PopulateSystem has made, as JSON; `populate` of chrono.mjs names the fields.
+fn population(model: &Model, made: &Population) -> String {
+    let mut out = String::from("{\"bodies\":");
+    list(&mut out, &made.bodies, |out, b| {
+        let _ = write!(out, "[{},", b.id);
+        quote(out, &model.links[b.link].name);
+        out.push(',');
+        list(out, &b.visuals, |out, v| {
+            out.push('[');
+            shape(out, v.frame, &v.shape);
+            out.push(',');
+            match v.color {
+                Some(color) => numbers(out, color.map(f64::from)),
+                None => out.push_str("null"),
+            }
+            out.push(',');
+            match &v.texture {
+                Some(name) => quote(out, name),
+                None => out.push_str("null"),
+            }
+            out.push(']');
+        });
+        out.push(']');
+    });
+    out.push_str(",\"joints\":");
+    list(&mut out, &made.joints, |out, j| {
+        out.push('[');
+        quote(out, &model.joints[j.joint].name);
+        let [a, b] = j.bodies;
+        let _ = write!(out, ",[{a},{b}],");
+        numbers(out, pose(j.frame));
+        let kind = j.actuation.map_or(-1, |kind| kind as i32);
+        let _ = write!(out, ",{kind},[{},{}]]", j.rows.start, j.rows.end);
+    });
+    out.push_str(",\"boxes\":");
+    list(
+        &mut out,
+        [made.visualization_box, made.collision_box],
+        |out, b| {
+            let (lo, hi) = (b.min, b.max);
+            numbers(out, [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]);
+        },
+    );
+    out.push_str(",\"warnings\":");
+    list(&mut out, &made.warnings, |out, line| quote(out, line));
+    out.push('}');
+    out
+}
+
+/// PopulateSystem: add the robot to the world of this instance, or with `fresh` to a new world with this gravity in
+/// m/s^2 and NSC or SMC contacts with their default values. The world stays as it is when the model is refused. The text
+/// is that of `population`.
+#[no_mangle]
+pub extern "C" fn urdf_parser_populate(
+    id: usize,
+    fresh: bool,
+    smc: bool,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> i32 {
+    let run = |world: &mut System| {
+        PARSERS.with_borrow_mut(|slots| {
+            let mut used = [0; 4];
+            for made in slots.iter().filter_map(|s| s.parser.population()) {
+                for (sum, n) in used.iter_mut().zip(made.used) {
+                    *sum += n;
+                }
+            }
+            let slot = slots.get_mut(id).ok_or("missing parser")?;
+            slot.parser.populate_after(used, world)?;
+            slot.world = crate::wasm::world_source();
+            let made = slot.parser.population().ok_or("missing population")?;
+            Ok(population(slot.parser.model(), made))
+        })
+    };
+    text(if fresh {
+        let gravity = Vec3::new(x, y, z);
+        let mut world = System::new(gravity);
+        let ready = gravity.is_finite()
+            && if smc {
+                world.set_smc(Some(Default::default()))
+            } else {
+                world.set_nsc(Some(Default::default()))
+            };
+        if ready {
+            run(&mut world).inspect(|_| {
+                let world = crate::wasm::install_world(world);
+                let _ = slot(id, |slot| {
+                    slot.world = world;
+                    Ok(())
+                });
+            })
+        } else {
+            Err("invalid gravity".into())
+        }
+    } else {
+        WORLD.with_borrow_mut(run)
+    })
+}
+
+/// A query by the name in INPUT: 0 GetRootChBody, 1 GetChBody, both the index of a body in the world, 2 GetChLink, 3
+/// GetChMotor, both the place of a joint in the list of `population`. -1 for none.
+#[no_mangle]
+pub extern "C" fn urdf_parser_find(id: usize, kind: i32) -> i32 {
+    let found = built(id, |p, world| {
+        input(|name| {
+            let made = p.population().ok_or("missing population")?;
+            let place = |joint: usize| made.joints.iter().position(|j| j.joint == joint);
+            Ok(match kind {
+                0 => p.root_body().filter(|&id| world.body(id).is_some()),
+                1 => p.body(name, world),
+                2 => p.link(name).and_then(|j| place(j.joint)),
+                3 => p.motor(name).and_then(|j| place(j.joint)),
+                _ => None,
+            })
+        })
+    });
+    found.ok().flatten().map_or(-1, |i| i as i32)
+}
+
+/// SetMotorFunction of the joint named in INPUT with a law of `Modulation::unpack`.
+#[no_mangle]
+pub extern "C" fn urdf_parser_motor(id: usize, kind: f64, a: f64, b: f64, c: f64, d: f64) -> i32 {
+    done(built(id, |p, world| {
+        let law = Modulation::unpack(kind, [a, b, c, d]).ok_or("invalid motor function")?;
+        input(|name| p.set_motor_function(name, law, world))
+    }))
+}
+
+fn material(out: &mut Vec<f64>, m: &ContactMaterialData) {
+    out.extend([m.mu, m.cr, m.young, m.poisson, m.kn, m.gn, m.kt, m.gt].map(f64::from));
+}
+
+fn shape_material(out: &mut Vec<f64>, shape: &CollisionShape) {
+    match shape.material() {
+        Some(ContactMaterial::Nsc(m)) => {
+            let f = &m.friction;
+            out.extend([f.static_friction, f.restitution].map(f64::from));
+            out.extend([0.; 6]);
+        }
+        Some(ContactMaterial::Smc(m)) => {
+            let f = &m.friction;
+            out.extend([f.static_friction, f.restitution, m.young_modulus].map(f64::from));
+            out.extend([m.poisson_ratio, m.kn, m.gn, m.kt, m.gt].map(f64::from));
+        }
+        None => out.extend([0.; 8]),
+    }
+}
+
+/// The 19 values of a collision model, then for each shape its frame, the eight values of its material as in
+/// ChContactMaterialData (those that an NSC material does not have are 0), and its state after the length.
+fn collision(out: &mut Vec<f64>, model: &CollisionModel) {
+    write_model(model, out);
+    for s in model.shape_instances() {
+        push_pose(out, s.frame);
+        shape_material(out, &s.shape);
+        let at = out.len();
+        out.push(0.);
+        write_state(&s.shape, out);
+        out[at] = (out.len() - at - 1) as f64;
+    }
+}
+
+fn mesh(out: &mut Vec<f64>, mesh: &TriangleMesh) {
+    out.extend([mesh.vertices().len(), mesh.faces().len()].map(|n| n as f64));
+    out.extend(mesh.vertices().iter().flat_map(|p| [p.x, p.y, p.z]));
+    out.extend(mesh.faces().iter().flatten().map(|&i| i as f64));
+}
+
+/// The numbers of materials, boxes, cylinders, spheres and meshes, then these records.
+fn geometry(out: &mut Vec<f64>, g: &BodyGeometry) {
+    let counts = [
+        g.materials.len(),
+        g.coll_boxes.len(),
+        g.coll_cylinders.len(),
+        g.coll_spheres.len(),
+        g.coll_meshes.len(),
+    ];
+    out.extend(counts.map(|n| n as f64));
+    g.materials.iter().for_each(|m| material(out, m));
+    for s in &g.coll_boxes {
+        push_pose(out, Frame::new(s.pos, s.rot));
+        out.extend([s.dims.x, s.dims.y, s.dims.z]);
+    }
+    for s in &g.coll_cylinders {
+        push_pose(out, Frame::new(s.pos, s.rot));
+        out.extend([s.radius, s.length]);
+    }
+    for s in &g.coll_spheres {
+        out.extend([s.pos.x, s.pos.y, s.pos.z, s.radius]);
+    }
+    for s in &g.coll_meshes {
+        out.push(s.radius);
+        mesh(out, &s.mesh.mesh);
+    }
+}
+
+/// The shapes of the body named in INPUT, as numbers in DATA: the collision model, or for `stored` GetCollisionGeometry.
+/// Returns the length, 0 for a body without them.
+#[no_mangle]
+pub extern "C" fn urdf_parser_shapes(id: usize, stored: bool) -> usize {
+    let mut out = Vec::new();
+    let _ = built(id, |p, _| {
+        input(|name| {
+            if stored {
+                if let Some(g) = p.collision_geometry(name) {
+                    geometry(&mut out, g);
+                }
+            } else if let Some(model) = p.populated_body(name).and_then(|b| b.collision.as_ref()) {
+                collision(&mut out, model);
+            }
+            Ok(())
+        })
+    });
+    let n = out.len();
+    DATA.with(|slot| slot.replace(out));
+    n
+}
+
+/// Start CustomProcess for the elements named in INPUT and return their number, or the negative length of an error text.
+#[no_mangle]
+pub extern "C" fn urdf_parser_custom_begin(id: usize) -> i32 {
+    let run = || {
+        built(id, |_, _| Ok(()))?;
+        slot(id, |slot| {
+            let document = slot.parser.document()?;
+            let found = input(|key| {
+                let named =
+                    |item: &XmlContent| matches!(item, XmlContent::Element(e) if e.name == key);
+                let items = document.root.content.iter().enumerate();
+                Ok(items
+                    .filter(|(_, item)| named(item))
+                    .map(|(i, _)| i)
+                    .collect::<Vec<_>>())
+            })?;
+            let n = found.len();
+            slot.document = Some((document, found));
+            Ok(n)
+        })
+    };
+    run().map_or_else(error, |n| n as i32)
+}
+
+/// Element `i` of `urdf_parser_custom_begin` as the JSON of `XmlElement::to_json`, or with `write` the change of it to
+/// the element in INPUT.
+#[no_mangle]
+pub extern "C" fn urdf_parser_custom_element(id: usize, i: usize, write: bool) -> i32 {
+    text(slot(id, |slot| {
+        let (document, found) = slot.document.as_mut().ok_or("no custom processing")?;
+        let place = *found.get(i).ok_or("missing element")?;
+        let Some(XmlContent::Element(element)) = document.root.content.get_mut(place) else {
+            return Err("missing element".into());
+        };
+        if write {
+            *element = input(XmlElement::from_json)?;
+            return Ok(String::new());
+        }
+        Ok(element.to_json())
+    }))
+}
+
+/// End the custom processing. With `keep` the result is the text of the changed document.
+#[no_mangle]
+pub extern "C" fn urdf_parser_custom_end(id: usize, keep: bool) -> i32 {
+    text(slot(id, |slot| {
+        let (document, _) = slot.document.take().ok_or("no custom processing")?;
+        if !keep {
+            return Ok(String::new());
+        }
+        document.check()?;
+        Ok(document.print())
     }))
 }

@@ -3,7 +3,7 @@
 //! The C++ class reads a file; [Parser::new] takes its text, and its name only as the base of relative file names. The
 //! print functions return their text instead of writing it to the standard output. A setting that C++ ignores with a
 //! warning on the standard error stream gives the error text here.
-use super::{JointType, Model, Result};
+use super::{populate::Settings, JointType, Model, Population, Result};
 use std::{collections::BTreeMap, fmt::Write};
 
 /// `ChParserURDF::ActuationType`: what the function of a motor gives.
@@ -38,11 +38,13 @@ pub struct Parser {
     xml: String,
     model: Model,
     /// Actuation of the joints that become motors, by the index of the joint.
-    actuated: BTreeMap<usize, ActuationType>,
+    pub(super) actuated: BTreeMap<usize, ActuationType>,
+    pub(super) settings: Settings,
+    pub(super) population: Option<Population>,
 }
 
 /// `std::left << std::setw(25)`: the field width counts bytes.
-fn left(out: &mut String, text: &str) {
+pub(super) fn left(out: &mut String, text: &str) {
     out.push_str(text);
     out.extend(std::iter::repeat_n(' ', 25usize.saturating_sub(text.len())));
 }
@@ -58,6 +60,8 @@ impl Parser {
             xml,
             model,
             actuated: BTreeMap::new(),
+            settings: Settings::default(),
+            population: None,
         })
     }
 
@@ -84,6 +88,7 @@ impl Parser {
     /// `SetJointActuationType`: make a motor of a revolute, continuous or prismatic joint. Another joint and an unknown
     /// name are refused.
     pub fn set_joint_actuation_type(&mut self, joint: &str, kind: ActuationType) -> Result<()> {
+        self.before_populate()?;
         let id = self
             .model
             .joint(joint)
@@ -97,6 +102,7 @@ impl Parser {
 
     /// `SetAllJointsActuationType`: [Self::set_joint_actuation_type] of every joint that can be a motor.
     pub fn set_all_joints_actuation_type(&mut self, kind: ActuationType) -> Result<()> {
+        self.before_populate()?;
         let joints = self.model.joints.iter().enumerate();
         self.actuated
             .extend(joints.filter_map(|(i, j)| j.kind.can_be_actuated().then_some((i, kind))));

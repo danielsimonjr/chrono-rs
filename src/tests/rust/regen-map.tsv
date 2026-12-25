@@ -795,6 +795,8 @@ parser-opensim-actuators.csv	parser-opensim-actuators		cpp.csv
 parser-opensim-standin.csv	parser-opensim-standin		parser-opensim-standin.csv
 parser-opensim-shapes.csv	parser-opensim-shapes		parser-opensim-shapes.csv
 parser-urdf.csv	parser-urdf		parser-urdf.csv
+parser-urdf-shapes.csv	parser-urdf-shapes		parser-urdf-shapes.csv
+parser-urdf-step.csv	parser-urdf-step		parser-urdf-step.csv
 parser-yaml.csv	parser-yaml	?	-
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv

@@ -389,6 +389,21 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid OpenSim shape row");
             continue;
         }
+        if (name === "parser-urdf-step") {
+            // Row kind, case, then numbers with the names of a body, a link or its two ends.
+            const names = { case: [], body: [2], link: [2, 4, 5], step: [3], motor: [] }[fields[0]];
+            assert.ok(names?.every(i => /^[a-z]+$/.test(fields[i])) && fields.slice(1).every((x, i) => names.includes(i + 1) ||
+                (x.trim() && Number.isFinite(Number(x)))), "Invalid URDF step row");
+            continue;
+        }
+        if (name === "parser-urdf-shapes") {
+            // Row kind, case, then printed text, or the name of a link or joint and numbers; a visual ends in file names.
+            assert.ok(/^\d$/.test(fields[1]) && ((fields[0] === "text" && /^\d$/.test(fields[2]) && fields.length > 3) || /^(case|aabb)$/.test(fields[0]) ||
+                (/^(visual|collision|point|bounds|geometry|gbox|gpoint|query|ends)$/.test(fields[0]) && /^\w+$/.test(fields[2]))) &&
+                (/^(text|visual)$/.test(fields[0]) || fields.slice(1).every((x, i) => (i === 1 && !/^(case|aabb)$/.test(fields[0])) ||
+                    (x.trim() && Number.isFinite(Number(x))))), "Invalid URDF shape row");
+            continue;
+        }
         if (name === "parser-urdf") {
             // Case, row kind, then printed text or the names and numbers of a record; a missing name is a dash.
             assert.ok(/^\d$/.test(fields[0]) && (/^(xml|names|tree|bodies|joints|joints1)$/.test(fields[1]) ||
