@@ -380,6 +380,7 @@ impl RoboSimianUrdf {
         }
         let mut next = self.clone();
         next.fix_torso(true);
+        next.free_bodies()?;
         while next.robot.time() <= next.pose_duration {
             next.update_actuation(next.robot.time())?;
             next.step(step)?;
