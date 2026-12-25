@@ -1,60 +1,60 @@
 name	line	rust	js	evidence
-class ChFieldBase	34	missing: no polymorphic field container	missing	missing: no port
-ChFieldBase()	37	missing: abstract base	missing	missing: no port
-~ChFieldBase()	38	missing: automatic cleanup	missing	missing: no state
-AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	40	rust/src/thermal.rs ThermalMesh::add_node	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Temperature field only: a node with position, temperature and fixed flag; the replay adds nodes to a ChFieldTemperature.
-RemoveNode(std::shared_ptr<ChNodeFEAbase> mnode)	42	missing: nodes cannot be removed from ThermalMesh	missing	missing: no port
-IsNodeAdded(std::shared_ptr<ChNodeFEAbase> node)	44	missing: node indices are range-checked instead	missing	missing: no port
-GetNodeDataPointer(std::shared_ptr<ChNodeFEAbase> node)	46	missing: no per-node data objects	missing	missing: no port
-GetNumNodes()	48	missing: ThermalMesh exposes no node count	missing	missing: no port
-GetNumFieldCoordsPosLevel()	51	missing: one temperature per node, fixed in the type	missing	missing: constant
-GetNumFieldCoordsVelLevel()	52	missing: one temperature per node, fixed in the type	missing	missing: constant
-class IteratorOnNodes	56	missing: no node iterator; nodes are indices	missing	missing: no port
-~IteratorOnNodes()	58	missing: no node iterator; nodes are indices	missing	missing: no port
-get()	59	missing: no node iterator; nodes are indices	missing	missing: no port
-next()	60	missing: no node iterator; nodes are indices	missing	missing: no port
-is_end()	61	missing: no node iterator; nodes are indices	missing	missing: no port
-CreateIteratorOnNodes()	63	missing: no node iterator; nodes are indices	missing	missing: no port
-IsFirstOrderField()	68	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port
-class ChField	82	missing: no generic field template	missing	missing: no port
-ChField()	86	missing: no generic field template	missing	missing: no port
-~ChField()	87	missing: automatic cleanup	missing	missing: no state
-AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	89	rust/src/thermal.rs ThermalMesh::add_node	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Temperature field only: a node with position, temperature and fixed flag; the replay adds nodes to a ChFieldTemperature.
-RemoveNode(std::shared_ptr<ChNodeFEAbase> mnode)	93	missing: nodes cannot be removed from ThermalMesh	missing	missing: no port
-IsNodeAdded(std::shared_ptr<ChNodeFEAbase> node)	97	missing: node indices are range-checked instead	missing	missing: no port
-GetNodeDataPointer(std::shared_ptr<ChNodeFEAbase> node)	101	missing: no per-node data objects	missing	missing: no port
-GetNumNodes()	105	missing: ThermalMesh exposes no node count	missing	missing: no port
-GetNumFieldCoordsPosLevel()	109	missing: one temperature per node, fixed in the type	missing	missing: constant
-GetNumFieldCoordsVelLevel()	110	missing: one temperature per node, fixed in the type	missing	missing: constant
-class IteratorOnNodes	114	missing: no node iterator; nodes are indices	missing	missing: no port
-IteratorOnNodes(InternalIterator begin, InternalIterator end)	119	missing: no node iterator; nodes are indices	missing	missing: no port
-get()	122	missing: no node iterator; nodes are indices	missing	missing: no port
-next()	127	missing: no node iterator; nodes are indices	missing	missing: no port
-is_end()	130	missing: no node iterator; nodes are indices	missing	missing: no port
-CreateIteratorOnNodes()	134	missing: no node iterator; nodes are indices	missing	missing: no port
-IsFirstOrderField()	141	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port
-NodeData(std::shared_ptr<ChNodeFEAbase> node)	146	rust/src/thermal.rs ThermalMesh::temperature	createThermalMesh temperature	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Read by node index; the replay sets T through NodeData and compares temperatures each step.
-GetNodeDataMap()	150	missing: no node map	missing	missing: no port
-Setup()	160	missing: no state offsets; step_implicit numbers the free nodes itself	missing	missing: system interface
-Update(double time, UpdateFlags update_flags)	181	missing: no per-step field update	missing	missing: no port
-ForceToRest()	187	missing: empty upstream	missing	missing: empty upstream
-GetNumCoordsPosLevel()	188	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-GetNumCoordsVelLevel()	189	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntStateGather(const unsigned int off_x	192	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntStateScatter(const unsigned int off_x	211	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntStateGatherAcceleration(const unsigned int off_a	231	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntStateScatterAcceleration(const unsigned int off_a	244	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntStateIncrement(const unsigned int off_x	259	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntStateGetIncrement(const unsigned int off_x	279	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntLoadResidual_F(const unsigned int off	298	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntLoadResidual_Mv(const unsigned int off	314	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntLoadLumpedMass_Md(const unsigned int off	332	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntToDescriptor(	348	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-IntFromDescriptor(	366	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-InjectVariables(ChSystemDescriptor& descriptor)	381	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
-class ChFieldScalar	403	missing: no generic scalar field	missing	missing: no port
-class ChFieldVector	409	missing: no vector field	missing	missing: no port
-class ChFieldTemperature	415	rust/src/thermal.rs ThermalMesh	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Node temperatures, fixed flags and powers; the replay builds a ChFieldTemperature.
-class ChFieldElectricPotential	421	missing: no field of potentials; rust/src/field/electrodes.rs ports the older ChContinuumElectrostatics path	missing	missing: no port
-class ChFieldDisplacement3D	429	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Current positions x are the positions argument (the field stores x, not x - X).
-AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	435	missing: positions are passed by the caller; no initialisation from X	missing	missing: no port
+class ChFieldBase	34	rust/src/field/node_field.rs NodeField	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — One container for every data type, created by kind.
+ChFieldBase()	37	rust/src/field/node_field.rs NodeField::new	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — An empty field.
+~ChFieldBase()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	40	rust/src/field/node_field.rs NodeField::add_node	createNodeField addNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — A node already held keeps its data; more than 20,000 nodes refused.
+RemoveNode(std::shared_ptr<ChNodeFEAbase> mnode)	42	rust/src/field/node_field.rs NodeField::remove_node	createNodeField removeNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The second node removed; false for a node not held.
+IsNodeAdded(std::shared_ptr<ChNodeFEAbase> node)	44	rust/src/field/node_field.rs NodeField::is_node_added	createNodeField isNodeAdded	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — False after the removal.
+GetNodeDataPointer(std::shared_ptr<ChNodeFEAbase> node)	46	rust/src/field/node_field.rs NodeField::node_data	createNodeField nodeData	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — None for a node not held, where the class inserts it.
+GetNumNodes()	48	rust/src/field/node_field.rs NodeField::num_nodes	createNodeField numNodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — 3, then 2 after the removal.
+GetNumFieldCoordsPosLevel()	51	rust/src/field/node_field.rs NodeField::num_field_coords_pos_level	createNodeField numFieldCoordsPosLevel	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — 1, 3 or 2 per data type.
+GetNumFieldCoordsVelLevel()	52	rust/src/field/node_field.rs NodeField::num_field_coords_vel_level	createNodeField numFieldCoordsVelLevel	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Equal to the position level.
+class IteratorOnNodes	56	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — A Rust iterator in insertion order; the class iterates its unordered map.
+~IteratorOnNodes()	58	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+get()	59	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Each item is the node and its data.
+next()	60	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Iterator::next.
+is_end()	61	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The end of the iterator; the count after the removal matches.
+CreateIteratorOnNodes()	63	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Count and state sum after the removal.
+IsFirstOrderField()	68	rust/src/field/node_field.rs NodeField::is_first_order_field	createNodeField isFirstOrderField	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — True for temperature and potential.
+class ChField	82	rust/src/field/node_field.rs NodeField	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The template argument is FieldKind.
+ChField()	86	rust/src/field/node_field.rs NodeField::new	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — An empty field.
+~ChField()	87	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	89	rust/src/field/node_field.rs NodeField::add_node	createNodeField addNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — A node already held keeps its data; more than 20,000 nodes refused.
+RemoveNode(std::shared_ptr<ChNodeFEAbase> mnode)	93	rust/src/field/node_field.rs NodeField::remove_node	createNodeField removeNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The second node removed; false for a node not held.
+IsNodeAdded(std::shared_ptr<ChNodeFEAbase> node)	97	rust/src/field/node_field.rs NodeField::is_node_added	createNodeField isNodeAdded	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — False after the removal.
+GetNodeDataPointer(std::shared_ptr<ChNodeFEAbase> node)	101	rust/src/field/node_field.rs NodeField::node_data	createNodeField nodeData	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — None for a node not held, where the class inserts it.
+GetNumNodes()	105	rust/src/field/node_field.rs NodeField::num_nodes	createNodeField numNodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — 3, then 2 after the removal.
+GetNumFieldCoordsPosLevel()	109	rust/src/field/node_field.rs NodeField::num_field_coords_pos_level	createNodeField numFieldCoordsPosLevel	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — 1, 3 or 2 per data type.
+GetNumFieldCoordsVelLevel()	110	rust/src/field/node_field.rs NodeField::num_field_coords_vel_level	createNodeField numFieldCoordsVelLevel	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Equal to the position level.
+class IteratorOnNodes	114	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — A Rust iterator in insertion order; the class iterates its unordered map.
+IteratorOnNodes(InternalIterator begin, InternalIterator end)	119	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The iterator over the node list.
+get()	122	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Each item is the node and its data.
+next()	127	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Iterator::next.
+is_end()	130	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The end of the iterator; the count after the removal matches.
+CreateIteratorOnNodes()	134	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Count and state sum after the removal.
+IsFirstOrderField()	141	rust/src/field/node_field.rs NodeField::is_first_order_field	createNodeField isFirstOrderField	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — True for temperature and potential.
+NodeData(std::shared_ptr<ChNodeFEAbase> node)	146	rust/src/field/node_field.rs NodeField::node_data_mut	createNodeField setState	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The data written before the setup.
+GetNodeDataMap()	150	rust/src/field/node_field.rs NodeField::iter	createNodeField nodes	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The map of the class is the node list here.
+Setup()	160	rust/src/field/node_field.rs NodeField::setup	createNodeField setup	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Offsets after SetOffset_x(2) and SetOffset_w(1); the fixed node gets an offset and adds no coordinates.
+Update(double time, UpdateFlags update_flags)	181	rust/src/field/node_field.rs NodeField::update	createNodeField update	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The time after the scatter, 1.25 s.
+ForceToRest()	187	rust/src/field/node_field.rs NodeField::force_to_rest	createNodeField update	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Does nothing, as the class.
+GetNumCoordsPosLevel()	188	rust/src/field/node_field.rs NodeField::num_coords_pos_level	createNodeField numCoordsPosLevel	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The free coordinates after the setup.
+GetNumCoordsVelLevel()	189	rust/src/field/node_field.rs NodeField::num_coords_vel_level	createNodeField numCoordsVelLevel	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The free coordinates after the setup.
+IntStateGather(const unsigned int off_x	192	rust/src/field/node_field.rs NodeField::int_state_gather	createNodeField stateGather	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — States of the free nodes and the time; the entries before, between and after left alone.
+IntStateScatter(const unsigned int off_x	211	rust/src/field/node_field.rs NodeField::int_state_scatter	createNodeField stateScatter	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The fixed node keeps its state; out-of-range vectors refused with the field unchanged.
+IntStateGatherAcceleration(const unsigned int off_a	231	rust/src/field/node_field.rs NodeField::int_state_gather_acceleration	createNodeField stateGatherAcceleration	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Only the displacement field writes accelerations.
+IntStateScatterAcceleration(const unsigned int off_a	244	rust/src/field/node_field.rs NodeField::int_state_scatter_acceleration	createNodeField stateScatterAcceleration	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Read back by a second gather.
+IntStateIncrement(const unsigned int off_x	259	rust/src/field/node_field.rs NodeField::int_state_increment	createNodeField stateIncrement	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — x + Dv over the free nodes.
+IntStateGetIncrement(const unsigned int off_x	279	rust/src/field/node_field.rs NodeField::int_state_get_increment	createNodeField stateGetIncrement	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — x_new − x over the free nodes.
+IntLoadResidual_F(const unsigned int off	298	rust/src/field/node_field.rs NodeField::int_load_residual_f	createNodeField loadResidualF	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — c = 2.5 at offset 1.
+IntLoadResidual_Mv(const unsigned int off	314	rust/src/field/node_field.rs NodeField::int_load_residual_mv	createNodeField loadResidualMv	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Only the displacement field has a mass.
+IntLoadLumpedMass_Md(const unsigned int off	332	rust/src/field/node_field.rs NodeField::int_load_lumped_mass_md	createNodeField loadLumpedMassMd	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Node masses 1.5 and 3.5 times c = 3; no lumping error.
+IntToDescriptor(	348	rust/src/field/node_field.rs NodeField::int_to_descriptor	createNodeField toDescriptor	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The state and force of the variables of each free node.
+IntFromDescriptor(	366	rust/src/field/node_field.rs NodeField::int_from_descriptor	createNodeField fromDescriptor	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The state of the variables back into v.
+InjectVariables(ChSystemDescriptor& descriptor)	381	missing — n/a: solver hook: inserts the ChVariables into the ChSystemDescriptor; rust/src/field/node_field.rs NodeField::int_to_descriptor and NodeField::int_from_descriptor exchange their state, and the field models assemble their own systems	missing — n/a: solver hook: inserts the ChVariables into the ChSystemDescriptor; rust/src/field/node_field.rs NodeField::int_to_descriptor and NodeField::int_from_descriptor exchange their state, and the field models assemble their own systems	missing — n/a: solver hook: inserts the ChVariables into the ChSystemDescriptor; rust/src/field/node_field.rs NodeField::int_to_descriptor and NodeField::int_from_descriptor exchange their state, and the field models assemble their own systems
+class ChFieldScalar	403	rust/src/field/node_field.rs FieldKind::Scalar	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Field 1 of the table.
+class ChFieldVector	409	rust/src/field/node_field.rs FieldKind::Vector	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Field 2.
+class ChFieldTemperature	415	rust/src/field/node_field.rs FieldKind::Temperature	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Field 3; rust/src/thermal.rs ThermalMesh holds the older tetrahedron path.
+class ChFieldElectricPotential	421	rust/src/field/node_field.rs FieldKind::ElectricPotential	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Field 4.
+class ChFieldDisplacement3D	429	rust/src/field/node_field.rs FieldKind::Displacement3D	createNodeField field	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Field 5.
+AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	435	rust/src/field/node_field.rs NodeField::add_field_node	createNodeField addNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — A new node starts at the reference position of its ChNodeFEAfieldXYZ.
