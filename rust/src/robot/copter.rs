@@ -398,8 +398,11 @@ impl Copter {
     /// Adds a fixed floor, a box of 20 m x 20 m x 1 m under the chassis whose top
     /// is at `height` along the vertical axis. The body follows the
     /// propellers in the system and is not one of `bodies`. False, with nothing
-    /// added, for a height that is not finite or an invalid material.
+    /// added, for a second floor, a height that is not finite or an invalid material.
     pub fn add_floor(&mut self, height: f64, material: Material) -> bool {
+        if self.system.bodies().len() > self.propellers() + 1 {
+            return false;
+        }
         let under = self.system.bodies()[0].position;
         let Some(floor) = contact::floor(self.up, under, height, material) else {
             return false;

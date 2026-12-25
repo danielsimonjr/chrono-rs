@@ -2249,7 +2249,7 @@ console.log(state.thrusts, state.altitude, state.chassis.position);
   and colors of the C++ visual models. `addCollisionShapes({ friction })` adds
   the box and cylinder of `Little_Hexy`; `collisionShapes()` lists them.
   Contacts act on the box, the lowest shape. `addFloor({ height })` adds a
-  fixed floor to land on.
+  fixed floor to land on; a second floor is refused.
 - `parameters()` returns the drag and ground-air values, and
   `setGroundAirDensity` stores its argument, which the C++ ignores
   (`Copter.h:95`).

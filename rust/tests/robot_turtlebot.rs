@@ -270,6 +270,9 @@ fn landed() -> Turtlebot {
     assert!(!robot.add_floor(f64::NAN, default_material()));
     assert!(robot.contacts().unwrap().is_empty());
     assert!(robot.add_floor(0., default_material()));
+    let bodies = robot.body_count();
+    assert!(!robot.add_floor(0., default_material()), "one floor only");
+    assert_eq!(robot.body_count(), bodies);
     robot
 }
 

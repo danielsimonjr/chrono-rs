@@ -100,6 +100,7 @@ pub(crate) struct RoverParts {
     items: Vec<Item>,
     wheel_type: WheelType,
     wheel_material: Material,
+    floor: bool,
 }
 
 impl RoverParts {
@@ -110,6 +111,7 @@ impl RoverParts {
             items: Vec::new(),
             wheel_type: WheelType::default(),
             wheel_material: contact::default_material(),
+            floor: false,
         }
     }
 
@@ -369,9 +371,12 @@ pub trait RoverModel {
     /// is at the world height `height`. The body follows those of the system. With
     /// non-smooth contacts the solver becomes `ChSolverBB` on the joint and contact rows,
     /// which takes the best iterate of a fixed number of iterations, see [`Self::set_solver_iterations`].
-    /// False, with nothing added, for a height that is not finite or an invalid material.
+    /// False, with nothing added, for a second floor, a height that is not finite or an invalid material.
     fn add_floor(&mut self, height: f64, material: Material) -> bool {
         let rover = self.state_mut();
+        if rover.shapes.floor {
+            return false;
+        }
         let Some(under) = rover.body(0).map(|body| body.position) else {
             return false;
         };
@@ -380,6 +385,7 @@ pub trait RoverModel {
         };
         rover.adapt(&mut floor);
         rover.system.add_body(floor);
+        rover.shapes.floor = true;
         if rover.system.smc().is_none() {
             rover.system.joint_solver = Solver::ChronoBb;
         }

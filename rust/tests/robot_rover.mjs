@@ -69,6 +69,7 @@ for (const rover of [0, 1]) {
     if (rover === 1) drive.setWheelMesh(simple.curiosity);
     drive.useSmoothContacts();
     drive.addFloor({ height: [0.2052, 0.4405][rover] });
+    assert.throws(() => drive.addFloor({ height: 0 }), RangeError); // one floor only
     replay("smooth drive", 1, rover, DRIVE[rover], drive, i => i === 5 && drive.setSteering(0.25));
 
     const locked = await create(rover);

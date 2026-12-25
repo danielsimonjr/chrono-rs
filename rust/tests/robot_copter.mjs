@@ -142,6 +142,7 @@ assert.throws(() => landing.addFloor({ height: NaN }), RangeError);
 // A custom model has no mesh files unless it names them.
 const custom = {
     chassisMass: 1, chassisInertia: [1, 1, 1], positions: [[1, 0, 0]], clockwise: [false],
+assert.throws(() => landing.addFloor({ height: 0 }), RangeError); // one floor only
     propeller: { mass: 0.1, inertia: [0.1, 0.1, 0.1], diameter: 0.5, thrustCoeff: 0.05, powerCoeff: 0.02, maxRpm: 1000 },
 };
 const bare = await createCopter(module, { model: custom });

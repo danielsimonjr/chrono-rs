@@ -418,6 +418,8 @@ fn part_switches_and_rejections() {
         };
         assert!(!rover.set_wheel_contact_material(bad) && !rover.add_floor(0., bad));
         assert!(!rover.add_floor(f64::NAN, Material::default()));
+        assert!(rover.add_floor(-9., Material::default()));
+        assert!(!rover.add_floor(-9., Material::default()), "one floor only");
         assert_eq!(rover.wheel_type(), WheelType::RealWheel);
     }
     // The wheel material reaches the wheels only, also through a later mesh.

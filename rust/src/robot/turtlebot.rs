@@ -480,8 +480,12 @@ impl Turtlebot {
 
     /// Adds a fixed floor, a box of 20 m x 20 m x 1 m under the chassis, whose
     /// top is at the world height `height`. The body follows the 26 parts.
-    /// False, with nothing added, for a height that is not finite or an invalid material.
+    /// False, with nothing added, for a second floor, a height that is not finite or an
+    /// invalid material.
     pub fn add_floor(&mut self, height: f64, material: Material) -> bool {
+        if self.system.bodies().len() > PARTS {
+            return false;
+        }
         let under = self.chassis_frame().position;
         let Some(floor) = contact::robot_floor(Vec3::Z, under, height, material) else {
             return false;

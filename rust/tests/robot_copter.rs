@@ -397,6 +397,7 @@ fn lands_on_its_collision_box() {
         for _ in 0..128 {
             c.step(1. / 256.).unwrap();
         }
+    assert!(!copter.add_floor(0., material), "one floor only");
     }
     let rest = copter.bodies()[0].position.z;
     assert!((rest - 0.46).abs() < 1e-3, "{rest}");

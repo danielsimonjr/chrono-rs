@@ -102,6 +102,7 @@ assert.throws(() => robot.setSolverSweeps(0));
     assert.throws(() => landed.addFloor({ height: NaN }), RangeError);
     assert.throws(() => landed.addFloor({ height: 0, friction: -1 }), RangeError);
     landed.addFloor({ height: 0 });
+    assert.throws(() => landed.addFloor({ height: 0 }), RangeError); // one floor only
     const pairs = landed.contacts(), table = rows.filter(r => r[0] === 4);
     assert.deepEqual(pairs.map(p => [p.first, p.second, p.count]), table.map(r => r.slice(1, 4)));
     worst.push(0);
