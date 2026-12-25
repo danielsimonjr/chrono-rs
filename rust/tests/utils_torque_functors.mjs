@@ -46,9 +46,8 @@ for (const step of [0, 1]) {
 assert.equal(compared, 160);
 for (const r of rows.filter(r => r[0] === 2)) {
     const text = String.fromCharCode(...r.slice(2));
-    // Functor 7: rapidjson's Grisu2 digits are not the shortest; compare values.
-    if (r[1] === 7) assert.deepEqual(JSON.parse(f[7].exportJSON()), JSON.parse(text));
-    else assert.equal(f[r[1]].exportJSON(), text);
+    // Functor 7: rapidjson's Grisu2 digits are not the shortest; the port prints them, so every text is exact.
+    assert.equal(f[r[1]].exportJSON(), text);
 }
 // Refused calls leave the functor unchanged.
 const before = f.map(x => x.exportJSON());
