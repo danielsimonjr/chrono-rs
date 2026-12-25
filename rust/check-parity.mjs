@@ -182,10 +182,10 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included; a J row is a case
-            // number and the bytes of a specification file in hex.
+            // number and the bytes of a specification file in hex, a K or L row those of an output file.
             const [kind, ...values] = fields;
             assert.ok(/^[A-Z]$/.test(kind) && values.every((x, i) => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
-                (kind === "J" && i === 1 && /^[0-9a-f]+$/.test(x)) ||
+                (/^[JKL]$/.test(kind) && i === 1 && /^[0-9a-f]+$/.test(x)) ||
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }

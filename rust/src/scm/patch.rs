@@ -131,6 +131,7 @@ mod tests {
     use super::*;
 
     const HIT: Hit = Hit {
+        face: None,
         body: 0,
         level: 0.,
         patch: usize::MAX,

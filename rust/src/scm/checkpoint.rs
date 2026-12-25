@@ -315,7 +315,11 @@ impl Grid {
         Some(())
     }
 
+    // None for a grid with deformable surfaces, whose state their owner has.
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
+        if !self.surfaces.is_empty() {
+            return None;
+        }
         if !(1..=MAX_NODES).contains(&self.colliders.len())
             || self.state.cells.len() != self.columns.checked_mul(self.rows)?
         {

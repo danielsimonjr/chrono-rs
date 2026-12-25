@@ -34731,6 +34731,143 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
     };
 }
 
+// The rigid and the SCM terrain node of the vehicle co-simulation (ChVehicleCosimTerrainNodeRigid and
+// ChVehicleCosimTerrainNodeSCM), one per instance, from a terrain specification text such as
+// data/vehicle/cosim/terrain/rigid.json (at most 64 KiB; an SCM grid of at most 2^17 nodes). kind is "RIGID" or "SCM",
+// contactMethod "SMC" or "NSC" for a rigid node, stepSize the terrain step (s). compiledQuirks reproduces the compiled
+// C++: "PlainCoulomb" in a specification selects Hertz, and an SCM node reads mesh states in the order of the faces and
+// looks for mesh objects below the boxes of the obstacles only. addObstacle, setCheckpoint and setNumThreads come before initialize.
+// States are { position, rotation: [e0, e1, e2, e3], velocity, angularVelocity } in m, m/s and rad/s, world axes.
+// A refused input throws a RangeError and leaves the node as it was.
+export async function createCosimTerrain(source, spec, { kind = "RIGID", contactMethod = "SMC", stepSize = 1e-4, compiledQuirks = false } = {}) {
+    check(kind === "RIGID" || kind === "SCM");
+    const nsc = isNsc(contactMethod);
+    check(Number.isFinite(stepSize) && typeof compiledQuirks === "boolean" && !(nsc && kind === "SCM"));
+    const wasm = await geometryInput(source, spec);
+    check(wasm.cosim_terrain_open(kind === "SCM" ? 2 : Number(nsc), stepSize, compiledQuirks));
+    const index = i => check(int32(i) && i >= 0);
+    const flat = parts => {
+        const v = parts.flatMap(p => Array.from(p));
+        check(v.every(x => typeof x === "number"));
+        return v;
+    };
+    const stateNumbers = s => {
+        const v = flat([s.position, s.rotation, s.velocity, s.angularVelocity]);
+        check(v.length === 13 && s.position.length === 3 && s.rotation.length === 4 && s.velocity.length === 3);
+        return v;
+    };
+    const text = code => {
+        const n = wasm.cosim_terrain_text(code);
+        check(n !== 0);
+        return pathString(wasm, n - 1);
+    };
+    const force = i => {
+        index(i);
+        const n = wasm.cosim_terrain_force(i);
+        check(n !== 0);
+        return n === 1 ? [] : Array.from(geometryResult(wasm, n - 1));
+    };
+    const kinds = [];
+    return {
+        /**
+         * AddRigidObstacle: { mesh (the text of an OBJ file, at most 256 KiB for all obstacles), density (kg/m3),
+         * position, rotation, box: { center, dimensions } (the active domain on SCM terrain), material: [mu, cr, Y, nu,
+         * kn, gn, kt, gt] }. At most 256 obstacles.
+         */
+        addObstacle({ mesh, density, position, rotation = [1, 0, 0, 0], box, material }) {
+            check(typeof mesh === "string");
+            const v = flat([[density], position, rotation, box.center, box.dimensions, material]);
+            check(v.length === 22 && position.length === 3 && rotation.length === 4 && box.center.length === 3 && box.dimensions.length === 3);
+            const obj = new TextEncoder().encode(mesh);
+            const bytes = new Uint8Array(22 * 8 + obj.length);
+            bytes.set(new Uint8Array(new Float64Array(v).buffer));
+            bytes.set(obj, 22 * 8);
+            cosimInput(wasm, bytes);
+            check(wasm.cosim_terrain_add_obstacle());
+        },
+        /** SetInputFromCheckpoint of an SCM node, with the text of checkpoint(). */
+        setCheckpoint(checkpoint) {
+            check(typeof checkpoint === "string");
+            cosimInput(wasm, new TextEncoder().encode(checkpoint));
+            check(wasm.cosim_terrain_set_checkpoint());
+        },
+        /** SetNumThreads of an SCM node: a count that the system keeps; the node runs on one thread. */
+        setNumThreads(count) {
+            check(int32(count) && wasm.cosim_terrain_set_threads(count));
+        },
+        /**
+         * OnInitialize with the interface "BODY" or "MESH" for the objects [{ loadMass (kg), geometry }], the geometry as
+         * for createCosimNodeTools sendGeometry; at most 8192 vertices together.
+         */
+        initialize(meshInterface, objects) {
+            check(meshInterface === "BODY" || meshInterface === "MESH");
+            check(Array.isArray(objects) && objects.length > 0);
+            const values = [];
+            for (const { loadMass, geometry } of objects) {
+                values.push(loadMass);
+                for (const x of cosimGeometryNumbers(geometry)) values.push(x);
+            }
+            cosimNumbers(wasm, values);
+            check(wasm.cosim_terrain_initialize(meshInterface === "MESH"));
+            kinds.push(...objects.map(() => meshInterface));
+        },
+        /** Solve a rigid node with NSC contact by APGD in place of 50 PSOR sweeps, after initialize. */
+        useApgd({ maxIterations = 100, tolerance = 0 } = {}) {
+            index(maxIterations);
+            check(typeof tolerance === "number" && wasm.cosim_terrain_apgd(maxIterations, tolerance));
+        },
+        /** UpdateRigidProxy: the state of object i. */
+        moveBody(i, state) {
+            index(i);
+            check(kinds[i] === "BODY");
+            cosimNumbers(wasm, stateNumbers(state));
+            check(wasm.cosim_terrain_move(i));
+        },
+        /** UpdateMeshProxy: flat arrays [x, y, z, ...] of the vertex positions and velocities of object i. */
+        moveMesh(i, positions, velocities) {
+            index(i);
+            check(kinds[i] === "MESH" && positions.length === velocities.length);
+            cosimNumbers(wasm, flat([positions, velocities]));
+            check(wasm.cosim_terrain_move(i));
+        },
+        /** GetForceRigidProxy: { point, force (N), moment (N m) } on object i from the last terrain step. */
+        bodyForce(i) {
+            check(kinds[i] === "BODY");
+            const v = force(i);
+            return { point: v.slice(0, 3), force: v.slice(3, 6), moment: v.slice(6) };
+        },
+        /** GetForceMeshProxy: [{ vertex, force }] of the loaded vertices of object i. */
+        meshForces(i) {
+            check(kinds[i] === "MESH");
+            const v = force(i);
+            return Array.from({ length: v.length / 4 }, (_, k) => ({ vertex: v[4 * k], force: v.slice(4 * k + 1, 4 * k + 4) }));
+        },
+        advance(dt) {
+            check(typeof dt === "number" && wasm.cosim_terrain_advance(dt));
+        },
+        obstacle(k) {
+            index(k);
+            const v = Array.from(geometryResult(wasm, wasm.cosim_terrain_obstacle(k)));
+            return { position: v.slice(0, 3), rotation: v.slice(3, 7), velocity: v.slice(7, 10), angularVelocity: v.slice(10) };
+        },
+        setObstacle(k, state) {
+            index(k);
+            cosimNumbers(wasm, stateNumbers(state));
+            check(wasm.cosim_terrain_set_obstacle(k));
+        },
+        /** time (s), dimensions [length, width] and initHeight (m), supportsMesh, contacts (GetNumContacts), objects, threads and type (GetType). */
+        summary() {
+            const v = geometryResult(wasm, wasm.cosim_terrain_summary());
+            return { time: v[0], dimensions: [v[1], v[2]], initHeight: v[3], supportsMesh: v[4] === 1, contacts: v[5], objects: v[6], threads: v[7], type: ["RIGID", "SCM"][v[8]] };
+        },
+        /** The text of the file settings.info. */
+        settingsInfo: () => text(0),
+        /** The text of WriteCheckpoint of an initialized SCM node. */
+        checkpoint: () => text(1),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // ChVehicleCosimTrackedVehicleNode over the port's tracked vehicle at its initialized
 // configuration beside a replay of the terrain rank of `trace` (a two-rank PMPI trace), both
 // in this instance: `vehicleJSON` is a TrackedVehicle file and `files` maps the names it

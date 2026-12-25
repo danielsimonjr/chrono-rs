@@ -640,6 +640,7 @@ mod vehicle_core;
 mod vehicle_cosim;
 mod vehicle_cosim_granular;
 mod vehicle_cosim_node;
+mod vehicle_cosim_terrain;
 mod vehicle_cosim_tracked;
 mod vehicle_cosim_wheeled;
 mod vehicle_record;

@@ -10,7 +10,13 @@
 //! `data/vehicle/cosim/terrain/rigid.json`, of at most [MAX_SPEC_BYTES].
 //! Units are SI.
 
-use super::CosimError;
+use super::{BodyState, CosimError};
+use crate::composite::MassProperties;
+use crate::geometry::CollisionMesh;
+use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::utils::ContactMaterial;
+use crate::physics::{Body, System};
+use crate::surface::TriangleMesh;
 use crate::vehicle_json::Object;
 
 /// Largest specification text accepted, in bytes.
@@ -141,6 +147,108 @@ pub(crate) fn typed_spec(
     }
     let size = patch_size(&d)?.ok_or_else(spec_error)?;
     Ok((d, size))
+}
+
+/// Most obstacles of a terrain node.
+pub const MAX_OBSTACLES: usize = 256;
+/// `tag_obstacles`: the tag of the container and of every obstacle.
+pub const TAG_OBSTACLES: i32 = 100;
+
+/// `ChVehicleCosimTerrainNodeChrono::RigidObstacle`: a free body with a
+/// triangle mesh for its shape.
+#[derive(Clone, Debug)]
+pub struct RigidObstacle {
+    /// The surface of the OBJ file, in the axes of the body.
+    pub mesh: TriangleMesh,
+    /// Density in kg/m³.
+    pub density: f64,
+    /// Initial position (m) and orientation (unit quaternion).
+    pub position: Vec3,
+    pub rotation: Quat,
+    /// Center and dimensions (m) of the box in body axes that bounds the
+    /// mesh: the active domain of the obstacle on SCM terrain.
+    pub box_center: Vec3,
+    pub box_dimensions: Vec3,
+    pub material: ContactMaterial,
+}
+
+impl RigidObstacle {
+    /// The body that `Construct` makes, of family 2, with the mesh swept by
+    /// `radius`. As in the C++, the mass and the inertia are those of the
+    /// solid inside the mesh, while the center of mass is the origin of the
+    /// mesh, wherever the center of the solid is. The body axes are the
+    /// principal axes of the inertia. An error for a mesh that encloses no
+    /// positive volume and for values out of range.
+    pub(super) fn body(&self, radius: f64) -> Result<Body, CosimError> {
+        let bad = || CosimError::Invalid("terrain obstacle");
+        let mass = self.mesh.mass_properties_unchecked(true, 1.);
+        let mut solid = mass.ok_or_else(bad)?;
+        if !(self.density.is_finite() && self.density > 0.)
+            || !self.rotation.is_finite()
+            || (self.rotation.norm() - 1.).abs() > 1e-10
+            || !self.box_center.is_finite()
+            || !self.box_dimensions.is_finite()
+            || !Vec3::ZERO.all_le(self.box_dimensions)
+        {
+            return Err(bad());
+        }
+        // Products of inertia at the level of roundoff do not turn the axes.
+        let t = &mut solid.inertia;
+        let small = 1e-12 * (t[0][0] + t[1][1] + t[2][2]);
+        for (i, row) in t.iter_mut().enumerate() {
+            for (j, x) in row.iter_mut().enumerate() {
+                *x = if i != j && x.abs() <= small {
+                    0.
+                } else {
+                    *x * self.density
+                };
+            }
+        }
+        let mut body = MassProperties {
+            mass: solid.mass * self.density,
+            com: Vec3::ZERO,
+            inertia: *t,
+        }
+        .principal_body()
+        .ok_or_else(bad)?;
+        body.reference_to_com = Frame::new(Vec3::ZERO, body.orientation.conjugate());
+        body.orientation = self.rotation * body.orientation;
+        body.position = self.position;
+        body.mesh = Some(CollisionMesh::new(self.mesh.clone()).ok_or_else(bad)?);
+        body.mesh_sweep_radius = radius;
+        super::rigid_terrain::tire_surface(&mut body, &self.material);
+        body.family = 2;
+        body.set_tag(TAG_OBSTACLES);
+        body.set_name("obstacle");
+        body.validate().map_err(|_| bad())?;
+        Ok(body)
+    }
+
+    /// Pose of the mesh axes and velocities of obstacle body `id`.
+    pub(super) fn state(sys: &System, id: usize) -> Option<BodyState> {
+        let b = sys.bodies().get(id)?;
+        let frame = b.collision_frame();
+        Some(BodyState {
+            pos: frame.position,
+            rot: frame.rotation,
+            lin_vel: b.velocity,
+            ang_vel: b.angular_velocity,
+        })
+    }
+
+    /// Write the pose of the obstacle and its velocities (world axes) into
+    /// body `id`; false, with the body unchanged, for a state that is not
+    /// [BodyState::valid].
+    pub(super) fn set_state(sys: &mut System, id: usize, s: &BodyState) -> bool {
+        let Some(b) = sys.body_mut(id).filter(|_| s.valid()) else {
+            return false;
+        };
+        b.position = s.pos;
+        b.orientation = s.rot * b.reference_to_com.rotation.conjugate();
+        b.velocity = s.lin_vel;
+        b.angular_velocity = s.ang_vel;
+        true
+    }
 }
 
 #[cfg(test)]

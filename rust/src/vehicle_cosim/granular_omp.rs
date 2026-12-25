@@ -275,6 +275,11 @@ impl GranularOmpTerrain {
         ok
     }
 
+    /// `GetType` of the Chrono terrain nodes.
+    pub fn terrain_type(&self) -> ChronoTerrainType {
+        ChronoTerrainType::GranularOmp
+    }
+
     /// `SetInputFromCheckpoint`: the text of a file that
     /// [Self::write_checkpoint] wrote, read at construction. False,
     /// unchanged, for a text above [MAX_CHECKPOINT_BYTES].

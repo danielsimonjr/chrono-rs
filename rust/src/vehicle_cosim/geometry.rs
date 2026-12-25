@@ -5,8 +5,10 @@
 
 use super::message::{Count, Datatype, Message, Want};
 use super::{CosimError, Rank};
+use crate::geometry::Aabb;
 use crate::math::{Quat, Vec3};
 use crate::mbs_yaml::utils::{BoxShape, ContactMaterial, CylinderShape, SphereShape};
+use crate::utils::body_geometry::BodyGeometry;
 
 /// `ChBodyGeometry::TrimeshShape` with its connected triangle mesh in memory.
 /// Indices are zero-based. The shape sits at the body origin with unit scale.
@@ -40,6 +42,22 @@ fn count(n: usize) -> Result<i32, CosimError> {
 }
 
 impl CosimGeometry {
+    /// `ChBodyGeometry::CalculateAABB`: the box of the shapes in the axes of
+    /// the object. `None` without a shape that is sent.
+    pub fn bounds(&self) -> Option<Aabb> {
+        let shapes = BodyGeometry {
+            coll_boxes: self.boxes.clone(),
+            coll_spheres: self.spheres.clone(),
+            coll_cylinders: self.cylinders.clone(),
+            ..BodyGeometry::default()
+        };
+        let mut b = shapes.calculate_aabb(false);
+        for &v in self.meshes.iter().flat_map(|m| &m.vertices) {
+            b.include(v);
+        }
+        (b.min.is_finite() && b.max.is_finite()).then_some(b)
+    }
+
     /// `SendGeometry(geom, dest)` at tag 0. Chrono sends the mesh arrays to
     /// `TERRAIN_NODE_RANK` rather than to `dest`; every caller passes the
     /// terrain rank, so the two agree.

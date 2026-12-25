@@ -40,7 +40,10 @@ pub mod tracked_vehicle;
 pub mod wheeled_vehicle;
 
 pub use base_node::{progress_bar, NodeFolders, RenderClock, TerrainGroup};
-pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
+pub use chrono_terrain::{
+    spec_size, spec_type, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES, MAX_SPEC_BYTES,
+    TAG_OBSTACLES,
+};
 pub use dbp::{
     dbp_output_line, imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind,
     ImposedSlipActuation, RampFunction, RampToConstant,
@@ -157,6 +160,16 @@ pub struct BodyState {
     pub ang_vel: Vec3,
 }
 
+impl BodyState {
+    /// Finite values and a unit quaternion (within 1e-6).
+    pub fn valid(&self) -> bool {
+        let finite = [self.pos, self.lin_vel, self.ang_vel];
+        finite.iter().all(|v| v.is_finite())
+            && self.rot.is_finite()
+            && (self.rot.norm() - 1.).abs() <= 1e-6
+    }
+}
+
 impl Default for BodyState {
     fn default() -> Self {
         Self {
@@ -218,6 +231,14 @@ impl TerrainForce {
 pub struct MeshState {
     pub vpos: Vec<Vec3>,
     pub vvel: Vec<Vec3>,
+}
+
+impl MeshState {
+    /// Finite positions and velocities of `n` vertices.
+    pub fn valid(&self, n: usize) -> bool {
+        let finite = |a: &[Vec3]| a.len() == n && a.iter().all(|v| v.is_finite());
+        finite(&self.vpos) && finite(&self.vvel)
+    }
 }
 
 /// `MeshContact`: forces on the vertices in contact.
