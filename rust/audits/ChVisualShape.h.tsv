@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShape	32	rust/src/assets.rs VisualModel	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh shapes with one shared material and a visibility flag. Primitives are in rust/src/render/model.rs Shape.
-enum class Type	35	rust/src/render/model.rs Shape	createRenderScene.shape	rust/tests/assets_shapes.rs + rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Getters and bounding box of the variant against the compiled shape (assets-shapes). Primitive variants only. All values declared on one line.
+enum class Type	35	rust/src/render/model.rs SHAPE_TYPES	createVisualShape f.typeAsString	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — The names of all 17 types in the order of the enum against the compiled GetTypeAsString. All values declared on one line.
 virtual ~ChVisualShape()	37	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetType	40	rust/src/render/model.rs Shape	createRenderScene.shape	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Match on the variant.
 SetVisible	43	rust/src/assets.rs VisualModel::set_visible	createVisualModel.setVisible	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Applies to all instances of the mesh.
