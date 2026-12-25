@@ -1,4 +1,4 @@
-READY: 48a0a3a0d
+IN PROGRESS: ChLinkLockRevolute multipliers and the merge of the new main
 
 # Report: physics-links2
 
