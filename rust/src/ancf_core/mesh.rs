@@ -539,7 +539,7 @@ pub struct Mesh<E: Element> {
     body_loads: Vec<loads::BodyLoad>,
     face_pressures: Vec<loads::FacePressure>,
     /// Calls of the internal forces and of the matrices of the elements by the implicit steps.
-    calls: [usize; 2],
+    calls: state::Calls,
     /// The faces of each `ChMeshSurface`.
     surfaces: Vec<Vec<MeshFace>>,
 }
@@ -615,7 +615,7 @@ impl<E: Element> Mesh<E> {
             contact: None,
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
-            calls: [0; 2],
+            calls: state::Calls::default(),
             surfaces: Vec::new(),
         })
     }
@@ -1662,6 +1662,7 @@ impl<E: Element> Mesh<E> {
     /// Generalised forces on all free coordinates: applied node forces and torques, gravity on the node masses, the
     /// gyroscopic torques, element internal forces and element gravity. Caches the element states.
     fn forces(&mut self, offsets: &[Option<usize>], size: usize) -> Result<Vec<f64>, Error> {
+        self.calls.count_forces();
         let mut f = vec![0.; size];
         let gravity = self.gravity;
         for (node, offset) in self.nodes.iter().zip(offsets) {
@@ -1945,6 +1946,7 @@ impl<E: Element + Clone> Mesh<E> {
     pub fn residual_forces(&self) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
         let mut f = self.clone().forces(&offsets, size)?;
+        self.calls.count_forces();
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(&offsets, &evaluations, &mut f);
         let faces = self.face_pressure_terms()?;
@@ -1991,6 +1993,7 @@ impl<E: Element> Mesh<E> {
         self.add_face_pressures(offsets, &faces, [1., 0., 0.], Some(&mut f), None);
         let mut k = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [1., 0., 0.], &mut k)?;
+        self.calls.count_matrices();
         self.add_load_jacobians(offsets, &evaluations, [1., 0., 0.], &mut k);
         self.add_face_pressures(offsets, &faces, [1., 0., 0.], None, Some(&mut k));
         let mut rhs = f;
@@ -2108,7 +2111,7 @@ impl<E: Element> Mesh<E> {
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
             (c / dt).clamp(-recovery, recovery)
         });
-        self.calls = self.calls.map(|n| n.saturating_add(1));
+        self.calls.count_matrices();
         Ok(ImplicitSystem {
             h,
             rhs,

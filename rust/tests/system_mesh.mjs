@@ -284,3 +284,29 @@ for (const scene of [0, 1, 2]) {
     assert.ok(await run(...LARGEST));
     assert.ok(!await run(...REFUSED));
 }
+
+// The state functions reach a mesh of the system: a tetrahedron beside a body, with the calls that use other calls.
+{
+    const w = await world();
+    w.addBody({ mass: 1, inertia: [0.1, 0.1, 0.1] });
+    const mesh = w.addMesh(m => {
+        for (const x of [[0, 0, 3], [0.5, 0, 3], [0, 0.5, 3], [0, 0, 3.5]]) m.addNode("xyz", { x, v: [0, 0, 0] });
+        m.addTetra([0, 1, 2, 3], { density: 1000, young: 2e6, poisson: 0.3, alpha: 0, beta: 0.001 });
+    });
+    const m = w.mesh(mesh);
+    const { x, v } = m.state();
+    assert.equal(x.length, 12);
+    const moved = m.incrementState(x, v.map(() => 0.25));
+    assert.deepEqual(Array.from(m.stateIncrement(moved, x)), Array(12).fill(0.25));
+    m.setState({ x: moved, v });
+    assert.deepEqual(m.state().x, moved);
+    assert.ok(Math.abs(m.massProperties().mass - 125 / 6) < 1e-12);
+    assert.deepEqual(m.meshSurface(m.addMeshSurface({ nodes: [0, 1, 2] })), [{ kind: "tetrahedron", element: 0, face: 3 }]);
+    assert.equal(m.meshSurfaces().length, 1);
+    assert.deepEqual(m.contactSurfaces(), []);
+    const slots = m.addAccumulators();
+    m.accumulate(0, slots[0], [0, 0, 5]);
+    assert.equal(m.appliedForces()[2], 5);
+    w.step(1e-3);
+    assert.equal(m.counts().matrixCalls, 1);
+}

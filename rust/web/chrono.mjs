@@ -19984,6 +19984,8 @@ function mixedMeshMethods(wasm) {
             write([...to, ...x]);
             return read(wasm.fea_step_vector(8, 0));
         },
+        // The gravity (m/s²) of the mesh; zero is SetAutomaticGravity(false).
+        setGravity(gravity) { check(wasm.fea_step_set_gravity(...triple(gravity))); },
         // AddMeshSurface: a ChMeshSurface of `faces` ({ kind: "tetrahedron" | "hexahedron" | "shell", element, face }) and
         // of the faces that AddFacesFromNodeSet finds for `nodes`. Returns its index.
         addMeshSurface({ faces = [], nodes = null }) {

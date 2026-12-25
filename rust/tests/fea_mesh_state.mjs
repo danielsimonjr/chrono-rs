@@ -57,6 +57,11 @@ const w = v.map((_, i) => Math.sin(1 + i));
 const a = v.map((_, i) => 3 * Math.cos(i));
 assert.deepEqual(mesh.accelerations(), v.map(() => 0));
 check(16, mesh.residual());
+mesh.setGravity([0, 0, 0]);
+check(17, mesh.residual());
+assert.throws(() => mesh.setGravity([0, NaN, 0]));
+check(17, mesh.residual());
+mesh.setGravity([0, 0, -9.81]);
 check(18, mesh.appliedForces(2));
 check(19, mesh.massProduct(w, 0.7));
 const { mass, error } = mesh.lumpedMass();
@@ -133,6 +138,37 @@ console.log(`fea-mixed-state.csv: ${samples} samples, largest relative error ${l
     mesh.step(1e-3);
     const { forceCalls, matrixCalls } = mesh.counts();
     check(24, [forceCalls, matrixCalls]);
+    // Record 23: three force queries; its two matrix loads without a step are not ported.
+    mesh.resetCallCounts();
+    for (let i = 0; i < 3; i++) mesh.residual();
+    assert.equal(mesh.counts().forceCalls, records.get(23)[0]);
+}
+
+// The largest accepted mesh, a strip of 1024 shells with 72 x 72 mass matrices, and one element more.
+{
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, 0] });
+    const node = (x, y) => mesh.addNode("xyzDD", { x: [x, y, 0, 0, 0, 1, 0, 0, 0], v: Array(9).fill(0) });
+    const layers = [{ thickness: 0.02, angle: 0, density: 500, young: 5e7, poisson: 0.3 }];
+    let left = [node(0, 0), node(0, 0.1), node(0, 0.05)];
+    const add = i => {
+        const x = 0.1 * i;
+        const right = [node(x + 0.1, 0), node(x + 0.1, 0.1), node(x + 0.1, 0.05)];
+        const middle = [node(x + 0.05, 0), node(x + 0.05, 0.1)];
+        const nodes = [left[0], right[0], right[1], left[1], middle[0], right[2], middle[1], left[2]];
+        left = right;
+        return mesh.addShell3833(nodes, { alpha: 0.01, layers });
+    };
+    for (let i = 0; i < 1024; i++) add(i);
+    const built = mesh.memoryBytes();
+    const { mass, center } = mesh.massProperties();
+    // 0.1 x 0.1 x 0.02 m of 500 kg/m³ each.
+    assert.ok(Math.abs(mass - 102.4) < 1e-9 && Math.abs(center[0] - 51.2) < 1e-9, `${mass} ${center}`);
+    const lumped = mesh.lumpedMass().mass, ones = lumped.map(() => 1);
+    assert.equal(mesh.massProduct(ones).length, lumped.length);
+    assert.throws(() => add(1024));
+    const bytes = mesh.memoryBytes();
+    console.log(`1024 shells: ${built} bytes, ${bytes} bytes after the mass functions`);
+    assert.ok(bytes < 96 * 2 ** 20);
 }
 
 // Every element has mass without the compiled quirks. A cleared mesh gives its budget back: 1100 shells of one layer, above

@@ -195,9 +195,17 @@ fn steps_count_their_evaluations_as_chrono() {
     let expected = record(24.);
     let (forces, matrices) = mesh.call_counts();
     assert_eq!([forces as f64, matrices as f64], expected[..]);
+    // Record 23: three force queries. The two matrix loads of the record are calls without a step, which the port lacks.
+    mesh.reset_call_counts();
+    for _ in 0..3 {
+        mesh.residual_forces().unwrap();
+    }
+    assert_eq!(mesh.call_counts(), (record(23.)[0] as usize, 0));
+    mesh.mass_properties().unwrap();
+    assert_eq!(mesh.call_counts(), (3, 0));
     // A refused step does not count.
     assert!(mesh.step_chrono_implicit(f64::NAN).is_err());
-    assert_eq!(mesh.call_counts(), (forces, matrices));
+    assert_eq!(mesh.call_counts(), (3, 0));
 }
 
 /// ClearElements keeps the nodes; ClearNodes leaves an empty mesh, which can be built again.

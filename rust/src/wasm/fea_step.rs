@@ -1111,6 +1111,13 @@ pub extern "C" fn fea_step_scatter(kind: u32) -> bool {
     .is_ok()
 }
 
+/// The gravity (m/s²) on the elements and the node masses; zero is `SetAutomaticGravity(false)`. A mesh of a system takes
+/// the gravity of the system at each step.
+#[no_mangle]
+pub extern "C" fn fea_step_set_gravity(x: f64, y: f64, z: f64) -> bool {
+    with_target(|mesh| mesh.set_gravity([x, y, z])).is_ok()
+}
+
 /// Add one force accumulator to each node and return the number of published indices, one for each node with -1 for
 /// `NO_ACCUMULATOR`; 0 for a refusal.
 #[no_mangle]

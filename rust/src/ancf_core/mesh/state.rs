@@ -2,11 +2,39 @@
 //! increments between two states, the applied loads, the products with the mass matrix and the mass properties.
 //! Every vector holds the free nodes in order: position coordinates (a quaternion for a rotation node) or velocity
 //! coordinates (the angular velocity in the axes of the node).
-use super::{advance_rotation, unit_quaternion, Element, Error, Mesh, MeshNode};
+use super::{advance_rotation, mul, unit_quaternion, Element, Error, Mesh, MeshNode};
 use crate::{
     math::{Quat, Vec3},
     rotation_spline::rot_vec,
 };
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+/// The calls of the internal forces and of the matrices of all elements. The force query of a shared mesh counts too, so
+/// the counts are atomic.
+#[derive(Debug, Default)]
+pub(super) struct Calls([AtomicUsize; 2]);
+
+impl Clone for Calls {
+    fn clone(&self) -> Self {
+        let (forces, matrices) = self.get();
+        Self([forces.into(), matrices.into()])
+    }
+}
+
+impl Calls {
+    fn get(&self) -> (usize, usize) {
+        let [forces, matrices] = &self.0;
+        (forces.load(Relaxed), matrices.load(Relaxed))
+    }
+
+    pub(super) fn count_forces(&self) {
+        self.0[0].fetch_add(1, Relaxed);
+    }
+
+    pub(super) fn count_matrices(&self) {
+        self.0[1].fetch_add(1, Relaxed);
+    }
+}
 
 /// `ChMassProperties` of a mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,14 +64,15 @@ impl<E: Element> Mesh<E> {
     }
 
     /// The numbers of evaluations of the internal forces and of the matrices of all elements since the last reset
-    /// (`GetNumCallsInternalForces`, `GetNumCallsJacobianLoad`): one of each for an implicit step.
+    /// (`GetNumCallsInternalForces`, `GetNumCallsJacobianLoad`): one of each for an implicit or a linear static step, and
+    /// one of the forces for [`Mesh::residual_forces`]. A step that fails does not count.
     pub fn call_counts(&self) -> (usize, usize) {
-        (self.calls[0], self.calls[1])
+        self.calls.get()
     }
 
     /// Set the counts of [`Mesh::call_counts`] to zero (`ResetCounters`).
     pub fn reset_call_counts(&mut self) {
-        self.calls = [0; 2];
+        self.calls = Calls::default();
     }
 
     /// The number of contact surfaces, which are node clouds (`GetNumContactSurfaces`).
@@ -209,38 +238,57 @@ impl<E: Element> Mesh<E> {
 }
 
 impl<E: Element + Clone> Mesh<E> {
+    /// Call `f` with each element, its nodes, the length of its rows and its mass matrix, one element at a time.
+    fn each_mass(&self, mut f: impl FnMut(&E, &[usize], usize, &[f64])) -> Result<(), Error> {
+        for (ids, element) in &self.elements {
+            // The mass matrix of some elements needs an evaluated state.
+            let (x, v) = self.element_state(ids);
+            let mut element = element.clone();
+            element.internal_forces(&x, &v)?;
+            let m = element.krm(0., 0., 1.)?;
+            if m.len() != v.len() * v.len() {
+                return Err(Error::NumericalFailure);
+            }
+            f(&element, ids, v.len(), &m);
+        }
+        Ok(())
+    }
+
     /// `c M w` for a vector `w` in velocity coordinates of the free nodes (`IntLoadResidual_Mv`).
     pub fn mass_product(&self, w: &[f64], c: f64) -> Result<Vec<f64>, Error> {
         if !self.velocities_valid(w) || !c.is_finite() {
             return Err(Error::InvalidInput);
         }
         let (offsets, size) = self.offsets();
-        if size == 0 {
-            return Ok(Vec::new());
-        }
-        // The mass matrix of some elements needs an evaluated state.
-        let mut current = self.clone();
-        current.forces(&offsets, size)?;
-        let mut mass = current.system(&offsets, size, &[], true)?;
-        current.assemble(&offsets, [0., 0., 1.], &mut mass)?;
-        Ok(mass.product(w).into_iter().map(|m| c * m).collect())
-    }
-
-    /// The mass matrix of each element, with the length of its rows.
-    fn element_masses(&self) -> Result<Vec<(usize, Vec<f64>)>, Error> {
-        let (offsets, size) = self.offsets();
-        let mut current = self.clone();
-        current.forces(&offsets, size)?;
-        let mass = |(ids, e): &(Vec<usize>, E)| {
-            let n = ids.iter().map(|&id| self.nodes[id].v.len()).sum::<usize>();
-            let m = e.krm(0., 0., 1.)?;
-            if m.len() == n * n {
-                Ok((n, m))
-            } else {
-                Err(Error::NumericalFailure)
+        let mut result = vec![0.; size];
+        for (n, offset) in self.nodes.iter().zip(&offsets) {
+            let Some(o) = *offset else { continue };
+            for i in o..o + 3 {
+                result[i] += c * n.mass * w[i];
             }
-        };
-        current.elements.iter().map(mass).collect()
+            if n.rotates {
+                let spin = mul(&n.inertia, Vec3::new(w[o + 3], w[o + 4], w[o + 5]));
+                for (i, l) in [spin.x, spin.y, spin.z].into_iter().enumerate() {
+                    result[o + 3 + i] += c * l;
+                }
+            }
+        }
+        self.each_mass(|_, ids, n, m| {
+            // The unknown of each row; a fixed node has none and no speed.
+            let unknown = |id: &usize| {
+                let len = self.nodes[*id].v.len();
+                let first = offsets[*id];
+                (0..len).map(move |j| first.map(|o| o + j))
+            };
+            let unknowns: Vec<Option<usize>> = ids.iter().flat_map(unknown).collect();
+            for (row, u) in m.chunks_exact(n).zip(&unknowns) {
+                let Some(u) = *u else { continue };
+                let terms = row.iter().zip(&unknowns);
+                let sum: f64 = terms.map(|(m, j)| j.map_or(0., |j| m * w[j])).sum();
+                result[u] += c * sum;
+            }
+        })?;
+        Ok(result)
     }
 
     /// `c` times the diagonal of the mass matrix, and the sum of its other entries as the error of lumping
@@ -266,7 +314,7 @@ impl<E: Element + Clone> Mesh<E> {
                 error += n.inertia[0][1] + n.inertia[0][2] + n.inertia[1][2];
             }
         }
-        for ((ids, _), (n, m)) in self.elements.iter().zip(self.element_masses()?) {
+        self.each_mass(|_, ids, n, m| {
             let diagonal = (0..n).map(|i| m[i * n + i]);
             let own = m.iter().sum::<f64>() - diagonal.sum::<f64>();
             error = if self.compiled_quirks {
@@ -284,7 +332,7 @@ impl<E: Element + Clone> Mesh<E> {
                 }
                 local += len;
             }
-        }
+        })?;
         Ok((result, error))
     }
 
@@ -294,9 +342,9 @@ impl<E: Element + Clone> Mesh<E> {
     /// (`ChElementBase.h:80`; [`Mesh::set_compiled_quirks`] and [`Element::reports_nodal_mass`]).
     pub fn mass_properties(&self) -> Result<MeshMassProperties, Error> {
         let mut masses: Vec<f64> = self.nodes.iter().map(|n| n.mass).collect();
-        for ((ids, element), (n, m)) in self.elements.iter().zip(self.element_masses()?) {
+        self.each_mass(|element, ids, n, m| {
             if self.compiled_quirks && !element.reports_nodal_mass() {
-                continue;
+                return;
             }
             // The nodes that translate with the element, with their first rows.
             let mut starts = Vec::with_capacity(ids.len());
@@ -311,7 +359,7 @@ impl<E: Element + Clone> Mesh<E> {
                 let entries = starts.iter().map(|&(_, column)| m[row * n + column]);
                 masses[id] += entries.sum::<f64>();
             }
-        }
+        })?;
         let mass: f64 = masses.iter().sum();
         let mut center = Vec3::ZERO;
         let mut inertia = [[0.; 3]; 3];
