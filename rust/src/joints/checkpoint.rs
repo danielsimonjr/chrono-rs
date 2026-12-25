@@ -1,7 +1,7 @@
 //! Stable tags independent of the compiler's enum layout.
 use super::{
-    pair, sequence_code, sequence_from_code, Joint, LineSegment, MarkerLink, MarkerRule, Mode,
-    MotionImposedLink, Rotation,
+    pair, sequence_code, sequence_from_code, universal_markers, Joint, LineSegment, MarkerLink,
+    MarkerRule, Mode, MotionImposedLink, Rotation,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -97,6 +97,11 @@ impl Joint {
                     }
                     Rotation::LockSpherical { marker_b } => {
                         w.u8(6)?;
+                        w.quat(marker_b)
+                    }
+                    Rotation::UniversalMarkers { marker_a, marker_b } => {
+                        w.u8(7)?;
+                        w.quat(marker_a)?;
                         w.quat(marker_b)
                     }
                 }
@@ -433,6 +438,13 @@ impl Joint {
                     6 => Rotation::LockSpherical {
                         marker_b: relative_rotation(r)?,
                     },
+                    7 => {
+                        let mut marker = || r.quat().filter(|q| universal_markers::valid(*q));
+                        Rotation::UniversalMarkers {
+                            marker_a: marker()?,
+                            marker_b: marker()?,
+                        }
+                    }
                     _ => return None,
                 };
                 Self::Anchored {
@@ -883,6 +895,31 @@ mod tests {
             restore(screw(Vec3::X, Quat::new(2., 0., 0., 0.), -1.), &b),
             None
         );
+    }
+
+    #[test]
+    fn markers_of_a_compiled_universal_joint_stay_near_unit_length() {
+        let bodies = bodies();
+        for (w, read) in [
+            (1. - 1.2e-4, true),
+            (0.951, true),
+            (1.049, true),
+            (0.949, false),
+            (1.051, false),
+            (f64::NAN, false),
+        ] {
+            let (near, unit) = (Quat::new(w, 0., 0., 0.), Quat::IDENTITY);
+            for (marker_a, marker_b) in [(near, unit), (unit, near)] {
+                let joint = Joint::Anchored {
+                    a: 0,
+                    b: 1,
+                    local_a: Vec3::ZERO,
+                    local_b: Vec3::X,
+                    rotation: Rotation::UniversalMarkers { marker_a, marker_b },
+                };
+                assert_eq!(restore(joint, &bodies), read.then_some(joint), "{w}");
+            }
+        }
     }
 
     #[test]

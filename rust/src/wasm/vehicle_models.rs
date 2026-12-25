@@ -224,6 +224,40 @@ pub extern "C" fn vehicle_model_plot(compiled_quirks: bool) -> i32 {
     output(plot.map(|(file, text)| format!("{file}\0{text}")))
 }
 
+/// [crate::vehicle_models::feda::suspension_json]: replaces INPUT with the description of the front or `rear` double
+/// wishbone of the FEDA for a ride height and a damper mode and returns its length in bytes, or -1 for another damper
+/// mode than 2 and 3.
+#[no_mangle]
+pub extern "C" fn vehicle_model_feda_suspension_json(
+    rear: bool,
+    ride_height: i32,
+    damper_mode: i32,
+) -> i32 {
+    use crate::vehicle_models::feda::{suspension_json, Axle};
+    let axle = if rear { Axle::Rear } else { Axle::Front };
+    output(suspension_json(axle, ride_height, damper_mode))
+}
+
+/// [crate::vehicle_models::plots::characteristic_plots] of the class named in the NUL-separated INPUT, before the
+/// directory and the part name. Replaces INPUT with the path, NUL and the script and returns the length in bytes, or -1
+/// for another class or invalid input.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
+    let input = INPUT.with_borrow(|bytes| {
+        // A class name, a directory and a part name of at most 1024 bytes each, and two separators.
+        (bytes.len() <= 3 * 1024 + 2).then(|| std::str::from_utf8(bytes).map(str::to_owned).ok())?
+    });
+    let plot = input.and_then(|input| {
+        let mut fields = input.split('\0');
+        let (class, directory, part) = (fields.next()?, fields.next()?, fields.next()?);
+        if fields.next().is_some() {
+            return None;
+        }
+        crate::vehicle_models::plots::characteristic_plots(class, directory, part, compiled_quirks)
+    });
+    output(plot.map(|p| format!("{}\0{}", p.path, p.script)))
+}
+
 /// [crate::vehicle_models::wrapper::VehicleModel]: build the wrapper named
 /// in the NUL-separated INPUT with its options and `Initialize` it in the
 /// shared world as the vehicle of the `wheeled_sync_*` calls. INPUT: the

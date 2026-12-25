@@ -135,7 +135,7 @@ for (let i = 0; i < cases.length; i++) {
         const v = second.violations.find(j => j.name === name), e = text.map(Number);
         const split = { Prismatic: 2, Universal: 3, Revolute: 3, "Chassis revolute": 3, "Central revolute": 3 }[name] ?? 1;
         const error = Math.max(Math.abs(v.position - norm(e.slice(0, split))), Math.abs(v.rotation - norm(e.slice(split))));
-        check("violations", error, name === "Actuator" ? 1e-7 : TOLERANCE, `case ${i} ${name}`);
+        check("violations", error, TOLERANCE, `case ${i} ${name}`);
         seen.violations++;
     }
 }
@@ -161,8 +161,13 @@ assert.deepEqual(seen, { shapes: 43, violations: 20 });
     assert.equal(k, rows.length);
 }
 {
-    const { system, ids } = await stand(0);
+    const { system, world, ids, report } = await stand(0);
     const json = cases[0][1];
+    // A steered rack that has not moved is its whole travel away from the target.
+    world.setSteering(ids.actuator, 0.5);
+    const { target } = world.steeringState(ids.actuator);
+    const { position: violation } = report().violations.find(v => v.name === "Actuator");
+    assert.ok(Math.abs(target) > 1e-3 && Math.abs(violation - Math.abs(target)) < 1e-14);
     assert.throws(() => system.subsystemReport("wheel", json, ids));
     assert.throws(() => system.subsystemReport("rack", "{}", ids));
     assert.throws(() => system.subsystemReport("rack", json, { ...ids, link: 99 }));

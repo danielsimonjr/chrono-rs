@@ -3,8 +3,13 @@
 //! the comparison, is 1e-11 relative to the larger of one and the expected value:
 //! the laws are closed-form, and one ulp of the pressure (1e5 Pa) is 1.5e-11.
 use chrono_rs::{
-    math::{Quat, Vec3},
-    robot::copter::{Copter, CopterError},
+    math::{Frame, Quat, Vec3},
+    mbd_matrix::Matrix33,
+    physics::{Body, Material},
+    robot::{
+        copter::{Copter, CopterError, CopterSpec},
+        shapes::ShapeForm,
+    },
 };
 
 const CSV: &str = include_str!("robot-copter.csv");
@@ -82,7 +87,7 @@ fn replays_assembly_and_laws() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    for (row, v) in rows.iter().enumerate() {
+    for (row, v) in rows.iter().enumerate().filter(|(_, v)| v[0] < 3.) {
         match v[0] as usize {
             0 => {
                 let b = &copter.bodies()[v[1] as usize];
@@ -139,7 +144,7 @@ fn replays_assembly_and_laws() {
     assert_eq!(counts, [7, 6, 240]);
     println!(
         "robot-copter: {} samples, largest error {worst:e}",
-        rows.len()
+        counts.iter().sum::<usize>()
     );
 }
 
@@ -248,6 +253,206 @@ fn default_drag_changes_the_momentum_by_its_value() {
     }
     assert!(largest > 0.5, "{largest}");
     assert!(worst < TOLERANCE, "{worst:e}");
+}
+
+fn rows(kind: f64) -> impl Iterator<Item = (usize, Vec<f64>)> {
+    CSV.lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .enumerate()
+        .filter(move |(_, v): &(usize, Vec<f64>)| v[0] == kind)
+}
+
+fn turn(q: Quat) -> Matrix33 {
+    Matrix33::from_quaternion(q).unwrap()
+}
+
+/// The rotations of the generator: about z, about x and about (1, 2, -2) / 3.
+fn turns() -> [Quat; 3] {
+    [
+        Quat::from_axis_angle(Vec3::Z, 0.7),
+        Quat::from_axis_angle(Vec3::X, -1.1),
+        Quat::from_axis_angle(Vec3::new(1., 2., -2.) / 3., 2.5),
+    ]
+}
+
+// The getters before and after the setters. The C++ keeps the ground density (Copter.h:95), the port stores it.
+#[test]
+fn replays_the_getters() {
+    for quirks in [false, true] {
+        getters(quirks);
+    }
+}
+
+fn getters(quirks: bool) {
+    let mut copter = Copter::little_hexy(Vec3::new(0.25, -0.5, 3.), Vec3::ZERO).unwrap();
+    copter.set_compiled_quirks(quirks);
+    let mut worst = 0f64;
+    let mut count = 0;
+    for (row, v) in rows(3.) {
+        let mut density = 1.225;
+        if v[1] == 1. {
+            assert!(copter.set_linear_drag(0.75, 0.375));
+            copter.set_ground_pressure(99000.);
+            copter.set_ground_air_density(1.1);
+            copter.set_init_altitude(250.);
+            copter.set_ground_temperature(281.);
+            density = if quirks { v[5] } else { 1.1 };
+        }
+        assert_eq!(v[5], 1.225, "the C++ ignores the argument");
+        assert_eq!(copter.ground_air_density(), density);
+        let actual = [
+            copter.linear_drag_coeff(),
+            copter.linear_drag_surface(),
+            copter.ground_air_pressure(),
+            copter.init_altitude(),
+            copter.ground_temperature(),
+        ];
+        let expected = [v[2], v[3], v[4], v[6], v[7]];
+        close("getters", row, &actual, &expected, TOLERANCE, &mut worst);
+        count += 1;
+    }
+    assert_eq!(count, 2);
+}
+
+// `RotateCopter` as compiled, three calls in turn.
+#[test]
+fn replays_the_compiled_rotation() {
+    let mut copter = Copter::little_hexy(Vec3::new(0.25, -0.5, 3.), Vec3::ZERO).unwrap();
+    copter.set_compiled_quirks(true);
+    let mut worst = 0f64;
+    let mut count = 0;
+    for (row, v) in rows(4.) {
+        if v[2] == 0. {
+            assert!(copter.rotate(turn(turns()[v[1] as usize])));
+        }
+        let b = &copter.bodies()[v[2] as usize];
+        let (p, q) = (b.position, same_sign(b.orientation, &v[6..10]));
+        close(
+            "rotated position",
+            row,
+            &[p.x, p.y, p.z],
+            &v[3..6],
+            TOLERANCE,
+            &mut worst,
+        );
+        close("rotated", row, &q, &v[6..10], TOLERANCE, &mut worst);
+        count += 1;
+    }
+    assert_eq!(count, 21);
+    println!("robot-copter rotate: {count} samples, largest error {worst:e}");
+}
+
+// The default rotation is rigid: every body frame relative to the chassis keeps its value, the chassis stays at its
+// position and turns by the matrix in world axes, and a step leaves the joints closed.
+#[test]
+fn rotation_is_rigid_about_the_chassis() {
+    let start = Vec3::new(0.25, -0.5, 3.);
+    let mut copter = Copter::little_hexy(start, Vec3::ZERO).unwrap();
+    let relative = |c: &Copter| -> Vec<Frame> {
+        let frame = |b: &Body| Frame::new(b.position, b.orientation);
+        let chassis = frame(&c.bodies()[0]);
+        c.bodies()
+            .iter()
+            .map(|b| chassis.inverse() * frame(b))
+            .collect()
+    };
+    let before = relative(&copter);
+    let mut orientation = Quat::IDENTITY;
+    for q in turns() {
+        assert!(copter.rotate(turn(q)));
+        orientation = q * orientation;
+        let chassis = &copter.bodies()[0];
+        assert_eq!(chassis.position, start);
+        let e = orientation.rotate(Vec3::new(1., 2., 3.))
+            - chassis.orientation.rotate(Vec3::new(1., 2., 3.));
+        assert!(e.norm() < 1e-14, "{e:?}");
+        for (a, b) in relative(&copter).iter().zip(&before) {
+            assert!((a.position - b.position).norm() < 1e-14);
+            assert!((a.rotation.rotate(Vec3::X) - b.rotation.rotate(Vec3::X)).norm() < 1e-14);
+            assert!((a.rotation.rotate(Vec3::Y) - b.rotation.rotate(Vec3::Y)).norm() < 1e-14);
+        }
+    }
+    copter.step(1. / 256.).unwrap();
+    assert!((copter.bodies()[0].position - start).norm() < 1e-13);
+    // A matrix that is not a rotation changes nothing.
+    let kept = copter.bodies()[0].orientation;
+    for bad in [
+        [[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]],
+        [[2., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        [[f64::NAN, 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    ] {
+        assert!(!copter.rotate(chrono_rs::mbd_matrix::Matrix(bad)));
+    }
+    assert_eq!(copter.bodies()[0].orientation, kept);
+}
+
+// The copter rests on a floor on its legs box: chassis center 0.46 m above the floor, and the normal impulses carry
+// the weight. The tolerance is the contact envelope and the 0.1 mm of a settled step.
+#[test]
+fn lands_on_its_collision_box() {
+    let weight = Vec3::new(0., 0., -9.81);
+    let material = Material {
+        friction: Some(0.6),
+        ..Default::default()
+    };
+    let mut copter = Copter::little_hexy(Vec3::new(1., 2., 0.47), weight).unwrap();
+    assert!(copter.add_floor(0., material));
+    assert!(!copter.add_floor(0., material), "one floor only");
+    assert_eq!(copter.bodies().len(), 7);
+    let mut falling = copter.clone();
+    assert!(copter.add_collision_shapes(material));
+    for c in [&mut copter, &mut falling] {
+        for _ in 0..128 {
+            c.step(1. / 256.).unwrap();
+        }
+    }
+    let rest = copter.bodies()[0].position.z;
+    assert!((rest - 0.46).abs() < 1e-3, "{rest}");
+    assert!(copter.bodies()[0].velocity.norm() < 1e-3);
+    // Without collision shapes the copter falls through the floor: g t^2 / 2 is 1.23 m.
+    assert!(falling.bodies()[0].position.z < -0.7);
+}
+
+#[test]
+fn shapes_reject_invalid_input() {
+    let bad = Frame::new(Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY);
+    let mut copter = hexy();
+    assert!(!copter.add_visualization_assets(bad, Frame::IDENTITY));
+    assert!(!copter.add_visualization_assets(Frame::IDENTITY, bad));
+    assert!(copter.visual_shapes().is_empty());
+    let sticky = Material {
+        friction: Some(-1.),
+        ..Default::default()
+    };
+    assert!(!copter.add_collision_shapes(sticky) && copter.collision_shapes().is_empty());
+    assert!(!copter.add_floor(f64::INFINITY, Material::default()));
+    assert!(!copter.add_floor(0., sticky));
+    assert!(copter.add_collision_shapes(Material::default()));
+    assert!(
+        !copter.add_collision_shapes(Material::default()),
+        "a second call"
+    );
+    assert_eq!(copter.collision_shapes().len(), 2);
+    // `Copter<nop>` without mesh files or collision shapes, as the C++ base class.
+    let plain = CopterSpec {
+        chassis_mesh: String::new(),
+        propeller_mesh: String::new(),
+        collision: Vec::new(),
+        ..CopterSpec::little_hexy()
+    };
+    let mut plain = Copter::new(plain, Vec3::ZERO, Vec3::ZERO).unwrap();
+    assert_eq!(
+        (
+            plain.chassis_mesh_filename(),
+            plain.propeller_mesh_filename()
+        ),
+        ("", "")
+    );
+    assert!(!plain.add_visualization_assets(Frame::IDENTITY, Frame::IDENTITY));
+    assert!(!plain.add_collision_shapes(Material::default()));
+    let mut wrong = CopterSpec::little_hexy();
+    wrong.collision[0].form = ShapeForm::Sphere(-1.);
+    assert!(Copter::new(wrong, Vec3::ZERO, Vec3::ZERO).is_err());
 }
 
 #[test]

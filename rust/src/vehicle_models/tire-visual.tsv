@@ -1,0 +1,29 @@
+generic	Generic_FialaTire	Visualization|Mesh Filename Left	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_FialaTire	Visualization|Mesh Filename Right	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_FialaTire	Visualization|Width	n	0.25
+generic	Generic_Pac02Tire	Visualization|Mesh Filename Left	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_Pac02Tire	Visualization|Mesh Filename Right	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_Pac89Tire	Visualization|Mesh Filename Left	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_Pac89Tire	Visualization|Mesh Filename Right	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_TMeasyTire	Visualization|Mesh Filename Left	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_TMeasyTire	Visualization|Mesh Filename Right	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_TMeasyTire	Characteristic Plots|Title	s	37x12.5x16.5
+generic	Generic_TMeasyTire	Characteristic Plots|File Name	s	/37x12.5x16.5_
+generic	Generic_TMsimpleTire	Visualization|Mesh Filename Left	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_TMsimpleTire	Visualization|Mesh Filename Right	s	generic/tire/generic_tire_coarse.obj
+generic	Generic_TMsimpleTire	Characteristic Plots|Title	s	37x12.5x16.5
+generic	Generic_TMsimpleTire	Characteristic Plots|File Name	s	/37x12.5x16.5_
+generic	Generic_TMsimpleTire	Characteristic Plots|File Name	S	37x12.5x16.5_
+feda	FEDA_Pac02Tire	Visualization|Mesh Filename Left	s	feda/meshes/feda_tire_fine.obj
+feda	FEDA_Pac02Tire	Visualization|Mesh Filename Right	s	feda/meshes/feda_tire_fine.obj
+feda	FEDA_TMeasyTire	Visualization|Mesh Filename Left	s	feda/meshes/feda_tire_fine.obj
+feda	FEDA_TMeasyTire	Visualization|Mesh Filename Right	s	feda/meshes/feda_tire_fine.obj
+feda	FEDA_TMeasyTire	Characteristic Plots|Title	s	365_65_R20_60psi
+feda	FEDA_TMeasyTire	Characteristic Plots|File Name	s	/365_65_R20_60psi
+feda	FEDA_TMeasyTire	Characteristic Plots|File Name	S	365_65_R20_60psi
+feda	FEDA_TMsimpleTire	Visualization|Mesh Filename Left	s	feda/meshes/feda_tire_fine.obj
+feda	FEDA_TMsimpleTire	Visualization|Mesh Filename Right	s	feda/meshes/feda_tire_fine.obj
+feda	FEDA_TMsimpleTire	Characteristic Plots|Title	s	365_65_R20_60psi
+feda	FEDA_TMsimpleTire	Characteristic Plots|File Name	s	/365_65_R20_60psi
+feda	FEDA_TMsimpleTire	Characteristic Plots|File Name	S	365_65_R20_60psi
+feda	FEDA_Wheel	Visualization|Mesh Filename	s	feda/meshes/feda_rim.obj

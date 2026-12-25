@@ -1,5 +1,6 @@
 //! Numerical serial robot kinematics following IndustrialKinematicsNdofNumerical.
 use crate::{
+    industrial_kinematics::{IkWarning, IndustrialKinematics},
     linear::{LinearError, SparseQr},
     math::{Frame, Quat, Vec3},
 };
@@ -33,6 +34,46 @@ impl Default for IkOptions {
 pub struct NumericalArm {
     base: Frame,
     links: Vec<Frame>,
+    verbose: bool,
+    compiled_quirks: bool,
+}
+
+/// Outcome of [`NumericalArm::inverse_or_seed`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct IkOutcome {
+    /// The solution, or the seed when no stage converged.
+    pub joints: Vec<f64>,
+    /// True for a solution.
+    pub converged: bool,
+    /// The warnings of the C++ in order, empty unless the arm is verbose.
+    pub warnings: Vec<IkWarning>,
+}
+
+/// `IndustrialKinematicsNdofNumerical()`: an identity base without joints.
+/// `setup_coords` fills it.
+impl Default for NumericalArm {
+    fn default() -> Self {
+        Self {
+            base: Frame::IDENTITY,
+            links: Vec::new(),
+            verbose: false,
+            compiled_quirks: false,
+        }
+    }
+}
+
+impl IndustrialKinematics for NumericalArm {
+    fn num_joints(&self) -> usize {
+        self.links.len()
+    }
+
+    fn verbose(&self) -> bool {
+        self.verbose
+    }
+
+    fn set_verbose(&mut self, verbose: bool) {
+        self.verbose = verbose;
+    }
 }
 
 fn checked(p: Frame) -> Result<Frame, LinearError> {
@@ -46,6 +87,19 @@ impl NumericalArm {
     /// The first frame is the base, the last is the tool. Each rotation
     /// acts about its parent frame's local Z before the fixed link transform.
     pub fn new(frames: &[Frame]) -> Result<Self, LinearError> {
+        let mut arm = Self::default();
+        arm.setup_coords(frames)?;
+        Ok(arm)
+    }
+
+    /// `SetupCoords`: the absolute home frames from the base to the tool, with
+    /// any number of joints. An error changes nothing.
+    ///
+    /// The C++ keeps the joint count of its constructor
+    /// (`IndustrialKinematicsNdofNumerical.cpp:48-53`): a default-constructed
+    /// object stays without joints. `set_compiled_quirks(true)` gives that, and
+    /// rejects fewer frames than the count needs, which the C++ reads past the end.
+    pub fn setup_coords(&mut self, frames: &[Frame]) -> Result<(), LinearError> {
         if !(2..=65).contains(&frames.len()) {
             return Err(InvalidInput);
         }
@@ -61,7 +115,21 @@ impl NumericalArm {
             links.push(checked(local)?);
             parent = next;
         }
-        Ok(Self { base, links })
+        if self.compiled_quirks {
+            if links.len() < self.links.len() {
+                return Err(InvalidInput);
+            }
+            links.truncate(self.links.len());
+        }
+        self.base = base;
+        self.links = links;
+        Ok(())
+    }
+
+    /// With `true`, `setup_coords` keeps the joint count and a solution that needs the last
+    /// allowed correction counts as a failure (`IndustrialKinematicsNdofNumerical.cpp:106`), as compiled.
+    pub fn set_compiled_quirks(&mut self, compiled: bool) {
+        self.compiled_quirks = compiled;
     }
 
     pub fn dof(&self) -> usize {
@@ -114,6 +182,10 @@ impl NumericalArm {
                 .fold(0_f64, |s, &v| crate::math::hypot(s, v))
                 <= options.tolerance
             {
+                // SolveNewtonRaphson reports the last allowed correction as a failure.
+                if self.compiled_quirks && step == options.max_iterations {
+                    break;
+                }
                 return Ok(());
             }
             if step == options.max_iterations {
@@ -150,6 +222,53 @@ impl NumericalArm {
         initial: &[f64],
         options: IkOptions,
     ) -> Result<Vec<f64>, LinearError> {
+        self.attempt(target, initial, options).0
+    }
+
+    /// `GetIK`: the solution of `inverse`, or the seed when it does not
+    /// converge, with the warnings that a verbose C++ object prints. An invalid
+    /// argument is an error.
+    pub fn inverse_or_seed(
+        &self,
+        target: Frame,
+        initial: &[f64],
+        options: IkOptions,
+    ) -> Result<IkOutcome, LinearError> {
+        let (result, mut warnings) = self.attempt(target, initial, options);
+        if !self.verbose {
+            warnings.clear();
+        }
+        let converged = result.is_ok();
+        let joints = match result {
+            Err(InvalidInput) => return Err(InvalidInput),
+            Err(_) => initial.to_vec(),
+            Ok(q) => q,
+        };
+        Ok(IkOutcome {
+            joints,
+            converged,
+            warnings,
+        })
+    }
+
+    fn attempt(
+        &self,
+        target: Frame,
+        initial: &[f64],
+        options: IkOptions,
+    ) -> (Result<Vec<f64>, LinearError>, Vec<IkWarning>) {
+        let mut warnings = Vec::new();
+        let result = self.stages(target, initial, options, &mut warnings);
+        (result, warnings)
+    }
+
+    fn stages(
+        &self,
+        target: Frame,
+        initial: &[f64],
+        options: IkOptions,
+        warnings: &mut Vec<IkWarning>,
+    ) -> Result<Vec<f64>, LinearError> {
         if !options.tolerance.is_finite()
             || options.tolerance <= 0.
             || options.max_iterations == 0
@@ -165,8 +284,14 @@ impl NumericalArm {
         let mut q = initial.to_vec();
         match self.solve(target, &mut q, options) {
             Ok(()) => return Ok(q),
-            Err(e) if options.substeps == 0 => return Err(e),
-            Err(_) => q.copy_from_slice(initial),
+            Err(e) if options.substeps == 0 => {
+                warnings.push(IkWarning::RevertToSeed);
+                return Err(e);
+            }
+            Err(_) => {
+                warnings.push(IkWarning::Fallback);
+                q.copy_from_slice(initial);
+            }
         }
         // Chrono interpolates the relative rotation vector without flipping
         // the target quaternion to the shorter arc.
@@ -188,7 +313,10 @@ impl NumericalArm {
                     start.rotation * Quat::from_axis_angle(axis, angle * t),
                 )
             };
-            self.solve(via, &mut q, options)?;
+            if let Err(e) = self.solve(via, &mut q, options) {
+                warnings.push(IkWarning::SubstepsFailed);
+                return Err(e);
+            }
         }
         Ok(q)
     }

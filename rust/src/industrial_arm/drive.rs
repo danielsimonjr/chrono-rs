@@ -4,6 +4,7 @@ use super::IndustrialArm;
 use crate::{
     dense::Cholesky,
     math::{Frame, Quat, Vec3},
+    robot::mate::mate_rows,
     rotation_spline::{from_rot_vec, rot_vec},
 };
 use std::f64::consts::TAU;
@@ -144,42 +145,22 @@ impl ArmDrive {
         for (i, &[child, parent]) in self.markers.iter().enumerate() {
             let a = self.links[i + 1];
             let b = self.links[i];
-            let first = a.pose * child;
-            let second = b.pose * parent;
-            let gap = first.position - second.position;
-            let q = second.rotation.conjugate() * first.rotation;
             if let Some(&command) = torques.get(i) {
-                let moment = second.rotation.rotate(Vec3::Z) * command;
-                loads[i + 1] += moment;
-                loads[i] -= moment;
+                let axis = (b.pose.rotation * parent.rotation).rotate(Vec3::Z);
+                loads[i + 1] += axis * command;
+                loads[i] -= axis * command;
             }
-            // ChLinkMateGeneric differentiates the gap in the moving parent
-            // frame. Hence the parent's moment arm includes the current gap.
-            let k = 6 * i;
-            let ra = a.pose.rotation.conjugate();
-            let rb = b.pose.rotation.conjugate();
-            let arm = parent.position + rb.rotate(gap);
-            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                let n = second.rotation.rotate(axis);
+            // Only the payload weld locks the rotation about Z.
+            let mask = [true, true, true, true, true, i == 6];
+            for mate in mate_rows([a.pose, b.pose], [child, parent], mask) {
+                let k = 6 * i;
                 let mut row = [0.; 48];
-                put(&mut row, k + 6, n);
-                put(&mut row, k + 9, child.position.cross(ra.rotate(n)));
-                put(&mut row, k, -n);
-                put(&mut row, k + 3, arm.cross(rb.rotate(-n)));
+                put(&mut row, k + 6, mate.first[0]);
+                put(&mut row, k + 9, mate.first[1]);
+                put(&mut row, k, mate.second[0]);
+                put(&mut row, k + 3, mate.second[1]);
                 rows.push(row);
-                rhs.push(gap.dot(n));
-            }
-            // Quaternion-vector residual. Only the payload weld locks Z.
-            let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-            for &axis in &axes[..if i == 6 { 3 } else { 2 }] {
-                let moment = second
-                    .rotation
-                    .rotate((axis * q.w + q.vector().cross(axis)) * 0.5);
-                let mut row = [0.; 48];
-                put(&mut row, k + 9, ra.rotate(moment));
-                put(&mut row, k + 3, rb.rotate(-moment));
-                rows.push(row);
-                rhs.push(q.vector().dot(axis));
+                rhs.push(mate.residual);
             }
         }
         (rows, rhs, loads)

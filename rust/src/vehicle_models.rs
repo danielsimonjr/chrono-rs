@@ -33,7 +33,10 @@
 //! Cherokee `EngineShafts`, `AutomaticTransmissionShafts`, `SolidAxle` front and
 //! `LeafspringAxle` rear and `Cherokee_Vehicle`; `gclass.tsv`: the G500
 //! `ToeBarRigidPanhardAxle` front and `RigidPanhardAxle` rear; `citybus.tsv`:
-//! `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` without trackbar), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
+//! `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` without trackbar), the Generic rigid, pinned, MacPherson, solid
+//! axle and PRIMAXX suspensions (`models-generic-suspension.sh`), the FEDA double wishbones
+//! (`models-feda-suspension.sh`, see [feda::suspension_json]), the meshes and plot names of the Generic and FEDA tires
+//! (`models-tire-visual.sh`, see [plots]), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
 //! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
 //! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
 //! of the tables (`models-vehicles.sh`; see [compiled_json]),
@@ -116,7 +119,7 @@ pub mod trucks;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 31] = [
+const TABLES: [&str; 35] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -148,6 +151,10 @@ const TABLES: [&str; 31] = [
     include_str!("vehicle_models/man-visual.tsv"),
     include_str!("vehicle_models/cars3-visual.tsv"),
     include_str!("vehicle_models/cars3-vehicles.tsv"),
+    include_str!("vehicle_models/generic-suspension.tsv"),
+    include_str!("vehicle_models/tire-visual.tsv"),
+    include_str!("vehicle_models/feda-suspension.tsv"),
+    include_str!("vehicle_models/two-axle.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -190,7 +197,10 @@ const TIR: [(&str, &str); 9] = [
     ),
 ];
 
+pub mod cars;
 pub mod feda;
+pub mod generic;
+pub mod plots;
 pub mod wrapper;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -369,6 +379,18 @@ pub fn json(class: &str) -> Option<String> {
 // set. Compiled rows (upper case kind) are not keys of their own; one without
 // a plain row of the same key makes the table invalid.
 fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) -> Option<String> {
+    render_adding(class, compiled, edit, "", &[])
+}
+
+// [render] with the keys `added` (path and JSON text) after the row of the key `after`. None when keys are given and
+// the class has no such row.
+fn render_adding(
+    class: &str,
+    compiled: bool,
+    edit: impl Fn(&Row) -> Option<String>,
+    after: &str,
+    added: &[(&str, String)],
+) -> Option<String> {
     let all: Vec<Row> = rows().filter(|r| r.class == class).collect();
     let (quirks, plain): (Vec<Row>, Vec<Row>) =
         all.into_iter().partition(|r| r.kind.is_ascii_uppercase());
@@ -378,7 +400,7 @@ fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) ->
     {
         return None;
     }
-    let rows: Vec<(Vec<&str>, String)> = plain
+    let mut rows: Vec<(Vec<&str>, String)> = plain
         .iter()
         .map(|r| {
             let quirk = quirks.iter().find(|q| compiled && q.path == r.path);
@@ -395,6 +417,13 @@ fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) ->
         .collect::<Option<_>>()?;
     if rows.is_empty() {
         return None;
+    }
+    if !added.is_empty() {
+        let at = plain.iter().position(|r| r.path == after)? + 1;
+        let keys = added
+            .iter()
+            .map(|(path, text)| (path.split('|').collect(), text.clone()));
+        rows.splice(at..at, keys);
     }
     object(&rows, 0)
 }
@@ -456,6 +485,12 @@ pub fn characteristic_plot(
         "/"
     };
     Some((format!("{dirname}{separator}{mark}{name}.gpl"), script))
+}
+
+// [input_files] with owned names, for a description whose parts are chosen.
+fn owned_files(class: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let files = input_files(class)?;
+    Some(files.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 /// The steering column of a Pitman arm with shafts (`hmmwv::HMMWV_PitmanArmShafts`,
@@ -568,7 +603,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 418);
+        assert_eq!(names.len(), 427);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

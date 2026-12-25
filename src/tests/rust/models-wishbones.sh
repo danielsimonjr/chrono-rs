@@ -76,7 +76,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <fstream>
 #include <iomanip>
 #include "models-doc.h"
-#include "models-tsda.h"
+#include "models-suspension.h"
 
 #include "chrono_vehicle/wheeled_vehicle/suspension/DoubleWishbone.h"
 #include "chrono_models/vehicle/bmw/BMW_E90_DoubleWishbone.h"
@@ -94,23 +94,6 @@ using namespace chrono;
 using namespace chrono::vehicle;
 using modeldoc::Doc;
 using W = ChDoubleWishbone;
-
-// A vehicle that only owns the system of the chassis.
-struct Bench : public ChVehicle {
-    Bench(ChSystem* system) : ChVehicle("bench", system) {}
-    std::string GetTemplateName() const override { return "Bench"; }
-    void InitializeInertiaProperties() override {}
-    void UpdateInertiaProperties() override {}
-};
-
-static void body(Doc& d, const std::string& p, double mass, const ChVector3d& com, const ChVector3d& moments,
-                 const ChVector3d& products, double radius) {
-    d.n(p + "|Mass", mass);
-    d.v3(p + "|COM", com);
-    d.v3(p + "|Moments of Inertia", moments);
-    d.v3(p + "|Products of Inertia", products);
-    d.n(p + "|Radius", radius);
-}
 
 // The six constructor arguments of HMMWV_ShockForce or Generic_ShockForce (the
 // same law), or none for another functor.
@@ -130,57 +113,23 @@ static std::vector<double> bump_shock(ChLinkTSDA::ForceFunctor* f) {
 // port: the description of the table, with the port keys of HMMWV_ShockForce;
 // otherwise the description that the C++ template can read.
 static Doc wishbone_doc(const std::string& vehicle, const std::string& name, W& x, bool port) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Suspension", "DoubleWishbone");
-    d.b("Vehicle-Frame Inertia", x.m_vehicle_frame_inertia);
-    d.n("Camber Angle (deg)", x.getCamberAngle() * CH_RAD_TO_DEG);
-    d.n("Toe Angle (deg)", x.getToeAngle() * CH_RAD_TO_DEG);
-    d.n("Spindle|Mass", x.getSpindleMass());
-    d.v3("Spindle|COM", x.getLocation(W::SPINDLE));
-    d.v3("Spindle|Inertia", x.getSpindleInertia());
-    d.n("Spindle|Radius", x.getSpindleRadius());
-    d.n("Spindle|Width", x.getSpindleWidth());
-    body(d, "Upright", x.getUprightMass(), x.getLocation(W::UPRIGHT), x.getUprightInertiaMoments(),
-         x.getUprightInertiaProducts(), x.getUprightRadius());
-    body(d, "Upper Control Arm", x.getUCAMass(), x.getLocation(W::UCA_CM), x.getUCAInertiaMoments(),
-         x.getUCAInertiaProducts(), x.getUCARadius());
-    d.v3("Upper Control Arm|Location Chassis Front", x.getLocation(W::UCA_F));
-    d.v3("Upper Control Arm|Location Chassis Back", x.getLocation(W::UCA_B));
-    d.v3("Upper Control Arm|Location Upright", x.getLocation(W::UCA_U));
-    body(d, "Lower Control Arm", x.getLCAMass(), x.getLocation(W::LCA_CM), x.getLCAInertiaMoments(),
-         x.getLCAInertiaProducts(), x.getLCARadius());
-    d.v3("Lower Control Arm|Location Chassis Front", x.getLocation(W::LCA_F));
-    d.v3("Lower Control Arm|Location Chassis Back", x.getLocation(W::LCA_B));
-    d.v3("Lower Control Arm|Location Upright", x.getLocation(W::LCA_U));
-    if (x.getUCABushingData() || x.getLCABushingData() || x.getTierodBushingData())
-        throw std::runtime_error("bushings are not exported");
-    if (x.UseTierodBodies()) {
-        d.n("Tierod|Mass", x.getTierodMass());
-        d.n("Tierod|Radius", x.getTierodRadius());
-        d.v3("Tierod|Inertia", x.getTierodInertia());
-    }
-    d.v3("Tierod|Location Chassis", x.getLocation(W::TIEROD_C));
-    d.v3("Tierod|Location Upright", x.getLocation(W::TIEROD_U));
-    d.v3("Spring|Location Chassis", x.getLocation(W::SPRING_C));
-    d.v3("Spring|Location Arm", x.getLocation(W::SPRING_A));
-    modeldoc::spring(d, "Spring", x.getSpringForceFunctor().get(), x.getSpringRestLength());
-    d.v3("Shock|Location Chassis", x.getLocation(W::SHOCK_C));
-    d.v3("Shock|Location Arm", x.getLocation(W::SHOCK_A));
-    auto shock = x.getShockForceFunctor();
-    const auto h = bump_shock(shock.get());
-    if (!h.empty() && port) {
-        d.n("Shock|Midstroke Compression Coefficient", h[0]);
-        d.n("Shock|Midstroke Rebound Coefficient", h[1]);
-        d.n("Shock|Bumpstop Compression Coefficient", h[2]);
-        d.n("Shock|Bumpstop Rebound Coefficient", h[3]);
-        d.n("Shock|Bumpstop Minimum Length", h[4]);
-        d.n("Shock|Bumpstop Maximum Length", h[5]);
-    } else if (!h.empty())
-        d.t("Shock|Damping Curve Data", {{-10, -10 * h[0]}, {0, 0}, {10, 10 * h[1]}});
-    else
-        modeldoc::damper(d, "Shock", shock.get(), port);
-    d.n("Axle|Inertia", x.getAxleInertia());
-    return d;
+    return modelsusp::wishbone_doc(
+        vehicle, name, x, [&](Doc& d) { modeldoc::spring(d, "Spring", x.getSpringForceFunctor().get(), x.getSpringRestLength()); },
+        [&](Doc& d) {
+            auto shock = x.getShockForceFunctor();
+            const auto h = bump_shock(shock.get());
+            if (!h.empty() && port) {
+                d.n("Shock|Midstroke Compression Coefficient", h[0]);
+                d.n("Shock|Midstroke Rebound Coefficient", h[1]);
+                d.n("Shock|Bumpstop Compression Coefficient", h[2]);
+                d.n("Shock|Bumpstop Rebound Coefficient", h[3]);
+                d.n("Shock|Bumpstop Minimum Length", h[4]);
+                d.n("Shock|Bumpstop Maximum Length", h[5]);
+            } else if (!h.empty())
+                d.t("Shock|Damping Curve Data", {{-10, -10 * h[0]}, {0, 0}, {10, 10 * h[1]}});
+            else
+                modeldoc::damper(d, "Shock", shock.get(), port);
+        });
 }
 
 static void push(std::vector<double>& v, const ChVector3d& x) {
@@ -241,7 +190,7 @@ int main(int argc, char** argv) {
     ChLinkTSDA link;
     auto initialized = [&](W& x) {
         ChSystemNSC sys;
-        Bench bench(&sys);
+        modelsusp::SuspensionBench bench(&sys);
         auto chassis = chrono_types::make_shared<generic::Generic_Chassis>("chassis", true);
         chassis->Initialize(&bench, ChCoordsys<>(), 0);
         x.Initialize(chassis, nullptr, nullptr, ChVector3d(0, 0, 0), 0, 0);
