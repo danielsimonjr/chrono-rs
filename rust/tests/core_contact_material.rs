@@ -291,12 +291,16 @@ fn set_friction_sets_static_and_sliding_together() {
 fn e_eff_and_g_eff_invert_the_summed_compliances() {
     // ChContactMaterialCompositeSMC: E_eff = 1 / ((1 - nu1^2) / E1 + (1 - nu2^2) / E2) and G_eff = 1 / (2 (2 - nu1)
     // (1 + nu1) / E1 + 2 (2 - nu2)(1 + nu2) / E2), in single precision.
-    let mut m1 = ContactMaterialSmc::default();
-    m1.young_modulus = 2e7;
-    m1.poisson_ratio = 0.3;
-    let mut m2 = ContactMaterialSmc::default();
-    m2.young_modulus = 5e6;
-    m2.poisson_ratio = 0.45;
+    let m1 = ContactMaterialSmc {
+        young_modulus: 2e7,
+        poisson_ratio: 0.3,
+        ..ContactMaterialSmc::default()
+    };
+    let m2 = ContactMaterialSmc {
+        young_modulus: 5e6,
+        poisson_ratio: 0.45,
+        ..ContactMaterialSmc::default()
+    };
     let c = CompositeSmc::new(&DefaultComposition, &m1, &m2).unwrap();
     let inv_e = (1. - 0.3f32 * 0.3) / 2e7 + (1. - 0.45f32 * 0.45) / 5e6;
     let inv_g = 2. * (2. - 0.3f32) * (1. + 0.3) / 2e7 + 2. * (2. - 0.45f32) * (1. + 0.45) / 5e6;
