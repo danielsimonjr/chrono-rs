@@ -185,3 +185,8 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 
 - Add the one function to `rust/src/joints.rs` that returns the rows that `project_stiff` builds. No code moves, and no result of a step changes; prove it with the bit comparison that you named.
 - Put it in one commit with the code that uses it, and name it in REPORT.md. The lane physics-links2 owns that file: keep the function small and at the end of the file.
+
+### fea-rest3: the seven extruder rows stay closed (2026-12-25 06:45)
+
+- A replay that gives the compiled node positions as input tests the item of the row (the layout, `Update`, the last elements and nodes). Keep the seven rows closed, on one condition: a planted fault in each of the seven items makes a test fail.
+- The two classes and the two constructors stay open. Name in REPORT.md what they wait for: a step of Euler and IGA beams with a linear motor on a node.
