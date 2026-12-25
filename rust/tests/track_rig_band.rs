@@ -16,10 +16,11 @@
 //! setpoint of the step before.
 use chrono_rs::{
     driveline::track::{
-        RigCommand, RigDynamics, TrackAssemblyDescription, TrackShoe, TrackTestRig,
+        RigCommand, RigDynamics, TrackAssembly, TrackAssemblyDescription, TrackShoe, TrackTestRig,
     },
     joints::Solver,
     math::{Quat, Vec3},
+    physics::{Body, System},
 };
 
 const FILE: &str = "M113/track_assembly/M113_TrackAssemblyBandBushing_Left.json";
@@ -157,6 +158,22 @@ fn a_web_of_three_segments_is_a_closed_chain() {
     let mut rig = build(&rows[..1], 3);
     let a = rig.assembly.clone();
     assert!(a.connectors.iter().all(|c| c.len() == 3));
+    // ChTrackShoeBandBushing::Construct gives each segment a third of the web mass and length
+    // (BandShoe::web_segment), and the inertia of the whole web.
+    let parts = TrackAssemblyDescription::from_json(&data(FILE).unwrap())
+        .unwrap()
+        .load(data)
+        .unwrap();
+    let TrackShoe::Band(mut shoe) = parts.shoe else {
+        panic!()
+    };
+    shoe.web_segments = 3;
+    let (mass, inertia, length) = shoe.web_segment();
+    assert_eq!((mass, length), (shoe.web_mass / 3., shoe.web_length / 3.));
+    for &segment in &a.connectors[0] {
+        let b = rig.world.body(segment).unwrap();
+        assert_eq!((b.mass(), b.inertia), (mass, inertia));
+    }
     let count = a.shoes.len() * 4;
     assert!(rig.world.bushing(count - 1).is_some() && rig.world.bushing(count).is_none());
     let gap = |rig: &RigDynamics| {
@@ -179,4 +196,65 @@ fn a_web_of_three_segments_is_a_closed_chain() {
     };
     rig.advance(2e-3, &command, &[]).unwrap();
     assert!(gap(&rig) < 1e-6, "{}", gap(&rig));
+}
+
+// ChTrackAssemblyBand::FindAssemblyPoints (BandSpec::assemble) wraps the belt around the grown
+// wheels: FindCircleTangentPoints gives the straight runs, CheckCircleCircle the points on an arc
+// and CheckCircleLine those on a run. ChTrackAssemblyBandBushing::Assemble and
+// TrackAssembly::install then place each tread body on that layout.
+#[test]
+fn the_belt_layout_lies_on_the_grown_wheels_and_places_the_installed_shoes() {
+    let parts = TrackAssemblyDescription::from_json(&data(FILE).unwrap())
+        .unwrap()
+        .load(data)
+        .unwrap();
+    let location = Vec3::new(0.3, 0.6, -0.1);
+    let spec = parts.band_spec(location).unwrap();
+    let layout = spec.assemble().unwrap();
+    assert_eq!(layout.shoes.len(), 105);
+    assert!(layout.closure_error() < 1e-9, "{}", layout.closure_error());
+    let circles: Vec<_> = [&spec.sprocket, &spec.idler]
+        .into_iter()
+        .chain(&spec.road_wheels)
+        .map(|w| {
+            (
+                [w.position.x, w.position.z],
+                w.radius + layout.radius_offset,
+            )
+        })
+        .collect();
+    let (mut on_arc, mut on_run) = (0, 0);
+    for p in &layout.points {
+        let gap = circles
+            .iter()
+            .map(|(c, r)| Vec3::new(p[0] - c[0], 0., p[1] - c[1]).norm() - r)
+            .fold(f64::INFINITY, f64::min);
+        assert!(gap > -1e-9, "point {p:?} inside a wheel by {gap}");
+        if gap < 1e-9 {
+            on_arc += 1;
+        } else {
+            on_run += 1;
+        }
+    }
+    assert!(on_arc > 0 && on_run > 0, "{on_arc} {on_run}");
+
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
+    chassis.fixed = true;
+    let chassis = world.add_body(chassis);
+    let assembly = TrackAssembly::install(&mut world, &parts, chassis, location, true, 0).unwrap();
+    assert_eq!(assembly.shoes.len(), layout.shoes.len());
+    for (&shoe, frames) in assembly.shoes.iter().zip(&layout.shoes) {
+        let b = world.body(shoe).unwrap();
+        assert!((b.position - frames[0].position).norm() < 1e-12);
+    }
+    assert!(TrackAssembly::install(
+        &mut world,
+        &parts,
+        chassis,
+        Vec3::new(f64::NAN, 0., 0.),
+        true,
+        0
+    )
+    .is_none());
 }

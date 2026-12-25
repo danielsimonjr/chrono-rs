@@ -333,3 +333,15 @@ fn bending_spring_wraps_the_angle_as_documented() {
     assert_eq!(spring.torque(f64::NAN, 0.), None);
     assert_eq!(spring.torque(0., f64::INFINITY), None);
 }
+
+// ChTrackShoeBand::m_tooth_material (BandShoe::tooth_material): read from "Tooth Material" and
+// required valid.
+#[test]
+fn tooth_material_is_read_and_checked() {
+    let shoe = BandShoe::from_json(SHOE).unwrap();
+    assert!(shoe.tooth_material.friction.is_some());
+    let mut bad = shoe.clone();
+    bad.tooth_material.friction = Some(-1.);
+    assert!(!bad.valid());
+    assert!(shoe.valid());
+}
