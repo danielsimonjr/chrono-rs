@@ -30,7 +30,23 @@ pub extern "C" fn conveyor_new(length: f64, thickness: f64, width: f64) -> i32 {
     })
 }
 
-fn with_conveyor<T>(
+/// The copy constructor and Clone of ChConveyor: a conveyor of new bodies with the size, pose, speed and surface of this
+/// one. Returns the index of the copy, or -1.
+#[no_mangle]
+pub extern "C" fn conveyor_copy(id: usize) -> i32 {
+    if CONVEYORS.with_borrow(Vec::len) >= MAX_CONVEYORS {
+        return -1;
+    }
+    let Some(copy) = with_conveyor(id, |c, w| c.duplicate(w).ok()) else {
+        return -1;
+    };
+    CONVEYORS.with_borrow_mut(|c| {
+        c.push(copy);
+        c.len() as i32 - 1
+    })
+}
+
+pub(super) fn with_conveyor<T>(
     id: usize,
     f: impl FnOnce(&mut Conveyor, &mut System) -> Option<T>,
 ) -> Option<T> {

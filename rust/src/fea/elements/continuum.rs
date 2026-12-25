@@ -56,10 +56,54 @@ fn deviator(t: Voigt) -> Voigt {
     tensor(t).map_or([f64::NAN; 6], |t| t.deviator().voigt())
 }
 
+/// `ChContinuumMaterial`: the density that every continuum material has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContinuumMaterial {
+    density: f64,
+}
+
+impl Default for ContinuumMaterial {
+    /// The C++ default of 1000 kg/m³.
+    fn default() -> Self {
+        Self { density: 1000. }
+    }
+}
+
+impl ContinuumMaterial {
+    /// `ChContinuumMaterial(density)` in kg/m³. Refused for a negative or non-finite value.
+    pub fn new(density: f64) -> Option<Self> {
+        (density.is_finite() && density >= 0.).then_some(Self { density })
+    }
+
+    /// `GetDensity` (kg/m³).
+    pub fn density(&self) -> f64 {
+        self.density
+    }
+
+    /// `SetDensity` (kg/m³). Refused, unchanged, for a negative or non-finite value.
+    pub fn set_density(&mut self, density: f64) -> Option<()> {
+        *self = Self::new(density)?;
+        Some(())
+    }
+
+    /// `ArchiveOut`: the JSON text of `ChArchiveOutJSON` under `name`. None for an empty name or one above 64 bytes.
+    pub fn archive_json(&self, name: &str) -> Option<String> {
+        write(name, &[], &[("m_density", self.density)])
+    }
+
+    /// `ArchiveIn` from the text of [`Self::archive_json`] or of `ChArchiveOutJSON`. Refused, unchanged, for text above
+    /// 64 KiB, other keys, other versions or invalid values.
+    pub fn read_archive(&mut self, text: &str, name: &str) -> Option<()> {
+        self.set_density(parse(text, name, &[], &["m_density"])?[0])
+    }
+}
+
 /// `ChContinuumElastic`: an isotropic linear elastic continuum with Rayleigh damping.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContinuumElastic {
     material: Material,
+    // A stress-strain matrix that a caller has written over the one of the constants.
+    stress_strain: Option<[[f64; 6]; 6]>,
     compiled_quirks: bool,
 }
 
@@ -73,6 +117,7 @@ impl Default for ContinuumElastic {
                 density: 1000.,
                 damping: Rayleigh::default(),
             },
+            stress_strain: None,
             compiled_quirks: false,
         })
     }
@@ -86,6 +131,7 @@ impl ContinuumElastic {
             .ok()
             .map(|material| Self {
                 material,
+                stress_strain: None,
                 compiled_quirks: false,
             })
     }
@@ -103,6 +149,13 @@ impl ContinuumElastic {
         Some(())
     }
 
+    // A change of E, nu or G computes the stress-strain matrix again.
+    fn with_constants(&mut self, change: impl FnOnce(&mut Material)) -> Option<()> {
+        self.with(change)?;
+        self.stress_strain = None;
+        Some(())
+    }
+
     /// `ChContinuumMaterial::SetDensity` (kg/m³). Refused, unchanged, for a negative or non-finite value.
     pub fn set_density(&mut self, density: f64) -> Option<()> {
         self.with(|m| m.density = density)
@@ -115,7 +168,7 @@ impl ContinuumElastic {
 
     /// `SetYoungModulus` (Pa). Refused, unchanged, for E ≤ 0 or a non-finite value.
     pub fn set_young_modulus(&mut self, young: f64) -> Option<()> {
-        self.with(|m| m.young = young)
+        self.with_constants(|m| m.young = young)
     }
 
     /// `GetYoungModulus` (Pa).
@@ -125,7 +178,7 @@ impl ContinuumElastic {
 
     /// `SetPoissonRatio`. Refused, unchanged, outside (-1, 0.5).
     pub fn set_poisson_ratio(&mut self, poisson: f64) -> Option<()> {
-        self.with(|m| m.poisson = poisson)
+        self.with_constants(|m| m.poisson = poisson)
     }
 
     /// `GetPoissonRatio`.
@@ -135,7 +188,7 @@ impl ContinuumElastic {
 
     /// `SetShearModulus` (Pa): keeps E and sets ν = E / (2G) - 1. Refused, unchanged, when that ratio leaves (-1, 0.5).
     pub fn set_shear_modulus(&mut self, shear: f64) -> Option<()> {
-        self.with(|m| m.poisson = (m.young / (2. * shear)) - 1.)
+        self.with_constants(|m| m.poisson = (m.young / (2. * shear)) - 1.)
     }
 
     /// `GetShearModulus` (Pa): E / (2 (1 + ν)).
@@ -178,9 +231,24 @@ impl ContinuumElastic {
         self.compiled_quirks
     }
 
-    /// `ComputeStressStrainMatrix` and `GetStressStrainMatrix` (Pa): the 6×6 elasticity matrix.
+    /// `ComputeStressStrainMatrix` and `GetStressStrainMatrix` (Pa): the 6×6 elasticity matrix, or the one of
+    /// [`Self::set_stress_strain_matrix`].
     pub fn stress_strain_matrix(&self) -> [[f64; 6]; 6] {
-        self.material.stress_strain_matrix()
+        self.stress_strain
+            .unwrap_or_else(|| self.material.stress_strain_matrix())
+    }
+
+    /// Write over the matrix that `GetStressStrainMatrix` refers to (Pa). As in C++ it stays until E, ν or G is set, and
+    /// the stress and strain laws, the moduli and the archive keep the constants. Refused, unchanged, for a value that
+    /// is not finite.
+    pub fn set_stress_strain_matrix(&mut self, matrix: [[f64; 6]; 6]) -> Option<()> {
+        matrix
+            .as_flattened()
+            .iter()
+            .all(|x| x.is_finite())
+            .then_some(())?;
+        self.stress_strain = Some(matrix);
+        Some(())
     }
 
     /// `ComputeElasticStress` (Pa) of a strain.
@@ -266,18 +334,42 @@ fn archive(
     elastic: &ContinuumElastic,
     extra: &[(&str, f64)],
 ) -> Option<String> {
+    let mut fields: Vec<(&str, f64)> = ELASTIC_FIELDS
+        .into_iter()
+        .zip(elastic.archive_values())
+        .collect();
+    fields.extend_from_slice(extra);
+    write(name, versions, &fields)
+}
+
+// The versions of the derived classes, that of the base class and the fields.
+fn write(name: &str, versions: &[&str], fields: &[(&str, f64)]) -> Option<String> {
     (!name.is_empty() && name.len() <= 64).then_some(())?;
     let mut record = Object::archive_components([]);
     for v in versions.iter().chain(&[MATERIAL_VERSION]) {
         record.insert_integer(v, 0);
     }
-    for (key, value) in ELASTIC_FIELDS.iter().zip(elastic.archive_values()) {
-        archive_number(&mut record, key, value);
-    }
-    for (key, value) in extra {
+    for (key, value) in fields {
         archive_number(&mut record, key, *value);
     }
     Object::archive_record([(name, record)]).to_archive()
+}
+
+fn parse(text: &str, name: &str, versions: &[&str], fields: &[&str]) -> Option<Vec<f64>> {
+    (text.len() <= MAX_ARCHIVE).then_some(())?;
+    let root = Object::parse_archive(text)?;
+    let record = root.object(name).filter(|_| root.only_keys(&[name]))?;
+    let versions = [versions, &[MATERIAL_VERSION]].concat();
+    let keys = [versions.as_slice(), fields].concat();
+    (record.only_keys(&keys) && keys.iter().all(|k| record.contains(k))).then_some(())?;
+    versions
+        .iter()
+        .all(|v| record.id(v) == Some(0))
+        .then_some(())?;
+    fields
+        .iter()
+        .map(|k| record.number(k).filter(|x| x.is_finite()))
+        .collect()
 }
 
 fn read(
@@ -287,27 +379,7 @@ fn read(
     extra: &[&str],
     quirks: bool,
 ) -> Option<(ContinuumElastic, Vec<f64>)> {
-    (text.len() <= MAX_ARCHIVE).then_some(())?;
-    let root = Object::parse_archive(text)?;
-    let record = root.object(name).filter(|_| root.only_keys(&[name]))?;
-    let mut version_keys: Vec<&str> = versions.to_vec();
-    version_keys.push(MATERIAL_VERSION);
-    let keys: Vec<&str> = version_keys
-        .iter()
-        .chain(&ELASTIC_FIELDS)
-        .chain(extra)
-        .copied()
-        .collect();
-    (record.only_keys(&keys) && keys.iter().all(|k| record.contains(k))).then_some(())?;
-    version_keys
-        .iter()
-        .all(|v| record.id(v) == Some(0))
-        .then_some(())?;
-    let numbers: Vec<f64> = ELASTIC_FIELDS
-        .iter()
-        .chain(extra)
-        .map(|k| record.number(k).filter(|x| x.is_finite()))
-        .collect::<Option<_>>()?;
+    let numbers = parse(text, name, versions, &[&ELASTIC_FIELDS, extra].concat())?;
     let mut elastic = ContinuumElastic::new(numbers[1], numbers[2], numbers[0])?;
     elastic.set_rayleigh_damping_alpha(numbers[3])?;
     elastic.set_rayleigh_damping_beta(numbers[4])?;
@@ -356,6 +428,18 @@ const VON_MISES_VERSIONS: [&str; 3] = [
     ELASTIC_VERSION,
 ];
 const VON_MISES_FIELDS: [&str; 3] = ["m_elastic_yield", "m_plastic_yield", "m_plastic_flow_rate"];
+
+impl Default for ContinuumVonMises {
+    /// The C++ defaults: those of [`ContinuumElastic`], yields 0.1 (plastic flow) and 0.2 (fracture), flow rate 1.
+    fn default() -> Self {
+        Self {
+            elastic: ContinuumElastic::default(),
+            elastic_yield: 0.1,
+            plastic_yield: 0.2,
+            flow_rate: 1.,
+        }
+    }
+}
 
 impl ContinuumVonMises {
     /// `ChContinuumPlasticVonMises(young, poisson, density, elastic_yield, plastic_yield)` with flow rate 1. The yields
@@ -501,6 +585,21 @@ const DRUCKER_FIELDS: [&str; 6] = [
     "m_hardening_limit",
     "m_plastic_flow_rate",
 ];
+
+impl Default for ContinuumDruckerPrager {
+    /// The C++ defaults: those of [`ContinuumElastic`], yield 0.1 Pa, α = 0.5, no dilatancy and no hardening.
+    fn default() -> Self {
+        Self {
+            elastic: ContinuumElastic::default(),
+            elastic_yield: 0.1,
+            alpha: 0.5,
+            dilatancy: 0.,
+            hardening_limit: 0.1,
+            hardening_speed: 0.,
+            flow_rate: 1.,
+        }
+    }
+}
 
 impl ContinuumDruckerPrager {
     /// `ChContinuumDruckerPrager(young, poisson, density, elastic_yield, alpha, dilatancy)`: the hardening limit starts

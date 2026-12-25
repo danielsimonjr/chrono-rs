@@ -15,6 +15,7 @@
 //! of range, a node is not an xyz node, a vector is too short or an input is not finite.
 
 use super::generic::{gravity_forces_triangle_prism, FeaElement, GenericState, ShellElement};
+use super::loadable::{ElementClass, ElementNodes, NodeRef};
 use super::node::{FeaNode, NodeKind};
 use crate::math::{Quat, Vec3};
 use crate::shell_material::KirchhoffMaterial;
@@ -139,14 +140,12 @@ impl ShellBst {
     }
 
     /// `SetNodes`: the main triangle `main` (counterclockwise) and the far vertices across the edges 1-2, 2-0 and
-    /// 0-1, each optional. Refused for repeated nodes.
+    /// 0-1, each optional. Two edges may have the same far vertex, as in a tetrahedron. Refused for a main node
+    /// that is there twice.
     pub fn set_nodes(&mut self, main: [usize; 3], neighbours: [Option<usize>; 3]) -> Option<()> {
-        let all: Vec<usize> = main
-            .iter()
-            .copied()
-            .chain(neighbours.iter().flatten().copied())
-            .collect();
-        (all.iter().enumerate().all(|(i, a)| !all[..i].contains(a))).then_some(())?;
+        let [a, b, c] = main;
+        (a != b && b != c && c != a).then_some(())?;
+        (!neighbours.iter().flatten().any(|n| main.contains(n))).then_some(())?;
         self.nodes = [
             Some(main[0]),
             Some(main[1]),
@@ -723,6 +722,12 @@ impl ShellBst {
         true
     }
 
+    // The node bookkeeping that every element class shares, on the used nodes.
+    fn loadable<'a>(&self, nodes: &'a [FeaNode]) -> Option<ElementNodes<'a>> {
+        let used = self.used.iter().map(|&i| self.get(nodes, i));
+        let used = used.map(|n| n.map(NodeRef::Point)).collect::<Option<_>>()?;
+        ElementNodes::new(ElementClass::ShellBst, used)
+    }
     /// `GetLoadableNumCoordsPosLevel`.
     pub fn loadable_num_coords_pos_level(&self) -> usize {
         3 * self.used.len()
@@ -731,16 +736,6 @@ impl ShellBst {
     pub fn loadable_num_coords_vel_level(&self) -> usize {
         3 * self.used.len()
     }
-    fn block(&self, nodes: &[FeaNode], offset: usize, out: &mut [f64], rate: bool) -> Option<()> {
-        self.check_nodes(nodes)?;
-        (offset.checked_add(3 * self.used.len())? <= out.len()).then_some(())?;
-        for (j, &i) in self.used.iter().enumerate() {
-            let n = self.get(nodes, i)?;
-            let v = if rate { n.rate(0)? } else { n.value(0)? };
-            out[offset + 3 * j..offset + 3 * j + 3].copy_from_slice(&[v.x, v.y, v.z]);
-        }
-        Some(())
-    }
     /// `LoadableGetStateBlockPosLevel`: the positions of the used nodes from `offset`.
     pub fn loadable_get_state_block_pos_level(
         &self,
@@ -748,7 +743,8 @@ impl ShellBst {
         offset: usize,
         out: &mut [f64],
     ) -> Option<()> {
-        self.block(nodes, offset, out, false)
+        self.loadable(nodes)?
+            .loadable_get_state_block_pos_level(offset, out)
     }
     /// `LoadableGetStateBlockVelLevel`: the velocities of the used nodes from `offset`.
     pub fn loadable_get_state_block_vel_level(
@@ -757,7 +753,8 @@ impl ShellBst {
         offset: usize,
         out: &mut [f64],
     ) -> Option<()> {
-        self.block(nodes, offset, out, true)
+        self.loadable(nodes)?
+            .loadable_get_state_block_vel_level(offset, out)
     }
     /// `LoadableStateIncrement`: `NodeIntStateIncrement` of each used node.
     pub fn loadable_state_increment(
@@ -769,19 +766,8 @@ impl ShellBst {
         off_v: usize,
         dv: &[f64],
     ) -> Option<()> {
-        self.check_nodes(nodes)?;
-        let mut trial = x_new.to_vec();
-        for (j, &i) in self.used.iter().enumerate() {
-            self.get(nodes, i)?.node_int_state_increment(
-                off_x + 3 * j,
-                &mut trial,
-                x,
-                off_v + 3 * j,
-                dv,
-            )?;
-        }
-        x_new.copy_from_slice(&trial);
-        Some(())
+        self.loadable(nodes)?
+            .loadable_state_increment(off_x, x_new, x, off_v, dv)
     }
     /// `GetNumFieldCoords`: 3.
     pub fn num_field_coords(&self) -> usize {
@@ -793,7 +779,7 @@ impl ShellBst {
     }
     /// `GetSubBlockOffset`: the velocity offset of used node `block`.
     pub fn sub_block_offset(&self, nodes: &[FeaNode], block: usize) -> Option<u32> {
-        Some(self.get(nodes, *self.used.get(block)?)?.offsets().1)
+        self.loadable(nodes)?.sub_block_offset(block)
     }
     /// `GetSubBlockSize`: 3.
     pub fn sub_block_size(&self, _block: usize) -> usize {
@@ -801,7 +787,7 @@ impl ShellBst {
     }
     /// `IsSubBlockActive`: whether used node `block` is free.
     pub fn is_sub_block_active(&self, nodes: &[FeaNode], block: usize) -> Option<bool> {
-        Some(!self.get(nodes, *self.used.get(block)?)?.is_fixed())
+        self.loadable(nodes)?.is_sub_block_active(block)
     }
     /// `LoadableGetVariables`: the node indices whose proxies the element uses.
     pub fn loadable_get_variables(&self) -> Vec<usize> {

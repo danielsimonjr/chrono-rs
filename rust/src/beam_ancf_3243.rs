@@ -110,6 +110,7 @@ pub fn new(
         thick_z: dimensions[2],
     });
     crate::beam_ancf::assemble(kit, reference, material, alpha, method, 6)
+        .map(|e| e.with_dimensions(dimensions))
 }
 
 /// `ChBuilderBeamANCF_3243::BuildBeam`: the `n` elements of `segment` from `a` to `b` (m) in the mixed mesh `mesh`, on

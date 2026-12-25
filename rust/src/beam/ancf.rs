@@ -44,6 +44,7 @@ pub struct State {
 
 type Block = [Vec3; 4];
 
+#[derive(Clone, Debug)]
 pub(crate) struct Element {
     length: f64,
     axial: f64,
@@ -54,6 +55,7 @@ pub(crate) struct Element {
     reference: Block,
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct Rules {
     axial: GaussLegendre,
     bending: GaussLegendre,
@@ -342,10 +344,13 @@ impl CableSection {
 /// ordered position A, slope A, position B, slope B (12 values); the
 /// reference configuration fixes the rest length and the force that
 /// `SetupInitial` subtracts.
+#[derive(Clone, Debug)]
 pub struct CableElement {
     element: Element,
     rules: Rules,
-    linear_density: f64,
+    section: CableSection,
+    reference: [Vec3; 4],
+    compiled_quirks: bool,
 }
 
 /// Cubic Hermite shape functions of `ChElementCableANCF::ShapeFunctions`,
@@ -393,13 +398,26 @@ impl CableElement {
         Some(Self {
             element,
             rules,
-            linear_density: section.area * section.density,
+            section: *section,
+            reference,
+            compiled_quirks: false,
         })
+    }
+
+    /// The section of the element (`GetSection`).
+    pub fn section(&self) -> &CableSection {
+        &self.section
+    }
+
+    /// Return the compiled result of [`CableElement::section_force_torque`] in place of the documented one.
+    pub fn with_compiled_quirks(mut self, on: bool) -> Self {
+        self.compiled_quirks = on;
+        self
     }
 
     /// Mass per unit length in kg/m, `GetDensity` (area times density).
     pub fn linear_density(&self) -> f64 {
-        self.linear_density
+        self.section.area * self.section.density
     }
 
     /// Distance between the two end points in m, `GetCurrLength`.
@@ -407,9 +425,38 @@ impl CableElement {
         (q[2] - q[0]).norm_squared().sqrt()
     }
 
-    /// Rest length in m (`GetRestLength`).
+    /// Distance between the two end points of the reference coordinates in m.
+    pub fn reference_length(&self) -> f64 {
+        Self::current_length(self.reference)
+    }
+
+    /// Rest length in m (`GetRestLength`): the reference length, or the one of
+    /// [`CableElement::set_rest_length`].
     pub fn rest_length(&self) -> f64 {
         self.element.length
+    }
+
+    /// Set the rest length in m (`SetRestLength`), for example for a cable that is stretched when it is built. The
+    /// strains and the shape functions use it. The mass and gravity terms and the reference force that
+    /// [`CableElement::internal_forces`] subtracts keep the values of the reference coordinates, as compiled. Returns
+    /// false, with the element unchanged, for a length that is not positive and finite or whose stiffness overflows.
+    pub fn set_rest_length(&mut self, length: f64) -> bool {
+        let s = &self.section;
+        let axial = s.young * s.area * length;
+        let bending = s.young * s.inertia * length;
+        // The second derivatives divide by the square of the length.
+        let square = length * length;
+        if !(length > 0.
+            && [length, square, axial, bending]
+                .iter()
+                .all(|x| x.is_normal()))
+        {
+            return false;
+        }
+        self.element.length = length;
+        self.element.axial = axial;
+        self.element.bending = bending;
+        true
     }
 
     /// Whether strain-rate damping is active.
@@ -508,6 +555,45 @@ impl CableElement {
         let g = rx.norm_squared().sqrt().powf(3.);
         let out = [rx.norm_squared() - 1.0, f / g];
         out.iter().all(|x| x.is_finite()).then_some(out)
+    }
+
+    /// Elastic force in N (traction x, shear y, shear z) and moment in N·m (torsion x, bending y, bending z) of the section
+    /// at `eta`, in the axes of [`CableElement::section_frame`] (`EvaluateSectionForceTorque`). Both follow from the strain
+    /// energy of the element, `E A strain^2 / 2 + E I curvature^2 / 2` for each metre of the reference length, with the
+    /// strain and the curvature measured from the reference coordinates: the moment is
+    /// `M = E I curvature / |r'|` about the axis `r' x r''`, and the traction `E A strain |r'| - M . curvature`, with the
+    /// whole curvature in the last term. They do the work of [`CableElement::internal_forces`]. A cable has no shear force and no torsion. `incoming` holds
+    /// the values of the two output arguments before the call: the compiled body is empty ("To be completed"), so
+    /// [`CableElement::with_compiled_quirks`] returns them unchanged.
+    pub fn section_force_torque(
+        &self,
+        eta: f64,
+        q: [Vec3; 4],
+        incoming: [Vec3; 2],
+    ) -> Option<[Vec3; 2]> {
+        let xi = Self::xi(eta)?;
+        if self.compiled_quirks {
+            return Some(incoming);
+        }
+        let strains = |q: [Vec3; 4], l: f64| -> Option<(f64, f64, Vec3)> {
+            let rx = interpolate(q, cable_shape_derivatives(xi, l));
+            let rxx = interpolate(q, cable_shape_derivatives2(xi, l));
+            let speed = rx.norm_squared().sqrt();
+            let (_, rotation) = self.section_frame(eta, q)?;
+            let curvature = rotation.conjugate().rotate(rx.cross(rxx)) / speed.powf(3.);
+            Some((0.5 * (rx.norm_squared() - 1.), speed, curvature))
+        };
+        let ((e, speed, k), (e0, _, k0)) = (
+            strains(q, self.rest_length())?,
+            strains(self.reference, self.reference_length())?,
+        );
+        let s = &self.section;
+        let bending = (k - k0) * (s.young * s.inertia / speed);
+        let torque = Vec3::new(0., bending.y, bending.z);
+        // A stretch at a constant turn for each metre of the reference lowers the curvature.
+        let axial = s.young * s.area * (e - e0) * speed - torque.dot(k);
+        let force = Vec3::new(axial, 0., 0.);
+        (force.is_finite() && torque.is_finite()).then_some([force, torque])
     }
 
     /// `ComputeNF` for a line load: the generalized load of the force

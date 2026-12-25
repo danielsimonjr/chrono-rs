@@ -70,10 +70,16 @@ pub trait BeamElement {
     fn section_velocity(&self, eta: f64, v: [Vec3; 4]) -> Option<Vec3>;
     /// `EvaluateSectionStrain`: axial strain and curvature.
     fn section_strain(&self, eta: f64, q: [Vec3; 4]) -> Option<[f64; 2]>;
-    /// `GetMass`: the total mass in kg.
+    /// `EvaluateSectionForceTorque`: force in N and moment in N m of the
+    /// section, in the axes of the element.
+    fn section_force_torque(&self, eta: f64, q: [Vec3; 4]) -> Option<[Vec3; 2]>;
+    /// `GetMass`: the total mass in kg, of the reference coordinates.
     fn mass(&self) -> f64;
     /// `GetRestLength`, in m.
     fn rest_length(&self) -> f64;
+    /// `SetRestLength`, in m. False, with the element unchanged, for a value
+    /// that is not a usable length.
+    fn set_rest_length(&mut self, length: f64) -> bool;
 }
 
 impl BeamElement for CableElement {
@@ -89,10 +95,16 @@ impl BeamElement for CableElement {
     fn section_strain(&self, eta: f64, q: [Vec3; 4]) -> Option<[f64; 2]> {
         CableElement::section_strain(self, eta, q)
     }
+    fn section_force_torque(&self, eta: f64, q: [Vec3; 4]) -> Option<[Vec3; 2]> {
+        CableElement::section_force_torque(self, eta, q, [Vec3::ZERO; 2])
+    }
     fn mass(&self) -> f64 {
-        self.linear_density() * CableElement::rest_length(self)
+        self.linear_density() * CableElement::reference_length(self)
     }
     fn rest_length(&self) -> f64 {
         CableElement::rest_length(self)
+    }
+    fn set_rest_length(&mut self, length: f64) -> bool {
+        CableElement::set_rest_length(self, length)
     }
 }

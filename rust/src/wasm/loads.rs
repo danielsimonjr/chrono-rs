@@ -1,9 +1,9 @@
 //! Shared scratch buffer for persistent rigid loads and six-axis bushings.
 //! A successful bushing query overwrites the first 21 values of the buffer.
 
-use super::WORLD;
+use super::{function_law::RegisteredLaw, WORLD};
 use crate::{
-    loads::{BodyLoad, Bushing, Matrix6, Modulation},
+    loads::{BodyLoad, Bushing, LoadFunction, Matrix6, Modulation},
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
@@ -244,6 +244,26 @@ pub extern "C" fn load_set(id: usize, kind: u32) -> bool {
             2 => system.set_body_load_torque(id, value, local),
             _ => None,
         })
+        .is_some()
+}
+
+/// `SetModulationFunction` of load `id` with a law of the first 5 values of the buffer (Modulation::unpack). False, changing
+/// nothing, for an unknown load or an invalid law.
+#[no_mangle]
+pub extern "C" fn load_set_modulation(id: usize) -> bool {
+    let law = BUFFER.with_borrow(|d| Modulation::unpack(d[0], [d[1], d[2], d[3], d[4]]));
+    law.and_then(|law| WORLD.with_borrow_mut(|w| w.set_body_load_modulation(id, law)))
+        .is_some()
+}
+
+/// `SetModulationFunction` of load `id` with the law `handle` of `function_law_create` (System::set_body_load_function).
+/// The load reads the law at each step, so a later change of the law acts on it. False, changing nothing, for an unknown
+/// load or a law without a finite value at the time of the world.
+#[no_mangle]
+pub extern "C" fn load_set_function(id: usize, handle: u32) -> bool {
+    let law = LoadFunction::new(RegisteredLaw(handle));
+    WORLD
+        .with_borrow_mut(|w| w.set_body_load_function(id, law))
         .is_some()
 }
 
