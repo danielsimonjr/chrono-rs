@@ -1,7 +1,8 @@
 //! Double wishbones with two rigid control arms per side. Each arm pivots
 //! about its two inboard hardpoints and meets the upright at a ball joint.
-use super::{add_vehicle_joint, connect, mirror, Hub, JointType, Mount};
+use super::{add_vehicle_joint, connect, mirror, on_body, reference_base, Hub, JointType, Mount};
 use crate::{
+    chassis::Chassis,
     composite::MassProperties,
     coupled::Couplings,
     joints::Joint,
@@ -250,11 +251,49 @@ impl DoubleSpec {
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<DoubleAxle> {
+        self.install_standard(
+            (world, train, couplings),
+            (chassis, Frame::IDENTITY),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    /// [Self::install] with `location` in chassis reference coordinates, also when
+    /// the chassis principal axes are rotated relative to that frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_mounted(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: Chassis,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<DoubleAxle> {
+        self.install_standard(
+            (world, train, couplings),
+            (chassis.body, chassis.reference),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    fn install_standard(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        (chassis, reference): (usize, Frame),
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<DoubleAxle> {
         if !self.valid() || !location.is_finite() || !spin.into_iter().all(f64::is_finite) {
             return None;
         }
-        let base = world.body(chassis)?;
-        base.validate().ok()?;
+        let base = &reference_base(world.body(chassis)?, reference)?;
         let tie_mount = steering.unwrap_or(chassis);
         world.body(tie_mount)?.validate().ok()?;
         let mount = Mount {
@@ -318,7 +357,7 @@ impl DoubleSpec {
                     .add_tsda(
                         chassis,
                         lower.body,
-                        local(element.chassis),
+                        on_body(reference, local(element.chassis)),
                         anchor,
                         element.law.clone(),
                     )

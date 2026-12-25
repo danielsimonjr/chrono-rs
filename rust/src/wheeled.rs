@@ -417,7 +417,7 @@ impl VehicleSpec {
             speed,
             spin,
             |scene, shafts, links, supports, axles| {
-                let line = self.install_line(scene, shafts, links, supports[0].body, axles)?;
+                let line = self.install_line(scene, shafts, links, supports[0], axles)?;
                 let mut brakes = [0; 4];
                 for (i, axle) in axles.into_iter().enumerate() {
                     for (j, part) in self.axles[i].brakes.iter().enumerate() {
@@ -440,7 +440,7 @@ impl<B> VehicleDefinition<ShaftSpec, B> {
         scene: &System,
         shafts: &mut Train,
         links: &mut Couplings,
-        body: usize,
+        chassis: Chassis,
         axles: [&Axle; 2],
     ) -> Option<ShaftDriveline> {
         if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1]) {
@@ -451,7 +451,9 @@ impl<B> VehicleDefinition<ShaftSpec, B> {
             .iter()
             .flat_map(|&i| axles[i].shafts())
             .collect();
-        self.line.install(scene, shafts, links, body, &driven)
+        self.line
+            .in_chassis_frame(chassis.reference.rotation)
+            .install(scene, shafts, links, chassis.body, &driven)
     }
 }
 
@@ -491,7 +493,7 @@ impl ShaftVehicleSpec {
             speed,
             spin,
             |scene, shafts, links, supports, axles| {
-                let line = self.install_line(scene, shafts, links, supports[0].body, axles)?;
+                let line = self.install_line(scene, shafts, links, supports[0], axles)?;
                 let brakes = self.install_brakes(scene, shafts, links, supports, axles)?;
                 Some((line, brakes))
             },
@@ -566,11 +568,6 @@ impl<D, B> VehicleDefinition<D, B> {
         let mut shafts = train.clone();
         let mut links = couplings.clone();
         let chassis = self.chassis.install(&mut scene, frame, speed, false)?;
-        // The suspension constructors use chassis-local directions. Reject a
-        // principal frame rotated away from the declared vehicle axes.
-        if chassis.reference.rotation != Quat::IDENTITY {
-            return None;
-        }
         let mut rear_chassis = None;
         let steering = match &self.steering {
             SteeringSpec::Articulated { rear, connector } => {
@@ -802,9 +799,30 @@ impl<B> AxleSpec<B> {
         rates: [f64; 2],
         link: Option<usize>,
     ) -> Option<Axle> {
-        let origin = support.reference.transform_point(self.location);
-        self.suspension
-            .install(scene, shafts, links, support.body, origin, rates, link)
+        let (body, at) = (support.body, self.location);
+        if support.reference.rotation == Quat::IDENTITY {
+            let origin = support.reference.transform_point(at);
+            return self
+                .suspension
+                .install(scene, shafts, links, body, origin, rates, link);
+        }
+        // Products of inertia turn the principal axes of the chassis body away
+        // from the vehicle axes, in which these templates place their parts.
+        Some(match &self.suspension {
+            SuspensionSpec::Double(s) => Axle::Double(Box::new(
+                s.install_mounted(scene, shafts, links, support, at, rates, link)?,
+            )),
+            SuspensionSpec::Strut(s) => Axle::Strut(Box::new(
+                s.install_mounted(scene, shafts, links, support, at, rates, link)?,
+            )),
+            SuspensionSpec::Solid(s) => Axle::Solid(Box::new(
+                s.install_mounted(scene, shafts, links, support, at, rates, link)?,
+            )),
+            SuspensionSpec::Leaf(s) => Axle::Leaf(Box::new(
+                s.install_mounted(scene, shafts, links, support, at, rates, link)?,
+            )),
+            _ => return None,
+        })
     }
 
     fn install_wheels(
@@ -817,7 +835,7 @@ impl<B> AxleSpec<B> {
         let mut bar_id = None;
         let mut outer = None;
         if let Some((bar, location)) = self.bar {
-            bar_id = Some(bar.install(
+            bar_id = Some(bar.install_mounted(
                 scene,
                 chassis.body,
                 axle.antiroll_supports()?,
@@ -841,6 +859,7 @@ impl<B> AxleSpec<B> {
             let inside = pair(self.wheels, [-half, half])?;
             outer = Some(pair(dual.outer, [half, -half])?);
             inside
+                chassis.reference.rotation,
         } else {
             pair(self.wheels, [0.; 2])?
         };
