@@ -9,7 +9,7 @@
 
 mod damping;
 mod items;
-mod matrix;
+pub(crate) mod matrix;
 mod reduction;
 mod system;
 
