@@ -577,3 +577,25 @@ fn mesh_links_are_links_of_the_system() {
     assert_eq!(held(&world).2, [Item::MeshLink(0), Item::MeshLink(1)]);
     assert_eq!(world.search_link("hook"), None);
 }
+
+/// A system without a free unknown steps: with an empty mesh, and with a fixed mesh on a fixed body.
+#[test]
+fn a_system_with_a_mesh_and_nothing_free_steps() {
+    let mut world = System::new(Vec3::new(0., 0., -10.));
+    world.add_mesh(Mesh::new_mixed([0.; 3]).unwrap()).unwrap();
+    world.step(1e-3).unwrap();
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.fixed = true;
+    let body = world.add_body(body);
+    let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+    for x in [0., 1.] {
+        mesh.add_node(&[x, 0., 0.], &[0.; 3], true).unwrap();
+    }
+    let mesh = world.add_mesh(mesh).unwrap();
+    let link = world.node_frame_link(mesh, 1, body, None).unwrap();
+    world.add_mesh_link(mesh, link).unwrap();
+    world.step(1e-3).unwrap();
+    assert_eq!(world.time(), 2e-3);
+    assert_eq!(world.mesh(mesh).unwrap().node(1).unwrap().0, [1., 0., 0.]);
+    assert_eq!(world.mesh_link_reaction(0), Some(&[0.; 3][..]));
+}

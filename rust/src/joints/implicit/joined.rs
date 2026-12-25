@@ -100,7 +100,8 @@ const NONE: usize = usize::MAX;
 /// The system matrix with its factors. `compliance` is zero, or the one of each redundant row.
 struct Factored {
     matrix: CsrMatrix,
-    factors: SparseLu,
+    /// None for a system without unknowns and rows.
+    factors: Option<SparseLu>,
     first_row: usize,
     compliance: Vec<f64>,
 }
@@ -118,6 +119,14 @@ impl Factored {
         first_row: usize,
         compliance: Vec<f64>,
     ) -> Result<Self, (LinearError, CsrMatrix)> {
+        if first_row + compliance.len() == 0 {
+            return Ok(Self {
+                matrix,
+                factors: None,
+                first_row,
+                compliance,
+            });
+        }
         let factors = shifted
             .as_ref()
             .unwrap_or(&matrix)
@@ -128,7 +137,7 @@ impl Factored {
         };
         Ok(Self {
             matrix,
-            factors,
+            factors: Some(factors),
             first_row,
             compliance,
         })
@@ -138,6 +147,9 @@ impl Factored {
     /// method of multipliers: each pass solves with the compliance around the last multipliers, so its error leaves the
     /// solution and consistent rows are met.
     fn solve(&self, rhs: &[f64]) -> Option<Vec<f64>> {
+        let Some(factors) = &self.factors else {
+            return Some(Vec::new());
+        };
         let mut x = vec![0.; rhs.len()];
         let mut product = vec![0.; rhs.len()];
         let mut left = rhs.to_vec();
@@ -152,7 +164,7 @@ impl Factored {
         );
         let mut best = f64::INFINITY;
         for _ in 0..steps {
-            let step = self.factors.solve(&left).ok()?;
+            let step = factors.solve(&left).ok()?;
             let next: Vec<f64> = x.iter().zip(&step).map(|(a, b)| a + b).collect();
             self.matrix.multiply(&next, &mut product);
             left = rhs.iter().zip(&product).map(|(b, p)| b - p).collect();
