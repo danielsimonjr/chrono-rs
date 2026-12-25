@@ -14,9 +14,10 @@
 //! mass is not at the reference point, the C++ removes the particles beside the body.
 
 use super::{body_markers, BcType, Error, Markers, Problem, RigidBody, MAX_POINTS};
-use crate::bce::{CablePattern, CableSegment, ShellPattern, ShellTriangle};
+use crate::bce::{CablePattern, CableSegment, FlexMarker, ShellPattern, ShellTriangle};
 use crate::cxx_text::stream;
 use crate::driver::{istream_double, C_SPACE};
+use crate::fsi::{FeaMesh, FsiMesh1D, FsiMesh2D};
 use crate::geometry::Aabb;
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
@@ -89,13 +90,85 @@ pub enum FeaSurface {
         segments: Vec<CableSegment>,
         pattern: CablePattern,
         average: bool,
+        /// `SetBcePattern1D`: leave the markers of the center line out. The embedded check removes the
+        /// particles there all the same.
+        remove_center: bool,
     },
     /// `AddFeaMesh` of 2-D elements.
     Shell {
         nodes: Vec<Vec3>,
         triangles: Vec<ShellTriangle>,
         pattern: ShellPattern,
+        /// `SetBcePattern2D`: leave the markers of the mid-surface out of [ShellPattern::Centered].
+        remove_center: bool,
     },
+}
+
+impl FeaSurface {
+    /// `OnAddFeaMesh1D`: the segments of a coupled mesh, with their nodes where the mesh was added.
+    pub fn from_segments(mesh: &FsiMesh1D, pattern: CablePattern, average: bool) -> Self {
+        let owned = mesh.elements().iter().zip(mesh.owned_nodes());
+        Self::Cable {
+            nodes: mesh.reference().to_vec(),
+            segments: owned
+                .map(|(&nodes, &owns)| CableSegment { nodes, owns })
+                .collect(),
+            pattern,
+            average,
+            remove_center: false,
+        }
+    }
+
+    /// `OnAddFeaMesh2D`: the triangles of a coupled mesh.
+    pub fn from_triangles(mesh: &FsiMesh2D, pattern: ShellPattern) -> Self {
+        let owned = mesh.owned_nodes().iter().zip(mesh.owned_edges());
+        let triangle = |(&nodes, (&owns_node, &owns_edge))| ShellTriangle {
+            nodes,
+            owns_node,
+            owns_edge,
+        };
+        Self::Shell {
+            nodes: mesh.reference().to_vec(),
+            triangles: mesh.elements().iter().zip(owned).map(triangle).collect(),
+            pattern,
+            remove_center: false,
+        }
+    }
+
+    /// The surface with its `remove_center` flag set to `on`.
+    pub fn without_center(mut self, on: bool) -> Self {
+        let (Self::Cable { remove_center, .. } | Self::Shell { remove_center, .. }) = &mut self;
+        *remove_center = on;
+        self
+    }
+
+    /// The BCE markers at spacing `d0` (m) in `layers` layers (`CreateFeaMesh1DBce`,
+    /// `CreateFeaMesh2DBce`). None for an invalid surface or too many markers.
+    pub fn markers(&self, d0: f64, layers: usize) -> Option<Vec<FlexMarker>> {
+        match self {
+            Self::Cable {
+                nodes,
+                segments,
+                pattern,
+                average,
+                remove_center,
+            } => crate::bce::cable(
+                nodes,
+                segments,
+                *average,
+                *pattern,
+                *remove_center,
+                d0,
+                layers,
+            ),
+            Self::Shell {
+                nodes,
+                triangles,
+                pattern,
+                remove_center,
+            } => crate::bce::shell(nodes, triangles, *pattern, *remove_center, d0, layers),
+        }
+    }
 }
 
 /// What [Problem::prepare] found: the points of the problem without those inside the solids, and
@@ -165,6 +238,60 @@ impl Problem {
     /// `check_embedded` is set.
     pub fn add_fea_surface(&mut self, surface: FeaSurface, check_embedded: bool) {
         self.surfaces.push((surface, check_embedded));
+    }
+
+    /// `ChFsiProblemSPH::AddFeaMesh`: the 1-D and the 2-D surface of an FEA mesh
+    /// ([FeaMesh::segment_surface], [FeaMesh::triangle_surface]) with the default marker patterns;
+    /// `average` is `NodeDirectionsMode::AVERAGE`. Returns whether the mesh had either; None,
+    /// unchanged, for an element with an unknown or repeated node.
+    pub fn add_fea_mesh(
+        &mut self,
+        name: &str,
+        mesh: &FeaMesh,
+        average: bool,
+        check_embedded: bool,
+    ) -> Option<bool> {
+        let (one, two) = (mesh.segment_surface(), mesh.triangle_surface());
+        if (one.is_none() && !mesh.beams.is_empty()) || (two.is_none() && !mesh.boundary.is_empty())
+        {
+            return None;
+        }
+        self.say(format_args!("Add FEA mesh '{name}'\n"));
+        let one = one.map(|s| FsiMesh1D::segments(&s));
+        match &one {
+            Some(m) => {
+                self.say(format_args!("  added {} segments\n", m.elements().len()));
+                let surface = FeaSurface::from_segments(m, CablePattern::Full, average);
+                self.add_fea_surface(surface, check_embedded);
+            }
+            None => self.say(format_args!("  mesh does not contain any 1D elements\n")),
+        }
+        let two = two.map(|s| FsiMesh2D::triangles(&s));
+        match &two {
+            Some(m) => {
+                self.say(format_args!("  added {} faces\n", m.elements().len()));
+                let surface = FeaSurface::from_triangles(m, ShellPattern::Centered);
+                self.add_fea_surface(surface, check_embedded);
+            }
+            None => self.say(format_args!("  mesh does not contain any 2D elements\n")),
+        }
+        Some(one.is_some() || two.is_some())
+    }
+
+    /// The FEA surfaces with their embedded checks.
+    pub fn fea_surfaces(&self) -> &[(FeaSurface, bool)] {
+        &self.surfaces
+    }
+
+    // Whether the cables curve along averaged node directions, a setting of the whole system: None
+    // where they disagree, Some(None) without cables.
+    pub(crate) fn cables_average(&self) -> Option<Option<bool>> {
+        let mut all = self.surfaces.iter().filter_map(|(s, _)| match s {
+            FeaSurface::Cable { average, .. } => Some(*average),
+            FeaSurface::Shell { .. } => None,
+        });
+        let first = all.next();
+        all.all(|a| Some(a) == first).then_some(first)
     }
 
     /// The number of FEA surfaces added.
@@ -301,21 +428,9 @@ impl Problem {
     /// `ProcessFeaMesh1D` and `ProcessFeaMesh2D`: removes the particles at the grid points of the
     /// BCE markers of an FEA surface, the central markers included.
     pub fn remove_fea_surface(&mut self, surface: &FeaSurface) -> Result<usize, Error> {
-        let (d0, layers) = (self.spacing, self.layers as usize);
-        let markers = match surface {
-            FeaSurface::Cable {
-                nodes,
-                segments,
-                pattern,
-                average,
-            } => crate::bce::cable(nodes, segments, *average, *pattern, false, d0, layers),
-            FeaSurface::Shell {
-                nodes,
-                triangles,
-                pattern,
-            } => crate::bce::shell(nodes, triangles, *pattern, false, d0, layers),
-        };
-        let cells = markers
+        let whole = surface.clone().without_center(false);
+        let cells = whole
+            .markers(self.spacing, self.num_bce_layers())
             .ok_or(Error::InvalidInput)?
             .iter()
             .map(|m| self.snap_to_grid(m.position - self.offset_sph))

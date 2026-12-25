@@ -45,6 +45,30 @@
 #      a move of the patch before the step
 #   20 c, step, least Courant-viscous time step, least acceleration time step, computeTimeStep   after each step of
 #      cases 0, 3, 4 and 18 (the step size of the next step with use_variable_time_step)
+# Cases 24 to 27, written to sph-fea-run.csv with the same rows, hold two cables and two shells of five and seven nodes:
+# the REAL CreateFeaMesh1DBce and CreateFeaMesh2DBce write their markers and GetSegmentNormal the segment normals, and the
+# driver adds the REAL kernels of SphBceManager.cu (CalcNodeDir1D_D, UpdateSegmentNormals1D_D, UpdateMeshMarker1D/2DState_D
+# and the Unsorted twins, CalcFeaMesh1D/2DBceAcceleration_D, CalcMeshForces_D with 256 threads per block, and
+# SetMeshForceMap; CombineNodeDirections is transcribed as in sph-fea-markers.sh) in the places of UpdateMeshMarker1D/2DState,
+# updateBCEAcc and OnExchangeSolidForces. The connectivity and the marker elements are global per dimension, as
+# AddFeaMesh1DBce and AddFeaMesh2DBce store them. The particles at the grid points of the markers are removed as
+# ProcessFeaMesh1D and ProcessFeaMesh2D do (sph-wavetank.sh compiles those). Case 24 has NodeDirections AVERAGE, a held
+# sphere and a tilted plate of six points of AddBCEBoundary above the tank, which follow the walls; case 25 takes the
+# implicit step with EXACT, the STAR pattern without its center and the OUTWARD shell pattern (its markers come from the
+# mode NONE: CreateFeaMesh1DBce reads an empty vector of directions for EXACT) and shifting_beta_implicit 0, since its
+# compiled self term throws particles out of the domain; case 26 has the active boxes of
+# SetActiveDomainMesh1D(0) and SetActiveDomainMesh2D(1) only and shells without their mid-surface; case 27 a Cam-Clay block
+# with SetActiveDomain(0.1, 0.1, 0.1) and the box of SetActiveDomainMesh2D(0), the boxes moved to the nodes as
+# UpdateActiveDomains does.
+#   21 c, dimension, mesh, nodes, elements, markers, pattern, remove center, directions (0 NONE, 1 AVERAGE, 2 EXACT), box
+#     flag, box min(3), max(3)
+#   22 c, dimension, mesh, element of the mesh, its 2 or 3 nodes, node ownership [, edge ownership(3)]
+#   23 c, dimension, marker, element (global), coords(3), position(3) after UpdateMeshMarker1D/2DStateInitial
+#   24 c, step, dimension, node (global), pos(3), vel(3), acc(3), dir(3)   node state during the step
+#   25 c, step, dimension, node (global), force(3)   node force after the step
+#   26 c, i, position(3), velocity(3)   mesh marker after the last exchange
+#   27 c, point(3) in the frame of the plate, position(3) in the absolute frame
+#   28 c, frame position(3), quaternion(4)
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -107,7 +131,34 @@ cat > "$tmp/cases.txt" <<'TXT'
 21 0 0 1 0.04 4 1e-4 20 0.24 0.24 0.3 0.15 0.06 0.3 0 2
 22 1 0 1 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 0 1
 23 1 0 1 0.02 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
+24 0 0 1 0.04 3 1e-4 10 0.32 0.32 0.32 0.26 0.04 0.32 2 1
+25 0 0 3 0.04 3 1e-4 3 0.32 0.32 0.32 0 0 0.32 2 1
+26 0 0 0 0.04 3 1e-4 10 0.4 0.4 0.5 0 0 0.5 2 4
+27 1 1 0 0.04 3 2.5e-4 10 0.4 0.4 0.3 0 0 0.3 2 4
 TXT
+# The meshes of cases 24 to 27.
+cat > "$tmp/meshes.h" <<'CPP'
+#include <array>
+#include <cmath>
+#include <vector>
+struct MeshDef {
+    int dim;
+    std::vector<std::array<double, 3>> nodes;
+    std::vector<std::vector<int>> elements, owns;  // nodes; node ownership, then edge ownership of a triangle
+};
+static const std::vector<MeshDef>& fea_meshes() {
+    static const std::vector<MeshDef> m = {
+        {1, {{-0.10, -0.08, 0.08}, {-0.02, -0.06, 0.12}, {0.06, -0.07, 0.10}}, {{0, 1}, {1, 2}}, {{1, 1}, {0, 1}}},
+        {1, {{0.09, 0.02, 0.22}, {0.10, 0.10, 0.26}}, {{0, 1}}, {{1, 1}}},
+        {2, {{-0.10, 0.0, 0.18}, {-0.02, 0.01, 0.2}, {-0.02, 0.09, 0.19}, {-0.10, 0.08, 0.21}}, {{0, 1, 2}, {0, 2, 3}},
+         {{1, 1, 1, 1, 1, 1}, {0, 0, 1, 0, 1, 1}}},
+        {2, {{0.04, 0.04, 0.08}, {0.11, 0.05, 0.07}, {0.06, 0.11, 0.1}}, {{0, 1, 2}}, {{1, 1, 1, 1, 1, 1}}}};
+    return m;
+}
+static int fea_pattern(int id, int dim) { return id == 25 ? 1 : 0; }  // STAR and OUTWARD, else FULL and CENTERED
+static bool fea_remove_center(int id, int dim) { return id == 25 ? dim == 1 : id == 26 && dim == 2; }
+static int fea_directions(int id) { return id == 25 ? 2 : id == 26 ? 0 : 1; }
+CPP
 
 # 1. The body markers of the sphere (body frame, generator order).
 src="$root/src/chrono_fsi/sph/ChFsiFluidSystemSPH.cpp"
@@ -116,19 +167,65 @@ src="$root/src/chrono_fsi/sph/ChFsiFluidSystemSPH.cpp"
 sph_bce_prelude
 cat <<'CPP'
 }}}
+#include "meshes.h"
 using namespace chrono;
 using namespace chrono::fsi::sph;
+// Lines "case kind dimension element values": the markers of each mesh ('m': coordinates, position), the markers with
+// their center that ProcessFeaMesh1D and ProcessFeaMesh2D use ('e') and the segment normals ('n').
+static void write_meshes(ChFsiFluidSystemSPH& sys, int id, std::ostream& out) {
+    int index[3] = {0, 0, 0}, triangles = 0;
+    sys.m_node_directions_mode = fea_directions(id) == 1 ? NodeDirectionsMode::AVERAGE : NodeDirectionsMode::NONE;
+    for (const auto& def : fea_meshes()) {
+        auto mesh = std::make_shared<FsiMesh>();
+        mesh->index = index[def.dim]++;
+        mesh->contact_surface = std::make_shared<Surface>();
+        for (const auto& x : def.nodes) {
+            auto node = std::make_shared<Node>();
+            node->p = ChVector3d(x[0], x[1], x[2]);
+            mesh->ptr2ind_map[node] = int(mesh->nodes.size());
+            mesh->nodes.push_back(node);
+        }
+        for (size_t e = 0; e < def.elements.size(); e++) {
+            const auto& el = def.elements[e];
+            const auto& own = def.owns[e];
+            if (def.dim == 1) {
+                auto seg = std::make_shared<Segment>();
+                for (int i = 0; i < 2; i++) { seg->n[i] = mesh->nodes[el[i]]; seg->own[i] = own[i]; }
+                const ChVector3d normal = GetSegmentNormal(seg->n[0]->p, seg->n[1]->p);
+                out << id << " n 1 " << sys.m_num_flex1D_elements + e << ' ' << normal.x() << ' ' << normal.y() << ' ' << normal.z() << " 0 0 0\n";
+                mesh->contact_surface->segs.push_back(seg);
+            } else {
+                auto tri = std::make_shared<Triangle>();
+                for (int i = 0; i < 3; i++) { tri->n[i] = mesh->nodes[el[i]]; tri->own_node[i] = own[i]; tri->own_edge[i] = own[3 + i]; }
+                mesh->contact_surface->tris.push_back(tri);
+            }
+        }
+        for (const char kind : {'m', 'e'}) {
+            std::vector<ChVector3i> ids;
+            std::vector<ChVector3d> coords, bce;
+            const bool center = kind == 'm' && fea_remove_center(id, def.dim);
+            if (def.dim == 1) sys.CreateFeaMesh1DBce(mesh, BcePatternMesh1D(fea_pattern(id, 1)), center, ids, coords, bce);
+            else sys.CreateFeaMesh2DBce(mesh, BcePatternMesh2D(fea_pattern(id, 2)), center, ids, coords, bce);
+            for (size_t i = 0; i < bce.size(); i++)
+                out << id << ' ' << kind << ' ' << def.dim << ' ' << ids[i].z() << ' ' << coords[i].x() << ' ' << coords[i].y() << ' ' << coords[i].z() << ' ' << bce[i].x() << ' '
+                    << bce[i].y() << ' ' << bce[i].z() << '\n';
+        }
+        (def.dim == 1 ? sys.m_num_flex1D_elements : sys.m_num_flex2D_elements) += int(def.elements.size());
+    }
+}
 int main(int, char** argv) {
     std::ifstream in(argv[1]);
-    std::ofstream out(argv[2]);
+    std::ofstream out(argv[2]), fea(argv[3]);
     out << std::setprecision(17);
+    fea << std::setprecision(17);
     int id, problem, rheology, integrator, layers, steps, init, detail;
     double d0, dt, tx, ty, tz, zc, radius, zero;
     while (in >> id >> problem >> rheology >> integrator >> d0 >> layers >> dt >> steps >> tx >> ty >> tz >> zc >> radius >> zero >> init >> detail) {
-        if (radius <= 0) continue;
         ChFsiFluidSystemSPH sys;
         sys.m_paramsH->d0 = d0;
         sys.m_paramsH->num_bce_layers = layers;
+        if (id >= 24) write_meshes(sys, id, fea);
+        if (radius <= 0) continue;
         // CreateRigidBodyBce: CreatePointsCylinderInterior(radius, length, true) for a cylinder shape.
         const auto points = (detail == 2 || detail == 3) ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
         for (const auto& p : points) out << id << ' ' << p.x() << ' ' << p.y() << ' ' << p.z() << '\n';
@@ -137,8 +234,8 @@ int main(int, char** argv) {
 }
 CPP
 } > "$tmp/bce.cpp"
-"${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -I"$root/src" -I"$build" -I"$eigen" "$tmp/bce.cpp" -o "$tmp/bce" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
-"$tmp/bce" "$tmp/cases.txt" "$tmp/sphere.txt"
+"${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -I"$tmp" -I"$root/src" -I"$build" -I"$eigen" "$tmp/bce.cpp" -o "$tmp/bce" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
+"$tmp/bce" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/fea.txt"
 
 # 2. The particles and wall markers of the tank, with the sphere processed by ProcessBody.
 src="$root/src/chrono_fsi/sph/ChFsiProblemSPH.cpp"
@@ -166,6 +263,7 @@ static void dump(std::ostream& out, int id, char kind, const ChFsiProblemSPH::Gr
 int main(int, char** argv) {
     std::ifstream in(argv[1]), sph_in(argv[2]);
     std::ofstream out(argv[3]), motion(argv[4]), moves(argv[5]);
+    std::ifstream fea_in(argv[6]);
     out << std::setprecision(17);
     motion << std::setprecision(17);
     moves << std::setprecision(17);
@@ -173,6 +271,13 @@ int main(int, char** argv) {
     int sid;
     double x, y, z;
     while (sph_in >> sid >> x >> y >> z) sphere[sid].push_back(ChVector3d(x, y, z));
+    std::map<int, std::vector<ChVector3d>> fea;  // the markers whose grid points lose their particles
+    {
+        std::string kind;
+        double dim, element, a, b, c;
+        while (fea_in >> sid >> kind >> dim >> element >> a >> b >> c >> x >> y >> z)
+            if (kind == "e") fea[sid].push_back(ChVector3d(x, y, z));
+    }
     int id, problem, rheology, integrator, layers, steps, init, detail;
     double d0, dt, tx, ty, tz, zc, radius, zero;
     while (in >> id >> problem >> rheology >> integrator >> d0 >> layers >> dt >> steps >> tx >> ty >> tz >> zc >> radius >> zero >> init >> detail) {
@@ -245,10 +350,26 @@ int main(int, char** argv) {
             }
             p.SetComputationalDomain(dom, id == 14 ? BC_ALL_PERIODIC : BoundaryConditions{BCType::PERIODIC, BCType::PERIODIC, BCType::NONE});
         }
+        for (const auto& q : fea[id]) p.m_sph.erase(p.Snap2Grid(q - p.m_offset_sph));
         p.Initialize();
         auto& s = *p.m_sysSPH;
         dump(out, id, 'f', p.m_sph, s.sph);
         dump(out, id, 'w', p.m_bce, s.bce);
+        if (id == 24) {
+            const ChFramed frame(ChVector3d(-0.06, -0.1, 0.36), QuatFromAngleAxis(0.3, ChVector3d(1, 1, 0).GetNormalized()));
+            std::vector<ChVector3d> plate;
+            for (int i = -1; i <= 1; i++)
+                for (int j = 0; j <= 1; j++) plate.push_back(ChVector3d(i * d0, j * d0, 0));
+            const size_t first = s.bce.size();
+            s.AddBCEBoundary(plate, frame);
+            for (size_t i = first; i < s.bce.size(); i++) {
+                out << id << " w " << s.bce[i].x() << ' ' << s.bce[i].y() << ' ' << s.bce[i].z() << '\n';
+                out << id << " p " << plate[i - first].x() << ' ' << plate[i - first].y() << ' ' << plate[i - first].z() << '\n';
+            }
+            const auto& q = frame.GetRot();
+            out << id << " x " << frame.GetPos().x() << ' ' << frame.GetPos().y() << ' ' << frame.GetPos().z() << '\n';
+            out << id << " q " << q.e1() << ' ' << q.e2() << ' ' << q.e3() << '\n';
+        }
         out << id << " d " << s.domain.min.x() << ' ' << s.domain.min.y() << ' ' << s.domain.min.z() << '\n';
         out << id << " D " << s.domain.max.x() << ' ' << s.domain.max.y() << ' ' << s.domain.max.z() << '\n';
         // The moves of the patch: Synchronize before each step with the wheel at its position of that step. A move
@@ -275,7 +396,7 @@ int main(int, char** argv) {
 CPP
 } > "$tmp/problem.cpp"
 "${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -I"$tmp" -I"$tmp/shim" -I"$root/src" -I"$build" -I"$eigen" "$tmp/problem.cpp" -o "$tmp/problem" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
-"$tmp/problem" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/scene.txt" "$tmp/motion.txt" "$tmp/moves.txt"
+"$tmp/problem" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/scene.txt" "$tmp/motion.txt" "$tmp/moves.txt" "$tmp/fea.txt"
 
 # 3. The host driver of the kernels.
 {
@@ -286,12 +407,18 @@ cat <<'CPP'
 #include <map>
 #include <numeric>
 #include <string>
+#include <pthread.h>
+#include <thread>
+#include "meshes.h"
 #include "chrono_fsi/sph/math/SphExactLinearSolvers.cuh"
 namespace chrono { namespace fsi { namespace sph {
 static uint sharedHash[2];  // the dynamic shared memory of findCellStartEndD, one thread per block
 static void __syncthreads() {}
 // SphGeneral.cuh declares countersD for device compilers only: a stand-in with the two counts the BCE kernels read.
-static struct { size_t numRigidMarkers, startRigidMarkers, numAllMarkers, numMesh1DMarkers, numFsiBodies, numFsiNodes1D, numFsiNodes2D; } countersD;
+static struct {
+    size_t numRigidMarkers, startRigidMarkers, numAllMarkers, numMesh1DMarkers, startMesh1DMarkers, numMesh2DMarkers, startMesh2DMarkers, numFsiBodies, numFsiNodes1D,
+        numFsiNodes2D, numFsiElements1D, numFsiElements2D;
+} countersD;
 // Shifting of the implicit step keeps the self entry of each list in its inner sum (compiled) or leaves it out (default).
 static bool isph_compiled = false;
 CPP
@@ -337,9 +464,33 @@ for k in V_star_Predictor Pressure_Equation Velocity_Correction_and_update; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphForceISPH.cu"
 done
 sed -n '/^__global__ void Shifting(/,/^}/p' "$sph/SphForceISPH.cu" | sed 's/^        if (d > 0)$/        if (d > 0 \&\& (isph_compiled || j != i_idx))/'
-for k in CalcRigidBceAcceleration_D UpdateBodyMarkerState_D UpdateBodyMarkerStateUnsorted_D; do
+for k in CalcRigidBceAcceleration_D UpdateBodyMarkerState_D UpdateBodyMarkerStateUnsorted_D CalcFeaMesh1DBceAcceleration_D CalcFeaMesh2DBceAcceleration_D \
+    CalcNodeDir1D_D UpdateSegmentNormals1D_D UpdateMeshMarker1DState_D UpdateMeshMarker1DStateUnsorted_D UpdateMeshMarker2DState_D UpdateMeshMarker2DStateUnsorted_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphBceManager.cu"
 done
+# CalcMeshForces_D runs on 256 threads per block that meet at a barrier in place of __syncthreads.
+cat <<'CPP'
+static pthread_barrier_t mesh_barrier;
+static thread_local Dim3 mesh_thread;
+static Real3 mesh_shared[256];
+static void mesh_sync() { pthread_barrier_wait(&mesh_barrier); }
+#define threadIdx mesh_thread
+#define __syncthreads mesh_sync
+template <uint nodes_per_marker>
+CPP
+sed -n '/^__global__ void CalcMeshForces_D(/,/^}/p' "$sph/SphBceManager.cu" | sed 's/extern __shared__ Real3 shared_forces\[\];/Real3* shared_forces = mesh_shared;/'
+cat <<'CPP'
+#undef threadIdx
+#undef __syncthreads
+}}}
+namespace thrust {
+template <class T> using host_vector = std::vector<T>;
+template <class T> using device_vector = std::vector<T>;
+}
+namespace chrono { namespace fsi { namespace sph {
+template <class Connectivity>
+CPP
+sed -n '/^void SetMeshForceMap(/,/^}/p' "$sph/SphBceManager.cu"
 # The functors of SphParticleRelocator.cu, on tuples of references; the class holds only its properties here.
 cat <<'CPP'
 namespace thrust { using std::get; }
@@ -363,6 +514,23 @@ static void launch(uint n, F f) {
         blockIdx.x = i;
         f();
     }
+}
+template <uint N>
+static void mesh_forces(std::vector<Real3>& forces, const std::vector<uint>& offsets, const std::vector<uint>& contributions, const std::vector<Real4>& deriv,
+                        const std::vector<Real3>& coords, const std::vector<uint>& map, uint start) {
+    pthread_barrier_init(&mesh_barrier, nullptr, 256);
+    blockDim.x = 256;
+    for (size_t node = 0; node < forces.size(); node++) {
+        blockIdx.x = unsigned(node);
+        std::vector<std::thread> threads;
+        for (unsigned t = 0; t < 256; t++)
+            threads.emplace_back([&, t] {
+                mesh_thread.x = t;
+                CalcMeshForces_D<N>(forces.data(), offsets.data(), contributions.data(), deriv.data(), coords.data(), map.data(), start, paramsD.markerMass);
+            });
+        for (auto& th : threads) th.join();
+    }
+    pthread_barrier_destroy(&mesh_barrier);
 }
 static void fail(const char* what) {
     std::fprintf(stderr, "%s\n", what);
@@ -399,6 +567,17 @@ int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
     std::ifstream in(argv[2]), scene_in(argv[3]), motion_in(argv[4]), moves_in(argv[5]);
+    std::ifstream fea_in(argv[6]);
+    struct FeaLine { char kind; int dim; uint element; Real3 a, b; };
+    std::map<int, std::vector<FeaLine>> fea;
+    {
+        int id, dim;
+        uint element;
+        std::string kind;
+        double a[6];
+        while (fea_in >> id >> kind >> dim >> element >> a[0] >> a[1] >> a[2] >> a[3] >> a[4] >> a[5])
+            fea[id].push_back({kind[0], dim, element, mR3(a[0], a[1], a[2]), mR3(a[3], a[4], a[5])});
+    }
     std::map<int, std::vector<std::pair<char, Real3>>> scene;
     {
         int id;
@@ -429,6 +608,10 @@ int main(int, char** argv) {
     Case k;
     while (in >> k.id >> k.problem >> k.rheology >> k.integrator >> k.d0 >> k.layers >> k.dt >> k.steps >> k.tank[0] >> k.tank[1] >> k.tank[2] >> k.zc >> k.radius >> k.zero >> k.init >>
            k.detail) {
+        if (k.id == 24) {
+            csv.close();
+            csv.open(argv[7]);
+        }
         const bool crm = k.problem == 1;
         crm_rows = crm;
         // Parameters (ChFsiParamsSPH defaults where the case does not set them).
@@ -503,10 +686,10 @@ int main(int, char** argv) {
         paramsD.use_density_based_projection = k.id == 19;
         paramsD.Alpha = Real(1.2) * Real(0.01);
         paramsD.Apply_BC_U = false;
-        paramsD.shifting_beta_implicit = k.id == 19 ? 0.5 : 1;
+        paramsD.shifting_beta_implicit = k.id == 19 ? 0.5 : k.id == 25 ? 0 : 1;
         paramsD.LinearSolver_Abs_Tol = k.id == 10 ? 1e-5 : 0;
         paramsD.LinearSolver_Max_Iter = k.id == 11 ? 2 : 1000;
-        isph_compiled = k.id == 11;
+        isph_compiled = k.id == 11 || k.id == 25;
         // Particle mass: the kernel sum of ChFsiFluidSystemSPH::Initialize.
         {
             ChFsiParamsSPH* m_paramsH = &paramsD;
@@ -528,7 +711,125 @@ cat <<'CPP'
             if (e.first == 'c') center = e.second;
             if (e.first == 'o') offset = e.second;
         }
-        const size_t nf = fluid.size(), nw = wall.size(), nb = body.size(), n = nf + nw + nb;
+        // The FEA meshes: markers with their global elements, connectivity with global nodes, per dimension.
+        std::vector<Real3> mcoords[2], normals1, npos[2], nvel[2], nacc[2], ndir[2], nforce[2];
+        std::vector<uint3> msolids[2], tris;
+        std::vector<uint2> segs;
+        std::vector<uint> offsets[2], contributions[2];
+        std::vector<ActiveDomain> node_box[2];
+        for (const auto& l : fea[k.id]) {
+            if (l.kind == 'n') normals1.push_back(l.a);
+            if (l.kind == 'm') { mcoords[l.dim - 1].push_back(l.a); msolids[l.dim - 1].push_back(uint3{0u, l.element, l.element}); }
+        }
+        const size_t n1 = mcoords[0].size(), n2 = mcoords[1].size(), nm = n1 + n2;
+        const int directions = nm > 0 ? fea_directions(k.id) : 0;
+        const size_t nf = fluid.size(), nw = wall.size(), nb = body.size(), nend = nf + nw + nb, n = nend + nm;
+        // The nodes of step `step`: constant accelerations; the EXACT directions lie near the segments.
+        std::vector<Real3> ref[2], v0[2], a0[2];
+        auto set_nodes = [&](int step) {
+            const double t = step * k.dt;
+            for (int d = 0; d < 2; d++)
+                for (size_t j = 0; j < ref[d].size(); j++) {
+                    npos[d][j] = ref[d][j] + v0[d][j] * t + a0[d][j] * (0.5 * t * t);
+                    nvel[d][j] = v0[d][j] + a0[d][j] * t;
+                }
+        };
+        if (nm > 0) {
+            int mesh_index[2] = {0, 0};
+            const bool boxes = k.id >= 26;
+            for (const auto& def : fea_meshes()) {
+                const int d = def.dim - 1;
+                const uint first = (uint)ref[d].size();
+                size_t markers = 0;
+                const uint e0 = uint(d == 0 ? segs.size() : tris.size());
+                for (const auto& m : msolids[d]) markers += m.z >= e0 && m.z < e0 + def.elements.size();
+                // SetActiveDomainMesh1D and SetActiveDomainMesh2D, then the default of SetActiveDomain.
+                const int im = mesh_index[d]++;
+                ActiveDomain box;
+                box.inverted = !boxes;
+                double flag = 0;
+                if (k.id == 26) {
+                    box.inverted = im == d ? false : true;
+                    box.a_min = d == 0 ? mR3(-0.06) : mR3(-0.05, -0.06, -0.04);
+                    box.a_max = d == 0 ? mR3(0.06) : mR3(0.07, 0.05, 0.08);
+                    flag = im == d;
+                }
+                if (k.id == 27) {
+                    flag = d == 1 && im == 0;
+                    box.a_min = flag ? mR3(-0.03, -0.02, -0.04) : mR3(-0.05);
+                    box.a_max = flag ? mR3(0.04, 0.03, 0.02) : mR3(0.05);
+                }
+                const Real3 env = mR3(2 * paramsD.h_multiplier * paramsD.h);
+                box.e_min = box.a_min - env;
+                box.e_max = box.a_max + env;
+                rowv(21, {double(k.id), double(def.dim), double(im), double(def.nodes.size()), double(def.elements.size()), double(markers), double(fea_pattern(k.id, def.dim)),
+                          double(fea_remove_center(k.id, def.dim)), double(directions), flag, flag * box.a_min.x, flag * box.a_min.y, flag * box.a_min.z, flag * box.a_max.x,
+                          flag * box.a_max.y, flag * box.a_max.z});
+                for (size_t e = 0; e < def.elements.size(); e++) {
+                    const auto& el = def.elements[e];
+                    std::vector<double> r = {double(k.id), double(def.dim), double(im), double(e)};
+                    for (int i : el) r.push_back(i);
+                    for (int i : def.owns[e]) r.push_back(i);
+                    rowv(22, r);
+                    if (d == 0) segs.push_back(uint2{first + el[0], first + el[1]});
+                    else tris.push_back(uint3{first + el[0], first + el[1], first + el[2]});
+                }
+                for (size_t j = 0; j < def.nodes.size(); j++) {
+                    const auto& x = def.nodes[j];
+                    const double i = double(ref[d].size());
+                    ref[d].push_back(mR3(x[0], x[1], x[2]));
+                    v0[d].push_back(mR3(0.2 * std::sin(i + 1 + d), 0.15 * std::cos(2 * i), -0.1 * (j % 2)));
+                    a0[d].push_back(mR3(5 * std::sin(i), -4, 3 * std::cos(i)));
+                    node_box[d].push_back(box);
+                    if (d == 0) {
+                        const auto &a = def.nodes[j == 0 ? 0 : j - 1], &b = def.nodes[j == 0 ? 1 : j];
+                        ndir[0].push_back(get_normalized(get_normalized(mR3(b[0] - a[0], b[1] - a[1], b[2] - a[2])) + mR3(0.05, 0.03 * i, -0.02)));
+                    } else
+                        ndir[1].push_back(mR3(0));
+                }
+            }
+            for (int d = 0; d < 2; d++) {
+                npos[d] = nvel[d] = ref[d];
+                nacc[d] = a0[d];
+                nforce[d].assign(ref[d].size(), mR3(0));
+            }
+            if (directions != 2) std::fill(ndir[0].begin(), ndir[0].end(), mR3(0));
+            // The host connectivity of FsiDataManager is signed.
+            std::vector<int2> host_segs;
+            std::vector<int3> host_tris;
+            for (const auto& e : segs) host_segs.push_back(int2{int(e.x), int(e.y)});
+            for (const auto& e : tris) host_tris.push_back(int3{int(e.x), int(e.y), int(e.z)});
+            SetMeshForceMap(ref[0].size(), host_segs, msolids[0], offsets[0], contributions[0]);
+            SetMeshForceMap(ref[1].size(), host_tris, msolids[1], offsets[1], contributions[1]);
+            set_nodes(0);
+        }
+        countersD.numMesh2DMarkers = n2;
+        countersD.startMesh1DMarkers = nend;
+        countersD.startMesh2DMarkers = nend + n1;
+        countersD.numFsiElements1D = segs.size();
+        countersD.numFsiElements2D = tris.size();
+        // UpdateMeshMarker1DState and UpdateMeshMarker2DState (sorted arrays), or their Initial forms without a map.
+        auto place_meshes = [&](std::vector<Real4>& pos, std::vector<Real3>& vel, const uint* map) {
+            countersD.numMesh1DMarkers = n1;
+            if (directions == 1) {
+                std::vector<uint> nodes(2 * segs.size());
+                std::vector<Real3> dirs(nodes.size());
+                launch((uint)segs.size(), [&] { CalcNodeDir1D_D(nodes.data(), dirs.data(), npos[0].data(), segs.data()); });
+                std::fill(ndir[0].begin(), ndir[0].end(), mR3(0));
+                for (size_t i = 0; i < nodes.size(); i++) ndir[0][nodes[i]] += dirs[i];
+                for (auto& d : ndir[0]) d = get_normalized(d);
+            }
+            launch((uint)segs.size(), [&] { UpdateSegmentNormals1D_D(normals1.data(), npos[0].data(), segs.data()); });
+            const Real3 *p1 = npos[0].data(), *w1 = nvel[0].data(), *p2 = npos[1].data(), *w2 = nvel[1].data();
+            const bool use = directions != 0;
+            if (map) {
+                launch((uint)n1, [&] { UpdateMeshMarker1DState_D(pos.data(), vel.data(), p1, w1, use, ndir[0].data(), segs.data(), normals1.data(), msolids[0].data(), mcoords[0].data(), map); });
+                launch((uint)n2, [&] { UpdateMeshMarker2DState_D(pos.data(), vel.data(), p2, w2, use, ndir[1].data(), tris.data(), msolids[1].data(), mcoords[1].data(), map); });
+            } else {
+                launch((uint)n1, [&] { UpdateMeshMarker1DStateUnsorted_D(pos.data(), vel.data(), p1, w1, use, ndir[0].data(), segs.data(), normals1.data(), msolids[0].data(), mcoords[0].data()); });
+                launch((uint)n2, [&] { UpdateMeshMarker2DStateUnsorted_D(pos.data(), vel.data(), p2, w2, use, ndir[1].data(), tris.data(), msolids[1].data(), mcoords[1].data()); });
+            }
+        };
         Markers orig;
         orig.resize(n);
         const double gz = std::abs(paramsD.gravity.z), c2 = paramsD.Cs * paramsD.Cs;
@@ -557,11 +858,11 @@ cat <<'CPP'
                 }
             }
         }
-        for (size_t i = 0; i < nw + nb; i++) {
+        for (size_t i = 0; i < nw + nb + nm; i++) {
             size_t j = nf + i;
-            orig.pos[j] = mR4(i < nw ? wall[i] : body[i - nw], paramsD.h);
+            orig.pos[j] = mR4(i < nw ? wall[i] : i < nw + nb ? body[i - nw] : mR3(0), paramsD.h);
             orig.vel[j] = mR3(0);
-            orig.rpm[j] = mR4(paramsD.rho0, paramsD.base_pressure, paramsD.mu0, i < nw ? 0 : 1);
+            orig.rpm[j] = mR4(paramsD.rho0, paramsD.base_pressure, paramsD.mu0, i < nw ? 0 : i < nw + nb ? 1 : i < nw + nb + n1 ? 2 : 3);
             if (crm && paramsD.rheology_model_crm == RheologyCRM::MCC) orig.pc[j] = mR3(1e3, 0.0, 0.0);
         }
         // The body state of FsiDataManager (one body) and SphBceManager::Initialize: UpdateBodyMarkerStateInitial
@@ -583,6 +884,30 @@ cat <<'CPP'
         if (nb > 0) {
             set_body(0);
             launch((uint)nb, [&] { UpdateBodyMarkerStateUnsorted_D(orig.pos.data(), orig.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW); });
+        }
+        if (nm > 0) {
+            place_meshes(orig.pos, orig.vel, nullptr);
+            for (int d = 0; d < 2; d++)
+                for (size_t i = 0; i < mcoords[d].size(); i++) {
+                    std::vector<double> r = {double(k.id), double(d + 1), double(i), double(msolids[d][i].z)};
+                    put(r, mcoords[d][i]);
+                    put(r, mR3(orig.pos[nend + (d == 0 ? 0 : n1) + i]));
+                    rowv(23, r);
+                }
+            std::vector<Real3> plate;
+            Real3 x = mR3(0), q = mR3(0);
+            for (const auto& e : scene[k.id]) {
+                if (e.first == 'p') plate.push_back(e.second);
+                if (e.first == 'x') x = e.second;
+                if (e.first == 'q') q = e.second;
+            }
+            for (size_t i = 0; i < plate.size(); i++) {
+                std::vector<double> r = {double(k.id)};
+                put(r, plate[i]);
+                put(r, wall[nw - plate.size() + i]);
+                rowv(27, r);
+            }
+            if (!plate.empty()) row(28, {double(k.id), x.x, x.y, x.z, std::sqrt(1 - dot(q, q)), q.x, q.y, q.z});
         }
         // SetComputationalDomain and the grid quantities of ChFsiFluidSystemSPH::Initialize.
         // DeriveDomainGridQuantities: the periodic flags of the case, unbounded cell indices on a periodic axis.
@@ -649,7 +974,7 @@ cat <<'CPP'
         };
         // SphForceWCSPH::ForceSPH: the counter density_initialization (0 at construction) and density_reinit_steps
         // (5 for case 14, 0 for case 15, else the default INT_MAX of ChFsiParamsSPH).
-        const bool holmes = k.id >= 20;  // BoundaryMethod::HOLMES
+        const bool holmes = k.id >= 20 && k.id < 24;  // BoundaryMethod::HOLMES
         int density_initialization = 0;
         const int density_reinit_steps = k.id == 14 ? 5 : (k.id == 15 || k.id == 16) ? 0 : INT_MAX;
         auto force_sph = [&](Markers& m, int step, int stage, bool dump) {
@@ -705,7 +1030,7 @@ cat <<'CPP'
             }
             if (nb > 0) {
                 Real3 F = mR3(0), T = mR3(0);
-                for (size_t i = nf + nw; i < n; i++) {
+                for (size_t i = nf + nw; i < nend; i++) {
                     uint s = toSorted[i];
                     Real3 f = mR3(deriv[s]) * paramsD.markerMass;
                     F += f;
@@ -721,7 +1046,7 @@ cat <<'CPP'
         if (isph) row(18, {double(k.id), paramsD.LinearSolver_Abs_Tol, double(paramsD.LinearSolver_Max_Iter), paramsD.shifting_beta_implicit, paramsD.shifting_xsph_eps,
                            double(isph_compiled), double(paramsD.num_neighbors)});
         countersD.numAllMarkers = n;
-        countersD.numMesh1DMarkers = 0;
+        countersD.numMesh1DMarkers = n1;
         std::vector<Real> sumW(n), Aval, AL, Af, qOld(n), qNew(n), b1(n), res(n), Gi(9 * n, 0), Li(6 * n, 0);
         std::vector<Real3> AG, vOld(n), vNew(n), b3(n), normals(n, mR3(0)), visVel(n);
         std::vector<Real4> srTau(n, mR4(0)), srTauOrig(n, mR4(0));
@@ -742,7 +1067,7 @@ cat <<'CPP'
         auto isph_force = [&](int step, bool dump) {
             const uint na = na_ext;
             int4 up;
-            up.x = (int)nf; up.y = (int)(nf + nw); up.z = (int)n; up.w = (int)n;
+            up.x = (int)nf; up.y = (int)(nf + nw); up.z = (int)nend; up.w = (int)n;
             Real maxVel = 0;
             for (uint q = 0; q < na; q++) maxVel = std::max(maxVel, length(y.vel[q]));
             Aval.clear();
@@ -753,8 +1078,8 @@ cat <<'CPP'
             std::fill(res.begin(), res.end(), Real(0));
             launch(na, [&] {
                 V_star_Predictor(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), Aval.data(), b3.data(), vOld.data(), AL.data(), AG.data(), Af.data(),
-                                 sumW.data(), normals.data(), list.data(), num.data(), bRot, body.data(), bPos, bVel, bW, bAcc, bAlpha, bodyIds.data(), nullptr, nullptr, nullptr,
-                                 nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, up, si.data(), n, Real(k.dt), &err);
+                                 sumW.data(), normals.data(), list.data(), num.data(), bRot, body.data(), bPos, bVel, bW, bAcc, bAlpha, bodyIds.data(), nvel[0].data(), nacc[0].data(), nvel[1].data(),
+                                 nacc[1].data(), segs.size(), segs.data(), msolids[0].data(), mcoords[0].data(), tris.data(), msolids[1].data(), mcoords[1].data(), up, si.data(), n, Real(k.dt), &err);
             });
             int itV = 0;
             Real resV = 100;
@@ -770,8 +1095,8 @@ cat <<'CPP'
             std::fill(qNew.begin(), qNew.end(), Real(0));
             launch(na, [&] {
                 Pressure_Equation(y.pos.data(), y.vel.data(), y.rpm.data(), Aval.data(), b1.data(), vNew.data(), qNew.data(), Af.data(), AL.data(), AG.data(), sumW.data(),
-                                  normals.data(), list.data(), num.data(), bRot, body.data(), bPos, bVel, bW, bAcc, bAlpha, bodyIds.data(), nullptr, nullptr, nullptr, nullptr, 0,
-                                  nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, up, si.data(), n, nf, Real(k.dt), &err);
+                                  normals.data(), list.data(), num.data(), bRot, body.data(), bPos, bVel, bW, bAcc, bAlpha, bodyIds.data(), nvel[0].data(), nacc[0].data(), nvel[1].data(),
+                                 nacc[1].data(), segs.size(), segs.data(), msolids[0].data(), mcoords[0].data(), tris.data(), msolids[1].data(), mcoords[1].data(), up, si.data(), n, nf, Real(k.dt), &err);
             });
             std::fill(res.begin(), res.end(), Real(0));
             int itP = 0;
@@ -806,7 +1131,7 @@ cat <<'CPP'
                 }
             if (nb > 0) {
                 Real3 F = mR3(0), T = mR3(0);
-                for (size_t i = nf + nw; i < n; i++) {
+                for (size_t i = nf + nw; i < nend; i++) {
                     uint s = toSorted[i];
                     Real3 f = mR3(deriv[s]);
                     F += f;
@@ -818,6 +1143,15 @@ cat <<'CPP'
         for (int step = 0; step < k.steps; step++) {
             const bool stages = (k.detail == 1 && step == 0) || (k.detail >= 2 && (step == 0 || step == 10 || step == k.steps - 1));
             if (nb > 0) set_body(step);
+            for (int d = 0; d < 2; d++)
+                for (size_t j = 0; j < npos[d].size(); j++) {
+                    std::vector<double> r = {double(k.id), double(step), double(d + 1), double(j)};
+                    put(r, npos[d][j]);
+                    put(r, nvel[d][j]);
+                    put(r, nacc[d][j]);
+                    put(r, directions == 2 ? ndir[d][j] : mR3(0));
+                    rowv(24, r);
+                }
             // CRMTerrain::Synchronize on the original arrays: BCEShift (Shift of the wall markers), SPHMoveAABB2AABB
             // (partition of the fluid particles by inaabb_op, here stable as in the port, then togrid_op on the
             // moved ones) and the domain translation of ApplyComputationalDomain (cMin, cMax, worldOrigin, boxDims;
@@ -878,6 +1212,21 @@ cat <<'CPP'
                                     step * k.dt);
                 });
             }
+            if (k.id >= 26) {
+                std::vector<ActiveDomain> ad[2] = {node_box[0], node_box[1]};
+                for (int d = 0; d < 2; d++)
+                    for (size_t j = 0; j < ad[d].size(); j++)
+                        for (Real3* v : {&ad[d][j].a_min, &ad[d][j].a_max, &ad[d][j].e_min, &ad[d][j].e_max}) *v = *v + npos[d][j];
+                countersD.numFsiBodies = 0;
+                countersD.numFsiNodes1D = ad[0].size();
+                countersD.numFsiNodes2D = ad[1].size();
+                paramsD.free_flow_duration = 0;
+                launch((uint)n, [&] {
+                    UpdateActivityD(orig.pos.data(), orig.vel.data(), nullptr, nullptr, nullptr, true, nullptr, ad[0].data(), ad[1].data(), act.data(), ext.data(),
+                                    orig.rpm.data(), step * k.dt);
+                });
+                for (size_t i = nend; i < n; i++) if (ext[i] != 1) fail("a mesh marker outside the extended boxes");
+            }
             const int prox = k.id == 12 ? 5 : 1;
             if (step % prox == 0) na_ext = (uint)std::count(ext.begin(), ext.end(), 1);
             const uint na = na_ext;
@@ -920,6 +1269,10 @@ cat <<'CPP'
             std::fill(accdt.begin(), accdt.end(), std::numeric_limits<Real>::max());
             if (nb > 0)
                 launch((uint)nb, [&] { CalcRigidBceAcceleration_D(bceAcc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, toSorted.data(), 0); });
+            if (nm > 0) {
+                launch((uint)n1, [&] { CalcFeaMesh1DBceAcceleration_D(bceAcc.data(), nacc[0].data(), segs.data(), msolids[0].data(), mcoords[0].data(), toSorted.data(), 0); });
+                launch((uint)n2, [&] { CalcFeaMesh2DBceAcceleration_D(bceAcc.data(), nacc[1].data(), tris.data(), msolids[1].data(), mcoords[1].data(), toSorted.data(), 0); });
+            }
             if (paramsD.integration_scheme == IntegrationScheme::IMPLICIT_SPH) {
                 isph_force(step, stages);
                 apply_bc(y);
@@ -981,8 +1334,19 @@ cat <<'CPP'
                 });
             // The solid system advances to the next body state; OnExchangeSolidStates places the body markers in the
             // sorted arrays and copies the solid markers back (CopySortedToOriginal(SOLID)).
-            if (nb > 0) {
-                set_body(step + 1);
+            if (nm > 0) {
+                mesh_forces<2>(nforce[0], offsets[0], contributions[0], deriv, mcoords[0], toSorted, uint(nend));
+                mesh_forces<3>(nforce[1], offsets[1], contributions[1], deriv, mcoords[1], toSorted, uint(nend + n1));
+                for (int d = 0; d < 2; d++)
+                    for (size_t j = 0; j < nforce[d].size(); j++) {
+                        const Real3 f = nforce[d][j];
+                        row(25, {double(k.id), double(step), double(d + 1), double(j), f.x, f.y, f.z});
+                    }
+                set_nodes(step + 1);
+                place_meshes(y.pos, y.vel, toSorted.data());
+            }
+            if (nb + nm > 0) {
+                if (nb > 0) set_body(step + 1);
                 launch((uint)nb, [&] { UpdateBodyMarkerState_D(y.pos.data(), y.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW, toSorted.data()); });
                 if (isph)
                     launch(na, [&] {
@@ -998,11 +1362,18 @@ cat <<'CPP'
             const bool state = (k.detail == 1 && step == 0) || (k.detail == 3 && step == 1) || (k.detail != 0 && step == k.steps - 1);
             if (state)
                 for (size_t i = 0; i < nf; i++) state_row(13, k.id, step, int(i), orig, i);
+            if (step == k.steps - 1)
+                for (size_t i = nend; i < n; i++) {
+                    std::vector<double> r = {double(k.id), double(i)};
+                    put(r, mR3(orig.pos[i]));
+                    put(r, orig.vel[i]);
+                    rowv(26, r);
+                }
         }
     }
     return 0;
 }
 CPP
 } > "$tmp/host.cpp"
-"${CXX:-$compiler}" -std=c++17 -O2 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host"
-"$tmp/host" "$out/sph-run.csv" "$tmp/cases.txt" "$tmp/scene.txt" "$tmp/motion.txt" "$tmp/moves.txt" > /dev/null
+"${CXX:-$compiler}" -std=c++17 -O2 -g0 -DNDEBUG -pthread -I"$tmp" -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host"
+"$tmp/host" "$out/sph-run.csv" "$tmp/cases.txt" "$tmp/scene.txt" "$tmp/motion.txt" "$tmp/moves.txt" "$tmp/fea.txt" "$out/sph-fea-run.csv" > /dev/null

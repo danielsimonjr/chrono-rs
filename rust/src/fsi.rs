@@ -85,6 +85,10 @@ pub trait FluidPhase: Clone {
     fn on_add_fea_mesh_2d(&mut self, _mesh: &FsiMesh2D) -> bool {
         false
     }
+    /// `UseNodeDirections`; false, unchanged, for a refused mode.
+    fn use_node_directions(&mut self, _mode: NodeDirections) -> bool {
+        true
+    }
     /// `LoadSolidStates` for the nodes of all 1-D and 2-D meshes; false, unchanged, for rejected
     /// states.
     fn load_mesh_states(&mut self, meshes_1d: &[FsiMeshState], meshes_2d: &[FsiMeshState]) -> bool {
@@ -124,6 +128,26 @@ impl FluidPhase for run::System {
 
     fn set_gravity(&mut self, gravity: Vec3) -> bool {
         run::System::set_gravity(self, gravity)
+    }
+
+    fn on_add_fea_mesh_1d(&mut self, mesh: &FsiMesh1D) -> bool {
+        self.add_segments(mesh).is_some()
+    }
+
+    fn on_add_fea_mesh_2d(&mut self, mesh: &FsiMesh2D) -> bool {
+        self.add_triangles(mesh).is_some()
+    }
+
+    fn use_node_directions(&mut self, mode: NodeDirections) -> bool {
+        run::System::use_node_directions(self, mode)
+    }
+
+    fn load_mesh_states(&mut self, meshes_1d: &[FsiMeshState], meshes_2d: &[FsiMeshState]) -> bool {
+        self.set_mesh_states(meshes_1d, meshes_2d)
+    }
+
+    fn mesh_forces(&self) -> (Vec<FsiMeshForce>, Vec<FsiMeshForce>) {
+        run::System::mesh_forces(self)
     }
 }
 
@@ -542,6 +566,7 @@ impl<F: FluidPhase> FsiSystem<F> {
     pub fn attach_fluid_system(&mut self, mut fluid: F, system: &System) -> bool {
         let i = &self.interface;
         if fluid.num_bodies() != i.num_bodies()
+            || !fluid.use_node_directions(i.node_directions())
             || !i.meshes_1d().iter().all(|m| fluid.on_add_fea_mesh_1d(m))
             || !i.meshes_2d().iter().all(|m| fluid.on_add_fea_mesh_2d(m))
             || load_states(i, &self.nodes, &mut fluid, system).is_err()
@@ -796,6 +821,9 @@ impl<F: FluidPhase> FsiSystem<F> {
     ) -> Result<(), Error> {
         let (mut fluid, mut interface) = (self.fluid.clone(), self.interface.clone());
         interface.use_node_directions(mode);
+        if !fluid.use_node_directions(mode) {
+            return Err(Error::InvalidInput);
+        }
         load_states(&interface, &self.nodes, &mut fluid, system)?;
         (self.fluid, self.interface) = (fluid, interface);
         Ok(())

@@ -7014,13 +7014,45 @@ export async function createSph(source) {
 //   { op: "solid", pos, rot, com: { pos, rot }, shapes, meshes: [{ vertices, faces, interior, scale, pos, rot }], checkEmbedded }
 //     (AddRigidBody and AddRigidBodyMesh: the pose of the reference frame, the center of mass in it, and geometry in it),
 //   { op: "feaMesh", nodes, segments: [{ nodes, owns }] or triangles: [{ nodes, ownsNode, ownsEdge }], pattern, average,
-//     checkEmbedded } (AddFeaMesh: pattern "FULL", "STAR", "CENTERED", "OUTWARD" or "INWARD").
+//     removeCenter, checkEmbedded } (one surface: pattern "FULL", "STAR", "CENTERED", "OUTWARD" or "INWARD"), or with
+//     { name, mesh, average, checkEmbedded } AddFeaMesh of a mesh as in fsiInterface.addFeaMesh1D (patterns "FULL", "CENTERED").
 // sides are the BoxSide or CylSide bits; levels are 16-bit gray levels in reading order. Returns { sph, bce, removed,
 // offsets, sphAabb, aabb, domain, bc, bodies, wavemaker, log, files } with { grid, position } per particle and marker, at most
 // 2^16 in all. bodies holds { numBce, removed } of each solid, the wave maker last; wavemaker is { size, pos, motor } or null;
 // log is what the C++ prints with SetVerbose(true) (verbose: true) and files the texts of SaveInitialMarkers.
 // compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer, the narrow periodic domain of the wave
 // tank and the center-of-mass frame of the pruned solids.
+// The values of one FEA surface { nodes, segments or triangles, pattern, average, removeCenter }.
+function feaSurfaceValues({ nodes, segments, triangles, pattern, average = false, removeCenter = false }) {
+    const shell = Array.isArray(triangles), elements = shell ? triangles : segments;
+    const kind = (shell ? ["CENTERED", "OUTWARD", "INWARD"] : ["FULL", "STAR"]).indexOf(pattern);
+    const flags = (f, n) => { check(Array.isArray(f) && f.length === n && f.every(x => typeof x === "boolean")); return f.map(Number); };
+    check(kind >= 0 && typeof average === "boolean" && typeof removeCenter === "boolean");
+    check([nodes, elements].every(l => Array.isArray(l) && l.length <= 2 ** 16));
+    return [shell ? 2 : 1, kind, Number(average), Number(removeCenter), nodes.length, elements.length, ...nodes.flatMap(vector),
+        ...elements.flatMap(e => {
+            check(Array.isArray(e?.nodes) && e.nodes.length === (shell ? 3 : 2));
+            return [...e.nodes, ...(shell ? [...flags(e.ownsNode, 3), ...flags(e.ownsEdge, 3)] : flags(e.owns, 2))];
+        })];
+}
+
+const feaNodeRow = n => {
+    check(n && typeof n === "object");
+    return [...vector(n.pos), ...vector(n.vel ?? [0, 0, 0]), ...vector(n.acc ?? [0, 0, 0])];
+};
+
+// The values of an FEA mesh { nodes, surfaces, beams, boundary } (see addFeaMesh1D of fsiInterface).
+function feaMeshValues({ nodes, surfaces = [], beams = [], boundary = [] }) {
+    const list = x => { check(Array.isArray(x)); return x; };
+    const element = (e, sizes) => { check(Array.isArray(e) && sizes.includes(e.length) && e.every(i => Number.isInteger(i) && i >= 0)); return e; };
+    const flat = list(surfaces).flatMap(s => {
+        const n = s && s.triangles ? 3 : 2, e = list(s && (s.triangles ?? s.segments));
+        return [n, e.length, ...e.flatMap(x => element(x, [n]))];
+    });
+    return [list(nodes).length, surfaces.length, list(beams).length, list(boundary).length, ...nodes.flatMap(feaNodeRow), ...flat,
+        ...beams.flatMap(b => [element(b, [2, 3]).length, ...b, 0].slice(0, 4)), ...boundary.flatMap(t => element(t, [3]))];
+}
+
 export async function buildSphProblem(source, { grid = "cartesian", spacing, layers = 3, compiledQuirks = false, verbose = false, ops = [] }) {
     const wasm = await instantiate(source);
     check(typeof verbose === "boolean");
@@ -7047,9 +7079,8 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
         }
     };
     for (const o of ops) {
-        const code = codes.indexOf(o?.op);
+        let code = codes.indexOf(o?.op), a;
         check(code >= 0);
-        let a;
         if (code === 0 || code === 1) a = [...vector(o.size), ...vector(o.pos), o.sides ?? 0];
         else if (code === 2) {
             check(Array.isArray(o.levels) && o.levels.length <= 2 ** 20 && levels.length === 0);
@@ -7106,18 +7137,17 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
                 m.faces.forEach(f => put(vector(f)));
             }
         } else {
-            const { pattern, average = false, checkEmbedded = true } = o, shell = Array.isArray(o.triangles);
-            const code2 = (shell ? ["CENTERED", "OUTWARD", "INWARD"] : ["FULL", "STAR"]).indexOf(pattern);
-            const flags = (f, n) => { check(Array.isArray(f) && f.length === n && f.every(x => typeof x === "boolean")); return f; };
-            check(code2 >= 0 && typeof average === "boolean" && typeof checkEmbedded === "boolean");
-            const elements = list(shell ? o.triangles : o.segments, 2 ** 16);
-            put([shell ? 2 : 1, code2, average, list(o.nodes, 2 ** 16).length, elements.length]);
-            o.nodes.forEach(p => put(vector(p)));
-            for (const e of elements) {
-                put(list(e?.nodes, 3));
-                put(shell ? [...flags(e.ownsNode, 3), ...flags(e.ownsEdge, 3)] : flags(e.owns, 2));
+            const { mesh, name = "", average = false, checkEmbedded = true } = o;
+            check(typeof average === "boolean" && typeof checkEmbedded === "boolean");
+            if (mesh === undefined) put(feaSurfaceValues(o));
+            else {
+                check(typeof name === "string" && name.length <= 256);
+                const bytes = new TextEncoder().encode(name);
+                put([bytes.length, ...bytes]);
+                put(feaMeshValues(mesh));
+                code = 11;
             }
-            a = [Number(checkEmbedded)];
+            a = [Number(checkEmbedded), Number(average)];
         }
         check(a.length <= 12);
         rows.push([code, ...a, ...Array(12 - a.length).fill(0)]);
@@ -7159,6 +7189,8 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 // (state after the boundary kernel), "rates", "half" (RK2 half step), "loads" or "solves" (the iterations of
 // the two solves of the implicit step with their last residuals, and the mean relative density error of the fluid). A body is { pos, rot, velocity,
 // acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
+// `meshes` are at most 64 FEA surfaces { nodes, segments or triangles, pattern, average, removeCenter, checkEmbedded } as in
+// buildSphProblem, with their nodes at rest; their markers follow those of the bodies, 1-D meshes first.
 // With patch: { buffer, shift, compiledQuirks } the box is the moving patch of CRMTerrain (ConstructMovingPatch: its
 // corner at the origin, walls on every side but the top), and synchronize(bodyX) is Synchronize with the monitored body
 // at bodyX, returning whether the patch moved; a moved particle loses its Cam-Clay state (pcEvSv). compiledQuirks (or
@@ -7174,7 +7206,7 @@ export async function createSphRun(source, {
     gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 0.8, shifting = null, granular = {},
     integrator = "rk2", implicit = {}, proximitySearchSteps = 1, densityReinitSteps = 2147483647, layers = 3, zeroHeight = null,
     velocity = [0, 0, 0], box, domain = null, bodies = [], patch = null, compiledQuirks = false,
-    boundaryMethod = "adami",
+    boundaryMethod = "adami", meshes = [],
 }) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_run_create === "function");
@@ -7187,7 +7219,7 @@ export async function createSphRun(source, {
     const g = { rheology: "muOfI", youngModulus: 1e6, poissonRatio: 0.3, muS: 0.8, mu2: 0.8, i0: 0.03, diameter: 0.005,
         cohesion: 0, mccM: 1, mccKappa: 0.01, mccLambda: 0.05, mccVLambda: 1.8, ...granular };
     check(granular && typeof granular === "object" && box && typeof box === "object");
-    check(Array.isArray(bodies) && bodies.length <= 64);
+    check([bodies, meshes].every(l => Array.isArray(l) && l.length <= 64));
     check(patch === null || (typeof patch === "object" && typeof (patch.compiledQuirks ?? false) === "boolean"));
     check(typeof compiledQuirks === "boolean");
     check(domain === null || (typeof domain === "object" && Array.isArray(domain.periodic ?? [false, false, false])));
@@ -7219,8 +7251,12 @@ export async function createSphRun(source, {
         ...vector(box.size), ...vector(box.pos ?? [0, 0, 0]), box.sides ?? 0, bodyRows.length, shapeRows.length,
         Number(patch !== null), patch?.buffer ?? 0, patch?.shift ?? 0, Number(compiledQuirks || (patch?.compiledQuirks ?? false)),
         Number(domain !== null), ...(domain === null ? [0, 0, 0, 0, 0, 0] : [...vector(domain.min), ...vector(domain.max)]),
-        periodic.reduce((m, on, k) => m | (on ? 1 << k : 0), 0)],
-        bodyRows.flat(), shapeRows.flat());
+        periodic.reduce((m, on, k) => m | (on ? 1 << k : 0), 0), meshes.length],
+        bodyRows.flat(), shapeRows.flat(), meshes.flatMap(m => {
+            const embedded = m?.checkEmbedded ?? true;
+            check(typeof embedded === "boolean");
+            return [Number(embedded), ...feaSurfaceValues(m)];
+        }));
     const boundary = pick(["adami", "holmes"], boundaryMethod);
     const markers = wasm.sph_run_create();
     check(markers > 0);
@@ -7313,21 +7349,10 @@ function couplingClock(wasm, prefix, plain) {
 // { force, torque } (FsiBodyForce) and meshes1D, meshes2D with a force per node (FsiMeshForce). SI units.
 function fsiInterface(wasm) {
     const DIRECTIONS = ["none", "average", "exact"], KINDS = ["sph", "generic"];
-    const nodeRow = n => {
-        check(n && typeof n === "object");
-        return [...vector(n.pos), ...vector(n.vel ?? [0, 0, 0]), ...vector(n.acc ?? [0, 0, 0])];
-    };
     const list = x => { check(Array.isArray(x)); return x; };
-    const element = (e, sizes) => { check(Array.isArray(e) && sizes.includes(e.length) && e.every(i => Number.isInteger(i) && i >= 0)); return e; };
     // GetSegmentsXYZ and GetTrianglesXYZ index `nodes`, the node table of all meshes of the coupling.
-    const addMesh = (dim, { nodes, surfaces = [], beams = [], boundary = [] }) => {
-        const flat = list(surfaces).flatMap(s => {
-            const n = s && s.triangles ? 3 : 2, e = list(s && (s.triangles ?? s.segments));
-            return [n, e.length, ...e.flatMap(x => element(x, [n]))];
-        });
-        writeVectors(wasm, wasm.mesh_values, [list(nodes).length, surfaces.length, list(beams).length, list(boundary).length],
-            nodes.flatMap(nodeRow), flat, beams.flatMap(b => [element(b, [2, 3]).length, ...b, 0].slice(0, 4)),
-            boundary.flatMap(t => element(t, [3])));
+    const addMesh = (dim, mesh) => {
+        writeVectors(wasm, wasm.mesh_values, feaMeshValues(mesh));
         const id = wasm.fsi_interface_mesh(dim);
         check(id >= 0);
         return id === 0 ? null : id - 1;
@@ -7361,7 +7386,7 @@ function fsiInterface(wasm) {
         // (ChFsiSystem::Initialize).
         setNodes(nodes, { initialize = false } = {}) {
             check(typeof initialize === "boolean");
-            writeVectors(wasm, wasm.mesh_values, list(nodes).flatMap(nodeRow));
+            writeVectors(wasm, wasm.mesh_values, list(nodes).flatMap(feaNodeRow));
             check(wasm.fsi_interface_nodes(initialize) === 1);
         },
         // GetNumBodies, GetNumMeshes1D, GetNumElements1D, GetNumNodes1D and the 2-D counts, GetBodies ({ body, accumulator }),
@@ -7636,13 +7661,53 @@ function sphRunHandle(wasm, markers) {
     const markerList = (d, at) => Array.from({ length: (d.length - at) / 19 }, (_, i) => sphMarker(d, at + 19 * i));
     const loads = (d, at, n) => Array.from({ length: n }, (_, i) => ({
         force: Array.from(d.subarray(at + 6 * i, at + 6 * i + 3)), torque: Array.from(d.subarray(at + 6 * i + 3, at + 6 * i + 6)) }));
+    const setMeshDomain = (dim, id, { min, max }) =>
+        check(Number.isInteger(id) && id >= 0 && wasm.sph_run_active_domain_mesh(dim, id, ...vector(min), ...vector(max)) === 1);
     return {
-        markers,
+        get markers() { return markers; },
+        // AddFsiBoundary: fixed boundary markers at `points` (m) in the frame { pos, rot }, before the first step. They follow
+        // the walls in state().
+        addFsiBoundary(points, { pos = [0, 0, 0], rot = [1, 0, 0, 0] } = {}) {
+            check(Array.isArray(points) && points.length <= 2 ** 16);
+            const at = vector(pos), q = quaternionTuple(rot, 4);
+            writeVectors(wasm, wasm.mesh_values, points.flatMap(vector));
+            const n = wasm.sph_run_add_boundary(...at, ...q);
+            check(n > 0);
+            markers = n;
+        },
+        // UseNodeDirections, before the first step: how the 1-D meshes curve between their nodes, "none" (default, or
+        // "average" for meshes built with average: true) or "exact", with the directions of setMeshStates.
+        useNodeDirections(mode) {
+            check(wasm.sph_run_node_directions(["none", "average", "exact"].indexOf(mode)) === 1);
+        },
+        // LoadSolidStates for the FEA meshes: the nodes { pos, vel, acc, dir } (m, m/s, m/s^2; each a list of vectors, dir
+        // optional) of every 1-D and every 2-D mesh, in the order of `meshes`. Set them before each step.
+        setMeshStates({ meshes1D = [], meshes2D = [] }) {
+            check(Array.isArray(meshes1D) && Array.isArray(meshes2D));
+            const rows = [...meshes1D, ...meshes2D].flatMap(({ pos, vel, acc, dir }) => {
+                const lists = dir === undefined ? [pos, vel, acc] : [pos, vel, acc, dir];
+                check(lists.every(l => Array.isArray(l) && l.length === pos.length));
+                return [pos.length, Number(dir !== undefined), ...pos.flatMap((_, i) => lists.flatMap(l => vector(l[i])))];
+            });
+            writeVectors(wasm, wasm.mesh_values, [meshes1D.length, meshes2D.length], rows);
+            check(wasm.sph_run_mesh_states() === 1);
+        },
+        // StoreSolidForces for the FEA meshes: the fluid force (N) on each node in the last step.
+        meshForces() {
+            const d = geometryResult(wasm, wasm.sph_run_mesh_forces());
+            let at = 2;
+            const mesh = () => { const n = 3 * d[at++]; return triplets(d.subarray(at, (at += n))); };
+            const take = n => Array.from({ length: n }, mesh);
+            return { meshes1D: take(d[0]), meshes2D: take(d[1]) };
+        },
+        // SetActiveDomainMesh1D and SetActiveDomainMesh2D: the active box { min, max } (m) about each node of mesh `id`.
+        setActiveDomainMesh1D: (id, box) => setMeshDomain(1, id, box),
+        setActiveDomainMesh2D: (id, box) => setMeshDomain(2, id, box),
         step(dt, { record = false } = {}) {
             check(Number.isFinite(dt) && dt > 0 && typeof record === "boolean");
             check(wasm.sph_run_step(dt, record) === 1);
         },
-        // SetActiveDomain (m): the active box around every body without its own; from the free-flow duration on, a
+        // SetActiveDomain (m): the active box around every body and mesh node without its own; from the free-flow duration on, a
         // particle outside every active box sleeps (keeps its place, loses its velocity) and one outside every box grown
         // by 2 h_multiplier h takes no part in the step. Explicit schemes with a proximity search at every step only.
         setActiveDomain(boxSize) {

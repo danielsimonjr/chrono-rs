@@ -173,6 +173,9 @@ pub struct FsiMesh<const N: usize> {
     elements: Vec<[usize; N]>,
     nodes: Vec<usize>,
     forces: Vec<Vec3>,
+    owned_nodes: Vec<[bool; N]>,
+    owned_edges: Vec<[bool; N]>,
+    reference: Vec<Vec3>,
 }
 
 /// `FsiMesh1D`.
@@ -180,8 +183,25 @@ pub type FsiMesh1D = FsiMesh<2>;
 /// `FsiMesh2D`.
 pub type FsiMesh2D = FsiMesh<3>;
 
+impl FsiMesh<2> {
+    /// The segments with xyz nodes of `surface`.
+    pub fn segments(surface: &ContactSurface) -> Self {
+        Self::new(surface, &surface.segments_xyz())
+    }
+}
+
+impl FsiMesh<3> {
+    /// The triangles with xyz nodes of `surface`.
+    pub fn triangles(surface: &ContactSurface) -> Self {
+        Self::new(surface, &surface.triangles_xyz())
+    }
+}
+
 impl<const N: usize> FsiMesh<N> {
-    fn new(elements: impl Iterator<Item = [usize; N]>) -> Self {
+    // The proxies `ids` of `surface`, each with at least `N` nodes.
+    fn new(surface: &ContactSurface, ids: &[usize]) -> Self {
+        let proxies = || ids.iter().map(|&i| &surface.proxies()[i]);
+        let elements = proxies().map(|p| std::array::from_fn(|k| p.nodes[k]));
         let mut index = BTreeMap::new();
         let mut nodes = Vec::new();
         let elements: Vec<[usize; N]> = elements
@@ -197,8 +217,29 @@ impl<const N: usize> FsiMesh<N> {
         Self {
             elements,
             forces: vec![Vec3::ZERO; nodes.len()],
+            owned_nodes: proxies()
+                .map(|p| std::array::from_fn(|k| p.owns_node[k]))
+                .collect(),
+            owned_edges: proxies()
+                .map(|p| std::array::from_fn(|k| p.owns_edge[k]))
+                .collect(),
+            reference: nodes.iter().map(|&n| surface.nodes()[n].pos).collect(),
             nodes,
         }
+    }
+
+    /// `OwnsNode` and `OwnsEdge` of each element: a shared node or edge belongs to one of them.
+    pub fn owned_nodes(&self) -> &[[bool; N]] {
+        &self.owned_nodes
+    }
+
+    pub fn owned_edges(&self) -> &[[bool; N]] {
+        &self.owned_edges
+    }
+
+    /// The positions of the nodes when the mesh was added (m).
+    pub fn reference(&self) -> &[Vec3] {
+        &self.reference
     }
 
     /// The nodes of each element, as indices into [Self::nodes].
@@ -320,13 +361,8 @@ impl Interface {
     /// `AddFeaMesh1D`: expose the segments with xyz nodes of `surface`. Returns the index of the
     /// mesh, or None without such a segment (`ChFsiSystem::AddFeaMesh1D` returns a null pointer).
     pub fn add_fea_mesh_1d(&mut self, surface: &ContactSurface) -> Option<usize> {
-        let ids = surface.segments_xyz();
-        let nodes = |i: &usize| {
-            let n = surface.proxies()[*i].nodes;
-            [n[0], n[1]]
-        };
-        (!ids.is_empty()).then(|| {
-            self.meshes_1d.push(FsiMesh::new(ids.iter().map(nodes)));
+        (!surface.segments_xyz().is_empty()).then(|| {
+            self.meshes_1d.push(FsiMesh1D::segments(surface));
             self.meshes_1d.len() - 1
         })
     }
@@ -334,10 +370,8 @@ impl Interface {
     /// `AddFeaMesh2D`: expose the triangles with xyz nodes of `surface`. Returns as
     /// [Self::add_fea_mesh_1d].
     pub fn add_fea_mesh_2d(&mut self, surface: &ContactSurface) -> Option<usize> {
-        let ids = surface.triangles_xyz();
-        (!ids.is_empty()).then(|| {
-            let faces = ids.iter().map(|&i| surface.proxies()[i].nodes);
-            self.meshes_2d.push(FsiMesh::new(faces));
+        (!surface.triangles_xyz().is_empty()).then(|| {
+            self.meshes_2d.push(FsiMesh2D::triangles(surface));
             self.meshes_2d.len() - 1
         })
     }

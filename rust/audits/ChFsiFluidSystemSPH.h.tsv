@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-AddBCEBoundary(const std::vector<ChVector3d>& points, const ChFramed& frame)	504	rust/src/fsi.rs Coupling::attach	createCoupledSystem().attachShape	rust/tests/fluid_tank.rs (not named) + rust/tests/fluid_tank.mjs (not named) — Points in the body frame of a fixed or moving body.
+AddBCEBoundary(const std::vector<ChVector3d>& points, const ChFramed& frame)	504	rust/src/sph/run/meshes.rs System::add_boundary	createSphRun().addFsiBoundary	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-fea-run.csv: the turned plate of case 24, points in the given frame
 CreatePointsPlate(const ChVector2d& size) const	569	rust/src/bce.rs plate	createSph().bceShape("plate")	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — Host build of the member function. A half size below half the spacing is rejected (NaN upstream).
 CreatePointsBoxContainer(const ChVector3d& size, const ChVector3i& faces) const	577	rust/src/bce.rs box_container	createSph().bceShape("container")	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — Host build of the member function. Exact quarter turns instead of quaternions (1e-16 relative).
 CreatePointsBoxInterior(const ChVector3d& size) const	581	rust/src/bce.rs box_shell	createSph().bceShape("box")	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — Host build of the member function, layered and filled.

@@ -22,6 +22,8 @@
 #      0.25,GetRtf * step - GetTimerStep
 #  8,route,elements,nodes,corners...                       AddFeaMesh1D and 2D of a ChMesh (-1: null pointer)
 #  9,character codes                                       what Initialize prints
+#  10,mesh,character codes                                 what the REAL ChFsiProblemSPH::AddFeaMesh (cut out of
+#      ChFsiProblemSPH.cpp) prints for the mesh of routes 2 mesh and 2 mesh + 1
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -37,12 +39,14 @@ fsi="$root/src/chrono_fsi"
     sed -n '/^void ChFsiInterfaceSPH::ExchangeSolidStates() {/,/^}/p' "$fsi/sph/ChFsiInterfaceSPH.cpp"
     sed -n '/^void ChFsiInterfaceSPH::ExchangeSolidForces() {/,/^}/p' "$fsi/sph/ChFsiInterfaceSPH.cpp"
 } > "$tmp/exchange.inc"
+sed -n '/^void ChFsiProblemSPH::AddFeaMesh(/,/^}/p' "$fsi/sph/ChFsiProblemSPH.cpp" > "$tmp/add_mesh.inc"
 cat > "$tmp/main.cpp" <<'CPP'
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <vector>
@@ -416,10 +420,22 @@ static void fluid_system() {
     out << ',' << threw << ',' << f.GetSimTime() << ',' << (std::abs(error) < 1e-12 ? 0 : 1) << '\n';
 }
 
+// The members of ChFsiProblemSPH that its AddFeaMesh uses.
+struct ChFsiProblemSPH {
+    bool m_verbose = true;
+    TestFsi* m_sysFSI;
+    std::map<std::shared_ptr<ChMesh>, unsigned int> m_fsi_meshes1D, m_fsi_meshes2D;
+    void AddFeaMesh(std::shared_ptr<fea::ChMesh> mesh, bool check_embedded);
+};
+using std::cout;
+using std::endl;
+#include "add_mesh.inc"
+
 // AddFeaMesh1D and AddFeaMesh2D of a ChMesh: route 0 a mesh of points without surfaces or elements, 1 a mesh whose
 // contact surfaces come in the order 2-D, empty 1-D, s2, s1 (the first with xyz elements is taken), 2 a mesh of two
 // cable elements and one tetrahedron without surfaces.
 static void routes() {
+    std::string printed[3];
     for (int r = 0; r < 3; r++) {
         Scene c;
         StubFluid fluid;
@@ -458,6 +474,19 @@ static void routes() {
             e->SetNodes(t[0], t[1], t[2], t[3]);
             mesh->AddElement(e);
         }
+        {
+            StubFluid other;
+            TestFsi problem_fsi(&c.sys, &other, 0);
+            problem_fsi.SetVerbose(false);
+            ChFsiProblemSPH problem;
+            problem.m_sysFSI = &problem_fsi;
+            mesh->SetName("mesh " + std::to_string(r));
+            std::ostringstream text;
+            auto* old = std::cout.rdbuf(text.rdbuf());
+            problem.AddFeaMesh(mesh, true);
+            std::cout.rdbuf(old);
+            printed[r] = text.str();
+        }
         auto id = [&](std::shared_ptr<ChNodeFEAxyz> p) { return std::find(n.begin(), n.end(), p) - n.begin(); };
         auto m1 = fsi.AddFeaMesh1D(mesh, false);
         out << "8," << 2 * r << ',' << (m1 ? (int)m1->GetNumElements() : -1) << ',' << (m1 ? (int)m1->GetNumNodes() : -1);
@@ -466,6 +495,11 @@ static void routes() {
         auto m2 = fsi.AddFeaMesh2D(mesh, false);
         out << "8," << 2 * r + 1 << ',' << (m2 ? (int)m2->GetNumElements() : -1) << ',' << (m2 ? (int)m2->GetNumNodes() : -1);
         if (m2) for (auto& s : m2->contact_surface->GetTrianglesXYZ()) out << ',' << id(s->GetNode(0)) << ',' << id(s->GetNode(1)) << ',' << id(s->GetNode(2));
+        out << '\n';
+    }
+    for (int r = 0; r < 3; r++) {
+        out << "10," << r;
+        for (char ch : printed[r]) out << ',' << int(ch);
         out << '\n';
     }
 }

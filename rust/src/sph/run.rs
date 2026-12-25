@@ -26,16 +26,18 @@
 //! Boundary markers never move in a step. The body markers of [System::add_body] follow their
 //! body, whose pose and velocity the caller sets ([System::set_body_state]); the load of a body is
 //! the sum of `markerMass * derivVelRho` over its markers (`CalcRigidForces_D`), summed in marker
-//! order where the device reduces in a tree.
+//! order where the device reduces in a tree. The markers of an FEA mesh
+//! ([System::add_fea_surface]) follow its nodes ([System::set_mesh_states]), and their forces go to
+//! the nodes ([System::mesh_forces]).
 //!
 //! The markers are held in original order: fluid particles, wall markers, then the markers of
-//! each body. Units are SI: m, s, kg, Pa. Periodic axes of the computational domain wrap the
+//! each body, of each 1-D and of each 2-D FEA mesh. Units are SI: m, s, kg, Pa. Periodic axes of the computational domain wrap the
 //! fluid after each Euler step, and the density re-initialisation of `ForceSPH` runs on its
 //! schedule ([Config::density_reinit_steps]). [Config::from_description] takes the settings of a
 //! fluid file of `ChParserSphYAML`, and [crate::fsi::FsiSystem] couples the step with a
 //! multibody system. [Integrator::Implicit] runs the implicit step of [super::isph] for the fluid
 //! problem. [System::set_variable_time_step] gives `computeTimeStep` ([System::current_step_size])
-//! for the sub-steps of [crate::fsi::FsiSystem]. Not ported: FEA solids, and active
+//! for the sub-steps of [crate::fsi::FsiSystem]. Not ported: active
 //! domains with the implicit step or with a proximity search that skips steps. Two settings are
 //! refused because they have no compiled behaviour: `IntegrationScheme::VERLET`, for which
 //! `DoStepDynamics` has no case, and `BCType::INLET_OUTLET`, whose kernel launch is commented out
@@ -54,7 +56,12 @@ use super::problem::{self, ParticleProperties, Problem as Grids, Shape};
 use super::shifting;
 use super::types::{MarkerGroup, MarkerSet, OutputLevel};
 use super::{cfd, dynamics, is_bce, output, Eos, Kernel};
+use crate::bce::{CablePattern, ShellPattern};
 use crate::math::{Quat, Vec3};
+use crate::mbs_yaml::fsi::NodeDirections;
+
+mod meshes;
+use meshes::Mesh;
 
 /// Most markers of one system. A wasm32 instance holds 2^15 of them, about 1 KiB each with
 /// the neighbor lists and the three state copies of a step, so one system stays well below
@@ -328,6 +335,14 @@ pub struct System {
     num_wall: usize,
     state: Arrays,
     bodies: Vec<Body>,
+    meshes_1d: Vec<Mesh<2>>,
+    meshes_2d: Vec<Mesh<3>>,
+    /// `m_node_directions_mode`, the marker patterns of `SetBcePattern1D` and `SetBcePattern2D`, and
+    /// `num_bce_layers`.
+    directions: NodeDirections,
+    pattern_1d: (CablePattern, bool),
+    pattern_2d: (ShellPattern, bool),
+    layers: usize,
     time: f64,
     loads: Vec<(Vec3, Vec3)>,
     /// `derivVelRhoOriginalD` without the density rate: the acceleration (m/s²) of each marker in
@@ -389,6 +404,19 @@ fn transform_aabb(min: Vec3, max: Vec3, b: &BodyState) -> (Vec3, Vec3) {
         Vec3::new(out_lo[0], out_lo[1], out_lo[2]),
         Vec3::new(out_hi[0], out_hi[1], out_hi[2]),
     )
+}
+
+// Write an active box, not inverted and finite, into `slot`.
+fn set_box(slot: Option<&mut Option<(Vec3, Vec3)>>, min: Vec3, max: Vec3) -> bool {
+    let ok =
+        min.is_finite() && max.is_finite() && min.x <= max.x && min.y <= max.y && min.z <= max.z;
+    match slot {
+        Some(slot) if ok => {
+            *slot = Some((min, max));
+            true
+        }
+        _ => false,
+    }
 }
 
 fn h_multiplier(kernel: Kernel) -> f64 {
@@ -689,6 +717,12 @@ impl System {
             num_wall: walls.len(),
             state,
             bodies: Vec::new(),
+            meshes_1d: Vec::new(),
+            meshes_2d: Vec::new(),
+            directions: NodeDirections::None,
+            pattern_1d: (CablePattern::Full, false),
+            pattern_2d: (ShellPattern::Centered, false),
+            layers: 3,
             time: 0.,
             loads: Vec::new(),
             search,
@@ -865,21 +899,9 @@ impl System {
         {
             return None;
         }
-        let c = &self.config;
-        let mcc = c.problem == Problem::Crm && c.granular.rheology == Rheology::Mcc;
-        let tau = [
-            Vec3::ZERO,
-            Vec3::ZERO,
-            if mcc {
-                Vec3::new(1e3, 0., 0.)
-            } else {
-                Vec3::ZERO
-            },
-        ];
-        let rpm = [c.rho0, c.base_pressure, c.mu0, 1.];
-        for _ in local {
-            self.state.push(Vec3::ZERO, Vec3::ZERO, rpm, tau);
-            self.derivatives.push(Vec3::ZERO);
+        let at = self.state.len() - self.num_mesh_markers();
+        if !self.insert_bce(at, local.len(), 1.) {
+            return None;
         }
         let id = self.bodies.len();
         self.bodies.push(Body {
@@ -889,7 +911,6 @@ impl System {
         });
         self.loads.push((Vec3::ZERO, Vec3::ZERO));
         self.place_body(id);
-        self.neighbors = None;
         Some(id)
     }
 
@@ -977,8 +998,8 @@ impl System {
         (self.config.variable_time_step && self.frame != 0).then(|| 0.3 * c.min(a))
     }
 
-    /// `ChFsiFluidSystemSPH::SetActiveDomain`: the active box of every body without its own box,
-    /// `box_dim` (m) centered on the body reference frame. False, unchanged, for a negative or
+    /// `ChFsiFluidSystemSPH::SetActiveDomain`: the active box of every body and mesh node
+    /// without its own box, `box_dim` (m) centered on the body reference frame or the node. False, unchanged, for a negative or
     /// non-finite size.
     pub fn set_active_domain(&mut self, box_dim: Vec3) -> bool {
         let ok = box_dim.is_finite() && box_dim.x >= 0. && box_dim.y >= 0. && box_dim.z >= 0.;
@@ -992,19 +1013,8 @@ impl System {
     /// `ChFsiFluidSystemSPH::SetActiveDomainBody`: the active box of body `id` in its frame (m).
     /// False, unchanged, for an unknown body or an inverted or non-finite box.
     pub fn set_active_domain_body(&mut self, id: usize, min: Vec3, max: Vec3) -> bool {
-        let ok = min.is_finite()
-            && max.is_finite()
-            && min.x <= max.x
-            && min.y <= max.y
-            && min.z <= max.z;
-        match self.bodies.get_mut(id) {
-            Some(b) if ok => {
-                b.active_box = Some((min, max));
-                self.neighbors = None;
-                true
-            }
-            _ => false,
-        }
+        let slot = self.bodies.get_mut(id).map(|b| &mut b.active_box);
+        set_box(slot, min, max) && self.forget_neighbors()
     }
 
     /// `ChFsiFluidSystemSPH::SetFreeFlowDuration` (s): every particle stays active before it.
@@ -1018,29 +1028,42 @@ impl System {
     }
 
     /// The active domains in absolute axes (`UpdateActiveDomains` with `TransformAABB`), one per
-    /// body, the extended box grown by 2 h_multiplier h; None without any active box.
+    /// body, then one per node of the 1-D and of the 2-D meshes, the extended box grown by
+    /// 2 h_multiplier h; None without any active box.
     pub fn active_domains(&self) -> Option<Vec<dynamics::ActiveDomain>> {
-        let local: Vec<Option<(Vec3, Vec3)>> = self
-            .bodies
-            .iter()
-            .map(|b| {
-                b.active_box
-                    .or(self.default_box.map(|d| (d * -0.5, d * 0.5)))
-            })
+        let default = self.default_box.map(|d| (d * -0.5, d * 0.5));
+        let local: Vec<Option<(Vec3, Vec3)>> = (self.bodies.iter())
+            .map(|b| b.active_box.or(default))
             .collect();
-        if local.iter().all(Option::is_none) {
+        let one = (self.meshes_1d.iter()).map(|m| (m.active_box.or(default), m.nodes()));
+        let two = (self.meshes_2d.iter()).map(|m| (m.active_box.or(default), m.nodes()));
+        let nodes: Vec<_> = one.chain(two).collect();
+        if local.iter().all(Option::is_none) && nodes.iter().all(|n| n.0.is_none()) {
             return None;
         }
         let envelope = Vec3::splat(2. * h_multiplier(self.config.kernel) * self.config.h);
+        let none = || dynamics::ActiveDomain {
+            inverted: true,
+            ..Default::default()
+        };
+        let of_nodes = nodes.into_iter().flat_map(|(l, nodes)| {
+            nodes.iter().map(move |&p| match l {
+                None => none(),
+                Some((lo, hi)) => dynamics::ActiveDomain {
+                    inverted: false,
+                    active_min: lo + p,
+                    active_max: hi + p,
+                    extended_min: lo - envelope + p,
+                    extended_max: hi + envelope + p,
+                },
+            })
+        });
         Some(
             self.bodies
                 .iter()
                 .zip(local)
                 .map(|(b, l)| match l {
-                    None => dynamics::ActiveDomain {
-                        inverted: true,
-                        ..Default::default()
-                    },
+                    None => none(),
                     Some((lo, hi)) => {
                         let (active_min, active_max) = transform_aabb(lo, hi, &b.state);
                         let (extended_min, extended_max) =
@@ -1054,6 +1077,7 @@ impl System {
                         }
                     }
                 })
+                .chain(of_nodes)
                 .collect(),
         )
     }
@@ -1138,8 +1162,8 @@ impl System {
         output::Counts {
             fluid: self.num_fluid,
             walls: self.num_wall,
-            bodies: self.state.len() - self.num_fluid - self.num_wall,
-            meshes: 0,
+            bodies: self.solids().len() - self.num_mesh_markers(),
+            meshes: self.num_mesh_markers(),
         }
     }
 
@@ -1265,13 +1289,9 @@ impl System {
         for (k, &i) in order.iter().enumerate() {
             sorted_of[i as usize] = k;
         }
-        if self
-            .bodies
-            .iter()
-            .enumerate()
-            .any(|(id, _)| self.body_range(id).any(|k| activity[k].1 != 1))
-        {
-            // CalcRigidForces_D would read the sorted slot of a body marker that is not listed.
+        if self.solids().any(|k| activity[k].1 != 1) {
+            // CalcRigidForces_D and CalcMeshForces_D would read the sorted slot of a marker that is
+            // not listed.
             return Err(Error::InvalidInput);
         }
         // EulerStep_D moves only the listed markers of activity 1 (activityIdentifierSortedD).
@@ -1293,6 +1313,14 @@ impl System {
                     + turn(w.cross(w.cross(local)))
                     + turn(b.angular_acceleration.cross(local));
                 acc[sorted_of[k]] = a;
+            }
+        }
+        let (at_1d, at_2d) = self.mesh_starts();
+        let one = self.meshes_1d.iter().map(Mesh::accelerations).zip(&at_1d);
+        let two = self.meshes_2d.iter().map(Mesh::accelerations).zip(&at_2d);
+        for (values, at) in one.chain(two) {
+            for (i, a) in values.into_iter().enumerate() {
+                acc[sorted_of[at + i]] = a;
             }
         }
         let mut record = StepRecord::default();
@@ -1321,11 +1349,22 @@ impl System {
                     // CheckSPHParameters: "ISPH not supported for granular CRM problems."
                     return Err(Error::InvalidInput);
                 }
-                // BCE_Vel_Acc: zero for the walls, the rigid motion of the body for its markers.
+                // BCE_Vel_Acc: zero for the walls, the rigid motion of the body for its markers, the
+                // interpolated node motion for the markers of a mesh.
                 let mut prescribed = vec![super::isph::Prescribed::default(); n];
                 for (id, b) in self.bodies.iter().enumerate() {
                     for (k, &local) in self.body_range(id).zip(&b.local) {
                         prescribed[sorted_of[k]] = super::isph::Prescribed::rigid(&b.state, local);
+                    }
+                }
+                for (m, at) in self.meshes_1d.iter().zip(&at_1d) {
+                    for (i, p) in m.prescribed(self.compiled_quirks).enumerate() {
+                        prescribed[sorted_of[at + i]] = p;
+                    }
+                }
+                for (m, at) in self.meshes_2d.iter().zip(&at_2d) {
+                    for (i, p) in m.prescribed(self.compiled_quirks).enumerate() {
+                        prescribed[sorted_of[at + i]] = p;
                     }
                 }
                 let params = super::isph::Params {
@@ -1413,18 +1452,25 @@ impl System {
                 self.euler(&mut y, &r1, dt, dynamics::Step::Euler, &moving)?;
             }
         }
+        // OnExchangeSolidForces for the meshes.
+        let implicit = matches!(c.integrator, Integrator::Implicit(_));
+        let mesh_forces = record
+            .rates
+            .last()
+            .and_then(|r| self.forces_on_nodes(&r.deriv_vel_rho, implicit))
+            .ok_or(Error::NotFinite)?;
         // CopySortedToOriginal(NON_SOLID) of the listed markers.
         let mut next = base;
         next.scatter(MarkerSet::NonSolid, &y, order, listed);
-        // OnExchangeSolidStates: the body markers keep the boundary state of y, at the body pose.
-        for id in 0..self.bodies.len() {
-            for k in self.body_range(id) {
-                let s = sorted_of[k];
-                next.rho_pres_mu[k] = y.rho_pres_mu[s];
-                next.tau_diag[k] = y.tau_diag[s];
-                next.tau_off[k] = y.tau_off[s];
-                next.pc_ev_sv[k] = y.pc_ev_sv[s];
-            }
+        // OnExchangeSolidStates: the markers of the bodies and meshes keep the boundary state of y,
+        // at the pose of their solid, with the velocity that a sleeping marker lost for the step.
+        for k in self.solids() {
+            let s = sorted_of[k];
+            next.velocity[k] = self.state.velocity[k];
+            next.rho_pres_mu[k] = y.rho_pres_mu[s];
+            next.tau_diag[k] = y.tau_diag[s];
+            next.tau_off[k] = y.tau_off[s];
+            next.pc_ev_sv[k] = y.pc_ev_sv[s];
         }
         let order_listed = order[..listed].to_vec();
         self.state = next;
@@ -1438,9 +1484,7 @@ impl System {
         // never read again, so the system does not hold them.
         self.neighbors = (c.proximity_search_steps > 1).then_some(nb);
         self.listed = listed;
-        for id in 0..self.bodies.len() {
-            self.place_body(id);
-        }
+        self.store_mesh_forces(mesh_forces);
         if let Some(last) = record.loads.last() {
             self.loads.clone_from(last);
         }
@@ -1744,7 +1788,8 @@ impl System {
     /// `ChFsiProblemSPH::AddRigidBody` for each body and `Initialize` on this driver: the body
     /// markers of the primitives (`CreateRigidBodyBce`), the removal of the particles inside the
     /// bodies that check embedding (`ProcessBody`, with its envelope of one spacing), the
-    /// particles with the state of `props`, the wall markers, and the computational domain of
+    /// particles with the state of `props`, the wall markers, the markers of the FEA surfaces
+    /// ([Self::add_fea_surface], their nodes at rest), and the computational domain of
     /// the problem, which replaces the domain of `config`. `config.d0` must be the spacing of
     /// the problem. Returns the system and the particles removed for each body. On error the
     /// problem is unchanged.
@@ -1764,8 +1809,8 @@ impl System {
             bodies: local,
             removed,
         } = work.prepare(bodies)?;
-        // This driver has no inlet boundary and no markers on FEA surfaces.
-        if m.bc.contains(&problem::BcType::InletOutlet) || problem.num_fea_surfaces() > 0 {
+        // This driver has no inlet boundary.
+        if m.bc.contains(&problem::BcType::InletOutlet) {
             return Err(problem::Error::Unsupported);
         }
         let particles = m
@@ -1792,6 +1837,16 @@ impl System {
         let mut sys = Self::new(config, &particles, &m.bce).ok_or(problem::Error::InvalidInput)?;
         for (b, l) in bodies.iter().zip(&local) {
             sys.add_body(l, b.state).ok_or(problem::Error::TooLarge)?;
+        }
+        sys.layers = work.num_bce_layers();
+        if let Some(average) = work.cables_average().ok_or(problem::Error::InvalidInput)? {
+            if average {
+                sys.directions = NodeDirections::Average;
+            }
+        }
+        for (surface, _) in work.fea_surfaces() {
+            sys.add_fea_surface(surface)
+                .ok_or(problem::Error::TooLarge)?;
         }
         *problem = work;
         Ok((sys, removed))

@@ -239,6 +239,7 @@ fn surface(case: &[(i32, Vec<f64>)]) -> Option<(FeaSurface, bool)> {
                 .collect(),
             pattern: [CablePattern::Full, CablePattern::Star][r[1] as usize],
             average: r[3] != 0.,
+            remove_center: false,
         }
     } else {
         FeaSurface::Shell {
@@ -256,6 +257,7 @@ fn surface(case: &[(i32, Vec<f64>)]) -> Option<(FeaSurface, bool)> {
                 ShellPattern::Outward,
                 ShellPattern::Inward,
             ][r[1] as usize],
+            remove_center: false,
         }
     };
     Some((surface, r[4] != 0.))
@@ -376,6 +378,7 @@ fn wave_tanks_match_the_compiled_problem() {
         }
         let law = actuation(&of(&case, 3)[0]);
         for _ in 0..3 {
+            // DoStepDynamics of the problem: FsiSystem::step.
             fsi.step(&mut system, 1e-4).unwrap();
             let b = system.body(id).unwrap();
             let x = b.position.x - w.pos.x;

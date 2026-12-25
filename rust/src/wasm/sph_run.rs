@@ -3,7 +3,7 @@
 use super::{
     geometry::{index, DATA},
     sph::publish,
-    sph_problem::shape,
+    sph_problem::{shape, Data},
 };
 use crate::fsi::{benchmark::BenchmarkTimers, CouplingScheme, FluidPhase, FsiSystem, StagedStep};
 use crate::geometry::Aabb;
@@ -53,6 +53,11 @@ thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
     static FSI: RefCell<Option<SphFsi>> = const { RefCell::new(None) };
     static REASON: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Change or read the system of [sph_run_create]; None without one.
+pub(super) fn run_mut<R>(f: impl FnOnce(&mut System) -> R) -> Option<R> {
+    RUN.with_borrow_mut(|slot| slot.as_mut().map(|run| f(&mut run.0)))
 }
 
 fn v3(a: &[f64]) -> Vec3 {
@@ -157,20 +162,21 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     // Configuration, layers, depth-pressure flag and zero height, initial velocity (3), box
     // size (3), box position (3), wall flags, body and shape counts, moving-patch flag, buffer
     // and shift distances, compiled-quirks flag, computational-domain flag, its minimum (3) and
-    // maximum (3) and the mask of its periodic axes (1 x, 2 y, 4 z).
-    let head_len = CONFIG_VALUES + 27;
+    // maximum (3), the mask of its periodic axes (1 x, 2 y, 4 z) and the number of FEA surfaces.
+    let head_len = CONFIG_VALUES + 28;
     let head = input.get(..head_len)?;
     let c = config(&head[..CONFIG_VALUES])?;
     let h = &head[CONFIG_VALUES..];
     let (n_bodies, n_shapes) = (index(h[13])?, index(h[14])?);
-    if n_bodies > MAX_BODIES || n_shapes > MAX_SHAPES {
+    let n_surfaces = index(h[27])?;
+    if n_bodies > MAX_BODIES || n_shapes > MAX_SHAPES || n_surfaces > MAX_BODIES {
         return None;
     }
-    if input.len() != head_len + BODY_WIDTH * n_bodies + SHAPE_WIDTH * n_shapes
-        || !input.iter().all(|x| x.is_finite())
-    {
+    let surfaces_at = head_len + BODY_WIDTH * n_bodies + SHAPE_WIDTH * n_shapes;
+    if input.len() < surfaces_at || !input.iter().all(|x| x.is_finite()) {
         return None;
     }
+    let mut surfaces = Data(&input[surfaces_at..]);
     let mut p = Problem::new(Grid::Cartesian, c.d0, index(h[0])?)?;
     match index(h[19])? {
         0 => {}
@@ -223,6 +229,14 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
         }
         _ => return None,
     };
+    for _ in 0..n_surfaces {
+        let check_embedded = surfaces.take(1)?[0] != 0.;
+        p.add_fea_surface(surfaces.surface()?, check_embedded);
+    }
+    // The moving patch is not a problem with surfaces.
+    if !surfaces.0.is_empty() || (terrain.is_some() && n_surfaces > 0) {
+        return None;
+    }
     let mcc = c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc;
     let props = ParticleProperties {
         density: c.rho0,
@@ -234,7 +248,7 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
         mcc_spacing: mcc.then_some(c.d0),
         base_pressure: c.base_pressure,
     };
-    let rows = &input[head_len..];
+    let rows = &input[head_len..surfaces_at];
     let (body_rows, shape_rows) = rows.split_at(BODY_WIDTH * n_bodies);
     let mut shapes = shape_rows
         .as_chunks::<SHAPE_WIDTH>()
@@ -283,11 +297,12 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
 /// the patch of `ConstructMovingPatch`, its position and wall flags
 /// unused, see [sph_run_synchronize]), the computational-domain flag with the minimum and
 /// maximum corners (m) and the mask of the periodic axes (1 x, 2 y, 4 z) of
-/// `SetComputationalDomain` (flag 0: the box of all markers grown by the boundary layers), one
-/// row per body
+/// `SetComputationalDomain` (flag 0: the box of all markers grown by the boundary layers), the number
+/// of FEA surfaces, one row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
 /// embedded check, shape count) and one row per shape (kind 0 sphere,
-/// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the SPH system of the instance
+/// 1 box, 2 cylinder, center, quaternion, dimensions), and per FEA surface its embedded check and the
+/// values of [super::sph_problem::Data::surface]. Replaces the SPH system of the instance
 /// (a coupled system of [sph_run_create_yaml] too) and returns its marker count, or -1 (previous
 /// system kept) for rejected input.
 #[no_mangle]

@@ -1,5 +1,6 @@
 //! `ChFsiProblemCartesian` and `ChFsiProblemCylindrical` (`sph::problem`) in one call.
 use super::{
+    fsi_interface::{FeaInput, Reader},
     geometry::{index, DATA},
     sph::publish,
 };
@@ -24,10 +25,10 @@ thread_local! {
 }
 
 /// The values of the data section, taken in the order of the operations.
-struct Data<'a>(&'a [f64]);
+pub(super) struct Data<'a>(pub(super) &'a [f64]);
 
 impl<'a> Data<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [f64]> {
+    pub(super) fn take(&mut self, n: usize) -> Option<&'a [f64]> {
         let (head, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
         Some(head)
@@ -56,10 +57,11 @@ impl<'a> Data<'a> {
         BodyMesh::new(&vertices, &faces, interior, 1., Frame::IDENTITY)
     }
 
-    /// Dimension, pattern, average flag, node and element counts, nodes and elements.
-    fn surface(&mut self) -> Option<FeaSurface> {
+    /// One surface: dimension, pattern, average and remove-center flags, node and element counts, nodes and elements.
+    pub(super) fn surface(&mut self) -> Option<FeaSurface> {
         let (dim, pattern) = (self.count()?, self.count()?);
-        let (average, nn, ne) = (self.count()? != 0, self.count()?, self.count()?);
+        let (average, remove_center) = (self.count()? != 0, self.count()? != 0);
+        let (nn, ne) = (self.count()?, self.count()?);
         let nodes = self.points(nn)?;
         let on = |x: &f64| *x != 0.;
         match dim {
@@ -74,6 +76,7 @@ impl<'a> Data<'a> {
                     .collect::<Option<_>>()?,
                 pattern: *[CablePattern::Full, CablePattern::Star].get(pattern)?,
                 average,
+                remove_center,
             }),
             2 => Some(FeaSurface::Shell {
                 nodes,
@@ -92,6 +95,7 @@ impl<'a> Data<'a> {
                     ShellPattern::Inward,
                 ]
                 .get(pattern)?,
+                remove_center,
             }),
             _ => None,
         }
@@ -297,6 +301,16 @@ fn build(input: &[f64]) -> Option<Vec<f64>> {
                 });
             }
             10 => p.add_fea_surface(data.surface()?, a[0] != 0.),
+            11 => {
+                let name = data.count()?;
+                let name = data.take(name)?.iter();
+                let name = name.map(|&c| u8::try_from(index(c)?).ok());
+                let name = String::from_utf8(name.collect::<Option<_>>()?).ok()?;
+                let mut r = Reader(data.0);
+                let mesh = FeaInput::read(&mut r, [true; 2])?;
+                data.0 = r.0;
+                p.add_fea_mesh(&name, &mesh.mesh(), a[1] != 0., a[0] != 0.)?;
+            }
             _ => return None,
         }
     }

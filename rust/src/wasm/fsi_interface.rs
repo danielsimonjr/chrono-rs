@@ -21,16 +21,21 @@ const MAX_NODES: usize = 20_000;
 const MAX_ELEMENTS: usize = 40_000;
 
 /// Reads the numbers of an input block from its start.
-struct Reader<'a>(&'a [f64]);
+pub(super) struct Reader<'a>(pub(super) &'a [f64]);
 
 impl Reader<'_> {
+    /// The number of values left.
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     fn take(&mut self, n: usize) -> Option<&[f64]> {
         let (head, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
         Some(head)
     }
 
-    fn vector(&mut self) -> Option<Vec3> {
+    pub(super) fn vector(&mut self) -> Option<Vec3> {
         let v = self.take(3)?;
         Some(Vec3::new(v[0], v[1], v[2]))
     }
@@ -40,7 +45,7 @@ impl Reader<'_> {
         Some(NodeState { pos, vel, acc })
     }
 
-    fn element<const N: usize>(&mut self) -> Option<[usize; N]> {
+    pub(super) fn element<const N: usize>(&mut self) -> Option<[usize; N]> {
         let mut e = [0; N];
         for (e, v) in e.iter_mut().zip(self.take(N)?) {
             *e = index(*v)?;
@@ -53,7 +58,7 @@ impl Reader<'_> {
     }
 }
 
-fn input<R>(f: impl FnOnce(&mut Reader) -> Option<R>) -> Option<R> {
+pub(super) fn input<R>(f: impl FnOnce(&mut Reader) -> Option<R>) -> Option<R> {
     let v = DATA.with_borrow_mut(std::mem::take);
     let mut r = Reader(&v);
     if !v.iter().all(|x| x.is_finite()) {
@@ -67,7 +72,7 @@ fn push(out: &mut Vec<f64>, v: Vec3) {
     out.extend([v.x, v.y, v.z]);
 }
 
-fn read(value: Option<Vec<f64>>) -> i32 {
+pub(super) fn read(value: Option<Vec<f64>>) -> i32 {
     value.map_or(-1, |v| publish(v) as i32)
 }
 
@@ -103,79 +108,111 @@ pub extern "C" fn fsi_interface_directions(mode: u32) -> i32 {
     edit(|(fsi, system)| fsi.use_node_directions(system, mode).is_ok())
 }
 
-fn add_mesh(dim: u32, r: &mut Reader) -> Option<Option<usize>> {
-    let head: [usize; 4] = r.element()?;
-    let [n, surfaces, beams, faces] = head;
-    if n > MAX_NODES || head.iter().any(|&c| c > r.0.len()) {
-        return None;
+/// The parts of an [FeaMesh] and the states of its nodes.
+pub(super) struct FeaInput {
+    states: Vec<NodeState>,
+    nodes: Vec<ContactNode>,
+    surfaces: Vec<ContactSurface>,
+    beams: Vec<BeamElement>,
+    boundary: Vec<[usize; 3]>,
+}
+
+impl FeaInput {
+    pub(super) fn mesh(&self) -> FeaMesh<'_> {
+        FeaMesh {
+            nodes: &self.nodes,
+            surfaces: &self.surfaces,
+            beams: &self.beams,
+            boundary: &self.boundary,
+        }
     }
-    let states: Vec<NodeState> = (0..n).map(|_| r.node()).collect::<Option<_>>()?;
-    let nodes: Vec<ContactNode> = states
-        .iter()
-        .map(|s| ContactNode {
-            pos_dt: s.vel,
-            ..ContactNode::new(NodeKind::Xyz, s.pos)
-        })
-        .collect();
-    let mut list = Vec::new();
-    for _ in 0..surfaces {
-        let [corners, count] = r.element()?;
-        if count > MAX_ELEMENTS {
+
+    /// Read a mesh as [fsi_interface_mesh] describes it. Only the surfaces of the dimensions
+    /// `dims` (1-D, 2-D) that the search of `AddFeaMesh1D` or `AddFeaMesh2D` finds are kept.
+    pub(super) fn read(r: &mut Reader, dims: [bool; 2]) -> Option<Self> {
+        let head: [usize; 4] = r.element()?;
+        let [n, surfaces, beams, faces] = head;
+        if n > MAX_NODES || head.iter().any(|&c| c > r.0.len()) {
             return None;
         }
-        // Only the surfaces of the wanted kind matter to the search; the others stay empty.
-        let kind = if corners == 2 {
-            SurfaceKind::SegmentSet
-        } else {
-            SurfaceKind::Mesh
-        };
-        let mut s = ContactSurface::new(kind, None, None);
-        let wanted = corners == dim as usize + 1 && count > 0 && list.is_empty();
-        for node in nodes.iter().filter(|_| wanted) {
-            s.add_node(*node).ok()?;
-        }
-        match corners {
-            2 => {
-                for e in r.elements(count)?.iter().filter(|_| wanted) {
-                    s.add_segment(*e, [true; 2], 0.).ok()?;
+        let states: Vec<NodeState> = (0..n).map(|_| r.node()).collect::<Option<_>>()?;
+        let nodes: Vec<ContactNode> = states
+            .iter()
+            .map(|s| ContactNode {
+                pos_dt: s.vel,
+                ..ContactNode::new(NodeKind::Xyz, s.pos)
+            })
+            .collect();
+        let mut list = Vec::new();
+        for _ in 0..surfaces {
+            let [corners, count] = r.element()?;
+            if count > MAX_ELEMENTS {
+                return None;
+            }
+            // Only the surfaces of the wanted kind matter to the search; the others stay empty.
+            let kind = if corners == 2 {
+                SurfaceKind::SegmentSet
+            } else {
+                SurfaceKind::Mesh
+            };
+            let mut s = ContactSurface::new(kind, None, None);
+            let of = |s: &ContactSurface| s.kind() == kind;
+            let wanted = corners >= 2
+                && dims.get(corners - 2) == Some(&true)
+                && count > 0
+                && !list.iter().any(of);
+            for node in nodes.iter().filter(|_| wanted) {
+                s.add_node(*node).ok()?;
+            }
+            match corners {
+                2 => {
+                    for e in r.elements(count)?.iter().filter(|_| wanted) {
+                        s.add_segment(*e, [true; 2], 0.).ok()?;
+                    }
                 }
-            }
-            3 => {
-                for e in r.elements(count)?.iter().filter(|_| wanted) {
-                    s.add_face(*e, [None; 3], [true; 3], [true; 3], 0.).ok()?;
+                3 => {
+                    for e in r.elements(count)?.iter().filter(|_| wanted) {
+                        s.add_face(*e, [None; 3], [true; 3], [true; 3], 0.).ok()?;
+                    }
                 }
+                _ => return None,
             }
-            _ => return None,
-        }
-        if wanted {
-            list.push(s);
-        }
-    }
-    if beams.max(faces) > MAX_ELEMENTS {
-        return None;
-    }
-    let beams = (0..beams)
-        .map(|_| {
-            let [kind, a, b, c] = r.element()?;
-            match kind {
-                2 => Some(BeamElement::Cable([a, b])),
-                3 => Some(BeamElement::Ancf3333([a, b, c])),
-                _ => None,
+            if wanted {
+                list.push(s);
             }
+        }
+        if beams.max(faces) > MAX_ELEMENTS {
+            return None;
+        }
+        let beams = (0..beams)
+            .map(|_| {
+                let [kind, a, b, c] = r.element()?;
+                match kind {
+                    2 => Some(BeamElement::Cable([a, b])),
+                    3 => Some(BeamElement::Ancf3333([a, b, c])),
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let boundary = r.elements(faces)?;
+        Some(Self {
+            states,
+            nodes,
+            surfaces: list,
+            beams,
+            boundary,
         })
-        .collect::<Option<Vec<_>>>()?;
-    let boundary = r.elements(faces)?;
-    let mesh = FeaMesh {
-        nodes: &nodes,
-        surfaces: &list,
-        beams: &beams,
-        boundary: &boundary,
-    };
+    }
+}
+
+fn add_mesh(dim: u32, r: &mut Reader) -> Option<Option<usize>> {
+    let read = FeaInput::read(r, [dim == 1, dim == 2])?;
+    let mesh = read.mesh();
     // A refused element list is an error, an empty one gives no mesh.
     let (surface, any) = if dim == 1 {
-        (mesh.segment_surface(), !beams.is_empty())
+        (mesh.segment_surface(), !mesh.beams.is_empty())
     } else {
-        (mesh.triangle_surface(), !boundary.is_empty())
+        (mesh.triangle_surface(), !mesh.boundary.is_empty())
     };
     let Some(surface) = surface else {
         return (!any).then_some(None);
@@ -193,7 +230,7 @@ fn add_mesh(dim: u32, r: &mut Reader) -> Option<Option<usize>> {
         let i = fsi.interface();
         if i.num_nodes_1d() + i.num_nodes_2d() > MAX_NODES
             || i.num_elements_1d() + i.num_elements_2d() > MAX_ELEMENTS
-            || (first && !(fsi.set_nodes(&states) && fsi.initialize(system).is_ok()))
+            || (first && !(fsi.set_nodes(&read.states) && fsi.initialize(system).is_ok()))
         {
             return None;
         }

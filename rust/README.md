@@ -10119,13 +10119,26 @@ compiled one.
 a mesh as `ChFsiSystem::AddFeaMesh1D(mesh)` does, and `store_solid_states`, `load_solid_forces` and the checks of the
 vector sizes are those of the C++ (`createFsiSpringCoupling(...).fsiInterface` in JavaScript). The FEA nodes advance
 outside the coupling: the caller gives their states to `set_nodes` and takes the fluid forces of `node_forces`, before
-the step with the CONCURRENT scheme and after it with SEQUENTIAL. The explicit SPH step does not take FEA meshes; it
-refuses them. `fsi-interface` replays ten coupled steps of two bodies and nine nodes to 3.8e-13, natively and in Wasm.
+the step with the CONCURRENT scheme and after it with SEQUENTIAL. `sph::run::System` takes both
+kinds of meshes, see `sph-fea-run` below. `fsi-interface` replays ten coupled steps of two bodies and nine nodes to 3.8e-13, natively and in Wasm.
 Two results differ from the compiled code unless `compiled_quirks` is set. With the generic interface
 (`InterfaceKind::Generic`) `GetFsiBodyForce` and `GetFsiBodyTorque` of the C++ stay zero, because only ChFsiInterfaceSPH
 stores the loads that it applies; the port reports the applied loads. The node directions of `NodeDirectionsMode::AVERAGE`
 are documented as unit vectors, but the C++ averages the segment vectors and triangle normals as they are; the port
 returns unit vectors.
+
+The SPH solver moves the markers of FEA meshes. `Problem::add_fea_mesh` is `ChFsiProblemSPH::AddFeaMesh` (op `feaMesh` of
+`buildSphProblem`), `System::add_fea_surface` takes one surface, and a `FsiSystem` over `sph::run::System` adds its meshes
+itself with the patterns of `set_bce_pattern_1d` and `set_bce_pattern_2d`. `set_mesh_states` places the markers on the
+nodes and `mesh_forces` returns the fluid force on each node; `use_node_directions` selects straight elements, averaged or
+given directions. `add_boundary` is `AddFsiBoundary`, fixed markers at points in a frame, and `set_active_domain_mesh_1d`
+and `set_active_domain_mesh_2d` give the nodes of one mesh their own active box. In JavaScript these are the option
+`meshes` and the functions `setMeshStates`, `meshForces`, `useNodeDirections`, `addFsiBoundary`, `setActiveDomainMesh1D`
+and `setActiveDomainMesh2D` of `createSphRun`. `sph-fea-run` replays four runs of the real kernels with two cables and two
+shells: RK2 with averaged directions, the implicit step with given directions, boxes of single meshes, and a Cam-Clay
+block. A coupling with given directions (EXACT) places the markers on straight elements until the first states with
+directions arrive, because the C++ reads an empty direction array there. The boundary and the direction mode are fixed
+once the run has stepped.
 
 `fsi::benchmark` is ChFsiBenchmarkTest and ChFsiBenchmarkFixture: `Benchmark::simulate` takes a batch of steps of a
 `BenchmarkTest` and adds up the timers of the coupling, the fluid and the multibody system, `report` gives the counters in

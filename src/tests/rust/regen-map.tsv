@@ -924,6 +924,7 @@ sph-parts.csv	sph-parts		sph-parts.csv
 sph-problem.csv	sph-problem		sph-problem.csv
 sph-wavetank.csv	sph-wavetank		sph-wavetank.csv
 crm-terrain.csv	sph-problem		crm-terrain.csv
+sph-fea-run.csv	sph-run		sph-fea-run.csv
 sph-run.csv	sph-run		sph-run.csv
 sph-output.csv	sph-output		sph-output.csv
 sph-splashsurf.csv	sph-splashsurf		sph-splashsurf.csv

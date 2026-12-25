@@ -174,6 +174,17 @@ pub fn node_directions_2d(nodes: &[Vec3], triangles: &[[usize; 3]]) -> Option<Ve
     finite(&out).then_some(out)
 }
 
+/// `GetSegmentNormal` for each segment (`flex1D_Normals` of `AddFeaMesh1DBce`): the initial reference
+/// normal, the Y axis of `get_orthogonal_axes` for its direction. None for a degenerate segment or invalid
+/// input.
+pub fn segment_normals(nodes: &[Vec3], segments: &[[usize; 2]]) -> Option<Vec<Vec3>> {
+    if !valid_elements(nodes.len(), segments) || !finite(nodes) {
+        return None;
+    }
+    let normal = |s: &[usize; 2]| Some(orthogonal_axes(normalized(nodes[s[1]] - nodes[s[0]])?)?.0);
+    segments.iter().map(normal).collect()
+}
+
 /// `UpdateSegmentNormals1D_D`: each segment reference normal becomes the Y axis of the projected
 /// axes (`get_projected_axes`) of the current unit segment direction. Idempotent for unchanged
 /// nodes.

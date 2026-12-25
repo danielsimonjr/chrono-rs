@@ -10,6 +10,7 @@
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1, |reference|);
 //! counts, indices, texts and refusals are exact.
+use chrono_rs::sph::problem::{FeaSurface, Grid, Problem};
 use chrono_rs::{
     fea::contact::{
         surface::{BeamElement, ContactSurface, SurfaceKind},
@@ -544,6 +545,51 @@ fn a_mesh_gives_the_compiled_surfaces() {
             }
         }
         assert_eq!(got, r);
+    }
+    // ChFsiProblemSPH::AddFeaMesh: what it prints, and the surfaces that it hands to the fluid.
+    for r in rows("10") {
+        let mesh = &meshes[r[0] as usize];
+        let mut p = Problem::new(Grid::Cartesian, 0.1, 3).unwrap();
+        p.set_verbose(true);
+        let any = p.add_fea_mesh(&format!("mesh {}", r[0]), mesh, true, false);
+        let text: String = r[1..].iter().map(|&c| char::from(c as u8)).collect();
+        assert_eq!(p.log(), text);
+        assert_eq!(any, Some(r[0] > 0.));
+        let sizes = |s: &(FeaSurface, bool)| match s {
+            (
+                FeaSurface::Cable {
+                    nodes,
+                    segments,
+                    average,
+                    ..
+                },
+                false,
+            ) => {
+                assert!(*average);
+                [segments.len(), nodes.len()]
+            }
+            (
+                FeaSurface::Shell {
+                    nodes, triangles, ..
+                },
+                false,
+            ) => [triangles.len(), nodes.len()],
+            _ => panic!("the embedded check was off"),
+        };
+        let sizes: Vec<_> = p.fea_surfaces().iter().map(sizes).collect();
+        let routes: Vec<_> = (rows("8").iter())
+            .filter(|s| (s[0] as usize) / 2 == r[0] as usize && s[1] > 0.)
+            .map(|s| [s[1] as usize, s[2] as usize])
+            .collect();
+        assert_eq!(sizes, routes);
+        // An unknown node refuses the mesh.
+        let before = (p.log().to_owned(), p.fea_surfaces().len());
+        let bad = FeaMesh {
+            boundary: &[[0, 1, 99]],
+            ..Default::default()
+        };
+        assert_eq!(p.add_fea_mesh("bad", &bad, false, true), None);
+        assert_eq!((p.log().to_owned(), p.fea_surfaces().len()), before);
     }
 }
 

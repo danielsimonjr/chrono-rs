@@ -20,12 +20,12 @@ export function neighbors(sph, markers, { h, hMultiplier, minDistance, periods }
     return { start, list };
 }
 
-// Comparison with a tolerance relative to max(1, |reference|). `largest` is the largest relative error so far.
+// Comparison with a tolerance relative to max(1, |reference|), plus the absolute `slack` of a value. `largest` is the largest relative error so far.
 export function replay(tolerance) {
     let worst = 0;
-    const close = (a, b, what) => {
+    const close = (a, b, what, slack = 0) => {
         worst = Math.max(worst, Math.abs(a - b) / Math.max(1, Math.abs(b)));
-        assert.ok(Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b)), `${what}: ${a} vs ${b}`);
+        assert.ok(Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b)) + slack, `${what}: ${a} vs ${b}`);
     };
     const all = (a, b, what) => {
         assert.equal(a.length, b.length, what);

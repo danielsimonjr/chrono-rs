@@ -599,6 +599,7 @@ mod sph_isph;
 mod sph_output;
 mod sph_problem;
 mod sph_run;
+mod sph_run_fea;
 mod sph_shifting;
 mod spherical_arm;
 mod spline_function;

@@ -126,6 +126,23 @@ fn rejected_batches() {
     assert_eq!(b.simulate(2), Err(Error::InvalidInput));
     assert_eq!(b.test().calls, 1);
     assert!((b.timers().step - 2.9e-3).abs() < 1e-15);
+    // UpdateTimers adds one step, ResetTimers starts from zero, or with the compiled quirks from the last coupling step.
+    let fsi = b.test().fsi_system();
+    for quirks in [false, true] {
+        let mut t = BenchmarkTimers {
+            compiled_quirks: quirks,
+            ..Default::default()
+        };
+        t.update(fsi);
+        t.update(fsi);
+        let step = if quirks { 5e-4 } else { 2.9e-3 };
+        for (a, e) in [(t.step, step), (t.cfd, 2e-3), (t.mbs, 5e-4)] {
+            assert!((a - 2. * e).abs() < 1e-14, "{a} {e}");
+        }
+        t.reset(fsi);
+        let first = if quirks { 2.9e-3 } else { 0. };
+        assert!((t.step - first).abs() < 1e-15 && t.cfd == 0. && t.mbs == 0.);
+    }
     b.simulate(0).unwrap();
     assert_eq!(b.timers(), BenchmarkTimers::default());
 }

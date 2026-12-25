@@ -5,7 +5,7 @@
 // Usage: node fsi_interface.mjs chrono_rs.wasm
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createFsiSpringCoupling } from "../web/chrono.mjs";
+import { buildSphProblem, createFsiSpringCoupling } from "../web/chrono.mjs";
 
 const TOLERANCE = 1e-11;
 const module = await WebAssembly.compile(await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -159,6 +159,15 @@ for (const r of rows(8)) {
     const s = i.solids(), [m] = r[0] % 2 === 0 ? s.meshes1D : s.meshes2D;
     assert.deepEqual(m ? [m.elements.length, m.nodes.length, ...m.elements.flat().map(n => m.nodes[n])] : [-1, -1], r.slice(1));
 }
+// ChFsiProblemSPH::AddFeaMesh through buildSphProblem: what it prints.
+const problem = op => buildSphProblem(module, { spacing: 0.1, verbose: true, ops: [{ op: "box", size: [1, 1, 1], pos: [0, 0, 0] },
+    { op: "feaMesh", ...op }] });
+for (const r of rows(10)) {
+    const { log } = await problem({ name: `mesh ${r[0]}`, mesh: meshes[r[0]] });
+    assert.ok(log.includes(String.fromCharCode(...r.slice(1))), log);
+}
+await assert.rejects(problem({ name: "a".repeat(257), mesh: meshes[2] }));
+await assert.rejects(problem({ mesh: { nodes: at, beams: [[1, 9]], boundary: [[0, 1, 7]] } }));
 {
     const i = (await create()).fsiInterface;
     assert.equal(i.addFeaMesh1D({ nodes: at, beams: [[0, 2, 1]] }), 0);
