@@ -32490,6 +32490,199 @@ export async function createCosimTerrainTypes(source) {
     };
 }
 
+// The doubles of `values` in the input buffer of `wasm`.
+function cosimNumbers(wasm, values) {
+    cosimInput(wasm, new Uint8Array(new Float64Array(values).buffer));
+}
+
+// The list of numbers of a co-simulation geometry (the counts and messages of SendGeometry). `geometry` is
+// { materials: [[mu, cr, Y, nu, kn, gn, kt, gt]], boxes: [{ position, rotation, lengths, material }],
+// spheres: [{ position, radius, material }], cylinders: [{ position, rotation, radius, length, material }], hulls,
+// meshes: [{ vertices, normals, faces, faceNormals, material }] }, each part optional, rotations [e0, e1, e2, e3].
+function cosimGeometryNumbers({ materials = [], boxes = [], spheres = [], cylinders = [], hulls = 0, meshes = [] } = {}) {
+    const fixed = (v, n) => {
+        const a = Array.from(v ?? []);
+        check(a.length === n && a.every(x => typeof x === "number"));
+        return a;
+    };
+    check([materials, boxes, spheres, cylinders, meshes].every(Array.isArray) && int32(hulls) && hulls >= 0);
+    const out = [materials.length, boxes.length, spheres.length, cylinders.length, hulls, meshes.length];
+    const add = values => {
+        check(out.length + values.length <= 1 << 20);
+        for (const v of values) out.push(v);
+    };
+    for (const m of materials) add(fixed(m, 8));
+    for (const b of boxes) add([...fixed(b.position, 3), ...fixed(b.rotation, 4), ...fixed(b.lengths, 3), b.material ?? 0]);
+    for (const s of spheres) add([...fixed(s.position, 3), s.radius, s.material ?? 0]);
+    for (const c of cylinders) add([...fixed(c.position, 3), ...fixed(c.rotation, 4), c.radius, c.length, c.material ?? 0]);
+    for (const m of meshes) {
+        const normals = m.normals ?? [], faceNormals = m.faceNormals ?? m.faces;
+        check(m.faces.length === faceNormals.length);
+        add([m.vertices.length, normals.length, m.faces.length, m.material ?? 0]);
+        for (const v of m.vertices) add(fixed(v, 3));
+        for (const v of normals) add(fixed(v, 3));
+        m.faces.forEach((f, i) => add([...fixed(f, 3), ...fixed(faceNormals[i], 3)]));
+    }
+    return out;
+}
+
+// The geometry object of such a list.
+function cosimGeometryObject(numbers) {
+    let at = 0;
+    const take = n => numbers.slice(at, at += n);
+    const list = (n, f) => Array.from({ length: n }, f);
+    const [nm, nb, ns, nc, hulls, nt] = take(6);
+    return {
+        materials: list(nm, () => take(8)),
+        boxes: list(nb, () => ({ position: take(3), rotation: take(4), lengths: take(3), material: take(1)[0] })),
+        spheres: list(ns, () => ({ position: take(3), radius: take(1)[0], material: take(1)[0] })),
+        cylinders: list(nc, () => ({ position: take(3), rotation: take(4), radius: take(1)[0], length: take(1)[0], material: take(1)[0] })),
+        hulls,
+        meshes: list(nt, () => {
+            const [v, n, f, material] = take(4);
+            const vertices = list(v, () => take(3)), normals = list(n, () => take(3)), faces = [], faceNormals = [];
+            for (let i = 0; i < f; i++) {
+                faces.push(take(3));
+                faceNormals.push(take(3));
+            }
+            return { vertices, normals, faces, faceNormals, material };
+        }),
+    };
+}
+
+// What every co-simulation node shares (ChVehicleCosimBaseNode) and the bypass tire node:
+// nodeTypeName(code) (GetNodeTypeString, codes 0 wheeled MBS, 1 tracked MBS, 2 terrain, 3 tire), isCosimNode(types,
+// rank) for the type codes of all ranks, terrainRanks(worldSize, tires) (the ranks of the terrain communicator of
+// InitializeFramework), frameworkInitialized(worldSize, tires, rank, { compiledQuirks }), outputFilename(folder, root,
+// extension, frame, digits, { compiledQuirks }), outputFolders(folder, name, suffix) (SetOutDir),
+// progressBar(x, n, width) (the text, empty where the C++ prints nothing), renderClock({ fps, saveImages })
+// (EnableRuntimeVisualization) with enable(fps, saveImages) and render(step) -> { render, saveImage },
+// tireTypeName(code) (0 RIGID, 1 FLEXIBLE, 2 BYPASS, 3 UNKNOWN) and tireTypeFromString(name), both without the name BYPASS
+// for { compiledQuirks: true } as the compiled class, tireTypeFromSpec(text),
+// sendGeometry(geometry, source, dest) -> frames, receiveGeometry(frames, source) -> geometry, and
+// bypassTire(index, { mass, radius, width }) -> { rank, interface, mass, radius, width, geometry }.
+// A refused input throws a RangeError. One render clock belongs to one instance.
+export async function createCosimNodeTools(source) {
+    const wasm = await instantiate(source);
+    const put = value => {
+        check(typeof value === "string");
+        cosimInput(wasm, new TextEncoder().encode(value));
+    };
+    const taken = n => new Uint8Array(wasm.memory.buffer, wasm.cosim_bytes() >>> 0, n).slice();
+    const text = n => new TextDecoder().decode(taken(n));
+    const some = n => {
+        check(n > 0);
+        return text(n);
+    };
+    const joined = parts => {
+        check(parts.every(p => typeof p === "string" && !p.includes("\0")));
+        put(parts.join("\0"));
+    };
+    const uint = n => check(int32(n) && n >= 0);
+    const flag = code => {
+        check(code === 0 || code === 1);
+        return code === 1;
+    };
+    const tire = spec => (value, { compiledQuirks = false } = {}) => {
+        put(value);
+        const code = wasm.cosim_tire_type(spec, compiledQuirks === true);
+        check(code >= 0);
+        return code;
+    };
+    return {
+        nodeTypeName(code) {
+            check(int32(code));
+            return some(wasm.cosim_node_type_name(code));
+        },
+        isCosimNode(types, rank) {
+            uint(rank);
+            check(Array.isArray(types) && types.length <= 65536 && types.every(int32));
+            cosimInput(wasm, new Uint8Array(new Int32Array(types).buffer));
+            return flag(wasm.cosim_is_cosim_node(rank));
+        },
+        terrainRanks(worldSize, tires) {
+            uint(worldSize);
+            uint(tires);
+            return Array.from(geometryResult(wasm, wasm.cosim_terrain_ranks(worldSize, tires)));
+        },
+        frameworkInitialized(worldSize, tires, rank, { compiledQuirks = false } = {}) {
+            [worldSize, tires, rank].forEach(uint);
+            return flag(wasm.cosim_framework_initialized(worldSize, tires, rank, compiledQuirks === true));
+        },
+        outputFilename(folder, root, extension, frame, digits, { compiledQuirks = false } = {}) {
+            check(int32(frame));
+            uint(digits);
+            joined([folder, root, extension]);
+            return some(wasm.cosim_output_filename(frame, digits, compiledQuirks === true));
+        },
+        outputFolders(folder, name, suffix = "") {
+            joined([folder, name, suffix]);
+            const [node, simulation, visualization, images, results] = some(wasm.cosim_node_folders()).split("\0");
+            return { node, simulation, visualization, images, results };
+        },
+        progressBar(x, n, width = 50) {
+            [x, n, width].forEach(uint);
+            const length = wasm.cosim_progress_bar(x, n, width);
+            check(length > 0);
+            return text(length - 1);
+        },
+        renderClock({ fps, saveImages = false } = {}) {
+            wasm.cosim_clock_reset();
+            const enable = (rate = 100, save = false) => check(typeof rate === "number" && typeof save === "boolean" && wasm.cosim_clock_enable(rate, save));
+            if (fps !== undefined) enable(fps, saveImages);
+            return {
+                enable,
+                render(step) {
+                    check(typeof step === "number");
+                    const code = wasm.cosim_clock_render(step);
+                    check(code >= 0);
+                    return { render: (code & 1) === 1, saveImage: (code & 2) === 2 };
+                },
+            };
+        },
+        tireTypeName(code, { compiledQuirks = false } = {}) {
+            uint(code);
+            return some(wasm.cosim_tire_type_name(code, compiledQuirks === true));
+        },
+        tireTypeFromString: tire(false),
+        tireTypeFromSpec: tire(true),
+        sendGeometry(geometry, source, dest) {
+            [source, dest].forEach(uint);
+            cosimNumbers(wasm, cosimGeometryNumbers(geometry));
+            const n = wasm.cosim_geometry_send(source, dest);
+            check(n > 0);
+            const bytes = taken(n), view = new DataView(bytes.buffer), frames = [];
+            for (let at = 0; at < n;) {
+                const size = view.getUint32(at, true);
+                frames.push(bytes.slice(at + 4, at + 4 + size));
+                at += 4 + size;
+            }
+            return frames;
+        },
+        receiveGeometry(frames, source) {
+            uint(source);
+            check(Array.isArray(frames) && frames.every(f => f instanceof Uint8Array));
+            const size = frames.reduce((n, f) => n + 4 + f.length, 0);
+            check(size <= 8 << 20);
+            const bytes = new Uint8Array(size), view = new DataView(bytes.buffer);
+            let at = 0;
+            for (const f of frames) {
+                view.setUint32(at, f.length, true);
+                bytes.set(f, at + 4);
+                at += 4 + f.length;
+            }
+            cosimInput(wasm, bytes);
+            return cosimGeometryObject(Array.from(geometryResult(wasm, wasm.cosim_geometry_recv(source))));
+        },
+        bypassTire(index, { mass, radius, width }) {
+            uint(index);
+            const [rank, kind, m, r, w, ...numbers] = geometryResult(wasm, wasm.cosim_bypass_tire(index, mass, radius, width));
+            return { rank, interface: kind === 1 ? "MESH" : "BODY", mass: m, radius: r, width: w, geometry: cosimGeometryObject(numbers) };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // ChVehicleCosimWheeledVehicleNode driven through its MBS interface, in its own instance: the JSON vehicle of
 // manifestJson and parts (as addSyncedWheeledVehicle), with optional shaft engine and transmission texts, at
 // initLoc (m, relative to the terrain center) and initYaw (rad). initialize(height) returns the spindle count;

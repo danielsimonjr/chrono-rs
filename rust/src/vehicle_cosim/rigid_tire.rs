@@ -8,6 +8,7 @@
 use super::geometry::{CosimGeometry, CosimMesh};
 use super::nodes::Tire;
 use super::{BodyState, CosimError, InterfaceType, TerrainForce};
+use crate::json::Value;
 use crate::math::Vec3;
 use crate::mbs_yaml::utils::ContactMaterial;
 use crate::surface::ObjReport;
@@ -23,21 +24,25 @@ pub enum TireType {
 }
 
 impl TireType {
-    /// `GetTireTypeAsString`. Chrono has no name for BYPASS and returns
-    /// "UNKNOWN" for it.
-    pub fn as_str(self) -> &'static str {
+    /// `GetTireTypeAsString`, the name of the type. The compiled function has
+    /// no name for BYPASS and gives "UNKNOWN" for it, as here with
+    /// `compiled_quirks`.
+    pub fn as_str(self, compiled_quirks: bool) -> &'static str {
         match self {
             Self::Rigid => "RIGID",
             Self::Flexible => "FLEXIBLE",
+            Self::Bypass if !compiled_quirks => "BYPASS",
             Self::Bypass | Self::Unknown => "UNKNOWN",
         }
     }
 
-    /// `GetTireTypeFromString`.
-    pub fn from_name(name: &str) -> Self {
+    /// `GetTireTypeFromString`: the inverse of [Self::as_str]. The compiled
+    /// function does not know BYPASS.
+    pub fn from_name(name: &str, compiled_quirks: bool) -> Self {
         match name {
             "RIGID" => Self::Rigid,
             "FLEXIBLE" => Self::Flexible,
+            "BYPASS" if !compiled_quirks => Self::Bypass,
             _ => Self::Unknown,
         }
     }
@@ -45,12 +50,13 @@ impl TireType {
     /// `GetTireTypeFromSpecfile` on the text of a tire JSON file: a rigid
     /// tire with a contact mesh, or an ANCF or Reissner tire.
     pub fn from_spec(text: &str) -> Self {
-        let Some(p) = crate::vehicle_json::Object::parse_tabulated(text) else {
+        let Some(d) = Value::parse_with_comments(text) else {
             return Self::Unknown;
         };
-        match p.part() {
-            Some(("Tire", "RigidTire")) if p.contains("Contact Mesh") => Self::Rigid,
-            Some(("Tire", "ANCFTire" | "ReissnerTire")) => Self::Flexible,
+        let part = ["Type", "Template"].map(|k| d.get(k).and_then(Value::as_str));
+        match part {
+            [Some("Tire"), Some("RigidTire")] if d.get("Contact Mesh").is_some() => Self::Rigid,
+            [Some("Tire"), Some("ANCFTire" | "ReissnerTire")] => Self::Flexible,
             _ => Self::Unknown,
         }
     }

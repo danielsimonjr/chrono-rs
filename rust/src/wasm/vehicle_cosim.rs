@@ -29,6 +29,13 @@ pub(super) fn open_node(node: RigReplayNode, want: Vec<Traffic>) {
     NODE.with(|n| n.replace(Some((node, want))));
 }
 
+/// Put `bytes` in the output buffer of [cosim_bytes]; returns their number.
+pub(super) fn put_bytes(bytes: Vec<u8>) -> usize {
+    let n = bytes.len();
+    OUT.set(bytes);
+    n
+}
+
 /// `f` of the node of this instance, None without one.
 pub(super) fn with_node<R>(f: impl FnOnce(&RigReplayNode) -> Option<R>) -> Option<R> {
     NODE.with_borrow(|n| f(&n.as_ref()?.0))

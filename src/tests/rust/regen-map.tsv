@@ -1111,6 +1111,7 @@ utils-samplers.csv	utils-samplers		utils-samplers.csv
 utils-validation.csv	utils-validation		utils-validation.csv
 utils-validation-state.csv	utils-validation-state		utils-validation-state.csv
 utils-seat-plot.txt	utils-validation-state		utils-seat-plot.txt
+vehicle-cosim-base.csv	vehicle-cosim-base		vehicle-cosim-base.csv
 vehicle-cosim-bypass.csv	vehicle-cosim		vehicle-cosim-bypass.csv
 vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv

@@ -172,6 +172,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid wheel test rig row");
             continue;
         }
+        if (name === "vehicle-cosim-base") {
+            // Row kind, then numbers and printable text: names, paths and progress bars (an empty text included).
+            const [kind, ...values] = fields;
+            assert.ok(/^[A-Z]$/.test(kind) && (/^[TODPYZS]$/.test(kind) ? values.every(x => /^[\x20-\x7e]*$/.test(x)) :
+                values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid co-simulation base row");
+            continue;
+        }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included; a J row is a case

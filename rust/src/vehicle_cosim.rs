@@ -17,6 +17,7 @@
 //! [Terrain]), so any rig, tire or terrain model of the crate can take part.
 //! The global frame has Z up, X forward and Y to the left. Units are SI.
 
+pub mod base_node;
 pub mod chrono_terrain;
 pub mod dbp;
 pub mod geometry;
@@ -38,6 +39,7 @@ pub mod tire_output;
 pub mod tracked_vehicle;
 pub mod wheeled_vehicle;
 
+pub use base_node::{progress_bar, NodeFolders, RenderClock, TerrainGroup};
 pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
     dbp_output_line, imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind,
@@ -274,14 +276,23 @@ impl Census {
 }
 
 /// `ChVehicleCosimBaseNode::OutputFilename`: `dir/root_<frame>.ext` with the
-/// frame number zero padded to `digits`. A negative frame keeps its sign in
-/// front of the padding, as `std::setw` with `setfill('0')` and default
-/// alignment does not: Chrono writes the zeros before the sign ("0-1" for
-/// width 3), and so does this function.
-pub fn output_filename(dir: &str, root: &str, ext: &str, frame: i32, digits: usize) -> String {
+/// frame number as the format `%0{digits}d` that the header documents. The
+/// compiled stream pads in front of the sign of a negative frame ("0-1" for
+/// width 3 in place of "-01"); `compiled_quirks` does so too.
+pub fn output_filename(
+    dir: &str,
+    root: &str,
+    ext: &str,
+    frame: i32,
+    digits: usize,
+    compiled_quirks: bool,
+) -> String {
     let number = frame.to_string();
     let pad = "0".repeat(digits.saturating_sub(number.len()));
-    format!("{dir}/{root}_{pad}{number}.{ext}")
+    match number.strip_prefix('-') {
+        Some(n) if !compiled_quirks => format!("{dir}/{root}_-{pad}{n}.{ext}"),
+        _ => format!("{dir}/{root}_{pad}{number}.{ext}"),
+    }
 }
 
 /// One operation of a node.
@@ -591,11 +602,11 @@ mod tests {
             .check(&Message::ints(0, 1, 4, &[2]))
             .is_err());
         assert_eq!(
-            output_filename("out", "vis", "dat", 7, 5),
+            output_filename("out", "vis", "dat", 7, 5, false),
             "out/vis_00007.dat"
         );
         assert_eq!(
-            output_filename("out", "vis", "dat", -1, 3),
+            output_filename("out", "vis", "dat", -1, 3, true),
             "out/vis_0-1.dat"
         );
     }

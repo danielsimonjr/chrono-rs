@@ -307,8 +307,8 @@ fn rigid_tire_geometry_from_its_files() {
         .map(|(a, n)| a * n)
         .sum();
     assert!((weighted - 3. * total).abs() < 1e-12 * total);
-    assert_eq!(TireType::from_name("RIGID").as_str(), "RIGID");
-    assert_eq!(TireType::Bypass.as_str(), "UNKNOWN");
+    assert_eq!(TireType::from_name("RIGID", false).as_str(false), "RIGID");
+    assert_eq!(TireType::Bypass.as_str(true), "UNKNOWN");
     assert_eq!(TireType::from_spec("{}"), TireType::Unknown);
     assert!(RigidMeshTire::from_json(json, "v 0 0 0\nf 1 2 3\n").is_none());
     assert!(RigidMeshTire::from_json("{}", obj).is_none());

@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
-ChVehicleCosimTireNodeBypass(int index, double mass, double radius, double width)	40	rust/src/vehicle_cosim/nodes.rs BypassTire::new and BypassTire::geometry	missing: no JavaScript counterpart	missing: no test
-virtual InterfaceType GetInterfaceType() const override	52	rust/src/vehicle_cosim/nodes.rs BypassTire interface BODY	missing: no JavaScript counterpart	missing: no test
-virtual double GetTireMass() const override	55	rust/src/vehicle_cosim/nodes.rs BypassTire::mass	missing: no JavaScript counterpart	missing: no test
+ChVehicleCosimTireNodeBypass(int index, double mass, double radius, double width)	40	rust/src/vehicle_cosim/nodes.rs BypassTire::new and BypassTire::geometry	createCosimNodeTools bypassTire	rust/tests/vehicle_cosim_base.rs + rust/tests/vehicle_cosim_base.mjs — BypassTire::new and bypassTire for two tire indices; its geometry travels in vehicle-cosim-bypass.csv.
+virtual InterfaceType GetInterfaceType() const override	52	rust/src/vehicle_cosim/nodes.rs BypassTire::interface (BODY)	createCosimNodeTools bypassTire interface	rust/tests/vehicle_cosim_base.rs + rust/tests/vehicle_cosim_base.mjs — BypassTire interface and bypassTire interface.
+virtual double GetTireMass() const override	55	rust/src/vehicle_cosim/nodes.rs BypassTire::mass	createCosimNodeTools bypassTire mass	rust/tests/vehicle_cosim_base.rs + rust/tests/vehicle_cosim_base.mjs — BypassTire mass and bypassTire mass.
