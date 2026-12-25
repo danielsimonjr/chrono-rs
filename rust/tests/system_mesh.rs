@@ -10,9 +10,11 @@ use chrono_rs::{
     fea::contact::mesh_surface::{MeshFace, MAX_FACES},
     fea::step::{CorotTetra, Element, Mesh},
     joints::{Joint, Solver},
+    loads::HydrodynamicLoad,
     math::{Frame, Quat, Vec3},
     physics::{Body, Error, Item, Nsc, Smc, StepFailure, System, MAX_MESHES},
     shaft::Shaft,
+    tdpf::added_mass::{AddedMass, AddedMassFrame},
     tetra::Rayleigh,
     timestepper::{ExplicitMethod, ExplicitStepper, Projection, Type},
 };
@@ -266,6 +268,26 @@ fn rejected_calls_leave_the_system_with_meshes_unchanged() {
     for bad in [frame(9, body, 1.), frame(2, 9, 1.), frame(2, body, 0.5)] {
         assert_eq!(world.add_mesh_link(first, bad), None);
     }
+    let mut turning = Mesh::new_mixed([0.; 3]).unwrap();
+    let q = [1., 0., 0., 0.];
+    turning
+        .add_rotation_node([0.; 3], q, [0.; 3], [0.; 3], false)
+        .unwrap();
+    let turning = world.add_mesh(turning).unwrap();
+    let mate = world.mate_fix_link(turning, 0, body).unwrap();
+    for end in 0..2 {
+        let mut bad = mate;
+        if let Link::MateFix {
+            rotation1,
+            rotation2,
+            ..
+        } = &mut bad
+        {
+            [rotation1, rotation2][end][0] = 0.5;
+        }
+        assert_eq!(world.add_mesh_link(turning, bad), None);
+    }
+    assert!(world.remove_mesh(turning));
     assert!(world.node_slope_frame_link(first, 1, body, None).is_none());
     assert!(world.mate_fix_link(first, 1, body).is_none());
     assert!(world
@@ -310,6 +332,100 @@ fn rejected_calls_leave_the_system_with_meshes_unchanged() {
         world.add_mesh(Mesh::new_mixed([0.; 3]).unwrap()).unwrap();
     }
     assert_eq!(world.add_mesh(Mesh::new_mixed([0.; 3]).unwrap()), None);
+}
+
+/// A link closes a gap with the recovery speed of the system, 0.6 m/s as in ChSystem unless it is set, and a mesh that joins
+/// late takes the time of the system.
+#[test]
+fn a_link_closes_a_gap_with_the_recovery_speed() {
+    for speed in [None, Some(0.25)] {
+        let mut world = System::new(Vec3::ZERO);
+        assert!(world.set_max_penetration_recovery_speed(speed));
+        let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+        ground.fixed = true;
+        let ground = world.add_body(ground);
+        world.step(1e-3).unwrap();
+        let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+        let node = mesh.add_node(&[0.; 3], &[0.; 3], false).unwrap();
+        mesh.set_node_mass(node, 1., [[0.; 3]; 3]).unwrap();
+        let mesh = world.add_mesh(mesh).unwrap();
+        let link = world.node_frame_link(mesh, node, ground, Some(Vec3::X * 0.1));
+        world.add_mesh_link(mesh, link.unwrap()).unwrap();
+        world.step(1e-3).unwrap();
+        let mesh = world.mesh(mesh).unwrap();
+        let v = mesh.node(node).unwrap().1[0];
+        let expected = speed.unwrap_or(0.6);
+        assert!((v - expected).abs() < 1e-14, "{v} {expected}");
+        assert_eq!(mesh.time(), world.time());
+        assert!(world.update(2.));
+        world.step(1e-3).unwrap();
+        assert_eq!(world.mesh(0).unwrap().time(), 2.001);
+    }
+}
+
+/// The momentum of an added mass enters the joined system: a mesh that no link holds leaves the body as it moves without it.
+#[test]
+fn an_added_mass_acts_beside_a_mesh() {
+    let run = |mesh: bool| {
+        let mut world = System::new(Vec3::new(0., 0., -10.));
+        let mut body = Body::new(2., Vec3::ZERO).unwrap();
+        body.velocity = Vec3::new(1., 0., 0.);
+        let body = world.add_body(body);
+        let own = (0..36).map(|i| f64::from(i % 7 == 0) * 3.).collect();
+        let mass = AddedMass::new(&[own], AddedMassFrame::Inertial).unwrap();
+        let load = HydrodynamicLoad::new(mass);
+        world.add_hydrodynamic_load(&[body], load).unwrap();
+        if mesh {
+            world.add_mesh(tetra(9.).0).unwrap();
+        }
+        for _ in 0..5 {
+            world.step(1e-2).unwrap();
+        }
+        world.bodies()[body].velocity
+    };
+    let (alone, joined) = (run(false), run(true));
+    assert!((alone.x - 1.).abs() < 1e-14 && alone.z < -0.1, "{alone:?}");
+    assert!((alone - joined).norm() < 1e-13, "{alone:?} {joined:?}");
+}
+
+/// A weld holds the direction of a joint limit, so the limit has no response of its own beside the mesh.
+#[test]
+fn a_limit_that_a_weld_holds_steps_beside_a_mesh() {
+    let mut world = System::new(Vec3::new(0., 0., -10.));
+    let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+    ground.fixed = true;
+    let ground = world.add_body(ground);
+    let arm = world.add_body(Body::new(2., Vec3::new(0., 0., -1.)).unwrap());
+    let weld = Joint::weld(ground, arm, world.bodies()).unwrap();
+    let slide = Joint::prismatic(ground, arm, Vec3::ZERO, Vec3::Z, world.bodies());
+    let Some(Joint::Prismatic {
+        a,
+        b,
+        local_a,
+        local_b,
+        axis_a,
+        relative,
+    }) = slide
+    else {
+        panic!()
+    };
+    let limited = Joint::LimitedPrismatic {
+        a,
+        b,
+        local_a,
+        local_b,
+        axis_a,
+        relative,
+        min: Some(-1e-6),
+        max: Some(1e-6),
+    };
+    world.joints.extend([weld, limited]);
+    world.add_mesh(tetra(9.).0).unwrap();
+    for _ in 0..5 {
+        let r = world.step(1e-3);
+        assert!(r.is_ok(), "{r:?} {:?}", world.step_failure());
+    }
+    assert!((world.bodies()[arm].position + Vec3::Z).norm() < 1e-9);
 }
 
 /// A box on the ground carries a mesh: at rest the contact force is the weight of the box and the mesh. The two solvers are

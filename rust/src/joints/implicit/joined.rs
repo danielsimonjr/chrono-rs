@@ -145,8 +145,9 @@ impl Factored {
 
     /// The solution for `rhs`, or `None` when the residual does not fall below [`ACCURACY`]. Redundant rows take the
     /// method of multipliers: each pass solves with the compliance around the last multipliers, so its error leaves the
-    /// solution and consistent rows are met.
-    fn solve(&self, rhs: &[f64]) -> Option<Vec<f64>> {
+    /// solution and consistent rows are met. `speed` is the size that the velocities would have without rows: rows that
+    /// hold all of it leave rounding alone, which has no relative error.
+    fn solve(&self, rhs: &[f64], speed: f64) -> Option<Vec<f64>> {
         let Some(factors) = &self.factors else {
             return Some(Vec::new());
         };
@@ -174,6 +175,7 @@ impl Factored {
             let error = if scale == 0. { 0. } else { momentum }.max(
                 rows / row_scale
                     .max(largest(&next[..self.first_row]))
+                    .max(speed)
                     .max(f64::MIN_POSITIVE),
             );
             if !error.is_finite() {
@@ -270,7 +272,7 @@ impl Joined {
         let none = vec![0.; removed.len()];
         let direct = Factored::new(matrix, None, size, none).map_err(|(e, m)| (failure(e), m));
         let direct = match direct {
-            Ok(f) => match f.solve(&rhs) {
+            Ok(f) => match f.solve(&rhs, 0.) {
                 Some(x) => Ok((f, x)),
                 None => Err(f.matrix),
             },
@@ -290,7 +292,7 @@ impl Joined {
                 let shifted = CsrMatrix::bordered(total, &blocks, entries, MAX_MATRIX_ENTRIES);
                 let f = Factored::new(matrix, Some(shifted.map_err(failure)?), size, soft)
                     .map_err(|(e, _)| failure(e))?;
-                let x = f.solve(&rhs).ok_or(SINGULAR)?;
+                let x = f.solve(&rhs, 0.).ok_or(SINGULAR)?;
                 (f, x)
             }
         };
@@ -323,7 +325,9 @@ impl Joined {
             let response = if largest(&load) == 0. {
                 load.clone()
             } else {
-                system.solve(&load).ok_or(SINGULAR)?
+                let speeds = load.iter().zip(&diagonal).filter(|(_, &d)| d != 0.);
+                let speed = speeds.fold(0f64, |m, (j, d)| m.max((j / d).abs()));
+                system.solve(&load, speed).ok_or(SINGULAR)?
             };
             let schur: f64 = load.iter().zip(&response).map(|(j, x)| j * x).sum();
             let mut next = row.clone();
@@ -366,7 +370,7 @@ impl Joined {
                 }
             }
         }
-        let solution = self.system.solve(&rhs)?;
+        let solution = self.system.solve(&rhs, 0.)?;
         for (v, &s) in velocity
             .iter_mut()
             .zip(&self.slot)
