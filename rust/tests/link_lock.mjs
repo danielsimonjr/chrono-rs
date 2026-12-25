@@ -149,6 +149,29 @@ assert.equal(at, table.length);
     assert.deepEqual(revolute.state().mask, [false, true, false, false, false, false, true]);
 }
 
+// The most rows of one joint: seven lock rows and a lower and an upper row for each of six limits.
+{
+    const link = await createLinkLock(module, { motion: true });
+    const [b1, b2] = bodies(false);
+    link.setBodies(b1, b2);
+    link.initialize({ position: [0.7, 0.1, 0.2], rotation: [1, 0, 0, 0] });
+    link.buildLinkMask([true, true, true, true, true, true, true]);
+    for (const dof of ["x", "y", "z", "rx", "ry", "rz"]) {
+        for (const name of ["active", "lowerRow", "upperRow"]) link.setLimit(dof, name, true);
+    }
+    link.update(0.2);
+    assert.equal(link.state().constraints, 19);
+    const before = link.loads(multipliers(19));
+    assert.equal(before.constraintC.length, 19);
+    for (const n of [0, 13, 14, 18, 20, 1000]) assert.throws(() => link.loads(multipliers(n)), RangeError);
+    // A factor that overflows the generalized forces is refused before the multipliers are taken.
+    const saved = link.checkpoint();
+    assert.throws(() => link.loads(new Array(19).fill(10), { cCqL: 1.7e308 }), RangeError);
+    assert.throws(() => link.loads(new Array(19).fill(1.7e308)), RangeError);
+    assert.deepEqual(link.checkpoint(), saved);
+    assert.deepEqual(link.loads(multipliers(19)), before);
+}
+
 // ArchiveOut and ArchiveIn round trip; SupportsCheckpoint is false while a limit is active.
 {
     const limited = await makeCase(17);

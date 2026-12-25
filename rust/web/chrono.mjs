@@ -26727,7 +26727,8 @@ export async function createLinkLock(source, { type = "lock", motion = false } =
         // Multipliers of every row; the factors of IntLoadConstraint_C, the clamp, IntLoadConstraint_Ct,
         // IntLoadResidual_CqL and IntLoadResidual_F.
         loads(multipliers, { c = 1, cClamp = 1, recoveryClamp = 0.1, cCt = 1, cCqL = 1, cF = 1 } = {}) {
-            check(Array.isArray(multipliers) && multipliers.length <= 13);
+            // At most seven lock rows and two rows for each of the limits X, Y, Z, Rx, Ry and Rz.
+            check(Array.isArray(multipliers) && multipliers.length <= 19);
             writeVectors(wasm, wasm.mesh_values, multipliers);
             const count = wasm.link_lock_loads(c, cClamp, recoveryClamp, cCt, cCqL, cF);
             check(count > 0);

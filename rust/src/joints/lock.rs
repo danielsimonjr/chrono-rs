@@ -1268,7 +1268,7 @@ impl LinkLock {
 
     /// `IntStateScatterReactions`: take the multipliers `l` of every row (the active rows of the mask, then the
     /// rows of the limits, [Self::num_constraints] in all) and form the reaction of `GetReaction2`. Rejected
-    /// unchanged for a wrong length or a non-finite multiplier.
+    /// unchanged for a wrong length, a non-finite multiplier or a reaction that overflows.
     pub fn int_state_scatter_reactions(&mut self, l: &[f64]) -> bool {
         let n = self.state.c.len();
         let rows = self.limit_rows();
@@ -1322,6 +1322,9 @@ impl LinkLock {
                 5 => torque.y += sign * 0.5 * value,
                 _ => torque.z += sign * 0.5 * value,
             }
+        }
+        if !force.is_finite() || !torque.is_finite() {
+            return false;
         }
         self.react = l[..n].to_vec();
         self.react_force = force;

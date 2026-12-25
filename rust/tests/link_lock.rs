@@ -523,3 +523,12 @@ fn update_rejects_every_result_that_is_not_finite() {
     assert!(link.update(0.3, &moving, &rest).is_none());
     assert_eq!(link, before);
 }
+
+#[test]
+fn scatter_rejects_a_reaction_that_is_not_finite() {
+    let (mut link, _) = case(16);
+    let before = link.clone();
+    let l = vec![1.7e308; link.num_constraints()];
+    assert!(!link.int_state_scatter_reactions(&l));
+    assert_eq!(link, before);
+}

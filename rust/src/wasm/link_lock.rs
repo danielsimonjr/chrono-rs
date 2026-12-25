@@ -350,11 +350,11 @@ pub extern "C" fn link_lock_rows() -> usize {
     })
 }
 
-/// Take the multipliers of every row (the constraint count, at most 13) from the shared buffer, scatter them
+/// Take the multipliers of every row (the constraint count, at most 19: seven lock rows and two for each of six limits) from the shared buffer, scatter them
 /// (`IntStateScatterReactions`) and write, for each row, `IntLoadConstraint_C` with `c_c` unclamped, with `c_clamp`
 /// clamped at `recovery_clamp`, and `IntLoadConstraint_Ct` with `c_ct` (0 for a limit row); then `GetReaction2`
 /// (force 3, torque 3), `IntLoadResidual_CqL` with `c_cql` (12) and `IntLoadResidual_F` with `c_f` (12). Returns the
-/// value count; zero, with the joint unchanged, for a wrong length or a non-finite input.
+/// value count; zero, with the joint unchanged, for a wrong length or a non-finite input or result.
 #[no_mangle]
 pub extern "C" fn link_lock_loads(
     c_c: f64,
@@ -380,18 +380,23 @@ pub extern "C" fn link_lock_loads(
         let Some(cql) = link.int_load_residual_cql(&l, c_cql, b1, b2) else {
             return 0;
         };
-        if !link.int_state_scatter_reactions(&l) {
+        let mut next = link.clone();
+        if !next.int_state_scatter_reactions(&l) {
             return 0;
         }
         let mut v = Vec::new();
         for j in 0..l.len() {
             v.extend([q1[j], q2[j], q3.get(j).copied().unwrap_or(0.)]);
         }
-        let (force, torque) = link.reaction2();
+        let (force, torque) = next.reaction2();
         v.extend([force.x, force.y, force.z, torque.x, torque.y, torque.z]);
         v.extend(cql.concat());
         v.extend(link.int_load_residual_f(c_f, b1, b2).concat());
-        publish(&v)
+        let count = publish(&v);
+        if count > 0 {
+            *link = next;
+        }
+        count
     })
 }
 
