@@ -17,9 +17,9 @@ use std::cell::RefCell;
 
 /// Values of one body state: position, rotation (scalar first), velocity, local angular velocity, acceleration and
 /// local angular acceleration.
-const BODY_VALUES: usize = 19;
+pub(super) const BODY_VALUES: usize = 19;
 /// Values of one marker frame: position, then rotation.
-const FRAME_VALUES: usize = 7;
+pub(super) const FRAME_VALUES: usize = 7;
 
 thread_local! {
     /// The standalone ChLinkBushing; it takes the body states of the lock joint (`link_lock_bodies`).
@@ -28,15 +28,15 @@ thread_local! {
         RefCell::new((LinkLock::with_type(LockType::Free), [LockBodyState::at_rest(Frame::IDENTITY); 2]));
 }
 
-fn input(len: usize) -> Option<Vec<f64>> {
+pub(super) fn input(len: usize) -> Option<Vec<f64>> {
     DATA.with_borrow(|d| (d.len() == len && d.iter().all(|v| v.is_finite())).then(|| d.clone()))
 }
 
-fn vec3(v: &[f64]) -> Vec3 {
+pub(super) fn vec3(v: &[f64]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
 }
 
-fn body(v: &[f64]) -> LockBodyState {
+pub(super) fn body(v: &[f64]) -> LockBodyState {
     LockBodyState {
         position: vec3(&v[0..3]),
         rotation: Quat::new(v[3], v[4], v[5], v[6]),
@@ -47,7 +47,7 @@ fn body(v: &[f64]) -> LockBodyState {
     }
 }
 
-fn frame(v: &[f64]) -> Option<Frame> {
+pub(super) fn frame(v: &[f64]) -> Option<Frame> {
     let q = Quat::new(v[3], v[4], v[5], v[6]);
     ((q.norm() - 1.).abs() <= 1e-10).then(|| Frame {
         position: vec3(&v[0..3]),
@@ -468,7 +468,7 @@ pub extern "C" fn link_lock_supports_checkpoint() -> bool {
 }
 
 /// The archive bytes in the shared buffer: `len` values, each a byte.
-fn archive_bytes(len: usize) -> Option<Vec<u8>> {
+pub(super) fn archive_bytes(len: usize) -> Option<Vec<u8>> {
     DATA.with_borrow(|d| {
         (d.len() == len)
             .then(|| {

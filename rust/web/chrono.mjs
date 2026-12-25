@@ -27642,6 +27642,292 @@ function lockFrame(frame) {
     return [...vector(frame.position), ...frame.rotation];
 }
 
+// The answers of functors at the samples of a link: { force } from `evaluate(sample)`, a number.
+function functorNumber(value) {
+    check(typeof value === "number" && Number.isFinite(value));
+    return value;
+}
+
+// A functor is a function or an object with `evaluate` and optionally `exportJSON`.
+function linkFunctor(functor) {
+    check(functor === null || typeof functor === "function" || typeof functor?.evaluate === "function");
+    return functor;
+}
+const runFunctor = (functor, ...args) =>
+    functorNumber(typeof functor === "function" ? functor(...args) : functor.evaluate(...args));
+
+// ChLinkTSDA: a spring-damper-actuator between a point of body 1 and a point of body 2. A force functor and an ODE get a
+// sample { time, restLength, length, velocity, states, points }. An ODE is { initialConditions, rhs(sample),
+// jacobian(sample, rhs) }: the first an array or a function that returns one, the last optional (rows of df/dy).
+// Bodies as createLinkLock. Forces in N, lengths in m; a positive force pushes the points apart.
+export async function createLinkTSDA(source, { restLength, stiffness = 0, damping = 0, actuator = 0, stiff = false,
+    compiledQuirks = false } = {}) {
+    const flags = [stiff, compiledQuirks];
+    check(flags.every(f => typeof f === "boolean") && [restLength ?? 0, stiffness, damping, actuator].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    wasm.link_tsda_create();
+    let force = null, ode = null;
+    const set = (op, value) => check(wasm.link_tsda_set(op, value));
+    const number = (op, value) => { check(Number.isFinite(value)); set(op, value); };
+    const flag = (op, value) => { check(typeof value === "boolean"); set(op, Number(value)); };
+    const states = (values, register) => {
+        check(Array.isArray(values) && values.length > 0 && values.length <= 64);
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.link_tsda_states(values.length, register));
+    };
+    const read = () => Array.from(geometryResult(wasm, wasm.link_tsda_state()));
+    const residual = (c, active) => {
+        check(Number.isFinite(c) && active.length === 2 && active.every(a => typeof a === "boolean"));
+        const values = Array.from(geometryResult(wasm, wasm.link_tsda_residual(c, ...active)));
+        const n = read()[20], on = link.isActive() ? n : 0;
+        const part = (at, length) => values.slice(at, at + length);
+        return { force: part(0, 12 + n), states: part(12 + n, on), accelerations: part(12 + n + on, on),
+            lumpedMass: part(12 + n + 2 * on, n) };
+    };
+    const matrix = (which, k = 0, r = 0) => {
+        check(Number.isFinite(k) && Number.isFinite(r));
+        const count = wasm.link_tsda_matrix(which, k, r);
+        if (count === 0) return null;
+        const values = Array.from(geometryResult(wasm, count)), n = Math.sqrt(count);
+        return Array.from({ length: n }, (_, i) => values.slice(i * n, (i + 1) * n));
+    };
+    const link = {
+        setBodies(body1, body2) {
+            writeVectors(wasm, wasm.mesh_values, [...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_tsda_bodies());
+        },
+        initialize(point1, point2, { local = true } = {}) {
+            check(typeof local === "boolean");
+            writeVectors(wasm, wasm.mesh_values, [...vector(point1), ...vector(point2)]);
+            check(wasm.link_tsda_initialize(local));
+        },
+        setRestLength(value) { number(0, value); },
+        setSpringCoefficient(value) { number(1, value); },
+        setDampingCoefficient(value) { number(2, value); },
+        setActuatorForce(value) { number(3, value); },
+        setStiff(value) { flag(4, value); },
+        setDisabled(value) { flag(5, value); },
+        setBroken(value) { flag(6, value); },
+        // The getters, CalculateJac and the lumped mass of a stiff link as the compiled class leaves them.
+        setCompiledQuirks(value) { flag(7, value); },
+        registerForceFunctor(functor) { force = linkFunctor(functor); },
+        getForceFunctor: () => force,
+        // ForceFunctor::exportJSON: null for a functor without a description.
+        exportJSON: () => force?.exportJSON?.() ?? null,
+        registerODE(next) {
+            check(next && typeof next.rhs === "function" && ["undefined", "function"].includes(typeof next.jacobian));
+            const start = next.initialConditions;
+            states(typeof start === "function" ? start(link) : start, true);
+            ode = next;
+        },
+        getNumStates: () => read()[20],
+        getStates() { const v = read(), n = v[20]; return v.slice(v.length - n); },
+        setStates(values) {
+            check(Array.isArray(values) && values.length === this.getNumStates());
+            states(values, false);
+        },
+        // ChLinkTSDA::Update at the bodies of setBodies.
+        update(time) {
+            check(Number.isFinite(time));
+            const v = read(), n = v[20], restLength = v[0], width = 8 + n;
+            check(n === 0 || ode !== null);
+            const data = Array.from(geometryResult(wasm, wasm.link_tsda_samples(time)));
+            const samples = Array.from({ length: data.length / width }, (_, i) => {
+                const s = data.slice(i * width, (i + 1) * width);
+                return { time, restLength, length: s[0], velocity: s[1], points: [s.slice(2, 5), s.slice(5, 8)],
+                    states: s.slice(8) };
+            });
+            const answers = [];
+            let first;
+            for (const s of samples) {
+                if (force !== null) answers.push(runFunctor(force, s));
+                if (n > 0) {
+                    const rhs = Array.from(ode.rhs(s));
+                    check(rhs.length === n && rhs.every(Number.isFinite));
+                    first ??= rhs;
+                    answers.push(...rhs);
+                }
+            }
+            // The compiled class gives CalculateJac the states of the last perturbation.
+            const rows = n > 0 && samples.length > 1
+                ? ode.jacobian?.(samples.at(v[26] === 1 ? -1 : 0), first) ?? null : null;
+            if (rows !== null) {
+                check(Array.isArray(rows) && rows.length === n && rows.every(r => r.length === n && r.every(Number.isFinite)));
+                answers.push(...rows.flat());
+            }
+            writeVectors(wasm, wasm.mesh_values, answers);
+            check(wasm.link_tsda_finish(time, force !== null, rows !== null));
+        },
+        // IntStateScatter: the internal states, then the update; an inactive link stays as it is.
+        stateScatter(values, time) {
+            if (!this.isActive()) return;
+            const old = this.getStates();
+            if (old.length > 0) this.setStates(values); else check(values.length === 0);
+            try {
+                this.update(time);
+            } catch (error) {
+                if (old.length > 0) this.setStates(old);
+                throw error;
+            }
+        },
+        getRestLength: () => read()[0],
+        getLength: () => read()[1],
+        getDeformation: () => read()[2],
+        getVelocity: () => read()[3],
+        getForce: () => read()[4],
+        getPoint1Rel: () => read().slice(5, 8),
+        getPoint2Rel: () => read().slice(8, 11),
+        getPoint1Abs: () => read().slice(11, 14),
+        getPoint2Abs: () => read().slice(14, 17),
+        getFrame1Rel: () => ({ position: read().slice(5, 8), rotation: [1, 0, 0, 0] }),
+        getFrame2Rel: () => ({ position: read().slice(8, 11), rotation: [1, 0, 0, 0] }),
+        // The reaction force that Update stores, in world axes.
+        reactionForce: () => read().slice(17, 20),
+        isActive: () => read()[21] === 1,
+        isStiff: () => read()[22] === 1,
+        getSpringCoefficient: () => read()[23],
+        getDampingCoefficient: () => read()[24],
+        getActuatorForce: () => read()[25],
+        // Force on body 1 (world axes), torque on body 1 (its axes), the same for body 2, then the right-hand side.
+        generalizedForce() { const v = read(); return v.slice(27, 39 + v[20]); },
+        stateGather: () => residual(1, [true, true]).states,
+        stateGatherAcceleration: () => residual(1, [true, true]).accelerations,
+        loadResidualF: (c = 1, active = [true, true]) => residual(c, active).force,
+        loadLumpedMass: (c = 1) => residual(c, [true, true]).lumpedMass,
+        loadResidualMv(speeds, c = 1) {
+            check(Array.isArray(speeds) && speeds.length === this.getNumStates() && Number.isFinite(c));
+            if (speeds.length === 0) return [];
+            writeVectors(wasm, wasm.mesh_values, speeds);
+            return Array.from(geometryResult(wasm, wasm.link_tsda_mass_times(c)));
+        },
+        // dQ/dx and dQ/dv of a stiff link, and LoadKRMMatrices; null without Jacobians.
+        jacobians() { const k = matrix(0); return k && { stiffness: k, damping: matrix(1) }; },
+        loadKRM: (kfactor, rfactor) => matrix(2, kfactor, rfactor),
+        // ArchiveOut and ArchiveIn: as in C++, without the functor and the ODE.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_tsda_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 1024);
+            writeVectors(wasm, wasm.mesh_values, Array.from(bytes));
+            check(wasm.link_tsda_restore(bytes.length));
+            force = ode = null;
+        },
+    };
+    if (restLength !== undefined) link.setRestLength(restLength);
+    link.setSpringCoefficient(stiffness);
+    link.setDampingCoefficient(damping);
+    link.setActuatorForce(actuator);
+    link.setStiff(stiff);
+    link.setCompiledQuirks(compiledQuirks);
+    return link;
+}
+
+// ChLinkRSDA: a rotational spring-damper-actuator about the Z axis of a frame on body 1. A torque functor gets
+// (time, restAngle, angle, velocity), as those of createTorqueFunctors; its angle holds the full turns. Bodies and
+// frames as createLinkLock, angles in rad, torques in N·m; a positive torque acts on body 2 along the axis.
+export async function createLinkRSDA(source, { restAngle, stiffness = 0, damping = 0, actuator = 0, stiff = false,
+    numInitRevolutions = 0, compiledQuirks = false } = {}) {
+    check([stiff, compiledQuirks].every(f => typeof f === "boolean") &&
+        [restAngle ?? 0, stiffness, damping, actuator].every(Number.isFinite) && int32(numInitRevolutions));
+    const wasm = await instantiate(source);
+    wasm.link_rsda_create();
+    let torque = null;
+    const set = (op, value) => check(wasm.link_rsda_set(op, value));
+    const number = (op, value) => { check(Number.isFinite(value)); set(op, value); };
+    const flag = (op, value) => { check(typeof value === "boolean"); set(op, Number(value)); };
+    const read = () => Array.from(geometryResult(wasm, wasm.link_rsda_state()));
+    const frameAt = at => { const v = read(); return { position: v.slice(at, at + 3), rotation: v.slice(at + 3, at + 7) }; };
+    const matrix = (which, k = 0, r = 0) => {
+        check(Number.isFinite(k) && Number.isFinite(r));
+        const count = wasm.link_rsda_matrix(which, k, r);
+        if (count === 0) return null;
+        const values = Array.from(geometryResult(wasm, count));
+        return Array.from({ length: 12 }, (_, i) => values.slice(i * 12, (i + 1) * 12));
+    };
+    const link = {
+        setBodies(body1, body2) {
+            writeVectors(wasm, wasm.mesh_values, [...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_rsda_bodies());
+        },
+        // Initialize(body1, body2, frame) with one frame in world axes, else with a frame on each body.
+        initialize(frame1, frame2 = frame1, { local = false } = {}) {
+            check(typeof local === "boolean" && (!local || arguments.length > 1));
+            writeVectors(wasm, wasm.mesh_values, [...lockFrame(frame1), ...lockFrame(frame2)]);
+            check(wasm.link_rsda_initialize(local));
+        },
+        setRestAngle(value) { number(0, value); },
+        setSpringCoefficient(value) { number(1, value); },
+        setDampingCoefficient(value) { number(2, value); },
+        setActuatorTorque(value) { number(3, value); },
+        setNumInitRevolutions(turns) { check(int32(turns)); set(4, turns); },
+        setStiff(value) { flag(5, value); },
+        setDisabled(value) { flag(6, value); },
+        setBroken(value) { flag(7, value); },
+        // The angle of a functor without full turns, and the turns that AdjustAngle loses, as compiled.
+        setCompiledQuirks(value) { flag(8, value); },
+        registerTorqueFunctor(functor) { torque = linkFunctor(functor); },
+        getTorqueFunctor: () => torque,
+        // TorqueFunctor::exportJSON: null for a functor without a description.
+        exportJSON: () => torque?.exportJSON?.() ?? null,
+        // ChLinkRSDA::Update at the bodies of setBodies; the angle must change by less than π between two updates.
+        update(time) {
+            check(Number.isFinite(time));
+            if (torque !== null) {
+                const [restAngle, ...v] = geometryResult(wasm, wasm.link_rsda_samples(time));
+                const torques = Array.from({ length: v.length / 2 }, (_, i) =>
+                    runFunctor(torque, time, restAngle, v[2 * i], v[2 * i + 1]));
+                writeVectors(wasm, wasm.mesh_values, torques);
+            }
+            check(wasm.link_rsda_finish(time, torque !== null));
+        },
+        getRestAngle: () => read()[0],
+        getAngle: () => read()[1],
+        getDeformation: () => read()[2],
+        getVelocity: () => read()[3],
+        getTorque: () => read()[4],
+        isActive: () => read()[5] === 1,
+        isStiff: () => read()[6] === 1,
+        getSpringCoefficient: () => read()[7],
+        getDampingCoefficient: () => read()[8],
+        getActuatorTorque: () => read()[9],
+        getAxis: () => read().slice(13, 16),
+        getFrame1Rel: () => frameAt(16),
+        getFrame2Rel: () => frameAt(23),
+        getVisualModelFrame: () => frameAt(30),
+        // The torques of the last update on body 1 and body 2 in their axes, and times c as in IntLoadResidual_F.
+        generalizedTorques() { const v = read(); return [v.slice(37, 40), v.slice(40, 43)]; },
+        loadResidualF(c = 1, active = [true, true]) {
+            check(Number.isFinite(c) && active.length === 2 && active.every(a => typeof a === "boolean"));
+            const v = Array.from(geometryResult(wasm, wasm.link_rsda_residual(c, ...active)));
+            return [v.slice(0, 3), v.slice(3, 6)];
+        },
+        // dQ/dx and dQ/dv of a stiff link, and LoadKRMMatrices; null without Jacobians.
+        jacobians() { const k = matrix(0); return k && { stiffness: k, damping: matrix(1) }; },
+        loadKRM: (kfactor, rfactor) => matrix(2, kfactor, rfactor),
+        // SaveInternalState and LoadInternalState: the full turns and the remaining angle at the last update.
+        saveInternalState() { const v = read(); return { turns: v[11], lastAngle: v[12] }; },
+        loadInternalState({ turns, lastAngle }) {
+            check(int32(turns) && Number.isFinite(lastAngle));
+            check(wasm.link_rsda_load_internal_state(turns, lastAngle));
+        },
+        // ArchiveOut and ArchiveIn: as in C++, without the functor.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_rsda_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 1024);
+            writeVectors(wasm, wasm.mesh_values, Array.from(bytes));
+            check(wasm.link_rsda_restore(bytes.length));
+            torque = null;
+        },
+    };
+    if (restAngle !== undefined) link.setRestAngle(restAngle);
+    link.setSpringCoefficient(stiffness);
+    link.setDampingCoefficient(damping);
+    link.setActuatorTorque(actuator);
+    link.setNumInitRevolutions(numInitRevolutions);
+    link.setStiff(stiff);
+    link.setCompiledQuirks(compiledQuirks);
+    return link;
+}
+
 // ChLinkBushing of type "mount" (six compliant degrees of freedom) or "spherical" (three): a FREE lock joint whose
 // force terms hold the diagonal of the 6 × 6 stiffness and damping matrices. Bodies and frames as createLinkLock.
 export async function createLinkBushing(source, { type = "mount" } = {}) {

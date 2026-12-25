@@ -234,6 +234,11 @@ impl ForceLaw {
 
     /// Evaluate a validated law. Positive velocity extends the element.
     pub fn force(&self, length: f64, velocity: f64) -> f64 {
+        self.force_from(self.rest_length, length, velocity)
+    }
+
+    /// [Self::force] with the rest length of the link in place of that of the law, as `ForceFunctor::evaluate` takes it.
+    pub(crate) fn force_from(&self, rest_length: f64, length: f64, velocity: f64) -> f64 {
         if !length.is_finite() || !velocity.is_finite() {
             return f64::NAN;
         }
@@ -252,7 +257,7 @@ impl ForceLaw {
                 stop -= lookup(rebound, length - max);
             }
         }
-        let extension = length - self.rest_length;
+        let extension = length - rest_length;
         self.preload
             - self.spring.evaluate(extension, extension, length)
             - self.damper.evaluate(velocity, extension, length)

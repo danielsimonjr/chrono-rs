@@ -1025,6 +1025,16 @@ The frame setters of ChBodyAuxRef and the assignments of ChBodyFrame are `Body::
 
 `joints::LinkBushing` is ChLinkBushing: a FREE `LinkLock` whose force terms hold the diagonal of the 6 × 6 stiffness and damping matrices of `initialize` (all six degrees of freedom for `BushingType::Mount`, the three translations for `BushingType::Spherical`; the coupling terms take no part, as in C++). `force` and `torque` are `GetForce` and `GetTorque` in the axes of marker 2; `link()` gives the lock joint with its accumulated loads and solver terms. JavaScript: `createLinkBushing(source, { type })`. The [reference](tests/link-bushing.csv) replays five compiled bushings within 8e-14 natively and 1.3e-13 in Wasm.
 
+### Spring links with functors and internal states
+
+`links::LinkTsda` is ChLinkTSDA between points of two bodies: the linear law, a force functor (`TsdaForce`, also every `tsda::ForceLaw`) and up to 64 internal states with an ODE (`TsdaOde`). `update(time, bodies)` gives the length, its rate, the force and the generalized force; a stiff link also gives the Jacobians by forward differences, and `load_krm` the matrix block of `LoadKRMMatrices`. JavaScript passes its functors to `createLinkTSDA(source, { restLength, stiffness, damping, actuator, stiff })` through `registerForceFunctor` and `registerODE`; `update` evaluates them between two Wasm calls.
+
+`set_compiled_quirks(true)` gives the compiled results that contradict the headers: the getters of a stiff link and `CalculateJac` see the state of the last perturbation instead of the current one, the lumped mass ignores its factor, and the Jacobians stay after `IsStiff(false)`.
+
+`links::LinkRsda` and `createLinkRSDA` are ChLinkRSDA in the same form: a rotational spring about the Z axis of a frame on body 1, with a linear law or a functor (`RsdaTorque`, also every `torque_functors::TorqueFunctor`), full turns, Jacobians and the internal state of the C++ checkpoints. The angle must change by less than π between two updates.
+
+`LinkRsda::set_compiled_quirks(true)` gives three compiled results: a functor gets the angle without its full turns, so its torque jumps where `GetAngle` is continuous; after three or more turns in one direction an angle that comes back through zero loses turns (ChLinkRSDA.cpp, `AdjustAngle`); and the Jacobians stay after `IsStiff(false)`.
+
 ### Measuring contact forces and torques
 
 To measure the load on a fixed support, step the world and query the support body. Here a 1 kg ball hits a floor 0.25 m from its center at 2 m/s. With restitution 0.5 the impulse on the floor is −3 N·s along Z. Over a 1 ms step that gives a force of −3000 N and a moment of +750 N·m about Y.

@@ -182,7 +182,7 @@ impl LockBodyState {
         }
     }
 
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         [
             self.position,
             self.velocity,

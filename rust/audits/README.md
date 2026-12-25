@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 101 | 2 | 111 | 52.4% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 710 | 559 | 2324 | 76.6% |
+| src/chrono/physics | 110 | 3593 | 642 | 574 | 2377 | 78.7% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4799 | 4191 | 21875 | 82.0% |
+| **All folders** | 1528 | 30865 | 4731 | 4206 | 21928 | 82.3% |
 
 ## Entries by header
 
@@ -562,11 +562,11 @@ item or a test that never names the item.
 | [ChLinkMotorRotationDriveline.h](ChLinkMotorRotationDriveline.h.tsv) | 49 | 0 | 33 | 16 | 0 / 33 / 16 | 0 / 33 / 16 | 0 / 33 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 7 | 8 | 4 | 2 / 8 / 9 | 6 / 8 / 5 | 4 / 8 / 7 | 81.8% | 45.5% | 63.6% |
 | [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 2 | 5 | 5 | 1 / 5 / 6 | 1 / 5 / 6 | 2 / 5 / 5 | 85.7% | 85.7% | 71.4% |
-| [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 0 | 18 | 15 / 0 / 18 | 15 / 0 / 18 | 15 / 0 / 18 | 54.5% | 54.5% | 54.5% |
+| [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 0 | 2 | 31 | 0 / 2 / 31 | 0 / 2 / 31 | 0 / 2 / 31 | 100.0% | 100.0% | 100.0% |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 18 | 0 | 6 | 6 / 0 / 18 | 11 / 0 / 13 | 14 / 0 / 10 | 75.0% | 54.2% | 41.7% |
 | [ChLinkRevoluteSpherical.h](ChLinkRevoluteSpherical.h.tsv) | 26 | 18 | 0 | 8 | 10 / 0 / 16 | 16 / 0 / 10 | 14 / 0 / 12 | 61.5% | 38.5% | 46.2% |
 | [ChLinkRevoluteTranslational.h](ChLinkRevoluteTranslational.h.tsv) | 33 | 25 | 0 | 8 | 18 / 0 / 15 | 18 / 0 / 15 | 25 / 0 / 8 | 45.5% | 45.5% | 24.2% |
-| [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 53 | 0 | 11 | 51 / 0 / 13 | 51 / 0 / 13 | 53 / 0 / 11 | 20.3% | 20.3% | 17.2% |
+| [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 0 | 13 | 51 | 0 / 13 / 51 | 0 / 13 / 51 | 0 / 13 / 51 | 100.0% | 100.0% | 100.0% |
 | [ChLinkUniversal.h](ChLinkUniversal.h.tsv) | 17 | 10 | 0 | 7 | 3 / 0 / 14 | 8 / 0 / 9 | 7 / 0 / 10 | 82.4% | 52.9% | 58.8% |
 | [ChLinksAll.h](ChLinksAll.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChLoad.h](ChLoad.h.tsv) | 84 | 17 | 6 | 61 | 16 / 6 / 62 | 17 / 6 / 61 | 16 / 6 / 62 | 79.5% | 78.2% | 79.5% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4799 | 4191 | 21875 | 3881 / 4196 / 22788 | 4308 / 4220 / 22337 | 4467 / 4238 / 22160 | 85.4% | 83.8% | 83.2% |
+| **All reviewed declarations** | 30865 | 4731 | 4206 | 21928 | 3815 / 4211 / 22839 | 4242 / 4235 / 22388 | 4399 / 4253 / 22213 | 85.7% | 84.1% | 83.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

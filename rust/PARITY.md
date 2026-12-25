@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4799 | 4191 | 21875 | 82.0% |
-| Rust items | 3881 | 4196 | 22788 | 85.4% |
-| JavaScript items | 4308 | 4220 | 22337 | 83.8% |
-| Tests | 4467 | 4238 | 22160 | 83.2% |
+| Entries | 4731 | 4206 | 21928 | 82.3% |
+| Rust items | 3815 | 4211 | 22839 | 85.7% |
+| JavaScript items | 4242 | 4235 | 22388 | 84.1% |
+| Tests | 4399 | 4253 | 22213 | 83.5% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -1083,6 +1083,8 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [joint-marker-lines](tests/joint-marker-lines.csv) | 306 × 43/44 | ChLinkLockTrajectory (ramp with start error, sine with a free body, wrapped ramp) and ChLinkLockPointSpline (sloped fixed line, two free bodies, start beyond the end) on segment lines | [Rust](tests/joint_marker_lines.rs) · [Wasm](tests/joint_marker_lines.mjs) | [Generator](../src/tests/rust/joint-marker-lines.sh) |
 | [link-force](tests/link-force.csv) | 1836 × 9/18 | ChLinkForce terms and the ChLinkLimit cushion, violation and conical force over a grid, with setter-order clamping | [Rust](tests/link_force.rs) · [Wasm](tests/link_force.mjs) | [Generator](../src/tests/rust/link-force.sh) |
 | [link-bushing](tests/link-bushing.csv) | 5 × 27 | ChLinkBushing GetForce, GetTorque, accumulated force and torque, constraint count and IntLoadResidual_F of the Mount and Spherical types, with coupling terms in the matrices and at rest | [Rust](tests/link_bushing.rs) · [Wasm](tests/link_bushing.mjs) | [Generator](../src/tests/rust/link-bushing.sh) |
+| [link-tsda](tests/link-tsda.csv) | 43 × 54/66/73/146/198 | ChLinkTSDA between two moving bodies in 11 cases: the linear law, a force functor and internal states with an ODE, stiff and not, points that coincide, a fixed body and a disabled link: every getter, the generalized force, the state and residual terms, dQ/dx, dQ/dv and LoadKRMMatrices | [Rust](tests/link_tsda.rs) · [Wasm](tests/link_tsda.mjs) | [Generator](../src/tests/rust/link-tsda.sh) |
+| [link-rsda](tests/link-rsda.csv) | 204 × 11/51/67/146 | ChLinkRSDA between two turning bodies in 6 cases of 25 updates through several full turns of both signs: the linear law and a torque functor, stiff and not, one frame, frames on the bodies and in world axes, a fixed body, a disabled link: every getter, the frames, the internal state, the residual, dQ/dx, dQ/dv and LoadKRMMatrices; and three quarter turns whose compiled angle is not a number | [Rust](tests/link_rsda.rs) · [Wasm](tests/link_rsda.mjs) | [Generator](../src/tests/rust/link-rsda.sh) |
 | [link-lock](tests/link-lock.csv) | 466 × 7/17/23/32/34/54 | ChLinkLock::Update of every lock type and of ChLinkLockLock with motion functions and angle sets, force and limit terms of each degree of freedom (each limit below, in both cushions and above), a locked E0 row, a FREE joint with limits, markers at one pose, SetDisabled and ChangeType on two moving bodies, and Lock(true) and Lock(false) of the 13 subclasses: relative coordinates, residuals, Jacobians, Ct, Qc, accumulated loads and the solver terms | [Rust](tests/link_lock.rs) · [Wasm](tests/link_lock.mjs) | [Generator](../src/tests/rust/link-lock.sh) |
 | [link-force-prismatic](tests/link-force-prismatic.csv) | 96 × 31 | ForceZ and LimitZ cushions on a prismatic guide: fixed and moving guide, with and without hard stops | [Rust](tests/link_force_prismatic.rs) · [Wasm](tests/link_force_prismatic.mjs) | [Generator](../src/tests/rust/link-force-prismatic.sh) |
 | [motor-linear](tests/motor-linear.csv) | 96 × 31 | ChLinkMotorLinearForce and ChLinkMotorLinearPosition on a prismatic guide, fixed and moving | [Rust](tests/motor_linear.rs) · [Wasm](tests/motor_linear.mjs) | [Generator](../src/tests/rust/motor-linear.sh) |
