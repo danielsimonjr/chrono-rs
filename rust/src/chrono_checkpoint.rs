@@ -6,14 +6,12 @@
 //! matching components in the same order as the C++ assembly.
 
 use crate::{
-    chrono_io::checkpoint_block::{CheckpointReader, CheckpointWriter},
+    chrono_io::checkpoint::{Checkpoint, Type},
     math::{Quat, Vec3},
     physics::Body,
 };
-use std::fmt::Write;
 
 pub(crate) const MAX_ITEMS: usize = 100_000;
-const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// COM state stored by `ChCheckpointASCII::SaveBodies`. Quaternions use wxyz.
 /// Retaining the actual quaternion derivative avoids rounding it twice.
@@ -183,81 +181,46 @@ impl ComponentCheckpoint {
 
     /// Read at most 64 MiB and 100,000 total bodies and shafts.
     pub fn parse(text: &str) -> Option<Self> {
-        if text.len() > MAX_BYTES || !text.is_ascii() {
-            return None;
-        }
-        let mut lines = text.lines();
-        if lines.next()?.trim() != "COMPONENT" {
-            return None;
-        }
-        let [time] = fields::<1>(lines.next()?)?;
-        let mut counts = lines.next()?.split_ascii_whitespace();
-        let np: usize = counts.next()?.parse().ok()?;
-        let nv: usize = counts.next()?.parse().ok()?;
+        let mut file = Checkpoint::new(Type::Component, false);
+        file.read_file(text).ok()?;
+        let [np, nv] = file.counts();
         // Each body adds 7 position and 6 speed coordinates, each shaft
         // adds one of each. Body rows nevertheless store 4 quaternion rates.
         let nb = np.checked_sub(nv)?;
         let ns = nv.checked_sub(nb.checked_mul(6)?)?;
-        if counts.next().is_some() || nb.checked_add(ns)? > MAX_ITEMS {
+        if nb.checked_add(ns)? > MAX_ITEMS {
             return None;
         }
-        let mut bodies = Vec::new();
-        let mut shafts = Vec::new();
-        for _ in 0..nb {
-            let [x, y, z, qw, qx, qy, qz, vx, vy, vz, dw, dx, dy, dz] =
-                fields::<14>(lines.next()?)?;
-            let state = BodyState {
-                position: Vec3::new(x, y, z),
-                orientation: Quat::new(qw, qx, qy, qz),
-                velocity: Vec3::new(vx, vy, vz),
-                orientation_rate: Quat::new(dw, dx, dy, dz),
-            };
-            bodies.push(state.valid().then_some(state)?);
-        }
-        for _ in 0..ns {
-            shafts.push(fields::<2>(lines.next()?)?);
-        }
-        // The joint block, read with no joints: ReadIndexedBlocks of zero objects.
-        let mut joints = CheckpointReader::parse(lines.next()?, false).ok()?;
-        joints.read_indexed_blocks(0, |_, _| Ok(())).ok()?;
-        if joints.check_at_end().is_err() || lines.any(|line| !line.trim().is_empty()) {
-            return None;
-        }
-        Some(Self {
-            time,
+        let state = BodyState {
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            velocity: Vec3::ZERO,
+            orientation_rate: Quat::new(0., 0., 0., 0.),
+        };
+        let mut bodies = vec![state; nb];
+        let mut shafts = vec![[0.; 2]; ns];
+        file.load_bodies(&mut bodies).ok()?;
+        file.load_shafts(&mut shafts).ok()?;
+        // The block of no joints.
+        file.load_joints(&mut []).ok()?;
+        file.rest()?.trim().is_empty().then_some(Self {
+            time: file.time(),
             bodies,
             shafts,
         })
     }
 
-    /// Write the round-trippable body/shaft subset of ChCheckpointASCII.
+    /// Write the body/shaft subset of ChCheckpointASCII, byte for byte.
     pub fn to_ascii(&self) -> Option<String> {
         if !self.valid() {
             return None;
         }
-        let nb = self.bodies.len();
-        let ns = self.shafts.len();
-        let mut text = format!(
-            "COMPONENT\n{:e}\n{} {}\n",
-            self.time,
-            7 * nb + ns,
-            6 * nb + ns
-        );
-        for body in &self.bodies {
-            for value in body.fields() {
-                write!(text, "{value:e} ").ok()?;
-            }
-            text.push('\n');
-        }
-        for [position, speed] in &self.shafts {
-            writeln!(text, "{position:e} {speed:e} ").ok()?;
-        }
+        let mut file = Checkpoint::new(Type::Component, false);
+        file.set_time(self.time).ok()?;
+        file.save_bodies(&self.bodies).ok()?;
+        file.save_shafts(&self.shafts).ok()?;
         // ChCheckpoint::Save always calls SaveJoints, even with no joints.
-        // WriteIndexedBlocks of zero joints.
-        let mut joints = CheckpointWriter::default();
-        joints.write_indexed_blocks(0, |_, _| Some(()))?;
-        text.push_str(&joints.to_text());
-        text.push('\n');
-        Some(text)
+        file.save_joints(&[]).ok()?;
+        Some(file.write_file())
     }
 }

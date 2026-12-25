@@ -1,7 +1,7 @@
 //! The files of ChCheckpointASCII against src/tests/rust/io-checkpoint-ascii.sh, which describes the table.
 //! Tolerance, declared before the comparison: the text is equal byte for byte and every value to the bit.
 use chrono_rs::{
-    chrono_checkpoint::BodyState,
+    chrono_checkpoint::{BodyState, ComponentCheckpoint},
     chrono_io::{
         checkpoint::{
             Checkpoint, Components, Error, Format, Item, Motor, RotMotor, RotSpring, SystemState,
@@ -343,6 +343,7 @@ fn malformed_text_and_values_are_refused() {
     for text in [
         "",
         "SYSTEM",
+        "SYSTEM 2\n0\n0 0\n",
         "SYSTEM\nx\n0 0\n",
         "SYSTEM\ninf\n0 0\n",
         "SYSTEM\n0\n-1 0\n",
@@ -392,4 +393,17 @@ fn malformed_text_and_values_are_refused() {
     assert!(file.read_file(&text).is_ok());
     text.push(' ');
     assert_eq!(file.read_file(&text), Err(Error::Value));
+}
+
+#[test]
+fn the_component_checkpoint_of_bodies_and_shafts_writes_the_same_numbers() {
+    let every: Vec<&str> = case("component-every").lines().collect();
+    let text = format!(
+        "COMPONENT\n{}\n81 70\n{}\n1 0\n",
+        every[1],
+        every[3..18].join("\n")
+    );
+    let state = ComponentCheckpoint::parse(&text).unwrap();
+    assert_eq!((state.bodies.len(), state.shafts.len()), (11, 4));
+    assert_eq!(state.to_ascii().unwrap(), text);
 }

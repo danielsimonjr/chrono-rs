@@ -346,7 +346,7 @@ impl Checkpoint {
             at = (at + end + 1).min(text.len());
             Ok(&rest[..end])
         };
-        if line()?.split_ascii_whitespace().next() != Some(self.kind.name()) {
+        if line()?.trim_ascii() != self.kind.name() {
             return Err(Error::FileType);
         }
         let time = numbers(line()?, 1)?[0];

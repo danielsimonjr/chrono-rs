@@ -3,7 +3,7 @@
 // node rust/tests/io_checkpoint_ascii.mjs chrono_rs.wasm
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createCheckpointFile } from "../web/chrono.mjs";
+import { createCheckpointFile, readChronoCheckpoint, writeChronoCheckpoint } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -91,6 +91,13 @@ assert.deepEqual(loaded.items[0].x, [0, 0]);
     none.setTime(0.1);
     none.save({});
     assert.equal(none.writeFile(), cases["component-empty"]);
+}
+
+// The bodies and shafts of writeChronoCheckpoint, with the same numbers.
+{
+    const lines = every.split("\n");
+    const text = `COMPONENT\n${lines[1]}\n81 70\n${lines.slice(3, 18).join("\n")}\n1 0\n`;
+    assert.equal(await writeChronoCheckpoint(module, await readChronoCheckpoint(module, text)), text);
 }
 
 // The states of a spring: a line, or a column as compiled.
