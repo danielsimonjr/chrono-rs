@@ -2,9 +2,9 @@
 # Usage: bash src/tests/rust/core-node-loads.sh BUILD OUT (shared Chrono_core)
 # The load objects of ChLoadsNodeXYZ.h on ChNodeFEAxyz and ChBody, through ChLoadBase::Update and the load hooks. SI
 # units, 17 significant digits, no header. Three rows for each case:
-#   0, case, record: kind (0 one node, 1 two nodes, 2 node and body), law, stiff, 1, time, 1 for an own application frame
+#   0, case, record: kind (0 one node, 1 two nodes, 2 node and body, 3 one ChNodeFEAxyzD), law, stiff, 1, time, 1 for an own application frame
 #      and that frame (position, quaternion), 18 law values, the nodes (position, velocity, reference position, offset,
-#      free; the load is made with the node at its reference position, which sets the default application frame, and
+#      free; kind 3 has the slope after the position and its rate after the velocity; the load is made with the node at its reference position, which sets the default application frame, and
 #      the node moves then) and the body (position, quaternion, velocity, local angular velocity, 6 zeros, offset, free), then the length
 #      of the residual, its factor 0.7 and the KRM factors 0.9, -0.4 and 1.3.
 #      Laws: 0 ChLoadNodeXYZForceAbs (force, then 0 constant, 1 ramp, 2 sine or 3 sine step with 4 values), 1 the spring
@@ -14,6 +14,9 @@
 #      quaternion, velocity, angular velocity in world axes), then for a stiff load K, R (row-major) and KRM.
 #   2, case, after a further ComputeQ at the state: Q, GetForce, for a body GetAbsoluteFrameB, then R += 0.7 Q.
 # GetForce of a node and a body is in the axes of the application frame, as compiled.
+# Then two rows, for a fixed and a free node, of ChLoadNodeXYZ, the ready ChLoad with its ChLoaderNodeXYZ:
+#   3, free, node position and velocity, offset, force, after Update: Q, GetForce, then Q and GetForce of a Clone after
+#      the first load got the double force (the compiled copy shares the loader), and R += 0.7 Q (14 rows) of the clone.
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -29,6 +32,7 @@ cat > "$tmp/loads.cpp" <<'CPP'
 #include <memory>
 #include <vector>
 #include "chrono/fea/ChNodeFEAxyz.h"
+#include "chrono/fea/ChNodeFEAxyzD.h"
 #include "chrono/functions/ChFunctionConst.h"
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/functions/ChFunctionSine.h"
@@ -193,6 +197,8 @@ int main() {
         {2, 3, false, cubic, true},
         {2, 3, true, cubic, true},
         {2, 3, true, cubic},
+        {3, 0, false, {1, -2, 3, 1, 0.5, 4, 0, 0}},
+        {3, 3, true, cubic},
     };
     for (int id = 0; id < (int)cases.size(); id++) {
         const Case& c = cases[id];
@@ -205,12 +211,19 @@ int main() {
         r.insert(r.end(), p.begin(), p.end());
         auto node = [&](const V& x, const V& v, int offset, bool free) {
             const V start = c.kind == 2 ? x + V(0.2, -0.3, 0.1) : x;
-            auto n = chrono_types::make_shared<fea::ChNodeFEAxyz>(start);
+            const V slope(0.6, 0, 0.8), rate(0.1, -0.2, 0.3);
+            auto d = chrono_types::make_shared<fea::ChNodeFEAxyzD>(start, slope);
+            d->SetSlope1Dt(rate);
+            Node n = c.kind == 3 ? Node(d) : chrono_types::make_shared<fea::ChNodeFEAxyz>(start);
             n->SetPosDt(v);
             n->NodeSetOffsetVelLevel(offset);
             n->SetFixed(!free);
             Add(r, x);
+            if (c.kind == 3)
+                Add(r, slope);
             Add(r, v);
+            if (c.kind == 3)
+                Add(r, rate);
             Add(r, start);
             r.push_back(offset);
             r.push_back(free);
@@ -245,12 +258,12 @@ int main() {
             a->SetPos(V(0.3, 0.7, -0.2));
             Run(id, load, time);
         };
-        if (c.kind == 0 && c.law == 0) {
+        if (c.kind % 3 == 0 && c.law == 0) {
             ForceAbs load(a, VNULL);
             load.SetForceBase(V(p[0], p[1], p[2]));
             load.SetModulationFunction(Function(&p[3]));
             Run(id, load, time);
-        } else if (c.kind == 0) {
+        } else if (c.kind % 3 == 0) {
             Force load(a, p.data(), c.stiff);
             Run(id, load, time);
         } else if (c.kind == 1 && c.law == 1) {
@@ -284,6 +297,32 @@ int main() {
             Mount load(a, body, p.data(), c.stiff);
             mount(load);
         }
+    }
+    for (int free = 0; free < 2; free++) {
+        const V x(0.3, 0.7, -0.2), v(0.6, -0.4, 0.9), f(1.5, -2.5, 0.75);
+        auto n = chrono_types::make_shared<fea::ChNodeFEAxyz>(x);
+        n->SetPosDt(v);
+        n->NodeSetOffsetVelLevel(5);
+        n->SetFixed(!free);
+        ChLoadNodeXYZ load(n, f);
+        load.Update(time, UpdateFlags::UPDATE_ALL);
+        Row r;
+        Add(r, x);
+        Add(r, v);
+        r.push_back(5);
+        Add(r, f);
+        auto own = [&](ChLoadNodeXYZ& l) {
+            Add(r, ChMatrixDynamic<>(l.loader->Q.transpose()));
+            Add(r, std::dynamic_pointer_cast<ChLoaderNodeXYZ>(l.loader)->GetForce());
+        };
+        own(load);
+        std::unique_ptr<ChLoadNodeXYZ> copy(load.Clone());
+        std::dynamic_pointer_cast<ChLoaderNodeXYZ>(load.loader)->SetForce(f * 2);
+        own(*copy);
+        ChVectorDynamic<> residual = ChVectorDynamic<>::Zero(SIZE);
+        copy->LoadIntLoadResidual_F(residual, 0.7);
+        Add(r, ChMatrixDynamic<>(residual.transpose()));
+        Print(3, free, r);
     }
 }
 CPP

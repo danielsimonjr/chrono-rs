@@ -625,6 +625,8 @@ impl<L: Loadable> LoadCustom<L> {
     /// an active block behind an inactive one takes the rows of that one, as in the compiled residual and mass hooks of
     /// `ChLoad` (ChLoad.cpp:142-201) and `ChLoadCustom` (:280-339) and in the mass hooks of `ChLoadCustomMultiple`
     /// (:477-535; its `LoadIntLoadResidual_F` skips them).
+    ///
+    /// Off, a fixed FEA node takes no rows. On, it takes those at its offset ([Loadable::is_sub_block_fixed]).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -832,14 +834,16 @@ impl<L: Loadable> LoadCustom<L> {
         result
     }
 
-    /// The rows of `Q` or `M` and their system offsets, active blocks only. `compact` numbers the rows of the active
+    /// The rows of `Q` or `M` and their system offsets, active blocks only; a fixed node has none unless
+    /// [Self::set_compiled_quirks] is on ([Loadable::is_sub_block_fixed]). `compact` numbers the rows of the active
     /// blocks alone (see [Self::set_compiled_quirks]).
     fn rows(&self, compact: bool) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         let mut row = 0;
         for l in &self.loadables {
             for block in 0..l.num_sub_blocks() {
-                if l.is_sub_block_active(block) {
+                let fixed = !self.compiled_quirks && l.is_sub_block_fixed(block);
+                if l.is_sub_block_active(block) && !fixed {
                     for k in 0..l.sub_block_size(block) {
                         out.push((row, l.sub_block_offset(block) + k));
                         row += 1;

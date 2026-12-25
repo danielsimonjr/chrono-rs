@@ -128,9 +128,9 @@ fn updated<'a>(d: &'a [f64], custom: NodeForceFn) -> Option<(NodeLoad, Reader<'a
     let own_frame = flag(own_frame)?;
     let (position, q) = (r.vec3()?, r.take(4)?);
     let law = node_law(law, r.take(18)?.try_into().ok()?, custom)?;
-    let mut on = nodes(&mut r, 1 + usize::from(kind == 1.), false)?.0;
+    let mut on = nodes(&mut r, 1 + usize::from(kind == 1.), kind == 3.)?.0;
     let mut load = match kind {
-        0. => NodeLoad::on_node(on.pop()?, law),
+        0. | 3. => NodeLoad::on_node(on.pop()?, law),
         1. => {
             let b = on.pop()?;
             NodeLoad::between_nodes(on.pop()?, b, law)
@@ -154,8 +154,9 @@ fn updated<'a>(d: &'a [f64], custom: NodeForceFn) -> Option<(NodeLoad, Reader<'a
 }
 
 /// `NodeLoad`, a load object of ChLoadsNodeXYZ.h, after `Update`. The values buffer has: kind (0 one node, 1 two nodes, 2 a
-/// node and a body), law, stiff, compiled quirks, time, 1 for an own application frame and that frame (7), 18 law values
-/// (see `node_law`), the nodes (position, velocity, reference position, offset, free), the body (21 values of
+/// node and a body, 3 one node with a slope), law, stiff, compiled quirks, time, 1 for an own application frame and that
+/// frame (7), 18 law values (see `node_law`), the nodes (position, the slope of kind 3, velocity, the slope rate of kind 3,
+/// reference position, offset, free), the body (21 values of
 /// `load_hooks`), then the length of the residual (0 for none), its factor and the K, R and M factors of the KRM block, and for the
 /// law 3 the forces of the samples (3 each).
 ///
@@ -187,6 +188,7 @@ pub extern "C" fn node_load_object(op: u32) -> i32 {
                 0. => 42,
                 1. => 53,
                 2. => 63,
+                3. => 48,
                 _ => return None,
             };
             let mut rest = Reader(d.get(head..)?);

@@ -50,6 +50,26 @@ fn load_scale(functions: &LoadFunctions, id: usize, load: &BodyLoad, time: f64) 
     }
 }
 
+/// The scale of each load at the time in s, None for one without a finite value.
+pub(super) fn load_scales(
+    loads: &[BodyLoad],
+    functions: &LoadFunctions,
+    time: f64,
+) -> Vec<Option<f64>> {
+    let scale = |(id, load)| load_scale(functions, id, load, time);
+    loads.iter().enumerate().map(scale).collect()
+}
+
+/// Add the loads times their scales to the forces of their free bodies.
+pub(super) fn apply_scaled_loads(
+    loads: &[BodyLoad],
+    scales: &[Option<f64>],
+    bodies: &mut [Body],
+) -> Option<()> {
+    let mut pairs = loads.iter().zip(scales);
+    pairs.try_for_each(|(load, scale)| load.apply_scaled(bodies, (*scale)?))
+}
+
 /// Add the loads at the time in s to the forces of their free bodies.
 pub(crate) fn apply_body_loads(
     loads: &[BodyLoad],
@@ -57,9 +77,7 @@ pub(crate) fn apply_body_loads(
     bodies: &mut [Body],
     time: f64,
 ) -> Option<()> {
-    loads.iter().enumerate().try_for_each(|(id, load)| {
-        load.apply_scaled(bodies, load_scale(functions, id, load, time)?)
-    })
+    apply_scaled_loads(loads, &load_scales(loads, functions, time), bodies)
 }
 
 impl Modulation {

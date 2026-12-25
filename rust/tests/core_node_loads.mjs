@@ -2,13 +2,13 @@
 // createNodeLoad: the load objects of ChLoadsNodeXYZ.h, with the ComputeForce of the derived classes in JavaScript.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createNodeLoad } from "../web/chrono.mjs";
+import { createNodeLoad, createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("core-node-loads.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(line => line.split(",").map(Number));
-assert.equal(rows.length, 72);
+assert.equal(rows.length, 80);
 // The tolerances of core_node_loads.rs. Measured here: 5.3e-15 and 7.2e-6.
 const CLOSED = 1e-14, DIFFERENCE = 2e-5;
 const worst = { [CLOSED]: 0, [DIFFERENCE]: 0 };
@@ -31,6 +31,9 @@ const law = (code, p) => [
 const node = (d, position = d.slice(0, 3)) => ({ position, velocity: d.slice(3, 6), offset: d[9], fixed: d[10] === 0 });
 const body = d => ({ position: d.slice(0, 3), rotation: d.slice(3, 7), velocity: d.slice(7, 10),
     angularVelocity: d.slice(10, 13), offset: d[19], fixed: d[20] === 0 });
+// A node with a slope, of a record of kind 3.
+const slopeNode = d => ({ position: d.slice(0, 3), slope: d.slice(3, 6), velocity: d.slice(6, 9), slopeVelocity: d.slice(9, 12),
+    offset: d[15], fixed: d[16] === 0 });
 async function build(d, compiledQuirks) {
     const options = { law: law(d[1], d.slice(13, 31)), stiff: d[2] === 1, compiledQuirks };
     if (d[0] === 2) {
@@ -41,14 +44,16 @@ async function build(d, compiledQuirks) {
         load.setNode(node(at));
         return load;
     }
+    if (d[0] === 3) return createNodeLoad(module, { ...options, node: slopeNode(d.slice(31)) });
     return createNodeLoad(module, { ...options, node: node(d.slice(31)), ...(d[0] === 1 ? { nodeB: node(d.slice(42)) } : {}) });
 }
-for (let id = 0; id < 24; id++) {
+let fixedNodes = 0;
+for (let id = 0; id < 26; id++) {
     const [record, update, state] = [0, 1, 2].map(i => {
         assert.deepEqual(rows[3 * id + i].slice(0, 2), [i, id]);
         return rows[3 * id + i].slice(2);
     });
-    const onBody = record[0] === 2, n = [3, 6, 9][record[0]];
+    const onBody = record[0] === 2, n = [3, 6, 9, 6][record[0]];
     for (const quirks of [true, false]) {
         const load = await build(record, quirks);
         load.update(record[4]);
@@ -75,8 +80,36 @@ for (let id = 0; id < 24; id++) {
             assert.ok(j.m.flat().every(v => v === 0));
         } else assert.deepEqual([j, krm], [null, null]);
         assert.equal(at, update.length);
-        if (!quirks) near(`${id} residual`, load.residual(14, 0.7), state.slice(-14));
+        // The compiled load of a fixed node takes the rows at its offset; by default there are none.
+        const residual = state.slice(-14);
+        for (const p of quirks ? [] : [load.node(), load.nodeB()].filter(p => p?.fixed)) {
+            assert.ok(residual.slice(p.offset, p.offset + 3).some(v => v !== 0));
+            residual.fill(0, p.offset, p.offset + 3);
+            fixedNodes++;
+        }
+        if (!quirks || !load.isStiff()) near(`${id} residual`, load.residual(14, 0.7), residual);
     }
+}
+
+assert.equal(fixedNodes, 5);
+
+// ChLoadNodeXYZ, the ready ChLoad of a ChLoaderNodeXYZ: an atomic loader with a constant force.
+for (const [free, row] of rows.slice(78).entries()) {
+    assert.deepEqual(row.slice(0, 2), [3, free]);
+    const d = row.slice(2), force = d.slice(7, 10), double = force.map(v => 2 * v);
+    const world = await createSystem(module);
+    const setup = compiledQuirks => world.createLoad({ compiledQuirks, loadable: { kind: "node", nodes: [{ position: d.slice(0, 3),
+        velocity: d.slice(3, 6), offset: d[6], fixed: free === 0 }] }, loader: { rule: "atomicUVW", force: { kind: "force", force } } });
+    const load = setup(false);
+    assert.deepEqual([load.computeQ(), load.getForce()], [d.slice(10, 13), d.slice(13, 16)]);
+    const copy = load.clone();
+    load.setForce(double);
+    // The compiled clone shares its loader: its GetForce doubles with that of the first load.
+    assert.deepEqual([load.computeQ(), load.getForce()], [double, d.slice(19, 22)]);
+    assert.deepEqual([copy.computeQ(), copy.getForce()], [d.slice(16, 19), force]);
+    const zeros = Array(14).fill(0);
+    near("ready load", setup(true).loadResidualF(zeros, 0.7), d.slice(22));
+    near("ready load", copy.loadResidualF(zeros, 0.7), free ? d.slice(22) : zeros);
 }
 
 // The example of the README.
@@ -129,7 +162,11 @@ const record = id => rows[3 * id].slice(2);
     }
 }
 for (const bad of [{ node: { position: [0, 0, 0] }, law: { type: "spring", stiffness: 1 } }, { law: { type: "spring", stiffness: 1 } },
-    { node: { position: [0, 0, 0] }, nodeB: { position: [1, 0, 0] }, body: { position: [0, 0, 0] }, law: { type: "spring", stiffness: 1 } }])
+    { node: { position: [0, 0, 0] }, nodeB: { position: [1, 0, 0] }, body: { position: [0, 0, 0] }, law: { type: "spring", stiffness: 1 } },
+    // A slope takes a load on one node only, and a slope rate needs a slope.
+    { node: { position: [0, 0, 0], slope: [1, 0, 0] }, nodeB: { position: [1, 0, 0] }, law: { type: "spring", stiffness: 1 } },
+    { node: { position: [0, 0, 0] }, body: { position: [0, 0, 0], slope: [1, 0, 0] }, law: { type: "spring", stiffness: 1 } },
+    { node: { position: [0, 0, 0], slopeVelocity: [1, 0, 0] }, law: { type: "absolute", force: [1, 0, 0] } }])
     await assert.rejects(createNodeLoad(module, bad));
 
 // The raw export: another kind, a cut record and a wrong number of answers are refused; the largest residual fits.
@@ -145,7 +182,10 @@ for (const bad of [{ node: { position: [0, 0, 0] }, law: { type: "spring", stiff
     assert.equal(call(1, [...probe, ...Array(24).fill(1)]), 33 + 14 + 4 * 9);
     for (const forces of [21, 23, 27]) assert.equal(call(1, [...probe, ...Array(forces).fill(1)]), -1);
     assert.equal(call(2, probe), -1);
-    assert.equal(call(1, [3, ...probe.slice(1)]), -1);
+    assert.equal(call(1, [4, ...probe.slice(1)]), -1);
+    // A time that is not finite is refused for each law.
+    for (const time of [NaN, Infinity]) assert.equal(call(1, record(6).with(4, time)), -1);
+    assert.ok(call(1, record(6)) > 0);
     assert.equal(call(1, probe.slice(0, 40)), -1);
     assert.equal(call(1, []), -1);
     const large = record(4);

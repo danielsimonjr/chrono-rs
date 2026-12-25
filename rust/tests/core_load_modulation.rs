@@ -166,6 +166,39 @@ fn held_loads_keep_their_function() {
     assert!(run(false) > 1.);
 }
 
+/// The function of a load is shared: with the held loads a change of it acts one step late too, as `Q` of the last update
+/// (ChSystem.cpp:1662-1672) keeps the value of that time.
+#[test]
+fn held_loads_keep_the_value_of_a_changed_function() {
+    let run = |cached: bool| {
+        let mut world = scene();
+        let mut quirks = world.compiled_quirks();
+        quirks.cached_loads = cached;
+        world.set_compiled_quirks(quirks);
+        // A force in world axes keeps its direction while the body turns.
+        world.set_body_load_force(0, Vec3::X, false).unwrap();
+        let factor = std::sync::Arc::new(std::sync::Mutex::new(1.));
+        let own = factor.clone();
+        let law = LoadFunction::new(move |_: f64| *own.lock().unwrap());
+        world.set_body_load_function(0, law).unwrap();
+        world.step(DT).unwrap();
+        let first = world.bodies()[0].velocity.norm();
+        *factor.lock().unwrap() = 100.;
+        [0; 2].map(|_| {
+            world.step(DT).unwrap();
+            world.bodies()[0].velocity.norm() / first
+        })
+    };
+    let near = |own: [f64; 2], factors: [f64; 2]| {
+        assert!(
+            (0..2).all(|i| (own[i] - factors[i]).abs() < 1e-9 * factors[i]),
+            "{own:?}"
+        );
+    };
+    near(run(true), [2., 102.]);
+    near(run(false), [101., 201.]);
+}
+
 #[test]
 fn refused_functions_keep_the_load() {
     let mut world = scene();

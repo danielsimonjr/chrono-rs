@@ -2,7 +2,10 @@
 //! of core-node-loads.csv).
 use chrono_rs::{
     fea::elements::FeaNode,
-    loads::{BodyLoadable, Modulation, NodeBushing, NodeLaw, NodeLoad, NodeLoadable, NodeSpring},
+    loads::{
+        BodyLoadable, ElementLoadable, ForceOnSurface, Load, Loadable, Loader, LoaderRule,
+        Modulation, NodeBushing, NodeLaw, NodeLoad, NodeLoadable, NodeSpring,
+    },
     math::{Frame, Quat, Vec3},
 };
 use std::sync::Arc;
@@ -12,13 +15,18 @@ const CLOSED: f64 = 1e-14;
 /// Largest accepted error of a derivative by differences of 1e-8, in N/m or N s/m. Measured: 7.2e-6.
 const DIFFERENCE: f64 = 2e-5;
 
-fn rows() -> Vec<[Vec<f64>; 3]> {
+fn table() -> Vec<Vec<f64>> {
     let rows: Vec<Vec<f64>> = include_str!("core-node-loads.csv")
         .lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 72);
-    rows.as_chunks::<3>()
+    assert_eq!(rows.len(), 80);
+    rows
+}
+
+fn rows() -> Vec<[Vec<f64>; 3]> {
+    table()[..78]
+        .as_chunks::<3>()
         .0
         .iter()
         .enumerate()
@@ -74,11 +82,23 @@ fn law(code: f64, p: &[f64]) -> NodeLaw {
     }
 }
 
+/// The node with a slope of a record of kind 3.
+fn slope_node(d: &[f64]) -> FeaNode {
+    let mut node = FeaNode::xyz_d(vec3(d), vec3(&d[3..])).unwrap();
+    for k in 0..2 {
+        node.set_rate(k, vec3(&d[6 + 3 * k..])).unwrap();
+    }
+    node.set_offsets(d[15] as u32, d[15] as u32);
+    node.set_fixed(d[16] == 0.);
+    node
+}
+
 /// The load of a record and its time.
 fn load(d: &[f64], quirks: bool) -> (NodeLoad, f64) {
     let law = law(d[1], &d[13..31]);
     let mut load = match d[0] {
         0. => NodeLoad::on_node(node(&d[31..]), law),
+        3. => NodeLoad::on_node(slope_node(&d[31..]), law),
         1. => NodeLoad::between_nodes(node(&d[31..]), node(&d[42..]), law),
         _ => {
             // The load is made with the node at its reference position, then the node moves.
@@ -129,7 +149,8 @@ fn list(v: Vec3) -> [f64; 3] {
 #[test]
 fn node_load_objects_match_cpp() {
     let (mut closed, mut differences) = (0.0_f64, 0.0_f64);
-    let mut kinds = [0; 3];
+    let mut kinds = [0; 4];
+    let mut fixed_nodes = 0;
     for (id, [record, update, state]) in rows().iter().enumerate() {
         kinds[record[0] as usize] += 1;
         let on_body = record[0] == 2.;
@@ -182,12 +203,71 @@ fn node_load_objects_match_cpp() {
             if !quirks {
                 let mut residual = vec![0.; 14];
                 load.load().load_residual_f(&mut residual, 0.7).unwrap();
-                near("residual", &residual, &state[state.len() - 14..]);
+                // The compiled load of a fixed node takes the rows at its offset; by default there are none.
+                let mut expected = state[state.len() - 14..].to_vec();
+                for l in load.load().loadables() {
+                    if l.is_sub_block_active(0) && l.is_sub_block_fixed(0) {
+                        let at = l.sub_block_offset(0);
+                        assert!(expected[at..at + 3].iter().any(|v| *v != 0.));
+                        expected[at..at + 3].fill(0.);
+                        fixed_nodes += 1;
+                    }
+                }
+                near("residual", &residual, &expected);
+            } else if !load.is_stiff() {
+                let mut residual = vec![0.; 14];
+                load.load().load_residual_f(&mut residual, 0.7).unwrap();
+                near("compiled residual", &residual, &state[state.len() - 14..]);
             }
         }
     }
-    assert_eq!(kinds, [6, 8, 10]);
+    assert_eq!((kinds, fixed_nodes), ([6, 8, 10, 2], 5));
     println!("largest error: closed form {closed:e}, differences {differences:e}");
+}
+
+/// ChLoadNodeXYZ: the ready ChLoad of a ChLoaderNodeXYZ, which is an atomic loader with a constant force.
+#[test]
+fn a_ready_node_load_matches_cpp() {
+    for (free, row) in table()[78..].iter().enumerate() {
+        assert_eq!(row[..2], [3., free as f64]);
+        let d = &row[2..];
+        let mut node = FeaNode::xyz(vec3(d)).unwrap();
+        node.set_rate(0, vec3(&d[3..])).unwrap();
+        node.set_offsets(d[6] as u32, d[6] as u32);
+        node.set_fixed(free == 0);
+        let force = vec3(&d[7..]);
+        let loader = |force| {
+            let mut law = ForceOnSurface::new(Vec3::ZERO).unwrap();
+            law.set_force(force).unwrap();
+            assert_eq!(law.force(), force);
+            Loader::new(LoaderRule::AtomicUVW([0.; 3]), Box::new(law)).unwrap()
+        };
+        let on = ElementLoadable::node(node).unwrap();
+        let mut load = Load::from_loader(on, loader(force)).unwrap();
+        load.update().unwrap();
+        assert_eq!(load.q(), &d[10..13]);
+        assert_eq!(list(force), d[13..16]);
+        let mut copy = load.clone();
+        load.set_loader(loader(force * 2.)).unwrap();
+        load.update().unwrap();
+        // The compiled clone shares its loader: its GetForce doubles with that of the first load.
+        assert_eq!(list(force * 2.), d[19..22]);
+        assert_eq!(load.q(), list(force * 2.));
+        assert_eq!(copy.q(), &d[16..19]);
+        copy.update().unwrap();
+        assert_eq!(copy.q(), &d[16..19]);
+        for quirks in [false, true] {
+            copy.set_compiled_quirks(quirks);
+            let mut residual = vec![0.; 14];
+            copy.load_residual_f(&mut residual, 0.7).unwrap();
+            if quirks || free == 1 {
+                close(free, "residual", &residual, &d[22..], CLOSED);
+            } else {
+                // The rows at the offset of a fixed node are those of the next free node.
+                assert_eq!(residual, [0.; 14]);
+            }
+        }
+    }
 }
 
 #[test]
@@ -254,6 +334,10 @@ fn a_load_changes_and_clones() {
     assert_eq!(load.absolute_frame_b().unwrap().frame, frame.unwrap());
     let two = [at.clone(), at].map(|n| NodeLoadable::node(n).unwrap());
     assert!(load.set_loadables(two.to_vec()).is_none());
+    // Swapped participants have the same number of coordinates.
+    let mut swapped = load.load().loadables().to_vec();
+    swapped.reverse();
+    assert!(load.set_loadables(swapped).is_none());
     assert_eq!(load.node().unwrap().value(0), Some(Vec3::Z));
 }
 
@@ -271,8 +355,19 @@ fn refused_node_loads() {
             rest_length: 0.,
         })
     };
+    // A node with a gradient takes a load of its own only, and one without a position none.
     let slope = FeaNode::xyz_d(Vec3::X, Vec3::X).unwrap();
-    assert!(NodeLoad::on_node(slope, absolute(1.)).is_none());
+    assert!(NodeLoadable::node(slope.clone()).is_none());
+    assert!(NodeLoad::between_nodes(slope.clone(), at(Vec3::X), spring(1.)).is_none());
+    assert!(NodeLoad::on_node(
+        FeaNode::curv(Vec3::X, Vec3::X, Vec3::X).unwrap(),
+        absolute(1.)
+    )
+    .is_none());
+    let mut load = NodeLoad::on_node(at(Vec3::X), absolute(1.)).unwrap();
+    let slope = NodeLoadable::Node(ElementLoadable::node(slope).unwrap());
+    assert!(load.set_loadables(vec![slope]).is_none());
+    assert_eq!(load.node().unwrap().value(1), None);
     assert!(NodeLoad::on_node(at(Vec3::X), absolute(f64::NAN)).is_none());
     assert!(NodeLoad::on_node(at(Vec3::X), spring(1.)).is_none());
     assert!(NodeLoad::between_nodes(at(Vec3::X), at(Vec3::Y), absolute(1.)).is_none());
@@ -303,6 +398,10 @@ fn refused_node_loads() {
     load.set_loadables(vec![NodeLoadable::node(at(Vec3::X * 2.)).unwrap()])
         .unwrap();
     assert!(load.update(0.).is_none());
+    assert_eq!(load.force(), Vec3::X);
+    load.set_loadables(vec![NodeLoadable::node(at(Vec3::Y)).unwrap()])
+        .unwrap();
+    assert!(load.update(f64::NAN).is_none() && load.update(f64::INFINITY).is_none());
     assert_eq!(load.force(), Vec3::X);
 
     let body = BodyLoadable::new(

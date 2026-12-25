@@ -928,7 +928,7 @@ function rigidStateApi(wasm, counts) {
         // { kind: "field", coefficients: { constant, u, v, w, ww } (6 numbers each), stiffness = 0, damping = 0,
         // stiff = false }, { kind: "force", force: [3] } (ChLoaderForceOnSurface) or { kind: "gravity", acceleration = [0,
         // -9.8, 0], density = -1 } (ChLoaderGravity). compiledQuirks: false gives a triangle prism the thickness points
-        // of its order, a hexahedron face its area, and each active block its own rows; true follows the compiled code.
+        // of its order, a hexahedron face its area, each active block its own rows and a fixed node none; true follows the compiled code.
         // A refused loadable, loader or application throws and leaves the load as it was.
         createLoad({ loadable, loader, compiledQuirks = false, ...unknown }) {
             check(!Object.keys(unknown).length && typeof compiledQuirks === "boolean");
@@ -968,6 +968,12 @@ function rigidStateApi(wasm, counts) {
                     load.setLoader({ ...loader, force: { kind: "force", force: Array.from(force) } });
                 },
                 getForce() { check(loader.force.kind === "force"); return own(loader.force.force); },
+                // Clone: a load of its own with a copy of the loader and the loadable, as of a ChLoadNodeXYZ.
+                clone: () => {
+                    const copy = this.createLoad({ loadable, loader, compiledQuirks });
+                    if (jacobians) copy.createJacobianMatrices();
+                    return copy;
+                },
                 numCoordsPosLevel: () => counts().position,
                 numCoordsVelLevel: () => counts().velocity,
                 numFieldCoords: () => counts().field,
@@ -22851,7 +22857,7 @@ export async function createPointNodeLoads(source) {
 }
 
 // A load object of ChLoadsNodeXYZ.h on ChNodeFEAxyz nodes { position, velocity = [0, 0, 0], offset = 0, fixed = false }: on
-// { node } (ChLoadNodeXYZForce), between { node, nodeB } (ChLoadNodeXYZNodeXYZ) or between { node, body }
+// { node } (ChLoadNodeXYZForce), where a slope and slopeVelocity = [0, 0, 0] make it a ChNodeFEAxyzD, between { node, nodeB } (ChLoadNodeXYZNodeXYZ) or between { node, body }
 // (ChLoadNodeXYZBody) with body = { position, rotation = [1, 0, 0, 0], velocity, angularVelocity (body axes), offset = 0,
 // fixed = false }. The law is
 // - { type: "absolute", force, modulation = { type: "constant", values: [1] } } for one node (ChLoadNodeXYZForceAbs),
@@ -22860,7 +22866,8 @@ export async function createPointNodeLoads(source) {
 // - a function (position, velocity) => force, the ComputeForce of a derived class: of the node, of node A relative to
 //   node B, or of the node relative to the application frame in the axes of that frame.
 // SI units. Each result is that of Update(time), by default at the time 0. compiledQuirks: true keeps the load of the last
-// difference in a stiff load and gives force() of a body load in the axes of the application frame, as compiled.
+// difference in a stiff load and gives force() of a body load in the axes of the application frame, and loads the rows at the
+// offset of a fixed node, as compiled; by default a fixed node has no rows.
 export async function createNodeLoad(source, options) {
     const wasm = await instantiate(source);
     const vector = v => (check(v?.length === 3 && Array.from(v).every(Number.isFinite)), Array.from(v));
@@ -22891,10 +22898,11 @@ export async function createNodeLoad(source, options) {
         return [2, [...[0, 1, 2].flatMap(i => modulation(laws[i] ?? { type: "constant" })), ...vector(damping)]];
     };
     const nodeRecord = node => {
-        known(node, ["position", "velocity", "offset", "fixed"]);
-        const { position, velocity = [0, 0, 0], offset = 0, fixed = false } = node;
-        check(typeof fixed === "boolean");
-        return [...vector(position), ...vector(velocity), ...vector(position), offset, +!fixed];
+        known(node, ["position", "velocity", "offset", "fixed", "slope", "slopeVelocity"]);
+        const { position, velocity = [0, 0, 0], slope, slopeVelocity, offset = 0, fixed = false } = node;
+        check(typeof fixed === "boolean" && (slope !== undefined || slopeVelocity === undefined));
+        return [...vector(position), ...(slope ? vector(slope) : []), ...vector(velocity),
+            ...(slope ? vector(slopeVelocity ?? [0, 0, 0]) : []), ...vector(position), offset, +!fixed];
     };
     const bodyRecord = body => {
         known(body, ["position", "rotation", "velocity", "angularVelocity", "offset", "fixed"]);
@@ -22909,7 +22917,9 @@ export async function createNodeLoad(source, options) {
             const { node, nodeB, body, law, stiff, frame, time, compiledQuirks } = s;
             check([stiff, compiledQuirks].every(b => typeof b === "boolean") && (nodeB === undefined || body === undefined));
             check(frame === undefined || (body !== undefined && isArchiveRecord(frame) && frame.rotation?.length === 4));
-            const kind = body ? 2 : nodeB ? 1 : 0, [code, values] = lawRecord(law);
+            // Only a load on one node takes a slope.
+            check(!(nodeB || body) || (node?.slope === undefined && nodeB?.slope === undefined));
+            const kind = body ? 2 : nodeB ? 1 : node?.slope ? 3 : 0, [code, values] = lawRecord(law);
             const record = [kind, code, +stiff, +compiledQuirks, time, +(frame !== undefined),
                 ...(frame ? [...vector(frame.position), ...frame.rotation] : [0, 0, 0, 1, 0, 0, 0]), ...values,
                 ...nodeRecord(node), ...(nodeB ? nodeRecord(nodeB) : []), ...(body ? bodyRecord(body) : []), size, scale, ...factors];

@@ -42,6 +42,12 @@ pub trait Loadable: fmt::Debug {
     fn sub_block_size(&self, block: usize) -> usize;
     /// `IsSubBlockActive`.
     fn is_sub_block_active(&self, block: usize) -> bool;
+    /// Whether the block has no rows in the system because its node or body is fixed. The compiled
+    /// `ChNodeXYZ::IsSubBlockActive` (ChNodeXYZ.h:100) says active for a fixed node, whose offset is that of the next
+    /// free node of the mesh (ChMesh.cpp:223-234).
+    fn is_sub_block_fixed(&self, block: usize) -> bool {
+        !self.is_sub_block_active(block)
+    }
     /// `ChLoadableUVW::GetDensity` (kg/m³; kg/m for a cable).
     fn density(&self) -> f64 {
         0.
@@ -309,6 +315,9 @@ impl Loadable for ElementLoadable {
             Shape::Node => self.nodes[block].is_sub_block_active(0),
             _ => !self.nodes[block].is_fixed(),
         }
+    }
+    fn is_sub_block_fixed(&self, block: usize) -> bool {
+        self.nodes[block].is_fixed()
     }
     fn density(&self) -> f64 {
         match &self.shape {

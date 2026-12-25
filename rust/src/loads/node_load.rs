@@ -53,7 +53,7 @@ pub enum NodeLoadable {
 }
 
 impl NodeLoadable {
-    /// A node of a position alone. None for a node with gradients, whose further coordinates the C++ `ComputeQ` of
+    /// A node of a position alone, for a pair or a body. None for a node with gradients, whose further coordinates the C++ `ComputeQ` of
     /// these classes takes for those of the second participant (ChLoadsNodeXYZ.cpp:122-144, :252-262).
     pub fn node(node: FeaNode) -> Option<Self> {
         (node.kind() == NodeKind::Xyz).then_some(())?;
@@ -98,6 +98,9 @@ impl Loadable for NodeLoadable {
     }
     fn is_sub_block_active(&self, block: usize) -> bool {
         self.object().is_sub_block_active(block)
+    }
+    fn is_sub_block_fixed(&self, block: usize) -> bool {
+        self.object().is_sub_block_fixed(block)
     }
     fn density(&self) -> f64 {
         self.object().density()
@@ -239,10 +242,11 @@ impl NodeLoad {
         law && frame
     }
 
-    /// `ChLoadNodeXYZForce(node)` and `ChLoadNodeXYZForceAbs(node, force)`. None for a node with gradients and for a
-    /// spring or bushing law.
+    /// `ChLoadNodeXYZForce(node)` and `ChLoadNodeXYZForceAbs(node, force)`. The node can have gradients, which take no
+    /// load. None for a node without a position and for a spring or bushing law.
     pub fn on_node(node: FeaNode, law: NodeLaw) -> Option<Self> {
-        Self::new(vec![NodeLoadable::node(node)?], law, None)
+        let node = NodeLoadable::Node(ElementLoadable::node(node)?);
+        Self::new(vec![node], law, None)
     }
 
     /// `ChLoadNodeXYZNodeXYZ(nodeA, nodeB)`: the force acts on `a` and its opposite on `b`. None for nodes with
@@ -341,12 +345,13 @@ impl NodeLoad {
 
     /// Move the participants: as many as before, of the same kinds.
     pub fn set_loadables(&mut self, on: Vec<NodeLoadable>) -> Option<()> {
-        let body = |l: &NodeLoadable| matches!(l, NodeLoadable::Body(_));
-        let same = on
-            .iter()
-            .map(body)
-            .eq(self.load.loadables().iter().map(body));
-        same.then_some(())?;
+        // A node class has its number of coordinates, and a body has no nodes.
+        let kind = |l: &NodeLoadable| match l {
+            NodeLoadable::Node(n) => (n.nodes().len(), n.loadable_num_coords_pos_level()),
+            NodeLoadable::Body(b) => (0, b.loadable_num_coords_pos_level()),
+        };
+        let own = self.load.loadables().iter().map(kind);
+        on.iter().map(kind).eq(own).then_some(())?;
         self.load.set_loadables(on)
     }
 
@@ -373,8 +378,10 @@ impl NodeLoad {
     }
 
     /// `ChLoadBase::Update(time)`: the modulation of an absolute force at the time in s, `Q` at the state of the
-    /// participants and the Jacobians of a stiff load. None with the load unchanged when the law or a result is refused.
+    /// participants and the Jacobians of a stiff load. None with the load unchanged when the time is not finite or the law
+    /// or a result is refused.
     pub fn update(&mut self, time: f64) -> Option<()> {
+        time.is_finite().then_some(())?;
         let mut next = self.clone();
         if let NodeLaw::Absolute { modulation, .. } = next.model.law {
             next.model.scale = modulation.value(time)?;
