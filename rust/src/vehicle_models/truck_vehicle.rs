@@ -14,8 +14,8 @@ use crate::{
     shaft::checkpoint::Train,
     steering::Subsystem,
     wheeled::{
-        Axle, MultiAxleSpec, ShaftVehicleSpec, Steering, SteeringSpec, TorsionTruckSpec,
-        TrailerSpec, WalkingBeamSpec,
+        Axle, MultiAxleSpec, ShaftVehicleSpec, Steering, SteeringSpec, SuspensionSpec,
+        TorsionTruckSpec, TrailerSpec, WalkingBeamSpec,
     },
 };
 use std::collections::BTreeMap;
@@ -244,8 +244,9 @@ impl TruckVehicle {
 
 type Names = &'static [(&'static str, &'static str)];
 
-// The points of `LogHardpointLocations` per suspension template, in the order of its PointId: the point name and
-// the key of the description that holds it (`Create` of the JSON class of the template).
+// The points of `LogHardpointLocations` of the suspension templates that SuspensionSpec::hardpoint_locations does not
+// know, in the order of the PointId: the point name and the key of the description that holds it (`Create` of the JSON
+// class of the template).
 const SHOCK: [(&str, &str); 2] = [
     ("SHOCK_A", "Shock|Location Axle"),
     ("SHOCK_C", "Shock|Location Chassis"),
@@ -322,7 +323,6 @@ const WISHBONE: [(&str, &str); 16] = [
 
 fn point_groups(template: &str) -> Option<Vec<Names>> {
     Some(match template {
-        "LeafspringAxle" => vec![&SHOCK, &SPRING, &[SPINDLE]],
         "PushPipeAxle" => vec![&SHOCK, &SPRING, &[SPINDLE, TUBE], &PANHARD],
         "DeDionAxle" => vec![&SHOCK, &SPRING, &[SPINDLE, TUBE, STABILIZER], &WATT],
         "SolidThreeLinkAxle" => vec![&SHOCK, &SPRING, &[SPINDLE], &LINKS],
@@ -343,6 +343,30 @@ fn point_groups(template: &str) -> Option<Vec<Names>> {
         "DoubleWishbone" => vec![&WISHBONE],
         _ => return None,
     })
+}
+
+// The points of a template of [point_groups] in the suspension description `part`, as
+// SuspensionSpec::hardpoint_locations gives them for its templates.
+fn described_points(
+    template: &str,
+    part: &Value,
+    offset: Vec3,
+    inches: bool,
+) -> Option<Vec<(&'static str, Vec3)>> {
+    let unit = if inches { 1. / 0.0254 } else { 1. };
+    let point = |&(name, path): &(&'static str, &str)| {
+        let value = path.split('|').try_fold(part, |v, key| v.get(key))?;
+        let [x, y, z] = value.as_array()? else {
+            return None;
+        };
+        let mut p = Vec3::new(x.as_f64()?, y.as_f64()?, z.as_f64()?);
+        // A negative y steers the right knuckle; the left point is its mirror image (ToeBarDeDionAxle.cpp:102-104).
+        if name == "KNUCKLE_DRL" {
+            p.y = p.y.abs();
+        }
+        Some((name, offset + unit * p))
+    };
+    point_groups(template)?.concat().iter().map(point).collect()
 }
 
 // The compiled m_pointNames of the toe-bar templates start their tie rod block with TIEROD_C, which is no PointId
@@ -391,11 +415,7 @@ pub fn hardpoints(name: &str, compiled_quirks: bool) -> Option<Vec<AxleHardpoint
     let axles = vehicle.get("Axles")?.as_array()?;
     let mrole = name.starts_with("mrole");
     let count = if name == "Kraz_tractor" { 3 } else { 2 };
-    let unit = if mrole || name == "Kraz_tractor" {
-        1. / 0.0254
-    } else {
-        1.
-    };
+    let inches = mrole || name == "Kraz_tractor";
     (0..count)
         .map(|axle| {
             let offset = match (mrole, axle) {
@@ -404,30 +424,21 @@ pub fn hardpoints(name: &str, compiled_quirks: bool) -> Option<Vec<AxleHardpoint
                 (true, _) => Vec3::new(-170.77, 0., 30.77),
             };
             let class = axles.get(axle)?.get("Suspension Input File")?.as_str()?;
-            let part = Value::parse(&super::json(class)?)?;
+            let text = super::json(class)?;
+            let known = SuspensionSpec::from_json(&text)?.hardpoint_locations(offset, inches);
+            let part = Value::parse(&text)?;
             let template = part.get("Template")?.as_str()?;
-            let rows: Vec<_> = point_groups(template)?.concat();
-            let mut names: Vec<_> = rows.iter().map(|r| r.0).collect();
+            let mut points = match known {
+                Some(points) => points,
+                None => described_points(template, &part, offset, inches)?,
+            };
             if compiled_quirks {
+                let mut names: Vec<_> = points.iter().map(|p| p.0).collect();
                 compiled_names(template, &mut names);
+                for (point, name) in points.iter_mut().zip(names) {
+                    point.0 = name;
+                }
             }
-            let points = names
-                .into_iter()
-                .zip(&rows)
-                .map(|(name, (point, path))| {
-                    let value = path.split('|').try_fold(&part, |v, key| v.get(key))?;
-                    let [x, y, z] = value.as_array()? else {
-                        return None;
-                    };
-                    let mut p = Vec3::new(x.as_f64()?, y.as_f64()?, z.as_f64()?);
-                    // A negative y steers the right knuckle; the left point is its mirror image
-                    // (ToeBarDeDionAxle.cpp:102-104).
-                    if *point == "KNUCKLE_DRL" {
-                        p.y = p.y.abs();
-                    }
-                    Some((name, offset + unit * p))
-                })
-                .collect::<Option<Vec<_>>>()?;
             Some(AxleHardpoints { axle, points })
         })
         .collect()
