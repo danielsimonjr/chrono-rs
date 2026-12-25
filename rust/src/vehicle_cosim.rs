@@ -58,7 +58,7 @@ pub use nodes::{
     TerrainSetup, Tire, TireNode, TrackedMbs, TrackedMbsNode, VehicleDriver, WheeledMbs,
     WheeledMbsNode,
 };
-pub use rig::{RigBody, TestRig};
+pub use rig::{MotorReaction, RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
 pub use rover::{RoverKind, RoverNode};

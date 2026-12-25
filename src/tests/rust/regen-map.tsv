@@ -1154,6 +1154,7 @@ vehicle-cosim-scm.csv	vehicle-cosim		vehicle-cosim-scm.csv
 vehicle-cosim-tire-output.csv	vehicle-cosim		vehicle-cosim-tire-output.csv
 vehicle-cosim-viper.csv	vehicle-cosim-rover		vehicle-cosim-viper.csv
 vehicle-cosim-curiosity.csv	vehicle-cosim-rover		vehicle-cosim-curiosity.csv
+vehicle-cosim-rig-node.csv	vehicle-cosim-rig-node		vehicle-cosim-rig-node.csv
 vehicle-cosim-terrain-nodes.csv	vehicle-cosim-terrain-nodes		vehicle-cosim-terrain-nodes.csv
 vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
 vehicle-cosim-granular-dem.csv	vehicle-cosim-granular-dem		vehicle-cosim-granular-dem.csv

@@ -157,6 +157,11 @@ pub trait WheeledMbs {
     fn apply_spindle_force(&mut self, i: usize, force: &TerrainForce);
     /// `GetChassisBody()->GetPos()`.
     fn chassis_position(&self) -> Vec3;
+    /// `GetChassisBody()->SetFixed(true)` after [Self::initialize_mbs]. A
+    /// model that cannot hold its chassis refuses it.
+    fn fix_chassis(&mut self) -> Result<(), CosimError> {
+        Err(CosimError::Invalid("this model has no fixed chassis"))
+    }
     /// `PreAdvance`, `DoStepDynamics(h)` and `PostAdvance`.
     fn advance(&mut self, h: f64) -> Result<(), CosimError>;
     /// Carrier speed (m/s) and raw drawbar pull (N) of an attached DBP rig.
@@ -186,6 +191,8 @@ pub struct WheeledMbsNode<P: WheeledMbs> {
     /// Largest integration step (`SetStepSize`), in seconds.
     pub step_size: f64,
     pub dbp: Option<DbpRig>,
+    /// `SetChassisFixed`: hold the chassis from the initialization on.
+    pub chassis_fixed: bool,
     census: Option<Census>,
     dims: [f64; 3],
     path: Vec<Vec3>,
@@ -202,6 +209,7 @@ impl<P: WheeledMbs> WheeledMbsNode<P> {
             physics,
             step_size,
             dbp: None,
+            chassis_fixed: false,
             census: None,
             dims: [0.; 3],
             path: Vec::new(),
@@ -241,6 +249,9 @@ impl<P: WheeledMbs> WheeledMbsNode<P> {
             return Err(CosimError::Census(
                 "number of TIRE nodes differs from number of spindles",
             ));
+        }
+        if self.chassis_fixed {
+            self.physics.fix_chassis()?;
         }
         self.spindles = n;
         for i in 0..n {

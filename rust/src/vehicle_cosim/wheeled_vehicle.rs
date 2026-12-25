@@ -41,7 +41,7 @@ use crate::{
     driver::DriverInputs,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{BbContactSettings, Body, System},
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
@@ -61,6 +61,18 @@ pub struct BodyRecord {
     pub rot: Quat,
     pub pos_dt: Vec3,
     pub rot_dt: Quat,
+}
+
+/// `GetPos`, `GetRot`, `GetPosDt` and `GetRotDt` of a body.
+pub(super) fn body_record(b: &Body) -> BodyRecord {
+    let (q, w) = (b.orientation, b.angular_velocity);
+    let d = Quat::new(0., w.x, w.y, w.z) * q;
+    BodyRecord {
+        pos: b.position,
+        rot: q,
+        pos_dt: b.velocity,
+        rot_dt: Quat::new(0.5 * d.w, 0.5 * d.x, 0.5 * d.y, 0.5 * d.z),
+    }
 }
 
 /// The records of one output frame of the node: the time, the chassis
@@ -294,17 +306,7 @@ impl WheeledVehicleNode {
     /// its angular velocity in world axes, ½ (0, ω) q (`SetAngVelParent`).
     pub fn output_records(&self) -> Option<OutputRecords> {
         let s = self.scene.as_ref()?;
-        let record = |i: usize| -> Option<BodyRecord> {
-            let b = s.world.body(i)?;
-            let (q, w) = (b.orientation, b.angular_velocity);
-            let d = Quat::new(0., w.x, w.y, w.z) * q;
-            Some(BodyRecord {
-                pos: b.position,
-                rot: q,
-                pos_dt: b.velocity,
-                rot_dt: Quat::new(0.5 * d.w, 0.5 * d.x, 0.5 * d.y, 0.5 * d.z),
-            })
-        };
+        let record = |i: usize| s.world.body(i).map(body_record);
         let chassis = s.car.car.chassis.body;
         let [a, b, c, d] = s.spindles;
         Some(OutputRecords {
@@ -403,6 +405,16 @@ impl WheeledMbs for WheeledVehicleNode {
             mechanism: None,
         });
         Ok(4)
+    }
+
+    fn fix_chassis(&mut self) -> Result<(), CosimError> {
+        let missing = CosimError::Phase("vehicle not initialized");
+        let Some(s) = &mut self.scene else {
+            return Err(missing);
+        };
+        let chassis = s.car.car.chassis.body;
+        s.world.body_mut(chassis).ok_or(missing)?.fixed = true;
+        Ok(())
     }
 
     fn spindle_state(&self, i: usize) -> BodyState {

@@ -34285,6 +34285,73 @@ export async function createCosimNodeTools(source) {
     };
 }
 
+// The numbers of a drawbar-pull rig of createCosimWheeledVehicle and createCosimRigNode for the Wasm exports.
+function cosimDrawbarRig(rig) {
+    const { kind, dbpWindow = 0.1, slipWindow = 0.1, delay = 0.2, ramp = 0.5, compiledQuirks = false } = rig ?? {};
+    const code = { undefined: 0, slip: 1, angvel: 2 }[kind];
+    check(code !== undefined);
+    const actuation = code === 1 ? ["SET_LIN_VEL", "SET_ANG_VEL"].indexOf(rig.actuation) : 0;
+    const [a, b] = code === 1 ? [rig.baseVel, rig.slip] : code === 2 ? [rig.angVel, rig.forceRate] : [0, 0];
+    check(actuation >= 0 && [a, b, dbpWindow, slipWindow, delay, ramp].every(Number.isFinite));
+    return [code, actuation, a, b, dbpWindow, slipWindow, delay, ramp, Boolean(compiledQuirks)];
+}
+
+// ChVehicleCosimRigNode, the single-wheel test rig, as rank 0 of the recorded co-simulation `trace` (M rows, at most
+// 8 MiB, src/tests/rust/vehicle-cosim-rig-node.sh), in its own instance: { mass (kg, SetTotalMass, at least 2),
+// toeAngle (rad), location (m, SetInitialLocation), chassisFixed (SetChassisFixed), stepSize (s, the largest step of
+// the node), rig (the drawbar-pull rig of createCosimWheeledVehicle, which the node needs) }. The initialization runs
+// at once. advance(steps, step) exchanges and steps; state(), path (the points of GetPath), errors() (as error() of
+// the vehicle replay), settingsInfo, results(timers), frame([chassisId, spindleId]) and dbp() (null before the delay
+// of the rig) read the node: the last four are the texts of settings.info, a line of results.dat, the frame file and
+// a line of DBP.dat.
+export async function createCosimRigNode(source, trace, { mass = 100, toeAngle = 0, location = [0, 0, 0], chassisFixed = false, stepSize = 1e-3, rig } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof trace === "string" && Array.isArray(location) && location.length === 3 && rig);
+    check([mass, toeAngle, stepSize, ...location].every(Number.isFinite) && typeof chassisFixed === "boolean");
+    const bytes = new TextEncoder().encode(trace);
+    if (bytes.length > 8 * 2 ** 20) throw new RangeError("test rig trace above 8 MiB");
+    writeBytes(wasm, bytes);
+    check(wasm.cosim_rig_open(mass, toeAngle, ...location, chassisFixed, stepSize, ...cosimDrawbarRig(rig)));
+    const text = n => n === 0 ? null : pathString(wasm, n - 1);
+    const flat = n => n === 0 ? [] : Array.from(geometryResult(wasm, n));
+    const points = flat(wasm.cosim_rig_path() - 1);
+    const path = Array.from({ length: points.length / 3 }, (_, i) => points.slice(3 * i, 3 * i + 3));
+    const body = v => ({ mass: v[0], fixed: v[1] === 1, position: v.slice(2, 5), rotation: v.slice(5, 9), velocity: v.slice(9, 12), angularVelocity: v.slice(12, 15) });
+    return {
+        path,
+        settingsInfo: text(wasm.cosim_rig_settings()),
+        advance(steps, step = stepSize) {
+            check(Number.isInteger(steps) && steps >= 0 && steps <= 2 ** 16 && Number.isFinite(step) && step > 0);
+            const status = wasm.cosim_rig_advance(steps, step);
+            if (status !== 0) throw new Error(`test rig failed (${status})`);
+        },
+        /** { steps, time, totalMass, spindleLoad, spindle, chassis, motorReaction: { force, torque } }. */
+        state() {
+            const v = flat(wasm.cosim_rig_state());
+            return {
+                steps: v[0], time: v[1], totalMass: v[2], spindleLoad: v[3], spindle: body(v.slice(4, 19)), chassis: body(v.slice(19, 34)),
+                motorReaction: { force: v.slice(34, 37), torque: v.slice(37, 40) },
+            };
+        },
+        errors() {
+            const e = flat(wasm.cosim_rig_errors());
+            return e.length === 1 ? { call: -1 - e[0] } : { pose: e[0], velocity: e[1], force: e[2], other: e[3] };
+        },
+        results(timers = [0, 0, 0, 0]) {
+            check(Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
+            const line = text(wasm.cosim_rig_results(...timers));
+            check(line !== null);
+            return line;
+        },
+        frame(identifiers) {
+            check(Array.isArray(identifiers) && identifiers.length === 2 && identifiers.every(i => Number.isInteger(i) && Math.abs(i) < 2 ** 31));
+            return text(wasm.cosim_rig_frame(...identifiers));
+        },
+        dbp: () => text(wasm.cosim_rig_dbp()),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // ChVehicleCosimWheeledVehicleNode driven through its MBS interface, in its own instance: the JSON vehicle of
 // manifestJson and parts (as addSyncedWheeledVehicle), with optional shaft engine and transmission texts, at
 // initLoc (m, relative to the terrain center) and initYaw (rad). initialize(height) returns the spindle count;
@@ -34292,9 +34359,9 @@ export async function createCosimNodeTools(source) {
 // { point, force, moment } per spindle (world frame, front left to rear right) and advances; state() reads it back.
 // setDriver([[time, steering, throttle, braking, clutch], ...]) is SetDriver with a ChDataDriver (at most 2^18
 // entries); setCompiledQuirks(true) turns the axles of the drawbar-pull driver as the compiled C++ does. replay(trace,
-// { stepSize, sendEvery, rig }) runs a copy of the node, before initialize, as rank 0 of the recorded co-simulation
+// { stepSize, sendEvery, rig, chassisFixed }) runs a copy of the node, before initialize, as rank 0 of the recorded co-simulation
 // `trace` (M and D rows, at most 8 MiB, src/tests/rust/vehicle-cosim-wheeled.sh) inside ChVehicleCosimWheeledMBSNode,
-// with an optional drawbar-pull rig { kind: "slip", actuation: "SET_LIN_VEL" | "SET_ANG_VEL", baseVel, slip } or
+// with the chassis fixed to ground if chassisFixed (SetChassisFixed) and an optional drawbar-pull rig { kind: "slip", actuation: "SET_LIN_VEL" | "SET_ANG_VEL", baseVel, slip } or
 // { kind: "angvel", angVel, forceRate }, plus { dbpWindow, slipWindow, delay, ramp, compiledQuirks }; it returns
 // { advance(steps), state(), error(), dbp(), output(timers) }.
 export async function createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc = [0, 0, 0], initYaw = 0 } = {}) {
@@ -34341,26 +34408,23 @@ export async function createCosimWheeledVehicle(source, manifestJson, parts, { e
         setCompiledQuirks(on) {
             check(wasm.cosim_wheeled_quirks(Boolean(on)));
         },
-        replay(trace, { stepSize = 1e-3, sendEvery = 1, rig } = {}) {
+        replay(trace, { stepSize = 1e-3, sendEvery = 1, rig, chassisFixed = false } = {}) {
             check(typeof trace === "string" && Number.isFinite(stepSize) && stepSize > 0 && Number.isInteger(sendEvery) && sendEvery >= 1);
             const bytes = new TextEncoder().encode(trace);
             if (bytes.length > 8 * 2 ** 20) throw new RangeError("wheeled vehicle trace above 8 MiB");
             writeBytes(wasm, bytes);
-            const { kind, dbpWindow = 0.1, slipWindow = 0.1, delay = 0.2, ramp = 0.5, compiledQuirks = false } = rig ?? {};
-            const code = { undefined: 0, slip: 1, angvel: 2 }[kind];
-            check(code !== undefined);
-            const actuation = code === 1 ? ["SET_LIN_VEL", "SET_ANG_VEL"].indexOf(rig.actuation) : 0;
-            const [a, b] = code === 1 ? [rig.baseVel, rig.slip] : code === 2 ? [rig.angVel, rig.forceRate] : [0, 0];
-            check(actuation >= 0 && [a, b, dbpWindow, slipWindow, delay, ramp].every(Number.isFinite));
-            check(wasm.cosim_wheeled_replay_open(stepSize, sendEvery, code, actuation, a, b, dbpWindow, slipWindow, delay, ramp, Boolean(compiledQuirks)));
+            check(typeof chassisFixed === "boolean");
+            check(wasm.cosim_wheeled_replay_open(stepSize, sendEvery, ...cosimDrawbarRig(rig), chassisFixed));
             return {
-                // One substep per step: the export takes at most 2^16 substeps per call.
-                advance(steps) {
-                    check(Number.isInteger(steps) && steps >= 0 && steps <= 2 ** 20);
+                // Steps of `step` s, each in substeps of at most stepSize; the export takes at most 2^16 substeps per
+                // call.
+                advance(steps, step = stepSize) {
+                    check(Number.isInteger(steps) && steps >= 0 && steps <= 2 ** 20 && Number.isFinite(step) && step > 0);
+                    const most = Math.max(1, Math.floor(2 ** 16 / (Math.ceil(step / stepSize) + 1)));
                     let left = steps;
                     do {
-                        const n = Math.min(left, 2 ** 16);
-                        const status = wasm.cosim_wheeled_replay_advance(n, stepSize);
+                        const n = Math.min(left, step === stepSize ? 2 ** 16 : most);
+                        const status = wasm.cosim_wheeled_replay_advance(n, step);
                         if (status !== 0) throw new Error(`wheeled vehicle replay failed (${status})`);
                         left -= n;
                     } while (left > 0);

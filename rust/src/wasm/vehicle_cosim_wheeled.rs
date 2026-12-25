@@ -33,7 +33,7 @@ const MAX_TRACE_BYTES: usize = 8 << 20;
 /// Most vehicle substeps in one [cosim_wheeled_replay_advance] call: 2^16,
 /// tens of seconds of vehicle steps. A tiny node step would otherwise make
 /// one step of the replay run 2^20 substeps.
-const MAX_ADVANCE_SUBSTEPS: u64 = 1 << 16;
+pub(super) const MAX_ADVANCE_SUBSTEPS: u64 = 1 << 16;
 
 /// Values of [cosim_wheeled_state].
 const STATE: usize = 72;
@@ -232,6 +232,53 @@ pub extern "C" fn cosim_wheeled_quirks(on: bool) -> bool {
     NODE.with_borrow_mut(|node| node.as_mut().map(|n| n.compiled_quirks = on).is_some())
 }
 
+/// The drawbar-pull rig of an MBS node, `Some(None)` for `kind` 0 and `None`
+/// for settings it refuses. `kind` 1 is ImposedSlip and 2 ImposedAngVel; the
+/// settings are the two numbers of the rig, the drawbar-pull and slip filter
+/// windows and the ramping intervals (see [cosim_wheeled_replay_open]).
+pub(super) fn drawbar_rig(
+    kind: u32,
+    actuation: u32,
+    [a, b, dbp_window, slip_window, delay, ramp]: [f64; 6],
+    compiled_quirks: bool,
+) -> Option<Option<DbpRig>> {
+    let kind = match kind {
+        0 => return Some(None),
+        1 => DbpRigKind::ImposedSlip {
+            actuation: match actuation {
+                0 => ImposedSlipActuation::SetLinVel,
+                1 => ImposedSlipActuation::SetAngVel,
+                _ => return None,
+            },
+            base_vel: a,
+            slip: b,
+        },
+        2 => DbpRigKind::ImposedAngVel {
+            ang_vel: a,
+            force_rate: b,
+        },
+        _ => return None,
+    };
+    let mut rig = DbpRig::new(kind)?;
+    if !rig.set_ramping_intervals(delay, ramp) {
+        return None;
+    }
+    rig.dbp_filter_window = dbp_window;
+    rig.slip_filter_window = slip_window;
+    rig.compiled_quirks = compiled_quirks;
+    Some(Some(rig))
+}
+
+/// The trace text in INPUT (`M` and `D` rows, at most 8 MiB).
+pub(super) fn input_trace() -> Option<Trace> {
+    INPUT.with_borrow(|bytes| {
+        if bytes.len() > MAX_TRACE_BYTES {
+            return None;
+        }
+        Trace::parse(std::str::from_utf8(bytes).ok()?)
+    })
+}
+
 /// Open rank 0 of the trace text in INPUT (`M` and `D` rows, at most 8 MiB)
 /// with a copy of the node, not yet initialized, inside the wheeled MBS node of
 /// largest step `step_size` (s), and run its initialization. The trace keeps
@@ -239,7 +286,7 @@ pub extern "C" fn cosim_wheeled_quirks(on: bool) -> bool {
 /// ImposedSlip (`actuation` 0 SET_LIN_VEL, 1 SET_ANG_VEL; `a` base speed,
 /// `b` slip), 2 ImposedAngVel (`a` wheel speed in rad/s, `b` force rate in
 /// N/s), with the filter windows, the ramping intervals (s) and its
-/// `compiled_quirks`. False, with the previous replay kept, for a node that
+/// `compiled_quirks`. `chassis_fixed` is `SetChassisFixed`. False, with the previous replay kept, for a node that
 /// is missing or initialized, a malformed trace or setting, or a failed
 /// initialization.
 #[no_mangle]
@@ -256,46 +303,14 @@ pub extern "C" fn cosim_wheeled_replay_open(
     delay: f64,
     ramp: f64,
     rig_quirks: bool,
+    chassis_fixed: bool,
 ) -> bool {
-    let Some(trace) = INPUT.with_borrow(|bytes| {
-        if bytes.len() > MAX_TRACE_BYTES {
-            return None;
-        }
-        Trace::parse(std::str::from_utf8(bytes).ok()?)
-    }) else {
+    let Some(trace) = input_trace() else {
         return false;
     };
-    let kind = match rig {
-        0 => None,
-        1 => Some(DbpRigKind::ImposedSlip {
-            actuation: match actuation {
-                0 => ImposedSlipActuation::SetLinVel,
-                1 => ImposedSlipActuation::SetAngVel,
-                _ => return false,
-            },
-            base_vel: a,
-            slip: b,
-        }),
-        2 => Some(DbpRigKind::ImposedAngVel {
-            ang_vel: a,
-            force_rate: b,
-        }),
-        _ => return false,
-    };
-    let dbp = match kind {
-        None => None,
-        Some(kind) => {
-            let Some(mut rig) = DbpRig::new(kind) else {
-                return false;
-            };
-            if !rig.set_ramping_intervals(delay, ramp) {
-                return false;
-            }
-            rig.dbp_filter_window = dbp_window;
-            rig.slip_filter_window = slip_window;
-            rig.compiled_quirks = rig_quirks;
-            Some(rig)
-        }
+    let settings = [a, b, dbp_window, slip_window, delay, ramp];
+    let Some(dbp) = drawbar_rig(rig, actuation, settings, rig_quirks) else {
+        return false;
     };
     let Some(node) = NODE.with_borrow(|n| n.as_ref().filter(|n| n.vehicle().is_none()).cloned())
     else {
@@ -305,6 +320,7 @@ pub extern "C" fn cosim_wheeled_replay_open(
         return false;
     };
     mbs.dbp = dbp;
+    mbs.chassis_fixed = chassis_fixed;
     let want = trace.ranks.into_iter().next().unwrap_or_default();
     let Some(mut replay) = OpenLoopReplay::new(mbs, want, send_every) else {
         return false;
@@ -316,7 +332,7 @@ pub extern "C" fn cosim_wheeled_replay_open(
     true
 }
 
-fn status(r: Result<(), CosimError>) -> i32 {
+pub(super) fn status(r: Result<(), CosimError>) -> i32 {
     match r {
         Ok(()) => 0,
         Err(CosimError::Mismatch { .. }) => -1,
