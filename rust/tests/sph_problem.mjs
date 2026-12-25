@@ -3,7 +3,7 @@
 // points, removed particles and boundary conditions exact, positions and boxes within 1e-12 max(1, |reference|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildSphProblem } from "../web/chrono.mjs";
+import { buildSphProblem, createSph } from "../web/chrono.mjs";
 import { replay, rows as parse } from "./common/sph_replay.mjs";
 
 const module = await WebAssembly.compile(await readFile(
@@ -17,7 +17,7 @@ WebAssembly.instantiate = async (...args) => {
 };
 const { close, largest } = replay(1e-12);
 const cases = new Map();
-const at = id => cases.get(id) ?? cases.set(id, { ops: [], shapes: [], bce: [], sph: [], bnd: [] }).get(id);
+const at = id => cases.get(id) ?? cases.set(id, { ops: [], shapes: [], bce: [], sph: [], bnd: [], snap: [] }).get(id);
 for (const r of parse(await readFile(new URL("sph-problem.csv", import.meta.url), "utf8"))) {
     const c = at(r[1]), v = r.slice(2);
     switch (r[0]) {
@@ -30,6 +30,7 @@ for (const r of parse(await readFile(new URL("sph-problem.csv", import.meta.url)
         case 7: c.summary = v; break;
         case 8: c.sph.push(v); break;
         case 9: c.bnd.push(v); break;
+        case 10: c.snap.push(v); break;
     }
 }
 const BC = ["none", "periodic", "inletOutlet"];
@@ -69,6 +70,18 @@ for (const [id, c] of cases) {
     checked++;
 }
 assert.equal(checked, 16);
+
+// Snap2Grid on both grids.
+const { snapToGrid } = await createSph(module);
+let snapped = 0;
+for (const c of cases.values()) for (const r of c.snap) {
+    const grid = { grid: c.head[0] === 0 ? "cartesian" : "cylindrical", spacing: c.head[1] };
+    assert.deepEqual(snapToGrid(r.slice(0, 3), grid), r.slice(3, 6));
+    snapped++;
+}
+assert.equal(snapped, 80);
+assert.throws(() => snapToGrid([0, NaN, 0], { spacing: 0.1 }));
+assert.throws(() => snapToGrid([0, 0, 0], { spacing: 0 }));
 
 // Rejections: an invalid length, a wrong grid, a bad side code, a bad boundary name and a one-pixel image.
 const bad = [

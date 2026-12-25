@@ -4,7 +4,8 @@
 # the REAL upstream code on the host, unchanged, with the 64-bit Real (CHRONO_SPH_USE_DOUBLE):
 #   SphForceWCSPH.cu (cut out with sed): ShiftingAccumulateNeighborContrib, Calc_Shifting_D (one instantiation per
 #                              shifting method) and calcRho_kernel
-#   SphGeneral.cuh (included): W3h, GradW3h, Distance, Eos
+#   SphFluidDynamics.cu (cut out with sed): collideCellDensityReInit and ReCalcDensityD_F1
+#   SphGeneral.cuh (included): W3h, GradW3h, Distance, Eos, calcGridPos, calcGridHash
 # Each kernel runs once per marker with blockIdx set by the loop.
 # Rows (first field is the tag):
 #  60 cfg, method(1 PPST,2 XSPH,3 PPST_XSPH,4 DIFFUSION,5 DIFFUSION_XSPH), kernel, h, h_mult, d0, mass, eps, xsph eps,
@@ -13,6 +14,8 @@
 #     The neighbor list of marker i is i, then every other marker j with |Distance(x_i, x_j)|^2 < (h_mult h)^2 in index order.
 #  62 cfg, i, shifting velocity(3)                   Calc_Shifting_D (0 for markers that are not fluid)
 #  63 cfg, i, density with density_reinit 0, density with density_reinit 1     calcRho_kernel on a copy of the state
+#  64 cfg, i, density of ReCalcDensityD_F1, the denominator of collideCellDensityReInit that the kernel drops: the cases
+#     without a periodic axis, on a grid of cells of 0.05 m (a periodic axis would need three cells)
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -24,6 +27,10 @@ sed -n '/^__device__ void ShiftingAccumulateNeighborContrib(/,/^}/p' "$sph/SphFo
 echo 'template <ShiftingMethod SHIFT>'
 sed -n '/^__global__ void Calc_Shifting_D(/,/^}/p' "$sph/SphForceWCSPH.cu"
 sed -n '/^__global__ void calcRho_kernel(/,/^}/p' "$sph/SphForceWCSPH.cu"
+echo 'struct { size_t numAllMarkers; } countersD;'
+sed -n '/^__device__ void collideCellDensityReInit(/,/^}/p' "$sph/SphFluidDynamics.cu"
+echo '__global__ void'
+sed -n '/^ReCalcDensityD_F1(/,/^}/p' "$sph/SphFluidDynamics.cu"
 echo '}}}'
 sph_host_epilogue
 cat <<'CPP'
@@ -151,6 +158,36 @@ int main(int, char** argv) {
             calcRho_kernel(posRad.data(), rho1.data(), old1.data(), start.data(), list.data(), uint(n), 1);
         }
         for (int i = 0; i < n; ++i) row(63, {double(id), double(i), rho0[i].x, rho1[i].x});
+        if (c.px == 0) {
+            paramsD.gridSize = int3{60, 60, 60};
+            std::vector<std::vector<int>> cells(60 * 60 * 60);
+            for (int i = 0; i < n; ++i) cells[calcGridHash(calcGridPos(pos[i]))].push_back(i);
+            std::vector<uint> cellStart(cells.size(), 0xffffffff), cellEnd(cells.size(), 0), order;
+            for (size_t k = 0; k < cells.size(); ++k) {
+                if (cells[k].empty()) continue;
+                cellStart[k] = uint(order.size());
+                for (int i : cells[k]) order.push_back(uint(i));
+                cellEnd[k] = uint(order.size());
+            }
+            std::vector<Real4> sp(n), sr(n), dummy(n);
+            std::vector<Real3> sv(n);
+            for (int k = 0; k < n; ++k) { sp[k] = posRad[order[k]]; sr[k] = rpm[order[k]]; sv[k] = vel[order[k]]; }
+            countersD.numAllMarkers = n;
+            std::vector<double> sum(n), volume(n);
+            for (int k = 0; k < n; ++k) {
+                blockIdx.x = k;
+                ReCalcDensityD_F1(dummy.data(), sp.data(), sv.data(), sr.data(), order.data(), cellStart.data(), cellEnd.data());
+                Real a = 0, b = 0;
+                const int3 g = calcGridPos(mR3(sp[k]));
+                for (int z = -1; z <= 1; z++)
+                    for (int y = -1; y <= 1; y++)
+                        for (int x = -1; x <= 1; x++)
+                            collideCellDensityReInit(a, b, int3{g.x + x, g.y + y, g.z + z}, k, mR3(sp[k]), sp.data(), sv.data(), sr.data(), cellStart.data(), cellEnd.data());
+                sum[order[k]] = dummy[k].x;
+                volume[order[k]] = b;
+            }
+            for (int i = 0; i < n; ++i) row(64, {double(id), double(i), sum[i], volume[i]});
+        }
         ++id;
     }
     return 0;

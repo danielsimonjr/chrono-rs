@@ -1,93 +1,88 @@
-//! Compare periodic.mjs with native adaptive midpoint SPH. Use a moving
-//! particle line to follow a pressure pulse across the periodic X boundary.
+//! Compare periodic.mjs with the native SPH step: a flow between two fixed walls, driven by a body
+//! force along the periodic axis X.
 use chrono_rs::{
-    fluid::Fluid,
+    geometry::Aabb,
     math::Vec3,
-    sph::{Eos, Kernel},
+    mbs_yaml::sph::SphDescription,
+    sph::{
+        crm::Viscosity,
+        problem::{box_side, BcType, Grid, ParticleProperties, Problem},
+        run::{Config, Integrator, System},
+        Eos, Kernel,
+    },
 };
 use std::{env, fs};
 
-const COUNT: usize = 20;
-const SPACING: f64 = 0.06;
-const LENGTH: f64 = COUNT as f64 * SPACING;
-const MASS: f64 = 0.25;
+const SPACING: f64 = 0.04;
+const HALF: f64 = 0.18;
 
-fn train(alpha: f64) -> Fluid {
-    let mut fluid = Fluid::new(0.05, MASS, 1000., 20., 0., Vec3::ZERO).unwrap();
-    fluid.configure(Kernel::CubicSpline, Eos::Tait, 0.).unwrap();
-    assert!(fluid.set_artificial_viscosity(Some(alpha)));
-    assert!(fluid.set_periodic_domain(
-        Vec3::new(0., -0.5, -0.5),
-        Vec3::new(LENGTH, 0.5, 0.5),
-        [true, false, false],
-    ));
-    for i in 0..COUNT {
-        // Match the density and velocity increments of a weak acoustic pulse.
-        let dv = match COUNT - i {
-            2 => 0.2,
-            1 | 3 => 0.1,
-            _ => 0.,
-        };
-        let x = (i as f64 + 0.5) * SPACING;
-        fluid
-            .add_particle(x * Vec3::X, (1. + dv) * Vec3::X, 1000. * (1. + dv / 20.))
-            .unwrap();
-    }
-    fluid
-}
-
-fn advance(fluid: &mut Fluid, target: f64) -> f64 {
-    let mut last = 0.;
-    while target - fluid.time() > 1e-15 {
-        let remaining = target - fluid.time();
-        let limit = fluid.time_step_limits().unwrap().recommended;
-        last = fluid.step_adaptive(remaining, true).unwrap();
-        assert_eq!(last, limit.min(remaining));
-    }
-    last
-}
-
-fn density_range(fluid: &Fluid) -> f64 {
-    let mut momentum = Vec3::ZERO;
-    let mut low = f64::INFINITY;
-    let mut high = 0_f64;
-    for p in fluid.particles() {
-        assert!((0.0..LENGTH).contains(&p.position.x));
-        momentum += MASS * p.velocity;
-        low = low.min(p.density);
-        high = high.max(p.density);
-    }
-    assert!((momentum - MASS * (COUNT as f64 + 0.4) * Vec3::X).norm() < 1e-10);
-    high - low
+fn channel() -> System {
+    let props = ParticleProperties {
+        density: 1000.,
+        viscosity: 50.,
+        sound_speed: 10.,
+        gravity: Vec3::ZERO,
+        zero_height: Some(0.),
+        velocity: None,
+        mcc_spacing: None,
+        base_pressure: 0.,
+    };
+    let mut d = SphDescription::default();
+    d.sph.initial_spacing = SPACING;
+    let config = Config {
+        kernel: Kernel::CubicSpline,
+        d0: SPACING,
+        h: SPACING,
+        eos: Eos::Tait,
+        base_pressure: 0.,
+        viscosity: Viscosity::Laminar,
+        use_delta_sph: false,
+        eps_min_dis: 0.01,
+        gravity: Vec3::ZERO,
+        body_force: Vec3::new(2., 0., 0.),
+        free_surface_threshold: 2.4,
+        shifting: None,
+        integrator: Integrator::Rk2,
+        ..Config::from_description(&d, &props).unwrap()
+    };
+    let mut p = Problem::new(Grid::Cartesian, SPACING, 3).unwrap();
+    p.construct_box(
+        Vec3::new(0.32, 0.32, 0.2),
+        Vec3::ZERO,
+        box_side::Z_NEG | box_side::Z_POS,
+    )
+    .unwrap();
+    let domain = Aabb {
+        min: Vec3::new(-HALF, -HALF, -0.32),
+        max: Vec3::new(HALF, HALF, 0.52),
+    };
+    assert!(p.set_computational_domain(domain, [BcType::Periodic, BcType::Periodic, BcType::None]));
+    System::from_problem(&mut p, config, &props, &[]).unwrap().0
 }
 
 fn main() {
     let path = env::args_os().nth(1).expect("expected periodic.csv");
     let csv = fs::read_to_string(path).unwrap();
     let mut rows = csv.lines().skip(1);
-    let mut fluid = train(0.1);
-    let mut control = train(0.);
+    let mut run = channel();
     let mut worst = 0_f64;
-    for i in 0..=40 {
-        let target = i as f64 * 0.002;
-        let dt = advance(&mut fluid, target);
-        advance(&mut control, target);
-        let limits = fluid.time_step_limits().unwrap();
-        let probe = fluid.particle(COUNT - 1).unwrap();
-        let dx = probe.position.x - (COUNT as f64 - 0.5) * SPACING;
-        let travel = dx - LENGTH * (dx / LENGTH).round();
+    for row in 0..=20 {
+        let (state, n) = (run.state(), run.num_fluid());
+        let mean = |keep: &dyn Fn(f64) -> bool| {
+            let layer = (0..n).filter(|&i| keep(state.position[i].z));
+            let (sum, count) = layer.fold((0., 0), |(s, c), i| (s + state.velocity[i].x, c + 1));
+            sum / f64::from(count)
+        };
+        let layer = |at: f64| mean(&move |z| (z - at).abs() < SPACING / 2.);
+        let probe = state.position[..n].iter().map(|p| p.x);
+        let change = state.rho_pres_mu[..n].iter().map(|r| (r[0] - 1000.).abs());
         let native = [
-            fluid.time(),
-            dt,
-            limits.courant,
-            limits.acceleration,
-            limits.recommended,
-            travel,
-            probe.velocity.x,
-            probe.density,
-            fluid.particle(0).unwrap().density,
-            density_range(&fluid),
-            density_range(&control),
+            run.time(),
+            mean(&|_| true),
+            layer(0.08),
+            layer(0.),
+            probe.fold(f64::INFINITY, f64::min),
+            change.fold(0., f64::max),
         ];
         let mut fields = rows.next().expect("missing periodic sample").split(',');
         for (j, value) in native.into_iter().enumerate() {
@@ -95,12 +90,17 @@ fn main() {
             let error = (value - measured).abs();
             assert!(
                 error < 1e-8,
-                "sample {i}, column {j}, {value} vs {measured}"
+                "sample {row}, column {j}, {value} vs {measured}"
             );
             worst = worst.max(error);
         }
         assert!(fields.next().is_none());
+        if row < 20 {
+            for _ in 0..10 {
+                run.step(1e-3).unwrap();
+            }
+        }
     }
     assert!(rows.next().is_none());
-    println!("41 periodic SPH samples, maximum absolute difference {worst:e}");
+    println!("21 periodic SPH samples, maximum absolute difference {worst:e}");
 }

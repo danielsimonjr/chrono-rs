@@ -36,12 +36,6 @@ struct Search {
 }
 
 impl NeighborGrid {
-    /// Reuse the most recent successful search for additional passes over
-    /// the same positions. Only valid until the next search starts.
-    pub(crate) fn current_pairs(&self) -> &[(usize, usize)] {
-        &self.pairs
-    }
-
     /// Rebuild and return lexicographically sorted `(i, j)` with `i < j` and
     /// distance strictly less than the full kernel support radius. Coincident
     /// particles are neighbors. Add self-density terms separately.

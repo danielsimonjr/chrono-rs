@@ -33,23 +33,37 @@
 //! take the Holmes boundary: a held sphere and a moving wheel in the fluid, a granular block and a
 //! moving wheel in it.
 //!
+//! Cases 24 to 27 (sph-fea-run.csv) hold two cables and two shells whose nodes move with constant
+//! accelerations: the RK2 step with averaged node directions, a held sphere and a plate of
+//! `AddBCEBoundary`; the implicit step with given directions, the STAR pattern without its center
+//! and the OUTWARD shells; the active boxes of one cable and one shell; and a Cam-Clay block with
+//! the default box. The problem places the surfaces (`Problem::add_fea_surface`), so its embedded
+//! check removes the particles.
+//!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
 //! order over the same sorted neighbor lists, so a step agrees to rounding: the still granular
 //! block and the wheel agree bit for bit natively and the held sphere to 8.7e-18; the libm
-//! functions of Wasm leave up to 7e-13 in the other cases, and case 16 reaches 7.3e-13 natively too.
+//! functions of Wasm leave up to 2.0e-12 in the other cases (case 28), and case 16 reaches 7.3e-13
+//! natively too. The pressures of the fluid with FEA meshes have a wider bound in sph_run.mjs.
 //! Counts are exact. Every row is checked: the case rows, the body shapes and the prescribed
 //! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
 use chrono_rs::{
+    bce::{CablePattern, CableSegment, ShellPattern, ShellTriangle},
+    fsi::FsiMeshState,
     geometry::Aabb,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
+    mbs_yaml::fsi::NodeDirections,
     sph::{
         boundary::{Method as Boundary, Problem as Physics},
         crm::{Rheology, Viscosity},
         dynamics,
-        problem::{box_side, BcType, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
+        problem::{
+            box_side, BcType, FeaSurface, Grid, ParticleProperties, Problem, Shape, ALL_SIDES,
+        },
         run::{BodyState, Config, Error, Granular, Implicit, Integrator, ProblemBody, System},
         shifting::Method,
+        types::MarkerGroup,
         Eos, Kernel,
     },
     terrain::crm::CrmTerrain,
@@ -156,7 +170,11 @@ fn config(r: &[f64]) -> Config {
                 abs_tol: if r[1] == 10. { 1e-5 } else { 0. },
                 max_iter: if r[1] == 11. { 2 } else { 1000 },
                 density_projection: r[1] == 19.,
-                shifting_beta: if r[1] == 19. { 0.5 } else { 1. },
+                shifting_beta: match r[1] as u32 {
+                    19 => 0.5,
+                    25 => 0.,
+                    _ => 1.,
+                },
                 ..Implicit::default()
             })
         } else if r[4] == 2. {
@@ -180,11 +198,14 @@ fn config(r: &[f64]) -> Config {
         // Cases 0, 3 and 4 record the variable time step after each step; case 18 takes it.
         variable_time_step: [0., 3., 4., 18.].contains(&r[1]),
         // Cases 20 to 23 take the Holmes boundary.
-        boundary_method: if r[1] >= 20. {
+        boundary_method: if (20. ..24.).contains(&r[1]) {
             Boundary::Holmes
         } else {
             Boundary::Adami
         },
+        // Case 28 takes the consistent gradient and Laplacian.
+        consistent_gradient: r[1] == 28.,
+        consistent_laplacian: r[1] == 28.,
     }
 }
 
@@ -260,11 +281,22 @@ fn build(
     shape: Option<&Vec<f64>>,
     first: Option<&Vec<f64>>,
     terrain: Option<&CrmTerrain>,
+    surfaces: &[FeaSurface],
 ) -> (System, usize) {
     if r[1] == 18. {
         return (yaml_tank(r), r[10] as usize);
     }
-    let c = config(r);
+    build_with(r, shape, first, terrain, surfaces, config(r))
+}
+
+fn build_with(
+    r: &[f64],
+    shape: Option<&Vec<f64>>,
+    first: Option<&Vec<f64>>,
+    terrain: Option<&CrmTerrain>,
+    surfaces: &[FeaSurface],
+    c: Config,
+) -> (System, usize) {
     let (d0, layers) = (r[5], r[7] as usize);
     let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
     // Case 14 is a block without walls, cases 15 and 16 a tank with a floor only; they take the
@@ -286,6 +318,9 @@ fn build(
             domain,
             [periodic(true), periodic(true), periodic(r[1] == 14.)]
         ));
+    }
+    for s in surfaces {
+        p.add_fea_surface(s.clone(), true);
     }
     let props = ParticleProperties {
         density: c.rho0,
@@ -355,6 +390,197 @@ fn state(sys: &System, a: &chrono_rs::sph::run::Arrays, i: usize, v: &[f64], wha
     }
 }
 
+/// The FEA meshes of a case: rows 21 to 28 of sph-run.sh.
+struct Meshes<'a> {
+    /// Rows 21 of the 1-D and of the 2-D meshes.
+    heads: [Vec<&'a Vec<f64>>; 2],
+    surfaces: Vec<FeaSurface>,
+    /// Rows 24 of the first step.
+    first: [Vec<&'a Vec<f64>>; 2],
+    dt: f64,
+}
+
+impl<'a> Meshes<'a> {
+    fn new(mine: &[&'a Vec<f64>], dt: f64) -> Self {
+        let of = |tag: f64, k: usize, d: usize| {
+            let row = move |r: &&&'a Vec<f64>| r[0] == tag && r[k] == (d + 1) as f64;
+            mine.iter().filter(row).copied().collect::<Vec<_>>()
+        };
+        let heads = [0, 1].map(|d| of(21., 2, d));
+        let first = [0, 1].map(|d| {
+            let mut v = of(24., 3, d);
+            v.retain(|r| r[2] == 0.);
+            v
+        });
+        let mut surfaces = Vec::new();
+        for d in 0..2 {
+            let mut at = 0;
+            for h in &heads[d] {
+                let n = h[4] as usize;
+                let nodes = first[d][at..at + n].iter().map(|r| vec3(&r[5..8]));
+                let nodes = nodes.collect();
+                at += n;
+                let mut elements = of(22., 2, d);
+                elements.retain(|e| e[3] == h[3]);
+                assert_eq!(elements.len(), h[5] as usize);
+                surfaces.push(if d == 0 {
+                    FeaSurface::Cable {
+                        nodes,
+                        segments: (elements.iter())
+                            .map(|e| CableSegment {
+                                nodes: [e[5] as usize, e[6] as usize],
+                                owns: [e[7] != 0., e[8] != 0.],
+                            })
+                            .collect(),
+                        pattern: [CablePattern::Full, CablePattern::Star][h[7] as usize],
+                        average: h[9] == 1.,
+                        remove_center: h[8] != 0.,
+                    }
+                } else {
+                    FeaSurface::Shell {
+                        nodes,
+                        triangles: (elements.iter())
+                            .map(|e| ShellTriangle {
+                                nodes: [5, 6, 7].map(|i| e[i] as usize),
+                                owns_node: [8, 9, 10].map(|i| e[i] != 0.),
+                                owns_edge: [11, 12, 13].map(|i| e[i] != 0.),
+                            })
+                            .collect(),
+                        pattern: [ShellPattern::Centered, ShellPattern::Outward][h[7] as usize],
+                        remove_center: h[8] != 0.,
+                    }
+                });
+            }
+        }
+        Self {
+            heads,
+            surfaces,
+            first,
+            dt,
+        }
+    }
+
+    /// The node states at step `step`: constant accelerations from rows 24 of the first step.
+    fn states(&self, step: usize) -> [Vec<FsiMeshState>; 2] {
+        let t = step as f64 * self.dt;
+        [0, 1].map(|d| {
+            let mut nodes = self.first[d].iter();
+            let state = |h: &&Vec<f64>| {
+                let mut s = FsiMeshState {
+                    has_node_directions: h[9] == 2.,
+                    ..Default::default()
+                };
+                for r in nodes.by_ref().take(h[4] as usize) {
+                    let (p, v, a) = (vec3(&r[5..8]), vec3(&r[8..11]), vec3(&r[11..14]));
+                    s.pos.push(p + v * t + a * (0.5 * t * t));
+                    s.vel.push(v + a * t);
+                    s.acc.push(a);
+                    s.dir.push(vec3(&r[14..17]));
+                }
+                s
+            };
+            self.heads[d].iter().map(state).collect()
+        })
+    }
+
+    fn load(&self, sys: &mut System, step: usize) {
+        let [one, two] = self.states(step);
+        assert!(sys.set_mesh_states(&one, &two));
+    }
+
+    /// The boundary plate, the node directions and the active boxes, then rows 21 to 23, 27 and 28
+    /// and the closed form of rows 24. Returns the number of rows.
+    fn start(&self, sys: &mut System, mine: &[&Vec<f64>], case: f64) -> usize {
+        let at = |tag: f64| mine.iter().filter(move |r| r[0] == tag);
+        let mut checked = at(21.).count() + at(22.).count();
+        if let Some(f) = at(28.).next() {
+            let frame = Frame {
+                position: vec3(&f[2..5]),
+                rotation: Quat::new(f[5], f[6], f[7], f[8]),
+            };
+            let points: Vec<Vec3> = at(27.).map(|r| vec3(&r[2..5])).collect();
+            let walls = sys.num_wall();
+            assert!(sys.add_boundary(&points, frame));
+            assert_eq!(sys.num_wall(), walls + points.len());
+            for (i, r) in at(27.).enumerate() {
+                let p = sys.state().position[sys.num_fluid() + walls + i];
+                close3(p, &r[5..8], &format!("case {case} boundary point {i}"));
+            }
+            checked += 1 + points.len();
+        }
+        assert_eq!(
+            [sys.num_meshes_1d(), sys.num_meshes_2d()],
+            [0, 1].map(|d| self.heads[d].len())
+        );
+        self.load(sys, 0);
+        let mode = self.heads[0].first().map_or(0., |h| h[9]);
+        let mode = [
+            NodeDirections::None,
+            NodeDirections::Average,
+            NodeDirections::Exact,
+        ][mode as usize];
+        assert!(sys.use_node_directions(mode));
+        assert_eq!(sys.node_directions(), mode);
+        for (i, h) in self.heads[0].iter().enumerate() {
+            assert!(
+                h[10] == 0. || sys.set_active_domain_mesh_1d(i, vec3(&h[11..]), vec3(&h[14..]))
+            );
+        }
+        for (i, h) in self.heads[1].iter().enumerate() {
+            assert!(
+                h[10] == 0. || sys.set_active_domain_mesh_2d(i, vec3(&h[11..]), vec3(&h[14..]))
+            );
+        }
+        if case == 27. {
+            assert!(sys.set_active_domain(Vec3::splat(0.1)));
+        }
+        // Rows 23: the markers of the port, their elements counted over the meshes of a dimension.
+        let c = sys.config();
+        let mut element = [0, 0];
+        let mut markers = [Vec::new(), Vec::new()];
+        for s in &self.surfaces {
+            let (d, n) = match s {
+                FeaSurface::Cable { segments, .. } => (0, segments.len()),
+                FeaSurface::Shell { triangles, .. } => (1, triangles.len()),
+            };
+            let made = s.markers(c.d0, 3).unwrap();
+            markers[d].extend(made.iter().map(|m| (m.element + element[d], m.coords)));
+            element[d] += n;
+        }
+        let first = sys.state().position.len() - markers[0].len() - markers[1].len();
+        let starts = [first, first + markers[0].len()];
+        for r in at(23.) {
+            let (d, i) = (r[2] as usize - 1, r[3] as usize);
+            let what = format!("case {case} mesh marker {i} of dimension {}", d + 1);
+            let (e, coords) = markers[d][i];
+            assert_eq!(e, r[4] as usize, "{what}");
+            close3(coords, &r[5..8], &what);
+            let k = starts[d] + i;
+            close3(sys.state().position[k], &r[8..11], &what);
+            assert_eq!(sys.state().rho_pres_mu[k][3], (d + 2) as f64, "{what}");
+            checked += 1;
+        }
+        assert_eq!(at(23.).count(), markers[0].len() + markers[1].len());
+        for r in at(24.) {
+            let what = format!("case {case} step {} node {}", r[2], r[4]);
+            let states = &self.states(r[2] as usize)[r[3] as usize - 1];
+            let node = |v: fn(&FsiMeshState) -> &Vec<Vec3>| {
+                states
+                    .iter()
+                    .flat_map(v)
+                    .nth(r[4] as usize)
+                    .copied()
+                    .unwrap()
+            };
+            close3(node(|s| &s.pos), &r[5..8], &what);
+            close3(node(|s| &s.vel), &r[8..11], &what);
+            close3(node(|s| &s.acc), &r[11..14], &what);
+            checked += 1;
+        }
+        checked
+    }
+}
+
 fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     let mine: Vec<&Vec<f64>> = all.iter().filter(|r| r[1] == case).collect();
     let head = mine.iter().find(|r| r[0] == 1.).unwrap();
@@ -363,7 +589,9 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     // The case with patch moves (rows 17) runs on the moving patch.
     let moves: Vec<&Vec<f64>> = mine.iter().filter(|r| r[0] == 17.).copied().collect();
     let mut terrain = (!moves.is_empty()).then(|| patch(head, &config(head)));
-    let (mut sys, steps) = build(head, shape, motion.first().copied(), terrain.as_ref());
+    let meshes = Meshes::new(&mine, head[9]);
+    let first = motion.first().copied();
+    let (mut sys, steps) = build(head, shape, first, terrain.as_ref(), &meshes.surfaces);
     let crm = sys.config().problem == Physics::Crm;
     // Row 18 of an implicit case: its solver settings, the compiled self term of the shifting and
     // num_neighbors of Initialize.
@@ -389,10 +617,17 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
         sys.set_compiled_quirks(r[6] == 1.);
         checked += 1;
     }
+    let with_meshes = !meshes.surfaces.is_empty();
+    if with_meshes {
+        checked += meshes.start(&mut sys, &mine, case);
+    }
     let (nf, nw) = (sys.num_fluid(), sys.num_wall());
     assert_eq!(nf, head[11] as usize, "fluid count");
     assert_eq!(nw, head[12] as usize, "wall count");
-    assert_eq!(sys.state().position.len() - nf - nw, head[13] as usize);
+    let on_meshes = mine.iter().filter(|r| r[0] == 23.).count();
+    let solids = sys.state().position.len() - nf - nw;
+    assert_eq!(solids - on_meshes, head[13] as usize);
+    assert_eq!(sys.counts().meshes, on_meshes);
     close(sys.marker_mass(), head[14], "marker mass");
     let c = sys.config();
     close3(c.domain_min, &head[26..29], "domain");
@@ -469,6 +704,9 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             if let Some(b) = b {
                 assert!(sys.set_body_state(0, body_state(&b[3..])));
             }
+        }
+        if with_meshes && step > 0 {
+            meshes.load(&mut sys, step);
         }
         if let Some(t) = terrain.as_mut() {
             let moved = t.synchronize_system(&mut sys, b.unwrap()[3]);
@@ -570,7 +808,10 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             checked += 1;
         }
         // The Jacobi solves of an implicit step: the iteration counts exactly; the largest change
-        // of the last iteration, a difference of nearly equal iterates, to 1e-6 of itself.
+        // of the last iteration, a difference of nearly equal iterates, to 1e-6 of itself
+        // plus the rounding of the iterates (half an ulp of the largest speed of the step).
+        let speed = |v: &Vec3| v.x.abs().max(v.y.abs()).max(v.z.abs());
+        let speed = sys.state().velocity.iter().map(speed).fold(1., f64::max);
         for r in at(19.) {
             let (v, p) = rec.solves.unwrap();
             let what = format!("case {case} step {step} solves");
@@ -580,8 +821,18 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
                 "{what}"
             );
             for (x, e) in [(v.residual, r[4]), (p.residual, r[6])] {
-                assert!((x - e).abs() <= 1e-6 * e.abs(), "{what}: {x} against {e}");
+                let bound = 1e-6 * e.abs() + 0.5 * f64::EPSILON * speed;
+                assert!((x - e).abs() <= bound, "{what}: {x} against {e}");
             }
+            checked += 1;
+        }
+        // Rows 25: the forces on the nodes of the 1-D and of the 2-D meshes.
+        let (one, two) = sys.mesh_forces();
+        for r in at(25.) {
+            let forces = if r[3] == 1. { &one } else { &two };
+            let mut nodes = forces.iter().flat_map(|m| &m.force);
+            let what = format!("case {case} step {step} force on node {}", r[4]);
+            close3(*nodes.nth(r[4] as usize).unwrap(), &r[5..8], &what);
             checked += 1;
         }
         for r in mine.iter().filter(|r| r[0] == 14. && r[2] == step as f64) {
@@ -592,10 +843,50 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             checked += 1;
         }
     }
+    // Rows 26: the mesh markers after the exchange that follows the last step.
+    if with_meshes && steps <= max_steps {
+        meshes.load(&mut sys, steps);
+        for r in mine.iter().filter(|r| r[0] == 26.) {
+            let i = r[2] as usize;
+            let what = format!("case {case} last mesh marker {i}");
+            close3(sys.state().position[i], &r[3..6], &what);
+            close3(sys.state().velocity[i], &r[6..9], &what);
+            checked += 1;
+        }
+    }
     if steps <= max_steps {
         assert_eq!(checked, mine.len(), "case {case}: rows left unchecked");
     }
     checked
+}
+
+fn fea_case(case: f64) {
+    let all = replay::rows(include_str!("sph-fea-run.csv"));
+    let n = replay_case(&all, case, usize::MAX);
+    println!(
+        "case {case}: {n} rows, largest relative error {:e}",
+        largest()
+    );
+}
+
+#[test]
+fn fea_meshes_rk2_average_directions() {
+    fea_case(24.);
+}
+
+#[test]
+fn fea_meshes_implicit_exact_directions() {
+    fea_case(25.);
+}
+
+#[test]
+fn fea_meshes_own_active_boxes() {
+    fea_case(26.);
+}
+
+#[test]
+fn fea_meshes_default_active_box_cam_clay() {
+    fea_case(27.);
 }
 
 #[test]
@@ -656,6 +947,68 @@ fn sphere_tank_implicit() {
 fn sphere_tank_implicit_tolerance() {
     let n = replay_case(&rows(), 10., usize::MAX);
     println!("case 10: {n} rows, largest relative error {:e}", largest());
+}
+
+/// The solver choice of SphForceISPH (`LinearSolver` of ChFsiParamsSPH). The compiled step has a Jacobi iteration only
+/// and dereferences a missing solver for the others, so the reference is the converged pressure of the
+/// Jacobi iteration of case 9, which the replay compares with the C++. BiCGStab and GMRES reach the
+/// same pressure in fewer iterations; a solver type without an implementation, and a Krylov solve
+/// that does not converge, take the Jacobi iteration. The residual of a converged solve bounds the
+/// error by the condition number of the pressure matrix, a few hundred for this tank.
+#[test]
+fn every_linear_solver_reaches_the_converged_pressure() {
+    use chrono_rs::sph::types::SolverType;
+    let all = rows();
+    let of = |tag: f64| all.iter().find(|r| r[0] == tag && r[1] == 9.);
+    let head = of(1.).unwrap();
+    let run = |solver, rel_tol, max_iter| {
+        let mut c = config(head);
+        c.integrator = Integrator::Implicit(Implicit {
+            solver,
+            rel_tol,
+            max_iter,
+            ..Implicit::default()
+        });
+        let (mut sys, _) = build_with(head, of(16.), of(15.), None, &[], c);
+        let record = sys.step_recorded(head[9]).unwrap();
+        let error = record.density_error.unwrap();
+        (sys.state().clone(), record.solves.unwrap().1, error)
+    };
+    let (jacobi, solve, error) = run(SolverType::Jacobi, 0., 5000);
+    assert!(solve.residual < 1e-9, "{solve:?}");
+    // The kernel sums of the fluid leave the reference density near the surface.
+    let fluid: Vec<&[f64; 4]> = jacobi.rho_pres_mu.iter().filter(|r| r[3] == -1.).collect();
+    let mean = fluid.iter().map(|r| (r[0] - 1000.).abs()).sum::<f64>() / 1000. / fluid.len() as f64;
+    assert!(error > 0. && (error - mean).abs() < 1e-12);
+    let top = jacobi
+        .rho_pres_mu
+        .iter()
+        .map(|r| r[1].abs())
+        .fold(0., f64::max);
+    for solver in [SolverType::Bicgstab, SolverType::Gmres] {
+        let (state, krylov, _) = run(solver, 1e-13, 5000);
+        assert!(
+            krylov.iterations < solve.iterations,
+            "{solver:?} {krylov:?}"
+        );
+        for (a, e) in state.rho_pres_mu.iter().zip(&jacobi.rho_pres_mu) {
+            assert!(
+                (a[1] - e[1]).abs() < 1e-9 * top,
+                "{solver:?}: {} {}",
+                a[1],
+                e[1]
+            );
+        }
+        for (a, e) in state.velocity.iter().zip(&jacobi.velocity) {
+            assert!((*a - *e).dot(*a - *e).sqrt() < 1e-9, "{solver:?}");
+        }
+        // No tolerance to reach, or two iterations only: the Jacobi iteration takes over.
+        assert_eq!(run(solver, 0., 5000).0, jacobi);
+        assert_eq!(run(solver, 1e-13, 2), run(SolverType::Jacobi, 0., 2));
+    }
+    for solver in [SolverType::Cr, SolverType::Cg, SolverType::Sap] {
+        assert_eq!(run(solver, 1e-13, 5000).0, jacobi);
+    }
 }
 
 #[test]
@@ -734,7 +1087,7 @@ fn active_domains_put_particles_to_sleep_and_leave_them_out() {
     let head = all.iter().find(|r| r[0] == 1. && r[1] == 17.).unwrap();
     let shape = all.iter().find(|r| r[0] == 16. && r[1] == 17.);
     let first = all.iter().find(|r| r[0] == 15. && r[1] == 17.);
-    let (sys, _) = build(head, shape, first, None);
+    let (sys, _) = build(head, shape, first, None, &[]);
     let d = sys.active_domains().unwrap();
     let b = body_state(&first.unwrap()[3..]);
     let (h, env) = (head[6], 4. * head[6]);
@@ -767,7 +1120,7 @@ fn active_domain_rejections_leave_the_system_unchanged() {
     let head = all.iter().find(|r| r[0] == 1. && r[1] == 17.).unwrap();
     let shape = all.iter().find(|r| r[0] == 16. && r[1] == 17.);
     let first = all.iter().find(|r| r[0] == 15. && r[1] == 17.);
-    let (mut sys, _) = build(head, shape, first, None);
+    let (mut sys, _) = build(head, shape, first, None, &[]);
     let before = sys.clone();
     assert!(!sys.set_active_domain(Vec3::new(-0.1, 0.2, 0.2)));
     assert!(!sys.set_active_domain(Vec3::new(f64::NAN, 0.2, 0.2)));
@@ -847,7 +1200,7 @@ fn crm_terrain_advances_a_vehicle_with_a_moving_active_domain() {
     let shape = all.iter().find(|r| r[0] == 16. && r[1] == 6.);
     let first = all.iter().find(|r| r[0] == 15. && r[1] == 6.).unwrap();
     let mut t = patch(head, &config(head));
-    let (mut fluid, _) = build(head, shape, Some(first), Some(&t));
+    let (mut fluid, _) = build(head, shape, Some(first), Some(&t), &[]);
     let loc = Vec3::new(0.3, -0.2, 0.7);
     assert_eq!(
         (t.height(loc), t.point(loc), t.normal(loc)),
@@ -940,12 +1293,33 @@ fn holmes_boundary_of_the_fluid_and_the_granular_step() {
     }
     // SetBoundaryType holds before the first step only.
     let head = all.iter().find(|r| r[0] == 1. && r[1] == 22.).unwrap();
-    let (mut s, _) = build(head, None, None, None);
+    let (mut s, _) = build(head, None, None, None, &[]);
     assert!(s.set_boundary_method(Boundary::Adami));
     assert!(s.set_boundary_method(Boundary::Holmes));
     s.step(head[9]).unwrap();
     assert!(!s.set_boundary_method(Boundary::Adami));
     assert_eq!(s.config().boundary_method, Boundary::Holmes);
+}
+
+#[test]
+fn consistent_operators_of_the_fluid_step() {
+    let all = rows();
+    let n = replay_case(&all, 28., usize::MAX);
+    println!("case 28: {n} rows, largest relative error {:e}", largest());
+    // The operators change the rates of particles, and act with both flags set only.
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 28.).unwrap();
+    let body = |t: f64| all.iter().find(|r| r[0] == t && r[1] == 28.);
+    let after = |gradient: bool, laplacian: bool| {
+        let (mut s, _) = build(head, body(16.), body(15.), None, &[]);
+        assert!(s.set_consistent_discretization(gradient, laplacian));
+        s.step(head[9]).unwrap();
+        assert!(!s.set_consistent_discretization(false, false));
+        assert_eq!(s.config().consistent_gradient, gradient);
+        s.state().clone()
+    };
+    let plain = after(false, false);
+    assert!(plain == after(true, false) && plain == after(false, true));
+    assert!(plain != after(true, true));
 }
 
 #[test]
@@ -964,7 +1338,7 @@ fn the_coupled_fluid_follows_its_variable_time_step() {
     let all = rows();
     let head = all.iter().find(|r| r[0] == 1. && r[1] == 0.).unwrap();
     let shape = all.iter().find(|r| r[0] == 16. && r[1] == 0.);
-    let (mut fluid, _) = build(head, shape, None, None);
+    let (mut fluid, _) = build(head, shape, None, None, &[]);
     fluid.set_variable_time_step(true);
     assert_eq!(fluid.current_step_size(), None);
     let mut probe = fluid.clone();
@@ -998,6 +1372,245 @@ fn the_coupled_fluid_follows_its_variable_time_step() {
     );
 }
 
+/// The base of the mesh tests: the tank and the sphere of case 24 without meshes, and the meshes.
+fn mesh_scene(rows: &[Vec<f64>]) -> (System, Meshes<'_>, Vec3, f64) {
+    let mine: Vec<_> = rows.iter().filter(|r| r[1] == 24.).collect();
+    let head = mine.iter().find(|r| r[0] == 1.).unwrap();
+    let shape = mine.iter().find(|r| r[0] == 16.).copied();
+    let meshes = Meshes::new(&mine, head[9]);
+    let sys = build(head, shape, None, None, &[]).0;
+    (sys, meshes, vec3(&head[22..25]), head[9])
+}
+
+/// `FsiSystem::add_fea_mesh_1d` and `add_fea_mesh_2d` over the SPH fluid: the coupled step gives the
+/// markers and node forces of the fluid driven alone, also after the fluid was attached last.
+#[test]
+fn the_coupling_moves_the_fea_meshes_of_the_fluid() {
+    use chrono_rs::fea::contact::{surface::*, ContactNode, NodeKind};
+    use chrono_rs::fsi::{FsiSystem, NodeState};
+    use chrono_rs::physics::{Body, System as Mbs};
+    let rows = replay::rows(include_str!("sph-fea-run.csv"));
+    let (fluid, meshes, position, dt) = mesh_scene(&rows);
+    let (cable, shell) = (&meshes.surfaces[0], &meshes.surfaces[2]);
+    let (
+        FeaSurface::Cable {
+            nodes: a, segments, ..
+        },
+        FeaSurface::Shell {
+            nodes: b,
+            triangles,
+            ..
+        },
+    ) = (cable, shell)
+    else {
+        panic!("a cable and a shell");
+    };
+    let table: Vec<ContactNode> = (a.iter().chain(b))
+        .map(|&p| ContactNode::new(NodeKind::Xyz, p))
+        .collect();
+    let surface = |kind| {
+        let mut s = ContactSurface::new(kind, None, None);
+        for n in &table {
+            s.add_node(*n).unwrap();
+        }
+        s
+    };
+    let mut one = surface(SurfaceKind::SegmentSet);
+    for s in segments {
+        one.add_segment(s.nodes, s.owns, 0.).unwrap();
+    }
+    let mut two = surface(SurfaceKind::Mesh);
+    for t in triangles {
+        let nodes = t.nodes.map(|n| n + a.len());
+        two.add_face(nodes, [None; 3], t.owns_node, t.owns_edge, 0.)
+            .unwrap();
+    }
+    let [cables, shells] = meshes.states(0);
+    let (sa, sb) = (&cables[0], &shells[0]);
+    let nodes = |s: &FsiMeshState| {
+        let n = s.pos.iter().zip(&s.vel).zip(&s.acc);
+        let node = |((&pos, &vel), &acc)| NodeState { pos, vel, acc };
+        n.map(node).collect::<Vec<_>>()
+    };
+    let states = [nodes(sa), nodes(sb)].concat();
+    let mut mbs = Mbs::new(Vec3::new(0., 0., -9.8));
+    mbs.add_body(Body::new(1., position).unwrap());
+    let mut fsi = FsiSystem::new(fluid.clone(), &mut mbs, &[0], dt).unwrap();
+    fsi.use_node_directions(&mbs, NodeDirections::Average)
+        .unwrap();
+    assert_eq!(fsi.fluid().node_directions(), NodeDirections::Average);
+    assert_eq!(fsi.add_fea_mesh_1d(&mbs, &one), Ok(Some(0)));
+    assert_eq!(fsi.add_fea_mesh_2d(&mbs, &two), Ok(Some(0)));
+    assert!(fsi.set_nodes(&states));
+    fsi.initialize(&mbs).unwrap();
+    // The fluid alone.
+    let mut alone = fluid.clone();
+    alone.add_fea_surface(cable).unwrap();
+    alone.add_fea_surface(shell).unwrap();
+    assert!(alone.use_node_directions(NodeDirections::Average));
+    // A fluid attached after the meshes.
+    let mut late = fsi.clone();
+    assert!(late.attach_fluid_system(fluid, &mbs));
+    assert_eq!(late.fluid().counts(), alone.counts());
+    let mut mbs2 = mbs.clone();
+    fsi.step(&mut mbs, dt).unwrap();
+    late.step(&mut mbs2, dt).unwrap();
+    assert!(alone.set_mesh_states(&cables[..1], &shells[..1]));
+    alone.step(dt).unwrap();
+    let (f1, f2) = alone.mesh_forces();
+    assert!(f1[0]
+        .force
+        .iter()
+        .chain(&f2[0].force)
+        .all(|f| f.norm() > 1e-3));
+    for coupled in [&fsi, &late] {
+        assert_eq!(coupled.fluid().mesh_forces(), (f1.clone(), f2.clone()));
+        let n = alone.num_fluid();
+        assert_eq!(
+            coupled.fluid().state().velocity[..n],
+            alone.state().velocity[..n]
+        );
+    }
+    // A fluid that has stepped takes no more meshes and keeps its directions.
+    assert_eq!(
+        fsi.add_fea_mesh_1d(&mbs, &one),
+        Err(chrono_rs::fsi::Error::InvalidInput)
+    );
+    let mode = fsi.use_node_directions(&mbs, NodeDirections::None);
+    assert_eq!(mode, Err(chrono_rs::fsi::Error::InvalidInput));
+}
+
+/// Refused mesh input leaves the system unchanged, and the patterns of `SetBcePattern1D` and
+/// `SetBcePattern2D` are those of the marker generators.
+#[test]
+fn refused_mesh_input_leaves_the_system_unchanged() {
+    let rows = replay::rows(include_str!("sph-fea-run.csv"));
+    let (mut sys, meshes, _, dt) = mesh_scene(&rows);
+    for s in &meshes.surfaces {
+        sys.add_fea_surface(s).unwrap();
+    }
+    let before = sys.clone();
+    let [one, two] = meshes.states(0);
+    let mut zero = one.clone();
+    zero[0].pos = vec![Vec3::ZERO; 3];
+    let mut nan = two.clone();
+    nan[1].vel[0].x = f64::NAN;
+    let mut short = one.clone();
+    short[1].acc.pop();
+    assert!(!sys.set_mesh_states(&one[1..], &two));
+    assert!(!sys.set_mesh_states(&zero, &two));
+    assert!(!sys.set_mesh_states(&one, &nan));
+    assert!(!sys.set_mesh_states(&short, &two));
+    assert!(!sys.use_node_directions(NodeDirections::Exact));
+    assert!(!sys.set_active_domain_mesh_1d(2, Vec3::ZERO, Vec3::ZERO));
+    assert!(!sys.set_active_domain_mesh_2d(0, Vec3::ZERO, Vec3::splat(-1.)));
+    assert!(!sys.add_boundary(&[Vec3::splat(f64::NAN)], Frame::IDENTITY));
+    let mut bad = meshes.surfaces[0].clone();
+    if let FeaSurface::Cable { nodes, .. } = &mut bad {
+        nodes.pop();
+    }
+    assert_eq!(sys.add_fea_surface(&bad), None);
+    assert_eq!(sys, before);
+    // A box 1 m away from the nodes leaves the markers of the mesh out of the step.
+    assert!(sys.set_active_domain_mesh_1d(0, Vec3::splat(1.), Vec3::splat(1.)));
+    let state = sys.state().clone();
+    assert_eq!(sys.step(dt), Err(Error::InvalidInput));
+    assert_eq!(sys.state(), &state);
+    sys = before;
+    sys.step(dt).unwrap();
+    let stepped = sys.clone();
+    assert!(!sys.add_boundary(&[Vec3::ZERO], Frame::IDENTITY));
+    assert_eq!(sys.add_fea_surface(&meshes.surfaces[0]), None);
+    assert!(!sys.use_node_directions(NodeDirections::None));
+    assert_eq!(sys, stepped);
+}
+
+/// `ChFsiSystemSPH::AddRigidBody` with explicit markers in a frame: the body with the same markers in
+/// its own axes, whose steps are those of the compiled cases.
+#[test]
+fn a_body_with_explicit_markers_takes_their_frame() {
+    let rows = replay::rows(include_str!("sph-fea-run.csv"));
+    let (scene, _, position, dt) = mesh_scene(&rows);
+    let turned = |x: f64, y: f64, z: f64| Quat::new(1., x, y, z).normalized();
+    let state = BodyState {
+        position,
+        orientation: turned(0.2, -0.1, 0.4),
+        velocity: Vec3::new(0.1, 0.2, -0.3),
+        acceleration: Vec3::ZERO,
+        angular_velocity: Vec3::new(1., -2., 0.5),
+        angular_acceleration: Vec3::ZERO,
+    };
+    let frame = Frame::new(Vec3::new(0.02, -0.03, 0.01), turned(-0.3, 0.5, 0.1));
+    let points: Vec<Vec3> = (0..8)
+        .map(|i| Vec3::new(f64::from(i % 2), f64::from(i / 2 % 2), f64::from(i / 4)) * 0.02)
+        .collect();
+    let local: Vec<Vec3> = points.iter().map(|&p| frame.transform_point(p)).collect();
+    let (mut a, mut b) = (scene.clone(), scene.clone());
+    let id = a.add_body(&local, state).unwrap();
+    assert_eq!(b.add_rigid_body(&points, frame, state), Some(id));
+    assert_eq!(b.num_body_markers(id), Some(8));
+    let first = b.state().position.len() - 8;
+    for (i, &p) in points.iter().enumerate() {
+        let q = state
+            .orientation
+            .rotate(frame.rotation.rotate(p) + frame.position);
+        assert!((b.state().position[first + i] - (position + q)).norm() < 1e-15);
+    }
+    a.step(dt).unwrap();
+    b.step(dt).unwrap();
+    assert_eq!(a, b);
+    assert!(b.body_load(id).unwrap().0.norm() > 1e-3);
+    // Refused, unchanged: after a step, without markers, and a frame that is not finite.
+    assert_eq!(b.add_rigid_body(&points, frame, state), None);
+    assert_eq!(a, b);
+    let mut c = scene.clone();
+    let nan = Frame::new(Vec3::splat(f64::NAN), Quat::IDENTITY);
+    assert_eq!(c.add_rigid_body(&[], frame, state), None);
+    assert_eq!(c.add_rigid_body(&points, nan, state), None);
+    assert_eq!(c, scene);
+}
+
+/// `SetBcePattern1D` and `SetBcePattern2D` for the meshes of a coupling.
+#[test]
+fn a_coupled_mesh_takes_the_patterns_of_the_fluid() {
+    use chrono_rs::fea::contact::{surface::*, ContactNode, NodeKind};
+    use chrono_rs::fsi::{FsiMesh1D, FsiMesh2D};
+    let rows = replay::rows(include_str!("sph-fea-run.csv"));
+    let (fluid, _, _, _) = mesh_scene(&rows);
+    let surface = |kind| {
+        let mut s = ContactSurface::new(kind, None, None);
+        for p in [Vec3::ZERO, Vec3::X * 0.04, Vec3::Y * 0.04] {
+            s.add_node(ContactNode::new(NodeKind::Xyz, p)).unwrap();
+        }
+        s
+    };
+    let mut one = surface(SurfaceKind::SegmentSet);
+    one.add_segment([0, 1], [true; 2], 0.).unwrap();
+    let mut two = surface(SurfaceKind::Mesh);
+    two.add_face([0, 1, 2], [None; 3], [true; 3], [true; 3], 0.)
+        .unwrap();
+    let (one, two) = (FsiMesh1D::segments(&one), FsiMesh2D::triangles(&two));
+    let count = |cable, shell| {
+        let mut s = fluid.clone();
+        let (c, r) = cable;
+        s.set_bce_pattern_1d(c, r);
+        let (p, r) = shell;
+        s.set_bce_pattern_2d(p, r);
+        s.add_segments(&one).unwrap();
+        let first = s.counts().meshes;
+        s.add_triangles(&two).unwrap();
+        (first, s.counts().meshes - first)
+    };
+    // Two cross sections of 3 x 3 or 5 markers; three nodes in three layers, or two without the mid-surface.
+    let full = (CablePattern::Full, ShellPattern::Centered);
+    assert_eq!(count((full.0, false), (full.1, false)), (18, 9));
+    assert_eq!(count((CablePattern::Star, false), (full.1, true)), (10, 6));
+    assert_eq!(
+        count((CablePattern::Star, true), (ShellPattern::Outward, false)),
+        (8, 9)
+    );
+}
+
 #[test]
 fn granular_block_cam_clay_euler() {
     let n = replay_case(&rows(), 4., usize::MAX);
@@ -1018,7 +1631,7 @@ fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
     for quirks in [false, true] {
         let mut t = patch(head, &config(head));
         t.set_compiled_quirks(quirks);
-        let (mut sys, _) = build(head, None, None, Some(&t));
+        let (mut sys, _) = build(head, None, None, Some(&t), &[]);
         let (nf, mass, s) = (sys.num_fluid(), sys.marker_mass(), head[5]);
         // The grid points of the 0.2 x 0.1 x 0.08 m block at 0.01 m, without the wheel of the case.
         let points = [19, 20, 21].map(|k| (head[k] / s).round() as usize + 1);
@@ -1067,4 +1680,79 @@ fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
             assert_eq!(sys.num_fluid() as f64 * sys.marker_mass(), nf as f64 * mass);
         }
     }
+}
+
+/// GetFreeSurfaceFlags and FindParticlesInBox of case 17: the flags are the test of the kernel in the last
+/// force evaluation for the active particles, and zero for boundary markers and for the halo of the
+/// active box, whose neighborhood is cut. Both follow a particle that the relocator moves.
+#[test]
+fn free_surface_flags_skip_the_halo_and_follow_a_moved_particle() {
+    let all = rows();
+    let of = |tag: f64| all.iter().find(|r| r[0] == tag && r[1] == 17.);
+    let start = || build(of(1.).unwrap(), of(16.), of(15.), None, &[]).0;
+    let mut sys = start();
+    let none = |s: &System| s.free_surface_flags(MarkerGroup::All).iter().all(|f| !f);
+    assert!(none(&sys));
+    let dt = 1e-4;
+    sys.step(dt).unwrap();
+    let n = sys.num_fluid();
+    let flags = sys.free_surface_flags(MarkerGroup::All);
+    assert_eq!(flags.len(), sys.state().position.len());
+    assert!(!flags[n..].contains(&true));
+    assert_eq!(flags[..n], sys.free_surface_flags(MarkerGroup::Fluid));
+    // The top layer is flagged where no marker of the sphere completes the kernel support.
+    let top = (sys.state().position[..n].iter()).fold(f64::MIN, |t, p| t.max(p.z));
+    let d0 = sys.config().d0;
+    let place = |i: usize| sys.state().position[i];
+    assert!((0..n).any(|i| flags[i] && place(i).z > top - 0.5 * d0));
+    // So are particles in the gap between the grid and the markers of the sphere, and no others.
+    let center = Vec3::new(0., 0., 0.25);
+    let near = |p: Vec3| (p - center).norm() < 0.12 + 1.5 * d0;
+    assert!((0..n).any(|i| flags[i] && near(place(i))));
+    assert!((0..n).all(|i| !flags[i] || near(place(i)) || place(i).z > top - 0.5 * d0));
+    // The particles that sleep in the extended box have a cut neighborhood, but no flag.
+    for _ in 0..3 {
+        sys.step(dt).unwrap();
+    }
+    let domain = &sys.active_domains().unwrap()[0];
+    let inside = |p: Vec3| {
+        let (lo, hi) = (domain.active_min, domain.active_max);
+        p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z
+    };
+    let flags = sys.free_surface_flags(MarkerGroup::Fluid);
+    let asleep: Vec<usize> = (0..n)
+        .filter(|&i| !inside(sys.state().position[i]))
+        .collect();
+    assert!(!asleep.is_empty() && asleep.len() < n);
+    assert!(asleep.iter().all(|&i| !flags[i]));
+    // A particle of the group in a box; moving it brings it to the front with its flag.
+    let mut moved = start();
+    moved.step(dt).unwrap();
+    let flags = moved.free_surface_flags(MarkerGroup::Fluid);
+    let accelerations = moved.accelerations(MarkerGroup::Fluid);
+    let i = flags.iter().rposition(|f| *f).unwrap();
+    let at = moved.state().position[i];
+    let small = Frame::new(at, Quat::IDENTITY);
+    let find =
+        |s: &System, f| s.find_particles_in_box(MarkerGroup::Fluid, f, Vec3::splat(0.1 * d0));
+    assert_eq!(find(&moved, small), Some(vec![i]));
+    let half = Vec3::splat(0.05 * d0);
+    let goal = chrono_rs::geometry::IntAabb {
+        min: [40, 0, 0],
+        max: [40, 0, 0],
+    };
+    let mut compiled = moved.clone();
+    for (s, quirks) in [(&mut moved, false), (&mut compiled, true)] {
+        assert_eq!(
+            s.move_particles(at - half, at + half, goal, d0, quirks),
+            Some(1)
+        );
+        let there = Frame::new(Vec3::new(40. * d0, 0., 0.), Quat::IDENTITY);
+        assert_eq!(find(s, there), Some(vec![0]));
+    }
+    assert!(moved.free_surface_flags(MarkerGroup::Fluid)[0]);
+    assert_eq!(moved.accelerations(MarkerGroup::Fluid)[0], accelerations[i]);
+    // The C++ keeps the results of the last evaluation in the old order.
+    assert_eq!(compiled.free_surface_flags(MarkerGroup::Fluid), flags);
+    assert_eq!(compiled.accelerations(MarkerGroup::Fluid), accelerations);
 }
