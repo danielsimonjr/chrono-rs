@@ -21725,7 +21725,6 @@ export async function defaultContactMaterial(source, method) {
     return contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], geometryResult(wasm, count));
 }
 
-// ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
 // UpdateFlags of ChUpdateFlags.h: the constants and the operators on 8-bit sets, through Wasm. assignOr, assignAnd
 // and assignXor return the new left side, as |=, &= and ^= do.
 export async function updateFlags(source) {
@@ -21749,6 +21748,7 @@ export async function updateFlags(source) {
     };
 }
 
+// ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
 export async function createContactMaterial(source, method, data = {}) {
     const code = contactMethodCode(method);
     check(data && typeof data === "object" && !Array.isArray(data) &&
@@ -21784,6 +21784,28 @@ export async function combineContactMaterials(source, method, a = {}, b = {}, la
     writeVectors(wasm, wasm.mesh_values, codes, values(a), values(b));
     const count = wasm.contact_material_composite(code);
     const out = method === "nsc" ? CONTACT_MATERIAL_FIELDS.nscComposite : CONTACT_MATERIAL_FIELDS.smcComposite;
+    check(count === out.length);
+    return contactMaterialObject(out, geometryResult(wasm, count));
+}
+
+// GetContactMethod of DefaultMaterial(method), or of CreateMaterial(method) when `created`: "nsc" or "smc".
+export async function contactMaterialMethod(source, method, { created = false } = {}) {
+    const code = contactMethodCode(method);
+    check(typeof created === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_method === "function");
+    const r = wasm.contact_material_method(+created, code);
+    check(r === 0 || r === 1);
+    return r === 0 ? "nsc" : "smc";
+}
+
+// ChContactMaterialCompositeNSC() or ChContactMaterialCompositeSMC(): every member zero.
+export async function defaultCompositeMaterial(source, method) {
+    const code = contactMethodCode(method);
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_composite_default === "function");
+    const out = method === "nsc" ? CONTACT_MATERIAL_FIELDS.nscComposite : CONTACT_MATERIAL_FIELDS.smcComposite;
+    const count = wasm.contact_material_composite_default(code);
     check(count === out.length);
     return contactMaterialObject(out, geometryResult(wasm, count));
 }

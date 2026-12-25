@@ -2,7 +2,8 @@
 // single-precision sums, products, quotients and minima: tolerance zero.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { combineContactMaterials, createContactMaterial, defaultContactMaterial } from "../web/chrono.mjs";
+import { combineContactMaterials, contactMaterialMethod, createContactMaterial, defaultCompositeMaterial,
+    defaultContactMaterial } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -44,8 +45,22 @@ for (const [n, row] of rows.entries()) {
             close("created SMC", Object.values(await createContactMaterial(module, "smc", d)),
                 row.slice(at + 11, at + 25));
         }
+        // GetContactMethod of the default and created materials, as codes 0 and 1.
+        const methods = [];
+        for (const created of [false, true])
+            for (const m of ["nsc", "smc"]) methods.push(await contactMaterialMethod(module, m, { created }));
+        const order = methods.map(m => +(m === "smc"));
+        assert.deepEqual(order, row.slice(95));
+    } else if (row[0] === 3) {
+        // ChContactMaterialCompositeNSC() and ChContactMaterialCompositeSMC().
+        const zeros = [...Object.values(await defaultCompositeMaterial(module, "nsc")),
+            ...Object.values(await defaultCompositeMaterial(module, "smc"))];
+        close("composite defaults", zeros, row.slice(4));
     }
 }
+await assert.rejects(contactMaterialMethod(module, "fea"), RangeError);
+await assert.rejects(contactMaterialMethod(module, "nsc", { created: 1 }), RangeError);
+await assert.rejects(defaultCompositeMaterial(module, "NSC"), RangeError);
 
 // The default material combined with itself; omitted fields take the defaults.
 const both = await combineContactMaterials(module, "smc");

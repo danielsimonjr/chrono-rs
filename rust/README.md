@@ -943,6 +943,7 @@ const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 }
 ```
 
 - The default strategy takes the smaller friction, cohesion, restitution, damping factor and adhesion multiplier, adds the NSC compliances in series and averages the SMC stiffness and damping coefficients. `E` and `G` invert the summed surface compliances `(1 - nu^2) / E` and `2 (2 - nu)(1 + nu) / E`.
+- `contactMaterialMethod(wasm, method, { created })` is GetContactMethod of a default or created material, and `defaultCompositeMaterial(wasm, method)` gives the all-zero members of the default composite constructors.
 - The SMC friction `mu` combines the static coefficients only.
 - The `laws` argument replaces the law of a group by `min`, `max`, `sum` or `mean`, as a derived ChContactMaterialCompositionStrategy would. In Rust, implement `CompositionStrategy` for any other law.
 - A negative or non-finite coefficient, a restitution above one, a Poisson ratio outside (-1, 0.5), a zero modulus and a composite that overflows single precision are rejected. ChContactMaterialData::CreateMaterial rejects data that makes such a material. The C++ stores these values.

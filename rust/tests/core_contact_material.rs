@@ -247,3 +247,59 @@ fn system_contact_method_follows_the_contact_law() {
     assert!(sys.set_nsc(Some(Default::default())));
     assert_eq!(sys.contact_method(), Some(ContactMethod::Nsc));
 }
+
+#[test]
+fn each_combine_rule_of_the_default_strategy() {
+    // ChContactMaterialCompositionStrategy (ChContactMaterial.h:161-169): minimum for friction, cohesion,
+    // restitution, damping and the adhesion multipliers, sum for the compliances, mean for the coefficients, all in
+    // single precision. The C++ rules are inline; core-contact-material.csv compares the composites they build.
+    let s = DefaultComposition;
+    let (a, b) = (0.3f32, 0.7f32);
+    assert_eq!(s.combine_friction(a, b), a);
+    assert_eq!(s.combine_cohesion(b, a), a);
+    assert_eq!(s.combine_restitution(a, b), a);
+    assert_eq!(s.combine_damping(b, a), a);
+    assert_eq!(s.combine_compliance(a, b), a + b);
+    assert_eq!(s.combine_adhesion_multiplier(b, a), a);
+    assert_eq!(s.combine_stiffness_coefficient(a, b), (a + b) / 2.);
+    assert_eq!(s.combine_damping_coefficient(a, b), (a + b) / 2.);
+    // Summed before halving: two values near FLT_MAX overflow, as in the compiled float arithmetic.
+    assert_eq!(
+        s.combine_stiffness_coefficient(f32::MAX, f32::MAX),
+        f32::INFINITY
+    );
+    // An override replaces one rule and keeps the others.
+    let mut laws = CompositionLaws::default();
+    laws.0[0] = CombineLaw::Max;
+    assert_eq!(laws.combine_friction(a, b), b);
+    assert_eq!(laws.combine_compliance(a, b), a + b);
+}
+
+#[test]
+fn set_friction_sets_static_and_sliding_together() {
+    // ChContactMaterial::SetFriction sets both coefficients; a negative or non-finite value is refused unchanged.
+    let mut f = SurfaceFriction::default();
+    assert!(f.set_friction(0.25));
+    assert_eq!((f.static_friction, f.sliding_friction), (0.25, 0.25));
+    for bad in [-0.1, f32::NAN, f32::INFINITY] {
+        assert!(!f.set_friction(bad));
+        assert_eq!((f.static_friction, f.sliding_friction), (0.25, 0.25));
+    }
+}
+
+#[test]
+fn e_eff_and_g_eff_invert_the_summed_compliances() {
+    // ChContactMaterialCompositeSMC: E_eff = 1 / ((1 - nu1^2) / E1 + (1 - nu2^2) / E2) and G_eff = 1 / (2 (2 - nu1)
+    // (1 + nu1) / E1 + 2 (2 - nu2)(1 + nu2) / E2), in single precision.
+    let mut m1 = ContactMaterialSmc::default();
+    m1.young_modulus = 2e7;
+    m1.poisson_ratio = 0.3;
+    let mut m2 = ContactMaterialSmc::default();
+    m2.young_modulus = 5e6;
+    m2.poisson_ratio = 0.45;
+    let c = CompositeSmc::new(&DefaultComposition, &m1, &m2).unwrap();
+    let inv_e = (1. - 0.3f32 * 0.3) / 2e7 + (1. - 0.45f32 * 0.45) / 5e6;
+    let inv_g = 2. * (2. - 0.3f32) * (1. + 0.3) / 2e7 + 2. * (2. - 0.45f32) * (1. + 0.45) / 5e6;
+    assert_eq!(c.e_eff, 1. / inv_e);
+    assert_eq!(c.g_eff, 1. / inv_g);
+}
