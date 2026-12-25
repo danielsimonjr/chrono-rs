@@ -816,7 +816,10 @@ impl StressMaterial {
     /// ComputeTangentModulus: the tangents C (dS = C dE) and D (dS = D dĖ),
     /// in Pa and Pa s. D is zero for hyperelastic materials and C is zero for
     /// the viscous ones. A material with point data starts from an empty
-    /// history.
+    /// history. Both tangents are always there: the viscous classes write
+    /// through a D that the models leave null without a damping factor
+    /// (ChMaterial3DStressViscoLinear.h:88, ChMaterial3DStressViscoNewton.h:88)
+    /// and so end the program in a static analysis.
     pub fn tangent(&self, f: &Matrix3, l: Option<&Matrix3>) -> Result<(Modulus, Modulus), Error> {
         self.tangent_at(f, l, &vec![0.; self.point_width()])
     }
