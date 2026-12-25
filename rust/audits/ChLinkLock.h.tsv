@@ -1,131 +1,131 @@
 name	line	rust	js	evidence
-ChLinkLock()	37	missing	missing	missing — ChLinkLock
-ChLinkLock(copy)	40	missing	missing	missing — ChLinkLock
-~ChLinkLock()	42	missing	missing	missing — ChLinkLock
-Clone()	45	missing	missing	missing — ChLinkLock
-SetDisabled()	48	missing	missing	missing — ChLinkLock
-SetBroken()	51	missing	missing	missing — ChLinkLock
-GetMask()	54	missing	missing	missing — ChLinkLock
+ChLinkLock()	37	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Every type of the C++ enum replayed after ChLinkLock::Update (36 compiled cases, 440 rows, and 26 rows of Lock).
+ChLinkLock(copy)	40	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+~ChLinkLock()	42	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone()	45	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+SetDisabled()	48	rust/src/joints/lock.rs LinkLock::set_disabled	createLinkLock setDisabled	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 19: a disabled revolute has no active row.
+SetBroken()	51	rust/src/joints/lock.rs LinkLock::set_broken	createLinkLock setBroken	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — A broken joint has no active row; repaired, its rows come back.
+GetMask()	54	rust/src/joints/lock.rs LinkLock::mask	createLinkLock state mask	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Mask of each type and of BuildLink(mask).
 SetupMarkers()	57	rust/src/chrono_archive/lock.rs lock::read	hingeMarkers, sliderMarkers, sphericalMarkers	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Resolve fixed markers for revolute, spherical and prismatic only.
-ForceX()	65	missing	missing	missing — ChLinkLock
-ForceY()	66	missing	missing	missing — ChLinkLock
-ForceZ()	67	rust/src/physics.rs System::add_slide_load	createSystem world.addSlideLoad	rust/tests/link_force_prismatic.rs + rust/tests/link_force_prismatic.mjs — ChLinkForce spring, damper and actuator on the travel of a prismatic guide only (ChLinkLockPrismatic); no other lock type takes a ChLinkForce.
-ForceRx()	68	missing	missing	missing — ChLinkLock
-ForceRy()	69	missing	missing	missing — ChLinkLock
-ForceRz()	70	missing	missing	missing — ChLinkLock
-ForceD()	71	missing	missing	missing — ChLinkLock
-ForceRp()	72	missing	missing	missing — ChLinkLock
-LimitX()	81	missing	missing	missing — ChLinkLock
-LimitY()	82	missing	missing	missing — ChLinkLock
-LimitZ()	83	rust/src/joints/prismatic.rs set_prismatic_limits; rust/src/physics.rs System::add_slide_load	createSystem world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Prismatic hard stops along local Z with guide reactions and a shaft-driven rack. The ChLinkLimit penalty spring and cushion on the same travel come from System::add_slide_load (rust/tests/link_force_prismatic.rs).
-LimitRx()	84	missing	missing	missing — ChLinkLock
-LimitRy()	85	missing	missing	missing — ChLinkLock
-LimitRz()	86	missing	missing	missing — ChLinkLock
-LimitD()	87	missing	missing	missing — ChLinkLock
-LimitRp()	88	missing	missing	missing — ChLinkLock
-GetNumConstraints()	92	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Three or five rows for the supported lock masks internally.
-GetNumConstraintsBilateral()	95	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Three or five bilateral equations, no direct getter.
-GetNumConstraintsUnilateral()	98	missing	missing	missing — ChLinkLock
-GetConstraintViolation()	103	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal XYZ or XY translation gaps and constrained quaternion residuals.
-GetConstraintViolationDt()	106	missing	missing	missing — ChLinkLock
-GetConstraintViolationDt2()	109	missing	missing	missing — ChLinkLock
-GetCq1()	119	missing	missing	missing — ChLinkLock
-GetCq2()	121	missing	missing	missing — ChLinkLock
-GetCqw1()	124	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal first body Jacobian, local angular coordinates.
-GetCqw2()	126	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal second body Jacobian, including displaced marker moment arm.
-GetQc()	129	missing	missing	missing — ChLinkLock
-GetCt()	132	missing	missing	missing — ChLinkLock
-GetReact()	135	missing	missing	missing — ChLinkLock
-UpdateTime()	140	missing	missing	missing — ChLinkLock
-UpdateState()	144	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Reconstruct the constrained rows from current poses in three masks only.
-UpdateForces()	147	missing	missing	missing — ChLinkLock
-UpdateCqw()	151	rust/src/chrono_archive/anchor.rs Anchor::append + rust/src/physics/hydraulic_implicit/anchors/markers.rs angular_rates	stepCommandedHydraulics	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) + rust/tests/hydraulic_rack.rs (not named) + rust/tests/hydraulic_rack.mjs — Derivative rows for archive joints and the hydraulic marker solver.
-Update()	160	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Fixed-marker default revolute, spherical and prismatic locks only.
-Lock()	165	missing	missing	missing — ChLinkLock
-SupportsCheckpoint()	169	missing	missing	missing — ChLinkLock
-ArchiveOut()	172	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Rewrite JSON without changing marker references or constraint identities.
-ArchiveIn()	175	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Only fixed body markers, standard revolute, spherical and prismatic masks, no distance force.
-BuildLink()	256	missing	missing	missing — ChLinkLock
-BuildLinkType()	260	missing	missing	missing — ChLinkLock
-BuildLink(mask)	264	missing	missing	missing — ChLinkLock
-RebuildLink()	268	missing	missing	missing — ChLinkLock
-ChangeType()	272	missing	missing	missing — ChLinkLock
-IntStateScatterReactions()	276	rust/src/chrono_archive/anchor.rs Anchor::scatter	hingeReaction, sliderReaction, sphericalReaction	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — GetReaction2 wrench in the updated second marker frame including force moments.
-IntStateGatherReactions()	278	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Internal warm-start gather of previous multipliers.
-IntLoadResidual_CqL()	280	missing	missing	missing — ChLinkLock
-IntLoadConstraint_C()	281	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Bias clamped by recovery speed on bilateral rows.
-IntLoadConstraint_Ct()	282	missing	missing	missing — ChLinkLock
-IntToDescriptor()	283	missing	missing	missing — ChLinkLock
-IntFromDescriptor()	289	missing	missing	missing — ChLinkLock
-InjectConstraints()	292	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Assembly of constraints in archive order, no external descriptor.
-ConstraintsBiReset()	293	missing	missing	missing — ChLinkLock
-ConstraintsBiLoad_C()	294	missing	missing	missing — ChLinkLock
-ConstraintsBiLoad_Ct()	295	missing	missing	missing — ChLinkLock
-ConstraintsBiLoad_Qc()	296	missing	missing	missing — ChLinkLock
-LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Internal body Jacobians for the three supported masks.
-ConstraintsFetch_react()	298	missing	missing	missing — ChLinkLock
-ChLinkLockLock()	314	rust/src/joints.rs Joint::weld_at (Rotation::LockFixed)	addWeld(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs — weld at one world point on a turning frame-2 body, displaced after setup: rows in the axes of marker B (world axes at setup, then fixed to body B; arm r_B + C) and the vector part of the relative quaternion, against the compiled class; scenes 6 and 7 exceed the recovery clamp of 0.6 per second with body B turned against the marker axes
-ChLinkLockLock(copy)	315	missing	missing	missing — ChLinkLockLock
-Clone()	318	missing	missing	missing — ChLinkLockLock
-SetMotionX()	322	missing	missing	missing — ChLinkLockLock
-SetMotionY()	323	missing	missing	missing — ChLinkLockLock
-SetMotionZ()	324	missing	missing	missing — ChLinkLockLock
-SetMotionAng1()	325	missing	missing	missing — ChLinkLockLock
-SetMotionAng2()	326	missing	missing	missing — ChLinkLockLock
-SetMotionAng3()	327	missing	missing	missing — ChLinkLockLock
-SetMotionAxis()	328	missing	missing	missing — ChLinkLockLock
-SetRotationRepresentation()	330	missing	missing	missing — ChLinkLockLock
-GetMotionX()	332	missing	missing	missing — ChLinkLockLock
-GetMotionY()	333	missing	missing	missing — ChLinkLockLock
-GetMotionZ()	334	missing	missing	missing — ChLinkLockLock
-GetMotionAng1()	335	missing	missing	missing — ChLinkLockLock
-GetMotionAng2()	336	missing	missing	missing — ChLinkLockLock
-GetMotionAng3()	337	missing	missing	missing — ChLinkLockLock
-GetMotionAxis()	338	missing	missing	missing — ChLinkLockLock
-GetRotationRepresentation()	340	missing	missing	missing — ChLinkLockLock
-GetRelCoordsysViolation()	343	missing	missing	missing — ChLinkLockLock
-GetRelCoordsysViolationDt()	346	missing	missing	missing — ChLinkLockLock
-GetRelCoordsysViolationDt2()	349	missing	missing	missing — ChLinkLockLock
-ArchiveOut()	352	missing	missing	missing — ChLinkLockLock
-ArchiveIn()	355	missing	missing	missing — ChLinkLockLock
-UpdateTime()	376	missing	missing	missing — ChLinkLockLock
-UpdateState()	380	missing	missing	missing — ChLinkLockLock
-ChLinkLockRevolute()	393	rust/src/joints.rs Joint::lock_revolute; rust/src/chrono_archive/lock.rs lock::read	createSystem world.addLockRevolute	rust/tests/hydraulic_crane.rs + rust/tests/binding_pendulum.rs (not named) + rust/tests/binding_pendulum.mjs — binding_pendulum replays two C++ lock-revolute pendulums through the C binding chrono_rs_revolute; the archive import reads standard enabled revolute links only.
-Clone()	396	missing	missing	missing — ChLinkLockRevolute
-Lock()	401	missing	missing	missing — ChLinkLockRevolute
-ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read + rust/src/joints.rs Joint::lock_spherical (Rotation::LockSpherical)	loadSystemArchive · addLockSpherical	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only. rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs (not named) (scenes 4 and 8) — point rows in the axes of marker 2 on the turning body 2 against the compiled class; scene 8 exceeds the recovery clamp with body 2 turned against the marker axes.
-Clone()	411	missing	missing	missing — ChLinkLockSpherical
-Lock()	416	missing	missing	missing — ChLinkLockSpherical
-ChLinkLockCylindrical()	423	rust/src/joints/slide.rs Joint::cylindrical	createSystem world.addCylindrical	rust/tests/joint_motion.rs — Inclined pendulum that slides and swings, after utest_JOINT_cylindrical; no row-by-row C++ replay and no Wasm test.
-Clone()	426	missing	missing	missing — ChLinkLockCylindrical
-Lock()	431	missing	missing	missing — ChLinkLockCylindrical
-ChLinkLockPrismatic()	438	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled prismatic only.
-Clone()	441	missing	missing	missing — ChLinkLockPrismatic
-Lock()	446	missing	missing	missing — ChLinkLockPrismatic
-ChLinkLockPointPlane()	453	rust/src/joints/slide.rs Joint::point_plane	createSystem world.addPointPlane	rust/tests/joint_motion.rs — Cam follower mechanism under gravity; no C++ replay and no Wasm test.
-Clone()	456	missing	missing	missing — ChLinkLockPointPlane
-Lock()	461	missing	missing	missing — ChLinkLockPointPlane
-ChLinkLockPointLine()	468	rust/src/joints/slide.rs Joint::point_line	createSystem world.addPointLine	rust/tests/joint_motion.rs — Cam follower mechanism under gravity; no C++ replay and no Wasm test.
-Clone()	471	missing	missing	missing — ChLinkLockPointLine
-Lock()	476	missing	missing	missing — ChLinkLockPointLine
-ChLinkLockPlanar()	483	rust/src/joints/slide.rs Joint::planar	createSystem world.addPlanar	rust/tests/joint_motion.rs — Disk on a plane under gravity; no C++ replay and no Wasm test.
-Clone()	486	missing	missing	missing — ChLinkLockPlanar
-Lock()	491	missing	missing	missing — ChLinkLockPlanar
-ChLinkLockOldham()	498	missing	missing	missing — ChLinkLockOldham
-Clone()	501	missing	missing	missing — ChLinkLockOldham
-Lock()	506	missing	missing	missing — ChLinkLockOldham
-ChLinkLockFree()	513	missing	missing	missing — ChLinkLockFree
-Clone()	516	missing	missing	missing — ChLinkLockFree
-Lock()	521	missing	missing	missing — ChLinkLockFree
-ChLinkLockAlign()	528	missing	missing	missing — ChLinkLockAlign
-Clone()	531	missing	missing	missing — ChLinkLockAlign
-Lock()	536	missing	missing	missing — ChLinkLockAlign
-ChLinkLockParallel()	543	missing	missing	missing — ChLinkLockParallel
-Clone()	546	missing	missing	missing — ChLinkLockParallel
-Lock()	551	missing	missing	missing — ChLinkLockParallel
-ChLinkLockPerpend()	558	missing	missing	missing — ChLinkLockPerpend
-Clone()	561	missing	missing	missing — ChLinkLockPerpend
-Lock()	566	missing	missing	missing — ChLinkLockPerpend
-ChLinkLockRevolutePrismatic()	573	rust/src/joints/slide.rs Joint::revolute_prismatic	createSystem world.addRevolutePrismatic	missing — No test names Joint::revolute_prismatic or addRevolutePrismatic.
-Clone()	576	missing	missing	missing — ChLinkLockRevolutePrismatic
-Lock()	581	missing	missing	missing — ChLinkLockRevolutePrismatic
+ForceX()	65	rust/src/joints/lock.rs LinkLock::force_x	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the x term with stiffness, damping and actuator in the accumulated force and torque.
+ForceY()	66	rust/src/joints/lock.rs LinkLock::force_y	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the y term with stiffness, damping and actuator in the accumulated force and torque.
+ForceZ()	67	rust/src/joints/lock.rs LinkLock::force_z	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the z term with stiffness, damping and actuator in the accumulated force and torque.
+ForceRx()	68	rust/src/joints/lock.rs LinkLock::force_rx	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the rx term with stiffness, damping and actuator in the accumulated force and torque.
+ForceRy()	69	rust/src/joints/lock.rs LinkLock::force_ry	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the ry term with stiffness, damping and actuator in the accumulated force and torque.
+ForceRz()	70	rust/src/joints/lock.rs LinkLock::force_rz	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the rz term with stiffness, damping and actuator in the accumulated force and torque.
+ForceD()	71	rust/src/joints/lock.rs LinkLock::force_d	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the d term with stiffness, damping and actuator in the accumulated force and torque.
+ForceRp()	72	rust/src/joints/lock.rs LinkLock::force_rp	createLinkLock setForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 15: the rp term with stiffness, damping and actuator in the accumulated force and torque.
+LimitX()	81	rust/src/joints/lock.rs LinkLock::limit_x	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 16 and 17 and the accessor test: cushion forces and unilateral rows of the x limit.
+LimitY()	82	rust/src/joints/lock.rs LinkLock::limit_y	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 23 to 26: below, in both cushions and above, with the force and the two unilateral rows of the y limit.
+LimitZ()	83	rust/src/joints/lock.rs LinkLock::limit_z	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 16 and 17 and the accessor test: cushion forces and unilateral rows of the z limit.
+LimitRx()	84	rust/src/joints/lock.rs LinkLock::limit_rx	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 23 to 26: below, in both cushions and above, with the torque and the two unilateral rows of the rx limit.
+LimitRy()	85	rust/src/joints/lock.rs LinkLock::limit_ry	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 16 and 17 and the accessor test: cushion forces and unilateral rows of the ry limit.
+LimitRz()	86	rust/src/joints/lock.rs LinkLock::limit_rz	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 16 and 17 and the accessor test: cushion forces and unilateral rows of the rz limit.
+LimitD()	87	rust/src/joints/lock.rs LinkLock::limit_d	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 16, 17, 23 to 26, 34 and 35: cushion force along the line of the markers, also at zero distance; the distance limit has no constraint row, as in C++.
+LimitRp()	88	rust/src/joints/lock.rs LinkLock::limit_rp	createLinkLock setLimit	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 16, 17, 23 to 26, 34 and 35: cone torque with a polar modulation, also at zero angle; the cone limit has no constraint row, as in C++.
+GetNumConstraints()	92	rust/src/joints/lock.rs LinkLock::num_constraints	createLinkLock state constraints	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Compared in every case, limit rows included.
+GetNumConstraintsBilateral()	95	rust/src/joints/lock.rs LinkLock::num_constraints_bilateral	createLinkLock state bilateral	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Compared in every case.
+GetNumConstraintsUnilateral()	98	rust/src/joints/lock.rs LinkLock::num_constraints_unilateral	createLinkLock state unilateral	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Lower and upper limit rows of cases 16 and 20.
+GetConstraintViolation()	103	rust/src/joints/lock.rs LinkLock::constraint_violation	createLinkLock rows c	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — C of every active row.
+GetConstraintViolationDt()	106	rust/src/joints/lock.rs LinkLock::constraint_violation_dt	createLinkLock rows cDt	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — C_dt of every active row.
+GetConstraintViolationDt2()	109	rust/src/joints/lock.rs LinkLock::constraint_violation_dt2	createLinkLock rows cDt2	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — C_dtdt of every active row.
+GetCq1()	119	rust/src/joints/lock.rs LinkLock::cq1	createLinkLock rows cq1	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Seven columns of every active row.
+GetCq2()	121	rust/src/joints/lock.rs LinkLock::cq2	createLinkLock rows cq2	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Seven columns of every active row.
+GetCqw1()	124	rust/src/joints/lock.rs LinkLock::cqw1	createLinkLock rows cqw1	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Six columns of every active row.
+GetCqw2()	126	rust/src/joints/lock.rs LinkLock::cqw2	createLinkLock rows cqw2	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Six columns of every active row.
+GetQc()	129	rust/src/joints/lock.rs LinkLock::qc	createLinkLock rows qc	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Known term of the acceleration rows, motion functions included.
+GetCt()	132	rust/src/joints/lock.rs LinkLock::ct	createLinkLock rows ct	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Partial derivative in time; nonzero under motion functions.
+GetReact()	135	rust/src/joints/lock.rs LinkLock::react	createLinkLock loads	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Multipliers of the active rows after a scatter.
+UpdateTime()	140	rust/src/joints/lock.rs LinkLock::update_time	createLinkLock update	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — ChTime and the imposed coordinates; an active limit keeps them (case 17).
+UpdateState()	144	rust/src/joints/lock.rs LinkLock::update	createLinkLock update	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — UpdateState: residuals, Jacobians and known terms of every active row.
+UpdateForces()	147	rust/src/joints/lock.rs LinkLock::update	createLinkLock update	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — UpdateForces: accumulated force and torque of cases 15 and 16.
+UpdateCqw()	151	rust/src/joints/lock.rs LinkLock::update	createLinkLock rows cqw1	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — UpdateCqw: the Jacobians in the angular velocities.
+Update()	160	rust/src/joints/lock.rs LinkLock::update	createLinkLock update	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Update of every case.
+Lock()	165	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — The base member does nothing: LOCK, TRAJECTORY and CLEARANCE refuse it.
+SupportsCheckpoint()	169	rust/src/joints/lock.rs LinkLock::supports_checkpoint	createLinkLock supportsCheckpoint	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — False while a limit is active.
+ArchiveOut()	172	rust/src/joints/lock.rs LinkLock::write_archive	createLinkLock checkpoint	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — write_archive_and_read_archive_restore_every_setting; the archive of the port keeps every setting.
+ArchiveIn()	175	rust/src/joints/lock.rs LinkLock::read_archive	createLinkLock restore	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Every case restarts bit for bit, one with limits and motion functions included; damaged records are rejected.
+BuildLink()	256	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — BuildLink sizes the rows of the mask; counts compared in every case.
+BuildLinkType()	260	rust/src/joints/lock.rs LockType::lock_mask	createLinkLock state mask	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — BuildLinkType masks of every type.
+BuildLink(mask)	264	rust/src/joints/lock.rs LinkLock::build_link_mask	createLinkLock buildLinkMask	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — A new mask keeps the type.
+RebuildLink()	268	rust/src/joints/lock.rs LinkLock::rebuild_link	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Marker 2 moved onto marker 1: zero position residuals.
+ChangeType()	272	rust/src/joints/lock.rs LinkLock::change_type	createLinkLock changeType	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Case 20: the limit of X removed by ChangeType.
+IntStateScatterReactions()	276	rust/src/joints/lock.rs LinkLock::int_state_scatter_reactions	createLinkLock loads reactionForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — GetReaction2 of every case, limit rows included.
+IntStateGatherReactions()	278	rust/src/joints/lock.rs LinkLock::int_state_gather_reactions	createLinkLock loads	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — The multipliers of the active rows read back.
+IntLoadResidual_CqL()	280	rust/src/joints/lock.rs LinkLock::int_load_residual_cql	createLinkLock loads residualCqL	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Twelve generalized forces of every case.
+IntLoadConstraint_C()	281	rust/src/joints/lock.rs LinkLock::int_load_constraint_c	createLinkLock loads constraintC	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Unclamped and clamped, limit gaps included.
+IntLoadConstraint_Ct()	282	rust/src/joints/lock.rs LinkLock::int_load_constraint_ct	createLinkLock loads constraintCt	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — c Ct of every active row.
+IntToDescriptor()	283	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.
+IntFromDescriptor()	289	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.
+InjectConstraints()	292	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.
+ConstraintsBiReset()	293	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.	missing — n/a: solver hook; the rows of a lock joint reach the solver through LinkLock::int_load_constraint_c, LinkLock::int_load_residual_cql and LinkLock::int_state_scatter_reactions (rust/src/joints/lock.rs), and through the rows of rust/src/joints.rs project_stiff in a system.
+ConstraintsBiLoad_C()	294	rust/src/joints/lock.rs LinkLock::int_load_constraint_c	createLinkLock loads constraintCClamped	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — ConstraintsBiLoad_C adds the same clamped residuals as IntLoadConstraint_C.
+ConstraintsBiLoad_Ct()	295	rust/src/joints/lock.rs LinkLock::int_load_constraint_ct	createLinkLock loads constraintCt	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — ConstraintsBiLoad_Ct adds the same terms as IntLoadConstraint_Ct.
+ConstraintsBiLoad_Qc()	296	rust/src/joints/lock.rs LinkLock::qc	createLinkLock rows qc	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — ConstraintsBiLoad_Qc adds Qc.
+LoadConstraintJacobians()	297	rust/src/joints/lock.rs LinkLock::limit_jacobians	createLinkLock loads residualCqL	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Mask rows from Cqw; limit rows from the full lock rows, upper rows negated.
+ConstraintsFetch_react()	298	rust/src/joints/lock.rs LinkLock::int_state_scatter_reactions	createLinkLock loads reactionForce	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — ConstraintsFetch_react forms the same reaction.
+ChLinkLockLock()	314	rust/src/joints/lock.rs LinkLock::lock_lock	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 0, 14, 15, 17 and 21: ChLinkLockLock with and without motion.
+ChLinkLockLock(copy)	315	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Clone()	318	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+SetMotionX()	322	rust/src/joints/lock.rs LinkLock::set_motion_x	createLinkLock setMotion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 14 and 17 and the angle-set test.
+SetMotionY()	323	rust/src/joints/lock.rs LinkLock::set_motion_y	createLinkLock setMotion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 14 and 17 and the angle-set test.
+SetMotionZ()	324	rust/src/joints/lock.rs LinkLock::set_motion_z	createLinkLock setMotion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 14 and 17 and the angle-set test.
+SetMotionAng1()	325	rust/src/joints/lock.rs LinkLock::set_motion_ang1	createLinkLock setMotion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 14 and 17 and the angle-set test.
+SetMotionAng2()	326	rust/src/joints/lock.rs LinkLock::set_motion_ang2	createLinkLock setMotion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 14 and 17 and the angle-set test.
+SetMotionAng3()	327	rust/src/joints/lock.rs LinkLock::set_motion_ang3	createLinkLock setMotion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Cases 14 and 17 and the angle-set test.
+SetMotionAxis()	328	rust/src/joints/lock.rs LinkLock::set_motion_axis	createLinkLock setMotionAxis	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Unit axis of case 14; a non-unit axis is rejected.
+SetRotationRepresentation()	330	rust/src/joints/lock.rs LinkLock::set_rotation_representation	createLinkLock setRotationRepresentation	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Documented default sets the angle set; compiled_quirks rejects every call as the C++ throws (ChLinkLock.cpp:2068). Cases 30 to 33 replay the four angle sets with the field set directly in C++.
+GetMotionX()	332	rust/src/joints/lock.rs LinkLock::motion	createLinkLock motion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setters of case 14, and after the archive round trip.
+GetMotionY()	333	rust/src/joints/lock.rs LinkLock::motion	createLinkLock motion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setters of case 14, and after the archive round trip.
+GetMotionZ()	334	rust/src/joints/lock.rs LinkLock::motion	createLinkLock motion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setters of case 14, and after the archive round trip.
+GetMotionAng1()	335	rust/src/joints/lock.rs LinkLock::motion	createLinkLock motion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setters of case 14, and after the archive round trip.
+GetMotionAng2()	336	rust/src/joints/lock.rs LinkLock::motion	createLinkLock motion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setters of case 14, and after the archive round trip.
+GetMotionAng3()	337	rust/src/joints/lock.rs LinkLock::motion	createLinkLock motion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setters of case 14, and after the archive round trip.
+GetMotionAxis()	338	rust/src/joints/lock.rs LinkLock::motion	createLinkLock motion	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setters of case 14, and after the archive round trip.
+GetRotationRepresentation()	340	rust/src/joints/lock.rs LinkLock::motion_representation	createLinkLock state rotationRepresentation	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Read back after the setter.
+GetRelCoordsysViolation()	343	rust/src/joints/lock.rs LinkLock::lock_state	createLinkLock state relCoordsysViolation	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — relC of every ChLinkLockLock case.
+GetRelCoordsysViolationDt()	346	rust/src/joints/lock.rs LinkLock::lock_state	createLinkLock state relCoordsysViolationDt	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — relC_dt of every ChLinkLockLock case.
+GetRelCoordsysViolationDt2()	349	rust/src/joints/lock.rs LinkLock::lock_state	createLinkLock state relCoordsysViolationDt2	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — relC_dtdt of every ChLinkLockLock case.
+ArchiveOut()	352	rust/src/joints/lock.rs LinkLock::write_archive	createLinkLock checkpoint	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Motion functions, axis and representation in the record.
+ArchiveIn()	355	rust/src/joints/lock.rs LinkLock::read_archive	createLinkLock restore	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Restored motion functions.
+UpdateTime()	376	rust/src/joints/lock.rs LinkLock::update_time	createLinkLock update	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Imposed coordinates of ramp, sine and sine-step functions.
+UpdateState()	380	rust/src/joints/lock.rs LinkLock::update	createLinkLock update	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — relC, Ct and Qc with the imposed coordinates.
+ChLinkLockRevolute()	393	rust/src/joints.rs Joint::lock_revolute; rust/src/chrono_archive/lock.rs lock::read; rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Revolute replayed after Update.
+Clone()	396	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	401	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Revolute; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read + rust/src/joints.rs Joint::lock_spherical (Rotation::LockSpherical); rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Spherical replayed after Update.
+Clone()	411	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	416	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Spherical; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockCylindrical()	423	rust/src/joints/slide.rs Joint::cylindrical; rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Cylindrical replayed after Update.
+Clone()	426	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	431	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Cylindrical; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockPrismatic()	438	rust/src/chrono_archive/lock.rs lock::read; rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Prismatic replayed after Update.
+Clone()	441	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	446	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Prismatic; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockPointPlane()	453	rust/src/joints/slide.rs Joint::point_plane; rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::PointPlane replayed after Update.
+Clone()	456	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	461	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of PointPlane; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockPointLine()	468	rust/src/joints/slide.rs Joint::point_line; rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::PointLine replayed after Update.
+Clone()	471	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	476	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of PointLine; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockPlanar()	483	rust/src/joints/slide.rs Joint::planar; rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::PlanePlane replayed after Update.
+Clone()	486	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	491	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of PlanePlane; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockOldham()	498	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Oldham replayed after Update.
+Clone()	501	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	506	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Oldham; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockFree()	513	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Free replayed after Update.
+Clone()	516	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	521	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Free; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockAlign()	528	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Align replayed after Update.
+Clone()	531	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	536	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Align; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockParallel()	543	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Parallel replayed after Update.
+Clone()	546	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	551	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Parallel; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockPerpend()	558	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::Perpend replayed after Update.
+Clone()	561	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	566	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of Perpend; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).
+ChLinkLockRevolutePrismatic()	573	rust/src/joints/slide.rs Joint::revolute_prismatic; rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::RevolutePrismatic replayed after Update.
+Clone()	576	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.	missing — n/a: copy of a value type; LinkLock derives Clone.
+Lock()	581	rust/src/joints/lock.rs LinkLock::lock	createLinkLock lock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — LockType::locked_mask of RevolutePrismatic; the active rows and marker 2 of Lock(false) and Lock(true) against the compiled subclass (lock_matches_every_compiled_subclass).

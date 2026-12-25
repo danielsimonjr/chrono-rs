@@ -1,19 +1,19 @@
 name	line	rust	js	evidence
 ChLinkForce()	37	rust/src/links/force.rs LinkForce::new	createLinkForce	rust/tests/link_force.rs + rust/tests/link_force.mjs — Inactive term with zero coefficients and unit modulations.
-ChLinkForce(const ChLinkForce& other)	38	rust/src/links/force.rs LinkForce::clone	missing	missing — Rust copies by value. No JavaScript copy API.
-~ChLinkForce()	39	missing	missing	missing — Rust and Wasm own object lifetimes.
-Clone() const	42	rust/src/links/force.rs LinkForce::clone	missing	missing — No virtual clone API.
-IsActive() const	44	rust/src/links/force.rs LinkForce::is_active	missing	rust/tests/link_force.rs — Read back in the rejection test. No JavaScript getter.
+ChLinkForce(const ChLinkForce& other)	38	missing — n/a: copy of a value type; LinkForce derives Copy.	missing — n/a: copy of a value type; LinkForce derives Copy.	missing — n/a: copy of a value type; LinkForce derives Copy.
+~ChLinkForce()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	42	rust/src/links/force.rs LinkForce::clone	missing — n/a: copy of a value type; LinkForce derives Clone.	missing — n/a: copy of a value type; LinkForce derives Clone.
+IsActive() const	44	rust/src/links/force.rs LinkForce::is_active	createLinkForce isActive	rust/tests/link_force.rs + rust/tests/link_force.mjs — Flag read back for an active and an inactive term.
 SetActive(bool val)	45	rust/src/links/force.rs LinkForce::set_active	createLinkForce setActive	rust/tests/link_force.rs + rust/tests/link_force.mjs — Inactive configuration returns zero for every term.
-GetActuatorForceTorque() const	48	rust/src/links/force.rs LinkForce::actuator_force_torque	missing	missing — No JavaScript getter.
+GetActuatorForceTorque() const	48	rust/src/links/force.rs LinkForce::actuator_force_torque	createLinkForce getActuatorForceTorque	rust/tests/link_force.rs + rust/tests/link_force.mjs — Read back after the setters, defaults included.
 SetActuatorForceTorque(double F)	51	rust/src/links/force.rs LinkForce::set_actuator_force_torque	createLinkForce setActuatorForceTorque	rust/tests/link_force.rs + rust/tests/link_force.mjs — A non-finite value is rejected and leaves the term unchanged.
-GetSpringCoefficient() const	53	rust/src/links/force.rs LinkForce::spring_coefficient	missing	missing — No JavaScript getter.
+GetSpringCoefficient() const	53	rust/src/links/force.rs LinkForce::spring_coefficient	createLinkForce getSpringCoefficient	rust/tests/link_force.rs + rust/tests/link_force.mjs — Read back after the setters, defaults included.
 SetSpringCoefficient(double K)	54	rust/src/links/force.rs LinkForce::set_spring_coefficient	createLinkForce setSpringCoefficient	rust/tests/link_force.rs + rust/tests/link_force.mjs — Stiffness in N/m or N m/rad.
-GetDampingCoefficient() const	56	rust/src/links/force.rs LinkForce::damping_coefficient	missing	missing — No JavaScript getter.
+GetDampingCoefficient() const	56	rust/src/links/force.rs LinkForce::damping_coefficient	createLinkForce getDampingCoefficient	rust/tests/link_force.rs + rust/tests/link_force.mjs — Read back after the setters, defaults included.
 SetDampingCoefficient(double R)	57	rust/src/links/force.rs LinkForce::set_damping_coefficient	createLinkForce setDampingCoefficient	rust/tests/link_force.rs + rust/tests/link_force.mjs — Damping in N s/m or N m s/rad.
-GetActuatorModulation() const	59	rust/src/links/force.rs LinkForce::actuator_modulation	missing	missing — No JavaScript getter.
-GetSpringModulation() const	60	rust/src/links/force.rs LinkForce::spring_modulation	missing	missing — No JavaScript getter.
-GetDamperModulation() const	61	rust/src/links/force.rs LinkForce::damper_modulation	missing	missing — No JavaScript getter.
+GetActuatorModulation() const	59	rust/src/links/force.rs LinkForce::actuator_modulation	createLinkForce getActuatorModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Read back after the setters, defaults included.
+GetSpringModulation() const	60	rust/src/links/force.rs LinkForce::spring_modulation	createLinkForce getSpringModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Read back after the setters, defaults included.
+GetDamperModulation() const	61	rust/src/links/force.rs LinkForce::damper_modulation	createLinkForce getDamperModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Read back after the setters, defaults included.
 SetActuatorModulation(std::shared_ptr<ChFunction> funct)	63	rust/src/links/force.rs LinkForce::set_actuator_modulation	createLinkForce setActuatorModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Constant, ramp, sine and sine-step functions of time.
 SetSpringModulation(std::shared_ptr<ChFunction> funct)	64	rust/src/links/force.rs LinkForce::set_spring_modulation	createLinkForce setSpringModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Function of the coordinate.
 SetDamperModulation(std::shared_ptr<ChFunction> funct)	65	rust/src/links/force.rs LinkForce::set_damper_modulation	createLinkForce setDamperModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Function of the coordinate.
@@ -21,5 +21,5 @@ GetCurrentActuatorForceTorque(double x, double x_dt, double t) const	67	rust/src
 GetCurrentSpringCoefficient(double x, double x_dt, double t) const	68	rust/src/links/force.rs LinkForce::current_spring_coefficient	createLinkForce evaluate	rust/tests/link_force.rs + rust/tests/link_force.mjs — 180 samples.
 GetCurrentDampingCoefficient(double x, double x_dt, double t) const	69	rust/src/links/force.rs LinkForce::current_damping_coefficient	createLinkForce evaluate	rust/tests/link_force.rs + rust/tests/link_force.mjs — 180 samples.
 GetForceTorque(double x, double x_dt, double t) const	73	rust/src/links/force.rs LinkForce::force_torque	createLinkForce evaluate; world.addSlideLoad	rust/tests/link_force.rs + rust/tests/link_force.mjs + rust/tests/link_force_prismatic.rs (not named) — Samples and four driven prismatic transients.
-ArchiveOut(ChArchiveOut& archive_out)	76	rust/src/links/force.rs LinkForce::write	world.checkpoint	rust/tests/link_force_prismatic.rs (not named) — Restart at steps 2 and 6 inside a slide load.
-ArchiveIn(ChArchiveIn& archive_in)	79	rust/src/links/force.rs LinkForce::read	world.restore	rust/tests/link_force_prismatic.rs (not named) — Restore through the system checkpoint.
+ArchiveOut(ChArchiveOut& archive_out)	76	rust/src/links/force.rs LinkForce::write	world.checkpoint	rust/src/links/force.rs + rust/tests/link_force_prismatic.rs (not named) — write_and_read_round_trip_every_setting; restart at steps 2 and 6 inside a slide load.
+ArchiveIn(ChArchiveIn& archive_in)	79	rust/src/links/force.rs LinkForce::read	world.restore	rust/src/links/force.rs + rust/tests/link_force_prismatic.rs (not named) — write_and_read_round_trip_every_setting reads the record back; a truncated record is rejected.

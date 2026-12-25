@@ -156,6 +156,36 @@ pub extern "C" fn contact_material_default(code: u32) -> i32 {
     DATA.with_borrow_mut(|data| replace(data, &values))
 }
 
+/// `GetContactMethod` of `DefaultMaterial(code)` (kind 0) or of `CreateMaterial(code)` from the default data (kind
+/// 1): 0 for NSC, 1 for SMC, or -1.
+#[no_mangle]
+pub extern "C" fn contact_material_method(kind: u32, code: u32) -> i32 {
+    let Some(method) = method(code) else {
+        return -1;
+    };
+    let material = match kind {
+        0 => ContactMaterial::default_material(method),
+        1 => match ContactMaterialData::default().create_material(method) {
+            Some(m) => m,
+            None => return -1,
+        },
+        _ => return -1,
+    };
+    i32::from(material.method() == ContactMethod::Smc)
+}
+
+/// Write the 11 members of `ChContactMaterialCompositeNSC()` (code 0) or the 13 of `ChContactMaterialCompositeSMC()`
+/// (code 1), all zero, or return -1.
+#[no_mangle]
+pub extern "C" fn contact_material_composite_default(code: u32) -> i32 {
+    let values = match method(code) {
+        Some(ContactMethod::Nsc) => CompositeNsc::default().values().to_vec(),
+        Some(ContactMethod::Smc) => CompositeSmc::default().values().to_vec(),
+        None => return -1,
+    };
+    DATA.with_borrow_mut(|data| replace(data, &values))
+}
+
 /// Read the eight `ChContactMaterialData` values mu, cr, Y, nu, kn, gn, kt
 /// and gt, or none for the defaults, and write the material that
 /// `CreateMaterial` makes. Invalid input returns -1 and keeps the input.

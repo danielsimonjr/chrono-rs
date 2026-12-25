@@ -7,7 +7,9 @@
 //! C++ body 1 is A and C++ body 2 is B (the joint solver of the older lock
 //! joints names them the other way round).
 use super::{
-    angular_rows, components, gear::GearState, pair, perpendiculars, row, Joint, Rotation,
+    angular_rows, components,
+    gear::{GearSpec, GearState},
+    pair, perpendiculars, row, Joint, Rotation,
 };
 use crate::{
     line_spline::Line,
@@ -522,4 +524,99 @@ pub(super) fn append(
         });
     }
     Ok(())
+}
+
+/// The settings of a ChLinkLock subclass with a law, read back from a [Joint] (the getters of the C++ classes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LinkParameters {
+    /// ChLinkLockScrew: `GetThread` (m per turn) and `GetTransmissionRatio` (the thread over 2π, m/rad).
+    Screw {
+        thread: f64,
+        transmission_ratio: f64,
+    },
+    /// ChLinkLockLinActuator: `GetActuatorFunction` and `GetDistanceOffset` (m).
+    LinActuator { law: MotorFunction, offset: f64 },
+    /// ChLinkLockTrajectory: `GetTrajectory` (in the axes of B), `GetTimeLaw` and `GetModulationS`.
+    Trajectory {
+        line: LineSegment,
+        law: MotorFunction,
+        modulo: bool,
+    },
+    /// ChLinkLockPointSpline: `GetTrajectory` (in the axes of B) and the nearest-point tolerance.
+    PointSpline { line: LineSegment, tolerance: f64 },
+    /// ChLinkLockPulley: `GetRadius1/2` (m), `GetTransmissionRatio` (r1 / r2), and `GetPosShaft1/2` and
+    /// `GetDirShaft1/2`, the shaft points and unit directions in world axes at the poses of the bodies.
+    Pulley {
+        radii: [f64; 2],
+        transmission_ratio: f64,
+        positions: [Vec3; 2],
+        directions: [Vec3; 2],
+    },
+    /// ChLinkLockClearance: `GetClearance` (m).
+    Clearance { clearance: f64 },
+    /// ChLinkLockGear: the options (`GetTransmissionRatio`, `GetPressureAngle`, `GetPitchAngle`, `GetEpicyclic`,
+    /// `GetEnforcePhase`, `GetPhase`), `GetFrameShaft1/2` (in the axes of A and B) and `GetPosShaft1/2` and
+    /// `GetDirShaft1/2` in world axes.
+    Gear {
+        spec: GearSpec,
+        frames: [Frame; 2],
+        positions: [Vec3; 2],
+        directions: [Vec3; 2],
+    },
+}
+
+impl Joint {
+    /// The [LinkParameters] of a screw or of a lock joint with a law, at the poses `bodies`. None for another joint or
+    /// a body index out of range.
+    pub fn link_parameters(&self, bodies: &[Body]) -> Option<LinkParameters> {
+        if let Self::Screw { lead, .. } = *self {
+            return Some(LinkParameters::Screw {
+                thread: lead,
+                transmission_ratio: lead / std::f64::consts::TAU,
+            });
+        }
+        let Self::Marker(link) = *self else {
+            return None;
+        };
+        let (first, second) = pair(link.a, link.b, bodies)?;
+        Some(match link.rule {
+            MarkerRule::Actuator { law, offset } => LinkParameters::LinActuator { law, offset },
+            MarkerRule::Trajectory { line, law, modulo } => {
+                LinkParameters::Trajectory { line, law, modulo }
+            }
+            MarkerRule::PointSpline { line, tolerance } => {
+                LinkParameters::PointSpline { line, tolerance }
+            }
+            MarkerRule::Pulley {
+                shaft_a,
+                axis_a,
+                shaft_b,
+                axis_b,
+                radius_a,
+                radius_b,
+            } => LinkParameters::Pulley {
+                radii: [radius_a, radius_b],
+                transmission_ratio: radius_a / radius_b,
+                positions: [
+                    first.point_to_world(shaft_a),
+                    second.point_to_world(shaft_b),
+                ],
+                directions: [
+                    first.direction_to_world(axis_a),
+                    second.direction_to_world(axis_b),
+                ],
+            },
+            MarkerRule::Clearance { clearance, .. } => LinkParameters::Clearance { clearance },
+            MarkerRule::Gear(state) => {
+                let frames = [state.shaft_a, state.shaft_b];
+                let world = [first.frame() * frames[0], second.frame() * frames[1]];
+                LinkParameters::Gear {
+                    spec: state.spec,
+                    frames,
+                    positions: world.map(|f| f.position),
+                    directions: world.map(|f| f.rotation.rotate(Vec3::Z)),
+                }
+            }
+        })
+    }
 }

@@ -45,6 +45,12 @@ impl PlasticState {
         self.plastic
     }
 
+    /// Accumulated flow `p_strain_acc` of `ChBeamMaterialInternalData`:
+    /// the sum of the six accumulators, entry 0 of the checkpoint.
+    pub fn accumulated_flow(self) -> f64 {
+        self.accumulated.into_iter().sum()
+    }
+
     /// Accumulated absolute increments per component.
     pub fn accumulated(self) -> [f64; 6] {
         self.accumulated
@@ -54,7 +60,7 @@ impl PlasticState {
     /// total accumulated flow, six accumulators, six signed strains.
     pub fn checkpoint(self) -> [f64; 13] {
         let mut block = [0.; 13];
-        block[0] = self.accumulated.into_iter().sum();
+        block[0] = self.accumulated_flow();
         block[1..7].copy_from_slice(&self.accumulated);
         block[7..].copy_from_slice(&self.plastic);
         block
@@ -165,15 +171,26 @@ impl Plasticity {
         Some(trial)
     }
 
-    /// Chrono's forward-difference elastoplastic stiffness about a trial.
-    /// All seven evaluations start from the same incoming history.
+    /// `ChPlasticityCosserat::ComputeStiffnessMatrixElastoplastic`: the
+    /// forward-difference elastoplastic stiffness about a trial, with a
+    /// strain step of 1e-6. All seven evaluations start from the same
+    /// incoming history. When the trial needs no return mapping, the
+    /// elastic matrix of `section`, as the C++ documentation states. With
+    /// `compiled_quirks` the forward differences run below yield too, as
+    /// in compiled Chrono, whose lumped return mapping reports a return
+    /// always (ChBeamSectionCosserat.cpp:800).
     pub fn stiffness(
         &self,
         section: &Section,
         state: PlasticState,
         mut strain: [f64; 6],
+        compiled_quirks: bool,
     ) -> Option<Matrix> {
-        let base = self.trial(section, state, strain)?.stress;
+        let trial = self.trial(section, state, strain)?;
+        if !compiled_quirks && trial.state == state {
+            return Some(*section.stiffness());
+        }
+        let base = trial.stress;
         let mut k = [[0.; 6]; 6];
         for i in 0..6 {
             strain[i] += 1e-6;
