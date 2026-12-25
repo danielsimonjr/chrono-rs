@@ -46,10 +46,25 @@ impl Default for MarkerMotion {
 }
 
 impl MarkerMotion {
-    /// `ChMarker::ImposeRelativeTransform`: the rest frame that puts the marker at `pose` (relative to the body) when
-    /// the laws have the values `[x, y, z, angle]`: the translation is taken off the position and the rotation by
-    /// `-angle` about the axis multiplies the rotation on the right, as the C++ does (ChMarker.cpp, marked there with
-    /// a TODO).
+    /// The rest frame for which [Self::local_frame] gives `pose` (relative to the body) when the laws have the values
+    /// `[x, y, z, angle]`, as ChMarker.h documents `ChMarker::ImposeRelativeTransform`: the translation is taken off
+    /// the position and the rotation by `-angle` about the axis multiplies the rotation on the left, the side on which
+    /// `ChMarker::UpdateTime` applies the angle.
+    pub fn resting(axis: Vec3, pose: Frame, values: [f64; 4]) -> Self {
+        let [x, y, z, angle] = values;
+        Self {
+            rest: Frame {
+                position: pose.position - Vec3::new(x, y, z),
+                rotation: Quat::from_axis_angle(axis, -angle) * pose.rotation,
+            },
+            axis,
+        }
+    }
+
+    /// The rest frame that the compiled `ChMarker::ImposeRelativeTransform` sets: the rotation by `-angle` about the
+    /// axis multiplies the rotation on the right (ChMarker.cpp:127, marked there with a TODO) where
+    /// `ChMarker::UpdateTime` multiplies on the left, so the marker leaves `pose` at the next update unless the angle
+    /// is zero or the axis is an axis of the rotation of `pose`.
     pub fn imposed(axis: Vec3, pose: Frame, values: [f64; 4]) -> Self {
         let [x, y, z, angle] = values;
         Self {
@@ -128,6 +143,54 @@ fn stale_world_with(
     world.is_finite().then_some(world)
 }
 
+/// The rest frame of the compiled `ChMarker::ImposeRelativeTransform` for an axis of any length: ChMarker.cpp:126
+/// hands the axis to `QuatFromAngleAxis` without the normalization that this function documents, so the rest rotation
+/// `[cos(-angle/2), axis sin(-angle/2)]` has not the length 1. None when it is not finite or has no length.
+fn compiled_rest(axis: Vec3, pose: Frame, values: [f64; 4]) -> Option<MarkerMotion> {
+    let mut motion = MarkerMotion::imposed(axis, pose, values);
+    if (axis.norm() - 1.).abs() > UNIT {
+        let (sin, cos) = (-values[3] * 0.5).sin_cos();
+        motion.rest.rotation = pose.rotation * Quat::from_scalar_vector(cos, axis * sin);
+        let square = motion.rest.rotation.norm().powi(2);
+        (square.is_normal() && square.recip().is_finite()).then_some(())?;
+    }
+    Some(motion)
+}
+
+// A quaternion whose length differs from 1 by no more is a rotation.
+const UNIT: f64 = 1e-12;
+
+/// `frame` with its rotation at length 1, and the square of the length it had. A ChFrameMoving with a rotation of
+/// length `n` reports the angular velocity and acceleration `2 vec(q̇ q*)` and `2 vec(q̈ q*)`, which are `n²` times
+/// the rates of the turning axes.
+fn unit_rates(frame: MovingFrame) -> (MovingFrame, f64) {
+    let length = frame.frame.rotation.norm();
+    if (length - 1.).abs() <= UNIT {
+        return (frame, 1.);
+    }
+    let square = length * length;
+    let unit = MovingFrame {
+        frame: Frame {
+            rotation: frame.frame.rotation * length.recip(),
+            ..frame.frame
+        },
+        angular_velocity: frame.angular_velocity * square.recip(),
+        angular_acceleration: frame.angular_acceleration * square.recip(),
+        ..frame
+    };
+    (unit, square)
+}
+
+/// The inverse of [unit_rates].
+fn scale_rates(mut frame: MovingFrame, square: f64) -> MovingFrame {
+    if square != 1. {
+        frame.frame.rotation = frame.frame.rotation * square.sqrt();
+        frame.angular_velocity = frame.angular_velocity * square;
+        frame.angular_acceleration = frame.angular_acceleration * square;
+    }
+    frame
+}
+
 /// A `ChMarker` of a [System]: its identity, body, motion laws, rest frame, frame relative to the body and absolute
 /// frame.
 #[derive(Debug)]
@@ -141,8 +204,9 @@ pub struct Marker {
     world: MovingFrame,
     // UpdatedExternalTime: the frame and the quaternion derivative of the last call.
     last: (Frame, Vec3, Quat),
-    // The scalar part of q̇ q* of a finite-difference q̇ (UpdatedExternalTime): ChFrameMoving keeps q̇ off the tangent
-    // space, and TransformLocalToParent turns the part along q into an angular acceleration `2 s ω` of the body.
+    // With CompiledQuirks::marker_updates, the scalar part of q̇ q* of a finite-difference q̇ (UpdatedExternalTime):
+    // ChFrameMoving keeps q̇ off the tangent space, and TransformLocalToParent turns the part along q into an angular
+    // acceleration `2 s ω` of the body. Zero without the quirk.
     along: f64,
 }
 
@@ -281,7 +345,21 @@ impl Marker {
         let Some(samples) = self.samples(time) else {
             return false;
         };
-        let local = self.motion.local_frame(self.local.frame.rotation, samples);
+        let (motion, square) = {
+            let length = self.motion.rest.rotation.norm();
+            let mut motion = self.motion;
+            if (length - 1.).abs() > UNIT {
+                motion.rest.rotation = motion.rest.rotation * length.recip();
+                (motion, length * length)
+            } else {
+                (motion, 1.)
+            }
+        };
+        let turning = samples[3][..3] != [0.; 3];
+        let mut local = motion.local_frame(self.local.frame.rotation, samples);
+        if turning {
+            local = scale_rates(local, square);
+        }
         if !local.is_finite() {
             return false;
         }
@@ -292,8 +370,17 @@ impl Marker {
 
     /// `ChMarker::UpdateState`: the absolute frame from the frame relative to the body and the body motion.
     pub fn update_state(&mut self, body: &Body) {
-        self.world = body.moving_frame().to_world(self.local);
-        self.world.angular_acceleration += body.angular_velocity * (2. * self.along);
+        let (local, square) = unit_rates(self.local);
+        let mut world = body.moving_frame().to_world(local);
+        if self.along != 0. {
+            world.angular_acceleration += body.angular_velocity * (2. * self.along / square);
+        }
+        self.world = scale_rates(world, square);
+    }
+
+    /// Forget the part of q̇ along q that only [super::CompiledQuirks::marker_updates] keeps.
+    pub(super) fn clear_along(&mut self) {
+        self.along = 0.;
     }
 }
 
@@ -336,7 +423,8 @@ impl System {
     }
 
     /// `ChMarker::ImposeRelativeTransform`: put marker `id` at `pose` relative to its body at the current time; the
-    /// rest frame takes the values of the laws off. `ImposeAbsoluteTransform` with `absolute`: `pose` is in world
+    /// rest frame takes the values of the laws off, so the marker stays there when it is updated to the current time
+    /// ([super::CompiledQuirks::marker_updates] gives the rest frame of the C++). `ImposeAbsoluteTransform` with `absolute`: `pose` is in world
     /// coordinates. False, with the marker unchanged, for a missing marker or a pose or law that is not finite.
     pub fn impose_marker_transform(&mut self, id: usize, pose: Frame, absolute: bool) -> bool {
         let time = self.time;
@@ -358,7 +446,15 @@ impl System {
             return false;
         };
         let local = Frame::new(local.position, local.rotation);
-        let motion = MarkerMotion::imposed(marker.motion.axis, local, samples.map(|s| s[0]));
+        let (axis, values) = (marker.motion.axis, samples.map(|s| s[0]));
+        let motion = if self.compiled_quirks.marker_updates {
+            match compiled_rest(axis, local, values) {
+                Some(motion) => motion,
+                None => return false,
+            }
+        } else {
+            MarkerMotion::resting(axis, local, values)
+        };
         if !local.position.is_finite()
             || !local.rotation.is_finite()
             || !motion.rest.position.is_finite()
@@ -404,9 +500,11 @@ impl System {
     /// `ChMarker::UpdatedExternalTime`: when the frame relative to the body changed since the last call within a
     /// step `|mtime - prevtime| < 0.1` (not zero), the laws are constant zero and the motion type is not EXTERNAL, the
     /// velocity and acceleration relative to the body come from finite differences and the type becomes KEYFRAMED;
-    /// the frame is then kept as the last one. The difference of the quaternion is a derivative with a part along
-    /// the quaternion; the marker keeps its angular velocity `Gw(q) q̇`. False for a missing marker.
+    /// the frame is then kept as the last one. The difference of the quaternion has a part along the quaternion, which
+    /// no rotation has (ChFrameMoving.h: dot(q, q_dt) = 0): the marker takes the angular velocity `Gw(q) q̇` and drops
+    /// that part, which [super::CompiledQuirks::marker_updates] keeps. False for a missing marker.
     pub fn marker_updated_external_time(&mut self, id: usize, prevtime: f64, mtime: f64) -> bool {
+        let compiled = self.compiled_quirks.marker_updates;
         let Some(Some(marker)) = self.markers.get_mut(id) else {
             return false;
         };
@@ -436,7 +534,11 @@ impl System {
             marker.local.angular_velocity = rate(qdt);
             marker.local.acceleration = acceleration;
             marker.local.angular_acceleration = rate(qdtdt);
-            marker.along = (qdt * q.conjugate()).w;
+            marker.along = if compiled {
+                (qdt * q.conjugate()).w
+            } else {
+                0.
+            };
             marker.update_state(body);
             marker.motion_type = MotionType::Keyframed;
             marker.last = (pose, velocity, qdt);
@@ -525,7 +627,7 @@ impl System {
 
     /// [Self::update_markers] at the end of a step whose bodies held the accelerations `old` (see
     /// [Self::held_accelerations]) at its start: the absolute accelerations follow [stale_world], as the C++ updates
-    /// the markers before it scatters the new accelerations.
+    /// the markers before it scatters the new accelerations. With None they follow the current body motion.
     pub(super) fn update_markers_after(&mut self, time: f64, old: Option<&[(Vec3, Quat)]>) -> bool {
         let mut next = self.markers.clone();
         for marker in next.iter_mut().flatten() {
@@ -537,11 +639,12 @@ impl System {
             }
             match old.and_then(|o| o.get(marker.body)) {
                 Some(&(acceleration, second)) => {
-                    match stale_world_with(acceleration, second, body, marker.local) {
+                    let (local, square) = unit_rates(marker.local);
+                    match stale_world_with(acceleration, second, body, local) {
                         Some(mut world) => {
                             world.angular_acceleration +=
-                                body.angular_velocity * (2. * marker.along);
-                            marker.world = world;
+                                body.angular_velocity * (2. * marker.along / square);
+                            marker.world = scale_rates(world, square);
                         }
                         None => return false,
                     }

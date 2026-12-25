@@ -23,7 +23,7 @@ const axisAngle = (axis, angle) => [Math.cos(angle / 2), ...axis.map(a => a * Ma
 async function scene() {
     const world = await createSystem(module, [0, 0, -1]);
     world.setJointSolver("chrono-psor");
-    world.setCompiledQuirks({ cachedWeight: true });
+    world.setCompiledQuirks({ cachedWeight: true, markerUpdates: true });
     const body = world.addBody({ mass: 3, position: [1, -0.5, 2] });
     world.setInertia(body, [2, 3, 4]);
     world.setOrientation(body, axisAngle([1, 0, 0], 0.3));
@@ -148,4 +148,19 @@ assert.throws(() => w.removeForce(s.forces[1]), RangeError);
 assert.equal(w.removeAllMarkers(s.body), 2);
 assert.equal(w.removeAllForces(s.body), 2);
 assert.deepEqual([w.markerIds(s.body), w.forceIds(s.body)], [[], []]);
+// By default an imposed marker stays at its pose and has the acceleration of its point; markerUpdates gives the
+// compiled rest frame and the body acceleration of the step before (zero before the first step).
+for (const markerUpdates of [false, true]) {
+    const fall = await createSystem(module, [0, 0, -1]);
+    fall.setCompiledQuirks({ markerUpdates });
+    const id = fall.addMarker(fall.addBody({ mass: 2 }), { laws: [constant(0), constant(0), constant(0), constant(0.5)] });
+    const pose = axisAngle([1, 0, 0], Math.PI / 2);
+    fall.imposeMarkerTransform(id, { position: [0, 0, 0], orientation: pose });
+    fall.step(DT);
+    const { local, absolute } = fall.marker(id);
+    const gap = Math.hypot(...local.orientation.map((q, k) => q - pose[k]));
+    assert.ok(markerUpdates ? gap > 0.3 : gap < 1e-15, `rest frame: ${gap}`);
+    assert.ok(Math.abs(absolute.acceleration[2] + (markerUpdates ? 0 : 1)) < 1e-14);
+}
+assert.throws(() => w.setCompiledQuirks({ markerUpdates: 1 }), RangeError);
 console.log(`core-marker-force: ${rows.length} steps, largest scaled error ${worst.toExponential(2)}`);

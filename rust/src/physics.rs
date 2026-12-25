@@ -1112,6 +1112,17 @@ pub struct CompiledQuirks {
     /// default. The compiled row is not the derivative of that constraint, so it prescribes other velocities while
     /// body A turns, and the position term of the row pulls the drift back.
     pub revolute_spherical_jacobian: bool,
+    /// Move the markers as the compiled ChMarker does. The default gives the documented frames. The switch
+    /// - takes the acceleration of the body in [marker::Marker::abs_frame] from the step before: the update of an
+    ///   EULER_IMPLICIT_LINEARIZED step runs before the new acceleration is stored (ChTimestepperImplicit.cpp:594-595);
+    /// - turns the rest frame of `ImposeRelativeTransform` back on the wrong side (ChMarker.cpp:127), so the marker
+    ///   leaves the imposed frame at the next update, and with an axis that has not the length 1 (ChMarker.cpp:126)
+    ///   gives the rest rotation another length than 1, which the marker frame and its angular rates carry on;
+    /// - keeps the part along the quaternion of the finite difference of `UpdatedExternalTime` (ChMarker.cpp:241),
+    ///   which adds an angular acceleration while the body turns.
+    ///
+    /// Switch it on before the first step: only then is the acceleration of each step known to the next.
+    pub marker_updates: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1217,7 +1228,8 @@ pub struct System {
     // `ChBody::GetMarkers` and `GetForces` of every body, by index in the system; removed ones stay reserved.
     markers: Vec<Option<marker::Marker>>,
     forces: Vec<Option<force::Force>>,
-    // The q̈ of each body after the last step of the default timestepper (ChBody::IntStateScatterAcceleration).
+    // With CompiledQuirks::marker_updates, the q̈ of each body after the last step of the default timestepper
+    // (ChBody::IntStateScatterAcceleration); empty otherwise.
     step_qddot: Vec<Option<Quat>>,
 }
 
@@ -2513,6 +2525,12 @@ impl System {
         self.compiled_quirks = quirks;
         self.solver_settings.compiled_revolute_spherical = quirks.revolute_spherical_jacobian;
         self.weight_cache = WeightCache::default();
+        if !quirks.marker_updates {
+            self.step_qddot = Vec::new();
+            for marker in self.markers.iter_mut().flatten() {
+                marker.clear_along();
+            }
+        }
     }
 
     pub fn compiled_quirks(&self) -> CompiledQuirks {
@@ -2593,9 +2611,10 @@ impl System {
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         let markers = self.markers.iter().any(Option::is_some);
         let forces = self.forces.iter().any(Option::is_some);
-        // The default timestepper updates the markers before it scatters the new accelerations.
-        let linearized = self.timestepper == crate::timestepper::Type::EulerImplicitLinearized;
-        let old = (markers && linearized).then(|| self.held_accelerations());
+        // The default timestepper of C++ updates the markers before it scatters the new accelerations.
+        let stale = self.compiled_quirks.marker_updates
+            && self.timestepper == crate::timestepper::Type::EulerImplicitLinearized;
+        let old = (markers && stale).then(|| self.held_accelerations());
         let result = if forces {
             self.step_with_forces(dt)
         } else {
@@ -2604,7 +2623,7 @@ impl System {
         // ChBody::Update updates the markers and the forces at the new state: a law that is not finite there leaves
         // them as they were.
         if result.is_ok() {
-            self.step_qddot = if linearized {
+            self.step_qddot = if stale {
                 self.bodies
                     .iter()
                     .map(|b| {

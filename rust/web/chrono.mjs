@@ -3441,13 +3441,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
         // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
-        // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical.
+        // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical; markerUpdates gives the
+        // markers the body acceleration of the step before and the compiled rest frame of imposeMarkerTransform.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
-                revoluteSphericalJacobian = false, ...unknown } = options;
+                revoluteSphericalJacobian = false, markerUpdates = false, ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian];
+                revoluteSphericalJacobian, markerUpdates];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },

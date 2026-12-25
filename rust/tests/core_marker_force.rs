@@ -7,6 +7,7 @@
 //! reference value, declared before the comparison (the finite differences of UpdatedExternalTime reach 1.3e3 m/s²).
 use chrono_rs::{
     joints::Solver,
+    kinematics::MovingFrame,
     loads::Modulation,
     math::{Frame, Quat, Vec3},
     physics::{
@@ -51,6 +52,7 @@ fn scene() -> Scene {
     // ChBody sums its forces in the update at the end of a step: the setters between steps act one step late.
     world.set_compiled_quirks(CompiledQuirks {
         cached_weight: true,
+        marker_updates: true,
         ..CompiledQuirks::default()
     });
     let mut body = Body::new(3., Vec3::new(1., -0.5, 2.)).unwrap();
@@ -335,7 +337,6 @@ fn without_the_compiled_cache_a_force_setter_acts_in_the_next_step() {
 
 #[test]
 fn a_marker_with_frame_follows_its_body_and_takes_an_absolute_frame() {
-    use chrono_rs::kinematics::MovingFrame;
     let mut s = scene();
     let local = MovingFrame {
         frame: Frame::new(
@@ -470,4 +471,151 @@ fn removing_all_markers_and_forces_of_a_body_counts_them() {
     assert!(s.world.body_markers(0).is_empty() && s.world.body_forces(0).is_empty());
     // Without forces and markers the body moves as a plain body.
     s.world.step(DT).unwrap();
+}
+
+/// A free body with principal inertias that turn its axis, and its state after `steps` steps.
+fn spinning(steps: usize, marker_updates: bool) -> (System, usize) {
+    let mut world = System::new(-Vec3::Z);
+    world.set_compiled_quirks(CompiledQuirks {
+        marker_updates,
+        ..CompiledQuirks::default()
+    });
+    let mut body = Body::new(2., Vec3::new(0.5, 0., 1.)).unwrap();
+    body.inertia = Vec3::new(1., 2., 4.);
+    body.orientation = Quat::from_axis_angle(Vec3::X, 0.4);
+    body.angular_velocity = Vec3::new(1., -2., 0.5);
+    world.add_body(body);
+    let arm = MovingFrame {
+        frame: Frame::new(Vec3::new(0.3, -0.4, 0.5), Quat::IDENTITY),
+        ..MovingFrame::default()
+    };
+    let id = world
+        .add_marker(0, Marker::with_frame("arm", arm).unwrap())
+        .unwrap();
+    assert!(world.impose_marker_transform(id, arm.frame, false));
+    for _ in 0..steps {
+        world.step(DT).unwrap();
+    }
+    (world, id)
+}
+
+/// The acceleration `a + dw x r + w x (w x r)` of a point fixed in a body.
+fn rigid_acceleration(body: &Body, arm: Vec3) -> Vec3 {
+    let r = body.orientation.rotate(arm);
+    let w = body.angular_velocity;
+    body.acceleration + body.angular_acceleration.cross(r) + w.cross(w.cross(r))
+}
+
+#[test]
+fn a_marker_has_the_acceleration_of_its_point() {
+    for steps in [1, 2, 5] {
+        let (world, id) = spinning(steps, false);
+        let (body, m) = (world.body(0).unwrap(), world.marker(id).unwrap());
+        let expected = rigid_acceleration(body, Vec3::new(0.3, -0.4, 0.5));
+        let a = m.abs_frame();
+        assert!((a.acceleration - expected).norm() < 1e-13);
+        assert!((a.angular_acceleration - body.angular_acceleration).norm() < 1e-13);
+        // The compiled update reads the body acceleration of the step before (zero before the first step).
+        let (compiled, id) = spinning(steps, true);
+        let lag = compiled.marker(id).unwrap().abs_frame().acceleration - expected;
+        assert!(lag.norm() > 1e-3, "after {steps} steps: {lag:?}");
+    }
+    // Free fall without rotation: the first compiled acceleration is 0 in place of g, then both are g.
+    for (quirk, first) in [(false, -1.), (true, 0.)] {
+        let mut world = System::new(-Vec3::Z);
+        world.set_compiled_quirks(CompiledQuirks {
+            marker_updates: quirk,
+            ..CompiledQuirks::default()
+        });
+        world.add_body(Body::new(2., Vec3::ZERO).unwrap());
+        let id = world.add_marker(0, Marker::new()).unwrap();
+        for expected in [first, -1.] {
+            world.step(DT).unwrap();
+            let a = world.marker(id).unwrap().abs_frame().acceleration;
+            assert!((a - Vec3::Z * expected).norm() < 1e-14);
+        }
+    }
+}
+
+/// An imposed marker with an angle of 0.5 rad at the current time, after the update to that time.
+fn imposed(marker_updates: bool, axis: Vec3) -> (Frame, Frame) {
+    let mut world = System::new(Vec3::ZERO);
+    world.set_compiled_quirks(CompiledQuirks {
+        marker_updates,
+        ..CompiledQuirks::default()
+    });
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let mut marker = Marker::new();
+    assert!(marker.set_motion_axis(axis));
+    assert!(marker.set_motion_law(0, Modulation::Constant(0.25)));
+    assert!(marker.set_motion_law(3, ramp(0.5, 2.)));
+    let id = world.add_marker(0, marker).unwrap();
+    let pose = Frame::new(
+        Vec3::new(1., 2., 3.),
+        Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2),
+    );
+    assert!(world.impose_marker_transform(id, pose, false));
+    assert_eq!(world.marker(id).unwrap().local_frame().frame, pose);
+    assert!(world.update_markers(0.));
+    (pose, world.marker(id).unwrap().local_frame().frame)
+}
+
+#[test]
+fn an_imposed_marker_stays_at_the_pose() {
+    let gap = |a: Quat, b: Quat| {
+        let d = a - b;
+        (d.w * d.w + d.vector().dot(d.vector())).sqrt()
+    };
+    for axis in [Vec3::Z, Vec3::X, Vec3::new(0., 0., 2.)] {
+        let (pose, now) = imposed(false, axis);
+        assert!((now.position - pose.position).norm() < 1e-15);
+        assert!(gap(now.rotation, pose.rotation) < 1e-15);
+    }
+    // The compiled rest frame q_pose q(-a) gives q(a) q_pose q(-a): 0.5 rad about z and then -0.5 rad about -y,
+    // unless the axis is the one of the pose.
+    let (pose, now) = imposed(true, Vec3::Z);
+    let expected =
+        Quat::from_axis_angle(Vec3::Z, 0.5) * pose.rotation * Quat::from_axis_angle(Vec3::Z, -0.5);
+    assert!(gap(now.rotation, expected) < 1e-15);
+    assert!(gap(now.rotation, pose.rotation) > 0.3);
+    let (pose, now) = imposed(true, Vec3::X);
+    assert!(gap(now.rotation, pose.rotation) < 1e-15);
+    // An axis of length 2 gives the compiled rest rotation the length sqrt(cos^2 + 4 sin^2) of its half angle.
+    let (_, now) = imposed(true, Vec3::new(0., 0., 2.));
+    let (sin, cos) = 0.25f64.sin_cos();
+    assert!((now.rotation.norm() - (cos * cos + 4. * sin * sin).sqrt()).abs() < 1e-15);
+}
+
+/// The world angular acceleration of a marker turned by 0.2 rad about x in 1/128 s on a body that turns about z.
+fn turned(marker_updates: bool) -> (MovingFrame, f64) {
+    let mut world = System::new(Vec3::ZERO);
+    world.set_compiled_quirks(CompiledQuirks {
+        marker_updates,
+        ..CompiledQuirks::default()
+    });
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.angular_velocity = Vec3::new(0., 0., 3.);
+    world.add_body(body);
+    let id = world.add_marker(0, Marker::new()).unwrap();
+    assert!(world.marker_updated_external_time(id, 0., 0.));
+    let pose = Frame::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::X, 0.2));
+    assert!(world.impose_marker_transform(id, pose, false));
+    assert!(world.marker_updated_external_time(id, 0., DT));
+    // dot(q, q - q_last) / dt
+    let along = (1. - 0.1f64.cos()) / DT;
+    (world.marker(id).unwrap().abs_frame(), along)
+}
+
+#[test]
+fn a_keyframed_marker_adds_no_spin_acceleration() {
+    let (a, along) = turned(false);
+    // Both rates about x: the world acceleration is the relative one and the Coriolis term w_body x w_rel.
+    let w = 2. * 0.1f64.sin() / DT;
+    assert!((a.angular_velocity - Vec3::new(w, 0., 3.)).norm() < 1e-12);
+    let expected = Vec3::new(w / DT, 3. * w, 0.);
+    assert!((a.angular_acceleration - expected).norm() < 1e-9);
+    let (b, _) = turned(true);
+    let extra = b.angular_acceleration - a.angular_acceleration;
+    assert!((extra - Vec3::Z * (2. * along * 3.)).norm() < 1e-9);
+    assert!(extra.norm() > 3.);
 }
