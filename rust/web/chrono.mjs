@@ -3167,24 +3167,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writePartCatalog(wasm, json, parts);
             writeVectors(wasm, wasm.mesh_values, shells, [surface, Number(compiledQuirks)],
                 chassis.position, chassis.rotation, location);
-            const d = Array.from(geometryResult(wasm, wasm.track_ancf_belt()));
-            const [shoes, nodes, elements, size, links, faces, radius] = d;
-            let at = 7;
-            const take = n => d.slice(at, at += n);
-            const list = (n, make) => Array.from({ length: n }, make);
-            const counts = take(4), lengths = take(2), thickness = take(3), angles = take(3);
-            const material = () => ({ density: take(1)[0], young: take(3), poisson: take(3), shear: take(3) });
-            return { counts: { elements: counts[0], nodes: counts[1], states: counts[2], constraints: counts[3] },
-                elementLengths: lengths, layers: thickness.map((t, i) => ({ thickness: t, angle: angles[i] })),
-                rubber: material(), steel: material(), damping: take(1)[0],
-                contactMaterial: (([friction, restitution, kn, gn]) => ({ friction, restitution, kn, gn }))(take(4)),
-                treads: list(shoes, () => ({ position: take(3), rotation: take(4), mass: take(1)[0], com: take(3),
-                    inertia: take(9) })),
-                nodes: list(nodes, () => ({ position: take(3), slope: take(3), curvature: take(3), flatSlope: take(3) })),
-                elements: list(elements, () => take(size)),
-                links: list(links, () => ({ node: take(1)[0], tread: take(1)[0], point: take(3), rotation: take(4),
-                    fixedCurvature: take(1)[0] === 1 })),
-                contact: contact === "none" ? null : { radius, faces: list(faces, () => take(3)) } };
+            return ancfBelt(geometryResult(wasm, wasm.track_ancf_belt()));
         },
         // The motion of a closed belt with the shoe and the layers of a TrackAssemblyBandANCF file (parts and web as for
         // trackAncfBelt), without wheels and contacts. shoes lists 2 to 64 shoes { tread, web, fixed } with the frames
@@ -37118,6 +37101,28 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
     };
 }
 
+// The belt of the numbers of track_ancf_belt, the result of trackAncfBelt.
+function ancfBelt(numbers) {
+    const d = Array.from(numbers);
+    const [shoes, nodes, elements, size, links, faces, radius] = d;
+    let at = 7;
+    const take = n => d.slice(at, at += n);
+    const list = (n, make) => Array.from({ length: n }, make);
+    const counts = take(4), lengths = take(2), thickness = take(3), angles = take(3);
+    const material = () => ({ density: take(1)[0], young: take(3), poisson: take(3), shear: take(3) });
+    return { counts: { elements: counts[0], nodes: counts[1], states: counts[2], constraints: counts[3] },
+        elementLengths: lengths, layers: thickness.map((t, i) => ({ thickness: t, angle: angles[i] })),
+        rubber: material(), steel: material(), damping: take(1)[0],
+        contactMaterial: (([friction, restitution, kn, gn]) => ({ friction, restitution, kn, gn }))(take(4)),
+        treads: list(shoes, () => ({ position: take(3), rotation: take(4), mass: take(1)[0], com: take(3),
+            inertia: take(9) })),
+        nodes: list(nodes, () => ({ position: take(3), slope: take(3), curvature: take(3), flatSlope: take(3) })),
+        elements: list(elements, () => take(size)),
+        links: list(links, () => ({ node: take(1)[0], tread: take(1)[0], point: take(3), rotation: take(4),
+            fixedCurvature: take(1)[0] === 1 })),
+        contact: radius === 0 ? null : { radius, faces: list(faces, () => take(3)) } };
+}
+
 // The NUL-separated INPUT of the tracked wrapper exports: the name and the options of trackedModel.
 function trackedFields(wasm, name, options) {
     check(typeof wasm.vehicle_model_tracked === "function" && typeof name === "string" && name.length > 0);
@@ -37128,16 +37133,17 @@ function trackedFields(wasm, name, options) {
         brake: ["brake", ["simple", "shafts"]],
         trackShoe: ["shoe", ["singlePin", "doublePin", "bandBushing", "bandAncf"]],
         doublePinShoe: ["connectors", ["oneConnector", "twoConnectors"]],
+        ancfElement: ["ancfElement", ["ancf4", "ancf8"]],
         driveline: ["driveline", ["bds", "simple"]],
         engine: ["engine", ["shafts", "simpleMap", "simple"]],
         transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
             "manualShafts"]],
     };
     const numbers = { position: ["position", 3], rotation: ["rotation", 4], speed: ["speed", 1],
-        aerodynamicDrag: ["drag", 3] };
+        aerodynamicDrag: ["drag", 3], ancfElements: ["ancfElements", 2] };
     const flags = { chassisFixed: "fixed", trackBushings: "trackBushings",
         suspensionBushings: "suspensionBushings", trackStiffness: "trackStiffness", gyration: "gyration",
-        createTrack: "track", compiledQuirks: "quirks" };
+        createTrack: "track", ancfCurvature: "ancfCurvature", compiledQuirks: "quirks" };
     const fields = [name];
     for (const [key, value] of Object.entries(options)) {
         if (Object.hasOwn(choices, key)) {
@@ -37251,6 +37257,20 @@ export async function createVehicleModels(source) {
                 gyration: d[7] === 1, brakes: [d[8], d[9]].map(b => (b === 1 ? "shafts" : "simple")),
                 engine: parts[d[10]] ?? null, transmission: parts[d[11]] ?? null, trackBushings: d[12] === 1,
                 trackRsda: d[13] === 1, connectors: d[14], dragForce: d[15], bodies };
+        },
+        // TrackedModel::ancf_belt: the belt of side ("left" or "right") that Initialize builds for the trackShoe
+        // "bandAncf" with the options of trackedModel and those of the SetANCFTrackShoe* methods: ancfElement ("ancf4",
+        // the default, or "ancf8"), ancfElements [along, across] a web (default [3, 4], each up to 64) and
+        // ancfCurvature. The result is that of trackAncfBelt; contact is null unless contactMethod is "smc".
+        // trackedModel does not build this vehicle in a system; trackedVehicleBodies places its bodies.
+        trackedModelBelt(name, side, options = {}) {
+            check(typeof wasm.vehicle_model_tracked_belt === "function");
+            const index = ["left", "right"].indexOf(side);
+            check(index >= 0);
+            writeText(wasm, trackedFields(wasm, name, options).join("\0"));
+            const n = wasm.vehicle_model_tracked_belt(index);
+            if (n === 0) throw new RangeError(`tracked model ${name} refused its options`);
+            return ancfBelt(geometryResult(wasm, n));
         },
         // InstalledTracked::visual_shapes: the shapes that the Set*VisualizationType methods of the wrapper add
         // after Initialize, with visualization { chassis, sprocket, idler, suspension, idlerWheel, roadWheel,

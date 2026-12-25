@@ -894,6 +894,9 @@ static std::string assembly(const std::string& v, const std::string& n, ChTrackA
 
 // The vehicle row: offsets, chassis mass and the placed sprockets and idlers of a vehicle initialized at the origin.
 static Values vehicle_values(ChTrackedVehicle& t) {
+    // The contact surface of the ANCF belt needs a collision system.
+    if (std::dynamic_pointer_cast<ChTrackAssemblyBandANCF>(t.GetTrackAssembly(LEFT)))
+        t.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     t.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0), QUNIT));
     Values v{t.GetTrackAssembly(LEFT)->m_rel_loc.y(), t.GetTrackAssembly(RIGHT)->m_rel_loc.y(), t.GetChassis()->GetBodyMass()};
     for (auto side : {LEFT, RIGHT}) {
@@ -1056,6 +1059,12 @@ int main(int, char** argv) {
                                                   false, 3, 4, false);
         assembly("m113", std::string("M113_TrackAssemblyBandANCF") + (side ? "Right" : "Left"), a, side, "M113",
                  "M113_TrackShoeBandANCF");
+    }
+    {
+        // Kept: the destructor of ChTrackShoeBandANCF reads its first link, which a shoe without Connect lacks.
+        auto& m = *new M113_Vehicle_BandANCF(false, ChTrackShoeBandANCF::ElementType::ANCF_4, false, 3, 4, DrivelineTypeTV::SIMPLE,
+                                             BrakeType::SIMPLE, false, ChContactMethod::NSC);
+        describe_vehicle("m113", "M113_Vehicle_BandANCF", m, "M113", "M113_TrackAssemblyBandANCF", "M113_TrackShoeBandANCF");
     }
     if (!table || !csv || !trip || !shoes || !bodies)
         throw std::runtime_error("failed to write the outputs");

@@ -22,12 +22,15 @@
 //! centre of mass), 1e-12 for the quaternion components; flags and counts
 //! exactly.
 use chrono_rs::{
-    driveline::track::{DoublePinTopology, TrackDriveline, TrackShoe, VisualShape},
+    driveline::track::{
+        AncfElementType, BodyKind, DoublePinTopology, TrackDriveline, TrackShoe, VisualShape,
+    },
     joints::Solver,
     math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
     physics::contact_material::ContactMethod,
     surface::ObjReport,
+    tire_fea::links::ContactSurface,
     vehicle_models::{
         tracked::ModelShape,
         tracked_model::{
@@ -260,13 +263,13 @@ fn initialize_matches_the_compiled_wrappers() {
             for (k, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
                 worst = worst.max(near(&at, s * x, b[9 + k]));
             }
-            bodies += 1;
-        }
-        worst = worst.max(near(&format!("{what} mass"), mass, r[19]));
             // The contact material, in the single precision of Chrono.
             let m = body.material;
             let got = [m.friction, m.restitution].map(|x| x.unwrap_or(-1.));
             assert_eq!(got, b[13..], "{at} material");
+            bodies += 1;
+        }
+        worst = worst.max(near(&format!("{what} mass"), mass, r[19]));
         // The system of ChVehicle: ChSolverBB with 150 iterations, gravity and the
         // recovery speed of ChSystem.
         let bb = f64::from(w.joint_solver == Solver::ChronoBb);
@@ -304,6 +307,156 @@ fn documented_brakes_follow_set_brake_type() {
         };
         assert_eq!(m.parts().unwrap().brake, compiled);
     }
+}
+
+/// The M113 with an ANCF band track of a case of models-tracked-wrapper-ancf.csv.
+fn ancf_case(index: usize) -> TrackedModel {
+    let mut m = TrackedModel::new("M113").unwrap();
+    assert!(m.set_track_shoe_type(TrackShoeType::BandAncf));
+    let tilt = |axis, angle| Quat::from_axis_angle(axis, angle);
+    let (element, elements, curvature, frame) = match index {
+        0 => return m,
+        1 => (AncfElementType::Ancf8, [2, 1], true, pose()),
+        _ => (
+            AncfElementType::Ancf8,
+            [1, 3],
+            false,
+            Frame::new(
+                Vec3::new(-0.5, 0.25, 2.),
+                tilt(Vec3::Y, 0.2) * tilt(Vec3::X, -0.1),
+            ),
+        ),
+    };
+    assert!(m.set_ancf_element_type(element));
+    assert!(m.set_ancf_num_elements(elements[0], elements[1]));
+    assert!(m.set_ancf_curvature_constraints(curvature));
+    m.set_contact_method(ContactMethod::Smc);
+    if index == 2 {
+        m.set_brake_type(BrakeType::Shafts);
+    }
+    assert!(m.set_init_position(frame));
+    m
+}
+
+/// The belts and bodies that the M113 initializes for `BAND_ANCF`
+/// (models-tracked-wrapper-ancf.csv, groups in the generator). Tolerance,
+/// declared before the comparison: 2e-13 (m, and slopes without unit; the
+/// largest error is 2.2e-14) for the treads and web nodes, 2e-13 times the sum of the weights for the weighted sums over all nodes,
+/// 1e-12 relative to max(1, |value|) for the other bodies; counts exactly.
+#[test]
+fn ancf_band_vehicle_matches_the_compiled_wrapper() {
+    const BELT: f64 = 2e-13;
+    let rows: Vec<Vec<f64>> = include_str!("models-tracked-wrapper-ancf.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let mut compared = [0; 5];
+    let mut worst = [0_f64; 5];
+    for c in 0..3 {
+        let m = ancf_case(c);
+        let vehicle = m.vehicle_parts().unwrap();
+        let belts = [m.ancf_belt(0).unwrap(), m.ancf_belt(1).unwrap()];
+        let frame = m.options().init_position;
+        let bodies: Vec<_> = vehicle.bodies(frame).unwrap();
+        let mut rest = bodies.iter().filter(|b| b.kind != BodyKind::Shoe);
+        for row in rows.iter().filter(|r| r[1] == c as f64) {
+            let (group, want) = (row[0] as usize, &row[3..]);
+            let belt = belts.get(row[2] as usize);
+            let v3 = |v: Vec3| [v.x, v.y, v.z];
+            let mut check = |got: &[f64], want: &[f64], tolerance: f64| {
+                assert_eq!(got.len(), want.len());
+                for (g, w) in got.iter().zip(want) {
+                    let e = (g - w).abs() / if group == 4 { w.abs().max(1.) } else { 1. };
+                    assert!(e <= tolerance, "case {c} {row:?}: {g} against {w}");
+                    worst[group] = worst[group].max(e);
+                }
+                compared[group] += 1;
+            };
+            // The quaternion with the sign of the reference.
+            let q4 = |q: Quat, w: &[f64]| {
+                let q = [q.w, q.x, q.y, q.z];
+                let dot: f64 = q.iter().zip(w).map(|(a, b)| a * b).sum();
+                q.map(|x| x * dot.signum())
+            };
+            match group {
+                0 => {
+                    let belt = belt.unwrap();
+                    let web = belt.shoe().ancf().unwrap();
+                    let (faces, radius) = match belt.contact() {
+                        Some(ContactSurface::Faces(faces, radius)) => (faces.len(), *radius),
+                        Some(ContactSurface::Nodes(_)) => panic!("a node cloud"),
+                        None => (0, 0.),
+                    };
+                    let [elements, nodes, _, constraints] = belt.counts();
+                    let got = [
+                        f64::from(web.element == AncfElementType::Ancf8),
+                        web.elements[0] as f64,
+                        web.elements[1] as f64,
+                        f64::from(web.constrain_curvature),
+                        belt.shoe_count() as f64,
+                        elements as f64,
+                        nodes as f64,
+                        constraints as f64,
+                        faces as f64,
+                        radius,
+                    ];
+                    check(&got, want, 0.);
+                }
+                1 => {
+                    let tread = belt.unwrap().treads()[want[0] as usize];
+                    let q = q4(tread.rotation, &want[4..]);
+                    check(&[&v3(tread.position)[..], &q].concat(), &want[1..], BELT);
+                }
+                2 => {
+                    let belt = belt.unwrap();
+                    let per = belt.nodes().len() / belt.shoe_count();
+                    let n = &belt.nodes()[want[0] as usize * per + want[1] as usize];
+                    let got = [v3(n.position), v3(n.slope), v3(n.curvature)].concat();
+                    check(&got, &want[2..], BELT);
+                }
+                3 => {
+                    let nodes = belt.unwrap().nodes();
+                    let mut sums = [Vec3::ZERO; 2];
+                    for (i, n) in nodes.iter().enumerate() {
+                        sums[0] += i as f64 * n.position;
+                        sums[1] += i as f64 * n.slope;
+                    }
+                    let weights = (nodes.len() * (nodes.len() - 1) / 2) as f64;
+                    let got = sums.map(|v| v3(v * (1. / weights))).concat();
+                    let want: Vec<f64> = want[1..].iter().map(|x| x / weights).collect();
+                    check(&got, &want, BELT);
+                }
+                _ => {
+                    let b = rest.next().unwrap();
+                    let side = b.side.map_or(-1., |s| s as f64);
+                    assert_eq!([side, b.kind as usize as f64, b.index as f64], row[2..5]);
+                    let q = q4(b.frame.rotation, &want[9..]);
+                    let got = [&[b.mass][..], &v3(b.com), &v3(b.frame.position), &q].concat();
+                    check(&got, &want[2..], TOLERANCE);
+                }
+            }
+        }
+        assert!(rest.next().is_none());
+    }
+    assert_eq!(compared.iter().sum::<usize>(), rows.len());
+    eprintln!("rows {compared:?}, largest errors {worst:?}");
+}
+
+/// Without the band, without tracks and for a third side there is no belt;
+/// `ancf_belt` takes the options of the setters alone.
+#[test]
+fn ancf_belts_are_refused_without_their_track() {
+    let m = ancf_case(0);
+    assert_eq!(m.parts().unwrap().vehicle, "M113_Vehicle_BandANCF");
+    assert_eq!(m.ancf_belt(2).err(), Some(TrackedModelError::Invalid));
+    let mut bare = m;
+    bare.create_track(false);
+    assert_eq!(bare.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
+    let mut bushing = m;
+    assert!(bushing.set_track_shoe_type(TrackShoeType::BandBushing));
+    assert_eq!(bushing.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
+    let marder = TrackedModel::new("Marder").unwrap();
+    assert_eq!(marder.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
 }
 
 #[test]

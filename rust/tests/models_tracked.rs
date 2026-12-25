@@ -418,7 +418,7 @@ fn m113_single_pin_shoes_match_cpp() {
     eprintln!("{n} shoes, largest difference {worst:e}");
 }
 
-/// Every body of the four vehicles after Initialize at the origin
+/// Every body of the five vehicles after Initialize at the origin
 /// (models-tracked-bodies.csv: vehicle, side, kind, index, mass, centre of mass,
 /// reference position and rotation e0..e3) against
 /// [TrackedVehicleParts::bodies](chrono_rs::driveline::track::TrackedVehicleParts::bodies)
@@ -428,11 +428,12 @@ fn m113_single_pin_shoes_match_cpp() {
 #[test]
 fn vehicle_bodies_match_cpp() {
     use chrono_rs::driveline::track::BodyKind;
-    const VEHICLES: [&str; 4] = [
+    const VEHICLES: [&str; 5] = [
         "M113_Vehicle_SinglePin",
         "M113_Vehicle_DoublePin",
         "M113_Vehicle_BandBushing",
         "Marder_Vehicle",
+        "M113_Vehicle_BandANCF",
     ];
     let rows: Vec<Vec<f64>> = include_str!("models-tracked-bodies.csv")
         .lines()
@@ -453,7 +454,7 @@ fn vehicle_bodies_match_cpp() {
         let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == v as f64).collect();
         let mut next = bodies.iter();
         for row in &mine {
-            band += usize::from(v == 2 && (row[2] == 7. || row[2] == 10.));
+            band += usize::from([2, 4].contains(&v) && (row[2] == 7. || row[2] == 10.));
             let b = next
                 .next()
                 .unwrap_or_else(|| panic!("{name}: no body for {row:?}"));
@@ -499,8 +500,9 @@ fn vehicle_bodies_match_cpp() {
         assert!(next.next().is_none(), "{name}: more bodies than C++");
     }
     eprintln!("{compared} bodies, largest relative error {worst:e}; {band} band bodies");
-    // The 211 band shoes of M113_Vehicle_BandBushing and their 211 web segments.
-    assert_eq!(band, 2 * 211);
+    // The 211 band shoes of M113_Vehicle_BandBushing and their 211 web segments, and
+    // the 211 treads of M113_Vehicle_BandANCF.
+    assert_eq!(band, 3 * 211);
 }
 
 /// The M113 tracks, sprocket, shoe and powertrain of the port are read from

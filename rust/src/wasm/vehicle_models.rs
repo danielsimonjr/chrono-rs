@@ -433,6 +433,40 @@ pub extern "C" fn vehicle_model_tracked() -> usize {
     }
 }
 
+/// [crate::vehicle_models::tracked_model::TrackedModel::ancf_belt]: the belt
+/// of `side` (0 left, 1 right) of the tracked wrapper of INPUT, whose options
+/// are those of [vehicle_model_tracked] and `ancfElement` (0 for 4 nodes, 1 for
+/// 8), `ancfElements` (along and across a web) and `ancfCurvature` (0 or 1).
+/// Fills DATA with the numbers of
+/// [track_ancf_belt](super::track_ancf::track_ancf_belt) and returns their
+/// count, or 0 with DATA unchanged for refused options, another shoe type and
+/// more than 2^20 numbers.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked_belt(side: u32) -> usize {
+    use super::track_ancf::{belt_fits, belt_numbers};
+    use crate::driveline::track::TrackShoe;
+    let numbers = INPUT.with_borrow(|bytes| {
+        let (model, vis) = read_tracked(std::str::from_utf8(bytes).ok()?)?;
+        let vehicle = vis.is_empty().then(|| model.vehicle_parts().ok())??;
+        let track = vehicle.tracks.get(side as usize)?;
+        let TrackShoe::Band(shoe) = &track.shoe else {
+            return None;
+        };
+        // Before the belt takes memory.
+        let count = track.description.shoes.count;
+        if !belt_fits(shoe.ancf()?, model.ancf_contact(), count) {
+            return None;
+        }
+        let belt = model.ancf_belt(side as usize).ok()?;
+        belt_numbers(&belt, &track.description.web?, model.compiled_quirks())
+    });
+    numbers.map_or(0, |values| {
+        let n = values.len();
+        super::geometry::DATA.with(|d| d.replace(values));
+        n
+    })
+}
+
 /// [crate::vehicle_models::tracked_model::InstalledTracked::visual_shapes]:
 /// build and `Initialize` the tracked wrapper of INPUT as
 /// [vehicle_model_tracked] does, give its subsystems the visualization types
@@ -609,6 +643,18 @@ pub(super) fn read_tracked(
                 model.set_transmission_type(all[pick(all.len())?]);
                 true
             }
+            "ancfElement" => {
+                use AncfElementType as E;
+                model.set_ancf_element_type([E::Ancf4, E::Ancf8][pick(2)?])
+            }
+            "ancfElements" => {
+                let &[length, width] = numbers.as_slice() else {
+                    return None;
+                };
+                let whole = |x: f64| (x.fract() == 0. && x >= 1. && x <= 1e3).then_some(x as usize);
+                model.set_ancf_num_elements(whole(length)?, whole(width)?)
+            }
+            "ancfCurvature" => model.set_ancf_curvature_constraints(flag()?),
             "trackBushings" => model.set_track_bushings(flag()?),
             "suspensionBushings" => model.set_suspension_bushings(flag()?),
             "trackStiffness" => model.set_track_stiffness(flag()?),
@@ -737,8 +783,8 @@ fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> 
         let (p, q) = (b.position, b.orientation);
         out.extend([side, kind, index as f64, b.mass(), p.x, p.y, p.z]);
         out.extend([q.w, q.x, q.y, q.z]);
+        let m = b.material;
+        out.extend([m.friction, m.restitution].map(|v| v.unwrap_or(-1.)));
     }
     Some(out)
 }
-        let m = b.material;
-        out.extend([m.friction, m.restitution].map(|v| v.unwrap_or(-1.)));

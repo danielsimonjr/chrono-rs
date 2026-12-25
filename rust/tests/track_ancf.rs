@@ -366,9 +366,10 @@ fn the_tension_is_the_force_of_the_whole_edge() {
         let r = &rows(9, case)[0];
         let mut worst = 0f64;
         for (s, r) in r[1..].chunks_exact(7 + 3 * edge).enumerate() {
-            let sum = r[7..]
-                .chunks_exact(3)
-                .map(vec3)
+            let forces = r[7..].as_chunks::<3>().0;
+            let sum = forces
+                .iter()
+                .map(|f| vec3(f))
                 .fold(Vec3::ZERO, |a, b| a + b);
             worst = worst.max((motion.tension(s).unwrap() - sum).norm());
             assert!((vec3(&r[7..]) - sum).norm() > 0.1);
@@ -531,7 +532,7 @@ fn invalid_input_is_rejected() {
         ..*shoe.ancf().unwrap()
     });
     assert_eq!(large.ancf().unwrap().node_count(), 12545);
-    assert!(5 * 12545 <= MAX_BELT_NODES && 6 * 12545 > MAX_BELT_NODES);
+    const { assert!(5 * 12545 <= MAX_BELT_NODES && 6 * 12545 > MAX_BELT_NODES) };
     assert!(new(&large, &layers, &frames).is_none());
 
     let assemble = |rotation| {

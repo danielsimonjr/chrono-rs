@@ -3,7 +3,7 @@
 use super::geometry::{Input, INPUT};
 use super::track_parts::{catalog, MAX_OUTPUT};
 use crate::driveline::track::{
-    AncfBelt, AncfContact, AncfElementType, AncfMotion, AncfWeb, BandShoe, BandWeb,
+    AncfBelt, AncfContact, AncfElementType, AncfLayers, AncfMotion, AncfWeb, BandShoe, BandWeb,
     TrackAssemblyParts, TrackShoe,
 };
 use crate::math::{Frame, Quat, Vec3};
@@ -71,6 +71,71 @@ fn parts(web: &[f64]) -> Option<(TrackAssemblyParts, BandShoe, AncfWeb)> {
     Some((parts, shoe, own))
 }
 
+// The numbers of a belt stay within the limit. Two triangles or six for each element.
+pub(super) fn belt_fits(web: &AncfWeb, contact: AncfContact, shoes: usize) -> bool {
+    let elements = web.elements[0] * web.elements[1];
+    let faces = if contact == AncfContact::TriangleMesh {
+        18
+    } else {
+        0
+    };
+    let per_shoe = 20 + 12 * web.node_count() + (8 + faces) * elements + 40 * web.elements[1];
+    shoes.checked_mul(per_shoe).is_some_and(|n| n <= MAX_OUTPUT)
+}
+
+// The numbers that [track_ancf_belt] returns, for the layers of the assembly file.
+pub(super) fn belt_numbers(belt: &AncfBelt, layers: &AncfLayers, quirks: bool) -> Option<Vec<f64>> {
+    let inertias = belt.inertias(quirks)?;
+    let mesh = belt.mesh();
+    let first = mesh.elements.first()?;
+    let (faces, radius): (&[[usize; 3]], f64) = match belt.contact() {
+        None => (&[], 0.),
+        Some(ContactSurface::Nodes(radius)) => (&[], *radius),
+        Some(ContactSurface::Faces(faces, radius)) => (faces, *radius),
+    };
+    let sizes = [
+        belt.shoe_count(),
+        mesh.nodes.len(),
+        mesh.elements.len(),
+        first.nodes.len(),
+        belt.connections().len(),
+        faces.len(),
+    ];
+    let mut out: Vec<f64> = sizes.iter().map(|&n| n as f64).collect();
+    out.push(radius);
+    out.extend(belt.counts().map(|n| n as f64));
+    out.extend(first.lengths);
+    out.extend(first.layers.iter().map(|l| l.thickness));
+    out.extend(first.layers.iter().map(|l| l.angle_deg));
+    let layers = if quirks { layers.compiled() } else { *layers }.to_numbers();
+    out.extend(&layers[..20]);
+    out.extend(&layers[23..]);
+    for (&tread, part) in belt.treads().iter().zip(&inertias) {
+        put_frame(&mut out, tread);
+        out.push(part.mass);
+        put(&mut out, part.com.position);
+        out.extend(part.inertia.as_flattened());
+    }
+    for (now, flat) in belt.nodes().iter().zip(&mesh.nodes) {
+        for v in [now.position, now.slope, now.curvature, flat.slope] {
+            put(&mut out, v);
+        }
+    }
+    out.extend(
+        mesh.elements
+            .iter()
+            .flat_map(|e| &e.nodes)
+            .map(|&n| n as f64),
+    );
+    for c in belt.connections() {
+        out.extend([c.node as f64, c.tread as f64]);
+        put_frame(&mut out, Frame::new(c.point, c.rotation));
+        out.push(f64::from(c.fixed_curvature));
+    }
+    out.extend(faces.as_flattened().iter().map(|&n| n as f64));
+    Some(out)
+}
+
 /// The belt of a TrackAssemblyBandANCF file, [AncfBelt::assemble]. The text is the catalog of `track_assembly`. The
 /// numbers are the element type (0 for 4 nodes, 1 for 8, -1 for the web of the shoe file), the elements along and
 /// across a web and 1 for a held curvature, the contact surface (0 none, 1 nodes, 2 triangles), 1 for the compiled
@@ -101,69 +166,12 @@ pub extern "C" fn track_ancf_belt() -> usize {
         };
         let quirks = flag(v[5])?;
         let (parts, _, web) = parts(&v[..4])?;
-        // Before the belt takes memory. Two triangles or six for each element.
-        let shoes = parts.description.shoes.count;
-        let elements = web.elements[0] * web.elements[1];
-        let faces = if contact == AncfContact::TriangleMesh {
-            18
-        } else {
-            0
-        };
-        let per_shoe = 20 + 12 * web.node_count() + (8 + faces) * elements + 40 * web.elements[1];
-        if shoes.checked_mul(per_shoe)? > MAX_OUTPUT {
+        // Before the belt takes memory.
+        if !belt_fits(&web, contact, parts.description.shoes.count) {
             return None;
         }
         let belt = AncfBelt::assemble(&parts, frame(&v[6..]), vec3(&v[13..]), contact, quirks)?;
-        let inertias = belt.inertias(quirks)?;
-        let mesh = belt.mesh();
-        let first = mesh.elements.first()?;
-        let (faces, radius): (&[[usize; 3]], f64) = match belt.contact() {
-            None => (&[], 0.),
-            Some(ContactSurface::Nodes(radius)) => (&[], *radius),
-            Some(ContactSurface::Faces(faces, radius)) => (faces, *radius),
-        };
-        let sizes = [
-            belt.shoe_count(),
-            mesh.nodes.len(),
-            mesh.elements.len(),
-            first.nodes.len(),
-            belt.connections().len(),
-            faces.len(),
-        ];
-        let mut out: Vec<f64> = sizes.iter().map(|&n| n as f64).collect();
-        out.push(radius);
-        out.extend(belt.counts().map(|n| n as f64));
-        out.extend(first.lengths);
-        out.extend(first.layers.iter().map(|l| l.thickness));
-        out.extend(first.layers.iter().map(|l| l.angle_deg));
-        let layers = parts.description.web?;
-        let layers = if quirks { layers.compiled() } else { layers }.to_numbers();
-        out.extend(&layers[..20]);
-        out.extend(&layers[23..]);
-        for (&tread, part) in belt.treads().iter().zip(&inertias) {
-            put_frame(&mut out, tread);
-            out.push(part.mass);
-            put(&mut out, part.com.position);
-            out.extend(part.inertia.as_flattened());
-        }
-        for (now, flat) in belt.nodes().iter().zip(&mesh.nodes) {
-            for v in [now.position, now.slope, now.curvature, flat.slope] {
-                put(&mut out, v);
-            }
-        }
-        out.extend(
-            mesh.elements
-                .iter()
-                .flat_map(|e| &e.nodes)
-                .map(|&n| n as f64),
-        );
-        for c in belt.connections() {
-            out.extend([c.node as f64, c.tread as f64]);
-            put_frame(&mut out, Frame::new(c.point, c.rotation));
-            out.push(f64::from(c.fixed_curvature));
-        }
-        out.extend(faces.as_flattened().iter().map(|&n| n as f64));
-        Some(out)
+        belt_numbers(&belt, &parts.description.web?, quirks)
     })();
     out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
 }

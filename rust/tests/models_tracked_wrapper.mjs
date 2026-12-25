@@ -9,7 +9,7 @@
 // and classes exactly.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createVehicleModels, inspectConnectedObj } from "../web/chrono.mjs";
+import { createSystem, createVehicleModels, inspectConnectedObj } from "../web/chrono.mjs";
 
 const TOLERANCE = 1e-12;
 const module = await WebAssembly.compile(await readFile(
@@ -158,6 +158,98 @@ for (let vehicle = 0; vehicle < 5; vehicle++) {
 assert.equal(models.trackedModelVisuals("Marder", {}, { trackShoe: "mesh" })[0].shape.file, "vehicle/M113/TrackShoe.obj");
 assert.throws(() => models.trackedModelVisuals("M113", {}, { chassis: "hulls" }));
 assert.equal(models.trackedModelVisuals("M113").length, 0);
+
+// The M113 with an ANCF band track (models-tracked-wrapper-ancf.csv, groups in the generator): the belts of
+// trackedModelBelt and the other bodies of trackedVehicleBodies. Tolerance, declared before the comparison: 2e-13 (m,
+// and slopes without unit; the largest error is 2.2e-14) for the treads and web nodes and for their weighted sums over the sum of the weights, 1e-12
+// relative to max(1, |value|) for the bodies; counts exactly.
+const BELT = 2e-13;
+const tilted = (() => {
+    const [a, b] = [0.1, -0.05];
+    return [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a) * Math.cos(b), -Math.sin(a) * Math.sin(b)];
+})();
+const ancfCases = [
+    {},
+    { contactMethod: "smc", ancfElement: "ancf8", ancfElements: [2, 1], ancfCurvature: true, ...pose },
+    { contactMethod: "smc", ancfElement: "ancf8", ancfElements: [1, 3], brake: "shafts", position: [-0.5, 0.25, 2],
+        rotation: tilted },
+];
+const ancfRows = (await readFile(new URL("models-tracked-wrapper-ancf.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const world = await createSystem(module);
+function catalog(json, found = {}) {
+    for (const [, name] of json.matchAll(/Input File"\s*:\s*"([^"]+)"/g)) {
+        if (found[name] === undefined) {
+            found[name] = models.json(name);
+            catalog(found[name], found);
+        }
+    }
+    return found;
+}
+const bodyKinds = ["chassis", "gear", "idlerCarrier", "idlerWheel", "arm", "roadWheel", "roller"];
+const vehicleJson = models.json("M113_Vehicle_BandANCF"), vehicleParts = catalog(vehicleJson);
+const ancfWorst = [0, 0, 0, 0, 0];
+let ancfCompared = 0;
+for (const [c, options] of ancfCases.entries()) {
+    const all = { trackShoe: "bandAncf", ...options };
+    const belts = ["left", "right"].map(side => models.trackedModelBelt("M113", side, all));
+    const frame = { position: options.position ?? [0, 0, 1], rotation: options.rotation ?? [1, 0, 0, 0] };
+    const bodies = world.trackedVehicleBodies(vehicleJson, vehicleParts, frame).filter(b => b.kind !== "shoe");
+    let next = 0;
+    for (const row of ancfRows.filter(r => r[1] === c)) {
+        const group = row[0], want = row.slice(3), belt = belts[row[2]];
+        const check = (got, expected, tolerance) => {
+            assert.equal(got.length, expected.length);
+            got.forEach((g, i) => {
+                const e = Math.abs(g - expected[i]) / (group === 4 ? Math.max(1, Math.abs(expected[i])) : 1);
+                assert.ok(e <= tolerance, `ANCF case ${c} ${row.slice(0, 5)}: ${g} against ${expected[i]}`);
+                ancfWorst[group] = Math.max(ancfWorst[group], e);
+            });
+            ancfCompared++;
+        };
+        const signed = (q, w) => (q.reduce((sum, x, i) => sum + x * w[i], 0) < 0 ? q.map(x => -x) : q);
+        if (group === 0) {
+            const { counts, treads, contact, elements } = belt;
+            assert.equal(elements[0].length, want[0] ? 8 : 4);
+            assert.equal(belt.links.some(l => l.fixedCurvature), want[3] === 1);
+            assert.equal(elements.length, want[4] * want[1] * want[2]);
+            check([treads.length, counts.elements, counts.nodes, counts.constraints, contact?.faces.length ?? 0,
+                contact?.radius ?? 0], want.slice(4), 0);
+        } else if (group === 1) {
+            const { position, rotation } = belt.treads[want[0]];
+            check([...position, ...signed(rotation, want.slice(4))], want.slice(1), BELT);
+        } else if (group === 2) {
+            const n = belt.nodes[want[0] * belt.nodes.length / belt.treads.length + want[1]];
+            check([...n.position, ...n.slope, ...n.curvature], want.slice(2), BELT);
+        } else if (group === 3) {
+            const weights = belt.nodes.length * (belt.nodes.length - 1) / 2;
+            const sums = new Array(6).fill(0);
+            belt.nodes.forEach((n, i) => [...n.position, ...n.slope].forEach((x, k) => { sums[k] += i * x / weights; }));
+            check(sums, want.slice(1).map(x => x / weights), BELT);
+        } else {
+            const b = bodies[next++];
+            assert.deepEqual([b.side, bodyKinds.indexOf(b.kind), b.index], row.slice(2, 5));
+            check([b.mass, ...b.com, ...b.position, ...signed(b.rotation, want.slice(9))], want.slice(2), TOLERANCE);
+        }
+    }
+    assert.equal(next, bodies.length);
+}
+assert.equal(ancfCompared, ancfRows.length);
+console.log(`ANCF band vehicles: ${ancfCompared} rows, largest errors ${ancfWorst.map(e => e.toExponential(1)).join(", ")}`);
+// No belt: another shoe type, no tracks, the Marder, element counts out of range, and more than 2^20 numbers.
+for (const [name, side, options] of [
+    ["M113", "left", {}],
+    ["M113", "left", { trackShoe: "bandBushing" }],
+    ["M113", "left", { trackShoe: "bandAncf", createTrack: false }],
+    ["Marder", "left", { trackShoe: "bandAncf" }],
+    ["M113", "left", { trackShoe: "bandAncf", ancfElements: [0, 4] }],
+    ["M113", "left", { trackShoe: "bandAncf", ancfElements: [3, 65] }],
+    ["M113", "left", { trackShoe: "bandAncf", ancfElements: [2.5, 4] }],
+    ["M113", "left", { trackShoe: "bandAncf", ancfElements: [64, 64] }],
+    ["M113", "middle", { trackShoe: "bandAncf" }],
+]) {
+    assert.throws(() => models.trackedModelBelt(name, side, options), Error, `${name} ${JSON.stringify(options)}`);
+}
 
 // Refused options throw and change nothing: unknown names and keys, setters of the M113 alone on the Marder, values
 // out of range, and options that the port does not build yet.

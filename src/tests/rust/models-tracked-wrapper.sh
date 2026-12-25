@@ -27,6 +27,7 @@
 # count of a mesh (0 otherwise), the size (box lengths xyz, cylinder radius, height and 0, else 0) [m], and for boxes
 # and cylinders the centre xyz [m] and the z axis xyz of the shape in the frame of the body, the reference frame of
 # the chassis (0 otherwise).
+# and OUT/wrapper-ancf.csv, the M113 with an ANCF band track (the comment of its function lists the groups).
 # The cases (see rust/tests/models_tracked_wrapper.rs):
 #   0 M113 defaults; 1 M113 double pin with BDS driveline, shafts brake, an initial pose and forward speed;
 #   2 M113 double pin with two connectors, track bushings and RSDA, simple engine, fixed chassis with forward speed;
@@ -67,7 +68,11 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeShafts.h"
 #include "chrono_vehicle/tracked_vehicle/driveline/ChTrackDrivelineBDS.h"
 #include "chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblySegmented.h"
+#include "chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblyBandANCF.h"
+#include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeBandANCF.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeBandBushing.h"
+#include "chrono/fea/ChContactSurfaceMesh.h"
+#include "chrono/fea/ChNodeFEAxyzDD.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeDoublePin.h"
 #include "chrono_vehicle/powertrain/ChEngineShafts.h"
 #include "chrono_vehicle/powertrain/ChEngineSimpleMap.h"
@@ -255,11 +260,6 @@ static void record(int c, ChTrackedVehicle& t) {
         const ChFrame<> com = r.body->GetFrameCOMToAbs();
         const ChVector3d p = com.GetPos();
         const ChQuaternion<> q = com.GetRot();
-        csv << 1 << ',' << c << ',' << r.side << ',' << r.kind << ',' << r.index << ',' << r.body->GetMass() << ','
-            << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ','
-            << q.e3() << ',' << (material ? material->GetStaticFriction() : -1) << ',' << (material ? material->GetRestitution() : -1) << '\n';
-    }
-}
         // The first collision shape names the material; a sprocket and a connector meet in custom contacts with
         // their own materials.
         std::shared_ptr<ChContactMaterial> material;
@@ -270,6 +270,94 @@ static void record(int c, ChTrackedVehicle& t) {
                            ->GetSprocketContactMaterial();
         else if (auto model = r.body->GetCollisionModel(); model && model->GetNumShapes() > 0)
             material = model->GetShapeInstance(0).shape->GetMaterial();
+        csv << 1 << ',' << c << ',' << r.side << ',' << r.kind << ',' << r.index << ',' << r.body->GetMass() << ','
+            << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ','
+            << q.e3() << ',' << (material ? material->GetStaticFriction() : -1) << ',' << (material ? material->GetRestitution() : -1) << '\n';
+    }
+}
+
+// The vehicle of an M113 with an ANCF band track after Initialize, rows of wrapper-ancf.csv, each led by its group:
+//   group 0, belt: case, side, element (0 for 4 nodes, 1 for 8), elements along and across a web, held curvature, shoes,
+//     elements, nodes, constraints, contact triangles and
+//     contact radius (0 in an NSC system, which gives the belt no contact surface);
+//   group 1, tread s: case, side, s, position, rotation;
+//   group 2, node k of the web of the shoes 0, 40 and the last: case, side, s, k, position, slope, curvature;
+//   group 3, sums over all nodes: case, side, 0, sum of i * position, sum of i * slope;
+//   group 4, body: case, side (-1 for the chassis), kind, index, mass, centre of mass, reference position, rotation, for
+//     the bodies outside the belt with the kinds of wrapper.csv.
+static std::ofstream ancf_csv;
+static void ancf(int c, ChTrackShoeBandANCF::ElementType type, int nx, int ny, bool curvature, const ChCoordsys<>& pose, BrakeType brake,
+                 ChContactMethod method) {
+    // Kept: destructors of the parts reach the system.
+    auto& m = *new m113::M113;
+    m.SetTrackShoeType(TrackShoeType::BAND_ANCF);
+    m.SetANCFTrackShoeElementType(type);
+    m.SetANCFTrackShoeNumElements(nx, ny);
+    m.SetANCFTrackShoeCurvatureConstraints(curvature);
+    m.SetBrakeType(brake);
+    m.SetContactMethod(method);
+    m.SetInitPosition(pose);
+    m.Initialize();
+    auto start = [&](int group, int side) { ancf_csv << group << ',' << c << ',' << side; };
+    auto num = [&](double x) { ancf_csv << ',' << x; };
+    auto vec = [&](const ChVector3d& x) { num(x.x()); num(x.y()); num(x.z()); };
+    auto rot = [&](const ChQuaternion<>& q) { num(q.e0()); num(q.e1()); num(q.e2()); num(q.e3()); };
+    auto end = [&]() { ancf_csv << '\n'; };
+    auto& t = m.GetVehicle();
+    auto body = [&](int side, int kind, size_t index, const ChBody& b) {
+        start(4, side); num(kind); num(double(index)); num(b.GetMass()); vec(b.GetPos());
+        vec(b.GetFrameRefToAbs().GetPos()); rot(b.GetFrameRefToAbs().GetRot()); end();
+    };
+    body(-1, 0, 0, *t.GetChassisBody());
+    for (auto side : {LEFT, RIGHT}) {
+        auto a = std::dynamic_pointer_cast<ChTrackAssemblyBandANCF>(t.GetTrackAssembly(side));
+        auto mesh = a->GetMesh();
+        const size_t n = a->GetNumTrackShoes();
+        double constraints = 0;
+        for (auto& s : a->m_shoes)
+            for (auto& link : s->m_connections)
+                constraints += link->GetNumConstraints();
+        // Only an SMC system gives the belt a contact surface.
+        double faces = 0, radius = 0;
+        if (!mesh->GetContactSurfaces().empty()) {
+            auto& f = std::dynamic_pointer_cast<fea::ChContactSurfaceMesh>(mesh->GetContactSurface(0))->GetTrianglesXYZ();
+            faces = double(f.size());
+            radius = std::dynamic_pointer_cast<ChCollisionShapeConnectedTriangle>(
+                f[0]->GetCollisionModel()->GetShapeInstance(0).shape)->sradius;
+        }
+        start(0, side); num(type == ChTrackShoeBandANCF::ElementType::ANCF_8); num(nx); num(ny); num(curvature); num(double(n));
+        num(mesh->GetNumElements()); num(mesh->GetNumNodes()); num(constraints); num(faces);
+        num(radius);
+        end();
+        for (size_t s = 0; s < n; s++) {
+            start(1, side); num(double(s)); vec(a->GetTrackShoe(s)->GetShoeBody()->GetPos());
+            rot(a->GetTrackShoe(s)->GetShoeBody()->GetRot()); end();
+        }
+        const unsigned per = mesh->GetNumNodes() / unsigned(n);
+        ChVector3d p(0), d(0);
+        for (unsigned i = 0; i < mesh->GetNumNodes(); i++) {
+            auto node = std::dynamic_pointer_cast<fea::ChNodeFEAxyzD>(mesh->GetNode(i));
+            p += double(i) * node->GetPos();
+            d += double(i) * node->GetSlope1();
+            const unsigned s = i / per;
+            if (s != 0 && s != 40 && s != n - 1)
+                continue;
+            auto dd = std::dynamic_pointer_cast<fea::ChNodeFEAxyzDD>(node);
+            start(2, side); num(s); num(i % per); vec(node->GetPos()); vec(node->GetSlope1());
+            vec(dd ? dd->GetSlope2() : VNULL); end();
+        }
+        start(3, side); num(0); vec(p); vec(d); end();
+        body(side, 1, 0, *a->GetSprocket()->GetGearBody());
+        body(side, 2, 0, *a->GetIdler()->GetCarrierBody());
+        body(side, 3, 0, *a->GetIdler()->GetWheelBody());
+        for (size_t i = 0; i < a->GetTrackSuspensions().size(); i++) {
+            body(side, 4, i, *a->GetTrackSuspension(i)->GetCarrierBody());
+            body(side, 5, i, *a->GetTrackSuspension(i)->GetWheelBody());
+        }
+        for (size_t i = 0; i < a->GetNumRollers(); i++)
+            body(side, 6, i, *a->GetRoller(i)->GetBody());
+    }
+}
 
 int main(int, char** argv) {
     SetChronoDataPath(std::string(argv[2]) + "/");
@@ -278,6 +366,8 @@ int main(int, char** argv) {
     csv << std::setprecision(17);
     vis_csv.open(std::string(argv[1]) + "/wrapper-visual.csv");
     vis_csv << std::setprecision(17);
+    ancf_csv.open(std::string(argv[1]) + "/wrapper-ancf.csv");
+    ancf_csv << std::setprecision(17);
     using m113::M113;
     using marder::Marder;
     const ChCoordsys<> pose(ChVector3d(1.5, -2, 0.75), QuatFromAngleZ(0.4));
@@ -413,7 +503,15 @@ int main(int, char** argv) {
             visuals(3 + two, run, m.GetVehicle());
         }
     }
-    if (!csv || !vis_csv)
+    {
+        using Element = ChTrackShoeBandANCF::ElementType;
+        ancf(0, Element::ANCF_4, 3, 4, false, ChCoordsys<>(ChVector3d(0, 0, 1), QUNIT), BrakeType::SIMPLE,
+             ChContactMethod::NSC);
+        ancf(1, Element::ANCF_8, 2, 1, true, pose, BrakeType::SIMPLE, ChContactMethod::SMC);
+        ancf(2, Element::ANCF_8, 1, 3, false, ChCoordsys<>(ChVector3d(-0.5, 0.25, 2), QuatFromAngleY(0.2) * QuatFromAngleX(-0.1)),
+             BrakeType::SHAFTS, ChContactMethod::SMC);
+    }
+    if (!csv || !vis_csv || !ancf_csv)
         throw std::runtime_error("failed to write the output");
 }
 CPP
@@ -425,4 +523,4 @@ sources=("$models"/m113/*.cpp "$models"/m113/*/*.cpp "$models"/marder/*.cpp "$mo
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 mkdir -p "$tmp/files"
 "$tmp/reference" "$tmp/files" "$root/data" > "$tmp/log.txt" 2>&1 || { cat "$tmp/log.txt"; exit 1; }
-mv "$tmp/files/wrapper.csv" "$tmp/files/wrapper-visual.csv" "$out/"
+mv "$tmp/files/wrapper.csv" "$tmp/files/wrapper-visual.csv" "$tmp/files/wrapper-ancf.csv" "$out/"

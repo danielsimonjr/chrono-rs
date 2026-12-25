@@ -29,7 +29,9 @@
 //! detection of [System] replaces. What the port does not build,
 //! [TrackedModel::initialize] refuses with [TrackedModelError] and leaves the
 //! system unchanged: SMC contact, chassis contact shapes, the ANCF band track
-//! (`TrackShoeType::BAND_ANCF`), and two double-pin connectors without track
+//! (`TrackShoeType::BAND_ANCF`), whose bodies and belts
+//! [TrackedModel::vehicle_parts] and [TrackedModel::ancf_belt] give without
+//! a system that steps them, and two double-pin connectors without track
 //! bushings, which `ChTrackShoeDoublePin` asserts. `Synchronize` and `Advance`
 //! are those of [TrackedDrive](super::tracked_sync::TrackedDrive). Units are SI.
 use super::{
@@ -43,8 +45,9 @@ use crate::{
     chassis::Chassis,
     coupled::Couplings,
     driveline::track::{
-        DoublePinTopology, TrackAssembly, TrackAssemblyDescription, TrackDriveline,
-        TrackedVehicleDescription, TrackedVehicleParts, VisualSelection, VEHICLE_BB_ITERATIONS,
+        AncfBelt, AncfContact, BandWeb, DoublePinTopology, TrackAssembly, TrackAssemblyDescription,
+        TrackDriveline, TrackShoe, TrackedVehicleDescription, TrackedVehicleParts, VisualSelection,
+        VEHICLE_BB_ITERATIONS,
     },
     joints::Solver,
     math::{Frame, Quat, Vec3},
@@ -166,6 +169,7 @@ const M113: TrackedClasses = TrackedClasses {
         (TrackShoeType::SinglePin, "M113_Vehicle_SinglePin"),
         (TrackShoeType::DoublePin, "M113_Vehicle_DoublePin"),
         (TrackShoeType::BandBushing, "M113_Vehicle_BandBushing"),
+        (TrackShoeType::BandAncf, "M113_Vehicle_BandANCF"),
     ],
     m113_setters: true,
 };
@@ -388,9 +392,6 @@ impl TrackedModel {
         } else {
             TrackShoeType::SinglePin
         };
-        if shoe_type == TrackShoeType::BandAncf {
-            return Err(TrackedModelError::Unsupported("ANCF band track"));
-        }
         let vehicle = c
             .vehicles
             .iter()
@@ -428,7 +429,14 @@ impl TrackedModel {
                 ],
                 "M113_TrackShoeDoublePinTwoConnectors",
             ),
-            (true, _, _) => (
+            (true, TrackShoeType::BandAncf, _) => (
+                [
+                    "M113_TrackAssemblyBandANCFLeft",
+                    "M113_TrackAssemblyBandANCFRight",
+                ],
+                "M113_TrackShoeBandANCF",
+            ),
+            (true, TrackShoeType::BandBushing, _) => (
                 [
                     "M113_TrackAssemblyBandBushingLeft",
                     "M113_TrackAssemblyBandBushingRight",
@@ -497,7 +505,8 @@ impl TrackedModel {
 
     /// The vehicle parts that `Initialize` builds: the vehicle description of
     /// the shoe type, with the brake, the driveline and the track bushings and
-    /// bending RSDA of the options.
+    /// bending RSDA of the options, and the elements of `SetANCFTrackShoe*` in
+    /// the webs of an ANCF band track.
     pub fn vehicle_parts(&self) -> Result<TrackedVehicleParts, TrackedModelError> {
         let o = &self.options;
         let p = self.parts()?;
@@ -508,7 +517,8 @@ impl TrackedModel {
                 .ok_or(invalid)?;
         description.tracks = p.assemblies.map(str::to_owned);
         description.driveline = p.driveline.to_owned();
-        let segmented = self.classes.m113_setters && o.shoe != TrackShoeType::BandBushing;
+        let band = matches!(o.shoe, TrackShoeType::BandBushing | TrackShoeType::BandAncf);
+        let segmented = self.classes.m113_setters && !band;
         let two = p.shoe == "M113_TrackShoeDoublePinTwoConnectors";
         if two && !(o.track_bushings && segmented) {
             return Err(TrackedModelError::Unsupported(
@@ -544,6 +554,13 @@ impl TrackedModel {
                 _ => None,
             };
             let mut track = d.load(read).ok_or(invalid)?;
+            if let TrackShoe::Band(shoe) = &mut track.shoe {
+                if let BandWeb::Ancf(web) = &mut shoe.web {
+                    web.element = o.ancf_element;
+                    web.elements = o.ancf_elements;
+                    web.constrain_curvature = o.ancf_curvature;
+                }
+            }
             if o.suspension_bushings && self.classes.m113_setters {
                 let data = super::tracked::arm_bushing_data("M113_Suspension_Left", true)
                     .flatten()
@@ -566,6 +583,36 @@ impl TrackedModel {
             tracks: [left, right],
             driveline,
         })
+    }
+
+    /// The belt of `side` (0 left, 1 right) that `Initialize` builds for
+    /// `TrackShoeType::BAND_ANCF` (`ChTrackAssemblyBandANCF::Initialize` of
+    /// `M113_Vehicle_BandANCF`) with the elements of the `SetANCFTrackShoe*`
+    /// options, around the wheels of the vehicle at the initial position. As in
+    /// C++, only an SMC system gives the belt a contact surface, the triangles
+    /// of its shells. [TrackedVehicleParts::bodies] of
+    /// [TrackedModel::vehicle_parts] places the other bodies. `Invalid` for
+    /// another side or shoe type, without tracks (`CreateTrack`) and for a mesh
+    /// that [AncfBelt::assemble] refuses.
+    pub fn ancf_belt(&self, side: usize) -> Result<AncfBelt, TrackedModelError> {
+        let o = &self.options;
+        let invalid = TrackedModelError::Invalid;
+        if o.shoe != TrackShoeType::BandAncf || !o.create_track {
+            return Err(invalid);
+        }
+        let vehicle = self.vehicle_parts()?;
+        let track = vehicle.tracks.get(side).ok_or(invalid)?;
+        let location = vehicle.origin(side).ok_or(invalid)?;
+        let (frame, quirks) = (o.init_position, self.compiled_quirks);
+        AncfBelt::assemble(track, frame, location, self.ancf_contact(), quirks).ok_or(invalid)
+    }
+
+    /// The contact surface of [TrackedModel::ancf_belt].
+    pub fn ancf_contact(&self) -> AncfContact {
+        match self.options.contact_method {
+            ContactMethod::Smc => AncfContact::TriangleMesh,
+            ContactMethod::Nsc => AncfContact::None,
+        }
     }
 
     /// `Initialize` of a wrapper constructed without a system: a new [System]
@@ -615,6 +662,11 @@ impl TrackedModel {
         if o.chassis_collision != ChassisCollision::None {
             return Err(TrackedModelError::Unsupported("chassis contact shapes"));
         }
+        if o.shoe == TrackShoeType::BandAncf {
+            return Err(TrackedModelError::Unsupported(
+                "ANCF band track in a system",
+            ));
+        }
         let parts = self.parts()?;
         let vehicle = self.vehicle_parts()?;
         let invalid = TrackedModelError::Invalid;
@@ -651,6 +703,7 @@ impl TrackedModel {
                 shaft,
             )
             .ok_or(invalid)?;
+            installed.set_materials(&mut w, track).ok_or(invalid)?;
             l.add(installed.coupling, &w, &t).ok_or(invalid)?;
             tracks.push(installed);
         }
@@ -703,7 +756,6 @@ pub struct TrackedVisualization {
     pub roller: VisualizationType,
     pub track_shoe: VisualizationType,
 }
-            installed.set_materials(&mut w, track).ok_or(invalid)?;
 
 impl Default for TrackedVisualization {
     fn default() -> Self {

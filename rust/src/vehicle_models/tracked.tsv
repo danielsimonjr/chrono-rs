@@ -1397,3 +1397,12 @@ m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Normal S
 m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Normal Damping	n	40
 m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Tangential Stiffness	n	200000
 m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_Vehicle_BandANCF	Name	s	M113_Vehicle_BandANCF
+m113	M113_Vehicle_BandANCF	Type	s	Vehicle
+m113	M113_Vehicle_BandANCF	Template	s	TrackedVehicle
+m113	M113_Vehicle_BandANCF	Chassis|Input File	s	M113_Chassis
+m113	M113_Vehicle_BandANCF	Track Assemblies[0]|Input File	s	M113_TrackAssemblyBandANCFLeft
+m113	M113_Vehicle_BandANCF	Track Assemblies[0]|Offset	n	1.0794999999999999
+m113	M113_Vehicle_BandANCF	Track Assemblies[1]|Input File	s	M113_TrackAssemblyBandANCFRight
+m113	M113_Vehicle_BandANCF	Track Assemblies[1]|Offset	n	-1.0794999999999999
+m113	M113_Vehicle_BandANCF	Driveline|Input File	s	M113_SimpleDriveline
