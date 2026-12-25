@@ -217,8 +217,7 @@ fn refused_shaft_calls_leave_the_system_unchanged() {
         })
         .is_none());
     assert_eq!(world.add_shaft(shaft(1., 0., 0., false)), Some(4));
-    // A system with shafts refuses a checkpoint and an implicit timestepper.
-    assert!(world.checkpoint().is_none());
+    // A system with shafts refuses an implicit timestepper.
     world
         .set_timestepper_type(chrono_rs::timestepper::Type::Hht)
         .unwrap();
@@ -253,4 +252,73 @@ fn force_to_rest_all_stops_the_bodies_and_the_shafts() {
         (Vec3::ZERO, Vec3::ZERO, before)
     );
     assert!(ids.iter().all(|&i| world.shaft(i).unwrap().speed == 0.));
+}
+
+/// The bits of the bodies, shafts and reactions, with the shaft names and counts.
+fn bits(w: &System) -> (Vec<u64>, Vec<String>, Vec<usize>) {
+    let mut out: Vec<f64> = observe(w);
+    let train = w.shaft_train().unwrap();
+    for s in &train.shafts {
+        out.extend([s.inertia, s.angle, s.speed, s.torque]);
+    }
+    out.extend(&train.reactions);
+    out.extend(&w.shaft_couplings().unwrap().reactions);
+    let ids = w.shaft_ids();
+    let name = |&i: &usize| w.shaft_info(i).unwrap().name().to_string();
+    (
+        out.into_iter().map(f64::to_bits).collect(),
+        ids.iter().map(name).collect(),
+        ids,
+    )
+}
+
+#[test]
+fn a_checkpoint_holds_the_train_and_restarts_bit_for_bit() {
+    let (mut world, ids) = scene();
+    for n in 0..20 {
+        if n == 9 {
+            assert!(world.remove_shaft(ids[2]));
+        }
+        let input = *world.shaft(ids[0]).unwrap();
+        assert!(world.set_shaft(
+            ids[0],
+            Shaft {
+                torque: 3.,
+                ..input
+            }
+        ));
+        world.step(DT).unwrap();
+    }
+    let reaction = world.shaft_couplings().unwrap().reactions[0];
+    assert!(reaction.abs() > 1e-2, "the constraint carries {reaction}");
+    let bytes = world.checkpoint().unwrap();
+    let mut restored = System::from_checkpoint(&bytes).unwrap();
+    assert_eq!(bits(&world), bits(&restored));
+    assert_eq!(restored.checkpoint().unwrap(), bytes);
+    assert!(restored.shaft(ids[2]).is_none() && !restored.remove_shaft(ids[2]));
+    for _ in 0..20 {
+        world.step(DT).unwrap();
+        restored.step(DT).unwrap();
+        assert_eq!(bits(&world), bits(&restored));
+    }
+    // A cut record is refused at every length, and a system without shafts writes no section.
+    for end in 0..bytes.len() {
+        assert!(System::from_checkpoint(&bytes[..end]).is_none());
+    }
+    let section = |b: &[u8]| b.windows(4).any(|w| w == b"SH01");
+    assert!(section(&bytes));
+    world.remove_all_shafts();
+    assert!(!section(&world.checkpoint().unwrap()));
+}
+
+#[test]
+fn a_checkpoint_holds_the_most_shaft_items() {
+    let mut world = System::new(Vec3::ZERO);
+    for _ in 0..MAX_SHAFT_ITEMS {
+        world.add_shaft(Shaft::default()).unwrap();
+    }
+    let bytes = world.checkpoint().unwrap();
+    let mut restored = System::from_checkpoint(&bytes).unwrap();
+    assert_eq!(restored.shaft_counts().total, MAX_SHAFT_ITEMS);
+    assert!(restored.add_shaft(Shaft::default()).is_none());
 }

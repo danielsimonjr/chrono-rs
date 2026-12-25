@@ -88,6 +88,25 @@ assert.equal(big.shaftCounts().total, 4096);
 const { exports: raw } = await WebAssembly.instantiate(module);
 assert.equal(raw.system_shaft_coupling(2, 0, 0, 0, 0, 1, 0, 0, 0), -1);
 assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
+// A checkpoint holds the shafts, the gear, the constraint and its reaction, and restarts bit for bit.
+{
+    const first = await createSystem(module, [0, 0, -1]);
+    const { ids } = scene(first);
+    for (let n = 0; n < 20; n++) {
+        if (n === 9) first.removeShaft(ids[2]);
+        first.step(DT);
+    }
+    const second = await createSystem(module, [0, 0, 0]);
+    second.restore(first.checkpoint());
+    const read = w => ["input", "output"].map(name => w.systemShaft(w.searchShaft(name)));
+    for (let n = 0; n < 20; n++) {
+        assert.deepEqual([second.shaftIds(), read(second), second.movingFrame(0)],
+            [first.shaftIds(), read(first), first.movingFrame(0)]);
+        first.step(DT);
+        second.step(DT);
+    }
+    assert.throws(() => second.restore(first.checkpoint().slice(0, -5)));
+}
 console.log(`core-system-shafts: ${rows.length} rows, Wasm matches (largest error ${worst.toExponential(2)})`);
 
 // ChAssembly::ForceToRest stops the bodies and the shafts at the same pose.

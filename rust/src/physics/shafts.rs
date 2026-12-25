@@ -11,6 +11,7 @@
 //! units of a translation constraint).
 use super::{object::ObjectInfo, Error, System};
 use crate::{
+    archive::{Reader, Writer},
     coupled::{Coupling, Couplings},
     shaft::{self, checkpoint::Train, Link, Shaft},
 };
@@ -104,6 +105,66 @@ impl ShaftItems {
             | Coupling::Gearbox { body, .. } => body == id,
             Coupling::Driveline(inner) => inner.bodies.contains(&id),
         })
+    }
+
+    /// The checkpoint record: the train with its links and reactions, the removed shafts, and the names and tags of
+    /// the shafts that set them. None for a state that does not restore.
+    pub(super) fn write(&self, w: &mut Writer, world: &System) -> Option<()> {
+        self.couplings.write(w, world, &self.train)?;
+        w.usize(self.removed.len())?;
+        for &id in &self.removed {
+            w.usize(id)?;
+        }
+        let set = |i: &&ObjectInfo| i.has_name() || i.tag() != -1;
+        w.usize(self.info.iter().filter(set).count())?;
+        for (id, info) in self.info.iter().enumerate().filter(|(_, i)| set(i)) {
+            w.usize(id)?;
+            w.i64(info.tag().into())?;
+            w.bool(info.has_name())?;
+            if info.has_name() {
+                w.bytes(info.name().as_bytes())?;
+            }
+        }
+        Some(())
+    }
+
+    /// Read [Self::write] for the bodies of `world`. Each shaft gets a new identifier, as a restored body does.
+    pub(super) fn read(r: &mut Reader<'_>, world: &System) -> Option<Self> {
+        let (couplings, train) = Couplings::read(r, world)?;
+        let shafts = train.shafts.len();
+        let mut items = Self {
+            train,
+            couplings,
+            ..Self::default()
+        };
+        if shafts == 0 || items.count() > MAX_SHAFT_ITEMS {
+            return None;
+        }
+        items.info.resize_with(shafts, ObjectInfo::new);
+        for _ in 0..r.count(4)? {
+            let id = r.usize()?;
+            let ordered = items.removed.last().is_none_or(|&last| last < id);
+            (ordered && id < shafts && !items.uses_shaft(id)).then_some(())?;
+            items.removed.insert(id);
+        }
+        let mut next = 0;
+        for _ in 0..r.count(4 + 8 + 1)? {
+            let id = r.usize()?;
+            (id >= next && id < shafts).then_some(())?;
+            next = id + 1;
+            let tag = i32::try_from(r.i64()?).ok()?;
+            let named = r.bool()?;
+            (named || tag != -1).then_some(())?;
+            items.info[id].set_tag(tag);
+            if named {
+                let name = std::str::from_utf8(r.bytes()?).ok()?;
+                items.info[id].set_name(name).then_some(())?;
+            }
+        }
+        let used = items.couplings.links.iter();
+        used.clone()
+            .all(|link| !world.coupling_uses_removed_body(link))
+            .then_some(items)
     }
 
     fn live(&self, id: usize) -> bool {
