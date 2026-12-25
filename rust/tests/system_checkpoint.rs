@@ -687,6 +687,31 @@ fn a_number_that_is_no_state_is_refused() {
     assert_eq!(with_token(good, 0, "0"), good.trim_end().to_owned() + "\n");
 }
 
+/// A file cut at any byte gives an error or, at the end of the states, a file of the older layout: never other numbers.
+#[test]
+fn a_cut_file_is_refused() {
+    let mut sys = springs();
+    run(&mut sys, 3, 1e-3);
+    let good = sys.save_checkpoint().unwrap();
+    let lines: Vec<usize> = good.match_indices('\n').map(|(i, _)| i + 1).collect();
+    let mut target = springs();
+    let before = state_bits(&target);
+    for end in 0..good.len() {
+        // Behind the coordinates, the accelerations and internal state, and the further line.
+        if lines[3 + 14 + 12 - 1..].contains(&end) {
+            continue;
+        }
+        assert!(target.load_checkpoint(&good[..end]).is_err(), "{end}");
+        assert_eq!(state_bits(&target), before, "{end}");
+    }
+    // Lines behind the last one.
+    for more in ["1\n", "\n1\n", "\n\nx"] {
+        assert!(target.load_checkpoint(&(good.clone() + more)).is_err());
+    }
+    target.load_checkpoint(&(good.clone() + "\n \n")).unwrap();
+    assert_eq!(state_bits(&target), state_bits(&sys));
+}
+
 #[test]
 fn content_without_a_place_in_the_file_is_refused() {
     let refuse = |name: &str, change: &dyn Fn(&mut System)| {

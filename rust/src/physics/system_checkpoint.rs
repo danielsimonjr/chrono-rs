@@ -496,6 +496,10 @@ impl System {
             })?;
             line.check_at_end()?;
         }
+        // This line is the last one.
+        if rest.any(|l| !l.trim_ascii().is_empty()) {
+            return Err(Error::Line);
+        }
         for (id, winding) in windings {
             let link = self.torsion[id].with_winding(winding, &self.bodies);
             self.torsion[id] = link.ok_or(Error::Value)?;

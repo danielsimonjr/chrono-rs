@@ -389,10 +389,11 @@ fn malformed_text_and_values_are_refused() {
     // The largest text and one byte more.
     let limit = chrono_rs::chrono_io::checkpoint::MAX_BYTES;
     let mut text = "COMPONENT\n0\n0 0\n".to_owned();
-    text.extend(std::iter::repeat_n(' ', limit - text.len()));
+    text.extend(std::iter::repeat_n(' ', limit - text.len() - 1));
+    text.push('\n');
     let mut file = Checkpoint::new(Type::Component, false);
     assert!(file.read_file(&text).is_ok());
-    text.push(' ');
+    text.push('\n');
     assert_eq!(file.read_file(&text), Err(Error::Value));
 }
 
@@ -460,6 +461,17 @@ fn block_numbers_that_no_save_writes_are_refused() {
     }
     // A plain line: a number below the least one of a double is lost.
     assert!(one_double("1e-400").is_err() && one_double("0e-400").is_ok());
+}
+
+#[test]
+fn a_line_without_its_end_is_refused() {
+    // It can lack digits. C++ reads it.
+    let text = "COMPONENT\n0\n0 0\n1.25";
+    let mut file = Checkpoint::new(Type::Component, false);
+    assert_eq!(file.read_file(text), Err(Error::Line));
+    let mut file = Checkpoint::new(Type::Component, true);
+    file.read_file(text).unwrap();
+    assert_eq!(file.load_double(), Ok(1.25));
 }
 
 fn one_double(number: &str) -> Result<f64, Error> {
