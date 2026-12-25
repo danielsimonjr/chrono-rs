@@ -54,7 +54,7 @@ pub enum NodeLoadable {
 
 impl NodeLoadable {
     /// A node of a position alone, for a pair or a body. None for a node with gradients, whose further coordinates the C++ `ComputeQ` of
-    /// these classes takes for those of the second participant (ChLoadsNodeXYZ.cpp:122-144, :252-262).
+    /// these classes takes for those of the second participant (ChLoadsNodeXYZ.cpp:106, :115, :193, :202).
     pub fn node(node: FeaNode) -> Option<Self> {
         (node.kind() == NodeKind::Xyz).then_some(())?;
         ElementLoadable::node(node).map(Self::Node)
