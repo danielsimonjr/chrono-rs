@@ -35874,6 +35874,76 @@ export async function createCosimRigNode(source, trace, { mass = 100, toeAngle =
     };
 }
 
+// ChVehicleCosimViperNode or ChVehicleCosimCuriosityNode (rover "viper", "curiosity" or "scarecrow") as rank 0 of the
+// recorded co-simulation `trace` (M rows, src/tests/rust/vehicle-cosim-rig-node.sh), in its own instance, with the
+// collision meshes of the rover in the order of RoverKind::mesh_count (texts, at most 16 MiB with the trace):
+// { location (m), yaw (rad), driver, chassisFixed (SetChassisFixed), stepSize (s, the largest step of the node), rig (the
+// optional drawbar-pull rig of createCosimWheeledVehicle), compiledQuirks (a new steering angle acts one step late) }.
+// The driver is { mode: "direct" | "speed" | "dcMotor", ramp (s), speed (rad/s), speeds, steering, lifting }: the speeds
+// (rad/s) of a direct driver per wheel, the angles (rad) of the left front, right front, left back and right back wheel and
+// the lift angle (rad) of a Viper; setDriver({ speeds, steering, lifting }) changes these three. A rig brings its own
+// driver and refuses "dcMotor". advance(steps, step) exchanges and steps; state(), errors() (as error() of the vehicle
+// replay), results(timers), frame() and dbp() (null without a rig and before its delay) read the node: the last three are a
+// line of results.dat, the frame file and a line of DBP.dat.
+export async function createCosimRoverNode(source, trace, { rover, meshes, location = [0, 0, 0], yaw = 0, driver = {}, chassisFixed = false, stepSize = 1e-3, rig, compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    const kind = ["viper", "curiosity", "scarecrow"].indexOf(rover);
+    const wheels = kind === 0 ? 4 : 6;
+    const { mode = "direct", ramp = 0, speed = 0, ...commands } = driver;
+    const code = ROVER_DRIVES.indexOf(mode);
+    check(kind >= 0 && code >= 0 && Array.isArray(meshes) && [trace, ...meshes].every(t => typeof t === "string" && !t.includes("\0")));
+    check(Array.isArray(location) && location.length === 3 && [...location, yaw, ramp, speed, stepSize].every(Number.isFinite));
+    check(typeof chassisFixed === "boolean" && typeof compiledQuirks === "boolean");
+    const bytes = new TextEncoder().encode([trace, ...meshes].join("\0"));
+    if (bytes.length > 16 * 2 ** 20) throw new RangeError("rover node input above 16 MiB");
+    writeBytes(wasm, bytes);
+    check(wasm.cosim_rover_open(kind, ...location, yaw, code, ramp, speed, compiledQuirks, chassisFixed, stepSize, ...cosimDrawbarRig(rig)));
+    const now = { speeds: new Array(wheels).fill(0), steering: [0, 0, 0, 0], lifting: 0 };
+    const setDriver = next => {
+        const { speeds, steering, lifting, ...unknown } = { ...now, ...next };
+        check(Object.keys(unknown).length === 0 && Array.isArray(speeds) && speeds.length === wheels && Array.isArray(steering) && steering.length === 4);
+        const values = [...speeds, ...new Array(6 - wheels).fill(0), ...steering, lifting];
+        check(values.every(Number.isFinite));
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.cosim_rover_driver());
+        Object.assign(now, { speeds: [...speeds], steering: [...steering], lifting });
+    };
+    setDriver(commands);
+    const text = n => n === 0 ? null : pathString(wasm, n - 1);
+    return {
+        setDriver,
+        advance(steps, step = stepSize) {
+            check(Number.isInteger(steps) && steps >= 0 && steps <= 2 ** 16 && Number.isFinite(step) && step > 0);
+            const status = wasm.cosim_rover_advance(steps, step);
+            if (status !== 0) throw new Error(`rover node failed (${status})`);
+        },
+        /** { steps, time, spindleLoad, chassisCom, spindles: [{ com, position, rotation, velocity, angularVelocity }] }. */
+        state() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_rover_state()));
+            return {
+                steps: v[0], time: v[1], spindleLoad: v[2], chassisCom: v.slice(3, 6),
+                spindles: Array.from({ length: wheels }, (_, i) => {
+                    const s = v.slice(6 + 16 * i, 22 + 16 * i);
+                    return { com: s.slice(0, 3), position: s.slice(3, 6), rotation: s.slice(6, 10), velocity: s.slice(10, 13), angularVelocity: s.slice(13, 16) };
+                }),
+            };
+        },
+        errors() {
+            const e = Array.from(geometryResult(wasm, wasm.cosim_rover_errors()));
+            return e.length === 1 ? { call: -1 - e[0] } : { pose: e[0], velocity: e[1], force: e[2], other: e[3] };
+        },
+        results(timers = [0, 0, 0, 0]) {
+            check(Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
+            const line = text(wasm.cosim_rover_results(...timers));
+            check(line !== null);
+            return line;
+        },
+        frame: () => text(wasm.cosim_rover_frame()),
+        dbp: () => text(wasm.cosim_rover_dbp()),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // ChVehicleCosimWheeledVehicleNode driven through its MBS interface, in its own instance: the JSON vehicle of
 // manifestJson and parts (as addSyncedWheeledVehicle), with optional shaft engine and transmission texts, at
 // initLoc (m, relative to the terrain center) and initYaw (rad). initialize(height) returns the spindle count;

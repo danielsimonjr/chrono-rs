@@ -5,7 +5,7 @@
 // from mesh mass properties 1e-11.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { cosimRoverExchange } from "../web/chrono.mjs";
+import { cosimRoverExchange, createCosimRoverNode } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -51,4 +51,106 @@ await assert.rejects(cosimRoverExchange(module, { rover: "viper", initLoc: [1, 0
     assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `memory ${w.memory.buffer.byteLength}`);
 }
 await assert.rejects(cosimRoverExchange(module, { rover: "viper", initLoc: [1, 0.5, 0.6], trace, terrainSpec, meshes: viper, pathLength: NaN }), RangeError);
-console.log("vehicle_cosim_rover.mjs: ok");
+
+// The nodes with scripted terrain and tire ranks (createCosimRoverNode) against the C++ run of
+// src/tests/rust/vehicle-cosim-rig-node.sh, cases 4 to 8, with the bounds of vehicle_cosim_rover.rs.
+const scenes = {};
+let rows;
+for (const line of (await text("vehicle-cosim-rover-node.csv")).trim().split("\n")) {
+    const [head, ...fields] = line.split(",");
+    if (head === "C") rows = scenes[fields[0]] = { M: [], P: [], Q: [], S: [], R: [], F: [], D: [] };
+    else rows[head].push(fields);
+}
+const VIPER = { pose: 1e-13, velocity: 5e-10 }, CURIOSITY = { pose: 8e-10, velocity: 1e-5 }, RIG_FORCE = 8e-4;
+const filters = { dbpWindow: 0.02, slipWindow: 0.05, delay: 0.01, ramp: 0.02, compiledQuirks: true };
+const slip = { kind: "slip", actuation: "SET_ANG_VEL", baseVel: 2, slip: 0.25, ...filters };
+const angvel = { kind: "angvel", angVel: 3, forceRate: 400, ...filters };
+const speedDriver = { mode: "speed", ramp: 0.02, speed: 1.5, steering: [0.1, 0.1, 0.1, 0.1] };
+const motors = { mode: "dcMotor", steering: [0.1, 0.1, 0.1, 0.1] };
+const place = { location: [1, 0.5, 0.6], yaw: 0.3, stepSize: 0.7e-3, compiledQuirks: true };
+const cases = {
+    4: { rover: "viper", meshes: viper, driver: { ...speedDriver, lifting: 0.05 } },
+    5: { rover: "viper", meshes: viper, driver: { ...speedDriver, lifting: 0.05 }, rig: slip },
+    6: { rover: "curiosity", meshes: curiosity, driver: motors },
+    7: { rover: "curiosity", meshes: curiosity, driver: speedDriver, rig: angvel },
+    8: { rover: "viper", meshes: viper, driver: { ...motors, lifting: 0.05 }, chassisFixed: true },
+};
+const recorded = k => scenes[k].M.map(r => `M,${r.join(",")}\n`).join("");
+const tokens = l => l.trim().split(/\s+/);
+const distance = (a, b) => Math.sqrt(a.reduce((sum, x, i) => sum + (x - b[i]) ** 2, 0));
+// Each value of a printed line within `tol` plus half a unit of its last digit.
+function line(got, want, tol, digit) {
+    const values = tokens(got);
+    assert.equal(values.length, want.length);
+    values.forEach((g, i) => {
+        const [x, y] = [Number(g), Number(want[i])];
+        assert.ok(Math.abs(x - y) <= tol + digit * Math.max(Math.abs(x), Math.abs(y)), `${g} against ${want[i]}`);
+    });
+}
+let memory = 0;
+const largest = { viper: [0, 0], curiosity: [0, 0] };
+for (const [k, options] of Object.entries(cases)) {
+    const { S, R, F, D, Q: [q] } = scenes[k];
+    const node = await createCosimRoverNode(module, recorded(k), { ...place, ...options });
+    const bound = options.rover === "viper" ? VIPER : CURIOSITY;
+    const bodies = options.rover === "viper" ? 17 : 7;
+    const worst = largest[options.rover];
+    assert.ok(Math.abs(node.state().spindleLoad - Number(q[1])) < 1e-11);
+    let frame = 0, drawbar = 0;
+    S.forEach((row, step) => {
+        node.advance(1, 1e-3);
+        const s = node.state(), want = row.map(Number);
+        assert.equal(s.steps, step + 1);
+        assert.ok(Math.abs(s.time - want[1]) < 1e-15);
+        s.spindles.forEach((b, i) => {
+            const w = want.slice(2 + 13 * i, 15 + 13 * i);
+            worst[0] = Math.max(worst[0], distance(b.com, w.slice(0, 3)));
+            worst[1] = Math.max(worst[1], distance(b.angularVelocity, w.slice(10)));
+        });
+        worst[0] = Math.max(worst[0], distance(s.chassisCom, want.slice(2 + 13 * s.spindles.length).slice(0, 3)));
+        if (step !== 0 && step % 20 !== 19) return;
+        line(node.results(R[frame].slice(4).map(Number)), R[frame], bound.pose, 1e-7);
+        const lines = node.frame().split("\n").filter(l => l !== "");
+        assert.equal(lines.length, bodies + 2);
+        lines.forEach((l, i) => line(l, F[(bodies + 2) * frame + i].slice(1), bound.pose, 1e-5));
+        frame++;
+        const dbp = node.dbp();
+        if (dbp !== null) line(dbp, D[drawbar++], RIG_FORCE, 1e-7);
+    });
+    assert.deepEqual([frame, drawbar], [R.length, D.length]);
+    const e = node.errors();
+    assert.ok(e.pose <= bound.pose && e.velocity <= bound.velocity && e.other <= bound.pose && e.force === 0, JSON.stringify(e));
+    assert.ok(worst[0] <= bound.pose && worst[1] <= bound.velocity, `${k}: ${worst}`);
+    // The trace has ended: the call is refused, and refused values keep the node.
+    const before = node.frame();
+    assert.throws(() => node.advance(1, 1e-3), /-3/);
+    assert.throws(() => node.advance(1, NaN));
+    assert.throws(() => node.setDriver({ steering: [0, 0, NaN, 0] }));
+    assert.throws(() => node.setDriver({ speeds: [1] }));
+    assert.throws(() => node.setDriver({ throttle: 1 }));
+    assert.throws(() => node.results([0, 0, 0, Infinity]));
+    assert.equal(node.frame(), before);
+    memory = Math.max(memory, node.memoryBytes());
+}
+// Another steering angle leaves the recording.
+{
+    const node = await createCosimRoverNode(module, recorded(4), { ...place, ...cases[4] });
+    node.setDriver({ steering: [0.1, 0.1, 0.1, 0.11] });
+    node.advance(5, 1e-3);
+    assert.ok(node.errors().velocity > 1e-5, JSON.stringify(node.errors()));
+}
+for (const bad of [{ rover: "rover" }, { meshes: curiosity }, { yaw: NaN }, { location: [0, 0] }, { stepSize: 0 }, { chassisFixed: 1 },
+    { rig: { kind: "other" } }, { driver: { mode: "speed", ramp: -1 } }, { driver: { ...motors }, rig: slip }, { driver: { mode: "torque" } }]) {
+    await assert.rejects(createCosimRoverNode(module, recorded(5), { ...place, ...cases[5], ...bad }), undefined, JSON.stringify(bad).slice(0, 80));
+}
+// The largest input, blank lines behind the trace, and one byte above it.
+{
+    const spare = 16 * 2 ** 20 - new TextEncoder().encode([recorded(5), ...viper].join("\0")).length;
+    const node = await createCosimRoverNode(module, recorded(5) + "\n".repeat(spare), { ...place, ...cases[5] });
+    node.advance(1, 1e-3);
+    memory = Math.max(memory, node.memoryBytes());
+    await assert.rejects(createCosimRoverNode(module, recorded(5) + "\n".repeat(spare + 1), { ...place, ...cases[5] }), RangeError);
+}
+assert.ok(memory < 96 * 2 ** 20, `memory ${memory}`);
+const show = v => v.map(x => x.toExponential(1)).join(" m, ");
+console.log(`vehicle_cosim_rover.mjs: ok; Viper ${show(largest.viper)} rad/s, Curiosity ${show(largest.curiosity)} rad/s, ${(memory / 2 ** 20).toFixed(1)} MiB`);

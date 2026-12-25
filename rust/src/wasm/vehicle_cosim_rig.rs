@@ -10,7 +10,8 @@ use crate::vehicle_cosim::replay::OpenLoopReplay;
 use crate::vehicle_cosim::{CosimError, RigBody, TestRig, WheeledMbs, WheeledMbsNode};
 use std::cell::RefCell;
 
-type Replay = OpenLoopReplay<WheeledMbsNode<TestRig>>;
+pub(super) type MbsReplay<P> = OpenLoopReplay<WheeledMbsNode<P>>;
+type Replay = MbsReplay<TestRig>;
 
 thread_local! {
     static NODE: RefCell<Option<Replay>> = const { RefCell::new(None) };
@@ -18,6 +19,28 @@ thread_local! {
 
 fn with<T>(none: T, f: impl FnOnce(&mut Replay) -> T) -> T {
     NODE.with_borrow_mut(|n| n.as_mut().map_or(none, f))
+}
+
+/// `count` more steps of `step_size` s of a replay: the code of [status], with
+/// the limit on the substeps of one call.
+pub(super) fn advance<P: WheeledMbs>(r: &mut MbsReplay<P>, count: i32, step_size: f64) -> i32 {
+    let per_step = match substeps(step_size, r.node.node.step_size) {
+        Ok(h) => h.len() as u64,
+        Err(e) => return status(Err(e)),
+    };
+    if u64::try_from(count).is_ok_and(|n| n * per_step > MAX_ADVANCE_SUBSTEPS) {
+        return status(Err(CosimError::Invalid("too many substeps in one call")));
+    }
+    status(r.advance(count, step_size))
+}
+
+/// The largest differences from the trace so far into DATA, or -1 - k for the
+/// first call k that differs. Returns the count.
+pub(super) fn errors<P: WheeledMbs>(r: &MbsReplay<P>) -> usize {
+    match r.error() {
+        Ok(e) => publish(&e),
+        Err(k) => publish(&[-1. - k as f64]),
+    }
 }
 
 /// Open the rig node with the total mass `mass` (kg, `SetTotalMass`), the toe
@@ -74,16 +97,7 @@ pub extern "C" fn cosim_rig_open(
 /// codes and the limit of `cosim_wheeled_replay_advance`.
 #[no_mangle]
 pub extern "C" fn cosim_rig_advance(count: i32, step_size: f64) -> i32 {
-    with(-5, |r| {
-        let per_step = match substeps(step_size, r.node.node.step_size) {
-            Ok(h) => h.len() as u64,
-            Err(e) => return status(Err(e)),
-        };
-        if u64::try_from(count).is_ok_and(|n| n * per_step > MAX_ADVANCE_SUBSTEPS) {
-            return status(Err(CosimError::Invalid("too many substeps in one call")));
-        }
-        status(r.advance(count, step_size))
-    })
+    with(-5, |r| advance(r, count, step_size))
 }
 
 /// Into DATA: the largest differences from the trace so far (pose, velocity,
@@ -91,10 +105,7 @@ pub extern "C" fn cosim_rig_advance(count: i32, step_size: f64) -> i32 {
 /// differs. Returns the count, or 0 without a node.
 #[no_mangle]
 pub extern "C" fn cosim_rig_errors() -> usize {
-    with(0, |r| match r.error() {
-        Ok(e) => publish(&e),
-        Err(k) => publish(&[-1. - k as f64]),
-    })
+    with(0, |r| errors(r))
 }
 
 /// Into DATA: the steps taken, the time (s), the total mass and the spindle
