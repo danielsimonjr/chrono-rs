@@ -52,7 +52,7 @@ use super::crm::{self, Rheology, Viscosity};
 use super::grid::{self, SearchParams};
 use super::problem::{self, ParticleProperties, Problem as Grids, Shape};
 use super::shifting;
-use super::types::{MarkerGroup, OutputLevel};
+use super::types::{MarkerGroup, MarkerSet, OutputLevel};
 use super::{cfd, dynamics, is_bce, output, Eos, Kernel};
 use crate::math::{Frame, Quat, Vec3};
 
@@ -87,6 +87,9 @@ pub struct Implicit {
     /// Jacobi iteration of the pressure.
     pub abs_tol: f64,
     pub max_iter: u32,
+    /// `LinearSolver` (default JACOBI) and `LinearSolver_Rel_Tol` of a Krylov solver (default 0).
+    pub solver: super::types::SolverType,
+    pub rel_tol: f64,
     /// `shifting_beta_implicit` (default 1) and `shifting_xsph_eps` (default 0.5).
     pub shifting_beta: f64,
     pub xsph_eps: f64,
@@ -99,6 +102,8 @@ impl Default for Implicit {
         Self {
             abs_tol: 0.,
             max_iter: 1000,
+            solver: super::types::SolverType::Jacobi,
+            rel_tol: 0.,
             shifting_beta: 1.,
             xsph_eps: 0.5,
             density_projection: false,
@@ -209,19 +214,32 @@ impl Arrays {
         self.pc_ev_sv.push(tau[2]);
     }
 
+    // reorderDataD; every index of an order is one of the markers.
     fn gather(&self, order: &[u32]) -> Self {
-        let pick = |v: &Vec<Vec3>| order.iter().map(|&i| v[i as usize]).collect();
+        let pick = |v: &Vec<Vec3>| grid::reorder_data(order, v).unwrap_or_default();
         Self {
             position: pick(&self.position),
             velocity: pick(&self.velocity),
-            rho_pres_mu: order
-                .iter()
-                .map(|&i| self.rho_pres_mu[i as usize])
-                .collect(),
+            rho_pres_mu: grid::reorder_data(order, &self.rho_pres_mu).unwrap_or_default(),
             tau_diag: pick(&self.tau_diag),
             tau_off: pick(&self.tau_off),
             pc_ev_sv: pick(&self.pc_ev_sv),
         }
+    }
+
+    // CopySortedToOriginal of the first `listed` sorted markers whose code is in `set`.
+    fn scatter(&mut self, set: MarkerSet, sorted: &Self, order: &[u32], listed: usize) {
+        let codes: Vec<f64> = sorted.rho_pres_mu.iter().map(|r| r[3]).collect();
+        let copy = |from: &[Vec3], to: &mut [Vec3]| {
+            grid::copy_sorted_to_original(set, &codes, order, listed, from, to);
+        };
+        copy(&sorted.position, &mut self.position);
+        copy(&sorted.velocity, &mut self.velocity);
+        copy(&sorted.tau_diag, &mut self.tau_diag);
+        copy(&sorted.tau_off, &mut self.tau_off);
+        copy(&sorted.pc_ev_sv, &mut self.pc_ev_sv);
+        let (from, to) = (&sorted.rho_pres_mu, &mut self.rho_pres_mu);
+        grid::copy_sorted_to_original(set, &codes, order, listed, from, to);
     }
 }
 
@@ -249,6 +267,8 @@ pub struct StepRecord {
     pub loads: Vec<Vec<(Vec3, Vec3)>>,
     /// The velocity and pressure solves of an implicit step.
     pub solves: Option<(super::isph::Solve, super::isph::Solve)>,
+    /// The mean relative density error of an implicit step (`Ave_density_Err`).
+    pub density_error: Option<f64>,
 }
 
 /// The kinematic state of a body: position (m) and orientation of its frame, linear velocity
@@ -417,6 +437,8 @@ impl Config {
                 self.problem == Problem::Cfd
                     && s.abs_tol >= 0.
                     && s.abs_tol.is_finite()
+                    && s.rel_tol >= 0.
+                    && s.rel_tol.is_finite()
                     && s.max_iter <= super::isph::MAX_ITERATIONS
                     && s.shifting_beta.is_finite()
                     && s.xsph_eps.is_finite()
@@ -1241,21 +1263,11 @@ impl System {
                     // CheckSPHParameters: "ISPH not supported for granular CRM problems."
                     return Err(Error::InvalidInput);
                 }
-                // BCE_Vel_Acc: zero for the walls, the rigid motion of the body for its markers,
-                // turned into absolute axes by the rows of RotationMatrixFromQuaternion and summed
-                // in its order, a + R (alpha x s) + R (w x (w x s)), not in that of updateBCEAcc.
+                // BCE_Vel_Acc: zero for the walls, the rigid motion of the body for its markers.
                 let mut prescribed = vec![super::isph::Prescribed::default(); n];
-                for id in 0..self.bodies.len() {
-                    let b = &self.bodies[id].state;
-                    let turn = turn_by(b.orientation);
-                    let w = b.angular_velocity;
-                    for (k, &local) in self.body_range(id).zip(&self.bodies[id].local) {
-                        prescribed[sorted_of[k]] = super::isph::Prescribed {
-                            velocity: b.velocity + turn(w.cross(local)),
-                            acceleration: b.acceleration
-                                + turn(b.angular_acceleration.cross(local))
-                                + turn(w.cross(w.cross(local))),
-                        };
+                for (id, b) in self.bodies.iter().enumerate() {
+                    for (k, &local) in self.body_range(id).zip(&b.local) {
+                        prescribed[sorted_of[k]] = super::isph::Prescribed::rigid(&b.state, local);
                     }
                 }
                 let params = super::isph::Params {
@@ -1271,6 +1283,8 @@ impl System {
                     base_pressure: c.base_pressure,
                     abs_tol: s.abs_tol,
                     max_iter: s.max_iter,
+                    solver: s.solver,
+                    rel_tol: s.rel_tol,
                     shifting_beta: s.shifting_beta,
                     xsph_eps: s.xsph_eps,
                     num_neighbors: super::problem::num_neighbors(c.kernel, c.d0, c.h),
@@ -1319,6 +1333,7 @@ impl System {
                     .collect();
                 record.loads.push(loads);
                 record.solves = Some((out.predictor, out.pressure));
+                record.density_error = Some(out.density_error);
             }
             Integrator::Rk2 | Integrator::Symplectic => {
                 let mut half = y.clone();
@@ -1342,17 +1357,7 @@ impl System {
         }
         // CopySortedToOriginal(NON_SOLID) of the listed markers.
         let mut next = base;
-        for (k, &i) in order.iter().enumerate().take(listed) {
-            let i = i as usize;
-            if y.rho_pres_mu[k][3] < 0.5 {
-                next.position[i] = y.position[k];
-                next.velocity[i] = y.velocity[k];
-                next.rho_pres_mu[i] = y.rho_pres_mu[k];
-                next.tau_diag[i] = y.tau_diag[k];
-                next.tau_off[i] = y.tau_off[k];
-                next.pc_ev_sv[i] = y.pc_ev_sv[k];
-            }
-        }
+        next.scatter(MarkerSet::NonSolid, &y, order, listed);
         // OnExchangeSolidStates: the body markers keep the boundary state of y, at the body pose.
         for id in 0..self.bodies.len() {
             for k in self.body_range(id) {
@@ -1851,7 +1856,7 @@ impl Config {
 
 /// A vector of body axes in absolute axes, as the kernels turn it: the dot products with the rows
 /// of `RotationMatrixFromQuaternion` ([grid::rotation_matrix]).
-fn turn_by(q: Quat) -> impl Fn(Vec3) -> Vec3 {
+pub(super) fn turn_by(q: Quat) -> impl Fn(Vec3) -> Vec3 {
     let rows = grid::rotation_matrix([q.w, q.x, q.y, q.z]);
     move |v: Vec3| Vec3::new(rows[0].dot(v), rows[1].dot(v), rows[2].dot(v))
 }
@@ -2359,6 +2364,15 @@ mod tests {
         let mut c = Config::from_description(&d, &props()).unwrap();
         c.proximity_search_steps = 0;
         assert!(!c.valid());
+        // The tolerances of the implicit pressure solve: finite and not negative.
+        c.proximity_search_steps = 1;
+        for (rel_tol, valid) in [(1e-9, true), (-1e-9, false), (f64::NAN, false)] {
+            c.integrator = Integrator::Implicit(Implicit {
+                rel_tol,
+                ..Implicit::default()
+            });
+            assert_eq!(c.valid(), valid);
+        }
         let mut e = d.clone();
         e.sph.density_reinit_steps = -1;
         assert!(Config::from_description(&e, &props()).is_err());

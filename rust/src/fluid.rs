@@ -36,10 +36,7 @@ pub use timestep::StepLimits;
 use crate::{
     math::Vec3,
     neighbors::{NeighborGrid, PeriodicDomain},
-    sph::{
-        boundary::{AdamiSums, EPSILON},
-        Eos, Kernel,
-    },
+    sph::{boundary::AdamiSums, Eos, Kernel, EPSILON},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -35,7 +35,7 @@ use_consistent_laplacian_discretization	128	rust/src/mbs_yaml/sph.rs SphParamete
 use_delta_sph	129	rust/src/sph/crm.rs Params::use_delta_sph	createSph crm deltaSph	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
 density_delta	130	rust/src/sph/crm.rs Params::density_delta	createSph crm densityDelta	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
 use_density_based_projection	132	rust/src/sph/isph.rs Params::density_projection; rust/src/mbs_yaml/sph.rs SphParameters::use_density_based_projection	createSphRun({ implicit: { densityProjection } })	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv case 19
-LinearSolver	135	missing — no choice: the implicit step (rust/src/sph/isph.rs) always runs JACOBI, the only solver that upstream creates (SphForceISPH.cu:1121)	missing	missing
+LinearSolver	135	rust/src/sph/isph.rs Params::solver; rust/src/sph/run.rs Implicit::solver	createSphRun({ integrator: "implicit", implicit: { solver } })	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — LinearSolver (a SolverType): BICGSTAB and GMRES reach the converged pressure of JACOBI, the default.
 LinearSolver_Abs_Tol	139	rust/src/sph/isph.rs Params::abs_tol	createSphRun({ implicit: { absTol } })	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv case 10: the pressure iteration stops at 1e-5 Pa s
 LinearSolver_Max_Iter	141	rust/src/sph/isph.rs Params::max_iter	createSphRun({ implicit: { maxIter } })	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv case 11: two iterations
 Cs	148	rust/src/sph/crm.rs Params::sound_speed; rust/src/sph/problem.rs ParticleProperties::sound_speed	createSph crm soundSpeed	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs

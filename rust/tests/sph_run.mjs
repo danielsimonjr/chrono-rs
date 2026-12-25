@@ -404,6 +404,26 @@ for (const [maxIter, accepted] of [[1000, true], [2000, false]]) {
     }
 }
 await assert.rejects(createSphRun(module, { ...big, integrator: "implicit", implicit: { maxIter: 10001 } }));
+// The solver choice of SphForceISPH: BiCGStab and GMRES reach the pressure of the converged Jacobi iteration, and a solver
+// type without an implementation takes that iteration (see every_linear_solver_reaches_the_converged_pressure of sph_run.rs).
+{
+    const solved = async implicit => {
+        const run = await createSphRun(module, { spacing: 0.1, layers: 2, box: { size: [0.6, 0.6, 0.6] }, integrator: "implicit", implicit });
+        run.step(1e-3, { record: true });
+        return { state: run.state(), ...run.record("solves") };
+    };
+    const jacobi = await solved({ maxIter: 5000 });
+    assert.ok(jacobi.pressure.residual < 1e-9 && jacobi.densityError > 0);
+    const pressures = s => s.state.markers.slice(0, s.state.fluid).map(m => m.pressure), top = Math.max(...pressures(jacobi).map(Math.abs));
+    for (const solver of ["BICGSTAB", "GMRES"]) {
+        const krylov = await solved({ solver, relTol: 1e-13, maxIter: 5000 });
+        assert.ok(krylov.pressure.iterations < jacobi.pressure.iterations);
+        pressures(krylov).forEach((p, i) => assert.ok(Math.abs(p - pressures(jacobi)[i]) < 1e-9 * top, `${solver} ${i}`));
+    }
+    assert.deepEqual(await solved({ solver: "SAP", relTol: 1e-13, maxIter: 5000 }), jacobi);
+    await assert.rejects(solved({ solver: "PCG" }));
+    await assert.rejects(solved({ relTol: -1 }));
+}
 await assert.rejects(createSphRun(module, { ...big, problem: "crm", integrator: "implicit" }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 0 }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 1.5 }));

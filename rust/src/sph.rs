@@ -12,6 +12,7 @@ use crate::math::Vec3;
 pub mod boundary;
 pub mod cfd;
 pub mod crm;
+pub mod cubic;
 pub mod device;
 pub mod dynamics;
 pub mod fea;
@@ -29,6 +30,10 @@ pub mod types;
 /// value by 2.1e-15 in relative terms.
 #[allow(clippy::approx_constant)]
 pub const INVPI: f64 = 0.31830988618379;
+
+/// `EPSILON` of SphGeneral.cuh: the normalized distance below which a kernel gradient vanishes, the
+/// least kernel sum and determinant that count, and the least pressure (Pa) of the inertia number.
+pub const EPSILON: f64 = 1e-8;
 
 fn cube(a: f64) -> f64 {
     a * a * a
@@ -147,14 +152,14 @@ impl Kernel {
         let zero = Vec3::ZERO;
         match self {
             Self::Quadratic => {
-                if q.abs() < 1e-8 || q >= 2.0 {
+                if q.abs() < EPSILON || q >= 2.0 {
                     return zero;
                 }
                 let beta = (15.0 * INVPI * quintic(invh)) / 32.0;
                 displacement * (beta * (1.0 - 2.0 / q))
             }
             Self::CubicSpline => {
-                if q.abs() < 1e-8 {
+                if q.abs() < EPSILON {
                     return zero;
                 }
                 let beta = 3.0 * INVPI * quintic(invh) / 4.0;

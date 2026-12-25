@@ -10118,8 +10118,10 @@ returns unit vectors.
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler, RK2 or symplectic scheme (`integrator: "symplectic"`: the RK2 half step, then
 MidpointStep_D), or the implicit step of SphForceISPH (`integrator: "implicit"`, `implicit: { absTol, maxIter, beta,
-densityProjection }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity correction and
-the shifting; `record("solves")` gives the iterations; at most 2^19 neighbor entries in Wasm; the compiled self term of
+densityProjection, solver, relTol }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity
+correction and the shifting; `solver: "BICGSTAB"` or `"GMRES"` solves the pressure by that method to `absTol` or
+`relTol`, falling back on the Jacobi iteration; `record("solves")` gives the iterations and the mean density error; at most 2^19
+neighbor entries in Wasm; the compiled self term of
 the shifting with `compiledQuirks`; `proximitySearchSteps: n` searches neighbors at every n-th step only, as
 `num_proximity_search_steps`; `domain: { min, max, periodic }` is SetComputationalDomain with periodic axes, which
 wrap the fluid after each Euler stage but, as compiled with `compiledQuirks`, not after the midpoint stage of SYMPLECTIC
@@ -10141,6 +10143,15 @@ step and in `build_fsi`, which both start from the depth pressure. ProcessBody r
 the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
 meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+The functions behind the step also run one by one, against the real kernels compiled on the host (`sph-parts`, to
+4.8e-15): `createSph(source)` gives `implicitKernels` (`sph::isph::kernels`: densities, operators, the correction
+tensors of the non-conservative form, the Herschel-Bulkley viscosity, UpdateDensity and the Jacobi sweeps, which no
+setter of ChFsiFluidSystemSPH reaches all), `prescribedMotion` (BCE_Vel_Acc), `pairOperators`, `crmPairRate`,
+`modifyPressure`, `reorderMarkers`, `copySortedToOriginal`, `indexOfIndex`, `cubicSolve` and `cubicEigen`. Where the
+compiled function is wrong, `compiledQuirks` keeps its result: the volume factor in the density rate of UpdateDensity,
+the swapped node weights of a segment in BCE_Vel_Acc, and CubicSolve, which returns zeros for many cubics with real
+roots.
 
 `createSphRunFromYaml(source, label, text, catalog, { reference, compiledQuirks })` builds the same system from a fluid
 file of ChParserSphYAML and the model and solver files that it names (`Problem::from_description`,

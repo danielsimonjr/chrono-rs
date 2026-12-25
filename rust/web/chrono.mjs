@@ -6432,6 +6432,7 @@ function shiftingWrite(wasm, {
 // 64-bit arithmetic. Kernel and equation names follow KernelType and EosType.
 // A rejected input or a non-finite result throws a RangeError.
 const SPH_KERNELS = ["quadratic", "cubic", "quintic", "wendland"];
+const SPH_SOLVERS = ["JACOBI", "BICGSTAB", "GMRES", "CR", "CG", "SAP"];
 export async function createSph(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_kernel_value === "function");
@@ -6466,6 +6467,8 @@ export async function createSph(source) {
         return values;
     };
     return {
+        // EPSILON of SphGeneral.cuh: the cutoff of the kernel gradients over h, and the least kernel sum that counts.
+        epsilon: finite(wasm.sph_epsilon()),
         kernelValue(name, distance, h) {
             return finite(wasm.sph_kernel_value(kernel(name), ...scalars(distance, h)));
         },
@@ -6829,6 +6832,126 @@ export async function createSph(source) {
                 return { position: r.slice(0, 3), pressure: r[3] };
             });
         },
+        // The kernels of the implicit step, one by one (sph::isph::kernels): SphGeneral.cu and SphForceISPH.cu with those
+        // that no compiled step launches (correction tensors, non-Newtonian viscosity, UpdateDensity). A marker has position,
+        // velocity, density, pressure, viscosity, code, tauDiagonal, tauOffDiagonal, predicted velocity and the right-hand
+        // sides vectorRhs and rhs. matrix holds a value for each list entry, the diagonal first, for `sweeps` Jacobi
+        // iterations from zero relaxed by omega. law: { k, n, tau0, muMax } is the Herschel-Bulkley viscosity. tensors, L and
+        // meanVelocity are null where the kernel leaves its arrays alone. compiledQuirks keeps the volume factor of
+        // UpdateDensity (SphGeneral.cu:654). At most 2^14 markers and 2^17 list entries.
+        implicitKernels({
+            kernel: name = "cubic", h, hMultiplier = 2, d0Multiplier = 1.2, restDensity = 1000, minDistance = 0.01,
+            periods = [0, 0, 0], dt = 0, omega = 1, sweeps = 1, numFluid, law = null, compiledQuirks = false,
+        }, markers, { start, list }, matrix) {
+            const n = markers?.length;
+            check(Number.isInteger(n) && n > 0 && n <= 16384 && start?.length === n + 1 && list?.length > 0
+                && list.length <= 131072 && matrix?.length === list.length && typeof compiledQuirks === "boolean");
+            const fluid = numFluid ?? markers.filter(m => m.code < 0).length;
+            const head = scalars(kernel(name), h, hMultiplier, d0Multiplier, restDensity, minDistance, ...vector(periods), dt, omega,
+                sweeps, fluid, Number(law !== null), law?.k ?? 0, law?.n ?? 1, law?.tau0 ?? 0, law?.muMax ?? 1);
+            const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure, m.viscosity ?? 0,
+                m.code, ...vector(m.tauDiagonal ?? [0, 0, 0]), ...vector(m.tauOffDiagonal ?? [0, 0, 0]),
+                ...vector(m.predicted ?? [0, 0, 0]), ...vector(m.vectorRhs ?? [0, 0, 0]), m.rhs ?? 0]);
+            writeVectors(wasm, wasm.mesh_values, head, body, Array.from(start), Array.from(list), Array.from(matrix));
+            const out = geometryResult(wasm, wasm.sph_isph_kernels(n, compiledQuirks));
+            let at = 0;
+            const one = () => out[at++], take = k => Array.from(out.subarray(at, (at += k)));
+            const result = Array.from({ length: n }, () => {
+                const kept = one() === 1, density = one(), volume = one(), corrected = one() === 1;
+                const G = take(9), normal = take(3), A = take(27), solved = one() === 1, L = take(6);
+                const flow = { viscosity: one(), strainRate: one(), shearStress: one() };
+                const update = { density: one(), pressure: one(), viscosity: one() }, met = one() === 1, mean = take(3);
+                return {
+                    sum: kept ? { density, volume } : null, tensors: corrected ? { G, normal } : null, A, L: solved ? L : null, flow,
+                    update: { ...update, meanVelocity: met ? mean : null, xsph: take(3) }, initial: { pressure: one(), velocity: take(3) },
+                    vectorSolution: take(3), solution: one(), constrainedRhs: one(), clampedPressure: one(),
+                };
+            });
+            const entries = Array.from({ length: list.length }, () => ({ gradient: take(3), laplacian: one(), value: one() }));
+            const [vectorResidual, residual, meanRhs, leastPressure, densityError] = take(5);
+            return { markers: result, entries, vectorResidual, residual, meanRhs, leastPressure, densityError };
+        },
+        // Velocity and acceleration that the implicit step prescribes for a boundary marker (BCE_Vel_Acc): of a body
+        // { rot, velocity, acceleration, angularVelocity, angularAcceleration } (angular values in body axes) at the local
+        // position, or of a mesh element { nodeVelocities, nodeAccelerations } (2 nodes: a segment, 3: a triangle) at its
+        // element coordinates. compiledQuirks swaps the two weights of a segment (SphForceISPH.cu:142).
+        prescribedMotion(source, local, { compiledQuirks = false } = {}) {
+            check(source && typeof source === "object" && typeof compiledQuirks === "boolean");
+            let kind = 1, values;
+            if (source.nodeVelocities) {
+                const { nodeVelocities: v, nodeAccelerations: a } = source;
+                kind = v.length;
+                check((kind === 2 || kind === 3) && a?.length === kind);
+                values = [...v, ...a].flatMap(vector);
+            } else {
+                values = [...quaternion(source.rot), ...[source.velocity, source.acceleration, source.angularVelocity,
+                    source.angularAcceleration].flatMap(x => vector(x ?? [0, 0, 0]))];
+            }
+            writeVectors(wasm, wasm.mesh_values, values, vector(local));
+            const out = Array.from(geometryResult(wasm, wasm.sph_prescribed(kind, compiledQuirks)));
+            return { velocity: out.slice(0, 3), acceleration: out.slice(3) };
+        },
+        // The three real roots of a x^3 + b x^2 + c x + d (CubicSolve), null where two are complex or a is zero.
+        // compiledQuirks gives the C++ values: zeros for cubics that it rejects (SphForceWCSPH.cu:352, :414).
+        cubicSolve(a, b, c, d, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            writeVectors(wasm, wasm.mesh_values, scalars(a, b, c, d));
+            const n = wasm.sph_cubic(false, compiledQuirks);
+            return n === 0 ? null : Array.from(geometryResult(wasm, n));
+        },
+        // The unit direction normal to two rows of a singular matrix (CubicEigen), null for parallel rows.
+        cubicEigen(row1, row2, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            writeVectors(wasm, wasm.mesh_values, vector(row1), vector(row2));
+            const n = wasm.sph_cubic(true, compiledQuirks);
+            return n === 0 ? null : Array.from(geometryResult(wasm, n));
+        },
+        // The pressure of a marker seen across a periodic box with a pressure drop along each axis (modifyPressure).
+        modifyPressure(pressure, separation, boxDims, pressureDrop) {
+            writeVectors(wasm, wasm.mesh_values, scalars(pressure), vector(separation), vector(boxDims), vector(pressureDrop));
+            return finite(wasm.sph_modify_pressure());
+        },
+        // GradientOperator and LaplacianOperator of a pair of markers with the scalar values fA and fB.
+        pairOperators(parameters, { G, L, separation, fA, fB, densityB }) {
+            check(G?.length === 9 && L?.length === 9);
+            writeVectors(wasm, wasm.mesh_values, cfdBlock(parameters), Array.from(G), Array.from(L), vector(separation), scalars(fA, fB, densityB));
+            const out = Array.from(geometryResult(wasm, wasm.sph_pair_operators()));
+            return { gradient: out.slice(0, 3), laplacian: out.slice(3) };
+        },
+        // The rates of marker a from marker b in the granular solver (CrmCalcDvDt_D). A marker has velocity, density,
+        // pressure, code, tauDiagonal and tauOffDiagonal; maxVelocityDifference is the largest value met so far.
+        crmPairRate(parameters, separation, a, b, maxVelocityDifference = 0) {
+            const row = m => [...vector(m.velocity), m.density, m.pressure, m.code, ...vector(m.tauDiagonal), ...vector(m.tauOffDiagonal)];
+            writeVectors(wasm, wasm.mesh_values, crmBlock(parameters), vector(separation), scalars(maxVelocityDifference), row(a), row(b));
+            const out = Array.from(geometryResult(wasm, wasm.sph_crm_pair()));
+            return { acceleration: out.slice(0, 3), densityRate: out[3], maxVelocityDifference: out[4] };
+        },
+        // The marker values (arrays of 1 to 4 numbers) in sorted order (reorderDataD): sorted[k] = values[order[k]].
+        reorderMarkers(order, values) {
+            const n = order?.length, width = values?.[0]?.length;
+            check(n > 0 && values.length === n && width >= 1 && width <= 4 && values.every(v => v.length === width));
+            writeVectors(wasm, wasm.mesh_values, integers(order, n), values.flat());
+            const out = Array.from(geometryResult(wasm, wasm.sph_reorder(n, width)));
+            return values.map((_, k) => out.slice(width * k, width * (k + 1)));
+        },
+        // The first `active` sorted values of a marker group back in the original arrays (CopySortedToOriginalISPH_D and
+        // CopySortedToOriginalWCSPH_D). group: a name of MarkerGroupImpl; codes in sorted order.
+        copySortedToOriginal(group, { codes, order, sorted, original, active = order?.length }) {
+            const set = ["fluid", "solid", "boundary", "nonFluid", "nonSolid", "nonBoundary", "all"].indexOf(group);
+            const n = order?.length, width = sorted?.[0]?.length;
+            check(set >= 0 && n > 0 && codes?.length === n && sorted.length === n && original?.length === n && width >= 1 && width <= 4
+                && Number.isInteger(active) && active >= 0 && active <= n && [...sorted, ...original].every(v => v.length === width));
+            writeVectors(wasm, wasm.mesh_values, Array.from(codes), integers(order, n), sorted.flat(), original.flat());
+            const out = Array.from(geometryResult(wasm, wasm.sph_copy_sorted(set, active, n, width)));
+            return original.map((_, k) => out.slice(width * k, width * (k + 1)));
+        },
+        // Index and wall flag of each sorted marker (calIndexOfIndex), the walls following the numFluid particles.
+        indexOfIndex(order, numFluid, numBoundary) {
+            check([numFluid, numBoundary].every(k => Number.isInteger(k) && k >= 0 && k < 2 ** 32) && order?.length > 0);
+            writeVectors(wasm, wasm.mesh_values, integers(order, order.length));
+            const out = Array.from(geometryResult(wasm, wasm.sph_index_of_index(numFluid, numBoundary)));
+            return Array.from(order, (_, k) => ({ index: out[2 * k], wall: out[2 * k + 1] === 1 }));
+        },
         // One explicit stress update (TauEulerStep).
         crmStressStep(parameters, { dt, closeToSurface = false, rateDiagonal, rateOffDiagonal, densityRate, tauDiagonal, tauOffDiagonal, density, pressure, consolidation }) {
             check(typeof closeToSurface === "boolean");
@@ -6944,13 +7067,14 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 }
 
 // ChFsiFluidSystemSPH explicit step (sph::run): the WCSPH (problem "cfd") or CRM (problem "crm") step of
-// SphFluidDynamics::DoStepDynamics with the Euler, RK2, symplectic or implicit integrator (`implicit: { absTol, maxIter,
-// beta, densityProjection }`: SphForceISPH::ForceSPH); proximitySearchSteps is num_proximity_search_steps (the neighbor
+// SphFluidDynamics::DoStepDynamics with the Euler, RK2, symplectic or implicit integrator (`implicit: { absTol, relTol,
+// maxIter, beta, densityProjection, solver }`: SphForceISPH::ForceSPH; solver "BICGSTAB" or "GMRES" solves the pressure by
+// that method and falls back on the Jacobi iteration, which every other SolverType takes); proximitySearchSteps is num_proximity_search_steps (the neighbor
 // search at every n-th step only) on a ChFsiProblemCartesian box (box.sides: the
 // wall flags of Construct) holding rigid bodies of primitive shapes (ProcessBody). SI units; body angular velocity and
 // acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
-// (state after the boundary kernel), "rates", "half" (RK2 half step), "loads" or "solves" (the Jacobi iterations of
-// the implicit step). A body is { pos, rot, velocity,
+// (state after the boundary kernel), "rates", "half" (RK2 half step), "loads" or "solves" (the iterations of
+// the two solves of the implicit step with their last residuals, and the mean relative density error of the fluid). A body is { pos, rot, velocity,
 // acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
 // With patch: { buffer, shift, compiledQuirks } the box is the moving patch of CRMTerrain (ConstructMovingPatch: its
 // corner at the origin, walls on every side but the top), and synchronize(bodyX) is Synchronize with the monitored body
@@ -6972,7 +7096,7 @@ export async function createSphRun(source, {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_run_create === "function");
     check(implicit && typeof implicit === "object");
-    const im = { absTol: 0, maxIter: 1000, beta: 1, densityProjection: false, ...implicit };
+    const im = { absTol: 0, relTol: 0, maxIter: 1000, beta: 1, densityProjection: false, solver: "JACOBI", ...implicit };
     const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
     const shifts = [null, "ppst", "xsph", "ppstXsph", "diffusion", "diffusionXsph"];
     check(shifting === null || (typeof shifting === "object" && !Array.isArray(shifting)));
@@ -6993,7 +7117,7 @@ export async function createSphRun(source, {
         freeSurfaceThreshold, pick(shifts, shifting === null ? null : shifting.method), s.xsph, s.push, s.pull, s.a, s.afsm, s.afst,
         pick(["muOfI", "mcc"], g.rheology), g.youngModulus, g.poissonRatio, g.muS, g.mu2, g.i0, g.diameter, g.cohesion,
         g.mccM, g.mccKappa, g.mccLambda, g.mccVLambda, pick(["euler", "rk2", "symplectic", "implicit"], integrator), im.absTol, im.maxIter,
-        im.beta, Number(im.densityProjection), proximitySearchSteps, densityReinitSteps];
+        im.beta, Number(im.densityProjection), proximitySearchSteps, densityReinitSteps, pick(SPH_SOLVERS, im.solver), im.relTol];
     const kinds = ["sphere", "box", "cylinder"];
     const bodyRows = [], shapeRows = [];
     for (const b of bodies) {
@@ -7470,7 +7594,7 @@ function sphRunHandle(wasm, markers) {
             check(Number.isInteger(stage) && stage >= 0);
             const d = geometryResult(wasm, wasm.sph_run_record(p, stage));
             if (p === 3) return loads(d, 0, d.length / 6);
-            if (p === 4) return { velocity: { iterations: d[0], residual: d[1] }, pressure: { iterations: d[2], residual: d[3] } };
+            if (p === 4) return { velocity: { iterations: d[0], residual: d[1] }, pressure: { iterations: d[2], residual: d[3] }, densityError: d[4] };
             if (p !== 1) return markerList(d, 0);
             return Array.from({ length: d.length / 13 }, (_, i) => ({
                 derivVelRho: Array.from(d.subarray(13 * i, 13 * i + 4)), shift: Array.from(d.subarray(13 * i + 4, 13 * i + 7)),

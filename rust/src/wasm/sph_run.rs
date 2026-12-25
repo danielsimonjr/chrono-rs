@@ -23,14 +23,14 @@ use crate::{
             System,
         },
         shifting::Method,
-        types::{MarkerGroup, OutputLevel},
+        types::{MarkerGroup, OutputLevel, SolverType},
         Eos, Kernel,
     },
 };
 use std::cell::RefCell;
 
 /// Values of the configuration block of [sph_run_create].
-pub const CONFIG_VALUES: usize = 47;
+pub const CONFIG_VALUES: usize = 49;
 /// Values per body row and per shape row.
 const BODY_WIDTH: usize = 21;
 const SHAPE_WIDTH: usize = 11;
@@ -136,6 +136,8 @@ fn config(v: &[f64]) -> Option<Config> {
                 shifting_beta: v[43],
                 xsph_eps: v[22],
                 density_projection: v[44] != 0.,
+                solver: *SolverType::ALL.get(index(v[47])?)?,
+                rel_tol: v[48],
             }),
             k => [Integrator::Euler, Integrator::Rk2, Integrator::Symplectic][k],
         },
@@ -1310,6 +1312,7 @@ pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
                     v.residual,
                     f64::from(p.iterations),
                     p.residual,
+                    r.density_error?,
                 ]);
             }
             _ => return None,

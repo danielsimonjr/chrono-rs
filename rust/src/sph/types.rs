@@ -224,3 +224,44 @@ impl MarkerGroup {
         }
     }
 }
+
+/// `MarkerGroupImpl`: the groups by marker code that the copies between the sorted and the original
+/// arrays select.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerSet {
+    /// SPH, ghost and helper particles (code below -0.5).
+    Fluid,
+    /// Markers of the solids (code above 0.5).
+    Solid,
+    /// Fixed walls (code 0).
+    Boundary,
+    NonFluid,
+    NonSolid,
+    NonBoundary,
+    All,
+}
+
+impl MarkerSet {
+    pub const ALL: [Self; 7] = [
+        Self::Fluid,
+        Self::Solid,
+        Self::Boundary,
+        Self::NonFluid,
+        Self::NonSolid,
+        Self::NonBoundary,
+        Self::All,
+    ];
+
+    /// `IsInMarkerGroup` for a marker code.
+    pub fn contains(self, code: f64) -> bool {
+        match self {
+            Self::Fluid => code < -0.5,
+            Self::Solid => code > 0.5,
+            Self::Boundary => code < 0.5 && code > -0.5,
+            Self::NonFluid => code > -0.5,
+            Self::NonSolid => code < 0.5,
+            Self::NonBoundary => !(-0.5..=0.5).contains(&code),
+            Self::All => true,
+        }
+    }
+}

@@ -89,15 +89,19 @@ fn replays_every_reference_row() {
             tau_off: &c.tau_off,
             acceleration: &c.acceleration,
         };
-        boundary::apply(
-            c.params.as_ref().unwrap(),
-            method,
-            problem,
-            &m,
-            &c.start,
-            &c.list,
-        )
-        .unwrap()
+        let p = c.params.as_ref().unwrap();
+        let out = boundary::apply(p, method, problem, &m, &c.start, &c.list).unwrap();
+        // One marker at a time gives the same state, and None for a fluid marker.
+        let support: Vec<[f64; 2]> = (0..out.len())
+            .map(|i| boundary::kernel_support(p, &m, &c.start, &c.list, i).unwrap())
+            .collect();
+        for (i, all) in out.iter().enumerate() {
+            let one =
+                boundary::apply_marker(p, method, problem, &m, &support, &c.start, &c.list, i);
+            let fluid = c.rho_pres_mu[i][3] <= -0.5;
+            assert_eq!(one.unwrap(), (!fluid).then_some(*all));
+        }
+        out
     };
     let outputs = [
         (43, Method::Adami, Problem::Cfd),

@@ -309,7 +309,7 @@ pub fn shell_marker_states(
 
 /// The node weights of a marker: `1 - t, t` on a segment, `lambda0, lambda1, 1 - lambda0 -
 /// lambda1` on a triangle.
-fn weights<const N: usize>(c: Vec3) -> [f64; N] {
+pub(super) fn weights<const N: usize>(c: Vec3) -> [f64; N] {
     let mut w = [0.; N];
     if N == 2 {
         w[0] = 1. - c.x;

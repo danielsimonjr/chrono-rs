@@ -264,7 +264,16 @@ fn build(
     if r[1] == 18. {
         return (yaml_tank(r), r[10] as usize);
     }
-    let c = config(r);
+    build_with(r, shape, first, terrain, config(r))
+}
+
+fn build_with(
+    r: &[f64],
+    shape: Option<&Vec<f64>>,
+    first: Option<&Vec<f64>>,
+    terrain: Option<&CrmTerrain>,
+    c: Config,
+) -> (System, usize) {
     let (d0, layers) = (r[5], r[7] as usize);
     let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
     // Case 14 is a block without walls, cases 15 and 16 a tank with a floor only; they take the
@@ -656,6 +665,68 @@ fn sphere_tank_implicit() {
 fn sphere_tank_implicit_tolerance() {
     let n = replay_case(&rows(), 10., usize::MAX);
     println!("case 10: {n} rows, largest relative error {:e}", largest());
+}
+
+/// The solver choice of SphForceISPH (`LinearSolver` of ChFsiParamsSPH). The compiled step has a Jacobi iteration only
+/// and dereferences a missing solver for the others, so the reference is the converged pressure of the
+/// Jacobi iteration of case 9, which the replay compares with the C++. BiCGStab and GMRES reach the
+/// same pressure in fewer iterations; a solver type without an implementation, and a Krylov solve
+/// that does not converge, take the Jacobi iteration. The residual of a converged solve bounds the
+/// error by the condition number of the pressure matrix, a few hundred for this tank.
+#[test]
+fn every_linear_solver_reaches_the_converged_pressure() {
+    use chrono_rs::sph::types::SolverType;
+    let all = rows();
+    let of = |tag: f64| all.iter().find(|r| r[0] == tag && r[1] == 9.);
+    let head = of(1.).unwrap();
+    let run = |solver, rel_tol, max_iter| {
+        let mut c = config(head);
+        c.integrator = Integrator::Implicit(Implicit {
+            solver,
+            rel_tol,
+            max_iter,
+            ..Implicit::default()
+        });
+        let (mut sys, _) = build_with(head, of(16.), of(15.), None, c);
+        let record = sys.step_recorded(head[9]).unwrap();
+        let error = record.density_error.unwrap();
+        (sys.state().clone(), record.solves.unwrap().1, error)
+    };
+    let (jacobi, solve, error) = run(SolverType::Jacobi, 0., 5000);
+    assert!(solve.residual < 1e-9, "{solve:?}");
+    // The kernel sums of the fluid leave the reference density near the surface.
+    let fluid: Vec<&[f64; 4]> = jacobi.rho_pres_mu.iter().filter(|r| r[3] == -1.).collect();
+    let mean = fluid.iter().map(|r| (r[0] - 1000.).abs()).sum::<f64>() / 1000. / fluid.len() as f64;
+    assert!(error > 0. && (error - mean).abs() < 1e-12);
+    let top = jacobi
+        .rho_pres_mu
+        .iter()
+        .map(|r| r[1].abs())
+        .fold(0., f64::max);
+    for solver in [SolverType::Bicgstab, SolverType::Gmres] {
+        let (state, krylov, _) = run(solver, 1e-13, 5000);
+        assert!(
+            krylov.iterations < solve.iterations,
+            "{solver:?} {krylov:?}"
+        );
+        for (a, e) in state.rho_pres_mu.iter().zip(&jacobi.rho_pres_mu) {
+            assert!(
+                (a[1] - e[1]).abs() < 1e-9 * top,
+                "{solver:?}: {} {}",
+                a[1],
+                e[1]
+            );
+        }
+        for (a, e) in state.velocity.iter().zip(&jacobi.velocity) {
+            assert!((*a - *e).dot(*a - *e).sqrt() < 1e-9, "{solver:?}");
+        }
+        // No tolerance to reach, or two iterations only: the Jacobi iteration takes over.
+        assert_eq!(run(solver, 0., 5000).0, jacobi);
+        assert_eq!(run(solver, 1e-13, 2), run(SolverType::Jacobi, 0., 2));
+    }
+    for solver in [SolverType::Cr, SolverType::Cg, SolverType::Sap] {
+        assert_eq!(run(solver, 1e-13, 5000).0, jacobi);
+    }
 }
 
 #[test]
