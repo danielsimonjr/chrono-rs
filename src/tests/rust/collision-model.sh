@@ -11,6 +11,9 @@
 # last shape instance: frame position xyz, rotation wxyz, shape type,
 # radius, height (zeros without shapes), and the number of shapes whose
 # material is the replacement material of step 9.
+# collision-model-defaults.csv: GetDefaultSuggestedEnvelope and -Margin, then
+# GetEnvelope and GetSafeMargin of a new model: at the start, after the two
+# setters, after a new ChSystemSMC and after a new ChSystemNSC.
 set -euo pipefail
 build=$(realpath "${1:?Provide a configured Chrono build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
@@ -25,6 +28,9 @@ cat > "$out/collision-model.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionShapes.h"
 #include "chrono/core/ChRotation.h"
 #include "chrono/physics/ChContactMaterialNSC.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/physics/ChSystemSMC.h"
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 using namespace chrono;
@@ -56,7 +62,22 @@ void row(int step, const ChCollisionModel& m) {
         std::cout << ',' << x;
     std::cout << ',' << same << '\n';
 }
-int main() {
+void defaults(std::ostream& out) {
+    ChCollisionModel m;
+    out << ChCollisionModel::GetDefaultSuggestedEnvelope() << ',' << ChCollisionModel::GetDefaultSuggestedMargin() << ','
+        << m.GetEnvelope() << ',' << m.GetSafeMargin() << '\n';
+}
+int main(int, char** argv) {
+    std::ofstream second(argv[1]);
+    second << std::setprecision(17);
+    defaults(second);
+    ChCollisionModel::SetDefaultSuggestedEnvelope(0.02);
+    ChCollisionModel::SetDefaultSuggestedMargin(0.004);
+    defaults(second);
+    ChSystemSMC smc;
+    defaults(second);
+    ChSystemNSC nscsys;
+    defaults(second);
     std::cout << std::setprecision(17);
     auto nsc = chrono_types::make_shared<ChContactMaterialNSC>();
     ChCollisionModel m;
@@ -92,4 +113,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" \
     -isystem "$root/src/chrono_thirdparty/yaml-cpp/include" \
     "$out/collision-model.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/collision-model"
-"$out/collision-model" > "$out/collision-model.csv"
+"$out/collision-model" "$out/collision-model-defaults.csv" > "$out/collision-model.csv"

@@ -53,6 +53,22 @@ struct Corner {
 }
 
 impl ConnectedAsset {
+    /// A mesh without names, attributes or materials.
+    pub fn from_mesh(mesh: TriangleMesh) -> Self {
+        Self {
+            mesh,
+            filename: String::new(),
+            normals: Vec::new(),
+            normal_indices: Vec::new(),
+            uv: Vec::new(),
+            uv_indices: Vec::new(),
+            colors: Vec::new(),
+            color_indices: Vec::new(),
+            material_indices: Vec::new(),
+            vertex_properties: Vec::new(),
+            face_properties: Vec::new(),
+        }
+    }
     /// OBJ geometry in original single precision, including optional authored
     /// normals and texture coordinates. Simple polygon faces use projected
     /// ear clipping. Groups share the file's index space. Material libraries,
@@ -90,6 +106,9 @@ pub struct ObjReport {
     pub normal_indices: Vec<[Option<usize>; 3]>,
     pub uv: Vec<[f64; 2]>,
     pub uv_indices: Vec<[Option<usize>; 3]>,
+    /// First output triangle of each `g` or `o` section with triangles; the
+    /// faces before the first keyword are a section.
+    pub groups: Vec<usize>,
     /// Zero-based output triangles with no area.
     pub degenerate_faces: Vec<usize>,
     /// One-based source lines with non-adjacent boundary edges touching or crossing.
@@ -118,6 +137,7 @@ impl ObjReport {
         let mut normals = Vec::new();
         let mut uv = Vec::new();
         let mut faces = Vec::new();
+        let mut groups = vec![0];
         let mut budget = 1usize << 24;
         for (i, line) in text.lines().enumerate() {
             let err = Error::ObjLine(i + 1);
@@ -182,6 +202,7 @@ impl ObjReport {
                         incomplete_lines.push(i + 1);
                     }
                 }
+                "g" | "o" if groups.last() != Some(&faces.len()) => groups.push(faces.len()),
                 _ => (),
             }
             if vertices.len() > limit
@@ -213,6 +234,9 @@ impl ObjReport {
         if indices.is_empty() && incomplete_lines.is_empty() {
             return Err(Error::Empty);
         }
+        if groups.last() == Some(&indices.len()) {
+            groups.pop();
+        }
         let mut degenerate_faces = Vec::new();
         if !strict {
             for (i, &face) in indices.iter().enumerate() {
@@ -229,6 +253,7 @@ impl ObjReport {
             normal_indices,
             uv,
             uv_indices,
+            groups,
             degenerate_faces,
             crossing_lines,
             incomplete_lines,
@@ -452,6 +477,7 @@ impl ObjSurface {
             degenerate_faces,
             crossing_lines,
             incomplete_lines,
+            ..
         } = ObjReport::read(text, load_normals, load_uv, limit, false)?;
         // Both streams are sorted by source face, allowing linear compaction.
         let mut dropped = degenerate_faces.iter().copied().peekable();

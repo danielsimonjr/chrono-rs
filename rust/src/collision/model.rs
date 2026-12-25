@@ -9,7 +9,10 @@ use crate::{
     geometry::Aabb,
     line_path::Piece,
     math::{Frame, Vec3},
-    physics::{contact_material::ContactMaterial, Body},
+    physics::{
+        contact_material::{ContactMaterial, ContactMethod},
+        Body,
+    },
 };
 
 /// `ChCollisionShapeInstance`: a shape and its frame in the model.
@@ -17,6 +20,80 @@ use crate::{
 pub struct CollisionShapeInstance {
     pub shape: CollisionShape,
     pub frame: Frame,
+}
+
+/// The suggested envelope and safe margin of new models, in meters. C++
+/// keeps one pair for the whole process (`SetDefaultSuggestedEnvelope`,
+/// `SetDefaultSuggestedMargin`), which every new `ChSystem` overwrites;
+/// here the caller owns the pair.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelDefaults {
+    envelope: f64,
+    margin: f64,
+}
+
+impl Default for ModelDefaults {
+    /// 0.03 m and 0.01 m.
+    fn default() -> Self {
+        Self {
+            envelope: Body::NSC_ENVELOPE,
+            margin: Body::SAFE_MARGIN,
+        }
+    }
+}
+
+impl ModelDefaults {
+    /// The pair that a new `ChSystemNSC` or `ChSystemSMC` sets: a smooth
+    /// system has no envelope.
+    pub fn for_system(method: ContactMethod) -> Self {
+        let mut pair = Self::default();
+        if method == ContactMethod::Smc {
+            pair.envelope = 0.;
+        }
+        pair
+    }
+
+    /// `GetDefaultSuggestedEnvelope`.
+    pub fn envelope(&self) -> f64 {
+        self.envelope
+    }
+
+    /// `GetDefaultSuggestedMargin`.
+    pub fn margin(&self) -> f64 {
+        self.margin
+    }
+
+    /// `SetDefaultSuggestedEnvelope`, for models created later. False,
+    /// unchanged, for a value that is negative or beyond single precision.
+    pub fn set_envelope(&mut self, envelope: f64) -> bool {
+        let ok = envelope >= 0. && (envelope as f32).is_finite();
+        if ok {
+            self.envelope = envelope;
+        }
+        ok
+    }
+
+    /// `SetDefaultSuggestedMargin`, with the limits of
+    /// [`Self::set_envelope`].
+    pub fn set_margin(&mut self, margin: f64) -> bool {
+        let ok = margin >= 0. && (margin as f32).is_finite();
+        if ok {
+            self.margin = margin;
+        }
+        ok
+    }
+
+    /// `ChCollisionModel()` with this pair, in single precision.
+    pub fn model(&self) -> CollisionModel {
+        CollisionModel {
+            shapes: Vec::new(),
+            envelope: self.envelope as f32,
+            safe_margin: self.margin as f32,
+            family_group: 1,
+            family_mask: 0x7FFF,
+            contactable: None,
+        }
+    }
 }
 
 /// `ChCollisionModel`.
@@ -34,14 +111,7 @@ impl Default for CollisionModel {
     /// `ChCollisionModel()`: no shapes, family group 1 (family 0), every
     /// family allowed (mask 0x7FFF) and the suggested envelope and margin.
     fn default() -> Self {
-        Self {
-            shapes: Vec::new(),
-            envelope: Body::NSC_ENVELOPE as f32,
-            safe_margin: Body::SAFE_MARGIN as f32,
-            family_group: 1,
-            family_mask: 0x7FFF,
-            contactable: None,
-        }
+        ModelDefaults::default().model()
     }
 }
 

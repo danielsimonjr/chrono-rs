@@ -1,4 +1,4 @@
-import { loadApi } from "./loads.mjs";
+import { addBodyLoad, loadApi, modulationArgs } from "./loads.mjs";
 import { physControl, physFilterBits, physModel } from "./image.mjs";
 export { createImageFilters, createPhysCamera, drawSensorImage } from "./image.mjs";
 
@@ -582,6 +582,15 @@ export async function samplePoints(source, { sampler = "grid", center = [0, 0, 0
     check(kind >= 0 && volume && typeof volume === "object" && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
     const sep = typeof separation === "number" ? [separation, separation, separation] : vector(separation);
     check(kind === 0 || sep.every(s => s === sep[0]));
+    const shape = samplingVolume(volume);
+    const wasm = await instantiate(source);
+    const n = wasm.sample_points(kind, shape[0], ...vector(center), ...shape.slice(1), ...sep, seed);
+    check(n >= 0);
+    return sampledPoints(wasm, n);
+}
+
+function samplingVolume(volume) {
+    check(volume && typeof volume === "object");
     let shape;
     if (volume.box) shape = [0, ...vector(volume.box)];
     else if (volume.sphere !== undefined) shape = [1, volume.sphere, 0, 0];
@@ -591,11 +600,322 @@ export async function samplePoints(source, { sampler = "grid", center = [0, 0, 0
         shape = [2 + axis, volume.cylinder, volume.halfHeight, 0];
     }
     check(shape.every(Number.isFinite));
-    const wasm = await instantiate(source);
-    const n = wasm.sample_points(kind, shape[0], ...vector(center), ...shape.slice(1), ...sep, seed);
-    check(n >= 0);
+    return shape;
+}
+
+function sampledPoints(wasm, n) {
     const out = n ? geometryResult(wasm, n) : [];
     return Array.from({ length: n / 3 }, (_, i) => [out[3 * i], out[3 * i + 1], out[3 * i + 2]]);
+}
+
+const uint32 = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
+
+// rengine(): the std::default_random_engine of libstdc++, one for each Wasm instance.
+function randomEngine(wasm) {
+    return {
+        seed(seed) {
+            check(uint32(seed));
+            wasm.random_engine_seed(seed);
+        },
+        // Pass this value to seed() to go on from here.
+        state: () => wasm.random_engine_state() >>> 0,
+        // sampleTruncatedDist with a new normal distribution, of float with single: count values (at most 4096).
+        sampleTruncated({ mean, stddev, min, max, count = 1, single = false }) {
+            check([mean, stddev, min, max].every(Number.isFinite) && uint32(count) && count >= 1);
+            const n = wasm.random_truncated(Number(!!single), mean, stddev, min, max, count);
+            check(n === count);
+            return Array.from(geometryResult(wasm, n));
+        }
+    };
+}
+
+// ChGridSampler (one separation or three), ChHCPSampler or ChPDSampler as an object for repeated calls, with the random
+// engine that a Poisson disk draws from. As in the C++ constructor, a new Poisson disk sampler seeds it with 0.
+function pointSampler(wasm, { sampler = "grid", separation, pointsPerIteration = 30, single = false, compiledQuirks = false, seed }) {
+    const kind = ["grid", "hcp", "poisson"].indexOf(sampler);
+    const sep = typeof separation === "number" ? [separation, separation, separation] : vector(separation);
+    check(kind >= 0 && uint32(pointsPerIteration) && (seed === undefined || uint32(seed)));
+    check(kind === 0 || sep.every(s => s === sep[0]));
+    check(wasm.sampler_create(kind, ...sep, pointsPerIteration, Number(!!single) + 2 * Number(!!compiledQuirks)));
+    const engine = randomEngine(wasm);
+    if (seed !== undefined || kind === 2) engine.seed(seed ?? 0);
+    return {
+        samplingType: sampler,
+        engine,
+        getSeparation: () => wasm.sampler_separation(3),
+        getSpacing: () => [0, 1, 2].map(i => wasm.sampler_separation(i)),
+        setSeparation(value) {
+            check(Number.isFinite(value) && wasm.sampler_set_separation(value));
+        },
+        sample({ center = [0, 0, 0], volume }) {
+            const [code, ...size] = samplingVolume(volume);
+            const n = wasm.sampler_sample(code, ...vector(center), ...size);
+            check(n >= 0);
+            return sampledPoints(wasm, n);
+        }
+    };
+}
+
+export async function createSampler(source, options) {
+    return pointSampler(await instantiate(source), options);
+}
+
+export async function createRandomEngine(source, seed = 1) {
+    const engine = randomEngine(await instantiate(source));
+    engine.seed(seed);
+    return engine;
+}
+
+// utils::ChGenerator in this Wasm instance: bodies of a mixture at the points of a sampler. system: { add } puts them into
+// the rigid system of the instance.
+function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQuirks = false, cohesionStep, sampler } = {}, system) {
+    const code = contactMethodCode(contactMethod);
+    check(int32(startTag) && typeof compiledQuirks === "boolean" && (cohesionStep === undefined || cohesionStep > 0));
+    check(typeof wasm.generator_new === "function");
+    const g = wasm.generator_new(code, compiledQuirks);
+    check(g >= 0);
+    wasm.generator_set_start_tag(g, startTag);
+    if (cohesionStep !== undefined) check(wasm.generator_set_cohesion_step(g, cohesionStep));
+    const callbacks = [];
+    let choose = null;
+    const totals = () => geometryResult(wasm, wasm.generator_totals(g));
+    const callback = f => (check(f === null || typeof f === "function"), f);
+    function body(index) {
+        check(Number.isInteger(index) && index >= 0);
+        const reader = bodyReader(geometryResult(wasm, wasm.generator_body(g, index)));
+        const [ingredient, type, tag, density] = reader.list(4);
+        const size = reader.list(3), velocity = reader.list(3), id = reader.number();
+        const material = contactMaterialObject(CONTACT_MATERIAL_FIELDS[contactMethod], reader.list(reader.number()));
+        return { ingredient, type: MIXTURE_TYPES[type], tag, density, size, velocity, id: id < 0 ? null : id, material,
+            ...reader.body() };
+    }
+    // draw() makes the points. The instance holds those of one call, so the callback cannot make bodies.
+    function create(draw, velocity) {
+        check(!creating.has(wasm));
+        creating.add(wasm);
+        const before = wasm.random_engine_state();
+        let made;
+        try {
+            const n = draw();
+            check(n >= 0);
+            const points = sampledPoints(wasm, n), flags = points.map(() => true);
+            if (choose) choose(points, flags);
+            check(flags.length === points.length && flags.every(f => typeof f === "boolean"));
+            writeVectors(wasm, wasm.mesh_values, flags.map(Number));
+            made = wasm.generator_create(g, ...velocity, system !== undefined);
+            check(made >= 0);
+        } catch (e) {
+            wasm.random_engine_seed(before);
+            throw e;
+        } finally {
+            creating.delete(wasm);
+        }
+        system?.add(made);
+        const end = totals()[0], bodies = Array.from({ length: made }, (_, i) => body(end - made + i));
+        for (const b of bodies) callbacks[b.ingredient]?.(b);
+        return bodies;
+    }
+    function createIn(volume, center = [0, 0, 0], velocity = [0, 0, 0]) {
+        const [kind, ...size] = samplingVolume(volume), v = vector(velocity);
+        const at = vector(center);
+        return create(() => wasm.generator_points(g, kind, ...at, ...size), v);
+    }
+    const cylinder = axis => ({ center, radius, halfHeight, velocity }) =>
+        createIn({ cylinder: radius, halfHeight, axis }, center, velocity);
+    const generator = {
+        // The random engine of the instance, which every distribution and a Poisson disk sampler draw from.
+        engine: randomEngine(wasm),
+        // The sampler of the createObjects functions, with the options of createSampler; returns that object.
+        setSampler: options => pointSampler(wasm, options),
+        // type: "sphere" (size x is the radius), "ellipsoid" (semi-axes), "box" (half lengths), "cylinder" (x radius, y
+        // height), "cone" (x radius, z height) or "capsule" (x radius, z length of the cylinder), along the Z axis.
+        addMixtureIngredient(type, ratio) {
+            const kind = MIXTURE_TYPES.indexOf(type);
+            check(kind >= 0 && Number.isFinite(ratio));
+            const index = wasm.generator_add_ingredient(g, kind, ratio);
+            check(index >= 0);
+            callbacks[index] = null;
+            const set = (item, values) => {
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.generator_ingredient_set(g, index, item));
+            };
+            const distribution = item => ({ mean, stddev, min, max }) => set(item, [mean, stddev, min, max]);
+            return {
+                // The fields of defaultContactMaterial; those left out keep the C++ defaults.
+                setDefaultMaterial(material = {}) {
+                    const names = CONTACT_MATERIAL_FIELDS[contactMethod];
+                    check(isArchiveRecord(material) && Object.keys(material).every(k => names.includes(k)));
+                    const defaults = geometryResult(wasm, wasm.contact_material_default(code));
+                    set(1, names.map((k, i) => material[k] ?? defaults[i]));
+                },
+                setDefaultDensity(density) { set(2, [density]); },
+                setDefaultSize(size) { set(3, vector(size)); },
+                // Truncated normal distributions, all { mean, stddev, min, max }.
+                setDistributionFriction: distribution(4),
+                setDistributionCohesion: distribution(5),
+                setDistributionYoung: distribution(6),
+                setDistributionPoisson: distribution(7),
+                setDistributionRestitution: distribution(8),
+                setDistributionDensity: distribution(9),
+                // min and max: [x, y, z].
+                setDistributionSize({ mean, stddev, min, max }) { set(10, [mean, stddev, ...vector(min), ...vector(max)]); },
+                // Called with each new body of the ingredient after the call has made all of them; null removes it.
+                registerAddBodyCallback(f) { callbacks[index] = callback(f); }
+            };
+        },
+        setStartTag(tag) { check(int32(tag) && wasm.generator_set_start_tag(g, tag)); },
+        // f(points, flags): set flags[i] = false to leave point i without a body; null removes it. f can draw from
+        // engine, but it cannot call the createObjects functions of this instance.
+        registerCreateObjectsCallback(f) { choose = callback(f); },
+        // The createObjects functions return the new bodies. A call that throws makes none.
+        createObjectsBox: ({ center, halfDimensions, velocity }) => createIn({ box: halfDimensions }, center, velocity),
+        // Without a sampler: a grid with the spacings distances: [x, y, z].
+        createObjectsBoxGrid({ distances, center = [0, 0, 0], halfDimensions, velocity = [0, 0, 0] }) {
+            const args = [...vector(distances), ...vector(center), ...vector(halfDimensions)], v = vector(velocity);
+            return create(() => wasm.generator_grid_points(g, ...args), v);
+        },
+        createObjectsCylinderX: cylinder("x"),
+        createObjectsCylinderY: cylinder("y"),
+        createObjectsCylinderZ: cylinder("z"),
+        createObjectsSphere: ({ center, radius, velocity }) => createIn({ sphere: radius }, center, velocity),
+        // { ingredient, type, tag, density, size, velocity, id, material } and the fields of a body of
+        // createBodyShapes; id is the body in the rigid system, or null.
+        body,
+        numBodies: () => totals()[0],
+        getTotalNumBodies: () => totals()[1],
+        getTotalMass: () => totals()[2],
+        getTotalVolume: () => totals()[3],
+        // The text of the file: type, position, size, density and mass of each body.
+        writeObjectInfo: () => totals()[0] === 0 ? "" : matrixText(wasm, geometryCount(wasm.generator_object_info(g))),
+        memoryBytes: () => wasm.memory.buffer.byteLength
+    };
+    if (sampler !== undefined) generator.setSampler(sampler);
+    return generator;
+}
+// The Wasm instances whose generator chooses points.
+const creating = new WeakSet();
+const MIXTURE_TYPES = ["sphere", "ellipsoid", "box", "cylinder", "cone", "capsule"];
+const geometryCount = n => (check(n > 0), n);
+
+export async function createGenerator(source, options) {
+    return mixtureGenerator(await instantiate(source), options);
+}
+
+const PHASE_TIMERS = ["step", "advance", "jacobian", "lsSetup", "lsSolve", "collision", "collisionBroad", "collisionNarrow",
+    "setup", "update"];
+
+// ChBenchmarkTest and ChBenchmarkFixture: a model that is stepped in batches, with its times summed over each batch.
+// createTest() returns a new model { executeStep(), getTimers() }, or a promise of one. getTimers() gives the times of the
+// last step in s, { step, advance, jacobian, lsSetup, lsSolve, collision, collisionBroad, collisionNarrow, setup, update },
+// where a time left out is 0; without it `step` is the measured time of executeStep. skip: the steps of the hot start.
+export async function createBenchmark(source, { createTest, skip = 0 }) {
+    const wasm = await instantiate(source);
+    const count = (n, most = 2 ** 24) => { check(Number.isInteger(n) && n >= 0 && n <= most); return n; };
+    check(typeof createTest === "function");
+    count(skip);
+    const names = pathString(wasm, wasm.benchmark_counters()).split("\n");
+    let test;
+    const make = async () => {
+        const made = await createTest();
+        check(typeof made?.executeStep === "function");
+        test = made;
+    };
+    const updateTimers = times => {
+        check(isArchiveRecord(times) && Object.keys(times).every(k => PHASE_TIMERS.includes(k)));
+        writeVectors(wasm, wasm.mesh_values, PHASE_TIMERS.map(k => times[k] ?? 0));
+        check(wasm.benchmark_update_timers());
+    };
+    const report = () => {
+        const values = geometryResult(wasm, wasm.benchmark_timers(true));
+        return Object.fromEntries(names.map((name, i) => [name, values[i]]));
+    };
+    function simulate(numSteps) {
+        count(numSteps);
+        wasm.benchmark_reset_timers();
+        for (let i = 0; i < numSteps; i++) {
+            const start = performance.now();
+            test.executeStep();
+            const step = (performance.now() - start) / 1e3;
+            updateTimers(test.getTimers ? test.getTimers() : { step });
+        }
+    }
+    async function reset(numInitSteps) {
+        count(numInitSteps);
+        await make();
+        simulate(numInitSteps);
+    }
+    await reset(skip);
+    return {
+        test: () => test,
+        // Reset the timers, then take steps and add up their times.
+        simulate,
+        resetTimers: () => wasm.benchmark_reset_timers(),
+        // Add the times of a step, by default those of getTimers().
+        updateTimers: (times = test.getTimers()) => updateTimers(times),
+        // The sums of the batch in s.
+        timers() {
+            const values = geometryResult(wasm, wasm.benchmark_timers(false));
+            return Object.fromEntries(PHASE_TIMERS.map((k, i) => [k, values[i]]));
+        },
+        // The counters of the C++ report in ms.
+        report,
+        // A new model with a hot start.
+        reset,
+        // CH_BM_SIMULATION_LOOP: batches that continue the same model; the report of each repetition.
+        simulateLoop({ steps, iterations = 1, repetitions = 1 }) {
+            count(count(steps) * Math.max(count(iterations), 1) * count(repetitions, 2 ** 12));
+            return Array.from({ length: repetitions }, () => {
+                for (let i = 0; i < iterations; i++) simulate(steps);
+                return report();
+            });
+        },
+        // CH_BM_SIMULATION_ONCE: a new model with a hot start and one batch for each repetition.
+        async simulateOnce({ skip: init = 0, steps, repetitions = 1 }) {
+            count((count(init) + count(steps)) * count(repetitions, 2 ** 12));
+            const reports = [];
+            for (let r = 0; r < repetitions; r++) {
+                await reset(init);
+                simulate(steps);
+                reports.push(report());
+            }
+            return reports;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength
+    };
+}
+
+// utils::ChPDLayerSamplerBox: Poisson disk points in horizontal layers, paddingFactor * diameter apart, from the bottom of
+// the box to below its top.
+export async function samplePoissonLayers(source, { center = [0, 0, 0], halfDimensions, diameter, paddingFactor = 1.02, single = false }) {
+    check(Number.isFinite(diameter) && Number.isFinite(paddingFactor));
+    const args = [...vector(center), ...vector(halfDimensions), diameter, paddingFactor, Number(!!single)];
+    const wasm = await instantiate(source);
+    const n = wasm.sample_layers(...args);
+    check(n >= 0);
+    return sampledPoints(wasm, n);
+}
+
+// utils::ChPDGrid: a grid of at most 2^20 cells that hold one point each.
+export async function createPoissonGrid(source) {
+    const wasm = await instantiate(source);
+    const cell = c => {
+        check(c?.length === 3 && [...c].every(int32));
+        return c;
+    };
+    const cellPoint = c => wasm.pd_grid_point(...cell(c)) ? Array.from(geometryResult(wasm, 3)) : null;
+    return {
+        // Empties the cells; with compiledQuirks the values stay in the list, as in C++.
+        resize(dims, { compiledQuirks = false } = {}) {
+            check(dims?.length === 3 && [...dims].every(uint32) && wasm.pd_grid_resize(...dims, Number(!!compiledQuirks)));
+        },
+        dimensions: () => [0, 1, 2].map(i => wasm.pd_grid_dim(i)),
+        setCellPoint(c, point) {
+            check(wasm.pd_grid_set_point(...cell(c), ...vector(point)));
+        },
+        // null for an empty cell or one outside the grid.
+        cellPoint,
+        isCellEmpty: c => cellPoint(c) === null
+    };
 }
 
 export async function createEmitter(source, config) {
@@ -1811,6 +2131,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const discMethods = ["single", "four-points", "envelope"];
     let registeredPair = null, registeredPoint = null, display = null, onProximity = null;
+    let collisionClock = null, collisionSeconds = { broad: 0, narrow: 0 };
     function collisionLines(flags, normalScale = 1) {
         check(Number.isInteger(flags) && flags >= 0 && flags <= 7 && Number.isFinite(normalScale));
         const size = wasm.collision_lines(flags, normalScale);
@@ -2059,6 +2380,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(size === 23);
             counts.bodies++;
             return chassisHandles(Array.from(geometryResult(wasm, size)));
+        },
+        // utils::ChGenerator with the bodies in this system; the options and the object of createGenerator. The system must
+        // have the contact method, and it holds no ellipsoids and cones. cohesionStep (s): the step of the system, needed for
+        // an NSC cohesion.
+        createGenerator(options) {
+            return mixtureGenerator(wasm, options, { add(n) { counts.bodies += n; } });
         },
         // Align the rear chassis front connector with the parent's rear connector.
         addRearChassis(parent, rearJSON, connectorJSON) {
@@ -4454,7 +4781,36 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     normal: xyz(k + 8), depth: values[k + 11] };
             });
         },
-        contacts() { return readContacts(wasm.contact_geometry(), 13); },
+        contacts() {
+            if (!collisionClock) return readContacts(wasm.contact_geometry(), 13);
+            const start = readTime(collisionClock);
+            check(wasm.contact_geometry_pairs());
+            const middle = readTime(collisionClock);
+            const size = wasm.contact_geometry_staged();
+            check(size >= 0);
+            // The last reading can use the world, which writes over the contacts.
+            const copy = size ? geometryResult(wasm, size) : null;
+            const end = readTime(collisionClock);
+            collisionSeconds.broad += Math.max(0, middle - start) * 1e-3;
+            collisionSeconds.narrow += Math.max(0, end - middle) * 1e-3;
+            return readContacts(size, 13, copy);
+        },
+        // GetTimerCollisionBroad and GetTimerCollisionNarrow (s) of ChCollisionSystemBullet. The module reads no clock:
+        // setCollisionClock takes a function that returns milliseconds, such as () => performance.now(), read between
+        // the two phases of contacts(), whose times add up until ResetTimers; a step is not timed. null removes it. A
+        // clock that throws or gives no number ends contacts() with the times as before it.
+        setCollisionClock(read) {
+            check(read === null || typeof read === "function");
+            collisionClock = read;
+        },
+        collisionTimers: () => ({ ...collisionSeconds }),
+        resetCollisionTimers() { collisionSeconds = { broad: 0, narrow: 0 }; },
+        // SetContactBreakingThreshold in m, 0.004 by default: it widens the boxes that collisionLines draws and moves no
+        // contact, as in C++. A checkpoint omits it.
+        setContactBreakingThreshold(threshold) {
+            check(Number.isFinite(threshold) && wasm.set_contact_breaking_threshold(threshold));
+        },
+        contactBreakingThreshold: () => wasm.contact_breaking_threshold(),
         // World force and direct rolling/spinning couple on B at the last accepted step.
         contactReports() { return readContacts(wasm.contact_reports(), 19); },
         // Signed W and J into each body. Checkpoints retain integrated work
@@ -13755,6 +14111,13 @@ function writeBytes(wasm, bytes, suffix) {
     if (suffix) buffer.set(suffix, bytes.length);
 }
 
+// A reading of a clock given by the caller, ms.
+function readTime(clock) {
+    const now = clock();
+    check(Number.isFinite(now));
+    return now;
+}
+
 function geometryResult(wasm, count) {
     check(count > 0);
     const offset = wasm.output_buffer() >>> 0;
@@ -17054,9 +17417,12 @@ function demApi(wasm, gpu, data) {
     };
 }
 
-export async function createSeatLogger(source, dt = 0.001) {
+// With { plot: true } the logger keeps up to 131072 samples and generatePlotFile(testInfo)
+// returns the text of the gnuplot script that GeneratePlotFile writes.
+export async function createSeatLogger(source, dt = 0.001, { plot = false } = {}) {
+    check(typeof plot === "boolean");
     const wasm = await instantiate(source);
-    const reset = () => check(Number.isFinite(dt) && wasm.ride_init(dt));
+    const reset = () => check(Number.isFinite(dt) && (plot ? wasm.ride_plot_init(dt) : wasm.ride_init(dt)));
     reset();
     return {
         reset,
@@ -17068,6 +17434,13 @@ export async function createSeatLogger(source, dt = 0.001) {
             const d = Array.from(geometryResult(wasm, wasm.ride_metrics()));
             return { duration: d[0], meanSpeed: d[1], inputRms: d.slice(2, 5), weightedRms: d.slice(5, 8),
                 combinedRms: d[8], crestFactor: d[9], vdv: d[10], severity: d[11], absorbedPower: d[12] };
+        },
+        generatePlotFile(testInfo = "") {
+            check(plot && typeof testInfo === "string" && testInfo.length <= 4096 && !/[\uD800-\uDFFF]/u.test(testInfo));
+            writeBytes(wasm, new TextEncoder().encode(testInfo));
+            const n = wasm.ride_plot();
+            check(n > 0);
+            return matrixText(wasm, n);
         },
     };
 }
@@ -17143,30 +17516,71 @@ export async function weightVertical(source, data) {
 // with one norm per column after time. kind is "L2", "RMS" or "INF". Rejected tables, other
 // column counts and mismatched times throw a RangeError.
 export async function validateData(source, sim, reference = null) {
+    const validation = await createValidation(source);
+    check(validation.process(sim, reference));
+    return { l2: validation.norms("L2"), rms: validation.norms("RMS"), inf: validation.norms("INF"),
+        passes: validation.passes };
+}
+
+// utils::ChValidation as an object: process(sim, reference) takes the tables of validateData
+// and returns false, with the earlier result kept, for a table or a pair that is rejected.
+// Before the first success there are no columns, rows, headers and norms.
+export async function createValidation(source) {
     const wasm = await instantiate(source);
-    const columns = table => {
+    const read = table => {
         if (typeof table === "string") {
+            check(table.length > 0);
             writeText(wasm, table);
             const out = geometryResult(wasm, wasm.validation_parse());
             const [n, rows] = out;
-            return Array.from({ length: n }, (_, k) => out.subarray(2 + k * rows, 2 + (k + 1) * rows));
+            const columns = Array.from({ length: n }, (_, k) => out.slice(2 + k * rows, 2 + (k + 1) * rows));
+            return { columns, headers: matrixText(wasm, wasm.validation_headers()).split("\n") };
         }
         check(Array.isArray(table) && table.length >= 2 && table.every(c => c?.length === table[0].length));
-        return table;
+        return { columns: table.map(c => Float64Array.from(c)), headers: table.map(() => "") };
     };
-    const a = columns(sim);
-    const b = reference === null ? [] : columns(reference);
-    check(b.length === 0 || b.length === a.length);
-    writeVectors(wasm, wasm.mesh_values, ...a, ...b);
-    const out = geometryResult(wasm, wasm.validation_norms(a.length, a[0].length, b.length ? b[0].length : 0));
-    const m = a.length - 1;
-    const norms = { l2: Array.from(out.subarray(0, m)), rms: Array.from(out.subarray(m, 2 * m)),
-        inf: Array.from(out.subarray(2 * m, 3 * m)) };
-    return { ...norms, passes(kind, tolerance) {
-        const list = { L2: norms.l2, RMS: norms.rms, INF: norms.inf }[kind];
-        check(list && typeof tolerance === "number");
-        return list.every(n => n <= tolerance);
-    } };
+    const none = { columns: [], headers: [] };
+    let state = { sim: none, ref: none, L2: [], RMS: [], INF: [] };
+    const list = kind => {
+        check(["L2", "RMS", "INF"].includes(kind));
+        return state[kind];
+    };
+    return {
+        process(sim, reference = null) {
+            let next;
+            try {
+                const a = read(sim);
+                const b = reference === null ? none : read(reference);
+                check(b.columns.length === 0 || b.columns.length === a.columns.length);
+                writeVectors(wasm, wasm.mesh_values, ...a.columns, ...b.columns);
+                const out = geometryResult(wasm, wasm.validation_norms(a.columns.length, a.columns[0].length,
+                    b.columns[0]?.length ?? 0));
+                const m = a.columns.length - 1;
+                next = { sim: a, ref: b, L2: Array.from(out.subarray(0, m)), RMS: Array.from(out.subarray(m, 2 * m)),
+                    INF: Array.from(out.subarray(2 * m, 3 * m)) };
+            } catch (e) {
+                if (e instanceof RangeError) return false;
+                throw e;
+            }
+            state = next;
+            return true;
+        },
+        numColumns: () => state.sim.columns.length,
+        numRows: () => state.sim.columns[0]?.length ?? 0,
+        simHeaders: () => [...state.sim.headers],
+        simData: () => state.sim.columns.map(c => Array.from(c)),
+        referenceHeaders: () => [...state.ref.headers],
+        referenceData: () => state.ref.columns.map(c => Array.from(c)),
+        norms: kind => [...list(kind)],
+        passes(kind, tolerance) {
+            check(typeof tolerance === "number");
+            return list(kind).every(n => n <= tolerance);
+        },
+        // GetNormTypeAsString.
+        normTypeName(kind) {
+            return matrixText(wasm, wasm.validation_norm_name(["L2", "RMS", "INF"].indexOf(kind)) || check(false));
+        },
+    };
 }
 
 // ChMotionFilterSecondOrder (order 2) and ChMotionFilterThirdOrder (order 3).
@@ -21913,6 +22327,72 @@ export async function createParticleFactory(source, seed = 5489) {
             p.setParticleEventProcessor("remove");
             return p;
         },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The translational functors of ChForceFunctors for a ChLinkTSDA, with the C++ class names, setters, bump stops, exportJSON
+// and print_data. Tables are lists of [x, y], and can start empty.
+export async function createForceFunctors(source) {
+    const wasm = await instantiate(source);
+    const number = v => { check(Number.isFinite(v)); return v; };
+    const points = list => {
+        check(Array.isArray(list) && list.every(p => p?.length === 2));
+        return list.flat();
+    };
+    const make = (kind, values, n = 0, m = 0) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        const h = wasm.force_functor_create(kind, n, m) >>> 0;
+        check(h !== 0xffffffff);
+        const apply = (operation, list, count = 0) => {
+            writeVectors(wasm, wasm.mesh_values, list);
+            check(wasm.force_functor_apply(h, operation, count));
+        };
+        return {
+            typeName: () => pathString(wasm, wasm.force_functor_text(h, 2)),
+            evaluate(time, restLength, length, vel) {
+                const f = wasm.force_functor_evaluate(h, number(time), number(restLength), number(length), number(vel));
+                check(!Number.isNaN(f));
+                return f;
+            },
+            evaluateStops: length => wasm.force_functor_stops(h, number(length)),
+            setSpringCoefficient: v => apply(0, [v]),
+            setDampingCoefficient: v => apply(1, [v]),
+            setPreload: v => apply(2, [v]),
+            addPointK: (x, y) => apply(3, [x, y]),
+            // y: the force, or for a map the force at each deformation.
+            addPointC: (x, y) => Array.isArray(y) ? apply(5, [x, ...y]) : apply(4, [x, y]),
+            setDeformations: defs => apply(6, defs),
+            // The lengths of the bump and the rebound stop; adds the default points to both curves.
+            enableStops: (minLength, maxLength) => apply(7, [minLength, maxLength]),
+            // Two curves, or two coefficients for the points of the present ones. Call enableStops first.
+            setStops(bump, rebound) {
+                if (Array.isArray(bump)) apply(8, [...points(bump), ...points(rebound)], bump.length);
+                else apply(9, [bump, rebound]);
+            },
+            exportJSON: () => pathString(wasm, wasm.force_functor_text(h, 0)),
+            printData: () => pathString(wasm, wasm.force_functor_text(h, 1)),
+        };
+    };
+    return {
+        linearSpringForce: (k, preload = 0) => make(0, [k, preload]),
+        nonlinearSpringForce: (dataK = [], preload = 0) => make(1, [preload, ...points(dataK)], dataK.length),
+        linearDamperForce: c => make(2, [c]),
+        nonlinearDamperForce: (dataC = []) => make(3, [0, ...points(dataC)], dataC.length),
+        // Without an expansion coefficient that of the compression counts.
+        degressiveDamperForce({ compression, expansion = compression, degressivityCompression = 0, degressivityExpansion = 0 }) {
+            return make(4, [compression, degressivityCompression, expansion, degressivityExpansion]);
+        },
+        linearSpringDamperForce: (k, c, preload = 0) => make(5, [k, c, preload]),
+        nonlinearSpringDamperForce: (dataK = [], dataC = [], preload = 0) =>
+            make(6, [preload, ...points(dataK), ...points(dataC)], dataK.length, dataC.length),
+        // data: for each speed a list with the force at each deformation.
+        mapSpringDamperForce(defs = [], vels = [], data = [], preload = 0) {
+            check([defs, vels, data].every(Array.isArray) && data.length === vels.length);
+            check(data.every(r => Array.isArray(r) && r.length === defs.length));
+            return make(7, [preload, ...defs, ...vels, ...data.flat()], defs.length, vels.length);
+        },
+        clear: () => wasm.force_functor_clear(),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
@@ -27261,7 +27741,9 @@ function convexRecord(s, points) {
     const record = [convexCodes[s.type], ...vec(s.position ?? [0, 0, 0]), ...rotation, ...vec(dims), s.sweep ?? 0,
         ...tri.flatMap(vec)];
     if (!points) return record;
-    const extra = s.type === "hull" ? s.points : s.type === "tetrahedron" ? s.nodes : [];
+    if (s.indices) check(s.type === "tetrahedron" && Array.isArray(s.nodes) && s.indices.length === 4);
+    const extra = s.type === "hull" ? s.points : s.type !== "tetrahedron" ? []
+        : s.indices ? s.indices.map(i => s.nodes[i]) : s.nodes;
     check(Array.isArray(extra) && extra.length <= 4096);
     return [...record, extra.length, ...extra.flatMap(vec)];
 }
@@ -27455,6 +27937,337 @@ export async function createGeometry(source, options) {
     };
 }
 
+// utils::ChBodyGeometry and the functions of ChUtilsCreators.h.
+//
+// A frame is {position = [0, 0, 0], rotation = [1, 0, 0, 0]} with a unit quaternion w, x, y, z. A color
+// is [r, g, b] from 0 to 1. Lengths in meters, masses in kg.
+//
+// A geometry holds, all optional: materials, a list of {mu, cr, young, poisson, kn, gn, kt, gt}; the
+// lists collBoxes, collSpheres, collCylinders, collCones, collMeshes, collHulls, visBoxes, visSpheres,
+// visCylinders, visCones, visMeshes, visLines; the default colors colorBoxes, colorSpheres,
+// colorCylinders, colorCones, colorMeshes; and visModelFile, {name, obj} with the text of a Wavefront
+// file. Records, all with material (index, -1 for none) and color (null for the default):
+//   box {position, rotation, dimensions}; sphere {position, radius};
+//   cylinder and cone {position, rotation or axis, radius, length};
+//   mesh {position, rotation, interiorPoint, scale, radius, isMutable} with obj, a Wavefront text, or
+//   mesh, {positions, indices} as from parseObj; hulls {isMutable} with obj or hulls, lists of points;
+//   line {position, rotation, points}, a segment for two points, else a polyline.
+const VISUAL_SHAPES = [["sphere", "radius"], ["box", "lengths"], ["cylinder", "radius", "height"],
+    ["cone", "radius", "height"], ["ellipsoid", "semiaxes"], ["capsule", "radius", "height"],
+    ["roundedBox", "lengths", "sphereRadius"], ["roundedCylinder", "radius", "height", "sphereRadius"], ["mesh", "mesh"],
+    ["line", "line"], ["segment"], ["spring", "radius", "resolution", "turns"]];
+const COLLISION_SIZES = { sphere: ["radius"], ellipsoid: ["lengths"], box: ["lengths"], roundedBox: ["lengths", "sphereRadius"],
+    cylinder: ["radius", "height"], roundedCylinder: ["radius", "height", "sphereRadius"], capsule: ["radius", "height"],
+    cone: ["radius", "height"], convexHull: ["points"], triangleMesh: ["radius", "mesh"] };
+const MATERIAL_DATA = { mu: 0.8, cr: 0.01, young: 2e7, poisson: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
+const GEOMETRY_COLORS = ["colorBoxes", "colorSpheres", "colorCylinders", "colorCones", "colorMeshes"];
+const GEOMETRY_LISTS = [["materials", "material"], ["collBoxes", "box"], ["collSpheres", "sphere"],
+    ["collCylinders", "cylinder"], ["collCones", "cylinder"], ["collMeshes", "mesh"], ["collHulls", "hulls"],
+    ["visBoxes", "box"], ["visSpheres", "sphere"], ["visCylinders", "cylinder"], ["visCones", "cylinder"],
+    ["visMeshes", "mesh"], ["visLines", "line"]];
+
+// The fields of an options object; an unknown one is an error.
+function bodyFields(value, defaults) {
+    check(value !== null && typeof value === "object" && !Array.isArray(value));
+    check(Object.keys(value).every(k => Object.hasOwn(defaults, k)));
+    return { ...defaults, ...value };
+}
+const bodyFlag = b => (check(typeof b === "boolean"), Number(b));
+const bodyFrame = frame => {
+    const { position, rotation } = bodyFields(frame, { position: [0, 0, 0], rotation: [1, 0, 0, 0] });
+    check(rotation?.length === 4);
+    return [...vector(position), ...rotation];
+};
+const bodyMaterial = material => {
+    const m = bodyFields(material, MATERIAL_DATA);
+    return Object.keys(MATERIAL_DATA).map(k => m[k]);
+};
+const bodyMethod = method => (check(["nsc", "smc"].includes(method)), Number(method === "smc"));
+const HACD_FIELDS = { maxHulls: 1024, maxMergedHulls: 256, maxHullVertices: 64, concavity: 0.01, smallClusterPercent: 0,
+    fuseTolerance: 1e-6 };
+const hacdValues = parameters => Object.values(bodyFields(parameters, HACD_FIELDS));
+
+// Numbers of a geometry for Reader::geometry in rust/src/wasm/body_shapes.rs.
+function geometryNumbers(wasm, geometry) {
+    const color = c => c === null ? [-1, -1, -1] : (check(c.every(x => x >= 0 && x <= 1)), vector(c));
+    const tail = r => [r.material, ...color(r.color)];
+    const shape = { material: -1, color: null, position: [0, 0, 0] };
+    const placed = { ...shape, rotation: [1, 0, 0, 0] };
+    const points = list => [list.length, ...Array.from(list).flatMap(vector)];
+    const encode = {
+        material: bodyMaterial,
+        box(r) {
+            r = bodyFields(r, { ...placed, dimensions: undefined });
+            return [...bodyFrame({ position: r.position, rotation: r.rotation }), ...vector(r.dimensions), ...tail(r)];
+        },
+        sphere(r) {
+            r = bodyFields(r, { ...shape, radius: undefined });
+            return [...vector(r.position), r.radius, ...tail(r)];
+        },
+        // 2 in place of the real part marks an axis.
+        cylinder(r) {
+            check(!(r?.axis && r.rotation));
+            r = bodyFields(r, { ...placed, axis: null, radius: undefined, length: undefined });
+            const rotation = r.axis === null ? r.rotation : [2, ...vector(r.axis)];
+            return [...bodyFrame({ position: r.position, rotation }), r.radius, r.length, ...tail(r)];
+        },
+        mesh(r) {
+            check(!(r?.mesh && r.obj));
+            r = bodyFields(r, { ...placed, interiorPoint: [0, 0, 0], scale: 1, radius: 0, isMutable: false, mesh: null, obj: null });
+            const { positions, indices } = r.mesh ?? loadedHulls(wasm, r.obj, 2).mesh;
+            return [...bodyFrame({ position: r.position, rotation: r.rotation }), ...vector(r.interiorPoint), r.scale, r.radius,
+                ...tail(r), bodyFlag(r.isMutable), positions.length / 3, indices.length / 3, ...positions, ...indices];
+        },
+        hulls(r) {
+            check(!(r?.hulls && r.obj));
+            r = bodyFields(r, { material: -1, isMutable: false, hulls: null, obj: null });
+            const hulls = r.hulls ?? loadedHulls(wasm, r.obj, 0).hulls;
+            return [r.material, bodyFlag(r.isMutable), hulls.length, ...hulls.flatMap(points)];
+        },
+        line(r) {
+            r = bodyFields(r, { position: [0, 0, 0], rotation: [1, 0, 0, 0], points: undefined });
+            return [...bodyFrame({ position: r.position, rotation: r.rotation }), ...points(r.points)];
+        },
+    };
+    const lists = Object.fromEntries(GEOMETRY_LISTS.map(([key]) => [key, []]));
+    const colors = Object.fromEntries(GEOMETRY_COLORS.map(key => [key, [1, 1, 1]]));
+    const g = bodyFields(geometry, { ...lists, ...colors, visModelFile: null });
+    const out = [Number(g.visModelFile !== null), ...GEOMETRY_COLORS.flatMap(key => color(g[key]))];
+    for (const [key, kind] of GEOMETRY_LISTS) {
+        check(Array.isArray(g[key]));
+        out.push(g[key].length);
+        for (const record of g[key]) for (const x of encode[kind](record)) out.push(x);
+    }
+    return out;
+}
+
+// Reads the numbers of rust/src/wasm/body_shapes.rs in order.
+function bodyReader(data) {
+    let at = 0;
+    const number = () => data[at++];
+    const list = n => Array.from(data.slice(at, at += n));
+    const points = () => Array.from({ length: number() }, () => list(3));
+    const frame = () => ({ position: list(3), rotation: list(4) });
+    const color = () => { const c = list(3); return c[0] === -1 ? null : c; };
+    const text = () => String.fromCharCode(...list(number()));
+    const mesh = () => {
+        const [vertices, faces] = list(2);
+        return { positions: data.slice(at, at += 3 * vertices), indices: Uint32Array.from(data.slice(at, at += 3 * faces)) };
+    };
+    const size = key => key === "mesh" ? mesh() : key === "points" ? points() : ["lengths", "semiaxes"].includes(key) ? list(3) : number();
+    const sizes = keys => Object.fromEntries(keys.map(key => [key, size(key)]));
+    const visualShapes = () => Array.from({ length: number() }, () => {
+        number();
+        const placement = frame(), hasMaterial = number() === 1, rgb = list(3), opacity = number();
+        const wireframe = number() === 1, isMutable = number() === 1, name = new TextDecoder().decode(Uint8Array.from(list(number())));
+        const [type, ...keys] = VISUAL_SHAPES[number()];
+        return { type, name, frame: placement, material: hasMaterial ? { color: rgb, opacity } : null, wireframe, isMutable, ...sizes(keys) };
+    });
+    const collisionShapes = () => Array.from({ length: number() }, () => {
+        number();
+        const placement = frame(), type = COLLISION_SHAPE_TYPES[number()], isMutable = number() === 1, method = number();
+        const [staticFriction, slidingFriction, restitution, young, poisson, kn, gn, kt, gt] = list(9);
+        const material = { contactMethod: ["nsc", "smc"][method], staticFriction, slidingFriction, restitution,
+            ...(method === 1 ? { young, poisson, kn, gn, kt, gt } : {}) };
+        return { type, frame: placement, isMutable, material, ...sizes(COLLISION_SIZES[type]) };
+    });
+    const decode = {
+        material: () => Object.fromEntries(Object.keys(MATERIAL_DATA).map(key => [key, number()])),
+        box: () => ({ ...frame(), dimensions: list(3), material: number(), color: color() }),
+        sphere: () => ({ position: list(3), radius: number(), material: number(), color: color() }),
+        cylinder: () => ({ ...frame(), radius: number(), length: number(), material: number(), color: color() }),
+        mesh: () => ({ ...frame(), interiorPoint: list(3), scale: number(), radius: number(), material: number(), color: color(),
+            isMutable: number() === 1, mesh: mesh() }),
+        hulls: () => ({ material: number(), isMutable: number() === 1, hulls: Array.from({ length: number() }, points) }),
+        line: () => ({ ...frame(), points: points() }),
+    };
+    return {
+        list, mesh, points, number, visualShapes,
+        body() {
+            const name = text(), placement = frame(), mass = number(), inertia = list(9), isFixed = number() === 1;
+            const isCollisionEnabled = number() === 1, family = number(), envelope = number();
+            return { name, frame: placement, mass, inertia, isFixed, isCollisionEnabled, family, envelope,
+                collisionShapes: collisionShapes(), visualShapes: visualShapes() };
+        },
+        geometry() {
+            number();
+            const g = Object.fromEntries(GEOMETRY_COLORS.map(key => [key, list(3)]));
+            for (const [key, kind] of GEOMETRY_LISTS) g[key] = Array.from({ length: number() }, decode[kind]);
+            return g;
+        },
+    };
+}
+
+// mode 0: the sections of the file as hulls, 1: a decomposition, 2: the mesh only.
+function loadedHulls(wasm, obj, mode, compiledQuirks = false) {
+    check(typeof obj === "string");
+    writeText(wasm, `\0${obj}`);
+    const r = bodyReader(geometryResult(wasm, wasm.load_convex_mesh_hulls(mode, compiledQuirks)));
+    return { mesh: r.mesh(), hulls: Array.from({ length: r.number() }, r.points) };
+}
+
+// Bodies with collision and visual shapes. The add functions of ChUtilsCreators.h work on body 0, which
+// the first of them makes; createBoxContainer, createCylindricalContainerFromBoxes and
+// addTriangleMeshConvexDecompositionSplit replace all bodies by theirs. body(i) returns {name, frame,
+// mass, inertia, isFixed, isCollisionEnabled, family, envelope, collisionShapes, visualShapes}.
+//
+// The add functions share the options material, contactMethod ("nsc" or "smc"), frame and visual: false
+// for no visual shape, or {color = [1, 1, 1], opacity = 1}. compiledQuirks: true gives the results of the
+// compiled library where they differ; rust/README.md lists them. Rejected input throws a RangeError and
+// changes nothing.
+export async function createBodyShapes(source) {
+    const wasm = await instantiate(source);
+    const run = (code, options, defaults, encode, text) => {
+        const o = bodyFields(options, { material: {}, contactMethod: "nsc", frame: {}, visual: {}, compiledQuirks: false, ...defaults });
+        const quirks = bodyFlag(o.compiledQuirks);
+        check(o.visual === false || typeof o.visual === "object");
+        const v = bodyFields(o.visual || {}, { color: [1, 1, 1], opacity: 1 });
+        const numbers = [bodyMethod(o.contactMethod), ...bodyMaterial(o.material), Number(o.visual !== false), ...vector(v.color),
+            v.opacity, ...bodyFrame(o.frame), ...encode(o)];
+        if (text) {
+            const { name, obj } = text(o);
+            check(typeof name === "string" && !name.includes("\0") && typeof obj === "string");
+            writeText(wasm, `${name}\0${obj}`);
+        }
+        writeVectors(wasm, wasm.mesh_values, numbers);
+        check(wasm.body_shapes_add(code, quirks));
+    };
+    const file = o => ({ name: o.name, obj: o.obj });
+    const need = undefined;
+    const body = (index = 0) => {
+        check(Number.isInteger(index) && index >= 0 && index < wasm.body_shapes_count());
+        return bodyReader(geometryResult(wasm, wasm.body_shapes_state(index))).body();
+    };
+    const summary = (geometry, compiledQuirks) => {
+        writeVectors(wasm, wasm.mesh_values, geometryNumbers(wasm, geometry));
+        return geometryResult(wasm, wasm.body_geometry_summary(Boolean(bodyFlag(compiledQuirks))));
+    };
+    return {
+        reset() { wasm.body_shapes_reset(); },
+        numBodies: () => wasm.body_shapes_count(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        body,
+        bodies: () => Array.from({ length: wasm.body_shapes_count() }, (_, i) => body(i)),
+        addSphereGeometry(options) { run(1, options, { radius: need }, o => [o.radius]); },
+        // axes: full lengths.
+        addEllipsoidGeometry(options) { run(2, options, { axes: need }, o => vector(o.axes)); },
+        addBoxGeometry(options) { run(3, options, { size: need }, o => vector(o.size)); },
+        addBiSphereGeometry(options) { run(4, options, { radius: need, centerDistance: need }, o => [o.radius, o.centerDistance]); },
+        addCapsuleGeometry(options) { run(5, options, { radius: need, height: need }, o => [o.radius, o.height]); },
+        // height along the Z axis of the frame, or the end points p1 and p2.
+        addCylinderGeometry(options) {
+            if (options?.p1) run(7, options, { radius: need, p1: need, p2: need }, o => [o.radius, ...vector(o.p1), ...vector(o.p2)]);
+            else run(6, options, { radius: need, height: need }, o => [o.radius, o.height]);
+        },
+        addConeGeometry(options) { run(8, options, { radius: need, height: need }, o => [o.radius, o.height]); },
+        addRoundedBoxGeometry(options) {
+            run(9, options, { size: need, sphereRadius: need }, o => [...vector(o.size), o.sphereRadius]);
+        },
+        addRoundedCylinderGeometry(options) {
+            run(10, options, { radius: need, height: need, sphereRadius: need }, o => [o.radius, o.height, o.sphereRadius]);
+        },
+        // angle in whole degrees.
+        addTorusGeometry(options) {
+            run(11, options, { radius: need, thickness: need, segments: 20, angle: 360 }, o => [o.radius, o.thickness, o.segments, o.angle]);
+        },
+        addTriangleGeometry(options) {
+            run(12, options, { vertices: need, name: "" }, o => (check(o.vertices?.length === 3), o.vertices.flatMap(vector)),
+                o => ({ name: o.name, obj: "" }));
+        },
+        // obj: the text of a Wavefront file.
+        addTriangleMeshGeometry(options) { run(13, options, { obj: need, name: "" }, () => [], file); },
+        // faces: for x, y and z -1 for the negative wall, 1 for the positive, 2 for both, 0 for none.
+        addBoxContainer(options) {
+            run(14, options, { size: need, thickness: need, faces: [2, 2, -1] }, o => [...vector(o.size), o.thickness, ...vector(o.faces)]);
+        },
+        addTriangleMeshConvexDecomposition(options) {
+            run(15, options, { obj: need, name: "", useOriginalAsset: true }, o => [bodyFlag(o.useOriginalAsset)], file);
+        },
+        addTriangleMeshConvexDecompositionV2(options) {
+            run(16, options, { obj: need, name: "", useOriginalAsset: true }, o => [bodyFlag(o.useOriginalAsset)], file);
+        },
+        addTriangleMeshConvexDecompositionSplit(options) {
+            run(17, options, { obj: need, name: "", totalMass: need }, o => [o.totalMass], file);
+        },
+        // The decomposition of the mesh, moved by loadFrame, or with decompose: false the hulls of the
+        // o and g sections of the file; both placed by frame.
+        addConvexCollisionModel(options) {
+            const defaults = { obj: need, name: "", decompose: true };
+            if (options?.decompose === false) return run(19, options, defaults, () => [], file);
+            run(18, options, { ...defaults, useOriginalAsset: true, loadFrame: {}, parameters: {} },
+                o => (check(o.decompose === true), [bodyFlag(o.useOriginalAsset), ...bodyFrame(o.loadFrame), ...hacdValues(o.parameters)]), file);
+        },
+        createBoxContainer(options) {
+            run(20, options, { size: need, thickness: need, collide: true, overlap: true, closed: false, wireframe: false },
+                o => [...vector(o.size), o.thickness, ...[o.collide, o.overlap, o.closed, o.wireframe].map(bodyFlag)]);
+        },
+        createCylindricalContainerFromBoxes(options) {
+            run(21, options, { radius: need, height: need, thickness: need, numBoxes: need, collide: true, overlap: true, closed: false,
+                isBoxBase: true, partialVisualization: true, bottom: true }, o => [o.radius, o.height, o.thickness, o.numBoxes,
+                ...[o.collide, o.overlap, o.closed, o.isBoxBase, o.partialVisualization, o.bottom].map(bodyFlag)]);
+        },
+        // ChBodyGeometry::AddVisualizationCylinder. visual: false for a cylinder without a material.
+        addVisualizationCylinder({ p1, p2, radius, visual = {} }) {
+            run(22, { visual }, {}, () => [radius, ...vector(p1), ...vector(p2)]);
+        },
+        // {mesh, hulls}: the mesh of a Wavefront text moved by frame and the points of its convex hulls.
+        loadConvexMesh(obj, { frame = {}, parameters = {}, compiledQuirks = false } = {}) {
+            const quirks = Boolean(bodyFlag(compiledQuirks));
+            writeVectors(wasm, wasm.mesh_values, bodyFrame(frame), hacdValues(parameters));
+            return loadedHulls(wasm, obj, 1, quirks);
+        },
+        // The same with the o and g sections of the file as hulls.
+        loadConvexHulls: obj => loadedHulls(wasm, obj, 0),
+        // ChBodyGeometry on body 0. type: "none", "primitives", "mesh" or "collision".
+        createVisualizationAssets(geometry, { frame = {}, type = "primitives", createMaterials = true, compiledQuirks = false } = {}) {
+            const code = VISUALIZATION_TYPES.indexOf(type), quirks = Boolean(bodyFlag(compiledQuirks));
+            check(code >= 0);
+            const numbers = [...bodyFrame(frame), code, bodyFlag(createMaterials)];
+            const values = geometryNumbers(wasm, geometry);
+            if (geometry.visModelFile) {
+                const { name, obj } = bodyFields(geometry.visModelFile, { name: need, obj: need });
+                check(typeof name === "string" && name.length > 0 && !name.includes("\0") && typeof obj === "string");
+                writeText(wasm, `${name}\0${obj}`);
+            }
+            writeVectors(wasm, wasm.mesh_values, numbers, values);
+            check(wasm.body_geometry_visualize(quirks));
+        },
+        createCollisionShapes(geometry, { frame = {}, family = 0, contactMethod = "nsc" } = {}) {
+            check(int32(family));
+            const numbers = [...bodyFrame(frame), family, bodyMethod(contactMethod)];
+            writeVectors(wasm, wasm.mesh_values, numbers, geometryNumbers(wasm, geometry));
+            check(wasm.body_geometry_collide());
+        },
+        // {min, max} of the collision shapes.
+        calculateAABB(geometry, { compiledQuirks = false } = {}) {
+            const d = Array.from(summary(geometry, compiledQuirks));
+            return { min: d.slice(0, 3), max: d.slice(3, 6) };
+        },
+        hasCollision: geometry => summary(geometry, false)[6] === 1,
+        hasVisualizationPrimitives: (geometry, { compiledQuirks = false } = {}) => summary(geometry, compiledQuirks)[7] === 1,
+        hasVisualizationMesh: geometry => summary(geometry, false)[8] === 1,
+        getVisualizationTypeAsString(type) {
+            check(VISUALIZATION_TYPES.includes(type));
+            return readText(wasm, wasm.visualization_type_name(VISUALIZATION_TYPES.indexOf(type)));
+        },
+        // components: a list of {frame, geometry}. Returns one geometry with all shapes in the common frame.
+        combine(components, { compiledQuirks = false } = {}) {
+            check(Array.isArray(components));
+            const quirks = Boolean(bodyFlag(compiledQuirks));
+            const parts = components.map(c => [bodyFrame(c.frame ?? {}), geometryNumbers(wasm, c.geometry)]);
+            writeVectors(wasm, wasm.mesh_values, [parts.length], ...parts.flat());
+            return bodyReader(geometryResult(wasm, wasm.body_geometry_combine(quirks))).geometry();
+        },
+        // ChTSDAGeometry::CreateVisualizationAssets: the shapes of a spring between two points.
+        // visSpring: {radius, resolution, turns}.
+        createTSDAVisualizationAssets({ color = [1, 1, 1], visSegment = false, visSpring = null } = {}) {
+            const { radius, resolution, turns } = bodyFields(visSpring ?? {}, { radius: 0.05, resolution: 65, turns: 5 });
+            writeVectors(wasm, wasm.mesh_values, [...vector(color), bodyFlag(visSegment), Number(visSpring !== null), radius, resolution, turns]);
+            return bodyReader(geometryResult(wasm, wasm.tsda_geometry_visualize())).visualShapes();
+        },
+    };
+}
+
 // ChCollisionModel: up to 64 models in one instance. create() returns a
 // model; its shapes take the options of createCollisionShape, placed by a
 // frame {position = [0, 0, 0], rotation = [1, 0, 0, 0]} (unit quaternion
@@ -27539,6 +28352,19 @@ export async function createCollisionModels(source) {
     };
     return {
         create: () => wrap(wasm.collision_model_new()),
+        // The suggested envelope and margin of models created later. setDefaults takes either or both, or the
+        // contact method of a new system, which sets both: "nsc" or "smc" (no envelope).
+        defaults: () => ({envelope: wasm.collision_model_default(false), margin: wasm.collision_model_default(true)}),
+        setDefaults(options) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const {system, envelope, margin, ...rest} = options;
+            check(Object.keys(rest).length === 0 && [undefined, "nsc", "smc"].includes(system));
+            const valid = x => x === undefined || (Number.isFinite(x) && x >= 0 && Number.isFinite(Math.fround(x)));
+            check(valid(envelope) && valid(margin));
+            if (system) check(wasm.collision_model_set_default(system === "smc" ? 3 : 2, 0));
+            if (envelope !== undefined) check(wasm.collision_model_set_default(0, envelope));
+            if (margin !== undefined) check(wasm.collision_model_set_default(1, margin));
+        },
         fromArchive(text) { writeText(wasm, text); return wrap(wasm.collision_model_new_archive()); },
     };
 }
@@ -27729,7 +28555,9 @@ export async function collidePrimitives(source, pairs, {compiledQuirks = false} 
 // ChNarrowphase::MPRCollision (Minkowski portal refinement) on convex pairs
 // {a, b, envelope = 0}. Shapes as in collidePrimitives, plus "ellipsoid"
 // with semiAxes, "cone" with radius and halfHeight, "hull" with local points
-// and "tetrahedron" with four global nodes. Returns per pair null or
+// and "tetrahedron" with four global nodes, or with a node list and the four
+// indices into it. The position and rotation of a triangle or tetrahedron
+// are ignored. Returns per pair null or
 // {normal, pointA, pointB, depth}. compiledQuirks puts the capsule axis on
 // local X as Chrono's support function does; the default is local Z.
 export async function collideConvex(source, pairs, {compiledQuirks = false} = {}) {
@@ -27758,15 +28586,81 @@ export async function collideConvex(source, pairs, {compiledQuirks = false} = {}
     return results;
 }
 
-// Uniform-grid broadphase of the multicore collision system (ChBroadphase).
-// grid is {bins: [x, y, z]}, {binSize: [x, y, z]} or {density: k}; bodies are
-// {active, collide}; shapes are {body (null when inactive), family, mask,
-// min, max} with family and mask as 16-bit signed integers. Returns the grid
-// and the candidate shape pairs [lower, higher] in broadphase order.
-export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQuirks = false} = {}) {
+// Support functions of one convex shape {type, position, rotation, ...} as
+// in collideConvex: local is the point of the shape farthest along
+// direction, which enters as given (GetSupportPoint_*); vertex the global
+// point for the global direction, normalized, with the envelope swept around
+// the shape (TransformSupportVert); center the global interior point where
+// MPR starts (GetCenter_*). compiledQuirks as in collideConvex.
+export async function convexSupport(source, shape, direction, {envelope = 0, compiledQuirks = false} = {}) {
     const wasm = await instantiate(source);
+    check(Array.isArray(direction) && direction.length === 3 && typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [envelope, ...direction, ...convexRecord(shape, true)]);
+    const size = wasm.collision_support(compiledQuirks);
+    check(size === 9);
+    const out = geometryResult(wasm, size);
+    return {local: [...out.subarray(0, 3)], vertex: [...out.subarray(3, 6)], center: [...out.subarray(6, 9)]};
+}
+
+// The small functions of ChCollisionUtils.h. Each method throws a RangeError
+// for invalid input. compiledQuirks gives the weights of a point inside the
+// face of a triangle in the C++ order (v, w, u) and rejects the axis of a
+// disk, where C++ returns NaN; the default answers with a point of the rim.
+//   hashDecode(index, [nx, ny, nz]): the bin coordinates of a bin index.
+//   flatSupport(shape, direction): {point, center} of {type: "plane", half},
+//     {type: "disk", radius} in X Y or {type: "rectangle", half} in X Z.
+//   snapToTriangle([a, b, c], p): {onEdge, point, barycentric}, the closest
+//     point with its weights of a, b and c.
+//   findTriIndex(p, indices, nodes): {face, barycentric} of the closest face
+//     of a tetrahedron; face k leaves out the k-th node.
+//   faceNormal(point, code): outward normal of the box face of the point,
+//     code 1, 2 or 4 for the X, Y or Z face.
+//   closestCorner(half, direction): box corner farthest along direction.
+export async function createCollisionUtils(source, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    const call = (kind, ...parts) => {
+        const values = parts.flat(2);
+        check(values.length <= 3 * 4096 + 7);
+        writeVectors(wasm, wasm.mesh_values, values);
+        const size = wasm.collision_utility(kind, compiledQuirks);
+        check(size >= 0);
+        return Array.from(geometryResult(wasm, size));
+    };
+    const flat = {plane: 1, disk: 2, rectangle: 3};
+    // A vector of another length would shift the values after it.
+    const vec = v => {
+        check(v?.length === 3);
+        return [...v];
+    };
+    const list = (v, n = v?.length) => {
+        check(Array.isArray(v) && v.length === n);
+        return v.map(vec);
+    };
+    return {
+        hashDecode: (index, bins) => call(0, index, vec(bins)),
+        flatSupport(shape, direction) {
+            check(shape && Object.hasOwn(flat, shape.type));
+            const out = call(flat[shape.type], shape.type === "disk" ? [shape.radius, 0, 0] : vec(shape.half), vec(direction));
+            return {point: out.slice(0, 3), center: out.slice(3)};
+        },
+        snapToTriangle(triangle, p) {
+            const out = call(4, list(triangle, 3), vec(p));
+            return {onEdge: out[0] === 1, point: out.slice(1, 4), barycentric: out.slice(4)};
+        },
+        findTriIndex(p, indices, nodes) {
+            check(indices?.length === 4);
+            const out = call(5, vec(p), [...indices], list(nodes));
+            return {face: out[0], barycentric: out.slice(1)};
+        },
+        faceNormal: (point, code) => call(6, vec(point), code),
+        closestCorner: (half, direction) => call(7, vec(half), vec(direction)),
+    };
+}
+
+function gridRecord({grid, bodies, shapes}) {
     check(grid && typeof grid === "object" && Array.isArray(bodies) && Array.isArray(shapes));
-    check(bodies.length <= 1 << 16 && shapes.length <= 1 << 16 && typeof compiledQuirks === "boolean");
+    check(bodies.length <= 1 << 16 && shapes.length <= 1 << 16);
     const head = grid.bins ? [0, ...grid.bins] : grid.binSize ? [1, ...grid.binSize] : [2, grid.density, 0, 0];
     check(head.length === 4);
     const values = [...head, bodies.length];
@@ -27778,7 +28672,18 @@ export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQu
         check(s && typeof s === "object" && s.min?.length === 3 && s.max?.length === 3);
         values.push(s.body ?? -1, s.family ?? 1, s.mask ?? 0x7fff, ...s.min, ...s.max);
     }
-    writeVectors(wasm, wasm.mesh_values, values);
+    return values;
+}
+
+// Uniform-grid broadphase of the multicore collision system (ChBroadphase).
+// grid is {bins: [x, y, z]}, {binSize: [x, y, z]} or {density: k}; bodies are
+// {active, collide}; shapes are {body (null when inactive), family, mask,
+// min, max} with family and mask as 16-bit signed integers. Returns the grid
+// and the candidate shape pairs [lower, higher] in broadphase order.
+export async function gridBroadphase(source, scene, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, gridRecord(scene));
     const size = wasm.collision_grid(compiledQuirks);
     check(size >= 0);
     const out = geometryResult(wasm, size);
@@ -27787,54 +28692,72 @@ export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQu
     return {binsPerAxis: [...out.subarray(0, 3)], binSize: [...out.subarray(3, 6)], origin: [...out.subarray(6, 9)], pairs};
 }
 
-// The multicore collision system (ChCollisionSystemMulticore with its
-// models, AABBs, grid broadphase and MPR, PRIMS or hybrid narrowphase) and
-// its ray test (ChRayTest). bodies are {position, rotation [w, x, y, z],
-// active, collide}; models are {body, family, mask, shapes}, each shape
-// {type, position, rotation, params}: 0 sphere [r], 1 ellipsoid [semi-axes],
-// 2 box [half-lengths], 3 rounded box [half-lengths, sweep], 4 cylinder [r,
-// h], 5 rounded cylinder [r, h, sweep], 6 capsule [r, h], 7 hull [points],
-// 8 mesh [triangles], 12 triangle [three points], 14 cone [r, h]. rays are
-// [start, end]. Returns the contacts, each shape's AABB minus the grid
-// origin, the grid with its pairs, the body active flags and one hit or
-// null per ray. compiledQuirks gives the C++ results (see the Rust docs).
-export async function collisionSystem(source, {algorithm = "hybrid", envelope = 0.03, grid = {bins: [10, 10, 10]},
-    activeBox = null, bodies, models, rays = []}, {compiledQuirks = false} = {}) {
+// Second level of a two-level grid over the scene of gridBroadphase (the
+// f_TL functions of ChCollisionUtilsBroadphase.cpp): every bin that holds
+// shapes splits into leaves so that density of its shapes fall on one.
+// Returns per such bin the number of leaves and of shape-leaf intersections,
+// and the intersections as [leaf number through all bins, shape].
+export async function gridLeaves(source, scene, density, {compiledQuirks = false} = {}) {
     const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [density, ...gridRecord(scene)]);
+    const size = wasm.collision_leaves(compiledQuirks);
+    check(size >= 0);
+    const out = geometryResult(wasm, size), bins = out[0], entries = [];
+    for (let i = 1 + 2 * bins; i < out.length; i += 2) entries.push([out[i], out[i + 1]]);
+    return {leaves: [...out.subarray(1, 1 + bins)], intersections: [...out.subarray(1 + bins, 1 + 2 * bins)], entries};
+}
+
+// The settings, bodies, models and rays of collisionSystem as records.
+function systemSettings({algorithm = "hybrid", envelope = 0.03, grid = {bins: [10, 10, 10]}, activeBox = null}) {
     const algorithms = {mpr: 0, prims: 1, hybrid: 2};
-    check(algorithm in algorithms && Array.isArray(bodies) && Array.isArray(models) && Array.isArray(rays));
-    check(grid && typeof grid === "object" && typeof compiledQuirks === "boolean");
-    check(bodies.length <= 1 << 16 && models.length <= 1 << 20 && rays.length <= 1 << 16);
+    check(Object.hasOwn(algorithms, algorithm) && grid && typeof grid === "object");
     const head = grid.bins ? [0, ...grid.bins] : grid.binSize ? [1, ...grid.binSize] : [2, grid.density, 0, 0];
-    check(head.length === 4);
     const box = activeBox ? [1, ...activeBox.min, ...activeBox.max] : [0, 0, 0, 0, 0, 0, 0];
-    check(box.length === 7);
-    const values = [algorithms[algorithm], envelope, ...head, ...box, bodies.length];
+    check(head.length === 4 && box.length === 7);
+    return [algorithms[algorithm], envelope, ...head, ...box];
+}
+
+function systemBodies(bodies) {
+    check(Array.isArray(bodies) && bodies.length <= 1 << 16);
+    const values = [bodies.length];
     for (const b of bodies) {
         check(b && b.position?.length === 3 && b.rotation?.length === 4);
         values.push(...b.position, ...b.rotation, b.active ? 1 : 0, b.collide ? 1 : 0);
     }
-    values.push(models.length);
+    return values;
+}
+
+function systemModels(models) {
+    check(Array.isArray(models) && models.length <= 1 << 20);
+    const values = [models.length];
     for (const m of models) {
         check(m && Array.isArray(m.shapes) && m.shapes.length <= 1 << 20);
         values.push(m.body, m.family ?? 1, m.mask ?? 0x7fff, m.shapes.length);
         for (const s of m.shapes) {
             const params = s.params.flat(2);
             check(s.position?.length === 3 && s.rotation?.length === 4 && params.length <= 1 << 20);
-            values.push(s.type, ...s.position, ...s.rotation, params.length, ...params);
+            values.push(s.type, ...s.position, ...s.rotation, params.length);
+            for (const x of params) values.push(x);
             check(values.length <= 1 << 20);
         }
     }
-    values.push(rays.length);
+    return values;
+}
+
+function systemRays(rays) {
+    check(Array.isArray(rays) && rays.length <= 1 << 16);
+    const values = [rays.length];
     for (const [start, end] of rays) {
         check(start?.length === 3 && end?.length === 3);
         values.push(...start, ...end);
     }
-    check(values.length <= 1 << 20);
-    writeVectors(wasm, wasm.mesh_values, values);
-    const size = wasm.collision_system(compiledQuirks);
-    check(size >= 0);
-    const out = geometryResult(wasm, size);
+    return values;
+}
+
+// The contacts, AABBs, grid and active flags at the start of `out`, and the
+// rest of it.
+function systemOutcome(out) {
     let at = 0;
     const take = (n) => [...out.subarray(at, (at += n))];
     const contacts = [];
@@ -27852,13 +28775,157 @@ export async function collisionSystem(source, {algorithm = "hybrid", envelope = 
     const pairs = [];
     for (let i = 0, n = take(1)[0]; i < n; i++) pairs.push(take(2));
     const active = take(take(1)[0]).map((a) => a !== 0);
-    const hits = rays.map(() => {
-        const h = take(11);
-        return h[0] ? {shape: h[1], body: h[2], point: h.slice(3, 6), normal: h.slice(6, 9), fraction: h[9], distance: h[10]}
-            : null;
-    });
-    return {contacts, aabbs, grid: {binsPerAxis: g.slice(0, 3), binSize: g.slice(3, 6), origin: g.slice(6, 9),
-        top: g.slice(9, 12), pairs}, active, hits};
+    return {result: {contacts, aabbs, grid: {binsPerAxis: g.slice(0, 3), binSize: g.slice(3, 6), origin: g.slice(6, 9),
+        top: g.slice(9, 12), pairs}, active}, rest: out.subarray(at)};
+}
+
+function systemHits(out) {
+    const hits = [];
+    for (let i = 0; i < out.length; i += 11) {
+        const h = [...out.subarray(i, i + 11)];
+        hits.push(h[0] ? {shape: h[1], body: h[2], point: h.slice(3, 6), normal: h.slice(6, 9), fraction: h[9],
+            distance: h[10]} : null);
+    }
+    return hits;
+}
+
+// The multicore collision system (ChCollisionSystemMulticore with its
+// models, AABBs, grid broadphase and MPR, PRIMS or hybrid narrowphase) and
+// its ray test (ChRayTest). bodies are {position, rotation [w, x, y, z],
+// active, collide}; models are {body, family, mask, shapes}, each shape
+// {type, position, rotation, params}: 0 sphere [r], 1 ellipsoid [semi-axes],
+// 2 box [half-lengths], 3 rounded box [half-lengths, sweep], 4 cylinder [r,
+// h], 5 rounded cylinder [r, h, sweep], 6 capsule [r, h], 7 hull [points],
+// 8 mesh [triangles], 12 triangle [three points], 14 cone [r, h]. rays are
+// [start, end]. Returns the contacts, each shape's AABB minus the grid
+// origin, the grid with its pairs, the body active flags and one hit or
+// null per ray. compiledQuirks gives the C++ results (see the Rust docs).
+export async function collisionSystem(source, {bodies, models, rays = [], ...settings}, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    const parts = [systemSettings(settings), systemBodies(bodies), systemModels(models), systemRays(rays)];
+    check(parts.reduce((n, p) => n + p.length, 0) <= 1 << 20);
+    writeVectors(wasm, wasm.mesh_values, parts.flat());
+    const size = wasm.collision_system(compiledQuirks);
+    check(size >= 0);
+    const {result, rest} = systemOutcome(geometryResult(wasm, size));
+    return {...result, hits: systemHits(rest)};
+}
+
+// ChCollisionSystemMulticore as an object, for models that come and go and
+// for what it offers besides a run. The settings, bodies and models are
+// those of collisionSystem. run(bodies) returns its result without rays; the
+// other queries read the last run, and add, clear and remove drop it.
+// - rays(rays): the hits; binTests and shapeTests count the work of every
+//   ray of this object (ChRayTest)
+// - shape(index): the ConvexShape of the last run with its global pose
+// - visualize({shapes, aabbs, contacts, normalScale}): the lines of
+//   Visualize as {from, to, color}
+// - modelBox(body): the box around the shapes of a body
+// - setClock(read): a function that returns milliseconds, such as
+//   () => performance.now(). timers() gives the seconds of the broadphase
+//   and the narrowphase of the last run, 0 without a clock
+// A result with its record takes at most 52 MiB: 300 bytes for a shape, 16
+// for a shape in a bin, 24 for a pair and 256 for a contact.
+// A rejected call throws and changes nothing. compiledQuirks gives the C++
+// results: clear keeps the shapes, remove throws, a change of family has no
+// effect, the model box is inverted and capsules and cones are drawn wrong.
+export async function createCollisionSystem(source, settings = {}, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, systemSettings(settings));
+    check(wasm.multicore_collision_new(compiledQuirks));
+    let clock = null, broad = 0, narrow = 0;
+    const edit = (kind, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.multicore_collision_edit(kind));
+    };
+    const index = (i) => (check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff), i);
+    const read = (kind, i = 0, scale = 0) => {
+        const size = wasm.multicore_collision_read(kind, i, scale);
+        check(size >= 0);
+        return size ? [...geometryResult(wasm, size)] : [];
+    };
+    const triples = (v) => Array.from({length: v.length / 3}, (_, i) => v.slice(3 * i, 3 * i + 3));
+    const resetTimers = () => { broad = narrow = 0; };
+    return {
+        type: "MULTICORE",
+        add(models) { edit(0, systemModels(models)); },
+        clear() { edit(1, []); },
+        remove(body) { edit(2, [index(body)]); },
+        setFamily(body, family, mask) { edit(3, [index(body), family, mask]); },
+        run(bodies) {
+            writeVectors(wasm, wasm.mesh_values, systemBodies(bodies));
+            const now = clock ?? (() => 0);
+            const t0 = readTime(now);
+            check(wasm.multicore_collision_run(0));
+            const t1 = readTime(now);
+            check(wasm.multicore_collision_run(1));
+            const size = wasm.multicore_collision_read(0, 0, 0);
+            check(size >= 0);
+            const out = geometryResult(wasm, size);
+            const t2 = readTime(now);
+            [broad, narrow] = [Math.max(0, t1 - t0) / 1000, Math.max(0, t2 - t1) / 1000];
+            return systemOutcome(out).result;
+        },
+        rays(rays) {
+            writeVectors(wasm, wasm.mesh_values, systemRays(rays));
+            const size = wasm.multicore_collision_read(5, 0, 0);
+            check(size >= 0);
+            const out = geometryResult(wasm, size);
+            return {hits: systemHits(out.subarray(2)), binTests: out[0], shapeTests: out[1]};
+        },
+        shape(i) {
+            const o = read(1, index(i)), d = o.slice(9);
+            const sizes = {
+                0: () => ({radius: d[0]}), 1: () => ({semiAxes: d}), 2: () => ({half: d}),
+                3: () => ({half: d.slice(0, 3), sweep: d[3]}), 4: () => ({radius: d[0], halfLength: d[1]}),
+                5: () => ({radius: d[0], halfLength: d[1], sweep: d[2]}), 6: () => ({radius: d[0], halfLength: d[1]}),
+                7: () => ({points: triples(d)}), 12: () => ({triangle: triples(d)}),
+                14: () => ({radius: d[0], halfHeight: d[1]}),
+            }[o[0]]();
+            return {type: o[0], size: o[1], position: o.slice(2, 5), rotation: o.slice(5, 9), ...sizes};
+        },
+        visualize({shapes = false, aabbs = false, contacts = false, normalScale = 1} = {}) {
+            check([shapes, aabbs, contacts].every((x) => typeof x === "boolean"));
+            const v = triples(read(2, shapes | (aabbs << 1) | (contacts << 2), normalScale));
+            return Array.from({length: v.length / 3}, (_, i) => ({from: v[3 * i], to: v[3 * i + 1], color: v[3 * i + 2]}));
+        },
+        activeBox() {
+            const o = read(3);
+            return o[0] ? {min: o.slice(1, 4), max: o.slice(4)} : null;
+        },
+        modelBox(body) {
+            const o = read(4, index(body));
+            return {min: o.slice(0, 3), max: o.slice(3)};
+        },
+        setClock(readClock) {
+            check(readClock === null || typeof readClock === "function");
+            clock = readClock;
+        },
+        timers: () => ({broad, narrow}),
+        resetTimers,
+    };
+}
+
+// The JSON archive of a collision system class, "BULLET" or "MULTICORE". C++
+// writes the class versions and no state. parse returns the class of an
+// archive.
+export async function createCollisionSystemArchive(source) {
+    const wasm = await instantiate(source);
+    const types = ["BULLET", "MULTICORE"];
+    return {
+        write(type) {
+            check(types.includes(type));
+            return readText(wasm, wasm.collision_system_archive(types.indexOf(type)));
+        },
+        parse(text) {
+            writeText(wasm, text);
+            const type = wasm.collision_system_archive(2);
+            check(type >= 0);
+            return types[type];
+        },
+    };
 }
 
 // Compact column-major Mat33 batches, with no SIMD padding. Each method
@@ -35373,7 +36440,7 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         check(wasm.data_path_set(kind));
     }
     function get(kind, name) {
-        if (kind === 3 || kind === 4 || kind === 6) writeBytes(wasm, encode(name, 4096));
+        if ([3, 4, 6, 8].includes(kind)) writeBytes(wasm, encode(name, 4096));
         const n = wasm.data_path_get(kind);
         return n === 0 ? "" : pathString(wasm, n);
     }
@@ -35409,6 +36476,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         setVehicleDataPath(path) { set(3, path); },
         getVehicleDataPath() { return get(5); },
         getVehicleDataFile(name) { return get(6, name); },
+        // ChValidation: the prefix of the reference validation data, default "../data/".
+        setValidationDataPath(path) { set(4, path); },
+        getValidationDataPath() { return get(7); },
+        getValidationDataFile(name) { return get(8, name); },
         resource(name) { return get(4, name); },
         createOutputDirectory,
         readText: read,
@@ -36371,7 +37442,9 @@ function setMulticoreShaft(wasm, set, index, { inertia = 1, angle = 0, speed = 0
 // directions: [d1, d2], ratio}, {type: "planetary", shafts: [a, b, c],
 // ratios: [r1, r2, r3]} or {type: "planetary", shafts, ordinary: t0}
 // (ChShaftsPlanetary), {type: "bodyRotation", shaft, body, direction}
-// (ChShaftBodyRotation).
+// (ChShaftBodyRotation), {type: "bodyTranslation", shaft, body, direction,
+// position} (ChShaftBodyTranslation, whose row the compiled system never
+// injects: compiledQuirks drops it).
 function addMulticoreShaftLink(wasm, add, link) {
     const { type, shafts = [], body, ratio } = link;
     check(Array.isArray(shafts) && shafts.every(Number.isInteger));
@@ -36390,6 +37463,9 @@ function addMulticoreShaftLink(wasm, add, link) {
         [kind, values] = link.ordinary === undefined
             ? (check(Array.isArray(link.ratios) && link.ratios.length === 3), [3, [...shafts, ...link.ratios]])
             : [4, [...shafts, link.ordinary]];
+    } else if (type === "bodyTranslation") {
+        check(Number.isInteger(link.shaft));
+        [kind, values] = [6, [link.shaft, body, ...vector(link.direction), ...vector(link.position ?? [0, 0, 0])]];
     } else {
         check(type === "bodyRotation" && Number.isInteger(link.shaft));
         [kind, values] = [5, [link.shaft, body, ...vector(link.direction)]];
@@ -36397,6 +37473,40 @@ function addMulticoreShaftLink(wasm, add, link) {
     check(values.every(v => typeof v === "number"));
     writeVectors(wasm, wasm.mesh_values, values);
     const index = add(kind);
+    check(index >= 0);
+    return index;
+}
+
+// Add of an item that applies torques to shafts: {type: "torque", shafts:
+// [a, b], torque} (ChShaftsMotorLoad, a number or a law of time as the
+// modulation of addLoad; ChShaftsAppliedTorque for a number), {type:
+// "torsionSpring", shafts, stiffness, damping} (ChShaftsTorsionSpring),
+// {type: "thermalEngine", shafts, curve: [[speed, torque]], throttle}
+// (ChShaftsThermalEngine) or {type: "torqueConverter", shafts: [impeller,
+// turbine, stator], capacity, torqueRatio: [[speed ratio, value]]}
+// (ChShaftsTorqueConverter).
+function addMulticoreShaftLoad(wasm, add, load) {
+    const { type, shafts } = load;
+    check(Array.isArray(shafts) && shafts.length === (type === "torqueConverter" ? 3 : 2) && shafts.every(Number.isInteger));
+    const curve = points => {
+        check(Array.isArray(points) && points.length <= 65536 && points.every(p => p?.length === 2 && p.every(Number.isFinite)));
+        return points;
+    };
+    let kind, values, curves = [[], []];
+    if (type === "torque") {
+        const law = modulationArgs(load.torque);
+        [kind, values] = [0, [...law, 0, 0, 0].slice(0, 5)];
+    } else if (type === "torsionSpring") {
+        [kind, values] = [1, [load.stiffness ?? 0, load.damping ?? 0]];
+    } else if (type === "thermalEngine") {
+        [kind, values, curves] = [2, [load.throttle ?? 1], [curve(load.curve ?? [[0, 0]]), []]];
+    } else {
+        check(type === "torqueConverter");
+        [kind, values, curves] = [3, [], [curve(load.capacity ?? [[0, .9]]), curve(load.torqueRatio ?? [[0, .9]])]];
+    }
+    check(values.every(Number.isFinite));
+    writeVectors(wasm, wasm.mesh_values, [...shafts, ...values, ...curves.flat(2)]);
+    const index = add(kind, curves[0].length, curves[1].length);
     check(index >= 0);
     return index;
 }
@@ -36443,6 +37553,18 @@ const MULTICORE_SETTINGS = ["tolerance", "tolSpeed", "toleranceObjective", "upda
     "contactForceModel", "adhesionForceModel", "tangentialDisplacementMode", "useMaterialProperties", "characteristicVelocity",
     "minSlipVelocity", "minRollVelocity", "minSpinVelocity", "cacheStepLength", "precondition", "usePowerIteration",
     "maxPowerIteration", "powerIterationTolerance", "skipResidual"];
+// LoggingLevel of ChMulticoreDefines.h with its C++ values.
+export const MULTICORE_LOGGING_LEVELS = Object.freeze({ none: 0, info: 1, trace: 2, warning: 3, error: 4 });
+const MULTICORE_CLOCK = () => BigInt(Math.trunc(performance.now() * 1e6));
+// `now` with a check of each reading.
+function nanoseconds(now) {
+    check(typeof now === "function");
+    return () => {
+        const ns = now();
+        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
+        return ns;
+    };
+}
 // SolverType of ChMulticoreDefines.h by the codes of the multicore exports:
 // the solvers, then the values that name no solver class (a system refuses
 // them).
@@ -36477,17 +37599,17 @@ function setMulticoreGrid(wasm, smooth, { binSize, gridDensity, activeBox }) {
     check(wasm.multicore_system_set_active_box(smooth));
 }
 
-// What both multicore systems share beyond their step. `before` runs the
+// What both multicore systems share. `step` runs a step, `before` runs the
 // callback of setAddContactCallback on the contacts of the next step;
 // `methods` go into the returned object.
-function multicoreHooks(wasm, smooth) {
+function multicoreHooks(wasm, smooth, compiledQuirks) {
     const composite = smooth ? CONTACT_MATERIAL_FIELDS.smcComposite : CONTACT_MATERIAL_FIELDS.nscComposite;
     const material = smooth ? multicoreSmcMaterial : multicoreNscMaterial;
     const list = n => {
         check(n >= 0);
         return n ? Array.from(geometryResult(wasm, n)) : [];
     };
-    let callback;
+    let callback, clock;
     const before = () => {
         if (!callback) return;
         const width = 15 + composite.length;
@@ -36628,14 +37750,93 @@ function multicoreHooks(wasm, smooth) {
         // Remove the contacts that wait for the next step: a refused step
         // keeps them, and too many refuse every step.
         clearAddedContacts() { check(wasm.multicore_system_clear_contacts(smooth)); },
-        // SetNumThreads of the collision system: empty in C++, and every run
-        // here uses one thread. ReportProximities reports no pair.
-        setNumThreads(threads) {
-            check(Number.isInteger(threads) && threads > 0 && threads <= 0xffffffff && wasm.multicore_system_set_num_threads(smooth, threads));
+        // Add of an item that applies torques to shafts (see
+        // addMulticoreShaftLoad) and of a load to the ChLoadContainer: the
+        // options of addLoad of createSystem. The compiled system ignores
+        // the loads of a ChLoadContainer, as compiledQuirks does.
+        addShaftLoad: load => addMulticoreShaftLoad(wasm, (...args) => wasm.multicore_system_add_shaft_load(smooth, ...args), load),
+        addBodyLoad: (body, options) => addBodyLoad(wasm, index => {
+            check(Number.isInteger(index) && index >= 0);
+            return index;
+        }, () => wasm.multicore_system_add_body_load(smooth), body, options),
+        // SetContactContainer with {contactMethod: "NSC" or "SMC", callback}:
+        // the callback replaces that of setAddContactCallback. False, with
+        // nothing changed, for the container of the other contact method.
+        // With compiledQuirks its callback still replaces the old one, and a
+        // container without a callback leaves the old one, as in C++. Such a
+        // callback gets the composite of this system and may change it.
+        setContactContainer({ contactMethod, callback: onAddContact }) {
+            check(contactMethod === "NSC" || contactMethod === "SMC");
+            check(onAddContact === undefined || typeof onAddContact === "function");
+            const own = (contactMethod === "SMC") === smooth;
+            if (compiledQuirks ? onAddContact : own) methods.setAddContactCallback(onAddContact);
+            return own;
         },
+        // The clock of the next steps, a function that gives nanoseconds as
+        // a BigInt (default performance.now); null stops the timing. The
+        // clock must not use this system: such a call throws.
+        setClock(now = MULTICORE_CLOCK) {
+            clock = now === null ? undefined : nanoseconds(now);
+        },
+        // The times of the last step, s, zero without a clock: GetTimerStep
+        // and its siblings, the stabilization and GetTimerProcessContact.
+        timers() {
+            const v = list(wasm.multicore_system_timers(smooth));
+            return Object.fromEntries(["step", "advance", "lsSolve", "lsSetup", "jacobian", "collision", "collisionBroad",
+                "collisionNarrow", "setup", "update", "stabilization", "processContact"].map((name, i) => [name, v[i]]));
+        },
+        // GetRuns of a timer of the last step by its C++ name, 0 for an
+        // unknown one.
+        timerRuns(name) {
+            check(typeof name === "string");
+            writeText(wasm, name);
+            const n = wasm.multicore_system_timer_runs(smooth);
+            check(n >= 0);
+            return n;
+        },
+        // The text of PrintStepStats.
+        stepStats: () => matrixText(wasm, wasm.multicore_system_step_stats(smooth)),
+        // SetNumThreads: the collision count is ignored, an Eigen count of 0
+        // or less takes the Chrono count. Every step here uses one thread.
+        setNumThreads(chrono, collision = 0, eigen = 0) {
+            const counts = [chrono, collision, eigen];
+            check(counts.every(n => Number.isInteger(n) && Math.abs(n) <= 0x7fffffff));
+            check(wasm.multicore_system_set_num_threads(smooth, ...counts));
+        },
+        // EnableThreadTuning, then RecomputeThreads after every step of a
+        // clock, or by hand for a step of `seconds`.
+        enableThreadTuning(min, max) {
+            check([min, max].every(n => Number.isInteger(n) && n > 0 && n <= 0x7fffffff));
+            check(wasm.multicore_system_enable_thread_tuning(smooth, min, max));
+        },
+        recomputeThreads: seconds => check(typeof seconds === "number" && wasm.multicore_system_recompute_threads(smooth, seconds)),
+        // {chrono, collision, eigen, team, current, tuning}: the counts of
+        // GetNumThreads*, that of the next parallel loop
+        // (omp_get_max_threads), current_threads and [min, max] or null.
+        threads() {
+            const [chrono, collision, eigen, team, current, min, max] = list(wasm.multicore_system_threads(smooth));
+            return { chrono, collision, eigen, team, current, tuning: min ? [min, max] : null };
+        },
+        // ReportProximities reports no pair.
         proximities: () => list(wasm.multicore_system_proximities(smooth)),
     };
-    return { before, methods };
+    // The record of a step of dt or, without `advance`, of SolveSystem, by
+    // `run` or with the clock of setClock.
+    const step = (run, dt, advance = true) => {
+        before();
+        if (!clock) return geometryResult(wasm, run(dt));
+        check(wasm.multicore_system_begin_timed(smooth, dt, advance));
+        try {
+            let n = 0;
+            while (n === 0) n = wasm.multicore_system_resume_timed(clock());
+            return geometryResult(wasm, n);
+        } finally {
+            // Nothing after the end; after an error of the clock the system
+            // is as before the step.
+            wasm.multicore_system_cancel_timed();
+        }
+    };
+    return { step, before, methods };
 }
 
 // The matrix helpers of ChConstraintUtils.h on a sparse matrix of `rows` x
@@ -36674,14 +37875,9 @@ export async function createConstraintMatrix(source, rows, cols) {
 // ChTimerMulticore: timers by name that count their runs. `now` gives the
 // clock in nanoseconds (BigInt). start and stop throw for an unknown name,
 // which reads as zero; report is the text of PrintReport.
-export async function createMulticoreTimers(source, { now = () => BigInt(Math.trunc(performance.now() * 1e6)) } = {}) {
-    check(typeof now === "function");
+export async function createMulticoreTimers(source, { now = MULTICORE_CLOCK } = {}) {
+    const clock = nanoseconds(now);
     const wasm = await instantiate(source);
-    const clock = () => {
-        const ns = now();
-        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
-        return ns;
-    };
     const named = (name, call) => {
         check(typeof name === "string");
         writeText(wasm, name);
@@ -36925,7 +38121,7 @@ export async function createMulticoreSystem(source, {
     for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_nsc_add_shaft_link, link);
     for (const motor of motors) addMulticoreMotor(wasm.multicore_nsc_add_motor, motor);
     const count = bodies.length;
-    const hooks = multicoreHooks(wasm, false);
+    const hooks = multicoreHooks(wasm, false, Boolean(compiledQuirks));
     return {
         ...hooks.methods,
         // SolveSystem: the step without its end. The impulses, contacts and
@@ -36934,8 +38130,7 @@ export async function createMulticoreSystem(source, {
         // velocity column.
         solveSystem(dt) {
             check(Number.isFinite(dt) && dt > 0);
-            hooks.before();
-            const [contacts, iterations, residual, ...velocities] = geometryResult(wasm, wasm.multicore_nsc_solve_system(dt));
+            const [contacts, iterations, residual, ...velocities] = hooks.step(wasm.multicore_nsc_solve_system, dt, false);
             return { contacts, iterations, residual, velocities };
         },
         // AssembleSystem: the constraint rows of a step of dt, solved by
@@ -37048,8 +38243,7 @@ export async function createMulticoreSystem(source, {
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_nsc_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
-            hooks.before();
-            const out = geometryResult(wasm, wasm.multicore_nsc_step(dt));
+            const out = hooks.step(wasm.multicore_nsc_step, dt);
             check(out.length === 4 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
                 const k = 4 + 13 * i;
@@ -37148,7 +38342,7 @@ export async function createMulticoreSmcSystem(source, {
     for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_smc_system_add_shaft_link, link);
     for (const motor of motors) addMulticoreMotor(wasm.multicore_smc_system_add_motor, motor);
     const count = bodies.length;
-    const hooks = multicoreHooks(wasm, true);
+    const hooks = multicoreHooks(wasm, true, Boolean(compiledQuirks));
     return {
         ...hooks.methods,
         // host_SetContactForcesMap: for every body its index among the bodies
@@ -37168,8 +38362,7 @@ export async function createMulticoreSmcSystem(source, {
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_smc_system_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
-            hooks.before();
-            const out = geometryResult(wasm, wasm.multicore_smc_system_step(dt));
+            const out = hooks.step(wasm.multicore_smc_system_step, dt);
             check(out.length === 5 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
                 const k = 5 + 13 * i;

@@ -446,6 +446,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (list === "" || list.split(";").every(f => /^[A-Za-z0-9]+:[A-Za-z0-9() ]*$/.test(f))), "Invalid sensor state row");
             continue;
         }
+        if (name === "utils-validation-state") {
+            // A row kind; file, path, norm and header rows hold text, the others numbers.
+            const [kind, ...values] = fields;
+            assert.ok(["file", "path", "norm", "header"].includes(kind) || (["empty", "size", "data"].includes(kind) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid validation state row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;
