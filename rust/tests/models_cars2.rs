@@ -17,9 +17,9 @@
 //! from the description that [vehicle_models::json] gives, and through the
 //! port reader of its template ([AntirollBarSpec], [StrutSpec],
 //! [SingleSpec], [RigidAxleSpec], [SimpleDriveline], [ShaftPowertrainSpec],
-//! [SolidSpec], [LeafSpec], [GuidedSpec]). `StrutSpec` has no
-//! tierod bodies; the test reads `BMW_E90_MacPhersonStrut` without its tierod
-//! body keys and checks that the reader refuses the full description.
+//! [SolidSpec], [LeafSpec], [GuidedSpec]). `StrutSpec` reads the tierod
+//! bodies of `BMW_E90_MacPhersonStrut` (UseTierodBodies, getTierodMass,
+//! getTierodRadius and getTierodInertia).
 //!
 //! Tolerance, declared before the comparison: 1e-15 relative to max(1,
 //! |value|) for the values (the numbers are copied, the angles converted from
@@ -320,29 +320,6 @@ fn described(kind: usize, d: &Value) -> Vec<f64> {
     v
 }
 
-/// The description of the strut without the tierod body keys, which [StrutSpec] does not take.
-fn strut_without_tierod_bodies(text: &str) -> (String, [f64; 5]) {
-    let mut d = Value::parse(text).unwrap();
-    let Value::Object(fields) = &mut d else {
-        panic!()
-    };
-    let (_, Value::Object(rod)) = fields.iter_mut().find(|(k, _)| k == "Tierod").unwrap() else {
-        panic!()
-    };
-    let keys: Vec<&str> = rod[..3].iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(keys, ["Mass", "Radius", "Inertia"]);
-    let inertia = rod[2].1.as_array().unwrap();
-    let values = [
-        rod[0].1.as_f64().unwrap(),
-        rod[1].1.as_f64().unwrap(),
-        inertia[0].as_f64().unwrap(),
-        inertia[1].as_f64().unwrap(),
-        inertia[2].as_f64().unwrap(),
-    ];
-    rod.drain(..3);
-    (d.to_text(), values)
-}
-
 /// The XWD law of the Gator driveline on two fresh shafts, the axle shafts of the driven axle.
 fn gator_line() -> (SimpleLine, Train) {
     let text = vehicle_models::json("Gator_SimpleDriveline").unwrap();
@@ -379,10 +356,7 @@ fn read(kind: usize, text: &str) -> Vec<f64> {
             ]);
         }
         1 => {
-            // The reader has no tierod bodies: it refuses the description with them.
-            assert!(StrutSpec::from_json(text).is_none());
-            let (text, rod) = strut_without_tierod_bodies(text);
-            let s = StrutSpec::from_json(&text).unwrap();
+            let s = StrutSpec::from_json(text).unwrap();
             spindle_spec(&s.spindle, &mut v);
             v.push(s.upright.mass);
             v.extend(xyz(s.upright.com));
@@ -399,8 +373,11 @@ fn read(kind: usize, text: &str) -> Vec<f64> {
             v.push(s.strut.mass);
             v.extend(xyz(s.strut.inertia));
             v.push(s.strut.radius);
+            let rod = s.tierod_body.unwrap();
+            assert_eq!(s.tierod_bushing, None);
             v.push(1.);
-            v.extend(rod);
+            v.extend([rod.mass, rod.radius]);
+            v.extend(xyz(rod.inertia));
             for p in [
                 s.tierod[0],
                 s.tierod[1],
@@ -644,7 +621,7 @@ fn model_cars2_classes_match_cpp() {
 fn law(kind: usize, text: &str, element: usize) -> ForceLaw {
     match kind {
         1 => {
-            let s = StrutSpec::from_json(&strut_without_tierod_bodies(text).0).unwrap();
+            let s = StrutSpec::from_json(text).unwrap();
             [s.spring.law, s.shock.law][element].clone()
         }
         // One spring-damper: element 0 samples its spring, element 1 its damping.

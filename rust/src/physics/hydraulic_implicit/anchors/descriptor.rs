@@ -3,7 +3,7 @@
 //! a full rotational inertia block. Each actuator and incident Jacobian is
 //! also structurally dense, even at rest or with an axis-aligned marker.
 use super::super::{state, Mount};
-use super::{Anchors, Body, Joint, Rates, Rotation, Vec3};
+use super::{direct, Anchors, Body, Joint, Rates, Rotation, Vec3};
 use crate::linear::{solve_ordered_qr, ORDERED_QR_LIMIT};
 
 type Entry = (usize, usize, f64);
@@ -107,7 +107,7 @@ impl Descriptor {
         for joint in joints {
             let at = labels.len();
             let hinge = matches!(
-                joint,
+                direct(*joint),
                 Joint::Anchored {
                     rotation: Rotation::Hinge { .. },
                     ..

@@ -258,6 +258,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid class conversion");
             continue;
         }
+        if (name === "class-factory") {
+            // A row kind, then names, flags, a line of an archive, hexadecimal bytes or a text.
+            assert.ok(/^(class|step|refused|cast|upcast|json|binary|ascii|input|read)$/.test(fields[0]) && fields.length >= 3,
+                "Invalid class factory row");
+            continue;
+        }
         if (name === "core-factory") {
             const [tag, version, ...traits] = fields;
             assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&
@@ -318,6 +324,24 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             // A row kind and a case, then a document, settings, dump text, an exception or the reader state.
             assert.ok(/^(doc|set|result|state|reject)$/.test(fields[0]) && fields.length >= 3 ||
                 fields[0] === "binary" && /^[01]$/.test(fields[1]), "Invalid archive reader row");
+            continue;
+        }
+        if (name === "archive-in-binary") {
+            // A row kind and a case, then a stream in hexadecimal, settings, dump text, an exception or the reader state.
+            assert.ok(/^(doc|set|result|state|reject|damaged)$/.test(fields[0]) && fields.length >= 3, "Invalid binary archive reader row");
+            continue;
+        }
+        if (name === "archive-heads") {
+            // A row kind and a case, then a JSON line, or a stream or text in hexadecimal.
+            assert.ok(fields[0] === "json" && /^[01]$/.test(fields[2]) || fields[0] === "binary" && /^[0-9a-f]+$/.test(fields[2]) ||
+                fields[0] === "text" && /^[0-9a-f]+$/.test(fields[3]), "Invalid archive head row");
+            continue;
+        }
+        if (/^archive-(laws|graphs|position-laws|rotation-laws)$/.test(name)) {
+            // A row kind and a case, then a JSON line, a stream in hexadecimal, an outcome, a refusal or samples.
+            const kind = /^(json|binary|write|read|sample|knots|refused)$/.test(fields[0]);
+            const samples = fields[0] !== "sample" || (fields.length > 4 && fields.slice(2).every(v => /nan$/.test(v) || Number.isFinite(Number(v))));
+            assert.ok(kind && samples && fields.length >= 3, "Invalid function archive row");
             continue;
         }
         if (name === "archive-in-xml") {
@@ -420,6 +444,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const list = fields[8];
             assert.ok(fields.filter((_, i) => i !== 8).every(x => x.trim() && Number.isFinite(Number(x))) &&
                 (list === "" || list.split(";").every(f => /^[A-Za-z0-9]+:[A-Za-z0-9() ]*$/.test(f))), "Invalid sensor state row");
+            continue;
+        }
+        if (name === "utils-validation-state") {
+            // A row kind; file, path, norm and header rows hold text, the others numbers.
+            const [kind, ...values] = fields;
+            assert.ok(["file", "path", "norm", "header"].includes(kind) || (["empty", "size", "data"].includes(kind) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid validation state row");
             continue;
         }
         if (name === "sensor-graph") {

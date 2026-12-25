@@ -69,7 +69,7 @@ fn all_four_suspensions_follow_rotating_chassis_and_mirror_only_spindle_y() {
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::Hinge { axis_a, .. },
+                rotation: Rotation::LockRevolute { marker_a, .. },
             } = world.joints[axle.pin.unwrap()]
             else {
                 panic!()
@@ -78,7 +78,7 @@ fn all_four_suspensions_follow_rotating_chassis_and_mirror_only_spindle_y() {
             let pin = origin + r + 0.15 * Vec3::Z;
             near(world.body(a).unwrap().point_to_world(local_a), pin);
             near(world.body(b).unwrap().point_to_world(local_b), pin);
-            close(axis_a.x.abs(), 1.);
+            close(marker_a.rotate(Vec3::Z).x.abs(), 1.);
         }
         for (i, side) in [half, -half].into_iter().enumerate() {
             let id = axle.spindles[i];

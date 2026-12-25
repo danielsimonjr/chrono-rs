@@ -1,7 +1,7 @@
 //! SemiTrailingArm::Create parameters, with left-side hardpoints in metres
 //! relative to the suspension frame.
 use crate::{
-    axle::{positive, Element, Spindle},
+    axle::{positive, Element, PivotSpec, Spindle},
     math::Vec3,
     vehicle_json::Object,
 };
@@ -31,6 +31,8 @@ pub struct SemiArm {
     pub spindle: Vec3,
     pub outer: Vec3,
     pub inner: Vec3,
+    /// The "Bushing Data" of the arm (SemiTrailingArm::getCABushingData), None for a rigid pivot.
+    pub bushing: Option<PivotSpec>,
 }
 
 impl SemiSpec {
@@ -44,9 +46,11 @@ impl SemiSpec {
             return None;
         }
         let arm = root.object("Trailing Arm")?;
-        if arm.contains("Bushing Data") {
-            return None;
-        }
+        let bushing = if arm.contains("Bushing Data") {
+            Some(PivotSpec::from_object(arm.object("Bushing Data")?)?)
+        } else {
+            None
+        };
         let spec = Self {
             spindle: Spindle::from_object(root.object("Spindle")?)?,
             arm: SemiArm {
@@ -57,6 +61,7 @@ impl SemiSpec {
                 spindle: arm.vector("Location Spindle")?,
                 outer: arm.vector("Location Chassis Outer")?,
                 inner: arm.vector("Location Chassis Inner")?,
+                bushing,
             },
             spring: Element::from_object(root.object("Spring")?)?,
             shock: Element::from_object(root.object("Shock")?)?,

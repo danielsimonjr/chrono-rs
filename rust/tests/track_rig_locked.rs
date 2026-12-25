@@ -196,3 +196,20 @@ fn three_steps_with_a_locked_arm_match_the_real_rig() {
         );
     }
 }
+
+// ChTrackSuspension(name, has_shock, lock_arm): the Has Shock flag of each station
+// (SuspensionRef::has_shock) builds a shock there and none elsewhere.
+#[test]
+fn has_shock_flags_build_shocks_on_their_stations() {
+    let parts = parts();
+    let flags: Vec<bool> = parts
+        .description
+        .suspensions
+        .iter()
+        .map(|s| s.has_shock)
+        .collect();
+    assert_eq!(flags, [true, true, false, false, true]);
+    let rig = build_from(&parts);
+    let built: Vec<bool> = rig.assembly.shocks.iter().map(Option::is_some).collect();
+    assert_eq!(built, flags);
+}

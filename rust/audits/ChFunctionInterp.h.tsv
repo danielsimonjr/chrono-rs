@@ -17,5 +17,5 @@ GetEnd()	63	rust/src/functions.rs Interpolator::end	createFunctionLaw law.getEnd
 GetMax()	66	rust/src/functions.rs Interpolator::max	createFunctionLaw law.getMax	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Largest value of the table.
 GetMin()	69	rust/src/functions.rs Interpolator::min	createFunctionLaw law.getMin	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Smallest value of the table.
 SetExtrapolate(bool extrapolate)	75	rust/src/functions.rs Interpolator::new	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Constructor argument; fixture ids 9 and 10 differ only by it.
-ArchiveOut(ChArchiveOut& archive_out)	78	missing	missing	missing — No archive reader or writer for this class.
-ArchiveIn(ChArchiveIn& archive_in)	81	missing	missing	missing — No archive reader or writer for this class.
+ArchiveOut(ChArchiveOut& archive_out)	78	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::write_json, FunctionLaw::write_binary	loadFunctionArchive law.json	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The text and the stream of the compiled class, byte for byte.
+ArchiveIn(ChArchiveIn& archive_in)	81	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::read_json, FunctionLaw::read_binary	loadFunctionArchive	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The compiled text and stream, sampled as the compiled object.

@@ -1,9 +1,15 @@
 //! SAE leaf spring suspensions. Each side has two rigid leaf halves and
 //! two half clamps. The clamps pivot on the tube and flex relative to
 //! the leaves through paired lateral and vertical torsional springs.
-use super::{leaf::ToeBarModel, mirror, positive, LeafAxle, LeafSpec, Mount};
+use super::{
+    add_vehicle_joint, leaf::ToeBarModel, mirror, positive, JointType, LeafAxle, LeafSpec, Mount,
+    PivotSpec,
+};
 use crate::{
-    coupled::Couplings, joints::Joint, math::Vec3, physics::System, shaft::checkpoint::Train,
+    coupled::Couplings,
+    math::{Frame, Quat, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
 };
 
 mod json;
@@ -43,19 +49,32 @@ pub struct SaeSpec {
     /// The factor of the rear lateral spring where it differs:
     /// UAZBUS_SAEToeBarLeafspringAxle.cpp:219 multiplies the front stiffness.
     pub rear_lateral_damping_factor: Option<f64>,
+    /// "Shackle Bushing Data" (getShackleBushingData): the shackle-chassis revolute is a bushing.
+    pub shackle_bushing: Option<PivotSpec>,
+    /// "Clamp Bushing Data" (getClampBushingData): the two clamp-tube revolutes are bushings.
+    pub clamp_bushing: Option<PivotSpec>,
+    /// "Leafspring Bushing Data" (getLeafspringBushingData): the two clamp-leaf revolutes are bushings.
+    pub leafspring_bushing: Option<PivotSpec>,
 }
 
 /// Component IDs on one side, indexed by front and rear half.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SaeSide {
     pub shackle: usize,
-    pub shackle_hinge: usize,
+    /// The shackle-chassis ChLinkLockRevolute; None where it is a bushing.
+    pub shackle_hinge: Option<usize>,
     pub leaves: [usize; 2],
     pub clamps: [usize; 2],
     /// Front hanger and rear shackle ball joints.
     pub balls: [usize; 2],
-    pub leaf_hinges: [usize; 2],
-    pub clamp_hinges: [usize; 2],
+    /// Clamp-leaf ChLinkLockRevolute joints; None where they are bushings.
+    pub leaf_hinges: [Option<usize>; 2],
+    /// Clamp-tube ChLinkLockRevolute joints; None where they are bushings.
+    pub clamp_hinges: [Option<usize>; 2],
+    /// The bushings ([System::bushing]) of the shackle pivot, the clamp-leaf and the clamp-tube revolutes.
+    pub shackle_bushing: Option<usize>,
+    pub leaf_bushings: [Option<usize>; 2],
+    pub clamp_bushings: [Option<usize>; 2],
     /// Rotational spring IDs for clamp-to-leaf bending about local −Y.
     pub vertical: [usize; 2],
     /// Rotational spring IDs for clamp-to-tube motion about local Z.
@@ -64,7 +83,8 @@ pub struct SaeSide {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SaeAxle {
-    /// The guide ID refers to the left shackle hinge.
+    /// The guide ID refers to the left shackle hinge, or to the left front leaf ball joint when the shackle pivot is
+    /// a bushing.
     pub base: LeafAxle,
     /// Left and right spring assemblies.
     pub sides: [SaeSide; 2],
@@ -86,8 +106,8 @@ struct Half {
     leaf: usize,
     clamp: usize,
     ball: usize,
-    leaf_hinge: usize,
-    clamp_hinge: usize,
+    leaf_hinge: (Option<usize>, Option<usize>),
+    clamp_hinge: (Option<usize>, Option<usize>),
     vertical: usize,
     lateral: usize,
 }
@@ -130,6 +150,18 @@ impl SaeSpec {
         })
     }
 
+    /// The spec as SAELeafspringAxle::Create and SAEToeBarLeafspringAxle::Create store it (compiled quirks): both
+    /// read "Leafspring Bushing Data" into the shackle bushing data (SAELeafspringAxle.cpp:167-168,
+    /// SAEToeBarLeafspringAxle.cpp:208-209), so the shackle pivot takes the leaf spring data when the file has it, and
+    /// getLeafspringBushingData stays null: the clamp-leaf revolutes are always kinematic.
+    pub fn with_compiled_quirks(&self) -> Self {
+        Self {
+            shackle_bushing: self.leafspring_bushing.or(self.shackle_bushing),
+            leafspring_bushing: None,
+            ..self.clone()
+        }
+    }
+
     pub fn valid(&self) -> bool {
         self.base.valid()
             && self.half_clamp.valid()
@@ -140,6 +172,13 @@ impl SaeSpec {
             && self.lateral_stiffness >= 0.
             && self.damping_factor >= 0.
             && self.rear_lateral_damping_factor.is_none_or(|f| f >= 0.)
+            && [
+                self.shackle_bushing,
+                self.clamp_bushing,
+                self.leafspring_bushing,
+            ]
+            .iter()
+            .all(|b| b.is_none_or(PivotSpec::valid))
             && (self.shackle - self.rear_hanger).norm().is_normal()
             && (self.clamps[0] - self.clamps[1]).norm().is_normal()
             && self.rates().iter().all(|r| {
@@ -164,16 +203,18 @@ impl SaeSpec {
         };
         let bend = mount.base.direction_to_world(-Vec3::Y);
         let yaw = mount.base.direction_to_world(Vec3::Z);
+        // ChSAELeafspringAxle.cpp:246-349: the shackle and clamp-leaf revolutes have the frame chassisRot *
+        // QuatFromAngleX(pi/2) (Z along chassis -Y), the clamp-tube revolutes chassisRot (Z along chassis Z).
+        let chassis_axes = mount.base.frame().rotation;
+        let bend_axes = chassis_axes * Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
         let shackle = trial.add_body(part(self.shackle_body, self.rear_hanger, self.shackle)?);
-        let hinge = Joint::revolute(
-            shackle,
-            chassis,
-            point(self.rear_hanger),
-            bend,
-            trial.bodies(),
+        let (shackle_hinge, shackle_bushing) = add_vehicle_joint(
+            trial,
+            JointType::Revolute,
+            [shackle, chassis],
+            Frame::new(point(self.rear_hanger), bend_axes),
+            self.shackle_bushing.as_ref(),
         )?;
-        let shackle_hinge = trial.joints.len();
-        trial.joints.push(hinge);
 
         let rates = self.rates();
         let middle = (self.clamps[0] + self.clamps[1]) * 0.5;
@@ -181,11 +222,30 @@ impl SaeSpec {
             let pivot = self.clamps[i];
             let leaf = trial.add_body(part(self.leaves[i], end, pivot)?);
             let clamp = trial.add_body(part(self.half_clamp, middle, pivot)?);
-            let ball = Joint::spherical(leaf, support, point(end), trial.bodies())?;
-            let tube_joint = Joint::revolute(clamp, tube, point(pivot), yaw, trial.bodies())?;
-            let leaf_joint = Joint::revolute(clamp, leaf, point(pivot), bend, trial.bodies())?;
             let first = trial.joints.len();
-            trial.joints.extend([ball, tube_joint, leaf_joint]);
+            let ball = add_vehicle_joint(
+                trial,
+                JointType::Spherical,
+                [leaf, support],
+                Frame::new(point(end), Quat::IDENTITY),
+                None,
+            )?;
+            (ball.0 == Some(first)).then_some(())?;
+            let at = |axes| Frame::new(point(pivot), axes);
+            let clamp_hinge = add_vehicle_joint(
+                trial,
+                JointType::Revolute,
+                [clamp, tube],
+                at(chassis_axes),
+                self.clamp_bushing.as_ref(),
+            )?;
+            let leaf_hinge = add_vehicle_joint(
+                trial,
+                JointType::Revolute,
+                [clamp, leaf],
+                at(bend_axes),
+                self.leafspring_bushing.as_ref(),
+            )?;
 
             let rate = rates[i];
             let mut spring = |other, axis, k: f64, damping, preload| {
@@ -199,8 +259,8 @@ impl SaeSpec {
                 leaf,
                 clamp,
                 ball: first,
-                clamp_hinge: first + 1,
-                leaf_hinge: first + 2,
+                clamp_hinge,
+                leaf_hinge,
                 lateral: spring(tube, yaw, rate.lateral, rate.lateral_damping, 0.)?,
                 vertical: spring(
                     leaf,
@@ -221,8 +281,11 @@ impl SaeSpec {
             leaves: halves.map(|h| h.leaf),
             clamps: halves.map(|h| h.clamp),
             balls: halves.map(|h| h.ball),
-            clamp_hinges: halves.map(|h| h.clamp_hinge),
-            leaf_hinges: halves.map(|h| h.leaf_hinge),
+            clamp_hinges: halves.map(|h| h.clamp_hinge.0),
+            leaf_hinges: halves.map(|h| h.leaf_hinge.0),
+            shackle_bushing,
+            leaf_bushings: halves.map(|h| h.leaf_hinge.1),
+            clamp_bushings: halves.map(|h| h.clamp_hinge.1),
             vertical: halves.map(|h| h.vertical),
             lateral: halves.map(|h| h.lateral),
         })
@@ -254,7 +317,7 @@ impl SaeSpec {
             |mount, trial, tube| {
                 let left = self.add_side(mount, trial, chassis, tube, 1.)?;
                 let right = self.add_side(mount, trial, chassis, tube, -1.)?;
-                Some((left.shackle_hinge, [left, right]))
+                Some((left.shackle_hinge.unwrap_or(left.balls[0]), [left, right]))
             },
         )?;
         Some(SaeAxle { base, sides })

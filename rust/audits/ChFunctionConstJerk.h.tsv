@@ -21,5 +21,5 @@ GetBoundaryConditions(double& q0, double& q1, double& v0, double& v1)	120	rust/s
 GetImposedLimits(double& vmax, double& amax, double& jmax)	123	rust/src/constant_jerk.rs ConstantJerk::limits	createConstantJerk.limits	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
 GetTimes(double& T, double& Ta, double& Tv, double& Td, double& Tj1, double& Tj2)	126	rust/src/constant_jerk.rs ConstantJerk::times	createConstantJerk.times	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
 GetReachedLimits(double& vlim, double& alim_a, double& alim_d)	129	rust/src/constant_jerk.rs ConstantJerk::reached	createConstantJerk.reached	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
-ArchiveOut(ChArchiveOut& archive_out)	132	missing	missing	missing — No archive reader or writer for this class.
-ArchiveIn(ChArchiveIn& archive_in)	135	missing	missing	missing — No archive reader or writer for this class.
+ArchiveOut(ChArchiveOut& archive_out)	132	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::write_json, FunctionLaw::write_binary	loadFunctionArchive law.json	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The text and the stream of the compiled class, byte for byte.
+ArchiveIn(ChArchiveIn& archive_in)	135	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::read_json, FunctionLaw::read_binary	loadFunctionArchive	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The compiled text and stream, sampled as the compiled object.

@@ -106,6 +106,15 @@ fn brake_part(text: &str) -> Option<BrakePart> {
 }
 
 impl SuspensionSpec {
+    /// The spec as the compiled C++ reader stores it: [SaeSpec::with_compiled_quirks] for the SAE leaf spring axles,
+    /// unchanged for the other templates.
+    pub fn with_compiled_quirks(self) -> Self {
+        match self {
+            Self::Sae(s) => Self::Sae(Box::new(s.with_compiled_quirks())),
+            other => other,
+        }
+    }
+
     /// Read the suspension template once and pass the decoded part to its builder.
     pub fn from_json(text: &str) -> Option<Self> {
         let part = Object::parse_suspension(text)?;

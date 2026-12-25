@@ -566,3 +566,113 @@ fn template_names_follow_the_part_classes() {
         "TrackAssemblyBandBushing"
     );
 }
+
+/// The getters of ChSprocket, ChSprocketSinglePin, ChSprocketDoublePin, ChSprocketBand and their JSON classes, by the
+/// Rust item that holds each, against the values of the compiled classes in the reference rows: GetGearMass
+/// (`TrackSprocket::gear_mass`), GetGearInertia (`gear_inertia`), GetAxleInertia (`axle_inertia`), GetSeparation
+/// (`separation`), GetContactMaterial and CreateContactMaterial (`material`, as Chrono floats), GetAddendumRadius and
+/// GetOuterRadius of the pin profiles (`SprocketProfile::addendum_radius`), GetArcRadius (`arc_radius`), and
+/// GetOuterRadius, GetBaseWidth, GetTipWidth and GetToothDepth of the band profile.
+#[test]
+fn sprocket_getters_by_item_match_the_classes() {
+    use chrono_rs::driveline::track::SprocketProfile;
+    let near = |a: f64, e: f64, what: &str| {
+        let error = if e == 0. {
+            a.abs()
+        } else {
+            (a - e).abs() / e.abs()
+        };
+        assert!(error <= TOLERANCE, "{what}: {a} vs {e}");
+    };
+    let mut kinds = [0; 3];
+    for row in rows().into_iter().filter(|r| r[0] == 1.) {
+        let e = &row[2..];
+        let s = TrackSprocket::from_json(&data(SPROCKETS[row[1] as usize])).unwrap();
+        near(s.gear_mass, e[2], "gear_mass");
+        let i = s.gear_inertia;
+        for (k, v) in [i.x, i.y, i.z].into_iter().enumerate() {
+            near(v, e[3 + k], "gear_inertia");
+        }
+        near(s.axle_inertia, e[6], "axle_inertia");
+        near(s.separation, e[7], "separation");
+        let m = s.material;
+        for (k, v) in [m.friction, m.restitution, m.stiffness, m.damping]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(f64::from(v.unwrap_or(0.) as f32), e[9 + k], "material");
+        }
+        let (addendum, arc) = match s.profile {
+            SprocketProfile::SinglePin {
+                addendum_radius,
+                arc_radius,
+                ..
+            } => {
+                kinds[0] += 1;
+                (addendum_radius, arc_radius)
+            }
+            SprocketProfile::DoublePin {
+                addendum_radius,
+                arc_radius,
+                ..
+            } => {
+                kinds[1] += 1;
+                (addendum_radius, arc_radius)
+            }
+            SprocketProfile::Band {
+                addendum_radius,
+                arc_radius,
+                outer_radius,
+                base_width,
+                tip_width,
+                tooth_depth,
+                ..
+            } => {
+                kinds[2] += 1;
+                near(outer_radius, e[16], "outer_radius");
+                near(base_width, e[17], "base_width");
+                near(tip_width, e[18], "tip_width");
+                near(tooth_depth, e[19], "tooth_depth");
+                (addendum_radius, arc_radius)
+            }
+        };
+        near(addendum, e[13], "addendum_radius");
+        near(arc, e[14], "arc_radius");
+    }
+    assert_eq!(kinds, [6, 2, 2]);
+}
+
+/// The getters of ChTrackShoeSinglePin, ChTrackShoeDoublePin and their JSON classes by the Rust item that holds each,
+/// against the compiled classes: GetShoeInertia (`SinglePinShoe::inertia`, `DoublePinShoeSpec::inertia`),
+/// GetFrontCylinderLoc (`front_offset`), GetRearCylinderLoc (`rear_offset`), GetCylinderRadius (`cylinder_radius`),
+/// GetConnectorInertia (`connector_inertia`) and GetConnectorWidth (`connector_width`).
+#[test]
+fn shoe_getters_by_item_match_the_classes() {
+    let mut kinds = [0; 2];
+    for row in rows().into_iter().filter(|r| r[0] == 0.) {
+        let e = &row[2..];
+        let v3 = |v: Vec3| [v.x, v.y, v.z];
+        match TrackShoe::from_json(&data(SHOES[row[1] as usize])).unwrap() {
+            TrackShoe::SinglePin(s) => {
+                kinds[0] += 1;
+                assert_eq!(v3(s.inertia), [e[3], e[4], e[5]], "inertia");
+                assert_eq!(
+                    [s.cylinder_radius, s.front_offset, s.rear_offset],
+                    [e[10], e[11], e[12]]
+                );
+            }
+            TrackShoe::DoublePin(s) => {
+                kinds[1] += 1;
+                assert_eq!(v3(s.inertia), [e[3], e[4], e[5]], "inertia");
+                assert_eq!(s.connector_width, e[14], "connector_width");
+                assert_eq!(
+                    v3(s.connector_inertia),
+                    [e[16], e[17], e[18]],
+                    "connector_inertia"
+                );
+            }
+            TrackShoe::Band(_) => panic!("band shoe in the pin table"),
+        }
+    }
+    assert_eq!(kinds, [3, 1]);
+}

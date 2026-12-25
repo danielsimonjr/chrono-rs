@@ -1,4 +1,5 @@
 //! Exports for `rust/src/utils_validation.rs` (utils::ChValidation).
+use super::any_geometry::output;
 use super::geometry::{DATA, INPUT};
 use crate::utils_validation::{Data, NormType, Validation};
 
@@ -41,7 +42,7 @@ pub extern "C" fn validation_norms(columns: u32, sim_rows: u32, ref_rows: u32) -
         let Some(result) = result else {
             return 0;
         };
-        *v = [NormType::L2, NormType::Rms, NormType::Inf]
+        *v = NormType::ALL
             .iter()
             .flat_map(|&k| result.norms(k).to_vec())
             .collect();
@@ -63,4 +64,26 @@ pub extern "C" fn validation_parse() -> usize {
         v.extend(data.columns().iter().flatten());
         v.len()
     })
+}
+
+/// Replace the text of a data file in INPUT by its column headers, separated by line
+/// breaks (`GetHeadersSimData`, `GetHeadersRefData`). Returns the length in bytes; 0 means
+/// the text was rejected.
+#[no_mangle]
+pub extern "C" fn validation_headers() -> usize {
+    output(INPUT.with_borrow(|b| {
+        let data = std::str::from_utf8(b).ok().and_then(Data::parse)?;
+        Some(data.headers().join("\n"))
+    }))
+}
+
+/// `GetNormTypeAsString` of 0 L2, 1 RMS or 2 infinity, as text in INPUT. Returns its
+/// length, or 0 for another code.
+#[no_mangle]
+pub extern "C" fn validation_norm_name(kind: u32) -> usize {
+    output(
+        NormType::ALL
+            .get(kind as usize)
+            .map(|k| k.name().to_owned()),
+    )
 }

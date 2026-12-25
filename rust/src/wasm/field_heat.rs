@@ -1,11 +1,12 @@
 //! WebAssembly access to `crate::field::heat`: thermal materials, the older
 //! scalar continua and the heat loaders on tetrahedra.
 use super::field_stress::{
-    count, mesh, parse, within_work, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
+    count, mesh, parse, within_work, MAX_MODEL_NODES, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES,
+    MAX_NEWTON_TOTAL,
 };
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
-use crate::field::builder::{faces_from_boundary, faces_from_node_set, Cells, VolumeBox};
+use crate::field::builder::{Cells, Face, ModelSurface, VolumeBox, MAX_SURFACE_FACES};
 use crate::field::deformation::FieldElement;
 use crate::field::heat::ThermoelasticMaterial;
 use crate::field::heat::{
@@ -552,10 +553,11 @@ fn thermal_model(
 /// density of the ChMaterial3DThermalStress (0 keeps the densities of the
 /// parts), the expansion coefficient in 1/K and the rest temperature in K;
 /// the thermal material as for [field_thermal_evaluate]; the stress
-/// material as for `field_stress_evaluate`. Output per state: time,
-/// iterations, converged, temperatures and heat residual (n values each),
-/// positions, velocities and residual (3n values each). Zero means
-/// rejected or failed.
+/// material as for `field_stress_evaluate`. Output: the point data length
+/// of each element, then per state: time, iterations, converged,
+/// temperatures and heat residual (n values each), positions, velocities
+/// and residual (3n values each) and the committed point data of the
+/// elements. Zero means rejected or failed.
 #[no_mangle]
 pub extern "C" fn field_thermo_model(
     steps: usize,
@@ -579,8 +581,7 @@ pub extern "C" fn field_thermo_model(
         let (head, mut rest) = rest.split_at_checked(7)?;
         let thermal = thermal_material(&mut rest)?;
         let stress = parse(&mut rest, 0, compiled_quirks)?;
-        let width = 3 + 11 * n;
-        if !rest.is_empty() || steps.saturating_add(1).checked_mul(width)? > MAX_MODEL_OUTPUT {
+        if !rest.is_empty() {
             return None;
         }
         let mut material = ThermoelasticMaterial::new(stress, thermal);
@@ -616,7 +617,16 @@ pub extern "C" fn field_thermo_model(
             m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
                 .ok()?;
         }
-        let mut out = Vec::with_capacity(steps.saturating_add(1) * width);
+        let counts: Vec<usize> = (0..m.mechanics().element_count())
+            .map(|e| m.mechanics().point_data(e).map_or(0, <[f64]>::len))
+            .collect();
+        let width = 3 + 11 * n + counts.iter().sum::<usize>();
+        let size = steps.saturating_add(1).checked_mul(width)?;
+        if size > MAX_MODEL_OUTPUT {
+            return None;
+        }
+        let mut out = Vec::with_capacity(counts.len() + size);
+        out.extend(counts.iter().map(|&c| c as f64));
         let mut record =
             |m: &ThermoDeformationModel, iterations: usize, converged: bool| -> Option<()> {
                 out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
@@ -628,6 +638,9 @@ pub extern "C" fn field_thermo_model(
                     &m.residual().ok()?,
                 ] {
                     out.extend(list.iter().flat_map(|p| [p.x, p.y, p.z]));
+                }
+                for e in 0..counts.len() {
+                    out.extend_from_slice(m.mechanics().point_data(e)?);
                 }
                 Some(())
             };
@@ -698,30 +711,22 @@ pub extern "C" fn field_volume_box(cells: u32) -> usize {
     publish(out)
 }
 
-/// The face search of ChSurfaceOfModel. Input: the mesh as for
-/// [field_thermal_model] but with 3 values per node (its position), then
-/// the count and the indices of a node set. `boundary` 0 gives the faces
-/// whose nodes are all in the set (AddFacesFromNodeSet), 1 the faces no
-/// other face shares (AddFacesFromBoundary, the set unused), with
-/// `compiled_quirks` keyed on the first node as the class. Output: the face
-/// count and the (element, face) pairs in element order. Zero means
-/// rejected.
+/// The face list of a ChSurfaceOfModel after one call. Input: the mesh as for
+/// [field_thermal_model] but with 3 values per node (its position); the
+/// count of the faces already in the list and their (element, face) pairs;
+/// then for `operation` 0 the element and the face of AddFace, for 1 the
+/// count and the indices of the node set of AddFacesFromNodeSet (the faces
+/// whose nodes are all in the set), for 2 nothing: AddFacesFromBoundary (the
+/// faces no other face shares), with `compiled_quirks` keyed on the first
+/// node as the class. Output: the face count and the (element, face) pairs,
+/// the new ones last and in element order. Zero means rejected.
 #[no_mangle]
-pub extern "C" fn field_surface_faces(boundary: bool, compiled_quirks: bool) -> usize {
+pub extern "C" fn field_surface_faces(operation: u32, compiled_quirks: bool) -> usize {
     let Some(v) = values(MAX_MODEL_VALUES) else {
         return 0;
     };
     let Some(faces) = (|| {
         let (n, (nodes, elements, rest)) = mesh(&v, 3, true)?;
-        let (&k, set) = rest.split_first()?;
-        let k = count(k, n)?;
-        if set.len() != k {
-            return None;
-        }
-        let set = set
-            .iter()
-            .map(|&i| count(i, n.checked_sub(1)?))
-            .collect::<Option<Vec<_>>>()?;
         let mut m = ThermalModel::new(ThermalMaterial::default());
         for p in nodes.as_chunks::<3>().0 {
             m.add_node(Vec3::new(p[0], p[1], p[2]), 0.).ok()?;
@@ -733,11 +738,34 @@ pub extern "C" fn field_surface_faces(boundary: bool, compiled_quirks: bool) -> 
                 m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?;
             }
         }
-        Some(if boundary {
-            faces_from_boundary(&m, compiled_quirks)
-        } else {
-            faces_from_node_set(&m, &set)
-        })
+        let face = |p: &[f64; 2]| {
+            Some(Face {
+                element: count(p[0], MAX_MODEL_NODES)?,
+                face: count(p[1], 5)?,
+            })
+        };
+        let (&k, rest) = rest.split_first()?;
+        let (old, rest) = rest.split_at_checked(2 * count(k, MAX_SURFACE_FACES)?)?;
+        let old = old.as_chunks::<2>().0.iter().map(face);
+        let old = old.collect::<Option<Vec<_>>>()?;
+        let mut surface = ModelSurface::with_faces(Some(&m), &old).ok()?;
+        match operation {
+            0 => surface.add_face(face(rest.try_into().ok()?)?).ok()?,
+            1 => {
+                let (&k, set) = rest.split_first()?;
+                if set.len() != count(k, n)? {
+                    return None;
+                }
+                let set = set
+                    .iter()
+                    .map(|&i| count(i, n.checked_sub(1)?))
+                    .collect::<Option<Vec<_>>>()?;
+                surface.add_faces_from_node_set(&set).ok()?;
+            }
+            2 if rest.is_empty() => surface.add_faces_from_boundary(compiled_quirks).ok()?,
+            _ => return None,
+        }
+        Some(surface.faces().to_vec())
     })() else {
         return 0;
     };

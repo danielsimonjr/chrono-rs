@@ -749,6 +749,22 @@ impl StressMaterial {
         }
     }
 
+    /// ComputeUpdateEndStep: commits the trial data of any number of
+    /// integration points. Refused with `committed` unchanged unless both
+    /// slices hold the same whole number of points; a material without
+    /// history takes empty slices only.
+    pub fn end_step(&self, committed: &mut [f64], trial: &[f64]) -> Result<(), Error> {
+        let whole = match self.point_width() {
+            0 => trial.is_empty(),
+            width => trial.len().is_multiple_of(width),
+        };
+        if committed.len() != trial.len() || !whole {
+            return Err(Error::InvalidParameter);
+        }
+        committed.copy_from_slice(trial);
+        Ok(())
+    }
+
     /// ComputeStress with the committed point data of one integration
     /// point; writes the trial data that ComputeUpdateEndStep would commit.
     /// Both slices hold [Self::point_width] values. On error `trial` is
@@ -800,7 +816,10 @@ impl StressMaterial {
     /// ComputeTangentModulus: the tangents C (dS = C dE) and D (dS = D dĖ),
     /// in Pa and Pa s. D is zero for hyperelastic materials and C is zero for
     /// the viscous ones. A material with point data starts from an empty
-    /// history.
+    /// history. Both tangents are always there: the viscous classes write
+    /// through a D that the models leave null without a damping factor
+    /// (ChMaterial3DStressViscoLinear.h:88, ChMaterial3DStressViscoNewton.h:88)
+    /// and so end the program in a static analysis.
     pub fn tangent(&self, f: &Matrix3, l: Option<&Matrix3>) -> Result<(Modulus, Modulus), Error> {
         self.tangent_at(f, l, &vec![0.; self.point_width()])
     }

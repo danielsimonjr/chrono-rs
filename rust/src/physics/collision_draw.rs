@@ -70,8 +70,8 @@ fn append(out: &mut Vec<CollisionLine>, from: Vec3, to: Vec3, color: Vec3) -> Re
 
 // Reconstruct corners from the f32 center and half-extents, including
 // rounding on asymmetric boxes. Each walk visits three distinct edges.
-fn box_lines(out: &mut Vec<CollisionLine>, b: Aabb) -> Result<(), Error> {
-    let threshold = Vec3::new(0.004, 0.004, 0.004);
+fn box_lines(out: &mut Vec<CollisionLine>, b: Aabb, threshold: f64) -> Result<(), Error> {
+    let threshold = Vec3::new(threshold, threshold, threshold);
     let lo = narrow(b.min - narrow(threshold));
     let hi = narrow(b.max + narrow(threshold));
     let h = narrow(hi - lo) * 0.5;
@@ -171,7 +171,7 @@ impl System {
                     }
                 }
                 if flags & VIS_AABB != 0 {
-                    box_lines(&mut out, bounds)?;
+                    box_lines(&mut out, bounds, self.contact_breaking_threshold())?;
                 }
             }
         }

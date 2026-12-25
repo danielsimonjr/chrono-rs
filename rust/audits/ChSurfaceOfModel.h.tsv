@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 class ChFEModel	28	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/fe_model.rs FieldModel ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/fe_model.rs FieldModel ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/fe_model.rs FieldModel ports
 class ChApi ChSurfaceOfModel	35	rust/src/field/builder.rs faces_from_boundary	createFieldHeat surfaceFaces	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — A surface is a list of (element, face) pairs of a model.
-ChSurfaceOfModel(ChFEModel* parentmodel = nullptr)	37	missing: model surfaces are not ported	missing	missing: no port
+ChSurfaceOfModel(ChFEModel* parentmodel = nullptr)	37	rust/src/field/builder.rs ModelSurface::new	createFieldHeat surface	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Made without a model, Getmodel is null; every search is then refused, where the class reads a null pointer.
 ~ChSurfaceOfModel()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-Getmodel()	41	missing: model surfaces are not ported	missing	missing: no port
-Setmodel(ChFEModel* mm)	44	missing: model surfaces are not ported	missing	missing: no port
+Getmodel()	41	rust/src/field/builder.rs ModelSurface::model	createFieldHeat surface getModel	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Getmodel before and after Setmodel.
+Setmodel(ChFEModel* mm)	44	rust/src/field/builder.rs ModelSurface::set_model	createFieldHeat surface setModel	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Setmodel; the faces stay in the list.
 GetFaces()	47	rust/src/field/builder.rs Face	createFieldHeat surfaceFaces	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The searches return the faces as (element, face) pairs.
-AddFace(std::shared_ptr<ChFieldElementSurface> mface)	51	missing: model surfaces are not ported	missing	missing: no port
+AddFace(std::shared_ptr<ChFieldElementSurface> mface)	51	rust/src/field/builder.rs ModelSurface::add_face	createFieldHeat surface addFace	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — AddFace takes the same face twice; a face that the model lacks is refused.
 AddFacesFromNodeSet(std::vector<std::shared_ptr<ChNodeFEAbase> >& node_set)	56	rust/src/field/builder.rs faces_from_node_set	createFieldHeat surfaceFaces	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The faces on the x high side of both boxes, compared as sets because the class visits its element map in no fixed order.
 AddFacesFromBoundary()	60	rust/src/field/builder.rs faces_from_boundary	createFieldHeat surfaceFaces	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The class keys faces by their first node only (ChSurfaceOfModel.cpp:84) and finds 14 of 32 and 10 of 64 boundary faces; compiled_quirks repeats that set, the default returns all.
