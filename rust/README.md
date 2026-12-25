@@ -211,6 +211,66 @@ node.nodeIntStateGather(2, Array(11).fill(0), 1, Array(10).fill(0)); // position
 - `frameNode(position, [w, x, y, z])` is a ChNodeFEAxyzrot (Rust `fea::elements::FeaFrameNode`): 7 position coordinates, 6 velocity coordinates (world linear, angular in node axes), a 6×6 mass of point mass and inertia, `setTorque` in node axes and `accumulateWrench(idx, worldForce, localTorque)`; its residual adds the gyroscopic torque `−ω × Jω` and `nodeIntLoadLumpedMassMd` the off-diagonal inertia to the error. `fea-node-rot.csv` replays it natively and in Wasm within 2.2e-16.
 - A hook that would reach past an array throws and leaves the node unchanged. One instance holds at most 4096 nodes, a vector at most 4096 entries and a node at most 64 force accumulators.
 
+`element(kind, nodes)` is the node bookkeeping and the ChLoadable interface of the 19 element classes of `src/chrono/fea` (Rust `fea::elements::ElementNodes`), written once for all of them: node and coordinate counts, sub blocks, position and velocity blocks, `loadableStateIncrement` and the solver proxies. The kind is the C++ class name without `ChElement`.
+
+```js
+const cable = fea.element("CableANCF", [fea.node("xyzD", [[0, 0, 0], [1, 0, 0]]), fea.node("xyzD", [[1, 0, 0], [1, 0, 0]])]);
+cable.loadableGetStateBlockPosLevel(0, Array(12).fill(0));  // position and slope of both nodes
+```
+
+- By default the results follow the headers; `{ compiledQuirks: true }` gives the compiled ones where they differ: `ChElementHexaANCF_3813::LoadableStateIncrement` writes every node over node 1 (ChElementHexaANCF_3813.cpp:1830), `ChElementTetraCorot_4_P` declares 12 loadable coordinates for its four field values (ChElementTetraCorot_4.h:306), and the active count of the ANCF elements includes fixed slopes, or is 0 for the bricks 3813 and 3813_9.
+- `fea-element-nodes.csv` replays 45 elements with free nodes, a fixed node and a fixed slope, natively and in Wasm: equal, except for the quaternions and the angular velocity of frame nodes (within 1.2e-16).
+
+### Section queries of the ANCF elements
+
+`ancf_core::solid::Solid` (beams 3243 and 3333, shells 3443 and 3833, brick 3843) and `shell_ancf::Element` (shell 3423) answer the queries that Chrono uses for plots and nodal output: `nodal_masses`, `section_frame`, `section_displacement` and the dimensions; the shell 3423 also `section_point`, `section_velocity_norm`, `deflection` and the checkpoint block of its enhanced strain parameters.
+
+```js
+const beam = (await createAncfBeam3333(source)).element(x0, { lengthX: 1, thicknessY: 0.1, thicknessZ: 0.2, material });
+beam.sectionFrame(x, [0.5, 0, 0]);         // { point, rotation }
+beam.sectionDisplacement(x, [0.5, 0, 0]);  // { displacement, rotation } from the reference, global axes
+```
+
+- The headers document `EvaluateSectionDisplacement` as the displacement and rotation of the section. The compiled bodies of the five compact elements are empty (for example ChElementBeamANCF_3243.h:223), and the shell 3423 returns the absolute position without a rotation (ChElementShellANCF_3423.cpp:1469). The default is the documented value; `compiled_quirks` returns the compiled one.
+- `EvaluateSectionVelNorm` of the shell 3423 adds to its output argument (ChElementShellANCF_3423.cpp:1564); by default the port returns the velocity.
+- `EvaluateSectionStrain` and `EvaluateSectionForceTorque` of the beams 3243 and 3333 are documented dummies and return their arguments.
+- `fea-ancf-queries.csv` replays 95 rows natively and in Wasm: frames within 2.2e-16, nodal masses within 7.3e-15, the checkpoint block within 1.1e-12 (relative above 1).
+
+### Imposed axes, rest length and section queries of the beams
+
+`beam::euler::Motion`, `beam::timoshenko::Corotated`, `beam::cosserat::iga::Iga` and `beam::ancf::CableElement` cover the settings of `ChElementBeam`.
+
+```js
+const frame = await createEulerFrame(source, { nodes, members });
+frame.setNodes(states);                     // positions, quaternions, velocities and local angular velocities
+frame.setImposedRotation(0, [w, x, y, z]);  // the axes stop following the nodes; clearImposedRotation(0) undoes it
+frame.setRestLength(1, 1.02 * length);      // m; the member is then compressed
+frame.memberProperties(0);                  // { section, restLength, imposedRotation }
+frame.sectionStrain(0, 0.25);               // [extension, curvature Y, curvature Z]
+```
+
+- An imposed rotation turns the axes that the element had before it. The section forces stay in the axes computed from the nodes, as in C++.
+- `SetRestLength` is documented for beams that are compressed when they are built. The compiled Euler beam changes its length only and never builds its stiffness again, so no force results (ChElementBeam.h:65, ChElementBeamEuler.cpp:463). The default agrees with a compiled element that was built at the new length; `compiled_quirks` gives the compiled result. The cable of C++ already works as documented.
+- `ComputeNF` of the tapered FPM beam ignores the abscissa and gives the whole load to the first node (ChElementBeamTaperedTimoshenkoFPM.cpp:428). The default is `N(U)^T F`, as in its base class.
+- `EvaluateSectionStrain` of the Euler, FPM and IGA beams and `EvaluateSectionDisplacement` and `EvaluateSectionForceTorque` of the IGA beam have empty bodies in C++; the port returns the documented values. With `compiledQuirks: true` these queries return their `incoming` arguments, as the compiled methods leave them (Rust: `compiled_section_strain`, `Station::compiled_axial_bending`, `Iga::compiled_section`).
+- The average stiffness of a tapered FPM section reads GAyy and GAzz, which a default section keeps at 0 beside its unit law (ChBeamSectionTaperedTimoshenko.h:119). `averageStiffness` takes the law; `compiledAverageStiffness()` gives the compiled zeros.
+- `fea-beam-queries.csv` replays 65 rows natively and in Wasm: internal forces within 2.0e-11 N (up to 535 N), section forces within 2.6e-11, tangents within 1.2e-12, IGA strains within 4.5e-16.
+
+### Section queries of the Reissner shell and element data
+
+```js
+const shell = (await createReissnerShell(source)).element(reference, layers);
+shell.section(nodes, 0.5, -0.5);  // { point, rotation, displacement, rotationVector, velocity }
+shell.points(nodes);              // { averageRotation, gaussPoints, nodePoints, easDofs }
+shell.setAsNeutral(nodes);        // these nodes are now the state of zero strain
+```
+
+- The rotation of `section` is the frame that the element interpolates for its strains, equal to the compiled `T_i` at the Gauss points. The compiled `EvaluateSectionFrame` returns the identity and `EvaluateSectionDisplacement` the absolute position (ChElementShellReissner4.cpp:1106 and 1116); `compiledQuirks` selects them.
+- The compiled `SetAsNeutral` has no effect on an element in use, because the element never reads the reference poses that it writes (ChElementShellReissner4.cpp:404). By default the port moves the state of zero strain.
+- `Corotational::strain_matrix` of the quadratic tetrahedron is `GetMatrB` of the four Gauss points.
+- `ContinuumMaterial` is the base class of the continuum materials with its archive. `ContinuumElastic::set_stress_strain_matrix` writes over the matrix that C++ exposes by reference; the element types of the port take `hexa::Material` and do not read it.
+- `fea-element-queries.csv` replays 36 rows natively and in Wasm: points and frames within 1.1e-15, forces within 1.2e-10 N of up to 7.0e4 N.
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.
@@ -2969,11 +3029,27 @@ element node pairs and reference rotations. `buildCableSegment(module,
 elements, which take explicit frames. See the
 [replay](tests/fea_sections.mjs).
 
+`createBeamExtruder(module, {order, length, speed, outlet})` is
+`ChExtruderBeamEuler` (order 0) or `ChExtruderBeamIGA`: a beam that grows
+out of an outlet along its z axis. `update(position)` takes the position of
+the newest node after a step and names the new node, the new element, the
+nodes of the first IGA row and the elements with new knots. `motor()` gives
+the frames, offset and speed of the `ChLinkMotorLinearSpeed` on the newest
+node, and `setContact(radius)` starts the contact cloud. The extruder does
+not step anything: no mesh of the port drives a node with this motor yet.
+The compiled extruders add the outlet position twice to a new node and give
+the nodes before the first IGA element no contact; `compiledQuirks: true`
+does the same. The replay `fea_extruder` feeds the positions of seven
+compiled runs and finds the layouts equal, positions within 3.2e-17 m.
+
 ### Three-dimensional Euler beams
 
 Use `setMemberOptions(i, options)` on a beam to replace the four
 settings `corotate`, `geometricStiffness`, `symmetricStiffness` and
 `numericalTangent`. The defaults are true, true, false and false.
+`inertiaDamping`, `inertiaStiffness` (both true) and `numericalInertia`
+(false) are the switches that C++ keeps in the section for the inertial
+matrices.
 `memberTangent(i, dt)` returns the 12 by 12 effective matrix
 M + dt R + dt² K before constraints. Numerical differentiation uses
 24 probes at fixed element axes and quaternion derivative.
@@ -3024,7 +3100,25 @@ and an optional `massCenter`. The transverse coordinates are local Y
 and Z. For Rayleigh inertia, supply `transverseInertiaPerLength` as
 `[Jyy, Jzz, Jyz]` at the mass center. The polar value must equal
 `Jyy + Jzz`. This configuration uses physical values with no artificial
-inertia correction.
+inertia correction unless `artificialInertia` gives one.
+
+#### Section mass and artificial inertia
+
+```js
+const sections = await createEulerSection(module);
+const s = sections.simple({rayleigh: true});  // ChBeamSectionRayleighSimple with the C++ defaults
+s.setRectangular(0.04, 0.025);                // m; area, moments and shear factors
+s.set({young: 2e7, shear: 8e6, density: 1250, artificialInertia: 0});
+await createEulerBeam(module, {start, end, up, elements: 3, ...s.values()});
+const mass = await createBeamInertia(module, {massPerLength: 3, polarInertiaPerLength: 0.03});
+mass.setMainInertias([0.01, 0.02, 0.42]);     // kg m, kg m, rad; a Rayleigh section
+mass.section(w, alpha, a, {numerical: true}).total;  // ComputeInertialForce
+```
+
+- `artificialInertia` is `SetArtificialJyyJzzFactor` in m². It times the mass per length is added to Jyy and Jzz, not to Jxx. An Euler section starts with the 1/500 m² of C++. One with `transverseInertiaPerLength` starts with zero here, where C++ keeps 1/500 m²; `createEulerSection().rayleigh()` gives the C++ values.
+- Without rotary and artificial inertia the mass matrix is singular, as the C++ header says.
+- The quadratic torque of `ChBeamSectionEulerAdvancedGeneric` leaves out the artificial inertia and the offset of the mass that its damping matrix contains, and `ChBeamSectionEulerSimple` has a damping matrix but no quadratic load. The forward differences of `numerical` follow the loads, so they differ from the closed forms for these sections, as in C++.
+- `euler-section.csv` replays 121 rows natively and in Wasm: closed forms within 1.1e-15 of the largest entry, forward differences within 1.3e-8 of the inertial wrench, and eight spinning beams within 6.1e-16 m and 3.1e-11 N (6.6e-11 m and 2.5e-8 N with forward differences).
 
 `beam.station(element, eta)` returns the world pose and local elastic
 force, torque, displacement and small rotation. The element coordinate
@@ -7622,9 +7716,17 @@ its second node at offset 7. `compiledQuirks: true` gives the compiled ONE_3 and
 The surface itself builds its proxies as C++ does: `addAllSegments` takes the beam elements of a mesh (a cable, an
 ANCF 3243 or 3333 beam, an Euler beam) and gives each segment the end nodes that no earlier segment owns;
 `constructFromTrimesh` adds the faces of a triangle mesh with the node and edge ownership and the wing node of each
-shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
+shared edge; `addFacesFromBoundary` finds the skin of a finite element mesh; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
 `disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
 matches these against the compiled surfaces.
+
+`addFacesFromBoundary` takes the elements by type and node index: tetrahedra and hexahedra, of a mesh or of a field
+model, give the faces that no other element shares, the ANCF 3423, 3443 and 3833, Reissner and BST shells give the
+triangles of one side (`ccw` selects it), and Euler beams, ANCF beams and cables give capsules around the box of
+their section. `sphereSwept` is the radius of the triangles and, when positive, of the Euler beams; ANCF beams and
+cables keep the radius of their section, as in C++. One call takes at most 100000 elements. The replay
+`fea_boundary_faces` finds the 395 faces of eight compiled surfaces equal, natively and in Wasm; the largest call uses
+76 MiB there.
 
 `surface.tetrahedronFace(nodes, face)` is a ChTetrahedronFace on four xyz nodes of the table: its loadable interface
 is the one of a triangle proxy on the three face nodes (`fea::contact::TetrahedronFace::loadable`), and the replay
@@ -8483,6 +8585,9 @@ const vtk = grid.vtk({ scalar: { name: "load_y_N", values: forces.map(v => v[1])
 - `"medit"` accepts ASCII .mesh files with vertices, edges, triangles, quadrilaterals or tetrahedra. Quads split into triangles. Labels produce node sets such as `edge:3`. Two-dimensional coordinates use Z = 0.
 - `boundary()` extracts outward-facing triangles of a tetrahedral volume and checks manifold connectivity. It does not detect intersections between unrelated cells. For shells use `triangles` directly. Positive `pressureLoad(faces, pressure)` acts opposite the winding normal and returns one XYZ force per point.
 - `vtk({ displacement, scalar })` returns an ASCII VTK unstructured grid. Both fields are optional. Provide one displacement vector and one scalar value per point when enabled. Scalar names accept ASCII letters, digits, underscores, periods and hyphens. Node sets are omitted.
+- `parseAncfShellMesh(source, text, { scale, position, rotation })` reads the quadrilaterals of a Medit file as ANCF 3423 shells, as `ChMeshFileLoader::ANCFShellFromGMFFile`: a node has its position, director, average area and boundary mark, a shell its nodes and dimensions. The C++ loader ignores its material, so the shells have no layer. It also exchanges the corner areas of the nodes C and D; `compiledQuirks: true` does the same. A vertex without a quadrilateral is refused (C++ gives it a director that is not a number). Rust: `mesh_io::AncfShellMesh`.
+- `createShellBst(source).fromObj(text, { material, thickness, position, rotation })` makes one BST shell for each triangle of a Wavefront file, with its three neighbours, as `ChMeshFileLoader::BSTShellFromObjFile`. An edge of one triangle has no neighbour; C++ reads outside its array there. Rust: `mesh_io::BstShellMesh`.
+- `writeFeaMesh(source, cells)` and `writeFeaFrame(source, { nodes, cells, meshText })` are `ChMeshExporter::WriteMesh` and `WriteFrame` as text: a VTK file of cables, ANCF 3423 shells and ANCF 3813 bricks with deflection, strain, velocity and acceleration. With `compiledQuirks: true` the texts equal the compiled files. The default corrects their counts: C++ omits the bricks from CELL_DATA, repeats the numbers of the element before for them, and counts elements that it does not write. Rust: `fea::export`, whose `ExportCell::cable` and `ExportCell::shell` take the numbers from the elements.
 - Rust callers use `mesh_io::MeshData` with `tetgen`, `abaqus`, `medit`, `boundary`, `pressure_load` and `vtk`. The native mesh loader and Wasm wrapper use the same parsers.
 
 ### Harmonic analysis of imported solids
@@ -8571,7 +8676,7 @@ const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 
 
 - `alpha` is `SetAlphaDamp`; damping is active when `|alpha| > 1e-10`, so a negative value gives negative damping, as compiled.
 - `rayleighDamping` is stored but, as in Chrono, never used by the element.
-- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
+- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros. `EvaluateSectionForceTorque` is empty in Chrono (ChElementCableANCF.cpp:712): `section_force_torque` gives the elastic moment `M = E I κ / |r'|` and traction `E A ε |r'| - M κ` of the strain energy in the section axes, measured from the reference, and the compiled result with `compiled_quirks`.
 - The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
 
 ### Gravity and pressure loaders on tetrahedra
@@ -11613,9 +11718,10 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 - `ffrf::skew`, `ffrf::left_coefficients`, `ffrf::inverse_left` and `ffrfRotationMaps(source, theta)` port `ffrf_rotation` of ChFfrfRotation.h, the inverse SO(3) left Jacobian `I - [theta]/2 + a [theta]^2` with a series below 0.1 rad; `ffrf::measured_limit` gives the text of `ffrf_tolerances::MeasuredLimit`. [fea_ffrf_rotation.rs](tests/fea_ffrf_rotation.rs) and [fea_ffrf_rotation.mjs](tests/fea_ffrf_rotation.mjs) replay 42 compiled rotation vectors to 3.5e-16 relative and eight texts exactly. The functions accept any finite vector as C++ does; `Model::evaluate` keeps the rejection of a nodal rotation of pi or more that ChFfrfBody applies first.
 - `ffrf::surface::SurfaceBuilder` and `ffrfSurface(source, { positions, faces | tetrahedra })` port `ffrf_surface::SurfaceBuilder` of ChFfrfSurface.h: the faces of solid elements that belong to one element only, turned away from the element center, quadrilaterals split in two; `ffrf::scale_operator` and `ffrfScaleOperator` port `ffrf_tolerances::ScaleOperator`, and `ffrfMeasuredLimit` gives the text of `MeasuredLimit` through Wasm. [fea_ffrf_surface.rs](tests/fea_ffrf_surface.rs) and [fea_ffrf_surface.mjs](tests/fea_ffrf_surface.mjs) replay ten compiled builders with exact triangles and three scaled operators to one rounding.
 - `ffrf::reduction::Reduction::build_from_matrices` and `createFfrfReduction(source, { positions, mass, stiffness, boundary, numModes, gravityShapes, tetrahedra })` port `ChFfrfReduction::BuildFromMatrices`: the Craig-Bampton reduction of a displacement-only model to the constant operators of `ChFfrfReducedModel` (Mbar, Kbar, Gamma, M0, C, H) with the recovery basis Psi, the tetrahedron stress operators and the surface; `set_rayleigh_damping`, `set_modal_damping` and `ReductionResult::recover` port the damping setters and `ChFfrfReductionResult::Recover` for nodes and solids, and `ReducedModel::online` hands the model to `ffrf::Model`. The full operators are dense: up to 512 FE coordinates, 256 internal and 85 reduced coordinates. Above 64 internal coordinates the C++ uses its Lanczos solver; the port solves the same problem densely and keeps the compiled rules for completing a repeated cutoff group and for refusing a request near the end of the spectrum. A singular fixed-interface stiffness is refused by a relative pivot test, the documented outcome, where the compiled LDLT outcome depends on the sign of a roundoff pivot. [fea_ffrf_reduction.rs](tests/fea_ffrf_reduction.rs) and [fea_ffrf_reduction.mjs](tests/fea_ffrf_reduction.mjs) replay five compiled reductions to 1.3e-13 relative (repeated pairs through basis-invariant quantities) and 23 compiled rejection texts exactly.
+- `ffrf::reduction::Reduction::build` and `build_with_rotations` with `ffrf::reduction::SourceMesh`, and `createFfrfReductionFromMesh(source, { nodes, elements, boundary, numModes, gravityShapes, boundaryRotations })`, port `ChFfrfReduction::Build` and `BuildWithRotations`: a mesh at rest of corotational tetrahedra (4 or 10 nodes), hexahedra (8 or 20 nodes), Euler beams, and other elements with three coordinates per node given by their matrices. The checks of the source model run in the order of the C++ with its messages. The loads, contact surfaces and constraint rows that the C++ finds in the system of the mesh are lists of nodes here. Quadratic tetrahedra use the exact Gauss rule unless `compiled_quirks` (`compiledQuirks`) asks for the compiled one. A mesh has at most 4096 elements within the limits of `build_from_matrices`. `beam::euler::Motion::member_operators` gives the stiffness and mass of one Euler beam in world axes. [fea_ffrf_mesh.rs](tests/fea_ffrf_mesh.rs) and [fea_ffrf_mesh.mjs](tests/fea_ffrf_mesh.mjs) replay nine compiled reductions, 1.5e-15 relative for the assembled operators and 5.3e-12 for the reduced ones, and 25 compiled outcomes.
 - `ffrf::nastran::NastranLoader::load` and `loadFfrfNastran(source, { bdf, op4, f06 })` port `ChFfrfNastranLoader::Load` and `ChFfrfNastranModel::GetNodeIndex`: the bulk data deck, the binary OUTPUT4 file with KGG and MGG and the F06 degree-of-freedom table, passed as bytes with the names the messages quote. Files are limited to 8 MiB of text and 32 MiB of OUTPUT4. [fea_ffrf_nastran.rs](tests/fea_ffrf_nastran.rs) and [fea_ffrf_nastran.mjs](tests/fea_ffrf_nastran.mjs) replay the compiled model exactly, the texts of 27 compiled rejections of malformed files, and a deck at the size limit and one byte above.
 - `ffrf::reduction::ReductionResult::read_file`, `write_file`, `write_vtk` and `BeamRecovery::recover` with `readFfrfComponent(source, { name, text })` port the component file (ChFfrfComponentFile.cpp), WriteVTK and the beam recovery of ChFfrfReduction.h: the versioned JSON document with every refusal and message of the C++, written in RapidJSON's layout with its Grisu2 number forms (`ffrf::dtoa::rapidjson_dtoa`), so a compiled document is reproduced byte for byte; documents and VTK files are text in and out, with no file system in WebAssembly, and a document is limited to 4 MiB. The end loads of an Euler beam are `K_e u` in the current section axes of each end with the inverse left Jacobian on the moment, and `RecoveredBeam::section` and `section_rotation` interpolate them along the element; the beam colors of the flexible-body renderer use the same recovery.
-- `ffrf::body::Body` and `createFfrfBody(source, { name, text, gravity })` port `ChFfrfBody`: the floating-frame body of a reduced model with its boundary nodes in absolute coordinates, `Initialize` from the modal tail or the complete elastic vector (the boundary part completed on the mean axes), `SetState`, `Evaluate` with its cache, counters and the modified Newton tangent, and the state vector of the C++ in an `Integrable` that the implicit timesteppers advance (`step(dt)` is one EULER_IMPLICIT_LINEARIZED step with the dense saddle-point solve of the body in place of the system's direct solver). `state_get_increment` and `stateGetIncrement(xNew, x)` port `IntStateGetIncrement`, the inverse of the timestepper increment. `ffrf::body::HistoryWriter` and `historyWriter()` port `ChFfrfHistoryWriter`, returning the CSV text; the WebAssembly history stops at 16 MiB of text (`MAX_HISTORY_BYTES`). The Nastran loader stores at most 2^19 nonzero OUTPUT4 entries (`MAX_OP4_ENTRIES`). The contact node cloud of the boundary nodes, its collision models and checkpoints are not ported yet.
+- `ffrf::body::Body` and `createFfrfBody(source, { name, text, gravity })` port `ChFfrfBody`: the floating-frame body of a reduced model with its boundary nodes in absolute coordinates, `Initialize` from the modal tail or the complete elastic vector (the boundary part completed on the mean axes), `SetState`, `Evaluate` with its cache, counters and the modified Newton tangent, and the state vector of the C++ in an `Integrable` that the implicit timesteppers advance (`step(dt)` is one EULER_IMPLICIT_LINEARIZED step with the dense saddle-point solve of the body in place of the system's direct solver). `state_get_increment` and `stateGetIncrement(xNew, x)` port `IntStateGetIncrement`, the inverse of the timestepper increment. `ffrf::body::HistoryWriter` and `historyWriter()` port `ChFfrfHistoryWriter`, returning the CSV text; the WebAssembly history stops at 16 MiB of text (`MAX_HISTORY_BYTES`). The Nastran loader stores at most 2^19 nonzero OUTPUT4 entries (`MAX_OP4_ENTRIES`). `reset_evaluation_statistics(true)` with `set_evaluation_clock` times the parts of an evaluation with the clock of the caller; in JavaScript `resetEvaluationStatistics({ timeEvaluation: true })` times `evaluate()` with `now()`, and the evaluations inside `step()` are counted and not timed. `set_boundary_load` and `setBoundaryLoad(index, { force, torque })` put a load on a boundary node; `load_residual_f_applied` and `loadResidualFApplied(c)` return these loads alone. The contact node cloud of the boundary nodes, its collision models and checkpoints are not ported yet.
 - `driveline::differential_power` and `train.differentialPower(differential, clutch)` report `input`, `outputs` and `lockLoss` in watts for a symmetric planetary link and its locking clutch. Read the powers immediately after stepping. Positive loss means dissipation.
 - `thermal::ThermalMesh` and `createThermalMesh` support changing temperature constraints. Mark a node with `set_fixed` or `setFixed`. Prescribe endpoint values with `step_prescribed`, `step_direct_prescribed` or `stepPrescribed(dt, new Map([[id, temperature]]), {direct: true})`. Omitted fixed nodes hold their temperatures. Released nodes retain their temperatures and applied power. The report includes rates, reservoir reactions in watts and thermal energy in joules.
 - `System::fiala_kinematics(id)` and `world.fialaKinematics(id)` report the mounted Fiala tire’s contact flag, nominal longitudinal slip, slip angle, camber and the internal slip and angle used by its force law. Read the values before stepping to compare with the loads for that step. Clear wheels report zeros. Angles use radians.

@@ -15,7 +15,7 @@ use crate::{
     math::{Quat, Vec3},
     shell_reissner::{
         Elasticity, Element, Error, InternalData, Layer, Material, Mesh, Node, Plasticity,
-        StressCap, RETURN_ITERATIONS, RETURN_TOLERANCE,
+        StressCap, EAS_DOFS, RETURN_ITERATIONS, RETURN_TOLERANCE,
     },
 };
 use std::cell::RefCell;
@@ -318,6 +318,80 @@ pub extern "C" fn reissner_shape(x: f64, y: f64) -> usize {
         out.extend(d.iter().map(|v| v[1]));
         out.extend([normal.x, normal.y, normal.z]);
         publish(out)
+    })
+}
+
+/// Input: the four node states. Output: the average rotation (4), the Gauss points (12), the node points (12) and the
+/// number of enhanced strain parameters. The stored state stays.
+#[no_mangle]
+pub extern "C" fn reissner_points() -> usize {
+    let values = input();
+    let mut data = values.as_slice();
+    let Some(state) = nodes(&mut data).filter(|_| data.is_empty()) else {
+        return 0;
+    };
+    ELEMENT.with_borrow(|slot| {
+        let Some(c) = slot.as_ref() else { return 0 };
+        let e = &c.element;
+        let (Ok(q), Ok(gauss), Ok(corners)) = (
+            e.average_rotation(&state),
+            e.gauss_points(&state),
+            e.node_points(&state),
+        ) else {
+            return 0;
+        };
+        let mut out = vec![q.w, q.x, q.y, q.z];
+        out.extend(gauss.iter().chain(&corners).flat_map(|p| [p.x, p.y, p.z]));
+        out.push(EAS_DOFS as f64);
+        publish(out)
+    })
+}
+
+/// Input: the four node states, then nothing or, for the compiled results, the velocity that the output argument of
+/// `EvaluateSectionVelNorm` holds. Output: point (3), rotation (4), displacement (3), rotation vector (3), velocity (3).
+#[no_mangle]
+pub extern "C" fn reissner_section(u: f64, v: f64) -> usize {
+    let values = input();
+    let mut data = values.as_slice();
+    let Some(state) = nodes(&mut data) else {
+        return 0;
+    };
+    let quirks = match *data {
+        [] => None,
+        [x, y, z] => Some(Vec3::new(x, y, z)),
+        _ => return 0,
+    };
+    ELEMENT.with_borrow(|slot| {
+        let Some(Ok(s)) = slot
+            .as_ref()
+            .map(|c| c.element.section(&state, u, v, quirks))
+        else {
+            return 0;
+        };
+        let q = s.rotation;
+        let mut out = vec![s.point.x, s.point.y, s.point.z, q.w, q.x, q.y, q.z];
+        for p in [s.displacement, s.rotation_vector, s.velocity] {
+            out.extend([p.x, p.y, p.z]);
+        }
+        publish(out)
+    })
+}
+
+/// Input: the four node states, which become the state of zero strain (`SetAsNeutral`). Returns zero or an error number.
+#[no_mangle]
+pub extern "C" fn reissner_neutral(compiled_quirks: bool) -> i32 {
+    let values = input();
+    let mut data = values.as_slice();
+    let Some(state) = nodes(&mut data).filter(|_| data.is_empty()) else {
+        return code(Error::InvalidGeometry);
+    };
+    ELEMENT.with_borrow_mut(|slot| {
+        let Some(c) = slot.as_mut() else {
+            return code(Error::InvalidInput);
+        };
+        c.element
+            .set_as_neutral(&state, compiled_quirks)
+            .map_or_else(code, |()| 0)
     })
 }
 

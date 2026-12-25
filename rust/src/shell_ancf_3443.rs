@@ -237,6 +237,7 @@ pub fn new(
         (mass, gravity),
         density / thickness,
     )
+    .map(|e| e.with_dimensions([len_x, len_y, thickness]))
 }
 
 #[cfg(test)]

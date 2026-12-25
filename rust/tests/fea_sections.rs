@@ -637,7 +637,7 @@ mod tapered {
         // The C++ default object keeps GAyy = GAzz = 0 beside its unit Klaw,
         // and ComputeAverageFPM reads those scalars for the diagonal. The
         // port keeps one law: the diagonal of Klaw, as SetStiffnessMatrixFPM
-        // documents. Every other entry matches.
+        // documents. Every other entry matches; the compiled average takes the zeros.
         let average = element.average_stiffness().unwrap();
         for (n, (x, c)) in average
             .0
@@ -652,6 +652,18 @@ mod tapered {
                 assert_eq!(x, c, "average {n}");
             }
         }
+        let compiled = element.compiled_average_stiffness([true; 2]).unwrap();
+        assert_eq!(compiled.0.as_flattened(), &table[1][1..]);
+        // Ends with a law of their own have no zeros; one default end keeps a fifth of the other shear stiffness.
+        assert_eq!(
+            element.compiled_average_stiffness([false; 2]),
+            Some(average)
+        );
+        let mixed = element.compiled_average_stiffness([true, false]).unwrap();
+        assert_eq!(
+            [mixed.0[1][1], mixed.0[2][2], mixed.0[0][0]],
+            [0.2, 0.2, 1.]
+        );
         let station = element.station(0.3, [0.; 12]).unwrap();
         let laws = [
             station.stiffness.0.as_flattened(),

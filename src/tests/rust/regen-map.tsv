@@ -315,6 +315,7 @@ euler-beam-rayleigh.csv	euler-beam		euler-beam-rayleigh.csv
 euler-beam-sections.csv	euler-beam		euler-beam-sections.csv
 euler-beam-tangent.csv	euler-beam		euler-beam-tangent.csv
 euler-beam.csv	euler-beam		euler-beam.csv
+euler-section.csv	euler-section		euler-section.csv
 euler-frame.csv	euler-frame		euler-frame.csv
 euler-hinge.csv	euler-frame		euler-hinge.csv
 euler-pivot.csv	euler-frame		euler-pivot.csv
@@ -404,6 +405,10 @@ fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
 fea-contactables.csv	fea-contactables		cpp.csv
 fea-contact-surfaces.csv	fea-contact-surfaces		cpp.csv
+fea-boundary-faces.csv	fea-boundary-faces		cpp.csv
+fea-extruder.csv	fea-extruder		cpp.csv
+fea-mesh-files.csv	fea-mesh-files		cpp.csv
+fea-mesh-files.txt	fea-mesh-files		cpp.txt
 fea-node-links.csv	fea-node-links		cpp.csv
 fea-beam-iga-frame.csv	fea-beam-iga-frame		cpp.csv
 fea-tetra-faces.csv	fea-tetra-faces		cpp.csv
@@ -434,8 +439,16 @@ fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
 fea-lu.csv	fea-lu		fea-lu.csv
 fea-nodes.csv	fea-nodes		cpp.csv
 fea-node-rot.csv	fea-node-rot		cpp.csv
+fea-element-nodes.csv	fea-element-nodes		cpp.csv
+fea-ancf-queries.csv	fea-ancf-queries		cpp.csv
+fea-beam-queries.csv	fea-beam-queries		cpp.csv
+fea-element-queries.csv	fea-element-queries		cpp.csv
 fea-kirchhoff.csv	fea-kirchhoff		cpp.csv
 fea-shell-bst.csv	fea-shell-bst		cpp.csv
+fea-continuum-0.json	fea-continuum		fea-continuum-0.json
+fea-continuum-1.json	fea-continuum		fea-continuum-1.json
+fea-continuum-2.json	fea-continuum		fea-continuum-2.json
+fea-continuum-3.json	fea-continuum		fea-continuum-3.json
 fea-continuum.csv	fea-continuum		cpp.csv
 fea-ffrf-body-history.txt	fea-ffrf-body		fea-ffrf-body-history.txt
 fea-ffrf-body-rot.json	fea-ffrf-body		fea-ffrf-body-rot.json
@@ -451,6 +464,8 @@ fea-ffrf-nastran.csv	fea-ffrf-nastran		fea-ffrf-nastran.csv
 fea-ffrf-nastran.f06	fea-ffrf-nastran		fea-ffrf-nastran.f06
 fea-ffrf-nastran.op4	fea-ffrf-nastran		fea-ffrf-nastran.op4
 fea-ffrf-nastran.txt	fea-ffrf-nastran		fea-ffrf-nastran.txt
+fea-ffrf-mesh.csv	fea-ffrf-mesh		fea-ffrf-mesh.csv
+fea-ffrf-mesh.txt	fea-ffrf-mesh		fea-ffrf-mesh.txt
 fea-ffrf-reduction.csv	fea-ffrf-reduction		fea-ffrf-reduction.csv
 fea-ffrf-reduction.txt	fea-ffrf-reduction		fea-ffrf-reduction.txt
 fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv

@@ -29,6 +29,8 @@ pub(crate) mod linalg;
 mod material;
 mod mesh;
 mod plasticity;
+mod section;
+pub use section::Section;
 
 pub use material::{Elasticity, Material, Matrix12, Strain12};
 pub use mesh::Mesh;
@@ -322,9 +324,14 @@ pub struct Matrices {
     pub mass: Matrix24,
 }
 
+/// The internal parameters of the enhanced assumed strain that the class counts (`iGetNumDof`). Chrono allocates them
+/// but its forces do not use them (ChElementShellReissner4.cpp:696), nor do those of [`Element`].
+pub const EAS_DOFS: usize = 7;
+
 /// A layered shell element.
 #[derive(Clone, Debug)]
 pub struct Element {
+    reference: [Node; 4],
     layers: Vec<Layer>,
     z: Vec<f64>,
     thickness: f64,
@@ -451,6 +458,7 @@ impl Element {
         let len_x = (0.5 * (xa[0] + xa[3]) - 0.5 * (xa[1] + xa[2])).norm();
         let len_y = (0.5 * (xa[0] + xa[1]) - 0.5 * (xa[3] + xa[2])).norm();
         let element = Self {
+            reference: *reference,
             layers,
             z,
             thickness,

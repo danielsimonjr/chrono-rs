@@ -1,5 +1,5 @@
 //! Inertial wrench and analytic tangents following ChBeamSectionEuler.cpp.
-use super::{Error, Reaction, SectionMass};
+use super::{cosserat::Inertia, Error, Reaction, SectionMass};
 use crate::{kinematics::MovingFrame, math::Vec3};
 
 /// Per-unit-length section response in local material axes. Matrix rows
@@ -15,6 +15,26 @@ pub struct SectionInertia {
     pub quadratic: Reaction,
     /// Mass times acceleration plus the quadratic terms.
     pub total: Reaction,
+}
+
+/// Control assembly of gyroscopic damping and inertial stiffness: `compute_inertia_damping_matrix`,
+/// `compute_inertia_stiffness_matrix` and `compute_Ri_Ki_by_num_diff` of the C++ sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InertiaOptions {
+    pub damping: bool,
+    pub stiffness: bool,
+    /// Use Chrono's forward differences of size 1e-8 instead of analytic tangents.
+    pub numerical: bool,
+}
+
+impl Default for InertiaOptions {
+    fn default() -> Self {
+        Self {
+            damping: true,
+            stiffness: true,
+            numerical: false,
+        }
+    }
 }
 
 /// Prescribed rigid motion of one straight, lumped-mass beam element.
@@ -38,6 +58,53 @@ fn apply(m: &[[f64; 6]; 6], x: Vec3, w: Vec3) -> Reaction {
 }
 
 impl SectionMass {
+    /// The factor of `SetArtificialJyyJzzFactor` that C++ starts with, in m².
+    pub const ARTIFICIAL_INERTIA: f64 = 1. / 500.;
+
+    /// `GetInertiaJxxPerUnitLength`: the polar moment about the nodal line in kg m.
+    pub fn polar_inertia_about_line(&self) -> f64 {
+        let [y, z] = self.mass_center;
+        self.polar_inertia_per_length + self.mass_per_length * (y * y + z * z)
+    }
+
+    /// `SetInertiaJxxPerUnitLength`: the polar moment about the nodal line in kg m, with the mass and its center kept.
+    /// Refused, unchanged, unless the moment about the mass center is positive, and for a Rayleigh section, whose polar
+    /// moment is the sum of the two others.
+    pub fn set_polar_inertia_about_line(&mut self, jxx: f64) -> Option<()> {
+        let [y, z] = self.mass_center;
+        let next = Self {
+            polar_inertia_per_length: jxx - self.mass_per_length * (y * y + z * z),
+            ..*self
+        };
+        next.sectional_mass([Vec3::X, Vec3::Y, Vec3::Z], 1.).ok()?;
+        self.transverse_inertia_per_length
+            .is_none()
+            .then(|| *self = next)
+    }
+
+    /// `ChBeamSectionRayleighAdvancedGeneric::SetMainInertiasInMassReference`: the principal moments `[Jyy, Jzz]` in kg m
+    /// at the mass center and the angle of their axes about X in rad, with the mass, its center and the artificial
+    /// inertia kept. The polar moment becomes their sum. Refused, unchanged, for moments that are not positive.
+    pub fn set_main_inertias(&mut self, [yy, zz, angle]: [f64; 3]) -> Option<()> {
+        let of = Inertia::from_principal(self.mass_per_length, self.mass_center, [yy, zz, angle])?;
+        *self = Self {
+            artificial_inertia: self.artificial_inertia,
+            quadratic_terms: true,
+            ..of.section_mass()
+        };
+        Some(())
+    }
+
+    /// `ChBeamSectionRayleighAdvancedGeneric::GetMainInertiasInMassReference`: the principal moments in rising order and
+    /// their angle. `None` for an Euler section.
+    pub fn main_inertias(&self) -> Option<[f64; 3]> {
+        let [y, z] = self.mass_center;
+        let mu = self.mass_per_length;
+        let [yy, zz, yz] = self.transverse_inertia_per_length?;
+        let line = [yy + mu * z * z, zz + mu * y * y, yz + mu * z * y];
+        Some(Inertia::from_reference(mu, [y, z], line)?.principal())
+    }
+
     /// Evaluate the nonlinear inertia of a section, with all quantities in
     /// local material axes. Supply angular speed, angular acceleration and
     /// linear acceleration of the reference line. Rayleigh sections require
@@ -69,13 +136,17 @@ impl SectionMass {
         let centrifugal = w.cross(w.cross(c));
         let angular_momentum = |d| apply(&mass, Vec3::ZERO, d).torque;
         let jw = angular_momentum(w);
-        let quadratic = Reaction {
-            force: mu * centrifugal,
-            torque: w.cross(if self.transverse_inertia_per_length.is_some() {
-                jw
-            } else {
-                Vec3::X * jw.x
-            }),
+        let quadratic = if self.quadratic_terms {
+            Reaction {
+                force: mu * centrifugal,
+                torque: w.cross(if self.transverse_inertia_per_length.is_some() {
+                    jw
+                } else {
+                    Vec3::X * (mass[3][3] * w.x)
+                }),
+            }
+        } else {
+            Reaction::default()
         };
         let mut total = apply(&mass, acceleration, alpha);
         total.force += quadratic.force;
@@ -111,6 +182,60 @@ impl SectionMass {
             quadratic,
             total,
         })
+    }
+
+    /// [`Self::inertia`] with the switches of the section: a matrix that is off is zero, and `numerical` replaces the closed
+    /// forms by the forward differences of `ChBeamSectionEuler`, which follow the quadratic terms that the section has.
+    pub fn inertia_with(
+        self,
+        w: Vec3,
+        alpha: Vec3,
+        acceleration: Vec3,
+        options: InertiaOptions,
+    ) -> Result<SectionInertia, Error> {
+        let a = acceleration;
+        let mut r = self.inertia(w, alpha, a)?;
+        if !options.damping {
+            r.damping = [[0.; 6]; 6];
+        }
+        if !options.stiffness {
+            r.stiffness = [[0.; 6]; 6];
+        }
+        if options.numerical {
+            let h = 1e-8;
+            let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+            for (j, axis) in axes.into_iter().enumerate() {
+                let d = axis * h;
+                if options.damping {
+                    let q = self.inertia(w + d, Vec3::ZERO, Vec3::ZERO)?.quadratic;
+                    for (i, v) in axes.into_iter().enumerate() {
+                        r.damping[i][j + 3] = v.dot(q.force - r.quadratic.force) / h;
+                        r.damping[i + 3][j + 3] = v.dot(q.torque - r.quadratic.torque) / h;
+                    }
+                }
+                if options.stiffness {
+                    // Mixed bases: hold local angular rates fixed, rotate
+                    // the linear acceleration back and total force forward.
+                    let p = self.inertia(w, alpha, a - d.cross(a))?.total;
+                    let rotated = r.total.force + d.cross(r.total.force);
+                    for (i, v) in axes.into_iter().enumerate() {
+                        r.stiffness[i][j + 3] =
+                            v.dot(p.force - r.total.force) / h + v.dot(rotated - r.total.force) / h;
+                        r.stiffness[i + 3][j + 3] = v.dot(p.torque - r.total.torque) / h;
+                    }
+                }
+            }
+            if !r
+                .damping
+                .iter()
+                .chain(&r.stiffness)
+                .flatten()
+                .all(|x| x.is_finite())
+            {
+                return Err(Error::InvalidMassData);
+            }
+        }
+        Ok(r)
     }
 
     /// Required wrench for an undeformed element moving rigidly with its
