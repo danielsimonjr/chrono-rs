@@ -125,6 +125,19 @@ impl System {
         colliding
     }
 
+    /// The nodes that contact others in this step: those on the boundary,
+    /// except a node of no matter, to which nothing gives a collision model,
+    /// and one that was removed as compiled without a model.
+    pub(super) fn exposed(&self) -> Vec<bool> {
+        let member = self.initial_colliding();
+        let nodes = self.nodes.iter().zip(member);
+        let mut exposed: Vec<bool> = nodes.map(|(node, m)| m && node.boundary).collect();
+        for leak in &self.leaks {
+            exposed[leak.node] &= self.colliding[leak.node];
+        }
+        exposed
+    }
+
     /// The ChNodePeri members of node `i`, `None` for an unknown node. The
     /// collision radius is that of [System::set_surfaces], of
     /// [System::set_contact] or of [System::new_composite_with_radii], in

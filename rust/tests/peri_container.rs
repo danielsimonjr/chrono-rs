@@ -1,10 +1,12 @@
 //! Counts of ChPeridynamics, ChMatterPeri::RemoveNode and the horizon of a
 //! pair, from src/tests/rust/peri-container.sh.
 use chrono_rs::{
-    math::Vec3,
+    math::{Quat, Vec3},
     peridynamics::{
-        Error, HorizonRule, LinearElastic, Liquid, Material, Matter, Node, Part, Springs, System,
+        Contact, Error, HorizonRule, LinearElastic, Liquid, Material, Matter, Node, Obstacle, Part,
+        Springs, System,
     },
+    physics::{contact_material::ContactMaterialNsc, Nsc},
 };
 
 const CSV: &str = include_str!("peri-container.csv");
@@ -299,6 +301,162 @@ fn a_removal_keeps_the_fresh_fractures_of_the_other_nodes() {
         last.step(DT, &[]).unwrap();
         assert_eq!(first.nodes(), last.nodes());
     }
+}
+
+/// Only a matter gives its nodes a collision model
+/// (ChMatterPeri::ComputeCollisionStateChanges), with one contact surface
+/// for the system or one per part.
+#[test]
+fn a_node_of_no_matter_never_collides() {
+    let node = |x: f64| Node {
+        position: Vec3::new(x, 0., 0.),
+        velocity: Vec3::new(0., 0., -1.),
+        volume: 1.,
+        fixed: false,
+        boundary: true,
+    };
+    let floor = Obstacle::Box {
+        position: Vec3::new(0., 0., -0.55),
+        lengths: Vec3::new(20., 20., 1.),
+        rotation: Quat::IDENTITY,
+    };
+    let contact = Contact {
+        radius: 0.1,
+        material: Nsc::default(),
+    };
+    let build = |members: Vec<usize>, surfaces: bool| {
+        // Nodes 0 and 1 overlap, 1 and 2 do not.
+        let nodes = vec![node(0.), node(0.15), node(5.)];
+        let part = Part {
+            matter: Matter::Springs(Springs::default()),
+            nodes: members,
+            horizon: None,
+        };
+        let mut model =
+            System::new_composite(nodes, vec![1.; 3], vec![part], 0.1, Vec3::ZERO).unwrap();
+        model.set_contact(contact, &[]).unwrap();
+        if surfaces {
+            let surface = ContactMaterialNsc::default();
+            model.set_surfaces(vec![surface], vec![0.1; 3]).unwrap();
+        }
+        model.set_obstacles(vec![floor]).unwrap();
+        model
+    };
+    let hits = |model: &mut System| -> Vec<(usize, usize)> {
+        model.step(DT, &[]).unwrap();
+        model.impacts().iter().map(|i| (i.a, i.b)).collect()
+    };
+    for surfaces in [false, true] {
+        assert_eq!(hits(&mut build(vec![0, 1, 2], surfaces)).len(), 4);
+        // Without node 1 neither its pair nor its floor contact is left.
+        let mut without = build(vec![0, 2], surfaces);
+        let mut removed = build(vec![0, 1, 2], surfaces);
+        removed.remove_node(0, 1, false).unwrap();
+        for model in [&mut without, &mut removed] {
+            assert_eq!(hits(model), [(0, 3), (2, 3)]);
+            assert_eq!(model.nodes()[1].velocity, Vec3::new(0., 0., -1.));
+        }
+        // The compiled removal leaves the collision model of the node.
+        let mut kept = build(vec![0, 1, 2], surfaces);
+        hits(&mut kept);
+        kept.remove_node(0, 1, true).unwrap();
+        assert!(kept.attributes()[1].is_colliding);
+        kept.step(DT, &[]).unwrap();
+        assert!(kept.attributes()[1].is_colliding);
+        assert!(kept.nodes()[1].velocity.z >= 0.);
+    }
+
+    // A break that exposes the node in the last step before its removal
+    // comes too late for a model.
+    let mut nodes = vec![node(0.), node(0.5)];
+    for node in &mut nodes {
+        node.boundary = false;
+    }
+    nodes[1].velocity = Vec3::X * 100.;
+    let part = Part {
+        matter: Matter::Springs(Springs::breakable()),
+        nodes: vec![0, 1],
+        horizon: None,
+    };
+    let mut model = System::new_composite(nodes, vec![1.; 2], vec![part], 1., Vec3::ZERO).unwrap();
+    model.set_contact(contact, &[]).unwrap();
+    model.set_obstacles(vec![floor]).unwrap();
+    while model.step(DT, &[]).unwrap() == 0 {}
+    assert!(model.nodes()[1].boundary && !model.attributes()[1].is_colliding);
+    let mut held = model.clone();
+    model.remove_node(0, 1, true).unwrap();
+    assert_eq!(hits(&mut model), [(0, 2)]);
+    assert_eq!(hits(&mut held), [(0, 2), (1, 2)]);
+}
+
+/// The compiled removal of a boundary node leaves its collision model, which
+/// the default one takes away before the next search.
+#[test]
+fn a_removed_boundary_node_keeps_its_box_only_as_compiled() {
+    for (quirks, expected) in [(true, vec![(2, 4), (4, 15)]), (false, vec![])] {
+        let mut model = system(0);
+        model.step(DT, &[]).unwrap();
+        model.remove_node(0, 4, quirks).unwrap();
+        for _ in 0..2 {
+            assert_eq!(model.proximities().unwrap(), expected);
+            model.step(DT, &[]).unwrap();
+        }
+    }
+}
+
+/// The box of a node reaches its collision radius beyond half its horizon.
+#[test]
+fn a_large_collision_radius_widens_the_box() {
+    let mut nodes = cloud(false);
+    nodes.truncate(2);
+    let part = Part {
+        matter: matter(0),
+        nodes: vec![0, 1],
+        horizon: None,
+    };
+    for (radius, near) in [(0.51, 1), (0.49, 0)] {
+        let model = System::new_composite_with_radii(
+            nodes.clone(),
+            vec![1.; 2],
+            vec![part.clone()],
+            vec![0.9; 2],
+            vec![radius; 2],
+            Vec3::ZERO,
+            HorizonRule::Mean,
+        )
+        .unwrap();
+        assert_eq!(model.proximities().unwrap().len(), near);
+    }
+}
+
+/// The neighbor volume of 1e308 m3 that the compiled removal counts twice
+/// exceeds the f64 range, and a load that no f64 velocity holds stops a
+/// later step: both leave the system as it was.
+#[test]
+fn failures_beside_a_compiled_removal_change_nothing() {
+    let mut nodes = cloud(false);
+    nodes.truncate(2);
+    nodes[1].volume = 1e308;
+    let part = Part {
+        matter: matter(0),
+        nodes: vec![0, 1],
+        horizon: None,
+    };
+    let mut model = System::new_composite(nodes, vec![1.; 2], vec![part], 1.5, Vec3::ZERO).unwrap();
+    model.step(DT, &[]).unwrap();
+    let before = model.clone();
+    assert_eq!(model.remove_node(0, 0, true), Err(Error::NumericalFailure));
+    assert_eq!(model, before);
+
+    let mut model = system(0);
+    model.step(DT, &[]).unwrap();
+    model.remove_node(0, 7, true).unwrap();
+    let before = model.clone();
+    // The end positions are finite, the forces between them are not.
+    let mut loads = [Vec3::ZERO; 18];
+    loads[8] = Vec3::X * 1e200;
+    assert_eq!(model.step(DT, &loads), Err(Error::NumericalFailure));
+    assert_eq!(model, before);
 }
 
 #[test]
