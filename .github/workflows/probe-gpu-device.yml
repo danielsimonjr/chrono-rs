@@ -28,16 +28,12 @@ jobs:
           cargo test --locked --test device --no-run 2> build.log || { cat build.log; exit 1; }
           bin=$(grep -oE '\(([^)]*device-[0-9a-f]+)\)' build.log | tr -d '()' | tail -1)
           echo "BIN=$PWD/$bin" >> "$GITHUB_ENV"; echo "binary $bin"
-      - name: The stack of the thread that crashes, 3 crashes
+      - name: The new test alone 60 times, then the whole binary 400 times
         run: |
-          found=0
-          for i in $(seq 1 600); do
-            gdb -batch -ex run -ex 'bt 45' --args "$BIN" > gdb.txt 2>&1 || true
-            if grep -q 'SIGSEGV\|SIGABRT\|SIGBUS' gdb.txt; then
-              found=$((found+1)); echo "=== crash $found in gdb run $i"
-              grep -E 'received signal' gdb.txt | head -2
-              grep -E '^#' gdb.txt | sed -E 's/0x[0-9a-f]{16} in //' | cut -c1-260 | head -45
-              [ $found -ge 3 ] && break
-            fi
-          done
-          echo "gdb runs $i, crashes $found"
+          set +e
+          crash=0; fail=0
+          for i in $(seq 1 60); do "$BIN" --exact threads_open_devices_at_the_same_time > out.txt 2>&1; c=$?; if [ $c -ge 128 ]; then crash=$((crash+1)); elif [ $c -ne 0 ]; then fail=$((fail+1)); grep -E 'panicked' -A2 out.txt | head -3; fi; done
+          echo "NEW TEST ALONE: 60 runs, $crash crashes, $fail failures"
+          crash=0; fail=0
+          for i in $(seq 1 400); do "$BIN" > out.txt 2>&1; c=$?; if [ $c -ge 128 ]; then crash=$((crash+1)); elif [ $c -ne 0 ]; then fail=$((fail+1)); grep -E 'panicked' -A2 out.txt | head -3; fi; done
+          echo "WHOLE BINARY: 400 runs, $crash crashes, $fail failures"

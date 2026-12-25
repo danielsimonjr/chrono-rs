@@ -133,3 +133,26 @@ fn threads_share_a_device() {
         }
     });
 }
+
+// The Vulkan loader walks its list of devices without a lock while it loads the
+// functions of a new device. Two opens at the same time crashed the process.
+#[test]
+fn threads_open_devices_at_the_same_time() {
+    let Some(_) = common::gpu() else { return };
+    for _ in 0..12 {
+        let start = std::sync::Barrier::new(6);
+        let open = || {
+            start.wait();
+            let gpu = Gpu::new(Options::from_env().unwrap()).unwrap();
+            sum(&gpu, &[1., 2., 3.], 1.)
+        };
+        let sums = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..6).map(|_| scope.spawn(open)).collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert!(sums.iter().all(|sum| *sum == Ok(6.)));
+    }
+}
