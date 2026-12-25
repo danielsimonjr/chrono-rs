@@ -316,6 +316,40 @@ pub extern "C" fn rays_pose(
     RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(place).is_some().into())
 }
 
+/// `UpdateDeformableMeshes`: replace the vertices of the mesh of a body, and
+/// of the bodies that share it, by the ones in the shared input: their count,
+/// their coordinates in the local frame, and the vertex normals if they change
+/// too. Returns the number of changed objects, or 0 with the scene kept. A
+/// device needs a new [rays_setup].
+#[no_mangle]
+pub extern "C" fn rays_deform(body: usize) -> i32 {
+    let input = DATA.with_borrow(|data| {
+        let (&count, data) = data.split_first()?;
+        let (points, rest) = data.as_chunks::<3>();
+        // The scene refuses any other count than its own.
+        let count = (rest.is_empty() && count >= 0.).then_some(count as usize)?;
+        let (vertices, normals) = points.split_at_checked(count)?;
+        let list = |rows: &[[f64; 3]]| rows.iter().map(|v| vector(v)).collect();
+        Some((list(vertices), list(normals)))
+    });
+    let deform = |state: &mut State| {
+        let (vertices, normals) = input?;
+        let object = (state.scene.objects().iter()).position(|o| o.body == Some(body))?;
+        let count = state.scene.deform(object, vertices, normals)?;
+        state.setup = None;
+        state.request = None;
+        Some(count as i32)
+    };
+    RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(deform).unwrap_or(0))
+}
+
+/// The fog scattering per metre that leaves 1/256 of the light after
+/// `distance` metres, `SetFogScatteringFromDistance`. NaN for NaN.
+#[no_mangle]
+pub extern "C" fn rays_fog_scattering(distance: f64) -> f64 {
+    Lighting::fog_scattering_from_distance(distance).unwrap_or(f64::NAN)
+}
+
 // Leave the text of a refusal in checkpoint_buffer. Return its negative size.
 fn refuse(error: Error) -> i32 {
     let text = error.to_string().into_bytes();

@@ -18,6 +18,7 @@ pub mod ray;
 pub mod save;
 pub mod scan;
 pub mod utils;
+pub mod volume;
 pub mod window;
 
 use crate::math::{Frame, Vec3};

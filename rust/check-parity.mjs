@@ -441,7 +441,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid filter graph row");
             continue;
         }
-        if (name.startsWith("optix-")) {
+        if (name.startsWith("optix-") || name === "sensor-scene") {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid ray tracing record");

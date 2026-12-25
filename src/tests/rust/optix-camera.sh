@@ -2,6 +2,7 @@
 # Images of the colour camera shaders of chrono_sensor (camera_raygen.cu, phys_cam_raygen.cu and the programs that they
 # call), compiled for the host with optix-host. The buffers keep the full float precision instead of half floats.
 # OUT/optix-integrators.csv holds two scenes rendered with VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT.
+# OUT/optix-epsilon.csv holds the last scene with SetSceneEpsilon(2.5), in an additional row e,epsilon.
 # Rows after the scene rows of optix-host/scene.h (m has other columns here):
 #   m,Kd (3),Ks (3),Ke (3),power,opacity,roughness,metallic,specular workflow,BSDF,scale (2),Hapke w b c Bs0 hs phi theta,
 #     textures Kd Kn Ks metallic roughness opacity weight (index or -1)
@@ -226,6 +227,26 @@ int main(int, char** argv) {
         populate(s.world, motion, faces, materials, false);
         s.world.finish(0, motion ? .125f : 0);
     };
+    // Boxes and spheres only: every light with a shape or a cone, both integrators, fog.
+    auto simple = [&](float epsilon) {
+        row("w", {double(scene++)});
+        Studio s;
+        opaque(s, false);
+        five_lights(s);
+        s.rectangle({1.5f, .5f, 4}, {1.2f, 1, .8f}, 12, {1.5f, 0, 0}, {0, -1, .2f}, false);
+        s.disk({4, 1, 2.6f}, {.8f, 1.1f, .9f}, 15, {-1, 0, -.6f}, 1.1f, false);
+        populate(s.world, false, 1, 4, false, -1, false);
+        s.world.finish(0, 0);
+        if (epsilon != params.scene_epsilon) row("e", {params.scene_epsilon = epsilon});
+        s.background(BackgroundMode::GRADIENT, {.2f, .3f, .8f}, {.8f, .7f, .6f}, 0, {.1f, .15f, .2f}, {.7f, .7f, .8f}, .06f);
+        render(6, still, View(), legacy, true, true, 50);
+        render(6, still, View(), path, true, true, 51);
+    };
+    if (argv[2] && std::string(argv[2]) == "epsilon") {
+        simple(2.5f);
+        fclose(out);
+        return 0;
+    }
     if (argv[2]) {  // OUT/optix-integrators.csv: the integrators that camera_shader.cuh does not dispatch.
         const Integrator others[] = {Integrator::VOLUMETRIC, Integrator::TRANSIENT, Integrator::TIMEGATED, Integrator::MITRANSIENT};
         {
@@ -344,22 +365,11 @@ int main(int, char** argv) {
         render(6, still, View(), legacy, false, false, 40);
         render(6, still, View(), path, true, false, 41);
     }
-    {   // Boxes and spheres only: every light with a shape or a cone, both integrators, fog.
-        row("w", {double(scene++)});
-        Studio s;
-        opaque(s, false);
-        five_lights(s);
-        s.rectangle({1.5f, .5f, 4}, {1.2f, 1, .8f}, 12, {1.5f, 0, 0}, {0, -1, .2f}, false);
-        s.disk({4, 1, 2.6f}, {.8f, 1.1f, .9f}, 15, {-1, 0, -.6f}, 1.1f, false);
-        populate(s.world, false, 1, 4, false, -1, false);
-        s.world.finish(0, 0);
-        s.background(BackgroundMode::GRADIENT, {.2f, .3f, .8f}, {.8f, .7f, .6f}, 0, {.1f, .15f, .2f}, {.7f, .7f, .8f}, .06f);
-        render(6, still, View(), legacy, true, true, 50);
-        render(6, still, View(), path, true, true, 51);
-    }
+    simple(1e-3f);
     fclose(out);
 }
 CPP
 optix_build "$tmp/main.cpp" "$tmp/main" box.cu sphere.cu cylinder.cu material_shaders.cu miss.cu camera_raygen.cu phys_cam_raygen.cu
 "$tmp/main" "$out/optix-camera.csv"
 "$tmp/main" "$out/optix-integrators.csv" integrators
+"$tmp/main" "$out/optix-epsilon.csv" epsilon

@@ -1122,12 +1122,12 @@ function rayLight({ type, position = [0, 0, 0], color = [1, 1, 1], range = 0, co
 
 // A background is a color, { zenith, horizon } or { map }.
 function rayLighting({ lights = [], ambient = [0.2, 0.2, 0.2], background = [0, 0, 0], fogColor = [1, 1, 1],
-    fogScattering = 0, epsilon = 1e-3, cutoff = 0.01, maxDepth = 9 }) {
+    fogScattering = 0, fogDistance, epsilon = 1e-3, cutoff = 0.01, maxDepth = 9 }, fogOf) {
     check(Array.isArray(lights) && Number.isInteger(maxDepth) && maxDepth >= 2 && maxDepth <= 9);
     const { zenith = [0, 0, 0], horizon = [0, 0, 0], map } = Array.isArray(background) ? { zenith: background } : background;
     const kind = Array.isArray(background) ? 0 : map === undefined ? 1 : 2;
     const row = [kind, ...vector(zenith), ...vector(horizon), map === undefined ? -1 : index(map, 2 ** 24),
-        ...vector(ambient), ...vector(fogColor), fogScattering, epsilon, cutoff, maxDepth];
+        ...vector(ambient), ...vector(fogColor), fogDistance === undefined ? fogScattering : fogOf(fogDistance), epsilon, cutoff, maxDepth];
     check(row.every(Number.isFinite));
     return [row, ...lights.map(rayLight)];
 }
@@ -4870,6 +4870,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const tracer = backend === "webgpu"
                 ? await (await import("./ray-tracer.mjs")).rayTracer(host, device) : null;
             let queue = Promise.resolve();
+            // SetFogScatteringFromDistance: the scattering per metre that leaves 1/256 of the light after `distance`
+            // metres, between 1e-3 and 1e16. The cameras take the distance as `fogDistance` in place of `fogScattering`.
+            function fogScattering(distance) {
+                const value = wasm.rays_fog_scattering(distance);
+                check(typeof distance === "number" && Number.isFinite(value));
+                return value;
+            }
             // The arguments of rays_color without gamma, seed and gpu; sets the time axis.
             function colorArgs(options) {
                 const { factor = 1, integrator = "legacy", indirect = false, fog = false, seed = 0,
@@ -4888,7 +4895,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 const flags = Number(code === 1) + 2 * Number(indirect) + 4 * Number(fog) + 8 * Number(compiledQuirks) +
                     16 * Number(physical) + 32 * Math.max(code - 1, 0);
                 const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
-                return { args: [width, height, fov, ...lens, factor, flags], seed, lighting: rayLighting(options), count,
+                return { args: [width, height, fov, ...lens, factor, flags], seed, lighting: rayLighting(options, fogScattering), count,
                     cpu: code >= 2, axis: [start, binWidth, count], denoiser: denoise ? [passes, sigmaColor, sigmaAlbedo, sigmaNormal] : [0, 1, 1, 1] };
             }
             // The Wasm module holds one job at a time. `cpu` keeps a job off the GPU.
@@ -4918,6 +4925,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 advance({ exposure = false } = {}) {
                     check(typeof exposure === "boolean" && generation === counts.rayGeneration);
                     check(wasm.rays_advance(exposure));
+                },
+                fogScattering,
+                // UpdateDeformableMeshes: new `vertices` [[x, y, z]...] in the local frame, and new vertex `normals`, of
+                // the mesh of a body and of the bodies that share it, for the images after this call. The body of the
+                // world keeps its mesh. The counts cannot change. Resolves to the number of changed bodies.
+                deformMesh(body, { vertices, normals = [] }) {
+                    const work = queue.then(() => {
+                        check(generation === counts.rayGeneration && Array.isArray(vertices) && Array.isArray(normals));
+                        writeVectors(wasm, wasm.mesh_values, [vertices.length], vertices.flatMap(vector), normals.flatMap(vector));
+                        const changed = wasm.rays_deform(index(body, counts.bodies));
+                        check(changed);
+                        tracer?.refresh();
+                        return changed;
+                    });
+                    queue = work.catch(() => {});
+                    return work;
                 },
                 // The options and the frame of `scan`, with `from`.
                 lidar(options = {}) {
@@ -13781,12 +13804,19 @@ export async function createSensorManager(source) {
         if (r !== 1) throw new RangeError(`GetDeterministicSeed: ${r}`);
         return u64(geometryResult(wasm, 2));
     }
+    const volumeShape = d => ({ visible: d[0] === 1, mutable: d[1] === 1, doubleFaced: d[2] === 1, lengths: d.slice(3), archive: text() });
     function manager() {
         const h = wasm.manager_new();
         check(h >= 0);
         const setting = (what, value) => {
             check(Number.isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff);
             return wasm.manager_set(h, what, value) === 1;
+        };
+        const sprites = (what, bodies) => {
+            writeVectors(wasm, wasm.mesh_values, bodies);
+            const n = wasm.manager_sprites(h, what);
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
         };
         return {
             rngManagerId: () => wasm.manager_rng_id(h),
@@ -13887,6 +13917,18 @@ export async function createSensorManager(source) {
                 return { width: d[0], height: d[1], launched: d[2], timeStamp: d[3], returns: d[4], dual: d[5] === 1,
                     invalid: d[6], clusters, data: size ? readBytes(wasm, size) : new Uint8Array() };
             },
+            // The sprite list of ChOptixScene, body indices: AddSprite, SetSprites, GetSprite and GetSprites. As in C++,
+            // no engine draws it. At most 4096 bodies.
+            addSprite: body => { sprites(2, [body]); },
+            setSprites(bodies) {
+                check(Array.isArray(bodies));
+                sprites(1, bodies);
+            },
+            sprite(i) {
+                const list = sprites(0, []);
+                return list[index(i, list.length)];
+            },
+            sprites: () => sprites(0, []),
             // AttachFsiSphSystem: markers [[x, y, z]...], sprites [{ vertices, faces, scale, material }].
             attachFsiSphSystem({ markers, initialSpacing, spriteShapes = [], spritePositionJitter = [0.005, 0.005, 0],
                 renderParticleSpacing = 0 }) {
@@ -13903,6 +13945,13 @@ export async function createSensorManager(source) {
                 check(Array.isArray(markers));
                 writeVectors(wasm, wasm.mesh_values, markers.flatMap(vector));
                 return wasm.manager_fsi(h, handle, true) === 1;
+            },
+            // GetFSIParticles: the marker positions of an attached system, or null for an unknown handle.
+            fsiSphMarkers(handle) {
+                const n = wasm.manager_fsi_markers(h, handle);
+                if (n < 0) return null;
+                const d = n ? geometryResult(wasm, 3 * n) : [];
+                return Array.from({ length: n }, (_, i) => Array.from(d.subarray(3 * i, 3 * i + 3)));
             },
             detachFsiSphSystem: handle => wasm.manager_fsi(h, handle, false) === 1,
             clearFsiSphSystems: () => wasm.manager_fsi(h, -1, false) === 1,
@@ -13997,6 +14046,19 @@ export async function createSensorManager(source) {
         },
         fsiRenderCount: (markers, sourceSpacing, renderSpacing, { compiledQuirks = false } = {}) =>
             wasm.fsi_render_count(markers, sourceSpacing, renderSpacing, compiledQuirks),
+        // ChNVDBVolume: the mass, the diagonal of the inertia and the ChNVDBShape of the bounding box of a volume.
+        volume({ size, density, visualize = true }) {
+            const n = wasm.sensor_volume(...vector(size), density, bit(visualize));
+            check(n > 0);
+            const d = Array.from(geometryResult(wasm, n));
+            return { mass: d[0], inertia: d.slice(1, 4), shape: n > 4 ? volumeShape(d.slice(4)) : null };
+        },
+        // ArchiveIn of ChNVDBShape. `archive` of the result is its ArchiveOut.
+        volumeShape(archive) {
+            writeText(wasm, archive);
+            check(wasm.sensor_volume_shape() === 6);
+            return volumeShape(Array.from(geometryResult(wasm, 6)));
+        },
         // The ChFilter...AccessName constant of ChSensor.h of a buffer kind; Half4 has none.
         accessName(buffer) {
             check(buffers.includes(buffer) && buffer !== "Half4");

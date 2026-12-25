@@ -98,6 +98,7 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
+optix-epsilon.csv	optix-camera		optix-epsilon.csv (LD_LIBRARY_PATH=BUILD/lib)
 optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
 particle-factory.csv	particle-factory		cpp.csv
 phys-camera.csv	phys-camera		phys-camera.csv
@@ -819,8 +820,10 @@ sensor-kdtree.csv	sensor-kdtree		cpp.csv
 sensor-manager.csv	sensor-manager		cpp.csv
 sensor-names.csv	sensor-graph		names.csv
 sensor-settings.csv	sensor-graph		settings.csv
+sensor-nvdb-shape.txt	sensor-scene		nvdb-shape.txt
 sensor-save-paths.csv	sensor-save		paths.csv
 sensor-save.csv	sensor-save		cpp.csv
+sensor-scene.csv	sensor-scene		scene.csv
 sensor-window.csv	sensor-graph		window.csv
 sequence-edit.csv	sequence-edit		cpp.csv
 sequence-fillet.csv	sequence-edit		fillet.csv

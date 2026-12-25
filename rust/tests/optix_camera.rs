@@ -3,7 +3,7 @@
 mod studio;
 #[path = "common/rays.rs"]
 mod table;
-use chrono_rs::rays::ColorPixel;
+use chrono_rs::rays::{ColorPixel, Lighting};
 use studio::{camera, studios, studios_of, Studio};
 use table::turned;
 
@@ -47,6 +47,29 @@ fn undispatched_integrators_match_the_shaders() {
         .filter(|(a, b)| b.distance > 0. && a.color.norm() > 0.)
         .count();
     assert!(dark > 100 && shown == dark, "{dark} {shown}");
+}
+
+// SetSceneEpsilon(2.5): rays skip surfaces nearer than 2.5 m, so shadows and
+// reflections of near surfaces are missing.
+#[test]
+fn the_scene_epsilon_matches_the_shaders() {
+    let worlds = studios_of(include_str!("optix-epsilon.csv"));
+    assert_eq!(worlds[0].world.runs.len(), 2);
+    assert_eq!(replay(&worlds), 0);
+    let Studio { world, lighting } = &worlds[0];
+    assert_eq!(lighting.epsilon, 2.5);
+    let usual = Lighting {
+        epsilon: Lighting::default().epsilon,
+        ..lighting.clone()
+    };
+    for run in &world.runs {
+        let camera = camera(run, 1);
+        let image =
+            |light| camera.render(&world.scene, &run.shot, light, run.parameters[10] as u32);
+        let (far, near) = (image(lighting).unwrap(), image(&usual).unwrap());
+        let changed = far.iter().zip(&near).filter(|(a, b)| a != b).count();
+        assert!(changed > 10, "{changed} pixels");
+    }
 }
 
 // The largest error of each run, in units of the limit, and the rays that miss it.

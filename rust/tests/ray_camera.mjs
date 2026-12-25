@@ -39,28 +39,45 @@ const [b] = rows("b");
 const lighting = { lights, background: { zenith: triple(b, 1), horizon: triple(b, 4) }, ambient: triple(b, 8),
     fogColor: triple(b, 11), fogScattering: b[14] };
 const sensors = await world.raySensors({ materials });
-let run, frame, pixels = 0, differ = 0;
-for (const [tag, ...cells] of table) {
-    const v = cells.map(Number);
-    if (tag === "s") {
-        const [fov, , , , , factor, gamma, integrator, indirect, fog, seed] = v.slice(19);
-        run = { i: 0 };
-        frame = await sensors.colorCamera({ ...lighting, width: v[1], height: v[2], fov, factor, gamma, seed,
-            integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1, compiledQuirks: v[0] === 7,
-            physical: v[0] === 7,
-            position: triple(v, 3), rotation: v.slice(6, 10) });
-    } else if (tag === "r") {
-        const at = [run.i % frame.width, Math.floor(run.i++ / frame.width)];
-        const actual = [...frame.color(...at), ...frame.albedo(...at), ...frame.normal(...at)];
-        const expected = [...triple(v, 0), ...v.slice(4)];
-        pixels++;
-        // The bound of optix_camera.rs without the turned images. A ray at an edge can
-        // hit another surface in f32.
-        differ += !actual.every((x, k) => Math.abs(x - expected[k]) <= 2e-4 * Math.max(Math.abs(expected[k]), 1));
+// The images of a table: compared pixels and the ones that differ.
+async function replay(rowsOf, light) {
+    let run, frame, pixels = 0, differ = 0;
+    for (const [tag, ...cells] of rowsOf) {
+        const v = cells.map(Number);
+        if (tag === "s") {
+            const [fov, , , , , factor, gamma, integrator, indirect, fog, seed] = v.slice(19);
+            run = { i: 0 };
+            frame = await sensors.colorCamera({ ...light, width: v[1], height: v[2], fov, factor, gamma, seed,
+                integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1, compiledQuirks: v[0] === 7,
+                physical: v[0] === 7,
+                position: triple(v, 3), rotation: v.slice(6, 10) });
+        } else if (tag === "r") {
+            const at = [run.i % frame.width, Math.floor(run.i++ / frame.width)];
+            const actual = [...frame.color(...at), ...frame.albedo(...at), ...frame.normal(...at)];
+            const expected = [...triple(v, 0), ...v.slice(4)];
+            pixels++;
+            // The bound of optix_camera.rs without the turned images. A ray at an edge can
+            // hit another surface in f32.
+            differ += !actual.every((x, k) => Math.abs(x - expected[k]) <= 2e-4 * Math.max(Math.abs(expected[k]), 1));
+        }
     }
+    return [pixels, differ];
 }
+const [pixels, differ] = await replay(table, lighting);
 assert.equal(pixels, 616);
 assert.ok(differ <= 6, `${differ} pixels differ`);
+// The same scene with SetSceneEpsilon(2.5), optix-epsilon.csv.
+{
+    const far = (await readFile(new URL("optix-epsilon.csv", import.meta.url), "utf8")).trim().split("\n").map(row => row.split(","));
+    const [epsilon] = far.filter(row => row[0] === "e").map(row => Number(row[1]));
+    assert.equal(epsilon, 2.5);
+    for (const tag of ["o", "m", "l", "b"]) assert.deepEqual(far.filter(r => r[0] === tag), table.filter(r => r[0] === tag));
+    const [count, wrong] = await replay(far, { ...lighting, epsilon });
+    assert.equal(count, 616);
+    assert.ok(wrong <= 6, `${wrong} pixels differ with the scene epsilon`);
+    const [, usual] = await replay(far, lighting);
+    assert.ok(usual > 20, `${usual} pixels show the epsilon`);
+}
 // The integrators that camera_shader.cuh does not dispatch leave a surface black under compiledQuirks, as
 // optix-integrators.csv shows for camera_raygen.cu (optix_camera.rs); misses keep the background.
 {
