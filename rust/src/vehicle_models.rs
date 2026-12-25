@@ -31,7 +31,10 @@
 //! Cherokee `EngineShafts`, `AutomaticTransmissionShafts`, `SolidAxle` front and
 //! `LeafspringAxle` rear and `Cherokee_Vehicle`; `gclass.tsv`: the G500
 //! `ToeBarRigidPanhardAxle` front and `RigidPanhardAxle` rear; `citybus.tsv`:
-//! `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` without trackbar), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
+//! `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` without trackbar), the Generic rigid, pinned, MacPherson, solid
+//! axle and PRIMAXX suspensions (`models-generic-suspension.sh`), the FEDA double wishbones
+//! (`models-feda-suspension.sh`, see [feda::suspension_json]), the meshes and plot names of the Generic and FEDA tires
+//! (`models-tire-visual.sh`, see [plots]), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
 //! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
 //! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
 //! of the tables (`models-vehicles.sh`; see [compiled_json]),
@@ -109,7 +112,7 @@ pub mod trucks;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 26] = [
+const TABLES: [&str; 29] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -136,6 +139,9 @@ const TABLES: [&str; 26] = [
     include_str!("vehicle_models/jeep.tsv"),
     include_str!("vehicle_models/gclass.tsv"),
     include_str!("vehicle_models/citybus.tsv"),
+    include_str!("vehicle_models/generic-suspension.tsv"),
+    include_str!("vehicle_models/tire-visual.tsv"),
+    include_str!("vehicle_models/feda-suspension.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -516,7 +522,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 389);
+        assert_eq!(names.len(), 396);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
