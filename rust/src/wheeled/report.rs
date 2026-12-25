@@ -23,9 +23,9 @@ pub enum LoggedPart {
 }
 
 impl WheeledVehicle {
-    /// The suspension of axle 0 (front) or 1 (rear), `ChWheeledVehicle::GetSuspension`.
+    /// The suspension of an axle from 0 (front), `ChWheeledVehicle::GetSuspension`.
     pub fn suspension(&self, axle: usize) -> Option<&Axle> {
-        [&self.car.front, &self.car.rear].get(axle).copied()
+        self.axles().nth(axle)
     }
 
     /// `GetSpringForce`, `GetSpringLength` and `GetSpringDeformation(axle, side)` of the vehicle classes, side 0 (left)
@@ -44,8 +44,8 @@ impl WheeledVehicle {
     }
 
     /// `ChWheeledVehicle::LogConstraintViolations`, the part of `DebugLog(OUT_CONSTRAINTS)`: the joints of each
-    /// suspension, left and right, then those of the steering. `DebugLog(OUT_SPRINGS)` and `DebugLog(OUT_SHOCKS)` print
-    /// [Self::spring_query] and [Self::shock_query] of the four wheels.
+    /// suspension, left and right, then those of each steering. `DebugLog(OUT_SPRINGS)` and `DebugLog(OUT_SHOCKS)` print
+    /// [Self::spring_query] and [Self::shock_query] of every wheel.
     pub fn constraint_violations(&self, world: &System) -> Option<Vec<ViolationBlock>> {
         let mut blocks = Vec::new();
         for axle in 0..self.axle_count() {
@@ -56,10 +56,12 @@ impl WheeledVehicle {
                 });
             }
         }
-        blocks.push(ViolationBlock {
-            part: LoggedPart::Steering { index: 0 },
-            violations: self.car.steering.constraint_violations(world)?,
-        });
+        for (index, steering) in self.steerings().enumerate() {
+            blocks.push(ViolationBlock {
+                part: LoggedPart::Steering { index },
+                violations: steering.constraint_violations(world)?,
+            });
+        }
         Some(blocks)
     }
 }

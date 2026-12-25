@@ -13,7 +13,7 @@ use crate::{
     archive::{Reader, Writer},
     math::{Frame, Quat, Vec3},
     powertrain::{ConfiguredPowertrain, DriveMode, PowertrainQueries, ShaftPowertrainSpec},
-    shaft::checkpoint::Train,
+    shaft::{checkpoint::Train, SetpointState},
     vehicle_core::DriverCommands,
     wheel::Side,
     wheeled::{ChassisLoad, LoggedPart, ModelVehicleSpec, VehicleSpec, WheeledVehicle, NO_PART},
@@ -34,8 +34,8 @@ thread_local! {
     static INSTALLS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Values of [wheeled_sync_state].
-const STATE: usize = 18;
+/// Values of [wheeled_sync_state] besides the spindle omegas.
+const STATE: usize = 14;
 
 /// Tag of a coupled checkpoint that carries the state of the vehicle.
 const VEHICLE_CHECKPOINT: [u8; 4] = *b"WVCP";
@@ -264,7 +264,9 @@ pub extern "C" fn wheeled_sync_add(
 
 /// Install the vehicle that `build` adds to the shared world, train and
 /// couplings as the vehicle of these calls, and write DATA as
-/// [wheeled_sync_add] does. Returns the number of values, or 0 without
+/// [wheeled_sync_add] does. A vehicle with more than two axles appends their
+/// number, the further wheels and hub brakes (left then right per axle) and
+/// the actuators of the further steering mechanisms. Returns the number of values, or 0 without
 /// calling `build` while the bodies of an installed vehicle are in the world,
 /// and 0 when `build` fails (it leaves the systems unchanged then).
 pub(super) fn install(
@@ -300,6 +302,17 @@ pub(super) fn install(
         let power = car.power.is_some() || car.simple_powertrain().is_some();
         data.push(f64::from(u8::from(power)));
         data.push(part(car.car.line.drive));
+        let axles = car.axle_count();
+        if axles > 2 {
+            data.push(axles as f64);
+            data.extend(car.wheels().skip(4).map(|id| id as f64));
+            data.extend(
+                car.hub_brake_ids()
+                    .skip(4)
+                    .map(|id| part(id.unwrap_or(NO_PART))),
+            );
+            data.extend(car.steerings().skip(1).map(|s| s.actuator() as f64));
+        }
         let id = INSTALLS.get() + 1;
         INSTALLS.set(id);
         VEHICLE.set(Some(Installed {
@@ -423,6 +436,60 @@ pub extern "C" fn wheeled_sync_restart(len: usize) -> bool {
         })
     })
     .unwrap_or(false)
+}
+
+/// [WheeledVehicle::set_steering_setpoint]: the held value and rate (rad and rad/s, in the direction of the actuator),
+/// the clock, the time of the last call and, with `has_updated` 1, the value of the last update of steering mechanism
+/// `index`. False, with the world unchanged, without a vehicle, for another index or a state that the motor refuses.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_steering_setpoint(
+    index: usize,
+    value: f64,
+    rate: f64,
+    clock: f64,
+    last_x: f64,
+    has_updated: u32,
+    updated: f64,
+) -> bool {
+    let updated = match has_updated {
+        0 => None,
+        1 => Some(updated),
+        _ => return false,
+    };
+    let state = SetpointState {
+        value,
+        rate,
+        clock,
+        last_x,
+        updated,
+    };
+    with_vehicle(|car| {
+        WORLD.with_borrow_mut(|world| car.set_steering_setpoint(world, index, state).is_some())
+    })
+    .unwrap_or(false)
+}
+
+/// [WheeledVehicle::set_driveshaft_speed]: the driveshaft speed (rad/s) that an analytical driveline holds. False,
+/// with the vehicle unchanged, without a vehicle, for a shaft driveline or a value that is not finite.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_driveshaft_speed(speed: f64) -> bool {
+    with_vehicle(|car| car.set_driveshaft_speed(speed).is_some()).unwrap_or(false)
+}
+
+/// `GetBrakeTorque` ([WheeledVehicle::brake_torques]): DATA receives the torque (N·m) of each brake, left then right
+/// of every axle, NaN for a wheel without a brake. Returns the count, or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_brake_torques() -> usize {
+    let torques = with_vehicle(|car| {
+        WORLD.with_borrow(|world| TRAIN.with_borrow(|train| car.brake_torques(world, train)))
+    });
+    let Some(torques) = torques.flatten() else {
+        return 0;
+    };
+    let row: Vec<f64> = torques.into_iter().map(|t| t.unwrap_or(f64::NAN)).collect();
+    let count = row.len();
+    DATA.set(row);
+    count
 }
 
 /// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: returns the
@@ -591,7 +658,8 @@ pub extern "C" fn wheeled_sync_simple_powertrain_state(
 }
 
 /// DATA receives the reference frame position (m) and rotation (w, x, y, z),
-/// the forward speed (m/s), the four spindle omegas (rad/s), the gear, the
+/// the forward speed (m/s), the spindle omegas (rad/s, left then right of every
+/// axle), the gear, the
 /// engine motorshaft, transmission motorshaft and driveline driveshaft
 /// speeds (rad/s), the powertrain output torque (N·m) and the vehicle mass
 /// (kg). A simple powertrain gives its queries of the last update: the
@@ -607,7 +675,7 @@ pub extern "C" fn wheeled_sync_state() -> usize {
                     let frame = car.ref_frame(world)?.frame;
                     let (p, q) = (frame.position, frame.rotation);
                     let mut row = vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?];
-                    row.extend(car.spindle_omegas(train)?);
+                    row.extend(car.wheel_omegas(train)?);
                     let (gear, engine, motor) = match (&car.power, car.simple_powertrain()) {
                         (Some(power), _) => (
                             f64::from(power.gear(train)?),
@@ -628,7 +696,7 @@ pub extern "C" fn wheeled_sync_state() -> usize {
                 let Some(row) = row else {
                     return 0;
                 };
-                debug_assert_eq!(row.len(), STATE);
+                debug_assert_eq!(row.len(), STATE + 2 * car.axle_count());
                 DATA.with_borrow_mut(|data| {
                     data.clear();
                     data.extend(row);
@@ -640,7 +708,7 @@ pub extern "C" fn wheeled_sync_state() -> usize {
     .unwrap_or(0)
 }
 
-/// State of the spindle of axle 0 (front) or 1 on the left (0) or right (1):
+/// State of the spindle of an axle from 0 (front) on the left (0) or right (1):
 /// DATA receives the position (m), the rotation (w, x, y, z), the velocity
 /// (m/s) and angular velocity (rad/s) in world axes, GetSpindleOmega (rad/s)
 /// and GetSteeringAngle (rad). Returns 15, or 0 for invalid input.
@@ -655,7 +723,7 @@ pub extern "C" fn wheeled_sync_spindle(axle: usize, right: u32) -> usize {
         let row = WORLD.with_borrow(|world| {
             TRAIN.with_borrow(|train| {
                 let s = car.spindle(world, axle, side)?;
-                let omega = car.spindle_omegas(train)?[2 * axle + right as usize];
+                let omega = *car.wheel_omegas(train)?.get(2 * axle + right as usize)?;
                 let angle = car.steering_angle(world, axle, side)?;
                 let (p, q) = (s.frame.position, s.frame.rotation);
                 let (v, w) = (s.velocity, s.angular_velocity);
@@ -673,16 +741,19 @@ pub extern "C" fn wheeled_sync_spindle(axle: usize, right: u32) -> usize {
     .unwrap_or(0)
 }
 
-/// Spring and shock of the suspension of axle 0 (front) or 1 on the left (0) or right (1)
+/// Spring and shock of the suspension of an axle from 0 (front) on the left (0) or right (1)
 /// ([WheeledVehicle::spring_query], [WheeledVehicle::shock_query]): DATA receives the length (m), the deformation (m),
 /// the rate of the length (m/s) and the force (N) of the spring, then of the shock, NaN for one that the suspension does
 /// not have. Returns 8, or 0 for invalid input.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_suspension(axle: usize, right: u32) -> usize {
-    if axle > 1 || right > 1 {
+    if right > 1 {
         return 0;
     }
     with_vehicle(|car| {
+        if axle >= car.axle_count() {
+            return 0;
+        }
         let row = WORLD.with_borrow(|world| {
             [
                 car.spring_query(world, axle, right as usize),

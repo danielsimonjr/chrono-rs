@@ -14258,37 +14258,45 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     }
     // The handle of the vehicle that wheeled_sync_add or vehicle_model_add installed, from their `size` values.
     function syncedVehicle(size) {
-        check(size === 13);
+        // 13 values, then for more than two axles their number, wheels, brakes and further steering actuators.
+        check(size >= 13);
         const data = Array.from(geometryResult(wasm, size));
         counts.bodies = data[0];
         refreshTrain();
+        const axles = size === 13 ? 2 : data[13], more = 2 * (axles - 2);
+        const brakes = [...data.slice(6, 10), ...data.slice(14 + more, 14 + 2 * more)];
         return {
             chassis: data[1],
-            wheels: data.slice(2, 6),
+            // The number of axles; the lists hold the left and the right side of every axle from the front.
+            axles,
+            wheels: [...data.slice(2, 6), ...data.slice(14, 14 + more)],
             // Hub brakes; null for a shaft brake and for a wheel without a brake.
-            brakes: data.slice(6, 10).map(id => id < 0 ? null : id),
+            brakes: brakes.map(id => id < 0 ? null : id),
+            // The actuator of the first steering mechanism and those of all of them.
             actuator: data[10],
+            actuators: [data[10], ...data.slice(14 + 2 * more)],
             powertrain: data[11] === 1,
             // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train; null for a driveline without
             // shafts (ChSimpleDriveline and its kin).
             driveshaft: data[12] < 0 ? null : data[12],
             // GetSpringLength, GetSpringDeformation, GetSpringForce, GetShockLength, GetShockVelocity and GetShockForce
-            // of the model vehicle classes, axle 0 or 1, side 0 (left) or 1 (right): { spring, shock }, each { length
+            // of the model vehicle classes, axle from 0 (front), side 0 (left) or 1 (right): { spring, shock }, each { length
             // (m), deformation (m), velocity (m/s), force (N, positive in compression) } or null for a suspension
             // without one.
             suspension(axle, side) {
-                check([axle, side].every(v => v === 0 || v === 1) && wasm.wheeled_sync_suspension(axle, side) === 8);
+                check(Number.isInteger(axle) && axle >= 0 && axle < axles && (side === 0 || side === 1));
+                check(wasm.wheeled_sync_suspension(axle, side) === 8);
                 const d = geometryResult(wasm, 8);
                 const part = k => Number.isNaN(d[k]) ? null :
                     { length: d[k], deformation: d[k + 1], velocity: d[k + 2], force: d[k + 3] };
                 return { spring: part(0), shock: part(4) };
             },
-            // DebugLog of the model vehicle classes as data: springs and shocks ([front, rear][left, right], as
+            // DebugLog of the model vehicle classes as data: springs and shocks ([axle][left, right], as
             // suspension()) and constraints, the blocks of LogConstraintViolations [{ axle, side, joints }, ...,
             // { steering, joints }] with joints [{ name, joint, position, rotation }] as suspensionViolations.
             debugLog({ springs = true, shocks = true, constraints = true } = {}) {
                 check([springs, shocks, constraints].every(v => typeof v === "boolean"));
-                const read = key => [0, 1].map(axle => [0, 1].map(side => this.suspension(axle, side)[key]));
+                const read = key => Array.from({ length: axles }, (_, axle) => [0, 1].map(side => this.suspension(axle, side)[key]));
                 const log = { ...(springs ? { springs: read("spring") } : {}), ...(shocks ? { shocks: read("shock") } : {}) };
                 if (!constraints) return log;
                 const size = wasm.wheeled_sync_violations();
@@ -14354,6 +14362,25 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 writeVectors(wasm, wasm.mesh_values, values);
                 check(wasm.wheeled_sync_restart(values.length));
             },
+            // WheeledVehicle::set_steering_setpoint: the state of steering mechanism `index`, which restartFrom sets
+            // for the first one ({ value, rate, clock, lastX, updated } as there).
+            setSteeringSetpoint(index, { value, rate, clock, lastX, updated = null }) {
+                check(Number.isInteger(index) && index >= 0 && [value, rate, clock, lastX].every(Number.isFinite));
+                check(updated === null || Number.isFinite(updated));
+                check(wasm.wheeled_sync_steering_setpoint(index, value, rate, clock, lastX, updated === null ? 0 : 1,
+                    updated ?? 0));
+            },
+            // WheeledVehicle::set_driveshaft_speed: the driveshaft speed (rad/s) that a driveline without shafts holds
+            // between two synchronizations, for a restart from a recorded state.
+            setDriveshaftSpeed(speed) {
+                check(Number.isFinite(speed) && wasm.wheeled_sync_driveshaft_speed(speed));
+            },
+            // ChBrake::GetBrakeTorque (N m) of the brakes, left and right of every axle; null for a wheel without one.
+            brakeTorques() {
+                const size = wasm.wheeled_sync_brake_torques();
+                check(size === 2 * axles);
+                return Array.from(geometryResult(wasm, size), t => Number.isNaN(t) ? null : t);
+            },
             // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
             // index; each call adds another one, up to 256 chassis loads.
             setAerodynamicDrag(cd, area, airDensity) {
@@ -14374,7 +14401,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
                 check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
             },
-            // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
+            // ChWheeledVehicle::LockAxleDifferential: an axle from 0 (front) or -1 (every driven axle);
             // after disconnectDriveline the axle clutches are disabled and transmit nothing.
             lockAxleDifferential(axle, lock) {
                 check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
@@ -14394,7 +14421,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 return state === 1;
             },
             // GetSpindlePos, GetSpindleRot, GetSpindleLinVel, GetSpindleAngVel (world axes, m and rad/s),
-            // GetSpindleOmega and GetSteeringAngle (rad, positive to the left) of axle 0 (front) or 1.
+            // GetSpindleOmega and GetSteeringAngle (rad, positive to the left) of an axle from 0 (front).
             spindle(axle, side) {
                 check(Number.isInteger(axle) && axle >= 0 && (side === "left" || side === "right"));
                 const size = wasm.wheeled_sync_spindle(axle, side === "right" ? 1 : 0);
@@ -14442,15 +14469,15 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check(v.length === 1 || v.length === 2);
                 return { minTurningRadius: v[0], maxSteeringAngle: v.length === 2 ? v[1] : null };
             },
-            // Reference frame, speed (m/s), spindle omegas (rad/s), gear, engine, transmission and
+            // Reference frame, speed (m/s), spindle omegas (rad/s, left and right of every axle), gear, engine, transmission and
             // driveshaft speeds (rad/s), powertrain output torque (N m) and mass (kg).
             state() {
                 const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_state()));
-                check(v.length === 18);
+                check(v.length === 14 + 2 * axles);
+                const [gear, engineSpeed, motorshaftSpeed, driveshaftSpeed, outputTorque, mass] = v.slice(-6);
                 return {
-                    position: v.slice(0, 3), rotation: v.slice(3, 7), speed: v[7], spindleOmegas: v.slice(8, 12),
-                    gear: v[12], engineSpeed: v[13], motorshaftSpeed: v[14], driveshaftSpeed: v[15],
-                    outputTorque: v[16], mass: v[17],
+                    position: v.slice(0, 3), rotation: v.slice(3, 7), speed: v[7], spindleOmegas: v.slice(8, -6),
+                    gear, engineSpeed, motorshaftSpeed, driveshaftSpeed, outputTorque, mass,
                 };
             },
             // The simple engine and transmission after the last synchronize: gear, engine GetMotorSpeed (rad/s)

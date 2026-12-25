@@ -55,8 +55,8 @@ pub struct VehicleState {
     /// Throttle of the last Synchronize, from which `ChEngineShafts::GetOutputMotorshaftTorque` of the next one is
     /// evaluated (ChPowertrainAssembly::Synchronize reads it before setting the new throttle).
     pub throttle: f64,
-    /// The ChFunctionSetpoint of a steering motor ([crate::drive::Drive::set_setpoint]), or None for a steering
-    /// without one.
+    /// The ChFunctionSetpoint of the first steering motor ([crate::drive::Drive::set_setpoint]), or None for a
+    /// steering without one. [WheeledVehicle::set_steering_setpoint] sets those of the other steerings.
     pub steering: Option<SetpointState>,
 }
 
@@ -162,8 +162,7 @@ impl WheeledVehicle {
         state: &VehicleState,
     ) -> Option<()> {
         let range = self.body_range();
-        let outer = self.car.outer_wheels.iter().flatten().flatten();
-        let wheels: Vec<usize> = self.car.wheels.iter().chain(outer).copied().collect();
+        let wheels: Vec<usize> = self.wheels().chain(self.outer_wheels()).collect();
         if !(state.tires.is_empty() || state.tires.len() == wheels.len())
             || !(state.shift_elapsed.is_finite() && state.shift_elapsed >= 0.)
             || !state.output_torque.is_finite()
@@ -195,13 +194,15 @@ impl WheeledVehicle {
         }
         let mut shafts = train.clone();
         if !state.brakes.is_empty() {
-            let commands: [f64; 4] = state.brakes.as_slice().try_into().ok()?;
+            let commands = &state.brakes;
+            (commands.len() == 2 * self.axle_count()).then_some(())?;
             commands
                 .iter()
                 .all(|c| (0.0..=1.).contains(c))
                 .then_some(())?;
             self.command_brakes(&mut scene, &mut shafts, commands)?;
-            for (id, command) in self.hub_brakes(commands) {
+            for (id, &command) in self.hub_brake_ids().zip(commands) {
+                let Some(id) = id else { continue };
                 let Some(Joint::Drive(drive)) = scene.joints.get_mut(id) else {
                     return None;
                 };

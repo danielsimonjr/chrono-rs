@@ -22,6 +22,7 @@ use crate::{
     wheel::{FialaTire, WheelSpec},
 };
 
+mod axles;
 mod balancer;
 mod json;
 mod parts;
