@@ -1209,6 +1209,51 @@ pub extern "C" fn field_extractor_query(kind: u32, compiled_quirks: bool) -> usi
     run().map_or(0, publish)
 }
 
+/// ChVisualDataExtractorQuaternion (field::visual) on data that hold a
+/// quaternion. The input: the count of data (at most 64) and for each its
+/// size n (1 to 16) and the n states of a `ChFieldDataGeneric<n>`, as the
+/// data of a node or of a material point in the order of the walk. The
+/// answer (7 values): the found flag, the quaternion of the first datum of
+/// four states, with `compiled_quirks` of the last (0 where there is none),
+/// then IsDataAtNode and
+/// IsDataAtMaterialpoint of an extractor at a material point (`at_point`)
+/// or at a node. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_quaternion_query(at_point: bool, compiled_quirks: bool) -> usize {
+    use crate::field::visual::{DataLocation, VisualExtractor, VisualSource, VisualValue};
+    let run = || -> Option<[f64; 7]> {
+        let values = input(1 + 64 * 17)?;
+        let mut it = values.iter();
+        let mut data = Vec::new();
+        for _ in 0..take_index(&mut it, 64)? {
+            let n = take_index(&mut it, 16)?;
+            let mut d = FieldData::new(FieldKind::Generic(n))?;
+            let (state, rest) = it.as_slice().split_at_checked(n)?;
+            d.set_state(state).ok()?;
+            it = rest.iter();
+            data.push(d);
+        }
+        if it.next().is_some() {
+            return None;
+        }
+        let location = if at_point {
+            DataLocation::MaterialPoint
+        } else {
+            DataLocation::Node
+        };
+        let e = VisualExtractor::Quaternion(location);
+        let flags = [e.is_data_at_node(false), e.is_data_at_materialpoint()];
+        let [node, point] = flags.map(|f| f64::from(u8::from(f)));
+        Some(
+            match e.extract(VisualSource::States(&data), compiled_quirks) {
+                Some(VisualValue::Quaternion(q)) => [1., q.w, q.x, q.y, q.z, node, point],
+                _ => [0., 0., 0., 0., 0., node, point],
+            },
+        )
+    };
+    run().map_or(0, publish)
+}
+
 /// Ch3DArrayOfItems (rank 3) and Ch2DArrayOfItems (rank 2) of f64 items
 /// (field::builder::Array3 and Array2). The input holds the dimensions
 /// (rank values), the items set by at() in row-major order (their product),

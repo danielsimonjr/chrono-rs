@@ -21463,11 +21463,23 @@ export async function createFieldDrawer(source) {
 // as {x, y, z, length}, tensor: {vonMises, principal1, principal2,
 // principal3, i1, i2, i3} (principal n is √ of the n-th smallest
 // eigenvalue), location: {pos, posX, tensor, tensorVonMises} as
-// {isDataAtNode, isDataAtMaterialpoint}}.
+// {isDataAtNode, isDataAtMaterialpoint}}. quaternion(states,
+// {atMaterialpoint, compiledQuirks}) is ChVisualDataExtractorQuaternion on data that hold a
+// quaternion: states lists the state arrays of the ChFieldDataGeneric data
+// of a node or point, and the first of four states (with compiledQuirks the
+// last, as the walk of the class does not stop) gives value {w, x, y, z}
+// (null where there is none), with isDataAtNode and isDataAtMaterialpoint.
 export async function createFieldVisual(source) {
     const wasm = await instantiate(source);
     const vector = (v, what) => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite), what), v);
     return {
+        quaternion(states, { atMaterialpoint = false, compiledQuirks = false } = {}) {
+            check(Array.isArray(states) && states.every(s => Array.isArray(s) && s.every(Number.isFinite)), "states");
+            check(typeof atMaterialpoint === "boolean" && typeof compiledQuirks === "boolean", "atMaterialpoint");
+            writeBytes(wasm, new Uint8Array(Float64Array.from([states.length, ...states.flatMap(s => [s.length, ...s])]).buffer));
+            const [found, w, x, y, z, node, point] = geometryResult(wasm, wasm.field_quaternion_query(atMaterialpoint, compiledQuirks));
+            return { value: found ? { w, x, y, z } : null, isDataAtNode: node === 1, isDataAtMaterialpoint: point === 1 };
+        },
         evaluate({ data, tensor }, { compiledQuirks = false } = {}) {
             check(data && typeof data === "object" && Array.isArray(tensor) && tensor.length === 3, "visual input");
             const rows = tensor.map(r => vector(r, "tensor row"));

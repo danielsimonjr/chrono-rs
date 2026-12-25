@@ -9090,7 +9090,12 @@ of the n-th smallest eigenvalue (NaN when negative), as compiled.
 `is_data_at_node` of a wrapper answers where its extractor lives;
 `compiled_quirks` gives the compiled answer, the extractor's
 material-point flag. In JavaScript, `evaluate` of `createFieldVisual`.
-The [field-visual](PARITY.md) replay matches 9 rows within 1e-14.
+`VisualExtractor::Quaternion` (`quaternion` of `createFieldVisual`) is the
+quaternion template of the class on data of four states. On the data of a
+compound material the first datum of the type counts; the walk of the class
+does not stop at a match (ChFieldData.h:80) and keeps the last one, which
+`compiled_quirks` repeats.
+The [field-visual](PARITY.md) replay matches 14 rows within 1e-14.
 
 ### Triangle mesh of the field models
 

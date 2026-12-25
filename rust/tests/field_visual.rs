@@ -226,3 +226,52 @@ fn extractors_refuse_other_data_and_kinds() {
     // The derived clone is the virtual clone of the class.
     assert_eq!(f.clone(), f);
 }
+
+#[test]
+fn quaternion_extractor_matches_the_class() {
+    let flag = |b: bool| f64::from(u8::from(b));
+    for (k, row) in rows("3").iter().enumerate() {
+        let (mut data, mut at) = (Vec::new(), 1);
+        for _ in 0..row[0] as usize {
+            let n = row[at] as usize;
+            let mut d = FieldData::new(FieldKind::Generic(n)).unwrap();
+            d.set_state(&row[at + 1..=at + n]).unwrap();
+            data.push(d);
+            at += n + 1;
+        }
+        let mut got = Vec::new();
+        let node = VisualExtractor::Quaternion(DataLocation::Node);
+        let point = VisualExtractor::Quaternion(DataLocation::MaterialPoint);
+        for e in [node.clone(), point.clone()] {
+            assert!(e.is_quaternion() && !e.is_vector() && !e.is_tensor());
+            assert_eq!(e.x(), None);
+            let value = e.extract(VisualSource::States(&data), true);
+            if let [one] = &data[..] {
+                assert_eq!(e.extract(VisualSource::Node(one), false), value);
+            }
+            match value {
+                Some(VisualValue::Quaternion(q)) => got.extend([1., q.w, q.x, q.y, q.z]),
+                None => got.extend([0.; 5]),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(got, row[at..], "quaternion {k}");
+        let flags = [&node, &point].map(|e| {
+            [
+                flag(e.is_data_at_node(true)),
+                flag(e.is_data_at_materialpoint()),
+            ]
+        });
+        assert_eq!(flags.concat(), rows("4")[0]);
+    }
+    // The default stops at the first datum of its type, as documented; the class goes on to the
+    // siblings and keeps the last.
+    let mut second = data(1);
+    second.set_state_dt(&[280.]).unwrap();
+    let all = [data(3), data(1), data(0), second];
+    let t = VisualExtractor::Node(NodeQuantity::Temperature);
+    let value = t.extract(VisualSource::States(&all), false);
+    assert_eq!(value, Some(VisualValue::Scalar(300.5)));
+    let value = t.extract(VisualSource::States(&all), true);
+    assert_eq!(value, Some(VisualValue::Scalar(280.)));
+}

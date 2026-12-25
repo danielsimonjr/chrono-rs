@@ -14,6 +14,13 @@
 #    Principal2, Principal3, I1, I2, I3.
 #  2,0 (locations), IsDataAtNode and IsDataAtMaterialpoint of ExtractPos,
 #    ExtractPos().X() and of the tensor extractor and its VonMises().
+#  3,K (data), the count of data with their sizes and states, then of a
+#    quaternion extractor of ChFieldDataGeneric<4> found (1/0) and the four
+#    values (0 where nothing is found), and the same of its clone(): K 0
+#    one datum of 4 states, 1 one of 3, 2 a compound of 3, 4 and again 4
+#    states, 3 no data (null).
+#  4,0 (locations), IsDataAtNode and IsDataAtMaterialpoint of the
+#    quaternion extractor at DataAtNode and at DataAtMaterialpoint.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -25,6 +32,8 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/visual.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
+#include <memory>
+#include <utility>
 #include <vector>
 #include "chrono/fea/multiphysics/ChVisualDataExtractor.h"
 
@@ -39,6 +48,20 @@ class Tensor : public ChVisualDataExtractorMatrix33<Tensor, ChFieldDataPos3D, Da
         t << p.x(), a.x(), a.y(), v.x(), p.y(), a.z(), v.y(), v.z(), p.z();
         return t;
     }
+};
+
+template <class Location>
+class Rotation : public ChVisualDataExtractorQuaternion<Rotation<Location>, ChFieldDataGeneric<4>, Location> {
+    ChQuaternion<double> ExtractImpl(const ChFieldDataGeneric<4>* d) const override {
+        auto s = const_cast<ChFieldDataGeneric<4>*>(d)->State();
+        return ChQuaternion<double>(s(0), s(1), s(2), s(3));
+    }
+};
+
+class Compound : public ChFieldDataStateless {
+  public:
+    std::vector<ChFieldDataState*> parts;
+    ChFieldData* GetNthSubData(int n) override { return n < (int)parts.size() ? parts[n] : nullptr; }
 };
 
 void Row(int tag, int id, const std::vector<double>& v) {
@@ -111,6 +134,34 @@ int main() {
     Row(2, 0, {(double)p.IsDataAtNode(), (double)p.IsDataAtMaterialpoint(), (double)px.IsDataAtNode(),
                         (double)px.IsDataAtMaterialpoint(), (double)t.IsDataAtNode(), (double)t.IsDataAtMaterialpoint(),
                         (double)tv.IsDataAtNode(), (double)tv.IsDataAtMaterialpoint()});
+    ChFieldDataGeneric<4> q1, q2;
+    ChFieldDataGeneric<3> v3;
+    q1.State() << 0.5, -0.25, 1.5, 2;
+    q2.State() << 9, 8, 7, 6;
+    v3.State() << 1, 2, 3;
+    Compound all;
+    all.parts = {&v3, &q1, &q2};
+    Rotation<DataAtNode> at_node;
+    Rotation<DataAtMaterialpoint> at_point;
+    std::vector<std::pair<ChFieldData*, std::vector<ChFieldDataState*>>> sets = {
+        {&q1, {&q1}}, {&v3, {&v3}}, {&all, all.parts}, {nullptr, {}}};
+    for (int k = 0; k < 4; ++k) {
+        std::vector<double> r = {(double)sets[k].second.size()};
+        for (auto* part : sets[k].second) {
+            r.push_back(part->GetNumCoordsPosLevel());
+            for (unsigned int i = 0; i < part->GetNumCoordsPosLevel(); ++i)
+                r.push_back(part->State()(i));
+        }
+        std::unique_ptr<ChVisualDataExtractorQuaternionBase> copy(
+            static_cast<ChVisualDataExtractorQuaternionBase*>(at_point.clone()));
+        for (auto s : {at_node.Extract(sets[k].first), copy->Extract(sets[k].first)}) {
+            auto q = s.value_or(ChQuaternion<double>(0, 0, 0, 0));
+            r.insert(r.end(), {s ? 1. : 0., q.e0(), q.e1(), q.e2(), q.e3()});
+        }
+        Row(3, k, r);
+    }
+    Row(4, 0, {(double)at_node.IsDataAtNode(), (double)at_node.IsDataAtMaterialpoint(), (double)at_point.IsDataAtNode(),
+               (double)at_point.IsDataAtMaterialpoint()});
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" "$out/visual.cpp" \

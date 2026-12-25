@@ -9,11 +9,11 @@
 //! those of [symmetric_eigen] on the lower triangle, which is what the
 //! Eigen SelfAdjointEigenSolver of the class reads.
 use super::deformation::{PointTensor, PointTensors};
-use super::node_field::FieldData;
+use super::node_field::{FieldData, FieldKind};
 use super::stress::determinant;
 use crate::eigen3::symmetric_eigen;
 use crate::hexa::Matrix3;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 
 /// DataAtNode and DataAtMaterialpoint: where the data of an extractor
 /// lives.
@@ -26,8 +26,9 @@ pub enum DataLocation {
 }
 
 /// The value of an extractor: the Extract results of
-/// ChVisualDataExtractorScalarBase, ChVisualDataExtractorVectorBase and
-/// ChVisualDataExtractorMatrix33Base.
+/// ChVisualDataExtractorScalarBase, ChVisualDataExtractorVectorBase,
+/// ChVisualDataExtractorMatrix33Base and
+/// ChVisualDataExtractorQuaternionBase.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VisualValue {
     /// A scalar, in the unit of its quantity.
@@ -36,6 +37,8 @@ pub enum VisualValue {
     Vector(Vec3),
     /// A 3×3 tensor, row-major.
     Tensor(Matrix3),
+    /// A quaternion, as the data hold it (no normalization).
+    Quaternion(Quat),
 }
 
 /// The ready-to-use node extractors: ExtractPos, ExtractPosDt and
@@ -170,6 +173,28 @@ impl TensorScalar {
     }
 }
 
+// The first datum that gives a value, or as compiled the last one.
+fn in_walk(
+    all: &[FieldData],
+    compiled_quirks: bool,
+    f: impl Fn(&FieldData) -> Option<VisualValue>,
+) -> Option<VisualValue> {
+    if compiled_quirks {
+        all.iter().rev().find_map(f)
+    } else {
+        all.iter().find_map(f)
+    }
+}
+
+// ExtractImpl of the quaternion extractor.
+fn quaternion(data: &FieldData) -> Option<VisualValue> {
+    if data.kind() != FieldKind::Generic(4) {
+        return None;
+    }
+    let &[e0, e1, e2, e3] = data.state().as_array()?;
+    Some(VisualValue::Quaternion(Quat::new(e0, e1, e2, e3)))
+}
+
 /// Where an extractor looks: the data of a node, or the tensors of a
 /// material point of a deformation or thermo-deformation model.
 #[derive(Clone, Copy, Debug)]
@@ -179,6 +204,12 @@ pub enum VisualSource<'a> {
     /// The tensors of a material point, and whether the model is a
     /// thermo-deformation model.
     Point(&'a PointTensors, bool),
+    /// The states that a material keeps at a point, in the order of the
+    /// VisitTree walk; the first datum of the type of the extractor counts.
+    /// The walk of the class is meant to stop there, but a match only ends
+    /// its own branch and the walk goes on to the siblings
+    /// (ChFieldData.h:80), so with `compiled_quirks` the last datum counts.
+    States(&'a [FieldData]),
 }
 
 /// ChVisualDataExtractor: a node or material-point extractor, or one of
@@ -193,6 +224,11 @@ pub enum VisualExtractor {
     /// A material-point tensor (ChVisualDataExtractorMatrix33 at
     /// DataAtMaterialpoint).
     Point(PointTensor),
+    /// ChVisualDataExtractorQuaternion at the given location for data that
+    /// hold a quaternion: the four states of a `ChFieldDataGeneric<4>` as
+    /// (e0, e1, e2, e3). The framework has no ready-to-use extractor of
+    /// this kind.
+    Quaternion(DataLocation),
     /// ChVisualDataExtractorVectorToScalar of a vector extractor.
     VectorToScalar(Box<VisualExtractor>, VectorComponent),
     /// ChVisualDataExtractorTensorToScalar of a tensor extractor.
@@ -206,6 +242,11 @@ impl VisualExtractor {
             self,
             Self::Node(NodeQuantity::Pos | NodeQuantity::PosDt | NodeQuantity::PosDt2)
         )
+    }
+
+    /// Whether the extractor gives quaternions.
+    pub fn is_quaternion(&self) -> bool {
+        matches!(self, Self::Quaternion(_))
     }
 
     /// Whether the extractor gives tensors.
@@ -290,6 +331,7 @@ impl VisualExtractor {
         match self {
             Self::Node(_) => DataLocation::Node,
             Self::Point(_) => DataLocation::MaterialPoint,
+            Self::Quaternion(location) => *location,
             Self::VectorToScalar(inner, _) | Self::TensorToScalar(inner, _) => inner.location(),
         }
     }
@@ -313,10 +355,18 @@ impl VisualExtractor {
 
     /// Extract: the value for the source, None where its data type does
     /// not hold the quantity. `compiled_quirks` reaches the stress
-    /// extractors of the thermo-deformation model ([PointTensor::extract]).
+    /// extractors of the thermo-deformation model ([PointTensor::extract])
+    /// and the walk of [VisualSource::States].
     pub fn extract(&self, source: VisualSource, compiled_quirks: bool) -> Option<VisualValue> {
         match (self, source) {
             (Self::Node(q), VisualSource::Node(data)) => q.extract(data),
+            (Self::Node(q), VisualSource::States(all)) => {
+                in_walk(all, compiled_quirks, |d| q.extract(d))
+            }
+            (Self::Quaternion(_), VisualSource::Node(data)) => quaternion(data),
+            (Self::Quaternion(_), VisualSource::States(all)) => {
+                in_walk(all, compiled_quirks, quaternion)
+            }
             (Self::Point(t), VisualSource::Point(tensors, thermo)) => t
                 .extract(tensors, thermo, compiled_quirks)
                 .map(VisualValue::Tensor),

@@ -330,7 +330,7 @@ impl MeshModel {
         max: f64,
         name: &str,
     ) -> Option<()> {
-        if extractor.is_vector() || extractor.is_tensor() {
+        if extractor.is_vector() || extractor.is_tensor() || extractor.is_quaternion() {
             return None;
         }
         self.scalars
