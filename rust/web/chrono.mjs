@@ -4927,13 +4927,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     check(wasm.rays_advance(exposure));
                 },
                 fogScattering,
-                // UpdateDeformableMeshes: new `vertices` [[x, y, z]...] in the local frame, and new vertex `normals`, of
-                // the mesh of a body and of the bodies that share it, for the images after this call. The body of the
-                // world keeps its mesh. The counts cannot change. Resolves to the number of changed bodies.
-                deformMesh(body, { vertices, normals = [] }) {
+                // UpdateDeformableMeshes: new `vertices` [[x, y, z]...] in the local frame of the mesh of a body and of
+                // the bodies that share it, for the images after this call. The body of the world keeps its mesh. The
+                // count cannot change. Resolves to the number of changed bodies.
+                deformMesh(body, { vertices }) {
                     const work = queue.then(() => {
-                        check(generation === counts.rayGeneration && Array.isArray(vertices) && Array.isArray(normals));
-                        writeVectors(wasm, wasm.mesh_values, [vertices.length], vertices.flatMap(vector), normals.flatMap(vector));
+                        check(generation === counts.rayGeneration && Array.isArray(vertices) && vertices.length <= 2 ** 16);
+                        writeVectors(wasm, wasm.mesh_values, vertices.flatMap(vector));
                         const changed = wasm.rays_deform(index(body, counts.bodies));
                         check(changed);
                         tracer?.refresh();

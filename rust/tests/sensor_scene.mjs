@@ -112,7 +112,7 @@ place(other, vertices);
 const direct = await other.raySensors();
 assert.deepEqual(both, (await direct.colorCamera(down)).data);
 for (const [body, mesh] of [[0, { vertices: vertices.slice(1) }], [0, { vertices: [...vertices, [0, 0, 0]] }],
-    [0, { vertices: vertices.map(v => [v[0], NaN, v[2]]) }], [0, { vertices, normals: [[0, 0, 1]] }], [2, { vertices }],
+    [0, { vertices: vertices.map(v => [v[0], NaN, v[2]]) }], [2, { vertices }],
     [3, { vertices }], [0, { vertices: 5 }]]) {
     await assert.rejects(sensors.deformMesh(body, mesh), RangeError);
     assert.deepEqual(await image(down), both);
@@ -121,4 +121,27 @@ for (const [body, mesh] of [[0, { vertices: vertices.slice(1) }], [0, { vertices
 sensors.advance();
 assert.deepEqual(await image(down), both);
 sensors.dispose();
-console.log(`sensor_scene.mjs: ${volumes} volumes, ${distances} fog distances`);
+
+// The largest mesh of a body, 2^16 vertices and triangles, keeps the Wasm memory below 96 MiB. One vertex more is
+// refused before it reaches the module, and the scene stays.
+const large = await createSystem(module);
+large.reset([0, 0, 0]);
+const side = 256;
+const wide = Array.from({ length: side * side }, (_, i) => [(i % side) / 64 - 2, Math.floor(i / side) / 64 - 2, 0]);
+const faces = Array.from({ length: 2 ** 15 }, (_, i) => {
+    const k = Math.floor(i / (side - 1)) * side + i % (side - 1);
+    return [[k, k + 1, k + side + 1], [k, k + side + 1, k + side]];
+}).flat();
+large.setCollisionFilter(large.addBody({ mesh: { vertices: wide, triangles: faces } }), 0, 0);
+const many = await large.raySensors();
+const waves = height => wide.map(([x, y]) => [x, y, height * Math.sin(3 * x)]);
+assert.equal(await many.deformMesh(0, { vertices: waves(0.3) }), 1);
+assert.equal(await many.deformMesh(0, { vertices: waves(0.2) }), 1);
+const wave = (await many.colorCamera(down)).data;
+const memory = many.memoryBytes();
+assert.ok(memory < 96 * 2 ** 20, `${memory}`);
+await assert.rejects(many.deformMesh(0, { vertices: [...waves(0.1), [0, 0, 0]] }), RangeError);
+assert.equal(many.memoryBytes(), memory);
+assert.deepEqual((await many.colorCamera(down)).data, wave);
+many.dispose();
+console.log(`sensor_scene.mjs: ${volumes} volumes, ${distances} fog distances, ${(memory / 2 ** 20).toFixed(1)} MiB with 2^16 vertices`);
