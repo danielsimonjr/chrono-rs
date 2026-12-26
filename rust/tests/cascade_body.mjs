@@ -264,6 +264,12 @@ for (const change of [{ thickness: 0 }, { thickness: NaN }, { thickness: 1e308 }
     assert.deepEqual([body.profileCount(), body.properties()], [1, before]);
 }
 
+// An angular deflection of half a turn: the mesh of a disk of radius 0.5 and thickness 0.1 is an equilateral prism.
+const coarse = await createProfileBody(wasm);
+coarse.addProfile({ ...profile([[arc([0, 0, 0], 0.5, 0, turn)]], [], 0.1, 1000, 0, false), visual: { deflection: 10, angular: PI } });
+const [prism] = coarse.visuals();
+assert.ok(prism.closed && Math.abs(prism.signedVolume - 0.75 * Math.sqrt(3) * 0.25 * 0.1) < 1e-15, `${prism.signedVolume}`);
+
 // The limits, and the memory after the largest input.
 const ring = n => Array.from({ length: n }, (_, i) => [Math.cos(turn * i / n), Math.sin(turn * i / n)]);
 assert.throws(() => body.addProfile(profile([segments(ring(4097), 0)], [], 1, 1, 0, true)), RangeError);
