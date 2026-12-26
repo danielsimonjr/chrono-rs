@@ -623,7 +623,10 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
                     assert!(car.hub_brake_ids().all(|id| id.is_none()));
                 }
                 Err(e) => {
-                    assert!(matches!(e, ModelError::Unsupported(_)), "{e:?}");
+                    // The rigid tires with a contact mesh need its file, which this call does not give.
+                    let file = ["duro/Duro_Tire.obj", "unimog/U401_Tire.obj"][w];
+                    assert_eq!(m.contact_files().unwrap(), [file]);
+                    assert_eq!(e, ModelError::MissingFile(file));
                     assert_eq!(format!("{:?}", (&s.world, &s.train, &s.links)), before);
                 }
             }
