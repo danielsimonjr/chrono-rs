@@ -4023,6 +4023,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies++;
             return i;
         },
+        // ChBodyAuxRef from the record of createStepBody or of createProfileBody().properties(): the mass (kg), the center of
+        // mass (m) and the inertia about it (kg m², rows) in the reference frame, which is at position and rotation in the
+        // world (referenceFrame()), and an optional collision mesh.
+        addReferenceBody({ mass, center = [0, 0, 0], inertia, position = [0, 0, 0], rotation = [1, 0, 0, 0],
+            collision = null, fixed = false }) {
+            check(Number.isFinite(mass) && inertia?.length === 3 && typeof fixed === "boolean");
+            const rows = Array.from(inertia, vector);
+            const { nv, nt, data } = collision === null ? { nv: 0, nt: 0, data: [] } : indexedMesh(collision, 2 ** 16);
+            writeVectors(wasm, wasm.mesh_values, [mass], vector(center), ...rows, vector(position), vehicleRotation(rotation), ...data);
+            const i = wasm.add_reference_body(nv, nt, fixed);
+            check(i >= 0);
+            counts.bodies++;
+            return i;
+        },
         state(i) {
             id(i);
             const read = (start, n = 3) => Array.from({ length: n }, (_, j) => wasm.state(i, start + j));
@@ -41411,6 +41425,118 @@ export async function blankDistanceArchive(source) {
 export async function writeDistanceArchive(source, archive) {
     check(isArchiveRecord(archive));
     const { objectId, bodyIds, name, tag, time, disabled, valid, broken, local, length, mode, ...extra } = archive;
+function stepSettings(settings) {
+    check(settings !== null && typeof settings === "object");
+    const { deflection = 0.05, relative = false, angular = 0.5 } = settings;
+    check(Number.isFinite(deflection) && deflection >= 1e-7 && deflection <= 1e3);
+    check(typeof relative === "boolean" && Number.isFinite(angular) && angular >= 0.01 && angular <= Math.PI);
+    return [deflection, relative, angular];
+}
+
+const massRecord = v => ({ mass: v[0], center: Array.from(v.slice(1, 4)),
+    inertia: [0, 1, 2].map(i => Array.from(v.slice(4 + 3 * i, 7 + 3 * i))) });
+
+// ChCascadeDoc::GetRootShape: the parseStep index of root shape num, counted from 1, or null when there is none.
+export async function findStepRoot(source, text, num = 1) {
+    check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
+    check(Number.isInteger(num) && num >= 1 && num < 2 ** 31);
+    const wasm = await geometryInput(source, text);
+    const i = wasm.step_root(num);
+    if (i < -1) throw new RangeError("Malformed or unsupported STEP assembly");
+    return i < 0 ? null : i;
+}
+
+// ChBodyEasyCascade: the rigid body of the shape at a parseStep index, or of the first shape that findStepShapes gives for a
+// name (null when there is none). density is in kg/m³. visual is false for no mesh, or true or the tessellateStep options.
+// collide makes the collision mesh, which the C++ drops without a visual mesh (compiledQuirks). The record has the mass
+// (kg), the center of mass (m) and the inertia about it (kg m²) in the reference frame, the position and rotation of that
+// frame and the meshes; system.addReferenceBody(record) adds it to a simulation.
+export async function createStepBody(source, text, shape, { density = 1000, visual = true, collide = false,
+    compiledQuirks = false } = {}) {
+    check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
+    const named = typeof shape === "string";
+    check(named ? shape.length <= 199 && !/[^\x01-\x7f]/.test(shape) : Number.isInteger(shape) && shape >= 0 && shape < 4096);
+    check(Number.isFinite(density) && density > 0 && typeof collide === "boolean" && typeof compiledQuirks === "boolean");
+    const settings = stepSettings(typeof visual === "boolean" ? {} : visual);
+    const wasm = await geometryInput(source, named ? shape + text : text);
+    const n = wasm.step_body(named, named ? shape.length : shape, density, visual !== false, ...settings, collide, compiledQuirks);
+    if (!n) throw new RangeError("Malformed or unsupported STEP shape");
+    const v = Array.from(geometryResult(wasm, n));
+    if (n === 1) return null;
+    const mesh = k => v[20 + k] ? surfaceData(geometryResult(wasm, wasm.step_body_mesh(k))) : null;
+    return { ...massRecord(v), position: v.slice(13, 16), rotation: v.slice(16, 20), visual: mesh(0), collision: mesh(1) };
+}
+
+// ChCascadeMeshTools for the faces of the shape at a parseStep index, with the tessellateStep options. faces is their number;
+// face(k) is FillTriangleMeshFromCascadeFace: a mesh with vertices of its own and their normals out of the solid;
+// wavefront() is the text of FillObjFileFromCascade, at most 16 MiB. The vertices are in the frame of the shape, or in the
+// world with world: true. With compiledQuirks the normals are not turned with the vertices, as in the C++.
+export async function createStepFaces(source, text, index, { world = false, compiledQuirks = false, ...settings } = {}) {
+    check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
+    check(Number.isInteger(index) && index >= 0 && index < 4096 && typeof world === "boolean" && typeof compiledQuirks === "boolean");
+    const args = stepSettings(settings);
+    const wasm = await geometryInput(source, text);
+    const faces = wasm.step_faces(index, ...args, world);
+    if (!faces) throw new RangeError("Malformed or unsupported STEP shape");
+    return {
+        faces,
+        face(k) {
+            check(Number.isInteger(k) && k >= 0 && k < faces);
+            const { positions, normals, indices, area } = surfaceData(geometryResult(wasm, wasm.step_face(k, compiledQuirks)));
+            return { positions, normals, indices, area };
+        },
+        wavefront: () => readText(wasm, wasm.step_wavefront(compiledQuirks)),
+    };
+}
+
+// ChBodyEasyCascadeProfile: a body of flat profiles extruded along Z. A profile has wires and holes, closed lists of the
+// segments and arcs of createLinePath in one plane parallel to XY in either direction, a thickness (m; a negative one goes
+// down), a density (kg/m³), visual (false, true or the tessellateStep options) and collide. addProfile is AddProfile and
+// the constructor, replaceProfile(i, profile) is UpdateCollisionAndVisualizationShapes after an edit, and clearProfiles is
+// ClearProfiles. A refused profile throws a RangeError with the message of the C++ and changes nothing. For compiledQuirks
+// see ProfileBody::new in Rust. properties() is null without profiles; its record goes to system.addReferenceBody.
+export async function createProfileBody(source, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    wasm.profile_body_new(compiledQuirks);
+    const set = (i, { wires, holes = [], thickness, density = 1000, visual = true, collide = false }) => {
+        check(Array.isArray(wires) && Array.isArray(holes) && wires.length >= 1 && wires.length + holes.length <= 4096);
+        check(Number.isFinite(thickness) && Number.isFinite(density) && typeof collide === "boolean");
+        const settings = stepSettings(typeof visual === "boolean" ? {} : visual);
+        const paths = [...wires, ...holes].map(linePathData);
+        const lengths = [...wires, ...holes].map(path => path.length);
+        writeVectors(wasm, wasm.mesh_values, [wires.length, holes.length, thickness, density, Number(visual !== false),
+            ...settings.map(Number), Number(collide)], lengths, ...paths);
+        if (!wasm.profile_body_set(i)) throw new RangeError(readText(wasm, wasm.profile_body_error()));
+    };
+    const info = () => geometryResult(wasm, wasm.profile_body_info());
+    return {
+        addProfile: profile => set(-1, profile),
+        replaceProfile(i, profile) {
+            check(Number.isInteger(i) && i >= 0 && i < 2 ** 31);
+            set(i, profile);
+        },
+        clearProfiles: () => wasm.profile_body_clear(),
+        profileCount: () => info()[0],
+        isCollisionEnabled: () => info()[3] === 1,
+        properties() {
+            const v = info();
+            return v.length > 4 ? massRecord(v.slice(4)) : null;
+        },
+        visuals: () => Array.from({ length: info()[1] }, (_, k) => surfaceData(geometryResult(wasm, wasm.profile_body_mesh(k)))),
+        // The ChCollisionShapePath2D shapes: the pieces of the path, the sweep radius (m) and the frame in the reference frame.
+        collisions: () => Array.from({ length: info()[2] }, (_, k) => {
+            const v = Array.from(geometryResult(wasm, wasm.profile_body_path(k)));
+            const pieces = Array.from({ length: (v.length - 4) / 13 }, (_, i) => {
+                const [kind, duration, x, y, z, a, b, c, d, radius, angle1, angle2, ccw] = v.slice(4 + 13 * i, 17 + 13 * i);
+                return kind === 0 ? { type: "segment", duration, start: [x, y, z], end: [a, b, c] } : { type: "arc", duration,
+                    center: [x, y, z], rotation: [a, b, c, d], radius, angle1, angle2, counterclockwise: ccw === 1 };
+            });
+            return { pieces, sweepRadius: v[0], position: v.slice(1, 4), rotation: [1, 0, 0, 0] };
+        }),
+    };
+}
+
     check(!Object.keys(extra).length && (objectId === null || distanceId(objectId))
         && bodyIds?.length === 2 && distanceId(bodyIds[0]) && distanceId(bodyIds[1])
         && distanceText(name) && local?.length === 2 && distanceModes.includes(mode)

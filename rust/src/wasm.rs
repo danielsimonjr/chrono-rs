@@ -646,6 +646,7 @@ mod spring;
 mod squad;
 mod state;
 mod step;
+mod step_body;
 mod synchrono;
 mod tdpf;
 mod tensor;
