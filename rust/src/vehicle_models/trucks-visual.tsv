@@ -1,0 +1,73 @@
+duro	Duro_RigidTire	Visualization|Mesh Filename Left	s	duro/Duro_Tire.obj
+duro	Duro_RigidTire	Visualization|Mesh Filename Right	s	duro/Duro_Tire.obj
+duro	Duro_RigidTire	Optional Contact Mesh|Mesh Filename	s	duro/Duro_Tire.obj
+duro	Duro_RigidTire	Optional Contact Mesh|Sweep Sphere Radius	n	0.0050000000000000001
+duro	Duro_TMeasyTire	Visualization|Mesh Filename Left	s	duro/Duro_Tire.obj
+duro	Duro_TMeasyTire	Visualization|Mesh Filename Right	s	duro/Duro_Tire.obj
+duro	Duro_TMeasyTire	Characteristic Plots|File Name	s	/275_80_R20
+duro	Duro_TMeasyTire	Characteristic Plots|Title	s	275/80 R20 128K
+duro	Duro_TMsimpleTire	Visualization|Mesh Filename Left	s	duro/Duro_Tire.obj
+duro	Duro_TMsimpleTire	Visualization|Mesh Filename Right	s	duro/Duro_Tire.obj
+duro	Duro_TMsimpleTire	Characteristic Plots|File Name	s	/275_80R20
+duro	Duro_TMsimpleTire	Characteristic Plots|Title	s	275/80R20 128K
+kraz	Kraz_tractor_Tire	Visualization|Mesh Filename Left	s	longhaul/meshes/SemiTractor_tire.obj
+kraz	Kraz_tractor_Tire	Visualization|Mesh Filename Right	s	longhaul/meshes/SemiTractor_tire.obj
+kraz	Kraz_tractor_Tire	Characteristic Plots|File Name	s	/12R20_
+kraz	Kraz_tractor_Tire	Characteristic Plots|Title	s	12R20
+kraz	Kraz_trailer_Tire	Visualization|Mesh Filename Left	s	longhaul/meshes/SemiTrailer_tire.obj
+kraz	Kraz_trailer_Tire	Visualization|Mesh Filename Right	s	longhaul/meshes/SemiTrailer_tire.obj
+kraz	Kraz_trailer_Tire	Characteristic Plots|File Name	s	/385_65R22p5_
+kraz	Kraz_trailer_Tire	Characteristic Plots|Title	s	385_65R22p5
+mtv	FMTV_RigidTire	Visualization|Mesh Filename Left	s	mtv/meshes/MTV_tire.obj
+mtv	FMTV_RigidTire	Visualization|Mesh Filename Right	s	mtv/meshes/MTV_tire.obj
+mtv	FMTV_RigidTire	Optional Contact Mesh|Mesh Filename	s	mtv/meshes/MTV_tire.obj
+mtv	FMTV_RigidTire	Optional Contact Mesh|Sweep Sphere Radius	n	0.0050000000000000001
+mtv	FMTV_TMeasyTire	Visualization|Mesh Filename Left	s	mtv/meshes/MTV_tire.obj
+mtv	FMTV_TMeasyTire	Visualization|Mesh Filename Right	s	mtv/meshes/MTV_tire.obj
+mtv	FMTV_TMeasyTire	Characteristic Plots|File Name	s	/395_85R20_
+mtv	FMTV_TMeasyTire	Characteristic Plots|Title	s	395/85R20
+unimog	U401_RigidTire	Visualization|Mesh Filename Left	s	unimog/U401_Tire.obj
+unimog	U401_RigidTire	Visualization|Mesh Filename Right	s	unimog/U401_Tire.obj
+unimog	U401_RigidTire	Optional Contact Mesh|Mesh Filename	s	unimog/U401_Tire.obj
+unimog	U401_RigidTire	Optional Contact Mesh|Sweep Sphere Radius	n	0.0050000000000000001
+unimog	U401_FialaTire	Visualization|Mesh Filename Left	s	unimog/U401_Tire.obj
+unimog	U401_FialaTire	Visualization|Mesh Filename Right	s	unimog/U401_Tire.obj
+unimog	U401_FialaTire	Visualization|Width	n	0.25
+unimog	U401_TMeasyTire	Visualization|Mesh Filename Left	s	unimog/U401_Tire.obj
+unimog	U401_TMeasyTire	Visualization|Mesh Filename Right	s	unimog/U401_Tire.obj
+unimog	U401_TMeasyTire	Characteristic Plots|File Name	s	/6.5-20
+unimog	U401_TMeasyTire	Characteristic Plots|Title	s	6.5-20
+unimog	U401_TMsimpleTire	Visualization|Mesh Filename Left	s	unimog/U401_Tire.obj
+unimog	U401_TMsimpleTire	Visualization|Mesh Filename Right	s	unimog/U401_Tire.obj
+unimog	U401_TMsimpleTire	Characteristic Plots|File Name	s	/6.5-20
+unimog	U401_TMsimpleTire	Characteristic Plots|Title	s	6.5-20
+uaz	UAZBUS_RigidTire	Visualization|Mesh Filename Left	s	uaz/uaz_tire_fine.obj
+uaz	UAZBUS_RigidTire	Visualization|Mesh Filename Right	s	uaz/uaz_tire_fine.obj
+uaz	UAZBUS_RigidTire	Optional Contact Mesh|Mesh Filename	s	uaz/uaz_tire_fine.obj
+uaz	UAZBUS_RigidTire	Optional Contact Mesh|Sweep Sphere Radius	n	0.0050000000000000001
+uaz	UAZBUS_TMeasyTireFront	Visualization|Mesh Filename Left	s	uaz/uaz_tire.obj
+uaz	UAZBUS_TMeasyTireFront	Visualization|Mesh Filename Right	s	uaz/uaz_tire.obj
+uaz	UAZBUS_TMeasyTireFront	Characteristic Plots|File Name	s	/225_75R16_
+uaz	UAZBUS_TMeasyTireFront	Characteristic Plots|Title	s	225/75R20
+uaz	UAZBUS_TMeasyTireRear	Visualization|Mesh Filename Left	s	uaz/uaz_tire.obj
+uaz	UAZBUS_TMeasyTireRear	Visualization|Mesh Filename Right	s	uaz/uaz_tire.obj
+uaz	UAZBUS_TMeasyTireRear	Characteristic Plots|File Name	s	/225_75R16_
+uaz	UAZBUS_TMeasyTireRear	Characteristic Plots|Title	s	225/75R20
+uaz	UAZBUS_Pac02Tire	Visualization|Mesh Filename Left	s	uaz/uaz_tire.obj
+uaz	UAZBUS_Pac02Tire	Visualization|Mesh Filename Right	s	uaz/uaz_tire.obj
+mrole	mrole_RigidTire	Visualization|Mesh Filename Left	s	hmmwv/hmmwv_tire_left.obj
+mrole	mrole_RigidTire	Visualization|Mesh Filename Right	s	hmmwv/hmmwv_tire_right.obj
+mrole	mrole_RigidTire	Optional Contact Mesh|Mesh Filename	s	hmmwv/hmmwv_tire_coarse.obj
+mrole	mrole_RigidTire	Optional Contact Mesh|Sweep Sphere Radius	n	0.0050000000000000001
+mrole	mrole_TMeasyTire	Visualization|Mesh Filename Left	s	mrole/meshes/mrole_tire.obj
+mrole	mrole_TMeasyTire	Visualization|Mesh Filename Right	s	mrole/meshes/mrole_tire.obj
+mrole	mrole_TMeasyTire	Characteristic Plots|File Name	s	/37x12.5x16.5_
+mrole	mrole_TMeasyTire	Characteristic Plots|Title	s	37x12.5x16.5
+mrole	mrole_TMeasyTireSoil	Visualization|Mesh Filename Left	s	mrole/meshes/mrole_tire.obj
+mrole	mrole_TMeasyTireSoil	Visualization|Mesh Filename Right	s	mrole/meshes/mrole_tire.obj
+mrole	mrole_TMeasyTireSoil	Characteristic Plots|File Name	s	/37x12.5x16.5_
+mrole	mrole_TMeasyTireSoil	Characteristic Plots|Title	s	37x12.5x16.5
+mrole	mrole_TMeasyTireSand	Visualization|Mesh Filename Left	s	mrole/meshes/mrole_tire.obj
+mrole	mrole_TMeasyTireSand	Visualization|Mesh Filename Right	s	mrole/meshes/mrole_tire.obj
+mrole	mrole_TMeasyTireSand	Characteristic Plots|File Name	s	/37x12.5x16.5_
+mrole	mrole_TMeasyTireSand	Characteristic Plots|Title	s	37x12.5x16.5
