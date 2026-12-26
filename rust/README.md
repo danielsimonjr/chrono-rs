@@ -11170,7 +11170,18 @@ setter of ChFsiFluidSystemSPH reaches all), `prescribedMotion` (BCE_Vel_Acc), `p
 `modifyPressure`, `reorderMarkers`, `copySortedToOriginal`, `indexOfIndex`, `cubicSolve` and `cubicEigen`. Where the
 compiled function is wrong, `compiledQuirks` keeps its result: the volume factor in the density rate of UpdateDensity,
 the swapped node weights of a segment in BCE_Vel_Acc, and CubicSolve, which returns zeros for many cubics with real
-roots.
+roots. `implicitOperators(parameters, markers, lists, { gradientType, laplacianType, corrected })` gives the gradient and
+Laplacian operators in the other forms of Function_Gradient_Laplacian_Operator (`Scene::operators_of`).
+
+`sph::markers` holds the marker types and the bookkeeping of FsiDataManager: `sphMarkerCodes` and `markerType(code)`,
+`markerRuns(codes)` (the runs of equal codes of ConstructReferenceArray and the counts of SetCounters),
+`unitNodeDirections(nodes, triangles)`, `directionText(nodes, directions)` and the small functions of SphForce.cuh as
+`markerFunctions` (`sph-markers`). On a running system `setParticle(i, state)` gives a particle the full state of
+AddSphParticle, `moveParticles(box, dest, spacing, { walls: true })` relocates wall markers as MoveAABB2AABB does for
+BCE_WALL, and `activeCounts()` returns the markers that moved in the last step and those that took part in it. After an
+implicit step `strainState()` gives sr_tau_I_mu_i, which the output files hold too, and `stepText()` the text that
+ForceSPH prints in verbose mode. The C++ computes the strain rate only with a non-Newtonian law, which has no setter;
+`compiledQuirks` keeps its zeros.
 
 `createSphRunFromYaml(source, label, text, catalog, { reference, compiledQuirks })` builds the same system from a fluid
 file of ChParserSphYAML and the model and solver files that it names (`Problem::from_description`,
@@ -11282,8 +11293,8 @@ integration scheme. The caller stores the files and counts the frames, which the
 systems share. Upstream, a fluid file at `CFD_FULL` has no header and empty lines, a granular file at that level is empty,
 and the `CRM_FULL` file of a fluid has a header of 16 names over 12 values and a separator without a value
 (SphUtilsPrint.cu:47, :55 and :258). By default both full levels of a fluid write its full rows under a header that names
-them, and a granular file at `CFD_FULL` has the columns of `STATE_PRESSURE`; `compiledQuirks` keeps the compiled files. The
-files of a running implicit system leave the strain-rate columns out. A call takes at most 2^15 markers in Wasm.
+them, and a granular file at `CFD_FULL` has the columns of `STATE_PRESSURE`; `compiledQuirks` keeps the compiled files. A
+`rigidBCE` file holds the markers of the bodies; the C++ adds those of the flexible meshes, as `compiledQuirks` does. A call takes at most 2^15 markers in Wasm.
 
 `createSphLogger(source)` holds the CountLogger and the QuantityLogger of SphUtilsLogging.cuh (`sph::logging` natively):
 `counts` and `quantities` take `add`, `increment` and `set`, and give `stats(name)`, `statsText()`, `statsJson(extra)` and

@@ -176,8 +176,9 @@ impl Counts {
 }
 
 /// `SaveAllCFD` or `SaveAllCRM`: the files of output frame `frame` as (name, text). `fluid<n>.csv`
-/// always, `boundary0.csv` with the walls at frame 0 only, `rigidBCE<n>.csv` with rigid bodies, and
-/// with flexible meshes `feaBCE<n>.csv` (fluid) or `flexBCE<n>.csv` (granular). A system of the port
+/// always, `boundary0.csv` with the walls at frame 0 only, `rigidBCE<n>.csv` with the markers of
+/// rigid bodies (with `compiled_quirks` also those of the flexible meshes behind them), and with
+/// flexible meshes `feaBCE<n>.csv` (fluid) or `flexBCE<n>.csv` (granular). A system of the port
 /// has no helper and no ghost markers, so `others<n>.csv` does not appear. The C++ counts the
 /// frames in a static variable that all systems share; here the caller counts them. None as
 /// [marker_file], or for counts that do not add up to the markers.
@@ -196,6 +197,11 @@ pub fn marker_files(
         counts.fluid + counts.walls,
         counts.fluid + counts.walls + counts.bodies,
     );
+    let rigid_end = if compiled_quirks {
+        bodies + counts.meshes
+    } else {
+        bodies
+    };
     let mesh = match problem {
         Problem::Cfd => "feaBCE",
         Problem::Crm => "flexBCE",
@@ -203,7 +209,7 @@ pub fn marker_files(
     [
         ("fluid", 0..counts.fluid, true),
         ("boundary", counts.fluid..walls, frame == 0),
-        ("rigidBCE", walls..bodies, counts.bodies > 0),
+        ("rigidBCE", walls..rigid_end, counts.bodies > 0),
         (mesh, bodies..bodies + counts.meshes, counts.meshes > 0),
     ]
     .into_iter()

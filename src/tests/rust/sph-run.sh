@@ -71,6 +71,8 @@
 #   26 c, i, position(3), velocity(3)   mesh marker after the last exchange
 #   27 c, point(3) in the frame of the plate, position(3) in the absolute frame
 #   28 c, frame position(3), quaternion(4)
+#   30 c, step, MaxVel, Ave_RHS, Ave_after, Ave_pressure   after the pressure solve of an implicit step
+#   31 c, step, least (4) and largest (4) component of sr_tau_I_mu_i_Original over the markers after an implicit step
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -1113,6 +1115,14 @@ cat <<'CPP'
                 resP = *std::max_element(res.begin(), res.end());
             }
             row(19, {double(k.id), double(step), double(itV), resV, double(itP), resP});
+            {
+                Real rhs = 0, after = 0, q = 0;
+                for (Real x : b1) rhs += x;
+                rhs /= n;
+                for (Real x : b1) after += x - rhs;
+                for (Real x : qNew) q += x;
+                row(30, {double(k.id), double(step), maxVel, rhs, after / n, q / n / (paramsD.use_density_based_projection ? k.dt * k.dt : k.dt)});
+            }
             Markers old = y;
             std::fill(visVel.begin(), visVel.end(), mR3(0));
             launch(na, [&] {
@@ -1374,6 +1384,11 @@ cat <<'CPP'
                         CopySortedToOriginalWCSPH_D(MarkerGroupImpl::SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
                                                     orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
                     });
+            }
+            if (isph) {
+                Real4 lo = srTauOrig[0], hi = lo;
+                for (const Real4& s : srTauOrig) { lo = rminr(lo, s); hi = rmaxr(hi, s); }
+                row(31, {double(k.id), double(step), lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w});
             }
             const bool state = (k.detail == 1 && step == 0) || (k.detail == 3 && step == 1) || (k.detail != 0 && step == k.steps - 1);
             if (state)

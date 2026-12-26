@@ -13,6 +13,10 @@
 #   7 names; then 8 the bytes of the file of WriteQuantityValuesToFile; 9 the bytes of the file of PrintTimeSteps
 #   10 names, bytes of the console error of a quantity that is not logged
 #   11 logger, IsEnabled
+#   12 index, then the arguments of a verbose step of SphForceISPH::ForceSPH: end of the fluid, wall, rigid and mesh markers,
+#     seconds, residual and iterations of the velocity predictor and of the pressure solve, whether the linear solver
+#     converged, Ave_RHS, Ave_after, Ave_pressure, seconds of the update, Ave_density_Err, Re; 13 index, bytes of its text.
+#     The statements are cut out of SphForceISPH.cu, with the seconds given instead of read from the clock.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -32,6 +36,37 @@ sed -n '/^void ChFsiFluidSystemSPH::PrintStats/,/^}/p; /^void ChFsiFluidSystemSP
 cat <<'CPP'
 }
 using namespace chrono::fsi::sph;
+using std::cout;
+using std::endl;
+struct Portion { int x, y, z, w; };
+struct Solver {
+    double residual; int iterations;
+    double GetResidual() const { return residual; }
+    int GetNumIterations() const { return iterations; }
+};
+static void force_text(const std::vector<double>& a, bool m_verbose = true) {
+    const Portion updatePortion{int(a[0]), int(a[1]), int(a[2]), int(a[3])};
+    const double V_star_Predictor = a[4], Pressure_Computation = a[7], updateComputation = a[14];
+    const double Ave_RHS = a[11], Ave_after = a[12], Ave_pressure = a[13], Ave_density_Err = a[15], Re = a[16];
+    double MaxRes = a[5];
+    int Iteration = int(a[6]);
+CPP
+isph="$root/src/chrono_fsi/sph/physics/SphForceISPH.cu"
+sed -n '/cout << "update portion: "/p; /printf("| V_star_Predictor Equation/p' "$isph"
+cat <<'CPP'
+    MaxRes = a[8];
+    Iteration = int(a[9]);
+    const Solver solver{MaxRes, Iteration}, *myLinearSolver = &solver;
+    if (a[10] != 0) {
+CPP
+sed -n '/cout << " Linear solver converged to "/p; /cout << " after " << myLinearSolver/p' "$isph"
+cat <<'CPP'
+    }
+CPP
+sed -n '/printf("Ave RHS =%.3e, Ave after/p; /printf("| Pressure Poisson Equation/p; /printf("| Velocity_Correction_and_update/p' "$isph"
+cat <<'CPP'
+    fflush(stdout);
+}
 static std::ofstream csv;
 static std::string folder;
 static std::vector<std::string> names{"HydroelasticQuery", "time_step", "min_courant_viscous_time_step", "min_acceleration_time_step", "faces inserted",
@@ -113,6 +148,29 @@ static void report() {
     Q.PrintStatsJson(path);
     csv << "5,1,0", bytes(content(path));
 }
+// The text of force_text in a file: printf and cout share the standard output.
+static void verbose_steps(const char* path) {
+    const std::vector<std::vector<double>> steps = {
+        {1331, 2744, 2800, 2900, 0.0123456789, 9.87654321e-11, 12, 1.5, 3.25e-6, 1000, 0, -1.2345678e-3, 4.5e-19, 1234.5678, 0.25, -2.5e-4, 1250.04},
+        {5, 5, 5, 5, 0, 0, 3, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0},
+        {32768, 32768, 32768, 32768, 123.4567895, 100, 0, 1e-7, 1.23456789e-7, 17, 1, 9.9995e10, -1e-300, -1e5, 59.9999996, 1.7, 1e6},
+        {1, 2, 3, 4, 1, 1e-5, 4, 2, 0.000012345678, 1, 1, 1, 2, 3, 4, 5, 0.05}};
+    if (!freopen(path, "w", stdout)) throw std::runtime_error(path);
+    for (const auto& a : steps) {
+        force_text(a);
+        cout << '\001' << std::flush;
+    }
+    fflush(stdout);
+    const std::string all = content(path);
+    for (size_t i = 0, at = 0; i < steps.size(); i++) {
+        const size_t end = all.find('\001', at);
+        csv << 12 << ',' << i;
+        for (double x : steps[i]) csv << ',' << x;
+        csv << "\n13," << i;
+        bytes(all.substr(at, end - at));
+        at = end + 1;
+    }
+}
 int main(int, char** argv) {
     folder = argv[2];
     csv.open(argv[1]);
@@ -165,6 +223,7 @@ int main(int, char** argv) {
     const std::string path = folder + "/steps.csv";
     ChFsiFluidSystemSPH().PrintTimeSteps(path);
     csv << 9, bytes(content(path));
+    verbose_steps((folder + "/verbose.txt").c_str());
 }
 CPP
 } > "$tmp/logging.cpp"

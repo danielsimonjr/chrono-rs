@@ -275,6 +275,22 @@ async function replayCase(id) {
             for (const [x, e] of [[v.residual, r[4]], [p.residual, r[6]]]) assert.ok(Math.abs(x - e) <= 1e-6 * Math.abs(e) + 0.5 * Number.EPSILON * speed, `${what}: ${x} ${e}`);
             checked++;
         }
+        // The means of the pressure system in the verbose text, to its four digits, and the strain state.
+        const sent = (text, digits) => Number(Number(text).toExponential(digits));
+        for (const r of at(30)) {
+            const lines = run.stepText({ characteristicLength: 1, seconds: [1, 2, 3] }).trimEnd().split("\n"), last = l => l.split("=").at(-1);
+            assert.equal(lines.length, 5);
+            assert.equal(Number(lines[2].match(/RHS =([^,]*)/)[1]), sent(r[4], 3));
+            assert.equal(Number(last(lines[3])), sent(r[6], 3));
+            assert.equal(last(lines[4]), (1000 * r[3] / head[17]).toFixed(1));
+            checked++;
+        }
+        for (const r of at(31)) {
+            const strain = run.strainState(), quirks = options(head).compiledQuirks;
+            for (let k = quirks ? 0 : 1; k < 4; k++) assert.deepEqual([Math.min, Math.max].map(f => f(...strain.map(s => s[k]))), [r[3 + k], r[7 + k]]);
+            if (!quirks) assert.ok(strain.every(s => s[0] >= 0) && (step === 0) === strain.every(s => s[0] === 0));
+            checked++;
+        }
         if (rows10.length) {
             const b = run.record("boundary"), published = run.state().markers;
             for (const r of rows10) {

@@ -20,6 +20,7 @@ pub mod fea;
 pub mod grid;
 pub mod isph;
 pub mod logging;
+pub mod markers;
 pub mod output;
 pub mod problem;
 pub mod relocator;

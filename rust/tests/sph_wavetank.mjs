@@ -232,6 +232,21 @@ run.state().markers.slice(0, low).forEach((m, k) => {
     all(m.position, [(6 + k % 5) * 0.1, Math.floor(k / 5) * 0.1, 0.7], "grid point");
     assert.deepEqual([state(m), m.velocity], [[1000, 0, 1e-3, -1], [0, 0, 0]]);
 });
+// The lowest walls move alone, before the other walls.
+{
+    const before = run.state(), box = { min: [-9, -9, -9], max: [9, 9, Math.min(...before.markers.map(m => m.position[2])) + 0.01] };
+    const walls = m => m.slice(before.fluid, before.fluid + before.wall), low = walls(before.markers).filter(m => m.position[2] < box.max[2]).length;
+    assert.throws(() => run.moveParticles(box, { min: [0, 0, 9], max: [9, 9, 9] }, 0.1, { walls: 1 }));
+    assert.equal(run.moveParticles(box, { min: [0, 0, 9], max: [9, 9, 9] }, 0.1, { walls: true }), low);
+    const after = run.state();
+    assert.ok(low > 0 && low < before.wall);
+    walls(after.markers).slice(0, low).forEach((m, k) => {
+        all(m.position, [k % 10 * 0.1, Math.floor(k / 10) % 10 * 0.1, 0.9 + Math.floor(k / 100) * 0.1], "grid point");
+        assert.deepEqual(state(m), [1000, 0, 1e-3, 0]);
+    });
+    assert.deepEqual(walls(after.markers).slice(low), walls(before.markers).filter(m => m.position[2] >= box.max[2]));
+    assert.deepEqual(after.markers.slice(0, before.fluid), before.markers.slice(0, before.fluid));
+}
 const surface = run.reconstructedSurface("out", "surf", { smoothingLength: 2, cubeSize: 0.75, surfaceThreshold: 0.5, quiet: true });
 assert.equal(surface.file.name, "out/surf.json");
 assert.equal(JSON.parse(surface.file.text).length, first.fluid);

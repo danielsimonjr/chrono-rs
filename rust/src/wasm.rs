@@ -635,6 +635,7 @@ mod sph_fea;
 mod sph_gpu;
 mod sph_isph;
 mod sph_logging;
+mod sph_markers;
 mod sph_output;
 mod sph_problem;
 mod sph_run;

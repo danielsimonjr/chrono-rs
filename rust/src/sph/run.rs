@@ -296,6 +296,9 @@ pub struct StepRecord {
     pub solves: Option<(super::isph::Solve, super::isph::Solve)>,
     /// The mean relative density error of an implicit step (`Ave_density_Err`).
     pub density_error: Option<f64>,
+    /// The means of an implicit step, and whether the solver of its settings ended the pressure
+    /// solve ([super::isph::Output]).
+    pub means: Option<(super::isph::Means, bool)>,
 }
 
 /// The kinematic state of a body: position (m) and orientation of its frame, linear velocity
@@ -370,6 +373,8 @@ pub struct System {
     derivatives: Vec<Vec3>,
     /// The particles that the last force evaluation found close to the free surface.
     free_surface: Vec<bool>,
+    /// `sr_tau_I_mu_i_Original` ([System::strain_state]); empty before the first implicit step.
+    strain: Vec<[f64; 4]>,
     /// The neighbor-search grid of the initialization; a domain translation moves its origin.
     search: SearchParams,
     compiled_quirks: bool,
@@ -381,6 +386,8 @@ pub struct System {
     neighbors: Option<grid::Neighbors>,
     /// The markers that the last proximity search listed: the first entries of its order.
     listed: usize,
+    /// The listed markers of activity 1 of the last step.
+    active: usize,
     /// The size of the default active box of `SetActiveDomain` (m), if set.
     default_box: Option<Vec3>,
     /// `free_flow_duration` (s): no particle sleeps before it.
@@ -456,15 +463,18 @@ impl Config {
     fn particle_row(&self, p: &Particle) -> Option<ParticleRow> {
         let finite = p.position.is_finite()
             && p.velocity.is_finite()
-            && [p.density, p.pressure, p.tau_diag, p.consolidation_pressure]
+            && p.tau_diag.is_finite()
+            && p.tau_off.is_finite()
+            && [p.density, p.pressure, p.viscosity, p.consolidation_pressure]
                 .iter()
                 .all(|x| x.is_finite());
-        if !finite || p.density <= 0. {
+        if !finite || p.density <= 0. || p.viscosity < 0. {
             return None;
         }
         let mut tau = [Vec3::ZERO; 3];
         if self.problem == Problem::Crm {
-            tau[0] = Vec3::splat(p.tau_diag);
+            tau[0] = p.tau_diag;
+            tau[1] = p.tau_off;
             if self.granular.rheology == Rheology::Mcc {
                 // AddSphParticle asserts pressure > 0 and pc >= pressure.
                 let (pc, pr) = (p.consolidation_pressure, p.pressure);
@@ -479,7 +489,7 @@ impl Config {
         }
         Some(ParticleRow {
             velocity: p.velocity,
-            rho_pres_mu: [p.density, p.pressure, self.mu0, -1.],
+            rho_pres_mu: [p.density, p.pressure, p.viscosity, -1.],
             tau,
         })
     }
@@ -707,15 +717,18 @@ impl Config {
     }
 }
 
-/// The initial state of a particle: velocity (m/s), density (kg/m^3), pressure (Pa), the
-/// diagonal of the initial stress (Pa, CRM) and the MCC consolidation pressure (Pa).
+/// The initial state of a particle: velocity (m/s), density (kg/m^3), pressure (Pa), viscosity
+/// (Pa s), the initial stress (Pa, CRM): its diagonal XX, YY, ZZ and XY, XZ, YZ, and the MCC
+/// consolidation pressure (Pa).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle {
     pub position: Vec3,
     pub velocity: Vec3,
     pub density: f64,
     pub pressure: f64,
-    pub tau_diag: f64,
+    pub viscosity: f64,
+    pub tau_diag: Vec3,
+    pub tau_off: Vec3,
     pub consolidation_pressure: f64,
 }
 
@@ -727,7 +740,9 @@ impl Particle {
             velocity: s.velocity,
             density: s.density,
             pressure: s.pressure,
-            tau_diag: s.tau_diag,
+            viscosity: s.viscosity,
+            tau_diag: Vec3::splat(s.tau_diag),
+            tau_off: Vec3::ZERO,
             consolidation_pressure: s.consolidation_pressure,
         }
     }
@@ -785,6 +800,8 @@ impl System {
             marker_mass: mass,
             derivatives: vec![Vec3::ZERO; state.len()],
             free_surface: vec![false; state.len()],
+            strain: Vec::new(),
+            active: 0,
             num_fluid: particles.len(),
             num_wall: walls.len(),
             state,
@@ -882,6 +899,24 @@ impl System {
         }
     }
 
+    /// Give fluid particle `i` the state of `FsiDataManager::AddSphParticle`. False, with the
+    /// system unchanged, for no such particle or a state that [Self::new] refuses.
+    pub fn set_particle(&mut self, i: usize, particle: &Particle) -> bool {
+        if i >= self.num_fluid {
+            return false;
+        }
+        let Some(r) = self.config.particle_row(particle) else {
+            return false;
+        };
+        let a = &mut self.state;
+        a.position[i] = particle.position;
+        a.velocity[i] = r.velocity;
+        a.rho_pres_mu[i] = r.rho_pres_mu;
+        [a.tau_diag[i], a.tau_off[i], a.pc_ev_sv[i]] = r.tau;
+        self.neighbors = None;
+        true
+    }
+
     /// `ChFsiProblemSPH::BCEShift`: move the wall markers by `shift` (m) and reset them as
     /// [Self::move_patch] does; the computational domain stays. False, with the system unchanged,
     /// for a value that is not finite.
@@ -930,17 +965,44 @@ impl System {
         spacing: f64,
         compiled_quirks: bool,
     ) -> Option<usize> {
+        let fluid = 0..self.num_fluid;
+        self.move_range(fluid, [src_min, src_max], dest, spacing, compiled_quirks)
+    }
+
+    /// `SphParticleRelocator::MoveAABB2AABB` with `MarkerType::BCE_WALL`: as
+    /// [Self::move_particles] for the wall markers. The moved ones come first among the walls.
+    pub fn move_walls(
+        &mut self,
+        src_min: Vec3,
+        src_max: Vec3,
+        dest: crate::geometry::IntAabb,
+        spacing: f64,
+        compiled_quirks: bool,
+    ) -> Option<usize> {
+        let walls = self.num_fluid..self.num_fluid + self.num_wall;
+        self.move_range(walls, [src_min, src_max], dest, spacing, compiled_quirks)
+    }
+
+    fn move_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        [src_min, src_max]: [Vec3; 2],
+        dest: crate::geometry::IntAabb,
+        spacing: f64,
+        compiled_quirks: bool,
+    ) -> Option<usize> {
         use super::relocator;
-        let nf = self.num_fluid;
-        let (order, moved) =
-            relocator::move_plan(&self.state.position[..nf], src_min, src_max, dest, spacing)?;
+        let first = range.start;
+        let (mut order, moved) =
+            relocator::move_plan(&self.state.position[range], src_min, src_max, dest, spacing)?;
+        order.iter_mut().for_each(|i| *i += first);
         let target = |k: usize| relocator::grid_point(k, dest, spacing);
         if !(0..moved).all(|k| target(k).is_finite()) {
             return None;
         }
         let old = self.state.clone();
         let a = &mut self.state;
-        for (k, &i) in order.iter().enumerate() {
+        for (k, &i) in (first..).zip(&order) {
             a.position[k] = old.position[i];
             a.velocity[k] = old.velocity[i];
             a.rho_pres_mu[k] = old.rho_pres_mu[i];
@@ -951,14 +1013,20 @@ impl System {
         // The C++ leaves the results of the last force evaluation in the old order.
         if !compiled_quirks {
             let (rates, flags) = (self.derivatives.clone(), self.free_surface.clone());
-            for (k, &i) in order.iter().enumerate() {
+            for (k, &i) in (first..).zip(&order) {
                 self.derivatives[k] = rates[i];
                 self.free_surface[k] = flags[i];
             }
+            let strain = self.strain.clone();
+            if !strain.is_empty() {
+                for (k, &i) in (first..).zip(&order) {
+                    self.strain[k] = strain[i];
+                }
+            }
         }
         for k in 0..moved {
-            self.state.position[k] = target(k);
-            self.reset_marker(k, compiled_quirks);
+            self.state.position[first + k] = target(k);
+            self.reset_marker(first + k, compiled_quirks);
         }
         self.neighbors = None;
         Some(moved)
@@ -1403,9 +1471,63 @@ impl System {
         output::particle_file_csv(&self.state, 0..self.num_fluid)
     }
 
+    /// `sr_tau_I_mu_i_Original` of the implicit scheme: the strain rate (1/s) at the start of the
+    /// last step, the norm of the shear stress (Pa), and the inertia number and the friction, which
+    /// no kernel writes. Zeros before the first step; None for an explicit scheme. The compiled
+    /// step computes the strain rate with a non-Newtonian law only, which no setter turns on: with
+    /// [System::set_compiled_quirks] it stays zero.
+    pub fn strain_state(&self) -> Option<Vec<[f64; 4]>> {
+        let implicit = matches!(self.config.integrator, Integrator::Implicit(_));
+        implicit.then(|| {
+            let mut strain = self.strain.clone();
+            strain.resize(self.state.len(), [0.; 4]);
+            strain
+        })
+    }
+
+    /// `numActiveParticles` and `numExtendedParticles` of the last step: the markers inside the
+    /// active boxes of the solids, which move, and those inside the extended boxes, which take part
+    /// in the neighbor search. Zero before the first step. The C++ declares the first number and
+    /// never sets it.
+    pub fn active_counts(&self) -> (usize, usize) {
+        (self.active, self.listed)
+    }
+
+    /// The texts of the implicit step of `record` ([super::isph::StepText]) for the characteristic
+    /// length (m) of the Reynolds number and the seconds of its three stages. None for the record of
+    /// an explicit step and for numbers that are not finite or negative.
+    pub fn step_text(
+        &self,
+        record: &StepRecord,
+        characteristic_length: f64,
+        seconds: [f64; 3],
+    ) -> Option<String> {
+        let (predictor, pressure) = record.solves?;
+        let (means, krylov) = record.means?;
+        let valid = |x: f64| x.is_finite() && x >= 0.;
+        let c = &self.config;
+        let reynolds = characteristic_length * c.rho0 * means.max_velocity / c.mu0;
+        if !valid(characteristic_length) || !seconds.into_iter().all(valid) || !valid(reynolds) {
+            return None;
+        }
+        let counts = self.counts();
+        let walls = counts.fluid + counts.walls;
+        let text = super::isph::StepText {
+            portion: [counts.fluid, walls, walls + counts.bodies, counts.total()?],
+            predictor,
+            pressure,
+            krylov,
+            density_error: record.density_error?,
+            means,
+            reynolds,
+            seconds,
+        };
+        Some(text.text())
+    }
+
     /// `ChFsiFluidSystemSPH::SaveParticleData`: the marker files of output frame
     /// `frame` ([output::marker_files]), with the quirks of [System::set_compiled_quirks]. The
-    /// strain-rate columns of the implicit scheme are left out: the port does not store them.
+    /// files of the implicit scheme also hold the columns of [System::strain_state].
     pub fn output_files(&self, level: OutputLevel, frame: u32) -> Option<Vec<(String, String)>> {
         output::marker_files(
             self.config.problem,
@@ -1414,7 +1536,7 @@ impl System {
                 state: &self.state,
                 acceleration: &self.derivatives,
                 h: self.config.h,
-                strain: None,
+                strain: self.strain_state().as_deref(),
             },
             self.counts(),
             frame,
@@ -1531,6 +1653,7 @@ impl System {
             record.loads.push(self.loads_of(m, &r, &sorted_of));
             Ok(r)
         };
+        let mut strain: Vec<[f64; 4]> = Vec::new();
         match c.integrator {
             Integrator::Implicit(s) => {
                 if c.problem == Problem::Crm {
@@ -1619,6 +1742,19 @@ impl System {
                 record.loads.push(loads);
                 record.solves = Some((out.predictor, out.pressure));
                 record.density_error = Some(out.density_error);
+                record.means = Some((out.means, out.krylov));
+                strain = (0..n)
+                    .map(|s| {
+                        let shear = super::crm::sym_tensor_norm(y.tau_diag[s], y.tau_off[s]);
+                        // Viscosity_correction runs with a non-Newtonian law only.
+                        let rate = if self.compiled_quirks {
+                            0.
+                        } else {
+                            out.strain_rate[s]
+                        };
+                        [rate, shear, 0., 0.]
+                    })
+                    .collect();
             }
             Integrator::Rk2 | Integrator::Symplectic => {
                 let mut half = y.clone();
@@ -1681,6 +1817,13 @@ impl System {
         // never read again, so the system does not hold them.
         self.neighbors = (c.proximity_search_steps > 1).then_some(nb);
         self.listed = listed;
+        self.active = moving.iter().filter(|m| **m).count();
+        if !strain.is_empty() {
+            self.strain.resize(n, [0.; 4]);
+            for (k, &i) in order_listed.iter().enumerate() {
+                self.strain[i as usize] = strain[k];
+            }
+        }
         self.store_mesh_forces(mesh_forces);
         if let Some(last) = record.loads.last() {
             self.loads.clone_from(last);
@@ -2352,7 +2495,9 @@ mod tests {
             velocity: Vec3::ZERO,
             density: 1000.,
             pressure: 0.,
-            tau_diag: 0.,
+            viscosity: 1e-3,
+            tau_diag: Vec3::ZERO,
+            tau_off: Vec3::ZERO,
             consolidation_pressure: 0.,
         };
         let c = Config {
@@ -2492,7 +2637,9 @@ mod tests {
             velocity: Vec3::new(vx, 0., 0.),
             density: 1000.,
             pressure: 0.,
-            tau_diag: 0.,
+            viscosity: 1e-3,
+            tau_diag: Vec3::ZERO,
+            tau_off: Vec3::ZERO,
             consolidation_pressure: 0.,
         };
         let dt = 1e-3;
@@ -2532,7 +2679,9 @@ mod tests {
             velocity: Vec3::new(2., 0., 0.),
             density: 1000.,
             pressure: 0.,
-            tau_diag: 0.,
+            viscosity: 1e-3,
+            tau_diag: Vec3::ZERO,
+            tau_off: Vec3::ZERO,
             consolidation_pressure: 0.,
         };
         let dt = 1e-3;

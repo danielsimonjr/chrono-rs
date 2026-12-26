@@ -1,6 +1,7 @@
 //! `CountLogger` and `QuantityLogger` of the SPH module (`sph::logging`): one of each for the instance,
 //! as `GetInstance`.
 use super::{geometry::INPUT, mesh_io::text, sph::publish};
+use crate::sph::isph::{Means, Solve, StepText};
 use crate::sph::logging::{all_stats_text, CountLogger, QuantityLogger, ValuesError};
 use std::cell::RefCell;
 
@@ -109,6 +110,47 @@ pub extern "C" fn sph_log_text(which: u32, quirks: bool) -> i32 {
         })
     });
     out.flatten().map_or(-1, text)
+}
+
+/// The text of `isph::StepText` for the 17 numbers of the input block (`mesh_values`): the four marker
+/// ends, seconds, residual and iterations of the predictor and of the pressure solve, whether the
+/// linear solver converged, the mean right-hand side before and after its mean is taken off, the mean
+/// pressure (Pa), the seconds of the update, the density error and the Reynolds number. Its length,
+/// or -1.
+#[no_mangle]
+pub extern "C" fn sph_log_step_text() -> i32 {
+    let out = super::geometry::DATA.with_borrow(|v| {
+        let v = <&[f64; 17]>::try_from(v.as_slice()).ok()?;
+        let count = |x: f64| super::geometry::index(x);
+        let iterations = |x: f64| u32::try_from(count(x)?).ok();
+        let seconds = [v[4], v[7], v[14]];
+        if !v.iter().all(|x| x.is_finite()) || seconds.iter().any(|&s| s < 0.) {
+            return None;
+        }
+        let text = StepText {
+            portion: [count(v[0])?, count(v[1])?, count(v[2])?, count(v[3])?],
+            predictor: Solve {
+                residual: v[5],
+                iterations: iterations(v[6])?,
+            },
+            pressure: Solve {
+                residual: v[8],
+                iterations: iterations(v[9])?,
+            },
+            krylov: v[10] != 0.,
+            means: Means {
+                max_velocity: 0.,
+                rhs: v[11],
+                rhs_after: v[12],
+                pressure: v[13],
+            },
+            density_error: v[15],
+            reynolds: v[16],
+            seconds,
+        };
+        Some(text.text())
+    });
+    out.map_or(-1, text)
 }
 
 /// `WriteQuantityValuesToFile` of the `count` names in the byte buffer, NUL bytes between them, as text in the

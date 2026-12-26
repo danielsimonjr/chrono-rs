@@ -838,6 +838,35 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             }
             checked += 1;
         }
+        // Rows 30: the means of the pressure system, the last of them zero but for rounding; the
+        // iterates of the pressure carry the bound of the pressures.
+        for r in at(30.) {
+            let (m, krylov) = rec.means.unwrap();
+            let what = format!("case {case} step {step} means");
+            assert!(!krylov);
+            close(m.max_velocity, r[3], &what);
+            close(m.rhs, r[4], &what);
+            assert!(m.rhs_after.abs().max(r[5].abs()) <= 1e-12 * r[4].abs().max(1.));
+            close(m.pressure, r[6], &what);
+            let text = sys.step_text(&rec, 1., [0.; 3]).unwrap();
+            assert_eq!(text.lines().count(), 5);
+            checked += 1;
+        }
+        // Rows 31: the compiled strain state, whose strain rate the port computes by default.
+        for r in at(31.) {
+            let all = sys.strain_state().unwrap();
+            let quirks = mine.iter().any(|q| q[0] == 18. && q[6] == 1.);
+            let from = usize::from(!quirks);
+            for k in from..4 {
+                let of = all.iter().map(|s| s[k]);
+                let (lo, hi) = (
+                    of.clone().fold(f64::MAX, f64::min),
+                    of.fold(f64::MIN, f64::max),
+                );
+                assert_eq!((lo, hi), (r[3 + k], r[7 + k]));
+            }
+            checked += 1;
+        }
         // Rows 25: the forces on the nodes of the 1-D and of the 2-D meshes.
         let (one, two) = sys.mesh_forces();
         for r in at(25.) {
@@ -1136,6 +1165,77 @@ fn active_domains_put_particles_to_sleep_and_leave_them_out() {
             "extended box, h {h}"
         );
         assert!((p - at(d[0].extended_min) - (0.1 + env) * row).abs() < 1e-12);
+    }
+    // numActiveParticles and numExtendedParticles: the markers inside the two boxes.
+    let inside = |min: Vec3, max: Vec3| {
+        let within = |p: &&Vec3| {
+            let (a, b) = (**p - min, max - **p);
+            [a.x, a.y, a.z, b.x, b.y, b.z].iter().all(|&x| x >= 0.)
+        };
+        sys.state().position.iter().filter(within).count()
+    };
+    let active = inside(d[0].active_min, d[0].active_max);
+    let extended = inside(d[0].extended_min, d[0].extended_max);
+    assert_eq!(sys.active_counts(), (0, 0));
+    let mut stepped = sys.clone();
+    assert!(stepped.set_free_flow_duration(0.));
+    stepped.step(1e-5).unwrap();
+    assert!(0 < active && active < extended && extended < sys.state().position.len());
+    assert_eq!(stepped.active_counts(), (active, extended));
+}
+
+/// The strain rate of the implicit step in a simple shear `v = (g z, 0, 0)`: `g / 2` by the formula
+/// of `Strain_Rate`, inside the block to the error of the kernel sum, and proportional to `g`.
+#[test]
+fn implicit_step_gives_the_strain_rate_of_a_simple_shear() {
+    let all = rows();
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 9.).unwrap();
+    let c = Config {
+        domain_min: Vec3::splat(-10. * head[5]),
+        domain_max: Vec3::splat(10. * head[5]),
+        ..config(head)
+    };
+    let block = |g: f64| {
+        let grid = (0..729).map(|k| [k % 9, k / 9 % 9, k / 81].map(|i| (i as f64 - 4.) * c.d0));
+        let particles: Vec<_> = grid
+            .map(|[x, y, z]| chrono_rs::sph::run::Particle {
+                position: Vec3::new(x, y, z),
+                velocity: Vec3::new(g * z, 0., 0.),
+                density: 1000.,
+                pressure: 0.,
+                viscosity: 1.,
+                tau_diag: Vec3::ZERO,
+                tau_off: Vec3::ZERO,
+                consolidation_pressure: 0.,
+            })
+            .collect();
+        let mut sys = System::new(c, &particles, &[]).unwrap();
+        assert_eq!(sys.strain_state().unwrap(), vec![[0.; 4]; 729]);
+        let compiled = {
+            let mut sys = sys.clone();
+            sys.set_compiled_quirks(true);
+            sys.step(1e-6).unwrap();
+            sys.strain_state().unwrap()
+        };
+        assert_eq!(compiled, vec![[0.; 4]; 729]);
+        let explicit = Config {
+            integrator: Integrator::Euler,
+            ..c
+        };
+        let explicit = System::new(explicit, &particles, &[]).unwrap();
+        assert_eq!(explicit.strain_state(), None);
+        let record = sys.step_recorded(1e-6).unwrap();
+        for bad in [-1., f64::NAN, f64::INFINITY] {
+            assert_eq!(sys.step_text(&record, bad, [0.; 3]), None);
+            assert_eq!(sys.step_text(&record, 1., [0., bad, 0.]), None);
+        }
+        sys.strain_state().unwrap()
+    };
+    let (one, two) = (block(2.), block(4.));
+    // The middle particle, 4 spacings from each side, with a support of 2 h.
+    assert!((one[364][0] - 1.).abs() < 0.05, "{}", one[364][0]);
+    for (a, b) in one.iter().zip(&two) {
+        assert!(a[0] > 0. && (b[0] - 2. * a[0]).abs() < 1e-12);
     }
 }
 

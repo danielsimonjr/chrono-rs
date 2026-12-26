@@ -249,8 +249,88 @@ pub struct Output {
     /// The velocity and pressure solves.
     pub predictor: Solve,
     pub pressure: Solve,
+    /// The pressure solve ended with the method of [Params::solver]; false for the Jacobi iteration.
+    pub krylov: bool,
     /// `Ave_density_Err`: the mean relative density error of the fluid ([density_error]).
     pub density_error: f64,
+    pub means: Means,
+    /// The strain rate of each marker (1/s) at the start of the step
+    /// ([Scene::viscosity_correction]).
+    pub strain_rate: Vec<f64>,
+}
+
+/// The numbers of the texts of `ForceSPH` that no other result holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Means {
+    /// `MaxVel`: the largest speed of a marker at the start of the step (m/s).
+    pub max_velocity: f64,
+    /// `Ave_RHS`: the mean right-hand side of the pressure system.
+    pub rhs: f64,
+    /// `Ave_after`: the mean right-hand side after the mean is taken off, zero but for rounding.
+    pub rhs_after: f64,
+    /// `Ave_pressure`: the mean pressure of the markers (Pa).
+    pub pressure: f64,
+}
+
+/// The texts that `ForceSPH` writes in verbose mode ([StepText::text]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepText {
+    /// The end of the markers of the fluid, the walls, the bodies and the meshes.
+    pub portion: [usize; 4],
+    pub predictor: Solve,
+    pub pressure: Solve,
+    /// As [Output::krylov].
+    pub krylov: bool,
+    pub density_error: f64,
+    pub means: Means,
+    /// `Re = L_Characteristic rho0 MaxVel / mu0`.
+    pub reynolds: f64,
+    /// Seconds of the velocity predictor, the pressure solve and the update.
+    pub seconds: [f64; 3],
+}
+
+impl StepText {
+    /// The lines of `ForceSPH` with `m_verbose`. The lines for `Pressure_Constraint`, `ClampPressure`
+    /// and a failed solver are left out: no setter of the C++ turns the first two on, and the step
+    /// falls back on the Jacobi iteration after the third.
+    pub fn text(&self) -> String {
+        use crate::cxx_text::{fixed_point as f, scientific_point as e, stream};
+        let [fluid, walls, bodies, meshes] = self.portion;
+        let [predictor, pressure, update] = self.seconds;
+        let mut out = format!("update portion: {fluid} {walls} {bodies} {meshes}\n");
+        out += &format!(
+            "| V_star_Predictor Equation: {} (sec) - Final Residual={} - #Iter={}\n",
+            f(predictor, 6),
+            e(self.predictor.residual, 3),
+            self.predictor.iterations
+        );
+        if self.krylov {
+            out += &format!(
+                " Linear solver converged to {} tolerance after {} iterations\n",
+                stream(self.pressure.residual),
+                self.pressure.iterations
+            );
+        }
+        out += &format!(
+            "Ave RHS ={}, Ave after removing null space={}\n",
+            e(self.means.rhs, 3),
+            e(self.means.rhs_after, 3)
+        );
+        out += &format!(
+            "| Pressure Poisson Equation: {} (sec) - Final Residual={} - #Iter={}, Ave_p={}\n",
+            f(pressure, 6),
+            e(self.pressure.residual, 3),
+            self.pressure.iterations,
+            e(self.means.pressure, 3)
+        );
+        out += &format!(
+            "| Velocity_Correction_and_update: {} (sec), Ave_density_Err={}, Re={}\n",
+            f(update, 6),
+            e(self.density_error, 3),
+            f(self.reynolds, 1)
+        );
+        out
+    }
 }
 
 /// Rejections of [force].
@@ -305,6 +385,15 @@ pub fn force(
     let (mut rpm, op) = scene.pre_process();
     let entries = list.len();
     let mut a = vec![0.; entries];
+
+    // Viscosity_correction without its non-Newtonian law.
+    let strain_rate = Scene {
+        rho_pres_mu: &rpm,
+        ..scene
+    }
+    .viscosity_correction(&vec![(Vec3::ZERO, Vec3::ZERO); n], None)
+    .ok_or(Error::InvalidInput)?;
+    let strain_rate = strain_rate.iter().map(|r| r.strain_rate).collect();
 
     // V_star_Predictor.
     let mut b3 = vec![Vec3::ZERO; n];
@@ -457,6 +546,15 @@ pub fn force(
         pressure.iterations += 1;
     }
 
+    let mean = |sum: f64| sum / n as f64;
+    let rhs = mean(b1.iter().sum());
+    let means = Means {
+        max_velocity: max_vel,
+        rhs,
+        rhs_after: mean(b1.iter().map(|b| b - rhs).sum()),
+        pressure: mean(q_new.iter().sum()) / time_scale,
+    };
+
     // Velocity_Correction_and_update, on copies of the state before it.
     let (rpm_old, vel_old) = (rpm.clone(), vel.clone());
     let mut deriv = vec![Vec3::ZERO; n];
@@ -569,7 +667,10 @@ pub fn force(
         deriv,
         predictor,
         pressure,
+        krylov: solved,
         density_error,
+        means,
+        strain_rate,
     })
 }
 

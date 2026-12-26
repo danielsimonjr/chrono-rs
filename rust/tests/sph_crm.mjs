@@ -93,7 +93,9 @@ assert.equal(sph.effectiveViscosity(1, 4, 0.5, 10, { upstream: true }), 10);
 
 const good = cases[0].parameters;
 const body = { dt: 1e-4, rateDiagonal: [0, 0, 0], rateOffDiagonal: [0, 0, 0], densityRate: 0, tauDiagonal: [-1, -1, -1], tauOffDiagonal: [0, 0, 0], density: 1700, pressure: 1, consolidation: [1000, 0, 1.5] };
-assert.doesNotThrow(() => sph.crmStressStep(good, body));
+assert.equal(sph.crmStressStep(good, body).failed, false);
+// IsFinite of the error flag: a finite stress and rate whose sum overflows.
+assert.equal(sph.crmStressStep(good, { ...body, dt: 1, rateOffDiagonal: [0, 1.7e308, 0], tauOffDiagonal: [0, 1.7e308, 0] }).failed, true);
 for (const call of [
     () => sph.crmStressStep({ ...good, h: 0 }, body), () => sph.crmStressStep({ ...good, rheology: "plastic" }, body),
     () => sph.crmStressStep(good, { ...body, dt: 0 }), () => sph.crmStressStep(good, { ...body, tauDiagonal: [NaN, 0, 0] }),

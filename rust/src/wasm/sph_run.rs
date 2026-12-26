@@ -19,8 +19,8 @@ use crate::{
         crm::{Rheology, Viscosity},
         problem::{BcType, Grid, ParticleProperties, Problem},
         run::{
-            Arrays, BodyState, Config, Granular, Implicit, Integrator, ProblemBody, StepRecord,
-            System,
+            Arrays, BodyState, Config, Granular, Implicit, Integrator, Particle, ProblemBody,
+            StepRecord, System,
         },
         shifting::Method,
         types::{MarkerGroup, OutputLevel, SolverType},
@@ -1295,11 +1295,37 @@ pub extern "C" fn sph_run_shift_particles(x: f64, y: f64, z: f64, quirks: bool) 
     moved.unwrap_or(-1)
 }
 
-/// `SPHMoveAABB2AABB` (`System::move_particles`) with 13 values of the input block
+/// `AddSphParticle` (`System::set_particle`) for fluid particle `i`, with 16 values of the input block
+/// (`mesh_values`): position (m), velocity (m/s), density (kg/m³), pressure (Pa), viscosity (Pa s),
+/// the stress XX, YY, ZZ, XY, XZ, YZ (Pa) and the consolidation pressure (Pa). 1, or 0 with the
+/// system unchanged.
+#[no_mangle]
+pub extern "C" fn sph_run_set_particle(i: usize) -> i32 {
+    let v = DATA.with_borrow_mut(std::mem::take);
+    let Ok(v) = <&[f64; 16]>::try_from(v.as_slice()) else {
+        return 0;
+    };
+    let particle = Particle {
+        position: v3(&v[..3]),
+        velocity: v3(&v[3..6]),
+        density: v[6],
+        pressure: v[7],
+        viscosity: v[8],
+        tau_diag: v3(&v[9..12]),
+        tau_off: v3(&v[12..15]),
+        consolidation_pressure: v[15],
+    };
+    RUN.with_borrow_mut(|slot| {
+        let set = |(s, ..): &mut Run| s.set_particle(i, &particle);
+        slot.as_mut().is_some_and(set).into()
+    })
+}
+
+/// `SPHMoveAABB2AABB` (`System::move_particles`, or `System::move_walls` with `walls`) with 13 values of the input block
 /// (`mesh_values`): the source box (m), the destination box (grid indices) and the spacing (m).
 /// Returns the number of moved particles, or -1 with the system unchanged.
 #[no_mangle]
-pub extern "C" fn sph_run_move_particles(quirks: bool) -> i32 {
+pub extern "C" fn sph_run_move_particles(walls: bool, quirks: bool) -> i32 {
     let v = DATA.with_borrow_mut(std::mem::take);
     let moved = (|| {
         let v = <&[f64; 13]>::try_from(v.as_slice()).ok()?;
@@ -1311,7 +1337,12 @@ pub extern "C" fn sph_run_move_particles(quirks: bool) -> i32 {
         };
         RUN.with_borrow_mut(|slot| {
             let (s, ..) = slot.as_mut()?;
-            s.move_particles(v3(&v[..3]), v3(&v[3..6]), dest, v[12], quirks)
+            let (min, max) = (v3(&v[..3]), v3(&v[3..6]));
+            if walls {
+                s.move_walls(min, max, dest, v[12], quirks)
+            } else {
+                s.move_particles(min, max, dest, v[12], quirks)
+            }
         })
     })();
     moved.map_or(-1, |n| n as i32)
@@ -1644,6 +1675,36 @@ pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
             _ => return None,
         }
         Some(out)
+    });
+    match out {
+        Some(v) if !v.is_empty() => publish(v) as i32,
+        _ => -1,
+    }
+}
+
+/// `System::step_text` of the last step taken with `record`, for the characteristic length (m) and
+/// the seconds of the three stages. Returns the length of the text, or -1.
+#[no_mangle]
+pub extern "C" fn sph_run_step_text(length: f64, first: f64, second: f64, third: f64) -> i32 {
+    RUN.with_borrow(|slot| {
+        let (s, record, _) = slot.as_ref()?;
+        s.step_text(record.as_ref()?, length, [first, second, third])
+    })
+    .map_or(-1, super::mesh_io::text)
+}
+
+/// `System::active_counts` (`which` 0 and 1, one number each), or `System::strain_state` of the
+/// implicit scheme (`which` 2): four numbers for each marker. Returns the number of values, or -1.
+#[no_mangle]
+pub extern "C" fn sph_run_markers(which: u32) -> i32 {
+    let out = RUN.with_borrow(|slot| {
+        let s = &slot.as_ref()?.0;
+        match which {
+            0 => Some(vec![s.active_counts().0 as f64]),
+            1 => Some(vec![s.active_counts().1 as f64]),
+            2 => Some(s.strain_state()?.into_flattened()),
+            _ => None,
+        }
     });
     match out {
         Some(v) if !v.is_empty() => publish(v) as i32,

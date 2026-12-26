@@ -37,13 +37,16 @@ for (let i = 0; i < rows.length; i++) {
         while (rows[i + 1].tag === 8) { reference.push({ name: text(rows[i + 1].v), text: text(rows[i + 2].v) }); i += 2; }
         assert.deepEqual(run(level, true), reference);
         files += reference.length;
+        // The C++ writes the markers of the meshes also to the file of the rigid bodies.
+        const alone = list => list.map(f => f.name.startsWith("rigidBCE") && meshes > 0 && f.text
+            ? { ...f, text: f.text.trimEnd().split("\n").slice(0, -meshes).join("\n") + "\n" } : f);
         const documented = run(level, false);
         if (problem === 0 && level >= 2) {
             for (const f of documented) {
                 const lines = f.text.trimEnd().split("\n");
                 assert.ok(lines.every(l => l.split(",").length === (implicit ? 17 : 12)));
             }
-        } else assert.deepEqual(documented, problem === 1 && level === 2 ? run(1, true) : reference);
+        } else assert.deepEqual(documented, alone(problem === 1 && level === 2 ? run(1, true) : reference));
     } else if (tag === 10) assert.equal(s.particleFile(markers.slice(0, 5)), text(v));
     else if (tag === 11) { getter = v; continue; }
     else if (tag === 12) {
@@ -123,11 +126,13 @@ for (const integrator of ["rk2", "implicit"]) {
     const solid = run.group("SOLID");
     assert.deepEqual([solid.first, solid.forces], [solids, forces.slice(solids)]);
     assert.equal(run.group("FLUID").accelerations.length, state.fluid);
-    const pack = state.markers.map((m, i) => ({ position: m.position, velocity: m.velocity, acceleration: raw[i],
+    const implicit = integrator === "implicit", strain = implicit ? run.strainState() : [];
+    if (!implicit) assert.throws(() => run.strainState(), RangeError);
+    const pack = state.markers.map((m, i) => ({ strain: strain[i], position: m.position, velocity: m.velocity, acceleration: raw[i],
         rhoPresMu: [m.rho, m.pressure, m.viscosity, m.code], tauDiag: m.tauDiag, tauOff: m.tauOff, pcEvSv: m.mcc }));
     for (const [level, frame] of [["STATE", 0], ["CFD_FULL", 3]]) {
         const got = run.outputFiles(level, frame);
-        assert.deepEqual(got, s.markerFiles(pack, { level, frame, h: 0.06, walls: state.wall, bodies: pack.length - solids }));
+        assert.deepEqual(got, s.markerFiles(pack, { implicit, level, frame, h: 0.06, walls: state.wall, bodies: pack.length - solids }));
         assert.deepEqual(got.map(f => f.name), frame === 0 ? ["fluid0.csv", "boundary0.csv", "rigidBCE0.csv"] : ["fluid3.csv", "rigidBCE3.csv"]);
     }
     assert.equal(run.particleFile(), s.particleFile(pack.slice(0, state.fluid)));

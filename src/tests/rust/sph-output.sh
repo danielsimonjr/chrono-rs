@@ -219,7 +219,8 @@ int main(int, char** argv) {
                     ref.push_back(::make_int4(0, nf, -1, -1));
                     ref.push_back(::make_int4(nf, first, 0, 0));
                     if (bodies) { ref.push_back(::make_int4(first, first + 2, 1, 0)); ref.push_back(::make_int4(first + 2, first + 4, 1, 1)); }
-                    if (meshes) fea.push_back(::make_int4(first + bodies, n, 2, 0));
+                    // ConstructReferenceArray puts the meshes in both arrays.
+                    if (meshes) for (auto* array : {&ref, &fea}) array->push_back(::make_int4(first + bodies, n, 2, 1));
                     values(7, {double(problem), double(level), double(implicit), double(frame), nf, double(walls), double(bodies), double(meshes)});
                     if (problem == 0) SaveAllCFD(dir, frame, OutputLevel(level), implicit != 0, m.posRadD, m.velMasD, acc, m.rhoPresMuD, sr, ref, fea);
                     else SaveAllCRM(dir, frame, OutputLevel(level), m.posRadD, m.velMasD, acc, m.rhoPresMuD, m.tauXxYyZzD, m.tauXyXzYzD, pc, ref, fea);

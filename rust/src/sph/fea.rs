@@ -53,7 +53,7 @@ fn div(v: Vec3, s: f64) -> Vec3 {
 
 /// `get_normalized`: `v * (1 / sqrt(v . v))`; None for a zero or non-finite vector (the device
 /// returns NaN).
-fn normalized(v: Vec3) -> Option<Vec3> {
+pub(super) fn normalized(v: Vec3) -> Option<Vec3> {
     let inv = 1. / dot(v, v).sqrt();
     let u = v * inv;
     u.is_finite().then_some(u)
@@ -100,7 +100,7 @@ impl From<crate::bce::FlexMarker> for MeshMarker {
     }
 }
 
-fn valid_elements<const N: usize>(nodes: usize, elements: &[[usize; N]]) -> bool {
+pub(super) fn valid_elements<const N: usize>(nodes: usize, elements: &[[usize; N]]) -> bool {
     nodes <= MAX_ITEMS
         && elements.len() <= MAX_ITEMS
         && elements.iter().all(|e| e.iter().all(|&i| i < nodes))
@@ -113,7 +113,7 @@ fn valid_markers(elements: usize, markers: &[MeshMarker]) -> bool {
             .all(|m| m.element < elements && m.coords.is_finite())
 }
 
-fn finite(v: &[Vec3]) -> bool {
+pub(super) fn finite(v: &[Vec3]) -> bool {
     v.iter().all(|x| x.is_finite())
 }
 

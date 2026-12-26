@@ -11,7 +11,7 @@ const names = rows.filter(r => r[0] === 0).map(r => text(r.slice(2)));
 const compiled = await createSphLogger(source, { compiledQuirks: true });
 const { counts, quantities } = compiled;
 const loggers = [counts, quantities];
-let extra = "", asked = [], checks = 0;
+let step = "", extra = "", asked = [], checks = 0;
 for (const [tag, ...v] of rows) {
     checks++;
     if (tag === 1) {
@@ -32,9 +32,14 @@ for (const [tag, ...v] of rows) {
     } else if (tag === 10) {
         const end = v.indexOf(-1);
         assert.throws(() => quantities.valuesText(v.slice(0, end).map(i => names[i])), e => `${e.message}\n` === text(v.slice(end + 1)));
-    } else if (tag === 11) assert.equal(loggers[v[0]].enabled(), v[1] === 1);
+    } else if (tag === 12) {
+        const a = v.slice(1), solve = i => ({ seconds: a[i], residual: a[i + 1], iterations: a[i + 2] });
+        step = compiled.stepText({ portion: a.slice(0, 4), predictor: solve(4), pressure: solve(7), converged: a[10] === 1, meanRhs: a[11], meanAfter: a[12],
+            meanPressure: a[13], updateSeconds: a[14], densityError: a[15], reynolds: a[16] });
+    } else if (tag === 13) assert.equal(step, text(v.slice(1)));
+    else if (tag === 11) assert.equal(loggers[v[0]].enabled(), v[1] === 1);
 }
-assert.equal(checks, 224);
+assert.equal(checks, 232);
 
 // The documented behaviour: SetValue overwrites and a name is escaped.
 const log = await createSphLogger(source);

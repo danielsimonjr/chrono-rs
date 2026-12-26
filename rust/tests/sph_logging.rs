@@ -2,6 +2,7 @@
 //! PrintTimeSteps of ChFsiFluidSystemSPH.cpp (src/tests/rust/sph-logging.sh).
 //!
 //! Tolerance, declared before the comparison: texts and numbers are equal bit for bit.
+use chrono_rs::sph::isph::{Means, Solve, StepText};
 use chrono_rs::sph::logging::{
     all_stats_text, CountLogger, QuantityLogger, QuantityStats, SizeStats, ValuesError, MAX_NAMES,
     MAX_NAME_BYTES, MAX_VALUES,
@@ -27,6 +28,7 @@ fn replay_matches_the_compiled_loggers() {
     let mut extra = String::new();
     let mut asked: Vec<&str> = Vec::new();
     let mut checks = 0;
+    let mut step = String::new();
     for r in &rows {
         let int = |i: usize| r[i].parse::<usize>().unwrap();
         let real = |i: usize| r[i].parse::<f64>().unwrap();
@@ -107,6 +109,30 @@ fn replay_matches_the_compiled_loggers() {
             "7" => asked = (1..r.len()).map(|i| names[int(i)].as_str()).collect(),
             "8" => assert_eq!(q.values_text(&asked).unwrap(), text(&r[1..])),
             "9" => assert_eq!(q.time_steps_text().unwrap(), text(&r[1..])),
+            "12" => {
+                let count = |i: usize| real(i) as usize;
+                let solve = |i: usize| Solve {
+                    residual: real(i),
+                    iterations: count(i + 1) as u32,
+                };
+                step = StepText {
+                    portion: [2, 3, 4, 5].map(count),
+                    predictor: solve(7),
+                    pressure: solve(10),
+                    krylov: real(12) == 1.,
+                    means: Means {
+                        max_velocity: 0.,
+                        rhs: real(13),
+                        rhs_after: real(14),
+                        pressure: real(15),
+                    },
+                    density_error: real(17),
+                    reynolds: real(18),
+                    seconds: [6, 9, 16].map(real),
+                }
+                .text();
+            }
+            "13" => assert_eq!(step, text(&r[2..])),
             "10" => {
                 let end = r.iter().position(|&x| x == "-1").unwrap();
                 let asked: Vec<&str> = (1..end).map(|i| names[int(i)].as_str()).collect();
@@ -123,7 +149,7 @@ fn replay_matches_the_compiled_loggers() {
             }
         }
     }
-    assert_eq!(checks, 224);
+    assert_eq!(checks, 232);
 }
 
 // SphUtilsLogging.cuh:215: "Set a specific value (overwrites the last value if it exists)".

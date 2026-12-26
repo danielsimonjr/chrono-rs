@@ -8548,6 +8548,9 @@ function shiftingWrite(wasm, {
 // A rejected input or a non-finite result throws a RangeError.
 const SPH_KERNELS = ["quadratic", "cubic", "quintic", "wendland"];
 const SPH_SOLVERS = ["JACOBI", "BICGSTAB", "GMRES", "CR", "CG", "SAP"];
+// MarkerType of SphMarkerType.cuh with the code of each type (GetMarkerCode).
+export const sphMarkerCodes = Object.freeze({ helper: -3, ghost: -2, particle: -1, wall: 0, rigid: 1, mesh1d: 2, mesh2d: 3 });
+
 export async function createSph(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_kernel_value === "function");
@@ -9096,6 +9099,68 @@ export async function createSph(source) {
             const out = Array.from(geometryResult(wasm, wasm.sph_index_of_index(numFluid, numBoundary)));
             return Array.from(order, (_, k) => ({ index: out[2 * k], wall: out[2 * k + 1] === 1 }));
         },
+        // GetMarkerType: the name in sphMarkerCodes of the marker type that a code stands for.
+        markerType(code) {
+            const type = wasm.sph_marker_type(finite(code));
+            return Object.keys(sphMarkerCodes).find(name => sphMarkerCodes[name] === type);
+        },
+        // ConstructReferenceArray and SetCounters for the marker codes in marker order, at most 2^17: the counts (fluid holds
+        // helper and ghost particles too) and the runs { start, end, code, phase } of equal codes, with phase -1 for the fluid,
+        // 0 for walls and 1 for solids. meshRuns are those of referenceArray_FEA.
+        markerRuns(codes) {
+            check(codes?.length > 0 && codes.length <= 2 ** 17);
+            writeVectors(wasm, wasm.mesh_values, scalars(...codes));
+            const [helper, ghost, fluid, wall, rigid, mesh1d, mesh2d, ...rest] = geometryResult(wasm, wasm.sph_marker_runs());
+            const runs = Array.from({ length: rest.length / 4 }, (_, i) => {
+                const [start, end, code, phase] = rest.slice(4 * i, 4 * i + 4);
+                return { start, end, code, phase };
+            });
+            return { counts: { helper, ghost, fluid, wall, rigid, mesh1d, mesh2d }, runs, meshRuns: runs.filter(r => r.code === 2 || r.code === 3) };
+        },
+        // calculateDirectionsMesh2D: the normalized sum of the unit normals of the triangles at each node (m); zero for a node
+        // of no triangle.
+        unitNodeDirections(nodes, triangles) {
+            check(nodes?.length > 0 && triangles?.every(t => t.length === 3));
+            writeVectors(wasm, wasm.mesh_values, nodes.flatMap(vector), triangles.flat());
+            const v = geometryResult(wasm, wasm.sph_unit_node_directions(nodes.length));
+            return nodes.map((_, i) => Array.from(v.subarray(3 * i, 3 * i + 3)));
+        },
+        // printDirectionsMesh1D: the text with the position and the direction of each node.
+        directionText(nodes, directions) {
+            check(nodes?.length === directions?.length);
+            writeVectors(wasm, wasm.mesh_values, nodes.flatMap((p, i) => [...vector(p), ...vector(directions[i])]));
+            return readText(wasm, wasm.sph_direction_text());
+        },
+        // The functors of SphForce.cuh, clearRow, sgn, user_BC_U and three conversions of SphUtilsTypeConvert.cuh. row is
+        // [density, pressure, viscosity, code].
+        markerFunctions: (() => {
+            const call = (op, ...values) => {
+                writeVectors(wasm, wasm.mesh_values, scalars(...values));
+                return Array.from(geometryResult(wasm, wasm.sph_marker_function(op)));
+            };
+            const four = v => { check(v?.length === 4); return v; };
+            return {
+                // compare_Real4_x, _y, _z and _w: whether each of the four components of a is below that of b.
+                componentsBelow: (a, b) => call(0, ...four(a), ...four(b)).map(Boolean),
+                isInvalid: (invalid, index) => call(1, invalid, index)[0] === 1,
+                saxpy: (a, x, y) => call(2, a, x, y)[0],
+                square: x => call(2, 0, x, 0)[1],
+                fluidPressure: row => call(3, ...four(row))[0],
+                fluidViscosity: row => call(3, ...four(row))[1],
+                isRigid: row => call(3, ...four(row))[2] === 1,
+                // The matrix with zeros from start to end, and the right-hand side of the row.
+                clearRow(start, end, matrix, rhs) {
+                    const out = call(4, start, end, ...vector(rhs), ...matrix);
+                    return { rhs: out.slice(0, 3), matrix: out.slice(3) };
+                },
+                // 1 for a positive component and otherwise -1.
+                sgn: v => call(5, ...vector(v)),
+                lidVelocity: position => call(6, ...vector(position)),
+                pairToVector: ([x, y]) => call(7, x, y),
+                vectorToFour: (v, m) => call(8, ...vector(v), m),
+                toUint3: v => call(9, ...vector(v)),
+            };
+        })(),
         // One explicit stress update (TauEulerStep).
         crmStressStep(parameters, { dt, closeToSurface = false, rateDiagonal, rateOffDiagonal, densityRate, tauDiagonal, tauOffDiagonal, density, pressure, consolidation }) {
             check(typeof closeToSurface === "boolean");
@@ -10057,12 +10122,23 @@ function sphRunHandle(wasm, markers) {
             check(typeof compiledQuirks === "boolean");
             check(wasm.sph_run_shift_particles(...vector(shift), compiledQuirks) === 1);
         },
+        // AddSphParticle for fluid particle i: position (m), velocity (m/s), density (kg/m³), pressure (Pa), viscosity (Pa s) and
+        // in a granular problem the stress tauDiagonal (XX, YY, ZZ) and tauOffDiagonal (XY, XZ, YZ) (Pa) and the
+        // consolidationPressure (Pa) of a Cam-Clay material.
+        setParticle(i, { position, velocity = [0, 0, 0], density, pressure = 0, viscosity, tauDiagonal = [0, 0, 0],
+            tauOffDiagonal = [0, 0, 0], consolidationPressure = 1e3 }) {
+            check(Number.isInteger(i) && i >= 0);
+            writeVectors(wasm, wasm.mesh_values, [...vector(position), ...vector(velocity), density, pressure, viscosity,
+                ...vector(tauDiagonal), ...vector(tauOffDiagonal), consolidationPressure]);
+            check(wasm.sph_run_set_particle(i) === 1);
+        },
         // SPHMoveAABB2AABB: the particles inside the box { min, max } (m) move to the grid points of `dest` ({ min, max } in
-        // grid indices) at `spacing` (m), lose their state and come first. Returns their number.
-        moveParticles({ min, max }, dest, spacing, { compiledQuirks = false } = {}) {
-            check(typeof compiledQuirks === "boolean" && Number.isFinite(spacing));
+        // grid indices) at `spacing` (m), lose their state and come first. With `walls` the wall markers move so, and come
+        // first among the walls. Returns their number.
+        moveParticles({ min, max }, dest, spacing, { walls = false, compiledQuirks = false } = {}) {
+            check(typeof walls === "boolean" && typeof compiledQuirks === "boolean" && Number.isFinite(spacing));
             writeVectors(wasm, wasm.mesh_values, [...vector(min), ...vector(max), ...vector(dest.min), ...vector(dest.max), spacing]);
-            const n = wasm.sph_run_move_particles(compiledQuirks);
+            const n = wasm.sph_run_move_particles(walls, compiledQuirks);
             check(n >= 0);
             return n;
         },
@@ -10206,6 +10282,25 @@ function sphRunHandle(wasm, markers) {
             return Array.from({ length: d.length / 13 }, (_, i) => ({
                 derivVelRho: Array.from(d.subarray(13 * i, 13 * i + 4)), shift: Array.from(d.subarray(13 * i + 4, 13 * i + 7)),
                 tauDiagRate: Array.from(d.subarray(13 * i + 7, 13 * i + 10)), tauOffRate: Array.from(d.subarray(13 * i + 10, 13 * i + 13)) }));
+        },
+        // The texts that ForceSPH writes in verbose mode for the last implicit step taken with { record: true }: the marker
+        // ends, residuals and iterations, mean right-hand side and pressure, density error and Reynolds number for the
+        // characteristicLength (m). seconds are the times of the velocity predictor, the pressure solve and the update.
+        stepText({ characteristicLength = 1, seconds = [0, 0, 0] } = {}) {
+            check([characteristicLength, ...vector(seconds)].every(Number.isFinite));
+            return readText(wasm, wasm.sph_run_step_text(characteristicLength, ...seconds));
+        },
+        // numActiveParticles and numExtendedParticles: the markers that moved and those that took part in the last step.
+        activeCounts() {
+            const [active, extended] = [0, 1].map(which => geometryResult(wasm, wasm.sph_run_markers(which))[0]);
+            return { active, extended };
+        },
+        // sr_tau_I_mu_i_Original of the implicit scheme, one row for each marker: strain rate (1/s) at the start of the last
+        // step, norm of the shear stress (Pa), and the inertia number and friction, which stay zero. compiledQuirks leaves the
+        // strain rate at zero, as the C++ does without a non-Newtonian law.
+        strainState() {
+            const d = geometryResult(wasm, wasm.sph_run_markers(2));
+            return Array.from({ length: d.length / 4 }, (_, i) => Array.from(d.subarray(4 * i, 4 * i + 4)));
         },
     };
 }
@@ -10366,6 +10461,17 @@ export async function createSphLogger(source, { compiledQuirks = false } = {}) {
         allStatsText() {
             writeBytes(wasm, new Uint8Array(0));
             return readText(wasm, wasm.sph_log_text(2, compiledQuirks));
+        },
+        // The lines that SphForceISPH::ForceSPH writes in verbose mode: `portion` the ends of the fluid, wall, rigid and mesh
+        // markers, `predictor` and `pressure` { seconds, residual, iterations }, converged for the line of a linear solver, the
+        // mean right-hand side before and after its mean is taken off, the mean pressure (Pa) and the update.
+        stepText({ portion, predictor, pressure, converged = false, meanRhs, meanAfter, meanPressure, updateSeconds, densityError, reynolds }) {
+            check(portion?.length === 4 && typeof converged === "boolean");
+            const values = [...portion, predictor.seconds, predictor.residual, predictor.iterations, pressure.seconds, pressure.residual,
+                pressure.iterations, Number(converged), meanRhs, meanAfter, meanPressure, updateSeconds, densityError, reynolds];
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            return readText(wasm, wasm.sph_log_step_text());
         },
     };
 }

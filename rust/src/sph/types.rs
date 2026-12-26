@@ -7,6 +7,7 @@
 //! does with `CHRONO_SPH_USE_DOUBLE`.
 
 use crate::cxx_text::stream;
+use crate::math::Vec3;
 use crate::mbs_yaml::sph::BcType;
 
 /// `Real` with `CHRONO_SPH_USE_DOUBLE`.
@@ -27,6 +28,23 @@ impl From<Real2> for [Real; 2] {
     fn from(v: Real2) -> Self {
         [v.x, v.y]
     }
+}
+
+/// `ToChVector` of a `Real2`: the pair in the XY plane.
+impl From<Real2> for Vec3 {
+    fn from(v: Real2) -> Self {
+        Self::new(v.x, v.y, 0.)
+    }
+}
+
+/// `ToReal4` of a vector and a scalar.
+pub fn real4(v: Vec3, m: Real) -> [Real; 4] {
+    [v.x, v.y, v.z, m]
+}
+
+/// `ToUint3`: a negative number wraps around 2^32.
+pub fn to_uint3(v: [i32; 3]) -> [Uint; 3] {
+    v.map(|x| x as Uint)
 }
 
 /// A component of the vectors that [stream_fields] and [print_struct] write: a [Real] (six
