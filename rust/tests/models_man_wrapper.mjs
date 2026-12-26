@@ -238,6 +238,21 @@ console.log(`models man wrapper: ${compared} values, largest errors`, largest.ma
     }
     add(used, "MAN_5t\0speed=5");
     assert.deepEqual(drive(used, 20), drive(fresh, 20));
+    // The checkpoint of a vehicle brings it back after a reset, and after a reset that a shaft of its own followed.
+    const size = used.checkpoint_save(4);
+    assert.ok(size > 0);
+    const saved = new Uint8Array(used.memory.buffer, used.checkpoint_buffer(), size).slice();
+    const onward = drive(used, 5);
+    for (const shafts of [0, 1]) {
+        used.reset(0, 0, -9.81);
+        assert.equal(used.wheeled_sync_advance(1e-3), 0);
+        for (let i = 0; i < shafts; i++) assert.equal(used.shaft_add(1, 0, 2, 0, 0), 1);
+        assert.equal(used.shaft_count(), shafts);
+        const offset = used.input_buffer(size);
+        new Uint8Array(used.memory.buffer, offset, size).set(saved);
+        assert.ok(used.checkpoint_load(4) > 0);
+        assert.deepEqual(drive(used, 5), onward);
+    }
     // The vehicles of the other exports, which the caller steps, and a shaft train alone, which has no world.
     const car = raw => {
         raw.reset(0, 0, -9.81);

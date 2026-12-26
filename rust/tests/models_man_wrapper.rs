@@ -24,8 +24,8 @@
 //! models_man_wrapper.mjs with 0 to 7 units (its second argument).
 //! With 65,536 iterations on both sides, beyond the limit of 4096 of the port,
 //! the solver converges and the errors go: at most 2.8e-12 m, 1.3e-10 m/s,
-//! 2.9e-8 rad/s (spindles) and 5.2e-7 N·m (driveshaft) in the windows from steps
-//! 0, 295, 550, 1140 and 1290 of variant 0.
+//! 2.9e-8 rad/s (spindles) and 5.2e-7 N·m (driveshaft) in eight of the nine
+//! windows of variant 0 (that from step 95 was not run).
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
