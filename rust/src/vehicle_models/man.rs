@@ -2,7 +2,7 @@
 //!
 //! `SetDriveline6WD(true)` of MAN_7t and `SetDriveline8WD(true)` of MAN_10t are [DriveKind::Awd6] and
 //! [DriveKind::Awd8], which drive every axle through `MAN_5t_SimpleDrivelineXWD`; the default [DriveKind::Awd] drives
-//! the rear two axles of three or four through `MAN_5t_Driveline4WD`. The classes have no `SetDriveType` and no
+//! two axles through `MAN_5t_Driveline4WD`: the first two of three, the last two of four. The classes have no `SetDriveType` and no
 //! `SetSteeringType`: another driveline or steering selects no vehicle class.
 //!
 //! The wrappers build no shaft engine and no shaft transmission ("not implemented for this model"), so those choices
