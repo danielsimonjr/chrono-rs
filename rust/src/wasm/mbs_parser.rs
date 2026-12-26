@@ -2,6 +2,7 @@
 //! (`mbs_yaml::instances`). A name goes through the input buffer, numbers through the number buffer. A call that can be
 //! refused returns minus the length of the message, which the input buffer then holds.
 use super::geometry::{fields as numbers, DATA, INPUT};
+use super::rig_parser::answer;
 use super::yaml_parser::{give, texts};
 use crate::chrono_io::output::{FrameState, MotorState};
 use crate::math::{Frame, Quat, Vec3};
@@ -45,13 +46,6 @@ thread_local! {
 /// The base class of the parser, for the exports of `yaml_parser`.
 pub(super) fn with_base<T>(f: impl FnOnce(&mut crate::mbs_yaml::ParserYaml) -> T) -> Option<T> {
     LOADED.with_borrow_mut(|l| Some(f(l.as_mut()?.model.parser_mut())))
-}
-
-fn answer(result: Result<usize, String>) -> isize {
-    match result {
-        Ok(value) => value as isize,
-        Err(message) => -give(message.into_bytes()).max(1),
-    }
 }
 
 fn call(f: impl FnOnce(&mut Loaded) -> Result<usize, BuildError>) -> isize {
