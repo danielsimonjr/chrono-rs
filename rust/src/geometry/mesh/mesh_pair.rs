@@ -8,7 +8,7 @@ use crate::geometry::{
     RigidTriangleHistory, RigidXyzHistory,
 };
 use std::collections::BTreeMap;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 mod compound;
 pub(super) use compound::RayIndex;
@@ -186,7 +186,7 @@ impl ScalarPair {
 
     // _add_contact narrows the unswept B witness before offsetting it.
     // Bullet reconstructs A from B and the scalar gap, not from vertex A.
-    fn insert(&mut self, a: Vec3, b: Vec3, offset_b: f64, depth: f64) -> Option<()> {
+    fn insert(&mut self, a: Vec3, b: Vec3, offset_b: f64, depth: f64, inside: bool) -> Option<()> {
         let delta = a - b;
         let length = delta.norm_squared().sqrt();
         let normal = V::narrow(if length < f64::MIN_POSITIVE {
@@ -194,6 +194,7 @@ impl ScalarPair {
         } else {
             delta * length.recip()
         });
+        let normal = if inside { -normal } else { normal };
         let pb = V::narrow(b) + normal * offset_b as f32;
         let distance = depth as f32;
         let pa = pb + normal * distance;
@@ -230,6 +231,8 @@ impl ScalarPair {
 struct Contacts {
     radius: f64,
     other_radius: f64,
+    /// `min_allowed_dist`: the bare triangles of a pair are farther apart than this, m.
+    floor: f64,
     cache: Vec<Contact>,
     scalar: Option<ScalarPair>,
 }
@@ -267,6 +270,7 @@ impl Contacts {
         Self {
             radius,
             other_radius,
+            floor: 0.,
             cache: Vec::with_capacity(4),
             scalar: None,
         }
@@ -279,6 +283,7 @@ impl Contacts {
                 b,
                 self.other_radius,
                 distance - (self.radius + self.other_radius),
+                distance < 0.,
             );
         }
         let new = Contact {
@@ -328,7 +333,7 @@ impl Contacts {
             let p = source.points[i];
             let n = target.normal;
             let distance = (p - target.points[0]).dot(n);
-            if distance > 0. && distance < self.radius + self.other_radius {
+            if distance > self.floor && distance < self.radius + self.other_radius {
                 let plane = p - n * distance;
                 let inside = if self.scalar.is_some() {
                     target.scalar_contains(plane)
@@ -363,17 +368,17 @@ impl Contacts {
                     let pb = b.points[j] + y * v;
                     let d = pb - pa;
                     let distance = d.norm_squared().sqrt();
-                    if distance > 0.
-                        && distance < self.radius + self.other_radius
-                        && wa.accepts(d, a.normal)
-                        && wb.accepts(-d, b.normal)
-                    {
-                        scalar.insert(
-                            pa,
-                            pb,
-                            self.other_radius,
-                            distance - (self.radius + self.other_radius),
-                        )?;
+                    let outside = wa.accepts(d, a.normal) && wb.accepts(-d, b.normal);
+                    let gap = if outside {
+                        distance
+                    } else if wa.inside(d, a.normal, 0.) && wb.inside(-d, b.normal, EDGE_TOL) {
+                        -distance
+                    } else {
+                        continue;
+                    };
+                    let sum = self.radius + self.other_radius;
+                    if gap > self.floor && gap < sum {
+                        scalar.insert(pa, pb, self.other_radius, gap - sum, gap < 0.)?;
                     }
                     continue;
                 }
@@ -438,6 +443,16 @@ impl Wing {
             alpha += TAU;
         }
         alpha < self.limit
+    }
+
+    /// Whether `direction` enters the solid side of the edge, within `slack` rad.
+    fn inside(&self, direction: Vec3, normal: Vec3, slack: f64) -> bool {
+        let mut alpha = direction.dot(self.tangent).atan2(direction.dot(normal));
+        if alpha < -EDGE_TOL {
+            alpha += TAU;
+        }
+        // limit = beta - pi/2 - EDGE_TOL.
+        alpha > PI - EDGE_TOL && alpha < self.limit + PI + EDGE_TOL + slack
     }
 }
 
@@ -729,7 +744,7 @@ impl CollisionMesh {
             other,
             rigid_frame,
             [radius, other_radius],
-            scalar.then_some(0.),
+            scalar.then_some([0.; 2]),
             remaining,
         )?;
         // Shell callers report the shell first, even when Bullet processed
@@ -1175,12 +1190,14 @@ impl CollisionMesh {
         proxies: Option<&mut crate::broadphase::TriangleProxies>,
     ) -> Option<Vec<([usize; 2], Contact)>> {
         let mut remaining = 1 << 24;
+        // InjectTriangleProxy stores each sweep as a float safe margin. The
+        // rounding decides whether coincident points of two triangles touch.
+        let margin = f64::from(radii[0] as f32) + f64::from(radii[1] as f32);
         let mut hits = self.indexed_with_margin(
             other,
             None,
             [radii[0] + envelopes[0], radii[1] + envelopes[1]],
-            // InjectTriangleProxy stores each sweep as a float safe margin.
-            Some(f64::from(radii[0] as f32) + f64::from(radii[1] as f32)),
+            Some([margin, radii[0] + radii[1] - margin]),
             &mut remaining,
         )?;
         if let Some(history) = proxies {
@@ -1226,7 +1243,7 @@ impl CollisionMesh {
         other: Option<&Self>,
         rigid_frame: Option<Frame>,
         [radius, other_radius]: [f64; 2],
-        scalar_margin: Option<f64>,
+        scalar_margin: Option<[f64; 2]>,
         remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
         let other_frame = rigid_frame.unwrap_or(Frame::IDENTITY);
@@ -1264,7 +1281,8 @@ impl CollisionMesh {
         } else {
             Contacts::new(radius, other_radius)
         };
-        if let Some(margin) = scalar_margin {
+        if let Some([margin, floor]) = scalar_margin {
+            pair.floor = floor;
             pair.scalar = Some(ScalarPair::new(
                 [other_frame, Frame::IDENTITY],
                 radius.min(other_radius),
@@ -1768,6 +1786,36 @@ mod tests {
             next.ordered_contacts(external, internal, rigid.len(), bodies),
             next,
         )
+    }
+
+    /// Bullet compares the bare distance of two triangles with the sum of the sweeps less that of their float margins:
+    /// 0.02 - 2 float(0.01) = 4.5e-10 m, so coincident corners with a sweep of 0.01 m make no contact, while 1/32 m is
+    /// a float and keeps the corners a micrometre apart in either case.
+    #[test]
+    fn coincident_corners_touch_by_the_rounding_of_the_sweep() {
+        let count = |gap: f64, sweep: f64| {
+            let tip = Vec3::new(0.25, 0.25, gap);
+            let points = vec![
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::Y,
+                tip,
+                tip + Vec3::new(0.1, 0., 1.),
+                tip + Vec3::new(0., 0.1, 1.),
+            ];
+            CollisionMesh::from_nodes(points, vec![[0, 1, 2], [3, 4, 5]])
+                .unwrap()
+                .indexed_xyz_contacts(None, [0.; 2], [sweep; 2], None)
+                .unwrap()
+                .len()
+        };
+        assert_eq!((count(0., 0.01), count(1e-6, 0.01)), (0, 1));
+        assert_eq!((count(0., D), count(1e-6, D)), (0, 1));
+        // 0.14 - 2 float(0.07) = -6.0e-10 m: the corner may be as far in the
+        // triangle.
+        let inside = [0., -4e-10, -1e-9].map(|gap| count(gap, 0.07));
+        assert_eq!(inside, [1, 1, 0]);
+        assert_eq!(count(-4e-10, 0.01), 0);
     }
 
     #[test]
