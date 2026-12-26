@@ -1172,15 +1172,16 @@ pub struct CompiledQuirks {
     /// ChPhysicsItem.h documents that the item gathers its reactions and fetches them from the constraints, so the
     /// default returns all of them. No step reads this switch.
     pub gathered_multipliers: bool,
-    /// Correct the phase of a ChLinkLockGear ([crate::joints::Joint::LockGear]) as the compiled update does: it takes a
+    /// Correct the phase of a ChLinkLockGear ([crate::joints::GearSpec]) as the compiled update does: it takes a
     /// turn off an error above pi only (ChLinkLockGear.cpp:267), so an error below -pi is corrected the long way round.
     /// The default corrects the short way.
     pub gear_phase: bool,
     /// Choose the rows of [System::remove_redundant_constraints] as compiled: the last QR pivots, as many as are at most
     /// as large as the tolerance (ChSystem.cpp:1525-1532). The factorization does not know that tolerance, so a small
-    /// pivot before a large one removes an independent row and keeps the dependent one. With `remove_links` every link without rows leaves (ChSystem.cpp:1622-1630), and so do the springs
-    /// of ChLinkTSDA and ChLinkRSDA, which never have one. ChSystem.h documents that redundant links get removed, so the
-    /// default takes the dependent rows and the mates without a row.
+    /// pivot before a large one removes an independent row and keeps the dependent one. With `remove_links` every link
+    /// without rows leaves (ChSystem.cpp:1622-1630), and so do the springs of ChLinkTSDA and ChLinkRSDA, which never have
+    /// one. ChSystem.h documents that redundant links get removed, so the default takes the dependent rows and the mates
+    /// without a row.
     pub redundant_constraints: bool,
 }
 
