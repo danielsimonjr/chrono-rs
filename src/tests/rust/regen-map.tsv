@@ -894,6 +894,7 @@ precice-mbs.csv	precice-mbs		precice-mbs.csv
 precice-mbs-am.csv	precice-mbs-am		precice-mbs-am.csv
 precice-mbs-yaml.csv	precice-mbs-yaml		precice-mbs-yaml.csv
 precice-cable.csv	precice-cable		precice-cable.csv
+precice-beam.csv	precice-beam		precice-beam.csv
 precice-tdpf.csv	precice-tdpf		precice-tdpf.csv
 precice-tdpf-yaml.csv	precice-tdpf-yaml		precice-tdpf-yaml.csv
 precice-sph.csv	precice-sph		precice-sph.csv

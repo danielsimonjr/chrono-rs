@@ -1,11 +1,13 @@
 //! The FEA meshes of `ChPreciceAdapterMbs`: ANCF cables with the bodies they
 //! hang on, integrated by [Motion], as coupling meshes of type
-//! `FEA_MESH_NODES`.
+//! `FEA_MESH_NODES`, and the meshes of the system of the participant
+//! ([SystemMesh]).
 use super::{DataType, Error};
 use crate::chrono_io::output::{MeshNodes, NodeState};
 use crate::math::Vec3;
 use crate::mbs_yaml::cable::Motion;
 use crate::mbs_yaml::description::{FeaBeam, OutputNodes};
+use crate::physics::System;
 use std::ops::Range;
 
 /// `CouplingFEAMesh` with its `CouplingFEANode`s: the nodes of one mesh.
@@ -14,6 +16,103 @@ struct CouplingMesh {
     nodes: Range<usize>,
     /// Node positions when the mesh was added (`init_pos`).
     initial: Vec<Vec3>,
+}
+
+/// `CouplingFEAMesh` for a mesh of the participant's [System]: its nodes with
+/// a position, `ChNodeFEAxyz` and the classes derived from it (`node_xyz`) or
+/// `ChNodeFEAxyzrot` (`node_xyzrot`), which `CouplingFEANode` keeps apart.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SystemMesh {
+    mesh: usize,
+    /// The force accumulator of the adapter on each node of the mesh, None
+    /// for a node that is not exchanged.
+    accumulators: Vec<Option<usize>>,
+    /// Number and initial position of each exchanged node (`init_pos`).
+    nodes: Vec<(usize, Vec3)>,
+}
+
+fn position(mesh: &crate::fea::step::Mesh, node: usize) -> Option<Vec3> {
+    let (x, _) = mesh.node(node)?;
+    Some(Vec3::new(*x.first()?, *x.get(1)?, *x.get(2)?))
+}
+
+impl SystemMesh {
+    /// `AddCouplingFEAMesh`: adds a force accumulator to every node with a
+    /// position. An unknown mesh and one without such a node are refused.
+    pub fn new(system: &mut System, mesh: usize) -> Result<Self, Error> {
+        let target = system.mesh_mut(mesh).ok_or(Error::InvalidInput)?;
+        let mut changed = target.clone();
+        let accumulators = changed.add_accumulators();
+        let accumulators = accumulators.map_err(|_| Error::InvalidInput)?;
+        let taken = accumulators.iter().enumerate();
+        let nodes: Option<Vec<_>> = taken
+            .filter_map(|(i, a)| a.map(|_| i))
+            .map(|i| Some((i, position(&changed, i)?)))
+            .collect();
+        let nodes = nodes.filter(|n| !n.is_empty());
+        let nodes = nodes.ok_or(Error::InvalidInput)?;
+        *target = changed;
+        Ok(Self {
+            mesh,
+            accumulators,
+            nodes,
+        })
+    }
+
+    pub fn vertices(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.nodes.iter().map(|n| n.1)
+    }
+
+    /// `RegisterFeaMeshEdges`: the vertex numbers of the ends of each element
+    /// on two exchanged nodes, for a mesh whose vertices start at `first`.
+    pub fn edges(&self, system: &System, first: usize) -> Vec<[usize; 2]> {
+        let Some(mesh) = system.mesh(self.mesh) else {
+            return Vec::new();
+        };
+        let vertex = |node| self.nodes.binary_search_by_key(&node, |n| n.0).ok();
+        let ends = (0..mesh.element_count()).filter_map(|i| match mesh.element(i)?.0 {
+            &[a, b] => Some([first + vertex(a)?, first + vertex(b)?]),
+            _ => None,
+        });
+        ends.collect()
+    }
+
+    pub fn clear_forces(&self, system: &mut System) -> Result<(), Error> {
+        let mesh = system.mesh_mut(self.mesh).ok_or(Error::Solver)?;
+        mesh.empty_accumulators(&self.accumulators)
+            .map_err(|_| Error::Solver)
+    }
+
+    /// `ReadFeaNodeData`: each force acts at its node, also at one with a
+    /// rotation, which gets no torque.
+    pub fn add_forces(
+        &self,
+        system: &mut System,
+        forces: impl Iterator<Item = Vec3>,
+    ) -> Result<(), Error> {
+        let mesh = system.mesh_mut(self.mesh).ok_or(Error::Solver)?;
+        for ((node, _), f) in self.nodes.iter().zip(forces) {
+            let slot = self.accumulators[*node].ok_or(Error::Solver)?;
+            mesh.accumulate(*node, slot, [f.x, f.y, f.z], [0.; 3])
+                .map_err(|_| Error::Solver)?;
+        }
+        Ok(())
+    }
+
+    /// `WriteFeaNodeData`: one vector per exchanged node.
+    pub fn values(&self, system: &System, data: DataType) -> Option<Vec<Vec3>> {
+        let mesh = system.mesh(self.mesh)?;
+        let value = |&(node, start): &(usize, Vec3)| {
+            let first = |v: &[f64]| Some(Vec3::new(*v.first()?, *v.get(1)?, *v.get(2)?));
+            Some(match data {
+                DataType::Displacements => position(mesh, node)? - start,
+                DataType::LinearVelocities => first(mesh.node(node)?.1)?,
+                DataType::LinearAccelerations => first(&mesh.node_acceleration(node)?)?,
+                _ => position(mesh, node)?,
+            })
+        };
+        self.nodes.iter().map(value).collect()
+    }
 }
 
 /// The cables of a participant and which of them are coupled.
@@ -42,10 +141,6 @@ impl FeaPart {
 
     pub fn motion(&self) -> &Motion {
         &self.motion
-    }
-
-    pub fn is_coupled(&self) -> bool {
-        !self.coupled.is_empty()
     }
 
     fn range(&self, name: &str) -> Option<Range<usize>> {

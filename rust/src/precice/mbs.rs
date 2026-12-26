@@ -25,7 +25,7 @@
 //! model ([Motion]), beside the rigid system, and cannot be rolled back: an
 //! implicit window is refused. `FEA_MESH_POINTS` is not implemented in the
 //! C++ either.
-use super::fea::FeaPart;
+use super::fea::{FeaPart, SystemMesh};
 use super::{
     hydro_load, mbs_yaml, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver,
 };
@@ -106,12 +106,17 @@ struct CouplingBody {
     accumulator: usize,
 }
 
+/// Positions and velocities of a mesh.
+type MeshState = (Vec<f64>, Vec<f64>);
+
 /// Checkpoint of `ChPreciceAdapterMbs`.
 #[derive(Debug, Clone, PartialEq)]
 struct Checkpoint {
     time: f64,
     x: Vec<f64>,
     v: Vec<f64>,
+    /// Index and state (`Mesh::state`) of each mesh of the system.
+    meshes: Vec<(usize, MeshState)>,
 }
 
 /// The added mass of the coupling bodies.
@@ -145,6 +150,8 @@ pub struct Mbs {
     hydro: Hydro,
     /// Received added-mass increments were rejected; the next step fails.
     rejected_increments: bool,
+    /// Set by node forces that are not finite or whose mesh is gone.
+    rejected_forces: bool,
     realtime: Realtime,
     /// COM accelerations at the last ChSystem::Update, per coupling body, for
     /// the compiled output.
@@ -152,6 +159,8 @@ pub struct Mbs {
     /// The solver settings and motors of a YAML model.
     pub(super) model: Option<mbs_yaml::ModelStep>,
     pub(super) fea: Option<FeaPart>,
+    /// The coupled meshes of the system.
+    system_meshes: Vec<SystemMesh>,
 }
 
 /// `ChFrameMoving` accelerations of the COM frame of a body: of the position
@@ -269,10 +278,12 @@ impl Mbs {
             updated_gravity: None,
             hydro: Hydro::default(),
             rejected_increments: false,
+            rejected_forces: false,
             realtime: Realtime::new(Realtime::platform()),
             stale: Vec::new(),
             model: None,
             fea: None,
+            system_meshes: Vec::new(),
         })
     }
 
@@ -344,9 +355,10 @@ impl Mbs {
         self.bodies.iter().map(|c| c.body).collect()
     }
 
-    /// Points of all coupling bodies and nodes of all coupled cables together.
+    /// Points of all coupling bodies and nodes of all coupled cables and
+    /// meshes together.
     pub fn num_points(&self) -> usize {
-        let nodes = self.fea.as_ref().map_or(0, |f| f.vertices().len());
+        let nodes = self.node_vertices().len();
         nodes + self.bodies.iter().map(|c| c.points.len()).sum::<usize>()
     }
 
@@ -526,6 +538,46 @@ impl Mbs {
         self.fea.as_mut().ok_or(Error::InvalidInput)?.couple(name)
     }
 
+    /// `AddCouplingFEAMesh` for mesh `mesh` of the system
+    /// ([System::add_mesh]), before initialization: every node with a
+    /// position is exchanged through the coupling meshes of type
+    /// `FEA_MESH_NODES`, in the order of the calls after the cables of
+    /// [Mbs::add_coupling_mesh]. The forces go to an accumulator of their own
+    /// on each node, and elements on two nodes are the edges. Rejected with
+    /// the state unchanged: an unknown mesh, one without such a node, and
+    /// more than 4096 meshes or 2^20 nodes. The mesh must
+    /// keep its nodes; a step fails without them.
+    pub fn add_coupling_system_mesh(&mut self, mesh: usize) -> Result<(), Error> {
+        let nodes = self.system.mesh(mesh).ok_or(Error::InvalidInput)?;
+        if self.checkpoint.is_some()
+            || self.system_meshes.len() >= MAX_BODIES
+            || self.node_vertices().len() + nodes.node_count() > MAX_POINTS
+        {
+            return Err(Error::InvalidInput);
+        }
+        let coupled = SystemMesh::new(&mut self.system, mesh)?;
+        self.system_meshes.push(coupled);
+        Ok(())
+    }
+
+    /// The initial positions of all exchanged nodes.
+    fn node_vertices(&self) -> Vec<Vec3> {
+        let mut out = self.fea.as_ref().map_or(Vec::new(), FeaPart::vertices);
+        out.extend(self.system_meshes.iter().flat_map(SystemMesh::vertices));
+        out
+    }
+
+    /// `RegisterFeaMeshEdges`.
+    fn node_edges(&self) -> Vec<[usize; 2]> {
+        let mut out = self.fea.as_ref().map_or(Vec::new(), FeaPart::edges);
+        let mut first = self.fea.as_ref().map_or(0, |f| f.vertices().len());
+        for m in &self.system_meshes {
+            out.extend(m.edges(&self.system, first));
+            first += m.vertices().count();
+        }
+        out
+    }
+
     /// Reproduce the compiled gravity timing: `ChBody` caches its weight at
     /// `ChSystem::Update`, which runs at the end of a step, at the first step
     /// and after a checkpoint is read, so a gravity set by a frame
@@ -614,8 +666,10 @@ impl Mbs {
                 }
                 // The C++ asserts a coupled FEA mesh here.
                 MeshType::FeaMeshNodes => {
-                    let fea = self.fea.as_ref().filter(|f| f.is_coupled());
-                    vertices = fea.ok_or(Error::Interface)?.vertices();
+                    vertices = self.node_vertices();
+                    if vertices.is_empty() {
+                        return Err(Error::Interface);
+                    }
                 }
                 // Not implemented in the C++ either.
                 MeshType::FeaMeshPoints => return Err(Error::Interface),
@@ -640,6 +694,11 @@ impl Mbs {
         if let Some(fea) = &mut self.fea {
             fea.clear_forces();
         }
+        let mut valid = true;
+        for m in &self.system_meshes {
+            valid &= m.clear_forces(&mut self.system).is_ok();
+        }
+        self.rejected_forces = !valid;
         for mesh in adapter.mesh_names() {
             let kind = adapter.mesh_type(mesh);
             if kind == Some(MeshType::FeaMeshNodes) {
@@ -695,7 +754,6 @@ impl Mbs {
 
     /// ReadFeaNodeData.
     fn apply_node_forces<P: Participant>(&mut self, adapter: &Adapter<P>, mesh: &str) {
-        let Some(fea) = &mut self.fea else { return };
         for data in adapter.read_names(mesh) {
             if adapter.data_used(mesh, data) != Some(true)
                 || adapter.data_type(mesh, data) != Some(DataType::Forces)
@@ -706,8 +764,14 @@ impl Mbs {
                 adapter.data_dimensions(mesh, data),
                 adapter.data_block(mesh, data),
             ) {
-                let chunks = values.chunks_exact(dim.max(1));
-                fea.add_forces(chunks.map(|v| read_vector(dim, v)));
+                let mut forces = values.chunks_exact(dim.max(1)).map(|v| read_vector(dim, v));
+                if let Some(fea) = &mut self.fea {
+                    fea.add_forces(&mut forces);
+                }
+                for m in &self.system_meshes {
+                    let own = forces.by_ref().take(m.vertices().count());
+                    self.rejected_forces |= m.add_forces(&mut self.system, own).is_err();
+                }
             }
         }
     }
@@ -717,7 +781,9 @@ impl Mbs {
     fn values(&self, kind: MeshType, data: DataType, dim: usize) -> Vec<f64> {
         let mut out = Vec::new();
         if kind == MeshType::FeaMeshNodes {
-            for v in self.fea.iter().flat_map(|f| f.values(data)) {
+            let own = |m: &SystemMesh| m.values(&self.system, data).unwrap_or_default();
+            let cables = self.fea.iter().flat_map(|f| f.values(data));
+            for v in cables.chain(self.system_meshes.iter().flat_map(own)) {
                 out.extend_from_slice(&vector(dim, v)[..dim]);
             }
             return out;
@@ -769,6 +835,12 @@ impl Mbs {
             time: s.time,
             x: s.x,
             v: s.v,
+            meshes: self
+                .system
+                .mesh_ids()
+                .into_iter()
+                .filter_map(|i| Some((i, self.system.mesh(i)?.state())))
+                .collect(),
         })
     }
 }
@@ -791,8 +863,7 @@ impl<P: Participant> Solver<P> for Mbs {
         for (mesh, vertices) in &meshes {
             adapter.register_mesh(mesh, vertices)?;
             if adapter.mesh_type(mesh) == Some(MeshType::FeaMeshNodes) {
-                let edges = self.fea.as_ref().map(FeaPart::edges).unwrap_or_default();
-                adapter.register_edges(mesh, &edges)?;
+                adapter.register_edges(mesh, &self.node_edges())?;
             }
         }
         self.checkpoint = Some(checkpoint);
@@ -845,6 +916,10 @@ impl<P: Participant> Solver<P> for Mbs {
         self.system
             .state_scatter(&c.x, &c.v, c.time)
             .map_err(|_| Error::Solver)?;
+        for (i, (x, v)) in &c.meshes {
+            let mesh = self.system.mesh_mut(*i).ok_or(Error::Solver)?;
+            mesh.set_state(x, v).map_err(|_| Error::Solver)?;
+        }
         self.updated_gravity = Some(self.system.gravity);
         self.stale = stored;
         Ok(())
@@ -870,7 +945,7 @@ impl<P: Participant> Solver<P> for Mbs {
     /// AdvanceParticipant: the callbacks around one system step. A start
     /// time other than the system time is rejected, as in C++.
     fn advance(&mut self, time: f64, dt: f64) -> Result<(), Error> {
-        if time != self.system.time() || self.rejected_increments {
+        if time != self.system.time() || self.rejected_increments || self.rejected_forces {
             return Err(Error::Solver);
         }
         if let Some(f) = self.before.as_mut() {
@@ -878,8 +953,18 @@ impl<P: Participant> Solver<P> for Mbs {
         }
         let stored = self.stored_accelerations();
         let requested = self.system.gravity;
-        if self.compiled_quirks {
-            self.system.gravity = self.updated_gravity.unwrap_or(requested);
+        if let (true, Some(late)) = (self.compiled_quirks, self.updated_gravity) {
+            if self.system.mesh_ids().is_empty() {
+                self.system.gravity = late;
+            } else {
+                // The meshes read the gravity in the step, only the weights
+                // of the bodies are late.
+                for i in 0..self.system.bodies().len() {
+                    if let Some(body) = self.system.body_mut(i) {
+                        body.apply_force((late - requested) * body.mass());
+                    }
+                }
+            }
         }
         let model = self.model.as_ref();
         let advance = |s: &mut System, dt: f64| match model {

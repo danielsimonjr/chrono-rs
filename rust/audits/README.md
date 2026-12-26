@@ -122,7 +122,7 @@ item or a test that never names the item.
 | src/chrono_parsers/yaml | 8 | 207 | 85 | 1 | 121 | 58.7% |
 | src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
-| src/chrono_precice | 5 | 288 | 1 | 16 | 271 | 99.6% |
+| src/chrono_precice | 5 | 288 | 0 | 16 | 272 | 100.0% |
 | src/chrono_ros | 9 | 101 | 0 | 13 | 88 | 100.0% |
 | src/chrono_ros/core | 6 | 162 | 0 | 17 | 145 | 100.0% |
 | src/chrono_ros/core/transport | 3 | 3 | 0 | 3 | 0 | — |
@@ -143,7 +143,7 @@ item or a test that never names the item.
 | src/chrono_sensor/utils | 7 | 83 | 0 | 10 | 73 | 100.0% |
 | src/chrono_sensor/vulkan | 7 | 75 | 0 | 53 | 22 | 100.0% |
 | src/chrono_swig/chrono_csharp | 1 | 1 | 0 | 1 | 0 | — |
-| src/chrono_swig/interface/core | 1 | 22 | 4 | 2 | 16 | 80.0% |
+| src/chrono_swig/interface/core | 1 | 22 | 3 | 2 | 17 | 85.0% |
 | src/chrono_synchrono | 1 | 3 | 0 | 2 | 1 | 100.0% |
 | src/chrono_synchrono/agent | 6 | 83 | 0 | 5 | 78 | 100.0% |
 | src/chrono_synchrono/communication/dds | 5 | 70 | 0 | 70 | 0 | — |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1535 | 31161 | 747 | 4603 | 25811 | 97.2% |
+| **All folders** | 1535 | 31161 | 745 | 4603 | 25813 | 97.2% |
 
 ## Entries by header
 
@@ -1245,7 +1245,7 @@ item or a test that never names the item.
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 0 | 1 | 45 | 0 / 1 / 45 | 0 / 1 / 45 | 0 / 1 / 45 | 100.0% | 100.0% | 100.0% |
 | [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 0 | 4 | 123 | 0 / 4 / 123 | 0 / 4 / 123 | 0 / 4 / 123 | 100.0% | 100.0% | 100.0% |
-| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 1 | 3 | 77 | 1 / 3 / 77 | 1 / 4 / 76 | 1 / 3 / 77 | 98.7% | 98.7% | 98.7% |
+| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 0 | 3 | 78 | 0 / 3 / 78 | 0 / 4 / 77 | 0 / 3 / 78 | 100.0% | 100.0% | 100.0% |
 | [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 0 | 4 | 43 | 0 / 4 / 43 | 0 / 4 / 43 | 0 / 4 / 43 | 100.0% | 100.0% | 100.0% |
 | [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 0 | 4 | 28 | 0 / 4 / 28 | 0 / 4 / 28 | 0 / 4 / 28 | 100.0% | 100.0% | 100.0% |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
@@ -1406,7 +1406,7 @@ item or a test that never names the item.
 | [ChVulkanRTScene.h](ChVulkanRTScene.h.tsv) | 33 | 0 | 14 | 19 | 0 / 14 / 19 | 0 / 14 / 19 | 0 / 14 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
 | [ChChronoCsharp.h](ChChronoCsharp.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChSystem.i](ChSystem.i.tsv) | 22 | 4 | 2 | 16 | 3 / 2 / 17 | 3 / 2 / 17 | 4 / 2 / 16 | 85.0% | 85.0% | 80.0% |
+| [ChSystem.i](ChSystem.i.tsv) | 22 | 3 | 2 | 17 | 3 / 2 / 17 | 3 / 2 / 17 | 3 / 2 / 17 | 85.0% | 85.0% | 85.0% |
 | [SynApi.h](SynApi.h.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [SynAgent.h](SynAgent.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
 | [SynAgentFactory.h](SynAgentFactory.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1737,7 +1737,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 31161 | 747 | 4603 | 25811 | 699 / 4608 / 25854 | 711 / 4639 / 25811 | 740 / 4635 / 25786 | 97.4% | 97.3% | 97.2% |
+| **All reviewed declarations** | 31161 | 745 | 4603 | 25813 | 698 / 4608 / 25855 | 710 / 4639 / 25812 | 738 / 4635 / 25788 | 97.4% | 97.3% | 97.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -37019,9 +37019,15 @@ export async function tracePreciceOutput(source, { xml, yaml = "", participant =
 // `blocks`, one row-major 6 x 6n array per body (kg, kg m, kg m^2), or `file`, the bytes of a BEMIO file; `frame`
 // "INERTIAL" or "BODY"; `referencePoints` in the reference frames (m). `revolutes`: ChLinkLockRevolute joints,
 // { bodies: [a, b], position, axis, angle } with the hinge along Z of that world frame. At most 16 joints.
+// `meshes`: straight finite element meshes of the system from `from` to `to` (m), at most 4 of 256 `elements`. The type
+// "beam" is ChElementBeamEuler on ChNodeFEAxyzrot nodes: the Y direction `up` and a `section` { widths: [y, z] (m), density
+// (kg/m^3), young, shear (Pa), alpha, beta }. "bar" is ChElementBar on ChNodeFEAxyz nodes with { area (m^2), density, young,
+// damping (s) }. `fixed` lists nodes, `links` ChLinkMateFix links { node, body } of a beam. `coupledMeshes` gives their
+// numbers in the order of AddCouplingFEAMesh, all by default. The row 18 of a step has the quaternion and the local angular
+// velocity (rad/s) of each beam node. `forceScale` scales the read values and `connectivity` asks for the edges.
 export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05, end = 0.2, iterations = 1,
     step = 0.05, gravity = [0, -9.81, 0], frame, compiledQuirks = false, initialData = false, addedMass,
-    revolutes = [] } = {}) {
+    revolutes = [], meshes, coupledMeshes, forceScale = 1, connectivity = false } = {}) {
     const text = v => typeof v === "string" && !v.includes("\0");
     check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
     check([window, end, step].every(x => Number.isFinite(x) && x > 0));
@@ -37068,6 +37074,27 @@ export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05
         for (const j of revolutes) loads.push(...j.bodies, ...vector(j.position), ...vector(j.axis), j.angle);
         check(loads.every(Number.isFinite));
         parts.push(loads.join(" "));
+    }
+    if (meshes === undefined) {
+        check(coupledMeshes === undefined && forceScale === 1 && connectivity === false);
+    } else {
+        check(Array.isArray(meshes) && meshes.length > 0 && meshes.length <= 4 && typeof connectivity === "boolean");
+        const words = [forceScale, Number(connectivity), meshes.length];
+        for (const { type, elements, from, to, up = [0, 1, 0], section, fixed = [], links = [] } of meshes) {
+            check((type === "beam" || type === "bar") && section && typeof section === "object");
+            check(Array.isArray(fixed) && Array.isArray(links) && (type === "beam" || links.length === 0));
+            const { widths = [], area, density, young, shear, alpha = 0, beta = 0, damping = 0 } = section;
+            check(type === "bar" || widths.length === 2);
+            words.push(type === "beam" ? 0 : 1, elements, ...vector(from), ...vector(to), ...vector(up),
+                ...type === "beam" ? [...widths, density, young, shear, alpha, beta] : [area, 0, density, young, 0, 0, damping],
+                fixed.length, ...fixed, links.length, ...links.flatMap(({ node, body }) => [node, body]));
+        }
+        const order = coupledMeshes ?? meshes.map((_, i) => i);
+        check(Array.isArray(order) && order.length <= 4);
+        words.push(order.length, ...order);
+        check(words.every(Number.isFinite));
+        if (parts.length === 3) parts.push("");
+        parts.push(words.join(" "));
     }
     const wasm = await instantiate(source);
     if (file !== undefined) {
