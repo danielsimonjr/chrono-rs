@@ -22,6 +22,10 @@
 //! 0.023 rad/s (spindles) and 0.021 rad/s (driveshaft) at step 1370. The table
 //! holds the largest error of nine runs, the native one and eight of
 //! models_man_wrapper.mjs with 0 to 7 units (its second argument).
+//! With 65,536 iterations on both sides, beyond the limit of 4096 of the port,
+//! the solver converges and the errors go: at most 2.8e-12 m, 1.3e-10 m/s,
+//! 2.9e-8 rad/s (spindles) and 5.2e-7 N·m (driveshaft) in the windows from steps
+//! 0, 295, 550, 1140 and 1290 of variant 0.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -31,11 +35,14 @@ use chrono_rs::{
     shaft::{checkpoint::Train, SetpointState},
     terrain::{DiscMethod, Terrain},
     vehicle_core::DriverCommands,
-    vehicle_models::wrapper::{
-        BrakeType, DriveKind, EngineKind, ModelError, ModelVehicle, TireKind, TransmissionKind,
-        VehicleModel,
+    vehicle_models::{
+        self,
+        wrapper::{
+            BrakeType, DriveKind, EngineKind, ModelError, ModelVehicle, TireKind, TransmissionKind,
+            VehicleModel,
+        },
     },
-    wheeled::{BodyMotion, TireHistory, VehicleState},
+    wheeled::{BodyMotion, MultiAxleSpec, TireHistory, VehicleState, WheeledVehicle},
 };
 
 const TIME_STEP: f64 = 1e-3;
@@ -715,4 +722,125 @@ fn the_vehicle_calls_reach_every_axle() {
     let changed = m.world.joints.iter().zip(parked.world.joints.iter());
     let locked = changed.filter(|(a, b)| format!("{a:?}") != format!("{b:?}"));
     assert_eq!(locked.count(), 4);
+}
+
+/// The calls of an analytical driveline, whose driveshaft speed the vehicle holds: a restored state brings it back,
+/// LockAxleDifferential has no clutch to lock, and Disconnect frees the wheels (ChSimpleDrivelineXWD.cpp:137 leaves the
+/// last loads on them).
+#[test]
+fn the_analytical_driveline_is_saved_and_disconnected() {
+    let mut options = VehicleModel::new("MAN_7t").unwrap();
+    options.set_drive_type(DriveKind::Awd6);
+    assert!(options.set_init_wheel_ang_vels(&[2.; 6]));
+    let mut m = options.initialize().unwrap();
+    let mut d = DriverCommands::default();
+    assert!(d.set_throttle(1.));
+    for _ in 0..5 {
+        m.synchronize(&d).unwrap();
+        m.advance(TIME_STEP).unwrap();
+    }
+    let speed = m.vehicle.driveshaft_speed(&m.train).unwrap();
+    assert!(speed.abs() > 0.1, "{speed}");
+    let bytes = m.vehicle.save_state().unwrap();
+    let mut other = m.clone();
+    assert!(other.vehicle.set_driveshaft_speed(speed + 9.).is_some());
+    assert!(other.vehicle.set_driveshaft_speed(f64::NAN).is_none());
+    assert_eq!(
+        other.vehicle.driveshaft_speed(&other.train),
+        Some(speed + 9.)
+    );
+    other
+        .vehicle
+        .restore_state(&bytes, &other.world, &other.train)
+        .unwrap();
+    assert_eq!(other.vehicle.driveshaft_speed(&other.train), Some(speed));
+    let before = format!("{:?}", m.train);
+    for axle in [Some(0), Some(2), None] {
+        assert!(m
+            .vehicle
+            .lock_axle_differential(&mut m.train, axle, true)
+            .is_none());
+    }
+    assert_eq!(format!("{:?}", m.train), before);
+    let torques = |m: &ModelVehicle| -> Vec<f64> {
+        let ids = m.vehicle.axles().flat_map(|a| a.shafts());
+        ids.map(|id| m.train.shafts[id].torque).collect()
+    };
+    m.synchronize(&d).unwrap();
+    assert!(
+        torques(&m).iter().all(|t| t.abs() > 1.),
+        "{:?}",
+        torques(&m)
+    );
+    m.vehicle.disconnect_driveline(&mut m.train).unwrap();
+    assert_eq!(torques(&m), [0.; 6]);
+    m.synchronize(&d).unwrap();
+    assert_eq!(torques(&m), [0.; 6]);
+}
+
+/// SetWheelCollide reaches the spindles of every axle, and the brake shafts start at rest under spinning wheels.
+#[test]
+fn wheel_contacts_and_brake_shafts_cover_every_axle() {
+    let mut options = VehicleModel::new("MAN_10t").unwrap();
+    options.set_brake_type(BrakeType::Shafts);
+    options.set_compiled_quirks(true);
+    assert!(options.set_init_wheel_ang_vels(&[3.; 8]));
+    let mut m = options.initialize().unwrap();
+    let axles: Vec<usize> = m.vehicle.axles().flat_map(|a| a.shafts()).collect();
+    let l = &m.vehicle.car.line;
+    let line = [&[l.drive], &l.branches[..], &l.carriers, &l.groups].concat();
+    let resting: Vec<usize> = (0..m.train.shafts.len())
+        .filter(|id| !axles.contains(id) && !line.contains(id))
+        .collect();
+    assert_eq!(resting.len(), 8);
+    assert!(resting.iter().all(|&id| m.train.shafts[id].speed == 0.));
+    assert!(axles.iter().all(|&id| m.train.shafts[id].speed.abs() == 3.));
+    let masks = |m: &ModelVehicle| -> Vec<u16> {
+        let spindles = m.vehicle.axles().flat_map(|a| a.spindles());
+        spindles.map(|id| m.world.bodies()[id].mask).collect()
+    };
+    let car = m.vehicle.clone();
+    car.set_wheel_collide(&mut m.world, false).unwrap();
+    assert_eq!(masks(&m), [0; 8]);
+    car.set_wheel_collide(&mut m.world, true).unwrap();
+    assert_eq!(masks(&m), [u16::MAX; 8]);
+}
+
+/// ChAxle.cpp:59-62 on the second and third axle: the Kraz tractor has twin wheels half the wheel separation inside and
+/// outside of each spindle.
+#[test]
+fn twin_wheels_of_the_further_axles_are_listed() {
+    let files = vehicle_models::input_files("Kraz_tractor").unwrap();
+    let parts = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let text = vehicle_models::json("Kraz_tractor").unwrap();
+    let spec = MultiAxleSpec::from_json(&text, &parts).unwrap();
+    let mut world = System::new(-9.81 * Vec3::Z);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let car = WheeledVehicle::install_multi_axle(
+        &spec,
+        None,
+        (&mut world, &mut train, &mut links),
+        Frame::new(Vec3::Z, Quat::IDENTITY),
+        0.,
+        &[0.; 6],
+        false,
+    )
+    .unwrap();
+    let y = |id: usize| world.wheel_state(id).unwrap().position.y;
+    let spindles: Vec<f64> = car
+        .axles()
+        .flat_map(|a| a.spindles())
+        .map(|id| world.bodies()[id].position.y)
+        .collect();
+    let (inner, outer): (Vec<usize>, Vec<usize>) =
+        (car.wheels().collect(), car.outer_wheels().collect());
+    assert_eq!((inner.len(), outer.len()), (6, 4));
+    for (i, spindle) in spindles.iter().enumerate() {
+        let side = if i % 2 == 0 { 1. } else { -1. };
+        let half = if i < 2 { 0. } else { 0.33528 / 2. };
+        assert!((y(inner[i]) - (spindle - side * half)).abs() < 1e-12);
+        if i >= 2 {
+            assert!((y(outer[i - 2]) - (spindle + side * half)).abs() < 1e-12);
+        }
+    }
 }

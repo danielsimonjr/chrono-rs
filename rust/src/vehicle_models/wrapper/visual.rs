@@ -279,3 +279,35 @@ impl VehicleModel {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ChAxle.cpp:59-62: the inside pair at minus half the wheel separation, then the outside pair at plus half;
+    /// SpindleVisual::new turns the sign on the right side as ChWheel.cpp:50 does.
+    #[test]
+    fn twin_wheels_stand_on_both_sides_of_the_spindle() {
+        let text = r#"{"Wheel Separation": 0.5, "Left Inside Wheel Input File": "a",
+            "Right Inside Wheel Input File": "b", "Left Outside Wheel Input File": "c",
+            "Right Outside Wheel Input File": "d"}"#;
+        let (l, r) = (Side::Left, Side::Right);
+        assert_eq!(
+            rims(&Object::parse_vehicle(text).unwrap()),
+            Some(vec![
+                ("a", l, -0.25),
+                ("b", r, -0.25),
+                ("c", l, 0.25),
+                ("d", r, 0.25)
+            ])
+        );
+        let single = r#"{"Left Wheel Input File": "a", "Right Wheel Input File": "b"}"#;
+        assert_eq!(
+            rims(&Object::parse_vehicle(single).unwrap()),
+            Some(vec![("a", l, 0.), ("b", r, 0.)])
+        );
+        for missing in ["{}", r#"{"Wheel Separation": 0.5}"#] {
+            assert_eq!(rims(&Object::parse_vehicle(missing).unwrap()), None);
+        }
+    }
+}
