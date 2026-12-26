@@ -5,7 +5,8 @@ use crate::{
     math::{Frame, Vec3},
 };
 
-pub(super) fn parse(link: &Node) -> Result<Option<Inertial>> {
+/// The inertial element as the text gives it.
+pub(super) fn read(link: &Node) -> Result<Option<Inertial>> {
     let Some(node) = child(link, "inertial")? else {
         return Ok(None);
     };
@@ -16,13 +17,17 @@ pub(super) fn parse(link: &Node) -> Result<Option<Inertial>> {
     let (xx, yy, zz) = (entry("ixx")?, entry("iyy")?, entry("izz")?);
     let (xy, xz, yz) = (entry("ixy")?, entry("ixz")?, entry("iyz")?);
     let inertia = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
-    let part = Inertial {
+    Ok(Some(Inertial {
         mass,
         origin: origin(node)?,
         inertia,
-    };
-    part.validate()?;
-    Ok(Some(part))
+    }))
+}
+
+pub(super) fn parse(link: &Node) -> Result<Option<Inertial>> {
+    let part = read(link)?;
+    part.map_or(Ok(()), Inertial::validate)?;
+    Ok(part)
 }
 
 impl Inertial {

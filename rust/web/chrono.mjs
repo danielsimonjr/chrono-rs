@@ -2087,7 +2087,8 @@ function loadParams(kind, p) {
 const removedBodies = (wasm, count) => new Set(
     Array.from({ length: wasm.body_present ? count : 0 }, (_, i) => i).filter(i => !wasm.body_present(i)));
 function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies } = {}) {
-    const counts = coupled ?? { bodies: 0 };
+    // An importer that adds bodies later passes the counts that it keeps.
+    const counts = coupled ?? (typeof importedBodies === "object" ? importedBodies : { bodies: 0 });
     counts.removed ??= new Set();
     const id = (i) => {
         check(Number.isInteger(i) && i >= 0 && i < counts.bodies && !counts.removed.has(i));
@@ -2701,7 +2702,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         counts.scanGeneration = {};
     };
     if (importedBodies === undefined) reset(gravity);
-    else counts.bodies = importedBodies;
+    else if (typeof importedBodies === "number") counts.bodies = importedBodies;
     return {
         ...(coupled ? {} : {
             reset,
@@ -19645,6 +19646,310 @@ export async function parseMesh(source, format, text, elements) {
     };
 }
 
+// ActuationType of ChParserURDF.
+export const URDF_ACTUATION_TYPES = Object.freeze(["position", "speed", "force"]);
+// MeshCollisionType of ChParserURDF: the triangles, the convex hull or a sphere of radius 2 mm at every vertex.
+export const URDF_MESH_COLLISION_TYPES = Object.freeze(["triangleMesh", "convexHull", "nodeCloud"]);
+
+const urdfFrame = v => ({ position: Array.from(v.slice(0, 3)), rotation: Array.from(v.slice(3, 7)) });
+// [kind, pose, dimensions, file] of the JSON records. A kind that Chrono does not read has no fields.
+const urdfShape = ([kind, , d, filename]) => [
+    { kind: "sphere", radius: d[0] }, { kind: "box", size: d }, { kind: "cylinder", radius: d[0], length: d[1] },
+    { kind: "mesh", filename, scale: d }][kind];
+
+// The fields of the JSON records that urdf_parser_new writes.
+function urdfModelTree(text) {
+    const raw = JSON.parse(text);
+    const frame = urdfFrame;
+    const record = (names, values) => values && Object.fromEntries(names.map((name, i) => [name, values[i]]));
+    const shape = record => ({ origin: frame(record[1]), ...urdfShape(record) });
+    const materials = raw.materials.map(([name, color, texture]) => ({ name, color, texture }));
+    const links = raw.links.map(([name, inertial, visuals, collisions, discarded]) => ({
+        name, parent: null, children: [],
+        inertial: inertial && { mass: inertial[0], origin: frame(inertial.slice(1, 8)),
+            inertia: [inertial.slice(8, 11), inertial.slice(11, 14), inertial.slice(14, 17)] },
+        visuals: visuals.map(([v, material]) => ({ ...shape(v), material: materials[material] ?? null })),
+        collisions: collisions.map(shape), discarded: discarded === 1,
+    }));
+    const byName = new Map(links.map(link => [link.name, link]));
+    const joints = raw.joints.map(([name, type, parent, child, origin, axis, limits, safety, calibration, dynamics, mimic]) => {
+        byName.get(child).parent = parent;
+        byName.get(parent).children.push(child);
+        return { name, type, parent, child, origin: frame(origin), axis,
+            limits: record(["lower", "upper", "effort", "velocity"], limits),
+            safety: record(["softLowerLimit", "softUpperLimit", "kPosition", "kVelocity"], safety),
+            calibration: record(["rising", "falling"], calibration), dynamics: record(["damping", "friction"], dynamics),
+            mimic: record(["joint", "multiplier", "offset"], mimic) };
+    });
+    return { name: raw.name, root: raw.root, links, joints, materials };
+}
+
+// The record of an XML element, { name, attributes, content }, from the list that urdf_parser_custom_element writes, and
+// back. An item of content is a text, a comment { comment } or an element.
+function xmlElement(list) {
+    const open = [{ content: [] }];
+    for (let i = 0; i < list.length; i++) {
+        const code = list[i], top = open.at(-1);
+        if (code === "x") open.pop();
+        else if (code === "o") {
+            const element = { name: list[++i], attributes: {}, content: [] };
+            top.content.push(element);
+            open.push(element);
+        } else if (code === "a") {
+            // An own property also for the name __proto__.
+            Object.defineProperty(top.attributes, list[++i],
+                { value: list[++i], writable: true, enumerable: true, configurable: true });
+        } else top.content.push(code === "t" ? list[++i] : { comment: list[++i] });
+    }
+    return open[0].content[0];
+}
+
+function xmlElementList(element, list = [], depth = 0) {
+    check(depth < 64 && element && typeof element === "object" && typeof element.name === "string");
+    const { name, attributes = {}, content = [], ...unknown } = element;
+    check(Object.keys(unknown).length === 0 && attributes && typeof attributes === "object" && Array.isArray(content));
+    list.push("o", name);
+    for (const [key, value] of Object.entries(attributes)) {
+        check(typeof value === "string");
+        list.push("a", key, value);
+    }
+    for (const item of content) {
+        if (typeof item === "string") list.push("t", item);
+        else if (typeof item?.comment === "string") list.push("c", item.comment);
+        else xmlElementList(item, list, depth + 1);
+    }
+    list.push("x");
+    return list;
+}
+
+// The values of urdf_parser_shapes for GetCollisionGeometry.
+function urdfGeometry(d) {
+    let at = 5;
+    const take = n => Array.from(d.subarray(at, at += n));
+    const each = (n, read) => Array.from({ length: n }, read);
+    const [materials, boxes, cylinders, spheres, meshes] = d;
+    return {
+        materials: each(materials, () => contactMaterialObject(CONTACT_MATERIAL_FIELDS.data, take(8))),
+        boxes: each(boxes, () => ({ ...urdfFrame(take(7)), dimensions: take(3) })),
+        cylinders: each(cylinders, () => ({ ...urdfFrame(take(7)), radius: take(1)[0], length: take(1)[0] })),
+        spheres: each(spheres, () => ({ position: take(3), radius: take(1)[0] })),
+        meshes: each(meshes, () => {
+            const [radius, vertices, faces] = take(3);
+            const positions = d.slice(at, at += 3 * vertices);
+            return { radius, positions, indices: Uint32Array.from(d.subarray(at, at += 3 * faces)) };
+        }),
+    };
+}
+
+// The values of urdf_parser_shapes for the collision model.
+function urdfCollision(d) {
+    const model = { ...collisionModelState(d), shapes: [] };
+    for (let at = 19; at < d.length;) {
+        const frame = urdfFrame(d.subarray(at, at + 7)), m = d.subarray(at + 7, at + 15), size = d[at + 15];
+        const shape = collisionShapeState(d.slice(at + 16, at + 16 + size));
+        const fields = CONTACT_MATERIAL_FIELDS.data.slice(0, shape.contactMethod === "smc" ? 8 : 2);
+        model.shapes.push({ ...frame, ...shape, material: contactMaterialObject(fields, m) });
+        at += 16 + size;
+    }
+    return model;
+}
+
+// ChParserURDF: the model of a URDF text, the settings of the Chrono system that it builds, and the system. `filename`
+// is the name of the file that the text comes from and `meshes` a Map from the mesh file names in the text to the OBJ
+// text or OBJ or STL bytes, at most 8 MiB in all; a collision mesh without its file makes no shape and gives a warning.
+// The print functions return the text that C++ writes to the standard output. `model` is the model tree with links and
+// joints in the order of their names: { name, root, links, joints, materials }.
+//
+// populate({ gravity = [0, 0, 0] in m/s^2, contactMethod = "nsc" or "smc" }) is PopulateSystem: it makes `world`, the
+// ChSystem, and ends the settings. addRobot(text, options) gives the parser of one more robot, whose populate() adds to
+// the same world. The bodies do not collide until world.setCollisionEnabled turns them on, and only a sole shape that lies at
+// the frame of its link takes part then: a body has one shape in the contacts. collisionShapes(body) lists all.
+//
+// compiledQuirks: true builds what the compiled class builds where it differs from its documentation: a collision mesh
+// is placed twice and not scaled, the shapes of links without inertia replace those of the body in
+// collisionGeometry, the bounding boxes are moved by the centers of mass, a linear motor pushes along the wrong axis, the
+// limits of a joint are turned or act on a wrong coordinate, a planar joint keeps only a point in its plane, a second
+// robot is joined to the bodies of the first, and an ASCII STL file gives no shape.
+//
+// A refused text, setting or model throws a RangeError with its cause and changes nothing.
+export async function createUrdfParser(source, text, options = {}) {
+    const wasm = await instantiate(source);
+    const counts = { bodies: 0 };
+    let parsers = 0, world = null;
+    const result = size => {
+        if (size < 0) throw new RangeError(readText(wasm, -size));
+        return size ? readText(wasm, size) : "";
+    };
+    const encode = s => new TextEncoder().encode(s);
+    const named = (name, run) => {
+        check(typeof name === "string" && name.length <= 1 << 23);
+        writeBytes(wasm, encode(name));
+        return result(run());
+    };
+    const code = (names, name) => {
+        check(names.includes(name));
+        return names.indexOf(name);
+    };
+    const material = data => {
+        const { mu, cr, Y, nu, kn, gn, kt, gt } = bodyFields(data, URDF_MATERIAL);
+        const values = [mu, cr, Y, nu, kn, gn, kt, gt];
+        check(values.every(Number.isFinite));
+        return values;
+    };
+    function robot(text, { filename = "", meshes = new Map(), compiledQuirks = false, ...unknown } = {}) {
+        check(typeof text === "string" && text.length <= 1 << 23 && typeof filename === "string" && filename.length <= 4096);
+        check(Object.keys(unknown).length === 0 && meshes instanceof Map && typeof compiledQuirks === "boolean");
+        const files = Array.from(meshes, ([name, asset]) => {
+            const bytes = typeof asset === "string" ? encode(asset) : asset instanceof ArrayBuffer ? new Uint8Array(asset) : asset;
+            check(typeof name === "string" && name.length <= 4096 && bytes instanceof Uint8Array && bytes.length <= 1 << 23);
+            return [encode(name), bytes];
+        });
+        const encoded = [filename, text].map(encode);
+        writeBytes(wasm, ...encoded);
+        const model = urdfModelTree(result(wasm.urdf_parser_new(encoded[0].length)));
+        const id = parsers++;
+        try {
+            for (const [name, bytes] of files) {
+                writeBytes(wasm, name, bytes);
+                result(wasm.urdf_parser_mesh(id, name.length));
+            }
+            result(wasm.urdf_parser_set(id, 5, +compiledQuirks));
+        } catch (e) {
+            wasm.urdf_parser_drop();
+            parsers--;
+            throw e;
+        }
+        let made = null;
+        const print = kind => result(wasm.urdf_parser_print(id, kind));
+        const find = (kind, name) => {
+            check(typeof name === "string" && name.length <= 1 << 23);
+            writeBytes(wasm, encode(name));
+            const found = wasm.urdf_parser_find(id, kind);
+            return found < 0 ? null : found;
+        };
+        const shapes = (name, kind, read) => {
+            check(typeof name === "string" && name.length <= 1 << 23);
+            writeBytes(wasm, encode(name));
+            const n = wasm.urdf_parser_shapes(id, kind);
+            return n === 0 ? null : read(geometryResult(wasm, n));
+        };
+        const copy = joint => joint && structuredClone(joint);
+        return {
+            name: model.name, filename, model,
+            // GetXMLstring: the text with one more newline.
+            xmlString: () => print(0),
+            printModelBodyTree: () => print(1),
+            printModelBodies: () => print(2),
+            printModelJoints: () => print(3),
+            // SetRootInitPose: the frame of the root link in the world, in m and as a quaternion w, x, y, z.
+            setRootInitPose({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
+                check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+                result(wasm.urdf_parser_root_pose(id, ...vector(position), ...rotation));
+            },
+            // SetJointActuationType: "position", "speed" or "force" for a revolute, continuous or prismatic joint.
+            setJointActuationType(joint, type) {
+                named(joint, () => wasm.urdf_parser_set(id, 0, code(URDF_ACTUATION_TYPES, type)));
+            },
+            setAllJointsActuationType(type) { result(wasm.urdf_parser_set(id, 1, code(URDF_ACTUATION_TYPES, type))); },
+            // SetBodyMeshCollisionType: "triangleMesh", "convexHull" or "nodeCloud".
+            setBodyMeshCollisionType(body, type) {
+                named(body, () => wasm.urdf_parser_set(id, 2, code(URDF_MESH_COLLISION_TYPES, type)));
+            },
+            setAllBodiesMeshCollisionType(type) {
+                result(wasm.urdf_parser_set(id, 3, code(URDF_MESH_COLLISION_TYPES, type)));
+            },
+            // ChContactMaterialData { mu, cr, Y, nu, kn, gn, kt, gt } in SI units; omitted fields keep the C++ defaults.
+            setDefaultContactMaterial(data) { result(wasm.urdf_parser_material(id, true, ...material(data))); },
+            setBodyContactMaterial(body, data) {
+                const values = material(data);
+                named(body, () => wasm.urdf_parser_material(id, false, ...values));
+            },
+            // The collision shapes in place of the visual ones, without color.
+            enableCollisionVisualization() { result(wasm.urdf_parser_set(id, 4, 0)); },
+            // PopulateSystem. Returns { bodies, joints, warnings, merged }: for each body { name, id, visuals } with its index in
+            // the world, for each joint { name, bodies, position, rotation, actuation, constraints } with the indices of
+            // the parent and child bodies, the world frame whose Z is the axis, null for a passive joint, and the first
+            // and one past the last index of its joints in the world. `merged` lists, like bodies, the shapes that a
+            // second robot with compiledQuirks adds to the bodies of the first one.
+            populate({ gravity, contactMethod, ...unknown } = {}) {
+                check(Object.keys(unknown).length === 0);
+                check(world === null || (gravity === undefined && contactMethod === undefined));
+                const g = vector(gravity ?? [0, 0, 0]), smc = contactMethodCode(contactMethod ?? "nsc") === 1;
+                const raw = JSON.parse(result(wasm.urdf_parser_populate(id, world === null, smc, ...g)));
+                counts.bodies = wasm.body_count();
+                world ??= rigidApi(wasm, g, { standalone: true, importedBodies: counts });
+                const box = v => ({ min: v.slice(0, 3), max: v.slice(3) });
+                const bodyList = list => list.map(([body, name, visuals]) => ({ name, id: body,
+                    visuals: visuals.map(([shape, color, texture]) =>
+                        ({ ...urdfFrame(shape[1]), ...urdfShape(shape), color, texture })) }));
+                made = {
+                    bodies: bodyList(raw.bodies), merged: bodyList(raw.merged),
+                    joints: raw.joints.map(([name, bodies, frame, kind, constraints]) => ({ name, bodies, ...urdfFrame(frame),
+                        actuation: URDF_ACTUATION_TYPES[kind] ?? null, constraints })),
+                    warnings: raw.warnings, boxes: raw.boxes.map(box),
+                };
+                const { bodies, joints, warnings, merged } = made;
+                return structuredClone({ bodies, joints, warnings, merged });
+            },
+            // GetChSystem: the world of populate, null before.
+            get world() { return made && world; },
+            // GetRootChBody and GetChBody: the index of a body in the world, null for none.
+            rootBody: () => find(0, ""),
+            body: name => find(1, name),
+            // GetChLink and GetChMotor: the record of populate, null for none.
+            link: name => copy(made?.joints[find(2, name)] ?? null),
+            motor: name => copy(made?.joints[find(3, name)] ?? null),
+            // GetCollisionGeometry of a body: { materials, boxes, cylinders, spheres, meshes } in its link frame.
+            collisionGeometry: name => shapes(name, 1, urdfGeometry),
+            // The collision model of a body with its shapes in its link frame, null without one. With merged: true the
+            // shapes that this robot has added to a body in `merged` of populate.
+            collisionShapes(name, { merged = false } = {}) {
+                check(typeof merged === "boolean");
+                return shapes(name, merged ? 2 : 0, urdfCollision);
+            },
+            // GetVisualizationBoundingBox and GetCollisionBoundingBox in world axes at the time of populate.
+            visualizationBoundingBox: () => copy(made?.boxes[0] ?? null),
+            collisionBoundingBox: () => copy(made?.boxes[1] ?? null),
+            // SetMotorFunction with a law { kind: "constant", value }, { kind: "ramp", intercept, slope }, { kind: "sine",
+            // amplitude, frequencyHz, phase, shift } or, not for a position, { kind: "sineStep", start, end, from, to } in
+            // m, rad, m/s, rad/s, N or N m. A positive value moves the child against the axis of the joint.
+            setMotorFunction(joint, law) {
+                const values = modulationArguments(law);
+                named(joint, () => wasm.urdf_parser_motor(id, ...values));
+            },
+            printChronoBodies: () => print(4),
+            printChronoJoints: () => print(5),
+            // CustomProcess: call process(element, world) for every child element of the robot with the name `key`, in
+            // the order of the text, and return the text of the document with the changes. An element is { name,
+            // attributes, content }; an item of content is a text, { comment } or an element. The parser keeps its own
+            // text. When `process` throws, what it did to the world stays.
+            customProcess(key, process) {
+                check(typeof key === "string" && key.length <= 1 << 23 && typeof process === "function");
+                writeBytes(wasm, encode(key));
+                const n = wasm.urdf_parser_custom_begin(id);
+                if (n < 0) result(n);
+                let done = false;
+                try {
+                    for (let i = 0; i < n; i++) {
+                        const element = xmlElement(JSON.parse(result(wasm.urdf_parser_custom_element(id, i, false))));
+                        process(element, world);
+                        const json = encode(JSON.stringify(xmlElementList(element)));
+                        check(json.length <= 1 << 24);
+                        writeBytes(wasm, json);
+                        result(wasm.urdf_parser_custom_element(id, i, true));
+                    }
+                    done = true;
+                } finally {
+                    if (!done) wasm.urdf_parser_custom_end(id, false);
+                }
+                return result(wasm.urdf_parser_custom_end(id, true));
+            },
+            addRobot: (text, options) => robot(text, options),
+        };
+    }
+    return robot(text, options);
+}
+
 // After setup the model is immutable. Each JS evaluation retains its own
 // coordinates so a later forward() cannot change an earlier Jacobian.
 // meshSweepRadii maps link names to radii in metres for mesh-mesh contact.
@@ -31645,6 +31950,7 @@ const VISUAL_SHAPES = [["sphere", "radius"], ["box", "lengths"], ["cylinder", "r
 const COLLISION_SIZES = { sphere: ["radius"], ellipsoid: ["lengths"], box: ["lengths"], roundedBox: ["lengths", "sphereRadius"],
     cylinder: ["radius", "height"], roundedCylinder: ["radius", "height", "sphereRadius"], capsule: ["radius", "height"],
     cone: ["radius", "height"], convexHull: ["points"], triangleMesh: ["radius", "mesh"] };
+const URDF_MATERIAL = { mu: 0.8, cr: 0.01, Y: 2e7, nu: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
 const MATERIAL_DATA = { mu: 0.8, cr: 0.01, young: 2e7, poisson: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
 const GEOMETRY_COLORS = ["colorBoxes", "colorSpheres", "colorCylinders", "colorCones", "colorMeshes"];
 const GEOMETRY_LISTS = [["materials", "material"], ["collBoxes", "box"], ["collSpheres", "sphere"],

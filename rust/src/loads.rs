@@ -147,7 +147,7 @@ pub use custom::{
 mod held;
 mod hydrodynamics;
 pub(crate) use held::HeldLoads;
-mod link;
+pub(crate) mod link;
 mod loadable;
 mod loader;
 pub use loadable::{ElementLoadable, Loadable, Nf, MAX_LOAD_COORDS};
