@@ -251,7 +251,7 @@ for (const compiledQuirks of [true, false]) {
     node.initialize(...flat(1e5));
     const rows6 = node.visualizationFile(7).split("\n");
     assert.deepEqual([rows6[0], rows6.length], ["1,1,0,0,", 5]);
-    assert.ok(rows6[2].startsWith("7,1,3,-0.1,0.02,0.3,") && rows6[3].endsWith(',1,1,1,5,"rock",'));
+    assert.ok(rows6[2].startsWith("7,1,-0.1,0.02,0.3,0.980067,0,0,0.198669,") && rows6[3].endsWith(',1,1,1,5,"rock",'));
     refused(() => node.visualizationFile(-1));
     // The compiled node leaves the obstacle at the origin and moves it in place of the body.
     assert.deepEqual(node.obstacle(0).position, compiledQuirks ? [0, 0, 0] : rock.position);
