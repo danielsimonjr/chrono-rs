@@ -39209,21 +39209,23 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
 }
 
 // The terrain nodes of the vehicle co-simulation (ChVehicleCosimTerrainNodeRigid, ChVehicleCosimTerrainNodeSCM,
-// ChVehicleCosimTerrainNodeGranularOMP and ChVehicleCosimTerrainNodeGranularDEM), one per instance, from a terrain
+// ChVehicleCosimTerrainNodeGranularOMP, ChVehicleCosimTerrainNodeGranularDEM and ChVehicleCosimTerrainNodeGranularSPH), one per instance, from a terrain
 // specification text such as data/vehicle/cosim/terrain/rigid.json (at most 64 KiB; an SCM grid of at most 2^17 nodes).
-// kind is "RIGID", "SCM", "GRANULAR_OMP" or "GRANULAR_DEM", contactMethod "SMC" or "NSC" for a rigid or an OMP node,
+// kind is "RIGID", "SCM", "GRANULAR_OMP", "GRANULAR_DEM" or "GRANULAR_SPH", contactMethod "SMC" or "NSC" for a rigid or an OMP node,
 // stepSize the terrain step (s). settle() or initialize() builds a granular bed (particles: at most 8000, 3840 with NSC
 // contact, 16,000 for DEM). compiledQuirks reproduces the compiled
 // C++: "PlainCoulomb" in a specification selects Hertz, and an SCM node reads mesh states in the order of the faces and
 // looks for mesh objects below the boxes of the obstacles only; an OMP node counts the obstacles in the height and the
 // energy of the bed and writes the faces of a mesh object over the triangles of the obstacles; a DEM node leaves the
-// obstacles at the origin and moves them in place of the objects. addObstacle, setCheckpoint and setNumThreads come before initialize.
+// obstacles at the origin and moves them in place of the objects; an SPH node has no contact between obstacles and objects,
+// reports no force on mesh objects, holds them at the origin before the first exchange and reads mesh states in the order of
+// the faces. addObstacle, setPatchFiles, setCheckpoint and setNumThreads come before initialize.
 // States are { position, rotation: [e0, e1, e2, e3], velocity, angularVelocity } in m, m/s and rad/s, world axes.
 // A refused input throws a RangeError and leaves the node as it was.
 export async function createCosimTerrain(source, spec, { kind = "RIGID", contactMethod = "SMC", stepSize = 1e-4, compiledQuirks = false } = {}) {
-    const first = { RIGID: 0, SCM: 2, GRANULAR_OMP: 3, GRANULAR_DEM: 5 }[kind];
+    const first = { RIGID: 0, SCM: 2, GRANULAR_OMP: 3, GRANULAR_DEM: 5, GRANULAR_SPH: 6 }[kind];
     const nsc = isNsc(contactMethod);
-    check(first !== undefined && !(nsc && (kind === "SCM" || kind === "GRANULAR_DEM")));
+    check(first !== undefined && !(nsc && ["SCM", "GRANULAR_DEM", "GRANULAR_SPH"].includes(kind)));
     check(Number.isFinite(stepSize) && typeof compiledQuirks === "boolean");
     const wasm = await geometryInput(source, spec);
     check(wasm.cosim_terrain_open(first + Number(nsc), stepSize, compiledQuirks));
@@ -39267,6 +39269,16 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
             cosimInput(wasm, bytes);
             check(wasm.cosim_terrain_add_obstacle());
         },
+        /**
+         * The texts of "Patch data files" of a granular SPH node: particles and boundary markers, one point per line in grid
+         * coordinates, and the path (m); at most 4 MiB together.
+         */
+        setPatchFiles({ particles, markers, path }) {
+            const files = [particles, markers, path];
+            check(files.every(t => typeof t === "string" && !t.includes("\0")));
+            cosimInput(wasm, new TextEncoder().encode(files.join("\0")));
+            check(wasm.cosim_terrain_set_patch_files());
+        },
         /** SetInputFromCheckpoint of an SCM or a granular node, with the text of checkpoint(). */
         setCheckpoint(checkpoint) {
             check(typeof checkpoint === "string");
@@ -39302,17 +39314,20 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
             return { particles: v[0], kineticEnergy: v[1], height: v[2], packingDensity: v[3], depth: v[4] };
         },
         /**
-         * OnInitialize with the interface "BODY" or "MESH" for the objects [{ loadMass (kg), geometry }], the geometry as
-         * for createCosimNodeTools sendGeometry; at most 256 objects and 8192 vertices together.
+         * OnInitialize with the interface "BODY" or "MESH" for the objects [{ loadMass (kg), geometry, location }], the geometry as
+         * for createCosimNodeTools sendGeometry, `location` the initial position (m, the origin by default); at most 256 objects and 8192 vertices together.
          */
         initialize(meshInterface, objects) {
             check(meshInterface === "BODY" || meshInterface === "MESH");
             check(Array.isArray(objects) && objects.length > 0);
-            const values = [];
+            const values = [], locations = flat(objects.map(({ location = [0, 0, 0] }) => location));
+            check(locations.length === 3 * objects.length && objects.every(({ location }) => location === undefined || location.length === 3));
             for (const { loadMass, geometry } of objects) {
                 values.push(loadMass);
                 for (const x of cosimGeometryNumbers(geometry)) values.push(x);
             }
+            cosimNumbers(wasm, locations);
+            check(wasm.cosim_terrain_set_locations());
             cosimNumbers(wasm, values);
             check(wasm.cosim_terrain_initialize(meshInterface === "MESH"));
             kinds.push(...objects.map(() => meshInterface));
@@ -39373,7 +39388,7 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
         /** time (s), dimensions [length, width] and initHeight (m), supportsMesh, contacts (GetNumContacts), objects, threads and type (GetType). */
         summary() {
             const v = geometryResult(wasm, wasm.cosim_terrain_summary());
-            return { time: v[0], dimensions: [v[1], v[2]], initHeight: v[3], supportsMesh: v[4] === 1, contacts: v[5], objects: v[6], threads: v[7], type: ["RIGID", "SCM", "GRANULAR_OMP", "GRANULAR_DEM"][v[8]] };
+            return { time: v[0], dimensions: [v[1], v[2]], initHeight: v[3], supportsMesh: v[4] === 1, contacts: v[5], objects: v[6], threads: v[7], type: ["RIGID", "SCM", "GRANULAR_OMP", "GRANULAR_DEM", "GRANULAR_SPH"][v[8]] };
         },
         /** The text of the file settings.info. */
         settingsInfo: () => text(0),
@@ -39389,11 +39404,19 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
             for (let n; (n = wasm.cosim_terrain_text(4, files.length, 0)) !== 0;) files.push(pathString(wasm, n - 1));
             return files;
         },
-        /** The particles of OutputVisualizationData of a DEM bed (visualization/vis_N.csv). */
+        /** The files of OnOutputData of an SPH node for an output frame: [[name, text], ...]. */
+        outputFiles(frame = 0) {
+            index(frame);
+            const n = wasm.cosim_terrain_text(2, frame, 0);
+            check(n !== 0 && kind === "GRANULAR_SPH");
+            const parts = pathString(wasm, n - 1).split("\0");
+            return Array.from({ length: (parts.length - 1) / 2 }, (_, k) => [parts[2 * k], parts[2 * k + 1]]);
+        },
+        /** The particles of OutputVisualizationData of a DEM or an SPH bed (visualization/vis_N.csv). */
         visualizationParticles: () => text(5),
         /**
          * The file visualization/vis_N.dat of OutputVisualizationData: the container and the obstacles of a rigid node, the
-         * particles of an OMP bed or the obstacles of a DEM bed. `id` is the GetIdentifier of the first of these bodies.
+         * particles of an OMP bed or the obstacles of a DEM or an SPH bed. `id` is the GetIdentifier of the first of these bodies.
          */
         visualizationFile(id = 0) {
             index(id);
