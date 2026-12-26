@@ -1042,6 +1042,7 @@ slider-control-policy.csv	slider-control	--policy	slider-control-policy.csv
 slider-control.csv	slider-control		slider-control.csv
 slider-hht.csv	slider-hht		slider-hht.csv
 solver-admm.csv	solver-admm		cpp.csv
+solver-admm-direct.csv	solver-admm-direct		cpp.csv
 solver-apgd-archive.csv	solver-apgd-archive		cpp.csv
 solver-archive.csv	solver-archive		cpp.csv
 solver-bb-archive.csv	solver-bb-archive		cpp.csv

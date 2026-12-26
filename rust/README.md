@@ -581,6 +581,9 @@ call counters, four timers, the printed text (`log`), the files of
 EnableWrite (`files`) and the archive. `setup` and `solve` work on a
 `SystemDescriptor`; `setup_current` and `solve_current` on a given matrix.
 `linear::DirectSolver` stays the plain factorization without this state.
+`Admm::solve_with_engine` (`direct.solveAdmm`) is ChSolverADMM with such a
+solver: it factors the KKT matrix with that solver in place of the dense
+Schur complement, and its counters and last matrix stay readable.
 
 A singular matrix fails in the LU. The QR solves it: the velocities agree
 with ChSolverSparseQR, and the multipliers of dependent rows are the ones of

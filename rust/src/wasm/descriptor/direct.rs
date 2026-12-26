@@ -23,6 +23,17 @@ fn with<T>(id: usize, f: impl FnOnce(&mut Slot) -> Option<T>) -> Option<T> {
     SOLVERS.with_borrow_mut(|s| f(s.get_mut(id)?))
 }
 
+/// Lend a solver to another export. A set-up in progress is dropped.
+pub(in crate::wasm) fn with_direct_solver<T>(
+    id: usize,
+    f: impl FnOnce(&mut DirectLs) -> T,
+) -> Option<T> {
+    with(id, |slot| {
+        slot.prepared = None;
+        Some(f(&mut slot.solver))
+    })
+}
+
 fn output(values: impl IntoIterator<Item = f64>) -> usize {
     DATA.with_borrow_mut(|data| {
         data.clear();

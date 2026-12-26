@@ -27545,6 +27545,14 @@ function directLsApi(wasm, options = {}, changed) {
             check(wasm.direct_ls_solve(id, 3));
         },
         solution: () => get(1),
+        // ChSolverADMM(my_LS_engine): solveAdmmContacts, or solveAdmmBlocks for an array of blocks, with this solver for the
+        // KKT matrix of the velocities and the multipliers (up to 1000 unknowns, without recordViolation). matrix, rhs,
+        // solution, setupCalls and solveCalls then show its last call.
+        solveAdmm(inverseMass, freeVelocity, rows, options = {}) {
+            const blocks = Array.isArray(inverseMass) && typeof inverseMass[0] !== "number";
+            const mass = blocks ? packAdmmBlocks(inverseMass, freeVelocity) : inverseMass;
+            return solveAdmm(undefined, mass, freeVelocity, rows, options, blocks, wasm, id + 1);
+        },
         nullPivots: () => Array.from(get(4)),
         setupCalls: () => get(0)[0],
         solveCalls: () => get(0)[1],
@@ -41872,7 +41880,7 @@ function packAdmmBlocks(blocks, freeVelocity) {
     return packed;
 }
 
-async function solveAdmm(source, inverseMass, freeVelocity, rows, options, blocks, instance) {
+async function solveAdmm(source, inverseMass, freeVelocity, rows, options, blocks, instance, engine = 0) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, primalTolerance = 1e-6, dualTolerance = 1e-6, rho = 0.1,
         sigma = 1e-6, rhoBilaterals = 1e-9, warmVelocity, adaptive = true, acceleration = "basic",
@@ -41894,7 +41902,8 @@ async function solveAdmm(source, inverseMass, freeVelocity, rows, options, block
         if (name === "balanced-range") check(primalTolerance > 0 && dualTolerance > 0);
         stepSettings = [each, threshold, maxFactor];
     }
-    if (recordViolation && !stepSettings) {
+    check(!engine || !recordViolation);
+    if ((recordViolation || engine) && !stepSettings) {
         policy = adaptive ? 2 : 0;
         stepSettings = [5, 1.5, 50];
     }
@@ -41907,9 +41916,9 @@ async function solveAdmm(source, inverseMass, freeVelocity, rows, options, block
         args.push(rhoBilaterals, warmVelocity !== undefined, acceleration === "nesterov", precondition);
         if (blocks || stepSettings) args.push(blocks ? inverseMass.length : 0);
         if (stepSettings) {
-            solve = recordViolation ? wasm.solve_admm_diagnostics : wasm.solve_admm_adjusted;
+            solve = recordViolation || engine ? wasm.solve_admm_diagnostics : wasm.solve_admm_adjusted;
             args.push(...stepSettings);
-            if (recordViolation) args.push(1);
+            if (recordViolation || engine) args.push(Number(recordViolation), engine);
         }
     } else if (warmVelocity !== undefined) {
         solve = acceleration === "basic" ? wasm.solve_admm_warm : wasm.solve_admm_nesterov_warm;
