@@ -144,6 +144,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(/^[a-z0-9_]+$/.test(fields[0]) && /^[A-Za-z0-9_.()]+$/.test(fields[1]), "Invalid parser row");
             continue;
         }
+        if (name === "parser-fsi-yaml") {
+            // File, then a call with its number and argument, a getter or an output name, then a number or a text.
+            const [file, path, ...value] = fields;
+            assert.ok(/^((data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+|scenes\/[a-z_]+)\.yaml$/.test(file) &&
+                /^(type|(calls|get|output)\.[A-Za-z0-9_\/.: \[\]()-]+)$/.test(path) && value.length > 0, "Invalid parser call row");
+            continue;
+        }
         if (name === "parser-mbs-yaml" || name === "parser-fluid-yaml") {
             const [file, path, ...value] = fields;
             assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&

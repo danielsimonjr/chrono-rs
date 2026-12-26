@@ -522,6 +522,7 @@ mod field_heat;
 mod field_nodes;
 mod field_stress;
 mod filters;
+mod fluid_parser;
 mod fmi2;
 mod fmi_external;
 mod fmi_output;

@@ -1,11 +1,12 @@
 //! Chrono multibody YAML input: the typed descriptions of the YAML parsers
 //! (`description`, `vehicle`), their common base class (`parser`), the world that `ChParserMbsYAML::Populate` builds
 //! from them (`build`, `instances`), the ANCF cable models of the FEA files (`cable`), and the
-//! fluid files of Chrono::FSI (`sph`, `tdpf`).
+//! fluid files and coupled systems of Chrono::FSI (`sph`, `tdpf`, `fsi`, `fluid`).
 pub mod build;
 pub mod cable;
 pub mod car;
 pub mod description;
+pub mod fluid;
 pub mod fsi;
 pub mod instances;
 pub(crate) mod output;

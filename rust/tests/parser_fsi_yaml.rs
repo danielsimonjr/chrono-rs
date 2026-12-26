@@ -1,0 +1,1072 @@
+//! The parsers of fluid files and FSI wrappers (`mbs_yaml::fluid`) against the calls that the real ChParserSphYAML,
+//! ChParserTdpfYAML and ChParserFsiYAML make on stand-in Chrono::FSI headers (rust/tests/parser-fsi-yaml.csv, made by
+//! src/tests/rust/parser-fsi-yaml.sh). The record holds every call with all its arguments, and nothing of a fluid: the fluids
+//! behind the parsers have their own references, but no reference of a TDPF fluid exists (SEA-Stack is not in the tree).
+//!
+//! Tolerances, declared before the comparison: text, flags, counts, frames and output lines are equal; numbers are equal to
+//! 1e-15 relative (absolute below one), as in parser_fluid_yaml.rs. The state of a marker is linear in its height, and is
+//! compared to 1e-12 of the first recorded particle with the line through two of them. The rate of the wave maker is a difference quotient
+//! over 4e-6 s in both programs, in which the rounding of the value gives 1e-10: 1e-9.
+use chrono_rs::functions::{Interpolator, ScalarFunction};
+use chrono_rs::math::{Quat, Vec3};
+use chrono_rs::mbs_yaml::fluid::{CoupledSystem, FluidParser, FluidRef, FluidSystem, FsiParser};
+use chrono_rs::mbs_yaml::fsi::{FluidModel, FluidType};
+use chrono_rs::mbs_yaml::sph::{GeometryType, ReadOptions, SphDescription};
+use chrono_rs::mbs_yaml::utils::Rows;
+use chrono_rs::sph::problem::Problem;
+use std::collections::BTreeMap;
+
+const CSV: &str = include_str!("parser-fsi-yaml.csv");
+const SCENES: &str = include_str!("parser-fsi-scenes.txt");
+const TOLERANCE: f64 = 1e-15;
+const COMPILED: ReadOptions = ReadOptions {
+    compiled_quirks: true,
+};
+const DOCUMENTED: ReadOptions = ReadOptions {
+    compiled_quirks: false,
+};
+/// The times of the calls of Output.
+const TIMES: [f64; 13] = [
+    0., 0., 0.02, 0.04, 0.05, 0.1, 0.35, 0.35, 0.36, 0.2, 1., 1., 1.,
+];
+
+type Args = BTreeMap<String, String>;
+
+fn root() -> String {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/..").to_owned()
+}
+
+fn scene(name: &str) -> Option<String> {
+    let start = SCENES.find(&format!("=== {name}\n"))? + name.len() + 5;
+    let end = SCENES[start..].find("\n=== ").map(|e| start + e + 1);
+    Some(SCENES[start..end.unwrap_or(SCENES.len())].to_owned())
+}
+
+fn file(label: &str) -> Option<String> {
+    match label.strip_prefix("scenes/") {
+        Some(name) => scene(name),
+        None => std::fs::read_to_string(format!("{}/{label}", root())).ok(),
+    }
+}
+
+fn folder(label: &str) -> &str {
+    label.rsplit_once('/').unwrap().0
+}
+
+fn reader(label: &str) -> impl Fn(&str) -> Option<String> + '_ {
+    move |name| file(&format!("{}/{name}", folder(label)))
+}
+
+fn wrapper(label: &str, options: ReadOptions) -> Result<FsiParser, String> {
+    let text = file(label).unwrap();
+    FsiParser::load(&text, &reader(label), folder(label), &|_| true, options)
+        .map_err(|e| e.to_string())
+}
+
+fn fluid(label: &str, options: ReadOptions) -> Result<FluidParser, String> {
+    let text = file(label).ok_or("no such file")?;
+    FluidParser::load(label, &text, &reader(label), options).map_err(|e| e.to_string())
+}
+
+/// The hydrodynamic data of the scenes: the sphere of 0.12 m of the shipped decay test.
+fn sphere(name: &str) -> Option<Vec<u8>> {
+    let file = match name {
+        "sphere.h5" => "fsi-tdpf/sphere_0.12/sphere.h5",
+        name => name,
+    };
+    std::fs::read(format!("{}/data/{file}", root())).ok()
+}
+
+/// The rows of one file.
+fn reference(label: &str) -> Vec<(&'static str, &'static str)> {
+    CSV.lines()
+        .filter_map(|l| {
+            let (name, rest) = l.split_once(',')?;
+            (name == label).then(|| rest.split_once(',').unwrap())
+        })
+        .collect()
+}
+
+fn labels() -> Vec<&'static str> {
+    let mut all: Vec<_> = CSV.lines().map(|l| l.split(',').next().unwrap()).collect();
+    all.dedup();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// The recorded calls in their order.
+fn record(rows: &[(&str, &str)]) -> Vec<(String, Args)> {
+    let mut calls: Vec<(String, Args)> = Vec::new();
+    for (path, value) in rows {
+        let Some(path) = path.strip_prefix("calls.") else {
+            continue;
+        };
+        if path == "error" {
+            continue;
+        }
+        let (number, path) = path.split_once('.').unwrap();
+        let (name, arg) = path.split_once('.').unwrap_or((path, ""));
+        if arg.is_empty() {
+            assert_eq!(number.parse::<usize>().unwrap(), calls.len());
+            calls.push((name.to_owned(), Args::new()));
+        } else {
+            let (last, args) = calls.last_mut().unwrap();
+            assert_eq!(last, name);
+            args.insert(arg.to_owned(), (*value).to_owned());
+        }
+    }
+    calls
+}
+
+/// The rows below `from`, with `to` for it.
+fn below(rows: &Rows, from: &str, to: &str) -> Args {
+    let rest = |p: &str, v: &str| Some((format!("{to}{}", p.strip_prefix(from)?), v.to_owned()));
+    rows.0.iter().filter_map(|(p, v)| rest(p, v)).collect()
+}
+
+fn args(f: impl FnOnce(&mut Rows)) -> Args {
+    let mut rows = Rows::default();
+    f(&mut rows);
+    rows.0.into_iter().collect()
+}
+
+fn call(name: &str, args: Args) -> (String, Args) {
+    (name.to_owned(), args)
+}
+
+/// The calls of CreateFsiProblemSPH before Initialize.
+fn sph_calls(d: &SphDescription) -> Vec<(String, Args)> {
+    let mut rows = Rows::default();
+    d.rows(&mut rows, "sph");
+    let has = |key: &str| {
+        rows.0
+            .iter()
+            .any(|(p, v)| *p == format!("sph.{key}") && v == "1")
+    };
+    let get = |from: &str, to: &str| below(&rows, &format!("sph.{from}"), to);
+    let mut calls = vec![
+        call(
+            match (&d.wave_tank, d.geometry_type) {
+                (Some(_), _) => "ChFsiProblemWavetank",
+                (None, GeometryType::Cartesian) => "ChFsiProblemCartesian",
+                (None, GeometryType::Cylindrical) => "ChFsiProblemCylindrical",
+            },
+            args(|o| o.num("initial_spacing", d.sph.initial_spacing)),
+        ),
+        call("SetVerbose", args(|o| o.flag("verbose", false))),
+        call(
+            "SetGravitationalAcceleration",
+            args(|o| o.vec3("gravity", d.gravity)),
+        ),
+        call("SetStepSizeCFD", args(|o| o.num("step", d.time_step))),
+        call("SetSPHParameters", get("sph.", "sph.")),
+        match d.physics_problem.name() {
+            "CFD" => call("SetCfdSPH", get("fluid.", "fluid.")),
+            _ => call("SetCrmSPH", get("soil.", "soil.")),
+        },
+    ];
+    if d.depth_based_pressure || d.initial_velocity.is_some() {
+        calls.push(call("RegisterParticlePropertiesCallback", Args::new()));
+    }
+    if let Some(tank) = &d.wave_tank {
+        if let Some(points) = &tank.profile {
+            let points = points.iter().map(|p| (p[0], p[1])).collect();
+            let bed = Interpolator::new(points, false).unwrap();
+            let mut a = get("wavetank.end_wall", "wavetank.end_wall");
+            a.extend(args(|o| {
+                for i in 0..6 {
+                    let height = bed.get_val(-1. + 1.7 * f64::from(i));
+                    o.num(&format!("height.{i}"), height);
+                }
+            }));
+            calls.push(call("SetProfile", a));
+        }
+        // The law of the motor that the port gives the wave maker.
+        let (mut problem, _) = Problem::from_description(d).unwrap();
+        let mut system = chrono_rs::physics::System::new(Vec3::ZERO);
+        let mut ground = chrono_rs::physics::Body::new(1., Vec3::ZERO).unwrap();
+        ground.fixed = true;
+        let ground = system.add_body(ground);
+        let law = |t: f64, law: &dyn ScalarFunction| (law.value(t), law.first(t));
+        let mut a = Args::new();
+        for key in ["type", "origin", "dimensions", "depth"] {
+            a.extend(get(&format!("wavetank.{key}"), &format!("wavetank.{key}")));
+        }
+        let (_, motor) = problem
+            .add_wavemaker(&mut system, ground, &mut Vec::new())
+            .unwrap()
+            .unwrap();
+        a.extend(args(|o| {
+            for i in 0..6 {
+                let (value, rate) = law(0.35 * f64::from(i), &*motor.law);
+                o.num(&format!("actuation.{i}"), value);
+                o.num(&format!("actuation_rate.{i}"), rate);
+            }
+        }));
+        calls.push(call("ConstructWaveTank", a));
+        return calls;
+    }
+    if has("has_fluid_domain") {
+        calls.push(call("Construct", get("fluid_domain.", "domain.")));
+    }
+    if has("has_container") {
+        let name = match d.geometry_type {
+            GeometryType::Cartesian => "AddBoxContainer",
+            GeometryType::Cylindrical => "AddCylindricalContainer",
+        };
+        calls.push(call(name, get("container.", "domain.")));
+    }
+    if has("has_computational_domain") {
+        let domain = get("computational_domain.", "domain.");
+        calls.push(call("SetComputationalDomain", domain));
+    }
+    calls
+}
+
+/// Initialize, with the state of three particles under the gravity of the fluid system.
+fn initialize(d: &SphDescription, gravity: Vec3) -> (String, Args) {
+    let (_, mut props) = Problem::from_description(d).unwrap();
+    props.gravity = gravity;
+    call(
+        "Initialize",
+        args(|o| {
+            for (i, z) in [-0.5, 0.25, 30.].into_iter().enumerate() {
+                let s = props.state(Vec3::new(0.1, -0.2, z)).unwrap();
+                let p = format!("particle.{i}");
+                o.num(&format!("{p}.p0"), s.pressure);
+                o.num(&format!("{p}.rho0"), s.density);
+                o.num(&format!("{p}.mu0"), s.viscosity);
+                o.vec3(&format!("{p}.v0"), s.velocity);
+                let tau = Vec3::new(s.tau_diag, s.tau_diag, s.tau_diag);
+                o.vec3(&format!("{p}.tau_diag"), tau);
+                o.vec3(&format!("{p}.tau_offdiag"), Vec3::ZERO);
+                let consolidation = s.consolidation_pressure;
+                o.num(&format!("{p}.consolidation_pressure"), consolidation);
+            }
+        }),
+    )
+}
+
+/// The calls of CreateFsiSystemTDPF before Initialize.
+fn tdpf_calls(d: &chrono_rs::mbs_yaml::tdpf::TdpfDescription) -> Vec<(String, Args)> {
+    let mut rows = Rows::default();
+    d.rows(&mut rows, "tdpf");
+    let get = |key: &str| below(&rows, &format!("tdpf.{key}"), key);
+    let mut kernel = get("radiation.");
+    for key in ["method", "truncation_time"] {
+        kernel.remove(&format!("radiation.{key}")).unwrap();
+    }
+    let state_space = |p: &String| {
+        [
+            "max_order",
+            "r2_threshold",
+            "max_hankel_size",
+            "r2_num_samples",
+        ]
+        .iter()
+        .any(|k| p.ends_with(k))
+    };
+    let space = kernel.extract_if(.., |p, _| state_space(p)).collect();
+    let mut calls = vec![
+        call("SetHydroFilename", get("h5_file")),
+        call("SetHydroReferencePoints", get("h5_reference_points.")),
+        call(
+            "ChFsiFluidSystem::SetGravitationalAcceleration",
+            get("gravity."),
+        ),
+        call("SetSeaState", get("sea_state.")),
+    ];
+    if d.ramp_duration > 0. {
+        calls.push(call("SetRampDuration", get("ramp_duration")));
+    }
+    calls.push(call("SetRadiationMethod", get("radiation.method")));
+    calls.push(call("SetRadiationKernelProcessing", kernel));
+    calls.push(call("SetStateSpaceOptions", space));
+    calls.push(call("SetExcitationMethod", get("excitation.method")));
+    let interpolation = get("excitation.interpolation");
+    calls.push(call("SetExcitationInterpolation", interpolation));
+    if d.radiation.truncation_time > 0. {
+        let time = get("radiation.truncation_time");
+        calls.push(call("SetRadiationTruncationTime", time));
+    }
+    if d.excitation_truncation_time > 0. {
+        let time = get("excitation.truncation_time");
+        calls.push(call("SetExcitationTruncationTime", time));
+    }
+    if !d.diagnostics_output_dir.is_empty() {
+        let dir = get("diagnostics_output_dir");
+        calls.push(call("SetDiagnosticsOutputDir", dir));
+    }
+    let made = args(|o| {
+        o.flag("has_multibody_system", false);
+        o.flag("has_fluid_system", true);
+    });
+    let verbose = args(|o| o.flag("verbose", false));
+    calls.push(call("ChFsiSystemTDPF", made));
+    calls.push(call("ChFsiSystem::SetVerbose", verbose));
+    calls.push(call(
+        "ChFsiSystem::SetStepSizeCFD",
+        args(|o| o.num("step", 1.)),
+    ));
+    calls
+}
+
+/// The calls of CreateFsiSystem.
+fn wrapper_calls(p: &FsiParser) -> Vec<(String, Args)> {
+    let d = p.description();
+    let rows = d.rows();
+    let gravity = || args(|o| o.vec3("gravity", d.gravity));
+    let sph = p.cfd_parser().kind() == FluidType::Sph;
+    let on = |name: &str| {
+        if sph {
+            name.to_owned()
+        } else {
+            format!("ChFsiSystem::{name}")
+        }
+    };
+    let mut calls = match &d.fluid_model {
+        FluidModel::Sph(f) => sph_calls(f),
+        FluidModel::Tdpf(f) => tdpf_calls(f),
+    };
+    if !sph && (!d.meshes.is_empty() || d.frame_acceleration.is_some()) {
+        return calls;
+    }
+    let depth = d.fluid_model.clone();
+    if matches!(depth, FluidModel::Sph(f) if f.depth_based_pressure && f.zero_height.is_none()) {
+        calls.truncate(6);
+        return calls;
+    }
+    calls.push(call(
+        "ChFsiFluidSystem::SetGravitationalAcceleration",
+        gravity(),
+    ));
+    let mut attach = gravity();
+    attach.extend(args(|o| o.num("bodies", d.mbs.bodies.len() as f64)));
+    calls.push(call(&on("AttachMultibodySystem"), attach));
+    for (i, (name, _)) in d.bodies.iter().enumerate() {
+        let Some((_, body)) = d.mbs.bodies.iter().find(|b| b.0 == *name) else {
+            continue;
+        };
+        let geometry = format!("fsi.bodies[{i}].geometry");
+        let mut a = below(&rows, &geometry, "geometry");
+        a.extend(args(|o| {
+            o.text("name", name);
+            o.vec3("pos", body.pos);
+            o.flag("check_embedded", true);
+        }));
+        calls.push(call(&on("AddRigidBody"), a));
+    }
+    if !d.meshes.is_empty() {
+        let mode = args(|o| o.text("mode", d.node_directions.name()));
+        calls.push(call("UseNodeDirections", mode));
+    }
+    for m in &d.meshes {
+        for (name, pattern) in [
+            ("SetBcePattern1D", &m.bce_pattern_1d),
+            ("SetBcePattern2D", &m.bce_pattern_2d),
+        ] {
+            let set = args(|o| {
+                o.text("pattern", pattern);
+                o.flag("remove_center", m.remove_center);
+            });
+            calls.push(call(name, set));
+        }
+        let beams = d.mbs.fea_beams.iter().filter(|b| b.0 == m.name);
+        for (name, beam) in beams {
+            let mesh = args(|o| {
+                o.text("name", name);
+                o.num("nodes", f64::from(beam.num_elements + 1));
+                o.flag("check_embedded", m.check_embedded);
+            });
+            calls.push(call("AddFeaMesh", mesh));
+        }
+    }
+    calls.push(match &d.fluid_model {
+        FluidModel::Sph(f) => initialize(f, d.gravity),
+        FluidModel::Tdpf(_) => call("ChFsiSystem::Initialize", Args::new()),
+    });
+    if d.frame_acceleration.is_some() {
+        let frame = below(&rows, "fsi.sim.frame_acceleration.", "");
+        calls.push(call("ChFsiSystem::SetFrameAcceleration", frame));
+    }
+    calls
+}
+
+fn error(a: &str, b: &str) -> f64 {
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        _ if a == b => 0.,
+        (Ok(x), Ok(y)) if x == y => 0.,
+        (Ok(x), Ok(y)) => (x - y).abs() / x.abs().max(y.abs()).max(1.),
+        _ => f64::INFINITY,
+    }
+}
+
+/// The largest error of a value and of a rate of the wave maker.
+fn compare(
+    label: &str,
+    port: &[(String, Args)],
+    cpp: &[(String, Args)],
+) -> Result<[f64; 2], String> {
+    let names = |c: &[(String, Args)]| c.iter().map(|c| c.0.clone()).collect::<Vec<_>>();
+    if names(port) != names(cpp) {
+        return Err(format!(
+            "{label}: {:?}, expected {:?}",
+            names(port),
+            names(cpp)
+        ));
+    }
+    let mut worst = [0f64; 2];
+    for (p, c) in port.iter().zip(cpp) {
+        if !p.1.keys().eq(c.1.keys()) {
+            let (a, b): (Vec<_>, Vec<_>) = (p.1.keys().collect(), c.1.keys().collect());
+            return Err(format!("{label} {}: {a:?}, expected {b:?}", p.0));
+        }
+        for ((key, value), expected) in p.1.iter().zip(c.1.values()) {
+            // The compiled parser gives the name below the folder of its file handler.
+            let same = key == "h5_file" && expected.ends_with(value.as_str()) && !value.is_empty();
+            let e = if same { 0. } else { error(value, expected) };
+            let rate = usize::from(key.starts_with("actuation_rate"));
+            if e.is_nan() || e > [TOLERANCE, 1e-9][rate] {
+                return Err(format!(
+                    "{label} {}.{key} = {value}, expected {expected}",
+                    p.0
+                ));
+            }
+            worst[rate] = worst[rate].max(e);
+        }
+    }
+    Ok(worst)
+}
+
+/// The calls that the port makes for a file.
+fn port_calls(label: &str) -> Vec<(String, Args)> {
+    if file(label).unwrap().contains("type: FSI") {
+        return wrapper_calls(&wrapper(label, COMPILED).unwrap());
+    }
+    match fluid(label, COMPILED).unwrap().model() {
+        FluidModel::Sph(d) if d.depth_based_pressure && d.zero_height.is_none() => {
+            sph_calls(d)[..6].to_vec()
+        }
+        FluidModel::Sph(d) => {
+            let mut calls = sph_calls(d);
+            calls.push(initialize(d, d.gravity));
+            calls
+        }
+        FluidModel::Tdpf(d) => {
+            let mut calls = tdpf_calls(d);
+            calls.push(call("ChFsiSystem::Initialize", Args::new()));
+            calls
+        }
+    }
+}
+
+#[test]
+fn parsers_make_the_recorded_calls() {
+    let (mut worst, mut files, mut values) = ([0f64; 2], 0, 0);
+    for label in labels() {
+        let rows = reference(label);
+        let cpp = record(&rows);
+        if cpp.is_empty() {
+            continue;
+        }
+        let e = compare(label, &port_calls(label), &cpp).unwrap();
+        worst = [worst[0].max(e[0]), worst[1].max(e[1])];
+        files += 1;
+        values += cpp.iter().map(|c| c.1.len()).sum::<usize>();
+        // The getters of the compiled parsers give the objects of these calls.
+        let mut get = rows.iter().filter(|r| r.0.starts_with("get."));
+        assert!(get.all(|r| r.1 == "1"), "{label}");
+    }
+    println!("{files} files, {values} arguments, largest error {worst:?}");
+    assert_eq!(files, 45);
+    assert!(values > 2500);
+    // The comparison sees a changed argument, a missing call and another order.
+    let label = "scenes/both.yaml";
+    let (port, cpp) = (port_calls(label), record(&reference(label)));
+    let mut other = port.clone();
+    let depth = other[7].1.get_mut("domain.dimensions.z").unwrap();
+    *depth = "0.4000000000000012".into();
+    assert!(compare(label, &other, &cpp).is_err());
+    other = port.clone();
+    other.swap(2, 3);
+    assert!(compare(label, &other, &cpp).is_err());
+    assert!(compare(label, &port[1..], &cpp).is_err());
+}
+
+#[test]
+fn types_of_fluid_files() {
+    for label in labels() {
+        let rows = reference(label);
+        let Some((_, cpp)) = rows.iter().find(|r| r.0 == "type") else {
+            continue;
+        };
+        let text = file(label).unwrap_or_default();
+        let kind = chrono_rs::mbs_yaml::fsi::read_fluid_type(label, &text);
+        match *cpp {
+            "refused" => assert!(kind.is_err(), "{label}"),
+            cpp => {
+                let kind = kind.unwrap();
+                assert_eq!(kind == FluidType::Tdpf, cpp == "1", "{label}");
+                if label != "scenes/lower_case.yaml" {
+                    // GetType, and GetFluidSystemType of a wrapper with this file.
+                    assert_eq!(fluid(label, COMPILED).unwrap().kind(), kind, "{label}");
+                }
+            }
+        }
+    }
+    for (label, kind) in [("both", FluidType::Sph), ("fluid_only", FluidType::Tdpf)] {
+        let p = wrapper(&format!("scenes/{label}.yaml"), DOCUMENTED).unwrap();
+        assert_eq!(p.cfd_parser().kind(), kind);
+    }
+}
+
+/// The particles of a new fluid have the state of the recorded callback.
+fn particles_match(fluid: &chrono_rs::sph::run::System, label: &str) -> usize {
+    let calls = record(&reference(label));
+    let set = &calls.iter().find(|c| c.0 == "Initialize").unwrap().1;
+    let at = |i: usize, key: &str| set[&format!("particle.{i}.{key}")].parse::<f64>().unwrap();
+    let line = |key: &str, z: f64| {
+        let (a, b) = (at(0, key), at(1, key));
+        a + (b - a) * (z + 0.5) / 0.75
+    };
+    let s = fluid.state();
+    let mut count = 0;
+    for i in 0..s.position.len() {
+        let [density, pressure, viscosity, code] = s.rho_pres_mu[i];
+        if code != -1. {
+            continue;
+        }
+        let z = s.position[i].z;
+        for (value, expected, scale) in [
+            (density, line("rho0", z), at(0, "rho0")),
+            (pressure, line("p0", z), at(0, "p0")),
+            (viscosity, at(0, "mu0"), 1.),
+            (s.velocity[i].z, at(0, "v0.z"), 1.),
+        ] {
+            let e = (value - expected).abs() / scale;
+            assert!(e < 1e-12, "{label}: {value} at {z}, expected {expected}");
+        }
+        count += 1;
+    }
+    count
+}
+
+#[test]
+fn created_systems_have_the_recorded_particles() {
+    let none = |_: &str| None;
+    let p = fluid("scenes/sph.yaml", DOCUMENTED).unwrap();
+    let FluidSystem::Sph(s) = p.create(0, &none).unwrap() else {
+        panic!("an SPH file")
+    };
+    assert!(particles_match(&s, "scenes/sph.yaml") > 300);
+    // The gravity of the wrapper, 9 m/s², replaces the 5 m/s² of the fluid file before the particles get their pressure.
+    for (label, options) in [
+        ("scenes/both.yaml", DOCUMENTED),
+        ("data/yaml/fsi/sphere_drop/fsi_sphere_drop.yaml", COMPILED),
+    ] {
+        let mut p = wrapper(label, options).unwrap();
+        let s = p.create_fsi_system(&none).unwrap();
+        let FluidRef::Sph(f) = s.fluid_system() else {
+            panic!("an SPH fluid")
+        };
+        assert!(particles_match(f, label) > 300, "{label}");
+        let gravity = p.description().gravity;
+        assert_eq!(p.multibody_system(s.get()).unwrap().gravity, gravity);
+    }
+}
+
+/// The coupled SPH system of scenes/both.yaml from calls with numbers in place of the files.
+fn small_tank(mass: f64) -> (chrono_rs::fsi::FsiSystem, chrono_rs::physics::System) {
+    use chrono_rs::physics::{Body, System};
+    use chrono_rs::sph::boundary::Problem as Physics;
+    use chrono_rs::sph::problem::{Grid, ParticleProperties, RigidBody, Shape};
+    use chrono_rs::sph::run::{Config, Granular, Integrator};
+    let gravity = Vec3::new(0., 0., -9.);
+    let mut system = System::new(gravity);
+    let half = 15f64.to_radians();
+    let mut ball = Body::new(mass, Vec3::new(0.05, 0., 0.3)).unwrap();
+    ball.inertia = Vec3::new(0.02, 0.03, 0.04);
+    // The last of three angles is about x, as the COM frame of the output of the reference shows.
+    ball.orientation = Quat::new(half.cos(), half.sin(), 0., 0.);
+    ball.velocity = Vec3::new(0.1, 0., -0.2);
+    // (0, 0, 1) rad/s in the axes of the ball.
+    ball.angular_velocity = ball.orientation.rotate(Vec3::Z);
+    let ball = system.add_body(ball);
+    let mut floor = Body::new(1., Vec3::new(0., 0., -5.)).unwrap();
+    floor.fixed = true;
+    system.add_body(floor);
+    let mut problem = Problem::new(Grid::Cartesian, 0.05, 3).unwrap();
+    // Walls on both sides of x and y and on the bottom.
+    let walls = 1 + 2 + 4 + 8 + 32;
+    let sides = Vec3::new(0.4, 0.4, 0.4);
+    problem.construct_box(sides, Vec3::ZERO, walls).unwrap();
+    let props = ParticleProperties {
+        density: 1000.,
+        viscosity: 1.,
+        sound_speed: 30.,
+        gravity,
+        zero_height: Some(0.4),
+        velocity: None,
+        mcc_spacing: None,
+        base_pressure: 0.,
+    };
+    let config = Config {
+        problem: Physics::Cfd,
+        kernel: chrono_rs::sph::Kernel::CubicSpline,
+        d0: 0.05,
+        h: 1.1 * 0.05,
+        rho0: 1000.,
+        mu0: 1.,
+        sound_speed: 30.,
+        eos: chrono_rs::sph::Eos::Tait,
+        base_pressure: 0.,
+        viscosity: chrono_rs::sph::crm::Viscosity::ArtificialUnilateral,
+        artificial_viscosity: 0.03,
+        use_delta_sph: true,
+        density_delta: 0.1,
+        eps_min_dis: 0.01,
+        gravity,
+        body_force: Vec3::ZERO,
+        free_surface_threshold: 2.4,
+        shifting: Some((
+            chrono_rs::sph::shifting::Method::Xsph,
+            [0.5, 3., 1., 1., 2.9, 2.],
+        )),
+        // No grain in a fluid: the step does not read these numbers.
+        granular: Granular {
+            rheology: chrono_rs::sph::crm::Rheology::MuOfI,
+            young_modulus: 1e6,
+            poisson_ratio: 0.3,
+            mu_fric_s: 0.7,
+            mu_fric_2: 0.7,
+            mu_i0: 0.03,
+            average_diameter: 0.005,
+            cohesion: 0.,
+            mcc_m: 1.,
+            mcc_kappa: 0.01,
+            mcc_lambda: 0.05,
+            mcc_v_lambda: 2.,
+        },
+        integrator: Integrator::Rk2,
+        domain_min: Vec3::ZERO,
+        domain_max: Vec3::ZERO,
+        periodic: [false; 3],
+        density_reinit_steps: 200_000_000,
+        proximity_search_steps: 1,
+        variable_time_step: false,
+        boundary_method: chrono_rs::sph::boundary::Method::Adami,
+        consistent_gradient: false,
+        consistent_laplacian: false,
+    };
+    let tilt = 10f64.to_radians();
+    let body = RigidBody {
+        id: ball,
+        shapes: vec![
+            Shape::Sphere {
+                center: Vec3::new(0., 0., 0.01),
+                radius: 0.1,
+            },
+            Shape::Box {
+                center: Vec3::new(0.02, 0., 0.),
+                rot: Quat::new(tilt.cos(), tilt.sin(), 0., 0.),
+                dims: Vec3::new(0.2, 0.1, 0.1),
+            },
+        ],
+        check_embedded: true,
+    };
+    let made = problem.build_fsi(&mut system, &[body], &props, config, 1e-4);
+    (made.unwrap().fsi, system)
+}
+
+fn motion(system: &chrono_rs::physics::System) -> Vec<[Vec3; 4]> {
+    let of = |b: &chrono_rs::physics::Body| {
+        let q = b.orientation;
+        let axis = Vec3::new(q.x, q.y, q.z);
+        [b.position, axis, b.velocity, b.angular_velocity]
+    };
+    (0..).map_while(|i| system.body(i).map(of)).collect()
+}
+
+/// The ball of scenes/both.yaml after five steps of 1 ms; parser_fsi_yaml.mjs has the same numbers.
+const BALL: [f64; 3] = [
+    0.0502018434556163,
+    -1.802265911534919e-5,
+    0.29913356315645184,
+];
+/// The ball of scenes/fluid_only.yaml after fifty steps of 2 ms; parser_fsi_yaml.mjs has the same numbers.
+const FLOAT: [f64; 3] = [
+    0.05965014963966597,
+    -0.016052903943955463,
+    0.15602067393449312,
+];
+
+fn near(p: Vec3, expected: [f64; 3]) {
+    println!("{p:?}");
+    let e = (p - Vec3::new(expected[0], expected[1], expected[2])).norm();
+    assert!(e < 1e-13, "{p:?}, expected {expected:?}");
+}
+
+#[test]
+fn the_sph_wrapper_takes_the_steps_of_a_system_made_by_hand() {
+    let mut p = wrapper("scenes/both.yaml", DOCUMENTED).unwrap();
+    let mut made = p.create_fsi_system(&|_| None).unwrap();
+    let (mut fsi, mut system) = small_tank(3.5);
+    // The comparison sees a mass that differs by one part in 1e9.
+    let (mut other, mut heavy) = small_tank(3.500_000_003_5);
+    for _ in 0..5 {
+        made.step(1e-3).unwrap();
+        fsi.step(&mut system, 1e-3).unwrap();
+        other.step(&mut heavy, 1e-3).unwrap();
+        let CoupledSystem::Sph(s) = &made else {
+            panic!("an SPH fluid")
+        };
+        assert_eq!(motion(&s.system), motion(&system));
+        assert_eq!(s.fsi.fluid().state(), fsi.fluid().state());
+    }
+    assert_ne!(motion(&heavy), motion(&system));
+    let load = fsi.body_load(0).unwrap().0;
+    assert!(load.z > 1., "the ball is in the fluid: {load:?}");
+    let ball = p.multibody_system(made.get()).unwrap().body(0).unwrap();
+    near(ball.position, BALL);
+}
+
+/// The floating system of scenes/fluid_only.yaml from calls with numbers in place of the files.
+fn small_sphere(mass: f64) -> chrono_rs::tdpf::floating::FloatingSystem {
+    use chrono_rs::mbs_yaml::tdpf::{Radiation, SeaState};
+    use chrono_rs::tdpf::bemio::BemioData;
+    use chrono_rs::tdpf::floating::{FloatingBody, FloatingSystem};
+    use chrono_rs::tdpf::hydro::{HydroModel, HydroOptions};
+    let gravity = Vec3::new(0., 0., -9.8);
+    let data = BemioData::read(&sphere("sphere.h5").unwrap(), 1).unwrap();
+    let options = HydroOptions {
+        sea_state: SeaState {
+            kind: "regular".into(),
+            amplitude: 0.025,
+            omega: 2. * std::f64::consts::PI / 1.5,
+            ..SeaState::default()
+        },
+        radiation: Radiation {
+            truncation_time: 2.,
+            ..Radiation::default()
+        },
+        ramp_duration: 0.5,
+        gravity,
+        ..HydroOptions::default()
+    };
+    let half = 15f64.to_radians();
+    let rotation = Quat::new(half.cos(), half.sin(), 0., 0.);
+    let ball = FloatingBody {
+        mass,
+        inertia: [[0.02, 0., 0.], [0., 0.03, 0.], [0., 0., 0.04]],
+        position: Vec3::new(0.05, 0., 0.3),
+        rotation,
+        velocity: Vec3::new(0.1, 0., -0.2),
+        // A body of the multibody system holds the (0, 0, 1) rad/s of the file in absolute axes, which costs one rounding.
+        angular_velocity: rotation.conjugate().rotate(rotation.rotate(Vec3::Z)),
+    };
+    let model = HydroModel::new(&data, 1, &options).unwrap();
+    let reference = [Vec3::new(0., 0., 0.25)];
+    FloatingSystem::new(model, vec![ball], gravity, &reference).unwrap()
+}
+
+#[test]
+fn the_tdpf_wrapper_takes_the_steps_of_a_system_made_by_hand() {
+    let mut p = wrapper("scenes/fluid_only.yaml", DOCUMENTED).unwrap();
+    let mut made = p.create_fsi_system(&sphere).unwrap();
+    let mut hand = small_sphere(3.5);
+    let mut heavy = small_sphere(3.500_000_003_5);
+    for _ in 0..50 {
+        made.step(2e-3).unwrap();
+        hand.step(2e-3).unwrap();
+        heavy.step(2e-3).unwrap();
+        let CoupledSystem::Tdpf(s) = &made else {
+            panic!("a TDPF fluid")
+        };
+        assert_eq!(s.system.bodies(), hand.bodies());
+        assert_ne!(heavy.bodies(), hand.bodies());
+    }
+    let ball = p.multibody_system(made.get()).unwrap().body(0).unwrap();
+    assert_eq!(ball.position, hand.bodies()[0].position);
+    near(ball.position, FLOAT);
+    // Free fall from 0.3 m would reach 0.3 - 0.2 t - g t²/2.
+    assert!((ball.position.z - (0.3 - 0.02 - 0.049)).abs() > 1e-3);
+}
+
+/// The lines of an output file by its blocks, without the identifiers of the bodies, which count the objects of a process.
+fn blocks(text: &str) -> Vec<Vec<String>> {
+    let mut frames: Vec<Vec<String>> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("====") {
+            frames.push(Vec::new());
+        } else if let Some(name) = line.strip_prefix("Body ").and_then(|l| l.split_once(' ')) {
+            frames.last_mut().unwrap().push(format!("Body {}", name.1));
+        } else if line.starts_with("  ") {
+            let body = frames.last_mut().unwrap().last_mut().unwrap();
+            body.push('\n');
+            body.push_str(line);
+        } else {
+            if frames.is_empty() {
+                frames.push(Vec::new());
+            }
+            frames.last_mut().unwrap().push(line.to_owned());
+        }
+    }
+    // The compiled writer goes through the bodies in the order of a hash table.
+    frames.iter_mut().for_each(|f| f.sort());
+    frames
+}
+
+#[test]
+fn output_of_the_two_phases() {
+    for name in ["both", "mbs_only", "fluid_only", "neither"] {
+        let label = format!("scenes/{name}.yaml");
+        let rows = reference(&label);
+        let get = |key: &str| {
+            rows.iter()
+                .find(|r| r.0 == format!("output.{key}"))
+                .unwrap()
+                .1
+        };
+        let mut p = wrapper(&label, COMPILED).unwrap();
+        let mut made = p.create_fsi_system(&sphere).unwrap();
+        assert_eq!(p.output_enabled(), get("enabled") == "1", "{name}");
+        assert_eq!(p.visualization_enabled(), get("visualization") == "1");
+        // A missing folder is refused only for the output of the wrapper itself, and changes nothing.
+        let before = [0, 1, 2].map(|i| p.output_parser(i).unwrap().clone());
+        let missing = p.set_output_dir("missing", |_| false);
+        match get("missing") {
+            "" => assert!(missing.is_ok(), "{name}"),
+            message => {
+                let e = missing.unwrap_err().to_string();
+                assert!(e.contains(message), "{e}, expected {message}");
+                let after = [0, 1, 2].map(|i| p.output_parser(i).unwrap().clone());
+                assert_eq!(after, before);
+            }
+        }
+        p.set_verbose(true);
+        let set = p.set_output_dir("run", |_| true).unwrap();
+        assert_eq!(set.text.replace('\n', "|"), get("text"), "{name}");
+        let all: Vec<_> = rows
+            .iter()
+            .filter_map(|r| r.0.strip_prefix("output.files."))
+            .collect();
+        let mut create = set.create.clone();
+        create.iter_mut().for_each(|c| c.push('/'));
+        create.sort();
+        let folders: Vec<_> = all.iter().filter(|f| f.ends_with('/')).collect();
+        assert!(create.iter().eq(folders), "{name}: {create:?}");
+        // Only the bodies without a fluid load move as in the reference.
+        let step = p.description().step;
+        for (k, t) in TIMES.into_iter().enumerate() {
+            made.step(step).unwrap();
+            let frames = p.output(t, made.get()).unwrap();
+            for (phase, frame) in ["mbs", "fluid"].into_iter().zip(frames) {
+                let expected = get(&format!("{k}.{phase}"));
+                assert_eq!(frame.unwrap_or(-1).to_string(), expected, "{name} {k}");
+            }
+        }
+        let mut written = Vec::new();
+        for i in 1..3 {
+            let Some((file, bytes)) = p.output_parser(i).unwrap().output_file().unwrap() else {
+                continue;
+            };
+            let prefix = format!("output.lines.{file}.");
+            let lines = rows.iter().filter(|r| r.0.starts_with(&prefix));
+            let expected: Vec<_> = lines.map(|r| r.1).collect();
+            let (port, cpp) = (
+                blocks(std::str::from_utf8(&bytes).unwrap()),
+                blocks(&expected.join("\n")),
+            );
+            assert_eq!(port.len(), cpp.len(), "{file}");
+            for (port, cpp) in port.iter().zip(&cpp) {
+                assert_eq!(port.len(), cpp.len(), "{file}");
+                for (port, cpp) in port.iter().zip(cpp) {
+                    let ball = cpp.starts_with("Body 'ball'");
+                    if name == "both" && ball {
+                        assert!(port.starts_with("Body 'ball'") && port != cpp);
+                    } else {
+                        assert_eq!(port, cpp, "{file}");
+                    }
+                }
+            }
+            written.push(file);
+        }
+        let files: Vec<_> = all.iter().filter(|f| !f.ends_with('/')).collect();
+        written.sort();
+        assert!(written.iter().eq(files), "{name}: {written:?}");
+        // A second parser counts its own frames, or goes on as the compiled one.
+        for compiled in [true, false] {
+            let mut second = wrapper(&label, COMPILED).unwrap();
+            let made = second.create_fsi_system(&sphere).unwrap();
+            second.set_output_dir("run", |_| true).unwrap();
+            if compiled {
+                assert!(!second.set_frames([-1, 0]));
+                assert!(second.set_frames(p.frames()));
+            }
+            let from = if compiled { "second." } else { "" };
+            for (k, t) in TIMES.into_iter().enumerate() {
+                let frames = second.output(t, made.get()).unwrap();
+                for (phase, frame) in ["mbs", "fluid"].into_iter().zip(frames) {
+                    let expected = get(&format!("{from}{k}.{phase}"));
+                    assert_eq!(frame.unwrap_or(-1).to_string(), expected, "{name} {k}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fluid_files_write_no_data() {
+    let mut p = fluid("scenes/tdpf.yaml", DOCUMENTED).unwrap();
+    assert!(p.parser_mut().set_output_dir("out", |_| true).is_ok());
+    assert!(p.parser().output_file().unwrap().is_none());
+    assert!(p.write_output());
+    let (name, bytes) = p.parser().output_file().unwrap().unwrap();
+    assert_eq!(
+        (name.as_str(), bytes.len()),
+        ("out/Small sphere.FRAMES.txt", 0)
+    );
+    // Without output there is nothing to open: the compiled call does nothing either.
+    let mut quiet = fluid("scenes/sph_quiet.yaml", DOCUMENTED).unwrap();
+    assert!(!quiet.write_output());
+    assert!(quiet.parser().output_file().unwrap().is_none());
+}
+
+/// The description of a scene with replaced texts: (file, from, to).
+fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String> {
+    let read = |file: &str| {
+        let mut text = scene(file)?;
+        for (_, from, to) in edits.iter().filter(|e| e.0 == file) {
+            assert!(text.contains(from), "{file} has no '{from}'");
+            text = text.replace(from, to);
+        }
+        Some(text)
+    };
+    let text = read(name).unwrap();
+    FsiParser::load(&text, &read, "scenes", &|_| true, DOCUMENTED).map_err(|e| e.to_string())
+}
+
+#[test]
+fn refusals_keep_the_state() {
+    let refused = |name: &str, edits: &[(&str, &str, &str)], reason: &str| {
+        let mut p = changed(name, edits).unwrap();
+        let e = p.create_fsi_system(&sphere).unwrap_err().to_string();
+        assert!(e.contains(reason), "{e}, expected {reason}");
+    };
+    // As the compiled parser: calls.error of these scenes.
+    refused("meshes.yaml", &[], "FSI FEA meshes need an SPH fluid");
+    refused(
+        "shaken.yaml",
+        &[],
+        "a frame acceleration needs an SPH fluid",
+    );
+    refused("unset.yaml", &[], "Unsupported");
+    let unset = fluid("scenes/sph_unset.yaml", DOCUMENTED).unwrap();
+    let e = unset.create(0, &|_| None).unwrap_err().to_string();
+    assert!(e.contains("Missing zero_height"), "{e}");
+    // Beyond the floating system.
+    let ball = "      mass: 3.5\n";
+    let fixed = "      mass: 3.5\n      fixed: true\n";
+    refused(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", ball, fixed)],
+        "must be free",
+    );
+    let shifted = "      mass: 3.5\n      com:\n        location: [0.1, 0, 0]\n";
+    refused(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", ball, shifted)],
+        "mass centre",
+    );
+    refused(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "      fixed: true\n", "")],
+        "must be an FSI body",
+    );
+    refused(
+        "fluid_only.yaml",
+        &[("fluid_only.yaml", "time_step: 2e-3", "time_step: 0")],
+        "step must be positive",
+    );
+    let joint = |kind: &str| {
+        format!(
+            "  joints:\n    - name: guide\n      type: {kind}\n      body1: ball\n      body2: floor\n      \
+             location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n"
+        )
+    };
+    let spherical = joint("SPHERICAL");
+    refused(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "  bodies:\n", &spherical)],
+        "only LOCK, REVOLUTE and PRISMATIC",
+    );
+    // A guided ball moves along its axis only; the reactions of the joint are not kept for the output.
+    let prismatic = joint("PRISMATIC");
+    let mut p = changed(
+        "fluid_only.yaml",
+        &[
+            ("mbs_model.yaml", "  bodies:\n", &prismatic),
+            ("fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"),
+        ],
+    )
+    .unwrap();
+    p.set_output_dir("run", |_| true).unwrap();
+    let mut s = p.create_fsi_system(&sphere).unwrap();
+    assert_eq!(p.output(0., s.get()).unwrap(), [Some(0), Some(0)]);
+    for _ in 0..20 {
+        s.step(2e-3).unwrap();
+    }
+    let e = p.output(1., s.get()).unwrap_err().to_string();
+    assert!(e.contains("joint reactions"), "{e}");
+    assert_eq!(p.frames(), [1, 1]);
+    let position = p
+        .multibody_system(s.get())
+        .unwrap()
+        .body(0)
+        .unwrap()
+        .position;
+    assert!((position.x - 0.05).abs() < 1e-3 && position.y.abs() < 1e-3);
+    // Missing data and systems of another file.
+    let e = p.create_fsi_system(&|_| None).unwrap_err().to_string();
+    assert!(e.contains("file not found"), "{e}");
+    assert!(p.multibody_system(s.get()).is_some());
+    let mut other = wrapper("scenes/both.yaml", DOCUMENTED).unwrap();
+    assert!(other.multibody_system(s.get()).is_none());
+    let tank = other.create_fsi_system(&|_| None).unwrap();
+    assert!(p.multibody_system(tank.get()).is_none());
+    other.set_output_dir("run", |_| true).unwrap();
+    assert!(other.output(0., s.get()).is_err());
+    assert_eq!(other.frames(), [0, 0]);
+    // A bad step.
+    for h in [0., -1., f64::NAN, 1e300] {
+        assert!(s.step(h).is_err(), "{h}");
+    }
+    // The bodies of a fluid file without a wrapper.
+    let sph = fluid("scenes/sph.yaml", DOCUMENTED).unwrap();
+    assert!(sph.create(1, &|_| None).is_err());
+    let tdpf = fluid("scenes/tdpf.yaml", DOCUMENTED).unwrap();
+    assert!(tdpf.create(1, &sphere).is_ok());
+    for bodies in [0, 65, usize::MAX] {
+        assert!(tdpf.create(bodies, &sphere).is_err(), "{bodies}");
+    }
+    assert!(tdpf.create(1, &|_| Some(vec![0; 64])).is_err());
+    // The longest folder name of the wrapper leaves no room for the folders of its phases.
+    let frames = other.output_parser(1).unwrap().clone();
+    assert!(other.set_output_dir(&"d".repeat(4096), |_| true).is_err());
+    assert_eq!(*other.output_parser(1).unwrap(), frames);
+    assert!(other.set_output_dir(&"d".repeat(4090), |_| true).is_ok());
+}
+
+#[test]
+fn a_phase_with_visualization_is_drawn() {
+    // The images of the wrapper need the render flag of one of its phases.
+    let shown =
+        "simulation:\n  end_time: 1\nvisualization:\n  type: PRIMITIVES\n  render_fps: 50\n";
+    let edit = [("mbs.yaml", "simulation:\n  end_time: 1\n", shown)];
+    let mut p = changed("both.yaml", &edit).unwrap();
+    assert!(p.visualization_enabled() && p.mbs_parser().visual.render);
+    assert!(!p.cfd_parser().parser().visual.render);
+    let set = p.set_output_dir("run", |_| true).unwrap();
+    assert_eq!(set.create, ["run/images", "run/mbs", "run/fluid"]);
+}

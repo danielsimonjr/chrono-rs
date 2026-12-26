@@ -15,7 +15,7 @@ use super::description::{read_frame_acceleration, FrameAcceleration};
 use super::syntax::{tree, At, Context, YamlError};
 use super::utils::{
     check_version, read_function, read_points, read_vec3, FileHandler, FunctionSpec,
-    OutputSettings, Res, Rows, VisualSettings,
+    OutputSettings, Res, Rows, VisualSettings, COLORMAPS,
 };
 use crate::math::Vec3;
 use crate::sph::boundary::{Method as BoundaryMethod, Problem};
@@ -726,8 +726,9 @@ pub struct SphVisual {
     pub color_range: Option<[f64; 2]>,
     pub color_up: Vec3,
     pub bimodal: bool,
-    /// Visibility planes (point, normal), whether all (true) or any plane hides a marker,
+    /// Whether the file has a `visibility` block, its planes (point, normal), whether all (true) or any plane hides a marker,
     /// and whether the planes apply to SPH particles and to boundary BCE markers.
+    pub visibility: bool,
     pub planes: Vec<(Vec3, Vec3)>,
     pub planes_all: bool,
     pub planes_sph: bool,
@@ -749,6 +750,7 @@ impl Default for SphVisual {
             color_range: None,
             color_up: Vec3::Z,
             bimodal: false,
+            visibility: false,
             planes: Vec::new(),
             planes_all: true,
             planes_sph: true,
@@ -758,33 +760,32 @@ impl Default for SphVisual {
     }
 }
 
-pub(super) const COLOR_MAPS: [&str; 10] = [
-    "BLACK_BODY",
-    "BLUE",
-    "BROWN",
-    "COPPER",
-    "FAST",
-    "INFERNO",
-    "JET",
-    "KINDLMANN",
-    "PLASMA",
-    "RED_BLUE",
-];
-
-/// A name of `table`, as a static string; an unknown one is an error.
-pub(super) fn listed(a: &At, table: &[&'static str]) -> Res<&'static str> {
-    let text = a.upper()?;
-    table.iter().copied().find(|n| *n == text).ok_or_else(|| {
-        a.error(format!(
-            "unknown value '{text}'; valid values: {}",
-            table.join(", ")
-        ))
-    })
+/// A name of `table`, as a static string; an unknown one as in [choice].
+pub(super) fn listed(
+    a: &At,
+    options: ReadOptions,
+    table: &[&'static str],
+    fallback: &'static str,
+) -> Res<&'static str> {
+    let table: Vec<_> = table.iter().map(|n| (*n, *n)).collect();
+    choice(a, options, &table, fallback)
 }
 
 impl SphVisual {
-    fn read(a: &At) -> Res<Self> {
+    /// The settings of a file without a `visualization` block. The default is that of
+    /// YAML_schema_fsisph_simulation.md; the constructor of the compiled settings
+    /// (ChSphVisualizationVSG.cpp:998) hides the boundary markers and takes the FAST colormap.
+    fn new(options: ReadOptions) -> Self {
         let mut s = Self::default();
+        if options.compiled_quirks {
+            s.bndry_bce_markers = false;
+            s.color_map = "FAST";
+        }
+        s
+    }
+
+    fn read(a: &At, options: ReadOptions) -> Res<Self> {
+        let mut s = Self::new(options);
         for (key, slot) in [
             ("sph_markers", &mut s.sph_markers),
             ("bndry_bce_markers", &mut s.bndry_bce_markers),
@@ -799,14 +800,16 @@ impl SphVisual {
         if let Some(c) = a.opt("color_map") {
             s.color_type = listed(
                 &c.must("type")?,
+                options,
                 &["NONE", "HEIGHT", "VELOCITY", "DENSITY", "PRESSURE"],
+                "NONE",
             )?;
             if let Some(v) = c.opt("map") {
-                s.color_map = listed(&v, &COLOR_MAPS)?;
+                s.color_map = listed(&v, options, &COLORMAPS, "JET")?;
             }
             match (c.opt("min"), c.opt("max")) {
                 (Some(lo), Some(hi)) => s.color_range = Some([lo.f64()?, hi.f64()?]),
-                (None, None) if s.color_type == "NONE" => {}
+                _ if s.color_type == "NONE" => {}
                 _ => return Err(c.error("min and max are required unless type is NONE")),
             }
             if let Some(v) = c.opt("up") {
@@ -820,6 +823,7 @@ impl SphVisual {
             }
         }
         if let Some(v) = a.opt("visibility") {
+            s.visibility = true;
             for p in v.must("planes")?.items()? {
                 s.planes.push((
                     read_vec3(&p.must("point")?)?,
@@ -827,7 +831,7 @@ impl SphVisual {
                 ));
             }
             if let Some(m) = v.opt("mode") {
-                s.planes_all = listed(&m, &["ALL", "ANY"])? == "ALL";
+                s.planes_all = listed(&m, options, &["ALL", "ANY"], "ALL")? == "ALL";
             }
             if let Some(b) = v.opt("SPH") {
                 s.planes_sph = b.bool()?;
@@ -849,6 +853,58 @@ impl SphVisual {
             s.splashsurf = Some(p);
         }
         Ok(s)
+    }
+
+    /// The members as rows below `path`; the limits, the direction and the planes only where they are used.
+    pub fn rows(&self, path: &str, out: &mut Rows) {
+        for (key, value) in [
+            ("sph_markers", self.sph_markers),
+            ("bndry_bce_markers", self.bndry_bce_markers),
+            ("rigid_bce_markers", self.rigid_bce_markers),
+            ("flex_bce_markers", self.flex_bce_markers),
+            ("active_boxes", self.active_boxes),
+        ] {
+            out.flag(&format!("{path}.{key}"), value);
+        }
+        out.text(&format!("{path}.color_map"), self.color_map);
+        out.text(&format!("{path}.color_type"), self.color_type);
+        if let (Some([low, high]), true) = (self.color_range, self.color_type != "NONE") {
+            out.num(&format!("{path}.color_range.x"), low);
+            out.num(&format!("{path}.color_range.y"), high);
+            let pressure = self.color_type == "PRESSURE";
+            out.flag(&format!("{path}.bimodal"), self.bimodal && pressure);
+            if self.color_type == "HEIGHT" {
+                out.vec3(&format!("{path}.color_up"), self.color_up);
+            }
+        }
+        for (key, on) in [("sph", self.planes_sph), ("bce", self.planes_bce)] {
+            let p = format!("{path}.visibility_{key}");
+            let on = on && self.visibility;
+            out.flag(&p, on);
+            if on {
+                out.text(
+                    &format!("{p}.mode"),
+                    if self.planes_all { "ALL" } else { "ANY" },
+                );
+                out.num(&format!("{p}.planes.n"), self.planes.len() as f64);
+                for (i, (point, normal)) in self.planes.iter().enumerate() {
+                    out.vec3(&format!("{p}.planes.{i}.point"), *point);
+                    out.vec3(&format!("{p}.planes.{i}.normal"), *normal);
+                }
+            }
+        }
+        out.flag(&format!("{path}.splashsurf"), self.splashsurf.is_some());
+        if let Some([smoothing_length, cube_size, surface_threshold]) = self.splashsurf {
+            out.num(
+                &format!("{path}.splashsurf.smoothing_length"),
+                smoothing_length,
+            );
+            out.num(&format!("{path}.splashsurf.cube_size"), cube_size);
+            out.num(
+                &format!("{path}.splashsurf.surface_threshold"),
+                surface_threshold,
+            );
+        }
     }
 }
 
@@ -1020,7 +1076,7 @@ impl SphDescription {
             if a.must("type")?.upper()? != "SPH" {
                 return Err(a.error("the file is not of type SPH"));
             }
-            d.read_sim_data(a)?;
+            d.read_sim_data(a, options)?;
             d.model_file = a.must("model")?.string()?;
             d.solver_file = a.must("solver")?.string()?;
             Ok(())
@@ -1042,13 +1098,14 @@ impl SphDescription {
     }
 
     /// `ChParserSphYAML::LoadSimData`.
-    fn read_sim_data(&mut self, a: &At) -> Res<()> {
+    fn read_sim_data(&mut self, a: &At, options: ReadOptions) -> Res<()> {
+        self.sph_visual = SphVisual::new(options);
         if let Some(v) = a.opt("output") {
             self.output = OutputSettings::read(&v)?;
         }
         if let Some(v) = a.opt("visualization") {
             self.visual = VisualSettings::read(&v)?;
-            self.sph_visual = SphVisual::read(&v)?;
+            self.sph_visual = SphVisual::read(&v, options)?;
         }
         self.visual.render = false;
         if let Some(sim) = a.opt("simulation") {
@@ -1287,5 +1344,6 @@ impl SphDescription {
         self.sph.rows(&format!("{path}.sph"), out);
         self.visual.rows(&format!("{path}.visual"), out);
         self.output.rows(&format!("{path}.output"), out);
+        self.sph_visual.rows(&format!("{path}.sph_visual"), out);
     }
 }

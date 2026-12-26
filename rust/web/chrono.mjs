@@ -9688,6 +9688,112 @@ export async function createSphRunFromYaml(source, label, text, catalog = {}, { 
     return sphRunHandle(wasm, sphYamlInput(wasm, 0, label, text, catalog, reference, compiledQuirks));
 }
 
+// ChParserCfdYAML with ChParserSphYAML or ChParserTdpfYAML: the parser of a fluid file with the type SPH or TDPF. `text` is that
+// file and `files` maps the names of its model and solver files to their texts; options.data maps the names of the hydrodynamic
+// file (h5_file) and of the elevation record (eta_file) to their bytes (Uint8Array, at most 8 MiB together), and
+// options.compiledQuirks reads the files as the compiled parsers do. GetSphVisualizationSettings and
+// GetTdpfVisualizationSettings are rows of describeMbsYaml.
+export async function createFluidYamlParser(source, text, files = {}, reference = ".", options = {}) {
+    const { wasm, answer, info } = await fluidYamlParser(source, 0, text, files, reference, options);
+    return {
+        ...yamlParserMethods(wasm),
+        // ReadFluidSystemType and GetType: "SPH" or "TDPF".
+        type: info().type,
+        // CreateFsiProblemSPH or CreateFsiSystemTDPF without a multibody system, then GetFluidSystem: the object of createSphRun, or
+        // that of createTdpfHydro for the first `bodies` bodies of the hydrodynamic file. A new call replaces the system.
+        create(bodies = info().type === "TDPF" ? 1 : 0) {
+            check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 64);
+            const count = answer(wasm.fluid_parser_create(bodies));
+            return info().type === "SPH" ? sphRunHandle(wasm, count) : tdpfHydroHandle(wasm, bodies, count);
+        },
+        // WriteOutput: opens the output file, to which the fluid parsers write no data. False without output.
+        writeOutput: () => answer(wasm.fluid_parser_write_output()) === 1,
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChParserFsiYAML: the parser of an FSI wrapper. `wrapper` is the text of that file and `files` maps the names of the multibody and
+// fluid files, and of the files that these name, to their texts; `reference` and `options` as for createFluidYamlParser. A wrapper
+// with a potential-flow fluid takes free FSI bodies, LOCK, REVOLUTE and PRISMATIC joints, and springs without force at the start.
+export async function createFsiYamlParser(source, wrapper, files = {}, reference = ".", options = {}) {
+    const { wasm, field, put, answer, numbers, info } = await fluidYamlParser(source, 1, wrapper, files, reference, options);
+    const file = phase => {
+        const size = wasm.fluid_parser_output_file(phase);
+        check(size >= 0);
+        return size === 0 ? null : yamlOutputFile(wasm, size);
+    };
+    return {
+        ...yamlParserMethods(wasm),
+        // GetFluidSystemType, OutputEnabled, VisualizationEnabled, the next output frames of the two phases and the step (s).
+        info,
+        // SetVerbose of the wrapper and of the parsers of its two files.
+        setVerbose(verbose) {
+            check(typeof verbose === "boolean");
+            answer(wasm.fluid_parser_set_verbose(verbose));
+        },
+        // SetOutputDir: `exists` tells whether the directory exists, which only the output of the wrapper itself needs. Returns the
+        // directories to create, in this order, and the terminal text. A refusal throws and changes nothing.
+        setOutputDir(dir, exists = true) {
+            check(field(dir) && typeof exists === "boolean");
+            put([dir]);
+            const size = answer(wasm.fluid_parser_set_output_dir(exists)) - 1;
+            const [text, ...create] = size > 0 ? readText(wasm, size).split("\0") : [""];
+            return { create, text };
+        },
+        // CreateFsiSystem, then GetFsiSystem: the object of createSphFsiFromYaml, or that of createTdpfHydro(...).float(...). A new
+        // call replaces the system.
+        createFsiSystem() {
+            const count = answer(wasm.fluid_parser_create(0));
+            return info().type === "SPH" ? sphFsiHandle(wasm, count) : tdpfFloatingHandle(wasm, count);
+        },
+        // GetMultibodySystem: time (s) and per body position (m), rotation [w, x, y, z], velocity (m/s) and angular velocity (rad/s) in
+        // absolute axes, in the order of the multibody model.
+        multibodySystem() {
+            const [time, ...v] = numbers(answer(wasm.fluid_parser_multibody()));
+            return { time, bodies: Array.from({ length: Math.floor(v.length / 13) }, (_, i) => {
+                const b = v.slice(13 * i, 13 * i + 13);
+                return { position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10), angularVelocity: b.slice(10) };
+            }) };
+        },
+        // Output(time): writes the frame of each phase that is due, at most one of each. Returns { mbs, fluid }: the frames, or null.
+        output(time) {
+            check(Number.isFinite(time));
+            const [mbs, fluid] = numbers(answer(wasm.fluid_parser_output(time)));
+            return { mbs: mbs < 0 ? null : mbs, fluid: fluid < 0 ? null : fluid };
+        },
+        // Go on from the output frames of another parser, as the compiled class does for the second parser of a process.
+        setFrames({ mbs, fluid }) {
+            check([mbs, fluid].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
+            answer(wasm.fluid_parser_set_frames(mbs, fluid));
+        },
+        // Name and bytes of the output file of each phase after the frames written so far; null before the first.
+        outputFiles: () => ({ mbs: file(1), fluid: file(2) }),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The parser of createFluidYamlParser (kind 0) or createFsiYamlParser (kind 1).
+async function fluidYamlParser(source, kind, text, files, reference, options) {
+    const data = Object.entries(options?.data ?? {});
+    check(data.every(([name, bytes]) => !name.includes("\0") && bytes instanceof Uint8Array));
+    const load = (wasm, quirks) => wasm.fluid_parser_load(kind, quirks);
+    const scene = await yamlScene(source, load, text, files, reference, options);
+    const { wasm, answer, numbers } = scene;
+    for (const [name, bytes] of data) {
+        check(bytes.length <= 8 * 1024 * 1024);
+        const head = new TextEncoder().encode(name + "\0"), all = new Uint8Array(head.length + bytes.length);
+        all.set(head);
+        all.set(bytes, head.length);
+        writeBytes(wasm, all);
+        answer(wasm.fluid_parser_data());
+    }
+    const info = () => {
+        const [type, output, visual, mbs, fluid, step] = numbers(answer(wasm.fluid_parser_info()));
+        return { type: ["SPH", "TDPF"][type], outputEnabled: !!output, visualizationEnabled: !!visual, frames: { mbs, fluid }, step };
+    };
+    return { ...scene, info };
+}
+
 // The arguments of sph_fsi_frame and fsi_spring_frame for SetFrameAcceleration with a ChFunctionSine: the value
 // amplitude sin(2 pi frequency t + phase) + shift (m/s^2) along `direction`; null clears the frame acceleration.
 function sineFrame(frame) {
@@ -40615,14 +40721,21 @@ function tdpfHydroInit(wasm, bytes, bodies, options) {
 // Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
 export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
     const wasm = await instantiate(source);
-    const components = tdpfHydroInit(wasm, bytes, bodies, options);
+    return tdpfHydroHandle(wasm, bodies, tdpfHydroInit(wasm, bytes, bodies, options));
+}
+
+const tdpfGroups = (data, n) =>
+    Array.from({ length: data.length / n }, (_, i) => Array.from(data.subarray(i * n, (i + 1) * n)));
+const tdpfLoad = l => ({ force: l.slice(0, 3), torque: l.slice(3) });
+
+// The hydrodynamic model that the Wasm instance holds (see createTdpfHydro).
+function tdpfHydroHandle(wasm, bodies, components) {
+    const groups = tdpfGroups, load = tdpfLoad;
     function query(action, argument = 0, input = []) {
         check(Number.isFinite(argument));
         writeVectors(wasm, wasm.mesh_values, input);
         return geometryResult(wasm, wasm.tdpf_hydro_query(action, argument));
     }
-    const groups = (data, n) => Array.from({ length: data.length / n }, (_, i) => Array.from(data.subarray(i * n, (i + 1) * n)));
-    const load = l => ({ force: l.slice(0, 3), torque: l.slice(3) });
     return {
         bodies, components,
         memoryBytes: () => wasm.memory.buffer.byteLength,
@@ -40658,52 +40771,58 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
             check(input.length === 23 * bodies && floatGravity.length === 3);
             writeVectors(wasm, wasm.mesh_values, input, floatGravity, referencePoints.flat());
             check(wasm.tdpf_floating_init(referencePoints.length));
-            const state = data => ({
-                time: data[0],
-                bodies: groups(data.subarray(1, 1 + 13 * bodies), 13).map(s => ({
-                    position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10),
-                })),
-            });
-            const run = (action, argument = 0) => {
-                check(Number.isFinite(argument));
-                return geometryResult(wasm, wasm.tdpf_floating_query(action, argument));
-            };
-            return {
-                state: () => state(run(0)),
-                reset: () => state(run(1)),
-                step(h) {
-                    const data = run(2, h);
-                    return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
-                },
-                massMatrix: () => groups(run(3), 6 * bodies),
-                // Joints and springs before the first step (tdpf::constraints): { kind: "lock" |
-                // "revolute" | "prismatic", body1, body2 (index, null for the fixed ground), frame1,
-                // frame2: { position, rotation [w, x, y, z] } } as ChLinkLock::Initialize(body1, body2,
-                // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
-                // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
-                // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
-                // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
-                // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
-                setAddedMassBlocks(blocks) {
-                    check(Array.isArray(blocks) && blocks.length === bodies);
-                    const input = blocks.flat(2);
-                    check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
-                    writeVectors(wasm, wasm.mesh_values, input);
-                    check(wasm.tdpf_floating_added_mass());
-                },
-                links(list, recovery = 0.6) {
-                    check(Array.isArray(list) && list.length <= 64 && Number.isFinite(recovery));
-                    const body = b => (b === null ? -1 : b);
-                    const frame = f => [...f.position, ...f.rotation];
-                    const input = list.flatMap(l => l.kind === "spring"
-                        ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
-                        : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
-                            ...frame(l.frame1), ...frame(l.frame2)]);
-                    check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
-                    writeVectors(wasm, wasm.mesh_values, input);
-                    check(wasm.tdpf_floating_links(list.length, recovery));
-                },
-            };
+            return tdpfFloatingHandle(wasm, bodies);
+        },
+    };
+}
+
+// The floating system that the Wasm instance holds (see `float` of createTdpfHydro).
+function tdpfFloatingHandle(wasm, bodies) {
+    const groups = tdpfGroups, load = tdpfLoad;
+    const state = data => ({
+        time: data[0],
+        bodies: groups(data.subarray(1, 1 + 13 * bodies), 13).map(s => ({
+            position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10),
+        })),
+    });
+    const run = (action, argument = 0) => {
+        check(Number.isFinite(argument));
+        return geometryResult(wasm, wasm.tdpf_floating_query(action, argument));
+    };
+    return {
+        state: () => state(run(0)),
+        reset: () => state(run(1)),
+        step(h) {
+            const data = run(2, h);
+            return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
+        },
+        massMatrix: () => groups(run(3), 6 * bodies),
+        // Joints and springs before the first step (tdpf::constraints): { kind: "lock" |
+        // "revolute" | "prismatic", body1, body2 (index, null for the fixed ground), frame1,
+        // frame2: { position, rotation [w, x, y, z] } } as ChLinkLock::Initialize(body1, body2,
+        // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
+        // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
+        // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
+        // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
+        // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
+        setAddedMassBlocks(blocks) {
+            check(Array.isArray(blocks) && blocks.length === bodies);
+            const input = blocks.flat(2);
+            check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
+            writeVectors(wasm, wasm.mesh_values, input);
+            check(wasm.tdpf_floating_added_mass());
+        },
+        links(list, recovery = 0.6) {
+            check(Array.isArray(list) && list.length <= 64 && Number.isFinite(recovery));
+            const body = b => (b === null ? -1 : b);
+            const frame = f => [...f.position, ...f.rotation];
+            const input = list.flatMap(l => l.kind === "spring"
+                ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
+                : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
+                    ...frame(l.frame1), ...frame(l.frame2)]);
+            check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
+            writeVectors(wasm, wasm.mesh_values, input);
+            check(wasm.tdpf_floating_links(list.length, recovery));
         },
     };
 }
@@ -42959,7 +43078,7 @@ async function yamlScene(source, load, wrapper, files, reference, options) {
     const fits = texts => texts.every(field) && texts.reduce((sum, text) => sum + text.length + 1, 0) <= 8 * 1024 * 1024;
     check(parts.length <= 256 && fits([reference, wrapper, ...parts.flat()]));
     const wasm = await instantiate(source);
-    check(typeof wasm[load] === "function");
+    const run = typeof load === "function" ? () => load(wasm, quirks) : () => wasm[load](quirks);
     const put = texts => writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
     const answer = value => {
         if (value < 0) throw new RangeError(readText(wasm, -value));
@@ -42967,7 +43086,7 @@ async function yamlScene(source, load, wrapper, files, reference, options) {
     };
     const numbers = count => Array.from(geometryResult(wasm, count));
     put([reference, wrapper, ...parts.flat()]);
-    answer(wasm[load](quirks));
+    answer(run());
     return { wasm, field, fits, put, answer, numbers };
 }
 
@@ -43130,6 +43249,13 @@ export async function createYamlParser(source, text = "", label = "parser", opti
     };
 }
 
+// The `name NUL contents` of an output file in the text buffer.
+function yamlOutputFile(wasm, size) {
+    const all = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size);
+    const end = all.indexOf(0);
+    return { name: new TextDecoder().decode(all.subarray(0, end)), bytes: all.slice(end + 1) };
+}
+
 // The methods of ChParserYAML on the parser that the Wasm instance holds.
 function yamlParserMethods(wasm) {
     const field = (value, limit) => {
@@ -43201,10 +43327,7 @@ function yamlParserMethods(wasm) {
         outputFile() {
             const size = wasm.yaml_parser_output_file();
             check(size >= 0);
-            if (size === 0) return null;
-            const all = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size);
-            const end = all.indexOf(0);
-            return { name: new TextDecoder().decode(all.subarray(0, end)), bytes: all.slice(end + 1) };
+            return size === 0 ? null : yamlOutputFile(wasm, size);
         },
     };
 }

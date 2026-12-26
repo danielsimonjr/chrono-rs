@@ -326,6 +326,27 @@ enum Built {
     Coupled(Box<SphFsi>),
 }
 
+/// Make `s` the system of [sph_run_create]. Returns the marker count.
+pub(super) fn put_fluid(s: System) -> i32 {
+    let n = s.state().position.len() as i32;
+    replace_fsi(None, None);
+    RUN.with_borrow_mut(|slot| *slot = Some((s, None, None)));
+    n
+}
+
+/// Make `f` the coupled system of [sph_fsi_step]. Returns the marker count.
+pub(super) fn put_coupled(f: SphFsi) -> i32 {
+    let n = f.fsi.fluid().state().position.len() as i32;
+    RUN.with_borrow_mut(|slot| *slot = None);
+    replace_fsi(Some(f), None);
+    n
+}
+
+/// Read the coupled system of [sph_fsi_step]; None without one.
+pub(super) fn coupled<R>(f: impl FnOnce(&SphFsi) -> R) -> Option<R> {
+    FSI.with_borrow(|slot| slot.as_ref().map(f))
+}
+
 // The fluid file of ChParserSphYAML (kind 0) or the FSI wrapper of ChParserFsiYAML (kind 1).
 fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
     let input = super::geometry::INPUT.with_borrow(Clone::clone);
@@ -348,10 +369,7 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
     match kind {
         0 => {
             let d = SphDescription::load(label, text, &read, options).map_err(|e| e.to_string())?;
-            let (mut p, props) = Problem::from_description(&d).map_err(|e| format!("{e:?}"))?;
-            let c = Config::from_description(&d, &props).map_err(|e| format!("{e:?}"))?;
-            let (s, _) =
-                System::from_problem(&mut p, c, &props, &[]).map_err(|e| format!("{e:?}"))?;
+            let s = d.fluid_system().map_err(|e| e.to_string())?;
             Ok(Built::Fluid(Box::new(s)))
         }
         1 => {
@@ -377,18 +395,8 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
 #[no_mangle]
 pub extern "C" fn sph_run_create_yaml(kind: u32, quirks: bool) -> i32 {
     match create_yaml(kind, quirks) {
-        Ok(Built::Fluid(s)) => {
-            let n = s.state().position.len() as i32;
-            replace_fsi(None, None);
-            RUN.with_borrow_mut(|slot| *slot = Some((*s, None, None)));
-            n
-        }
-        Ok(Built::Coupled(f)) => {
-            let n = f.fsi.fluid().state().position.len() as i32;
-            RUN.with_borrow_mut(|slot| *slot = None);
-            replace_fsi(Some(*f), None);
-            n
-        }
+        Ok(Built::Fluid(s)) => put_fluid(*s),
+        Ok(Built::Coupled(f)) => put_coupled(*f),
         Err(reason) => {
             REASON.with_borrow_mut(|r| *r = reason);
             -1

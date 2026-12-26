@@ -87,8 +87,8 @@ pub extern "C" fn yaml_parser_settings() -> isize {
     })
 }
 
-/// Use the parser of [`yaml_parser_load`], or else the base class of that of `mbs_parser_load`, `rig_parser_load` or
-/// `vehicle_parser_load`.
+/// Use the parser of [`yaml_parser_load`], or else the base class of that of `mbs_parser_load`, `rig_parser_load`,
+/// `vehicle_parser_load` or `fluid_parser_load`.
 fn with<T>(none: T, f: impl FnOnce(&mut ParserYaml) -> T) -> T {
     let mut f = Some(f);
     let mut use_it = |p: &mut ParserYaml| f.take().map(|f| f(p));
@@ -97,6 +97,7 @@ fn with<T>(none: T, f: impl FnOnce(&mut ParserYaml) -> T) -> T {
         .or_else(|| super::mbs_parser::with_base(&mut use_it).flatten())
         .or_else(|| super::rig_parser::with_base(&mut use_it).flatten())
         .or_else(|| super::vehicle_parser::with_base(&mut use_it).flatten())
+        .or_else(|| super::fluid_parser::with_base(&mut use_it).flatten())
         .unwrap_or(none)
 }
 
@@ -190,7 +191,11 @@ pub extern "C" fn yaml_parser_frame_acceleration(time: f64) -> f64 {
 /// contents pass a limit of the writer.
 #[no_mangle]
 pub extern "C" fn yaml_parser_output_file() -> isize {
-    with(0, |p| match p.output_file() {
+    with(0, |p| output_file(p))
+}
+
+pub(super) fn output_file(p: &ParserYaml) -> isize {
+    match p.output_file() {
         Ok(Some((name, contents))) => {
             let mut bytes = name.into_bytes();
             bytes.push(0);
@@ -199,5 +204,5 @@ pub extern "C" fn yaml_parser_output_file() -> isize {
         }
         Ok(None) => 0,
         Err(_) => -1,
-    })
+    }
 }
