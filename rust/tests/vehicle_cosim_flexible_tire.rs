@@ -3,7 +3,7 @@
 //! made by src/tests/rust/vehicle-cosim-flexible-tire.sh.
 use chrono_rs::math::Vec3;
 use chrono_rs::vehicle_cosim::replay::{OpenLoopReplay, Trace, Traffic};
-use chrono_rs::vehicle_cosim::{FlexibleTire, MeshContact, Tire, TireNode};
+use chrono_rs::vehicle_cosim::{BodyState, FlexibleTire, MeshContact, Tire, TireNode};
 
 const TABLE: &str = include_str!("vehicle-cosim-flexible-tire.csv");
 
@@ -163,7 +163,20 @@ fn the_exchanges_and_files_match_the_compiled_node() {
         assert_eq!((tire.radius(), tire.width(), kind), (radius, width, 1.));
         // The node appends a block to results.dat with every output.
         let mut results = String::new();
+        let mut force = [0.; 6];
+        // The spindle state that the node receives in the last exchange.
+        let want = Trace::parse(&case.trace).unwrap().ranks[2].clone();
+        let state = want.iter().rev().find_map(|t| match t {
+            Traffic::Received(m) => m.as_doubles().filter(|d| d.len() == 13),
+            _ => None,
+        });
+        let state = BodyState::from_slice(&state.unwrap()).unwrap();
         for exchange in 1..=case.exchanges {
+            if exchange == case.exchanges {
+                let tire = &mut replay.node.node.physics;
+                tire.apply_spindle_state(&state).unwrap();
+                force = tire.load_spindle_force().to_array();
+            }
             replay.advance(1, 1e-3).unwrap();
             let frame = match exchange {
                 1 => 1,
@@ -183,17 +196,15 @@ fn the_exchanges_and_files_match_the_compiled_node() {
         same_text(&results, case.file("K1"), FILES[2]);
         let tire = &mut replay.node.node.physics;
         same_text(&tire.lowest_node_text().unwrap(), case.file("K2"), 0.);
-        let want = Trace::parse(&case.trace).unwrap().ranks[2].clone();
         let e = compare(&replay.node.traffic, &want);
         println!("case {k}: {e:?}");
         for (e, bound) in e.iter().zip(BOUNDS[k]) {
             assert!(*e <= bound, "case {k}: {e:e} {bound:e}");
         }
-        // The last message is the spindle force, which the tire keeps.
+        // The last message is the spindle force before the last step, at the state received.
         let Some(Traffic::Sent(last)) = replay.node.traffic.last() else {
             panic!("the node sends the spindle force last");
         };
-        let force = tire.load_spindle_force().to_array();
         assert_eq!(last.as_doubles().unwrap(), force);
         // The lugs press on the tread, and the shells of the others touch nothing.
         assert_eq!(tire.system().unwrap().skin_contacts() > 0, k == 3);
