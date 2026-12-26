@@ -238,7 +238,7 @@ solver: "sph_solver.yaml"
 === waves_model.yaml
 chrono-version: 11.0
 model:
-  physics_problem: CFD
+  physics_problem: CRM
   geometry_type: CARTESIAN
   wave_tank:
     type: PISTON
@@ -247,6 +247,25 @@ model:
     actuation_function:
       type: CONSTANT
       value: 0
+=== rig_empty.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "empty.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== empty.yaml
+chrono-version: 11.0
+type: SPH
+model: "empty_model.yaml"
+solver: "sph_solver.yaml"
+=== empty_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
 === named_crm.yaml
 chrono-version: 11.0
 type: CRM

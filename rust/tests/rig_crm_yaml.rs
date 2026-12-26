@@ -99,7 +99,7 @@ fn crm_terrain_matches_the_compiled_parser() {
             notes += usize::from(path.starts_with("rig.crm.note."));
         }
     }
-    assert_eq!((errors, notes), (11, 4));
+    assert_eq!((errors, notes), (12, 4));
     assert!(compared > 300, "{compared}");
 }
 

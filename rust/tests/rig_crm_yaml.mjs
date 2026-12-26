@@ -74,7 +74,7 @@ for (const [file, rows] of reference) {
         notes += path.startsWith("rig.crm.note.");
     }
 }
-assert.deepEqual([errors, notes], [11, 4]);
+assert.deepEqual([errors, notes], [12, 4]);
 assert.ok(compared > 300);
 
 // The documented defaults: boundary markers are shown, with the map JET. The walls: every side but the top.

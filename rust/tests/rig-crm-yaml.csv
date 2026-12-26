@@ -230,6 +230,7 @@ scenes/rig_bare.yaml,rig.crm.sph_visual.color_type,NONE
 scenes/rig_bare.yaml,rig.crm.sph_visual.visibility_sph,0
 scenes/rig_bare.yaml,rig.crm.sph_visual.visibility_bce,0
 scenes/rig_bare.yaml,rig.crm.sph_visual.splashsurf,0
+scenes/rig_empty.yaml,error,assertion
 scenes/rig_fluid.yaml,error,Invalid CRM terrain specification
 scenes/rig_full.yaml,rig.terrain,CRM
 scenes/rig_full.yaml,rig.patch.length,3
@@ -369,7 +370,7 @@ scenes/rig_walls.yaml,rig.crm.sph_visual.color_type,NONE
 scenes/rig_walls.yaml,rig.crm.sph_visual.visibility_sph,0
 scenes/rig_walls.yaml,rig.crm.sph_visual.visibility_bce,0
 scenes/rig_walls.yaml,rig.crm.sph_visual.splashsurf,0
-scenes/rig_waves.yaml,error,Invalid CRM terrain specification
+scenes/rig_waves.yaml,error,assertion
 data/yaml/vehicle/wheel_rig/wheel_rig_crm.yaml,without_crm,CRM terrain not supported
 data/yaml/vehicle/wheel_rig/viper_wheel_rig_crm.yaml,without_crm,CRM terrain not supported
 data/yaml/vehicle/wheel_rig/wheel_suspension_rig_crm.yaml,without_crm,CRM terrain not supported
