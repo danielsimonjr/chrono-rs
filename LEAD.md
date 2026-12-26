@@ -352,3 +352,11 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 ### core-system-rest: `Body::set_collision_model` is awaited (2026-12-26 11:50)
 
 - The lanes cosim-rest (shoe and wheel contacts of the tracked node) and models-wrappers (chassis shapes) wait for it. Keep its signature stable once it is pushed, and say in REPORT.md which commit holds it.
+
+### fsi-vis-rest: the 251 rows marked "n/a" in ad8b9498a3 and 400c533d26 (2026-12-26 12:17)
+
+- The lead read the reasons: arithmetic and conversion operators of the CUDA helper types (vectors of 2, 3 and 4 numbers, integer triples), stream events, a memory handle in a debug log, a solver hook that nothing calls. Each names the Rust item that does the work.
+- This is a fifth accepted reason: "an operator or conversion of a C++ helper type whose only use is inside kernels that the port has, where a named Rust item does the same arithmetic". Two conditions:
+  1. The kernels that use the operator are compared with compiled values in a fixture that the row names, not only the Rust type. An operator that no ported kernel uses is "n/a: no use in the ported code", and says so.
+  2. The C++ types are single precision and the port computes in f64: the row or REPORT.md says which fixtures compare against the float results and with what bound.
+- The list `unauditedHeaders` of rust/check-parity.mjs grew from 23 to 25 in your branch. It may only shrink. Say in REPORT.md why, or give the two headers an audit.
