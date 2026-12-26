@@ -501,14 +501,60 @@ fn material_numbers(m: &crate::physics::contact_material::ContactMaterial) -> [f
 /// The largest result of the contact functions of the models, 32 MiB of numbers.
 const MAX_CONTACT_NUMBERS: usize = 1 << 22;
 
-/// Append a collision model in the layout of [vehicle_model_contact]. None for a shape that no model class makes and
-/// for more than [MAX_CONTACT_NUMBERS] numbers.
-fn push_collision_model(
-    out: &mut Vec<f64>,
-    model: Option<&crate::collision::model::CollisionModel>,
-) -> Option<()> {
-    use crate::collision::ShapeGeometry;
-    use crate::math::Vec3;
+/// The parts of a shape of a collision model: type, sizes, sweep radius, points and triangles in the layout of
+/// [vehicle_model_contact]. None for a shape that no model class makes.
+type ShapeParts<'a> = (
+    f64,
+    crate::math::Vec3,
+    f64,
+    &'a [crate::math::Vec3],
+    &'a [[usize; 3]],
+);
+fn shape_parts(geometry: &crate::collision::ShapeGeometry) -> Option<ShapeParts<'_>> {
+    use crate::{collision::ShapeGeometry, math::Vec3};
+    Some(match geometry {
+        ShapeGeometry::Box(Some(b)) => (0., b.lengths(), 0., &[], &[]),
+        ShapeGeometry::ConvexHull(points) => (1., Vec3::ZERO, 0., points, &[]),
+        ShapeGeometry::TriangleMesh {
+            mesh: Some(m),
+            radius,
+            ..
+        } => (2., Vec3::ZERO, *radius, m.vertices(), m.faces()),
+        ShapeGeometry::Cylinder(Some(c)) => {
+            (3., Vec3::new(c.radius(), c.height(), 0.), 0., &[], &[])
+        }
+        _ => return None,
+    })
+}
+
+type Model = crate::collision::model::CollisionModel;
+
+/// The count of the numbers that [push_collision_model] appends. None for a model that it refuses.
+fn collision_model_numbers(model: Option<&Model>) -> Option<usize> {
+    let shapes = model.map_or(&[][..], |m| m.shape_instances());
+    shapes.iter().try_fold(4, |n, s| {
+        s.shape.material()?;
+        let (.., points, faces) = shape_parts(s.shape.geometry())?;
+        Some(n + 22 + 3 * (points.len() + faces.len()))
+    })
+}
+
+/// Write the numbers of `write`, at most `count`, into the memory of DATA and return their count, or 0 with DATA
+/// unchanged for more than [MAX_CONTACT_NUMBERS]. A second copy of the result would double the memory of a call.
+fn contact_output(count: usize, write: impl FnOnce(&mut Vec<f64>) -> Option<()>) -> usize {
+    if count > MAX_CONTACT_NUMBERS {
+        return 0;
+    }
+    super::geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.reserve_exact(count);
+        write(out).map_or(0, |()| out.len())
+    })
+}
+
+/// Append a collision model in the layout of [vehicle_model_contact]. None for a model that
+/// [collision_model_numbers] refuses.
+fn push_collision_model(out: &mut Vec<f64>, model: Option<&Model>) -> Option<()> {
     let Some(model) = model else {
         out.extend([0., -1., 0., 0.]);
         return Some(());
@@ -520,24 +566,7 @@ fn push_collision_model(
         f64::from(model.family_mask()),
     ]);
     for s in model.shape_instances() {
-        type Parts<'a> = (f64, Vec3, f64, &'a [Vec3], &'a [[usize; 3]]);
-        let (code, size, radius, points, faces): Parts = match s.shape.geometry() {
-            ShapeGeometry::Box(Some(b)) => (0., b.lengths(), 0., &[], &[]),
-            ShapeGeometry::ConvexHull(points) => (1., Vec3::ZERO, 0., points, &[]),
-            ShapeGeometry::TriangleMesh {
-                mesh: Some(m),
-                radius,
-                ..
-            } => (2., Vec3::ZERO, *radius, m.vertices(), m.faces()),
-            ShapeGeometry::Cylinder(Some(c)) => {
-                (3., Vec3::new(c.radius(), c.height(), 0.), 0., &[], &[])
-            }
-            _ => return None,
-        };
-        let count = 3 * (points.len() + faces.len());
-        if out.len() + count + 32 > MAX_CONTACT_NUMBERS {
-            return None;
-        }
+        let (code, size, radius, points, faces) = shape_parts(s.shape.geometry())?;
         let (p, q) = (s.frame.position, s.frame.rotation);
         out.extend([code, size.x, size.y, size.z, p.x, p.y, p.z]);
         out.extend([q.w, q.x, q.y, q.z]);
@@ -547,15 +576,6 @@ fn push_collision_model(
         out.extend(faces.iter().flatten().map(|&i| i as f64));
     }
     Some(())
-}
-
-// Move numbers into DATA and return their count, or 0 with DATA unchanged.
-fn numbers_output(values: Option<Vec<f64>>) -> usize {
-    values.map_or(0, |values| {
-        let n = values.len();
-        super::geometry::DATA.with(|d| d.replace(values));
-        n
-    })
 }
 
 /// The collision models that `Initialize` of the wrapper of INPUT (the fields and files of [vehicle_model_add]) gives
@@ -573,23 +593,36 @@ fn numbers_output(values: Option<Vec<f64>>) -> usize {
 #[no_mangle]
 pub extern "C" fn vehicle_model_contact() -> usize {
     use crate::physics::contact_material::ContactMethod;
-    numbers_output(INPUT.with_borrow(|bytes| {
+    let models = INPUT.with_borrow(|bytes| {
         let (model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
         let method = model.options().contact_method;
         let read = |file: &str| files.get(file).map(|t| (*t).to_owned());
         let chassis = model.chassis_collision_models(method, &read).ok()?;
         let spindles = model.spindle_collision_models(method, &read).ok()?;
-        let mut out = vec![f64::from(method == ContactMethod::Smc)];
-        out.push(chassis.len() as f64);
+        let spindle_models = spindles.iter().flatten();
+        let count = chassis
+            .iter()
+            .chain(spindle_models)
+            .try_fold(3, |n, m| Some(n + collision_model_numbers(m.as_ref())?))?;
+        Some((method, chassis, spindles, count))
+    });
+    let Some((method, chassis, spindles, count)) = models else {
+        return 0;
+    };
+    contact_output(count, |out| {
+        out.extend([
+            f64::from(method == ContactMethod::Smc),
+            chassis.len() as f64,
+        ]);
         for model in &chassis {
-            push_collision_model(&mut out, model.as_ref())?;
+            push_collision_model(out, model.as_ref())?;
         }
         out.push(spindles.len() as f64);
-        for model in spindles.iter().flatten() {
-            push_collision_model(&mut out, model.as_ref())?;
-        }
-        Some(out)
-    }))
+        spindles
+            .iter()
+            .flatten()
+            .try_for_each(|model| push_collision_model(out, model.as_ref()))
+    })
 }
 
 /// [crate::vehicle_models::contact::chassis_collision_model] of the chassis class that INPUT names, before the files
@@ -603,7 +636,7 @@ pub extern "C" fn vehicle_model_chassis_contact(
     compiled_quirks: bool,
 ) -> usize {
     use crate::physics::contact_material::ContactMethod;
-    numbers_output(INPUT.with_borrow(|bytes| {
+    let model = INPUT.with_borrow(|bytes| {
         let (class, files) = split_files(std::str::from_utf8(bytes).ok()?)?;
         let method = if smc {
             ContactMethod::Smc
@@ -619,10 +652,13 @@ pub extern "C" fn vehicle_model_chassis_contact(
             &read,
             compiled_quirks,
         );
-        let mut out = Vec::new();
-        push_collision_model(&mut out, model.ok()?.as_ref())?;
-        Some(out)
-    }))
+        let model = model.ok()?;
+        Some((collision_model_numbers(model.as_ref())?, model))
+    });
+    let Some((count, model)) = model else {
+        return 0;
+    };
+    contact_output(count, |out| push_collision_model(out, model.as_ref()))
 }
 
 /// `VehicleModel::contact_files` of the wrapper of INPUT, whose fields are those of [vehicle_model_add]: replaces INPUT

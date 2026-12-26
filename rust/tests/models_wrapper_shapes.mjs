@@ -159,6 +159,7 @@ const sums = shape => {
     return at;
 };
 const MATERIAL = ["friction", "restitution", "youngModulus", "poissonRatio", "kn", "gn", "kt", "gt"];
+let whole = 0;
 const contact = (model, expected, label) => {
     assert.equal(model.shapes.length, expected.length, label);
     const close = (a, b, what) => {
@@ -174,8 +175,12 @@ const contact = (model, expected, label) => {
         close(s.size, r.slice(8, 11), "lengths");
         assert.deepEqual(MATERIAL.map(k => s.material[k] ?? -1), r.slice(11, 19), label);
         assert.equal(s.points.length, r[19], label);
-        // The Rust test counts the triangles without area, which the compiled meshes keep and the port does not.
+        // The compiled meshes keep the triangles without area, which the port drops; the Rust test finds each of them.
         assert.ok(s.triangles.length <= r[20] && s.triangles.length >= 0.97 * r[20], label);
+        if (s.type === "mesh" && s.triangles.length === r[20]) {
+            assert.equal(s.triangles.flat().reduce((sum, k, j) => sum + (j + 1) * k, 0), r[25], label);
+            whole++;
+        }
         assert.equal(s.sweepRadius, r[21], label);
         close(sums(s), r.slice(22, 25), "points");
     }
@@ -219,6 +224,7 @@ for (const name of CLASSES) for (const [kind, collision] of COLLISION.entries())
     shapes += list.length;
 }
 assert.equal(shapes, 117);
+assert.ok(whole > 0);
 
 // The documented type "none" has no contact shapes; "collision" shows the hulls, or the mesh file without shapes.
 for (const name of ["Duro", "mrole_Full", "HMMWV_Full"])
@@ -391,6 +397,32 @@ for (const tire of ["rigid", "rigidMesh"]) {
     assert.deepEqual(values(), before);
     const bytes = raw.memory.buffer.byteLength;
     assert.ok(bytes <= 96 * 2 ** 20, `${bytes} bytes`);
+    // The largest accepted result: the triangles of a chassis file of 2 MiB and 65536 triangles on each of eight wheels.
+    const own = (await WebAssembly.instantiate(module, {})).exports;
+    const writeOwn = value => {
+        const text = new TextEncoder().encode(value), offset = own.input_buffer(text.length) >>> 0;
+        new Uint8Array(own.memory.buffer, offset, text.length).set(text);
+    };
+    const mesh = count => vertices + face.repeat(count) + "#".repeat(limit - vertices.length - face.length * count);
+    const truck = wheel => `MAN_10t\0tire=1\0collision=3\u0001MAN/meshes/MAN_10t_chassis_col.obj\u0001${largest}` +
+        `\u0001MAN/meshes/MAN_tire_collision_mesh.obj\u0001${mesh(wheel)}`;
+    let eight = 0;
+    for (let i = 0; i < 6; i++) {
+        writeOwn(truck(65536));
+        eight = own.vehicle_model_contact();
+        assert.ok(eight > 8 * 3 * 65536 + n - 100, `${eight} numbers`);
+        assert.ok(own.memory.buffer.byteLength <= 96 * 2 ** 20, `${own.memory.buffer.byteLength} bytes in call ${i}`);
+    }
+    const kept = new Float64Array(own.memory.buffer, own.output_buffer() >>> 0, eight).slice();
+    writeOwn(truck(65537));
+    assert.equal(own.vehicle_model_contact(), 0);
+    assert.deepEqual(new Float64Array(own.memory.buffer, own.output_buffer() >>> 0, eight).slice(), kept);
+    // Eight files with paths of 1024 bytes, and one file or one byte more.
+    const others = (count, length) => Array.from({ length: count }, (_, i) => `\u0001${String(i).padEnd(length, "p")}\u0001`);
+    for (const [count, length, accepted] of [[8, 1024, true], [9, 1024, false], [8, 1025, false]]) {
+        writeOwn(`Kraz_trailer_Chassis${others(count, length).join("")}`);
+        assert.equal(own.vehicle_model_chassis_contact(1, 0, 0) > 0, accepted, `${count} files, paths of ${length} bytes`);
+    }
     console.log(`models wrapper shapes: ${count} shapes, links and calls, ${shapes} chassis and ${wheels} spindle shapes, ` +
         `largest differences ${JSON.stringify(worst)}; memory ${bytes} bytes`);
 }
