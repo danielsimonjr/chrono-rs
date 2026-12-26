@@ -228,7 +228,7 @@ for (const run of [() => refused.populate(), () => refused.setRootInitPose(), ()
 throws(() => refused.customProcess("gazebo", e => { e.name = "1"; }));
 throws(() => refused.customProcess("gazebo", e => { e.attributes.k = 1; }));
 throws(() => refused.customProcess("gazebo", e => { e.content.push(e); }));
-throws(() => refused.customProcess("gazebo", e => { e.content.push({ comment: "a--b" }); }));
+throws(() => refused.customProcess("gazebo", e => { e.content.push({ comment: "a-->b" }); }));
 assert.throws(() => refused.customProcess("gazebo", () => { throw new Error("stop"); }), /stop/);
 assert.equal(refused.customProcess("gazebo", () => {}), fresh.customProcess("gazebo", () => {}));
 // The queries end with the world of the parser.
@@ -237,6 +237,7 @@ assert.deepEqual([refused.rootBody(), refused.body("arm"), refused.link("hinge")
 throws(() => refused.setMotorFunction("hinge", { kind: "constant", value: 1 }));
 throws(() => refused.printChronoJoints());
 
+const tiny = "<robot name='r'><link name='a'/></robot>";
 // The largest accepted input stays below 96 MiB, and one more is refused.
 const LIMIT = 96 * 2 ** 20;
 const { instantiate } = WebAssembly;
@@ -244,7 +245,7 @@ let instance;
 WebAssembly.instantiate = async (...args) => (instance = await instantiate(...args));
 // n vertices and n triangles in few bytes.
 const heap = n => Array.from({ length: n }, (_, i) => `v ${i % 7} ${i % 3} ${i % 2}\n`).join("") + "f 1 2 3\n".repeat(n);
-for (const [type, n] of [["triangleMesh", 100_000], ["convexHull", 100_000], ["nodeCloud", 19_999]]) {
+for (const [type, n] of [["triangleMesh", 100_000], ["convexHull", 100_000], ["nodeCloud", 9_999]]) {
     const large = await createUrdfParser(module, mesh, { meshes: new Map([["wedge.obj", heap(n).padEnd(1 << 23, "\n")]]) });
     large.setAllBodiesMeshCollisionType(type);
     large.populate();
@@ -269,7 +270,7 @@ const full = (extra, tail = "") => {
 };
 const sphere = "<collision><geometry><sphere radius='1'/></geometry></collision>";
 const files = new Map([["wedge.obj", heap(100_000).padEnd(1 << 23, "\n")]]);
-for (const [name, input, accepted] of [["shapes", full(sphere.repeat(19_999)), true], ["one shape more", full(sphere.repeat(20_000)), false],
+for (const [name, input, accepted] of [["shapes", full(sphere.repeat(9_999)), true], ["one shape more", full(sphere.repeat(10_000)), false],
     ["comment", full("", `<gazebo><!--${'"'.repeat(8_300_000)}--></gazebo>`), true]]) {
     const large = await createUrdfParser(module, input, { meshes: files });
     if (accepted) {
@@ -285,13 +286,13 @@ for (const [name, input, accepted] of [["shapes", full(sphere.repeat(19_999)), t
 // Custom processing takes 220 000 items: attributes, texts, comments and the two ends of each element. Every kind of item
 // next to the largest meshes and the most shapes, read and written back.
 const attributes = n => Array.from({ length: n }, (_, i) => ` a${i}=""`).join("");
-const rest = sphere.repeat(19_999);
+const rest = sphere.repeat(9_999);
 // The robot and link have a name, the link holds the inertia of 13 items, the mesh of 7 and spheres of 7, then the gazebo
 // element.
-const taken = 3 + 3 + 13 + 7 + 19_999 * 7 + 2;
+const taken = 3 + 3 + 13 + 7 + 9_999 * 7 + 2;
 const free = 220_000 - taken;
 const kinds = { attributes: [attributes, 1], comments: [n => `>${"<!---->".repeat(n)}`, 1],
-    texts: [n => `>${"x<!---->".repeat(n)}`, 2], elements: [n => `>${"<b/>".repeat(n)}`, 2] };
+    texts: [n => `>${"x<!---->".repeat(n)}`, 2] };
 for (const [name, [items, size]] of Object.entries(kinds)) {
     for (const over of [0, 1]) {
         const inside = items(Math.floor(free / size) + over);
@@ -309,6 +310,21 @@ for (const [name, [items, size]] of Object.entries(kinds)) {
         console.log(`${name}${over ? ", one more" : ""}: ${bytes / 2 ** 20} MiB`);
         assert.ok(bytes < LIMIT);
     }
+}
+// The reader takes 100 000 elements: the robot, the link, three of the inertia, three of each shape, the gazebo element and
+// these.
+const nested = 100_000 - 2 - 3 - 3 * 10_000 - 1;
+const elements = n => full(rest, `<gazebo>${"<b/>".repeat(n)}</gazebo>`);
+await assert.rejects(createUrdfParser(module, elements(nested + 1), { meshes: files }), RangeError);
+{
+    const large = await createUrdfParser(module, elements(nested), { meshes: files });
+    large.populate();
+    const before = large.customProcess("gazebo", () => {});
+    throws(() => large.customProcess("gazebo", e => { e.content.push({ name: "b" }); }));
+    assert.equal(large.customProcess("gazebo", () => {}), before);
+    const bytes = instance.exports.memory.buffer.byteLength;
+    console.log(`elements: ${bytes / 2 ** 20} MiB`);
+    assert.ok(bytes < LIMIT);
 }
 // The largest change that is read, then one more: of the text, and of the items next to the most shapes. In the second
 // robot of a world the document has no shapes, and all its items can be changed.
@@ -332,8 +348,80 @@ for (const [name, input, change, most, fits] of [["text", full(rest, "<gazebo/>"
     }
 }
 
+// One custom processing runs at a time, so the documents of 16 robots do not add up. The refused call leaves the one that
+// runs as it was.
+{
+    const first = await createUrdfParser(module, plain);
+    const second = first.addRobot(plain);
+    first.populate();
+    second.populate();
+    const inside = [];
+    const changed = first.customProcess("gazebo", e => {
+        for (const robot of [first, second]) throws(() => robot.customProcess("gazebo", () => inside.push(robot)));
+        e.attributes.k = "1";
+    });
+    assert.deepEqual(inside, []);
+    assert.ok(changed.includes('<gazebo k="1"/>'));
+    // The next one starts after an end and after an exception.
+    assert.throws(() => first.customProcess("gazebo", () => { throw new TypeError("stop"); }), TypeError);
+    second.customProcess("gazebo", e => inside.push(e));
+    assert.equal(inside.length, 1);
+}
+
+// The links of the robots of one world: 1,000 in one robot next to the largest meshes, the most shapes and the most
+// items, then in 16 robots, each with one more.
+const crew = (n, kind, body = "", tail = "") => {
+    const links = Array.from({ length: n - 1 }, (_, i) => `<link name="${i}">${inertia}</link>`
+        + `<joint name="${i}" type="${kind}"><parent link="a"/><child link="${i}"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint>`);
+    return `<robot name="r"><link name="a">${inertia}${body}</link>${links.join("")}${tail}</robot>`;
+};
+await assert.rejects(createUrdfParser(module, crew(1001, "revolute")), RangeError);
+// A link and its joint have 39 items.
+const crowded = `<gazebo${attributes(free - 999 * 39)}/>`;
+for (const [kind, type] of [["revolute", null], ["prismatic", "position"], ["revolute", "speed"], ["revolute", "force"], ["floating", null]]) {
+    const body = `<collision><geometry><mesh filename="wedge.obj"/></geometry></collision>${rest}`;
+    const large = await createUrdfParser(module, crew(1000, kind, body, crowded).padEnd(1 << 23, "\n"), { meshes: files });
+    if (type) large.setAllJointsActuationType(type);
+    large.populate();
+    large.collisionShapes("a");
+    large.customProcess("gazebo", () => {});
+    large.printChronoBodies();
+    large.printChronoJoints();
+    throws(() => large.addRobot(tiny));
+    const bytes = instance.exports.memory.buffer.byteLength;
+    console.log(`1000 links, ${kind}, ${type}: ${bytes / 2 ** 20} MiB`);
+    assert.ok(bytes < LIMIT);
+}
+{
+    const first = await createUrdfParser(module, crew(62, "revolute"));
+    const robots = [first];
+    for (let i = 1; i < 15; i++) robots.push(first.addRobot(crew(62, "revolute")));
+    throws(() => first.addRobot(crew(71, "revolute")));
+    robots.push(first.addRobot(crew(70, "revolute")));
+    for (const robot of robots) robot.populate();
+    const bytes = instance.exports.memory.buffer.byteLength;
+    console.log(`1000 links of 16 robots: ${bytes / 2 ** 20} MiB`);
+    assert.ok(bytes < LIMIT);
+}
+
+// The largest change of a text after the largest queries, with a mesh that is a visual and a collision shape and the most
+// links.
+for (const [n, type] of [[1, "triangleMesh"], [1, "convexHull"], [1000, "triangleMesh"], [1000, "convexHull"]]) {
+    const file = '<geometry><mesh filename="wedge.obj"/></geometry>';
+    const both = `<collision>${file}</collision><visual>${file}</visual>${sphere.repeat(9_998)}`;
+    const large = await createUrdfParser(module, crew(n, "prismatic", both, "<gazebo/>").padEnd(1 << 23, "\n"), { meshes: files });
+    large.setAllJointsActuationType("position");
+    large.setAllBodiesMeshCollisionType(type);
+    large.populate();
+    large.collisionShapes("a");
+    large.collisionGeometry("a");
+    throws(() => large.customProcess("gazebo", quotes(8_300_000)));
+    const bytes = instance.exports.memory.buffer.byteLength;
+    console.log(`${n} links, ${type}, change of text: ${bytes / 2 ** 20} MiB`);
+    assert.ok(bytes < LIMIT);
+}
+
 // The limits of the robots of one world: 16 parsers, 8 MiB of URDF text and 8 MiB of mesh files that wait for populate.
-const tiny = "<robot name='r'><link name='a'/></robot>";
 const crowd = await createUrdfParser(module, tiny);
 for (let i = 1; i < 16; i++) crowd.addRobot(tiny);
 throws(() => crowd.addRobot(tiny));

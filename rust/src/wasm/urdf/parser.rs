@@ -3,7 +3,7 @@
 //! length of the error text.
 use super::{error, pose as push_pose, DATA, INPUT};
 use crate::{
-    collision::{CollisionModel, CollisionShape},
+    collision::{model::CollisionShapeInstance, CollisionModel, CollisionShape},
     json::Value,
     loads::Modulation,
     math::{Frame, Quat, Vec3},
@@ -25,6 +25,8 @@ use std::{cell::RefCell, fmt::Write};
 const MAX_PARSERS: usize = 16;
 /// Largest size in bytes of the URDF texts of all of them.
 const MAX_TEXT: usize = 8 * 1024 * 1024;
+/// Largest number of links of all of them. A link takes about 5 KiB for its model, body, joint and motor.
+const MAX_LINKS: usize = 1_000;
 
 struct Slot {
     parser: Parser,
@@ -241,14 +243,25 @@ pub extern "C" fn urdf_parser_new(name: usize) -> i32 {
     let made = input(|text| {
         let parts = text.split_at_checked(name).ok_or("invalid file name")?;
         let held = PARSERS.with_borrow(|slots| {
-            let sizes = slots.iter().map(|s| s.parser.xml_string().len());
-            (slots.len() < MAX_PARSERS).then(|| sizes.sum::<usize>())
+            (slots.len() < MAX_PARSERS).then(|| {
+                slots.iter().fold([0; 2], |[size, links], s| {
+                    let model = s.parser.model();
+                    [
+                        size + s.parser.xml_string().len(),
+                        links + model.links.len(),
+                    ]
+                })
+            })
         });
-        let held = held.ok_or_else(|| format!("more than {MAX_PARSERS} parsers"))?;
+        let [held, links] = held.ok_or_else(|| format!("more than {MAX_PARSERS} parsers"))?;
         if held + parts.1.len() > MAX_TEXT {
             return Err(format!("the URDF texts exceed {MAX_TEXT} bytes"));
         }
-        Parser::new(parts.0, parts.1)
+        let parser = Parser::new(parts.0, parts.1)?;
+        if links + parser.model().links.len() > MAX_LINKS {
+            return Err(format!("the robots have more than {MAX_LINKS} links"));
+        }
+        Ok(parser)
     });
     text(made.map(|parser| {
         let text = tree(parser.model());
@@ -385,7 +398,9 @@ pub extern "C" fn urdf_parser_material(
 /// Give a mesh file: INPUT holds its name of `name` bytes, then its contents.
 #[no_mangle]
 pub extern "C" fn urdf_parser_mesh(id: usize, name: usize) -> i32 {
-    done(INPUT.with_borrow(|bytes| {
+    // The parser has its own copy, so INPUT is empty in the build.
+    let bytes = INPUT.take();
+    let run = || {
         let (name, contents) = bytes.split_at_checked(name).ok_or("invalid file name")?;
         let name = std::str::from_utf8(name).map_err(|_| "invalid UTF-8")?;
         let held: usize = PARSERS.with_borrow(|slots| {
@@ -399,7 +414,8 @@ pub extern "C" fn urdf_parser_mesh(id: usize, name: usize) -> i32 {
             return Err(format!("the mesh files exceed {MAX_MESH_BYTES} bytes"));
         }
         with(id, |p| p.add_mesh(name, contents))
-    }))
+    };
+    done(run())
 }
 
 /// `[id, name, [visual shapes]]` for each body.
@@ -562,14 +578,27 @@ fn shape_material(out: &mut Vec<f64>, shape: &CollisionShape) {
 /// The 19 values of a collision model, then for each shape its frame, the eight values of its material as in
 /// ChContactMaterialData (those that an NSC material does not have are 0), and its state after the length.
 fn collision(out: &mut Vec<f64>, model: &CollisionModel) {
-    write_model(model, out);
-    for s in model.shape_instances() {
+    let record = |s: &CollisionShapeInstance, out: &mut Vec<f64>| {
         push_pose(out, s.frame);
         shape_material(out, &s.shape);
         let at = out.len();
         out.push(0.);
         write_state(&s.shape, out);
         out[at] = (out.len() - at - 1) as f64;
+    };
+    write_model(model, out);
+    // One allocation: a large model must not grow by doubling.
+    let mut one = Vec::new();
+    let sizes = model.shape_instances().iter().map(|s| {
+        one.clear();
+        record(s, &mut one);
+        one.len()
+    });
+    let size = sizes.sum();
+    drop(one);
+    out.reserve_exact(size);
+    for s in model.shape_instances() {
+        record(s, out);
     }
 }
 
@@ -611,7 +640,9 @@ fn geometry(out: &mut Vec<f64>, g: &BodyGeometry) {
 /// the collision model of `Population::merged`. Returns the length, 0 for a body without them.
 #[no_mangle]
 pub extern "C" fn urdf_parser_shapes(id: usize, kind: i32) -> usize {
-    let mut out = Vec::new();
+    // The room of the last query serves this one.
+    let mut out = DATA.take();
+    out.clear();
     let _ = built(id, |p, _| {
         input(|name| {
             let link = p.model().link(name);
@@ -640,10 +671,16 @@ pub extern "C" fn urdf_parser_shapes(id: usize, kind: i32) -> usize {
 }
 
 /// Start CustomProcess for the elements named in INPUT and return their number, or the negative length of an error text.
+/// One runs at a time: each holds a document that can grow to the largest text.
 #[no_mangle]
 pub extern "C" fn urdf_parser_custom_begin(id: usize) -> i32 {
     let run = || {
         built(id, |_, _| Ok(()))?;
+        if PARSERS.with_borrow(|slots| slots.iter().any(|slot| slot.custom.is_some())) {
+            return Err("a custom processing is under way".into());
+        }
+        // The numbers of an earlier query are read; the document needs their room.
+        DATA.with(|slot| slot.take());
         slot(id, |slot| {
             let document = slot.parser.document()?;
             let found = input(|key| {
@@ -679,7 +716,9 @@ pub extern "C" fn urdf_parser_custom_element(id: usize, i: usize, write: bool) -
             return Err("missing element".into());
         };
         if write {
-            *element = input(|text| XmlElement::from_json(text, &mut custom.room))?;
+            let bytes = INPUT.take();
+            let text = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
+            *element = XmlElement::from_json(text, &mut custom.room)?;
             return Ok(String::new());
         }
         Ok(element.to_json())

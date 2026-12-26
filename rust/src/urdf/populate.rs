@@ -50,7 +50,7 @@ pub const MAX_MESH_BYTES: usize = 8 * 1024 * 1024;
 /// Largest number of vertices, and of triangles, in all the collision meshes of a model, counted for each use.
 pub const MAX_MESH_ELEMENTS: usize = 100_000;
 /// Largest number of visual and collision shapes of a model, with the spheres that [MeshCollisionType::NodeCloud] makes.
-pub const MAX_SHAPES: usize = 20_000;
+pub const MAX_SHAPES: usize = 10_000;
 /// Largest size in bytes of the resolved file names and warnings of a model.
 const MAX_NAMES: usize = 1024 * 1024;
 /// Sweep radius in m of a collision mesh and radius of the spheres of a node cloud.
