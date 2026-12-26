@@ -663,6 +663,7 @@ mod vehicle_cosim_rover;
 mod vehicle_cosim_terrain;
 mod vehicle_cosim_tracked;
 mod vehicle_cosim_wheeled;
+mod vehicle_parser;
 mod vehicle_record;
 mod visual_material;
 mod visual_shape;

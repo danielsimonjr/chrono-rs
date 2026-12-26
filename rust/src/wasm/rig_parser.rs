@@ -30,7 +30,7 @@ pub(super) fn with_base<T>(f: impl FnOnce(&mut crate::mbs_yaml::ParserYaml) -> T
     LOADED.with_borrow_mut(|l| Some(f(l.as_mut()?.parser.parser_mut())))
 }
 
-fn answer(result: Result<usize, String>) -> isize {
+pub(super) fn answer(result: Result<usize, String>) -> isize {
     match result {
         Ok(value) => value as isize,
         Err(message) => -give(message.into_bytes()).max(1),
@@ -41,34 +41,44 @@ fn call(f: impl FnOnce(&mut Loaded) -> Result<usize, String>) -> isize {
     answer(LOADED.with_borrow_mut(|l| f(l.as_mut().ok_or("no parser is loaded")?)))
 }
 
-/// `ChParserWheelRigYAML(file)` and `CreateSystem` of `reference NUL wrapper`, then `NUL name NUL text` for each other file:
-/// `reference` is the folder of the wrapper file. A file exists when it has a text. Returns 0; a refusal keeps the parser
+/// The files of the input buffer, `reference NUL wrapper`, then `NUL name NUL text` for each other file: `reference` is the
+/// folder of the wrapper file. A file exists when it has a text. Returns what `make` gives for (wrapper, reader, reference,
+/// existence of a file), and the files.
+pub(super) fn read_scene<T>(
+    make: impl FnOnce(
+        &str,
+        &dyn Fn(&str) -> Option<String>,
+        &str,
+        &dyn Fn(&str) -> bool,
+    ) -> Result<T, String>,
+) -> Result<(T, BTreeMap<String, String>), String> {
+    INPUT.with_borrow(|input| {
+        let text = (input.len() <= MAX_TEXT).then_some(input);
+        let text = text.and_then(|b| std::str::from_utf8(b).ok());
+        let mut fields = text.ok_or("the input is not text or too long")?.split('\0');
+        let reference = fields.next().unwrap_or_default();
+        let wrapper = fields.next().ok_or("the wrapper file is missing")?;
+        let files = read_parts(fields).filter(|f| f.len() <= MAX_FILES);
+        let files = files.ok_or("the files are not pairs of a name and a text")?;
+        let read = |name: &str| files.get(name).map(|t| (*t).to_owned());
+        let exists = |name: &str| files.contains_key(name);
+        let made = make(wrapper, &read, reference, &exists)?;
+        let own = |(name, text): (&str, &str)| (name.to_owned(), text.to_owned());
+        Ok((made, files.into_iter().map(own).collect()))
+    })
+}
+
+/// `ChParserWheelRigYAML(file)` and `CreateSystem` of the files of [read_scene]. Returns 0; a refusal keeps the parser
 /// of before.
 #[no_mangle]
 pub extern "C" fn rig_parser_load(compiled_quirks: bool) -> isize {
-    let load = || {
-        INPUT.with_borrow(|input| {
-            let text = (input.len() <= MAX_TEXT).then_some(input);
-            let text = text.and_then(|b| std::str::from_utf8(b).ok());
-            let mut fields = text.ok_or("the input is not text or too long")?.split('\0');
-            let reference = fields.next().unwrap_or_default();
-            let wrapper = fields.next().ok_or("the wrapper file is missing")?;
-            let files = read_parts(fields).filter(|f| f.len() <= MAX_FILES);
-            let files = files.ok_or("the files are not pairs of a name and a text")?;
-            let read = |name: &str| files.get(name).map(|t| (*t).to_owned());
-            let exists = |name: &str| files.contains_key(name);
-            let d = WheelRigDescription::load(wrapper, &read, reference, &exists)
-                .map_err(|e| e.to_string())?;
-            let parser = WheelRigParser::new(d, compiled_quirks).map_err(|e| e.to_string())?;
-            let own = |(name, text): (&str, &str)| (name.to_owned(), text.to_owned());
-            Ok(Loaded {
-                parser,
-                files: files.into_iter().map(own).collect(),
-            })
-        })
-    };
-    answer(load().map(|loaded| {
-        LOADED.set(Some(loaded));
+    let made = read_scene(|wrapper, read, reference, exists| {
+        let d = WheelRigDescription::load(wrapper, read, reference, exists);
+        let d = d.map_err(|e| e.to_string())?;
+        WheelRigParser::new(d, compiled_quirks).map_err(|e| e.to_string())
+    });
+    answer(made.map(|(parser, files)| {
+        LOADED.set(Some(Loaded { parser, files }));
         0
     }))
 }

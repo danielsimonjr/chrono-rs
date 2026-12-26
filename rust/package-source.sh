@@ -26,7 +26,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/cosim/tire/tire_coarse.obj data/vehicle/generic/tire/generic_tire_coarse.obj \
     data/vehicle/hmmwv/hmmwv_tire_coarse.obj 'data/vehicle/M113/meshes/*.obj' 'data/vehicle/Marder/*.obj' \
-    data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj \
+    data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj data/vehicle/terrain/meshes/halfround_50mm.obj data/vehicle/terrain/meshes/bump.obj \
     data/vehicle/terrain/height_maps/bump64.bmp \
     'data/vehicle/terrain/crg_roads/*.crg' \
     data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5 data/fsi-tdpf/sphere_0.12/sphere.h5 data/fsi-tdpf/oswec/oswec.h5 data/fsi-tdpf/rm3/rm3.h5

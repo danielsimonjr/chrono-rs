@@ -42949,12 +42949,9 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
     });
 }
 
-// ChParserWheelRigYAML: the test rig of a WHEEL_RIG file. `wrapper` is the text of that file and `files` maps the name of
-// every other file to its text: the YAML files by the names that the documents hold, the vehicle JSON files by their
-// resolved names, and the mesh of a rigid tire by the name in the tire file. `reference` is the folder of the wrapper.
-// options.compiledQuirks repeats the compiled results where these differ from the documentation. Granular terrain is
-// refused by createRig, and an SPH terrain file when the parser is made. No file is written and no program runs.
-export async function createWheelRigYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
+// The Wasm instance with the parser that the export `load` makes of a wrapper file, the other files by name and the folder of
+// the wrapper, and the calls that the parsers share.
+async function yamlScene(source, load, wrapper, files, reference, options) {
     const quirks = options?.compiledQuirks ?? false;
     const field = value => typeof value === "string" && !value.includes("\0");
     check(field(wrapper) && field(reference) && files && typeof files === "object" && typeof quirks === "boolean");
@@ -42962,7 +42959,7 @@ export async function createWheelRigYamlParser(source, wrapper, files = {}, refe
     const fits = texts => texts.every(field) && texts.reduce((sum, text) => sum + text.length + 1, 0) <= 8 * 1024 * 1024;
     check(parts.length <= 256 && fits([reference, wrapper, ...parts.flat()]));
     const wasm = await instantiate(source);
-    check(typeof wasm.rig_parser_load === "function");
+    check(typeof wasm[load] === "function");
     const put = texts => writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
     const answer = value => {
         if (value < 0) throw new RangeError(readText(wasm, -value));
@@ -42970,7 +42967,17 @@ export async function createWheelRigYamlParser(source, wrapper, files = {}, refe
     };
     const numbers = count => Array.from(geometryResult(wasm, count));
     put([reference, wrapper, ...parts.flat()]);
-    answer(wasm.rig_parser_load(quirks));
+    answer(wasm[load](quirks));
+    return { wasm, field, fits, put, answer, numbers };
+}
+
+// ChParserWheelRigYAML: the test rig of a WHEEL_RIG file. `wrapper` is the text of that file and `files` maps the name of
+// every other file to its text: the YAML files by the names that the documents hold, the vehicle JSON files by their
+// resolved names, and the mesh of a rigid tire by the name in the tire file. `reference` is the folder of the wrapper.
+// options.compiledQuirks repeats the compiled results where these differ from the documentation. Granular terrain is
+// refused by createRig, and an SPH terrain file when the parser is made. No file is written and no program runs.
+export async function createWheelRigYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
+    const { wasm, field, fits, put, answer, numbers } = await yamlScene(source, "rig_parser_load", wrapper, files, reference, options);
     const factories = new Map();
     const info = () => {
         const size = answer(wasm.rig_parser_info());
@@ -43026,6 +43033,68 @@ export async function createWheelRigYamlParser(source, wrapper, files = {}, refe
                 return { file, command, windowsCommand, script };
             });
             return { plots, warnings };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChParserVehicleYAML: the vehicle of a VEHICLE file with its powertrain, tires and terrain. `wrapper` is the text of that file
+// and `files` maps the name of every other file to its text: the YAML files by the names in the documents, the vehicle, engine,
+// transmission, tire and terrain files by their resolved names, and the JSON and OBJ files that these name by the names in
+// them, relative to data/vehicle. `reference` is the folder of the wrapper. options.compiledQuirks repeats the
+// compiled results where these differ from the documentation. A height map is given as a gray image in the plain PGM format.
+// A band track of ANCF shells is refused. A tracked vehicle has no contacts here: it moves as with all its collisions off.
+export async function createVehicleYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
+    const { wasm, answer, numbers } = await yamlScene(source, "vehicle_parser_load", wrapper, files, reference, options);
+    const info = () => {
+        const [model, output, tracked, timestep, vehicle, terrain, chassis, axles, steerings, tracks, driveline, ...visuals] =
+            numbers(answer(wasm.vehicle_parser_info()));
+        const names = ["chassis", "trailer", "subchassis", "suspension", "steering", "wheel", "tire", "track"];
+        const types = ["none", "primitives", "mesh", "collision"];
+        return { hasModelData: !!model, outputEnabled: !!output, type: tracked ? "Tracked" : "Wheeled", timestep,
+            hasVehicle: !!vehicle, hasTerrain: !!terrain,
+            outputs: { chassis: !!chassis, axles, steerings, tracks, driveline: !!driveline },
+            visuals: Object.fromEntries(names.map((name, i) => [name, types[visuals[i]] ?? null])) };
+    };
+    const vector = ([x, y, z]) => ({ x, y, z });
+    const rotation = ([w, x, y, z]) => ({ w, x, y, z });
+    return {
+        ...yamlParserMethods(wasm),
+        // HasModelData, OutputEnabled, GetVehicleTypeAsString, GetTimestep (s), whether GetVehicle and GetTerrain give an object, the
+        // subsystems with output (counts of axles, steerings and track assemblies) and the visualization type of each group of parts.
+        info,
+        // PrintOutputFileInfo: the text with the names of the output files, empty without output.
+        printOutputFileInfo() {
+            const size = answer(wasm.vehicle_parser_file_info());
+            return size > 0 ? readText(wasm, size) : "";
+        },
+        // CreateVehicle: a new call replaces the vehicle; a refusal throws and keeps it.
+        createVehicle() {
+            answer(wasm.vehicle_parser_create());
+        },
+        // Synchronize with { throttle, steering, braking, clutch }, which are limited to [0, 1] and the steering to [-1, 1], then
+        // Advance and DoStepDynamics over `step` in s. A refusal throws and keeps the state.
+        advance({ throttle = 0, steering = 0, braking = 0, clutch = 0 } = {}, step = info().timestep) {
+            check([throttle, steering, braking, clutch].every(Number.isFinite) && Number.isFinite(step) && step > 0);
+            answer(wasm.vehicle_parser_advance(throttle, steering, braking, clutch, step));
+        },
+        // GetVehicle: time (s), GetPos (m), GetRot, GetSpeed (m/s), the powertrain output torque (N m), the speeds of engine,
+        // transmission motorshaft and driveshaft (rad/s), the gear, the mass (kg), and `parts` with the world motion of the spindles
+        // (left then right of every axle) or of the bodies of a tracked vehicle.
+        vehicle() {
+            const v = numbers(answer(wasm.vehicle_parser_state()));
+            const parts = [];
+            for (let i = 15; i < v.length; i += 13)
+                parts.push({ position: vector(v.slice(i)), rotation: rotation(v.slice(i + 3)), velocity: vector(v.slice(i + 7)),
+                    angularVelocity: vector(v.slice(i + 10)) });
+            return { time: v[0], position: vector(v.slice(1)), rotation: rotation(v.slice(4)), speed: v[8], outputTorque: v[9],
+                motorSpeed: v[10], motorshaftSpeed: v[11], gear: v[12], driveshaftSpeed: v[13], mass: v[14], parts };
+        },
+        // GetTerrain: height (m), normal and friction coefficient below a point in m. Throws without a terrain.
+        terrain({ x, y, z }) {
+            check([x, y, z].every(Number.isFinite));
+            const [height, nx, ny, nz, friction] = numbers(answer(wasm.vehicle_parser_terrain(x, y, z)));
+            return { height, normal: { x: nx, y: ny, z: nz }, friction };
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

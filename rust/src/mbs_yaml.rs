@@ -4,6 +4,7 @@
 //! fluid files of Chrono::FSI (`sph`, `tdpf`).
 pub mod build;
 pub mod cable;
+pub mod car;
 pub mod description;
 pub mod fsi;
 pub mod instances;
