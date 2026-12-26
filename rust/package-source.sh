@@ -26,6 +26,10 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/cosim/tire/tire_coarse.obj data/vehicle/generic/tire/generic_tire_coarse.obj \
     data/vehicle/hmmwv/hmmwv_tire_coarse.obj 'data/vehicle/M113/meshes/*.obj' 'data/vehicle/Marder/*.obj' \
+    data/vehicle/MAN/meshes/MAN_tire_collision_mesh.obj data/vehicle/citybus/CityBusTire.obj data/vehicle/duro/Duro_Tire.obj \
+    data/vehicle/feda/meshes/feda_tire_fine.obj data/vehicle/gator/gator_tireF_coarse.obj data/vehicle/gator/gator_tireR_coarse.obj \
+    data/vehicle/mtv/meshes/MTV_tire.obj data/vehicle/mtv/meshes/m1078_rear.obj data/vehicle/mtv/meshes/m1083_rear.obj \
+    data/vehicle/uaz/uaz_tire_fine.obj data/vehicle/unimog/U401_Tire.obj \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj \
     data/vehicle/terrain/height_maps/bump64.bmp \
     'data/vehicle/terrain/crg_roads/*.crg' \

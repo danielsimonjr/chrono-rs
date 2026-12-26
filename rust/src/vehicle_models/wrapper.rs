@@ -20,11 +20,12 @@
 //! go on).
 //!
 //! What the port does not build yet, [VehicleModel::initialize] refuses with
-//! [ModelError] and leaves the system unchanged: chassis contact shapes
-//! (`SetChassisCollisionType` other than NONE: the descriptions hold no
-//! shapes), the contact mesh of a rigid tire (`RIGID_MESH`: the descriptions
-//! do not name it), deformable tires and a powertrain of a shaft and a simple part. The
-//! templates of the classes that the options select, not the options, decide
+//! [ModelError] and leaves the system unchanged: two rigid tires on one
+//! spindle (the twin wheels of `CityBus`: a body of [System] has one contact
+//! shape), deformable tires and a powertrain of a shaft and a simple part.
+//! A [System] does not detect the contacts of the chassis shapes of
+//! `SetChassisCollisionType` ([VehicleModel::chassis_collision_models]): the
+//! caller gives them. The templates of the classes that the options select, not the options, decide
 //! the powertrain and the tire model, since a wrapper may build one class for
 //! several types.
 //!
@@ -35,6 +36,7 @@
 //! of `HMMWV_Full`). The tires apply their force one step late, as
 //! `ChWheel::Synchronize` does ([System::set_tire_force_lag]).
 use crate::{
+    antiroll::AntirollBarSpec,
     coupled::Couplings,
     joints::Solver,
     kinematics::MovingFrame,
@@ -53,6 +55,7 @@ use std::collections::BTreeMap;
 
 pub use super::{trucks::TireOperation, BrakeType};
 
+mod contact;
 mod visual;
 pub use visual::{VehiclePart, VehicleShape, VehicleShapes, VehicleVisualization};
 
@@ -368,6 +371,8 @@ pub enum ModelError {
     NoTireClass,
     /// The port does not build this option yet (see the module documentation).
     Unsupported(&'static str),
+    /// The caller did not give the text of this Wavefront file, named by its path in `data/vehicle`.
+    MissingFile(&'static str),
     /// A description or a part was refused by its reader or installer.
     Invalid,
 }
@@ -647,6 +652,16 @@ impl VehicleModel {
     /// `ChVehicle` sets them; the vehicle on a flat terrain at height 0 with
     /// friction 0.8 until the caller sets [System::wheel_terrain_mut].
     pub fn initialize(&self) -> Result<ModelVehicle, ModelError> {
+        self.initialize_with(&|_| None)
+    }
+
+    /// [Self::initialize] with the Wavefront files that the chassis types `HULLS` and `MESH` and the tire type
+    /// `RIGID_MESH` read: `files` returns the text of a file by its path in `data/vehicle`.
+    /// [ModelError::MissingFile] for a file that it does not know.
+    pub fn initialize_with(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<ModelVehicle, ModelError> {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.joint_solver = Solver::ChronoBb;
         let settings = BbContactSettings {
@@ -664,7 +679,8 @@ impl VehicleModel {
         }
         let mut train = Train::default();
         let mut links = Couplings::default();
-        let vehicle = self.initialize_in(&mut world, &mut train, &mut links)?;
+        let systems = (&mut world, &mut train, &mut links);
+        let vehicle = self.initialize_in_with(systems, files)?;
         Ok(ModelVehicle {
             world,
             train,
@@ -683,11 +699,18 @@ impl VehicleModel {
         train: &mut Train,
         links: &mut Couplings,
     ) -> Result<WheeledVehicle, ModelError> {
+        self.initialize_in_with((world, train, links), &|_| None)
+    }
+
+    /// [Self::initialize_in] with the files of [Self::initialize_with].
+    pub fn initialize_in_with(
+        &self,
+        (world, train, links): (&mut System, &mut Train, &mut Couplings),
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<WheeledVehicle, ModelError> {
         let o = &self.options;
         let parts = self.parts()?;
-        if o.chassis_collision != ChassisCollision::None {
-            return Err(ModelError::Unsupported("chassis contact shapes"));
-        }
+        self.chassis_collision_models(o.contact_method, files)?;
         let mut simple = None;
         let power = match (parts.engine, parts.transmission) {
             (Some(e), Some(t)) => {
@@ -715,7 +738,10 @@ impl VehicleModel {
         };
         // The front axle and the others: a wrapper may put another class on the rear axle.
         let tires = [parts.tire, super::car_wrappers::rear_tire(parts.tire)];
-        let tires = [self.fitted_tire(tires[0])?, self.fitted_tire(tires[1])?];
+        let tires = [
+            self.fitted_tire(tires[0], files)?,
+            self.fitted_tire(tires[1], files)?,
+        ];
         let manifest = self.manifest(parts.vehicle).ok_or(ModelError::Invalid)?;
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let systems = (&mut w, &mut t, &mut l);
@@ -734,8 +760,11 @@ impl VehicleModel {
             .copied()
             .filter(|id| !front.contains(id))
             .collect();
+        if car.outer_wheels().next().is_some() && template(&tires[1])? == "RigidTire" {
+            return Err(ModelError::Unsupported("two rigid tires on one spindle"));
+        }
         for (wheels, tire) in [&front, &others].into_iter().zip(&tires) {
-            super::cars::fit_tires(&mut w, wheels, tire, |_| None).ok_or(ModelError::Invalid)?;
+            super::cars::fit_tires(&mut w, wheels, tire, files).ok_or(ModelError::Invalid)?;
         }
         for wheel in wheels {
             let step = match o.tire_step_size {
@@ -852,19 +881,27 @@ impl VehicleModel {
         }
     }
 
-    fn fitted_tire(&self, class: &str) -> Result<String, ModelError> {
+    fn fitted_tire(
+        &self,
+        class: &str,
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<String, ModelError> {
         let text = self.class_json(class).ok_or(ModelError::Invalid)?;
         // The template of the class, not the option, picks the model: a
         // wrapper that falls back to another tire class for an option (as
         // `jeep::Cherokee` builds TMeasy tires for every non-rigid type) is
         // built as C++ builds it.
         match template(&text)?.as_str() {
-            // The mesh of the class is not in the tables.
-            "RigidTire" if self.options.tire == TireKind::RigidMesh => {
-                Err(ModelError::Unsupported("the contact mesh of a rigid tire"))
+            "RigidTire" => {
+                let kind = self.options.tire;
+                if let (TireKind::RigidMesh, Some((file, _))) =
+                    (kind, super::contact::tire_contact_mesh(class))
+                {
+                    super::contact::read_file(files, file)?;
+                }
+                contact::with_contact_mesh(class, kind, text).ok_or(ModelError::Invalid)
             }
-            "RigidTire" | "FialaTire" | "TMeasyTire" | "TMsimpleTire" | "Pac89Tire"
-            | "Pac02Tire" => Ok(text),
+            "FialaTire" | "TMeasyTire" | "TMsimpleTire" | "Pac89Tire" | "Pac02Tire" => Ok(text),
             _ => Err(ModelError::Unsupported("deformable tires on a vehicle")),
         }
     }
@@ -908,6 +945,20 @@ impl Manifest {
     fn suspensions(&self) -> Vec<(&SuspensionSpec, Vec3)> {
         fn list<B>(axles: &[AxleSpec<B>]) -> Vec<(&SuspensionSpec, Vec3)> {
             axles.iter().map(|a| (&a.suspension, a.location)).collect()
+        }
+        match self {
+            Self::Two(s) => list(&s.axles),
+            Self::Model(s) => list(&s.axles),
+            Self::Multi(s) => list(&s.axles),
+            Self::Torsion(s) => list(&s.vehicle.axles),
+            Self::Xwd(s) => list(&s.axles),
+        }
+    }
+
+    /// The anti-roll bar of every axle.
+    fn bars(&self) -> Vec<Option<&AntirollBarSpec>> {
+        fn list<B>(axles: &[AxleSpec<B>]) -> Vec<Option<&AntirollBarSpec>> {
+            axles.iter().map(|a| a.bar.as_ref().map(|b| &b.0)).collect()
         }
         match self {
             Self::Two(s) => list(&s.axles),
@@ -1026,7 +1077,8 @@ mod tests {
         assert_eq!(*m.options(), HMMWV_DEFAULTS);
         assert_eq!(m.parts().unwrap().tire, "HMMWV_RigidTire");
         m.set_tire_type(TireKind::RigidMesh);
-        assert!(matches!(m.initialize(), Err(ModelError::Unsupported(_))));
+        let mesh = ModelError::MissingFile("hmmwv/hmmwv_tire_coarse.obj");
+        assert!(matches!(m.initialize(), Err(e) if e == mesh));
         m.set_tire_type(TireKind::TMeasy);
         let before = m;
         assert!(!m.set_init_position(Frame {

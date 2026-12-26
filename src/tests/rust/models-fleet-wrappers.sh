@@ -11,8 +11,7 @@
 # SetAerodynamicDrag(0.5, 50, 1.2), the other brake type, LockAxleDifferential(-1) and LockCentralDifferential(0) after
 # Initialize, and the simple-map powertrain where the default is the shaft one.
 # The Duro runs with the shaft powertrain, the only one that it has; its default leaves it without one.
-# mrole::Initialize puts tires on the axles 2 and 3 (mrole.cpp:158, 202, 228, 254), which mrole_VehicleReduced does not
-# have, and crashes: the steps of Initialize are taken here one by one with tires on its two axles.
+# mrole_Reduced goes through models-initialize.h, since its Initialize crashes.
 # The arms of the Gator front suspension and the universal joints of the Sedan rear suspension get unit axes at a right
 # angle (suspension-unit-axes.h). A run with a contact between bodies stops the program: the boxes that the Duro and
 # mrole chassis add for CollisionType::NONE stay above the ground.
@@ -57,6 +56,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <type_traits>
 #include <vector>
 
+#include "models-initialize.h"
 #include "suspension-unit-axes.h"
 
 #include "chrono/functions/ChFunctionConst.h"
@@ -65,7 +65,6 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
 #include "chrono/solver/ChIterativeSolver.h"
 #include "chrono/solver/ChSolverPSOR.h"
-#include "chrono_vehicle/ChPowertrainAssembly.h"
 #include "chrono_vehicle/powertrain/ChAutomaticTransmissionShafts.h"
 #include "chrono_vehicle/terrain/RigidTerrain.h"
 #include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeShafts.h"
@@ -78,12 +77,6 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/gator/Gator.h"
 #include "chrono_models/vehicle/gclass/G500.h"
 #include "chrono_models/vehicle/jeep/Cherokee.h"
-#include "chrono_models/vehicle/mrole/mrole.h"
-#include "chrono_models/vehicle/mrole/mrole_TMeasyTire.h"
-#include "chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionShafts.h"
-#include "chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionSimpleMap.h"
-#include "chrono_models/vehicle/mrole/powertrain/mrole_EngineShafts.h"
-#include "chrono_models/vehicle/mrole/powertrain/mrole_EngineSimpleMap.h"
 #include "chrono_models/vehicle/mtv/LMTV.h"
 #include "chrono_models/vehicle/sedan/Sedan.h"
 #include "chrono_models/vehicle/uaz/UAZBUS.h"
@@ -103,41 +96,6 @@ static double max_torque(ChBrake& b) {
     if (auto* s = dynamic_cast<ChBrakeShafts*>(&b))
         return s->GetMaxBrakingTorque();
     throw std::runtime_error("brake class");
-}
-
-template <class M>
-static void initialize(M& m) {
-    m.Initialize();
-}
-
-template <>
-void initialize(mrole::mrole_Reduced& m) {
-    m.m_vehicle = m.CreateVehicle();
-    m.m_vehicle->SetCollisionSystemType(m.m_collsysType);
-    m.m_vehicle->SetInitWheelAngVel(m.m_initOmega);
-    m.m_vehicle->Initialize(m.m_initPos, m.m_initFwdVel);
-    if (m.m_apply_drag)
-        m.m_vehicle->GetChassis()->SetAerodynamicDrag(m.m_Cd, m.m_area, m.m_air_density);
-    std::shared_ptr<ChEngine> engine;
-    std::shared_ptr<ChTransmission> transmission;
-    if (m.m_engineType == EngineModelType::SHAFTS) {
-        engine = chrono_types::make_shared<mrole::mrole_EngineShafts>("Engine");
-        transmission = chrono_types::make_shared<mrole::mrole_AutomaticTransmissionShafts>("Transmission");
-    } else {
-        engine = chrono_types::make_shared<mrole::mrole_EngineSimpleMap>("Engine");
-        transmission = chrono_types::make_shared<mrole::mrole_AutomaticTransmissionSimpleMap>("Transmission");
-    }
-    m.m_vehicle->InitializePowertrain(chrono_types::make_shared<ChPowertrainAssembly>(engine, transmission));
-    for (auto& axle : m.m_vehicle->GetAxles())
-        for (auto& wheel : axle->GetWheels()) {
-            auto tire = chrono_types::make_shared<mrole::mrole_TMeasyTire>("Tire");
-            m.m_vehicle->InitializeTire(tire, wheel, VisualizationType::NONE);
-            tire->SetCollisionType(m.m_tire_collision_type);
-            if (m.m_tire_step_size > 0)
-                tire->SetStepsize(m.m_tire_step_size);
-        }
-    m.m_vehicle->EnableBrakeLocking(m.m_brake_locking);
-    m.m_vehicle->InitializeInertiaProperties();
 }
 
 template <class M>

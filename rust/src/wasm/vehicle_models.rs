@@ -287,7 +287,8 @@ pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
 /// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0
 /// or 1), `tierodBodies` (0 or 1) and `quirks` (0 or 1:
 /// [VehicleModel::set_compiled_quirks]). Lists are
-/// comma-separated. DATA receives the values of `wheeled_sync_add`. Returns
+/// comma-separated. After the options, U+0001 before each path and each text: the
+/// Wavefront files of [vehicle_model_contact_files] by their paths in `data/vehicle`. DATA receives the values of `wheeled_sync_add`. Returns
 /// their number, or 0 with the system unchanged for an unknown name or option,
 /// a `contact` that is not the contact law of the shared world, a value that
 /// the setter refuses, an option that the port does not build yet or while the
@@ -308,21 +309,24 @@ pub extern "C" fn vehicle_model_add() -> usize {
         if given && world.contact_method() != Some(model.options().contact_method) {
             return None;
         }
-        model.initialize_in(world, train, links).ok()
+        INPUT.with_borrow(|bytes| {
+            let (_, files) = split_files(std::str::from_utf8(bytes).ok()?)?;
+            let read = |file: &str| files.get(file).map(|t| (*t).to_owned());
+            model.initialize_in_with((world, train, links), &read).ok()
+        })
     })
 }
 
 /// [VehicleModel::visual_shapes] of the vehicle that [vehicle_model_add]
 /// built with the same INPUT, for a visualization type (0 none, 1 primitives,
 /// 2 mesh, 3 collision) of the chassis, suspensions, steering mechanisms,
-/// wheels and tires. Replaces INPUT with JSON and returns its length in bytes:
+/// wheels, tires and rear chassis. Replaces INPUT with JSON and returns its length in bytes:
 /// `{"bodies":[...],"links":[...]}`. A shape of a body has `part` (0 chassis,
-/// 1 suspension, 2 steering, 3 wheel, 4 tire), `body`, `type` ("sphere",
+/// 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bar), `body`, `type` ("sphere",
 /// "box", "cylinder" or "mesh"), `position` and `rotation` in the body, and
 /// `radius`, `height`, `size` or `file`; a link has `part`, `type` ("tsda" or
 /// "distance"), `id` and `coil` (radius, resolution and turns, or null for a
-/// segment). -1, with INPUT unchanged, for a code above 3, without that
-/// vehicle and for data that the descriptions do not hold.
+/// segment). -1, with INPUT unchanged, for a code above 3 and without that vehicle.
 ///
 /// [VehicleModel::visual_shapes]: crate::vehicle_models::wrapper::VehicleModel::visual_shapes
 #[no_mangle]
@@ -332,6 +336,7 @@ pub extern "C" fn vehicle_model_visuals(
     steering: u32,
     wheel: u32,
     tire: u32,
+    chassis_rear: u32,
 ) -> i32 {
     let types = (|| {
         Some(crate::vehicle_models::wrapper::VehicleVisualization {
@@ -340,6 +345,7 @@ pub extern "C" fn vehicle_model_visuals(
             steering: visualization_type(steering)?,
             wheel: visualization_type(wheel)?,
             tire: visualization_type(tire)?,
+            chassis_rear: visualization_type(chassis_rear)?,
         })
     })();
     let Some(types) = types else {
@@ -465,7 +471,204 @@ pub extern "C" fn vehicle_model_parts() -> i32 {
     }))
 }
 
+/// Friction, restitution, Young modulus (Pa), Poisson ratio, kn, gn, kt and gt; the last six are -1 in an NSC system.
+fn material_numbers(m: &crate::physics::contact_material::ContactMaterial) -> [f64; 8] {
+    use crate::physics::contact_material::ContactMaterial;
+    let (f, rest) = match m {
+        ContactMaterial::Nsc(m) => (m.friction, [-1.; 6]),
+        ContactMaterial::Smc(m) => (
+            m.friction,
+            [m.young_modulus, m.poisson_ratio, m.kn, m.gn, m.kt, m.gt],
+        ),
+    };
+    let mut out = [0.; 8];
+    out[..2].copy_from_slice(&[f.static_friction, f.restitution]);
+    out[2..].copy_from_slice(&rest);
+    out.map(f64::from)
+}
+
+/// The largest result of the contact functions of the models, 32 MiB of numbers.
+const MAX_CONTACT_NUMBERS: usize = 1 << 22;
+
+/// Append a collision model in the layout of [vehicle_model_contact]. None for a shape that no model class makes and
+/// for more than [MAX_CONTACT_NUMBERS] numbers.
+fn push_collision_model(
+    out: &mut Vec<f64>,
+    model: Option<&crate::collision::model::CollisionModel>,
+) -> Option<()> {
+    use crate::collision::ShapeGeometry;
+    use crate::math::Vec3;
+    let Some(model) = model else {
+        out.extend([0., -1., 0., 0.]);
+        return Some(());
+    };
+    out.extend([
+        model.num_shapes() as f64,
+        f64::from(model.family()),
+        f64::from(model.family_group()),
+        f64::from(model.family_mask()),
+    ]);
+    for s in model.shape_instances() {
+        type Parts<'a> = (f64, Vec3, f64, &'a [Vec3], &'a [[usize; 3]]);
+        let (code, size, radius, points, faces): Parts = match s.shape.geometry() {
+            ShapeGeometry::Box(Some(b)) => (0., b.lengths(), 0., &[], &[]),
+            ShapeGeometry::ConvexHull(points) => (1., Vec3::ZERO, 0., points, &[]),
+            ShapeGeometry::TriangleMesh {
+                mesh: Some(m),
+                radius,
+                ..
+            } => (2., Vec3::ZERO, *radius, m.vertices(), m.faces()),
+            ShapeGeometry::Cylinder(Some(c)) => {
+                (3., Vec3::new(c.radius(), c.height(), 0.), 0., &[], &[])
+            }
+            _ => return None,
+        };
+        let count = 3 * (points.len() + faces.len());
+        if out.len() + count + 32 > MAX_CONTACT_NUMBERS {
+            return None;
+        }
+        let (p, q) = (s.frame.position, s.frame.rotation);
+        out.extend([code, size.x, size.y, size.z, p.x, p.y, p.z]);
+        out.extend([q.w, q.x, q.y, q.z]);
+        out.extend(material_numbers(s.shape.material()?));
+        out.extend([radius, points.len() as f64, faces.len() as f64]);
+        out.extend(points.iter().flat_map(|p| [p.x, p.y, p.z]));
+        out.extend(faces.iter().flatten().map(|&i| i as f64));
+    }
+    Some(())
+}
+
+// Move numbers into DATA and return their count, or 0 with DATA unchanged.
+fn numbers_output(values: Option<Vec<f64>>) -> usize {
+    values.map_or(0, |values| {
+        let n = values.len();
+        super::geometry::DATA.with(|d| d.replace(values));
+        n
+    })
+}
+
+/// The collision models that `Initialize` of the wrapper of INPUT (the fields and files of [vehicle_model_add]) gives
+/// its chassis and spindles
+/// ([VehicleModel::chassis_collision_models](crate::vehicle_models::wrapper::VehicleModel::chassis_collision_models)
+/// and `spindle_collision_models`). DATA receives the contact method (0 NSC, 1 SMC), the number of chassis and a model
+/// for each, then the number of axles and the models of the left and right spindle of each.
+///
+/// A model is its shape count, family (-1 without a model), family group and mask; per shape its type (0 box, 1 convex
+/// hull, 2 triangle mesh, 3 cylinder along Z), three sizes (m: the side lengths of a box, the radius and height of a
+/// cylinder and 0, else 0), position (m), rotation e0 e1 e2 e3, material (friction, restitution, Young modulus in Pa,
+/// Poisson ratio, kn, gn, kt and gt; the last six are -1 in an NSC system), sweep radius (m), point count, triangle
+/// count, points (m) and vertex indices of the triangles. Returns the number of values, or 0 with DATA unchanged for
+/// refused options and a missing file.
+#[no_mangle]
+pub extern "C" fn vehicle_model_contact() -> usize {
+    use crate::physics::contact_material::ContactMethod;
+    numbers_output(INPUT.with_borrow(|bytes| {
+        let (model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
+        let method = model.options().contact_method;
+        let read = |file: &str| files.get(file).map(|t| (*t).to_owned());
+        let chassis = model.chassis_collision_models(method, &read).ok()?;
+        let spindles = model.spindle_collision_models(method, &read).ok()?;
+        let mut out = vec![f64::from(method == ContactMethod::Smc)];
+        out.push(chassis.len() as f64);
+        for model in &chassis {
+            push_collision_model(&mut out, model.as_ref())?;
+        }
+        out.push(spindles.len() as f64);
+        for model in spindles.iter().flatten() {
+            push_collision_model(&mut out, model.as_ref())?;
+        }
+        Some(out)
+    }))
+}
+
+/// [crate::vehicle_models::contact::chassis_collision_model] of the chassis class that INPUT names, before the files
+/// of [vehicle_model_add], for a collision type (0 none, 1 primitives, 2 hulls, 3 mesh) in an SMC or NSC system. DATA
+/// receives the model in the layout of [vehicle_model_contact]. Returns the number of values, or 0 with DATA
+/// unchanged for another class or type and a missing file.
+#[no_mangle]
+pub extern "C" fn vehicle_model_chassis_contact(
+    collision: u32,
+    smc: bool,
+    compiled_quirks: bool,
+) -> usize {
+    use crate::physics::contact_material::ContactMethod;
+    numbers_output(INPUT.with_borrow(|bytes| {
+        let (class, files) = split_files(std::str::from_utf8(bytes).ok()?)?;
+        let method = if smc {
+            ContactMethod::Smc
+        } else {
+            ContactMethod::Nsc
+        };
+        let read = |file: &str| files.get(file).map(|t| (*t).to_owned());
+        let collision = collision_type(collision as usize)?;
+        let model = crate::vehicle_models::contact::chassis_collision_model(
+            class,
+            collision,
+            method,
+            &read,
+            compiled_quirks,
+        );
+        let mut out = Vec::new();
+        push_collision_model(&mut out, model.ok()?.as_ref())?;
+        Some(out)
+    }))
+}
+
+/// `VehicleModel::contact_files` of the wrapper of INPUT, whose fields are those of [vehicle_model_add]: replaces INPUT
+/// with the paths, separated by NUL, and returns the length in bytes: 0, with INPUT unchanged, for a wrapper that reads
+/// no file and -1 for refused options.
+#[no_mangle]
+pub extern "C" fn vehicle_model_contact_files() -> i32 {
+    let files = INPUT.with_borrow(|bytes| {
+        let model = read_model(std::str::from_utf8(bytes).ok()?)?;
+        model.contact_files().ok()
+    });
+    match files {
+        Some(files) if files.is_empty() => 0,
+        files => output(files.map(|f| f.join("\0"))),
+    }
+}
+
+fn collision_type(code: usize) -> Option<crate::vehicle_models::wrapper::ChassisCollision> {
+    use crate::vehicle_models::wrapper::ChassisCollision as C;
+    [C::None, C::Primitives, C::Hulls, C::Mesh]
+        .get(code)
+        .copied()
+}
+
+type Files<'a> = std::collections::BTreeMap<&'a str, &'a str>;
+
+// The text before the first U+0001 and the files after it: at most 8 paths of at most 1024 bytes, each with its text.
+fn split_files(text: &str) -> Option<(&str, Files<'_>)> {
+    let mut parts = text.split('\u{1}');
+    let head = parts.next()?;
+    let mut files = Files::new();
+    while let Some(path) = parts.next() {
+        let text = parts.next()?;
+        if files.len() == 8
+            || path.len() > 1024
+            || text.len() > crate::vehicle_models::contact::MAX_FILE_TEXT
+            || files.insert(path, text).is_some()
+        {
+            return None;
+        }
+    }
+    Some((head, files))
+}
+
+fn read_model_files(
+    text: &str,
+) -> Option<(crate::vehicle_models::wrapper::VehicleModel, Files<'_>)> {
+    let (head, files) = split_files(text)?;
+    Some((read_fields(head)?, files))
+}
+
+// The wrapper of INPUT without its files.
 fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel> {
+    read_model_files(text).map(|m| m.0)
+}
+
+fn read_fields(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel> {
     use crate::math::{Quat, Vec3};
     use crate::physics::contact_material::ContactMethod;
     use crate::vehicle_models::wrapper::*;
@@ -484,10 +687,7 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
                 true
             }
             "collision" => {
-                use ChassisCollision as C;
-                model.set_chassis_collision_type(
-                    [C::None, C::Primitives, C::Hulls, C::Mesh][pick(4)?],
-                );
+                model.set_chassis_collision_type(collision_type(pick(4)?)?);
                 true
             }
             "brake" => {
@@ -735,34 +935,15 @@ pub extern "C" fn vehicle_model_tracked_belt(side: u32) -> usize {
 
 /// The contact setup that `Initialize` of the tracked wrapper of INPUT makes
 /// ([crate::vehicle_models::tracked_model::TrackedModel::chassis_collision_model]
-/// and `contact_materials`), with the options of [vehicle_model_tracked]. DATA receives the contact method (0 NSC, 1 SMC) and the shape count,
-/// the family (-1 without a model), the family group and the mask of the
-/// chassis; per shape its type (0 box, 1 convex hull), side lengths (m; 0 for a
-/// hull), position (m), rotation e0 e1 e2 e3, material, point count and
-/// points (m); then per material of a track the side (0 left, 1 right), the
-/// kind (1 sprocket, 3 idler wheel, 5 road wheel, 6 roller, 7 shoe, 8 shoe
-/// against the sprocket), the index of the part (of the contact shape for a
-/// shoe) and the material. A material is its friction, restitution, Young
-/// modulus (Pa), Poisson ratio, kn, gn, kt and gt; the last six are -1 in an
-/// NSC system. Returns the number of values, or 0 with DATA unchanged for
+/// and `contact_materials`), with the options of [vehicle_model_tracked]. DATA receives the contact method (0 NSC, 1
+/// SMC), the collision model of the chassis as [vehicle_model_contact] writes one, then per material of a track the
+/// side (0 left, 1 right), the kind (1 sprocket, 3 idler wheel, 5 road wheel, 6 roller, 7 shoe, 8 shoe against the
+/// sprocket), the index of the part (of the contact shape for a shoe) and the material. Returns the number of
+/// values, or 0 with DATA unchanged for
 /// refused options.
 #[no_mangle]
 pub extern "C" fn vehicle_model_tracked_contact() -> usize {
-    use crate::collision::ShapeGeometry;
-    use crate::physics::contact_material::{ContactMaterial, ContactMethod};
-    fn numbers(m: &ContactMaterial) -> [f64; 8] {
-        let (f, rest) = match m {
-            ContactMaterial::Nsc(m) => (m.friction, [-1.; 6]),
-            ContactMaterial::Smc(m) => (
-                m.friction,
-                [m.young_modulus, m.poisson_ratio, m.kn, m.gn, m.kt, m.gt],
-            ),
-        };
-        let mut out = [0.; 8];
-        out[..2].copy_from_slice(&[f.static_friction, f.restitution]);
-        out[2..].copy_from_slice(&rest);
-        out.map(f64::from)
-    }
+    use crate::physics::contact_material::ContactMethod;
     let row = INPUT.with_borrow(|bytes| {
         let (model, vis) = read_tracked(std::str::from_utf8(bytes).ok()?)?;
         if !vis.is_empty() {
@@ -771,35 +952,14 @@ pub extern "C" fn vehicle_model_tracked_contact() -> usize {
         let method = model.options().contact_method;
         let chassis = model.chassis_collision_model(method).ok()?;
         let mut out = vec![f64::from(method == ContactMethod::Smc)];
-        out.extend(chassis.as_ref().map_or([0., -1., 0., 0.], |m| {
-            let count = m.num_shapes() as f64;
-            [
-                count,
-                f64::from(m.family()),
-                f64::from(m.family_group()),
-                f64::from(m.family_mask()),
-            ]
-        }));
-        for s in chassis.iter().flat_map(|m| m.shape_instances()) {
-            let (code, size, points) = match s.shape.geometry() {
-                ShapeGeometry::Box(Some(b)) => (0., b.lengths(), &[][..]),
-                ShapeGeometry::ConvexHull(points) => (1., crate::math::Vec3::ZERO, &points[..]),
-                _ => return None,
-            };
-            let (p, q) = (s.frame.position, s.frame.rotation);
-            out.extend([code, size.x, size.y, size.z, p.x, p.y, p.z]);
-            out.extend([q.w, q.x, q.y, q.z]);
-            out.extend(numbers(s.shape.material()?));
-            out.push(points.len() as f64);
-            out.extend(points.iter().flat_map(|p| [p.x, p.y, p.z]));
-        }
+        push_collision_model(&mut out, chassis.as_ref())?;
         for side in 0..2 {
             let m = model.contact_materials(side)?;
             let mut add = |kind: f64, list: &[_]| {
                 list.iter().enumerate().try_for_each(|(i, m)| {
                     let m: &crate::physics::contact_material::ContactMaterialData = m;
                     out.extend([side as f64, kind, i as f64]);
-                    out.extend(numbers(&m.create_material(method)?));
+                    out.extend(material_numbers(&m.create_material(method)?));
                     Some(())
                 })
             };
@@ -967,10 +1127,7 @@ pub(super) fn read_tracked(
                 true
             }
             "collision" => {
-                use ChassisCollision as C;
-                model.set_chassis_collision_type(
-                    [C::None, C::Primitives, C::Hulls, C::Mesh][pick(4)?],
-                );
+                model.set_chassis_collision_type(collision_type(pick(4)?)?);
                 true
             }
             "brake" => {

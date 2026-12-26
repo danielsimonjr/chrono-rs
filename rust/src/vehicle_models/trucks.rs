@@ -157,6 +157,23 @@ impl RollStabilizer {
         })
     }
 
+    /// The stabilizer that [Self::install] put into `world` with its left rocker as body `first` and the chassis
+    /// rotation `rotation`: its bodies and joints follow each other. None where they are not.
+    pub(super) fn find(world: &System, first: usize, rotation: Quat) -> Option<Self> {
+        let joint = world.joints.iter().position(|j| match j {
+            Joint::Anchored { a, b, .. } => *a == first || *b == first,
+            _ => false,
+        })?;
+        (first + 6 <= world.bodies().len() && joint + 10 <= world.joints.len()).then(|| Self {
+            rockers: [first, first + 1],
+            front_rods: [first + 2, first + 3],
+            rear_rods: [first + 4, first + 5],
+            pivots: [joint, joint + 1],
+            balls: std::array::from_fn(|i| joint + 2 + i),
+            pin: rotation.conjugate().rotate(Vec3::new(0., 0.05, 0.)),
+        })
+    }
+
     /// `Duro_Vehicle::AddVisualizationLink` for the parts of the stabilizer:
     /// the cylinders in body axes and their colors, in the C++ order: arm and
     /// hinge pin of the left and right rocker, then the front and rear rods,

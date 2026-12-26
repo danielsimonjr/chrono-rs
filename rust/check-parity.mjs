@@ -76,6 +76,16 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid Chrono data path concatenation");
             continue;
         }
+        if (name === "models-wrapper-shapes" || name === "models-wrapper-rigid") {
+            const own = name.endsWith("shapes") ? fields.slice(1) : fields;
+            const [wrapper, ...values] = own;
+            // The first size of a mesh (kind 2, shape 2) is the name of its file.
+            const text = fields[0] === "2" && fields[5] === "2" ? fields[13] : null;
+            assert.ok(/^[A-Z][A-Za-z0-9_]+$/.test(wrapper) || /^[a-z]+_[A-Za-z]+$/.test(wrapper), "Invalid wrapper name");
+            assert.ok(values.every(v => v === text ? /^[A-Za-z0-9_-]+$/.test(v) : v !== "" && Number.isFinite(Number(v))),
+                `Invalid value in ${name}: ${row}`);
+            continue;
+        }
         if (name === "core-members") {
             const [tag, item, initial, edited] = fields;
             const isTag = value => /^-?\d+$/.test(value) && Number(value) >= -2147483648 && Number(value) <= 2147483647;

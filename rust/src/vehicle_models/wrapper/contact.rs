@@ -1,0 +1,182 @@
+// Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
+//! The collision models that `Initialize` of a wrapper gives the chassis and the spindles.
+use super::{ChassisCollision, ModelError, TireKind, VehicleModel};
+use crate::{
+    collision::{
+        model::{CollisionModel, ModelDefaults},
+        shape::{CollisionShape, ShapeGeometry},
+    },
+    physics::contact_material::{ContactMaterialData, ContactMethod},
+    vehicle_core::collision_family,
+    vehicle_json::Object,
+    vehicle_models::contact,
+    wheel::{RigidTire, Side, WheelVisual},
+};
+
+/// The rim classes whose `Construct` adds a contact cylinder to the spindle.
+const RIMS_WITH_CONTACT: [&str; 3] = ["Generic_Wheel", "HMMWV_Wheel", "Cherokee_Wheel"];
+
+impl VehicleModel {
+    /// The Wavefront files that `Initialize` reads with these options, by their paths in `data/vehicle`: the hulls or
+    /// the mesh of the chassis and the contact meshes of the front and rear rigid tires.
+    pub fn contact_files(&self) -> Result<Vec<&'static str>, ModelError> {
+        let parts = self.parts()?;
+        let mut out = Vec::new();
+        if let Some((_, class)) = crate::vehicle_models::chassis_classes(parts.vehicle).next() {
+            let collision = self.options.chassis_collision;
+            let shapes = contact::chassis_contact(class, collision, self.compiled_quirks);
+            out.extend(shapes.ok_or(ModelError::Invalid)?.file);
+        }
+        if self.options.tire == TireKind::RigidMesh {
+            let rear = crate::vehicle_models::car_wrappers::rear_tire(parts.tire);
+            let meshes = [parts.tire, rear].map(contact::tire_contact_mesh);
+            out.extend(meshes.into_iter().flatten().map(|m| m.0));
+        }
+        out.dedup();
+        Ok(out)
+    }
+
+    /// The collision models of `SetChassisCollisionType` after `Initialize` in a system of `method`, in the reference
+    /// frame of their chassis: the front chassis, then the rear chassis of the LMTV, which the vehicle class
+    /// constructs without a collision type (LMTV_Vehicle.cpp:65). None for a chassis without contact shapes. `files`
+    /// returns the text of a Wavefront file by its path in `data/vehicle`; errors as in
+    /// [contact::chassis_collision_model].
+    ///
+    /// The [System](crate::physics::System) does not detect the contacts of these shapes: the caller gives them.
+    pub fn chassis_collision_models(
+        &self,
+        method: ContactMethod,
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Vec<Option<CollisionModel>>, ModelError> {
+        let vehicle = self.parts()?.vehicle;
+        let quirks = self.compiled_quirks;
+        let mut out = Vec::new();
+        for (path, class) in crate::vehicle_models::chassis_classes(vehicle) {
+            let collision = match path {
+                "Chassis|Input File" => self.options.chassis_collision,
+                _ => ChassisCollision::None,
+            };
+            let model = contact::chassis_collision_model(class, collision, method, files, quirks)?;
+            out.push(model);
+        }
+        Ok(out)
+    }
+
+    /// The collision models of the spindles after `Initialize` in a system of `method`, in body axes, left and right
+    /// of every axle from the front: the cylinders of the HMMWV and Cherokee rims and the shapes of rigid tires, the
+    /// inside wheel before the outside one. None for a spindle without contact shapes. `files` as in
+    /// [Self::chassis_collision_models].
+    ///
+    /// A spindle with a rigid tire has the tire family, one with a rim shape alone the wheel family, and a rim does
+    /// not collide with the wheel family. `ChWheel::Initialize` sets both on the collision model that the spindle has
+    /// before `Construct` adds the first shape (ChWheel.cpp:60-65), so the compiled rims have the family 0 and
+    /// collide with every family; [Self::set_compiled_quirks] gives that, and the place of the offset cylinders
+    /// ([RigidTire] and [WheelVisual::add_rim_collision]).
+    pub fn spindle_collision_models(
+        &self,
+        method: ContactMethod,
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Vec<[Option<CollisionModel>; 2]>, ModelError> {
+        let bad = ModelError::Invalid;
+        let parts = self.parts()?;
+        let text = crate::vehicle_models::json(parts.vehicle).ok_or(bad)?;
+        let object = Object::parse_vehicle(&text).ok_or(bad)?;
+        let rear = crate::vehicle_models::car_wrappers::rear_tire(parts.tire);
+        let tires = [
+            self.rigid_shape(parts.tire, method, files)?,
+            self.rigid_shape(rear, method, files)?,
+        ];
+        let mut out = Vec::new();
+        for (index, axle) in object.objects("Axles").ok_or(bad)?.iter().enumerate() {
+            let mut pair = [None, None];
+            let rims = super::visual::rims(axle).ok_or(bad)?;
+            for &(class, side, offset) in &rims {
+                if !RIMS_WITH_CONTACT.contains(&class) {
+                    continue;
+                }
+                let model = pair[usize::from(side == Side::Right)]
+                    .get_or_insert_with(|| ModelDefaults::for_system(method).model());
+                let text = self.class_json(class).ok_or(bad)?;
+                let rim = WheelVisual::from_json(&text).ok_or(bad)?;
+                let material = ContactMaterialData::default().create_material(method);
+                let quirks = self.compiled_quirks;
+                let wheel = i32::from(collision_family::WHEEL);
+                if !rim.add_rim_collision(model, material, side, offset, quirks)
+                    || !quirks
+                        && !(model.set_family(wheel) && model.disallow_collisions_with(wheel))
+                {
+                    return Err(bad);
+                }
+            }
+            let Some((shape, tire)) = &tires[index.min(1)] else {
+                out.push(pair);
+                continue;
+            };
+            for &(_, side, offset) in &rims {
+                let model = pair[usize::from(side == Side::Right)]
+                    .get_or_insert_with(|| ModelDefaults::for_system(method).model());
+                let offset = if side == Side::Left { offset } else { -offset };
+                let mesh = matches!(shape.geometry(), ShapeGeometry::TriangleMesh { .. });
+                let frame = tire.contact_frame(mesh, offset);
+                if !model.add_shape(shape.clone(), frame)
+                    || !model.set_family(i32::from(collision_family::TIRE))
+                {
+                    return Err(bad);
+                }
+            }
+            out.push(pair);
+        }
+        Ok(out)
+    }
+
+    /// The contact shape of a rigid tire class with its material; None for another tire template.
+    fn rigid_shape(
+        &self,
+        class: &str,
+        method: ContactMethod,
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<(CollisionShape, RigidTire)>, ModelError> {
+        let bad = ModelError::Invalid;
+        let text = self.fitted_tire(class, files)?;
+        if super::template(&text)? != "RigidTire" {
+            return Ok(None);
+        }
+        let mut surface = None;
+        let read = |file: &str| {
+            let text = files(file)?;
+            surface = RigidTire::contact_surface(&text);
+            Some(text)
+        };
+        let (mut tire, _) = RigidTire::from_json(&text, read).ok_or(bad)?;
+        tire.compiled_quirks = self.compiled_quirks;
+        let material = tire.contact_material_data().create_material(method);
+        let material = Some(material.ok_or(bad)?);
+        let shape = match surface {
+            Some(surface) => {
+                let geometry = ShapeGeometry::TriangleMesh {
+                    mesh: Some(surface),
+                    is_static: false,
+                    is_convex: false,
+                    radius: tire.sweep_radius,
+                };
+                CollisionShape::new(geometry, material)
+            }
+            None => CollisionShape::cylinder(material, tire.radius, tire.width),
+        };
+        Ok(Some((shape.ok_or(bad)?, tire)))
+    }
+}
+
+/// The description of a rigid tire class for `kind`, with the mesh that the class names for `RIGID_MESH`.
+pub(super) fn with_contact_mesh(class: &str, kind: TireKind, text: String) -> Option<String> {
+    let mesh = (kind == TireKind::RigidMesh)
+        .then(|| contact::tire_contact_mesh(class))
+        .flatten();
+    let Some((file, radius)) = mesh else {
+        return Some(text);
+    };
+    let body = text.strip_suffix('}')?;
+    Some(format!(
+        "{body},\"Contact Mesh\":{{\"Mesh Filename\":\"{file}\",\"Sweep Sphere Radius\":{radius:?}}}}}"
+    ))
+}

@@ -109,6 +109,7 @@
 
 pub mod car_vehicles;
 pub mod car_wrappers;
+pub mod contact;
 pub mod man;
 pub mod tracked;
 pub mod tracked_model;
@@ -153,7 +154,7 @@ const TABLES: [&str; 37] = [
     include_str!("vehicle_models/citybus.tsv"),
     include_str!("vehicle_models/man.tsv"),
     include_str!("vehicle_models/man-vehicles.tsv"),
-    include_str!("vehicle_models/man-visual.tsv"),
+    include_str!("vehicle_models/wrapper-visual.tsv"),
     include_str!("vehicle_models/cars3-visual.tsv"),
     include_str!("vehicle_models/cars3-vehicles.tsv"),
     include_str!("vehicle_models/trucks-visual.tsv"),
@@ -434,6 +435,16 @@ fn render_adding(
         rows.splice(at..at, keys);
     }
     object(&rows, 0)
+}
+
+/// The chassis classes of a vehicle class, the front one first, with the keys that name them.
+fn chassis_classes(vehicle: &str) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    let chassis = |path: &str| {
+        path == "Chassis|Input File"
+            || (path.starts_with("Rear Chassis[") && path.ends_with("]|Input File"))
+    };
+    let rows = rows().filter(move |r| r.class == vehicle && r.kind == b's' && chassis(r.path));
+    rows.map(|r| (r.path, r.value))
 }
 
 /// The part catalog of a description: the description of each class that
