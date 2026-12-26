@@ -89,30 +89,60 @@ for (const [model, name] of MODELS.entries()) {
 }
 assert.deepEqual(count, [471, 108]);
 
-// Rigid tires (models-man-rigid.csv, rigid_tires_match_the_compiled_wrappers of the Rust test): the mass and the contact
-// cylinder of every spindle, then a smoke test of the MAN_5t standing on a box.
+// Rigid tires (models-man-rigid.csv, rigid_tires_match_the_compiled_wrappers of the Rust test): the mass of the
+// vehicle and the mass, inertia, friction and contact cylinder of every spindle, then a smoke test of the MAN_5t standing
+// on a box.
 {
+    // The reader of the body material: every coefficient by name, null without an override.
+    {
+        const { world } = await createShaftCoupledSystem(module, [0, 0, 0]), body = world.addBody({});
+        const none = { friction: null, restitution: null, stiffness: null, damping: null };
+        assert.deepEqual(world.material(body), none);
+        const set = { friction: 0.3, restitution: 0.2, stiffness: 5e4, damping: 7 };
+        world.setMaterial(body, set);
+        assert.deepEqual(world.material(body), set);
+        world.setMaterial(body, { restitution: 0.4 });
+        assert.deepEqual(world.material(body), { ...none, restitution: 0.4 });
+        for (const bad of [body + 1, -1, 0.5, undefined]) assert.throws(() => world.material(bad), RangeError);
+    }
     const RIGID = 4e-15;
     const wheels = (await readFile(new URL("models-man-rigid.csv", import.meta.url), "utf8")).trim().split("\n")
         .map(l => l.split(",").map(Number));
     assert.equal(wheels.length, 18);
+    // R I R' of a matrix in the axes of the contact cylinder, which the quaternion turns into the spindle axes.
+    const tensor = (m, [w, x, y, z]) => {
+        const r = [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
+        const at = (i, j) => r[i].reduce((s, a, k) => s + r[j].reduce((t, b, l) => t + a * m[k][l] * b, 0), 0);
+        return [0, 1, 2].map(i => [0, 1, 2].map(j => at(i, j)));
+    };
     const close = (a, b, label) => assert.ok(Math.abs(a - b) <= RIGID * Math.max(1, Math.abs(b)), `${label}: ${a}, ${b}`);
     for (const [model, name] of MODELS.entries()) {
         const { world, ...system } = await createShaftCoupledSystem(module, [0, 0, -9.81]);
         const car = system.addVehicleModel(name, { tire: "rigid" });
         const own = wheels.filter(r => r[0] === model);
         assert.equal(car.wheels.length, own.length);
+        const masses = Array.from({ length: rows(0, model).length }, (_, id) => world.contactable(id).contactableMass());
+        close(masses.reduce((a, b) => a + b), own[0][3], "vehicle mass");
         for (const r of own) {
             assert.equal(world.tireTemplate(car.wheels[2 * r[1] + r[2]]), "RigidTire");
             const body = world.wheelSpindle(car.wheels[2 * r[1] + r[2]]);
             const view = world.contactable(body), contact = view.collisionModel();
             const frame = world.referenceToCom(body);
             close(view.contactableMass(), r[4], "spindle mass");
-            assert.equal(contact.family, r[22]);
+            const inertia = tensor(world.inertiaTensors(body).inertia, frame.orientation);
+            [[0, 0], [1, 1], [2, 2], [0, 1], [0, 2], [1, 2]].forEach(([i, j], k) =>
+                close(inertia[i][j], r[5 + k], "spindle inertia"));
+            // One contact shape, with the friction of the tire.
+            assert.deepEqual([contact.numShapes, contact.family], [r[11], r[22]]);
+            assert.equal(world.material(body).friction, r[21]);
             assert.deepEqual([contact.shape.radius, contact.shape.height], [r[12], r[13]]);
             r.slice(14, 17).forEach((x, i) => close(frame.position[i], x, "cylinder position"));
             const own = axis(frame.orientation), z = axis(r.slice(17, 21));
-            close(Math.abs(own[0] * z[0] + own[1] * z[1] + own[2] * z[2]), 1, "cylinder axis");
+            // Either direction of the axis; the dot product alone misses a small tilt.
+            const sign = Math.sign(own.reduce((sum, x, i) => sum + x * z[i], 0));
+            own.forEach((x, i) => close(sign * x, z[i], "cylinder axis"));
         }
         assert.throws(() => system.addVehicleModel(name, { tire: "rigidMesh" }), RangeError);
     }

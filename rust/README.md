@@ -1005,6 +1005,7 @@ console.log(world.surfaceSettings(block), world.contacts());
 ```
 
 - `setMaterial(id, options)` replaces all overrides on a body. Omit the options to clear them. Each omitted coefficient uses the current world setting. The pair takes the lower friction coefficient and, for impulse and Hertz contacts, the lower restitution. To enable bounce, both surfaces need a positive restitution, either explicitly or through the default.
+- `material(id)` returns the four overrides of a body. A coefficient that follows the world setting is `null`.
 - For linear penalty contacts, `stiffness` in N/m and `damping` in N·s/m combine by arithmetic mean. Defaults are 10,000 and 10 respectively. Use `setFriction` for the penalty friction default. All coefficients must be finite and nonnegative. Restitution cannot exceed one.
 - `setCollisionFilter(id, family = 0, mask = 65535)` assigns one family from 0 to 15 and a 16-bit mask. A pair is eligible only if each mask includes the bit for the other family. A zero mask disables rigid collisions while leaving the shape visible to lidar. Filters do not disable joints or loads.
 - `surfaceSettings(id)` returns the family, mask and explicit material overrides. Checkpoints only add records for bodies that differ from defaults. Files with overrides require a reader with support for this feature.

@@ -4830,6 +4830,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             check(wasm.body_material(id(body), fields, ...values));
         },
+        // The coefficients of setMaterial, null for one that follows the global setting.
+        material(body) {
+            const values = geometryResult(wasm, wasm.body_material_state(id(body)));
+            check(values.length === coefficients.length);
+            return Object.fromEntries(coefficients.map((key, i) => [key, Number.isNaN(values[i]) ? null : values[i]]));
+        },
         // Material-based SMC uses Young's modulus (Pa) and Poisson's ratio alongside
         // the friction and restitution coefficients set by setMaterial.
         setHertzMaterial(body, material) {
