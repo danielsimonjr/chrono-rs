@@ -113,6 +113,15 @@ for (let k = 0; k < CASES.length; k++) {
     assert.equal(rig.state().time, last);
     memory = Math.max(memory, rig.memoryBytes());
 }
+// The longest accepted call, 4096 substeps of 1 ms, and one above it.
+{
+    const rig = await open(7);
+    assert.throws(() => rig.advance(4.0965));
+    assert.equal(rig.state().time, 0);
+    rig.advance(4.096);
+    assert.ok(Math.abs(rig.state().time - 4.096) < 1e-9);
+    memory = Math.max(memory, rig.memoryBytes());
+}
 assert.ok(count > 300);
 assert.ok(memory < 96 * 2 ** 20, `${memory} bytes`);
 

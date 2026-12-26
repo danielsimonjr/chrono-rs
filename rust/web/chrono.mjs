@@ -38791,7 +38791,7 @@ export async function createWheelRigModel(source, files, options = {}) {
     check(wasm.wheel_rig_model_new());
     const data = n => Array.from(geometryResult(wasm, n));
     return {
-        // Advance(step) in s: { dropDone, outputEnabled }.
+        // Advance(step) in s, at most 4096 substeps of the rig: { dropDone, outputEnabled }.
         advance(step) {
             check(Number.isFinite(step) && step > 0);
             const e = wasm.wheel_rig_model_advance(step);

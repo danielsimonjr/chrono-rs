@@ -439,7 +439,7 @@ fn invalid_input_is_refused() {
     .is_none());
 
     let mut m = build(7, &|_, _, _| ()).unwrap();
-    for step in [0., -1e-3, f64::NAN, f64::INFINITY, 1e9, 65.5365] {
+    for step in [0., -1e-3, f64::NAN, f64::INFINITY, 1e9, 4.0965] {
         assert!(m.advance(step).is_none());
         assert_eq!(m.system().time(), 0.);
     }

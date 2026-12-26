@@ -411,7 +411,9 @@ impl CarrierRig {
 
 mod model;
 mod search;
-pub use model::{SteeringActuator, WheelAssembly, WheelRigModel, WheelRigSoil, WheelRigTire};
+pub use model::{
+    SteeringActuator, WheelAssembly, WheelRigModel, WheelRigSoil, WheelRigTire, MAX_SUBSTEPS,
+};
 pub use search::{loaded_travel, steering_map, LoadedTravel, SteeringMap};
 
 /// `ChWheelTestRig::Mode`.
