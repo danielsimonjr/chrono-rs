@@ -50,7 +50,7 @@ impl FaceMeshes {
     }
 
     /// `FillTriangleMeshFromCascadeFace`: the mesh of one face, counted from 0 in the order of the file. The C++ places
-    /// the vertices by the location of the face, but not the normals (ChCascadeMeshTools.cpp:62): `compiled_quirks` gives
+    /// the vertices by the location of the face, but not the normals (ChCascadeMeshTools.cpp:56): `compiled_quirks` gives
     /// those normals, in the axes of the solid. None for a face that does not exist.
     pub fn face(&self, face: usize, compiled_quirks: bool) -> Option<FaceMesh> {
         let (range, rotation) = self.parts.get(face)?;

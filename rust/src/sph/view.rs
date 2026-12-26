@@ -421,7 +421,7 @@ impl SphView {
     /// `SetColorFluidMarkers`, `SetColorBoundaryMarkers`,
     /// `SetColorRigidBodyMarkers` and `SetColorFeaMeshMarkers`. The C++ stores
     /// the color of the fluid and then draws the default one
-    /// (`ChSphVisualizationVSG.cpp:258`).
+    /// (`ChSphVisualizationVSG.cpp:269`).
     pub fn set_marker_color(&mut self, kind: CloudTag, color: Color) {
         self.colors[kind as usize] = color;
     }

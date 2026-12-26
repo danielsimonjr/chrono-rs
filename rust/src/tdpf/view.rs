@@ -174,7 +174,7 @@ impl WaveView {
     }
 
     /// The constructor as compiled: the surface starts hidden and follows the
-    /// waves 20 times per second (`ChTdpfVisualizationVSG.cpp:158`), and from
+    /// waves 20 times per second (`ChTdpfVisualizationVSG.cpp:141`), and from
     /// its first update on its opacity is 0.4 (`:441`).
     pub fn set_compiled_quirks(&mut self) {
         self.compiled_quirks = true;
