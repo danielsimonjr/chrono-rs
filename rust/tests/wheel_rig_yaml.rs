@@ -333,3 +333,53 @@ fn factories_and_recorded_frames_have_limits() {
     p.parser_mut().set_output_dir("a$b", |_| true).unwrap();
     assert!(p.generate_plots().is_err());
 }
+
+/// Each soil parameter of the file changes the force on a wheel that slips on SCM soil.
+#[test]
+fn soil_parameters_reach_the_terrain() {
+    use chrono_rs::mbs_yaml::utils::FunctionSpec;
+    use chrono_rs::mbs_yaml::vehicle::{RigFunction, ScmTerrain};
+    let force = |edit: &dyn Fn(&mut ScmTerrain)| {
+        let mut p = parser(2);
+        edit(&mut p.description.scm);
+        // A constant slip of the file starts at 1 s: give the speeds instead.
+        let speed = |v: f64| {
+            Some(RigFunction {
+                function: FunctionSpec::Constant(v),
+                scaled: false,
+            })
+        };
+        let test = &mut p.description.test;
+        (test.long_slip, test.long_speed, test.ang_speed) = (None, speed(1.5), speed(5.));
+        p.create_rig(&data).unwrap();
+        // The wheel drops for some 20 steps; then it slips.
+        for _ in 0..50 {
+            let step = p.rig_step();
+            p.rig_mut().unwrap().advance(step).unwrap();
+        }
+        let m = p.rig().unwrap();
+        let all = m
+            .rig()
+            .output_channels(&m.hub().unwrap(), &m.outputs().unwrap());
+        let at = |name: &str| all.iter().find(|c| c.0 == name).unwrap().2;
+        ["wheel_force_x", "wheel_force_z", "drive_torque"].map(at)
+    };
+    let base = force(&|_| {});
+    println!("{base:?}");
+    let edits: [(&str, fn(&mut ScmTerrain)); 6] = [
+        ("Bekker_Kphi", |s| s.bekker_kphi *= 1.2),
+        ("Bekker_Kc", |s| s.bekker_kc += 1e5),
+        ("Bekker_n", |s| s.bekker_n *= 1.1),
+        ("Mohr_cohesion", |s| s.mohr_cohesion *= 1.2),
+        ("Mohr_friction", |s| s.mohr_friction *= 0.8),
+        ("Janosi_shear", |s| s.janosi_shear *= 1.2),
+    ];
+    for (name, edit) in edits {
+        let changed = force(&edit);
+        let d = (0..3)
+            .map(|i| (changed[i] - base[i]).abs())
+            .fold(0., f64::max);
+        println!("{name}: {d:e}");
+        assert!(d > 1e-3, "{name}: {d:e}");
+    }
+}

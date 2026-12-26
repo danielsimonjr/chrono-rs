@@ -494,6 +494,152 @@ fn parsers_make_the_recorded_calls() {
     assert!(compare(label, &port[1..], &cpp).is_err());
 }
 
+/// The SPH parameters and the soil that a configuration of the fluid step holds, under the names of the recorded calls.
+fn configured(c: &chrono_rs::sph::run::Config, d: &SphDescription) -> Args {
+    use chrono_rs::mbs_yaml::sph::IntegrationScheme;
+    use chrono_rs::sph::run::Integrator;
+    let mut p = d.sph;
+    p.integration_scheme = match c.integrator {
+        Integrator::Euler => IntegrationScheme::Euler,
+        Integrator::Rk2 => IntegrationScheme::Rk2,
+        Integrator::Symplectic => IntegrationScheme::Symplectic,
+        Integrator::Implicit(i) => {
+            p.shifting_beta_implicit = i.shifting_beta;
+            p.shifting_xsph_eps = i.xsph_eps;
+            p.use_density_based_projection = i.density_projection;
+            IntegrationScheme::ImplicitSph
+        }
+    };
+    p.eos_type = c.eos;
+    p.viscosity_method = c.viscosity;
+    p.boundary_method = c.boundary_method;
+    p.kernel_type = c.kernel;
+    p.shifting_method = c.shifting.map(|s| s.0);
+    if let Some((_, [eps, push, pull, a, afsm, afst])) = c.shifting {
+        p.shifting_xsph_eps = eps;
+        (p.shifting_ppst_push, p.shifting_ppst_pull) = (push, pull);
+        p.shifting_diffusion_a = a;
+        (p.shifting_diffusion_afsm, p.shifting_diffusion_afst) = (afsm, afst);
+    }
+    p.initial_spacing = c.d0;
+    p.d0_multiplier = c.h / c.d0;
+    p.min_distance_coefficient = c.eps_min_dis;
+    p.density_reinit_steps = c.density_reinit_steps as i32;
+    p.use_consistent_gradient_discretization = c.consistent_gradient;
+    p.use_consistent_laplacian_discretization = c.consistent_laplacian;
+    p.artificial_viscosity = c.artificial_viscosity;
+    p.use_delta_sph = c.use_delta_sph;
+    p.delta_sph_coefficient = c.density_delta;
+    p.free_surface_threshold = c.free_surface_threshold;
+    p.num_proximity_search_steps = c.proximity_search_steps as i32;
+    p.use_variable_time_step = c.variable_time_step;
+    let mut all = args(|o| {
+        if c.problem.name() == "CFD" {
+            // ChFsiFluidSystemSPH::SetSPHParameters: the speed of sound is ten times the largest velocity.
+            p.max_velocity = c.sound_speed / 10.;
+            o.num("fluid.density", c.rho0);
+            o.num("fluid.viscosity", c.mu0);
+            return;
+        }
+        let g = &c.granular;
+        o.num("soil.density", c.rho0);
+        o.num("soil.Young_modulus", g.young_modulus);
+        o.num("soil.Poisson_ratio", g.poisson_ratio);
+        o.num("soil.mu_I0", g.mu_i0);
+        o.num("soil.mu_fric_s", g.mu_fric_s);
+        o.num("soil.mu_fric_2", g.mu_fric_2);
+        o.num("soil.average_diam", g.average_diameter);
+        o.num("soil.cohesion_coeff", g.cohesion);
+        o.num("soil.mcc_M", g.mcc_m);
+        o.num("soil.mcc_kappa", g.mcc_kappa);
+        o.num("soil.mcc_lambda", g.mcc_lambda);
+        o.num("soil.mcc_v_lambda", g.mcc_v_lambda);
+    });
+    all.extend(args(|o| p.rows("sph", o)));
+    all
+}
+
+/// The configuration of the fluid step and the options of the hydrodynamic model hold the arguments of the recorded calls:
+/// the calls above come from the description, this is the way from there to the system.
+#[test]
+fn the_systems_take_the_recorded_settings() {
+    use chrono_rs::mbs_yaml::sph::IntegrationScheme;
+    use chrono_rs::sph::crm::Viscosity;
+    use chrono_rs::sph::run::Config;
+    use chrono_rs::tdpf::hydro::HydroOptions;
+    let (mut fluids, mut tdpf) = (0, 0);
+    // The values that each setting has in the files, to see that a setting with one value alone cannot hide.
+    let mut seen: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+    for label in labels() {
+        let cpp = record(&reference(label));
+        if cpp.is_empty() {
+            continue;
+        }
+        let model = match file(label).unwrap().contains("type: FSI") {
+            true => wrapper(label, COMPILED)
+                .unwrap()
+                .description()
+                .fluid_model
+                .clone(),
+            false => fluid(label, COMPILED).unwrap().model().clone(),
+        };
+        let recorded: Args = cpp.iter().flat_map(|c| c.1.clone()).collect();
+        match model {
+            FluidModel::Sph(d) => {
+                let Ok((_, props)) = Problem::from_description(&d) else {
+                    continue;
+                };
+                // The step refuses a Verlet scheme, and the bilateral viscosity in a fluid as the compiled one does: the
+                // other settings of such a file are seen with those of the other files.
+                let mut taken = d.clone();
+                let mut replaced = Vec::new();
+                if d.sph.integration_scheme == IntegrationScheme::Verlet {
+                    assert!(Config::from_description(&taken, &props).is_err());
+                    taken.sph.integration_scheme = IntegrationScheme::Rk2;
+                    replaced.push("sph.integration_scheme");
+                }
+                if d.physics_problem.name() == "CFD"
+                    && d.sph.viscosity_method == Viscosity::ArtificialBilateral
+                {
+                    assert!(Config::from_description(&taken, &props).is_err());
+                    taken.sph.viscosity_method = Viscosity::ArtificialUnilateral;
+                    replaced.push("sph.viscosity_method");
+                }
+                let config = Config::from_description(&taken, &props).expect(label);
+                for (key, value) in configured(&config, &d) {
+                    if replaced.contains(&key.as_str()) {
+                        continue;
+                    }
+                    let expected = &recorded[&key];
+                    let e = error(&value, expected);
+                    assert!(e < 1e-15, "{label} {key} = {value}, expected {expected}");
+                    seen.entry(key).or_default().insert(value);
+                }
+                fluids += 1;
+            }
+            FluidModel::Tdpf(d) => {
+                let o = HydroOptions::from_description(&d);
+                let mut taken = d.clone();
+                taken.sea_state = o.sea_state;
+                taken.radiation = o.radiation;
+                taken.excitation_method = o.excitation_method;
+                taken.excitation_interpolation = o.excitation_interpolation;
+                taken.ramp_duration = o.ramp_duration;
+                taken.excitation_truncation_time = o.excitation_truncation_time;
+                taken.gravity = o.gravity;
+                let calls = tdpf_calls(&taken);
+                compare(label, &calls, &cpp[..calls.len()]).unwrap();
+                tdpf += 1;
+            }
+        }
+    }
+    println!("{fluids} fluid steps, {tdpf} hydrodynamic models");
+    assert!(fluids > 0 && tdpf > 0);
+    for (key, values) in seen {
+        assert!(values.len() > 1, "{key} is {values:?} in every file");
+    }
+}
+
 #[test]
 fn types_of_fluid_files() {
     for label in labels() {

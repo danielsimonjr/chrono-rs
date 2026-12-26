@@ -618,6 +618,71 @@ fn removal_leaves_the_other_instances_alone() {
     assert!(worst[1] > 1e-3, "{worst:?}");
 }
 
+/// The Find functions with several instances, motors and meshes: each name gives its own element of its own instance.
+#[test]
+fn names_find_their_own_motor_and_mesh() {
+    let m = load(MACHINE, 3, false);
+    for (item, name) in ["spin", "slide"].into_iter().enumerate() {
+        let all = [0, 1, 2].map(|i| m.find_motor(name, Some(i)).unwrap());
+        assert_eq!(m.find_motors(name), all);
+        assert_eq!(m.find_motor(name, None).unwrap(), all[2]);
+        for (i, place) in all.into_iter().enumerate() {
+            assert_eq!(place, 2 * i + item);
+            assert_eq!(m.motors[place].name, format!("{}{name}", PREFIXES[i]));
+        }
+    }
+    let (head, beam) = CABLES.split_once("    - name: cable\n").unwrap();
+    let beam = beam.split_once("    constraints:").unwrap().0;
+    let two = CABLES.replace(
+        "    constraints:",
+        &format!("    - name: other\n{beam}    constraints:"),
+    );
+    assert!(two.starts_with(head));
+    let m = load(&two, 2, false);
+    let out = m.output_components().unwrap();
+    for (item, name) in ["cable", "other"].into_iter().enumerate() {
+        let all = [0, 1].map(|i| m.find_mesh(name, Some(i)).unwrap());
+        assert_eq!(m.find_meshes(name), all);
+        for (i, id) in all.into_iter().enumerate() {
+            assert_eq!(id, 2 * i + item);
+            assert_eq!(out.mesh_nodes[id].mesh, format!("{}{name}", PREFIXES[i]));
+            assert_eq!(m.find_node_xyz(name, 4, Some(i)).unwrap(), (id, 4));
+        }
+    }
+}
+
+/// A load with a function that only its table gives keeps that function when an earlier instance leaves.
+#[test]
+fn tables_of_loads_stay_with_their_instance() {
+    let (head, tail) = MACHINE.split_once("      load: [1, 2, 3]\n").unwrap();
+    let table = "      modulation_function:\n        type: DATA\n        \
+                 data: [[0, 0], [0.01, 30], [1, 40]]\n";
+    let model = format!("{head}      load: [1, 2, 3]\n{table}{tail}");
+    let mut alone = load(&model, 0, false);
+    alone.populate(frame(1), "b_").unwrap();
+    let mut other = load(&model, 2, false);
+    other.depopulate(0).unwrap();
+    let mut still = load(MACHINE, 0, false);
+    still.populate(frame(1), "b_").unwrap();
+    for _ in 0..20 {
+        for m in [&mut alone, &mut other, &mut still] {
+            m.step().unwrap();
+        }
+    }
+    assert_eq!(gap(&alone, 0, &other, 8, 8), 0.);
+    let change = gap(&alone, 0, &still, 0, 8);
+    assert!(change > 1e-2, "the table acts: {change:e}");
+}
+
+/// `compiled_quirks` reaches the bushings, whose results differ by less than the tolerances of the replays.
+#[test]
+fn quirks_reach_the_bushings() {
+    for quirks in [true, false] {
+        let m = load(MACHINE, 1, quirks);
+        assert_eq!(m.system().bushing(0).unwrap().compiled_quirks, quirks);
+    }
+}
+
 /// By default each controller drives the motor or load of its own instance, and an applied actuation is the setpoint.
 #[test]
 fn controllers_drive_their_instance_by_default() {
