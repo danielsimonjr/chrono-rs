@@ -247,6 +247,10 @@ pub extern "C" fn image_sample(
             &BYTES,
             BYTES.with_borrow(|v| image::downsample_rgba(v, w, h, factor)),
         ),
+        0 if channels == 1 => replace(
+            &BYTES,
+            BYTES.with_borrow(|v| image::downsample_gray(v, w, h, factor)),
+        ),
         1 if channels == 4 => replace(
             &BYTES,
             BYTES.with_borrow(|v| image::gaussian_rgba(v, w, h, factor)),

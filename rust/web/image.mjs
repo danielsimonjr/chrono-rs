@@ -207,6 +207,7 @@ export async function createImageFilters(source) {
             return run(values, Float32Array, Float32Array, wasm.image_normalize, add, mult);
         },
         downsampleRgba: (rgba, w, h, factor) => sample(rgba, 0, w, h, 4, factor),
+        downsampleGray: (gray, w, h, factor) => sample(gray, 0, w, h, 1, factor),
         // cuda_image_alias_rgba16: the truncated mean of 16-bit pixels. compiledQuirks gives the sum of the kernel, which has
         // 32 bits and wraps around for a bright square above the factor 256.
         downsample16(pixels, w, h, channels, factor, { compiledQuirks = false } = {}) {

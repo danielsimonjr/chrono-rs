@@ -3,8 +3,9 @@
 //! on the host.
 use chrono_rs::{
     image::{
-        downsample_f32, downsample_rgba, downsample_u16, gaussian_rgba, gaussian_rgba_in_place,
-        normalize, rgb_f32, rgba8, rgba_tensor, tensor_rgba, CameraNoise, ExposureCorrect, Layout,
+        downsample_f32, downsample_gray, downsample_rgba, downsample_u16, gaussian_rgba,
+        gaussian_rgba_in_place, normalize, rgb_f32, rgba8, rgba_tensor, tensor_rgba, CameraNoise,
+        ExposureCorrect, Layout,
     },
     lidar::{Noise, ReturnMode, MAX_RAYS},
     sensor::{
@@ -104,8 +105,8 @@ impl Row {
 
 #[test]
 fn filters_match_the_kernels() {
-    let mut counts = [0; 24];
-    let mut worst = [0f64; 24];
+    let mut counts = [0; 25];
+    let mut worst = [0f64; 25];
     for r in rows() {
         let [w, h] = r.size;
         let [a, b, c, d, _] = r.p;
@@ -163,6 +164,7 @@ fn filters_match_the_kernels() {
                 blur_keeps_the_mean(&r);
             }
             19 => r.same(downsample_rgba(&r.bytes(), w, h, radius)),
+            24 => r.same(downsample_gray(&r.bytes(), w, h, radius)),
             20 => r.same(downsample_f32(&r.input, w, h, b as usize, radius)),
             21 => {
                 let values: Vec<u16> = r.input.iter().map(|&v| v as u16).collect();
@@ -201,7 +203,7 @@ fn filters_match_the_kernels() {
     println!("largest relative error of each filter {worst:?}");
     assert_eq!(
         counts,
-        [4, 9, 13, 13, 13, 13, 9, 3, 9, 27, 12, 12, 3, 3, 3, 3, 3, 3, 12, 6, 18, 18, 3, 4]
+        [4, 9, 13, 13, 13, 13, 9, 3, 9, 27, 12, 12, 3, 3, 3, 3, 3, 3, 12, 6, 18, 18, 3, 4, 6]
     );
 }
 
