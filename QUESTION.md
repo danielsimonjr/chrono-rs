@@ -1,4 +1,4 @@
-OPEN: May the lane parsers-yaml split TrackedDrive::install_along and TrackedModel::initialize_in (rust/src/vehicle_models/tracked_sync.rs, tracked_model.rs) so that a tracked vehicle can be built from JSON files?
+ANSWERED: May the lane parsers-yaml split TrackedDrive::install_along and TrackedModel::initialize_in (rust/src/vehicle_models/tracked_sync.rs, tracked_model.rs) so that a tracked vehicle can be built from JSON files?
 
 Facts
 - ChParserVehicleYAML::CreateVehicle builds `vehicle::TrackedVehicle(&sys, vehicle_json)` for a tracked vehicle, for example data/yaml/vehicle/model_marder.yaml (single pin shoes, kinematic joints, shaft brakes, simple driveline).
