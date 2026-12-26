@@ -1,34 +1,34 @@
 name	line	rust	js	evidence
-ChLinkRSDA()	33	rust/src/beam/euler/hinge/spring.rs HingeSpring::default	frame.setHingeSpring(i, {})	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Free hinge coefficients are zero. The beam implementation always tracks winding.
-ChLinkRSDA(other)	34	missing	missing	missing — No polymorphic beam link copy. The coefficient and sample records are values.
-Clone()	38	missing	missing	missing — No polymorphic beam link copy. The coefficient and sample records are values.
-SetSpringCoefficient(value)	42	rust/src/beam/euler/hinge/spring.rs Motion::set_hinge_spring, HingeSpring::stiffness	frame.setHingeSpring(i, {stiffness})	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Whole coefficient set replaced without resetting winding. Unspecified coefficients default to zero.
-SetDampingCoefficient(value)	46	rust/src/beam/euler/hinge/spring.rs Motion::set_hinge_spring, HingeSpring::damping	frame.setHingeSpring(i, {damping})	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Whole coefficient set replaced without resetting winding. Unspecified coefficients default to zero.
-SetActuatorTorque(value)	50	rust/src/beam/euler/hinge/spring.rs Motion::set_hinge_spring, HingeSpring::actuator_torque	frame.setHingeSpring(i, {actuatorTorque})	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Whole coefficient set replaced without resetting winding. Unspecified coefficients default to zero.
-IsStiff(bool)	57	rust/src/beam/euler/hinge/spring.rs Motion::set_hinge_spring_stiff, Motion::hinge_spring_stiff	frame.setHingeSpringStiff(i, bool), frame.hingeSpringStiff(i)	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Opt in to the implicit rotational tangent for Euler beam hinges. Includes tests for prescribed spin and offset hinges.
-SetRestAngle(value)	61	rust/src/beam/euler/hinge/spring.rs Motion::set_hinge_spring, HingeSpring::rest_angle	frame.setHingeSpring(i, {restAngle})	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Whole coefficient set replaced without resetting winding. Unspecified coefficients default to zero.
-SetNumInitRevolutions(int)	65	missing	missing	missing — Beam hinges start at zero and track subsequent turns.
-GetSpringCoefficient()	69	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpring::stiffness	frame.hingeSpring(i).law.stiffness	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Returned as part of a spring sample.
-GetDampingCoefficient()	73	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpring::damping	frame.hingeSpring(i).law.damping	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Returned as part of a spring sample.
-GetActuatorTorque()	77	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpring::actuator_torque	frame.hingeSpring(i).law.actuatorTorque	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Returned as part of a spring sample.
-evaluate(...)	86	missing	missing	missing — No beam spring callback interface.
-exportJSON(...)	95	missing	missing	missing — No beam spring callback interface.
-RegisterTorqueFunctor(functor)	102	missing	missing	missing — No beam spring callback interface.
-GetTorqueFunctor()	105	missing	missing	missing — No beam spring callback interface.
-GetRestAngle()	108	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpring::rest_angle	frame.hingeSpring(i).law.restAngle	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Returned as part of a spring sample.
-GetAngle()	111	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpringState::angle	frame.hingeSpring(i).angle	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — B with respect to A. Dynamic offset beam pivot and direct rigid-body RSDA winding trace.
-GetDeformation()	114	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpringState::deformation	frame.hingeSpring(i).deformation	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — B with respect to A. Dynamic offset beam pivot and direct rigid-body RSDA winding trace.
-GetVelocity()	117	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpringState::speed	frame.hingeSpring(i).speed	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — B with respect to A. Dynamic offset beam pivot and direct rigid-body RSDA winding trace.
-GetTorque()	120	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring, HingeSpringState::torque	frame.hingeSpring(i).torque	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — B with respect to A. Dynamic offset beam pivot and direct rigid-body RSDA winding trace.
-GetFrame1Rel()	123	missing	missing	missing — No separate beam RSDA frame getter. World axis is part of the spring sample.
-GetFrame2Rel()	126	missing	missing	missing — No separate beam RSDA frame getter. World axis is part of the spring sample.
-GetVisualModelFrame(nclone)	130	missing	missing	missing — No separate beam RSDA frame getter. World axis is part of the spring sample.
-Initialize(body1,body2,frame)	135	rust/src/beam/euler/hinge/spring.rs Motion::set_hinge_spring	frame.setHingeSpring(i, law)	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Existing beam joint defines both markers. C++ dynamic fixture uses ChBody mirrors forwarding the nodal solver variables. Additional direct rigid-body C++ angle and torque replay.
-Initialize(body1,body2,local,frame1,frame2)	145	missing	missing	missing — No independent spring axes or initial relative alignment on the beam joint.
-ArchiveOut(archive)	153	missing	missing	missing — No persistence for beam spring state.
-ArchiveIn(archive)	156	missing	missing	missing — No persistence for beam spring state.
-SaveInternalState(writer)	159	missing	missing	missing — No persistence for beam spring state.
-LoadInternalState(reader)	162	missing	missing	missing — No persistence for beam spring state.
-LoadKRMMatrices(Kfactor,Rfactor,Mfactor)	170	rust/src/beam/euler/hinge/spring.rs Joint::spring_tangent	frame.step(dt)	rust/tests/euler_frame.rs (not named) + rust/tests/euler_frame.mjs — Assemble dt²K + dtR into the two-node tangent. Zero translation and mass contribution.
-ComputeQ(...)	189	rust/src/beam/euler/hinge/spring.rs Joint::spring_torques	frame.hingeSpringJacobians(i)	rust/tests/euler_frame.rs (not named) + rust/tests/euler_frame.mjs — Perturbed local torque sample nearest the current winding. No change to the recorded angle.
-ComputeJacobians(...)	200	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring_jacobians	frame.hingeSpringJacobians(i)	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Two 6 by 6 rotational blocks replayed against ChLinkRSDA KRM at 65 states, with negative torque derivative signs.
+ChLinkRSDA()	33	rust/src/links/rsda.rs LinkRsda::new	createLinkRSDA	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — No torque, automatic rest angle, no turns, not stiff.
+ChLinkRSDA(other)	34	missing — n/a: copy of a value type; LinkRsda derives Clone.	missing — n/a: copy of a value type; LinkRsda derives Clone.	missing — n/a: copy of a value type; LinkRsda derives Clone.
+Clone()	38	missing — n/a: copy of a value type; LinkRsda derives Clone.	missing — n/a: copy of a value type; LinkRsda derives Clone.	missing — n/a: copy of a value type; LinkRsda derives Clone.
+SetSpringCoefficient(value)	42	rust/src/links/rsda.rs LinkRsda::set_spring_coefficient	createLinkRSDA setSpringCoefficient	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Linear law without a functor.
+SetDampingCoefficient(value)	46	rust/src/links/rsda.rs LinkRsda::set_damping_coefficient	createLinkRSDA setDampingCoefficient	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Linear law without a functor.
+SetActuatorTorque(value)	50	rust/src/links/rsda.rs LinkRsda::set_actuator_torque	createLinkRSDA setActuatorTorque	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Linear law without a functor.
+IsStiff(bool)	57	rust/src/links/rsda.rs LinkRsda::set_stiff	createLinkRSDA setStiff	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Jacobians at each update; the compiled class keeps them after IsStiff(false), here under set_compiled_quirks.
+SetRestAngle(value)	61	rust/src/links/rsda.rs LinkRsda::set_rest_angle	createLinkRSDA setRestAngle	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Ends the automatic rest angle.
+SetNumInitRevolutions(int)	65	rust/src/links/rsda.rs LinkRsda::set_num_init_revolutions	createLinkRSDA setNumInitRevolutions	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — 2, -3 and 4 turns; the compiled class loses turns after three (set_compiled_quirks).
+GetSpringCoefficient()	69	rust/src/links/rsda.rs LinkRsda::spring_coefficient	createLinkRSDA getSpringCoefficient	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — As set.
+GetDampingCoefficient()	73	rust/src/links/rsda.rs LinkRsda::damping_coefficient	createLinkRSDA getDampingCoefficient	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — As set.
+GetActuatorTorque()	77	rust/src/links/rsda.rs LinkRsda::actuator_torque	createLinkRSDA getActuatorTorque	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — As set.
+evaluate(...)	86	rust/src/links/rsda.rs RsdaTorque	createLinkRSDA registerTorqueFunctor	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — A cubic law of time, angle and rate; the angle holds the full turns, which the compiled class leaves out (set_compiled_quirks).
+exportJSON(...)	95	rust/src/links/rsda.rs RsdaTorque	createLinkRSDA exportJSON	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — `export_json`: null unless the functor describes itself.
+RegisterTorqueFunctor(functor)	102	rust/src/links/rsda.rs LinkRsda::register_torque_functor	createLinkRSDA registerTorqueFunctor	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — None restores the linear law.
+GetTorqueFunctor()	105	rust/src/links/rsda.rs LinkRsda::torque_functor	createLinkRSDA getTorqueFunctor	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — The registered functor.
+GetRestAngle()	108	rust/src/links/rsda.rs LinkRsda::rest_angle	createLinkRSDA getRestAngle	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Given or automatic.
+GetAngle()	111	rust/src/links/rsda.rs LinkRsda::angle	createLinkRSDA getAngle	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — With the full turns, over 25 updates of six cases.
+GetDeformation()	114	rust/src/links/rsda.rs LinkRsda::deformation	createLinkRSDA getDeformation	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Angle less rest angle.
+GetVelocity()	117	rust/src/links/rsda.rs LinkRsda::velocity	createLinkRSDA getVelocity	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — About the axis of frame 1.
+GetTorque()	120	rust/src/links/rsda.rs LinkRsda::torque	createLinkRSDA getTorque	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Linear law and functor.
+GetFrame1Rel()	123	rust/src/links/rsda.rs LinkRsda::frames_rel	createLinkRSDA getFrame1Rel	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Frames given on the bodies and in world axes.
+GetFrame2Rel()	126	rust/src/links/rsda.rs LinkRsda::frames_rel	createLinkRSDA getFrame2Rel	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Frames given on the bodies and in world axes.
+GetVisualModelFrame(nclone)	130	rust/src/links/rsda.rs LinkRsda::visual_model_frame	createLinkRSDA getVisualModelFrame	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Frame 1 in world axes.
+Initialize(body1,body2,frame)	135	rust/src/links/rsda.rs LinkRsda::initialize	createLinkRSDA initialize	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — One frame in world axes, an angle of zero (cases 0 and 5).
+Initialize(body1,body2,local,frame1,frame2)	145	rust/src/links/rsda.rs LinkRsda::initialize_frames	createLinkRSDA initialize	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Frames on the bodies or in world axes.
+ArchiveOut(archive)	153	rust/src/links/rsda.rs LinkRsda::write_archive	createLinkRSDA checkpoint	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — As in C++ without the functor.
+ArchiveIn(archive)	156	rust/src/links/rsda.rs LinkRsda::read_archive	createLinkRSDA restore	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — The restored link goes on with the same turns; a damaged archive is refused.
+SaveInternalState(writer)	159	rust/src/links/rsda.rs LinkRsda::save_internal_state	createLinkRSDA saveInternalState	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — The turns and the last angle.
+LoadInternalState(reader)	162	rust/src/links/rsda.rs LinkRsda::load_internal_state	createLinkRSDA loadInternalState	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — The link goes on with the same turns.
+LoadKRMMatrices(Kfactor,Rfactor,Mfactor)	170	rust/src/links/rsda.rs LinkRsda::load_krm	createLinkRSDA loadKRM	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — -(0.7 K + 0.3 R).
+ComputeQ(...)	189	rust/src/links/rsda.rs LinkRsda::generalized_torques	createLinkRSDA generalizedTorques	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Torques on both bodies in their axes; the residual with factor 1.
+ComputeJacobians(...)	200	rust/src/links/rsda.rs LinkRsda::jacobians	createLinkRSDA jacobians	rust/tests/link_rsda.rs + rust/tests/link_rsda.mjs — Forward differences over 1e-8 within 2.3e-5 of the compiled ones for torques up to 4.6e4.

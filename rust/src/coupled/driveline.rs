@@ -176,7 +176,8 @@ pub enum Guide {
 }
 
 impl Guide {
-    fn mask(self) -> [bool; 6] {
+    /// Rows x, y, z, rx, ry, rz of the guide; the motor adds its own z row.
+    pub(crate) fn mask(self) -> [bool; 6] {
         match self {
             Self::Free => [false; 6],
             Self::Prismatic => [true, true, false, true, true, true],

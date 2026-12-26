@@ -164,14 +164,7 @@ impl Link {
             AngleConvention::Suspension => {
                 // ChLinkRSDA::CalcAngle uses the sine directly. When a ball joint
                 // permits tilt, normalizing the projection would change the torque.
-                let a = s.clamp(-1., 1.).asin();
-                if c >= 0. {
-                    a
-                } else if s >= 0. {
-                    PI - a
-                } else {
-                    -PI - a
-                }
+                rsda::angle(s, c)
             }
         };
         let delta = angle - self.last_angle;
@@ -225,11 +218,16 @@ impl Link {
 }
 
 mod checkpoint;
+mod difference;
 mod force;
 mod limit;
+pub(crate) mod rsda;
+pub(crate) mod tsda;
 mod winding;
 pub use force::LinkForce;
 pub use limit::LinkLimit;
+pub use rsda::{LinkRsda, RsdaSample, RsdaTorque};
+pub use tsda::{LinkTsda, TsdaForce, TsdaOde, TsdaResponse, TsdaSample};
 
 #[cfg(test)]
 mod tests {
