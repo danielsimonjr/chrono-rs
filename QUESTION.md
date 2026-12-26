@@ -1,4 +1,4 @@
-OPEN: When does `TrackedDrive::install_parts` (lane parsers-yaml) land, and does it take the powertrain as two JSON texts?
+ANSWERED: `TrackedDrive::install_parts` takes the parts and the powertrain as the two JSON texts; it was not in main at the last gate, so the row stays open with its name.
 
 Facts
 - `ChVehicleCosimTrackedVehicleNode(vehicle_json, engine_json, transmission_json)` builds the vehicle from files. `TrackedDrive::install` takes a `TrackedModel`, which knows only the vehicles of chrono_models by name.
