@@ -1222,7 +1222,7 @@ pub struct System {
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
     /// The multipliers of the rows of each joint, except those of the distance joints.
-    multipliers: Vec<Vec<f64>>,
+    multipliers: Vec<crate::joints::RowMultipliers>,
     distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
@@ -1296,7 +1296,6 @@ pub struct System {
     // The callback, the materials and the stiffness of the contacts of the next steps.
     contact_hooks: contact_hooks::ContactHooks,
     collision_engine: collision_system::Engine,
-    loaded_multipliers: Option<system_checkpoint::LoadedMultipliers>,
 }
 
 impl Default for System {
@@ -1390,7 +1389,6 @@ impl System {
             step_qddot: Vec::new(),
             contact_hooks: Default::default(),
             collision_engine: collision_system::Engine::default(),
-            loaded_multipliers: None,
         }
     }
 
@@ -1648,14 +1646,15 @@ impl System {
     /// Row multipliers and body loads of a joint that appends its own
     /// rows (ChLinkRevoluteTranslational and the classes that follow it) or of a lock joint with markers
     /// (ChLinkLockLock, ChLinkLockSpherical, ChLinkLockRevolute, in the order of their constraints).
-    /// Available after a successful step, cleared on checkpoint restore.
+    /// Available after a successful step and, for the lock joints, after [Self::load_checkpoint]; cleared by a
+    /// binary checkpoint.
     pub fn link_reaction(&self, id: usize) -> Option<crate::joints::LinkReaction> {
         let slot = self
             .link_reactions
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
         Some(crate::joints::LinkReaction {
-            multipliers: self.multipliers.get(id)?.clone(),
+            multipliers: self.multipliers.get(id)?.of_step()?.to_vec(),
             loads: self.link_reactions[slot].1,
         })
     }
@@ -3140,7 +3139,7 @@ impl System {
                 }
                 reactions.drives = drives;
                 let mut multipliers = self.multipliers.clone();
-                multipliers.resize(self.joints.len(), Vec::new());
+                multipliers.resize(self.joints.len(), Default::default());
                 for (&i, l) in kept.iter().zip(std::mem::take(&mut reactions.multipliers)) {
                     multipliers[i] = l;
                 }
@@ -3263,7 +3262,7 @@ impl System {
                 let multiplier = projection
                     .multipliers
                     .get(index)
-                    .and_then(|l| l.first().copied());
+                    .and_then(|l| l.of_step()?.first().copied());
                 let mut updated = *joint;
                 updated
                     .advance_gear(&self.next, multiplier)

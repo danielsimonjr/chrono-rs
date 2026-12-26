@@ -17,6 +17,32 @@ pub struct LinkReaction {
     pub loads: [AnchorReaction; 2],
 }
 
+/// The multipliers of the rows of one joint, divided by the step.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RowMultipliers {
+    /// Of the rows that a step solves, see [crate::physics::ConstraintRow].
+    Step(Vec<f64>),
+    /// Of the rows of the compiled link, from a file of `ChCheckpoint`. A joint whose rows differ from the compiled
+    /// ones keeps them until the next step, for the next file only.
+    Compiled(Vec<f64>),
+}
+
+impl Default for RowMultipliers {
+    fn default() -> Self {
+        Self::Step(Vec::new())
+    }
+}
+
+impl RowMultipliers {
+    /// The values for the rows of a step; None for those of the compiled link.
+    pub(crate) fn of_step(&self) -> Option<&[f64]> {
+        match self {
+            Self::Step(values) => Some(values),
+            Self::Compiled(_) => None,
+        }
+    }
+}
+
 /// Where the rows of one joint start in the constraint list.
 #[derive(Clone, Copy)]
 pub(super) struct LinkRows {

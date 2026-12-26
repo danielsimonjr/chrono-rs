@@ -735,7 +735,7 @@ pub(crate) struct Projection {
     /// The part of the finite element meshes in the solution.
     pub block: Option<implicit::BlockSolution>,
     /// The multipliers of the rows of each joint, per second of the step (`StateGatherReactions`).
-    pub multipliers: Vec<Vec<f64>>,
+    pub multipliers: Vec<RowMultipliers>,
     /// The rows of each joint, for [rows].
     pub rows: Vec<Vec<Constraint>>,
 }
@@ -1601,7 +1601,8 @@ pub(crate) fn project_stiff(
         .map_err(|()| StepFailure::NotFinite)?;
     }
     let ends = starts.iter().skip(1).chain([&start]);
-    let multipliers = |rows: &[Constraint]| rows.iter().map(|c| c.lambda / dt).collect();
+    let multipliers =
+        |rows: &[Constraint]| RowMultipliers::Step(rows.iter().map(|c| c.lambda / dt).collect());
     result.multipliers = starts
         .iter()
         .zip(ends)
@@ -1639,6 +1640,7 @@ pub use bushing::{BushingType, LinkBushing};
 pub use direct::{DirectLink, DirectPoints, DirectType};
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
+pub(crate) use link::RowMultipliers;
 pub use lock::{
     BrakeMode, LinkLock, LinkLockBrake, LinkLockClearance, LinkLockGear, LinkLockPulley,
     LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState, LockType,

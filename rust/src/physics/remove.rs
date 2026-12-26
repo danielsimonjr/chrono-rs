@@ -126,7 +126,7 @@ impl System {
             *reaction = 0.;
         }
         if let Some(multipliers) = self.multipliers.get_mut(id) {
-            multipliers.clear();
+            *multipliers = Default::default();
         }
         self.removed_links.joints.insert(id);
         self.force_update();

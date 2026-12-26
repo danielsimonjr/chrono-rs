@@ -19,7 +19,7 @@ use crate::{
         },
         checkpoint_block::{CheckpointError, CheckpointReader, CheckpointWriter},
     },
-    joints::{DistanceSample, Joint, Mode, Rotation},
+    joints::{self, DistanceSample, Joint, Mode, Rotation, RowMultipliers},
     math::{Quat, Vec3},
     mbd_matrix::gl,
     quaternion_rate::QuaternionRate,
@@ -27,13 +27,6 @@ use crate::{
 };
 
 type Done<T = ()> = Result<T, Error>;
-
-/// Multipliers of a loaded file for the joints that keep no reaction of their own. They hold until the next step.
-#[derive(Clone, Debug)]
-pub(super) struct LoadedMultipliers {
-    time: f64,
-    values: Vec<f64>,
-}
 
 /// The items of ChAssembly::linklist.
 #[derive(Clone, Copy)]
@@ -272,19 +265,15 @@ impl System {
         items
     }
 
-    /// The multipliers of the live joints in the order of the constraints. Those of revolute, universal and prismatic
-    /// joints and of [Joint::spherical] are zero after a step, which keeps their reactions as loads only.
+    /// The multipliers of the live joints in the order of the compiled constraints. A joint whose rows differ from the
+    /// compiled ones (revolute, universal, prismatic, [Joint::spherical]) gives those of the last file, and zeros after
+    /// a step.
     fn checkpoint_multipliers(&self) -> Vec<f64> {
         let live = |i: &usize| !self.removed_links.joints.contains(i);
-        let loaded = self
-            .loaded_multipliers
-            .as_ref()
-            .filter(|l| l.time == self.time);
         let mut out = Vec::new();
         for i in (0..self.joints.len()).filter(live) {
             let joint = &self.joints[i];
             let count = constraints(joint).unwrap_or(0);
-            let (start, end) = (out.len(), out.len() + count);
             if matches!(joint, Joint::Distance { .. } | Joint::DistanceAt { .. }) {
                 out.push(signed(joint, self.distance_reaction(i).unwrap_or(0.)));
             } else if let Some(r) = self
@@ -292,10 +281,10 @@ impl System {
                 .filter(|r| r.multipliers.len() == count)
             {
                 out.extend(&r.multipliers);
-            } else if let Some(values) = loaded.and_then(|l| l.values.get(start..end)) {
+            } else if let Some(RowMultipliers::Compiled(values)) = self.multipliers.get(i) {
                 out.extend(values);
             } else {
-                out.resize(end, 0.);
+                out.resize(out.len() + count, 0.);
             }
         }
         out
@@ -513,7 +502,8 @@ impl System {
     fn read_history(&mut self, history: History) -> Done {
         self.distance_reactions.clear();
         self.link_reactions.clear();
-        self.multipliers.clear();
+        self.multipliers = vec![Default::default(); self.joints.len()];
+        let mut solved = self.solved_rows(&self.bodies, self.time).ok();
         let l = history.multipliers;
         let mut row = 0;
         for i in (0..self.joints.len()).filter(|i| !self.removed_links.joints.contains(i)) {
@@ -526,16 +516,27 @@ impl System {
                 let sample = DistanceSample::new(joint, &self.bodies, signed(&joint, l[row]));
                 sample.loads().ok_or(Error::Value)?;
                 self.distance_reactions.push((i, sample));
+            } else {
+                let own = l[row..row + count].to_vec();
+                // The rows of a lock joint are the compiled ones, so its reaction follows from the file.
+                let loads = solved.as_mut().and_then(|solved| {
+                    let mut rows: Vec<_> = solved[i].drain(..).map(|(row, _)| row).collect();
+                    (rows.len() == count)
+                        .then(|| joints::link_reaction(joint, &mut rows, &own, &self.bodies))?
+                });
+                self.multipliers[i] = match loads {
+                    Some(loads) => {
+                        self.link_reactions.push((i, loads));
+                        RowMultipliers::Step(own)
+                    }
+                    None => RowMultipliers::Compiled(own),
+                };
             }
             row += count;
         }
         if l.len() != row {
             return Err(Error::Constraints);
         }
-        self.loaded_multipliers = Some(LoadedMultipliers {
-            time: self.time,
-            values: l,
-        });
         if history.timestepper == self.timestepper.id() as i64 {
             let mut block = CheckpointReader::new(history.stepper.entries().to_vec());
             let linearized = self.timestepper == Timestepper::EulerImplicitLinearized;
