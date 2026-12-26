@@ -129,9 +129,14 @@ pub fn build_beam(
     alpha: f64,
     method: Method,
 ) -> Result<BuiltBeam, Error> {
-    crate::beam_ancf::build_segment(mesh, segment, &directions, false, |reference, length| {
-        new(reference, [length, height, width], material, alpha, method)
-    })
+    let material = *material;
+    crate::beam_ancf::build_segment(
+        mesh,
+        segment,
+        &directions,
+        false,
+        move |reference, length| new(reference, [length, height, width], &material, alpha, method),
+    )
 }
 
 #[cfg(test)]

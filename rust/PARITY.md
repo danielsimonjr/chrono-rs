@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 790 | 4607 | 25764 | 97.0% |
-| Rust items | 723 | 4612 | 25826 | 97.3% |
-| JavaScript items | 741 | 4643 | 25777 | 97.2% |
-| Tests | 781 | 4639 | 25741 | 97.1% |
+| Entries | 782 | 4609 | 25770 | 97.1% |
+| Rust items | 715 | 4614 | 25832 | 97.3% |
+| JavaScript items | 733 | 4645 | 25783 | 97.2% |
+| Tests | 773 | 4641 | 25747 | 97.1% |
 
 The audits of 1535 headers have 31161 entries.
 <!-- audits:end -->
@@ -166,6 +166,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [fea-mixed-pressure](tests/fea-mixed-pressure.csv) | 61 × 10/16/17/22/302 | The mesh of fea-mixed-step with ChLoaderPressure loads on the ANCF 3423, ANCF 3833 and Reissner shells in a ChLoadContainer | [Generator](../src/tests/rust/fea-mixed-step.sh) · [Rust](tests/fea_mixed_step.rs) · [Wasm](tests/fea_mixed_step.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-fea-step) |
 | [fea-mixed-rows](tests/fea-mixed-rows.csv) | 2 × 25 | The load Q of a ChLoaderPressure on a ChElementShellANCF_3423 with its second node fixed and the residual rows of ChLoad::LoadIntLoadResidual_F, which hands the free nodes the rows of earlier nodes | [Generator](../src/tests/rust/fea-mixed-step.sh) · [Rust](tests/fea_mixed_step.rs) · [Wasm](tests/fea_mixed_step.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-fea-step) |
 | [fea-mixed-state](tests/fea-mixed-state.csv) | 19 × 3/5/8/14/21/85/86/87 | The state functions of the ChMesh of fea-mixed-step: counts, gather, increment, residuals with and without gravity, applied loads, mass products, lumped mass, mass properties, call counts, force accumulators and surfaces | [Generator](../src/tests/rust/fea-mixed-step.sh) · [Rust](tests/fea_mesh_state.rs) · [Wasm](tests/fea_mesh_state.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
+| [fea-mesh-reset](tests/fea-mesh-reset.csv) | 77 × 6/10/16/17/22/28/136/275 | ChMesh with one element of each of eight kinds: ResetInitialization in a deformed and moving state (forces before and after, five steps, a second reset), a mesh built in that state, IsCollisionEnabled, the timers and SyncCollisionModels | [Generator](../src/tests/rust/fea-mesh-reset.sh) · [Rust](tests/fea_mesh_reset.rs) · [Wasm](tests/fea_mesh_reset.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-core-system-rest) |
 | [fea-mixed-checkpoint](tests/fea-mixed-checkpoint.csv) | 26 × 2/83/85/87/171 | ChMesh::SaveInternalState and LoadInternalState of the ChMesh of fea-mixed-step: the block before the first step and after ten steps, the state and accelerations there, and ten more steps of the same mesh and of a new one that loaded them | [Generator](../src/tests/rust/fea-mixed-step.sh) · [Rust](tests/fea_mesh_checkpoint.rs) · [Wasm](tests/fea_mesh_checkpoint.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
 | [system-mesh-beam](tests/system-mesh-beam.csv) | 63 × 96/100 | A ChMesh and a ChBody in one ChSystemSMC, 20 steps each: three ChElementCableANCF held to a moving body by ChLinkNodeFrame and ChLinkNodeSlopeFrame, three ChElementBeamEuler held by ChLinkMateFix, and a body hanging on a cable; positions, velocities and accelerations of every node | [Generator](../src/tests/rust/system-mesh-beam.sh) · [Rust](tests/system_mesh_beam.rs) · [Wasm](tests/system_mesh.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
 | [system-constraint-rows](tests/system-constraint-rows.csv) | 72 × 53/74/95/116/137/158/179/305 | The constraint rows of a ChSystem for each link type and for four links together, at three poses: counts, C, Ct, Cq, clamped and scaled loads, scattered and gathered multipliers, descriptor right-hand sides and fetched reactions | [Generator](../src/tests/rust/system-constraint-rows.sh) · [Rust](tests/system_constraint_rows.rs) · [Wasm](tests/system_constraint_rows.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |

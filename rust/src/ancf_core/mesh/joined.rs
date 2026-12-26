@@ -3,6 +3,7 @@
 //! to the step of the world and takes its part of the solution. The part is the system of
 //! [`Mesh::step_chrono_implicit`], so a mesh alone and a mesh in a world share one implementation.
 use super::{matrix, unit_quaternion, Element, Error, Link, Mesh, MeshNode, Pending};
+use crate::timer::{run_now, Clock};
 use crate::{
     basis::Basis3,
     linear::CsrMatrix,
@@ -84,7 +85,9 @@ impl<E: Element> Mesh<E> {
         recovery: f64,
     ) -> Result<(JoinedStep, CsrMatrix), Error> {
         let (offsets, size) = self.offsets();
-        let step = self.prepare_implicit(&offsets, size, dt, true, recovery)?;
+        let mut clock = Clock::native(self.clock);
+        let step = self.prepare_implicit(&offsets, size, dt, true, recovery, &mut clock);
+        let step = run_now(async { Some(step.await) }).unwrap_or(Err(Error::NumericalFailure))?;
         let matrix = step.h.into_csr().map_err(|_| Error::NumericalFailure)?;
         let part = JoinedStep {
             offsets,

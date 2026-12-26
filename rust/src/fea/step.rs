@@ -376,6 +376,31 @@ pub(crate) fn pressure_load(
 }
 
 impl ancf_core::Element for Element {
+    fn keep_reference(&mut self, x: &[f64], v: &[f64]) -> Result<bool, Error> {
+        match self {
+            Self::Bar(_) | Self::Euler(_) | Self::ShellAncf(_) => Ok(true),
+            Self::Tetra(t) => {
+                let volume = crate::tetra::shape_gradients(vec3s(x))
+                    .ok_or(Error::NumericalFailure)?
+                    .0;
+                let kept = t.tetra.clone().with_volume(volume);
+                t.tetra = kept.map_err(|_| Error::NumericalFailure)?;
+                t.frozen = None;
+                Ok(true)
+            }
+            Self::Hexa(_) => Err(Error::InvalidInput),
+            Self::Cable(c) => {
+                c.state = None;
+                if c.cable.set_neutral_state(vec3s(x), vec3s(v)) {
+                    Ok(true)
+                } else {
+                    Err(Error::NumericalFailure)
+                }
+            }
+            _ => Ok(false),
+        }
+    }
+
     fn internal_state(&self) -> Vec<f64> {
         match self {
             Self::ShellAncf(e) => MeshElement::internal_state(&**e),

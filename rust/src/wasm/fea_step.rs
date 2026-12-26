@@ -17,6 +17,7 @@ use super::{
     geometry::{DATA, INPUT},
     WORLD,
 };
+use crate::timer::TimedStep;
 use crate::{
     ancf_core::{
         solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver, MAX_ACCUMULATORS,
@@ -47,6 +48,8 @@ const MAX_TOTAL_LAYERS: usize = 1024;
 
 thread_local! {
     static MESH: RefCell<Option<Mesh>> = const { RefCell::new(None) };
+    /// The step of `fea_step_timed_begin`, which holds the mesh.
+    static TIMED: RefCell<Option<TimedStep<Mesh, Result<(), Error>>>> = const { RefCell::new(None) };
     static LAYERS: Cell<usize> = const { Cell::new(0) };
     static TABLE_POINTS: Cell<usize> = const { Cell::new(0) };
     /// The mesh of the system that the calls for a finished mesh read and load; `None` for the mesh of `fea_step_new`.
@@ -193,12 +196,34 @@ fn ancf_layers(
         .collect()
 }
 
+/// The `N` vectors of the coordinates `x` of the nodes of an element.
+fn points<const N: usize>(x: &[f64]) -> Result<[Vec3; N], Error> {
+    if x.len() != 3 * N {
+        return Err(Error::InvalidInput);
+    }
+    let at = |i: usize| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
+    Ok(std::array::from_fn(at))
+}
+
+/// The positions and rotations in the coordinates `x` of `N` xyzrot nodes.
+fn frames<const N: usize>(x: &[f64]) -> Result<[(Vec3, Quat); N], Error> {
+    if x.len() != 7 * N {
+        return Err(Error::InvalidInput);
+    }
+    Ok(std::array::from_fn(|i| {
+        let x = &x[7 * i..];
+        let q = Quat::new(x[3], x[4], x[5], x[6]);
+        (Vec3::new(x[0], x[1], x[2]), q)
+    }))
+}
+
 /// Start a new, empty mesh with the gravity (m/s²).
 #[no_mangle]
 pub extern "C" fn fea_step_new(gx: f64, gy: f64, gz: f64) -> bool {
     match Mesh::new_mixed([gx, gy, gz]) {
         Ok(mesh) => {
             MESH.with_borrow_mut(|slot| *slot = Some(mesh));
+            TIMED.set(None);
             TARGET.set(None);
             LAYERS.set(0);
             TABLE_POINTS.set(0);
@@ -297,13 +322,11 @@ pub extern "C" fn fea_step_tetra(
 ) -> i32 {
     id_result(with_mesh(|mesh| {
         let ids = [a, b, c, d].map(index);
-        let x = mesh.gather(&ids)?;
-        if x.len() != 12 {
-            return Err(Error::InvalidInput);
-        }
-        let reference = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
-        let tetra = CorotTetra::new(reference, density, young, poisson, Rayleigh { alpha, beta })?;
-        mesh.add_element(&ids, Element::Tetra(Box::new(tetra)))
+        mesh.add_built_element(&ids, move |x| {
+            let damping = Rayleigh { alpha, beta };
+            let tetra = CorotTetra::new(points(x)?, density, young, poisson, damping)?;
+            Ok(Element::Tetra(Box::new(tetra)))
+        })
     }))
 }
 
@@ -320,13 +343,10 @@ pub extern "C" fn fea_step_bar(
 ) -> i32 {
     id_result(with_mesh(|mesh| {
         let ids = [a, b].map(index);
-        let x = mesh.gather(&ids)?;
-        if x.len() != 6 {
-            return Err(Error::InvalidInput);
-        }
-        let reference = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
-        let bar = AxialBar::new(reference, area, density, young, damping)?;
-        mesh.add_element(&ids, Element::Bar(Box::new(bar)))
+        mesh.add_built_element(&ids, move |x| {
+            let bar = AxialBar::new(points(x)?, area, density, young, damping)?;
+            Ok(Element::Bar(Box::new(bar)))
+        })
     }))
 }
 
@@ -343,19 +363,21 @@ pub extern "C" fn fea_step_cable(
 ) -> i32 {
     id_result(with_mesh(|mesh| {
         let ids = [a, b].map(index);
-        let x = mesh.gather(&ids)?;
-        if x.len() != 12 || !(diameter > 0. && diameter.is_finite() && alpha.is_finite()) {
+        if !(diameter > 0. && diameter.is_finite() && alpha.is_finite()) {
             return Err(Error::InvalidInput);
         }
-        let q = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
         let section = CableSection {
             density,
             young,
             alpha,
             ..CableSection::with_diameter(diameter)
         };
-        let cable = AncfCable::new(&section, q)?;
-        mesh.add_element(&ids, Element::Cable(Box::new(cable)))
+        mesh.add_built_element(&ids, move |x| {
+            Ok(Element::Cable(Box::new(AncfCable::new(
+                &section,
+                points(x)?,
+            )?)))
+        })
     }))
 }
 
@@ -379,16 +401,6 @@ pub extern "C" fn fea_step_euler_beam(
 ) -> i32 {
     id_result(with_mesh(|mesh| {
         let ids = [a, b].map(index);
-        let x = mesh.gather(&ids)?;
-        if x.len() != 14 {
-            return Err(Error::InvalidInput);
-        }
-        let frame = |x: &[f64]| {
-            Frame::new(
-                Vec3::new(x[0], x[1], x[2]),
-                Quat::new(x[3], x[4], x[5], x[6]),
-            )
-        };
         let section = Section {
             shape: if width_z == 0. {
                 Shape::Circular { diameter: width_y }
@@ -402,9 +414,12 @@ pub extern "C" fn fea_step_euler_beam(
             beta,
         };
         let section = MemberSection::Homogeneous(section, Placement::default());
-        let nodes = [frame(&x), frame(&x[7..])];
-        let beam = EulerBeam::new(nodes, Vec3::new(ux, uy, uz), section)?;
-        mesh.add_element(&ids, Element::Euler(Box::new(beam)))
+        mesh.add_built_element(&ids, move |x| {
+            let [a, b] = frames(x)?;
+            let nodes = [a, b].map(|(p, q)| Frame::new(p, q));
+            let beam = EulerBeam::new(nodes, Vec3::new(ux, uy, uz), section)?;
+            Ok(Element::Euler(Box::new(beam)))
+        })
     }))
 }
 
@@ -452,12 +467,11 @@ pub extern "C" fn fea_step_shell_ancf(
         with_mesh(|mesh| {
             let ids = [a, b, c, d].map(index);
             let layers = ancf_layers(&v, 0, index(layer_count))?;
-            let reference: [f64; 24] = mesh
-                .gather(&ids)?
-                .try_into()
-                .map_err(|_| Error::InvalidInput)?;
-            let shell = shell_ancf::Element::new(&reference, len_x, len_y, &layers, alpha)?;
-            mesh.add_element(&ids, Element::ShellAncf(Box::new(shell)))
+            mesh.add_built_element(&ids, move |x| {
+                let reference: &[f64; 24] = x.try_into().map_err(|_| Error::InvalidInput)?;
+                let shell = shell_ancf::Element::new(reference, len_x, len_y, &layers, alpha)?;
+                Ok(Element::ShellAncf(Box::new(shell)))
+            })
         })
     }))
 }
@@ -478,12 +492,13 @@ pub extern "C" fn fea_step_shell_3833(alpha: f64, offset: f64, layer_count: u32)
             }
             let ids: Vec<usize> = v[..8].iter().map(|&i| i as usize).collect();
             let layers = ancf_layers(&v, 8, index(layer_count))?;
-            let reference = mesh.gather(&ids)?;
-            if reference.len() != 72 {
-                return Err(Error::InvalidInput);
-            }
-            let shell = shell_ancf_3833::new(&reference, &layers, alpha, offset, Method::ContInt)?;
-            mesh.add_element(&ids, Element::Solid(Box::new(shell)))
+            mesh.add_built_element(&ids, move |x| {
+                if x.len() != 72 {
+                    return Err(Error::InvalidInput);
+                }
+                let shell = shell_ancf_3833::new(x, &layers, alpha, offset, Method::ContInt)?;
+                Ok(Element::Solid(Box::new(shell)))
+            })
         })
     }))
 }
@@ -554,19 +569,6 @@ pub extern "C" fn fea_step_reissner(
     id_result(add_layered(index(layer_count), || {
         with_mesh(|mesh| {
             let ids = [a, b, c, d].map(index);
-            let mut nodes = Vec::new();
-            for &id in &ids {
-                let (x, w) = mesh.node(id).ok_or(Error::InvalidInput)?;
-                if x.len() != 7 || w.len() != 6 {
-                    return Err(Error::InvalidInput);
-                }
-                nodes.push(shell_reissner::Node::new(
-                    Vec3::new(x[0], x[1], x[2]),
-                    Quat::new(x[3], x[4], x[5], x[6]),
-                ));
-            }
-            let nodes: [shell_reissner::Node; 4] =
-                nodes.try_into().map_err(|_| Error::InvalidInput)?;
             let reissner = |e: shell_reissner::Error| crate::fea::step::from_reissner(e);
             let mut built = Vec::new();
             for l in layers(&v, 0, index(layer_count), 8)? {
@@ -581,9 +583,13 @@ pub extern "C" fn fea_step_reissner(
                     material,
                 });
             }
-            let element = shell_reissner::Element::new(&nodes, built, None).map_err(reissner)?;
-            let shell = ReissnerShell::new(element).with_compiled_quirks(compiled_quirks != 0);
-            mesh.add_element(&ids, Element::Reissner(Box::new(shell)))
+            mesh.add_built_element(&ids, move |x| {
+                let nodes = frames(x)?.map(|(p, q)| shell_reissner::Node::new(p, q));
+                let element = shell_reissner::Element::new(&nodes, built.clone(), None);
+                let shell = ReissnerShell::new(element.map_err(reissner)?);
+                let shell = shell.with_compiled_quirks(compiled_quirks != 0);
+                Ok(Element::Reissner(Box::new(shell)))
+            })
         })
     }))
 }
@@ -1006,6 +1012,87 @@ pub extern "C" fn fea_step_step(dt: f64) -> bool {
     with_mesh(|mesh| mesh.step_chrono_implicit(dt).map(|_| true)).unwrap_or(false)
 }
 
+/// Begin the step of [`fea_step_step`] on the mesh that is being built, with a clock: go on with [`fea_step_timed_resume`],
+/// which takes the first reading. The step holds the mesh until its end. False, with nothing changed, without a mesh and
+/// for a mesh of a system, whose step holds it.
+#[no_mangle]
+pub extern "C" fn fea_step_timed_begin(dt: f64) -> bool {
+    if TARGET.get().is_some() {
+        return false;
+    }
+    let step = MESH.with_borrow_mut(Option::take).map(|m| m.timed_step(dt));
+    let begun = step.is_some();
+    if begun {
+        TIMED.set(step);
+    }
+    begun
+}
+
+/// Go on with the step at `now`, ns: 0 when it reads its clock again, 1 at the end of an accepted step, -1 for a refused
+/// one, which leaves the mesh unchanged, or none begun.
+#[no_mangle]
+pub extern "C" fn fea_step_timed_resume(now: u64) -> i32 {
+    let Some(mut step) = TIMED.take() else {
+        return -1;
+    };
+    match step.resume(now) {
+        None => {
+            TIMED.set(Some(step));
+            0
+        }
+        Some((mesh, result)) => {
+            MESH.set(Some(mesh));
+            if matches!(result, Some(Ok(()))) {
+                1
+            } else {
+                -1
+            }
+        }
+    }
+}
+
+/// End a step before its end: the mesh is as before it. False without one.
+#[no_mangle]
+pub extern "C" fn fea_step_timed_cancel() -> bool {
+    let mesh = TIMED.take().and_then(TimedStep::cancel);
+    let cancelled = mesh.is_some();
+    if cancelled {
+        MESH.set(mesh);
+    }
+    cancelled
+}
+
+/// `IsCollisionEnabled` (0 or 1), `GetTimeInternalForces` and `GetTimeJacobianLoad`, s.
+#[no_mangle]
+pub extern "C" fn fea_step_diagnostics() -> usize {
+    with_target(|mesh| {
+        let enabled = f64::from(u8::from(mesh.is_collision_enabled()));
+        let (forces, matrices) = (mesh.time_internal_forces(), mesh.time_jacobian_load());
+        Ok(publish([enabled, forces, matrices]))
+    })
+    .unwrap_or(0)
+}
+
+/// The position and rotation (seven values) of the collision model of each node of a contact surface after
+/// `SyncCollisionModels`.
+#[no_mangle]
+pub extern "C" fn fea_step_collision_models(surface: usize) -> usize {
+    with_target(|mesh| {
+        let synced = mesh.synced_contact_surface(surface);
+        let synced = synced.ok_or(Error::InvalidInput)?;
+        let mut values = Vec::new();
+        let mut i = 0;
+        while let Some(node) = synced.contactable(i) {
+            let frame = node.collision_model_frame();
+            let (p, q) = (frame.position, frame.rotation);
+            values.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            i += 1;
+        }
+        Ok(publish(values))
+    })
+    .unwrap_or(0)
+}
+
 /// The time, then the position-level and velocity-level coordinates of a node.
 #[no_mangle]
 pub extern "C" fn fea_step_state(node: u32) -> usize {
@@ -1287,6 +1374,8 @@ pub extern "C" fn fea_step_clear(kind: u32) -> bool {
             2 => mesh.clear_contact_surfaces(),
             3 => mesh.reset_call_counts(),
             4 => mesh.clear_mesh_surfaces(),
+            5 => mesh.reset_timers(),
+            6 => return mesh.reset_initialization(),
             _ => return Err(Error::InvalidInput),
         }
         Ok(())

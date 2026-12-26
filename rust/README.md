@@ -9399,6 +9399,16 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   elements. A block that does not fit is refused with the mesh unchanged. The table `fea-mixed-checkpoint` holds a block, a
   restart and ten steps after it: 6.9e-10 of the enhanced strain, which is the largest relative error, and 3.6e-11 on the
   positions and velocities of the steps. A checkpoint of a whole `System` still refuses a mesh.
+- `reset_initialization` (`resetInitialization`) is `ChMesh::ResetInitialization`: every element that `add_built_element` or a
+  JavaScript `add` call built takes the current state of its nodes as its reference. The compiled library does that for the
+  ANCF 3833 shell, the ANCF 3243 beam and the Reissner shell only; tetrahedra, bars, cables and Euler
+  beams read `GetX0`, which the reset does not move, and the ANCF 3423 shell keeps the coordinates of `SetNodes`;
+  `set_compiled_quirks` keeps their old reference. The table
+  `fea-mesh-reset` holds both on one element of each of eight kinds: the forces agree to 9.6e-13 of the largest one on an element,
+  the velocities after five steps to 3.4e-10 m/s, and those of the cable, whose Jacobian is a finite difference, to 1.9e-7.
+- `time_internal_forces` and `time_jacobian_load` (`timers`, `resetTimers`) sum the readings of the clock of `set_clock`; in
+  JavaScript `step(dt, { clock })` gives it. `synced_contact_surface` (`collisionModels`) gives the frames that
+  `SyncCollisionModels` sets.
 - `add_accumulators` (`addAccumulators`) gives each node a slot that sums forces and torques (`accumulate`) until
   `empty_accumulators` (`emptyAccumulators`). `add_mesh_surface` (`addMeshSurface`) stores a ChMeshSurface of given
   faces or of a node set; `mesh_surface` and `contact_surface` (`meshSurface`, `contactSurface`) read them back.

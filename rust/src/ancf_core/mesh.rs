@@ -23,11 +23,13 @@ use crate::linear::CsrMatrix;
 use crate::math::{Frame, Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
+use crate::timer::{run_now, Clock};
 
 mod accumulators;
 mod checkpoint;
 mod contact;
 mod joined;
+mod lifecycle;
 mod state;
 mod surfaces;
 pub use accumulators::MAX_ACCUMULATORS;
@@ -302,6 +304,12 @@ pub trait Element {
     /// Internal forces `Fi` (the negative of the elastic and damping force) for the element coordinates `x` and
     /// velocities `v`, in velocity coordinates; caches what `krm` needs.
     fn internal_forces(&mut self, x: &[f64], v: &[f64]) -> Result<Vec<f64>, Error>;
+    /// The compiled [`Mesh::reset_initialization`] of an element whose `SetupInitial` does not read the current state: keep the
+    /// reference, at the coordinates `x` and velocities `v` of the nodes. False, the default, for an element that takes the
+    /// current state.
+    fn keep_reference(&mut self, _x: &[f64], _v: &[f64]) -> Result<bool, Error> {
+        Ok(false)
+    }
     /// Whether the matrices depend on the accelerations of the nodes, which the mesh then gives before the forces.
     fn uses_accelerations(&self) -> bool {
         false
@@ -595,6 +603,8 @@ pub struct Mesh<E: Element> {
     node_dofs: usize,
     nodes: Vec<MeshNode>,
     elements: Vec<(Vec<usize>, E)>,
+    /// How each element was built, None for one that was added ready-made.
+    builders: Vec<Option<lifecycle::Builder<E>>>,
     links: Vec<Link>,
     reactions: Vec<Vec<f64>>,
     pressures: Vec<ShellLoad>,
@@ -607,6 +617,7 @@ pub struct Mesh<E: Element> {
     face_pressures: Vec<loads::FacePressure>,
     /// Calls of the internal forces and of the matrices of the elements by the implicit steps.
     calls: state::Calls,
+    clock: Option<fn() -> u64>,
     /// The faces of each `ChMeshSurface`.
     surfaces: Vec<Vec<MeshFace>>,
 }
@@ -672,6 +683,7 @@ impl<E: Element> Mesh<E> {
             node_dofs,
             nodes: Vec::new(),
             elements: Vec::new(),
+            builders: Vec::new(),
             links: Vec::new(),
             reactions: Vec::new(),
             pressures: Vec::new(),
@@ -683,6 +695,7 @@ impl<E: Element> Mesh<E> {
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
             calls: state::Calls::default(),
+            clock: None,
             surfaces: Vec::new(),
         })
     }
@@ -1278,6 +1291,7 @@ impl<E: Element> Mesh<E> {
             return Err(Error::InvalidInput);
         }
         self.elements.push((ids.to_vec(), element));
+        self.builders.push(None);
         Ok(self.elements.len() - 1)
     }
 
@@ -2052,7 +2066,11 @@ impl<E: Element + Clone> Mesh<E> {
             return Err(Error::InvalidInput);
         }
         let (offsets, size) = self.check_steppable()?;
-        self.keep_on_failure(|m| m.implicit_step(&offsets, size, dt))
+        self.keep_on_failure(|m| {
+            let mut clock = Clock::native(m.clock);
+            run_now(async { Some(m.implicit_step(&offsets, size, dt, &mut clock).await) })
+                .unwrap_or(Err(Error::NumericalFailure))
+        })
     }
 }
 
@@ -2106,16 +2124,19 @@ impl<E: Element> Mesh<E> {
         Ok(())
     }
 
-    fn implicit_step(
+    async fn implicit_step(
         &mut self,
         offsets: &[Option<usize>],
         size: usize,
         dt: f64,
+        clock: &mut Clock,
     ) -> Result<(), Error> {
         let sparse = self
             .sparse(size + self.link_row_count())
             .ok_or(Error::InvalidInput)?;
-        let step = self.prepare_implicit(offsets, size, dt, sparse, RECOVERY_CLAMP)?;
+        let step = self
+            .prepare_implicit(offsets, size, dt, sparse, RECOVERY_CLAMP, clock)
+            .await?;
         let v = step.h.solve(step.rhs)?;
         self.commit_implicit(offsets, size, dt, step.pending, &v)
     }
@@ -2127,18 +2148,23 @@ impl<E: Element> Mesh<E> {
 
     /// The linear system of one step of `ChTimestepperEulerImplicitLinearized` at the current state: the matrix
     /// `[M + dt R + dt² K, Cqᵀ; Cq, 0]` of the free coordinates and the links of the mesh, and its right-hand side. A
-    /// row corrects its position error by at most `recovery` (m/s).
-    fn prepare_implicit(
+    /// row corrects its position error by at most `recovery` (m/s). The timers take the forces of the nodes and elements and
+    /// the matrix of the step from `clock`.
+    async fn prepare_implicit(
         &mut self,
         offsets: &[Option<usize>],
         size: usize,
         dt: f64,
         sparse: bool,
         recovery: f64,
+        clock: &mut Clock,
     ) -> Result<ImplicitSystem, Error> {
         let rows = self.rows();
         let stride = size + rows.len();
+        let start = clock.now().await.ok_or(Error::NumericalFailure)?;
         let mut f = self.forces(offsets, size)?;
+        let end = clock.now().await.ok_or(Error::NumericalFailure)?;
+        self.calls.add_time(0, end - start);
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(offsets, &evaluations, &mut f);
         let faces = self.face_pressure_terms()?;
@@ -2180,7 +2206,10 @@ impl<E: Element> Mesh<E> {
         }
         rhs.resize(stride, 0.);
         let mut h = self.system(offsets, size, &rows, sparse)?;
+        let start = clock.now().await.ok_or(Error::NumericalFailure)?;
         self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;
+        let end = clock.now().await.ok_or(Error::NumericalFailure)?;
+        self.calls.add_time(1, end - start);
         self.add_load_jacobians(offsets, &evaluations, [dt * dt, dt, 1.], &mut h);
         self.add_face_pressures(offsets, &faces, [dt * dt, dt, 1.], None, Some(&mut h));
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {

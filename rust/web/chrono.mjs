@@ -4633,7 +4633,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 "contactForce", "bodyLoadOutput", "setCompiledQuirks", "counts", "resetCallCounts", "state", "setState", "accelerations",
                 "setAccelerations", "supportsCheckpoint", "internalState", "loadInternalState", "incrementState", "stateIncrement", "addAccumulators", "addAccumulator", "emptyAccumulators",
                 "accumulate", "addMeshSurface", "meshSurface",
-                "meshSurfaceCount", "meshSurfaces", "clearMeshSurfaces", "contactSurface", "contactSurfaces", "appliedForces", "massProduct", "lumpedMass",
+                "meshSurfaceCount", "meshSurfaces", "clearMeshSurfaces", "contactSurface", "contactSurfaces", "isCollisionEnabled", "resetInitialization", "collisionModels", "appliedForces", "massProduct", "lumpedMass",
                 "massProperties"].map(name => [name, (...values) => {
                 check(wasm.fea_step_select(i));
                 return methods[name](...values);
@@ -23853,8 +23853,32 @@ function mixedMeshMethods(wasm) {
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.fea_step_compiled_quirks(on ? 1 : 0));
         },
-        step(dt) {
-            check(Number.isFinite(dt) && wasm.fea_step_step(dt));
+        // One step of dt s. With `clock`, a function that gives ms such as performance.now, the timers of the mesh take its readings.
+        step(dt, { clock } = {}) {
+            check(Number.isFinite(dt));
+            if (clock === undefined) {
+                check(wasm.fea_step_step(dt));
+                return;
+            }
+            check(typeof clock === "function" && wasm.fea_step_timed_begin(dt));
+            check(runTimed(clock, wasm.fea_step_timed_resume, wasm.fea_step_timed_cancel) > 0);
+        },
+        // GetTimeInternalForces and GetTimeJacobianLoad: seconds of the steps with a clock since resetTimers (ResetTimers).
+        timers() {
+            const [, internalForces, jacobianLoad] = read(wasm.fea_step_diagnostics());
+            return { internalForces, jacobianLoad };
+        },
+        resetTimers() { check(wasm.fea_step_clear(5)); },
+        // IsCollisionEnabled: always true, as in C++.
+        isCollisionEnabled: () => read(wasm.fea_step_diagnostics())[0] === 1,
+        // ResetInitialization: every element takes the current state of its nodes as its reference, without elastic force there.
+        // With setCompiledQuirks(true) the tetrahedra, bars, cables, Euler beams and 3423 shells keep their old reference.
+        resetInitialization() { check(wasm.fea_step_clear(6)); },
+        // SyncCollisionModels: { position, rotation } of the collision model of each node of a contact surface, now.
+        collisionModels(surface) {
+            check(Number.isInteger(surface) && surface >= 0 && surface < 2 ** 32);
+            const d = Array.from(read(wasm.fea_step_collision_models(surface)));
+            return Array.from({ length: d.length / 7 }, (_, i) => ({ position: d.slice(7 * i, 7 * i + 3), rotation: d.slice(7 * i + 3, 7 * i + 7) }));
         },
         // { time, x, v } of a node.
         node(node, kind) {
