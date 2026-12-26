@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+RGBA8_to_FLOAT3_kernel()	25	rust/src/image/tensor.rs rgb_f32	createImageFilters rgbFloat	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images; every value is equal.
+RGBA8_to_FLOAT4_kernel()	40	rust/src/image/tensor.rs rgba_tensor	createImageFilters rgbaTensor	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Hwc; every value is equal.
+FLOAT4_to_RGBA8_kernel()	53	rust/src/image/tensor.rs tensor_rgba	createImageFilters tensorRgba	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Hwc; every value is equal.
+RGBA8_to_FLOAT4_CHW_kernel()	62	rust/src/image/tensor.rs rgba_tensor	createImageFilters rgbaTensor	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Chw; every value is equal.
+normalize_float_kernel()	75	rust/src/image/tensor.rs normalize	createImageFilters normalize	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images; every value is equal.
+FLOAT4_to_RGBA8_CHW_kernel()	84	rust/src/image/tensor.rs tensor_rgba	createImageFilters tensorRgba	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Chw; every value is equal.
+preprocess_RGBA8_to_FLOAT3()	96	rust/src/image/tensor.rs rgb_f32	createImageFilters rgbFloat	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images; every value is equal.
+preprocess_RGBA8_to_FLOAT4()	103	rust/src/image/tensor.rs rgba_tensor	createImageFilters rgbaTensor	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Hwc; every value is equal.
+postprocess_FLOAT4_to_RGBA8()	110	rust/src/image/tensor.rs tensor_rgba	createImageFilters tensorRgba	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Hwc; every value is equal.
+preprocess_RGBA8_to_FLOAT4_CHW()	117	rust/src/image/tensor.rs rgba_tensor	createImageFilters rgbaTensor	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Chw; every value is equal.
+preprocess_normalize_float()	124	rust/src/image/tensor.rs normalize	createImageFilters normalize	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images; every value is equal.
+postprocess_FLOAT4_to_RGBA8_CHW()	131	rust/src/image/tensor.rs tensor_rgba	createImageFilters tensorRgba	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Chw; every value is equal.

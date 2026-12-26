@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+grayscale_kernel()	24	rust/src/sensor/formulas.rs Formulas::grayscale	createImageFilters grayscale	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled grayscale.cu on 4 images; every byte is equal.
+cuda_grayscale()	36	rust/src/sensor/formulas.rs Formulas::grayscale	createImageFilters grayscale	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled grayscale.cu on 4 images; every byte is equal.

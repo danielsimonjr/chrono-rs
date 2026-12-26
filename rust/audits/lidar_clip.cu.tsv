@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+lidar_clip_kernel()	24	rust/src/sensor/scan.rs clip	createImageFilters clipReturns	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled lidar_clip.cu on 9 scans, one intensity at the threshold; every value is equal.
+cuda_lidar_clip()	36	rust/src/sensor/scan.rs clip	createImageFilters clipReturns	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled lidar_clip.cu on 9 scans, one intensity at the threshold; every value is equal.

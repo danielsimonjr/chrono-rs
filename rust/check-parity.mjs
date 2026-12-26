@@ -692,12 +692,14 @@ if (process.argv[2] !== "--write") {
 }
 // Headers of src/ by file name, without hidden folders such as test stubs.
 const headerPaths = new Map();
+const kernelPaths = [];
 if (full) {
     const walk = dir => {
         for (const entry of readdirSync(file(dir), { withFileTypes: true })) {
             if (entry.name.startsWith(".")) continue;
             const path = `${dir}/${entry.name}`;
             if (entry.isDirectory()) walk(path);
+            else if (/\.cuh?$/.test(entry.name)) kernelPaths.push(path);
             else if (entry.name.endsWith(".h")) headerPaths.set(entry.name, [...(headerPaths.get(entry.name) ?? []), path]);
         }
     };
@@ -827,6 +829,7 @@ for (const path of [
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
     "src/chrono_fsi/sph/ChFsiProblemSPH.h",
     "src/chrono_fsi/sph/ChFsiSplashsurfSPH.h",
+    "src/chrono_fsi/sph/visualization/ChSphVisualizationVSG.h",
     "src/chrono_fsi/ChApiFsi.h",
     "src/chrono_fsi/ChFsiDefinitions.h",
     "src/chrono_fsi/ChFsiFluidSystem.h",
@@ -854,12 +857,32 @@ for (const path of [
     "src/chrono_fsi/tdpf/ChFsiInterfaceTDPF.h",
     "src/chrono_fsi/tdpf/ChFsiSystemTDPF.h",
     "src/chrono_fsi/tdpf/ChFsiTdpfTypes.h",
+    "src/chrono_fsi/tdpf/visualization/ChTdpfVisualizationVSG.h",
     "src/chrono_fsi/tdpf/impl/ChFsiFluidSystemTDPF_impl.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
     "src/chrono_fsi/sph/physics/SphParticleRelocator.cuh",
     "src/chrono_fsi/sph/utils/SphUtilsLogging.cuh",
     "src/chrono_fsi/sph/utils/SphUtilsPrint.cuh",
     "src/chrono_fsi/sph/physics/SphBceManager.cu",
+    "src/chrono_fsi/sph/math/SphCustomMath.cuh",
+    "src/chrono_fsi/sph/physics/SphBceManager.cuh",
+    "src/chrono_fsi/sph/physics/SphCollisionSystem.cuh",
+    "src/chrono_fsi/sph/physics/SphDataManager.cu",
+    "src/chrono_fsi/sph/physics/SphDataManager.cuh",
+    "src/chrono_fsi/sph/physics/SphFluidDynamics.cuh",
+    "src/chrono_fsi/sph/physics/SphForce.cu",
+    "src/chrono_fsi/sph/physics/SphForce.cuh",
+    "src/chrono_fsi/sph/physics/SphForceISPH.cuh",
+    "src/chrono_fsi/sph/physics/SphForceWCSPH.cuh",
+    "src/chrono_fsi/sph/physics/SphFsiInterface.cu",
+    "src/chrono_fsi/sph/physics/SphFsiInterface.cuh",
+    "src/chrono_fsi/sph/physics/SphGeneral.cu",
+    "src/chrono_fsi/sph/physics/SphMarkerType.cuh",
+    "src/chrono_fsi/sph/physics/SphParticleRelocator.cu",
+    "src/chrono_fsi/sph/utils/SphUtilsDevice.cu",
+    "src/chrono_fsi/sph/utils/SphUtilsDevice.cuh",
+    "src/chrono_fsi/sph/utils/SphUtilsPrint.cu",
+    "src/chrono_fsi/sph/utils/SphUtilsTypeConvert.cuh",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/physics/ChShaftsLoads.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",
@@ -2075,6 +2098,32 @@ for (const path of [
     "src/chrono_sensor/optix/shaders/segment_cam_shader.cuh",
     "src/chrono_sensor/optix/shaders/shader_utils.cuh",
     "src/chrono_sensor/optix/shaders/shadow_shader.cuh",
+    "src/chrono_sensor/cuda/camera_noise.cu",
+    "src/chrono_sensor/cuda/cuda_utils.cu",
+    "src/chrono_sensor/cuda/curand_utils.cu",
+    "src/chrono_sensor/cuda/fsi_sph_render.cu",
+    "src/chrono_sensor/cuda/grayscale.cu",
+    "src/chrono_sensor/cuda/image_ops.cu",
+    "src/chrono_sensor/cuda/lidar_clip.cu",
+    "src/chrono_sensor/cuda/lidar_noise.cu",
+    "src/chrono_sensor/cuda/lidar_reduce.cu",
+    "src/chrono_sensor/cuda/nn_prep.cu",
+    "src/chrono_sensor/cuda/phys_cam_ops.cu",
+    "src/chrono_sensor/cuda/pointcloud.cu",
+    "src/chrono_sensor/cuda/radarprocess.cu",
+    "src/chrono_sensor/optix/shaders/box.cu",
+    "src/chrono_sensor/optix/shaders/camera_raygen.cu",
+    "src/chrono_sensor/optix/shaders/cylinder.cu",
+    "src/chrono_sensor/optix/shaders/depth_cam_raygen.cu",
+    "src/chrono_sensor/optix/shaders/lidar_raygen.cu",
+    "src/chrono_sensor/optix/shaders/material_shaders.cu",
+    "src/chrono_sensor/optix/shaders/miss.cu",
+    "src/chrono_sensor/optix/shaders/normal_cam_raygen.cu",
+    "src/chrono_sensor/optix/shaders/nvdb_vol_intersect.cu",
+    "src/chrono_sensor/optix/shaders/phys_cam_raygen.cu",
+    "src/chrono_sensor/optix/shaders/radar_raygen.cu",
+    "src/chrono_sensor/optix/shaders/segment_cam_raygen.cu",
+    "src/chrono_sensor/optix/shaders/sphere.cu",
     "src/chrono_sensor/sensors/ChVulkanCameraSensor.h",
     "src/chrono_sensor/sensors/Sensor.h",
     "src/chrono_sensor/vulkan/ChFilterVulkanRTRender.h",
@@ -2276,8 +2325,9 @@ const bulletKey = `${bulletFolder}/(folder)`;
     audits.set(bulletKey, { file: "rust/audits/bullet.folder.tsv", count: rows.length, rows });
     for (const [name, source, rust, js, evidence] of rows) declarations.push([bulletKey, source, name, rust, js, evidence]);
 }
-// Every header of src/chrono* has an audit, apart from the folder audit above,
-// the vendored libraries and the headers below, whose audits other work adds.
+// Every header and every CUDA file (.cu, .cuh) of src/chrono* has an audit,
+// apart from the folder audit above, the vendored libraries and the files
+// below, whose audits other work adds.
 // An entry with an audit, or without a header, fails: shorten the list.
 const unauditedHeaders = new Set([
     "src/chrono/multicore_math/matrix.h",
@@ -2292,8 +2342,6 @@ const unauditedHeaders = new Set([
     "src/chrono/multicore_math/thrust.h",
     "src/chrono/multicore_math/types.h",
     "src/chrono/multicore_math/utility.h",
-    "src/chrono_fsi/sph/visualization/ChSphVisualizationVSG.h",
-    "src/chrono_fsi/tdpf/visualization/ChTdpfVisualizationVSG.h",
     "src/chrono_models/vehicle/ChVehicleModelDefs.h",
     "src/chrono_ros/tests_dev/ChROSTestUtils.h",
     "src/chrono_synchrono/SynChronoManager.h",
@@ -2303,9 +2351,13 @@ const unauditedHeaders = new Set([
     "src/chrono_synchrono/flatbuffer/message/SynFlatBuffers_generated.h",
     "src/chrono_synchrono/utils/SynDataPath.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h",
+    "src/chrono_dem/gpu/ChDemSMC.cu",
+    "src/chrono_dem/gpu/ChDemSMCtrimesh.cu",
+    "src/chrono_vehicle/terrain/gpu/SCMGpuKernels.cu",
+    "src/chrono_vehicle/terrain/gpu/SCMRaycastGpuKernels.cu",
 ]);
 if (full) {
-    const headers = [...headerPaths.values()].flat().filter(p => p.startsWith("src/chrono") &&
+    const headers = [...[...headerPaths.values()].flat(), ...kernelPaths].filter(p => p.startsWith("src/chrono") &&
         !p.startsWith("src/chrono_thirdparty/") && !p.startsWith(bulletFolder + "/"));
     for (const path of unauditedHeaders) {
         assert.ok(headers.includes(path) && !audits.has(path), `Remove ${path} from unauditedHeaders`);

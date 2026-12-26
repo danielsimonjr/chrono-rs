@@ -51,11 +51,13 @@ item or a test that never names the item.
 | src/chrono_fmi/fmi3 | 2 | 25 | 0 | 1 | 24 | 100.0% |
 | src/chrono_fsi | 6 | 130 | 0 | 1 | 129 | 100.0% |
 | src/chrono_fsi/sph | 9 | 368 | 0 | 9 | 359 | 100.0% |
-| src/chrono_fsi/sph/math | 4 | 23 | 0 | 0 | 23 | 100.0% |
-| src/chrono_fsi/sph/physics | 7 | 138 | 0 | 13 | 125 | 100.0% |
-| src/chrono_fsi/sph/utils | 2 | 36 | 0 | 0 | 36 | 100.0% |
+| src/chrono_fsi/sph/math | 5 | 411 | 241 | 61 | 109 | 31.1% |
+| src/chrono_fsi/sph/physics | 21 | 638 | 69 | 119 | 450 | 86.7% |
+| src/chrono_fsi/sph/utils | 6 | 118 | 17 | 50 | 51 | 75.0% |
+| src/chrono_fsi/sph/visualization | 1 | 80 | 0 | 16 | 64 | 100.0% |
 | src/chrono_fsi/tdpf | 4 | 52 | 0 | 3 | 49 | 100.0% |
 | src/chrono_fsi/tdpf/impl | 1 | 6 | 0 | 1 | 5 | 100.0% |
+| src/chrono_fsi/tdpf/visualization | 1 | 25 | 0 | 6 | 19 | 100.0% |
 | src/chrono_irrlicht | 12 | 347 | 0 | 323 | 24 | 100.0% |
 | src/chrono_modal | 3 | 152 | 16 | 17 | 119 | 88.1% |
 | src/chrono_models | 1 | 4 | 4 | 0 | 0 | 0.0% |
@@ -133,12 +135,12 @@ item or a test that never names the item.
 | src/chrono_ros/handlers/vehicle | 1 | 5 | 0 | 0 | 5 | 100.0% |
 | src/chrono_ros/node | 1 | 1 | 0 | 0 | 1 | 100.0% |
 | src/chrono_sensor | 5 | 136 | 0 | 15 | 121 | 100.0% |
-| src/chrono_sensor/cuda | 13 | 42 | 0 | 6 | 36 | 100.0% |
+| src/chrono_sensor/cuda | 26 | 148 | 0 | 30 | 118 | 100.0% |
 | src/chrono_sensor/filters | 28 | 406 | 0 | 132 | 274 | 100.0% |
 | src/chrono_sensor/metal | 13 | 115 | 0 | 77 | 38 | 100.0% |
 | src/chrono_sensor/metal/shaders | 2 | 23 | 0 | 21 | 2 | 100.0% |
 | src/chrono_sensor/optix | 9 | 196 | 0 | 128 | 68 | 100.0% |
-| src/chrono_sensor/optix/shaders | 22 | 111 | 0 | 108 | 3 | 100.0% |
+| src/chrono_sensor/optix/shaders | 35 | 134 | 0 | 116 | 18 | 100.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 0 | 55 | 370 | 100.0% |
 | src/chrono_sensor/utils | 7 | 83 | 0 | 10 | 73 | 100.0% |
 | src/chrono_sensor/vulkan | 7 | 75 | 0 | 53 | 22 | 100.0% |
@@ -196,7 +198,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1535 | 31161 | 745 | 4603 | 25813 | 97.2% |
+| **All folders** | 1582 | 32365 | 1072 | 4874 | 26419 | 96.1% |
 
 ## Entries by header
 
@@ -742,24 +744,45 @@ item or a test that never names the item.
 | [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 91 | 0 | 1 | 90 | 0 / 1 / 90 | 0 / 1 / 90 | 0 / 1 / 90 | 100.0% | 100.0% | 100.0% |
 | [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 13 | 0 | 2 | 11 | 0 / 2 / 11 | 0 / 2 / 11 | 0 / 2 / 11 | 100.0% | 100.0% | 100.0% |
+| [SphCustomMath.cuh](SphCustomMath.cuh.tsv) | 388 | 241 | 61 | 86 | 239 / 61 / 88 | 239 / 61 / 88 | 241 / 61 / 86 | 26.9% | 26.9% | 26.3% |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [SphLinearSolver.h](SphLinearSolver.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
 | [SphLinearSolverBiCGStab.h](SphLinearSolverBiCGStab.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [SphLinearSolverGMRES.h](SphLinearSolverGMRES.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [SphBceManager.cu](SphBceManager.cu.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
+| [SphBceManager.cuh](SphBceManager.cuh.tsv) | 37 | 0 | 12 | 25 | 0 / 12 / 25 | 0 / 12 / 25 | 0 / 12 / 25 | 100.0% | 100.0% | 100.0% |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
+| [SphCollisionSystem.cuh](SphCollisionSystem.cuh.tsv) | 13 | 0 | 9 | 4 | 0 / 9 / 4 | 0 / 9 / 4 | 0 / 9 / 4 | 100.0% | 100.0% | 100.0% |
+| [SphDataManager.cu](SphDataManager.cu.tsv) | 65 | 10 | 18 | 37 | 5 / 18 / 42 | 5 / 18 / 42 | 10 / 18 / 37 | 89.4% | 89.4% | 78.7% |
+| [SphDataManager.cuh](SphDataManager.cuh.tsv) | 209 | 12 | 42 | 155 | 10 / 42 / 157 | 10 / 42 / 157 | 12 / 42 / 155 | 94.0% | 94.0% | 92.8% |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
+| [SphFluidDynamics.cuh](SphFluidDynamics.cuh.tsv) | 26 | 1 | 10 | 15 | 1 / 10 / 15 | 1 / 10 / 15 | 1 / 10 / 15 | 93.8% | 93.8% | 93.8% |
+| [SphForce.cu](SphForce.cu.tsv) | 7 | 4 | 2 | 1 | 0 / 2 / 5 | 0 / 2 / 5 | 4 / 2 / 1 | 100.0% | 100.0% | 20.0% |
+| [SphForce.cuh](SphForce.cuh.tsv) | 48 | 32 | 4 | 12 | 28 / 4 / 16 | 28 / 4 / 16 | 32 / 4 / 12 | 36.4% | 36.4% | 27.3% |
 | [SphForceISPH.cu](SphForceISPH.cu.tsv) | 16 | 0 | 2 | 14 | 0 / 2 / 14 | 0 / 2 / 14 | 0 / 2 / 14 | 100.0% | 100.0% | 100.0% |
+| [SphForceISPH.cuh](SphForceISPH.cuh.tsv) | 26 | 0 | 2 | 24 | 0 / 2 / 24 | 0 / 2 / 24 | 0 / 2 / 24 | 100.0% | 100.0% | 100.0% |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 0 | 0 | 21 | 0 / 0 / 21 | 0 / 0 / 21 | 0 / 0 / 21 | 100.0% | 100.0% | 100.0% |
+| [SphForceWCSPH.cuh](SphForceWCSPH.cuh.tsv) | 16 | 0 | 5 | 11 | 0 / 5 / 11 | 0 / 5 / 11 | 0 / 5 / 11 | 100.0% | 100.0% | 100.0% |
+| [SphFsiInterface.cu](SphFsiInterface.cu.tsv) | 11 | 3 | 0 | 8 | 3 / 0 / 8 | 3 / 0 / 8 | 3 / 0 / 8 | 72.7% | 72.7% | 72.7% |
+| [SphFsiInterface.cuh](SphFsiInterface.cuh.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
+| [SphGeneral.cu](SphGeneral.cu.tsv) | 11 | 1 | 2 | 8 | 1 / 2 / 8 | 1 / 2 / 8 | 1 / 2 / 8 | 88.9% | 88.9% | 88.9% |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 0 | 11 | 44 | 0 / 11 / 44 | 0 / 11 / 44 | 0 / 11 / 44 | 100.0% | 100.0% | 100.0% |
+| [SphMarkerType.cuh](SphMarkerType.cuh.tsv) | 10 | 3 | 0 | 7 | 3 / 0 / 7 | 3 / 0 / 7 | 3 / 0 / 7 | 70.0% | 70.0% | 70.0% |
+| [SphParticleRelocator.cu](SphParticleRelocator.cu.tsv) | 18 | 1 | 0 | 17 | 1 / 0 / 17 | 1 / 0 / 17 | 1 / 0 / 17 | 94.4% | 94.4% | 94.4% |
 | [SphParticleRelocator.cuh](SphParticleRelocator.cuh.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
+| [SphUtilsDevice.cu](SphUtilsDevice.cu.tsv) | 6 | 4 | 2 | 0 | 4 / 2 / 0 | 4 / 2 / 0 | 4 / 2 / 0 | 0.0% | 0.0% | 0.0% |
+| [SphUtilsDevice.cuh](SphUtilsDevice.cuh.tsv) | 46 | 8 | 36 | 2 | 8 / 36 / 2 | 8 / 36 / 2 | 8 / 36 / 2 | 20.0% | 20.0% | 20.0% |
 | [SphUtilsLogging.cuh](SphUtilsLogging.cuh.tsv) | 26 | 0 | 0 | 26 | 0 / 0 / 26 | 0 / 0 / 26 | 0 / 0 / 26 | 100.0% | 100.0% | 100.0% |
+| [SphUtilsPrint.cu](SphUtilsPrint.cu.tsv) | 15 | 2 | 0 | 13 | 0 / 0 / 15 | 0 / 0 / 15 | 2 / 0 / 13 | 100.0% | 100.0% | 86.7% |
 | [SphUtilsPrint.cuh](SphUtilsPrint.cuh.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
+| [SphUtilsTypeConvert.cuh](SphUtilsTypeConvert.cuh.tsv) | 15 | 3 | 12 | 0 | 3 / 12 / 0 | 3 / 12 / 0 | 3 / 12 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChSphVisualizationVSG.h](ChSphVisualizationVSG.h.tsv) | 80 | 0 | 16 | 64 | 0 / 16 / 64 | 0 / 16 / 64 | 0 / 16 / 64 | 100.0% | 100.0% | 100.0% |
 | [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 30 | 0 | 2 | 28 | 0 / 2 / 28 | 0 / 2 / 28 | 0 / 2 / 28 | 100.0% | 100.0% | 100.0% |
 | [ChFsiInterfaceTDPF.h](ChFsiInterfaceTDPF.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChFsiSystemTDPF.h](ChFsiSystemTDPF.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChFsiTdpfTypes.h](ChFsiTdpfTypes.h.tsv) | 11 | 0 | 0 | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChFsiFluidSystemTDPF_impl.h](ChFsiFluidSystemTDPF_impl.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChTdpfVisualizationVSG.h](ChTdpfVisualizationVSG.h.tsv) | 25 | 0 | 6 | 19 | 0 / 6 / 19 | 0 / 6 / 19 | 0 / 6 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChApiIrr.h](ChApiIrr.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [ChIrrCamera.h](ChIrrCamera.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChIrrEffects.h](ChIrrEffects.h.tsv) | 162 | 0 | 162 | 0 | 0 / 162 / 0 | 0 / 162 / 0 | 0 / 162 / 0 | — | — | — |
@@ -1286,18 +1309,31 @@ item or a test that never names the item.
 | [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChSensorManager.h](ChSensorManager.h.tsv) | 74 | 0 | 4 | 70 | 0 / 4 / 70 | 0 / 4 / 70 | 0 / 4 / 70 | 100.0% | 100.0% | 100.0% |
 | [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 46 | 0 | 8 | 38 | 0 / 8 / 38 | 0 / 8 / 38 | 0 / 8 / 38 | 100.0% | 100.0% | 100.0% |
+| [camera_noise.cu](camera_noise.cu.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [camera_noise.cuh](camera_noise.cuh.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
+| [cuda_utils.cu](cuda_utils.cu.tsv) | 22 | 0 | 22 | 0 | 0 / 22 / 0 | 0 / 22 / 0 | 0 / 22 / 0 | — | — | — |
 | [cuda_utils.cuh](cuda_utils.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [curand_utils.cu](curand_utils.cu.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [curand_utils.cuh](curand_utils.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [fsi_sph_render.cu](fsi_sph_render.cu.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [fsi_sph_render.cuh](fsi_sph_render.cuh.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
+| [grayscale.cu](grayscale.cu.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [grayscale.cuh](grayscale.cuh.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
+| [image_ops.cu](image_ops.cu.tsv) | 26 | 0 | 0 | 26 | 0 / 0 / 26 | 0 / 0 / 26 | 0 / 0 / 26 | 100.0% | 100.0% | 100.0% |
 | [image_ops.cuh](image_ops.cuh.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
+| [lidar_clip.cu](lidar_clip.cu.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [lidar_clip.cuh](lidar_clip.cuh.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
+| [lidar_noise.cu](lidar_noise.cu.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [lidar_noise.cuh](lidar_noise.cuh.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
+| [lidar_reduce.cu](lidar_reduce.cu.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [lidar_reduce.cuh](lidar_reduce.cuh.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
+| [nn_prep.cu](nn_prep.cu.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [nn_prep.cuh](nn_prep.cuh.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
+| [phys_cam_ops.cu](phys_cam_ops.cu.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
 | [phys_cam_ops.cuh](phys_cam_ops.cuh.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
+| [pointcloud.cu](pointcloud.cu.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [pointcloud.cuh](pointcloud.cuh.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
+| [radarprocess.cu](radarprocess.cu.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [radarprocess.cuh](radarprocess.cuh.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChFilter.h](ChFilter.h.tsv) | 12 | 0 | 2 | 10 | 0 / 2 / 10 | 0 / 2 / 10 | 0 / 2 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 40 | 0 | 1 | 39 | 0 / 1 / 39 | 0 / 1 / 39 | 0 / 1 / 39 | 100.0% | 100.0% | 100.0% |
@@ -1359,20 +1395,33 @@ item or a test that never names the item.
 | [ChOptixPointLight.cuh](ChOptixPointLight.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChOptixRectangleLight.cuh](ChOptixRectangleLight.cuh.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
 | [ChOptixSpotLight.cuh](ChOptixSpotLight.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [box.cu](box.cu.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [camera_hapke_shader.cuh](camera_hapke_shader.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [camera_legacy_shader.cuh](camera_legacy_shader.cuh.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
 | [camera_path_shader.cuh](camera_path_shader.cuh.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
+| [camera_raygen.cu](camera_raygen.cu.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [camera_shader.cuh](camera_shader.cuh.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [camera_utils.cuh](camera_utils.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [camera_volumetric_shader.cuh](camera_volumetric_shader.cuh.tsv) | 6 | 0 | 5 | 1 | 0 / 5 / 1 | 0 / 5 / 1 | 0 / 5 / 1 | 100.0% | 100.0% | 100.0% |
+| [cylinder.cu](cylinder.cu.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
+| [depth_cam_raygen.cu](depth_cam_raygen.cu.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
 | [depth_cam_shader.cuh](depth_cam_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [device_utils.cuh](device_utils.cuh.tsv) | 27 | 0 | 27 | 0 | 0 / 27 / 0 | 0 / 27 / 0 | 0 / 27 / 0 | — | — | — |
+| [lidar_raygen.cu](lidar_raygen.cu.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [lidar_shader.cuh](lidar_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [material_shaders.cu](material_shaders.cu.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
+| [miss.cu](miss.cu.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
+| [normal_cam_raygen.cu](normal_cam_raygen.cu.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
 | [normal_cam_shader.cuh](normal_cam_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [nvdb_vol_intersect.cu](nvdb_vol_intersect.cu.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [phys_cam_raygen.cu](phys_cam_raygen.cu.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
+| [radar_raygen.cu](radar_raygen.cu.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
 | [radar_shader.cuh](radar_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [segment_cam_raygen.cu](segment_cam_raygen.cu.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
 | [segment_cam_shader.cuh](segment_cam_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [shader_utils.cuh](shader_utils.cuh.tsv) | 23 | 0 | 23 | 0 | 0 / 23 / 0 | 0 / 23 / 0 | 0 / 23 / 0 | — | — | — |
 | [shadow_shader.cuh](shadow_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [sphere.cu](sphere.cu.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChCameraSensor.h](ChCameraSensor.h.tsv) | 43 | 0 | 5 | 38 | 0 / 5 / 38 | 0 / 5 / 38 | 0 / 5 / 38 | 100.0% | 100.0% | 100.0% |
 | [ChDepthCamera.h](ChDepthCamera.h.tsv) | 19 | 0 | 5 | 14 | 0 / 5 / 14 | 0 / 5 / 14 | 0 / 5 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChGPSSensor.h](ChGPSSensor.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
@@ -1737,7 +1786,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 31161 | 745 | 4603 | 25813 | 698 / 4608 / 25855 | 710 / 4639 / 25812 | 738 / 4635 / 25788 | 97.4% | 97.3% | 97.2% |
+| **All reviewed declarations** | 32365 | 1072 | 4874 | 26419 | 1006 / 4879 / 26480 | 1018 / 4910 / 26437 | 1065 / 4906 / 26394 | 96.3% | 96.3% | 96.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

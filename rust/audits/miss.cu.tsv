@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+__miss__shader()	29	rust/src/rays/camera.rs Tracer::background	createSystem.raySensors().colorCamera	rust/tests/optix_camera.rs (not named) + rust/tests/ray_camera.mjs — The rays without a hit in the images of optix-camera.csv: solid color, gradient, environment map and fog, through ColorCamera::render. optix_sensors.rs compares the misses of the lidar, the radar and the depth camera, which saturates at its limit.

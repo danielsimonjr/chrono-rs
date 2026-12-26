@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+GpuTimer::GpuTimer(gpuStream stream)	25	missing — no timing of the device kernels; rust/src/timer.rs Timer is a host clock that the SPH code does not use	missing — no JS function, as the Rust item is absent	missing — no test
+GpuTimer::~GpuTimer()	30	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GpuTimer::Start()	35	missing — no timing of the device kernels; rust/src/timer.rs Timer is a host clock that the SPH code does not use	missing — no JS function, as the Rust item is absent	missing — no test
+GpuTimer::Stop()	39	missing — no timing of the device kernels; rust/src/timer.rs Timer is a host clock that the SPH code does not use	missing — no JS function, as the Rust item is absent	missing — no test
+GpuTimer::Elapsed()	43	missing — no timing of the device kernels; rust/src/timer.rs Timer is a host clock that the SPH code does not use	missing — no JS function, as the Rust item is absent	missing — no test
+computeGridSize(uint n, uint blockSize, uint& numBlocks, uint& numThreads)	50	missing — n/a: launch size of CUDA; rust/src/sph/device.rs Setup::groups gives the number of workgroups (fixed size 64; none for an empty set, where the C++ gives one block)	missing — n/a: launch size of CUDA; rust/src/sph/device.rs Setup::groups gives the number of workgroups (fixed size 64; none for an empty set, where the C++ gives one block)	missing — n/a: launch size of CUDA; rust/src/sph/device.rs Setup::groups gives the number of workgroups (fixed size 64; none for an empty set, where the C++ gives one block)
