@@ -32,7 +32,7 @@ const RECOVERY_SPEED: f64 = 0.6;
 const ASSEMBLY_ITERATIONS: usize = 6;
 const ASSEMBLY_TOLERANCE: f64 = 1e-6;
 /// Most multibody substeps of one [WheelRigModel::advance].
-pub const MAX_SUBSTEPS: u32 = 4096;
+const MAX_SUBSTEPS: u32 = 4096;
 /// Height in m of the road under the tire while there is no terrain.
 const NO_ROAD: f64 = -1e6;
 /// Inertia of the two shafts of the wheel motor, in kg m^2.
@@ -640,7 +640,7 @@ impl WheelRigModel {
 
     /// `Advance(step)`: the phase logic and the steering feedback at the present time, then substeps of at most the
     /// multibody step size over `step` seconds. None, with the model unchanged, for a step that is not positive and
-    /// finite or takes more than [MAX_SUBSTEPS] substeps, and when a substep fails.
+    /// finite or takes more than 4096 substeps, and when a substep fails.
     pub fn advance(&mut self, step: f64) -> Option<RigEvents> {
         let size = self.rig.step_size;
         if !(step.is_finite() && step > 0. && step / size <= f64::from(MAX_SUBSTEPS)) {
