@@ -479,15 +479,17 @@ fn material(m: &ContactMaterial) -> [f64; 8] {
 
 /// Triangles, and those without area, of a Wavefront file, and the sum of j k_j over their vertex indices k_j. The
 /// compiled contact meshes keep the triangles without area.
-fn triangles(path: &str) -> [f64; 3] {
+fn triangles(path: &str) -> ([f64; 3], Vec<[usize; 3]>) {
     let report = ObjReport::from_obj(&file(path).unwrap(), false, false).unwrap();
     let indices = report.indices.iter().flatten().enumerate();
     let sum = indices.fold(0., |s, (j, &k)| s + (j as f64 + 1.) * k as f64);
-    [
-        report.indices.len() as f64,
-        report.degenerate_faces.len() as f64,
-        sum,
-    ]
+    let flat = &report.degenerate_faces;
+    let kept = report.indices.iter().enumerate();
+    let kept = kept.filter(|(i, _)| !flat.contains(i)).map(|(_, t)| *t);
+    (
+        [report.indices.len() as f64, flat.len() as f64, sum],
+        kept.collect(),
+    )
 }
 
 fn weighted(points: impl Iterator<Item = Vec3>) -> Vec3 {
@@ -527,12 +529,12 @@ fn contact(own: &CollisionModel, rows: &[&Row], path: Option<&str>, label: &str)
             close(*a, *b, "lengths");
         }
         assert_eq!(material(s.shape.material().unwrap()), r[11..19], "{label}");
-        let [all, flat, sum] = match code {
+        let ([all, _, sum], kept) = match code {
             2. => triangles(path.unwrap()),
-            _ => [0.; 3],
+            _ => Default::default(),
         };
         assert_eq!([points.len() as f64, all], r[19..21], "{label}");
-        assert_eq!(faces.len() as f64, all - flat, "{label}");
+        assert_eq!(faces, kept, "{label}");
         assert_eq!(sum, r[25], "{label}");
         assert_eq!(radius, r[21], "{label}");
         let sum = weighted(points.iter().copied());
@@ -790,8 +792,8 @@ fn the_spindles_match_the_compiled_wrappers() {
                                     close(*a, *b, &label);
                                 }
                                 let files = m.contact_files().unwrap();
-                                let [all, flat, _] = triangles(files[axle.min(files.len() - 1)]);
-                                assert_eq!(mesh.faces().len() as f64, all - flat, "{label}");
+                                let ([all, ..], kept) = triangles(files[axle.min(files.len() - 1)]);
+                                assert_eq!(mesh.faces(), kept, "{label}");
                                 (1., [mesh.vertices().len() as f64, all, r[12], r[13], r[14]])
                             }
                             other => panic!("{label}: {other:?}"),
