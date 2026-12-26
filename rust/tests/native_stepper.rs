@@ -247,3 +247,84 @@ extern "C" fn plane_only(world: u32, contacts: u32) -> i32 {
     let d = p.z - 0.25;
     chrono_rs_custom_contact(contacts, 0, 1, d, 0., 0., 1., p.x, p.y, 0., p.x, p.y, d)
 }
+
+/// chrono_rs_solver selects the solver that its documentation names, and chrono_rs_rod keeps the distance of two points
+/// off the body origins: the steps are those of a System with the same solver and joint, bit for bit.
+#[test]
+fn each_solver_number_steps_as_the_solver_that_it_names() {
+    use chrono_rs::joints::{Joint, Solver};
+    use chrono_rs::math::Vec3;
+    use chrono_rs::physics::{Body, Nsc, System};
+    use chrono_rs::solver::ChronoPsor;
+    let solvers = [
+        Solver::ChronoPsor,
+        Solver::PJacobi,
+        Solver::BarzilaiBorweinContact,
+        Solver::Apgd,
+    ];
+    let (local_a, local_b) = (Vec3::new(0.3, -0.2, 0.5), Vec3::new(-0.2, 0.1, 0.4));
+    let place = [Vec3::new(0.4, 0.7, -0.6), Vec3::new(1., 0.5, 0.)];
+    let length = (place[1] + local_b - place[0] - local_a).norm();
+    let mut ends = Vec::new();
+    for (number, solver) in solvers.into_iter().enumerate() {
+        let world = chrono_rs_create(0., -9.81, 0., 7, 0.);
+        let mut system = System::new(Vec3::new(0., -9.81, 0.));
+        assert!(system.set_nsc(Some(Nsc::default())));
+        system.set_chrono_psor_settings(ChronoPsor {
+            max_iterations: 7,
+            tolerance: 0.,
+            ..Default::default()
+        });
+        system.joint_solver = solver;
+        for (k, p) in place.into_iter().enumerate() {
+            let fixed = k == 0;
+            let id = chrono_rs_body(
+                world,
+                1.5,
+                fixed.into(),
+                p.x,
+                p.y,
+                p.z,
+                1.,
+                0.,
+                0.,
+                0.,
+                0.2,
+                0.3,
+                0.4,
+            );
+            assert_eq!(id, k as i32);
+            let mut body = Body::new(1.5, p).unwrap();
+            body.fixed = fixed;
+            body.inertia = Vec3::new(0.2, 0.3, 0.4);
+            system.add_body(body);
+        }
+        let (a, b) = (local_a, local_b);
+        assert_eq!(chrono_rs_rod(world, 0, 1, a.x, a.y, a.z, b.x, b.y, b.z), 0);
+        system.joints.push(Joint::DistanceAt {
+            a: 0,
+            b: 1,
+            local_a,
+            local_b,
+            length,
+            mode: chrono_rs::joints::Mode::Rod,
+        });
+        assert_eq!(chrono_rs_solver(world, number as u32), 1);
+        for _ in 0..20 {
+            assert_eq!(chrono_rs_step(world, 0.01), 1);
+            system.step(0.01).unwrap();
+        }
+        let body = &system.bodies()[1];
+        let (p, v) = (body.position, body.velocity);
+        let got = state(world);
+        assert_eq!([got[1], got[2], got[3]], [p.x, p.y, p.z], "solver {number}");
+        assert_eq!(
+            [got[8], got[9], got[10]],
+            [v.x, v.y, v.z],
+            "solver {number}"
+        );
+        assert!(!ends.contains(&got), "solver {number} steps as another one");
+        ends.push(got);
+        chrono_rs_destroy(world);
+    }
+}

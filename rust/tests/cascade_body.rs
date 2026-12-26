@@ -727,3 +727,17 @@ fn refused_profiles() {
     assert_eq!(count, 51);
     assert_eq!(compiled.profiles().len(), 51);
 }
+
+/// A circle keeps three corners however coarse its mesh may be: two would
+/// enclose nothing. A half circle and a segment may be one chord.
+#[test]
+fn the_coarsest_circle_is_a_triangle() {
+    let mut disk = profile(vec![circle([0.; 3], 0.5)], vec![], 0.1, 1000., 0., false);
+    disk.triangulate = Triangulate::new(10., false, PI);
+    let mut body = ProfileBody::new(false);
+    body.add_profile(disk).unwrap();
+    let mesh = &body.visuals()[0];
+    assert!(mesh.is_closed());
+    let triangle = 0.75 * 3f64.sqrt() * 0.25 * 0.1;
+    assert!((mesh.signed_volume() - triangle).abs() < 1e-15);
+}
