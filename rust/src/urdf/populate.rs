@@ -22,6 +22,10 @@
 //! * :645 the limits of a revolute joint act on the turn of the parent in the child, with the wrong sign;
 //! * :658 a passive prismatic joint gets its limits on the locked rotation, so its travel is free;
 //! * :676 a planar joint leaves all three rotations free.
+//!
+//! One difference has no quirk: GetChLink, GetChMotor and SetMotorFunction (:732, :746, :765) find a joint by its name in
+//! the whole system, so the parser of a second robot with the same names gets the joints of the first. [Parser::link],
+//! [Parser::motor] and [Parser::set_motor_function] use the joints that the parser has made.
 use super::{ActuationType, JointType, MeshCollisionType, Model, Parser, Result, Shape};
 use crate::{
     assets::shape::ModelFileShape,
