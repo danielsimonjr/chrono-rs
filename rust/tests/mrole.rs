@@ -199,3 +199,25 @@ fn unsupported_wheel_counts_and_repeated_ids_leave_existing_parts_intact() {
     assert_eq!(save_train(&train).unwrap(), saved);
     assert_eq!(links, previous);
 }
+
+/// Both differentials of the 4WD driveline may turn one axle, as in the vehicle classes that pass the driven axles
+/// `[1, 1]` (G500_Vehicle.cpp, Duro_Vehicle.cpp); models_fleet_wrappers.rs compares the motion with those classes. A
+/// shaft on both sides is refused.
+#[test]
+fn two_differentials_may_turn_one_axle() {
+    let (world, train, links, _) = build(true, &[0.; 4]);
+    for (ids, accepted) in [
+        ([2, 3, 2, 3], true),
+        ([2, 3, 3, 2], false),
+        ([2, 2, 2, 2], false),
+    ] {
+        let (mut turned, mut coupled) = (train.clone(), links.clone());
+        let line = ShaftDriveline::mrole(&world, &mut turned, &mut coupled, 0, &ids);
+        assert_eq!(line.is_some(), accepted, "{ids:?}");
+        assert_eq!(
+            save_train(&turned).unwrap() == save_train(&train).unwrap(),
+            !accepted
+        );
+        assert_eq!(coupled == links, !accepted);
+    }
+}

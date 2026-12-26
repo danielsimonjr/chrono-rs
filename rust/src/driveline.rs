@@ -132,8 +132,10 @@ impl ShaftDriveline {
         Self::assemble(world, train, couplings, chassis, axles, WHEELED)
     }
 
-    /// Attach an mrole driveline. Supply two, four, six or eight distinct
-    /// shafts. Invalid input leaves the train and coupling list unchanged.
+    /// Attach an mrole driveline. Supply two, four, six or eight shafts, left before right. Two axles may be the
+    /// same one: ChShaftsDriveline4WD takes the driven axles `[1, 1]` that `G500_Vehicle` and `Duro_Vehicle` pass, so
+    /// that both differentials turn that axle. A shaft on both sides is refused. Invalid input leaves the train and
+    /// coupling list unchanged.
     pub fn mrole(
         world: &System,
         train: &mut Train,
@@ -182,7 +184,9 @@ impl ShaftDriveline {
         let mut inputs = Vec::with_capacity(axles.len());
         for (i, &id) in axles.iter().enumerate() {
             let shaft = train.shafts.get(id)?;
-            if !shaft.valid() || axles[..i].contains(&id) {
+            // Two differentials may turn the same axle; a shaft is a left or a right one.
+            let other_side = |&(j, &other): &(usize, &usize)| other == id && j % 2 != i % 2;
+            if !shaft.valid() || axles.iter().enumerate().any(|a| other_side(&a)) {
                 return None;
             }
             inputs.push(if shaft.fixed { 0. } else { shaft.speed });
