@@ -201,6 +201,8 @@ fn model(variant: usize, z: f64, without: Option<Choice>) -> VehicleModel {
 
 fn scene(variant: usize, z: f64, without: Option<Choice>) -> ModelVehicle {
     let mut m = model(variant, z, without).initialize().unwrap();
+    // Without contacts both laws give one motion, so the replay alone does not see SetContactMethod.
+    assert_eq!(m.world.smc().is_some(), with_options(variant));
     assert!(m.world.set_bb_contact_settings(BbContactSettings {
         max_iterations: 4096,
         ..Default::default()
