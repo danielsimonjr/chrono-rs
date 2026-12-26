@@ -1297,13 +1297,13 @@ pub extern "C" fn sph_run_shift_particles(x: f64, y: f64, z: f64, quirks: bool) 
 
 /// `AddSphParticle` (`System::set_particle`) for fluid particle `i`, with 16 values of the input block
 /// (`mesh_values`): position (m), velocity (m/s), density (kg/m³), pressure (Pa), viscosity (Pa s),
-/// the stress XX, YY, ZZ, XY, XZ, YZ (Pa) and the consolidation pressure (Pa). 1, or 0 with the
+/// the stress XX, YY, ZZ, XY, XZ, YZ (Pa) and the consolidation pressure (Pa). 1, or -1 with the
 /// system unchanged.
 #[no_mangle]
 pub extern "C" fn sph_run_set_particle(i: usize) -> i32 {
     let v = DATA.with_borrow_mut(std::mem::take);
     let Ok(v) = <&[f64; 16]>::try_from(v.as_slice()) else {
-        return 0;
+        return -1;
     };
     let particle = Particle {
         position: v3(&v[..3]),
@@ -1317,7 +1317,11 @@ pub extern "C" fn sph_run_set_particle(i: usize) -> i32 {
     };
     RUN.with_borrow_mut(|slot| {
         let set = |(s, ..): &mut Run| s.set_particle(i, &particle);
-        slot.as_mut().is_some_and(set).into()
+        if slot.as_mut().is_some_and(set) {
+            1
+        } else {
+            -1
+        }
     })
 }
 
