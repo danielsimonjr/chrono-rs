@@ -615,6 +615,12 @@ fn the_systems_take_the_recorded_settings() {
                     assert!(e < 1e-15, "{label} {key} = {value}, expected {expected}");
                     seen.entry(key).or_default().insert(value);
                 }
+                // The files give the two consistent operators together: here one alone.
+                let gradient = !taken.sph.use_consistent_gradient_discretization;
+                taken.sph.use_consistent_gradient_discretization = gradient;
+                let one = Config::from_description(&taken, &props).expect(label);
+                assert_eq!(one.consistent_gradient, gradient);
+                assert_eq!(one.consistent_laplacian, config.consistent_laplacian);
                 fluids += 1;
             }
             FluidModel::Tdpf(d) => {
@@ -724,6 +730,18 @@ fn created_systems_have_the_recorded_particles() {
 
 /// The coupled SPH system of scenes/both.yaml from calls with numbers in place of the files.
 fn small_tank(mass: f64) -> (chrono_rs::fsi::FsiSystem, chrono_rs::physics::System) {
+    let sphere = chrono_rs::sph::problem::Shape::Sphere {
+        center: Vec3::new(0., 0., 0.01),
+        radius: 0.1,
+    };
+    tank_with(mass, |cube| vec![sphere, cube])
+}
+
+/// [small_tank] with the shapes that `shapes` makes of the box of the ball.
+fn tank_with(
+    mass: f64,
+    shapes: impl FnOnce(chrono_rs::sph::problem::Shape) -> Vec<chrono_rs::sph::problem::Shape>,
+) -> (chrono_rs::fsi::FsiSystem, chrono_rs::physics::System) {
     use chrono_rs::physics::{Body, System};
     use chrono_rs::sph::boundary::Problem as Physics;
     use chrono_rs::sph::problem::{Grid, ParticleProperties, RigidBody, Shape};
@@ -808,17 +826,11 @@ fn small_tank(mass: f64) -> (chrono_rs::fsi::FsiSystem, chrono_rs::physics::Syst
     let tilt = 10f64.to_radians();
     let body = RigidBody {
         id: ball,
-        shapes: vec![
-            Shape::Sphere {
-                center: Vec3::new(0., 0., 0.01),
-                radius: 0.1,
-            },
-            Shape::Box {
-                center: Vec3::new(0.02, 0., 0.),
-                rot: Quat::new(tilt.cos(), tilt.sin(), 0., 0.),
-                dims: Vec3::new(0.2, 0.1, 0.1),
-            },
-        ],
+        shapes: shapes(Shape::Box {
+            center: Vec3::new(0.02, 0., 0.),
+            rot: Quat::new(tilt.cos(), tilt.sin(), 0., 0.),
+            dims: Vec3::new(0.2, 0.1, 0.1),
+        }),
         check_embedded: true,
     };
     let made = problem.build_fsi(&mut system, &[body], &props, config, 1e-4);
@@ -877,8 +889,36 @@ fn the_sph_wrapper_takes_the_steps_of_a_system_made_by_hand() {
     near(ball.position, BALL);
 }
 
+/// A cylinder in place of the sphere of the ball. The particles stand in the order of ChBodyGeometry: boxes, then cylinders.
+#[test]
+fn a_cylinder_of_the_file_displaces_the_particles_of_one_made_by_hand() {
+    let from = "        - type: SPHERE\n          location: [0, 0, 0.01]\n          radius: 0.1\n";
+    let to = "        - type: CYLINDER\n          location: [0, 0, 0.01]\n          axis: [0, 0, 1]\n          \
+              radius: 0.1\n          length: 0.3\n";
+    let mut p = changed("both.yaml", &[("both.yaml", from, to)]).unwrap();
+    let CoupledSystem::Sph(made) = p.create_fsi_system(&|_| None).unwrap() else {
+        panic!("an SPH fluid")
+    };
+    let cylinder = |length: f64| chrono_rs::sph::problem::Shape::Cylinder {
+        center: Vec3::new(0., 0., 0.01),
+        rot: Quat::IDENTITY,
+        radius: 0.1,
+        length,
+    };
+    let (fsi, system) = tank_with(3.5, |cube| vec![cube, cylinder(0.3)]);
+    assert_eq!(motion(&made.system), motion(&system));
+    assert!(made.fsi.fluid().state() == fsi.fluid().state());
+    let (longer, _) = tank_with(3.5, |cube| vec![cube, cylinder(0.4)]);
+    assert!(longer.fluid().state() != fsi.fluid().state());
+}
+
 /// The floating system of scenes/fluid_only.yaml from calls with numbers in place of the files.
 fn small_sphere(mass: f64) -> chrono_rs::tdpf::floating::FloatingSystem {
+    spinning_sphere(mass, 1.)
+}
+
+/// [small_sphere] with another speed about the absolute z axis, in rad/s.
+fn spinning_sphere(mass: f64, spin: f64) -> chrono_rs::tdpf::floating::FloatingSystem {
     use chrono_rs::mbs_yaml::tdpf::{Radiation, SeaState};
     use chrono_rs::tdpf::bemio::BemioData;
     use chrono_rs::tdpf::floating::{FloatingBody, FloatingSystem};
@@ -909,7 +949,7 @@ fn small_sphere(mass: f64) -> chrono_rs::tdpf::floating::FloatingSystem {
         rotation,
         velocity: Vec3::new(0.1, 0., -0.2),
         // A body of the multibody system holds the (0, 0, 1) rad/s of the file in absolute axes, which costs one rounding.
-        angular_velocity: rotation.conjugate().rotate(rotation.rotate(Vec3::Z)),
+        angular_velocity: rotation.conjugate().rotate(rotation.rotate(Vec3::Z * spin)),
     };
     let model = HydroModel::new(&data, 1, &options).unwrap();
     let reference = [Vec3::new(0., 0., 0.25)];
@@ -940,6 +980,112 @@ fn the_tdpf_wrapper_takes_the_steps_of_a_system_made_by_hand() {
 }
 
 /// The lines of an output file by its blocks, without the identifiers of the bodies, which count the objects of a process.
+/// The joints and springs of a wrapper with potential flow against `set_links` with numbers in place of the file.
+#[test]
+fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
+    use chrono_rs::tdpf::constraints::{FloatingLink, LockKind};
+    const SPIN: f64 = 60.;
+    let place = Vec3::new(0.1, 0., 0.3);
+    let joint = |kind: &str| {
+        format!("  joints:\n    - name: j\n      type: {kind}\n      body1: ball\n      body2: floor\n      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n")
+    };
+    let lock = |kind| {
+        let at = chrono_rs::math::Frame {
+            position: place,
+            rotation: Quat::IDENTITY,
+        };
+        FloatingLink::Lock {
+            kind,
+            body1: Some(0),
+            body2: None,
+            frame1: at,
+            frame2: at,
+        }
+    };
+    let (point1, point2) = (Vec3::new(0.05, 0.1, 0.3), Vec3::new(0.3, 0.1, -0.2));
+    let spring = |law: &str| {
+        format!("  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n{law}")
+    };
+    let made_spring = |stiffness, damping| FloatingLink::Spring {
+        body1: Some(0),
+        body2: None,
+        point1,
+        point2,
+        stiffness,
+        damping,
+    };
+    let rest = format!("      free_length: {:?}\n", (point2 - point1).norm());
+    let k = "      spring_coefficient: 900\n";
+    let c = "      damping_coefficient: 40\n";
+    let cases = [
+        (joint("LOCK"), lock(LockKind::Lock)),
+        (joint("REVOLUTE"), lock(LockKind::Revolute)),
+        (joint("PRISMATIC"), lock(LockKind::Prismatic)),
+        (spring(&format!("{rest}{k}")), made_spring(900., 0.)),
+        (spring(c), made_spring(0., 40.)),
+        (spring(&format!("{rest}{k}{c}")), made_spring(900., 40.)),
+    ];
+    let spin = ("mbs_model.yaml", "[0, 0, 1]", "[0, 0, 60]");
+    for (block, link) in cases {
+        let block = format!("{block}  bodies:\n");
+        let edits = [("mbs_model.yaml", "  bodies:\n", block.as_str()), spin];
+        let mut p = changed("fluid_only.yaml", &edits).unwrap();
+        let mut made = p.create_fsi_system(&sphere).unwrap();
+        let hand = |recovery: f64| {
+            let mut s = spinning_sphere(3.5, SPIN);
+            s.set_links(&[link], recovery).unwrap();
+            s
+        };
+        let (mut same, mut free) = (hand(0.6), spinning_sphere(3.5, SPIN));
+        let mut others = [hand(0.5), hand(0.7)];
+        for _ in 0..20 {
+            made.step(5e-2).unwrap();
+            for s in others.iter_mut().chain([&mut same, &mut free]) {
+                s.step(5e-2).unwrap();
+            }
+            let CoupledSystem::Tdpf(s) = &made else {
+                panic!("a TDPF fluid")
+            };
+            assert_eq!(s.system.bodies(), same.bodies(), "{block}");
+        }
+        assert_ne!(free.bodies(), same.bodies(), "{block}");
+        // The speed that takes back the drift of a joint: ChSystem::SetMaxPenetrationRecoverySpeed.
+        if matches!(
+            link,
+            FloatingLink::Lock {
+                kind: LockKind::Revolute,
+                ..
+            }
+        ) {
+            assert!(others.iter().all(|s| s.bodies() != same.bodies()));
+        }
+        let (ball, by_hand) = (
+            p.multibody_system(made.get()).unwrap().body(0).unwrap(),
+            &same.bodies()[0],
+        );
+        assert_eq!(
+            (ball.position, ball.orientation, ball.velocity),
+            (by_hand.position, by_hand.rotation, by_hand.velocity)
+        );
+        assert_eq!(
+            ball.angular_velocity,
+            by_hand.rotation.rotate(by_hand.angular_velocity)
+        );
+    }
+    // A spring that pulls at the start is refused.
+    let block = format!(
+        "{}  bodies:\n",
+        spring(&format!("      free_length: 0.4\n{k}{c}"))
+    );
+    let mut p = changed(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "  bodies:\n", &block)],
+    )
+    .unwrap();
+    let e = p.create_fsi_system(&sphere).unwrap_err().to_string();
+    assert!(e.contains("free of force"), "{e}");
+}
+
 fn blocks(text: &str) -> Vec<Vec<String>> {
     let mut frames: Vec<Vec<String>> = Vec::new();
     for line in text.lines() {
