@@ -274,6 +274,9 @@ const large = await createBodyShapes(module);
 const cloud = Array.from({ length: 349509 }, (_, i) => [i, 1, 2]);
 const hull = hulls => ({ materials: [{}], collHulls: [{ material: 0, hulls }] });
 assert.equal(large.combine([{ geometry: hull([cloud]) }]).collHulls[0].hulls[0].length, cloud.length);
+// A triangle without area (the chassis files of the HMMWV, Gator and U401 have some) keeps its points.
+const flatFace = { materials: [{}], collHulls: [{ material: 0, obj: "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 2 0 0\nf 1 2 3\nf 1 2 4\n" }] };
+assert.deepEqual(large.combine([{ geometry: flatFace }]).collHulls[0].hulls, [[[0, 0, 0], [1, 0, 0], [0, 1, 0], [2, 0, 0]]]);
 assert.throws(() => large.combine([{ geometry: hull([cloud, []]) }]), RangeError);
 memory.push(large.memoryBytes());
 const bytes = Math.max(...memory);

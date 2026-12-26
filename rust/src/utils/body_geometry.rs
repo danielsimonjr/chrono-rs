@@ -19,7 +19,7 @@ use crate::{
     mbd_matrix::Matrix33,
     physics::contact_material::{ContactMaterial, ContactMaterialData, ContactMethod},
     render::model::Shape,
-    surface::{ConnectedAsset, HullPoints, ObjReport, TriangleMesh},
+    surface::{ConnectedAsset, HullPoints, ObjReport, ObjSurface},
 };
 use std::sync::Arc;
 
@@ -278,10 +278,11 @@ pub struct ConvexHullsShape {
 
 impl ConvexHullsShape {
     /// The constructor from a Wavefront file, given its text: one hull for
-    /// each group or object ([load_convex_hulls]).
+    /// each group or object ([ObjReport::convex_hulls]). None for an invalid
+    /// file.
     pub fn from_wavefront(obj: &str, material: MaterialId) -> Option<Self> {
         Some(Self {
-            hulls: load_convex_hulls(obj)?.1,
+            hulls: ObjReport::from_obj(obj, false, false).ok()?.convex_hulls(),
             material,
             is_mutable: false,
         })
@@ -289,35 +290,12 @@ impl ConvexHullsShape {
 }
 
 /// `utils::LoadConvexHulls`: the mesh of a Wavefront file, given its text,
-/// and the vertices of each of its groups and objects with faces, in the
-/// order in which the triangles first use them. None for an invalid file.
+/// without the triangles that have no area ([ObjSurface]), and the vertices
+/// of each of its groups and objects with faces ([ObjReport::convex_hulls]).
+/// None for an invalid file.
 pub fn load_convex_hulls(obj: &str) -> Option<(ConnectedAsset, Vec<Vec<Vec3>>)> {
-    let report = ObjReport::from_obj(obj, true, false).ok()?;
-    let mut hulls = Vec::with_capacity(report.groups.len());
-    // The last group that used each vertex.
-    let mut seen = vec![usize::MAX; report.vertices.len()];
-    for (g, &start) in report.groups.iter().enumerate() {
-        let end = report
-            .groups
-            .get(g + 1)
-            .copied()
-            .unwrap_or(report.indices.len());
-        let mut hull = Vec::new();
-        for &id in report.indices[start..end].iter().flatten() {
-            if seen[id] != g {
-                seen[id] = g;
-                hull.push(report.vertices[id]);
-            }
-        }
-        hulls.push(hull);
-    }
-    let mesh = TriangleMesh::new(report.vertices, report.indices).ok()?;
-    let asset = ConnectedAsset {
-        normals: report.normals,
-        normal_indices: report.normal_indices,
-        ..ConnectedAsset::from_mesh(mesh)
-    };
-    Some((asset, hulls))
+    let hulls = ObjReport::from_obj(obj, false, false).ok()?.convex_hulls();
+    Some((ObjSurface::from_obj(obj, true, false).ok()?.asset, hulls))
 }
 
 /// Default colors of the primitives, by kind.

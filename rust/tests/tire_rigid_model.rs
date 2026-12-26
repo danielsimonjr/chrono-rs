@@ -224,3 +224,20 @@ fn touches_the_floor_at_the_tire_radius() {
         }
     }
 }
+
+/// Chrono's reader has single precision, and the contact mesh leaves out the triangles without area, which the tire
+/// files of the Gator have.
+#[test]
+fn a_contact_mesh_is_read_as_chrono_reads_it() {
+    let text = format!("{}v 0.1 0.2 0.3\nf 1 1 2\n", tire_obj());
+    let (_, plain) = RigidTire::from_json(MESH, |_| Some(tire_obj())).unwrap();
+    let (_, mesh) = RigidTire::from_json(MESH, |_| Some(text)).unwrap();
+    let (plain, mesh) = (plain.unwrap(), mesh.unwrap());
+    assert_eq!(mesh.faces(), plain.faces());
+    let single = |x: f64| f64::from(x as f32);
+    assert_eq!(mesh.vertices()[0].x, single(0.4699));
+    assert_eq!(
+        mesh.vertices()[26],
+        Vec3::new(single(0.1), single(0.2), single(0.3))
+    );
+}
