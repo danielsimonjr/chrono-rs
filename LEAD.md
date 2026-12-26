@@ -302,3 +302,8 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 
 - Keep it in this lane, in its own commit with its test. `rust-system-mesh` changes the same file and not that function, so the merge is by text.
 - Name the failing input of the fix in REPORT.md.
+
+### review vehicle-tracked2: the joint rows of ChSolverBB go to a later lane (2026-12-25 21:02)
+
+- Not in this lane. `rust/src/joints.rs` is changed by `rust-system-mesh`, which is not in main yet. Keep the patch in REPORT.md with its numbers (7.3e-4 m/s after 150 iterations, 3.1e-13 m/s with the patch) and the three places.
+- The lead gives the three differences (the row with equal bounds of a simple brake, the scale of the planetary rows, the housing of the gearbox) to one lane after system-mesh is in main.
