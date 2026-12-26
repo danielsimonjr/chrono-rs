@@ -1,6 +1,6 @@
 //! Obstacles from Chrono Vehicle's ObsModTerrain.cpp (Project Chrono,
 //! BSD-3-Clause). The ISO road is level away from the four by four grid.
-use super::{valid_friction, Surface, Terrain, Vec3};
+use super::{valid_friction, RandomSurfaceMesh, Surface, Terrain, Vec3};
 
 /// Projected extent and path length of the installed obstacle in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,6 +100,31 @@ impl Terrain {
 }
 
 impl Obstacle {
+    /// `ObsModTerrain::GenerateMesh` with the height of the plane: the four
+    /// by four grid with the normal of the road at each node.
+    pub(super) fn mesh(&self) -> RandomSurfaceMesh {
+        let mut mesh = RandomSurfaceMesh {
+            vertices: Vec::with_capacity(16),
+            normals: Vec::with_capacity(16),
+            faces: Vec::with_capacity(18),
+        };
+        for (i, dx) in self.xs.into_iter().enumerate() {
+            for (j, dy) in [-3., -2., 2., 3.].into_iter().enumerate() {
+                let inside = (1..=2).contains(&i) && (1..=2).contains(&j);
+                let z = if inside { self.peak } else { 0. };
+                let vertex = self.origin + Vec3::new(dx, dy, z);
+                mesh.normals.push(self.sample(vertex.x, vertex.y).1);
+                mesh.vertices.push(vertex);
+                if i < 3 && j < 3 {
+                    let a = j + 4 * i;
+                    mesh.faces.push([a, a + 4, a + 1]);
+                    mesh.faces.push([a + 1, a + 4, a + 5]);
+                }
+            }
+        }
+        mesh
+    }
+
     fn height(&self, x: f64, y: f64) -> f64 {
         let x = x - self.origin.x;
         let y = y - self.origin.y;

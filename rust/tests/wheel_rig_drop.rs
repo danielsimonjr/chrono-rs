@@ -11,11 +11,10 @@
 //! a cbtCompoundShape whose margin is the full margin (ChCollisionModelBullet.cpp:288-291). Its proxy then overlaps
 //! the patch one step before the cylinder does, and cbtCompoundCollisionAlgorithm tests the bounds of the child
 //! before its convex query, so Bullet stores no point at a positive distance and reports one contact in step 45.
-//! The scalar path of this crate has no compound for a single primitive: it queries the pair as soon as the proxies
+//! A [Body] that is set field by field has no compound: it queries the pair as soon as the proxies
 //! overlap, keeps the point found 3e-4 m above the patch and reports two contacts in step 45, where the hub speed
-//! then differs by 2.1e-3 m/s. Culling the pair by the exact child bounds at the direct dispatch
-//! (physics/contact.rs, the `scalar_direct` call) gives one contact in step 45 and lowers that difference to
-//! 6.2e-4 m/s; the rest is not explained.
+//! then differs by 2.1e-3 m/s. The tire of a WheelRigModel is the child of a compound (wheel_rig_model.rs): it
+//! has one contact in step 45. The point of a cylinder that lies flat depends on the last bits of its pose.
 use chrono_rs::{
     geometry::Cylinder,
     joints::{Joint, Solver},

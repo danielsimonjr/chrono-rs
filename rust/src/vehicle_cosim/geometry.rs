@@ -3,10 +3,12 @@
 //! reuse the `ChBodyGeometry` types of [crate::mbs_yaml::utils]. Lengths are in
 //! meters; material properties are in single precision as Chrono stores them.
 
-use super::message::{Datatype, Message, Want};
+use super::message::{Count, Datatype, Message, Want};
 use super::{CosimError, Rank};
+use crate::geometry::Aabb;
 use crate::math::{Quat, Vec3};
 use crate::mbs_yaml::utils::{BoxShape, ContactMaterial, CylinderShape, SphereShape};
+use crate::utils::body_geometry::BodyGeometry;
 
 /// `ChBodyGeometry::TrimeshShape` with its connected triangle mesh in memory.
 /// Indices are zero-based. The shape sits at the body origin with unit scale.
@@ -40,6 +42,22 @@ fn count(n: usize) -> Result<i32, CosimError> {
 }
 
 impl CosimGeometry {
+    /// `ChBodyGeometry::CalculateAABB`: the box of the shapes in the axes of
+    /// the object. `None` without a shape that is sent.
+    pub fn bounds(&self) -> Option<Aabb> {
+        let shapes = BodyGeometry {
+            coll_boxes: self.boxes.clone(),
+            coll_spheres: self.spheres.clone(),
+            coll_cylinders: self.cylinders.clone(),
+            ..BodyGeometry::default()
+        };
+        let mut b = shapes.calculate_aabb(false);
+        for &v in self.meshes.iter().flat_map(|m| &m.vertices) {
+            b.include(v);
+        }
+        (b.min.is_finite() && b.max.is_finite()).then_some(b)
+    }
+
     /// `SendGeometry(geom, dest)` at tag 0. Chrono sends the mesh arrays to
     /// `TERRAIN_NODE_RANK` rather than to `dest`; every caller passes the
     /// terrain rank, so the two agree.
@@ -119,6 +137,59 @@ impl CosimGeometry {
             out.push(Message::ints(source, dest, 0, &t));
         }
         Ok(out)
+    }
+    /// The geometry as one list of numbers, the form of the WebAssembly
+    /// interface: the six counts of `SendGeometry`, then the values of its
+    /// messages in their order.
+    pub fn to_numbers(&self) -> Result<Vec<f64>, CosimError> {
+        let mut out = Vec::new();
+        for m in self.encode(0, 0)? {
+            match m.datatype {
+                Datatype::Int => out.extend(
+                    m.as_ints()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|&v| f64::from(v)),
+                ),
+                Datatype::Float => out.extend(
+                    m.as_floats()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|&v| f64::from(v)),
+                ),
+                _ => out.extend(m.as_doubles().unwrap_or_default()),
+            }
+        }
+        Ok(out)
+    }
+
+    /// The geometry of a list of [Self::to_numbers] and the numbers after it.
+    /// Counts and indices must be whole numbers.
+    pub fn from_numbers(numbers: &[f64]) -> Result<(Self, &[f64]), CosimError> {
+        let bad = CosimError::Invalid("geometry list");
+        let mut reader = GeometryReader::new(0);
+        let mut rest = numbers;
+        while let Some(want) = reader.want() {
+            let Count::Exact(n) = want.count else {
+                return Err(bad);
+            };
+            let (head, tail) = rest.split_at_checked(n).ok_or(bad.clone())?;
+            let m = match want.datatype {
+                Datatype::Int => {
+                    let whole = |v: &f64| (f64::from(*v as i32) == *v).then_some(*v as i32);
+                    let v: Option<Vec<i32>> = head.iter().map(whole).collect();
+                    Message::ints(0, 0, 0, &v.ok_or(bad.clone())?)
+                }
+                Datatype::Float => {
+                    let v: Vec<f32> = head.iter().map(|&v| v as f32).collect();
+                    Message::floats(0, 0, 0, &v)
+                }
+                _ => Message::doubles(0, 0, 0, head),
+            };
+            reader.accept(&m)?;
+            rest = tail;
+        }
+        Ok((reader.finish().ok_or(bad)?, rest))
     }
 }
 

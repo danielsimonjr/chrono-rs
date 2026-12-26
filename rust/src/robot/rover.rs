@@ -175,6 +175,18 @@ impl RoverControl {
         &self.mode
     }
 
+    /// `SetDriver` with a driver that sets the speeds directly, in place of a
+    /// speed driver. Returns false and changes nothing under DC motor control:
+    /// the rover has no speed motors then, and the C++ `Update` writes to motor
+    /// functions that do not exist.
+    pub fn set_direct(&mut self) -> bool {
+        let speed = self.speed_motors();
+        if speed {
+            self.mode = DriveMode::Direct;
+        }
+        speed
+    }
+
     /// Whether the drive motors are speed motors (`DriveMotorType::SPEED`).
     pub fn speed_motors(&self) -> bool {
         !matches!(self.mode, DriveMode::DcMotor { .. })

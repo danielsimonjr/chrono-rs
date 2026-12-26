@@ -79,6 +79,8 @@ pub fn contact(
 /// soil to the GPU. The loads are applied to `bodies`. A rejected step
 /// leaves `grid` and `bodies` unchanged; the error of the GPU, or
 /// [Error::InvalidInput] for a step that the grid rejects.
+///
+/// Every step runs on the GPU; [step_on] follows the back-end of the grid.
 pub fn step(gpu: &Gpu, grid: &mut Grid, bodies: &mut [Body], dt: f64) -> Result<Stats, Error> {
     let mut failure = None;
     let stats = grid.step_with(bodies, dt, &mut |soil, dt, hits| {
@@ -91,4 +93,16 @@ pub fn step(gpu: &Gpu, grid: &mut Grid, bodies: &mut [Body], dt: f64) -> Result<
         (None, Some(e)) => Err(e),
         (None, None) => Err(Error::InvalidInput("SCM step")),
     }
+}
+
+/// One step of `grid` under `bodies` with the contact-force back-end of
+/// [Grid::set_contact_force_backend] (`SCMTerrain::SetContactForceBackend`):
+/// [contact] for a step that qualifies for the GPU, and the CPU for every
+/// other step and for one that the GPU cannot do.
+/// [Grid::contact_force_gpu_steps] counts the former. `None` for a step that
+/// the grid rejects, with `grid` and `bodies` unchanged.
+pub fn step_on(gpu: &Gpu, grid: &mut Grid, bodies: &mut [Body], dt: f64) -> Option<Stats> {
+    grid.step_on(bodies, dt, &mut |soil, dt, hits| {
+        contact(gpu, soil, dt, hits).ok()
+    })
 }

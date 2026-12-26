@@ -71,6 +71,18 @@ impl Segment {
         sweep: f64,
         envelope: f64,
     ) -> Result<Option<PrimitiveHit>, ()> {
+        let hit = self.cast_face(mesh, frame, sweep, envelope)?;
+        Ok(hit.map(|(_, hit)| hit))
+    }
+
+    /// The closest hit with the index of its face.
+    pub(crate) fn cast_face(
+        &self,
+        mesh: &CollisionMesh,
+        frame: Frame,
+        sweep: f64,
+        envelope: f64,
+    ) -> Result<Option<(usize, PrimitiveHit)>, ()> {
         let transform = Transform::new(frame).ok_or(())?;
         let origin = transform.origin.widened();
         let [x, y, z] = transform.rows.map(V::widened);
@@ -113,11 +125,12 @@ impl Segment {
                 if !point.is_finite() || !normal.is_finite() {
                     return Err(());
                 }
-                hit = Some(PrimitiveHit {
+                let entry = PrimitiveHit {
                     point,
                     normal,
                     fraction: t.into(),
-                });
+                };
+                hit = Some((id, entry));
             }
         }
         Ok(hit)

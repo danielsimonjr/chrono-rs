@@ -136,6 +136,20 @@ impl Joint {
 }
 
 impl Joint {
+    /// `SetRotationFunction` of a link of [Self::motion_imposed], or `SetMotionAng1` to 3 of a ChLinkLockLock: other
+    /// angle laws for the next step. False, unchanged, for another joint or an invalid law.
+    pub fn set_imposed_angles(&mut self, angles: [MotorFunction; 3]) -> bool {
+        let Self::MotionImposed(link) = self else {
+            return false;
+        };
+        let next = MotionImposedLink { angles, ..*link };
+        let valid = next.valid();
+        if valid {
+            *link = next;
+        }
+        valid
+    }
+
     /// A mate without a row between two bodies: the place that a removed joint keeps in the joint list.
     pub(crate) fn detached(a: usize, b: usize) -> Self {
         let rest = [MotorFunction::Constant(0.); 3];
@@ -194,8 +208,13 @@ fn sample(law: MotorFunction, t: f64) -> Sample {
         .map_or([f64::NAN; 4], |[value, rate]| [value, rate, 0., 0.])
 }
 
-fn angle(law: MotorFunction, t: f64) -> f64 {
-    law.sample(t).map_or(f64::NAN, |[value, _]| value)
+// The angle at `t` near the `start` of the step. A setpoint is a value and a rate at the start, and the rate of the
+// rotation is the derivative of this function.
+fn angle(law: MotorFunction, start: f64, t: f64) -> f64 {
+    law.sample(t).map_or(f64::NAN, |[value, rate]| match law {
+        MotorFunction::Setpoint(_) => value + rate * (t - start),
+        _ => value,
+    })
 }
 
 /// The frame M in frame 2 axes at `time`, and the rate terms of `IntLoadConstraint_Ct` in the order x, y, z, rx, ry, rz.
@@ -211,9 +230,9 @@ pub(super) fn motion(
         PositionXYZ::new(|t| sample(px, t), |t| sample(py, t), |t| sample(pz, t)).evaluate(time)?;
     let law = RotationAngles::new(
         sequence,
-        |t| angle(aa, t),
-        |t| angle(ab, t),
-        |t| angle(ac, t),
+        |t| angle(aa, time, t),
+        |t| angle(ab, time, t),
+        |t| angle(ac, time, t),
     );
     let rotation = law.orientation(time)?;
     let v = rotation.conjugate().rotate(-motion.velocity);

@@ -110,6 +110,21 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono controller row");
             continue;
         }
+        if (name === "terrain-scm-report") {
+            // Lines of the compiled text, or a label and finite numbers.
+            const [label, ...values] = fields;
+            assert.ok(label === "text" ? /^ \s*[A-Z][A-Za-z ()]+:(\s+[\d.e-]+)?/.test(values.join(",")) :
+                /^(backend|gpu|available|force|timers|nodes)$/.test(label) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SCMTerrain report row");
+            continue;
+        }
+        if (name === "terrain-road-ground") {
+            // The case, the kind of row, then finite numbers.
+            const [test, label, ...values] = fields;
+            assert.ok(/^[0-7]$/.test(test) && /^(shape|visual|knot|vertex|face|sphere|contact)$/.test(label) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid road ground row");
+            continue;
+        }
         if (name === "synchrono-gps") {
             const [label, ...numbers] = fields;
             assert.ok(/^(point|count|curve|radians)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
@@ -172,13 +187,21 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid wheel test rig row");
             continue;
         }
+        if (name === "vehicle-cosim-base") {
+            // Row kind, then numbers and printable text: names, paths and progress bars (an empty text included).
+            const [kind, ...values] = fields;
+            assert.ok(/^[A-Z]$/.test(kind) && (/^[TODPYZS]$/.test(kind) ? values.every(x => /^[\x20-\x7e]*$/.test(x)) :
+                values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid co-simulation base row");
+            continue;
+        }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included; a J row is a case
-            // number and the bytes of a specification file in hex.
+            // number and the bytes of a specification file in hex, a K, L or V row those of an output file; a W row holds the words of a text line.
             const [kind, ...values] = fields;
             assert.ok(/^[A-Z]$/.test(kind) && values.every((x, i) => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
-                (kind === "J" && i === 1 && /^[0-9a-f]+$/.test(x)) ||
+                (/^[JKLV]$/.test(kind) && i === 1 && /^[0-9a-f]+$/.test(x)) ||
+                (kind === "W" && /^[\x21-\x2b\x2d-\x7e]+$/.test(x)) ||
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
@@ -1636,6 +1659,7 @@ for (const path of [
     "src/chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTireNode.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
+    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeFlexible.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimRigNode.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimViperNode.h",
@@ -1646,6 +1670,7 @@ for (const path of [
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularDEM.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularOMP.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularSPH.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimOtherNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimDBPRig.h",
@@ -2142,6 +2167,7 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigInteractiveDriver.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChDeformableTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChSolidFEATire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChANCFTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ANCFTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ANCFToroidalTire.h",
@@ -2276,9 +2302,6 @@ const unauditedHeaders = new Set([
     "src/chrono_synchrono/communication/mpi/SynMPICommunicator.h",
     "src/chrono_synchrono/flatbuffer/message/SynFlatBuffers_generated.h",
     "src/chrono_synchrono/utils/SynDataPath.h",
-    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularSPH.h",
-    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeFlexible.h",
-    "src/chrono_vehicle/wheeled_vehicle/tire/ChSolidFEATire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h",
 ]);
 if (full) {

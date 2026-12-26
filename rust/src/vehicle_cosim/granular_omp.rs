@@ -24,12 +24,20 @@
 //! `UpdateMeshProxy` writes the triangles of every object from the first
 //! triangle of the system on, so that with two meshed objects the first
 //! takes the shapes of the second, whose own faces keep their shape of
-//! construction; `compiled_quirks` does the same. Units are SI.
+//! construction; `compiled_quirks` does the same.
+//!
+//! Rigid obstacles ([GranularOmpTerrain::add_obstacle]) are free bodies of
+//! one-sided triangles that `Construct` adds after the particles. The
+//! compiled node counts them in the height, the packing density and the
+//! kinetic energy of the bed, and its `UpdateMeshProxy` writes over their
+//! triangles (its comment asks that no triangle comes before those of the
+//! objects); `compiled_quirks` does the same. Units are SI.
 
-use super::chrono_terrain::{typed_spec, ChronoTerrainType};
+pub use super::chrono_terrain::TAG_OBSTACLES;
+use super::chrono_terrain::{typed_spec, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES};
 use super::granular::{
     common_spec, mesh_triangles, object_contact_material, positive, sample_bed, settle_loop,
-    spec_error, Layout,
+    spec_error, Layout, SettlingFiles,
 };
 pub use super::granular::{
     Sampling, SettleReport, SettleStats, MAX_CHECKPOINT_BYTES, MAX_SETTLING_OUTPUT_BYTES,
@@ -39,8 +47,12 @@ use super::granular_system::GranularSystem;
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, InterfaceType, MeshContact, MeshState, TerrainForce};
 use crate::chrono_io::csv::CsvWriter;
+use crate::chrono_io::utils::{
+    write_visualization_assets, AssetBody, AssetGeometry, AssetShape, CollisionShape,
+};
 use crate::collision::system::{CollisionSystem, ModelShape, Narrowphase, ShapeInstance};
-use crate::math::{Quat, Vec3};
+use crate::cxx_text::general;
+use crate::math::{Frame, Quat, Vec3};
 use crate::multicore_contact::constraints::MAX_BODIES;
 use crate::multicore_contact::smc::{Displacement, ForceModel, Settings as SmcSettings};
 use crate::multicore_contact::system::RigidBody;
@@ -54,8 +66,6 @@ pub const MAX_PARTICLES: usize = super::granular::MAX_PARTICLES;
 /// Most contacts of one step.
 pub const MAX_CONTACTS: usize = crate::multicore_contact::smc::MAX_SMC_CONTACTS;
 
-/// Tag of every rigid obstacle body (`tag_obstacles`).
-pub const TAG_OBSTACLES: i32 = 100;
 /// Tag of the first particle; the others follow (`tag_particles`).
 pub const TAG_PARTICLES: i32 = 200;
 /// `ChVehicleCosimTerrainNodeGranularOMP`.
@@ -104,6 +114,9 @@ pub struct GranularOmpTerrain {
     pub settling_output: bool,
     /// Frequency of these files, 1/s.
     pub settling_fps: f64,
+    /// `SetNumThreads` of the system, 1 by default. The result of a step does
+    /// not depend on it.
+    pub num_threads: i32,
     /// Reproduce the compiled C++: "PlainCoulomb" in a specification file
     /// selects nothing (the reader tests "Hertz" twice); the initial height
     /// sent before the bed exists is 0; zero broadphase bins are rejected.
@@ -113,6 +126,8 @@ pub struct GranularOmpTerrain {
     checkpoint: Option<String>,
     // Most particles, and most contacts of a step.
     limits: [usize; 2],
+    obstacles: Vec<RigidObstacle>,
+    obstacle_bodies: Vec<ObstacleBody>,
     system: Option<GranularSystem>,
     // `GetTag` of each body of the system.
     tags: Vec<i32>,
@@ -132,6 +147,16 @@ struct MeshProxy {
     /// Vertex indices of each face.
     faces: Vec<[usize; 3]>,
     vertices: usize,
+}
+
+/// The body of a rigid obstacle.
+#[derive(Clone, Debug)]
+struct ObstacleBody {
+    body: usize,
+    /// Diagonal of the inertia in the axes of the body, kg m^2.
+    inertia: Vec3,
+    /// Its triangles in the axes of the body.
+    triangles: Vec<[Vec3; 3]>,
 }
 
 impl GranularOmpTerrain {
@@ -173,11 +198,14 @@ impl GranularOmpTerrain {
             settling_energy: None,
             settling_output: false,
             settling_fps: 100.,
+            num_threads: 1,
             compiled_quirks: false,
             settling_files: Vec::new(),
             settled: None,
             checkpoint: None,
             limits: [MAX_PARTICLES, MAX_CONTACTS],
+            obstacles: Vec::new(),
+            obstacle_bodies: Vec::new(),
             system: None,
             tags: Vec::new(),
             particle_inertia: 0.,
@@ -264,8 +292,8 @@ impl GranularOmpTerrain {
     /// Lower the number of particles that construction accepts (at most
     /// [MAX_PARTICLES]) and the number of contacts that a step accepts (at
     /// most [MAX_CONTACTS]): the memory of a step grows with both. The faces
-    /// of mesh proxies beyond the first 383 count as particles. A bed or
-    /// step above them is refused. False, unchanged, for larger values or a
+    /// of mesh proxies beyond the first 383 and the triangles of the obstacles
+    /// count as particles. A bed or step above them is refused. False, unchanged, for larger values or a
     /// constructed bed.
     pub fn set_limits(&mut self, particles: usize, contacts: usize) -> bool {
         let ok = particles <= MAX_PARTICLES && contacts <= MAX_CONTACTS && self.system.is_none();
@@ -273,6 +301,11 @@ impl GranularOmpTerrain {
             self.limits = [particles, contacts];
         }
         ok
+    }
+
+    /// `GetType` of the Chrono terrain nodes.
+    pub fn terrain_type(&self) -> ChronoTerrainType {
+        ChronoTerrainType::GranularOmp
     }
 
     /// `SetInputFromCheckpoint`: the text of a file that
@@ -284,6 +317,38 @@ impl GranularOmpTerrain {
             self.checkpoint = Some(text.to_owned());
         }
         ok
+    }
+
+    /// `AddRigidObstacle`: a free body that [Self::construct] adds. An error,
+    /// with the terrain unchanged, for an invalid obstacle, more than
+    /// [MAX_OBSTACLES] and a constructed bed.
+    pub fn add_obstacle(&mut self, obstacle: RigidObstacle) -> Result<(), CosimError> {
+        if self.system.is_some() || self.obstacles.len() >= MAX_OBSTACLES {
+            return Err(CosimError::Phase("no more terrain obstacles"));
+        }
+        obstacle.body(0.)?;
+        self.obstacles.push(obstacle);
+        Ok(())
+    }
+
+    /// State of obstacle `k`: the pose of its mesh axes, and the velocities
+    /// of its body (world axes). None before construction.
+    pub fn obstacle(&self, k: usize) -> Option<BodyState> {
+        let id = self.obstacle_bodies.get(k)?.body;
+        let b = self.system.as_ref()?.bodies().get(id)?;
+        Some(BodyState {
+            pos: b.position(),
+            rot: b.rotation(),
+            lin_vel: b.velocity(),
+            ang_vel: b.angular_velocity_parent(),
+        })
+    }
+
+    /// Set the state of obstacle `k`. False, with the terrain unchanged, for
+    /// an invalid state or no such obstacle.
+    pub fn set_obstacle(&mut self, k: usize, state: &BodyState) -> bool {
+        let id = self.obstacle_bodies.get(k).map(|o| o.body);
+        set_body(&mut self.system, id, state)
     }
 
     fn validate(&self) -> Result<(), CosimError> {
@@ -448,6 +513,7 @@ impl GranularOmpTerrain {
         };
         let mut sys = sys.ok_or_else(spec_error)?;
         sys.set_contact_limit(self.limits[1]);
+        sys.set_num_threads(self.num_threads);
         let surface = self.surface();
         // Family 0, colliding with every family.
         let family = (1, 0x7fff);
@@ -503,6 +569,40 @@ impl GranularOmpTerrain {
         if let Some(text) = &self.checkpoint {
             read_checkpoint(text, &mut sys, &tags, points.len())?;
         }
+        let mut obstacle_bodies = Vec::with_capacity(self.obstacles.len());
+        let mut triangles = points.len();
+        for o in &self.obstacles {
+            let solid = o.solid()?;
+            let ([ix, iy, iz], t) = (solid.inertia, o.mesh.vertices());
+            let inertia = Vec3::new(ix[0], iy[1], iz[2]);
+            let products = Vec3::new(ix[1], ix[2], iy[2]);
+            let shape: Vec<_> = o.mesh.faces().iter().map(|f| f.map(|k| t[k])).collect();
+            triangles += shape.len();
+            if triangles > self.limits[0] {
+                return Err(CosimError::Invalid("too many triangles of obstacles"));
+            }
+            let body = RigidBody::new(solid.mass, inertia, products, o.position, o.rotation);
+            let surface = o.material.create_material(self.method);
+            // Family 2, colliding with every family.
+            let shapes = [(
+                ShapeInstance {
+                    shape: ModelShape::TriangleMesh(shape.clone()),
+                    position: Vec3::ZERO,
+                    rotation: Quat::IDENTITY,
+                },
+                surface.ok_or_else(spec_error)?,
+            )];
+            let body = sys
+                .add_body(body.ok_or_else(spec_error)?, (1 << 2, 0x7fff), &shapes)
+                .ok_or_else(spec_error)?;
+            obstacle_bodies.push(ObstacleBody {
+                body,
+                inertia,
+                triangles: shape,
+            });
+            tags.push(TAG_OBSTACLES);
+        }
+        self.obstacle_bodies = obstacle_bodies;
         self.num_particles = points.len();
         self.init_height = current_height(&sys, &tags, TAG_PARTICLES) + self.radius;
         self.particle_inertia = j;
@@ -511,8 +611,102 @@ impl GranularOmpTerrain {
         Ok(())
     }
 
+    /// `GetNumContacts`: the rigid contacts of the last step.
+    pub fn num_contacts(&self) -> usize {
+        self.system.as_ref().map_or(0, |s| s.contacts().len())
+    }
+
+    /// The text of the file `settings.info` that `Construct` writes. None
+    /// before construction.
+    pub fn settings_info(&self) -> Option<String> {
+        self.system.as_ref()?;
+        // Values that Chrono keeps in single precision, and in double.
+        let f = |x: f32| general(f64::from(x), 6);
+        let d = |x: f64| general(x, 6);
+        let yes = |b: bool| if b { "YES" } else { "NO" };
+        let smc = self.method == ContactMethod::Smc;
+        let m = &self.material;
+        let mut t = format!(
+            "System settings\n   Integration step size = {}\n   Contact method = {}\n   \
+             Use material properties? {}\n   Collision envelope = {}\nTerrain patch dimensions\n   \
+             X = {}  Y = {}\nTerrain material properties\n   \
+             Coefficient of friction    = {}\n   Coefficient of restitution = {}\n",
+            d(self.step_size),
+            if smc { "SMC" } else { "NSC" },
+            yes(self.use_material_properties),
+            d(self.envelope),
+            d(self.length),
+            d(self.width),
+            f(m.friction.sliding_friction),
+            f(m.friction.restitution),
+        );
+        if smc {
+            t += &format!(
+                "   Young modulus              = {}\n   Poisson ratio              = {}\n   \
+                 Adhesion force             = {}\n   Kn = {}\n   Gn = {}\n   Kt = {}\n   Gt = {}\n",
+                f(m.young_modulus),
+                f(m.poisson_ratio),
+                f(m.constant_adhesion),
+                f(m.kn),
+                f(m.gn),
+                f(m.kt),
+                f(m.gt),
+            );
+        } else {
+            t += &format!(
+                "   Cohesion force             = {}\n",
+                f(m.constant_adhesion)
+            );
+        }
+        Some(
+            t + &format!(
+                "Granular material properties\n   particle radius  = {}\n   particle density = {}\n   \
+                 number particles = {}\nProxy body properties\n   proxies fixed? {}\n   \
+                 proxy contact radius = {}\n",
+                d(self.radius),
+                d(self.density),
+                self.num_particles,
+                yes(self.fixed_proxies),
+                d(self.proxy_radius),
+            ),
+        )
+    }
+
+    /// `PrintMeshProxiesUpdateData`: the two lines that `UpdateMeshProxy`
+    /// prints for object `i`, the height and velocity of its lowest proxy
+    /// body and the height of the lowest vertex of `state`. None for no such
+    /// object, without a vertex and for a position that is not finite.
+    pub fn mesh_proxy_report(&self, i: usize, state: &MeshState) -> Option<String> {
+        if !state.vpos.iter().all(|p| p.is_finite()) {
+            return None;
+        }
+        let proxy = self.mesh_proxies.get(i)?;
+        let bodies = self.system.as_ref()?.bodies();
+        let faces = bodies.get(proxy.first..proxy.first + proxy.faces.len())?;
+        // The first of the lowest ones, as std::min_element.
+        let low = faces.iter().reduce(|a, b| {
+            if b.position().z < a.position().z {
+                b
+            } else {
+                a
+            }
+        })?;
+        let vertex = state.vpos.iter().map(|p| p.z);
+        let vertex = vertex.reduce(|a, b| if b < a { b } else { a })?;
+        let (d, v) = (|x: f64| general(x, 6), low.velocity());
+        let head = format!("[Terrain node] object: {i}  lowest");
+        Some(format!(
+            "{head} proxy:  height = {}  velocity = {}  {}  {}\n{head} vertex:  height = {}\n",
+            d(low.position().z),
+            d(v.x),
+            d(v.y),
+            d(v.z),
+            d(vertex),
+        ))
+    }
+
     /// `CalcCurrentHeight`: the largest Z of a particle center, m (with
-    /// `compiled_quirks` also of a mesh proxy).
+    /// `compiled_quirks` also of an obstacle and of a mesh proxy).
     pub fn current_height(&self) -> Option<f64> {
         Some(current_height(
             self.system.as_ref()?,
@@ -523,7 +717,7 @@ impl GranularOmpTerrain {
 
     /// The least tag of the bodies that the height and the kinetic energy of
     /// the bed count: the particles. The compiled node counts every positive
-    /// tag, so also the faces of a mesh proxy but the first.
+    /// tag, so also the obstacles and the faces of a mesh proxy but the first.
     fn first_tag(&self) -> i32 {
         if self.compiled_quirks {
             1
@@ -533,13 +727,14 @@ impl GranularOmpTerrain {
     }
 
     /// `CalcTotalKineticEnergy` of the particles, J (with `compiled_quirks`
-    /// also of the mesh proxies).
+    /// also of the obstacles and the mesh proxies).
     pub fn kinetic_energy(&self) -> Option<f64> {
         Some(kinetic_energy(
             self.system.as_ref()?,
             &self.tags,
             self.first_tag(),
             self.particle_inertia,
+            &self.obstacle_bodies,
         ))
     }
 
@@ -568,12 +763,8 @@ impl GranularOmpTerrain {
         };
         let (eta0, depth0) = self.packing_density().ok_or_else(spec_error)?;
         let (tags, j) = (&self.tags, self.particle_inertia);
-        let first = self.first_tag();
-        // The steps between two files, above any step count when it overflows
-        // the `int` of the C++.
-        let every = (1. / (self.settling_fps * self.step_size)).ceil().max(1.);
-        let every = every.min(MAX_SETTLING_STEPS as f64 + 1.) as usize;
-        let (mut files, mut bytes, mut count) = (Vec::new(), 0usize, 0usize);
+        let (first, obstacles) = (self.first_tag(), &self.obstacle_bodies);
+        let mut files = SettlingFiles::new(self.settling_output, self.settling_fps, self.step_size);
         let (steps, time, ke, max_contacts, cum_contacts) = settle_loop(
             &mut sys,
             self.step_size,
@@ -581,23 +772,13 @@ impl GranularOmpTerrain {
             self.settling_energy,
             |sys, h| {
                 let contacts = sys.step(h)?;
-                if self.settling_output && count.is_multiple_of(every) {
-                    let text = particle_file(sys, tags).ok_or_else(spec_error)?;
-                    bytes += text.len();
-                    if bytes > MAX_SETTLING_OUTPUT_BYTES {
-                        return Err(CosimError::Invalid(
-                            "settling files above MAX_SETTLING_OUTPUT_BYTES",
-                        ));
-                    }
-                    files.push(text);
-                }
-                count += 1;
+                files.record(|| particle_file(sys, tags))?;
                 Ok(contacts)
             },
-            |sys| kinetic_energy(sys, tags, first, j),
+            |sys| kinetic_energy(sys, tags, first, j, obstacles),
         )?;
         self.system = Some(sys);
-        self.settling_files = files;
+        self.settling_files = files.files;
         self.init_height = self.current_height().ok_or_else(spec_error)? + self.radius;
         let (eta1, depth1) = self.packing_density().ok_or_else(spec_error)?;
         let stats = SettleStats {
@@ -646,6 +827,31 @@ impl GranularOmpTerrain {
         particle_file(self.system.as_ref()?, &self.tags)
     }
 
+    /// The file `visualization/vis_N.dat` of `OutputVisualizationData`: the
+    /// pose of each particle, then its pose and its sphere. `id` is the
+    /// `GetIdentifier` of the first particle; the others follow. None before
+    /// construction and for identifiers above the largest i32.
+    pub fn visualization_file(&self, id: i32) -> Option<String> {
+        let sphere = AssetShape {
+            frame: Frame::IDENTITY,
+            color: None,
+            geometry: AssetGeometry::Solid(CollisionShape::Sphere {
+                radius: self.radius,
+            }),
+        };
+        let particles = particles(self.system.as_ref()?, &self.tags);
+        let bodies = particles.map(|(b, tag)| {
+            Some(AssetBody {
+                id: id.checked_add(tag - TAG_PARTICLES)?,
+                active: true,
+                frame: Frame::new(b.position(), b.rotation()),
+                shapes: vec![sphere.clone()],
+            })
+        });
+        let bodies: Vec<_> = bodies.collect::<Option<_>>()?;
+        write_visualization_assets(&bodies, &[], |_| true, true, ",")
+    }
+
     /// The files `settling/settling_N.dat` of the last [Self::settle], from
     /// N = 1; empty without [Self::settling_output].
     pub fn settling_files(&self) -> &[String] {
@@ -664,7 +870,35 @@ impl GranularOmpTerrain {
     }
 }
 
+/// Set the state of body `id`: position, velocity, rotation, then the angular
+/// velocity in the absolute frame. False, with the body unchanged, for no such
+/// body and an invalid state.
+fn set_body(sys: &mut Option<GranularSystem>, id: Option<usize>, state: &BodyState) -> bool {
+    let (Some(sys), Some(id)) = (sys, id) else {
+        return false;
+    };
+    let Some(b) = sys.body_mut(id) else {
+        return false;
+    };
+    let mut next = b.clone();
+    let ok = next.set_position(state.pos)
+        && next.set_velocity(state.lin_vel)
+        && next.set_rotation(state.rot)
+        && next.set_angular_velocity_parent(state.ang_vel);
+    if ok {
+        *b = next;
+    }
+    ok
+}
+
 impl GranularOmpTerrain {
+    /// `UpdateRigidProxy`: the state of the proxy body of object `i`. False,
+    /// with the proxy where it was, for no such object and an invalid state.
+    pub fn move_body(&mut self, i: usize, state: &BodyState) -> bool {
+        let id = self.proxies.get(i).copied();
+        set_body(&mut self.system, id, state)
+    }
+
     /// `UpdateMeshProxy`: move the faces of object `i`. False, with every
     /// proxy where it was, for no such object, another number of vertices or a
     /// state without finite centroids, velocities and edges.
@@ -677,7 +911,8 @@ impl GranularOmpTerrain {
         if !finite(p) || !finite(v) {
             return false;
         }
-        // The body whose triangle the C++ writes for face `it`.
+        // The body whose triangle the C++ writes for face `it`, the triangles
+        // of the obstacles aside.
         let quirk = self.compiled_quirks;
         let target = |it: usize| {
             if !quirk {
@@ -712,12 +947,24 @@ impl GranularOmpTerrain {
             }
             next.push((body, local));
         }
+        let mut triangles = Vec::with_capacity(next.len());
         for (it, (body, local)) in next.into_iter().enumerate() {
             if let Some(slot) = sys.body_mut(proxy.first + it) {
                 *slot = body;
             }
+            triangles.push(local);
+        }
+        // The C++ writes from the first triangle of the system on.
+        let mut first = triangles.as_slice();
+        for o in self.obstacle_bodies.iter_mut().filter(|_| quirk) {
+            let (these, rest) = first.split_at(first.len().min(o.triangles.len()));
+            o.triangles[..these.len()].copy_from_slice(these);
+            sys.set_triangles(o.body, &o.triangles);
+            first = rest;
+        }
+        for (it, local) in first.iter().enumerate() {
             if let Some(body) = target(it) {
-                sys.set_triangle(body, local);
+                sys.set_triangles(body, &[*local]);
             }
         }
         true
@@ -749,7 +996,8 @@ impl GranularOmpTerrain {
             .ok_or_else(bad)?;
         let first = sys.bodies().len();
         // Checked before any body is built.
-        let most = self.limits[0] + (MAX_BODIES - MAX_PARTICLES);
+        let shapes: usize = self.obstacle_bodies.iter().map(|o| o.triangles.len()).sum();
+        let most = (self.limits[0] + (MAX_BODIES - MAX_PARTICLES)).saturating_sub(shapes);
         if faces.is_empty() || first + faces.len() > most {
             return Err(CosimError::Invalid("too many or no faces of a mesh proxy"));
         }
@@ -824,19 +1072,31 @@ fn current_height(sys: &GranularSystem, tags: &[i32], first: i32) -> f64 {
 }
 
 /// `CalcTotalKineticEnergy` of the bodies with a tag of at least `first`: the
-/// particles have the moment of inertia `j`, a face of a mesh proxy the one
-/// that `CreateMeshProxy` gives it.
-fn kinetic_energy(sys: &GranularSystem, tags: &[i32], first: i32, j: f64) -> f64 {
+/// particles have the moment of inertia `j`, an obstacle the diagonal of its
+/// inertia and a face of a mesh proxy the one that `CreateMeshProxy` gives it.
+fn kinetic_energy(
+    sys: &GranularSystem,
+    tags: &[i32],
+    first: i32,
+    j: f64,
+    obstacles: &[ObstacleBody],
+) -> f64 {
     let mut ke = 0.;
-    for (b, &tag) in sys.bodies().iter().zip(tags).filter(|(_, &t)| t >= first) {
+    for (k, (b, &tag)) in sys.bodies().iter().zip(tags).enumerate() {
+        if tag < first {
+            continue;
+        }
         let j = if tag >= TAG_PARTICLES {
-            j
+            Vec3::new(j, j, j)
+        } else if let Some(o) = obstacles.iter().find(|o| o.body == k) {
+            o.inertia
         } else {
-            1e-3 * b.mass() * 0.1
+            let j = 1e-3 * b.mass() * 0.1;
+            Vec3::new(j, j, j)
         };
         let w = b.angular_velocity_parent();
         let v = b.velocity();
-        let jw = Vec3::new(j * w.x, j * w.y, j * w.z);
+        let jw = Vec3::new(j.x * w.x, j.y * w.y, j.z * w.z);
         ke +=
             b.mass() * (v.x * v.x + v.y * v.y + v.z * v.z) + (w.x * jw.x + w.y * jw.y + w.z * jw.z);
     }
@@ -1039,24 +1299,9 @@ impl Terrain for GranularOmpTerrain {
         Ok(())
     }
 
-    /// `UpdateRigidProxy`: position, velocity, rotation, then the angular
-    /// velocity in the absolute frame.
+    /// [Self::move_body]; a refused state leaves the proxy where it was.
     fn update_rigid_proxy(&mut self, i: usize, state: &BodyState) {
-        let body = match (&mut self.system, self.proxies.get(i)) {
-            (Some(sys), Some(&id)) => sys.body_mut(id),
-            _ => None,
-        };
-        if let Some(b) = body {
-            // A non-finite state leaves the proxy where it was.
-            let mut next = b.clone();
-            if next.set_position(state.pos)
-                && next.set_velocity(state.lin_vel)
-                && next.set_rotation(state.rot)
-                && next.set_angular_velocity_parent(state.ang_vel)
-            {
-                *b = next;
-            }
-        }
+        self.move_body(i, state);
     }
 
     /// `GetForceRigidProxy`: the contact force (absolute frame) and torque

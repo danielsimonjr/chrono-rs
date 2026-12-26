@@ -68,6 +68,8 @@ pub(super) struct Setup {
     /// `m_num_patches`: incremented by each AddPatch, decremented by
     /// RemovePatch; the next patch is named `patch_<count + 1>`.
     count: usize,
+    /// [Terrain::set_point_height].
+    pub(super) point_height: Option<f64>,
 }
 
 impl Default for Setup {
@@ -81,6 +83,7 @@ impl Default for Setup {
             use_friction_functor: false,
             initialized: false,
             count: 0,
+            point_height: None,
         }
     }
 }
@@ -319,6 +322,7 @@ impl RigidPatch {
                 body.orientation = frame.rotation;
                 body.reference_to_com =
                     Frame::new(Vec3::new(0., 0., -0.5 * self.thickness), Quat::IDENTITY);
+                body.compound = Some(Frame::IDENTITY);
                 body
             }
             Surface::Mesh(mesh) => {

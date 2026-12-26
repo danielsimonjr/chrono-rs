@@ -30,7 +30,8 @@ use super::replay::{traffic_error, Recorder, Trace, TraceTerrain, Traffic};
 use super::{serial, BodyState, CosimError, TerrainForce};
 use crate::driveline::track::material_data;
 use crate::driveline::track::{
-    BodyKind, ShapeKind, SprocketProfile, TrackShoe, TrackedVehicleDescription, TrackedVehicleParts,
+    BodyKind, PlacedBody, ShapeKind, SprocketProfile, TrackShoe, TrackedVehicleDescription,
+    TrackedVehicleParts,
 };
 use crate::driver::DriverInputs;
 use crate::math::{Frame, Quat, Vec3};
@@ -260,7 +261,7 @@ impl<V: TrackedVehicleModel> TrackedMbs for TrackedVehicleNode<V> {
 pub struct InitialTrackedVehicle {
     parts: TrackedVehicleParts,
     geometry: CosimGeometry,
-    shoes: [Vec<Frame>; 2],
+    shoes: [Vec<PlacedBody>; 2],
     chassis: Vec3,
     reference: Option<Vec3>,
     time: f64,
@@ -346,6 +347,13 @@ impl InitialTrackedVehicle {
         &self.parts
     }
 
+    /// `GetTrackShoeBody`: the body of shoe `shoe` on `side` (0 left, 1 right),
+    /// with its mass in kg, center of mass in m and frame in the world. None
+    /// before the vehicle is placed and for no such shoe.
+    pub fn shoe_body(&self, side: usize, shoe: usize) -> Option<&PlacedBody> {
+        self.shoes.get(side)?.get(shoe)
+    }
+
     /// The last driver inputs passed to [TrackedVehicleModel::synchronize].
     pub fn inputs(&self) -> DriverInputs {
         self.inputs
@@ -371,21 +379,21 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
             .parts
             .bodies(pose)
             .ok_or(CosimError::Invalid("tracked vehicle pose"))?;
-        let mut shoes: [Vec<(usize, Frame)>; 2] = [Vec::new(), Vec::new()];
+        let mut shoes: [Vec<PlacedBody>; 2] = [Vec::new(), Vec::new()];
         let mut chassis = None;
-        for b in &bodies {
+        for b in bodies {
             match (b.kind, b.side) {
-                (BodyKind::Shoe, Some(side)) if side < 2 => shoes[side].push((b.index, b.frame)),
+                (BodyKind::Shoe, Some(side)) if side < 2 => shoes[side].push(b),
                 (BodyKind::Chassis, None) => chassis = Some(b.com),
                 _ => {}
             }
         }
         for s in &mut shoes {
-            s.sort_by_key(|&(i, _)| i);
+            s.sort_by_key(|b| b.index);
         }
         self.chassis = chassis.ok_or(CosimError::Invalid("tracked vehicle without chassis"))?;
         self.reference = Some(pose.position);
-        self.shoes = shoes.map(|s| s.into_iter().map(|(_, f)| f).collect());
+        self.shoes = shoes;
         Ok(())
     }
 
@@ -395,12 +403,10 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
 
     /// The pose of the shoe at rest; a zero state for no such shoe.
     fn shoe_state(&self, side: usize, shoe: usize) -> BodyState {
-        self.shoes
-            .get(side)
-            .and_then(|s| s.get(shoe))
-            .map_or_else(BodyState::default, |f| BodyState {
-                pos: f.position,
-                rot: f.rotation,
+        self.shoe_body(side, shoe)
+            .map_or_else(BodyState::default, |b| BodyState {
+                pos: b.frame.position,
+                rot: b.frame.rotation,
                 lin_vel: Vec3::ZERO,
                 ang_vel: Vec3::ZERO,
             })

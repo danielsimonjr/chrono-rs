@@ -15,11 +15,9 @@
 //! `float` radius and separation, and the particle positions are `float`. Grains and walls share the Hertz
 //! coefficients Kn, Gn, Kt, Gt and the static friction of the terrain material
 //! (`SetMatPropertiesInternal`); cohesion and adhesion are zero. The mesh
-//! contacts of the C++ use the composite of the terrain material and the first
-//! material of the object (`SetMatPropertiesExternal`, one set for all meshes,
-//! the last proxy's); [crate::dem::Dem] has one coefficient set for all
-//! contacts, so a proxy whose composite differs from the terrain coefficients
-//! is rejected. Only the collision mesh of a geometry enters the DEM: boxes,
+//! contacts use the composite of the terrain material and the first material
+//! of the object (`SetMatPropertiesExternal`, one set for all meshes, the last
+//! proxy's). Only the collision mesh of a geometry enters the DEM: boxes,
 //! spheres and cylinders are ignored, as in the C++, and a geometry needs
 //! exactly one mesh (the C++ throws for two and has no mesh to read for none).
 //!
@@ -27,17 +25,32 @@
 //! (specification reads, sampling, initial height, packing density, material
 //! composites) are compared with a compiled replay of them, and its device
 //! physics with the formulas that [crate::dem] ports from Chrono::DEM.
-//! Rigid obstacles and the mesh interface are not ported. Units are SI.
+//! There is no mesh interface ([Terrain::supports_mesh]).
+//!
+//! A rigid obstacle ([GranularDemTerrain::add_obstacle]) is a mesh of the DEM
+//! at rest at its initial pose: the node steps the host system that holds the
+//! bodies of the obstacles only while it draws, and gives them no contact
+//! force of the grains. The compiled node leaves the mesh at the origin,
+//! gives it the volume in place of the mass (it forgets the density), and
+//! `UpdateRigidProxy` and `GetForceRigidProxy` of object `i` take the mesh
+//! `i`, which with obstacles is one of those; `compiled_quirks` does the
+//! same. Units are SI.
 
-use super::chrono_terrain::{patch_size, read_spec, ChronoTerrainType};
+use super::chrono_terrain::{
+    patch_size, read_spec, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES,
+};
 use super::granular::{
     common_spec, object_material, positive, proxy_surface, sample_bed, settle_loop, spec_error,
-    Layout, Sampling, SettleStats, MAX_CHECKPOINT_BYTES, MAX_PARTICLES,
+    Layout, Sampling, SettleReport, SettleStats, SettlingFiles, MAX_CHECKPOINT_BYTES,
+    MAX_PARTICLES,
 };
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
 use crate::chrono_io::csv::CsvWriter;
-use crate::dem::{Dem, Friction, Integrator, Mesh};
+use crate::chrono_io::utils::write_visualization_assets;
+use crate::cxx_text::general;
+use crate::dem::output::{ANG_VEL_COMPONENTS, FORCE_COMPONENTS, VEL_COMPONENTS};
+use crate::dem::{Dem, Friction, Integrator, Mesh, Surface, SurfaceCoefficients};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::contact_material::{CompositeSmc, ContactMaterialSmc, DefaultComposition};
 use std::sync::Arc;
@@ -87,10 +100,20 @@ pub struct GranularDemTerrain {
     /// once the kinetic energy (J) is at most that after 0.1 s.
     pub settling_time: f64,
     pub settling_energy: Option<f64>,
+    /// `EnableSettlingOutput`: [Self::settle] keeps the particle file of the
+    /// first step and of every `ceil(1 / (settling_fps * step_size))`-th one
+    /// after it ([Self::settling_files]).
+    pub settling_output: bool,
+    /// Frequency of these files, 1/s.
+    pub settling_fps: f64,
     /// Reproduce the compiled C++: a specification reads the friction model
     /// "FRCTIONLESS" (misspelled) as frictionless and keeps the previous model
     /// for "FRICTIONLESS"; the initial height sent before the bed exists is 0.
     pub compiled_quirks: bool,
+    settling_files: Vec<String>,
+    settled: Option<(SettleStats, SettleReport)>,
+    obstacles: Vec<RigidObstacle>,
+    obstacle_meshes: Vec<usize>,
     checkpoint: Option<String>,
     dem: Option<Dem>,
     num_particles: usize,
@@ -120,6 +143,12 @@ impl GranularDemTerrain {
             step_size: 1e-4,
             settling_time: 0.4,
             settling_energy: None,
+            settling_output: false,
+            settling_fps: 100.,
+            settling_files: Vec::new(),
+            settled: None,
+            obstacles: Vec::new(),
+            obstacle_meshes: Vec::new(),
             compiled_quirks: false,
             checkpoint: None,
             dem: None,
@@ -181,6 +210,11 @@ impl GranularDemTerrain {
         Ok(t)
     }
 
+    /// `GetType` of the Chrono terrain nodes.
+    pub fn terrain_type(&self) -> ChronoTerrainType {
+        ChronoTerrainType::GranularDem
+    }
+
     /// `SetInputFromCheckpoint`: the text of a file that
     /// [Self::write_checkpoint] wrote, read at construction in place of the
     /// sampling. False, unchanged, for a text above [MAX_CHECKPOINT_BYTES].
@@ -206,6 +240,7 @@ impl GranularDemTerrain {
             && positive(self.init_depth)
             && positive(self.separation_factor)
             && positive(self.step_size)
+            && positive(self.settling_fps)
             && self.settling_time.is_finite()
             && self.settling_time >= 0.
             && self
@@ -339,6 +374,25 @@ impl GranularDemTerrain {
             let id = dem.add_particle(*p, *v).ok_or_else(spec_error)?;
             dem.set_angular_velocity(id, *w);
         }
+        let mut obstacle_meshes = Vec::with_capacity(self.obstacles.len());
+        for o in &self.obstacles {
+            let solid = o.solid()?;
+            let mut frame = Frame::new(o.position, o.rotation);
+            let mut mass = solid.mass;
+            if self.compiled_quirks {
+                frame = Frame::new(Vec3::ZERO, Quat::IDENTITY);
+                mass /= o.density;
+            }
+            let id = dem.add_mesh(Mesh {
+                surface: Arc::new(o.mesh.clone()),
+                mass: f64::from(mass as f32),
+                frame,
+                velocity: Vec3::ZERO,
+                angular_velocity: Vec3::ZERO,
+            });
+            obstacle_meshes.push(id.ok_or(CosimError::Invalid("granular DEM mesh limits"))?);
+        }
+        self.obstacle_meshes = obstacle_meshes;
         self.num_particles = states.len();
         let top = states
             .iter()
@@ -347,6 +401,145 @@ impl GranularDemTerrain {
         self.init_height = top + self.radius;
         self.dem = Some(dem);
         Ok(())
+    }
+
+    /// `AddRigidObstacle`: a mesh that [Self::construct] adds. An error, with
+    /// the terrain unchanged, for an invalid obstacle, more than
+    /// [MAX_OBSTACLES] and a constructed bed.
+    pub fn add_obstacle(&mut self, obstacle: RigidObstacle) -> Result<(), CosimError> {
+        if self.dem.is_some() || self.obstacles.len() >= MAX_OBSTACLES {
+            return Err(CosimError::Phase("no more terrain obstacles"));
+        }
+        obstacle.body(0.)?;
+        self.obstacles.push(obstacle);
+        Ok(())
+    }
+
+    /// State of the mesh of obstacle `k`. None before construction.
+    pub fn obstacle(&self, k: usize) -> Option<BodyState> {
+        let m = self.dem.as_ref()?;
+        let m = m.meshes().get(*self.obstacle_meshes.get(k)?)?;
+        Some(BodyState {
+            pos: m.frame.position,
+            rot: m.frame.rotation,
+            lin_vel: m.velocity,
+            ang_vel: m.angular_velocity,
+        })
+    }
+
+    /// Set the state of the mesh of obstacle `k`. False, with the terrain
+    /// unchanged, for an invalid state or no such obstacle.
+    pub fn set_obstacle(&mut self, k: usize, state: &BodyState) -> bool {
+        let id = self.obstacle_meshes.get(k).copied();
+        set_mesh(&mut self.dem, id, state)
+    }
+
+    /// `UpdateRigidProxy`: `ApplyMeshMotion` of object `i` with the received
+    /// position, rotation, velocity and angular velocity (absolute frame).
+    /// False, with the mesh where it was, for no such object and an invalid
+    /// state.
+    pub fn move_body(&mut self, i: usize, state: &BodyState) -> bool {
+        let id = self.meshes.get(i).copied();
+        set_mesh(&mut self.dem, id, state)
+    }
+
+    /// `GetNumContacts` of the last step.
+    pub fn num_contacts(&self) -> usize {
+        self.dem.as_ref().map_or(0, Dem::contact_count)
+    }
+
+    /// `OnOutputData` (`simulation/simulation_N.csv`): a header and the
+    /// position, velocity, angular velocity (with friction) and contact force
+    /// of each particle, in six significant digits. As in the C++,
+    /// [Self::visualization_file] has the same columns from then on. None
+    /// before construction.
+    pub fn particle_file(&mut self) -> Option<String> {
+        output_file(self.dem.as_mut()?)
+    }
+
+    /// The file `visualization/vis_N.csv` of `OutputVisualizationData`: the
+    /// position and the speed of each particle, until [Self::particle_file]
+    /// or [Self::settling_output] choose other columns. None before
+    /// construction.
+    pub fn visualization_file(&self) -> Option<String> {
+        String::from_utf8(self.dem.as_ref()?.particle_file()?).ok()
+    }
+
+    /// The file `visualization/vis_N.dat` that `OutputVisualizationData`
+    /// writes for the obstacles beside [Self::visualization_file]: the pose
+    /// and the mesh name of each one. `id` is the `GetIdentifier` of the
+    /// first obstacle; the others follow. In the compiled node the bodies of
+    /// this file are not those that the DEM moves
+    /// (ChVehicleCosimTerrainNodeGranularDEM.cpp:790), so with
+    /// [Self::compiled_quirks] the obstacles stay where `Construct` placed
+    /// them. None without an obstacle, before construction and for
+    /// identifiers above the largest i32.
+    pub fn obstacle_file(&self, id: i32) -> Option<String> {
+        self.dem.as_ref().filter(|_| !self.obstacles.is_empty())?;
+        let mut bodies = Vec::with_capacity(self.obstacles.len());
+        for (k, o) in self.obstacles.iter().enumerate() {
+            let state = match self.compiled_quirks {
+                true => BodyState {
+                    pos: o.position,
+                    rot: o.rotation,
+                    ..BodyState::default()
+                },
+                false => self.obstacle(k)?,
+            };
+            bodies.push(o.asset(id.checked_add(i32::try_from(k).ok()?)?, &state));
+        }
+        write_visualization_assets(&bodies, &[], |_| true, true, ",")
+    }
+
+    /// The files `settling/settling_N.csv` of the last [Self::settle], from
+    /// N = 1; empty without [Self::settling_output].
+    pub fn settling_files(&self) -> &[String] {
+        &self.settling_files
+    }
+
+    /// `settling_stats.info` of the last [Self::settle] ([SettleStats::info]),
+    /// with the wall-clock time `simulation_time` (s) of its steps, which the
+    /// caller measures. None before settling or for a non-finite time.
+    pub fn settling_info(&self, simulation_time: f64) -> Option<String> {
+        let (stats, report) = self.settled.as_ref()?;
+        stats.info(&SettleReport {
+            simulation_time,
+            ..*report
+        })
+    }
+
+    /// The text of the file `settings.info` that `Construct` writes. None
+    /// before construction.
+    pub fn settings_info(&self) -> Option<String> {
+        self.dem.as_ref()?;
+        // Values that Chrono keeps in single precision, and in double.
+        let f = |x: f32| general(f64::from(x), 6);
+        let d = |x: f64| general(x, 6);
+        let m = &self.material;
+        Some(format!(
+            "System settings\n   Integration step size = {}\nTerrain patch dimensions\n   \
+             X = {}  Y = {}\nTerrain material properties\n   \
+             Coefficient of friction    = {}\n   Coefficient of restitution = {}\n   \
+             Young modulus              = {}\n   Poisson ratio              = {}\n   \
+             Adhesion force             = {}\n   Kn = {}\n   Gn = {}\n   Kt = {}\n   Gt = {}\n\
+             Granular material properties\n   particle radius  = {}\n   particle density = {}\n   \
+             number particles = {}\n",
+            d(self.step_size),
+            d(self.length),
+            d(self.width),
+            f(m.friction.sliding_friction),
+            f(m.friction.restitution),
+            f(m.young_modulus),
+            f(m.poisson_ratio),
+            f(m.constant_adhesion),
+            f(m.kn),
+            f(m.gn),
+            f(m.kt),
+            f(m.gt),
+            d(self.radius),
+            d(self.density),
+            self.num_particles,
+        ))
     }
 
     /// `GetMaxParticleZ`: the highest particle center, m.
@@ -386,6 +579,7 @@ impl GranularDemTerrain {
             return Err(CosimError::Phase("granular terrain not constructed"));
         };
         let (eta0, depth0) = self.packing_density().ok_or_else(spec_error)?;
+        let mut files = SettlingFiles::new(self.settling_output, self.settling_fps, self.step_size);
         let (steps, time, ke, max_contacts, cum_contacts) = settle_loop(
             &mut dem,
             self.step_size,
@@ -394,14 +588,16 @@ impl GranularDemTerrain {
             |dem, h| {
                 dem.step(h)
                     .map_err(|_| CosimError::Invalid("granular terrain step failed"))?;
+                files.record(|| output_file(dem))?;
                 Ok(dem.contact_count())
             },
             |dem| dem.particles_kinetic_energy().unwrap_or(f64::INFINITY),
         )?;
         self.dem = Some(dem);
+        self.settling_files = files.files;
         self.init_height = self.current_height().ok_or_else(spec_error)? + self.radius;
         let (eta1, depth1) = self.packing_density().ok_or_else(spec_error)?;
-        Ok(SettleStats {
+        let stats = SettleStats {
             steps,
             duration: time,
             kinetic_energy: ke,
@@ -409,7 +605,15 @@ impl GranularDemTerrain {
             packing_density: [eta0, eta1],
             max_contacts,
             average_contacts: cum_contacts as f64 / steps as f64,
-        })
+        };
+        let report = SettleReport {
+            particles: self.num_particles,
+            output: self.settling_output,
+            output_fps: self.settling_fps,
+            simulation_time: 0.,
+        };
+        self.settled = Some((stats, report));
+        Ok(stats)
     }
 
     /// `WriteCheckpoint`: the number of particles, then the index, `float`
@@ -431,6 +635,22 @@ impl GranularDemTerrain {
         }
         Some(csv.file_text(""))
     }
+}
+
+/// `WriteParticleFile` with the columns of `OnOutputData`, which stay chosen.
+fn output_file(dem: &mut Dem) -> Option<String> {
+    dem.set_output_flags(VEL_COMPONENTS | ANG_VEL_COMPONENTS | FORCE_COMPONENTS);
+    String::from_utf8(dem.particle_file()?).ok()
+}
+
+/// Set the pose and the rates of mesh `id`. False, with the mesh unchanged,
+/// for no such mesh and an invalid state.
+fn set_mesh(dem: &mut Option<Dem>, id: Option<usize>, state: &BodyState) -> bool {
+    let (Some(dem), Some(id)) = (dem, id) else {
+        return false;
+    };
+    let frame = Frame::new(state.pos, state.rot);
+    dem.set_mesh_motion(id, frame, state.lin_vel, state.ang_vel)
 }
 
 /// The particle states (position, velocity, angular velocity, `float`) of a
@@ -493,9 +713,8 @@ impl Terrain for GranularDemTerrain {
 
     /// `OnInitialize`: construct the bed if needed and add the mesh of each
     /// object, with the object's load mass as `float`. Rejects the mesh
-    /// interface, a geometry without exactly one mesh, a composite material
-    /// other than the terrain's and the limits of [Dem::add_mesh], the bed
-    /// unchanged.
+    /// interface, a geometry without exactly one mesh, coefficients that the
+    /// DEM refuses and the limits of [Dem::add_mesh], the bed unchanged.
     fn on_initialize(&mut self, setup: &TerrainSetup) -> Result<(), CosimError> {
         if setup.interface == Some(super::InterfaceType::Mesh) {
             return Err(CosimError::Invalid(
@@ -517,13 +736,20 @@ impl Terrain for GranularDemTerrain {
                 ));
             };
             // SetMatPropertiesExternal: the first material of the geometry.
-            let mesh_coefficients = self
+            let [kn, gn, kt, gt, mu] = self
                 .mesh_coefficients(&object_material(setup, i, 0)?)
                 .ok_or_else(bad)?;
-            if mesh_coefficients != self.grain_coefficients() {
-                return Err(CosimError::Invalid(
-                    "mesh contact coefficients other than those of the grains",
-                ));
+            let sliding = self.tangential != DemFriction::Frictionless;
+            let coefficients = SurfaceCoefficients {
+                normal_stiffness: kn,
+                normal_damping: gn,
+                friction: if sliding { mu } else { 0. },
+                tangential_stiffness: kt,
+                tangential_damping: gt,
+                spinning: 0.,
+            };
+            if !dem.set_surface_coefficients(Surface::Mesh, coefficients) {
+                return Err(CosimError::Invalid("mesh contact coefficients"));
             }
             // The load of the object's shape (the C++ reads m_load_mass[i],
             // past the single shoe mass for shoe 1 on).
@@ -543,24 +769,16 @@ impl Terrain for GranularDemTerrain {
                     angular_velocity: Vec3::ZERO,
                 })
                 .ok_or(CosimError::Invalid("granular DEM mesh limits"))?;
-            meshes.push(id);
+            meshes.push(if self.compiled_quirks { i } else { id });
         }
         self.dem = Some(dem);
         self.meshes = meshes;
         Ok(())
     }
 
-    /// `UpdateRigidProxy`: `ApplyMeshMotion` with the received position,
-    /// rotation, velocity and angular velocity (absolute frame). A state the
-    /// DEM refuses (not finite, zero quaternion) leaves the mesh unchanged.
+    /// [Self::move_body]; a refused state leaves the mesh where it was.
     fn update_rigid_proxy(&mut self, i: usize, state: &BodyState) {
-        if let (Some(dem), Some(&id)) = (&mut self.dem, self.meshes.get(i)) {
-            let frame = Frame {
-                position: state.pos,
-                rotation: state.rot,
-            };
-            dem.set_mesh_motion(id, frame, state.lin_vel, state.ang_vel);
-        }
+        self.move_body(i, state);
     }
 
     /// `GetForceRigidProxy`: the contact force and the torque about the mesh
@@ -772,7 +990,7 @@ mod tests {
         assert!(t.material.friction.set_friction(0.8));
         t.construct().unwrap();
         let before = t.dem().unwrap().meshes().len();
-        for bad in [setup(0, 0.8), setup(2, 0.8), setup(1, 0.5)] {
+        for bad in [setup(0, 0.8), setup(2, 0.8), setup(1, f32::NAN)] {
             assert!(t.on_initialize(&bad).is_err());
             assert_eq!(t.dem().unwrap().meshes().len(), before);
         }

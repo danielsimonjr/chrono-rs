@@ -6,6 +6,7 @@ use super::FialaTire;
 use crate::{
     functions::ScalarFunction,
     math::{Quat, Vec3},
+    mbs_yaml::vehicle::SteeringInput,
     terrain::{DiscContact, DiscMethod, Terrain},
     vehicle_cosim::{imposed_speeds, rig_slip, ImposedSlipActuation, RampToConstant},
 };
@@ -408,6 +409,11 @@ impl CarrierRig {
 // ---------------------------------------------------------------------------
 // ChWheelTestRig
 
+mod model;
+mod search;
+pub use model::{SteeringActuator, WheelAssembly, WheelRigModel, WheelRigSoil, WheelRigTire};
+pub use search::{loaded_travel, steering_map, LoadedTravel, SteeringMap};
+
 /// `ChWheelTestRig::Mode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WheelRigMode {
@@ -599,10 +605,14 @@ pub struct RigOutputs {
     pub carrier_speed: f64,
     /// Steering actuator coordinate, when the assembly has one.
     pub steering_actuator: Option<f64>,
+    /// Hub yaw in rad on the body that carries the wheel ([hub_yaw]), None for zero steering angle.
+    pub hub_yaw: Option<f64>,
+    /// Hub height over the chassis less the one of the design configuration, in m, with a suspension.
+    pub suspension_travel: Option<f64>,
 }
 
-/// `ChWheelTestRig` for a wheel without a suspension on a fixed terrain
-/// patch: the settings, the motion functions of the carrier, wheel spin,
+/// `ChWheelTestRig` without its multibody model, which is [WheelRigModel]:
+/// the settings, the motion functions of the carrier, wheel spin,
 /// slip angle and drop motors, the drop and measurement phases of
 /// `Advance`, and the measured quantities. The multibody model (carrier,
 /// chassis, slip body, wheel and tire on the terrain) supplies the hub state
@@ -644,6 +654,13 @@ pub struct WheelTestRig {
     released: Option<Released>,
     output: bool,
     initialized: bool,
+    steer: Option<(SteeringInput, RigFunction)>,
+    // `m_steer_tau` while the feedback is on.
+    feedback: Option<f64>,
+    steer_map: Option<SteeringMap>,
+    steer_offset: f64,
+    steer_yaw0: f64,
+    force_reported: bool,
 }
 
 #[derive(Clone)]
@@ -651,6 +668,7 @@ struct Released {
     lin: Option<RigFunction>,
     rot: Option<RigFunction>,
     slip_angle: RigFunction,
+    steer: Option<(SteeringInput, RigFunction)>,
     delay: f64,
 }
 
@@ -694,6 +712,12 @@ impl WheelTestRig {
             released: None,
             output: false,
             initialized: false,
+            steer: None,
+            feedback: None,
+            steer_map: None,
+            steer_offset: 0.,
+            steer_yaw0: 0.,
+            force_reported: false,
         }
     }
 
@@ -710,6 +734,100 @@ impl WheelTestRig {
     /// `SetSlipAngleFunction`: slip angle (rad) over time.
     pub fn set_slip_angle_function(&mut self, f: RigFunction) {
         self.slip_angle = f;
+    }
+
+    /// `SetSteeringAngleFunction`: steering angle (rad, positive to the left) over time, for a steerable suspension.
+    /// The [SteeringMap] of the mechanism converts it to the coordinate of the steering actuator.
+    pub fn set_steering_angle_function(&mut self, f: RigFunction) {
+        self.steer = Some((SteeringInput::Angle, f));
+    }
+
+    /// `SetSteeringActuatorFunction`: coordinate of the steering actuator over time (m for a rack).
+    pub fn set_steering_actuator_function(&mut self, f: RigFunction) {
+        self.steer = Some((SteeringInput::Actuator, f));
+    }
+
+    /// The steering input, None as set or when the assembly cannot be steered.
+    pub fn steering_input(&self) -> Option<SteeringInput> {
+        self.steer.as_ref().map(|s| s.0)
+    }
+
+    /// `EnableSteeringFeedback`: correct the actuator coordinate by the integral of the steering angle error over
+    /// `time_constant` seconds (0.05 by default in the C++). Only for a steering angle input. Returns false,
+    /// unchanged, for a time that is not finite and positive.
+    pub fn enable_steering_feedback(&mut self, enable: bool, time_constant: f64) -> bool {
+        let valid = time_constant.is_finite() && time_constant > 0.;
+        if valid {
+            self.feedback = enable.then_some(time_constant);
+        }
+        valid
+    }
+
+    /// `GetSteeringMap`, None until [WheelRigModel::new] computed it for a steering angle input.
+    pub fn steering_map(&self) -> Option<&SteeringMap> {
+        self.steer_map.as_ref()
+    }
+
+    /// Finite settings that a mechanism can take: a positive gravity and step size, a camber below a right angle.
+    fn valid_settings(&self) -> bool {
+        !self.initialized
+            && self.gravity.is_finite()
+            && self.gravity > 0.
+            && self.normal_load.is_finite()
+            && self.camber.is_finite()
+            && self.camber.abs() < std::f64::consts::FRAC_PI_2
+            && self.step_size.is_finite()
+            && self.step_size > 0.
+    }
+
+    // Whether TEST mode drives the carrier and the wheel (`m_ls_actuated`, `m_rs_actuated`).
+    fn drives_carrier(&self) -> bool {
+        self.lin.is_some() || self.constant_slip.is_some()
+    }
+
+    fn drives_wheel(&self) -> bool {
+        self.rot.is_some() || self.constant_slip.is_some()
+    }
+
+    /// Sum of the corrections of the steering feedback, in units of the actuator coordinate.
+    pub fn steering_correction(&self) -> f64 {
+        self.steer_offset
+    }
+
+    /// `GetNormalLoad`, in N.
+    pub fn normal_load(&self) -> f64 {
+        self.normal_load
+    }
+
+    /// Coordinate of the steering actuator at `time`: zero before the delay after the drop.
+    pub fn steering_motion(&self, time: f64) -> f64 {
+        let Some(r) = &self.released else { return 0. };
+        match (&r.steer, &self.steer_map) {
+            (Some(_), _) if time < r.delay => 0.,
+            (Some((SteeringInput::Actuator, f)), _) => f.value(time - r.delay),
+            (Some((SteeringInput::Angle, f)), Some(map)) => {
+                map.command(f.value(time - r.delay), self.steer_offset)
+            }
+            _ => 0.,
+        }
+    }
+
+    /// The steering feedback of `Advance` over `step` seconds from `time`, for the hub yaw in rad and the actuator
+    /// coordinate of the state at `time`.
+    fn correct_steering(&mut self, time: f64, step: f64, yaw: f64, coordinate: f64) {
+        let (Some(tau), Some((SteeringInput::Angle, f)), Some(map)) =
+            (self.feedback, &self.steer, &self.steer_map)
+        else {
+            return;
+        };
+        if !self.drop_disabled || time <= self.time_delay {
+            return;
+        }
+        let error = f.value(time - self.time_delay) - (yaw - self.steer_yaw0);
+        let slope = map.angle.sample(coordinate)[1];
+        if slope.abs() > 1e-6 {
+            self.steer_offset += step * error / (tau * slope);
+        }
     }
 
     /// `SetConstantLongitudinalSlip`: at initialization the carrier and wheel
@@ -957,7 +1075,23 @@ impl WheelTestRig {
     /// that time is passed. Returns `None`, unchanged, before
     /// [Self::initialize] or for a nonfinite input.
     pub fn advance(&mut self, time: f64, hub_z: f64) -> Option<RigEvents> {
-        if !self.initialized || !time.is_finite() || !hub_z.is_finite() {
+        self.advance_loaded(time, hub_z, None)
+    }
+
+    /// [Self::advance] for a wheel on a suspension, whose tire reports the vertical force `load` in N: the drop goes
+    /// on until the tire carries the normal load, or, while it never reported a force, to a tenth of the radius below
+    /// the terrain. None for `load` selects the rule of a wheel without a suspension.
+    pub fn advance_loaded(
+        &mut self,
+        time: f64,
+        hub_z: f64,
+        load: Option<f64>,
+    ) -> Option<RigEvents> {
+        if load.is_some_and(|f| !f.is_finite())
+            || !self.initialized
+            || !time.is_finite()
+            || !hub_z.is_finite()
+        {
             return None;
         }
         let test = self.mode == WheelRigMode::Test;
@@ -967,7 +1101,14 @@ impl WheelTestRig {
         };
         if test && !self.drop_disabled {
             let depth = self.terrain_height + self.radius - hub_z;
-            if depth > 0. {
+            let done = match load {
+                None => depth > 0.,
+                Some(load) => {
+                    self.force_reported |= load > 0.;
+                    load >= self.normal_load || !self.force_reported && depth > 0.1 * self.radius
+                }
+            };
+            if done {
                 events.drop_done = true;
                 self.drop_disabled = true;
                 self.time_delay += time;
@@ -975,6 +1116,7 @@ impl WheelTestRig {
                     lin: self.lin.clone().filter(|_| self.lin_motor),
                     rot: self.rot.clone().filter(|_| self.rot_motor),
                     slip_angle: self.slip_angle.clone(),
+                    steer: self.steer.clone(),
                     delay: self.time_delay,
                 });
             }
@@ -1034,8 +1176,17 @@ impl WheelTestRig {
         }
     }
 
-    /// `GetOutputChannels` for a wheel without a suspension: name, unit and
-    /// value of the 21 channels, the steering angle zero.
+    /// `GetSteeringAngle` in rad for the hub yaw of [hub_yaw], positive to the left: zero while measurements are off.
+    pub fn steering_angle(&self, yaw: f64) -> f64 {
+        if self.output {
+            yaw - self.steer_yaw0
+        } else {
+            0.
+        }
+    }
+
+    /// `GetOutputChannels`: name, unit and value of the 21 channels, and of a 22nd, the suspension travel, for a
+    /// wheel on a suspension.
     pub fn output_channels(
         &self,
         hub: &HubState,
@@ -1043,12 +1194,16 @@ impl WheelTestRig {
     ) -> Vec<(&'static str, &'static str, f64)> {
         let on = |v: f64| if self.output { v } else { 0. };
         let (f, m) = (out.wheel_force, out.wheel_moment);
-        vec![
+        let mut channels = vec![
             ("measuring", "-", if self.output { 1. } else { 0. }),
             ("long_slip", "-", self.longitudinal_slip(hub)),
             ("slip_angle", "rad", self.slip_angle(hub)),
             ("camber_angle", "rad", self.camber_angle(hub)),
-            ("steering_angle", "rad", 0.),
+            (
+                "steering_angle",
+                "rad",
+                out.hub_yaw.map_or(0., |yaw| self.steering_angle(yaw)),
+            ),
             (
                 "steering_actuator",
                 "actuator",
@@ -1069,8 +1224,17 @@ impl WheelTestRig {
             ("hub_position_y", "m", hub.pos.y),
             ("hub_position_z", "m", hub.pos.z),
             ("sinkage", "m", self.sinkage(hub)),
-        ]
+        ];
+        channels.extend(out.suspension_travel.map(|v| ("suspension_travel", "m", v)));
+        channels
     }
+}
+
+/// `ChWheelTestRig::CalcHubYaw` in rad: the angle of the hub Y axis about the vertical axis of the body that carries
+/// the wheel (the slip body, or the chassis with a suspension), positive to the left.
+pub fn hub_yaw(mount: Quat, hub: Quat) -> f64 {
+    let dir = mount.conjugate().rotate(hub.rotate(Vec3::Y));
+    (-dir.x).atan2(dir.y)
 }
 
 /// `ChWheelTestRig::CalculateTerrainForce` for contact forces: the sum of

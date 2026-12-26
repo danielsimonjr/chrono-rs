@@ -159,6 +159,66 @@ fn the_vehicle_records_the_drive_and_a_rig_disconnects_it() {
     assert!(!connected && speed.is_some());
 }
 
+/// The queries of the node that the exchange uses, one by one against the
+/// messages that the compiled node sent: GetTrackShoeContactGeometry,
+/// GetTrackShoeMass, GetTrackShoeState, GetTrackShoeBody and GetChassisBody.
+#[test]
+fn shoe_and_chassis_queries_match_the_compiled_messages() {
+    let trace = Trace::parse(&messages()).unwrap();
+    // The messages of the initialization and of step 0, which have tag 0.
+    let sent = || {
+        trace.ranks[0].iter().filter_map(|t| match t {
+            Traffic::Sent(m) if m.tag == 0 => Some(m),
+            _ => None,
+        })
+    };
+    let mut node = TrackedVehicleNode::new(vehicle());
+    assert!(node.vehicle.shoe_body(0, 0).is_none());
+    node.init_loc = Vec3::new(-5., 0., 0.5);
+    let counts = node.initialize_mbs([10., 4.], 0.05, &[]).unwrap();
+    let shoes: Vec<(usize, usize)> = (0..2)
+        .flat_map(|t| (0..counts[t]).map(move |s| (t, s)))
+        .collect();
+    let flat = |v: Vec3| [v.x, v.y, v.z];
+    // The locations, 3 values for each shoe, and the states, 13 values.
+    let doubles: Vec<Vec<f64>> = sent().filter_map(|m| m.as_doubles()).collect();
+    let places = doubles.iter().find(|d| d.len() == 3 * 127).unwrap();
+    let states = doubles.iter().find(|d| d.len() == 13 * 127).unwrap();
+    for (k, &(track, shoe)) in shoes.iter().enumerate() {
+        let state = node.shoe_state(track, shoe);
+        let body = node.vehicle.shoe_body(track, shoe).unwrap();
+        let q = state.rot;
+        let got = [&flat(state.pos)[..], &[q.w, q.x, q.y, q.z]].concat();
+        for (a, b) in got.iter().zip(&states[13 * k..13 * k + 7]) {
+            assert!((a - b).abs() <= POSE, "shoe {track} {shoe}: {a} for {b}");
+        }
+        assert_eq!(states[13 * k + 7..13 * k + 13], [0.; 6]);
+        assert_eq!((state.lin_vel, state.ang_vel), (Vec3::ZERO, Vec3::ZERO));
+        for (a, b) in flat(body.frame.position).iter().zip(&places[3 * k..]) {
+            assert!((a - b).abs() <= POSE);
+        }
+        assert_eq!((body.mass, node.shoe_mass()), (18.02, 18.02));
+    }
+    assert!(node.vehicle.shoe_body(0, 63).is_none());
+    assert!(node.vehicle.shoe_body(2, 0).is_none());
+    assert!(doubles.contains(&vec![node.shoe_mass()]));
+    // The geometry, message by message in the order of the trace.
+    let geometry = node.shoe_geometry();
+    assert_eq!((geometry.materials.len(), geometry.boxes.len()), (3, 3));
+    let mut compiled = sent();
+    for message in geometry.encode(0, 1).unwrap() {
+        assert!(
+            compiled.any(|m| *m == message),
+            "a message of the shoe geometry differs"
+        );
+    }
+    // The chassis center of mass is the last send of step 0.
+    let last = doubles.iter().rfind(|d| d.len() == 3).unwrap();
+    for (a, b) in flat(node.chassis_position()).iter().zip(last) {
+        assert!((a - b).abs() <= POSE, "{a} for {b}");
+    }
+}
+
 /// The node after `OnOutputData(0)`: the line of `results.dat` up to its
 /// timers and the frame file, character for character.
 #[test]

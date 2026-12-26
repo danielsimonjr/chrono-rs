@@ -121,7 +121,7 @@ impl RigidMeshTire {
 /// `p`, by quaternion products as in Chrono: the lateral speeds of a rolling
 /// tire nearly cancel (1e-10 m/s), so that another order of operations shows
 /// in the six printed digits.
-fn point_speed(s: &BodyState, p: Vec3) -> Vec3 {
+pub(super) fn point_speed(s: &BodyState, p: Vec3) -> Vec3 {
     let pure = |v: Vec3| Quat::new(0., v.x, v.y, v.z);
     let q = product(pure(s.ang_vel), s.rot);
     let rot_dt = Quat::new(q.w * 0.5, q.x * 0.5, q.y * 0.5, q.z * 0.5);

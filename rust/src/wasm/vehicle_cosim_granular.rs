@@ -19,7 +19,7 @@ thread_local! {
     static DEM_BED: RefCell<Option<GranularDemTerrain>> = const { RefCell::new(None) };
 }
 
-fn publish(values: &[f64]) -> usize {
+pub(super) fn publish(values: &[f64]) -> usize {
     DATA.with_borrow_mut(|d| {
         d.clear();
         d.extend_from_slice(values);
@@ -30,8 +30,8 @@ fn publish(values: &[f64]) -> usize {
 /// Most particles and most contacts of a step of an OMP bed in Wasm, by
 /// contact method, for less than 96 MiB of memory: most of it holds the
 /// contact rows (NSC) or the contact history of the bodies (SMC).
-const SMC_LIMITS: [usize; 2] = [8000, 26_000];
-const NSC_LIMITS: [usize; 2] = [3840, 10_000];
+pub(super) const SMC_LIMITS: [usize; 2] = [8000, 26_000];
+pub(super) const NSC_LIMITS: [usize; 2] = [3840, 10_000];
 
 pub(super) fn contact_method(nsc: bool) -> ContactMethod {
     if nsc {
@@ -51,7 +51,7 @@ fn spec_and_checkpoint(b: &[u8]) -> Option<(&str, Option<&str>)> {
 }
 
 /// `text` into INPUT; its length plus one, or 0 for None.
-fn put_text(text: Option<String>) -> usize {
+pub(super) fn put_text(text: Option<String>) -> usize {
     text.map_or(0, |t| {
         let n = t.len();
         INPUT.with(|p| p.replace(t.into_bytes()));

@@ -20,7 +20,9 @@
 //! * A clamp range whose minimum is above its maximum and a non-finite input are
 //!   rejected with the state unchanged.
 
+mod model;
 mod output;
+pub use model::{RigActuator, SuspensionRigModel};
 pub(crate) use output::PlotClock;
 pub use output::{RigCylinder, RigPlot, RigPlotSample, RigVisualization};
 

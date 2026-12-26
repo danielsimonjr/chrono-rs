@@ -69,12 +69,13 @@ fn relative(got: &[Vec<f64>], want: &[Vec<f64>]) -> Vec<f64> {
         .collect()
 }
 
-// The C++ soil rays meet the tire mesh through cbtChTriangleShape::rayTest: each
-// face moved by the 2 mm proxy radius, a 2 mm cylinder around each edge and a
-// sphere at each vertex (ChSystemSMC sets no collision envelope), as
-// scm::Mesh::rounded does. Of the 5512 ray hits of the run 97 are on an edge
-// cylinder. Bullet returns hit points in single precision.
-const TOL: f64 = 1e-4;
+// The rays go through the collision shapes with the ray test of Bullet, so
+// that the edges and vertices of the tire mesh are rounded as in the C++. The
+// C++ run stores the soil nodes in single precision (CH_USE_SCM_DOUBLE=OFF),
+// the grid in double: 6.4e-7
+// measured. The table of
+// vehicle_cosim_terrain_nodes.rs has double nodes and agrees within 3.2e-15.
+const NODE_TOL: f64 = 2e-6;
 
 #[test]
 fn scm_terrain_against_recorded_spindle_states() {
@@ -96,9 +97,8 @@ fn scm_terrain_against_recorded_spindle_states() {
     let e = traffic_error(&terrain.traffic, &trace.ranks[1]).unwrap();
     assert_eq!([e[0], e[1], e[3]], [0.; 3]);
     let rel = relative(&forces(&terrain.traffic), &forces(&trace.ranks[1]));
-    let worst = rel.iter().copied().fold(0., f64::max);
-    println!("SCM forces of recorded states: largest relative error {worst:e}");
-    assert!(worst <= TOL, "{worst:e}");
+    let worst = rel.iter().fold(0., |a: f64, &b| a.max(b));
+    assert!(worst <= NODE_TOL, "{worst:e}");
     // Contact starts at the same exchange.
     let first = |f: &[Vec<f64>]| f.iter().position(|v| v[2] > 0.);
     assert_eq!(
@@ -128,9 +128,10 @@ fn closed_nodes() -> Vec<RigReplayNode> {
 }
 
 // Closed loop only the single precision of the hit points is left. The forces
-// hold TOL of the largest force, 2315 N; on the 100 kg of the rig 0.24 N change
+// hold CLOSED_FORCE of the largest force, 2315 N; on the 100 kg of the rig 0.24 N change
 // the speed by 2.4e-6 m/s in one step, over 40 steps 1e-4 m/s. A coordinate of
 // 1 m in single precision holds 6e-8 m, a few of them 1e-6 m.
+const CLOSED_FORCE: f64 = 1e-4;
 const CLOSED: TraceTolerance = TraceTolerance {
     pose: 1e-6,
     velocity: 1e-4,
@@ -155,7 +156,7 @@ fn rig_tire_and_scm_terrain_without_a_recording() {
     let got = forces(nodes[1].traffic());
     let rel = relative(&got, &forces(&trace.ranks[1]));
     let worst = rel.iter().copied().fold(0., f64::max);
-    assert!(worst <= TOL, "{worst:e}");
+    assert!(worst <= CLOSED_FORCE, "{worst:e}");
     let done = run::threads(closed_nodes(), 300, 1e-3, Duration::from_secs(120)).unwrap();
     for (k, node) in done.iter().enumerate() {
         assert_eq!(node.traffic(), nodes[k].traffic(), "rank {k}");

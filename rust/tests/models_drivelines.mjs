@@ -91,6 +91,7 @@ for (const [n, row] of rows.entries()) {
     const line = system.addDrivelineJSON(chassis, axles, json);
     assert.equal(line.gears.length, wheels / 2);
     let inertia, ratio;
+    if (kind === 0 || kind === 5) assert.throws(() => system.centralBoxInertia(json), RangeError);
     if (kind === 0) {
         const [, , , , , , drive, box, r] = v;
         inertia = drive + r * r * (box + 2);
@@ -104,12 +105,14 @@ for (const [n, row] of rows.entries()) {
         inertia = drive + 2 * group + 4 * (input + r * r * (box + 2));
         ratio = r;
     } else {
-        const [, , , , , , drive, frontShaft, rearShaft, , frontBox, rearBox, rf, rr] = v;
+        const [, , , , , , drive, frontShaft, rearShaft, centralBox, frontBox, rearBox, rf, rr] = v;
         assert.equal(rf, rr, "the replay assumes equal front and rear ratios");
         // The hang-on clutch of the 6WD front axle is open: the driveshaft turns the two rear axles only.
         inertia = kind === 4 ? drive + 2 * (rearShaft + rr * rr * (rearBox + 2))
             : drive + frontShaft + rearShaft + rf * rf * (frontBox + 2) + rr * rr * (rearBox + 2);
         ratio = rf;
+        assert.equal(system.centralBoxInertia(json), centralBox);
+        count++;
     }
     system.train.setTorque(line.drive, torque);
     system.step(dt);

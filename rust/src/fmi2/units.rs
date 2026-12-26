@@ -92,6 +92,11 @@ impl<M: Model> Component<M> {
         &self.model
     }
 
+    /// The model, for settings that are no FMI variables.
+    pub fn model_mut(&mut self) -> &mut M {
+        &mut self.model
+    }
+
     pub fn state(&self) -> MachineState {
         self.state
     }

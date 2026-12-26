@@ -12,22 +12,26 @@
 
 mod bulldozing;
 mod checkpoint;
+mod deformable;
 mod elevation;
 mod mesh;
 mod patch;
 mod primitive;
+mod report;
 mod settings;
 mod terrain;
 mod visual;
 
 use crate::{
     math::{Coordsys, Frame, Vec3},
-    physics::{Body, ContactLoad},
+    physics::{Body, ContactLoad, System},
     soil::{Contact, Node, Soil, Stress},
 };
 pub use bulldozing::{Bulldozing, SoilMovement};
 pub use elevation::{HeightMap, Surface, TerrainQuery, WorldSurface};
 pub use mesh::Mesh;
+use report::Phase;
+pub use report::{Backend, GpuSettings, PhasedStep, StepTimers};
 pub use settings::{DEFAULT_FRICTION, DEFAULT_TEST_HEIGHT, MAX_NODE_LEVELS, RAY_LENGTH};
 use std::{collections::BTreeMap, ops::Range};
 pub use visual::{PlotType, VisualSettings, MAX_MESH_ELEMENTS};
@@ -133,7 +137,8 @@ pub struct Cell {
     pub history: Node,
     /// Last step's stresses, including the optional material shear blend.
     pub stress: Stress,
-    /// Body loading this node on the last successful step, if any.
+    /// Body loading this node on the last successful step, if any; none for
+    /// a node that a surface of [Grid::add_surface] loads.
     pub body: Option<usize>,
 }
 
@@ -162,7 +167,9 @@ struct Collider {
 
 #[derive(Clone, Copy, Debug)]
 struct Hit {
+    // Index of a deformable surface when `face` is set.
     body: usize,
+    face: Option<usize>,
     level: f64,
     patch: usize,
 }
@@ -184,6 +191,10 @@ struct State {
 pub type SoilLaw<'a> =
     dyn FnMut(&Soil, f64, &[(Node, Contact)]) -> Option<Vec<(Node, Stress)>> + 'a;
 
+// A soil law that also gets the number of ray hits of the step.
+type LawByHits<'a> =
+    dyn FnMut(usize, &Soil, f64, &[(Node, Contact)]) -> Option<Vec<(Node, Stress)>> + 'a;
+
 // The f64 law of [Grid::trial]: Node::step for each hit.
 fn cpu_law(soil: &Soil, dt: f64, hits: &[(Node, Contact)]) -> Option<Vec<(Node, Stress)>> {
     hits.iter()
@@ -194,11 +205,15 @@ fn cpu_law(soil: &Soil, dt: f64, hits: &[(Node, Contact)]) -> Option<Vec<(Node, 
         .collect()
 }
 
+type CastNodes = (Option<Vec<bool>>, usize);
+
 // A hit node of one step before the soil law, with the geometry that turns
 // its stresses into a body load.
 struct Pending {
     node: usize,
     body: usize,
+    // Corners and weights on a deformable surface.
+    corners: Option<[(usize, f64); 3]>,
     level: f64,
     cell: Cell,
     contact: Contact,
@@ -218,7 +233,22 @@ pub(crate) struct Trial {
     hit_nodes: Vec<usize>,
     erosion: Option<bulldozing::Erosion>,
     loads: Vec<ContactLoad>,
+    // Node forces of each deformable surface.
+    forces: Vec<Vec<Option<Vec3>>>,
     stats: Stats,
+    timers: StepTimers,
+}
+
+// The work of one step between two phases. The phases run in the order of
+// [Phase::EVALUATION] and [Grid::commit] ends the step.
+struct Evaluation {
+    dt: f64,
+    remaining: usize,
+    selected: Option<Vec<bool>>,
+    hits: Vec<Option<Hit>>,
+    patches: Vec<patch::Patch>,
+    front: bulldozing::Front,
+    trial: Trial,
 }
 
 /// A stationary local XY lattice of up to 262,144 soil nodes. The origin sets
@@ -240,6 +270,7 @@ pub struct Grid {
     // behavior, which always returns +Z even after a rut has formed.
     initial: Option<Vec<f64>>,
     colliders: BTreeMap<usize, Collider>,
+    surfaces: Vec<deformable::Deformable>,
     domains: Vec<ActiveDomain>,
     compiled_quirks: bool,
     vertices: usize,
@@ -253,6 +284,7 @@ pub struct Grid {
     // Sinkage reference levels that SetModifiedNodes set without bulldozing.
     references: BTreeMap<usize, f64>,
     visual: Option<Box<visual::Visual>>,
+    report: report::Report,
     state: State,
 }
 
@@ -306,6 +338,7 @@ impl Grid {
             erosion_nodes: 0,
             initial: None,
             colliders: BTreeMap::new(),
+            surfaces: Vec::new(),
             domains: Vec::new(),
             compiled_quirks: false,
             vertices: 0,
@@ -317,6 +350,7 @@ impl Grid {
             recorded: vec![false; n],
             references: BTreeMap::new(),
             visual: None,
+            report: Default::default(),
             state: State {
                 cells,
                 ..State::default()
@@ -489,7 +523,7 @@ impl Grid {
         // The body surface can change after the grid is installed. Include
         // implicit surfaces in the same aggregate limits as mesh overrides.
         let (mut vertices, mut triangles) = (self.vertices, self.triangles);
-        !self.colliders.is_empty()
+        !(self.colliders.is_empty() && self.surfaces.is_empty())
             && self
                 .domains
                 .iter()
@@ -668,13 +702,11 @@ impl Grid {
         Some(Some(selected))
     }
 
-    fn hits(&self, bodies: &[Body]) -> Option<(Vec<Option<Hit>>, usize)> {
+    // The nodes that a step casts, None for all of them, and their number.
+    fn cast_nodes(&self, bodies: &[Body], remaining: &mut usize) -> Option<CastNodes> {
         let n = self.state.cells.len();
-        let mut hits = vec![None; n];
-        let mut nearest = vec![f64::INFINITY; n];
-        let mut remaining = MAX_TESTS;
         let mut casts = 0;
-        let mut selected = self.domain_nodes(bodies, &mut remaining, &mut casts)?;
+        let mut selected = self.domain_nodes(bodies, remaining, &mut casts)?;
         if selected.is_none() && self.boundary.is_some() {
             selected = Some((0..n).map(|i| self.inside_boundary(i)).collect());
         }
@@ -683,15 +715,33 @@ impl Grid {
                 .as_ref()
                 .map_or(n, |s| s.iter().filter(|&&x| x).count());
         }
+        Some((selected, casts))
+    }
+
+    // With `rays`, the bodies are those of that system and the rays go
+    // through its collision shapes (`ChCollisionSystem::RayHit`).
+    fn hits(
+        &self,
+        bodies: &[Body],
+        rays: Option<&System>,
+        selected: Option<&[bool]>,
+        mut remaining: usize,
+    ) -> Option<Vec<Option<Hit>>> {
+        let n = self.state.cells.len();
+        let mut hits = vec![None; n];
+        let mut nearest = vec![f64::INFINITY; n];
+        if let Some(sys) = rays {
+            self.system_hits(sys, &mut hits, &mut nearest, selected)?;
+        }
         // Sorted IDs and strict comparisons give ties to the lowest body ID.
         for (&id, collider) in &self.colliders {
             let body = bodies.get(id)?;
             // SCMLoader casts its rays through the collision system, which does not hold a disabled body.
-            if !body.collide {
+            if !body.collide || rays.is_some() {
                 continue;
             }
             let mut consider = |index: usize, raw: f64, level: f64| {
-                if selected.as_ref().is_some_and(|s| !s[index]) {
+                if selected.is_some_and(|s| !s[index]) {
                     return;
                 }
                 // SCMLoader's half-metre ray ends at the test height (10 cm
@@ -702,6 +752,7 @@ impl Grid {
                     nearest[index] = raw;
                     hits[index] = Some(Hit {
                         body: id,
+                        face: None,
                         level,
                         patch: usize::MAX,
                     });
@@ -728,11 +779,12 @@ impl Grid {
                 primitive::rasterize(body, self, &mut remaining, |i, z| consider(i, z, z))?;
             }
         }
-        Some((hits, casts))
+        self.surface_hits(&mut hits, &mut nearest, selected, &mut remaining)?;
+        Some(hits)
     }
 
     pub(crate) fn trial(&self, bodies: &mut [Body], dt: f64) -> Option<Trial> {
-        self.trial_with(bodies, dt, &mut cpu_law)
+        self.trial_with(bodies, dt, &mut cpu_law, None)
     }
 
     /// One step of the soil under `bodies`, outside a
@@ -755,12 +807,56 @@ impl Grid {
         law: &mut SoilLaw<'_>,
     ) -> Option<Stats> {
         let mut next: Vec<Body> = bodies.iter().map(Body::snapshot).collect();
-        let trial = self.trial_with(&mut next, dt, law)?;
+        let trial = self.trial_with(&mut next, dt, law, None)?;
+        Some(self.accept(trial, bodies, next))
+    }
+
+    /// [Self::step_with] with the contact-force back-end of
+    /// [Self::set_contact_force_backend]: `gpu_law` gives the stresses of a
+    /// step that qualifies for a GPU, and the CPU those of every other step
+    /// and of a step whose `gpu_law` returns None, as in SCMLoader.
+    /// [Self::contact_force_gpu_steps] counts the steps of `gpu_law`.
+    pub fn step_on(
+        &mut self,
+        bodies: &mut [Body],
+        dt: f64,
+        gpu_law: &mut SoilLaw<'_>,
+    ) -> Option<Stats> {
+        let mut on_gpu = false;
+        // SCMLoader counts the ray hits, also those above the surface.
+        let mut law = |rays: usize, soil: &Soil, dt: f64, hits: &[(Node, Contact)]| {
+            if self.soil_map.is_none() && self.report.qualifies(rays) {
+                if let Some(result) = gpu_law(soil, dt, hits) {
+                    on_gpu = true;
+                    return Some(result);
+                }
+            }
+            cpu_law(soil, dt, hits)
+        };
+        let mut next: Vec<Body> = bodies.iter().map(Body::snapshot).collect();
+        let trial = self.trial_by_hits(&mut next, dt, &mut law, None)?;
+        self.report.gpu_steps += usize::from(on_gpu);
+        Some(self.accept(trial, bodies, next))
+    }
+
+    fn accept(&mut self, trial: Trial, bodies: &mut [Body], next: Vec<Body>) -> Stats {
         let stats = trial.stats;
         self.commit(trial);
         for (body, moved) in bodies.iter_mut().zip(next) {
             *body = moved;
         }
+        stats
+    }
+
+    // One step under the bodies of a system that the grid does not move: a
+    // grid in co-simulation mode that the system does not hold. The rays go
+    // through the collision shapes of the system.
+    pub(crate) fn observe(&mut self, sys: &System, dt: f64) -> Option<Stats> {
+        debug_assert!(self.cosimulation);
+        let mut copies: Vec<Body> = sys.bodies().iter().map(Body::snapshot).collect();
+        let trial = self.trial_with(&mut copies, dt, &mut cpu_law, Some(sys))?;
+        let stats = trial.stats;
+        self.commit(trial);
         Some(stats)
     }
 
@@ -771,26 +867,121 @@ impl Grid {
         self.load(id)
     }
 
-    fn trial_with(&self, bodies: &mut [Body], dt: f64, law: &mut SoilLaw<'_>) -> Option<Trial> {
-        if !self.valid_for(bodies) {
-            return None;
+    fn trial_with(
+        &self,
+        bodies: &mut [Body],
+        dt: f64,
+        law: &mut SoilLaw<'_>,
+        rays: Option<&System>,
+    ) -> Option<Trial> {
+        let mut law = |_, soil: &Soil, dt: f64, hits: &[(Node, Contact)]| law(soil, dt, hits);
+        self.trial_by_hits(bodies, dt, &mut law, rays)
+    }
+
+    fn trial_by_hits(
+        &self,
+        bodies: &mut [Body],
+        dt: f64,
+        law: &mut LawByHits<'_>,
+        rays: Option<&System>,
+    ) -> Option<Trial> {
+        let mut work = self.begin(bodies, dt)?;
+        for phase in Phase::EVALUATION {
+            let start = self.report.now();
+            self.run(phase, &mut work, bodies, law, rays)?;
+            work.trial.timers.add(phase, self.report.since(start));
         }
-        let (mut hits, ray_casts) = self.hits(bodies)?;
-        let patches = patch::cluster(&mut hits, self.columns, self.spacing)?;
-        let hit_nodes = (0..hits.len()).filter(|&i| hits[i].is_some()).collect();
-        let mut stats = Stats {
-            patches: patches.len(),
-            ray_casts,
-            ..Stats::default()
-        };
+        Some(work.trial)
+    }
+
+    fn begin(&self, bodies: &[Body], dt: f64) -> Option<Evaluation> {
+        self.valid_for(bodies).then(|| Evaluation {
+            dt,
+            remaining: MAX_TESTS,
+            selected: None,
+            hits: Vec::new(),
+            patches: Vec::new(),
+            front: Default::default(),
+            trial: Trial::default(),
+        })
+    }
+
+    // One phase of a step. The bodies of a rejected step may hold loads.
+    fn run(
+        &self,
+        phase: Phase,
+        work: &mut Evaluation,
+        bodies: &mut [Body],
+        law: &mut LawByHits<'_>,
+        rays: Option<&System>,
+    ) -> Option<()> {
+        match phase {
+            Phase::ActiveDomains => {
+                let nodes = self.cast_nodes(bodies, &mut work.remaining)?;
+                (work.selected, work.trial.stats.ray_casts) = nodes;
+            }
+            Phase::RayTesting => {
+                let selected = work.selected.as_deref();
+                work.hits = self.hits(bodies, rays, selected, work.remaining)?;
+            }
+            Phase::RayHits => {
+                let hits = work.hits.iter().enumerate();
+                work.trial.hit_nodes = hits.filter_map(|(i, h)| h.is_some().then_some(i)).collect();
+                work.trial.stats.hits = work.trial.hit_nodes.len();
+            }
+            Phase::ContactPatches => {
+                work.patches = patch::cluster(&mut work.hits, self.columns, self.spacing)?;
+                work.trial.stats.patches = work.patches.len();
+            }
+            Phase::ContactForces => {
+                let rays = work.trial.stats.hits;
+                let mut law = |soil: &Soil, dt: f64, hits: &[_]| law(rays, soil, dt, hits);
+                self.contact_forces(work, bodies, &mut law)?;
+            }
+            Phase::RaiseBoundary => {
+                // Even with no load, lifting a collider can release stored material.
+                let updates = &work.trial.updates;
+                let still = !updates.iter().any(|(_, cell)| cell.stress.pressure > 0.)
+                    && !self.movement.iter().any(|m| m.remainder > 0.);
+                if let Some(settings) = self.bulldozing.filter(|_| !still) {
+                    let n = work.patches.len();
+                    work.front = settings.raise_boundary(self, &work.hits, updates, n, work.dt)?;
+                }
+            }
+            Phase::ErosionDomain => {
+                if let Some(settings) = self.bulldozing {
+                    settings.erosion_domain(self, &mut work.front);
+                }
+            }
+            Phase::Erosion => {
+                if let Some(settings) = self.bulldozing {
+                    let front = std::mem::take(&mut work.front);
+                    work.trial.erosion = settings.apply_erosion(self, front)?;
+                }
+            }
+            // The phase of [Grid::commit].
+            Phase::Visualization => {}
+        }
+        Some(())
+    }
+
+    fn contact_forces(
+        &self,
+        work: &mut Evaluation,
+        bodies: &mut [Body],
+        law: &mut SoilLaw<'_>,
+    ) -> Option<()> {
+        let (hits, patches, dt) = (&work.hits, &work.patches, work.dt);
         let mut loads = vec![ContactLoad::default(); bodies.len()];
+        let mut forces: Vec<Vec<Option<Vec3>>> = (self.surfaces.iter())
+            .map(|s| vec![None; s.velocities.len()])
+            .collect();
         let mut updates = Vec::new();
         let mut plot = Vec::new();
         let mut pending = Vec::new();
         let placement = self.placement();
         for (i, hit) in hits.iter().enumerate() {
             let Some(hit) = hit else { continue };
-            stats.hits += 1;
             let cell = self.state.cells[i];
             // Project the vertical hit offset onto the undeformed surface
             // normal. The evolving surface determines the next ray origin.
@@ -803,24 +994,34 @@ impl Grid {
                 continue;
             }
             // Chrono takes the velocity and moment arm at the OLD level.
-            let body = &bodies[hit.body];
             let point = Vec3 {
                 z: cell.level,
                 ..self.point(i)
             };
-            // Subtract in local coordinates before rotating to avoid adding
-            // the world translation to a short lever arm. Rigid velocities,
-            // normals used for slip, forces and moments are world vectors.
-            let (arm, normal) = if self.reference == Frame::IDENTITY {
-                (point - body.position, normal)
+            let flat = self.reference == Frame::IDENTITY;
+            let world_normal = if flat {
+                normal
             } else {
-                let local = placement.inverse_transform_point(body.position);
-                (
-                    placement.rotation.rotate(point - local),
-                    placement.rotation.rotate(normal).normalized(),
-                )
+                placement.rotation.rotate(normal).normalized()
             };
-            let v = body.velocity + body.angular_velocity.cross(arm);
+            let (arm, v, corners) = if let Some(face) = hit.face {
+                let surface = &self.surfaces[hit.body];
+                let weights = surface.weights(face, placement.transform_point(point))?;
+                (Vec3::ZERO, surface.speed(weights), Some(weights))
+            } else {
+                let body = &bodies[hit.body];
+                // Subtract in local coordinates before rotating to avoid adding
+                // the world translation to a short lever arm. Rigid velocities,
+                // normals used for slip, forces and moments are world vectors.
+                let arm = if flat {
+                    point - body.position
+                } else {
+                    let local = placement.inverse_transform_point(body.position);
+                    placement.rotation.rotate(point - local)
+                };
+                (arm, body.velocity + body.angular_velocity.cross(arm), None)
+            };
+            let normal = world_normal;
             let (normal_speed, slip, tangent) =
                 elevation::velocities(normal, v, self.compiled_quirks);
             let patch = patches[hit.patch];
@@ -834,6 +1035,7 @@ impl Grid {
             pending.push(Pending {
                 node: i,
                 body: hit.body,
+                corners,
                 level: hit.level,
                 cell,
                 contact,
@@ -849,6 +1051,7 @@ impl Grid {
             let Pending {
                 node: i,
                 body,
+                corners,
                 level,
                 mut cell,
                 normal,
@@ -858,7 +1061,11 @@ impl Grid {
             } = p;
             plot.push((contact.sinkage, stress.shear));
             cell.history = history;
-            if let Some(m) = self.colliders[&body].material {
+            let material = match corners {
+                Some(_) => self.surfaces[body].material,
+                None => self.colliders[&body].material,
+            };
+            if let Some(m) = material {
                 stress.shear = m.blend(stress, cell.history.shear_displacement);
                 if !stress.shear.is_finite() {
                     return None;
@@ -866,8 +1073,18 @@ impl Grid {
             }
             let force =
                 (normal * stress.pressure + tangent * stress.shear) * (self.spacing * self.spacing);
-            loads[body].add(force, arm);
-            cell.body = Some(body);
+            if let Some(corners) = corners {
+                for (k, weight) in corners {
+                    let share = force * weight;
+                    if !share.is_finite() {
+                        return None;
+                    }
+                    *forces[body][k].get_or_insert(Vec3::ZERO) += share;
+                }
+            } else {
+                loads[body].add(force, arm);
+            }
+            cell.body = corners.is_none().then_some(body);
             cell.level = level;
             cell.stress = stress;
             updates.push((i, cell));
@@ -882,26 +1099,10 @@ impl Grid {
                 bodies[id].apply_torque(load.torque);
             }
         }
-        stats.active = updates.len();
-        // Even with no load, lifting a collider can release stored material.
-        let erosion = match self.bulldozing {
-            Some(_)
-                if !updates.iter().any(|(_, cell)| cell.stress.pressure > 0.)
-                    && !self.movement.iter().any(|m| m.remainder > 0.) =>
-            {
-                None
-            }
-            Some(settings) => Some(settings.erode(self, &hits, &updates, stats.patches, dt)?),
-            None => None,
-        };
-        Some(Trial {
-            updates,
-            plot,
-            hit_nodes,
-            erosion,
-            loads,
-            stats,
-        })
+        let trial = &mut work.trial;
+        trial.stats.active = updates.len();
+        (trial.updates, trial.plot, trial.loads, trial.forces) = (updates, plot, loads, forces);
+        Some(())
     }
 
     // The soil law of the pending hits, called once for each soil in the
@@ -946,6 +1147,7 @@ impl Grid {
     }
 
     pub(crate) fn commit(&mut self, trial: Trial) {
+        let start = self.report.now();
         for i in self.state.active.drain(..) {
             let cell = &mut self.state.cells[i];
             cell.stress = Stress::default();
@@ -986,7 +1188,12 @@ impl Grid {
         }
         self.state.modified = modified;
         self.state.loads = trial.loads;
+        let mut forces = trial.forces.into_iter();
+        for s in &mut self.surfaces {
+            s.forces = forces.next().unwrap_or(vec![None; s.velocities.len()]);
+        }
         self.state.stats = trial.stats;
+        self.report.accept(trial.timers, start);
     }
 }
 

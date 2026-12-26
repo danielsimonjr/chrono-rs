@@ -149,6 +149,14 @@ pub(super) struct Erosion {
     pub(super) front: Vec<usize>,
 }
 
+// The columns and the erosion domain of a step that moves soil, both empty
+// for one that does not.
+#[derive(Default)]
+pub(super) struct Front {
+    columns: Vec<Column>,
+    nodes: Vec<usize>,
+}
+
 impl Erosion {
     pub(super) fn commit(self, grid: &mut Grid) -> usize {
         for (i, col) in self.columns.into_iter().enumerate() {
@@ -172,15 +180,15 @@ impl Bulldozing {
         self.erosion_angle_deg.to_radians().tan()
     }
 
-    pub(super) fn erode(
+    // Raise the boundary of each patch by the soil that the step displaced.
+    pub(super) fn raise_boundary(
         &self,
         grid: &Grid,
         hits: &[Option<Hit>],
         updates: &[(usize, Cell)],
         patches: usize,
         dt: f64,
-    ) -> Option<Erosion> {
-        let n = hits.len();
+    ) -> Option<Front> {
         let compiled = grid.compiled_quirks();
         let mut cols: Vec<_> = grid
             .state
@@ -209,7 +217,17 @@ impl Bulldozing {
             }
         }
 
-        let mut front = self.raise(&mut cols, grid.columns, hits, updates, patches, dt)?;
+        let nodes = self.raise(&mut cols, grid.columns, hits, updates, patches, dt)?;
+        Some(Front {
+            columns: cols,
+            nodes,
+        })
+    }
+
+    // Spread the raised nodes to the domain of the smoothing.
+    pub(super) fn erosion_domain(&self, grid: &Grid, work: &mut Front) {
+        let (cols, front) = (&mut work.columns, &mut work.nodes);
+        let n = cols.len();
         // Each node enters the queue once, even when several patches meet.
         let mut start = 0;
         for _ in 0..self.propagations {
@@ -227,7 +245,21 @@ impl Bulldozing {
             }
             start = end;
         }
+    }
+
+    // Smooth the domain. None for soil that leaves the finite range, and no
+    // erosion for a step that moves no soil.
+    pub(super) fn apply_erosion(&self, grid: &Grid, work: Front) -> Option<Option<Erosion>> {
+        let Front {
+            columns: mut cols,
+            nodes: mut front,
+        } = work;
+        if cols.is_empty() {
+            return Some(None);
+        }
+        let n = cols.len();
         let limit = grid.spacing * self.slope();
+        let compiled = grid.compiled_quirks();
         // Chrono uses in-place smoothing over an unordered set. Ascending
         // node order makes the same sweep reproducible in Rust and Wasm.
         front.sort_unstable();
@@ -270,11 +302,11 @@ impl Bulldozing {
                 }
             }
         }
-        Some(Erosion {
+        Some(Some(Erosion {
             columns: cols,
             count: front.len(),
             front,
-        })
+        }))
     }
 
     fn raise(

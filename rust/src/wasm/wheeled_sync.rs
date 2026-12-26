@@ -5,7 +5,7 @@
 use super::{
     chassis::read_parts,
     coupled::COUPLINGS,
-    geometry::{DATA, INPUT},
+    geometry::{index, Input, DATA, INPUT},
     shafts::TRAIN,
     WORLD,
 };
@@ -16,7 +16,10 @@ use crate::{
     shaft::{checkpoint::Train, SetpointState},
     vehicle_core::DriverCommands,
     wheel::Side,
-    wheeled::{ChassisLoad, LoggedPart, ModelVehicleSpec, VehicleSpec, WheeledVehicle, NO_PART},
+    wheeled::{
+        ChassisLoad, LoggedPart, ModelVehicleSpec, SuspensionRigInputs, SuspensionRigKind,
+        SuspensionRigModel, VehicleSpec, WheeledVehicle, NO_PART,
+    },
 };
 use std::cell::{Cell, RefCell};
 
@@ -25,6 +28,8 @@ use std::cell::{Cell, RefCell};
 /// installation, which a vehicle checkpoint names.
 struct Installed {
     car: WheeledVehicle,
+    /// The rig of [wheeled_sync_rig_add]. A restore ends it.
+    rig: Option<SuspensionRigModel>,
     source: Option<u64>,
     id: u64,
 }
@@ -125,6 +130,7 @@ pub(super) fn load_coupled(bytes: &[u8]) -> i32 {
             let count = world.bodies().len();
             commit(c, world, train);
             installed.car = car;
+            installed.rig = None;
             installed.source = Some(super::world_source());
             Some(count)
         })
@@ -329,6 +335,7 @@ pub(super) fn install(
         INSTALLS.set(id);
         VEHICLE.set(Some(Installed {
             car,
+            rig: None,
             source: Some(source),
             id,
         }));
@@ -376,6 +383,141 @@ pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
         })
     })
     .unwrap_or(false)
+}
+
+/// Build a [SuspensionRigModel] on the vehicle: `kind` 0 platform or 1 pushrod, the displacement limit and the ride height
+/// in m (none unless positive) and `compiled_quirks` 0 or 1. DATA holds the tested axles. DATA receives the body count, the
+/// delay in s, then per axle the displacement offset, the left and right motor joint and the left and right body that
+/// the motors move. Returns the number of values, or 0 with everything unchanged, also without a vehicle or with a rig on
+/// it already.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_rig_add(
+    kind: u32,
+    limit: f64,
+    ride_height: f64,
+    compiled_quirks: u32,
+) -> usize {
+    let kind = match kind {
+        0 => SuspensionRigKind::Platform,
+        1 => SuspensionRigKind::Pushrod,
+        _ => return 0,
+    };
+    if compiled_quirks > 1 {
+        return 0;
+    }
+    let input = Input::take();
+    if input.len() > 2 {
+        return 0;
+    }
+    let Some(axles) = input.iter().map(|&v| index(v)).collect::<Option<Vec<_>>>() else {
+        return 0;
+    };
+    let built = with_installed(|installed| {
+        if installed.rig.is_some() {
+            return None;
+        }
+        let quirks = compiled_quirks == 1;
+        let (rig, bodies) = WORLD.with_borrow_mut(|world| {
+            TRAIN.with_borrow_mut(|train| {
+                let systems = (&mut *world, train);
+                let car = &mut installed.car;
+                let rig = SuspensionRigModel::install(
+                    kind,
+                    car,
+                    systems,
+                    &axles,
+                    limit,
+                    ride_height,
+                    quirks,
+                )?;
+                Some((rig, world.bodies().len()))
+            })
+        })?;
+        let mut out = vec![bodies as f64, rig.stage().delay()];
+        for (i, offset) in rig.stage().offsets().iter().enumerate() {
+            let pair = rig.actuators(i)?;
+            out.push(*offset);
+            out.extend(pair.map(|a| a.motor as f64));
+            out.extend(pair.map(|a| a.body as f64));
+        }
+        installed.rig = Some(rig);
+        Some(out)
+    });
+    built
+        .flatten()
+        .map_or(0, |out| input.publish_within(out, usize::MAX))
+}
+
+/// `ChSuspensionTestRig::Advance` by `step` seconds. DATA holds the driver inputs before its synchronization at the present
+/// time: the steering, then per tested axle the left and right displacement input and their rates in 1/s. DATA receives
+/// the steering passed to the vehicle and per axle the left and right setpoints in m and their rates in m/s. Returns the
+/// number of values, or 0 with everything unchanged when the step fails or there is no rig.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_rig_advance(step: f64) -> usize {
+    let input = Input::take();
+    let [steering, rest @ ..] = &input[..] else {
+        return 0;
+    };
+    let (axles, []) = rest.as_chunks::<4>() else {
+        return 0;
+    };
+    let column = |k: usize| axles.iter().map(|a| a[k]).collect::<Vec<_>>();
+    let inputs = SuspensionRigInputs {
+        steering: *steering,
+        left: column(0),
+        right: column(1),
+        left_speed: column(2),
+        right_speed: column(3),
+        time: 0.,
+        ended: false,
+    };
+    let done = with_installed(|installed| {
+        let rig = installed.rig.as_mut()?;
+        WORLD.with_borrow_mut(|world| {
+            TRAIN.with_borrow_mut(|train| {
+                COUPLINGS.with_borrow_mut(|couplings| {
+                    let systems = (world, train, couplings);
+                    rig.advance(&mut installed.car, systems, &inputs, step).ok()
+                })
+            })
+        })
+    });
+    let Some(done) = done.flatten() else {
+        return 0;
+    };
+    let mut out = vec![done.steering];
+    for (value, rate) in done.setpoint.iter().zip(&done.setpoint_speed) {
+        out.extend(value.iter().chain(rate));
+    }
+    input.publish_within(out, usize::MAX)
+}
+
+/// The rig after its last step: DATA receives per tested axle `GetRideHeight` in m, the left and right `GetActuatorForce`
+/// in N (zero before the first step) and the left and right `GetWheelTravel` in m. Returns the number of values, or 0
+/// with DATA unchanged without a rig.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_rig_state() -> usize {
+    let state = with_installed(|installed| {
+        let rig = installed.rig.as_ref()?;
+        WORLD.with_borrow(|world| {
+            let mut out = Vec::with_capacity(5 * rig.axles().len());
+            let sides = [Side::Left, Side::Right];
+            for axle in 0..rig.axles().len() {
+                out.push(rig.ride_height(world, axle)?);
+                out.extend(sides.map(|s| rig.actuator_force(world, axle, s).unwrap_or(0.)));
+                for side in sides {
+                    out.push(rig.wheel_travel(&installed.car, world, axle, side)?);
+                }
+            }
+            Some(out)
+        })
+    });
+    let Some(out) = state.flatten() else {
+        return 0;
+    };
+    let count = out.len();
+    DATA.set(out);
+    count
 }
 
 /// `ChAutomaticTransmission::SetDriveMode`: 0 forward, 1 neutral, 2

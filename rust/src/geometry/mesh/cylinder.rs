@@ -307,6 +307,7 @@ impl CollisionMesh {
             mesh_envelope,
             primitive_envelope,
             mesh_first,
+            ..
         } = options;
         let mesh_radius = sweep + mesh_envelope;
         let cylinder_radius = rounding + primitive_envelope;

@@ -11,7 +11,7 @@
 | Color camera denoiser (edge-avoiding à-trous, not the OptiX network) | `shaders/denoise.wgsl` | `chrono_gpu::denoise::denoise` | none (native only); `colorCamera({ denoise })` filters on the CPU in Wasm | `chrono_rs::camera::Denoiser` |
 | SPH fluid rates and shifting | `shaders/sph.wgsl` | `chrono_gpu::sph::Sph` | `rust/web/sph-gpu.mjs` | `chrono_rs::sph::cfd`, `chrono_rs::sph::shifting` |
 | SPH boundary extrapolation (Adami, Holmes) and kernel support | `shaders/sph.wgsl` | `chrono_gpu::sph::SphBoundary` | `rust/web/sph-gpu.mjs` (`gpuSphBoundary`) | `chrono_rs::sph::boundary` |
-| SCM soil contact at hit nodes | `shaders/scm.wgsl` | `chrono_gpu::scm::contact`, `chrono_gpu::scm::step` | `rust/web/scm-gpu.mjs` | `chrono_rs::soil::Node::step` |
+| SCM soil contact at hit nodes | `shaders/scm.wgsl` | `chrono_gpu::scm::contact`, `chrono_gpu::scm::step`, `chrono_gpu::scm::step_on` | `rust/web/scm-gpu.mjs` | `chrono_rs::soil::Node::step` |
 
 ```rust,no_run
 use chrono_gpu::{dem::Dem, Gpu, Options};

@@ -25,6 +25,25 @@ impl Bounds {
         }
     }
 
+    // cbtTransformAabb of a box that is not centered.
+    fn transformed(&self, frame: &Transform) -> Self {
+        let center = Transform {
+            origin: frame.apply((self.max + self.min) * 0.5),
+            ..*frame
+        };
+        Self::primitive(&center, (self.max - self.min) * 0.5)
+    }
+
+    // TestAabbAgainstAabb2, touching boxes included.
+    fn overlaps(&self, other: &Self) -> bool {
+        self.min.0 <= other.max.0
+            && self.max.0 >= other.min.0
+            && self.min.1 <= other.max.1
+            && self.max.1 >= other.min.1
+            && self.min.2 <= other.max.2
+            && self.max.2 >= other.min.2
+    }
+
     fn aabb(&self) -> Aabb {
         Aabb {
             min: self.min.widened(),
@@ -150,6 +169,22 @@ impl Primitive {
         margins: [f64; 2],
         manifold: &mut ContactManifold,
     ) -> Option<Vec<Contact>> {
+        self.scalar_direct_in(other, frames, [None; 2], envelopes, margins, manifold)
+    }
+
+    // The same for collision objects in the poses `frames`, each with its
+    // shape in the pose `children` if it is the child of a compound. The
+    // manifold keeps its points in the axes of the objects
+    // (cbtManifoldResult::addContactPoint).
+    pub(crate) fn scalar_direct_in(
+        self,
+        other: Self,
+        frames: [Frame; 2],
+        children: [Option<Frame>; 2],
+        envelopes: [f64; 2],
+        margins: [f64; 2],
+        manifold: &mut ContactManifold,
+    ) -> Option<Vec<Contact>> {
         if envelopes
             .into_iter()
             .chain(margins)
@@ -169,26 +204,63 @@ impl Primitive {
             return None;
         }
         let [a, b] = frames;
-        let transforms = [Transform::new(a)?, Transform::new(b)?];
+        let pose = |i: usize| -> Option<Transform> {
+            let object = Transform::new(frames[i])?;
+            match children[i] {
+                Some(child) => object.compound_child(child),
+                None => Some(object),
+            }
+        };
+        let transforms = [pose(0)?, pose(1)?];
         if transforms.iter().any(|t| !t.origin.widened().is_finite()) {
             return None;
         }
         let mut next = manifold.clone();
+        let mut detect = true;
+        if children.iter().any(Option::is_some) {
+            // cbtCompoundCollisionAlgorithm and cbtCompoundCompoundCollisionAlgorithm drop a child whose
+            // world bounds are apart. Children apart in the axes of the compound only skip the detection.
+            let world = [0, 1].map(|i| cores[i].bounds(&transforms[i], full[i]));
+            let [Some(left), Some(right)] = &world else {
+                return None;
+            };
+            if !left.overlaps(right) {
+                manifold.clear();
+                return Some(Vec::new());
+            }
+            let objects = [Transform::new(a)?, Transform::new(b)?];
+            let leaf = |i: usize| {
+                let child = Transform::new(Frame::IDENTITY)?.compound_child(children[i]?)?;
+                cores[i].bounds(&child, full[i])
+            };
+            let (first, second) = if children[0].is_some() {
+                (0, 1)
+            } else {
+                (1, 0)
+            };
+            let relative = objects[first].inverse_product(&objects[second]);
+            let other = match leaf(second) {
+                Some(leaf) => leaf.transformed(&relative),
+                None => cores[second].bounds(&relative, full[second])?,
+            };
+            detect = leaf(first)?.overlaps(&other);
+        }
         // Insert against stored depths before refreshing the old slots.
         let candidates = match cores {
+            _ if !detect => Vec::new(),
             [Core::Box(ha), Core::Box(hb)] => {
-                crate::geometry::box_detector::detect(frames, [ha, hb], full)?
+                crate::geometry::box_detector::detect(transforms, [ha, hb], full)?
             }
             // The dedicated sphere-box algorithm and Chrono's
             // sphere-cylinder override are disabled in the vendored build.
             [Core::Cylinder { .. }, _]
             | [_, Core::Cylinder { .. }]
             | [Core::Box(_), Core::Sphere]
-            | [Core::Sphere, Core::Box(_)] => {
-                crate::geometry::separated::detect_pair(cores, frames, full, true, threshold, true)
-                    .into_iter()
-                    .collect()
-            }
+            | [Core::Sphere, Core::Box(_)] => crate::geometry::separated::detect_pair(
+                cores, transforms, full, true, threshold, true,
+            )
+            .into_iter()
+            .collect(),
             [Core::Sphere, Core::Sphere] => {
                 // CLEAR_MANIFOLD is enabled for Bullet sphere pairs.
                 next.clear();
@@ -204,7 +276,7 @@ impl Primitive {
             }
             // Chrono registers both insertion orders with capsule first.
             [Core::Capsule { half_height }, Core::Box(half)] => {
-                super::capsule_box::detect(frames, half_height, half, full)?
+                super::capsule_box::detect(transforms, half_height, half, full)?
             }
             _ => return None,
         };
@@ -333,12 +405,19 @@ impl CollisionMesh {
             }
             return Some(Vec::new());
         }
-        // Bullet dispatches compounds with their triangle children first.
-        let mesh_first = (!shell && self.faces().len() > 1) || options.mesh_first?;
+        // Bullet dispatches compounds with their children first, and two of
+        // them in the order of their proxies.
+        let many = !shell && self.faces().len() > 1;
+        let mesh_first = match (many, options.primitive_child) {
+            (true, None) => true,
+            (false, Some(_)) => false,
+            _ => options.mesh_first?,
+        };
+        let object = primitive_frame;
         let (a, b) = if mesh_first {
-            (mesh_frame, primitive_frame)
+            (mesh_frame, object)
         } else {
-            (primitive_frame, mesh_frame)
+            (object, mesh_frame)
         };
         let em = options.mesh_envelope as f32;
         let ep = options.primitive_envelope as f32;
@@ -350,7 +429,10 @@ impl CollisionMesh {
         let report_margin = f64::from(sweep) + shape.report_margin(rounding);
         let limit = mesh_margin + primitive_margin + threshold;
         let mesh = Transform::new(mesh_frame)?;
-        let primitive = Transform::new(primitive_frame)?;
+        let mut primitive = Transform::new(primitive_frame)?;
+        if let Some(child) = options.primitive_child {
+            primitive = primitive.compound_child(child)?;
+        }
         if ![em, ep, sweep, rounding]
             .into_iter()
             .all(|x| x >= 0. && x.is_finite())
@@ -438,7 +520,7 @@ impl CollisionMesh {
                 let tri = Core::Triangle(triangle(self.faces()[id]));
                 if let Some(hit) = crate::geometry::separated::detect_pair(
                     [tri, core],
-                    [mesh_frame, primitive_frame],
+                    [mesh, primitive],
                     [mesh_margin, primitive_margin],
                     mesh_first,
                     threshold,
@@ -805,6 +887,7 @@ mod tests {
                         mesh_envelope: 1. / 256.,
                         primitive_envelope: 3. / 256.,
                         rounding: 0.25,
+                        primitive_child: None,
                     },
                     &mut 100,
                     None,

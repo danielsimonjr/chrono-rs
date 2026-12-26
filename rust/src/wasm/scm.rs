@@ -5,10 +5,11 @@ use super::{
 };
 use crate::{
     color::{Color, Colormap},
+    geometry::CollisionMesh,
     math::{Frame, Quat, Vec3},
     scm::{
-        ActiveDomain, Bulldozing, Grid, HeightMap, Material, Mesh, PlotType, SoilMap, Surface,
-        VisualSettings, MAX_NODE_LEVELS,
+        ActiveDomain, Backend, Bulldozing, GpuSettings, Grid, HeightMap, Material, Mesh,
+        PhasedStep, PlotType, SoilMap, StepTimers, Surface, VisualSettings, MAX_NODE_LEVELS,
     },
     soil::Soil,
     synchrono::messages::NodeLevel,
@@ -521,6 +522,203 @@ pub extern "C" fn scm_settings() -> usize {
             out.len()
         })
     })
+}
+
+/// SCMTerrain::SetRayCastBackend and SetContactForceBackend: 0 AUTO, 1 CPU,
+/// 2 GPU. The module casts and loads every step on the CPU.
+#[no_mangle]
+pub extern "C" fn scm_set_backend(ray_cast: u32, contact_force: u32) -> bool {
+    let [Some(ray), Some(force)] = [ray_cast, contact_force].map(Backend::from_index) else {
+        return false;
+    };
+    edit(|grid| {
+        grid.set_ray_cast_backend(ray);
+        grid.set_contact_force_backend(force);
+        true
+    })
+}
+
+/// SCMTerrain::SetGpuSettings.
+#[no_mangle]
+pub extern "C" fn scm_set_gpu_settings(
+    min_hits: usize,
+    reserve_hits: usize,
+    asynchronous: bool,
+    profile: bool,
+    raycast_fp64: bool,
+) -> bool {
+    edit(|grid| {
+        grid.set_gpu_settings(GpuSettings {
+            min_hits,
+            reserve_hits,
+            asynchronous,
+            profile,
+            raycast_fp64,
+        });
+        true
+    })
+}
+
+// Fill the value buffer from the installed grid.
+fn put<const N: usize>(values: impl FnOnce(&Grid) -> [f64; N]) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(grid) = world.scm() else { return 0 };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(values(grid));
+            N
+        })
+    })
+}
+
+/// The two back-ends, the five GPU settings,
+/// SCMTerrain::GetNumContactForceGpuSteps and GetNumRaycastGpuSteps (9 values).
+#[no_mangle]
+pub extern "C" fn scm_backend() -> usize {
+    put(|grid| {
+        let g = grid.gpu_settings();
+        let flag = |on: bool| f64::from(u8::from(on));
+        [
+            f64::from(grid.ray_cast_backend() as u32),
+            f64::from(grid.contact_force_backend() as u32),
+            g.min_hits as f64,
+            g.reserve_hits as f64,
+            flag(g.asynchronous),
+            flag(g.profile),
+            flag(g.raycast_fp64),
+            grid.contact_force_gpu_steps() as f64,
+            grid.ray_cast_gpu_steps() as f64,
+        ]
+    })
+}
+
+thread_local! {
+    static PHASED: std::cell::RefCell<Option<PhasedStep>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Prepare the soil work of a step of `dt` seconds on copies.
+#[no_mangle]
+pub extern "C" fn scm_phases_begin(dt: f64) -> bool {
+    let step = WORLD.with_borrow(|world| PhasedStep::new(world, dt));
+    let ok = step.is_some();
+    PHASED.set(step);
+    ok
+}
+
+/// Do the next phase of the work of `scm_phases_begin`.
+#[no_mangle]
+pub extern "C" fn scm_phase() -> bool {
+    PHASED.with_borrow_mut(|step| step.as_mut().is_some_and(PhasedStep::advance))
+}
+
+/// Free the copies of `scm_phases_begin`.
+#[no_mangle]
+pub extern "C" fn scm_phases_end() {
+    PHASED.set(None);
+}
+
+/// Set the step timers from the value buffer, in seconds: the time of each
+/// phase of `scm_phase` (9 values), or the timers in the order of
+/// `scm_timers` (10 values).
+#[no_mangle]
+pub extern "C" fn scm_set_timers() -> bool {
+    let timers = DATA.with_borrow(|data| {
+        if let Ok(phases) = <[f64; PhasedStep::PHASES]>::try_from(data.as_slice()) {
+            return Some(PhasedStep::timers(phases));
+        }
+        let [active_domains, ray_testing, ray_casting, contact_patches, contact_forces, bulldozing, bulldozing_boundary, bulldozing_domain, bulldozing_erosion, visualization] =
+            <[f64; 10]>::try_from(data.as_slice()).ok()?;
+        Some(StepTimers {
+            active_domains,
+            ray_testing,
+            ray_casting,
+            contact_patches,
+            contact_forces,
+            bulldozing,
+            bulldozing_boundary,
+            bulldozing_domain,
+            bulldozing_erosion,
+            visualization,
+        })
+    });
+    timers.is_some_and(|t| edit(|grid| grid.set_step_timers(t)))
+}
+
+/// SCMTerrain::GetTimer..., in seconds, then the three parts of bulldozing
+/// before the visualization (10 values).
+#[no_mangle]
+pub extern "C" fn scm_timers() -> usize {
+    put(|grid| {
+        let t = grid.step_timers();
+        [
+            t.active_domains,
+            t.ray_testing,
+            t.ray_casting,
+            t.contact_patches,
+            t.contact_forces,
+            t.bulldozing,
+            t.bulldozing_boundary,
+            t.bulldozing_domain,
+            t.bulldozing_erosion,
+            t.visualization,
+        ]
+    })
+}
+
+/// SCMTerrain::PrintStepStatistics: the byte length of the text in the input
+/// buffer, zero without a grid.
+#[no_mangle]
+pub extern "C" fn scm_statistics() -> usize {
+    let Some(text) = WORLD.with_borrow(|world| world.scm().map(Grid::step_statistics)) else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.set(text.into_bytes());
+    n
+}
+
+// World vertices and triangles, then the velocity of each vertex.
+fn read_deformable(nv: usize, nt: usize) -> Option<(CollisionMesh, Vec<Vec3>)> {
+    DATA.with_borrow(|data| {
+        let mut data = data.as_slice();
+        let geometry = read_geometry(&mut data, nv, nt, CollisionMesh::MAX_ELEMENTS)?;
+        let (velocities, []) = data.as_chunks::<3>() else {
+            return None;
+        };
+        let velocities = velocities.iter().map(|&[x, y, z]| Vec3::new(x, y, z));
+        let mesh = CollisionMesh::from_nodes(geometry.vertices, geometry.triangles)?;
+        Some((mesh, velocities.collect()))
+    })
+}
+
+/// Add a deformable surface with its nodes at rest: its index, or -1.
+#[no_mangle]
+pub extern "C" fn scm_add_surface(nv: usize, nt: usize, sweep: f64) -> i32 {
+    let Some((mesh, _)) = read_deformable(nv, nt) else {
+        return -1;
+    };
+    let mut index = None;
+    let ok = edit(|grid| {
+        index = grid.add_surface(mesh, sweep, None);
+        index.is_some()
+    });
+    index.filter(|_| ok).map_or(-1, |i| i as i32)
+}
+
+/// Set the vertices, with the same triangles, and the vertex velocities of a
+/// deformable surface.
+#[no_mangle]
+pub extern "C" fn scm_move_surface(surface: usize, nv: usize, nt: usize) -> bool {
+    read_deformable(nv, nt).is_some_and(|(mesh, v)| edit(|g| g.move_surface(surface, mesh, &v)))
+}
+
+/// SCMTerrain::GetContactForceNode: 3 values, zero for a node without a load
+/// and for no such node.
+#[no_mangle]
+pub extern "C" fn scm_surface_force(surface: usize, node: usize) -> usize {
+    let force = WORLD.with_borrow(|world| world.scm()?.surface_force(surface, node));
+    let Some(f) = force else { return 0 };
+    put(|_| [f.x, f.y, f.z])
 }
 
 /// SCMTerrain::GetModifiedNodes as lattice X, Y and level triples.

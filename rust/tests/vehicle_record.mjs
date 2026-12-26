@@ -2,7 +2,7 @@
 // Usage: node vehicle_record.mjs chrono_rs.wasm
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createPartRecord, createVehicleClock, createVehicleRecord } from "../web/chrono.mjs";
+import { createPartRecord, createVehicleClock, createVehicleRecord, tireVisualization } from "../web/chrono.mjs";
 import { logged, readTable } from "./common/vehicle_record.mjs";
 
 const TOLERANCE = 1e-12;
@@ -103,6 +103,39 @@ assert.deepEqual([beam.chassis, beam.rearChassis[0], beam.subchassis[0]].map(p =
     ["none", "mesh", "primitives"]);
 assert.equal(beam.tire(0, "left"), null);
 
+// The record of a WheeledTrailer: its rear chassis, connector and axles behind the towing chassis.
+const trailer = await createVehicleRecord(wasm, input(4));
+const query = Object.fromEntries(rows(4, "query").map(r => [r.key, JSON.parse(r.value)]));
+assert.deepEqual([trailer.name, trailer.template, trailer.axles.length], ["rear unit", "WheeledTrailer", query.NumberAxles]);
+trailer.setName(query.Name);
+assert.equal(trailer.name, "Ultra Tow 40x48");
+trailer.setVisualization("rearChassis", "primitives");
+trailer.setVisualization("suspension", "primitives");
+const listed = async record => (await createPartRecord(wasm, record)).componentList({ compiledQuirks: true });
+const trailerError = compare(4, {
+    chassis: await listed(trailer.rearChassis[0]), suspension: await listed(trailer.axles[0].suspension),
+}, TOLERANCE);
+trailer.setVisualization("wheel", "primitives");
+trailer.setVisualization("tire", "mesh");
+assert.deepEqual(trailer.axles[0].wheels.map(w => [w.part.visualization, w.tire.visualization]),
+    [["primitives", "mesh"], ["primitives", "mesh"]]);
+// The cylinders of the rims and tires of these types on the two spindles.
+const data = name => readFileSync(new URL(`../../data/vehicle/ultra_tow/${name}.json`, import.meta.url), "utf8");
+let cylinders = 0;
+for (const [set, wheel, tire] of [["wheel", "primitives", "none"], ["both", "primitives", "mesh"], ["tire", "none", "mesh"]])
+    for (const [i, side] of ["left", "right"].entries()) {
+        const { shapes } = await tireVisualization(wasm, data("UT_Wheel"), data("UT_TMeasyTire"), { side, wheel, tire });
+        const want = Object.fromEntries(rows(4, "spindle").map(r => [r.key, Number(r.value)]));
+        assert.equal(shapes.length, want[`${set}/${i}/count`]);
+        shapes.forEach((s, k) => {
+            const at = `${set}/${i}/${k}`;
+            [s.radius, s.height, ...s.position].forEach((v, n) => assert.ok(
+                Math.abs(v - want[`${at}/${["radius", "height", "pos/0", "pos/1", "pos/2"][n]}`]) <= TOLERANCE, at));
+            cylinders++;
+        });
+    }
+assert.equal(cylinders, 8);
+
 let numbers = 0;
 for (const [c, vehicle] of [[1, car], [2, beam], [3, await createVehicleRecord(wasm, input(3))]]) {
     assert.deepEqual(vehicle.bodyList().map(b => String(b.id)), rows(c, "bodies").map(r => r.value));
@@ -149,4 +182,4 @@ const start = now;
 spin.advance(0.01);
 assert.ok(now - start >= 0.01 && now - start < 0.012);
 
-console.log(`Vehicle records: part error ${partError}, vehicle error ${carError}, ${numbers} checkpoint numbers`);
+console.log(`Vehicle records: part error ${partError}, vehicle error ${carError}, trailer error ${trailerError}, ${numbers} checkpoint numbers`);

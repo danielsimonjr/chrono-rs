@@ -19,7 +19,6 @@ subject to the following restrictions:
 //! separating axes, clipping planes and witnesses affects persistent slots.
 use super::scalar::{Transform, V};
 use super::ScalarContact;
-use crate::math::Frame;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 struct Obb {
@@ -29,8 +28,7 @@ struct Obb {
 }
 
 impl Obb {
-    fn new(frame: Frame, core: V, margin: f32) -> Option<Self> {
-        let pose = Transform::new(frame)?;
+    fn new(pose: Transform, core: V, margin: f32) -> Option<Self> {
         let [x, y, z] = pose.rows;
         // dBoxBox2 receives full lengths including the Bullet margin.
         let half = [core.0, core.1, core.2].map(|v| 2. * (v + margin) * 0.5);
@@ -306,7 +304,7 @@ fn face_points(reference: &Obb, incident: &Obb, axis: usize, outward: V) -> Vec<
 }
 
 pub(super) fn detect(
-    [a, b]: [Frame; 2],
+    [a, b]: [Transform; 2],
     [ha, hb]: [V; 2],
     [ma, mb]: [f32; 2],
 ) -> Option<Vec<ScalarContact>> {
@@ -353,7 +351,7 @@ pub(super) fn detect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::{Quat, Vec3};
+    use crate::math::{Frame, Quat, Vec3};
     use std::f64::consts::FRAC_PI_4;
 
     // cbtBoxBoxDetector::getClosestPoints linked against Chrono_core,
@@ -372,7 +370,7 @@ mod tests {
             Quat::from_axis_angle(Vec3::new(0., 1., 0.25), 0.75),
         );
         let cores = [V(2. - M, 0.25 - M, 0.25 - M), V(0.25 - M, 2. - M, 0.25 - M)];
-        let hits = detect([a, b], cores, [M; 2]).unwrap();
+        let hits = detect([a, b].map(|f| Transform::new(f).unwrap()), cores, [M; 2]).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(
             hits[0].point_b,
@@ -396,7 +394,12 @@ mod tests {
     #[test]
     fn octagon_culls_to_four_in_bullet_order() {
         let b = Frame::new(Vec3::Z * 1.75, Quat::from_axis_angle(Vec3::Z, FRAC_PI_4));
-        let hits = detect([Frame::IDENTITY, b], [CUBE; 2], [M; 2]).unwrap();
+        let hits = detect(
+            [Frame::IDENTITY, b].map(|f| Transform::new(f).unwrap()),
+            [CUBE; 2],
+            [M; 2],
+        )
+        .unwrap();
         let x = 0.41421353816986084;
         assert_eq!(hits.len(), 4);
         for (hit, (u, v)) in hits.iter().zip([(-x, -1.), (1., -x), (x, 1.), (-1., x)]) {
@@ -412,7 +415,12 @@ mod tests {
             Vec3::new(0.0625, -0.03125, 1.625),
             Quat::from_axis_angle(Vec3::new(0.125, 0.25, 1.), 0.5),
         );
-        let hits = detect([Frame::IDENTITY, b], [CUBE; 2], [M; 2]).unwrap();
+        let hits = detect(
+            [Frame::IDENTITY, b].map(|f| Transform::new(f).unwrap()),
+            [CUBE; 2],
+            [M; 2],
+        )
+        .unwrap();
         assert_eq!(hits.len(), 4);
         assert_eq!(
             hits[0].point_b,

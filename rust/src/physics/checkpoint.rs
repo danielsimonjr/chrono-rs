@@ -52,6 +52,7 @@ const REMOVED_TAG: [u8; 4] = *b"RM01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
+const COMPOUND_TAG: [u8; 4] = *b"CF01";
 const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
 const SCATTER_QDDOT_TAG: [u8; 4] = *b"QD02";
 const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
@@ -2495,6 +2496,24 @@ impl System {
                 w.quat(body.reference_to_com.rotation)?;
             }
         }
+        // Only shapes that Bullet holds in a compound.
+        let compounds = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, body)| Some((id, body.compound?)));
+        let count = compounds.clone().count();
+        if count != 0 {
+            for byte in COMPOUND_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, frame) in compounds {
+                w.usize(id)?;
+                w.vec3(frame.position)?;
+                w.quat(frame.rotation)?;
+            }
+        }
         // Reconstructing qdot from angular velocity can change the last bits
         // of slip velocity. Skip cached pairs invalidated by direct body edits.
         let rotations = self
@@ -2777,6 +2796,7 @@ impl System {
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
+            COMPOUND_TAG,
             ROTATION_STATE_TAG,
             SCATTER_QDDOT_TAG,
             CHILD_PAIRS_TAG,
@@ -3169,6 +3189,17 @@ impl System {
                             return None;
                         }
                         body.validate().ok()
+                    })?;
+                }
+                COMPOUND_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 7 * 8, |r, body| {
+                        let frame = Frame {
+                            position: r.vec3()?,
+                            rotation: r.quat()?,
+                        };
+                        let unit = (frame.rotation.norm() - 1.).abs() <= 1e-9;
+                        body.compound = Some(frame);
+                        (frame.position.is_finite() && unit).then_some(())
                     })?;
                 }
                 ROTATION_STATE_TAG => {
@@ -4263,6 +4294,34 @@ mod tests {
         assert_eq!(copy.checkpoint().unwrap(), before);
         world.bodies[2].reference_to_com.position.x = f64::INFINITY;
         assert!(world.checkpoint().is_none());
+    }
+
+    #[test]
+    fn compound_poses_are_sparse_and_checked() {
+        use crate::math::Quat;
+        let mut world = System::from_checkpoint(&legacy_bodies(3).finish()).unwrap();
+        let before = world.checkpoint().unwrap();
+        let pose = Frame::new(Vec3::new(1., -2., 3.), Quat::IDENTITY);
+        world.bodies[0].compound = Some(Frame::IDENTITY);
+        world.bodies[2].compound = Some(pose);
+        let bytes = world.checkpoint().unwrap();
+        assert_eq!(bytes.len(), before.len() + 8 + 2 * (4 + 7 * 8));
+        let copy = System::from_checkpoint(&bytes).unwrap();
+        let got: Vec<_> = copy.bodies.iter().map(|b| b.compound).collect();
+        assert_eq!(got, [Some(Frame::IDENTITY), None, Some(pose)]);
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        // A pose that is not finite, or whose rotation is not a unit one.
+        for bad in [
+            Frame::new(Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY),
+            Frame {
+                rotation: Quat::new(2., 0., 0., 0.),
+                ..Frame::IDENTITY
+            },
+        ] {
+            world.bodies[2].compound = Some(bad);
+            let bytes = world.checkpoint();
+            assert!(bytes.is_none_or(|b| System::from_checkpoint(&b).is_none()));
+        }
     }
 
     #[test]

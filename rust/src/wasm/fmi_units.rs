@@ -5,11 +5,14 @@ use super::geometry::{DATA, INPUT};
 use crate::{
     fmi2::{
         driver::{PathFollowerCosim, PathFollowerModex, PATH_FILE},
+        powertrain::{Powertrain, Resources, MAX_FILES, MAX_FILES_TEXT},
         tire::{ForceElementTire, MAX_TIRE_TEXT, TIRE_FILE},
         units::{Component, Model},
+        vehicle_ptrain::WheeledVehiclePtrain,
         vehicle_units,
     },
     fmi3::{Description, FamilyKind, Type, Value, MAX_TEXT},
+    physics::BbContactSettings,
 };
 use std::cell::RefCell;
 
@@ -17,6 +20,8 @@ enum Unit {
     Cosim(Component<PathFollowerCosim>),
     Modex(Component<PathFollowerModex>),
     Tire(Box<Component<ForceElementTire>>),
+    Powertrain(Box<Component<Powertrain>>),
+    Vehicle(Box<Component<WheeledVehiclePtrain>>),
 }
 
 thread_local! {
@@ -29,6 +34,8 @@ macro_rules! with_unit {
             Some(Unit::Cosim($c)) => $body,
             Some(Unit::Modex($c)) => $body,
             Some(Unit::Tire($c)) => $body,
+            Some(Unit::Powertrain($c)) => $body,
+            Some(Unit::Vehicle($c)) => $body,
             None => $default,
         })
     };
@@ -82,6 +89,82 @@ pub extern "C" fn fmi_unit_new(kind: u32, quirks: bool) -> bool {
     let Some(unit) = unit else { return false };
     UNIT.with(|u| u.replace(Some(unit)));
     true
+}
+
+/// Replace the unit by `FMU_Powertrain` (`vehicle` false; `quirks` leaves the
+/// shafts at rest) or `FMU_WheeledVehiclePtrain` (`quirks` selects the compiled
+/// torque lag and link row). The input buffer holds the resource files as
+/// NUL-separated names and texts (at most 64 files and 1 MiB). A refused call
+/// keeps the previous unit.
+#[no_mangle]
+pub extern "C" fn fmi_unit_new_powered(vehicle: bool, quirks: bool) -> bool {
+    let build = || {
+        let text = input_text(MAX_FILES_TEXT + 2 * MAX_FILES)?;
+        let fields: Vec<&str> = text.splitn(2 * MAX_FILES + 1, '\0').collect();
+        if !fields.len().is_multiple_of(2) {
+            return None;
+        }
+        let files = fields.chunks(2).map(|f| (f[0].into(), f[1].into()));
+        let resources = Resources::new(files.collect())?;
+        Some(if vehicle {
+            let mut unit = WheeledVehiclePtrain::new(resources);
+            unit.compiled_quirks = quirks;
+            Unit::Vehicle(Box::new(Component::new(unit).ok()?))
+        } else {
+            let mut unit = Powertrain::new(resources);
+            unit.compiled_quirks = quirks;
+            Unit::Powertrain(Box::new(Component::new(unit).ok()?))
+        })
+    };
+    let Some(unit) = build() else { return false };
+    UNIT.with(|u| u.replace(Some(unit)));
+    true
+}
+
+/// Sweeps (1 to 4096) of the Barzilai-Borwein solver of the initialized
+/// vehicle unit; false for another unit or count.
+#[no_mangle]
+pub extern "C" fn fmi_unit_solver_iterations(count: usize) -> bool {
+    let settings = BbContactSettings {
+        max_iterations: count,
+        ..Default::default()
+    };
+    UNIT.with_borrow_mut(|u| match u.as_mut() {
+        Some(Unit::Vehicle(c)) => c.model_mut().set_bb_contact_settings(settings),
+        _ => false,
+    })
+}
+
+/// The gear and the motor speed (rad/s) of the initialized powertrain unit in
+/// the output buffer; false for another unit.
+#[no_mangle]
+pub extern "C" fn fmi_unit_powertrain_state() -> bool {
+    let q = UNIT.with_borrow(|u| match u.as_ref() {
+        Some(Unit::Powertrain(c)) => c.model().queries(),
+        _ => None,
+    });
+    let Some(q) = q else { return false };
+    DATA.with(|b| b.replace(vec![f64::from(q.gear), q.motor_speed]));
+    true
+}
+
+/// `fmi2SetString` with the text of the input buffer (at most 4 KiB).
+#[no_mangle]
+pub extern "C" fn fmi_unit_set_text(reference: u32) -> bool {
+    let Some(text) = input_text(4096) else {
+        return false;
+    };
+    with_unit!(false, |c| c
+        .set(Type::String, reference, Value::Text(text))
+        .is_some())
+}
+
+/// `fmi2SetBoolean`.
+#[no_mangle]
+pub extern "C" fn fmi_unit_set_boolean(reference: u32, value: bool) -> bool {
+    with_unit!(false, |c| c
+        .set(Type::Boolean, reference, Value::Boolean(value))
+        .is_some())
 }
 
 /// The description rows of the current unit (see `Description::rows_text`) in

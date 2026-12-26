@@ -153,6 +153,7 @@ impl RigidTire {
                 };
                 result.reference_to_com =
                     Frame::new(center, Quat::from_axis_angle(Vec3::X, FRAC_PI_2));
+                result.compound = Some(Frame::IDENTITY);
             }
         }
         result.material = self.material;

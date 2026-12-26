@@ -580,7 +580,9 @@ fmi-units.csv	fmi-units	-	fmi-units.csv
 fmi-external.csv	fmi-external		fmi-external.csv
 fmi2-visual-shapes.csv	fmi2-visual-shapes		fmi2-visual-shapes.csv
 fmu-tire-plane.csv	fmu-tire-plane		fmu-tire-plane.csv
+fmu-powertrain.csv	fmu-powertrain		fmu-powertrain.csv
 fmu-tire.csv	fmu-tire	-	fmu-tire.csv
+fmu-vehicle-ptrain.csv	fmu-powertrain		fmu-vehicle-ptrain.csv
 hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv
 hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
@@ -692,6 +694,7 @@ mesh-response.csv	mesh-response		mesh-response.csv
 nsc-default.csv	nsc-default		nsc-default.csv
 nsc-default-envelope.csv	nsc-default-envelope		nsc-default-envelope.csv
 wheel-rig-drop.csv	wheel-rig-drop		wheel-rig-drop.csv
+wheel-rig-model.csv	wheel-rig-model		wheel-rig-model.csv
 mesh-rounded-drop-cohesive.csv	mesh-rounded-drop	--cohesive	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
 mesh-rounded-drop-compliant.csv	mesh-rounded-drop	--compliant	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
 mesh-rounded-drop-filtered.csv	mesh-rounded-drop	--filtered	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
@@ -1112,6 +1115,7 @@ tdpf-hydro.csv	tdpf-hydro		tdpf-hydro.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
 terrain-random-surface.csv	terrain-random-surface		terrain-random-surface.csv
+terrain-road-ground.csv	terrain-road-ground		terrain-road-ground.csv
 terrain-rigid.csv	terrain-rigid		terrain-rigid.csv
 terrain-crg.csv	terrain-crg		terrain-crg.csv
 terrain-fea.csv	terrain-fea		terrain-fea.csv
@@ -1119,6 +1123,7 @@ terrain-granular.csv	terrain-granular		terrain-granular.csv
 terrain-granular.txt	terrain-granular		terrain-granular.txt
 terrain-rigid-patches.csv	terrain-rigid-patches		terrain-rigid-patches.csv
 terrain-scm-geometry.csv	terrain-scm-geometry		terrain-scm-geometry.csv
+terrain-scm-report.csv	terrain-scm-report		terrain-scm-report.csv
 terrain-scm.csv	terrain-scm		terrain-scm.csv
 thermal-element.csv	thermal-element		thermal-element.csv
 thermal-implicit.csv	thermal-implicit		thermal-implicit.csv
@@ -1176,6 +1181,7 @@ subsystem-reports.csv	subsystem-reports		subsystem-reports.csv
 suspension-rig-drivers.csv	suspension-rig-drivers		cpp.csv
 suspension-rig-dynamics.csv	suspension-rig-dynamics		cpp.csv
 suspension-rig-outputs.csv	suspension-rig-outputs		outputs.csv
+suspension-rig-model.csv	suspension-rig-model		cpp.csv
 suspension-test-rig.csv	suspension-test-rig		cpp.csv
 track-single-pin.csv	track-single-pin		cpp.csv
 track-sprocket.csv	track-sprocket		cpp.csv
@@ -1211,14 +1217,20 @@ utils-samplers.csv	utils-samplers		utils-samplers.csv
 utils-validation.csv	utils-validation		utils-validation.csv
 utils-validation-state.csv	utils-validation-state		utils-validation-state.csv
 utils-seat-plot.txt	utils-validation-state		utils-seat-plot.txt
+vehicle-cosim-base.csv	vehicle-cosim-base		vehicle-cosim-base.csv
 vehicle-cosim-bypass.csv	vehicle-cosim		vehicle-cosim-bypass.csv
 vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
+vehicle-cosim-mesh.csv	vehicle-cosim		vehicle-cosim-mesh.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv
 vehicle-cosim-rigid.csv	vehicle-cosim		vehicle-cosim-rigid.csv
 vehicle-cosim-scm.csv	vehicle-cosim		vehicle-cosim-scm.csv
 vehicle-cosim-tire-output.csv	vehicle-cosim		vehicle-cosim-tire-output.csv
 vehicle-cosim-viper.csv	vehicle-cosim-rover		vehicle-cosim-viper.csv
 vehicle-cosim-curiosity.csv	vehicle-cosim-rover		vehicle-cosim-curiosity.csv
+vehicle-cosim-rig-node.csv	vehicle-cosim-rig-node		vehicle-cosim-rig-node.csv
+vehicle-cosim-rover-node.csv	vehicle-cosim-rig-node		vehicle-cosim-rover-node.csv
+vehicle-cosim-granular-nodes.csv	vehicle-cosim-granular-nodes		vehicle-cosim-granular-nodes.csv
+vehicle-cosim-terrain-nodes.csv	vehicle-cosim-terrain-nodes		vehicle-cosim-terrain-nodes.csv
 vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
 vehicle-cosim-granular-dem.csv	vehicle-cosim-granular-dem		vehicle-cosim-granular-dem.csv
 vehicle-cosim-granular-mesh.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-mesh.csv

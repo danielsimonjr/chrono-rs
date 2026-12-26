@@ -13,8 +13,9 @@ use crate::vehicle_cosim::replay::{
 };
 use crate::vehicle_cosim::{
     spec_size, spec_type, straight_path, BypassTire, ChronoTerrainType, CosimError, DbpRig,
-    DbpRigKind, GranularDemTerrain, GranularOmpTerrain, ImposedSlipActuation, Input, Message, Op,
-    Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig, WheeledMbsNode,
+    DbpRigKind, GranularDemTerrain, GranularOmpTerrain, ImposedSlipActuation, Input, InterfaceType,
+    Message, Op, Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig,
+    WheeledMbsNode,
 };
 use std::cell::RefCell;
 
@@ -29,9 +30,21 @@ pub(super) fn open_node(node: RigReplayNode, want: Vec<Traffic>) {
     NODE.with(|n| n.replace(Some((node, want))));
 }
 
+/// Put `bytes` in the output buffer of [cosim_bytes]; returns their number.
+pub(super) fn put_bytes(bytes: Vec<u8>) -> usize {
+    let n = bytes.len();
+    OUT.set(bytes);
+    n
+}
+
 /// `f` of the node of this instance, None without one.
 pub(super) fn with_node<R>(f: impl FnOnce(&RigReplayNode) -> Option<R>) -> Option<R> {
     NODE.with_borrow(|n| f(&n.as_ref()?.0))
+}
+
+/// [with_node] on the node itself, to set it up before its initialization.
+pub(super) fn with_node_mut<R>(f: impl FnOnce(&mut RigReplayNode) -> Option<R>) -> Option<R> {
+    NODE.with_borrow_mut(|n| f(&mut n.as_mut()?.0))
 }
 
 fn status(r: Result<(), CosimError>) -> i32 {
@@ -170,6 +183,26 @@ pub extern "C" fn cosim_use_rig(x: f64, y: f64, z: f64, total_mass: f64) -> bool
             *slot = RigReplayNode::Rig(Recorder::new(node));
         }
         true
+    })
+}
+
+/// Give the rigid tire of rank 2, before `cosim_initialize`, the MESH
+/// interface ([RigidMeshTire::interface]). False, with the node unchanged, on
+/// another rank, for a bypass tire or after initialization.
+#[no_mangle]
+pub extern "C" fn cosim_use_mesh_interface() -> bool {
+    NODE.with_borrow_mut(|n| {
+        let Some((RigReplayNode::Tire(tire), _)) = n else {
+            return false;
+        };
+        let ReplayTire::Rigid(rigid) = &mut tire.node.physics else {
+            return false;
+        };
+        let fresh = tire.traffic.is_empty();
+        if fresh {
+            rigid.interface = InterfaceType::Mesh;
+        }
+        fresh
     })
 }
 
@@ -375,6 +408,34 @@ pub extern "C" fn cosim_bytes() -> *const u8 {
 /// Largest INPUT of [cosim_rover_exchange], in bytes.
 pub const MAX_ROVER_INPUT: usize = 16 << 20;
 
+/// The rover `kind`: 0 Viper, 1 Curiosity, 2 its scarecrow.
+pub(super) fn rover_kind(kind: u32) -> Option<crate::vehicle_cosim::RoverKind> {
+    use crate::robot::curiosity::Chassis;
+    use crate::vehicle_cosim::RoverKind;
+    let kinds = [
+        RoverKind::Viper,
+        RoverKind::Curiosity(Chassis::FullRover),
+        RoverKind::Curiosity(Chassis::Scarecrow),
+    ];
+    kinds.get(kind as usize).copied()
+}
+
+/// INPUT as a trace and `count` more texts, separated by NUL bytes, at most
+/// [MAX_ROVER_INPUT] bytes.
+pub(super) fn rover_input(count: usize) -> Option<(Trace, Vec<String>)> {
+    INPUT.with_borrow(|b| {
+        if b.len() > MAX_ROVER_INPUT {
+            return None;
+        }
+        let mut parts = std::str::from_utf8(b).ok()?.split('\0');
+        let trace = Trace::parse(parts.next()?)?;
+        // At most one text more than the rover reads, so that a flood of
+        // separators allocates nothing per part.
+        let texts: Vec<String> = parts.take(count + 1).map(String::from).collect();
+        (texts.len() == count).then_some((trace, texts))
+    })
+}
+
 /// One exchange of `ChVehicleCosimViperNode` (`kind` 0) or
 /// `ChVehicleCosimCuriosityNode` (1 full rover, 2 scarecrow) at `(x, y, z)`
 /// m and `yaw` rad, with `ChVehicleCosimTerrainNodeRigid` (patch `length` x
@@ -404,38 +465,17 @@ pub extern "C" fn cosim_rover_exchange(
     step: f64,
 ) -> i32 {
     use super::geometry::DATA;
-    use crate::robot::curiosity::Chassis;
-    use crate::vehicle_cosim::{RoverKind, RoverNode, Serial, TireNode};
+    use crate::vehicle_cosim::{RoverNode, Serial, TireNode};
     if !path_length.is_finite() {
         return -3;
     }
-    let Some(&kind) = [
-        RoverKind::Viper,
-        RoverKind::Curiosity(Chassis::FullRover),
-        RoverKind::Curiosity(Chassis::Scarecrow),
-    ]
-    .get(kind as usize) else {
+    let Some(kind) = rover_kind(kind) else {
         return -3;
     };
-    let parsed = INPUT.with_borrow(|b| {
-        if b.len() > MAX_ROVER_INPUT {
-            return None;
-        }
-        let text = std::str::from_utf8(b).ok()?;
-        let mut parts = text.split('\0');
-        let trace = Trace::parse(parts.next()?)?;
-        let spec = parts.next()?.to_string();
-        // At most one text more than the rover reads, so that a flood of
-        // separators allocates nothing per part.
-        let meshes: Vec<String> = parts
-            .take(kind.mesh_count() + 1)
-            .map(String::from)
-            .collect();
-        (meshes.len() == kind.mesh_count()).then_some((trace, spec, meshes))
-    });
-    let Some((trace, spec, meshes)) = parsed else {
+    let Some((trace, mut meshes)) = rover_input(1 + kind.mesh_count()) else {
         return -3;
     };
+    let spec = meshes.remove(0);
     let Some(mut rover) = RoverNode::new(kind, meshes) else {
         return -3;
     };

@@ -17,9 +17,11 @@ use chrono_rs::{
         },
         StepClock,
     },
-    wheel::Side,
+    wheel::{Side, SpindleShape, SpindleVisual, TireVisual, WheelVisual},
 };
 use vehicle_record::{leaf, logged, Row, Table};
+
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
 
 /// Bound of every exported number (m, kg, kg m², N/m).
 const TOLERANCE: f64 = 1e-12;
@@ -116,6 +118,101 @@ fn vehicle_export() {
     }
     assert_eq!((groups.len(), lines), (5, 26));
     assert!(groups[..4].iter().all(|g| g.joints.len() == 6));
+}
+
+/// The record of a WheeledTrailer: its rear chassis, connector and axles behind the towing chassis.
+#[test]
+fn trailer_names_and_visualization() {
+    let mut trailer = vehicle(4);
+    let query = |name| rows(4, "query").iter().find(|r| r.0 == name).unwrap().1;
+    assert_eq!(trailer.template, "WheeledTrailer");
+    assert_eq!(trailer.name, "rear unit");
+    assert_eq!(trailer.axles.len().to_string(), query("NumberAxles"));
+
+    // The file names the trailer; SetName renames it.
+    let file = std::fs::read_to_string(DATA.to_owned() + "ultra_tow/UT_Trailer.json").unwrap();
+    let file = Value::parse_with_comments(&file).unwrap();
+    assert_eq!(file.get("Name"), Some(&leaf(query("Name"))));
+    assert!(trailer.set_name(file.get("Name").unwrap().as_str().unwrap()));
+    assert_eq!(Value::Str(trailer.name.clone()), leaf(query("Name")));
+    assert!(!trailer.set_name(&"x".repeat(2000)));
+
+    trailer.set_chassis_visualization(VisualizationType::Primitives, true);
+    trailer.set_suspension_visualization(VisualizationType::Primitives);
+    let shown = Value::Object(vec![
+        (
+            "chassis".into(),
+            trailer.rear_chassis[0].component_list(true),
+        ),
+        (
+            "suspension".into(),
+            trailer.axles[0].suspension.component_list(true),
+        ),
+    ]);
+    let worst = TABLE.compare(4, &shown, TOLERANCE);
+    eprintln!(
+        "trailer export: {} leaves, largest error {worst:e}",
+        rows(4, "out").len()
+    );
+
+    trailer.set_wheel_visualization(VisualizationType::Primitives);
+    trailer.set_tire_visualization(VisualizationType::Mesh);
+    let read = |name| std::fs::read_to_string(DATA.to_owned() + name).unwrap();
+    let rim = WheelVisual::from_json(&read("ultra_tow/UT_Wheel.json")).unwrap();
+    let rubber = TireVisual::from_json(&read("ultra_tow/UT_TMeasyTire.json")).unwrap();
+    let mut numbers = 0;
+    for set in ["wheel", "both", "tire"] {
+        if set == "tire" {
+            trailer.set_wheel_visualization(VisualizationType::None);
+        }
+        for (i, wheel) in trailer.axles[0].wheels.iter().enumerate() {
+            let side = [Side::Left, Side::Right][i];
+            let mut spindle = SpindleVisual::new(side, 0.).unwrap();
+            spindle.add_wheel(&rim, wheel.part.visualization).unwrap();
+            if set != "wheel" {
+                let tire = wheel.tire.as_ref().unwrap();
+                spindle.add_tire(&rubber, tire.visualization).unwrap();
+            }
+            let mut found = Vec::new();
+            for (k, (_, shape)) in spindle.shapes().enumerate() {
+                let SpindleShape::Cylinder {
+                    frame,
+                    radius,
+                    height,
+                } = shape
+                else {
+                    panic!("{set}: a mesh")
+                };
+                let p = frame.position;
+                found.extend(
+                    [
+                        ("radius", *radius),
+                        ("height", *height),
+                        ("pos/0", p.x),
+                        ("pos/1", p.y),
+                        ("pos/2", p.z),
+                    ]
+                    .map(|(name, v)| (format!("{set}/{i}/{k}/{name}"), v)),
+                );
+            }
+            found.push((format!("{set}/{i}/count"), spindle.shapes().count() as f64));
+            let prefix = format!("{set}/{i}/");
+            let want: Vec<_> = rows(4, "spindle")
+                .into_iter()
+                .filter(|r| r.0.starts_with(&prefix))
+                .collect();
+            assert_eq!(found.len(), want.len());
+            for ((name, v), (key, value)) in found.iter().zip(want) {
+                assert_eq!(name, key);
+                assert!(
+                    (v - value.parse::<f64>().unwrap()).abs() <= TOLERANCE,
+                    "{key}"
+                );
+                numbers += 1;
+            }
+        }
+    }
+    assert_eq!(numbers, 46);
 }
 
 #[test]

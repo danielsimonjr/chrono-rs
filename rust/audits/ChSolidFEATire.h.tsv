@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class CH_VEHICLE_API ChSolidFEATire	32	missing: needs a tire mesh of co-rotational tetrahedra with its node sets (SolidFEATire); rust/src/tire_fea holds shell tires only	missing: no Rust item	missing: no test
+ChSolidFEATire(const std::string& name)	34	missing: needs a tire mesh of co-rotational tetrahedra with its node sets (SolidFEATire); rust/src/tire_fea holds shell tires only	missing: no Rust item	missing: no test
+virtual ~ChSolidFEATire()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+virtual std::string GetTemplateName() const override	39	missing: needs a tire mesh of co-rotational tetrahedra with its node sets (SolidFEATire); rust/src/tire_fea holds shell tires only	missing: no Rust item	missing: no test
+virtual std::vector<std::shared_ptr<fea::ChNodeFEAbase>> GetInternalNodes() const = 0	44	missing: needs a tire mesh of co-rotational tetrahedra with its node sets (SolidFEATire); rust/src/tire_fea holds shell tires only	missing: no Rust item	missing: no test
+virtual void CreatePressureLoad() override final	47	missing: needs the pressure on the boundary faces that a node set selects (AddFacesFromNodeSet) of a tetrahedral mesh	missing: no Rust item	missing: no test
+virtual void CreateContactSurface() override final	50	missing: needs a tire mesh of co-rotational tetrahedra with its node sets (SolidFEATire); rust/src/tire_fea holds shell tires only	missing: no Rust item	missing: no test
+virtual void CreateRimConnections(std::shared_ptr<ChBody> wheel) override final	53	missing: needs links from position nodes to the rim (ChLinkNodeFrame) on such a mesh	missing: no Rust item	missing: no test

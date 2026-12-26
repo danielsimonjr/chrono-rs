@@ -76,7 +76,7 @@ if (!isMainThread) {
     const options = { tireJSON: d.tireJSON, tireOBJ: d.tireOBJ };
     if (d.rank === 0 && d.physics.rig) options.rig = { location: [1, 0, 0.425], mass: 100 };
     if (d.rank === 1 && d.physics.terrain) {
-        const spec = d.physics.refuse ? d.spec.replace("\"OneStep\"", "\"MultiStep\"") : d.spec;
+        const spec = d.physics.refuse ? d.spec.replace("\"Poisson ratio\": 0.3", "\"Poisson ratio\": 0.5") : d.spec;
         options.rigidTerrain = { spec, length: 6, width: 2, stepSize: 1e-3, compiledQuirks: true };
     }
     if (d.rank === 1 && d.physics.scm) options.scmTerrain = { spec: d.scmSpec, length: 6, width: 2, stepSize: 1e-3 };
@@ -187,7 +187,7 @@ if (!isMainThread) {
     await assert.rejects(node(0, { rig: { location: [NaN, 0, 0.425], mass: 100 } }));
     await assert.rejects(node(0, { rigidTerrain: { spec, length: 6, width: 2, stepSize: 1e-3 } }));
     await assert.rejects(node(1, { rigidTerrain: { spec: spec + " ".repeat(65536), length: 6, width: 2, stepSize: 1e-3 } }));
-    await assert.rejects(node(1, { rigidTerrain: { spec: spec.replace("\"OneStep\"", "\"MultiStep\""), length: 6, width: 2, stepSize: 1e-3 } }));
+    await assert.rejects(node(1, { rigidTerrain: { spec: spec.replace("\"Poisson ratio\": 0.3", "\"Poisson ratio\": 0.5"), length: 6, width: 2, stepSize: 1e-3 } }));
     await assert.rejects(node(1, { rigidTerrain: { spec, length: 6, width: 2, stepSize: 0 } }));
     // The largest accepted specification: padded to 64 KiB.
     const pad = 65536 - new TextEncoder().encode(spec).length;
@@ -214,7 +214,7 @@ if (!isMainThread) {
     assert.ok(x.cosim_use_rig(1, 0, 0.425, 100));
     assert.ok(!x.cosim_use_rig(1, 0, 0.425, 100));
     open(1);
-    put(spec.replace("\"OneStep\"", "\"MultiStep\""));
+    put(spec.replace("\"Poisson ratio\": 0.3", "\"Poisson ratio\": 0.5"));
     assert.ok(!x.cosim_use_rigid_terrain(6, 2, 1e-3, false));
     put(spec);
     assert.ok(!x.cosim_use_rigid_terrain(6, 2, -1, false));

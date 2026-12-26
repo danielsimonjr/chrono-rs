@@ -253,6 +253,25 @@ fn a_pressed_and_sheared_plate_matches_the_f64_step() {
         }
     }
     assert!(loaded >= 30, "{loaded}");
+    // The back-end of the grid decides which law a step uses.
+    use chrono_rs::scm::{Backend, GpuSettings};
+    for (backend, min_hits, on_gpu) in [
+        (Backend::Cpu, 0, 0),
+        (Backend::Auto, 8192, 0),
+        (Backend::Auto, 1, 1),
+        (Backend::Gpu, 8192, 1),
+    ] {
+        let mut chosen = gpu_grid.clone();
+        chosen.set_contact_force_backend(backend);
+        chosen.set_gpu_settings(GpuSettings {
+            min_hits,
+            ..Default::default()
+        });
+        let mut bodies = gpu_bodies.clone();
+        chrono_gpu::scm::step_on(&gpu, &mut chosen, &mut bodies, dt).unwrap();
+        assert_eq!(chosen.contact_force_gpu_steps(), on_gpu, "{backend:?}");
+        assert!(chosen.body_load(0).force.z > 0.);
+    }
     println!("scm plate: 40 steps, largest relative load error {worst:e}");
 }
 

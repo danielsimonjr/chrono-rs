@@ -126,6 +126,31 @@ impl Body {
         }
     }
 
+    /// World pose of the collision object that Bullet has for the shape: the
+    /// pose of the shape, or of the compound that holds it.
+    pub(crate) fn object_frame(&self) -> Frame {
+        let Some(compound) = self.compound else {
+            return self.collision_frame();
+        };
+        let body = Frame {
+            position: self.position,
+            rotation: self.collision_rotation(),
+        };
+        if compound == Frame::IDENTITY {
+            body
+        } else {
+            body * compound
+        }
+    }
+
+    /// Pose of the shape in its compound.
+    pub(crate) fn compound_child(&self) -> Option<Frame> {
+        Some(match self.compound? {
+            Frame::IDENTITY => self.reference_to_com,
+            compound => compound.inverse() * self.reference_to_com,
+        })
+    }
+
     /// Quaternion that the collision uses. ChBody::IntStateIncrement stores
     /// the product q_old * rel_q without a normalization, and SyncPosition
     /// builds the Bullet basis from it. After a coupled NSC step that raw

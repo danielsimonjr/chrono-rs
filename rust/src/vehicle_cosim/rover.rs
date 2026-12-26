@@ -10,8 +10,13 @@
 //! [WheeledMbs::advance] is `PreAdvance` (the `Update` of the rover) and
 //! `DoStepDynamics`. The last terrain force of each wheel acts on it, as the
 //! `ChLoadBodyForce` and `ChLoadBodyTorque` of the C++ node hold it: a force at a
-//! world point and a torque, both in world axes. A drawbar-pull rig is refused: its
-//! carrier mechanism does not exist for the rovers. Units are SI.
+//! world point and a torque, both in world axes. The loads of a step are those of the
+//! update that ended the step before, so a new force acts one step late; that of the
+//! first exchange acts at once, because the first step starts with an update. The rover steps in the
+//! `ChSystemSMC` of the MBS node. A drawbar-pull rig adds its mechanism
+//! ([DbpMechanism]) at the chassis body, and its driver takes the place of the
+//! driver of the node: every wheel turns at the speed of the rig, without
+//! steering or lift. Units are SI.
 //!
 //! The C++ nodes pass their driver to the rover unchecked: without
 //! `SetDriver` the rover dereferences a null driver (Viper.cpp:589,
@@ -20,12 +25,14 @@
 //! `m_init_yaw` unset (ChVehicleCosimViperNode.cpp:87,
 //! ChVehicleCosimCuriosityNode.cpp:88); here it starts at zero.
 
+use super::dbp::{scientific_line, DbpMechanism, RampToConstant};
 use super::nodes::WheeledMbs;
 use super::{BodyState, CosimError, DbpRig, TerrainForce};
+use crate::chrono_io::csv::CsvWriter;
 use crate::math::{Quat, Vec3};
 use crate::robot::curiosity::{self, Chassis, Curiosity};
 use crate::robot::part::PartState;
-use crate::robot::rover::DriveMode;
+use crate::robot::rover::{DriveMode, RoverControl};
 use crate::robot::rover_parts::RoverModel;
 use crate::robot::viper::{self, Viper};
 
@@ -95,6 +102,20 @@ impl Rover {
         }
     }
 
+    fn control_mut(&mut self) -> &mut RoverControl {
+        match self {
+            Self::Viper(v) => v.control_mut(),
+            Self::Curiosity(c) => c.control_mut(),
+        }
+    }
+
+    fn set_compiled_quirks(&mut self, on: bool) {
+        match self {
+            Self::Viper(v) => v.set_compiled_quirks(on),
+            Self::Curiosity(c) => c.set_compiled_quirks(on),
+        }
+    }
+
     // `Update` and `DoStepDynamics(h)`.
     fn step(&mut self, h: f64) -> bool {
         match self {
@@ -112,6 +133,18 @@ impl Rover {
             Self::Curiosity(_) => 12 + i,
         }
     }
+
+    // Body indices in the order of `WriteBodyInformation`: the chassis, then
+    // for each wheel of a Viper its upper arm, lower arm, upright and wheel,
+    // or the wheels of a Curiosity.
+    fn written_parts(&self) -> Vec<usize> {
+        let mut parts = vec![0];
+        match self {
+            Self::Viper(_) => parts.extend((0..4).flat_map(|i| [2, 3, 4, 1].map(|k| 4 * i + k))),
+            Self::Curiosity(_) => parts.extend((0..6).map(|i| self.wheel_part(i))),
+        }
+        parts
+    }
 }
 
 /// `ChVehicleCosimViperNode` or `ChVehicleCosimCuriosityNode` physics.
@@ -123,11 +156,26 @@ pub struct RoverNode {
     pub init_loc: Vec3,
     /// `SetInitialYaw`, in rad.
     pub init_yaw: f64,
-    /// `SetDriver`: the drive mode of the rover.
+    /// `SetDriver`: the drive mode of the rover, read at the initialization.
     pub drive: DriveMode,
+    /// The wheel speeds (rad/s) of a [DriveMode::Direct] driver in the order of
+    /// the spindles; a Viper reads four. Read at every step.
+    pub speeds: [f64; 6],
+    /// `SetSteering` of the driver: the angles (rad) of the left front, right
+    /// front, left back and right back wheels. Read at every step.
+    pub steering: [f64; 4],
+    /// `SetLifting` of the driver of a Viper, in rad. Read at every step.
+    pub lifting: f64,
+    /// Reproduce the compiled C++, whose steering and lift motors take a new
+    /// angle one step late (see [Viper::set_compiled_quirks]).
+    pub compiled_quirks: bool,
+    rig: Option<(DbpMechanism, RampToConstant)>,
     rover: Option<Rover>,
     loads: Vec<f64>,
     forces: Vec<TerrainForce>,
+    // The forces that act in the next step: those of the last update of the
+    // system. None before the first step, which starts with an update.
+    acting: Option<Vec<TerrainForce>>,
 }
 
 impl RoverNode {
@@ -146,9 +194,15 @@ impl RoverNode {
             init_loc: Vec3::ZERO,
             init_yaw: 0.,
             drive: DriveMode::Direct,
+            speeds: [0.; 6],
+            steering: [0.; 4],
+            lifting: 0.,
+            compiled_quirks: false,
+            rig: None,
             rover: None,
             loads: Vec::new(),
             forces: Vec::new(),
+            acting: None,
         })
     }
 
@@ -206,6 +260,44 @@ impl RoverNode {
         self.rover.as_ref().map(Rover::model)
     }
 
+    /// The mechanism of the attached drawbar-pull rig in the system of the rover.
+    pub fn dbp_mechanism(&self) -> Option<&DbpMechanism> {
+        self.rig.as_ref().map(|(mechanism, _)| mechanism)
+    }
+
+    /// The line that `OnOutputData` appends to `results.dat`, each value in
+    /// `std::scientific` with precision 7: the time (s), the position of the
+    /// chassis reference frame (m) and the four solver timers (step, setup,
+    /// solve and update, in s), which are wall-clock times in Chrono. None
+    /// before the initialization and for a value that is not finite.
+    pub fn results_line(&self, timers: [f64; 4]) -> Option<String> {
+        let state = self.rover.as_ref()?.model().state();
+        let p = state.motion(0, false)?.frame.position;
+        let [a, b, c, d] = timers;
+        let values = [state.system.time(), p.x, p.y, p.z, a, b, c, d];
+        (values.iter().all(|v| v.is_finite())).then(|| scientific_line(&values))
+    }
+
+    /// The frame file of `OnOutputData` (`ChWriterCSV(" ")`, 6 significant
+    /// digits): the time, the number of bodies, then the position and rotation
+    /// of the reference frame of each body of `WriteBodyInformation`: the
+    /// chassis, and for each wheel of a Viper the upper arm, the lower arm, the
+    /// upright and the wheel, or the wheels of a Curiosity. None before the
+    /// initialization.
+    pub fn frame_file(&self) -> Option<String> {
+        let rover = self.rover.as_ref()?;
+        let state = rover.model().state();
+        let parts = rover.written_parts();
+        let mut csv = CsvWriter::new(" ")?;
+        csv.real(state.system.time())?.endl()?;
+        csv.int(parts.len() as i64)?.endl()?;
+        for index in parts {
+            let frame = state.motion(index, false)?.frame;
+            csv.vec3(frame.position)?.quat(frame.rotation)?.endl()?;
+        }
+        Some(csv.file_text(""))
+    }
+
     // Center of mass of part `index` of the rover.
     fn center(&self, index: impl Fn(&Rover) -> usize) -> Vec3 {
         let rover = self.rover.as_ref();
@@ -232,7 +324,11 @@ impl WheeledMbs for RoverNode {
         if !self.init_yaw.is_finite() {
             return Err(CosimError::Invalid("rover yaw"));
         }
-        let rover = self.build(pos, Quat::from_axis_angle(Vec3::Z, self.init_yaw))?;
+        let mut rover = self.build(pos, Quat::from_axis_angle(Vec3::Z, self.init_yaw))?;
+        if !rover.model_mut().use_smooth_contacts() {
+            return Err(CosimError::Invalid("rover assembly"));
+        }
+        rover.set_compiled_quirks(self.compiled_quirks);
         let n = self.kind.wheels();
         let (total, wheel) = rover.masses();
         let load = (total - n as f64 * wheel) / n as f64;
@@ -277,6 +373,15 @@ impl WheeledMbs for RoverNode {
         }
     }
 
+    fn fix_chassis(&mut self) -> Result<(), CosimError> {
+        let rover = self.rover.as_mut();
+        rover
+            .ok_or(CosimError::Phase("the rover is not initialized"))?
+            .model_mut()
+            .fix_chassis(true);
+        Ok(())
+    }
+
     /// `GetChassisBody()->GetPos()`: the chassis center of mass.
     fn chassis_position(&self) -> Vec3 {
         self.center(|_| 0)
@@ -287,8 +392,14 @@ impl WheeledMbs for RoverNode {
         let Some(rover) = &self.rover else {
             return Err(CosimError::Phase("the rover is not initialized"));
         };
+        // The loads of the last exchange act one step later, but are refused now.
+        let finite = |f: &TerrainForce| [f.point, f.force, f.moment].iter().all(|v| v.is_finite());
+        if !self.forces.iter().all(finite) {
+            return Err(CosimError::Invalid("terrain force"));
+        }
         let mut next = rover.clone();
-        for (i, f) in self.forces.iter().enumerate() {
+        let acting = self.acting.as_ref().unwrap_or(&self.forces);
+        for (i, f) in acting.iter().enumerate() {
             let wheel = next.wheel_part(i);
             if !next
                 .model_mut()
@@ -297,17 +408,64 @@ impl WheeledMbs for RoverNode {
                 return Err(CosimError::Invalid("terrain force"));
             }
         }
+        let n = self.kind.wheels();
+        let time = next.model().state().system.time();
+        let (speeds, steering, lifting) = match &self.rig {
+            Some((_, motor)) => ([motor.value(time); 6], [0.; 4], 0.),
+            None => (self.speeds, self.steering, self.lifting),
+        };
+        let control = next.control_mut();
+        if !(control.set_drive_speeds(&speeds[..n])
+            && control.set_steering_angles(steering)
+            && control.set_lifting(lifting))
+        {
+            return Err(CosimError::Invalid("rover driver"));
+        }
+        if let Some((mechanism, _)) = &self.rig {
+            if !mechanism.prepare(&mut next.model_mut().state_mut().system) {
+                return Err(CosimError::Invalid("rig mechanism"));
+            }
+        }
         if !next.step(h) {
             return Err(CosimError::Invalid("rover step"));
         }
+        // The update at the end of the step evaluates the loads of the last exchange.
+        self.acting = Some(self.forces.clone());
         self.rover = Some(next);
         Ok(())
     }
 
-    /// Refused: the carrier of the rig is not modeled for the rovers.
-    fn initialize_dbp_rig(&mut self, _rig: &DbpRig) -> Result<(), CosimError> {
-        Err(CosimError::Invalid(
-            "a rover node takes no drawbar-pull rig",
-        ))
+    /// Carrier speed (m/s) and raw drawbar pull (N) of the attached rig.
+    fn dbp_inputs(&self) -> (f64, f64) {
+        match (&self.rover, &self.rig) {
+            (Some(r), Some((m, _))) => m.inputs(&r.model().state().system),
+            _ => (0., 0.),
+        }
+    }
+
+    /// `ChVehicleCosimDBPRig::Initialize` and `OnInitializeDBPRig`: the
+    /// mechanism at the chassis body, and the driver of the rig in place of the
+    /// driver of the node. Refused, with the rover unchanged, before the
+    /// initialization, for a second rig and under DC motor control, where the
+    /// compiled rover writes to speed motors that do not exist
+    /// (Viper.cpp:674, Curiosity.cpp).
+    fn initialize_dbp_rig(&mut self, rig: &DbpRig) -> Result<(), CosimError> {
+        let Some(rover) = &self.rover else {
+            return Err(CosimError::Phase("the rover is not initialized"));
+        };
+        if self.rig.is_some() {
+            return Err(CosimError::Phase("the rover has a drawbar-pull rig"));
+        }
+        let mut next = rover.clone();
+        if !next.control_mut().set_direct() {
+            return Err(CosimError::Invalid(
+                "a drawbar-pull rig needs the speed motors of a rover",
+            ));
+        }
+        let state = next.model_mut().state_mut();
+        let mechanism = DbpMechanism::attach(&mut state.system, state.first, rig)?;
+        self.rig = Some((mechanism, rig.motor_function()));
+        self.rover = Some(next);
+        Ok(())
     }
 }

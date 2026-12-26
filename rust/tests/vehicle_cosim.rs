@@ -6,7 +6,10 @@
 //! rig motion and the terrain forces from the trace and compute the rest; the
 //! messages of every rank must equal the C++ messages byte for byte, in order,
 //! in one loop and over threads. vehicle-cosim-dbp.csv checks the rig logic.
-use chrono_rs::vehicle_cosim::replay::{self, rig_replay, Recorder, ReplayTire, Trace, Traffic};
+use chrono_rs::math::Vec3;
+use chrono_rs::vehicle_cosim::replay::{
+    self, rig_replay, traffic_error, Recorder, ReplayTire, Trace, TraceTolerance, Traffic,
+};
 use chrono_rs::vehicle_cosim::*;
 use std::time::Duration;
 
@@ -79,6 +82,69 @@ fn check_dbp(
         );
         assert_eq!(d.ang_vel, node.dbp.as_ref().unwrap().ang_vel());
     }
+}
+
+// The rigid tire with the MESH interface: Tire::load_mesh_state sends the 306 moving vertices of the
+// contact mesh, Tire::apply_mesh_forces and Tire::load_spindle_force reduce the forces of the
+// rigid terrain on 12 to 14 vertices to the spindle. The mesh turns by the quaternion where Chrono turns it by the
+// matrix of the frame: the vertices differ in the last bits; every other number is copied.
+#[test]
+fn mesh_interface_trace() {
+    let trace = Trace::parse(include_str!("vehicle-cosim-mesh.csv")).unwrap();
+    let nodes = || {
+        let mut tire = rigid_tire();
+        tire.interface = InterfaceType::Mesh;
+        let tire = ReplayTire::Rigid(Box::new(tire));
+        let path = straight_path(4.);
+        rig_replay(&trace, Some(rig()), tire, 0., [6., 2.], path, 1e-3).unwrap()
+    };
+    // Vertices (m, m/s): the largest error is 2.8e-17; every other number is equal.
+    let tolerance = TraceTolerance {
+        pose: 0.,
+        velocity: 0.,
+        force: 0.,
+        other: 2e-16,
+    };
+    let check = |rank: usize, got: &[Traffic]| {
+        let e = traffic_error(got, &trace.ranks[rank]).unwrap();
+        println!("mesh rank {rank}: {e:?}");
+        assert!(tolerance.admits(&e), "rank {rank}: {e:?}");
+    };
+    let r = nodes();
+    assert_eq!(r.steps, 10);
+    let mut mbs = Recorder::new(r.mbs);
+    let mut terrain = Recorder::new(r.terrain);
+    let mut tire = Recorder::new(r.tire);
+    serial(&mut [&mut mbs, &mut terrain, &mut tire], 10, 1e-3).unwrap();
+    for (rank, got) in [&mbs.traffic, &terrain.traffic, &tire.traffic]
+        .into_iter()
+        .enumerate()
+    {
+        check(rank, got);
+    }
+    let t = &terrain.node.physics;
+    let setup = t.setup.as_ref().unwrap();
+    assert_eq!(setup.interface, Some(InterfaceType::Mesh));
+    assert!(t.meshes.len() == 10 && t.meshes.iter().all(|m| m.valid(306)));
+    assert!(t.states.is_empty());
+    let forces = &mbs.node.physics.forces;
+    assert_eq!(forces.iter().filter(|f| f.moment.norm() > 100.).count(), 9);
+    let done = run::threads(nodes().into_nodes(), 10, 1e-3, Duration::from_secs(60)).unwrap();
+    for (rank, node) in done.iter().enumerate() {
+        check(rank, node.traffic());
+    }
+}
+
+// Indices outside of the mesh carry no force.
+#[test]
+fn mesh_forces_on_unknown_vertices_are_left_out() {
+    let mut tire = rigid_tire();
+    let up = Vec3::new(0., 0., 1.);
+    tire.apply_mesh_forces(&MeshContact {
+        vidx: vec![-1, 0, 306, 305],
+        vforce: vec![up; 4],
+    });
+    assert_eq!(tire.load_spindle_force().force, up * 2.);
 }
 
 /// The files of OutputData(0) after the last step of the rigid run, character
@@ -288,6 +354,22 @@ fn rigid_tire_geometry_from_its_files() {
     );
     tire.compiled_quirks = true;
     assert_eq!(tire.mass(), 0.);
+    // InitializeTire places the spindle at the initial location: the vertices
+    // of the first frame are those of the mesh moved there.
+    tire.initialize_tire(Vec3::new(1., -2., 0.5)).unwrap();
+    assert!(tire.initialize_tire(Vec3::new(f64::NAN, 0., 0.)).is_err());
+    let state = tire.output().unwrap().mesh_state;
+    let row: Vec<f64> = state
+        .lines()
+        .nth(2)
+        .unwrap()
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let first = tire.mesh().vertices[0] + Vec3::new(1., -2., 0.5);
+    for (a, b) in row.iter().zip([first.x, first.y, first.z]) {
+        assert!((a - b).abs() < 1e-5, "{a} for {b}, printed with six digits");
+    }
     // Mean triangle area per vertex: summed over vertices with their triangle
     // counts it gives three times the surface area.
     let mesh = tire.mesh();
@@ -307,8 +389,8 @@ fn rigid_tire_geometry_from_its_files() {
         .map(|(a, n)| a * n)
         .sum();
     assert!((weighted - 3. * total).abs() < 1e-12 * total);
-    assert_eq!(TireType::from_name("RIGID").as_str(), "RIGID");
-    assert_eq!(TireType::Bypass.as_str(), "UNKNOWN");
+    assert_eq!(TireType::from_name("RIGID", false).as_str(false), "RIGID");
+    assert_eq!(TireType::Bypass.as_str(true), "UNKNOWN");
     assert_eq!(TireType::from_spec("{}"), TireType::Unknown);
     assert!(RigidMeshTire::from_json(json, "v 0 0 0\nf 1 2 3\n").is_none());
     assert!(RigidMeshTire::from_json("{}", obj).is_none());

@@ -549,6 +549,27 @@ pub extern "C" fn wheel_terrain_obstacle(
     })
 }
 
+/// The ground body of `ObsModTerrain::Initialize` for the obstacle of the
+/// wheel terrain, in the layout of [super::terrain::road_ground_output].
+#[no_mangle]
+pub extern "C" fn wheel_terrain_obstacle_ground(
+    visual_mesh: bool,
+    collision: bool,
+    start_length: f64,
+    sweep_radius: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let collision = super::terrain::road_collision(collision, start_length, sweep_radius);
+    WORLD
+        .with_borrow_mut(|world| {
+            world
+                .wheel_terrain_mut()
+                .obstacle_ground(visual_mesh, collision, compiled_quirks)
+        })
+        .and_then(|ground| super::terrain::road_ground_output(&ground))
+        .unwrap_or(0)
+}
+
 #[no_mangle]
 pub extern "C" fn wheel_terrain_sample(x: f64, y: f64) -> usize {
     WORLD.with_borrow(|world| sample_terrain(world.wheel_terrain(), x, y))
@@ -905,6 +926,11 @@ fn with_test_rig<T>(f: impl FnOnce(&mut crate::wheel::WheelTestRig) -> Option<T>
     TEST_RIG.with_borrow_mut(|r| r.as_mut().and_then(f))
 }
 
+/// A copy of the rig before `Initialize`, for [super::wheel_rig].
+pub(super) fn take_test_rig() -> Option<crate::wheel::WheelTestRig> {
+    TEST_RIG.with_borrow(Clone::clone)
+}
+
 /// A new ChWheelTestRig with gravity (m/s^2; NaN keeps the default of
 /// `compiled_quirks`), normal load (N), camber (rad), step (s), time delay
 /// (s), settling time (s, negative for the default) and the terrain
@@ -957,7 +983,8 @@ pub extern "C" fn wheel_test_rig_new(
 }
 
 /// A motion function of the rig: `which` 0 carrier speed, 1 wheel speed, 2
-/// slip angle; `kind` 0 constant `a`, 1 ChFunctionSine (amplitude `a`,
+/// slip angle, 3 steering angle, 4 steering actuator coordinate; `kind` 0
+/// constant `a`, 3 ramp `a + b t`, 1 ChFunctionSine (amplitude `a`,
 /// frequency `b` in Hz, phase `c` in rad), 2 constant longitudinal slip `a`
 /// at base speed `b` (`which` ignored). Returns false, unchanged, for an
 /// invalid selector or value.
@@ -965,12 +992,13 @@ pub extern "C" fn wheel_test_rig_new(
 pub extern "C" fn wheel_test_rig_function(which: u32, kind: u32, a: f64, b: f64, c: f64) -> bool {
     use crate::wheel::RigFunction;
     use std::rc::Rc;
-    if ![a, b, c].iter().all(|v| v.is_finite()) || which > 2 {
+    if ![a, b, c].iter().all(|v| v.is_finite()) || which > 4 {
         return false;
     }
     let f: RigFunction = match kind {
         0 => Rc::new(move |_: f64| a),
         1 => Rc::new(move |t: f64| crate::functions::sine(t, a, b, c, 0.)[0]),
+        3 => Rc::new(move |t: f64| a + b * t),
         2 => {
             return with_test_rig(|r| r.set_constant_longitudinal_slip(a, b).then_some(()))
                 .is_some()
@@ -981,9 +1009,22 @@ pub extern "C" fn wheel_test_rig_function(which: u32, kind: u32, a: f64, b: f64,
         match which {
             0 => r.set_long_speed_function(f),
             1 => r.set_ang_speed_function(f),
-            _ => r.set_slip_angle_function(f),
+            2 => r.set_slip_angle_function(f),
+            3 => r.set_steering_angle_function(f),
+            _ => r.set_steering_actuator_function(f),
         }
         Some(())
+    })
+    .is_some()
+}
+
+/// `EnableSteeringFeedback` with the time constant in s. False, unchanged, for a time that is not finite and positive
+/// or without a rig.
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_feedback(enable: bool, time_constant: f64) -> bool {
+    with_test_rig(|r| {
+        r.enable_steering_feedback(enable, time_constant)
+            .then_some(())
     })
     .is_some()
 }
@@ -1022,7 +1063,7 @@ pub extern "C" fn wheel_test_rig_mechanism(
     ])
 }
 
-fn set_data(values: &[f64]) -> usize {
+pub(super) fn set_data(values: &[f64]) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend_from_slice(values);
@@ -1092,18 +1133,18 @@ pub extern "C" fn wheel_test_rig_state(time: f64) -> usize {
     set_data(&v)
 }
 
-/// `GetOutputChannels` and `PatchEndReached` from 24 doubles in INPUT: hub
+/// `GetOutputChannels` and `PatchEndReached` from 25 doubles in INPUT: hub
 /// position, quaternion (w, x, y, z), velocity and local angular velocity,
 /// wheel force and moment, carrier motor force and wheel motor load (NaN
 /// without the motor), carrier position and speed, and the steering actuator
-/// coordinate (NaN without one). DATA receives the 21 channel values and the
+/// coordinate and the hub yaw (NaN without one). DATA receives the 21 channel values and the
 /// patch end flag. Returns 22, or 0 for another input length or no rig.
 #[no_mangle]
 pub extern "C" fn wheel_test_rig_channels() -> usize {
     use crate::wheel::{HubState, RigOutputs};
     let Some(v) = INPUT.with_borrow(|b| {
         let (chunks, rest) = b.as_chunks::<8>();
-        let chunks: &[[u8; 8]; 24] = chunks.try_into().ok().filter(|_| rest.is_empty())?;
+        let chunks: &[[u8; 8]; 25] = chunks.try_into().ok().filter(|_| rest.is_empty())?;
         Some(chunks.map(f64::from_le_bytes))
     }) else {
         return 0;
@@ -1123,6 +1164,8 @@ pub extern "C" fn wheel_test_rig_channels() -> usize {
         carrier_x: v[21],
         carrier_speed: v[22],
         steering_actuator: some(v[23]),
+        hub_yaw: some(v[24]),
+        suspension_travel: None,
     };
     let Some(values) = with_test_rig(|r| {
         let mut values: Vec<f64> = r.output_channels(&hub, &out).iter().map(|c| c.2).collect();

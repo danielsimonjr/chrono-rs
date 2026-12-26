@@ -193,6 +193,9 @@ pub struct Body {
     pub smc_material: SmcMaterial,
     /// Collision family in 0..=15.
     pub family: u8,
+    /// The pose in mass-center axes of the Bullet collision object that holds the primitive shape as the child of a
+    /// compound, as ChCollisionModelBullet does for a shape with a frame of its own. None for a centered shape.
+    pub(crate) compound: Option<Frame>,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
     /// ChBody::EnableCollision: a disabled body keeps its shape and its filter, but it has no contacts and no ray
@@ -248,6 +251,7 @@ impl Body {
             cohesion_impulse,
             hertz_material,
             smc_material,
+            compound,
             family,
             mask,
             collide,
@@ -292,6 +296,7 @@ impl Body {
             cohesion_impulse: *cohesion_impulse,
             hertz_material: *hertz_material,
             smc_material: *smc_material,
+            compound: *compound,
             family: *family,
             mask: *mask,
             collide: *collide,
@@ -475,6 +480,7 @@ impl Body {
             cohesion_impulse: 0.,
             hertz_material: HertzMaterial::default(),
             smc_material: SmcMaterial::default(),
+            compound: None,
             family: 0,
             mask: u16::MAX,
             collide: true,

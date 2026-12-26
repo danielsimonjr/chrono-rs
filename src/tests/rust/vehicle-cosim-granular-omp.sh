@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash vehicle-cosim-granular-omp.sh BUILD OUT
 # BUILD is a shared, double precision Chrono build with CH_ENABLE_MODULE_VEHICLE=ON,
-# CH_ENABLE_MODULE_VEHICLE_COSIM=ON, CH_ENABLE_MODULE_MULTICORE=ON (Thrust, OpenMP) and
-# MPI found, so that Chrono_vehicle_cosim holds ChVehicleCosimTerrainNodeGranularOMP.
+# CH_ENABLE_MODULE_VEHICLE_COSIM=ON, CH_ENABLE_MODULE_MULTICORE=ON (Thrust, OpenMP),
+# CH_USE_SIMD=OFF (-march=native fuses products and changes the last bits) and MPI found, so that Chrono_vehicle_cosim holds ChVehicleCosimTerrainNodeGranularOMP.
 # Builds the real node from inline specification files (SMC), lets Settle run one step
 # (SetSettlingTime of one step), then steps its ChSystemMulticoreSMC 49 more times
 # through GetSystem(), on one OpenMP thread. Output vehicle-cosim-granular-omp.csv,
