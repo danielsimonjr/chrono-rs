@@ -11,9 +11,14 @@ use chrono_rs::cms::{
     CmsAssembly, CmsBlock, CmsDamping, CmsError, CmsItem, CmsItems, CmsNode, CmsRow, CmsSettings,
     ItemCounts, ItemError, ItemId, ListSizes, Mat, ModalSolver, Modes, NodeRef,
 };
-use chrono_rs::math::{Quat, Vec3};
+use chrono_rs::joints::{MateLink, MotionLaws};
+use chrono_rs::math::{Frame, Quat, Vec3};
+use chrono_rs::rotation::AngleSequence;
+use chrono_rs::shaft::MotorFunction;
 
 const TABLE: &str = include_str!("modal-cms-system.csv");
+/// The scene with active boundary links.
+const LINKS: &str = include_str!("modal-cms-links.csv");
 
 struct Reader {
     v: Vec<f64>,
@@ -72,7 +77,11 @@ fn error(a: &[f64], b: &[f64]) -> f64 {
 }
 
 fn rows(tag: &str) -> impl Iterator<Item = &'static str> + '_ {
-    TABLE
+    rows_of(TABLE, tag)
+}
+
+fn rows_of<'a>(table: &'static str, tag: &'a str) -> impl Iterator<Item = &'static str> + 'a {
+    table
         .lines()
         .filter(move |l| l.split(',').next() == Some(tag))
 }
@@ -90,13 +99,17 @@ struct Scene {
 }
 
 fn scene() -> Scene {
+    scene_of(TABLE)
+}
+
+fn scene_of(table: &'static str) -> Scene {
     let mut items = CmsItems::new();
     // Bodies in the order of the table, then nodes: the frames that elements and links name.
     let mut bodies = Vec::new();
     let mut frames: Vec<(bool, usize, NodeRef)> = Vec::new();
     let mut boundary_nodes = Vec::new();
     let mut internal_nodes = Vec::new();
-    for line in rows("2") {
+    for line in rows_of(table, "2") {
         let mut r = Reader::new(line);
         r.next();
         match r.next() as usize {
@@ -160,7 +173,7 @@ fn scene() -> Scene {
     };
     let mut elements = Vec::new();
     let mut links = Vec::new();
-    for line in rows("2") {
+    for line in rows_of(table, "2") {
         let mut r = Reader::new(line);
         r.next();
         match r.next() as usize {
@@ -474,8 +487,12 @@ fn subassembly_matrices_assemble_the_items_as_the_descriptor_of_chrono() {
 
 /// The reduction of the full model of the items, with the modes of Chrono.
 fn reduction() -> (Scene, CmsAssembly, Reader) {
-    let s = scene();
-    let mut r = Reader::new(rows("4").next().unwrap());
+    reduction_of(TABLE)
+}
+
+fn reduction_of(table: &'static str) -> (Scene, CmsAssembly, Reader) {
+    let s = scene_of(table);
+    let mut r = Reader::new(rows_of(table, "4").next().unwrap());
     r.next();
     let _num_modes = r.next();
     let (alpha, beta) = (r.next(), r.next());
@@ -526,7 +543,58 @@ fn reduction_of_the_items_matches_ch_cms_assembly() {
 }
 
 fn stepped() -> chrono_rs::cms::CmsSystem {
-    let (s, a, _) = reduction();
+    started(TABLE, &[]).unwrap()
+}
+
+/// The laws of the active boundary links (row 13).
+fn boundary_laws(s: &Scene) -> Vec<(ItemId, MateLink)> {
+    let law = |line| {
+        let mut r = Reader::new(line);
+        r.next();
+        let link = s.links[r.next() as usize];
+        let mask: [bool; 6] = std::array::from_fn(|_| r.next() == 1.);
+        let frames = [0, 1].map(|_| Frame::new(r.vec3(), r.quat()));
+        let mut mate = if r.next() == 1. {
+            let mut laws = [MotorFunction::Constant(0.); 6];
+            for law in &mut laws {
+                let (kind, p) = (r.next(), [0; 4].map(|_| r.next()));
+                *law = match kind as usize {
+                    0 => MotorFunction::Constant(p[0]),
+                    1 => MotorFunction::Ramp {
+                        intercept: p[0],
+                        slope: p[1],
+                    },
+                    _ => MotorFunction::Sine {
+                        amplitude: p[0],
+                        frequency_hz: p[1],
+                        phase: p[2],
+                        shift: p[3],
+                    },
+                };
+            }
+            let [x, y, z, a, b, c] = laws;
+            MateLink::motion_imposed(MotionLaws {
+                position: [x, y, z],
+                angles: [a, b, c],
+                sequence: AngleSequence::CardanXyz,
+            })
+            .unwrap()
+        } else {
+            MateLink::new(mask)
+        };
+        r.done();
+        assert_eq!(mate.constrained_coords(), mask);
+        assert!(mate.initialize_frames([Frame::IDENTITY; 2], true, frames));
+        (link, mate)
+    };
+    rows_of(LINKS, "13").map(law).collect()
+}
+
+fn started(
+    table: &'static str,
+    laws: &[(ItemId, MateLink)],
+) -> Result<chrono_rs::cms::CmsSystem, CmsError> {
+    let (s, a, _) = reduction_of(table);
     let mut items = s.items.clone();
     let spin = Vec3::new(0.3, -0.5, 1.2);
     let drift = Vec3::new(0.2, 0.1, -0.05);
@@ -546,21 +614,66 @@ fn stepped() -> chrono_rs::cms::CmsSystem {
             *m = CmsItem::mesh(vec![node], vec![]);
         })
         .unwrap();
-    let mut r = Reader::new(rows("4").next().unwrap());
+    let mut r = Reader::new(rows_of(table, "4").next().unwrap());
     r.at = 4;
     let gravity = r.vec3();
-    let mut system = chrono_rs::cms::CmsSystem::new(a, &items, gravity).unwrap();
+    let mut system = chrono_rs::cms::CmsSystem::with_links(a, &items, gravity, laws)?;
     let mut applied = vec![0.; 30];
     applied[..3].copy_from_slice(&[0.8, -0.3, 0.5]);
     system.set_applied(&applied).unwrap();
-    system
+    Ok(system)
 }
 
 #[test]
 fn reduced_assembly_steps_as_ch_system_with_its_boundary_body() {
-    let mut system = stepped();
+    replay_steps(TABLE, stepped(), 1e-8, |_, _| {});
+}
+
+/// The constraint rows of an imposed motion and of a mate between boundary items (`InjectConstraints`,
+/// `LoadConstraintJacobians`, `IntLoadConstraint_C` and `_Ct`, `IntLoadResidual_CqL`, `IntStateGatherReactions`):
+/// states within 9e-10 relative (measured 9.9e-11), multipliers 3e-11 relative to the largest (3.6e-12), violations
+/// 1.5e-15 (1.7e-16).
+#[test]
+fn active_boundary_links_step_as_in_ch_system() {
+    let laws = boundary_laws(&scene_of(LINKS));
+    let expected: Vec<_> = rows_of(LINKS, "14").collect();
+    assert_eq!((laws.len(), expected.len()), (2, 40));
+    let mut worst = [0_f64; 2];
+    replay_steps(
+        LINKS,
+        started(LINKS, &laws).unwrap(),
+        9e-10,
+        |step, system| {
+            if step == 0 {
+                assert_eq!(system.boundary_reactions(), [0.; 8]);
+                return;
+            }
+            let mut r = Reader::new(expected[step - 1]);
+            r.next();
+            assert_eq!(r.next() as usize, step);
+            let multipliers = r.vec();
+            let violations = [r.vec(), r.vec()].concat();
+            r.done();
+            let own: Vec<f64> = (system.boundary_links())
+                .flat_map(|l| l.constraint_violation())
+                .collect();
+            let gap = own.iter().zip(&violations).map(|(a, b)| (a - b).abs());
+            worst[0] = worst[0].max(error(&system.boundary_reactions(), &multipliers));
+            worst[1] = worst[1].max(gap.fold(0., f64::max));
+        },
+    );
+    println!("multipliers {:e}, violations {:e}", worst[0], worst[1]);
+    assert!(worst[0] <= 3e-11 && worst[1] <= 1.5e-15, "{worst:?}");
+}
+
+fn replay_steps(
+    table: &'static str,
+    mut system: chrono_rs::cms::CmsSystem,
+    tolerance: f64,
+    mut check: impl FnMut(usize, &chrono_rs::cms::CmsSystem),
+) {
     let mut worst = (0_f64, String::new());
-    for line in rows("5") {
+    for line in rows_of(table, "5") {
         let mut r = Reader::new(line);
         r.next();
         let step = r.next() as usize;
@@ -596,8 +709,9 @@ fn reduced_assembly_steps_as_ch_system_with_its_boundary_body() {
             if e > worst.0 {
                 worst = (e, format!("step {step} {name}"));
             }
-            assert!(e <= 1e-8, "step {step} {name}: {e:e}");
+            assert!(e <= tolerance, "step {step} {name}: {e:e}");
         }
+        check(step, &system);
     }
     println!("worst {:e} at {}", worst.0, worst.1);
 }
@@ -1033,6 +1147,35 @@ fn timers_read_the_clock_of_the_caller() {
         )
         .err(),
         Some(CmsError::InvalidInput)
+    );
+}
+
+#[test]
+fn boundary_links_need_their_law() {
+    let s = scene_of(LINKS);
+    let laws = boundary_laws(&s);
+    let refused = |laws: &[(ItemId, MateLink)]| started(LINKS, laws).is_err();
+    assert!(!refused(&laws));
+    // Another order names the same links.
+    assert!(!refused(&[laws[1].clone(), laws[0].clone()]));
+    assert!(refused(&laws[..1]));
+    assert!(refused(&[laws[0].clone(), laws[0].clone()]));
+    // An internal or disabled link, an unknown one, another number of rows and a tangent stiffness.
+    for id in [s.links[0], s.links[3], 9999] {
+        assert!(refused(&[laws[0].clone(), (id, laws[1].1.clone())]));
+    }
+    assert!(refused(&[laws[0].clone(), (laws[1].0, laws[0].1.clone())]));
+    let mut stiff = laws.clone();
+    stiff[1].1.set_use_tangent_stiffness(true);
+    assert!(refused(&stiff));
+    // A rejected step keeps the state, the multipliers and the violations.
+    let mut system = started(LINKS, &laws).unwrap();
+    system.step(2e-3).unwrap();
+    let before = (system.assembly().state(), system.boundary_reactions());
+    assert!(system.step(1e300).is_err());
+    assert_eq!(
+        (system.assembly().state(), system.boundary_reactions()),
+        before
     );
 }
 

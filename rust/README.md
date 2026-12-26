@@ -3187,7 +3187,14 @@ items. `reduce` then reduces the items with given Craig-Bampton modes and
 starts `cms::CmsSystem`, the reduced assembly with its free boundary items:
 `step` advances `ChTimestepperEulerImplicitLinearized` with the modal H block
 of the reduced descriptor and replays 40 compiled steps of a spinning boundary
-body to 4e-10. At most 120 nodes, 720 rows and 2^21 block entries.
+body to 4e-10. An active boundary link needs its law, `boundaryLinks: [{ link,
+frame1, frame2, constrain, motion }]` of `reduce` (natively
+`CmsSystem::with_links` with a `MateLink`): a `ChLinkMateGeneric` or a
+`ChLinkMotionImposed` between two boundary items, whose rows join each step with
+a position correction of at most 0.6 m/s. `boundaryReactions` gives their
+multipliers and violations, which 40 compiled steps confirm to 4e-12 and 2e-16.
+The archive of the items holds the rows of a link, not its law. At most 120
+nodes, 720 rows and 2^21 block entries.
 `archiveOut` and `archiveIn` (`ArchiveOut`, `ArchiveIn`; natively
 `CmsItems::archive_out` and `archive_in`) save and restore the item lists,
 mesh nodes and blocks included. `massCenterFrame` gives the mass, centre of mass and principal axes of the

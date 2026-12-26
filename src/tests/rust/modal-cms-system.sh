@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modal-cms-system.sh BUILD OUT. The item lists of ChCmsAssembly (Chrono::Modal) and the
+# Usage: modal-cms-system.sh BUILD OUT [--links]. The item lists of ChCmsAssembly (Chrono::Modal) and the
 # reduced assembly stepped in a ChSystemNSC with boundary bodies.
 # The scene: a boundary body b1, a fixed boundary body, a boundary mesh with one node nB, an internal
 # Euler beam of 4 elements from b1 to nB, an internal body b3 fixed to the beam, a fixed internal
@@ -22,6 +22,14 @@
 #   11,v_loc,J: ComputeQuadraticVelocityJacobian(v_loc) at step 40, v_loc the corotated velocities;
 #   12,lu,Psi,M,K,R: the reduction with SetModalSolver(ChSolverSparseLU) and the same modes
 #     (lu: GetModalSolver is a ChSolverSparseLU).
+# With --links OUT/modal-cms-links.csv: rows 2, 4 and 5 of the scene with active boundary links in place of the disabled one,
+# a ChLinkMotionImposed from b1 to the fixed body and a ChLinkMateGeneric z, rx from the node nB to b1, both with initial
+# violations, one of them above the recovery speed of 0.6 m/s in the first steps; and
+#   13,link,x,y,z,rx,ry,rz,frame 1,frame 2,imposed,laws: the constrained movements of a boundary link, its frames in the
+#     axes of the bodies, and the laws of the position and of the angles (Cardan XYZ) of an imposed motion: six times the
+#     kind (0 constant, 1 ramp, 2 sine) and four parameters;
+#   14,step,L,C: the multipliers (ChCmsAssembly::IntStateGatherReactions) and the violations (GetConstraintViolation) of
+#     the boundary links after each step.
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono_core and Chrono_modal shared build directory}")
 mkdir -p "${2:?Provide an output directory}"
@@ -59,7 +67,12 @@ cat > "$out/main.cpp" <<'CPP'
 #define protected public
 #include "chrono_modal/ChCmsAssembly.h"
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/functions/ChFunctionPositionXYZFunctions.h"
+#include "chrono/functions/ChFunctionRamp.h"
+#include "chrono/functions/ChFunctionRotationABCFunctions.h"
+#include "chrono/functions/ChFunctionSine.h"
 #include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkMotionImposed.h"
 #include "chrono/physics/ChLoadContainer.h"
 #include "chrono/physics/ChLoadsBody.h"
 #include "chrono/fea/ChBuilderBeam.h"
@@ -122,6 +135,8 @@ struct Scene {
     std::shared_ptr<ChLinkMateFix> fix1, fix3, off, bound;
     std::shared_ptr<ChLoadContainer> loads;
 };
+
+bool with_links = false;
 
 // Counts of the assembly, after Setup, then the sizes of the item lists.
 void Counts(int op, ChCmsAssembly& a) {
@@ -186,6 +201,24 @@ Scene Build() {
     s.a->AddBody(s.bfix);
     s.a->AddMesh(s.boundary);
     s.a->AddLink(s.bound);
+    if (with_links) {
+        // Violations of 5e-4 m (0.25 m/s in a step of 2e-3 s), 3e-3 m (1.5 m/s) and small angles.
+        auto drive = chrono_types::make_shared<ChLinkMotionImposed>();
+        auto position = chrono_types::make_shared<ChFunctionPositionXYZFunctions>();
+        position->SetFunctionX(chrono_types::make_shared<ChFunctionSine>(0.01, 2.0));
+        position->SetFunctionY(chrono_types::make_shared<ChFunctionRamp>(0, -0.05));
+        drive->SetPositionFunction(position);
+        auto angles = chrono_types::make_shared<ChFunctionRotationABCFunctions>();
+        angles->SetFunctionAngleC(chrono_types::make_shared<ChFunctionRamp>(0, 0.4));
+        drive->SetRotationFunction(angles);
+        const ChQuaterniond tilt = QuatFromAngleX(0.4);
+        const ChFrame<> at(ChVector3d(0.1, 0.2, -0.1), tilt);
+        drive->Initialize(s.b1, s.bfix, false, at, ChFrame<>(at.GetPos() + ChVector3d(5e-4, 0, 3e-3), tilt * QuatFromAngleX(1e-4)));
+        s.a->AddLink(drive);
+        auto rest = chrono_types::make_shared<ChLinkMateGeneric>(false, false, true, true, false, false);
+        rest->Initialize(s.nB, s.b1, false, ChFrame<>(s.nB->GetPos(), tilt), ChFrame<>(s.nB->GetPos(), tilt * QuatFromAngleX(2e-4)));
+        s.a->AddLink(rest);
+    }
     s.a->AddInternalBody(s.b3);
     s.a->AddInternalBody(s.bifix);
     s.a->AddInternalMesh(s.interior);
@@ -278,6 +311,27 @@ void Items(Scene& s) {
         }
 }
 
+// The active boundary links: their law and frames.
+void Links(ChCmsAssembly& a) {
+    int k = 0;
+    for (auto& l : a.linklist) {
+        auto link = std::dynamic_pointer_cast<ChLinkMateGeneric>(l);
+        if (link->IsActive()) {
+            out << "13," << k;
+            for (bool on : {link->IsConstrainedX(), link->IsConstrainedY(), link->IsConstrainedZ(), link->IsConstrainedRx(), link->IsConstrainedRy(), link->IsConstrainedRz()})
+                out << ',' << on;
+            for (const auto& f : {link->GetFrame1Rel(), link->GetFrame2Rel()}) {
+                emit(f.GetPos());
+                emit(f.GetRot());
+            }
+            const bool imposed = std::dynamic_pointer_cast<ChLinkMotionImposed>(l) != nullptr;
+            out << ',' << imposed << (imposed ? ",2,0.01,2,0,0,1,0,-0.05,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0.4,0,0" : "");
+            out << '\n';
+        }
+        ++k;
+    }
+}
+
 std::ostringstream extra;
 ChMatrixDynamic<std::complex<double>> saved_eigvect;
 ChVectorDynamic<std::complex<double>> saved_eigvals;
@@ -292,6 +346,8 @@ void Run() {
     const bool checkpoint_before = a.SupportsCheckpoint();
     extra << std::setprecision(17);
     Items(s);
+    if (with_links)
+        Links(a);
     ChSparseMatrix K, R, M, Cq;
     a.GetSubassemblyMatrices(&K, &R, &M, &Cq);
     out << 3;
@@ -366,6 +422,20 @@ void Run() {
         emit(F.GetPos());
         emit(F.GetRot());
         out << '\n';
+        if (step > 0 && with_links) {
+            ChVectorDynamic<> L(a.GetNumConstraints());
+            L.setZero();
+            a.IntStateGatherReactions(0, L);
+            extra << 14 << ',' << step;
+            ChVectorDynamic<> boundary = L.head(a.m_num_constr_boundary);
+            sink = &extra;
+            emit(boundary);
+            for (auto& link : a.linklist)
+                if (link->IsActive())
+                    emit(link->GetConstraintViolation());
+            sink = &out;
+            extra << '\n';
+        }
         if (step > 0) {
             extra << 8 << ',' << step;
             for (auto& link : a.m_internal_links) {
@@ -467,6 +537,11 @@ void RunLu() {
 int main(int argc, char** argv) {
     out.open(argv[1]);
     out << std::setprecision(17);
+    if (argc > 2) {
+        with_links = true;
+        Run();
+        return 0;
+    }
     ListOperations();
     Run();
     RunLu();
@@ -475,4 +550,9 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/main.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_modal -lChrono_core -o "$out/modal-cms-system"
-"$out/modal-cms-system" "$out/modal-cms-system.csv" > "$out/messages.txt"
+if [ "${3:-}" = "--links" ]; then
+    "$out/modal-cms-system" "$out/all.csv" links > "$out/messages.txt"
+    grep -E '^(2|4|5|13|14),' "$out/all.csv" > "$out/modal-cms-links.csv"
+else
+    "$out/modal-cms-system" "$out/modal-cms-system.csv" > "$out/messages.txt"
+fi

@@ -57,7 +57,7 @@ item or a test that never names the item.
 | src/chrono_fsi/tdpf | 4 | 52 | 0 | 3 | 49 | 100.0% |
 | src/chrono_fsi/tdpf/impl | 1 | 6 | 0 | 1 | 5 | 100.0% |
 | src/chrono_irrlicht | 12 | 347 | 19 | 323 | 5 | 20.8% |
-| src/chrono_modal | 3 | 152 | 12 | 17 | 123 | 91.1% |
+| src/chrono_modal | 3 | 152 | 0 | 23 | 129 | 100.0% |
 | src/chrono_models | 1 | 4 | 4 | 0 | 0 | 0.0% |
 | src/chrono_models/robot | 1 | 21 | 0 | 3 | 18 | 100.0% |
 | src/chrono_models/robot/copters | 2 | 46 | 0 | 1 | 45 | 100.0% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1535 | 31161 | 782 | 4609 | 25770 | 97.1% |
+| **All folders** | 1535 | 31161 | 770 | 4615 | 25776 | 97.1% |
 
 ## Entries by header
 
@@ -773,7 +773,7 @@ item or a test that never names the item.
 | [ChModalVisualSystemIrrlicht.h](ChModalVisualSystemIrrlicht.h.tsv) | 30 | 19 | 11 | 0 | 19 / 11 / 0 | 19 / 11 / 0 | 19 / 11 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChVisualSystemIrrlicht.h](ChVisualSystemIrrlicht.h.tsv) | 77 | 0 | 77 | 0 | 0 / 77 / 0 | 0 / 77 / 0 | 0 / 77 / 0 | — | — | — |
 | [ChApiModal.h](ChApiModal.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 142 | 12 | 16 | 114 | 12 / 16 / 114 | 12 / 18 / 112 | 12 / 18 / 112 | 90.5% | 90.3% | 90.3% |
+| [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 142 | 0 | 22 | 120 | 0 / 22 / 120 | 0 / 24 / 118 | 0 / 24 / 118 | 100.0% | 100.0% | 100.0% |
 | [ChCmsDamping.h](ChCmsDamping.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChApiModels.h](ChApiModels.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 0 | 3 | 18 | 0 / 3 / 18 | 0 / 3 / 18 | 0 / 3 / 18 | 100.0% | 100.0% | 100.0% |
@@ -1737,7 +1737,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31161 | 782 | 4609 | 25770 | 715 / 4614 / 25832 | 733 / 4645 / 25783 | 773 / 4641 / 25747 | 97.3% | 97.2% | 97.1% |
+| **All reviewed declarations** | 31161 | 770 | 4615 | 25776 | 703 / 4620 / 25838 | 721 / 4651 / 25789 | 761 / 4647 / 25753 | 97.4% | 97.3% | 97.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

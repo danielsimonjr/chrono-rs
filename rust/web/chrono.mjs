@@ -34617,6 +34617,12 @@ export async function createDirectLink(source, options = {}) {
 const LINK_COORDS = ["x", "y", "z", "rx", "ry", "rz"];
 const ANGLE_SEQUENCES = ["euler-zxz", "cardan-zxy", "cardan-zyx", "cardan-xyz"];
 
+// The bits of the constrained movements in link_mate_create.
+function linkCoords(names) {
+    check(Array.isArray(names) && new Set(names).size === names.length && names.every(n => LINK_COORDS.includes(n)));
+    return names.reduce((m, n) => m | 1 << LINK_COORDS.indexOf(n), 0);
+}
+
 // The motion of a ChLinkMotionImposed as the 31 values of link_mate_create.
 function motionLaws({ position, angles, sequence = "cardan-xyz", ...rest }) {
     check(Object.keys(rest).length === 0 && position?.length === 3 && angles?.length === 3);
@@ -34635,11 +34641,7 @@ export async function createLinkMate(source, options = {}) {
     const { constrain, revolute = false, motion, flipped = false, tangentStiffness = false, compiledQuirks = false } = options;
     check([revolute, flipped, tangentStiffness, compiledQuirks].every(f => typeof f === "boolean"));
     check(!revolute || constrain === undefined && motion === undefined);
-    const bits = names => {
-        check(Array.isArray(names) && new Set(names).size === names.length && names.every(n => LINK_COORDS.includes(n)));
-        return names.reduce((m, n) => m | 1 << LINK_COORDS.indexOf(n), 0);
-    };
-    const coords = bits(constrain ?? LINK_COORDS.slice(0, revolute ? 5 : 6));
+    const coords = linkCoords(constrain ?? LINK_COORDS.slice(0, revolute ? 5 : 6));
     const laws = motion === undefined ? undefined : motionLaws(motion);
     const wasm = await instantiate(source);
     const put = values => writeVectors(wasm, wasm.mesh_values, values);
@@ -34675,7 +34677,7 @@ export async function createLinkMate(source, options = {}) {
         setCompiledQuirks(on) { flag(1, on); },
         getCompiledQuirks: () => read()[3] === 1,
         setUseTangentStiffness(on) { flag(3, on); },
-        setConstrainedCoords(names) { check(wasm.link_mate_coords(bits(names))); },
+        setConstrainedCoords(names) { check(wasm.link_mate_coords(linkCoords(names))); },
         getConstrainedCoords() { const m = read()[1]; return LINK_COORDS.filter((_, i) => m >> i & 1); },
         // SetPositionFunction and SetRotationFunction, for a joint made with `motion`.
         setMotion(motion) { put(motionLaws(motion)); check(wasm.link_mate_set_laws()); },
@@ -42271,9 +42273,12 @@ export async function createCmsItems(source) {
         },
         // Reduce with the Craig-Bampton modes { eigenvalues, vectors } of the internal coordinates and start the
         // system: returns the frequencies, Psi, M_red, K_red, R_red and the state. modalSolver ("qr", the default
-        // of ChCmsAssembly, or "lu") is the direct solver of K_IIc (SetModalSolver).
+        // of ChCmsAssembly, or "lu") is the direct solver of K_IIc (SetModalSolver). Each active link of addLink takes
+        // its law from boundaryLinks: { link, frame1, frame2, constrain, motion }, a mate of createLinkMate between
+        // frames on the two nodes that the rows of the item name.
         reduce({ modes, framePosition, frameRotation, gravity = [0, 0, 0], alpha = 0, beta = 0, internalNodesUpdate = false,
-            modalSolver = "qr" }) {
+            modalSolver = "qr", boundaryLinks = [] }) {
+            check(Array.isArray(boundaryLinks) && boundaryLinks.length <= 100);
             check(modalSolver === "qr" || modalSolver === "lu");
             const count = modes?.eigenvalues?.length;
             check(Number.isInteger(count) && count >= 1 && count <= 100 && modes.vectors?.length === count);
@@ -42282,6 +42287,11 @@ export async function createCmsItems(source) {
             const frame = values.length;
             check(framePosition?.length === 3 && frameRotation?.length === 4 && gravity?.length === 3);
             values.push(...framePosition, ...frameRotation, ...gravity);
+            for (const { link, frame1, frame2, constrain = LINK_COORDS, motion, ...rest } of boundaryLinks) {
+                check(Object.keys(rest).length === 0 && Number.isInteger(link) && link >= 0);
+                values.push(link, linkCoords(constrain), motion === undefined ? 0 : 1, ...lockFrame(frame1), ...lockFrame(frame2),
+                    ...motion === undefined ? new Array(31).fill(0) : motionLaws(motion));
+            }
             check([alpha, beta].every(Number.isFinite));
             writeVectors(wasm, wasm.mesh_values, values);
             const size = wasm.cms_system_start(frame, frame + 7, alpha, beta, internalNodesUpdate, modalSolver === "lu");
@@ -42300,6 +42310,15 @@ export async function createCmsItems(source) {
             check(size > 0);
             const d = geometryResult(wasm, size);
             return d[0] === 1 ? Array.from(d.slice(1)) : null;
+        },
+        // IntStateGatherReactions and GetConstraintViolation of the active boundary links, in the order of links().
+        boundaryReactions() {
+            check(system);
+            const size = wasm.cms_system_boundary_links();
+            const d = size === 0 ? [] : Array.from(geometryResult(wasm, size)), out = [];
+            for (let at = 0; at < d.length; at += 1 + 2 * d[at])
+                out.push({ multipliers: d.slice(at + 1, at + 1 + d[at]), violations: d.slice(at + 1 + d[at], at + 1 + 2 * d[at]) });
+            return out;
         },
         // IntStateGetIncrement: the increment Dv from the reduced positions x to xNew.
         stateIncrement(xNew, x) {
