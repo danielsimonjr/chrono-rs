@@ -294,6 +294,36 @@ for (const bad of [{}, { nodeId: -1, numNodes: 1 }, { nodeId: 0, numNodes: 0 }, 
     assert.ok(size < 96, `${size} MiB`);
 }
 
+// Repeated Initialize without a Synchronize keeps its messages up to the 4 MiB of an exchange, also with the quirk,
+// which hands the earlier ones over again each time.
+for (const quirks of [false, true]) {
+    const { instance: { exports: w } } = await WebAssembly.instantiate(wasm);
+    const put = b => {
+        const at = w.input_buffer(b.length) >>> 0;
+        new Uint8Array(w.memory.buffer, at, b.length).set(b);
+    };
+    const call = (op, v) => { put(new TextEncoder().encode(JSON.stringify(v))); return w.syn_manager_call(op); };
+    assert.equal(w.syn_manager_open(0, 2, quirks), 1);
+    assert.ok(call(1, { destination: [-1, -1], ...description(2, [-1, -1], 4) }) > 0 && w.syn_manager_call(4) > 0);
+    const nodes = Array.from({ length: 60000 }, (_, i) => [i % 512, i >> 9, i + 0.25]);
+    const packet = messages.encode([{ destination: [-1, -1], source: [1, 1], type: "scm", time: 0, nodes }]);
+    const framed = new Uint8Array(4 + packet.length);
+    new DataView(framed.buffer).setUint32(0, packet.length, true);
+    framed.set(packet, 4);
+    const exchange = kind => {
+        assert.ok(w.syn_manager_packet(kind) >= 0);
+        put(framed);
+        return w.syn_manager_deliver(kind);
+    };
+    let taken = 0;
+    while (taken < 100 && exchange(0) >= 0) taken++;
+    assert.equal(taken, quirks ? 2 : 4, `${packet.length}`);
+    assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20);
+    // The next exchange delivers what waits and makes room.
+    assert.equal(exchange(1), 1);
+    assert.equal(exchange(0), 1);
+}
+
 // SynWheeledVehicleAgent::Update.
 let worst = 0;
 let poses = 0;

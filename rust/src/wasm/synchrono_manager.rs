@@ -31,6 +31,11 @@ struct Node {
     agents: Vec<(Rc<RefCell<WasmAgent>>, usize)>,
     /// The JSON bytes of the messages added since the last exchange.
     added: usize,
+    /// The bytes that Initialize left for the next Synchronize, and those of
+    /// them that `compiled_quirks` hands over again at each Initialize.
+    waiting: usize,
+    repeated: usize,
+    compiled_quirks: bool,
     /// The exchange whose packets are awaited.
     pending: Option<u32>,
 }
@@ -68,6 +73,9 @@ pub extern "C" fn syn_manager_open(node_id: i32, num_nodes: i32, compiled_quirks
             manager,
             agents: Vec::new(),
             added: 0,
+            waiting: 0,
+            repeated: 0,
+            compiled_quirks,
             pending: None,
         }))
     });
@@ -238,7 +246,8 @@ pub extern "C" fn syn_manager_packet(kind: u32) -> isize {
 /// `syn_manager_packet`, in rank order in the input buffer: for each its
 /// length (u32, little endian) and its bytes. Returns the zombie count, or -1
 /// with the manager unchanged for another exchange, a bad packet, more than
-/// 256 packets or more than 4 MiB.
+/// 256 packets or more than 4 MiB, for a repeated Initialize together with
+/// what the earlier ones left for the next Synchronize.
 #[no_mangle]
 pub extern "C" fn syn_manager_deliver(kind: u32) -> i32 {
     let packets = INPUT.with_borrow(|bytes| {
@@ -259,8 +268,21 @@ pub extern "C" fn syn_manager_deliver(kind: u32) -> i32 {
             (node.pending == Some(kind)).then_some(())?;
             let m = &mut node.manager;
             match kind {
-                0 => m.finish_initialize(&packets).ok()?,
-                1 => m.finish_synchronize(&packets).ok()?,
+                0 => {
+                    let bytes = node.added + packets.iter().map(Vec::len).sum::<usize>();
+                    let repeated = node.repeated + bytes;
+                    let waiting = node.waiting + repeated;
+                    (node.waiting == 0 || waiting <= MAX_EXCHANGE).then_some(())?;
+                    m.finish_initialize(&packets).ok()?;
+                    node.waiting = waiting;
+                    if node.compiled_quirks {
+                        node.repeated = repeated;
+                    }
+                }
+                1 => {
+                    m.finish_synchronize(&packets).ok()?;
+                    (node.waiting, node.repeated) = (0, 0);
+                }
                 // QuitSimulation does not read what the other nodes send.
                 _ => m.finish_quit(),
             }
