@@ -1,21 +1,21 @@
 name	line	rust	js	evidence
-ReadFileJSON(const std::string& filename, rapidjson::Document& d)	52	rust/src/vehicle_json.rs Object::parse	missing	rust/tests/chassis.rs — Text in; comments accepted as with kParseCommentsFlag. Indirect: no test names it; the class runs only through the chassis JSON files that rust/tests/chassis.rs parses.
-ReadVectorJSON(const rapidjson::Value& a)	57	rust/src/vehicle_json.rs Object::vector	missing	rust/tests/chassis.rs — Three-component arrays of vehicle files. Indirect: no test names it; the class runs only through the chassis JSON files that rust/tests/chassis.rs parses.
-ReadVector2JSON(const rapidjson::Value& a)	60	missing — no shared two-component reader	missing	missing — no shared two-component reader
-ReadQuaternionJSON(const rapidjson::Value& a)	63	rust/src/driveline/track/shoe.rs	missing	missing — Read inline where needed; no test names it.
-ReadCoordinateSystemJSON(const rapidjson::Value& a)	66	missing — no shared coordinate system reader	missing	missing — no shared coordinate system reader
-ReadFrameJSON(const rapidjson::Value& a)	69	missing — no shared frame reader	missing	missing — no shared frame reader
-ReadColorJSON(const rapidjson::Value& a)	72	missing — no shared color reader	missing	missing — no shared color reader
-ReadMaterialInfoJSON(const rapidjson::Value& mat)	76	rust/src/chassis/json.rs material	missing	missing — Reader exists; no test names the contact material.
-ReadBushingDataJSON(const rapidjson::Value& bd)	78	rust/src/driveline/track/description.rs BushingData	missing	rust/tests/axle_replay.rs — HMMWV suspension with bushings. Indirect: no test names it; the class runs only through the HMMWV bushing JSON that rust/tests/axle_replay.rs loads.
-ReadJointTypeJSON(const rapidjson::Value& a)	81	missing — no shared joint type reader	missing	missing — no shared joint type reader
-ReadBodyGeometryJSON(const rapidjson::Value& d)	89	missing — no shared body geometry reader; each vehicle part reads its own shapes	missing	missing — no shared body geometry reader; each vehicle part reads its own shapes
-ReadTSDAGeometryJSON(const rapidjson::Value& d)	92	missing — no TSDA visualization geometry	missing	missing — no TSDA visualization geometry
-ReadTSDAFunctorJSON(const rapidjson::Value& td, double& free_length)	96	rust/src/tsda.rs ForceLaw::from_json	missing	rust/tests/axle_replay.rs — Linear, curve, map and stop laws; unit tests in rust/src/tsda.rs.
-ReadRSDAFunctorJSON(const rapidjson::Value& td, double& free_angle)	97	missing — no shared RSDA functor reader	missing	missing — no shared RSDA functor reader
-class ChApi ChMapData	102	rust/src/vehicle_json.rs Object::pairs	missing	missing — Two-column tables are read inline by track and tire readers; no test names this helper.
-ChMapData()	105	missing	missing	missing — not needed: tables are read as values
-Read(const rapidjson::Value& a)	108	rust/src/vehicle_json.rs Object::pairs	missing	missing — Read inline; no test names this helper.
-Set(ChFunctionInterp& map, double x_factor = 1, double y_factor = 1)	112	missing — no scaled table helper	missing	missing — no scaled table helper
-Set(std::vector<std::pair<double, double>>& vec, double x_factor = 1, double y_factor = 1)	116	missing — no scaled table helper	missing	missing — no scaled table helper
-m_n	119	missing	missing	missing — not needed: length of the table vector
+ReadFileJSON(const std::string& filename, rapidjson::Document& d)	52	rust/src/chrono_io/json_reader.rs read_file_json	createJsonReaders.readFileJson	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Text in; comments accepted, null refused.
+ReadVectorJSON(const rapidjson::Value& a)	57	rust/src/chrono_io/json_reader.rs read_vector	createJsonReaders.readVector	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Equal.
+ReadVector2JSON(const rapidjson::Value& a)	60	rust/src/chrono_io/json_reader.rs read_vector2	createJsonReaders.readVector2	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Equal.
+ReadQuaternionJSON(const rapidjson::Value& a)	63	rust/src/chrono_io/json_reader.rs read_quaternion	createJsonReaders.readQuaternion	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Not normalized.
+ReadCoordinateSystemJSON(const rapidjson::Value& a)	66	rust/src/chrono_io/json_reader.rs read_coordinate_system	createJsonReaders.readCoordinateSystem	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Members Position and Rotation.
+ReadFrameJSON(const rapidjson::Value& a)	69	rust/src/chrono_io/json_reader.rs read_frame	createJsonReaders.readFrame	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Members Position and Orientation.
+ReadColorJSON(const rapidjson::Value& a)	72	rust/src/chrono_io/json_reader.rs read_color	createJsonReaders.readColor	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Single precision.
+ReadMaterialInfoJSON(const rapidjson::Value& mat)	76	rust/src/chrono_io/json_reader.rs read_material_info	createJsonReaders.readMaterialInfo	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — With and without the two optional blocks.
+ReadBushingDataJSON(const rapidjson::Value& bd)	78	rust/src/chrono_io/json_reader.rs read_bushing_data	createJsonReaders.readBushingData	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — With and without DOF.
+ReadJointTypeJSON(const rapidjson::Value& a)	81	rust/src/chrono_io/json_reader.rs read_joint_type	createJsonReaders.readJointType	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — An unknown name is refused; compiled_quirks gives LOCK.
+ReadBodyGeometryJSON(const rapidjson::Value& d)	89	rust/src/chrono_io/json_reader.rs read_body_geometry	createJsonReaders.readBodyGeometry	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Every shape type, contact and visualization. File names; the caller opens the files.
+ReadTSDAGeometryJSON(const rapidjson::Value& d)	92	rust/src/chrono_io/json_reader.rs read_tsda_geometry	createJsonReaders.readTsdaGeometry	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Segment, spring, other types and invalid parameters.
+ReadTSDAFunctorJSON(const rapidjson::Value& td, double& free_length)	96	rust/src/chrono_io/json_reader.rs read_tsda_functor	createJsonReaders.readTsdaFunctor	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — The eight laws at 28 states. Two laws in one element are refused.
+ReadRSDAFunctorJSON(const rapidjson::Value& td, double& free_angle)	97	rust/src/chrono_io/json_reader.rs read_rsda_functor	createJsonReaders.readRsdaFunctor	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — The six laws at 20 states. Two laws in one element are refused.
+class ChApi ChMapData	102	rust/src/chrono_io/json_reader.rs MapData	createJsonReaders.createMapData	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Equal.
+ChMapData()	105	rust/src/chrono_io/json_reader.rs MapData::new	createJsonReaders.createMapData	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — The empty table.
+Read(const rapidjson::Value& a)	108	rust/src/chrono_io/json_reader.rs MapData::read	createJsonReaders.createMapData.read	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Replaces the table; compiled_quirks appends as C++ does.
+Set(ChFunctionInterp& map, double x_factor = 1, double y_factor = 1)	112	rust/src/chrono_io/json_reader.rs MapData::set	createJsonReaders.createMapData.set	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Scaled points in a function.
+Set(std::vector<std::pair<double, double>>& vec, double x_factor = 1, double y_factor = 1)	116	rust/src/chrono_io/json_reader.rs MapData::set_pairs	createJsonReaders.createMapData.setPairs	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — Scaled points behind a list.
+m_n	119	rust/src/chrono_io/json_reader.rs MapData	createJsonReaders.createMapData	rust/tests/chrono_io_readers.rs + rust/tests/chrono_io_readers.mjs — The count that a second table changes in C++.

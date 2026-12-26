@@ -21,7 +21,7 @@ use crate::drive::Drive;
 use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
 use crate::geometry::Cuboid;
-use crate::joints::{Joint, Mode, Solver};
+use crate::joints::{wrapper::bushing_matrices, Joint, Mode, Solver};
 use crate::loads::{Bushing, Modulation};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{Body, System};
@@ -586,28 +586,13 @@ impl Builder<'_> {
                 if self.d.sim.solver.kind == SolverType::BarzilaiBorwein {
                     return refuse(Part::Joint, name, "a bushing has stiffness and damping blocks, which BARZILAI_BORWEIN cannot solve");
                 }
-                let mut k = [[0.; 6]; 6];
-                let mut c = [[0.; 6]; 6];
-                for i in 0..3 {
-                    (k[i][i], c[i][i]) = (bd.k_lin, bd.d_lin);
-                    (k[i + 3][i + 3], c[i + 3][i + 3]) = (bd.k_rot, bd.d_rot);
-                }
-                let free: &[usize] = match j.kind {
-                    JointType::Lock => &[],
-                    JointType::Spherical => &[3, 4, 5],
-                    JointType::Revolute => &[5],
-                    JointType::Universal => &[3, 4],
-                    _ => {
-                        return refuse(
-                            Part::Joint,
-                            name,
-                            format!("a bushing of type {} is not supported", j.kind.name()),
-                        )
-                    }
+                let Some([k, c]) = bushing_matrices(j.kind, bd) else {
+                    return refuse(
+                        Part::Joint,
+                        name,
+                        format!("a bushing of type {} is not supported", j.kind.name()),
+                    );
                 };
-                for &i in free {
-                    (k[i][i], c[i][i]) = (bd.k_rot_dof, bd.d_rot_dof);
-                }
                 let Some(mount) = Bushing::new(a, b, f, k, c, self.system.bodies()) else {
                     return refuse(Part::Joint, name, "invalid bushing frame or coefficients");
                 };

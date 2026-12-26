@@ -10,5 +10,5 @@ GetHalflengths	40	rust/src/render/model.rs Shape::half_lengths	createVisualShape
 GetLengths	43	rust/src/render/model.rs Shape::lengths	createVisualShape shape.getLengths	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Full side lengths.
 GetSphereRadius	46	rust/src/render/model.rs Shape::sphere_radius	createVisualShape shape.getSphereRadius	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Radius of the rounding.
 GetBoundingBox	49	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.
-ArchiveOut	52	missing	missing	missing — Visual asset serialization.
-ArchiveIn	55	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	52	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	55	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

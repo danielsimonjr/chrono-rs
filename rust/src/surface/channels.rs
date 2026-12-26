@@ -63,7 +63,7 @@ impl MeshProperty {
         true
     }
 
-    fn valid(&self, count: usize) -> bool {
+    pub(crate) fn valid(&self, count: usize) -> bool {
         self.min.is_finite()
             && self.max.is_finite()
             && self.min <= self.max

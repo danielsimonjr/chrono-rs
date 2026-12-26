@@ -9,6 +9,16 @@ pub struct Texture {
     pub scale: [f32; 2],
 }
 
+impl Default for Texture {
+    /// `ChTexture()`: no file, repeated once.
+    fn default() -> Self {
+        Self {
+            filename: String::new(),
+            scale: [1.; 2],
+        }
+    }
+}
+
 /// One stream per mesh. An empty index array selects vertex indexing;
 /// otherwise supply one index triple per triangle to preserve seams.
 /// Empty streams select geometric face normals or no UV coordinates.

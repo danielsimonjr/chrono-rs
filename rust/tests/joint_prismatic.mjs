@@ -72,3 +72,22 @@ for (const scene of [0, 1]) {
     close(world.prismaticReaction(joint).force, last.force, 1e-7);
 }
 assert.equal(row, rows.length);
+
+// ChLinkLockRevolutePrismatic: of a free motion only the slide along Z and the turn about X are left, as in
+// `revolute_prismatic_projects_velocity_and_replays` of joints/slide.rs.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    const guide = world.addBody({ fixed: true }), slider = world.addBody({ mass: 1 });
+    world.setInertia(slider, [1, 1, 1]);
+    for (const [slide, hinge] of [[[0, 0, 1], [0, 0, 1]], [[0, 0, 0], [1, 0, 0]], [[0, 0, NaN], [1, 0, 0]]])
+        assert.throws(() => world.addRevolutePrismatic(guide, slider, [0, 0, 0], slide, hinge));
+    assert.throws(() => world.addRevolutePrismatic(guide, guide, [0, 0, 0], [0, 0, 1], [1, 0, 0]));
+    world.addRevolutePrismatic(guide, slider, [0, 0, 0], [0, 0, -2], [3, 0, 0]);
+    world.setVelocity(slider, [1, 2, 3]);
+    world.setAngularVelocity(slider, [4, 5, 6]);
+    for (let step = 0; step < 100; step++) world.step(0.001);
+    const state = world.state(slider);
+    close(state.velocity, [0, 0, 3], 1e-9);
+    close(state.angularVelocity, [4, 0, 0], 1e-9);
+    close(state.position, [0, 0, 0.3], 1e-9);
+}

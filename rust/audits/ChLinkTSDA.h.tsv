@@ -1,65 +1,65 @@
 name	line	rust	js	evidence
-ChLinkTSDA()	41	rust/src/chrono_archive/tsda.rs LinearSpring::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Import initialized body-local anchors and the stored rest length of nonstiff links.
-ChLinkTSDA(const ChLinkTSDA&)	42	missing	missing	missing — Rust owns the archive and simulation, no standalone virtual clone or destructor.
-~ChLinkTSDA()	43	missing	missing	missing — Rust owns the archive and simulation, no standalone virtual clone or destructor.
-Clone()	46	missing	missing	missing — Rust owns the archive and simulation, no standalone virtual clone or destructor.
-SetRestLength()	50	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-SetSpringCoefficient()	54	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-SetDampingCoefficient()	58	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-SetActuatorForce()	62	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-IsStiff()	66	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
-GetStates()	69	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-SetStates()	72	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-GetRestLength()	75	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-GetLength()	78	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-GetDeformation()	81	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-GetVelocity()	84	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-GetForce()	87	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-GetPoint1Rel()	90	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-GetPoint1Abs()	93	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-GetPoint2Rel()	96	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-GetPoint2Abs()	99	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-GetFrame1Rel()	102	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-GetFrame2Rel()	105	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-GetSpringCoefficient()	109	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-GetDampingCoefficient()	113	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-GetActuatorForce()	117	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
-~ForceFunctor()	122	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-evaluate()	126	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-exportJSON()	135	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-RegisterForceFunctor()	140	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-GetForceFunctor()	143	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-~ODE()	148	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-GetNumStates()	151	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-SetInitialConditions()	155	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-CalculateRHS()	161	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-CalculateJac()	170	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-RegisterODE()	181	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
-Initialize()	185	rust/src/chrono_archive/tsda.rs LinearSpring::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Import initialized body-local anchors and the stored rest length of nonstiff links.
-ArchiveOut()	194	rust/src/chrono_archive/tsda.rs LinearSpring::save	checkpointJson	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Refresh world anchors, length and length rate before C++ reload.
-ArchiveIn()	197	rust/src/chrono_archive/tsda.rs LinearSpring::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Import initialized body-local anchors and the stored rest length of nonstiff links.
-Update()	200	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-GetNumCoordsPosLevel()	202	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-Variables()	205	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-InjectVariables()	206	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-InjectKRMMatrices()	207	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
-IntStateGather()	209	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-IntStateScatter()	210	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-IntStateGatherAcceleration()	211	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-IntStateScatterAcceleration()	212	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-IntLoadResidual_F()	213	rust/src/chrono_archive/tsda.rs LinearSpring::add	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-IntLoadResidual_Mv()	214	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-IntLoadLumpedMass_Md()	215	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-IntToDescriptor()	216	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-IntFromDescriptor()	222	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-LoadKRMMatrices()	224	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
-VariablesFbReset()	227	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-VariablesFbLoadForces()	228	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-VariablesQbLoadSpeed()	229	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-VariablesQbSetSpeed()	230	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-VariablesFbIncrementMq()	231	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-VariablesQbIncrementPosition()	232	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-ConstraintsFbLoadForces()	233	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
-ComputeQ()	251	rust/src/chrono_archive/tsda.rs LinearSpring::add	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
-CreateJacobianMatrices()	258	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
-ComputeJacobians()	262	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
+ChLinkTSDA()	41	rust/src/links/tsda.rs LinkTsda::new	createLinkTSDA	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — No force, automatic rest length, not stiff; 11 compiled cases.
+ChLinkTSDA(const ChLinkTSDA&)	42	missing — n/a: copy of a value type; LinkTsda derives Clone.	missing — n/a: copy of a value type; LinkTsda derives Clone.	missing — n/a: copy of a value type; LinkTsda derives Clone.
+~ChLinkTSDA()	43	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone()	46	missing — n/a: copy of a value type; LinkTsda derives Clone.	missing — n/a: copy of a value type; LinkTsda derives Clone.	missing — n/a: copy of a value type; LinkTsda derives Clone.
+SetRestLength()	50	rust/src/links/tsda.rs LinkTsda::set_rest_length	createLinkTSDA setRestLength	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Ends the automatic rest length (cases 1, 3, 5, 7, 8).
+SetSpringCoefficient()	54	rust/src/links/tsda.rs LinkTsda::set_spring_coefficient	createLinkTSDA setSpringCoefficient	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Linear law without a functor.
+SetDampingCoefficient()	58	rust/src/links/tsda.rs LinkTsda::set_damping_coefficient	createLinkTSDA setDampingCoefficient	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Linear law without a functor.
+SetActuatorForce()	62	rust/src/links/tsda.rs LinkTsda::set_actuator_force	createLinkTSDA setActuatorForce	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Linear law without a functor.
+IsStiff()	66	rust/src/links/tsda.rs LinkTsda::set_stiff	createLinkTSDA setStiff	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Jacobians at each update; the compiled class keeps them after IsStiff(false), here under set_compiled_quirks.
+GetStates()	69	rust/src/links/tsda.rs LinkTsda::states	createLinkTSDA getStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Internal states of the ODE.
+SetStates()	72	rust/src/links/tsda.rs LinkTsda::set_states	createLinkTSDA setStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Another count is refused.
+GetRestLength()	75	rust/src/links/tsda.rs LinkTsda::rest_length	createLinkTSDA getRestLength	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Given or automatic.
+GetLength()	78	rust/src/links/tsda.rs LinkTsda::length	createLinkTSDA getLength	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Current length; the compiled getter of a stiff link gives the last perturbed state (set_compiled_quirks).
+GetDeformation()	81	rust/src/links/tsda.rs LinkTsda::deformation	createLinkTSDA getDeformation	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Length less rest length.
+GetVelocity()	84	rust/src/links/tsda.rs LinkTsda::velocity	createLinkTSDA getVelocity	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Positive when extending.
+GetForce()	87	rust/src/links/tsda.rs LinkTsda::force	createLinkTSDA getForce	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Linear law, functor and functor of the states.
+GetPoint1Rel()	90	rust/src/links/tsda.rs LinkTsda::points_rel	createLinkTSDA getPoint1Rel	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Points given in body or world axes.
+GetPoint1Abs()	93	rust/src/links/tsda.rs LinkTsda::points_abs	createLinkTSDA getPoint1Abs	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Points at the last update.
+GetPoint2Rel()	96	rust/src/links/tsda.rs LinkTsda::points_rel	createLinkTSDA getPoint2Rel	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Points given in body or world axes.
+GetPoint2Abs()	99	rust/src/links/tsda.rs LinkTsda::points_abs	createLinkTSDA getPoint2Abs	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Points at the last update.
+GetFrame1Rel()	102	rust/src/links/tsda.rs LinkTsda::frames_rel	createLinkTSDA getFrame1Rel	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The point with the axes of the body.
+GetFrame2Rel()	105	rust/src/links/tsda.rs LinkTsda::frames_rel	createLinkTSDA getFrame2Rel	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The point with the axes of the body.
+GetSpringCoefficient()	109	rust/src/links/tsda.rs LinkTsda::spring_coefficient	createLinkTSDA getSpringCoefficient	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — As set.
+GetDampingCoefficient()	113	rust/src/links/tsda.rs LinkTsda::damping_coefficient	createLinkTSDA getDampingCoefficient	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — As set.
+GetActuatorForce()	117	rust/src/links/tsda.rs LinkTsda::actuator_force	createLinkTSDA getActuatorForce	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — As set.
+~ForceFunctor()	122	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+evaluate()	126	rust/src/links/tsda.rs TsdaForce	createLinkTSDA registerForceFunctor	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — A cubic law of time, length and rate, and a law of the internal states.
+exportJSON()	135	rust/src/links/tsda.rs TsdaForce	createLinkTSDA exportJSON	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — `export_json`: null unless the functor describes itself.
+RegisterForceFunctor()	140	rust/src/links/tsda.rs LinkTsda::register_force_functor	createLinkTSDA registerForceFunctor	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — None restores the linear law.
+GetForceFunctor()	143	rust/src/links/tsda.rs LinkTsda::force_functor	createLinkTSDA getForceFunctor	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The registered functor.
+~ODE()	148	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetNumStates()	151	rust/src/links/tsda.rs LinkTsda::num_states	createLinkTSDA getNumStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The length of the initial conditions, 1 to 64.
+SetInitialConditions()	155	rust/src/links/tsda.rs TsdaOde	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — `initial_conditions`, called at registration.
+CalculateRHS()	161	rust/src/links/tsda.rs TsdaOde	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — `rhs`: two coupled states that read the length and its rate.
+CalculateJac()	170	rust/src/links/tsda.rs TsdaOde	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — `jacobian`: gets the current states; the compiled class gives those of the last perturbation (set_compiled_quirks).
+RegisterODE()	181	rust/src/links/tsda.rs LinkTsda::register_ode	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The initial conditions become the states.
+Initialize()	185	rust/src/links/tsda.rs LinkTsda::initialize	createLinkTSDA initialize	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Points in body or world axes, and points that coincide.
+ArchiveOut()	194	rust/src/links/tsda.rs LinkTsda::write_archive	createLinkTSDA checkpoint	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — As in C++ without the functor and the ODE.
+ArchiveIn()	197	rust/src/links/tsda.rs LinkTsda::read_archive	createLinkTSDA restore	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The restored link evaluates alike; a damaged archive is refused.
+Update()	200	rust/src/links/tsda.rs LinkTsda::update	createLinkTSDA update	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Force, generalized force and Jacobians at two body states.
+GetNumCoordsPosLevel()	202	rust/src/links/tsda.rs LinkTsda::num_states	createLinkTSDA getNumStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — One coordinate for each internal state.
+Variables()	205	missing — n/a: solver hook; the carrier of the internal states is the vector of LinkTsda::states, and its force is LinkTsda::state_gather_acceleration (rust/src/links/tsda.rs).	missing — n/a: solver hook; the carrier of the internal states is the vector of LinkTsda::states, and its force is LinkTsda::state_gather_acceleration (rust/src/links/tsda.rs).	missing — n/a: solver hook; the carrier of the internal states is the vector of LinkTsda::states, and its force is LinkTsda::state_gather_acceleration (rust/src/links/tsda.rs).
+InjectVariables()	206	missing — n/a: solver hook; the internal states reach a solver through LinkTsda::state_gather, LinkTsda::load_residual_mv and LinkTsda::load_residual_f (rust/src/links/tsda.rs), which give nothing for an inactive link.	missing — n/a: solver hook; the internal states reach a solver through LinkTsda::state_gather, LinkTsda::load_residual_mv and LinkTsda::load_residual_f (rust/src/links/tsda.rs), which give nothing for an inactive link.	missing — n/a: solver hook; the internal states reach a solver through LinkTsda::state_gather, LinkTsda::load_residual_mv and LinkTsda::load_residual_f (rust/src/links/tsda.rs), which give nothing for an inactive link.
+InjectKRMMatrices()	207	missing — n/a: solver hook; the matrix block of a stiff link reaches a solver through LinkTsda::load_krm (rust/src/links/tsda.rs).	missing — n/a: solver hook; the matrix block of a stiff link reaches a solver through LinkTsda::load_krm (rust/src/links/tsda.rs).	missing — n/a: solver hook; the matrix block of a stiff link reaches a solver through LinkTsda::load_krm (rust/src/links/tsda.rs).
+IntStateGather()	209	rust/src/links/tsda.rs LinkTsda::state_gather	createLinkTSDA stateGather	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Nothing for an inactive link.
+IntStateScatter()	210	rust/src/links/tsda.rs LinkTsda::state_scatter	createLinkTSDA stateScatter	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — States first, then the update; an inactive link stays as it is.
+IntStateGatherAcceleration()	211	rust/src/links/tsda.rs LinkTsda::state_gather_acceleration	createLinkTSDA stateGatherAcceleration	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The right-hand side of the ODE.
+IntStateScatterAcceleration()	212	missing — n/a: solver hook; the C++ body is empty; LinkTsda::state_gather_acceleration (rust/src/links/tsda.rs) holds the accelerations of the last update.	missing — n/a: solver hook; the C++ body is empty; LinkTsda::state_gather_acceleration (rust/src/links/tsda.rs) holds the accelerations of the last update.	missing — n/a: solver hook; the C++ body is empty; LinkTsda::state_gather_acceleration (rust/src/links/tsda.rs) holds the accelerations of the last update.
+IntLoadResidual_F()	213	rust/src/links/tsda.rs LinkTsda::load_residual_f	createLinkTSDA loadResidualF	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Factor 1.5, a fixed body and a disabled link.
+IntLoadResidual_Mv()	214	rust/src/links/tsda.rs LinkTsda::load_residual_mv	createLinkTSDA loadResidualMv	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Unit mass of the internal states.
+IntLoadLumpedMass_Md()	215	rust/src/links/tsda.rs LinkTsda::load_lumped_mass	createLinkTSDA loadLumpedMass	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — c diag(M); the compiled method leaves out c (set_compiled_quirks).
+IntToDescriptor()	216	missing — n/a: solver hook; it copies the speeds and the residual of the internal states into the solver variables, which LinkTsda::state_gather and LinkTsda::load_residual_f (rust/src/links/tsda.rs) give.	missing — n/a: solver hook; it copies the speeds and the residual of the internal states into the solver variables, which LinkTsda::state_gather and LinkTsda::load_residual_f (rust/src/links/tsda.rs) give.	missing — n/a: solver hook; it copies the speeds and the residual of the internal states into the solver variables, which LinkTsda::state_gather and LinkTsda::load_residual_f (rust/src/links/tsda.rs) give.
+IntFromDescriptor()	222	missing — n/a: solver hook; it copies the solved speeds back, which LinkTsda::state_scatter (rust/src/links/tsda.rs) takes.	missing — n/a: solver hook; it copies the solved speeds back, which LinkTsda::state_scatter (rust/src/links/tsda.rs) takes.	missing — n/a: solver hook; it copies the solved speeds back, which LinkTsda::state_scatter (rust/src/links/tsda.rs) takes.
+LoadKRMMatrices()	224	rust/src/links/tsda.rs LinkTsda::load_krm	createLinkTSDA loadKRM	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — -(0.7 K + 0.3 R).
+VariablesFbReset()	227	missing — n/a: solver hook; it clears an accumulator; LinkTsda::load_residual_f (rust/src/links/tsda.rs) returns a new vector.	missing — n/a: solver hook; it clears an accumulator; LinkTsda::load_residual_f (rust/src/links/tsda.rs) returns a new vector.	missing — n/a: solver hook; it clears an accumulator; LinkTsda::load_residual_f (rust/src/links/tsda.rs) returns a new vector.
+VariablesFbLoadForces()	228	rust/src/links/tsda.rs LinkTsda::load_residual_f	createLinkTSDA loadResidualF	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The rows of the internal states, with the factor.
+VariablesQbLoadSpeed()	229	rust/src/links/tsda.rs LinkTsda::state_gather	createLinkTSDA stateGather	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The internal states as speeds.
+VariablesQbSetSpeed()	230	rust/src/links/tsda.rs LinkTsda::set_states	createLinkTSDA setStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The speeds as internal states.
+VariablesFbIncrementMq()	231	rust/src/links/tsda.rs LinkTsda::load_residual_mv	createLinkTSDA loadResidualMv	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — M v with factor 1.
+VariablesQbIncrementPosition()	232	missing — n/a: solver hook; the C++ body is empty; the internal states advance through LinkTsda::set_states (rust/src/links/tsda.rs).	missing — n/a: solver hook; the C++ body is empty; the internal states advance through LinkTsda::set_states (rust/src/links/tsda.rs).	missing — n/a: solver hook; the C++ body is empty; the internal states advance through LinkTsda::set_states (rust/src/links/tsda.rs).
+ConstraintsFbLoadForces()	233	rust/src/links/tsda.rs LinkTsda::load_residual_f	createLinkTSDA loadResidualF	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The rows of the two bodies, with the factor.
+ComputeQ()	251	rust/src/links/tsda.rs LinkTsda::generalized_force	createLinkTSDA generalizedForce	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Forces in world axes, torques in body axes, then the right-hand side.
+CreateJacobianMatrices()	258	rust/src/links/tsda.rs LinkTsda::jacobians	createLinkTSDA jacobians	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Square matrices of 12 + states rows, only for a stiff link.
+ComputeJacobians()	262	rust/src/links/tsda.rs LinkTsda::jacobians	createLinkTSDA jacobians	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Forward differences over 1e-8 within 4.3e-6 of the compiled ones.
