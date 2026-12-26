@@ -15,6 +15,7 @@
 //!   stiffness and a lumped mass. It has no weight, as in Chrono, where it is no `ChLoadableUVW`;
 //! - [`Element::Cable`]: `ChElementCableANCF`, with its own gravity;
 //! - [`Element::Euler`]: `ChElementBeamEuler` with its lumped mass and the gravity `M g` of `ComputeGravityForces`;
+//! - [`Element::Iga`]: `ChElementBeamIGA` with its mass matrix, also in its weight `M g`;
 //! - [`Element::Reissner`]: the Reissner shell, whose nodes have the position and rotation (seven coordinates) and
 //!   the velocity and angular velocity in the node frame (six), with the gravity of
 //!   [`shell_reissner::Element::gravity_forces`]: its weight by default, twice its weight as compiled
@@ -25,6 +26,7 @@ use super::contact::mesh_surface::SurfaceElement;
 use crate::ancf_core::{self, solid::Solid, Element as MeshElement, Error};
 use crate::beam::{
     ancf::{CableElement, CableSection},
+    cosserat::iga::MeshIga,
     euler::EulerBeam,
 };
 use crate::fea::{self, Bar, BarState};
@@ -55,6 +57,8 @@ pub enum Element {
     Cable(Box<AncfCable>),
     /// `ChElementBeamEuler` on two `ChNodeFEAxyzrot` nodes.
     Euler(Box<EulerBeam>),
+    /// `ChElementBeamIGA` on its two to twenty control `ChNodeFEAxyzrot` nodes.
+    Iga(Box<MeshIga>),
 }
 
 /// `ChElementCableANCF` with the state of its last force evaluation.
@@ -378,7 +382,7 @@ pub(crate) fn pressure_load(
 impl ancf_core::Element for Element {
     fn keep_reference(&mut self, x: &[f64], v: &[f64]) -> Result<bool, Error> {
         match self {
-            Self::Bar(_) | Self::Euler(_) | Self::ShellAncf(_) => Ok(true),
+            Self::Bar(_) | Self::Euler(_) | Self::Iga(_) | Self::ShellAncf(_) => Ok(true),
             Self::Tetra(t) => {
                 let volume = crate::tetra::shape_gradients(vec3s(x))
                     .ok_or(Error::NumericalFailure)?
@@ -421,6 +425,7 @@ impl ancf_core::Element for Element {
             Self::Tetra(_) | Self::Reissner(_) => 4,
             Self::Hexa(h) => h.element.kind().nodes(),
             Self::Bar(_) | Self::Cable(_) | Self::Euler(_) => 2,
+            Self::Iga(e) => e.beam().basis().degree() + 1,
             Self::ShellAncf(e) => MeshElement::node_count(&**e),
             Self::Solid(e) => MeshElement::node_count(&**e),
         }
@@ -430,7 +435,7 @@ impl ancf_core::Element for Element {
         match self {
             Self::Tetra(_) | Self::Hexa(_) | Self::Bar(_) => 3,
             Self::Cable(_) => 6,
-            Self::Reissner(_) | Self::Euler(_) => 7,
+            Self::Reissner(_) | Self::Euler(_) | Self::Iga(_) => 7,
             Self::ShellAncf(e) => MeshElement::node_dofs(&**e),
             Self::Solid(e) => MeshElement::node_dofs(&**e),
         }
@@ -445,7 +450,7 @@ impl ancf_core::Element for Element {
     }
 
     fn slot_rotates(&self, _slot: usize) -> bool {
-        matches!(self, Self::Reissner(_) | Self::Euler(_))
+        matches!(self, Self::Reissner(_) | Self::Euler(_) | Self::Iga(_))
     }
 
     fn surface_element(&self, ids: &[usize]) -> SurfaceElement {
@@ -460,26 +465,30 @@ impl ancf_core::Element for Element {
                 (4 | 8, _) => Some(SurfaceElement::Shell),
                 _ => None,
             },
-            Self::Bar(_) | Self::Cable(_) | Self::Euler(_) => None,
+            Self::Bar(_) | Self::Cable(_) | Self::Euler(_) | Self::Iga(_) => None,
         }
         .unwrap_or(SurfaceElement::Other)
     }
 
     fn reports_nodal_mass(&self) -> bool {
         match self {
-            Self::Tetra(_) | Self::Bar(_) | Self::ShellAncf(_) | Self::Euler(_) => true,
+            Self::Tetra(_) | Self::Bar(_) | Self::ShellAncf(_) | Self::Euler(_) | Self::Iga(_) => {
+                true
+            }
             Self::Solid(e) => MeshElement::reports_nodal_mass(&**e),
             Self::Reissner(_) | Self::Cable(_) | Self::Hexa(_) => false,
         }
     }
 
     fn uses_accelerations(&self) -> bool {
-        matches!(self, Self::Euler(_))
+        matches!(self, Self::Euler(_) | Self::Iga(_))
     }
 
     fn set_accelerations(&mut self, a: &[f64]) {
-        if let Self::Euler(e) = self {
-            e.set_accelerations(a);
+        match self {
+            Self::Euler(e) => e.set_accelerations(a),
+            Self::Iga(e) => e.set_accelerations(a),
+            _ => {}
         }
     }
 
@@ -547,6 +556,7 @@ impl ancf_core::Element for Element {
                 Ok(f.ok_or(Error::NumericalFailure)?.to_vec())
             }
             Self::Euler(e) => e.internal_forces(x, v),
+            Self::Iga(e) => e.internal_forces(x, v),
         }
     }
 
@@ -598,6 +608,7 @@ impl ancf_core::Element for Element {
                 Ok(h.ok_or(Error::NumericalFailure)?.concat())
             }
             Self::Euler(e) => e.krm(k, r, m),
+            Self::Iga(e) => e.krm(k, r, m),
         }
     }
 
@@ -716,6 +727,7 @@ impl ancf_core::Element for Element {
                 Ok(f.ok_or(Error::NumericalFailure)?.to_vec())
             }
             Self::Euler(e) => e.gravity_forces(g),
+            Self::Iga(e) => e.gravity_forces(g),
         }
     }
 }

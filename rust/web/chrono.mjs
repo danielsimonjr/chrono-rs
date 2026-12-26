@@ -12478,6 +12478,11 @@ export async function buildBeamSegment(source, { elements, start, end, up = [0, 
     return { nodes, elements: pairs, referenceRotations, rotation: Array.from(d.subarray(d.length - 4)) };
 }
 
+// What an Update of an extruder added and changed.
+function extrusion([node, element, moved, ...rest]) {
+    return { node, element: element < 0 ? null : element, moved: rest.slice(0, moved), changed: rest.slice(moved) };
+}
+
 // ChExtruderBeamEuler (order 0) and ChExtruderBeamIGA (order 1 to 10): a beam that grows out of an outlet { position,
 // rotation: [w, x, y, z] } along its z axis with a speed in m/s, by elements of `length` in m. It returns the layout: the
 // owner of the mesh inserts nodes()[0] and motor(), calls update(position of the newest node) after each step, and then
@@ -12507,8 +12512,7 @@ export async function createBeamExtruder(source, { order = 0, length, speed, out
             const count = wasm.fea_extruder_update(...vector(newest));
             check(count >= 0);
             if (count === 0) return null;
-            const [node, element, moved, ...rest] = geometryResult(wasm, count);
-            return { node, element: element < 0 ? null : element, moved: rest.slice(0, moved), changed: rest.slice(moved) };
+            return extrusion(geometryResult(wasm, count));
         },
         nodeCount: () => get(0)[0],
         elementCount: () => get(0)[1],
@@ -23684,6 +23688,30 @@ function mixedMeshMethods(wasm) {
             check(round ? widthY === undefined && widthZ === undefined : widthZ > 0);
             return id(wasm.fea_step_euler_beam(...ids(nodes, 2), ...triple(up), round ? diameter : widthY, round ? 0 : widthZ,
                 density, young, shear, alpha, beta));
+        },
+        // ChExtruderBeamEuler (order 0) or ChExtruderBeamIGA (order 1 to 10): a round beam (diameter m, density kg/m³, young
+        // and shear Pa, stiffness-proportional damping s) that leaves an outlet along its Z axis at `speed` (m/s) in elements
+        // of `length` (m), driven by a ChLinkMotorLinearSpeed on its newest node. Call update after every step: null, or the
+        // indices in nodes() and elements() of what it added and changed, as createBeamExtruder gives them. ground is a fixed
+        // node and motor a link of the mesh. compiledQuirks follows BeamExtruder and MeshExtruder of the Rust library.
+        addBeamExtruder({ order = 0, length, speed, outlet = {}, diameter, density, young, shear, damping = 0, compiledQuirks = false }) {
+            const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = outlet;
+            check(Number.isInteger(order) && order >= 0 && order <= 10 && typeof compiledQuirks === "boolean" && rotation?.length === 4);
+            const values = [length, speed, ...triple(position), ...rotation, diameter, density, young, shear, damping];
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            const extruder = id(wasm.fea_step_extruder(order, compiledQuirks));
+            const get = () => Array.from(read(wasm.fea_step_extruder_get(extruder)));
+            const [ground, motor] = get();
+            return {
+                ground, motor,
+                update() {
+                    const count = id(wasm.fea_step_extruder_update(extruder));
+                    return count === 0 ? null : extrusion(read(count));
+                },
+                nodes() { const d = get(); return d.slice(3, 3 + d[2]); },
+                elements() { const d = get(); return d.slice(3 + d[2]); },
+            };
         },
         addShellAncf(nodes, { lengthX, lengthY, alpha = 0, layers }) {
             write(ancfLayers(layers));

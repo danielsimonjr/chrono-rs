@@ -137,6 +137,8 @@ impl<E: Element> Mesh<E> {
             Link::NodeSlopeFrame { rotation, .. } => {
                 !n.rotates && n.x.len() >= 6 && unit_quaternion(*rotation).is_some()
             }
+            // The system steps no motor of its own on a node.
+            Link::SpeedMotor { .. } => false,
             Link::MateFix {
                 position1,
                 rotation1,

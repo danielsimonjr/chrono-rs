@@ -3345,12 +3345,21 @@ out of an outlet along its z axis. `update(position)` takes the position of
 the newest node after a step and names the new node, the new element, the
 nodes of the first IGA row and the elements with new knots. `motor()` gives
 the frames, offset and speed of the `ChLinkMotorLinearSpeed` on the newest
-node, and `setContact(radius)` starts the contact cloud. The extruder does
-not step anything: no mesh of the port drives a node with this motor yet.
+node, and `setContact(radius)` starts the contact cloud. This
+one is the layout alone; `mesh.addBeamExtruder({order, length, speed, outlet,
+diameter, density, young, shear, damping})` of `createMixedMesh`
+(`MeshExtruder` in Rust) puts the nodes, the elements and the motor in a mesh
+that steps: call its `update()` after every step.
 The compiled extruders add the outlet position twice to a new node and give
 the nodes before the first IGA element no contact; `compiledQuirks: true`
-does the same. The replay `fea_extruder` feeds the positions of seven
-compiled runs and finds the layouts equal, positions within 3.2e-17 m.
+does the same. On a mesh it also follows the motor, which pushes the beam ahead
+by the overshoot of each new node, and the Euler element, which starts with
+both nodes a quarter turn off. The replay `fea_extruder` feeds the positions of
+seven compiled runs and finds the layouts equal, positions within 3.2e-17 m. It
+also takes their 720 steps: positions within 9.9e-12 m for Euler beams and 2e-10,
+3.8e-9 and 2e-7 m for order 1, 2 and 3, whose compiled matrices are differences
+over 1e-10. One unit in the last place of the start positions moves these steps
+as much.
 
 ### Three-dimensional Euler beams
 

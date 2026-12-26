@@ -429,6 +429,7 @@ fea-contactables.csv	fea-contactables		cpp.csv
 fea-contact-surfaces.csv	fea-contact-surfaces		cpp.csv
 fea-boundary-faces.csv	fea-boundary-faces		cpp.csv
 fea-extruder.csv	fea-extruder		cpp.csv
+fea-extruder-motion.csv	fea-extruder		motion.csv
 fea-mesh-files.csv	fea-mesh-files		cpp.csv
 fea-mesh-files.txt	fea-mesh-files		cpp.txt
 fea-node-links.csv	fea-node-links		cpp.csv

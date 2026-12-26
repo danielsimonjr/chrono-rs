@@ -1,11 +1,23 @@
 //! `ChExtruderBeamEuler` and `ChExtruderBeamIGA` over the shared number buffer, one for each instance.
-use super::geometry::{Input, DATA};
-use crate::fea::builder::{BeamExtruder, ExtrudedNode};
-use crate::math::{Quat, Vec3};
+use super::{
+    fea_step::{id_result, with_mesh},
+    geometry::{Input, DATA},
+};
+use crate::{
+    ancf_core::Error,
+    beam::{
+        cosserat::{Damping, Inertia, Section},
+        euler::{self, MemberSection, Shape},
+    },
+    fea::builder::{BeamExtruder, ExtrudedNode, ExtrudedSection, Extrusion, MeshExtruder},
+    math::{Quat, Vec3},
+};
 use std::cell::RefCell;
 
 thread_local! {
     static EXTRUDER: RefCell<Option<BeamExtruder>> = const { RefCell::new(None) };
+    /// The extruders of the mesh of `fea_step_new`.
+    static ON_MESH: RefCell<Vec<MeshExtruder>> = const { RefCell::new(Vec::new()) };
 }
 
 fn publish(out: Vec<f64>) -> usize {
@@ -22,19 +34,110 @@ fn quaternion(q: Quat) -> [f64; 4] {
     [q.w, q.x, q.y, q.z]
 }
 
+/// The most extruders of one mesh.
+const MAX_ON_MESH: usize = 64;
+
+/// Drop the extruders of the old mesh.
+pub(super) fn forget_meshes() {
+    ON_MESH.with_borrow_mut(Vec::clear);
+}
+
+/// The layout of an order from element length, speed, position and rotation of the outlet.
+fn layout(order: usize, values: &[f64; 9], compiled_quirks: bool) -> Option<BeamExtruder> {
+    let &[length, speed, x, y, z, qw, qx, qy, qz] = values;
+    let outlet = (Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
+    match order {
+        0 => BeamExtruder::euler(length, outlet, speed, compiled_quirks),
+        _ => BeamExtruder::iga(order, length, outlet, speed, compiled_quirks),
+    }
+}
+
+fn numbers(step: &Extrusion) -> Vec<f64> {
+    let element = step.element.map_or(-1., |i| i as f64);
+    let mut out = vec![step.node as f64, element, step.moved.len() as f64];
+    out.extend(step.moved.iter().chain(&step.changed).map(|&i| i as f64));
+    out
+}
+
+/// Put an extruder with its ground, first node and motor in the mesh of `fea_step_new`, from `mesh_values`: the numbers
+/// of [`fea_extruder_new`], then the diameter (m), density (kg/m³), Young's and shear moduli (Pa) and the
+/// stiffness-proportional damping (s) of a round section. Returns its index, or `-code` with the mesh unchanged.
+#[no_mangle]
+pub extern "C" fn fea_step_extruder(order: usize, compiled_quirks: bool) -> i32 {
+    let input = Input::take();
+    let add = || {
+        let (values, section) = input.split_first_chunk::<9>()?;
+        let &[diameter, density, young, shear, beta] = section else {
+            return None;
+        };
+        let layout = layout(order, values, compiled_quirks)?;
+        let shape = Shape::Circular { diameter };
+        let section = if order == 0 {
+            let section = euler::Section {
+                shape,
+                density,
+                young,
+                shear,
+                alpha: 0.,
+                beta,
+            };
+            ExtrudedSection::Euler(MemberSection::Homogeneous(section, Default::default()))
+        } else {
+            let damping = Damping::Rayleigh(beta);
+            let section = Section::solid(shape, young, shear, Default::default(), damping)?;
+            let inertia = Inertia::solid(shape, density)?;
+            ExtrudedSection::Iga(Box::new((section, inertia, Default::default())))
+        };
+        Some((layout, section))
+    };
+    let made = add();
+    id_result(with_mesh(|mesh| {
+        let (layout, section) = made.ok_or(Error::InvalidInput)?;
+        ON_MESH.with_borrow_mut(|all| {
+            if all.len() >= MAX_ON_MESH {
+                return Err(Error::InvalidInput);
+            }
+            all.push(MeshExtruder::new(mesh, layout, section)?);
+            Ok(all.len() - 1)
+        })
+    }))
+}
+
+/// `Update` of the extruder `id` of the mesh after a step. Returns `-code` with the mesh unchanged, 0 when nothing was
+/// added, else the count of the numbers of [`fea_extruder_update`].
+#[no_mangle]
+pub extern "C" fn fea_step_extruder_update(id: usize) -> i32 {
+    id_result(with_mesh(|mesh| {
+        ON_MESH.with_borrow_mut(|all| {
+            let extruder = all.get_mut(id).ok_or(Error::InvalidInput)?;
+            let step = extruder.update(mesh)?;
+            Ok(step.map_or(0, |s| publish(numbers(&s))))
+        })
+    }))
+}
+
+/// Leave the fixed node of the ground and the link of the motor of the extruder `id`, the count of its nodes, its nodes
+/// and its elements in the mesh. Returns the count of numbers, 0 for a missing extruder.
+#[no_mangle]
+pub extern "C" fn fea_step_extruder_get(id: usize) -> usize {
+    ON_MESH.with_borrow(|all| {
+        let Some(e) = all.get(id) else { return 0 };
+        let (ground, motor) = e.support();
+        let mut out = vec![ground, motor, e.nodes().len()];
+        out.extend(e.nodes().iter().chain(e.elements()));
+        publish(out.into_iter().map(|i| i as f64).collect())
+    })
+}
+
 /// Make the extruder of an order (0: Euler beams) from `mesh_values`: element length, speed, position and rotation of
 /// the outlet. Returns false, with the old extruder kept, for refused numbers.
 #[no_mangle]
 pub extern "C" fn fea_extruder_new(order: usize, compiled_quirks: bool) -> bool {
     let input = Input::take();
-    let &[length, speed, x, y, z, qw, qx, qy, qz] = &input[..] else {
+    let Ok(values) = input[..].try_into() else {
         return false;
     };
-    let outlet = (Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
-    let made = match order {
-        0 => BeamExtruder::euler(length, outlet, speed, compiled_quirks),
-        _ => BeamExtruder::iga(order, length, outlet, speed, compiled_quirks),
-    };
+    let made = layout(order, values, compiled_quirks);
     let ok = made.is_some();
     if ok {
         EXTRUDER.set(made);
@@ -59,10 +162,7 @@ pub extern "C" fn fea_extruder_update(x: f64, y: f64, z: f64) -> i32 {
             Some(Ok(None)) => return 0,
             _ => return -1,
         };
-        let element = step.element.map_or(-1., |i| i as f64);
-        let mut out = vec![step.node as f64, element, step.moved.len() as f64];
-        out.extend(step.moved.iter().chain(&step.changed).map(|&i| i as f64));
-        publish(out) as i32
+        publish(numbers(&step)) as i32
     })
 }
 

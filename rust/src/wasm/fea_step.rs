@@ -127,7 +127,7 @@ fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     })
 }
 
-fn with_mesh<T>(f: impl FnOnce(&mut Mesh) -> Result<T, Error>) -> Result<T, i32> {
+pub(super) fn with_mesh<T>(f: impl FnOnce(&mut Mesh) -> Result<T, Error>) -> Result<T, i32> {
     MESH.with_borrow_mut(|slot| match slot.as_mut() {
         Some(mesh) => f(mesh).map_err(|e| -code(e)),
         None => Err(-code(Error::InvalidInput)),
@@ -160,7 +160,7 @@ pub extern "C" fn fea_step_select(mesh: i32) -> bool {
     known
 }
 
-fn id_result(r: Result<usize, i32>) -> i32 {
+pub(super) fn id_result(r: Result<usize, i32>) -> i32 {
     match r {
         Ok(id) => i32::try_from(id).unwrap_or(-code(Error::InvalidInput)),
         Err(c) => c,
@@ -228,6 +228,7 @@ pub extern "C" fn fea_step_new(gx: f64, gy: f64, gz: f64) -> bool {
             LAYERS.set(0);
             TABLE_POINTS.set(0);
             LOAD_POINTS.with_borrow_mut(Vec::clear);
+            super::fea_extruder::forget_meshes();
             true
         }
         Err(_) => false,

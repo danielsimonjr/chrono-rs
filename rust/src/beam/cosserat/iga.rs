@@ -11,9 +11,11 @@ use crate::{
 
 use std::sync::Arc;
 mod krm;
+mod mesh_iga;
 mod motion;
 mod section;
 pub use krm::{Acceleration, Krm};
+pub use mesh_iga::MeshIga;
 pub use motion::{Motion, Projection};
 
 #[derive(Clone, Copy, Debug, Default)]
