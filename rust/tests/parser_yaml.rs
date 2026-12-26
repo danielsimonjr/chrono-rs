@@ -341,8 +341,14 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
     for _ in 0..3 {
         model.step().unwrap();
         base.step().unwrap();
+        // The names of the bodies are in the checkpoint; nothing else may differ.
+        let mut renamed = model.system().clone();
+        for (i, name) in base.body_names.iter().enumerate() {
+            assert_eq!(base.system().bodies()[i].name(), name.as_str());
+            assert!(renamed.body_mut(i).unwrap().set_name(name));
+        }
         assert_eq!(
-            model.system().checkpoint().unwrap(),
+            renamed.checkpoint().unwrap(),
             base.system().checkpoint().unwrap()
         );
     }

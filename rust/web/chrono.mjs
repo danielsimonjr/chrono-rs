@@ -42770,6 +42770,178 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     };
 }
 
+// ChParserMbsYAML with any number of instances of its model in one system. `files` holds the texts `simulation` (the
+// blocks simulation, output and visualization), `solver` and `model`; a missing one is not loaded. A name is that of the
+// model file, without a prefix; a null instance is the current one, the last that populate made. A refused call throws a
+// RangeError with the reason and changes nothing. A lookup gives the index of the item: of a body in state().bodies, of a
+// mesh for meshNodes, of a motor among those of all instances. options.compiledQuirks gives the results of the compiled
+// class: a motor controller drives the motors of all instances, a second load controller of a name is ignored,
+// applyMotorControllerActuations swaps the actuation and the time, findNodeXYZ counts through the nodes of all instances,
+// and depopulate leaves motors behind, after which the bodies only drift.
+export async function createMbsYamlParser(source, files = {}, options = {}) {
+    const quirks = options?.compiledQuirks ?? false;
+    check(files && typeof files === "object" && typeof quirks === "boolean");
+    const { simulation = "", solver = "", model = "" } = files;
+    const texts = [simulation, solver, model];
+    check(texts.every(t => typeof t === "string" && t.length <= 1024 * 1024 && !t.includes("\0")));
+    const wasm = await instantiate(source);
+    check(typeof wasm.mbs_parser_load === "function");
+    const put = text => {
+        check(typeof text === "string" && !text.includes("\0") && text.length <= 1024);
+        writeBytes(wasm, new TextEncoder().encode(text));
+    };
+    const answer = value => {
+        if (value < 0) throw new RangeError(readText(wasm, -value));
+        return value;
+    };
+    const numbers = count => count > 0 ? Array.from(geometryResult(wasm, count)) : [];
+    writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
+    answer(wasm.mbs_parser_load(quirks));
+    const info = () => {
+        const [hasModel, hasSolver, count, present, nsc, gx, gy, gz, time, timeStep, ...firstBodies] =
+            numbers(wasm.mbs_parser_info());
+        check(firstBodies.length === present);
+        return { hasModelData: !!hasModel, hasSolverData: !!hasSolver, numInstances: count,
+            contactMethod: nsc ? "NSC" : "SMC", gravity: [gx, gy, gz], time, timeStep, firstBodies };
+    };
+    const at = instance => {
+        check(instance === null || Number.isInteger(instance) && instance >= 0 && instance < 2 ** 31);
+        return instance ?? -1;
+    };
+    const find = (kind, name, instance = null, node = 0) => {
+        check(Number.isInteger(node) && node >= 0 && node < 2 ** 31);
+        const place = at(instance);
+        put(name);
+        return numbers(answer(wasm.mbs_parser_find(kind, node, place)));
+    };
+    const pair = ([mesh, node]) => ({ mesh, node });
+    // The attached controllers of the caller: { controller, slot, motor, name, instance }.
+    let controllers = [];
+    const parser = {};
+    const attach = (motor, controller, name, instance) => {
+        check(typeof controller?.[motor ? "getActuation" : "getLoad"] === "function");
+        const place = at(instance);
+        check(place >= 0);
+        put(name);
+        answer(wasm.mbs_parser_attach(motor, place, false));
+        controller.initialize?.(parser, instance);
+        if (quirks && controllers.some(c => c.motor === motor && c.name === name)) return;
+        put(name);
+        const slot = answer(wasm.mbs_parser_attach(motor, place, true));
+        controllers.push({ controller, slot, motor, name, instance });
+    };
+    const state = () => {
+        const count = wasm.mbs_parser_state();
+        check(count > 0);
+        const a = geometryResult(wasm, count), vec = (start, length = 3) => Array.from(a.subarray(start, start + length));
+        // The place of a body of a removed instance is null.
+        const body = i => Number.isNaN(a[i]) ? null : { position: vec(i), rotation: vec(i + 3, 4),
+            velocity: vec(i + 7), angularVelocity: vec(i + 10) };
+        return { time: a[0], bodies: Array.from({ length: (count - 1) / 13 }, (_, i) => body(1 + 13 * i)) };
+    };
+    const apply = (motor, values) => {
+        check(values && typeof values === "object");
+        const entries = Object.entries(values);
+        const list = entries.flatMap(([, value]) => motor ? [value] : vector(value));
+        check(list.every(Number.isFinite) && entries.every(([name]) => name && !name.includes("\0")));
+        writeBytes(wasm, new TextEncoder().encode(entries.map(([name]) => name).join("\0")));
+        writeVectors(wasm, wasm.mesh_values, list);
+        answer(wasm.mbs_parser_apply(motor));
+    };
+    return Object.assign(parser, {
+        ...yamlParserMethods(wasm),
+        // HasModelData, HasSolverData, GetNumInstances and the system of CreateSystem.
+        info,
+        // Populate at { position (m), rotation } with a prefix for the names; returns the instance.
+        populate({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}, prefix = "") {
+            check(position?.length === 3 && rotation?.length === 4);
+            put(prefix);
+            writeVectors(wasm, wasm.mesh_values, position, rotation);
+            return answer(wasm.mbs_parser_populate());
+        },
+        // Depopulate: the later instances, and their controllers, move down by one index.
+        depopulate(instance) {
+            check(at(instance) >= 0);
+            answer(wasm.mbs_parser_depopulate(instance));
+            controllers = controllers.filter(c => c.instance !== instance);
+            for (const c of controllers) c.instance -= +(c.instance > instance);
+        },
+        findBodyByName: (name, instance = null) => find(0, name, instance)[0],
+        findBodiesByName: name => find(1, name),
+        findMotorByName: (name, instance = null) => find(2, name, instance)[0],
+        findMotorsByName: name => find(3, name),
+        findMeshByName: (name, instance = null) => find(4, name, instance)[0],
+        findMeshesByName: name => find(5, name),
+        // { mesh, node } of a node counted from zero.
+        findNodeXYZ: (mesh, node, instance = null) => pair(find(6, mesh, instance, node)),
+        findNodeXYZrot: (mesh, node, instance = null) => pair(find(7, mesh, instance, node)),
+        // A controller is { initialize?(parser, instance), synchronize?(time), advance?(step), getLoad() } with the load in N
+        // or N m, or getActuation() for a motor. Each step calls the last three in this order.
+        attachLoadController: (controller, name, instance) => attach(false, controller, name, instance),
+        attachMotorController: (controller, name, instance) => attach(true, controller, name, instance),
+        // The loads { name: [x, y, z] } or actuations { name: value } in all instances.
+        applyLoadControllerLoads: loads => apply(false, loads),
+        applyMotorControllerActuations: actuations => apply(true, actuations),
+        // DoStepDynamics; returns the new state. A failed step throws and leaves the system as it was.
+        step() {
+            const { time, timeStep } = info();
+            for (const { controller, slot, motor } of controllers) {
+                controller.synchronize?.(time);
+                controller.advance?.(timeStep);
+                const [x, y, z] = motor ? [controller.getActuation(), 0, 0] : vector(controller.getLoad());
+                check(Number.isFinite(x) && wasm.mbs_parser_set_controller(slot, x, y, z));
+            }
+            check(wasm.mbs_parser_step());
+            return state();
+        },
+        // { time, bodies: [{ position, rotation, velocity, angularVelocity } or null] }, world axes.
+        state,
+        // [{ position, slope, velocity }] of a mesh.
+        meshNodes(mesh) {
+            const a = numbers(wasm.mbs_parser_nodes(index(mesh, 2 ** 31)));
+            check(a.length > 0);
+            return Array.from({ length: a.length / 9 }, (_, i) => ({ position: a.slice(9 * i, 9 * i + 3),
+                slope: a.slice(9 * i + 3, 9 * i + 6), velocity: a.slice(9 * i + 6, 9 * i + 9) }));
+        },
+        // CreateFEAVisualizationAssets: the shapes of a mesh, with the names of createRenderScene and feaGlyphTypes.
+        meshShapes(name, instance = null) {
+            const place = at(instance);
+            put(name);
+            const a = numbers(answer(wasm.mbs_parser_shapes(place)));
+            return Array.from({ length: a.length / 12 }, (_, i) => {
+                const v = a.slice(12 * i, 12 * i + 12);
+                return { data: feaDataTypes[v[0]], glyph: feaGlyphTypes[v[1]], colormap: palettes[v[2]], range: [v[3], v[4]],
+                    smooth: !!v[5], wireframe: !!v[6], symbolsThickness: v[7], symbolsColor: v.slice(8, 11) };
+            });
+        },
+        // GetOutputComponents: a component set that createOutput takes.
+        outputComponents() {
+            const a = numbers(answer(wasm.mbs_parser_output())), size = a.pop();
+            const names = size > 0 ? readText(wasm, size).split("\0") : [];
+            const lists = ["bodies", "joints", "bushings", "tsdas", "rsdas", "linMotors", "rotMotors", "meshNodes"];
+            const set = Object.fromEntries(lists.map(list => [list, []]));
+            for (let i = 0, item = 0; i < a.length; item++) {
+                const [list, id, count] = a.slice(i, i + 3), v = a.slice(i + 3, i += 3 + count), name = names[item];
+                if (list === 0) set.bodies.push({ id, name, com: v.slice(0, 19), ref: v.slice(19) });
+                else if (list === 1) set.joints.push({ id, name, values: v.slice(0, 12), violations: v.slice(12) });
+                else if (list < 7) set[lists[list]].push({ id, name, values: v });
+                else {
+                    if (set.meshNodes.at(-1)?.mesh !== name) set.meshNodes.push({ mesh: name, nodes: [] });
+                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6) });
+                }
+            }
+            return set;
+        },
+        // WriteOutput of a frame; false without output. outputFile() gives the file.
+        writeOutput(frame, time) {
+            check(Number.isInteger(frame) && Math.abs(frame) < 2 ** 31 && Number.isFinite(time));
+            return !!answer(wasm.mbs_parser_write_output(frame, time));
+        },
+        // GetMotorActuationTypeString of MotorActuation (0 position, 1 speed, 2 force, 3 none).
+        motorActuationTypeString: type => readText(wasm, wasm.mbs_parser_actuation_name(type)),
+    });
+}
+
 // The ChParserYAML part of a YAML parser: the settings that all parsers share, the output database
 // and the frames that Output and Render choose. `text` is the YAML text of a parser of the caller
 // with the optional blocks output, visualization and simulation.frame_acceleration (any other key

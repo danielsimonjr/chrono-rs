@@ -11,20 +11,31 @@
 //! names the part and the reason; nothing is ever replaced by a different element.
 //! Lengths are in metres, angles in radians, times in seconds, forces in newtons.
 use super::description::{
-    BodyLoad, IntegratorType, JointType, LoadKind, MbsDescription, MotorActuation, RsdaTorque,
-    SolverType, TsdaForce,
+    BodyLoad, FeaBeamType, FeaConstraint, IntegratorType, JointType, LoadKind, MbsDescription,
+    MotorActuation, RsdaTorque, SolverType, TsdaForce,
 };
+use super::instances::{Attached, LoadController, MotorController};
+use super::output::{accelerations, lock_state, Accelerations};
 use super::utils::FunctionSpec;
-use super::YamlError;
+use super::{ParserYaml, YamlError};
+use crate::beam::ancf::CableSection;
 use crate::coupled::{Guide, Spindle};
+use crate::fea::{
+    builder::cable_segment,
+    step::{AncfCable, Element, Mesh},
+};
 use crate::force_functors::ForceFunctor;
 use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
 use crate::geometry::Cuboid;
-use crate::joints::{wrapper::bushing_matrices, Joint, Mode, MotorKind, Solver};
+use crate::joints::{
+    wrapper::{bushing_matrices, WrapperJoint},
+    Joint, Mode, MotorKind, Solver,
+};
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{Body, System};
+use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
 use crate::tsda::{ForceLaw, Response};
@@ -109,7 +120,11 @@ impl From<YamlError> for BuildError {
     }
 }
 
-fn refuse<T>(part: Part, name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
+pub(super) fn refuse<T>(
+    part: Part,
+    name: &str,
+    reason: impl Into<String>,
+) -> Result<T, BuildError> {
     Err(BuildError {
         part,
         name: name.into(),
@@ -193,17 +208,19 @@ pub struct BuiltMotor {
     /// The class of the motor.
     pub kind: MotorKind,
     /// Index of the rows of the guide or spindle and of the motor in the joint list; none for a FORCE motor that is FREE.
-    joint: Option<usize>,
+    pub(super) joint: Option<usize>,
     /// Index of the force or torque of a FORCE motor in the link-load list.
-    load: Option<usize>,
+    pub(super) load: Option<usize>,
     /// Motor frame origin in the frames of body 1 and body 2, and the axis in
     /// the frame of body 1 (frame 1 of ChLinkMotor).
     frame: [Vec3; 3],
-    /// The last external actuation, for a motor driven by a controller.
-    setpoint: f64,
-    /// The ChFunctionSetpoint of a controlled motor after the last step.
-    history: Setpoint,
-    /// The actuation of the previous step (see [`Model::compiled_quirks`]).
+    /// The axes of the motor frame in the frames of body 1 and body 2.
+    turn: [Quat; 2],
+    /// `ChLinkMotorRotation::GetMotorAngle` (rad), with the full turns, at the last step.
+    pub(super) angle: f64,
+    /// The ChFunctionSetpoint of a controlled motor.
+    pub(super) history: Setpoint,
+    /// The setpoint at the end of the previous step (see [`Model::compiled_quirks`]).
     previous: Option<f64>,
 }
 
@@ -213,10 +230,26 @@ impl BuiltMotor {
         if self.function != FunctionSpec::Controller {
             return sample_function(&self.function, t);
         }
-        let mut history = self.history;
-        history.set(self.setpoint, t).then_some(())?;
-        let [value, rate, _] = history.held();
+        let [value, rate, _] = self.history.held();
         Some([value, rate])
+    }
+
+    /// The motor frame 1 in the motor frame 2.
+    fn relative(&self, bodies: &[Body]) -> Frame {
+        let frame = |id: usize, side: usize| {
+            let b: &Body = &bodies[id];
+            Frame::new(b.position, b.orientation) * Frame::new(self.frame[side], self.turn[side])
+        };
+        frame(self.body2, 1).inverse() * frame(self.body1, 0)
+    }
+
+    /// The angle nearest to the last one (the multi-turn code of `ChLinkMotorRotation::Update`).
+    pub(super) fn track_angle(&mut self, bodies: &[Body]) {
+        if !self.linear {
+            let turn = std::f64::consts::TAU;
+            let angle = rot_vec(self.relative(bodies).rotation).z;
+            self.angle = angle - turn * ((angle - self.angle) / turn).round();
+        }
     }
 }
 
@@ -267,14 +300,15 @@ pub struct BuiltController {
     pub load: usize,
     pub spec: BodyLoad,
     /// The last vector set by the controller, in the frame that `local_load` chose.
-    value: Vec3,
+    pub(super) value: Vec3,
     /// The vector of the previous step, which the compiled C++ applies (see
     /// [`Model::compiled_quirks`]); `None` before the first step.
     previous: Option<Vec3>,
 }
 
-/// A multibody model built from YAML files, ready to step with the solver and
-/// integrator of its solver file.
+/// A multibody system with instances of the model of YAML files, ready to step with the solver and
+/// integrator of its solver file. Each list of elements holds the instances one after another, each in file order.
+/// `body_names` has an entry for each body of the system, those of removed instances included.
 #[derive(Clone, Debug)]
 pub struct Model {
     pub name: String,
@@ -292,6 +326,8 @@ pub struct Model {
     pub rsdas: Vec<(String, usize)>,
     pub motors: Vec<BuiltMotor>,
     pub controllers: Vec<BuiltController>,
+    /// Names of the FEA meshes and their indexes in the system.
+    pub meshes: Vec<(String, usize)>,
     pub description: MbsDescription,
     /// Reproduce the compiled C++ instead of the documented behaviour. Set when built
     /// ([`Model::build_with`]): the build then accepts the silent fallbacks of
@@ -310,11 +346,30 @@ pub struct Model {
     /// motor with a controller solves a step with the constraint error of the actuation of the step before.
     pub compiled_quirks: bool,
     /// The torsion index, free angle (rad) and table law of each nonlinear RSDA.
-    curves: Vec<(usize, f64, ForceFunctor)>,
-    system: System,
+    pub(super) curves: Vec<(usize, f64, ForceFunctor)>,
+    pub(super) system: System,
     timestep: f64,
     end_time: f64,
     iterations: Option<usize>,
+    /// Index of the first body of each instance.
+    pub(super) starts: Vec<usize>,
+    /// Calls of [`Model::populate`], those that failed included when compiled.
+    pub(super) created: usize,
+    /// Instances that took a step.
+    pub(super) stepped: usize,
+    /// Indexes of the body loads in the load list.
+    pub(super) loads: Vec<usize>,
+    /// Indexes of the links between nodes and bodies in the system.
+    pub(super) mesh_links: Vec<usize>,
+    /// The link frames of each kinematic joint, for the output.
+    pub(super) mounts: Vec<WrapperJoint>,
+    pub(super) parser: ParserYaml,
+    /// The accelerations before the last step, which the compiled output holds.
+    pub(super) stale: Vec<Accelerations>,
+    pub(super) load_controllers: Attached<dyn LoadController>,
+    pub(super) motor_controllers: Attached<dyn MotorController>,
+    /// The matrix of the compiled system is singular; see [`Model::depopulate`].
+    pub(super) singular: bool,
 }
 
 /// Names of built elements with their indexes in the lists of the system.
@@ -340,6 +395,10 @@ struct Builder<'a> {
     ids: BTreeMap<String, usize>,
     curves: Vec<(usize, f64, ForceFunctor)>,
     system: System,
+    loads: Vec<usize>,
+    mounts: Vec<WrapperJoint>,
+    /// Meshes of the instances before this one, which the compiled node lookup returns.
+    first_meshes: &'a [(String, usize)],
 }
 
 impl Builder<'_> {
@@ -567,6 +626,9 @@ impl Builder<'_> {
                 invalid("invalid mass, inertia or state")?;
             }
             let full = format!("{}{name}", self.prefix);
+            if !body.set_name(&full) {
+                invalid("the name is too long")?;
+            }
             self.ids.insert(name.clone(), self.system.add_body(body));
             names.push(full);
         }
@@ -621,12 +683,26 @@ impl Builder<'_> {
                 JointType::Universal => Joint::universal(a, b, p, x, y, bodies),
                 // ChLinkLockPointLine and ChLinkLockPointPlane keep the point of marker 1
                 // (body 1) on the X line or on the XY plane of marker 2 (body 2).
-                JointType::PointLine => Joint::point_line(b, a, p, x, bodies),
-                JointType::PointPlane => Joint::point_plane(b, a, p, z, bodies),
+                JointType::PointLine => {
+                    Joint::mate(a, b, f, f, [false, true, true, false, false, false], bodies)
+                }
+                JointType::PointPlane => Joint::mate(
+                    a,
+                    b,
+                    f,
+                    f,
+                    [false, false, true, false, false, false],
+                    bodies,
+                ),
             };
             let Some(joint) = joint else {
                 return refuse(Part::Joint, name, "invalid joint geometry");
             };
+            let states = [a, b].map(|i| lock_state(&bodies[i]));
+            let Some(mount) = WrapperJoint::new(j.kind, &full, states, f, None) else {
+                return refuse(Part::Joint, name, "invalid joint geometry");
+            };
+            self.mounts.push(mount);
             joints.push((full, self.system.joints.len()));
             self.system.joints.push(joint);
         }
@@ -813,6 +889,7 @@ impl Builder<'_> {
                 l,
                 law.unwrap_or(Modulation::Constant(0.)),
             )?;
+            self.loads.push(id);
             if let (None, Some(spec)) = (law, &l.modulation) {
                 if *spec == FunctionSpec::Controller {
                     return refuse(Part::BodyLoad, name, "a modulation has no controller");
@@ -891,6 +968,7 @@ impl Builder<'_> {
             let bodies = self.system.bodies();
             let axis2 = bodies[b2].direction_to_local(axis);
             let mount = motor_frame(bodies, [b1, b2], p, axis);
+            let turn = [b1, b2].map(|i| bodies[i].orientation.conjugate() * frame.rotation);
             let joint = match kind {
                 MotorKind::RotationAngle | MotorKind::RotationSpeed => Some(
                     Joint::rotation_speed_spindle(b1, b2, frame, 0., 0., spindle, bodies),
@@ -930,10 +1008,136 @@ impl Builder<'_> {
                 kind,
                 joint,
                 load: load.flatten(),
-                setpoint: 0.,
+                turn,
+                angle: 0.,
                 history: Setpoint::default(),
                 previous: None,
             });
+        }
+        Ok(out)
+    }
+
+    /// The meshes of `Populate`. The compiled class leaves the points of a beam where the file has them, for each
+    /// instance (ChParserMbsYAML.cpp:1492); the default places them in the model frame, as `Populate` documents.
+    fn meshes(&mut self) -> Result<Vec<(String, usize)>, BuildError> {
+        let mut out = Vec::new();
+        for (name, beam) in &self.d.fea_beams {
+            let no = |reason: &str| refuse(Part::FeaBeam, name, reason);
+            if self.d.sim.solver.kind == SolverType::BarzilaiBorwein {
+                return no("a mesh has a stiffness matrix, which BARZILAI_BORWEIN cannot solve");
+            }
+            // The reader refuses the sections and materials of the other types, as the compiled parser does.
+            let sections = &self.d.fea_sections;
+            let section = sections
+                .iter()
+                .find(|s| Some(&s.name) == beam.section.as_ref());
+            let (FeaBeamType::AncfCable, Some(section)) = (beam.kind, section) else {
+                return no("only ANCF_CABLE beams are supported");
+            };
+            let section = CableSection {
+                young: section.young_modulus,
+                density: section.density,
+                rayleigh_damping: section.rayleigh_damping,
+                ..CableSection::with_diameter(section.diameter)
+            };
+            let [start, end] = [beam.start, beam.end].map(|p| match self.quirks {
+                true => p,
+                false => self.point(p),
+            });
+            let count = usize::try_from(beam.num_elements).unwrap_or(0);
+            let Some(segment) = cable_segment(count, start, end) else {
+                return no("invalid end points or number of elements");
+            };
+            let Ok(mut mesh) = Mesh::new_mixed([0.; 3]) else {
+                return no("the mesh was rejected");
+            };
+            mesh.set_compiled_quirks(self.quirks);
+            let d = segment.direction;
+            for p in &segment.positions {
+                if mesh
+                    .add_node(&[p.x, p.y, p.z, d.x, d.y, d.z], &[0.; 6], false)
+                    .is_err()
+                {
+                    return no("invalid nodes");
+                }
+            }
+            for &[a, b] in &segment.elements {
+                let ends = [segment.positions[a], d, segment.positions[b], d];
+                let Ok(cable) = AncfCable::new(&section, ends) else {
+                    return no("invalid section or length");
+                };
+                if mesh
+                    .add_element(&[a, b], Element::Cable(Box::new(cable)))
+                    .is_err()
+                {
+                    return no("the mesh is too large");
+                }
+            }
+            let full = format!("{}{name}", self.prefix);
+            let Some(id) = self.system.add_mesh(mesh) else {
+                return no("the meshes of the system are too large");
+            };
+            if !self.system.set_mesh_name(id, &full) {
+                return no("the name is too long");
+            }
+            if super::instances::output_ids(beam, count + 1).is_none() {
+                return no("Invalid beam output node");
+            }
+            out.push((full, id));
+        }
+        Ok(out)
+    }
+
+    /// The links between nodes and bodies. `FindNodeXYZ` of the compiled class reads one node list of all instances
+    /// (ChParserMbsYAML.cpp:1201), so the bodies of a later instance hold the nodes of the first one.
+    fn mesh_links(&mut self, meshes: &[(String, usize)]) -> Result<Vec<usize>, BuildError> {
+        let mut out = Vec::new();
+        for (name, link) in &self.d.fea_constraints {
+            let part = Part::FeaConstraint;
+            let (mesh, index, body, slope) = match link {
+                FeaConstraint::NodeFrame { mesh, index, body } => (mesh, *index, body, None),
+                FeaConstraint::NodeSlopeFrame {
+                    mesh,
+                    index,
+                    body,
+                    direction,
+                } => (mesh, *index, body, Some(*direction)),
+                FeaConstraint::NodeNode { .. } => {
+                    return refuse(
+                        part,
+                        name,
+                        "NODE_NODE is not implemented by ChParserMbsYAML",
+                    );
+                }
+            };
+            let Some(at) = self.d.fea_beams.iter().position(|b| b.0 == *mesh) else {
+                return refuse(part, name, format!("no FEA mesh named '{mesh}'"));
+            };
+            let mesh = match self.first_meshes.get(at).filter(|_| self.quirks) {
+                Some(first) => first.1,
+                None => meshes[at].1,
+            };
+            let node = usize::try_from(index).ok().and_then(|i| i.checked_sub(1));
+            let id = self.body_id(part, name, body)?;
+            let link = node.and_then(|node| match slope {
+                None => self.system.node_frame_link(mesh, node, id, None),
+                // `SetDirectionInBodyCoords`
+                Some(direction) => {
+                    let axes = self
+                        .system
+                        .body(id)?
+                        .reference_moving_frame()
+                        .frame
+                        .rotation;
+                    let world = axes.rotate(direction);
+                    self.system
+                        .node_slope_frame_link(mesh, node, id, Some(world))
+                }
+            });
+            match link.and_then(|link| self.system.add_mesh_link(mesh, link)) {
+                Some(id) => out.push(id),
+                None => return refuse(part, name, "invalid node or direction"),
+            }
         }
         Ok(out)
     }
@@ -972,6 +1176,15 @@ impl Model {
         prefix: &str,
         compiled_quirks: bool,
     ) -> Result<Self, BuildError> {
+        let mut model = Self::new(d, compiled_quirks)?;
+        model.populate(model_frame, prefix)?;
+        Ok(model)
+    }
+
+    /// `ChParserMbsYAML` that loaded these files, with the system of `CreateSystem` and `SetSimulationParameters` and no
+    /// instance of the model yet. Without a solver file that is a `ChSystemNSC` with its default settings, without
+    /// gravity.
+    pub fn new(d: MbsDescription, compiled_quirks: bool) -> Result<Self, BuildError> {
         if !compiled_quirks {
             if let Some(note) = d
                 .notes
@@ -985,64 +1198,151 @@ impl Model {
                 );
             }
         }
-        if let Some((name, _)) = d.fea_beams.first() {
+        let mut b = Builder {
+            d: &d,
+            quirks: compiled_quirks,
+            frame: Frame::IDENTITY,
+            prefix: "",
+            ids: BTreeMap::new(),
+            curves: Vec::new(),
+            system: System::new(Vec3::ZERO),
+            loads: Vec::new(),
+            mounts: Vec::new(),
+            first_meshes: &[],
+        };
+        let (timestep, iterations) = if d.has_solver {
+            b.simulation()?
+        } else {
+            (d.sim.integrator.time_step, None)
+        };
+        let system = b.system;
+        Ok(Self {
+            name: d.name.clone(),
+            body_names: Vec::new(),
+            joints: Vec::new(),
+            bushings: Vec::new(),
+            constraints: Vec::new(),
+            tsdas: Vec::new(),
+            rsdas: Vec::new(),
+            motors: Vec::new(),
+            controllers: Vec::new(),
+            meshes: Vec::new(),
+            compiled_quirks,
+            timestep,
+            end_time: d.sim.end_time,
+            iterations,
+            parser: ParserYaml::of(&d, compiled_quirks),
+            description: d,
+            curves: Vec::new(),
+            system,
+            starts: Vec::new(),
+            created: 0,
+            stepped: 0,
+            loads: Vec::new(),
+            mesh_links: Vec::new(),
+            mounts: Vec::new(),
+            stale: Vec::new(),
+            load_controllers: Attached::default(),
+            motor_controllers: Attached::default(),
+            singular: false,
+        })
+    }
+
+    /// `Populate(sys, model_frame, model_prefix)`: add an instance of the model at the frame, with the prefix before
+    /// each name, and return its index. The frame places the bodies, joints, points and axes of the file. Refused, with
+    /// the model unchanged, without a model file, for an invalid frame, above [`super::instances::MAX_INSTANCES`]
+    /// instances or [`super::instances::MAX_PARTS`] elements of several instances, and for a part that cannot be built.
+    pub fn populate(&mut self, model_frame: Frame, prefix: &str) -> Result<usize, BuildError> {
+        let instance = self.starts.len();
+        if !self.description.has_model {
+            self.created += usize::from(self.compiled_quirks);
+            return refuse(Part::Input, "", "No YAML model loaded");
+        }
+        if self.compiled_quirks && self.created != instance {
             return refuse(
-                Part::FeaBeam,
-                name,
-                "FEA meshes are built by mbs_yaml::cable",
+                Part::Input,
+                "",
+                "the compiled Populate reads outside of its lists after Depopulate",
             );
         }
-        if let Some((name, _)) = d.fea_constraints.first() {
-            return refuse(
-                Part::FeaConstraint,
-                name,
-                "FEA meshes are built by mbs_yaml::cable",
-            );
-        }
-        if !(model_frame.position.is_finite() && (model_frame.rotation.norm() - 1.).abs() <= 1e-12)
+        let Frame { position, rotation } = model_frame;
+        // A NaN fails both comparisons.
+        if !(position.norm() <= super::instances::MAX_OFFSET
+            && (rotation.norm() - 1.).abs() <= 1e-12)
         {
             return refuse(
                 Part::Simulation,
                 "model_frame",
-                "the frame must be finite with a unit rotation",
+                "the frame must be near the origin with a unit rotation",
             );
         }
+        self.check_limits(prefix)?;
         let mut b = Builder {
-            d: &d,
-            quirks: compiled_quirks,
+            d: &self.description,
+            quirks: self.compiled_quirks,
             frame: model_frame,
             prefix,
             ids: BTreeMap::new(),
             curves: Vec::new(),
-            system: System::new(Vec3::ZERO),
+            system: self.system.clone(),
+            loads: Vec::new(),
+            mounts: Vec::new(),
+            first_meshes: &self.meshes,
         };
-        let (timestep, iterations) = b.simulation()?;
         let body_names = b.bodies()?;
         let (joints, bushings) = b.joints()?;
         let constraints = b.constraints()?;
         let tsdas = b.tsdas()?;
         let rsdas = b.rsdas()?;
         let controllers = b.loads()?;
-        let motors = b.motors()?;
-        let (system, curves) = (b.system, b.curves);
-        Ok(Self {
-            name: d.name.clone(),
-            body_names,
-            joints,
-            bushings,
-            constraints,
-            tsdas,
-            rsdas,
-            motors,
-            controllers,
-            compiled_quirks,
-            timestep,
-            end_time: d.sim.end_time,
-            iterations,
-            description: d,
+        let mut motors = b.motors()?;
+        let meshes = b.meshes()?;
+        let mesh_links = b.mesh_links(&meshes)?;
+        // Two bodies that do not move hold a node of the first instance twice: rows without a solution of the LU.
+        let twice = self.compiled_quirks
+            && instance > 0
+            && self.description.fea_constraints.iter().any(|(_, link)| {
+                let (FeaConstraint::NodeFrame { body, .. }
+                | FeaConstraint::NodeSlopeFrame { body, .. }) = link
+                else {
+                    return false;
+                };
+                b.ids.get(body).is_some_and(|&i| b.system.bodies()[i].fixed)
+            });
+        let Builder {
+            mut system,
             curves,
-            system,
-        })
+            loads,
+            mounts,
+            ..
+        } = b;
+        system.force_update();
+        for (i, m) in motors.iter_mut().enumerate() {
+            m.track_angle(system.bodies());
+            // The motors of all instances share one compiled function object.
+            if let Some(first) = self.motors.get(i).filter(|_| self.compiled_quirks) {
+                m.history = first.history;
+            }
+        }
+        self.starts.push(self.system.bodies().len());
+        self.system = system;
+        self.body_names.extend(body_names);
+        self.joints.extend(joints);
+        self.bushings.extend(bushings);
+        self.constraints.extend(constraints);
+        self.tsdas.extend(tsdas);
+        self.rsdas.extend(rsdas);
+        self.controllers.extend(controllers);
+        self.motors.extend(motors);
+        self.meshes.extend(meshes);
+        self.mesh_links.extend(mesh_links);
+        self.curves.extend(curves);
+        self.loads.extend(loads);
+        self.mounts.extend(mounts);
+        self.singular |= twice;
+        self.stale.clear();
+        self.created += 1;
+        Ok(instance)
     }
 
     pub fn system(&self) -> &System {
@@ -1066,7 +1366,7 @@ impl Model {
     /// The command of a motor at time `t`: its function, or the last controller actuation.
     pub fn command(&self, motor: &BuiltMotor, t: f64) -> Option<f64> {
         match motor.function {
-            FunctionSpec::Controller => Some(motor.setpoint),
+            FunctionSpec::Controller => Some(motor.history.held()[0]),
             _ => sample_function(&motor.function, t).map(|s| s[0]),
         }
     }
@@ -1076,6 +1376,14 @@ impl Model {
         let bodies = self.system.bodies();
         let pair = [&bodies[motor.body1], &bodies[motor.body2]];
         frame_speed(pair, motor.linear, motor.axis, motor.frame)
+    }
+    /// `ChLinkMotorLinear::GetMotorPos` (m) or `ChLinkMotorRotation::GetMotorAngle` (rad, with the full turns).
+    pub fn motor_position(&self, motor: &BuiltMotor) -> f64 {
+        if motor.linear {
+            motor.relative(self.system.bodies()).position.z
+        } else {
+            motor.angle
+        }
     }
     /// `GetMotorForce` in N or `GetMotorTorque` in N·m on body 1: the reaction of the motor row, zero before the first
     /// step, or the actuation of a FORCE motor at the present time.
@@ -1097,17 +1405,14 @@ impl Model {
             .unwrap_or_default()
     }
 
-    /// Set the actuation of a motor driven by a controller (`ChMotorController::GetActuation`).
+    /// Set the actuation of the motor of that full name, driven by a controller, for the present time.
     pub fn set_actuation(&mut self, motor: &str, value: f64) -> Option<()> {
+        let t = self.system.time();
         let m = self.motors.iter_mut().find(|m| m.name == motor)?;
-        if m.function != FunctionSpec::Controller || !value.is_finite() {
-            return None;
-        }
-        m.setpoint = value;
-        Some(())
+        (m.function == FunctionSpec::Controller && m.history.set(value, t)).then_some(())
     }
 
-    /// Set the vector of a load controller (`ChLoadController::GetLoad`), in body axes or
+    /// Set the vector of the load controller of that full name (`ChLoadController::GetLoad`), in body axes or
     /// in global axes as the file chose with `local_load`.
     pub fn set_load(&mut self, controller: &str, value: Vec3) -> Option<()> {
         let c = self.controllers.iter_mut().find(|c| c.name == controller)?;
@@ -1118,13 +1423,15 @@ impl Model {
         Some(())
     }
 
-    /// Advance exactly one step (`ChParserMbsYAML::DoStepDynamics`). Motor commands are
-    /// sampled at the start of the step. A failed step leaves the model unchanged.
+    /// Advance exactly one step (`ChParserMbsYAML::DoStepDynamics`). The attached controllers are synchronized and
+    /// advanced and give their loads and actuations, and the motor functions are sampled at the start of the step. A
+    /// failed step leaves the system unchanged; an attached controller keeps its new state.
     pub fn step(&mut self) -> Option<()> {
         let t = self.system.time();
         if self.end_time >= 0. && t >= self.end_time {
             return None;
         }
+        self.run_controllers(t)?;
         let mut trial = self.system.clone();
         for c in &self.controllers {
             let value = match c.previous {
@@ -1137,17 +1444,25 @@ impl Model {
             load.modulation = Modulation::Constant(1.);
         }
         self.drive(&mut trial)?;
-        self.solve(&mut trial, self.timestep)?;
-        for id in 0..trial.spring_count() {
-            trial.spring_state(id)?;
+        if self.singular {
+            drift(&mut trial, self.timestep)?;
+        } else {
+            self.solve(&mut trial, self.timestep)?;
+        }
+        for (_, id) in &self.tsdas {
+            trial.spring_state(*id)?;
+        }
+        if self.compiled_quirks {
+            self.stale = self.system.bodies().iter().map(accelerations).collect();
         }
         self.system = trial;
+        self.stepped = self.starts.len();
         for c in &mut self.controllers {
             c.previous = Some(c.value);
         }
         for m in &mut self.motors {
-            m.previous = Some(m.setpoint);
-            m.history.set(m.setpoint, t);
+            m.previous = Some(m.history.held()[0]);
+            m.track_angle(self.system.bodies());
         }
         Some(())
     }
@@ -1203,6 +1518,32 @@ impl Model {
             None => system.step(dt).ok(),
         }
     }
+}
+
+/// The step of the compiled system after `ChSolverSparseLU` failed: the change of the velocities is zero.
+fn drift(system: &mut System, dt: f64) -> Option<()> {
+    let state = system.state_gather().ok()?;
+    let mut x = state.x;
+    let (positions, _) = x.as_chunks_mut::<7>();
+    for (x, v) in positions.iter_mut().zip(state.v.as_chunks::<6>().0) {
+        for i in 0..3 {
+            x[i] += dt * v[i];
+        }
+        let turn = from_rot_vec(Vec3::new(v[3], v[4], v[5]) * dt);
+        let q = Quat::new(x[3], x[4], x[5], x[6]) * turn;
+        x[3..].copy_from_slice(&[q.w, q.x, q.y, q.z]);
+    }
+    for id in system.mesh_ids() {
+        let mesh = system.mesh_mut(id)?;
+        for node in 0..mesh.node_count() {
+            let (x, v) = mesh.node(node)?;
+            // The nodes of a cable have as many coordinates as velocities.
+            let x: Vec<f64> = x.iter().zip(v).map(|(x, v)| x + dt * v).collect();
+            let v = v.to_vec();
+            mesh.set_node_state(node, &x, &v, &vec![0.; v.len()]).ok()?;
+        }
+    }
+    system.state_scatter(&x, &state.v, state.time + dt).ok()
 }
 
 #[cfg(test)]

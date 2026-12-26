@@ -393,6 +393,18 @@ pub enum MotorActuation {
     None,
 }
 
+impl MotorActuation {
+    /// `ChParserMbsYAML::GetMotorActuationTypeString`. Its "unknown" belongs to a value outside of the enumeration.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Position => "position",
+            Self::Speed => "speed",
+            Self::Force => "force",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Motor {
     pub linear: bool,
@@ -497,6 +509,10 @@ pub struct MbsDescription {
     pub fea_sections: Vec<FeaBeamSection>,
     pub fea_beams: Vec<(String, FeaBeam)>,
     pub fea_constraints: Vec<(String, FeaConstraint)>,
+    /// `HasModelData`: a model file was read.
+    pub has_model: bool,
+    /// `HasSolverData`: a solver file was read.
+    pub has_solver: bool,
     /// Keys of the files that the C++ parser never reads.
     pub ignored: Vec<String>,
     /// Values that the C++ parser replaces or drops without a message.
@@ -524,6 +540,8 @@ impl Default for MbsDescription {
             fea_sections: Vec::new(),
             fea_beams: Vec::new(),
             fea_constraints: Vec::new(),
+            has_model: false,
+            has_solver: false,
             ignored: Vec::new(),
             notes: Vec::new(),
         }
@@ -1118,6 +1136,16 @@ impl MbsDescription {
         })
     }
 
+    /// `ChParserMbsYAML::LoadSimData`: the `simulation`, `output` and `visualization` blocks of a document of the caller.
+    pub fn read_settings(&mut self, label: &str, text: &str) -> Res<()> {
+        let root = tree(text).ok_or_else(|| YamlError {
+            path: label.into(),
+            message: "malformed or unsupported YAML".into(),
+        })?;
+        let ctx = Context::new();
+        self.read_sim_data(&At::root(&root, label, &ctx))
+    }
+
     fn read_sim_data(&mut self, a: &At) -> Res<()> {
         let d = self;
         {
@@ -1254,7 +1282,9 @@ impl MbsDescription {
                 }
             }
             Ok(())
-        })
+        })?;
+        self.has_solver = true;
+        Ok(())
     }
 
     /// `ChParserMbsYAML::LoadModelData`. `reference` is the folder of the model file.
@@ -1402,7 +1432,9 @@ impl MbsDescription {
                 }
             }
             Ok(())
-        })
+        })?;
+        self.has_model = true;
+        Ok(())
     }
 
     fn read_beams(&mut self, fea: &At) -> Res<()> {

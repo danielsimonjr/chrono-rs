@@ -13,14 +13,14 @@ thread_local! {
     pub(super) static PARSER: RefCell<Option<ParserYaml>> = const { RefCell::new(None) };
 }
 
-fn give(bytes: Vec<u8>) -> isize {
+pub(super) fn give(bytes: Vec<u8>) -> isize {
     let size = bytes.len() as isize;
     INPUT.set(bytes);
     size
 }
 
 /// The fields of an input of at most `limit` bytes.
-fn fields<const N: usize>(limit: usize) -> Option<[String; N]> {
+pub(super) fn texts<const N: usize>(limit: usize) -> Option<[String; N]> {
     INPUT.with_borrow(|input| {
         if input.len() > limit {
             return None;
@@ -35,7 +35,7 @@ fn fields<const N: usize>(limit: usize) -> Option<[String; N]> {
 /// of the refusal in the input buffer; a refusal keeps the parser of before.
 #[no_mangle]
 pub extern "C" fn yaml_parser_load(compiled_quirks: bool) -> isize {
-    let Some([label, text]) = fields(MAX_TEXT) else {
+    let Some([label, text]) = texts(MAX_TEXT) else {
         return -give(b"the input is not text or too long".to_vec());
     };
     match ParserYaml::load(&label, &text, compiled_quirks) {
@@ -52,8 +52,7 @@ pub extern "C" fn yaml_parser_load(compiled_quirks: bool) -> isize {
 /// the length of the text, or 0 without a parser.
 #[no_mangle]
 pub extern "C" fn yaml_parser_settings() -> isize {
-    PARSER.with_borrow(|parser| {
-        let Some(p) = parser else { return 0 };
+    with(0, |p| {
         let flag = |b: bool| f64::from(u8::from(b));
         let (v, a) = (&p.visual, &p.frame_acceleration);
         let direction = a.as_ref().map_or(crate::math::Vec3::X, |a| a.direction);
@@ -88,7 +87,11 @@ pub extern "C" fn yaml_parser_settings() -> isize {
     })
 }
 
+/// Use the parser of [`yaml_parser_load`], or else the base class of that of `mbs_parser_load`.
 fn with<T>(none: T, f: impl FnOnce(&mut ParserYaml) -> T) -> T {
+    if PARSER.with_borrow(Option::is_none) {
+        return super::mbs_parser::with_base(f).unwrap_or(none);
+    }
     PARSER.with_borrow_mut(|p| p.as_mut().map_or(none, f))
 }
 
@@ -106,7 +109,7 @@ pub extern "C" fn yaml_parser_set_verbose(verbose: bool) -> bool {
 /// of the refusal.
 #[no_mangle]
 pub extern "C" fn yaml_parser_set_output_dir(is_directory: bool) -> isize {
-    let Some([dir]) = fields(MAX_NAME) else {
+    let Some([dir]) = texts(MAX_NAME) else {
         return -give(b"the directory name is not text or too long".to_vec());
     };
     with(0, |p| match p.set_output_dir(&dir, |_| is_directory) {
@@ -122,7 +125,7 @@ pub extern "C" fn yaml_parser_file_text(info: bool) -> isize {
     if info {
         return with(-1, |p| give(p.print_output_file_info().into_bytes()));
     }
-    let Some([label, stem]) = fields(2 * MAX_NAME) else {
+    let Some([label, stem]) = texts(2 * MAX_NAME) else {
         return -1;
     };
     with(-1, |p| {

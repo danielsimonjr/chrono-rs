@@ -567,6 +567,7 @@ mod loaders;
 mod loads;
 mod matrix;
 mod mbd_matrix;
+mod mbs_parser;
 mod mbs_yaml;
 mod mesh;
 mod motion_profile;
