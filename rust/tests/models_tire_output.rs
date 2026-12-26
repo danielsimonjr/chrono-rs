@@ -115,7 +115,7 @@ fn visualization_assets_match_the_compiled_classes() {
 /// The meshes that the classes name are files of data/vehicle.
 #[test]
 fn mesh_files_exist() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/data/vehicle/");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
     let mut found = 0;
     for class in TIRES {
         let tire = tire_visual(class, false).unwrap();
