@@ -26,7 +26,7 @@ const SETTINGS = [["mrole_Reduced", true, { drive: "fwd", brake: "shafts" }], ["
     ["mrole_Full", false, { drive: "simpleXwd" }], ["MTV", false, {}], ["MTV", true, {}],
     ["MTV", false, { walkingBeam: true }], ["MTV", true, { walkingBeam: true }],
     ["ARTcar", true, { voltageRatio: 0.6, stallTorque: 0.8, rollingResistance: 0.02 }],
-    ["Kraz", false, {}], ["Kraz", true, {}]];
+    ["Kraz", false, {}], ["Kraz", true, {}], ["U401", true, { tire: "fiala" }]];
 const VARIANTS = [...NAMES.flatMap(([name, brake]) => [[name, brake, false, {}], [name, brake, true, {}]]),
     ...SETTINGS.map(([name, odd, setting]) => [name, "simple", odd, setting])];
 const MARGIN = 4;

@@ -16,6 +16,7 @@
 # Kraz with its trailer, whose axles, tires and brakes follow those of the tractor in every list; the mass and the number
 # of axles of the row 0 are those of the tractor. It has no drag, brake type, locks or tire type to set.
 # The Duro runs with the shaft powertrain, the only one that it has; its default leaves it without one.
+# The last run is the U401 with every option and SetTireType(FIALA). A Fiala tire has no Dahl states: both are 0.
 # mrole_Reduced goes through models-initialize.h, since its Initialize crashes.
 # The arms of the Gator front suspension and the universal joints of the Sedan rear suspension get unit axes at a right
 # angle (suspension-unit-axes.h). A run with a contact between bodies stops the program: the boxes that the Duro and
@@ -75,7 +76,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_vehicle/terrain/RigidTerrain.h"
 #include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeShafts.h"
 #include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeSimple.h"
-#include "chrono_vehicle/wheeled_vehicle/tire/ChTMeasyTire.h"
+#include "chrono_vehicle/wheeled_vehicle/tire/ChForceElementTire.h"
 #include "chrono_models/vehicle/artcar/ARTcar.h"
 #include "chrono_models/vehicle/bmw/BMW_E90.h"
 #include "chrono_models/vehicle/citybus/CityBus.h"
@@ -226,10 +227,10 @@ static void run(Output o, int variant, bool options, const More<M>& more) {
     for (auto& item : sys->GetOtherPhysicsItems())
         if (auto motor = std::dynamic_pointer_cast<ChShaftsMotorPosition>(item))
             steering.push_back(motor->GetPositionFunction());
-    std::vector<std::shared_ptr<ChTMeasyTire>> tires;
+    std::vector<std::shared_ptr<ChForceElementTire>> tires;
     for (auto& [axle, chassis] : axles)
         for (auto& wheel : axle->GetWheels())
-            tires.push_back(std::dynamic_pointer_cast<ChTMeasyTire>(wheel->GetTire()));
+            tires.push_back(std::dynamic_pointer_cast<ChForceElementTire>(wheel->GetTire()));
     const auto& shafts = sys->GetShafts();
     auto put = [&](double x) { std::fprintf(o.csv, ",%.17g", x); };
     auto put3 = [&](const ChVector3d& x) { put(x.x()), put(x.y()), put(x.z()); };
@@ -283,7 +284,7 @@ static void run(Output o, int variant, bool options, const More<M>& more) {
             put(s->GetPosDt());
         }
         for (auto& tire : tires) {
-            ChVector2d dahl;
+            ChVector2d dahl(0, 0);
             tire->GetInternalStates(dahl);
             ChCoordsys<> frame;
             const auto f = tire->ReportTireForceLocal(&terrain, frame);
@@ -365,6 +366,7 @@ int main(int, char** argv) {
         m.SetMaxMotorVoltageRatio(0.6), m.SetStallTorque(0.8), m.SetTireRollingResistance(0.02);
     });
     add(std::type_identity<kraz::Kraz>());
+    add_with(std::type_identity<unimog::U401>(), true, [](auto& m) { m.SetTireType(TireModelType::FIALA); });
     if (!argv[2]) {
         std::printf("%zu\n", runs.size());
         return 0;

@@ -46,7 +46,7 @@ const NAMES: [&str; 14] = [
 ];
 /// A variant after those of [NAMES]: the wrapper, whether it has the options of the odd variants, and its setting.
 type Setting = (&'static str, bool, fn(&mut VehicleModel));
-const SETTINGS: [Setting; 16] = [
+const SETTINGS: [Setting; 17] = [
     ("mrole_Reduced", true, |m| {
         m.set_drive_type(DriveKind::Fwd);
         m.set_brake_type(BrakeType::Shafts);
@@ -74,6 +74,7 @@ const SETTINGS: [Setting; 16] = [
     ("ARTcar", true, |m| assert!(m.set_artcar_options(ARTCAR))),
     ("Kraz", false, |_| ()),
     ("Kraz", true, |_| ()),
+    ("U401", true, |m| m.set_tire_type(TireKind::Fiala)),
 ];
 const ARTCAR: ArtcarOptions = ArtcarOptions {
     voltage_ratio: 0.6,
@@ -711,8 +712,8 @@ fn each_setting_changes_the_vehicle() {
         m.set_tire_type(TireKind::TMeasy);
         let before = size(&m);
         set(&mut m);
-        // The MTV and the Kraz with their defaults, and the values of the ARTcar.
-        let same = matches!(i, 9 | 10 | 13..=15);
+        // The MTV and the Kraz with their defaults, the values of the ARTcar and the tires of the U401.
+        let same = matches!(i, 9 | 10 | 13..=16);
         assert_eq!(before != size(&m), !same, "{name} {i}");
     }
     let mut m = VehicleModel::new("LMTV").unwrap();
@@ -754,6 +755,7 @@ replays! {
     artcar_with_motor_and_tire_options_follows_the_compiled_wrapper = 41
     kraz_follows_the_compiled_wrapper = 42
     kraz_with_options_follows_the_compiled_wrapper = 43
+    u401_with_fiala_tires_follows_the_compiled_wrapper = 44
 }
 replays! {
     sedan_follows_the_compiled_wrapper sedan_with_options_follows_the_compiled_wrapper 0
