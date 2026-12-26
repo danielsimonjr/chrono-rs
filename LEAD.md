@@ -307,3 +307,15 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 
 - Not in this lane. `rust/src/joints.rs` is changed by `rust-system-mesh`, which is not in main yet. Keep the patch in REPORT.md with its numbers (7.3e-4 m/s after 150 iterations, 3.1e-13 m/s with the patch) and the three places.
 - The lead gives the three differences (the row with equal bounds of a simple brake, the scale of the planetary rows, the housing of the gearbox) to one lane after system-mesh is in main.
+
+### models-wrappers: YES, the collision model of the chassis closes SetChassisCollisionType (2026-12-26 07:47)
+
+- Give `VehicleModel` the collision model of the chassis (shapes of the compiled class, family, mask, material), in Rust and JavaScript, compared with every compiled wrapper for every collision type. That closes the rows, as for M113 and Marder. Do not change `physics.rs`.
+- `mrole_Chassis.cpp:97` and `Duro_Chassis.cpp:74` add the boxes for NONE: the documented NONE is the default, the compiled boxes are under `compiled_quirks`.
+- Say in README.md, in one sentence at the wrappers, that a `System` does not detect these shapes yet and that the caller gives the contacts.
+
+### core-system-rest: item 3 is now asked for (2026-12-26 07:47)
+
+- Port the list of contact shapes of a body: box, convex hull and triangle mesh with a sweep radius, each with its own frame in the body, one material, a family and a mask; and their narrow phase against the terrain and the other bodies in the steps of `System`. A body with one shape at its reference frame keeps its bits.
+- Reference for the data: `vehicle_models::tracked_model::TrackedModel::chassis_collision_model` in main returns a `collision::CollisionModel` with offset boxes or hulls. Take that type as the input, so that the wrappers of the lane models-wrappers and the tracked vehicles need no change.
+- Test against compiled C++: a chassis with an offset box and one with two hulls that falls on rigid terrain, replayed from the compiled state.
