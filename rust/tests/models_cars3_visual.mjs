@@ -5,7 +5,7 @@
 // Generator: src/tests/rust/models-cars3-visual.sh, which also gives the order of the classes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createVehicleModels, tireVisualization } from "../web/chrono.mjs";
+import { createVehicleModels, tireVisualization, wheelRimCollision } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -26,7 +26,7 @@ const tires = CLASSES.map(name => {
     return { text, tir: file === undefined ? {} : { tir: models.tir(file) } };
 });
 const curves = new Map();
-const seen = [0, 0, 0, 0];
+const seen = [0, 0, 0, 0, 0];
 let frame = 0, force = 0;
 const compare = (shapes, row, label) => {
     assert.equal(shapes.length, row[0], label);
@@ -66,6 +66,15 @@ for (const row of rows) {
         const removed = await tireVisualization(module, models.json(WHEELS[index]), tires[0].text,
             { ...all, remove: ["wheel"] });
         assert.equal(removed.shapes.length, row[17], label);
+    } else if (kind === 4) {
+        const wheel = models.json(["HMMWV_Wheel", "Cherokee_Wheel"][index]);
+        const r = await wheelRimCollision(module, wheel, { ...options, compiledQuirks: true });
+        const ours = [r.radius, r.height, ...r.position, ...r.rotation];
+        assert.equal(ours.length, row.length - 4);
+        ours.forEach((v, i) => assert.ok(Math.abs(v - row[4 + i]) <= FRAME, `rim ${row}`));
+        // The compiled classes put the offset on the Z axis of the spindle; the wheel axis is Y.
+        const { position } = await wheelRimCollision(module, wheel, options);
+        assert.deepEqual(position, [r.position[0], r.position[2], r.position[1]]);
     } else {
         if (!curves.has(index))
             curves.set(index, models.tirePlots(CLASSES[index]).script.split("\n")
@@ -79,7 +88,14 @@ for (const row of rows) {
         });
     }
 }
-assert.deepEqual(seen, [23, 368, 32, 504]);
+assert.deepEqual(seen, [23, 368, 32, 504, 12]);
+
+assert.deepEqual([...CLASSES, ...WHEELS].map(name => {
+    const vis = JSON.parse(models.json(name)).Visualization;
+    const files = WHEELS.includes(name) ? [vis["Mesh Filename"], vis["Mesh Name"]] :
+        [vis["Mesh Filename Left"], vis["Mesh Filename Right"]];
+    return [name, ...files].join(" ");
+}), (await read("models-cars3-meshes.txt")).trim().split("\n"));
 
 const plots = (await read("models-cars3-plots.txt")).split("== ").slice(1);
 assert.equal(plots.length, 17);

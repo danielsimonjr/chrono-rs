@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~HMMWV_Vehicle()	41	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Automatic cleanup.
+~HMMWV_Vehicle()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumberAxles()	43	rust/src/vehicle_models.rs json	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the installed vehicle.
 GetWheelbase()	45	rust/src/vehicle_models.rs json	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the installed vehicle.
 GetMinTurningRadius()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the description key, which the port readers do not use.

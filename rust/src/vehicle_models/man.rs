@@ -11,7 +11,7 @@
 //! MAN_10t.cpp, end of `Initialize`); the port refuses it ([super::wrapper::ModelError::NoTireClass]).
 use super::wrapper::{
     BrakeType, ChassisCollision, DriveKind, EngineKind, ModelClasses, ModelOptions, SteeringKind,
-    TireKind, TransmissionKind,
+    TireKind, TireOperation, TransmissionKind,
 };
 use crate::{
     math::{Frame, Quat, Vec3},
@@ -41,6 +41,7 @@ const DEFAULTS: ModelOptions = ModelOptions {
     init_wheel_ang_vel: [0.; 4],
     aerodynamic_drag: None,
     brake_locking: false,
+    operation: TireOperation::Road,
 };
 
 const TIRES: &[(TireKind, &str)] = &[

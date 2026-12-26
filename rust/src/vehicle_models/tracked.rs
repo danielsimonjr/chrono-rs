@@ -2,7 +2,7 @@
 //! the numbers of their templates (`m113::M113_IdlerWheelLeft`,
 //! `marder::Marder_SprocketSinglePinRight`, `m113::M113_TrackShoeBandBushing`,
 //! ...): the side of a track wheel (`GetVehicleSide`), the mesh file of a
-//! sprocket, a track wheel or a band shoe (`GetMeshFile`), the guide pin type
+//! sprocket, a track wheel, a shoe or a chassis (`GetMeshFile`), the guide pin type
 //! of a shoe (`GetType`), the name of the tooth meshes of a band tread
 //! (`GetTreadVisualizationMeshName`), the arm bushing of `M113_Suspension`
 //! (`getArmBushingData`) and the shapes that `AddVisualizationAssets` adds.
@@ -22,8 +22,11 @@
 //! directory (`data/vehicle`).
 use super::{rows, Row};
 use crate::{
-    driveline::track::{BandShoe, BushingData, TrackSprocket, TrackWheel, VisualShape},
+    chassis::ChassisShapes,
+    driveline::track::{BandShoe, BushingData, TrackShoe, TrackSprocket, TrackWheel, VisualShape},
+    math::Vec3,
     mbs_yaml::utils::VisualizationType,
+    vehicle_core::record::{ShapeItem, ShapeKind},
     wheel::Side,
 };
 
@@ -76,8 +79,8 @@ pub fn vehicle_side(class: &str) -> Option<Side> {
     }
 }
 
-/// `GetMeshFile` of a sprocket or track wheel class, and the mesh file of
-/// `M113_TrackShoeBandBushing`, relative to the vehicle data directory;
+/// `GetMeshFile` of a sprocket or track wheel class, and the mesh file of a
+/// track shoe or chassis class (`GetMeshFilename`), relative to the vehicle data directory;
 /// `None` for a class without one.
 pub fn mesh_file(class: &str) -> Option<&'static str> {
     text(class, "Visualization|Mesh")
@@ -122,6 +125,30 @@ pub fn arm_bushing_data(class: &str, use_bushings: bool) -> Option<Option<Bushin
     data.valid().then_some(use_bushings.then_some(data))
 }
 
+/// The visualization primitives of a chassis description, in its reference frame.
+fn chassis_primitives(json: &str) -> Option<Vec<ModelShape>> {
+    let list = ChassisShapes::from_json(json)?.assets().primitives;
+    let shape = |s: ShapeItem| {
+        Some(match s.kind {
+            ShapeKind::Sphere => VisualShape::Sphere {
+                center: s.frame.position,
+                radius: s.radius,
+            },
+            ShapeKind::Box => VisualShape::Box {
+                frame: s.frame,
+                size: s.lengths,
+            },
+            ShapeKind::Cylinder => VisualShape::Cylinder {
+                ends: [-0.5, 0.5].map(|e| s.frame.transform_point(Vec3::Z * (e * s.height))),
+                radius: s.radius,
+            },
+            _ => return None,
+        })
+    };
+    let shapes: Option<Vec<_>> = list.into_iter().map(shape).collect();
+    Some(primitives(shapes?, ""))
+}
+
 fn primitives(shapes: impl IntoIterator<Item = VisualShape>, name: &str) -> Vec<ModelShape> {
     shapes
         .into_iter()
@@ -135,13 +162,23 @@ fn primitives(shapes: impl IntoIterator<Item = VisualShape>, name: &str) -> Vec<
         .collect()
 }
 
-/// The shapes that `AddVisualizationAssets(vis)` of a sprocket, track wheel or
-/// band shoe class adds, per body of the part: the gear of a sprocket, the
-/// wheel, or the tread of a band shoe and then each of its web segments.
-/// `NONE` adds nothing. `MESH` adds the mesh of [mesh_file] to the gear, the
-/// wheel or the tread, and nothing to the web segments. `PRIMITIVES` and
-/// `COLLISION` add the shapes of the template. `None` for another class or a
-/// description that its template reader refuses.
+/// The shapes that `AddVisualizationAssets(vis)` of a sprocket, track wheel,
+/// track shoe or chassis class adds, per body of the part: the gear of a
+/// sprocket, the wheel, the chassis (in its reference frame), the tread of a
+/// band shoe and then each of its web segments, or a pin shoe and then its
+/// connectors. `NONE` adds nothing. `MESH` adds the mesh of [mesh_file] to the
+/// first body, and nothing to web segments; connectors take their primitives
+/// with every type but `NONE`. `PRIMITIVES` adds the shapes of the template.
+/// `COLLISION` adds the same, but to a pin shoe its contact shapes, and nothing
+/// to a chassis, which its wrapper builds without contact shapes
+/// (`CollisionType::NONE`). `None` for another class or a description that its
+/// template reader refuses.
+///
+/// `M113_TrackShoeDoublePin` and `Marder_TrackShoeSinglePin` name
+/// `M113/meshes/TrackShoeDoublePin.obj` and `vehicle/M113/TrackShoe.obj`, which
+/// `data/vehicle` does not hold: the compiled classes crash on `MESH`
+/// (M113_TrackShoeDoublePin.cpp:115, Marder_TrackShoeSinglePin.cpp:132). Here the
+/// shape names the file, and the caller finds that it is absent.
 ///
 /// `M113_SprocketDoublePinLeft` and `Right` name `M113/meshes/Sprocket2_L.obj`
 /// and `_R.obj`, and the Marder sprockets `Marder/Sprocket_L.obj` and `_R.obj`,
@@ -186,13 +223,38 @@ pub fn part_visuals(class: &str, vis: VisualizationType) -> Option<Vec<Vec<Model
             primitives(TrackSprocket::from_json(&json)?.visual_shapes(), ""),
             Vec::new(),
         ),
-        "TrackShoeBandBushing" => {
+        "TrackShoeBandBushing" | "TrackShoeBandANCF" => {
             let shoe = BandShoe::from_json(&json)?;
             let web = primitives(shoe.web_visual_shapes(), "");
+            // The mesh of an ANCF web belongs to the track assembly (AncfBelt::visual_shapes).
+            let webs = if shoe.ancf().is_some() {
+                0
+            } else {
+                shoe.web_segments()
+            };
             (
                 primitives(shoe.visual_shapes()?, tread_mesh_name(class)?),
-                vec![web; shoe.web_segments],
+                vec![web; webs],
             )
+        }
+        "RigidChassis" => {
+            let main = match vis {
+                VisualizationType::Collision => Vec::new(),
+                _ => chassis_primitives(&json)?,
+            };
+            (main, Vec::new())
+        }
+        "TrackShoeSinglePin" | "TrackShoeDoublePin" => {
+            let collision = vis == VisualizationType::Collision;
+            let shapes = TrackShoe::from_json(&json)?.pin_shoe_visuals(&json, collision)?;
+            if vis == VisualizationType::None {
+                return Some(vec![Vec::new(); shapes.len()]);
+            }
+            let mut bodies: Vec<_> = shapes.into_iter().map(|s| primitives(s, "")).collect();
+            if vis == VisualizationType::Mesh {
+                bodies[0] = vec![mesh()?];
+            }
+            return Some(bodies);
         }
         _ => return None,
     };

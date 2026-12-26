@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 FMTV_AutomaticTransmissionShafts(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the values of the constructed class.
-~FMTV_AutomaticTransmissionShafts()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Automatic cleanup.
+~FMTV_AutomaticTransmissionShafts()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetGearRatios(std::vector<double>& fwd, double& rev)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader, with the Duro capacity factor map in place of the refused one.
 GetTransmissionBlockInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader, with the Duro capacity factor map in place of the refused one.
 GetIngearShaftInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader, with the Duro capacity factor map in place of the refused one.

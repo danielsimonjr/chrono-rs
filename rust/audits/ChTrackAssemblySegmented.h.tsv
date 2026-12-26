@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 ~ChTrackAssemblySegmented()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-EnableTrackBendingStiffness(	45	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+EnableTrackBendingStiffness(	45	rust/src/driveline/track/assembly.rs TrackAssembly::enable_track_bending_stiffness	addTrackedVehicleModel car.enableTrackBendingStiffness	rust/tests/tracked_sync.rs + rust/tests/tracked_sync.mjs — cases 7 to 9 of the compiled M113 on its tracks: the bending springs of the single pin, of the double pin with one connector and with two connectors, off on the left side after 3 steps and on again after 10. The compiled code inverts the flag, which compiled_quirks gives.
 GetTorqueFunctor()	49	rust/src/driveline/track/band.rs BendingSpring::torque	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — The torque of the functor. Chrono maps an angle below -pi to the opposite angle; the Rust function wraps it by 2 pi as the comment of Chrono says.
 GetBushingData()	53	rust/src/driveline/track/description.rs TrackAssemblyDescription::from_json	trackAssembly().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The bushing data of a pin assembly. A band assembly has none.
 TrackBendingFunctor(	59	rust/src/driveline/track/band.rs BendingSpring	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — Stiffness, damping and preload.
 evaluate(	60	rust/src/driveline/track/band.rs BendingSpring::torque	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — 336 evaluations of the real functor at angles between -7 and 7 rad. The rows below -pi differ from Rust by design.
-ChTrackAssemblySegmented(	72	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+ChTrackAssemblySegmented(	72	rust/src/driveline/track/record.rs TrackAssembly::record	createVehicleModels models.trackedModelRecord	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The name given to the constructor is the name of the part.

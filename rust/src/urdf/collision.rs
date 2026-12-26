@@ -86,19 +86,24 @@ fn shape(node: &Node) -> Result<Shape> {
     })
 }
 
-pub(super) fn parse(link: &Node) -> Result<Vec<Collider>> {
-    let mut colliders = Vec::new();
-    for node in link.children.iter().filter(|n| n.name == "collision") {
-        let geometry = child(node, "geometry")?.ok_or("missing collision geometry")?;
+/// The pose and the shape of every `collision` or `visual` element of a link, with the element.
+pub(super) fn shapes<'a>(link: &'a Node, key: &str) -> Result<Vec<(Frame, Shape, &'a Node)>> {
+    let mut read = Vec::new();
+    for node in link.children.iter().filter(|n| n.name == key) {
+        let geometry = child(node, "geometry")?.ok_or_else(|| format!("missing {key} geometry"))?;
         let [primitive] = geometry.children.as_slice() else {
-            return Err("collision geometry must contain exactly one shape".into());
+            return Err(format!("{key} geometry must contain exactly one shape"));
         };
-        colliders.push(Collider {
-            origin: origin(node)?,
-            shape: shape(primitive)?,
-        });
+        read.push((origin(node)?, shape(primitive)?, node));
     }
-    Ok(colliders)
+    Ok(read)
+}
+
+pub(super) fn parse(link: &Node) -> Result<Vec<Collider>> {
+    Ok(shapes(link, "collision")?
+        .into_iter()
+        .map(|(origin, shape, _)| Collider { origin, shape })
+        .collect())
 }
 
 #[cfg(test)]

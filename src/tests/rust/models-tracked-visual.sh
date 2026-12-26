@@ -4,8 +4,9 @@
 # from the compiled classes, and writes into OUT:
 #  - tracked-visual.tsv: per part description of rust/src/vehicle_models/tracked.tsv, the keys that the classes
 #    give through their own methods (see models-doc.h for the columns): "Visualization|Mesh" (GetMeshFile of the
-#    sprockets and track wheels, the m_meshFile of the band shoe, relative to the vehicle data directory, the key of
-#    the C++ JSON templates), "Visualization|Gear Mesh" (radius, width and delta of the
+#    sprockets and track wheels, the m_meshFile of the band shoes, the vis_model_file of the pin shoes and chassis, relative to the vehicle data directory, the key of
+#    the C++ JSON templates), "Visualization|Primitives" (vis_boxes and vis_cylinders of the pin shoes and chassis, in the
+#    layout of the templates), "Visualization|Gear Mesh" (radius, width and delta of the
 #    ChSprocket::CreateVisualizationMesh call of the sprocket classes that build their mesh instead of reading the file,
 #    found by comparing the two meshes), "Vehicle Side" (GetVehicleSide of the track wheels: LEFT or RIGHT), "Guide Pin Type"
 #    (GetType of the track shoes: CENTRAL_PIN or LATERAL_PIN), "Tread Visualization Mesh Name"
@@ -13,8 +14,8 @@
 #    built with use_bushings, in the layout of the "Bushing Data" of the templates). This is
 #    rust/src/vehicle_models/tracked-visual.tsv.
 #  - visual.csv: the visualization shapes that the part classes add, one row per shape: vehicle (0
-#    M113_Vehicle_SinglePin, 1 M113_Vehicle_DoublePin, 2 M113_Vehicle_BandBushing, 3 Marder_Vehicle, initialized at
-#    the origin), visualization type (0 NONE, 1 PRIMITIVES, 2 MESH, set with the Set*VisualizationType methods of the
+#    M113_Vehicle_SinglePin, 1 M113_Vehicle_DoublePin, 2 M113_Vehicle_BandBushing, 3 Marder_Vehicle, 4
+#    M113_Vehicle_BandANCF, initialized at the origin), visualization type (0 NONE, 1 PRIMITIVES, 2 MESH, set with the Set*VisualizationType methods of the
 #    vehicle), side (0 left, 1 right), body kind (1 sprocket gear, 3 idler wheel, 5 road wheel 0, 6 roller 0, 7 shoe
 #    0, 10 web segment of shoe 0, then its index), body index, shape index in the visual model of the body (-1 for a
 #    body without shapes), shape type (0 triangle mesh, 1 cylinder, 2 box, 3 line, 4 sphere, 9 other, -1 none),
@@ -45,8 +46,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/assets/ChVisualShapeLine.h"
 #include "chrono/assets/ChVisualShapeSphere.h"
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
+#include "chrono/physics/ChSystemSMC.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeBandBushing.h"
+#include "chrono_models/vehicle/m113/M113_Chassis.h"
 #include "chrono_models/vehicle/m113/M113_IdlerWheel.h"
 #include "chrono_models/vehicle/m113/M113_RoadWheel.h"
 #include "chrono_models/vehicle/m113/M113_Suspension.h"
@@ -54,9 +57,11 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/m113/sprocket/M113_SprocketBand.h"
 #include "chrono_models/vehicle/m113/sprocket/M113_SprocketDoublePin.h"
 #include "chrono_models/vehicle/m113/sprocket/M113_SprocketSinglePin.h"
+#include "chrono_models/vehicle/m113/track_shoe/M113_TrackShoeBandANCF.h"
 #include "chrono_models/vehicle/m113/track_shoe/M113_TrackShoeBandBushing.h"
 #include "chrono_models/vehicle/m113/track_shoe/M113_TrackShoeDoublePin.h"
 #include "chrono_models/vehicle/m113/track_shoe/M113_TrackShoeSinglePin.h"
+#include "chrono_models/vehicle/marder/Marder_Chassis.h"
 #include "chrono_models/vehicle/marder/Marder_IdlerWheel.h"
 #include "chrono_models/vehicle/marder/Marder_RoadWheel.h"
 #include "chrono_models/vehicle/marder/Marder_SprocketSinglePin.h"
@@ -126,12 +131,49 @@ static void sprocket(const std::string& vehicle, const std::string& name, T& s) 
 
 static const char* pin_text(GuidePinType t) { return t == GuidePinType::CENTRAL_PIN ? "CENTRAL_PIN" : "LATERAL_PIN"; }
 
+// The boxes and cylinders of a ChBodyGeometry and its mesh file, with the keys of the C++ JSON templates.
+static void geometry(Doc& d, const utils::ChBodyGeometry& g) {
+    if (!g.vis_spheres.empty() || !g.vis_meshes.empty())
+        throw std::runtime_error("shapes without a key");
+    size_t n = 0;
+    auto key = [&] { return "Visualization|Primitives[" + std::to_string(n++) + "]|"; };
+    for (auto& b : g.vis_boxes) {
+        const auto k = key();
+        d.s(k + "Type", "BOX");
+        d.v3(k + "Location", b.pos);
+        d.v(k + "Orientation", {b.rot.e0(), b.rot.e1(), b.rot.e2(), b.rot.e3()});
+        d.v3(k + "Dimensions", b.dims);
+    }
+    for (auto& c : g.vis_cylinders) {
+        const auto k = key();
+        d.s(k + "Type", "CYLINDER");
+        d.v3(k + "Location", c.pos);
+        d.v3(k + "Axis", c.rot.GetAxisZ());
+        d.n(k + "Radius", c.radius);
+        d.n(k + "Length", c.length);
+    }
+    d.s("Visualization|Mesh", relative(g.vis_model_file));
+}
+
+static void chassis(const std::string& vehicle, const std::string& name, ChRigidChassis& c) {
+    Doc d;
+    header(d, vehicle, name);
+    geometry(d, c.m_geometry);
+    d.tsv(table);
+}
+
 static void shoe(const std::string& vehicle, const std::string& name, ChTrackShoe& s) {
     Doc d;
     header(d, vehicle, name);
     d.s("Guide Pin Type", pin_text(s.GetType()));
+    if (auto b = dynamic_cast<ChTrackShoeSegmented*>(&s))
+        geometry(d, b->m_geometry);
     if (auto b = dynamic_cast<M113_TrackShoeBandBushing*>(&s)) {
         d.s("Visualization|Mesh", M113_TrackShoeBandBushing::m_meshFile);
+        d.s("Tread Visualization Mesh Name", b->GetTreadVisualizationMeshName());
+    }
+    if (auto b = dynamic_cast<M113_TrackShoeBandANCF*>(&s)) {
+        d.s("Visualization|Mesh", M113_TrackShoeBandANCF::m_meshFile);
         d.s("Tread Visualization Mesh Name", b->GetTreadVisualizationMeshName());
     }
     d.tsv(table);
@@ -195,7 +237,7 @@ static void visuals(int vehicle, ChTrackedVehicle& t) {
         // M113_TrackShoeDoublePin names a mesh file that data/vehicle does not hold
         // (M113_TrackShoeDoublePin.cpp:115), and ChBodyGeometry then crashes with MESH: only the band shoes, whose
         // shapes are compared, get a visualization type.
-        if (vehicle == 2)
+        if (vehicle == 2 || vehicle == 4)
             t.SetTrackShoeVisualizationType(types[vis]);
         for (auto side : {LEFT, RIGHT}) {
             auto a = t.GetTrackAssembly(side);
@@ -209,6 +251,8 @@ static void visuals(int vehicle, ChTrackedVehicle& t) {
                 shapes(vehicle, vis, side, 7, 0, *bb->GetShoeBody());
                 for (size_t k = 0; k < bb->m_web_segments.size(); k++)
                     shapes(vehicle, vis, side, 10, k, *bb->m_web_segments[k]);
+            } else if (std::dynamic_pointer_cast<ChTrackShoeBandANCF>(s)) {
+                shapes(vehicle, vis, side, 7, 0, *s->GetShoeBody());
             }
         }
     }
@@ -277,6 +321,14 @@ int main(int, char** argv) {
         shoe("marder", "Marder_TrackShoeSinglePin", s);
     }
     {
+        auto& s = *new M113_TrackShoeBandANCF("s", ChTrackShoeBandANCF::ElementType::ANCF_4, false);
+        shoe("m113", "M113_TrackShoeBandANCF", s);
+        auto& cm = *new M113_Chassis("Chassis", false, CollisionType::NONE);
+        chassis("m113", "M113_Chassis", cm);
+        auto& cr = *new Marder_Chassis("Chassis", false, CollisionType::NONE);
+        chassis("marder", "Marder_Chassis", cr);
+    }
+    {
         M113_Vehicle_SinglePin m(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, ChContactMethod::NSC);
         visuals(0, m);
     }
@@ -292,6 +344,14 @@ int main(int, char** argv) {
     {
         Marder_Vehicle m(false, TrackShoeType::SINGLE_PIN, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, ChContactMethod::NSC);
         visuals(3, m);
+    }
+    {
+        // The contact surface of the belt needs a collision system (ChTrackAssemblyBandANCF::Assemble).
+        ChSystemSMC sys;
+        sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+        M113_Vehicle_BandANCF m(false, ChTrackShoeBandANCF::ElementType::ANCF_4, false, 1, 1, DrivelineTypeTV::SIMPLE,
+                                BrakeType::SIMPLE, false, &sys);
+        visuals(4, m);
     }
     if (!table || !csv)
         throw std::runtime_error("failed to write the outputs");

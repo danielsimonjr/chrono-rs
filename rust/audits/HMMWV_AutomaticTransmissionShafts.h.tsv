@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 HMMWV_AutomaticTransmissionShafts(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — The description holds the values of the constructed class.
-~HMMWV_AutomaticTransmissionShafts()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Automatic cleanup.
+~HMMWV_AutomaticTransmissionShafts()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetGearRatios(std::vector<double>& fwd, double& rev)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Read from the compiled class by models-tracked-powertrain.sh and compared after the port reader.
 GetTransmissionBlockInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Read from the compiled class by models-tracked-powertrain.sh and compared after the port reader.
 GetIngearShaftInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tracked_powertrain.rs + rust/tests/models_tracked_powertrain.mjs — Read from the compiled class by models-tracked-powertrain.sh and compared after the port reader.

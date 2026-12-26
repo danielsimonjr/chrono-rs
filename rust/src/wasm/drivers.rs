@@ -481,6 +481,13 @@ pub extern "C" fn ai_driver_init_json() -> bool {
     ok
 }
 
+/// Make the driver of `Sedan_AIDriver` (AiDriver::sedan); its steering law
+/// then serves `ai_driver_synchronize_mapped`.
+#[no_mangle]
+pub extern "C" fn ai_driver_init_sedan() {
+    AI.set(Some(AiDriver::sedan()));
+}
+
 /// Speed PID gains and the throttle threshold of the AI driver.
 #[no_mangle]
 pub extern "C" fn ai_driver_configure(kp: f64, ki: f64, kd: f64, threshold: f64) -> bool {

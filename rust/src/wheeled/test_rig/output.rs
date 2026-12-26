@@ -170,11 +170,37 @@ impl RigPlotSample {
     }
 }
 
+/// The output times of `SetPlotOutput` of a suspension or track test rig.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlotClock {
+    step: f64,
+    next: f64,
+}
+
+impl PlotClock {
+    /// `None` for a step in s that is negative or not finite.
+    pub(crate) fn new(step: f64) -> Option<Self> {
+        (step >= 0. && step.is_finite()).then_some(Self { step, next: 0. })
+    }
+
+    /// The test of `Advance` at the time after the step in s, see [RigPlot::due].
+    pub(crate) fn due(&mut self, time: f64, started: bool) -> bool {
+        if !started {
+            self.next = time + self.step;
+            return false;
+        }
+        let due = time > self.next;
+        if due {
+            self.next += self.step;
+        }
+        due
+    }
+}
+
 /// The rows of `SetPlotOutput` and the texts of `PlotOutput`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RigPlot {
-    step: f64,
-    next: f64,
+    clock: PlotClock,
     rows: usize,
     bytes: usize,
     files: Vec<[String; 2]>,
@@ -191,10 +217,9 @@ impl RigPlot {
     /// step in s that is negative or not finite, or an axle count of 0 or above
     /// 64.
     pub fn new(axles: usize, step: f64) -> Option<Self> {
-        let valid = step >= 0. && step.is_finite() && (1..=64).contains(&axles);
-        valid.then(|| Self {
-            step,
-            next: 0.,
+        let clock = PlotClock::new(step)?;
+        (1..=64).contains(&axles).then(|| Self {
+            clock,
             rows: 0,
             bytes: 0,
             files: vec![Default::default(); axles],
@@ -206,15 +231,7 @@ impl RigPlot {
     /// [super::SuspensionRigInputs::started]; until then the next
     /// output time follows the clock.
     pub fn due(&mut self, time: f64, started: bool) -> bool {
-        if !started {
-            self.next = time + self.step;
-            return false;
-        }
-        let due = time > self.next;
-        if due {
-            self.next += self.step;
-        }
-        due
+        self.clock.due(time, started)
     }
 
     /// Append the left and right samples of every tested axle. `None`, with the

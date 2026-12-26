@@ -48,7 +48,7 @@ pub use newton::{
 mod pjacobi;
 mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep, SweepHistory};
-pub use refine::{refine, MAX_ROWS as REFINE_MAX_ROWS};
+pub use refine::{refine, MAX_DENSE_ROWS as REFINE_MAX_ROWS};
 pub mod coulomb;
 pub use admm::{Admm, AdmmHistory, AdmmMass, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
 pub use admm_warm::{AdmmContactKey, AdmmRowKeys, AdmmWarmStart};

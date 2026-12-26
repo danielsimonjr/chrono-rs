@@ -97,6 +97,15 @@ fn wheel_and_tire_shapes_are_removed_separately_and_none_adds_nothing() {
     ));
 }
 
+/// TMeasyTire.cpp reads `Parameters` or the load capacity; the shapes take the design of either form.
+#[test]
+fn a_tmeasy_tire_with_full_parameters_has_the_design_dimensions() {
+    let text = chrono_rs::vehicle_models::json("Duro_TMeasyTire").unwrap();
+    assert!(text.contains("\"Parameters\""));
+    let tire = TireVisual::from_json(&text).unwrap();
+    assert_eq!((tire.radius, tire.width), (0.47400000000000003, 0.275));
+}
+
 #[test]
 fn rejected_descriptions_and_dimensions_leave_the_spindle_unchanged() {
     assert!(SpindleVisual::new(Side::Left, f64::NAN).is_none());

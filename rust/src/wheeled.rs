@@ -32,6 +32,7 @@ mod simple;
 mod sync;
 mod tandem;
 mod test_rig;
+mod torsion;
 mod trailer;
 mod walking;
 mod xwd;
@@ -40,7 +41,9 @@ pub use json::ManifestFiles;
 pub use parts::{LinePart, ModelVehicleSpec, NO_PART};
 pub use report::{LoggedPart, ViolationBlock};
 pub use restart::{BodyMotion, TireHistory, VehicleState, MAX_RESTART_ITEMS};
+pub(crate) use sync::{add_chassis_load, update_chassis_loads, world_load, ExternalLoad};
 pub use sync::{ChassisLoad, WheeledVehicle, MAX_CHASSIS_LOADS, RELOCATION_SPACING};
+pub(crate) use test_rig::PlotClock;
 pub use test_rig::{
     RigCylinder, RigPlot, RigPlotSample, RigVisualization, SuspensionRigAxle,
     SuspensionRigDataDriver, SuspensionRigInputs, SuspensionRigInteractiveDriver,
@@ -122,6 +125,7 @@ pub use tandem::{
     MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, XwdVehicle,
     XwdVehicleSpec,
 };
+pub use torsion::{TorsionTruckSpec, TorsionTruckVehicle};
 pub use trailer::{TrailerAssembly, TrailerSpec};
 pub use walking::{WalkingBeamSpec, WalkingBeamVehicle};
 pub use xwd::XwdDrive;

@@ -21,7 +21,11 @@ const names = models.classes().filter(c => (c.vehicle === "m113" || c.vehicle ==
     && !/Engine|Transmission/.test(c.name)).map(c => c.name);
 const rows = (await readFile(new URL("models-tracked.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, names.length);
+// One row for each description, and the layers of the two ANCF assemblies (group 10) after theirs.
+const layerRows = rows.filter(row => row[1] === 10).length;
+assert.equal(layerRows, names.filter(name => /BandANCF(Left|Right)$/.test(name)).length);
+assert.equal(layerRows, 2);
+assert.equal(rows.length, names.length + layerRows);
 
 // Every description that a description names, and those that they name in turn.
 function catalog(json) {
@@ -40,7 +44,7 @@ function catalog(json) {
 
 const origin = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
 let worst = 0, count = 0;
-const groups = new Array(10).fill(0);
+const groups = new Array(11).fill(0);
 // Compare actual[i] with the CSV value at column index[i] of the group numbers.
 function compare(name, expected, actual, index = actual.map((_, i) => i)) {
     actual.forEach((a, i) => {
@@ -54,15 +58,25 @@ function compare(name, expected, actual, index = actual.map((_, i) => i)) {
 }
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
 
-for (const [n, row] of rows.entries()) {
-    assert.equal(row[0], n);
+let next = 0;
+for (const row of rows) {
+    const n = row[0];
+    // The layers of an ANCF belt follow the row of their assembly.
+    if (row[1] !== 10) next++;
+    assert.equal(n + 1, next);
     const group = row[1], e = row.slice(2), name = names[n], json = models.json(name);
     groups[group]++;
     if (group === 0) {
-        const band = JSON.parse(json).Template === "TrackShoeBandBushing";
+        const template = JSON.parse(json).Template, band = template.startsWith("TrackShoeBand");
         const numbers = band ? [2, ...world.trackBandShoe(json).numbers] : world.trackShoe(json).numbers;
         if (!band) assert.equal(numbers.length, e.length, name);
-        compare(name, e, numbers.slice(0, e.length));
+        const ancf = template === "TrackShoeBandANCF";
+        if (ancf) {
+            const { nodes, elements, steelThickness } = world.trackBandShoe(json).ancf;
+            assert.deepEqual([nodes === 8 ? 1 : 0, ...elements, steelThickness], e.slice(-4));
+        }
+        const shoe = ancf ? e.slice(0, -4) : e;
+        compare(name, shoe, numbers.slice(0, shoe.length));
     } else if (group === 1) {
         const numbers = world.trackSprocket(json).numbers;
         assert.equal(numbers.length, e.length, name);
@@ -115,6 +129,12 @@ for (const [n, row] of rows.entries()) {
         const { mass, center, inertia } = chassis.massProperties();
         const driver = JSON.parse(json)["Driver Position"];
         compare(name, e, [mass, ...center, ...inertia.flat(), ...driver.Location, ...driver.Orientation]);
+    } else if (group === 10) {
+        const { rubber, steel, layers, damping, contactMaterial: m, contact } =
+            world.trackAncfBelt(json, catalog(json), { contact: "triangles" });
+        const flat = l => [l.density, ...l.young, ...l.poisson, ...l.shear];
+        compare(name, e, [...flat(rubber), ...flat(steel), ...layers.map(l => l.angle * Math.PI / 180), damping,
+            m.friction, m.restitution, m.kn, m.gn, contact.faces.length > 0 ? 1 : 0]);
     } else {
         const v = world.trackedVehicle(json, catalog(json));
         const side = s => [s.shoes, ...s.sprocket, ...s.idlerWheel];
@@ -122,6 +142,7 @@ for (const [n, row] of rows.entries()) {
         assert.equal(e.length, 17);
     }
 }
+assert.equal(next, names.length);
 assert.ok(groups.every(g => g > 0), groups.join(","));
 console.log(`tracked models: ${rows.length} descriptions, ${count} values, largest relative error ${worst.toExponential(2)}`);
 
@@ -191,7 +212,7 @@ for (const [side, track] of vehicle["Track Assemblies"].entries()) {
 assert.equal(shoeCount, shoeRows.length);
 console.log(`M113 single-pin shoes: ${shoeCount}, largest difference ${shoeWorst.toExponential(2)}`);
 
-// Every body of the four vehicles after Initialize at the origin (models-tracked-bodies.csv: vehicle, side, kind,
+// Every body of the five vehicles after Initialize at the origin (models-tracked-bodies.csv: vehicle, side, kind,
 // index, mass, centre of mass, position, rotation e0..e3) against trackedVehicleBodies, which reads the vehicle
 // description and each part that it names with the port reader and places the bodies.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|), the sign of the quaternion fixed by
@@ -202,12 +223,12 @@ const kinds = ["chassis", "gear", "idlerCarrier", "idlerWheel", "arm", "roadWhee
     "connectorLeft", "connectorRight", "webSegment"];
 let bodyWorst = 0, bodyCount = 0, bandBodies = 0;
 for (const [v, name] of ["M113_Vehicle_SinglePin", "M113_Vehicle_DoublePin", "M113_Vehicle_BandBushing",
-    "Marder_Vehicle"].entries()) {
+    "Marder_Vehicle", "M113_Vehicle_BandANCF"].entries()) {
     const json = models.json(name);
     const bodies = world.trackedVehicleBodies(json, catalog(json));
     let k = 0;
     for (const row of bodyRows.filter(r => r[0] === v)) {
-        if (v === 2 && (row[2] === 7 || row[2] === 10)) bandBodies++;
+        if ((v === 2 || v === 4) && (row[2] === 7 || row[2] === 10)) bandBodies++;
         const b = bodies[k++];
         assert.ok(b, `${name}: no body for ${row.slice(1, 4)}`);
         assert.deepEqual([b.side, kinds.indexOf(b.kind), b.index], row.slice(1, 4), name);
@@ -223,7 +244,7 @@ for (const [v, name] of ["M113_Vehicle_SinglePin", "M113_Vehicle_DoublePin", "M1
     }
     assert.equal(k, bodies.length, `${name}: more bodies than C++`);
 }
-assert.equal(bandBodies, 2 * 211);
+assert.equal(bandBodies, 3 * 211);
 // A broken part file stops the placement.
 const single = models.json("M113_Vehicle_SinglePin"), singleParts = catalog(single);
 assert.throws(() => world.trackedVehicleBodies(single, { ...singleParts, M113_SprocketSinglePinLeft: "{}" }));

@@ -476,3 +476,33 @@ fn differential_locks_reach_the_clutches() {
     m.lock_axle_differential(None, false).unwrap();
     assert!(modulation(&m, &rear).iter().all(|&x| x == 0.));
 }
+
+/// UseTierodBodies changes the vehicle class of HMMWV_Full (models_cars3_vehicles.rs compares both with the compiled
+/// ones): four tie rod bodies with a spherical and a universal joint each in place of four distance constraints.
+#[test]
+fn tierod_bodies_replace_the_distance_constraints() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let plain = model.initialize().unwrap();
+    assert!(model.use_tierod_bodies(true));
+    assert_eq!(model.parts().unwrap().vehicle, "HMMWV_VehicleFull_Tierods");
+    let rods = model.initialize().unwrap();
+    assert_eq!(rods.world.bodies().len(), plain.world.bodies().len() + 4);
+    // 6 kg each (HMMWV_DoubleWishbone.cpp:44,51).
+    let mass =
+        |m: &chrono_rs::vehicle_models::wrapper::ModelVehicle| m.vehicle.mass(&m.world).unwrap();
+    assert!((mass(&rods) - mass(&plain) - 24.).abs() < 1e-9);
+    model.set_drive_type(DriveKind::Rwd);
+    model.set_brake_type(BrakeType::Shafts);
+    model.set_steering_type(SteeringKind::RackPinion);
+    let class = model.parts().unwrap().vehicle;
+    assert_eq!(class, "HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods");
+    assert!(model.use_tierod_bodies(false));
+    let class = model.parts().unwrap().vehicle;
+    assert_eq!(class, "HMMWV_VehicleFull_RWD_Shafts_RackPinion");
+    for name in ["HMMWV_Reduced", "Sedan"] {
+        let mut other = VehicleModel::new(name).unwrap();
+        let before = other;
+        assert!(!other.use_tierod_bodies(true) && other == before, "{name}");
+    }
+}

@@ -43,7 +43,7 @@ use chrono_rs::{
     vehicle_core::DriverCommands,
     vehicle_models::{
         self,
-        wrapper::{BrakeType, EngineKind, TireKind, VehicleModel},
+        wrapper::{BrakeType, EngineKind, ModelError, TireKind, VehicleModel},
     },
     wheeled::{ShaftVehicleSpec, VehicleSpec},
 };
@@ -809,6 +809,29 @@ fn cherokee_selects_the_compiled_classes() {
         (spec.driven.as_slice(), spec.wheelbase),
         ([0, 1].as_slice(), 2.578)
     );
+}
+
+/// The wrapper builds a vehicle class with shaft brakes, as in C++: a brake shaft and its clutch for each wheel in place
+/// of the four hub brake joints, and with the shaft powertrain of the HMMWV_Full.
+#[test]
+fn shaft_brakes_are_installed() {
+    use chrono_rs::vehicle_models::wrapper::{DriveKind, SteeringKind};
+    let mut model = VehicleModel::new("G500").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    model.set_engine_type(EngineKind::Shafts);
+    let [simple, shafts] = [BrakeType::Simple, BrakeType::Shafts].map(|brake| {
+        model.set_brake_type(brake);
+        let m = model.initialize().unwrap();
+        (m.world.joints.len(), m.train.shafts.len())
+    });
+    assert_eq!((simple.0 - 4, simple.1 + 4), shafts);
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_drive_type(DriveKind::Rwd);
+    model.set_steering_type(SteeringKind::RackPinion);
+    model.set_tire_type(TireKind::TMeasy);
+    assert_eq!(model.initialize().err(), Some(ModelError::NoVehicleClass));
+    model.set_brake_type(BrakeType::Shafts);
+    assert!(model.initialize().unwrap().train.shafts.len() > 4 + 4);
 }
 
 /// A vehicle class with shaft brakes and the shaft powertrain: the braking

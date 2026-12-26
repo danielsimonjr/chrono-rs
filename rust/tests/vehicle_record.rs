@@ -1,6 +1,8 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Part and vehicle records against the compiled ChPart, ChAxle, ChVehicle
 //! and ChWheeledVehicle (src/tests/rust/vehicle-record.sh).
+#[path = "common/vehicle_record.rs"]
+mod vehicle_record;
 use chrono_rs::{
     chrono_io::output::{Components, OutputFormat, OutputMode},
     json::Value,
@@ -17,118 +19,24 @@ use chrono_rs::{
     },
     wheel::Side,
 };
+use vehicle_record::{leaf, logged, Row, Table};
 
 /// Bound of every exported number (m, kg, kg m², N/m).
 const TOLERANCE: f64 = 1e-12;
-/// The C++ log prints violations with six significant digits.
-const LOG_DIGITS: f64 = 1e-5;
 
-const CSV: &str = include_str!("vehicle-record.csv");
-
-type Row = (&'static str, &'static str);
+const TABLE: Table = Table(include_str!("vehicle-record.csv"));
 
 fn rows(case: u32, table: &str) -> Vec<Row> {
-    let prefix = format!("{case},{table},");
-    CSV.lines()
-        .filter_map(|l| l.strip_prefix(&prefix)?.split_once(','))
-        .collect()
-}
-
-fn leaf(value: &str) -> Value {
-    match value {
-        "[]" => Value::Array(vec![]),
-        "{}" => Value::Object(vec![]),
-        _ => Value::parse(value).unwrap_or_else(|| panic!("{value}")),
-    }
-}
-
-/// Insert a leaf at a JSON path; a numeric key indexes an array.
-fn insert(at: &mut Value, path: &[&str], value: Value) {
-    let Some((key, rest)) = path.split_first() else {
-        *at = value;
-        return;
-    };
-    if let Ok(i) = key.parse::<usize>() {
-        if !matches!(at, Value::Array(_)) {
-            *at = Value::Array(vec![]);
-        }
-        let Value::Array(items) = at else {
-            unreachable!()
-        };
-        if i == items.len() {
-            items.push(Value::Null);
-        }
-        insert(&mut items[i], rest, value);
-    } else {
-        if !matches!(at, Value::Object(_)) {
-            *at = Value::Object(vec![]);
-        }
-        let Value::Object(fields) = at else {
-            unreachable!()
-        };
-        let i = fields
-            .iter()
-            .position(|(k, _)| k == key)
-            .unwrap_or_else(|| {
-                fields.push((key.to_string(), Value::Null));
-                fields.len() - 1
-            });
-        insert(&mut fields[i].1, rest, value);
-    }
-}
-
-fn input(case: u32) -> Value {
-    let mut out = Value::Object(vec![]);
-    for (path, value) in rows(case, "in") {
-        let path: Vec<_> = path[1..].split('/').collect();
-        insert(&mut out, &path, leaf(value));
-    }
-    out
-}
-
-fn leaves(path: &str, value: &Value, out: &mut Vec<(String, Value)>) {
-    match value {
-        Value::Object(fields) if !fields.is_empty() => {
-            for (k, v) in fields {
-                leaves(&format!("{path}/{k}"), v, out);
-            }
-        }
-        Value::Array(items) if !items.is_empty() => {
-            for (i, v) in items.iter().enumerate() {
-                leaves(&format!("{path}/{i}"), v, out);
-            }
-        }
-        v => out.push((path.to_owned(), v.clone())),
-    }
-}
-
-/// Every leaf in order. Returns the largest difference of a number.
-fn compare(case: u32, value: &Value) -> f64 {
-    let mut found = Vec::new();
-    leaves("", value, &mut found);
-    let expected = rows(case, "out");
-    assert_eq!(found.len(), expected.len());
-    let mut worst = 0_f64;
-    for ((path, value), (want_path, want)) in found.iter().zip(expected) {
-        assert_eq!(path, want_path);
-        match (value.as_f64(), leaf(want).as_f64()) {
-            (Some(a), Some(b)) => {
-                worst = worst.max((a - b).abs());
-                assert!((a - b).abs() <= TOLERANCE, "{path}: {a} {b}");
-            }
-            _ => assert_eq!(*value, leaf(want), "{path}"),
-        }
-    }
-    worst
+    TABLE.rows(case, table)
 }
 
 fn vehicle(case: u32) -> VehicleRecord {
-    VehicleRecord::from_value(&input(case)).unwrap()
+    VehicleRecord::from_value(&TABLE.input(case)).unwrap()
 }
 
 #[test]
 fn part_export() {
-    let mut part = PartRecord::from_value(&input(0)).unwrap();
+    let mut part = PartRecord::from_value(&TABLE.input(0)).unwrap();
     assert_eq!(part.name, "before");
     let file = r#"{"Type":"T","Template":"U","Name":"after","Output":true}"#;
     part.create(&Value::parse(file).unwrap()).unwrap();
@@ -136,7 +44,7 @@ fn part_export() {
     part.set_visualization(VisualizationType::Mesh);
     part.set_visualization(VisualizationType::Primitives);
     part.remove_visualization_asset(0, 1).unwrap();
-    let worst = compare(0, &part.component_list(true));
+    let worst = TABLE.compare(0, &part.component_list(true), TOLERANCE);
     eprintln!(
         "part export: {} leaves, largest error {worst:e}",
         rows(0, "out").len()
@@ -167,7 +75,7 @@ fn vehicle_export() {
     car.set_chassis_visualization(VisualizationType::Primitives, false);
     car.set_steering_visualization(VisualizationType::Mesh);
     car.set_suspension_visualization(VisualizationType::Primitives);
-    let worst = compare(1, &car.component_list(true));
+    let worst = TABLE.compare(1, &car.component_list(true), TOLERANCE);
     eprintln!(
         "vehicle export: {} leaves, largest error {worst:e}",
         rows(1, "out").len()
@@ -201,16 +109,8 @@ fn vehicle_export() {
             assert_eq!(text, head);
             continue;
         }
-        let want: Vec<f64> = text[24..]
-            .split_whitespace()
-            .map(|x| x.parse().unwrap())
-            .collect();
-        let hit = groups[group].joints.iter().any(|(_, v)| {
-            v.len() == want.len()
-                && v.iter()
-                    .zip(&want)
-                    .all(|(a, b)| (a - b).abs() <= LOG_DIGITS * b.abs())
-        });
+        let mut joints = groups[group].joints.iter();
+        let hit = joints.any(|(_, v)| logged(v, &text[24..]));
         assert!(hit, "{text}");
         lines += 1;
     }

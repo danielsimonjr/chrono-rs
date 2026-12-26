@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 FMTV_AntirollBarRSD(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — The description holds the values of the constructed class.
-~FMTV_AntirollBarRSD()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Automatic cleanup.
+~FMTV_AntirollBarRSD()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getArmMass()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.
 getArmInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.
 getArmLength()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.

@@ -1743,7 +1743,7 @@ impl System {
         })
     }
 
-    fn add_link_load(&mut self, load: crate::loads::LinkLoad) -> Option<usize> {
+    pub(crate) fn add_link_load(&mut self, load: crate::loads::LinkLoad) -> Option<usize> {
         if !load.valid(&self.joints, &self.bodies) {
             return None;
         }
@@ -2243,6 +2243,20 @@ impl System {
         self.torsion.push(link);
         self.mark_link(LinkKind::Torsion);
         Ok(())
+    }
+
+    /// Change the law of a rotational spring and keep its rest angle and turns: zero coefficients give no torque, as
+    /// `ChLinkBase::SetDisabled(true)`. False, with the system unchanged, for an unknown index or an invalid value.
+    pub(crate) fn set_torsion_law(
+        &mut self,
+        id: usize,
+        stiffness: f64,
+        damping: f64,
+        preload: f64,
+    ) -> bool {
+        self.torsion
+            .get_mut(id)
+            .is_some_and(|link| link.set_law(stiffness, damping, preload))
     }
 
     /// Generic suspension springs use the Chrono RSDA angle convention
@@ -3286,6 +3300,7 @@ impl System {
                 _ => {}
             }
         }
+        crate::loads::link::follow_laws(&self.link_loads, &mut self.joints, time);
         self.reactions = projection.drives;
         self.hydraulic_samples.clear();
         self.hydraulic_reactions.clear();

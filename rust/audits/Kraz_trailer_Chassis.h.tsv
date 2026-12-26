@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 Kraz_trailer_Chassis(const std::string& name, CollisionType chassis_collision_type = CollisionType::NONE)	40	missing — vehicle_models::json holds the class built with CollisionType::NONE; the contact shapes of the types PRIMITIVES, HULLS and MESH wait for collision data in the chassis description	missing — vehicle_models::json holds the class built with CollisionType::NONE; the contact shapes of the types PRIMITIVES, HULLS and MESH wait for collision data in the chassis description	missing — vehicle_models::json holds the class built with CollisionType::NONE; the contact shapes of the types PRIMITIVES, HULLS and MESH wait for collision data in the chassis description
-~Kraz_trailer_Chassis()	41	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Automatic cleanup.
+~Kraz_trailer_Chassis()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetLocalPosFrontConnector()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read by models-parts.sh and compared after the port reader.
 GetBodyMass()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read by models-parts.sh and compared after the port reader.
 GetBodyInertia()	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read by models-parts.sh and compared after the port reader.
 GetBodyCOMFrame()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read by models-parts.sh and compared after the port reader.
 Kraz_trailer_Connector(const std::string& name)	66	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
-~Kraz_trailer_Connector()	67	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Automatic cleanup.
+~Kraz_trailer_Connector()	67	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor

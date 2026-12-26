@@ -1,63 +1,29 @@
 //! Joint records for the fixed and single-axis types in ChParserURDF.
 //! Axes are expressed in the joint frame. Kinematics applies the origin pose.
 
-use super::{child, number, origin, required, vector, xml::Node, Joint, Kind, Result};
+use super::{model, xml::Node, Joint, JointType, Kind, Result};
 use crate::math::Vec3;
 use std::collections::BTreeMap;
 
-fn attribute(node: Option<&Node>, key: &str) -> Result<Option<f64>> {
-    node.and_then(|n| n.attr(key)).map(number).transpose()
-}
-
-fn nonnegative(node: Option<&Node>, key: &str) -> Result<Option<f64>> {
-    let value = attribute(node, key)?;
-    if value.is_some_and(|v| v < 0.) {
-        return Err(format!("negative joint {key}"));
-    }
-    Ok(value)
-}
-
 pub(super) fn parse(node: &Node, links: &BTreeMap<String, usize>) -> Result<Joint> {
-    let name = required(node, "name")?;
-    let kind = match required(node, "type")? {
-        "fixed" => Kind::Fixed,
-        "continuous" => Kind::Continuous,
-        "revolute" => Kind::Revolute,
-        "prismatic" => Kind::Prismatic,
-        other => return Err(format!("unsupported joint type {other}")),
+    let joint = model::joint(node, links)?;
+    let kind = match joint.kind {
+        JointType::Fixed => Kind::Fixed,
+        JointType::Continuous => Kind::Continuous,
+        JointType::Revolute => Kind::Revolute,
+        JointType::Prismatic => Kind::Prismatic,
+        other => return Err(format!("unsupported joint type {}", other.name())),
     };
-    if child(node, "mimic")?.is_some() {
+    if joint.mimic.is_some() {
         return Err("mimic joints are unsupported".into());
     }
-    let link = |key: &str| -> Result<usize> {
-        let entry = child(node, key)?.ok_or_else(|| format!("missing {key}"))?;
-        let label = required(entry, "link")?;
-        links
-            .get(label)
-            .copied()
-            .ok_or_else(|| format!("unknown {key} link {label}"))
+    let axis = match kind {
+        // A fixed joint has no axis, whatever its element says.
+        Kind::Fixed => Vec3::X,
+        _ => joint.axis.normalized(),
     };
-    let parent = link("parent")?;
-    let child_id = link("child")?;
-    if parent == child_id {
-        return Err("joint connects a link to itself".into());
-    }
-
-    let axis = match child(node, "axis")? {
-        None => Vec3::X,
-        Some(axis) => {
-            let direction = vector(required(axis, "xyz")?)?;
-            if direction.norm() < f64::MIN_POSITIVE {
-                return Err("invalid joint axis".into());
-            }
-            direction.normalized()
-        }
-    };
-
-    let limit = child(node, "limit")?;
-    let lower = attribute(limit, "lower")?;
-    let upper = attribute(limit, "upper")?;
-    let limits = match (lower, upper) {
+    let limit = joint.limits.unwrap_or_default();
+    let limits = match (limit.lower, limit.upper) {
         (Some(lo), Some(hi)) if lo > hi => return Err("reversed joint limits".into()),
         (Some(lo), Some(hi)) if matches!(kind, Kind::Prismatic | Kind::Revolute) => Some((lo, hi)),
         _ if matches!(kind, Kind::Prismatic | Kind::Revolute) => {
@@ -66,22 +32,29 @@ pub(super) fn parse(node: &Node, links: &BTreeMap<String, usize>) -> Result<Join
         // Some models retain limit tags when locking a previously movable joint.
         _ => None,
     };
-    let dynamics = child(node, "dynamics")?;
-    let damping = nonnegative(dynamics, "damping")?;
-    let friction = nonnegative(dynamics, "friction")?;
-    if dynamics.is_some() && damping.is_none() && friction.is_none() {
-        return Err("empty joint dynamics".into());
+    let (damping, friction) = joint
+        .dynamics
+        .map_or((None, None), |d| (d.damping, d.friction));
+    for (key, value) in [
+        ("effort", limit.effort),
+        ("velocity", limit.velocity),
+        ("damping", damping),
+        ("friction", friction),
+    ] {
+        if value.is_some_and(|v| v < 0.) {
+            return Err(format!("negative joint {key}"));
+        }
     }
     Ok(Joint {
-        name: name.to_owned(),
+        name: joint.name,
         kind,
-        parent,
-        child: child_id,
-        origin: origin(node)?,
+        parent: joint.parent,
+        child: joint.child,
+        origin: joint.origin,
         axis,
         limits,
-        effort: nonnegative(limit, "effort")?,
-        velocity: nonnegative(limit, "velocity")?,
+        effort: limit.effort,
+        velocity: limit.velocity,
         damping: damping.unwrap_or_default(),
         friction: friction.unwrap_or_default(),
     })
@@ -144,6 +117,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fixed.kind, Kind::Fixed);
+        // Exporters write a zero axis for a fixed joint; urdfdom does not read it.
+        assert!(parse_joint("fixed", r#"<axis xyz="0 0 0"/>"#).is_ok());
         assert!(fixed.limits.is_none());
     }
 

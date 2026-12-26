@@ -632,4 +632,28 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
     // Only the contact mesh of the rigid tire (option set 4) is not built.
     let all: Vec<usize> = (0..17).filter(|&c| c != 4).collect();
     assert_eq!(built, all);
+    // A handling tire on Duro reaches the refusal of the stabilizer. U401 without a powertrain has the bodies and the
+    // mass of the compiled wrapper (option set 1, whose powertrain has no bodies).
+    let build = |name: &str| {
+        let mut m = VehicleModel::new(name).unwrap();
+        m.set_engine_type(EngineKind::Simple);
+        m.set_tire_type(TireKind::TMeasy);
+        let mut s = scene();
+        let car = m.initialize_in(&mut s.world, &mut s.train, &mut s.links);
+        car.map(|car| {
+            // GetMass of some suspension classes miscounts bodies: Axle::compiled_mass names them.
+            let mut mass = car.mass(&s.world).unwrap();
+            for axle in [0, 1] {
+                let axle = car.suspension(axle).unwrap();
+                mass += axle.compiled_mass(&s.world).unwrap() - axle.mass(&s.world).unwrap();
+            }
+            (s.world.bodies().len() as f64, mass)
+        })
+    };
+    let refusal = ModelError::Unsupported("roll stabilizer of Duro_Vehicle");
+    assert_eq!(build("Duro"), Err(refusal));
+    let row = configs.iter().find(|r| r[..2] == [1., 1.]).unwrap();
+    let (bodies, mass) = build("U401").unwrap();
+    assert_eq!(bodies, row[2]);
+    assert!((mass / row[3] - 1.).abs() <= 1e-15, "{mass}");
 }

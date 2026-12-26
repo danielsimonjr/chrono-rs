@@ -1,0 +1,211 @@
+uaz	UAZBUS_SAEVehicle	Name	s	UAZBUS_SAEVehicle
+uaz	UAZBUS_SAEVehicle	Type	s	Vehicle
+uaz	UAZBUS_SAEVehicle	Template	s	WheeledVehicle
+uaz	UAZBUS_SAEVehicle	Chassis|Input File	s	UAZBUS_Chassis
+uaz	UAZBUS_SAEVehicle	Axles[0]|Suspension Input File	s	UAZBUS_SAEToeBarLeafspringAxle
+uaz	UAZBUS_SAEVehicle	Axles[0]|Suspension Location	v	0,0,0
+uaz	UAZBUS_SAEVehicle	Axles[0]|Steering Index	n	0
+uaz	UAZBUS_SAEVehicle	Axles[0]|Left Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_SAEVehicle	Axles[0]|Right Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_SAEVehicle	Axles[0]|Left Brake Input File	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_SAEVehicle	Axles[0]|Right Brake Input File	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_SAEVehicle	Axles[1]|Suspension Input File	s	UAZBUS_SAELeafspringAxle
+uaz	UAZBUS_SAEVehicle	Axles[1]|Suspension Location	v	-2.2999999999999998,0,0
+uaz	UAZBUS_SAEVehicle	Axles[1]|Left Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_SAEVehicle	Axles[1]|Right Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_SAEVehicle	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeShaftsRear
+uaz	UAZBUS_SAEVehicle	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeShaftsRear
+uaz	UAZBUS_SAEVehicle	Steering Subsystems[0]|Input File	s	UAZBUS_RotaryArm
+uaz	UAZBUS_SAEVehicle	Steering Subsystems[0]|Location	v	0,0,0
+uaz	UAZBUS_SAEVehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+uaz	UAZBUS_SAEVehicle	Wheelbase	n	2.2999999999999998
+uaz	UAZBUS_SAEVehicle	Minimum Turning Radius	n	5.7999999999999998
+uaz	UAZBUS_SAEVehicle	Maximum Steering Angle (deg)	n	27
+uaz	UAZBUS_SAEVehicle	Driveline|Input File	s	UAZBUS_Driveline4WD
+uaz	UAZBUS_SAEVehicle	Driveline|Suspension Indexes	v	0,1
+uaz	UAZBUS_SAEVehicle	Driveline|Suspension Indexes	V	1,1
+mtv	LMTV_Vehicle	Name	s	LMTV_Vehicle
+mtv	LMTV_Vehicle	Type	s	Vehicle
+mtv	LMTV_Vehicle	Template	s	WheeledVehicle
+mtv	LMTV_Vehicle	Chassis|Input File	s	FMTV_ChassisFront
+mtv	LMTV_Vehicle	Rear Chassis[0]|Input File	s	LMTV_ChassisRear
+mtv	LMTV_Vehicle	Rear Chassis[0]|Connector Input File	s	LMTV_ChassisConnector
+mtv	LMTV_Vehicle	Rear Chassis[0]|Chassis Index	n	-1
+mtv	LMTV_Vehicle	Axles[0]|Suspension Input File	s	FMTV_ToebarLeafspringAxle
+mtv	LMTV_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+mtv	LMTV_Vehicle	Axles[0]|Steering Index	n	0
+mtv	LMTV_Vehicle	Axles[0]|Left Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle	Axles[0]|Right Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle	Axles[0]|Left Brake Input File	s	FMTV_BrakeSimple
+mtv	LMTV_Vehicle	Axles[0]|Right Brake Input File	s	FMTV_BrakeSimple
+mtv	LMTV_Vehicle	Axles[1]|Suspension Input File	s	LMTV_LeafspringAxle
+mtv	LMTV_Vehicle	Axles[1]|Suspension Location	v	-3.8999999999999999,0,0
+mtv	LMTV_Vehicle	Axles[1]|Chassis Index	n	0
+mtv	LMTV_Vehicle	Axles[1]|Left Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle	Axles[1]|Right Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle	Axles[1]|Left Brake Input File	s	FMTV_BrakeSimple
+mtv	LMTV_Vehicle	Axles[1]|Right Brake Input File	s	FMTV_BrakeSimple
+mtv	LMTV_Vehicle	Steering Subsystems[0]|Input File	s	FMTV_RotaryArm
+mtv	LMTV_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+mtv	LMTV_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+mtv	LMTV_Vehicle	Wheelbase	n	3.8999999999999999
+mtv	LMTV_Vehicle	Wheelbase	N	3.7999999999999998
+mtv	LMTV_Vehicle	Minimum Turning Radius	n	11
+mtv	LMTV_Vehicle	Maximum Steering Angle (deg)	n	24.600000000000001
+mtv	LMTV_Vehicle	Driveline|Input File	s	FMTV_Driveline4WD
+mtv	LMTV_Vehicle	Driveline|Suspension Indexes	v	0,1
+mtv	LMTV_Vehicle	Driveline|Suspension Indexes	V	1,1
+mrole	mrole_VehicleFull	Name	s	mrole_VehicleFull
+mrole	mrole_VehicleFull	Type	s	Vehicle
+mrole	mrole_VehicleFull	Template	s	WheeledVehicle
+mrole	mrole_VehicleFull	Chassis|Input File	s	mrole_Chassis
+mrole	mrole_VehicleFull	Axles[0]|Suspension Input File	s	mrole_DoubleWishboneFront
+mrole	mrole_VehicleFull	Axles[0]|Suspension Location	v	0,0,0
+mrole	mrole_VehicleFull	Axles[0]|Steering Index	n	0
+mrole	mrole_VehicleFull	Axles[0]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[0]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[0]|Left Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Axles[0]|Right Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Axles[1]|Suspension Input File	s	mrole_DoubleWishboneFront
+mrole	mrole_VehicleFull	Axles[1]|Suspension Location	v	-1.55,0,0
+mrole	mrole_VehicleFull	Axles[1]|Steering Index	n	1
+mrole	mrole_VehicleFull	Axles[1]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[1]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[1]|Left Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Axles[1]|Right Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Axles[2]|Suspension Input File	s	mrole_DoubleWishboneRear
+mrole	mrole_VehicleFull	Axles[2]|Suspension Location	v	-3.4500000000000002,0,0
+mrole	mrole_VehicleFull	Axles[2]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[2]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[2]|Left Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Axles[2]|Right Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Axles[3]|Suspension Input File	s	mrole_DoubleWishboneRear
+mrole	mrole_VehicleFull	Axles[3]|Suspension Location	v	-5,0,0
+mrole	mrole_VehicleFull	Axles[3]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[3]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull	Axles[3]|Left Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Axles[3]|Right Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleFull	Steering Subsystems[0]|Input File	s	mrole_RackPinion1
+mrole	mrole_VehicleFull	Steering Subsystems[0]|Location	v	-0.45000000000000001,0,0
+mrole	mrole_VehicleFull	Steering Subsystems[0]|Orientation	v	1,0,0,0
+mrole	mrole_VehicleFull	Steering Subsystems[1]|Input File	s	mrole_RackPinion2
+mrole	mrole_VehicleFull	Steering Subsystems[1]|Location	v	-2,0,0
+mrole	mrole_VehicleFull	Steering Subsystems[1]|Orientation	v	1,0,0,0
+mrole	mrole_VehicleFull	Wheelbase	n	4.2249999999999996
+mrole	mrole_VehicleFull	Minimum Turning Radius	n	9.0999999999999996
+mrole	mrole_VehicleFull	Maximum Steering Angle (deg)	n	24.66
+mrole	mrole_VehicleFull	Driveline|Input File	s	mrole_Driveline4WD
+mrole	mrole_VehicleFull	Driveline|Suspension Indexes	v	2,3
+mtv	LMTV_Vehicle_Shafts	Name	s	LMTV_Vehicle_Shafts
+mtv	LMTV_Vehicle_Shafts	Type	s	Vehicle
+mtv	LMTV_Vehicle_Shafts	Template	s	WheeledVehicle
+mtv	LMTV_Vehicle_Shafts	Chassis|Input File	s	FMTV_ChassisFront
+mtv	LMTV_Vehicle_Shafts	Rear Chassis[0]|Input File	s	LMTV_ChassisRear
+mtv	LMTV_Vehicle_Shafts	Rear Chassis[0]|Connector Input File	s	LMTV_ChassisConnector
+mtv	LMTV_Vehicle_Shafts	Rear Chassis[0]|Chassis Index	n	-1
+mtv	LMTV_Vehicle_Shafts	Axles[0]|Suspension Input File	s	FMTV_ToebarLeafspringAxle
+mtv	LMTV_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0
+mtv	LMTV_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+mtv	LMTV_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	FMTV_BrakeShafts
+mtv	LMTV_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	FMTV_BrakeShafts
+mtv	LMTV_Vehicle_Shafts	Axles[1]|Suspension Input File	s	LMTV_LeafspringAxle
+mtv	LMTV_Vehicle_Shafts	Axles[1]|Suspension Location	v	-3.8999999999999999,0,0
+mtv	LMTV_Vehicle_Shafts	Axles[1]|Chassis Index	n	0
+mtv	LMTV_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	FMTV_Wheel
+mtv	LMTV_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	FMTV_BrakeShafts
+mtv	LMTV_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	FMTV_BrakeShafts
+mtv	LMTV_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	FMTV_RotaryArm
+mtv	LMTV_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+mtv	LMTV_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+mtv	LMTV_Vehicle_Shafts	Wheelbase	n	3.8999999999999999
+mtv	LMTV_Vehicle_Shafts	Wheelbase	N	3.7999999999999998
+mtv	LMTV_Vehicle_Shafts	Minimum Turning Radius	n	11
+mtv	LMTV_Vehicle_Shafts	Maximum Steering Angle (deg)	n	24.600000000000001
+mtv	LMTV_Vehicle_Shafts	Driveline|Input File	s	FMTV_Driveline4WD
+mtv	LMTV_Vehicle_Shafts	Driveline|Suspension Indexes	v	0,1
+mtv	LMTV_Vehicle_Shafts	Driveline|Suspension Indexes	V	1,1
+mtv	MTV_Vehicle_Shafts	Name	s	MTV_Vehicle_Shafts
+mtv	MTV_Vehicle_Shafts	Type	s	Vehicle
+mtv	MTV_Vehicle_Shafts	Template	s	WheeledVehicle
+mtv	MTV_Vehicle_Shafts	Chassis|Input File	s	FMTV_ChassisFront
+mtv	MTV_Vehicle_Shafts	Rear Chassis[0]|Input File	s	MTV_ChassisRear
+mtv	MTV_Vehicle_Shafts	Rear Chassis[0]|Connector Input File	s	MTV_ChassisConnector
+mtv	MTV_Vehicle_Shafts	Rear Chassis[0]|Chassis Index	n	-1
+mtv	MTV_Vehicle_Shafts	Subchassis[0]|Input File	s	MTV_Balancer
+mtv	MTV_Vehicle_Shafts	Subchassis[0]|Subchassis Location	v	-4.0999999999999996,0,0.26000000000000001
+mtv	MTV_Vehicle_Shafts	Subchassis[0]|Chassis Index	n	0
+mtv	MTV_Vehicle_Shafts	Axles[0]|Suspension Input File	s	FMTV_ToebarLeafspringAxle
+mtv	MTV_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0
+mtv	MTV_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+mtv	MTV_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	FMTV_BrakeShafts
+mtv	MTV_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	FMTV_BrakeShafts
+mtv	MTV_Vehicle_Shafts	Axles[1]|Suspension Input File	s	MTV_Solid3LinkAxle1
+mtv	MTV_Vehicle_Shafts	Axles[1]|Suspension Location	v	-3.3999999999999999,0,0
+mtv	MTV_Vehicle_Shafts	Axles[1]|Chassis Index	n	0
+mtv	MTV_Vehicle_Shafts	Axles[1]|Subchassis Index	n	0
+mtv	MTV_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	FMTV_BrakeShafts
+mtv	MTV_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	FMTV_BrakeShafts
+mtv	MTV_Vehicle_Shafts	Axles[2]|Suspension Input File	s	MTV_Solid3LinkAxle2
+mtv	MTV_Vehicle_Shafts	Axles[2]|Suspension Location	v	-4.7999999999999998,0,0
+mtv	MTV_Vehicle_Shafts	Axles[2]|Chassis Index	n	0
+mtv	MTV_Vehicle_Shafts	Axles[2]|Subchassis Index	n	0
+mtv	MTV_Vehicle_Shafts	Axles[2]|Left Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle_Shafts	Axles[2]|Right Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle_Shafts	Axles[2]|Left Brake Input File	s	FMTV_BrakeShafts
+mtv	MTV_Vehicle_Shafts	Axles[2]|Right Brake Input File	s	FMTV_BrakeShafts
+mtv	MTV_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	FMTV_RotaryArm
+mtv	MTV_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+mtv	MTV_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+mtv	MTV_Vehicle_Shafts	Wheelbase	n	4.0999999999999996
+mtv	MTV_Vehicle_Shafts	Minimum Turning Radius	n	11
+mtv	MTV_Vehicle_Shafts	Maximum Steering Angle (deg)	n	24.600000000000001
+mtv	MTV_Vehicle_Shafts	Driveline|Input File	s	FMTV_Driveline4WD
+mtv	MTV_Vehicle_Shafts	Driveline|Suspension Indexes	v	1,2
+mrole	mrole_VehicleFull_Shafts	Name	s	mrole_VehicleFull_Shafts
+mrole	mrole_VehicleFull_Shafts	Type	s	Vehicle
+mrole	mrole_VehicleFull_Shafts	Template	s	WheeledVehicle
+mrole	mrole_VehicleFull_Shafts	Chassis|Input File	s	mrole_Chassis
+mrole	mrole_VehicleFull_Shafts	Axles[0]|Suspension Input File	s	mrole_DoubleWishboneFront
+mrole	mrole_VehicleFull_Shafts	Axles[0]|Suspension Location	v	0,0,0
+mrole	mrole_VehicleFull_Shafts	Axles[0]|Steering Index	n	0
+mrole	mrole_VehicleFull_Shafts	Axles[0]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[0]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[0]|Left Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Axles[0]|Right Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Axles[1]|Suspension Input File	s	mrole_DoubleWishboneFront
+mrole	mrole_VehicleFull_Shafts	Axles[1]|Suspension Location	v	-1.55,0,0
+mrole	mrole_VehicleFull_Shafts	Axles[1]|Steering Index	n	1
+mrole	mrole_VehicleFull_Shafts	Axles[1]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[1]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[1]|Left Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Axles[1]|Right Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Axles[2]|Suspension Input File	s	mrole_DoubleWishboneRear
+mrole	mrole_VehicleFull_Shafts	Axles[2]|Suspension Location	v	-3.4500000000000002,0,0
+mrole	mrole_VehicleFull_Shafts	Axles[2]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[2]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[2]|Left Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Axles[2]|Right Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Axles[3]|Suspension Input File	s	mrole_DoubleWishboneRear
+mrole	mrole_VehicleFull_Shafts	Axles[3]|Suspension Location	v	-5,0,0
+mrole	mrole_VehicleFull_Shafts	Axles[3]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[3]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleFull_Shafts	Axles[3]|Left Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Axles[3]|Right Brake Input File	s	mrole_BrakeShafts
+mrole	mrole_VehicleFull_Shafts	Steering Subsystems[0]|Input File	s	mrole_RackPinion1
+mrole	mrole_VehicleFull_Shafts	Steering Subsystems[0]|Location	v	-0.45000000000000001,0,0
+mrole	mrole_VehicleFull_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+mrole	mrole_VehicleFull_Shafts	Steering Subsystems[1]|Input File	s	mrole_RackPinion2
+mrole	mrole_VehicleFull_Shafts	Steering Subsystems[1]|Location	v	-2,0,0
+mrole	mrole_VehicleFull_Shafts	Steering Subsystems[1]|Orientation	v	1,0,0,0
+mrole	mrole_VehicleFull_Shafts	Wheelbase	n	4.2249999999999996
+mrole	mrole_VehicleFull_Shafts	Minimum Turning Radius	n	9.0999999999999996
+mrole	mrole_VehicleFull_Shafts	Maximum Steering Angle (deg)	n	24.66
+mrole	mrole_VehicleFull_Shafts	Driveline|Input File	s	mrole_Driveline4WD
+mrole	mrole_VehicleFull_Shafts	Driveline|Suspension Indexes	v	2,3

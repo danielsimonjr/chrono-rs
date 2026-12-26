@@ -239,19 +239,22 @@ impl VehicleModel {
                 .extend(shapes.links.into_iter().map(|link| (part, link)));
         }
 
-        let tire = match types.tire {
-            V::None => None,
+        let tire = |class: &str| match types.tire {
+            V::None => Ok(None),
             _ => {
-                let text = self.tire_json(parts.tire).ok_or(bad)?;
+                let text = self.class_json(class).ok_or(bad)?;
                 let tir = |file: &str| super::super::tir(file).map(str::to_owned);
-                Some(TireVisual::from_json_with(&text, tir).ok_or(bad)?)
+                TireVisual::from_json_with(&text, tir).ok_or(bad).map(Some)
             }
         };
-        if types.tire == V::Mesh && tire.as_ref().is_some_and(|t| t.meshes.is_none()) {
+        // The front axle and the others, as in [Self::initialize_in].
+        let rear = super::super::car_wrappers::rear_tire(parts.tire);
+        let tires = [tire(parts.tire)?, tire(rear)?];
+        if types.tire == V::Mesh && tires.iter().flatten().any(|t| t.meshes.is_none()) {
             return Err(ModelError::Unsupported("tire mesh files"));
         }
         let entries = object.objects("Axles").ok_or(bad)?;
-        for (entry, axle) in entries.iter().zip(car.axles()) {
+        for (index, (entry, axle)) in entries.iter().zip(car.axles()).enumerate() {
             for (file, side, offset) in rims(entry).ok_or(bad)? {
                 let body = axle.spindles()[usize::from(side == Side::Right)];
                 world.body(body).ok_or(bad)?;
@@ -264,7 +267,7 @@ impl VehicleModel {
                     }
                     spindle.add_wheel(&wheel, types.wheel).ok_or(bad)?;
                 }
-                if let Some(tire) = &tire {
+                if let Some(tire) = &tires[index.min(1)] {
                     spindle.add_tire(tire, types.tire).ok_or(bad)?;
                 }
                 for (owner, shape) in spindle.shapes() {

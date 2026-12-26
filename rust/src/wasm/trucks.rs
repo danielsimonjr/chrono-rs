@@ -1,10 +1,17 @@
-//! The truck vehicle classes of [crate::vehicle_models::trucks] in the coupled scene.
-use super::{coupled::COUPLINGS, geometry::DATA, shafts::TRAIN, world_source, WORLD};
+//! The truck vehicle classes of [crate::vehicle_models::truck_vehicle] in the coupled scene.
+use super::{
+    coupled::COUPLINGS,
+    geometry::{DATA, INPUT},
+    shafts::TRAIN,
+    world_source, WORLD,
+};
 use crate::{
     math::{Frame, Quat, Vec3},
-    physics::System,
-    vehicle_models::{self, trucks},
-    wheeled::{Axle, MultiAxleSpec, ShaftVehicleSpec, TrailerSpec, WalkingBeamSpec},
+    vehicle_models::{
+        truck_vehicle::{self, TruckVehicle, TRUCK_VEHICLES},
+        trucks,
+    },
+    wheeled::Axle,
 };
 use std::cell::RefCell;
 
@@ -12,71 +19,37 @@ use std::cell::RefCell;
 pub const MAX_TRUCKS: usize = 64;
 
 thread_local! {
-    // The trucks that truck_vehicle_add installed: the number of their world (super::world_source) and their axles
-    // in vehicle order. An add in another world drops the entries of the earlier worlds.
-    static TRUCKS: RefCell<Vec<(u64, Vec<Axle>)>> = const { RefCell::new(Vec::new()) };
+    // The trucks that truck_vehicle_add installed with the number of their world (super::world_source). An add in
+    // another world drops the entries of the earlier worlds.
+    static TRUCKS: RefCell<Vec<(u64, TruckVehicle)>> = const { RefCell::new(Vec::new()) };
 }
 
-// The descriptions that truck_vehicle_add takes, by model code; Kraz is Kraz_tractor with Kraz_trailer.
-const MODELS: [&str; 4] = [
-    "Duro_Vehicle",
-    "U401_Vehicle",
-    "Kraz_tractor",
-    "MTV_Vehicle",
-];
-
-// Reads the description `name` with the reader `read` and the input files it names.
-fn spec<T>(
-    name: &str,
-    read: fn(&str, &std::collections::BTreeMap<&str, &str>) -> Option<T>,
-) -> Option<T> {
-    let files = vehicle_models::input_files(name)?;
-    let parts = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    read(&vehicle_models::json(name)?, &parts)
+// Runs `read` on the truck `index` of the present world.
+fn with_truck<T>(index: usize, read: impl FnOnce(&TruckVehicle) -> Option<T>) -> Option<T> {
+    TRUCKS.with_borrow(|trucks| {
+        let (source, truck) = trucks.get(index)?;
+        (*source == world_source()).then_some(())?;
+        read(truck)
+    })
 }
 
-// An installed truck: its axles in vehicle order, then the bodies that DATA lists after the body count.
-type Installed = (Vec<Axle>, Vec<usize>);
-
-// Kraz_tractor and the Kraz_trailer on its chassis, both or neither: the trailer is installed on copies of the
-// three systems that replace them only when it fits.
-fn install_kraz(
-    world: &mut System,
-    train: &mut crate::shaft::checkpoint::Train,
-    links: &mut crate::coupled::Couplings,
-    frame: Frame,
-    speed: f64,
-    [fl, fr, rl, rr]: [f64; 4],
-) -> Option<Installed> {
-    let tractor_spec = spec("Kraz_tractor", MultiAxleSpec::from_json)?;
-    let trailer_spec = spec("Kraz_trailer", TrailerSpec::from_json)?;
-    let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
-    let tractor = tractor_spec.install(
-        &mut w,
-        &mut t,
-        &mut l,
-        frame,
-        speed,
-        &[fl, fr, rl, rr, rl, rr],
-    )?;
-    let trailer = trailer_spec.install(&mut w, &mut t, &mut l, &tractor.chassis, [rl, rr])?;
-    (*world, *train, *links) = (w, t, l);
-    let bodies = vec![tractor.chassis.body, trailer.chassis.body];
-    Some((
-        tractor.axles.into_iter().chain(trailer.axles).collect(),
-        bodies,
-    ))
+fn write(values: Option<Vec<f64>>) -> usize {
+    let Some(values) = values else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        *data = values;
+        data.len()
+    })
 }
 
-/// Install the vehicle class of `model` (0 `Duro_Vehicle` with the roll
-/// stabilizer of its Initialize, 1 `U401_Vehicle`, 2 `Kraz_tractor` with
-/// `Kraz_trailer` on its chassis, 3 `MTV_Vehicle` with the walking beam) from
-/// its description in the scene, the reference frame at the position (m) and
+/// Install the vehicle class of `model`, an index of [TRUCK_VEHICLES], from
+/// its description in the scene ([truck_vehicle::install]), the reference frame at the position (m) and
 /// unit quaternion, with the forward speed (m/s) and the spindle speeds
 /// (rad/s) of the front wheels (fl, fr) and of every rear wheel (rl, rr; the
 /// trailer wheels too). DATA holds the body count of the world, the chassis
 /// body, then for Duro the six stabilizer bodies and its ten joints, for Kraz
-/// the trailer chassis body and for MTV the rear chassis body. The axles of
+/// the trailer chassis body and for MTV and LMTV the rear chassis body. The axles of
 /// [truck_suspension_query] are those of the vehicle in order, for Kraz the
 /// three of the tractor then the three of the trailer. The last DATA value is
 /// the index of the truck that [truck_suspension_query] takes. Returns the
@@ -98,9 +71,9 @@ pub extern "C" fn truck_vehicle_add(
     rl: f64,
     rr: f64,
 ) -> usize {
-    if model as usize >= MODELS.len() {
+    let Some(name) = TRUCK_VEHICLES.get(model as usize) else {
         return 0;
-    }
+    };
     let source = world_source();
     let full = TRUCKS.with_borrow_mut(|list| {
         list.retain(|(s, _)| *s == source);
@@ -110,58 +83,139 @@ pub extern "C" fn truck_vehicle_add(
         return 0;
     }
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
-    let spin = [fl, fr, rl, rr];
     let installed = WORLD.with_borrow_mut(|world| {
         TRAIN.with_borrow_mut(|train| {
             COUPLINGS.with_borrow_mut(|links| {
-                let (axles, bodies) = match model {
-                    0 => {
-                        let spec = spec(MODELS[0], ShaftVehicleSpec::from_json)?;
-                        let (car, s) =
-                            trucks::install_duro(&spec, (world, train, links), frame, speed, spin)?;
-                        let mut bodies = vec![car.chassis.body];
-                        bodies.extend(s.bodies());
-                        bodies.extend(s.joints());
-                        (vec![car.front, car.rear], bodies)
-                    }
-                    1 => {
-                        let spec = spec(MODELS[1], ShaftVehicleSpec::from_json)?;
-                        let car = spec.install(world, train, links, frame, speed, spin)?;
-                        (vec![car.front, car.rear], vec![car.chassis.body])
-                    }
-                    2 => install_kraz(world, train, links, frame, speed, spin)?,
-                    _ => {
-                        let spec = spec(MODELS[3], WalkingBeamSpec::from_json)?;
-                        let truck = spec.install(
-                            world,
-                            train,
-                            links,
-                            frame,
-                            speed,
-                            &[fl, fr, rl, rr, rl, rr],
-                        )?;
-                        let bodies = vec![truck.vehicle.chassis.body, truck.rear.chassis.body];
-                        (truck.vehicle.axles, bodies)
-                    }
-                };
-                Some((axles, bodies, world.bodies().len()))
+                let spin = [fl, fr, rl, rr];
+                let truck =
+                    truck_vehicle::install(name, (world, train, links), frame, speed, spin)?;
+                Some((truck, world.bodies().len()))
             })
         })
     });
-    let Some((axles, bodies, count)) = installed else {
+    let Some((truck, count)) = installed else {
         return 0;
     };
-    let index = TRUCKS.with_borrow_mut(|list| {
-        list.push((source, axles));
+    let mut data = vec![count];
+    data.extend(&truck.chassis);
+    if let Some(s) = truck.stabilizer {
+        data.extend(s.bodies());
+        data.extend(s.joints());
+    }
+    data.push(TRUCKS.with_borrow_mut(|list| {
+        list.push((source, truck));
         list.len() - 1
+    }));
+    write(Some(data.into_iter().map(|id| id as f64).collect()))
+}
+
+/// The spindle bodies (left, right) and spindle shafts (left, right) of axle
+/// `axle` of the truck `truck` of [truck_vehicle_add] in DATA. Returns 4, or 0
+/// for a truck or axle out of range or a truck of an earlier world.
+#[no_mangle]
+pub extern "C" fn truck_axle(truck: usize, axle: usize) -> usize {
+    write(with_truck(truck, |t| {
+        let a = t.axles.get(axle)?;
+        let ids = a.spindles().into_iter().chain(a.shafts());
+        Some(ids.map(|id| id as f64).collect())
+    }))
+}
+
+/// [trucks::RollStabilizer::visualization_links] of the truck `truck` in DATA:
+/// per cylinder its body, both ends in body axes (m), radius (m) and color
+/// (3). Returns 88, or 0 for a truck without the stabilizer, out of range or
+/// of an earlier world.
+#[no_mangle]
+pub extern "C" fn truck_stabilizer_links(truck: usize) -> usize {
+    write(with_truck(truck, |t| {
+        let s = t.stabilizer?;
+        let links = WORLD.with_borrow(|w| s.visualization_links(w))?;
+        let mut data = Vec::with_capacity(88);
+        for (c, color) in links {
+            data.push(c.body as f64);
+            data.extend(c.ends.iter().flat_map(|p| [p.x, p.y, p.z]));
+            data.extend([c.radius, color.r.into(), color.g.into(), color.b.into()]);
+        }
+        Some(data)
+    }))
+}
+
+/// [TruckVehicle::debug_log] of the truck `truck` for the mask `what`. DATA
+/// holds its own length, the number of axles with springs, the number with
+/// shocks and the number of constraint blocks, per spring its length (m),
+/// deformation (m) and force (N), left then right by axle, per shock its
+/// length (m), velocity (m/s) and force (N), then per block the index of the
+/// axle or steering, its side (0, 1, or 2 for a steering), its number of
+/// joints and per joint the ID and the position (m) and rotation violation.
+/// INPUT holds the joint names, one per line. Returns the length of INPUT in
+/// bytes, or -1 with both buffers unchanged for a truck out of range or of an
+/// earlier world, or IDs that no longer match the world.
+#[no_mangle]
+pub extern "C" fn truck_debug_log(truck: usize, what: u32) -> i32 {
+    let log = with_truck(truck, |t| WORLD.with_borrow(|w| t.debug_log(w, what)));
+    let Some(log) = log else {
+        return -1;
+    };
+    let mut data = vec![
+        0.,
+        log.springs.len() as f64,
+        log.shocks.len() as f64,
+        log.constraints.len() as f64,
+    ];
+    let mut names = Vec::new();
+    for q in log.springs.iter().flatten() {
+        data.extend([q.length, q.deformation, q.force]);
+    }
+    for q in log.shocks.iter().flatten() {
+        data.extend([q.length, q.velocity, q.force]);
+    }
+    for b in &log.constraints {
+        data.extend([
+            b.index as f64,
+            b.side.unwrap_or(2) as f64,
+            b.joints.len() as f64,
+        ]);
+        for j in &b.joints {
+            data.extend([j.joint as f64, j.violation.position, j.violation.rotation]);
+            names.push(&*j.name);
+        }
+    }
+    data[0] = data.len() as f64;
+    let text = names.join("\n");
+    write(Some(data));
+    set_input(text)
+}
+
+/// [truck_vehicle::hardpoints] of the vehicle class named in INPUT: DATA holds
+/// the number of points, then per point the axle index and its location (3
+/// values); INPUT holds the point names, one per line. Returns the length of
+/// INPUT in bytes, or -1 with both buffers unchanged for a class without the
+/// method.
+#[no_mangle]
+pub extern "C" fn truck_hardpoints(compiled_quirks: bool) -> i32 {
+    let axles = INPUT.with_borrow(|bytes| {
+        truck_vehicle::hardpoints(std::str::from_utf8(bytes).ok()?, compiled_quirks)
     });
-    DATA.with_borrow_mut(|data| {
-        data.clear();
-        data.push(count as f64);
-        data.extend(bodies.into_iter().map(|id| id as f64));
-        data.push(index as f64);
-        data.len()
-    })
+    let Some(axles) = axles else {
+        return -1;
+    };
+    let mut data = vec![0.];
+    let mut names = Vec::new();
+    for a in &axles {
+        for (name, p) in &a.points {
+            names.push(*name);
+            data.extend([a.axle as f64, p.x, p.y, p.z]);
+        }
+    }
+    data[0] = names.len() as f64;
+    write(Some(data));
+    set_input(names.join("\n"))
+}
+
+fn set_input(text: String) -> i32 {
+    let n = text.len() as i32;
+    INPUT.with(|input| input.replace(text.into_bytes()));
+    n
 }
 
 /// [trucks::spring_query] and [trucks::shock_query] of side `side` (0 left, 1
@@ -172,16 +226,12 @@ pub extern "C" fn truck_vehicle_add(
 /// longer match the world.
 #[no_mangle]
 pub extern "C" fn truck_suspension_query(truck: usize, axle: usize, side: usize) -> usize {
-    let values = TRUCKS.with_borrow(|trucks| {
-        let (source, axles) = trucks.get(truck)?;
-        if *source != world_source() {
-            return None;
-        }
-        let list: Vec<&Axle> = axles.iter().collect();
+    write(with_truck(truck, |t| {
+        let list: Vec<&Axle> = t.axles.iter().collect();
         WORLD.with_borrow(|world| {
             let spring = trucks::spring_query(&list, world, axle, side)?;
             let shock = trucks::shock_query(&list, world, axle, side)?;
-            Some([
+            Some(vec![
                 spring.length,
                 spring.deformation,
                 spring.force,
@@ -190,13 +240,5 @@ pub extern "C" fn truck_suspension_query(truck: usize, axle: usize, side: usize)
                 shock.force,
             ])
         })
-    });
-    let Some(values) = values else {
-        return 0;
-    };
-    DATA.with_borrow_mut(|data| {
-        data.clear();
-        data.extend(values);
-        data.len()
-    })
+    }))
 }

@@ -143,6 +143,19 @@ impl Joint {
         }
     }
 
+    /// Hold the angle `angle` in rad, which turns at `rate` in rad/s, in the next step: the rows of a
+    /// ChLinkMotorRotationAngle whose function has this value and this derivative at the start of the step. Returns
+    /// false, changing nothing, for another joint or a value that is not finite.
+    pub(crate) fn set_rotation_angle(&mut self, angle: f64, rate: f64) -> bool {
+        match self {
+            Self::RotationSpeed(link) if angle.is_finite() && rate.is_finite() => {
+                (link.target, link.speed) = (angle, rate);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// `SetSpindleConstraint` between two steps. The frames, the speed and the angle stay, so a row that becomes active
     /// starts from the present gap of the markers and recovers it. The next step assembles the new rows, as C++ does
     /// after `ChSystem::Update`; without that Update the C++ step reads constraints that have no bodies. The reaction

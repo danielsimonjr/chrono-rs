@@ -3,12 +3,22 @@
 //! Free rows enforce equality, including compliance on the Schur diagonal.
 //! Rows with their own response column (stiff loads) give a Schur matrix without symmetry.
 use super::{initialize, Constraint};
-use crate::dense::{solve_general, Cholesky};
+use crate::{
+    dense::{solve_general, Cholesky},
+    linear::CsrMatrix,
+};
 
-// Four solid axles alone contribute 296 rows, before steering and
-// driveline constraints. Bound each dense f64 matrix to 2 MiB without
-// changing the coordinate limit used by modal and structural models.
-pub const MAX_ROWS: usize = 512;
+// Rows that [refine] takes. The two chains of a tracked vehicle have about 700.
+const MAX_ROWS: usize = 4096;
+
+/// Rows that [refine] factors as a dense matrix; it factors a larger set, up to 4,096 rows, as a sparse one.
+///
+/// Four solid axles alone contribute 296 rows, before steering and driveline constraints. The bound limits each dense
+/// f64 matrix to 2 MiB without changing the coordinate limit used by modal and structural models.
+pub const MAX_DENSE_ROWS: usize = 512;
+
+// Entries of the sparse factors, fill-in included: 16 MiB in f64 values.
+const MAX_SPARSE_ENTRIES: usize = 1 << 21;
 
 /// Correct the active set, leaving every impulse untouched on failure.
 /// Only independent scalar bounds are supported, never Coulomb triples.
@@ -18,7 +28,8 @@ pub const MAX_ROWS: usize = 512;
 /// rows, such as a closed loop of revolute joints with parallel axes, is solved by QR factorization with column
 /// pivoting, which reveals its rank: the dependent rows share their impulse. Rows that stall at the rounding error of their own
 /// terms (light and heavy bodies in one loop) are accepted there. Returns the velocity and writes each `lambda`, or returns
-/// None with the impulses unchanged: more than [MAX_ROWS] rows, an invalid row or tolerance, rows that contradict each other.
+/// None with the impulses unchanged: more than 4,096 rows, an invalid row or tolerance, rows that contradict each other.
+/// More than [MAX_DENSE_ROWS] rows are factored as a sparse matrix, which takes neither dependent rows nor rows of stiff loads.
 pub fn refine(
     inverse: &[f64],
     free: &[f64],
@@ -84,7 +95,7 @@ pub fn refine(
                 impulse[id] = bound;
             }
             match change {
-                // A singular step moves the velocity by its own change, not by the sum of the large impulses.
+                // A singular or sparse step moves the velocity by its own change, not by the sum of the large impulses.
                 Some(change) => {
                     for (k, x) in change {
                         velocity[k] += fraction * x;
@@ -155,6 +166,13 @@ fn free_step(
     let symmetric = unknown
         .iter()
         .all(|&(id, _)| constraints[id].response.is_none());
+    if n > MAX_DENSE_ROWS {
+        return if symmetric {
+            sparse_step(inverse, constraints, unknown, velocity, impulse)
+        } else {
+            None
+        };
+    }
     let mut matrix = vec![0.; n * n];
     let mut rhs = Vec::with_capacity(n);
     let mut delta = vec![0.; velocity.len()];
@@ -188,7 +206,7 @@ fn free_step(
         // Redundant rows are consistent up to rounding. The caller checks every row.
         return solve_general(&matrix, &rhs, n).map(|values| (values, None));
     }
-    if let Ok(factor) = Cholesky::with_limit(&matrix, MAX_ROWS) {
+    if let Ok(factor) = Cholesky::with_limit(&matrix, MAX_DENSE_ROWS) {
         // Reject tiny pivots that could yield large cancelling reactions.
         if (0..n).all(|i| factor.lower()[i * n + i].powi(2) > n as f64 * f64::EPSILON) {
             return factor.solve(&rhs).ok().map(|values| (values, None));
@@ -197,7 +215,54 @@ fn free_step(
     singular_step(inverse, constraints, unknown, &rhs)
 }
 
-/// Scaled impulses of the free rows and, from a singular set, the velocity change as (degree of freedom, value).
+/// The free step of a large set: u = A y and Aᵀ u + D y = rhs with the columns A = M^-1/2 Jᵀ / scale, the scaled
+/// velocity change u = M^1/2 dv, the scaled impulses y and D = compliance / scale^2, factored in a minimum degree order.
+/// A chain of joints keeps the factors sparse where the Schur matrix of the dense step would fill.
+fn sparse_step(
+    inverse: &[f64],
+    constraints: &[Constraint],
+    unknown: &[(usize, f64)],
+    velocity: &[f64],
+    impulse: &[f64],
+) -> Option<Step> {
+    let mut dofs: Vec<usize> = unknown
+        .iter()
+        .flat_map(|&(id, _)| constraints[id].jacobian.iter().map(|&(k, _)| k))
+        .filter(|&k| inverse[k] > 0.)
+        .collect();
+    dofs.sort_unstable();
+    dofs.dedup();
+    let m = dofs.len();
+    let size = m + unknown.len();
+    let mut entries: Vec<(usize, usize, f64)> = (0..m).map(|i| (i, i, 1.)).collect();
+    let mut rhs = vec![0.; size];
+    for (j, &(id, scale)) in unknown.iter().enumerate() {
+        let c = &constraints[id];
+        rhs[m + j] = -c.residual(velocity, impulse[id]).ok()? / scale;
+        for &(k, x) in &c.jacobian {
+            if let Ok(row) = dofs.binary_search(&k) {
+                let value = inverse[k].sqrt() * x / scale;
+                entries.push((row, m + j, -value));
+                entries.push((m + j, row, value));
+            }
+        }
+        if c.compliance > 0. {
+            entries.push((m + j, m + j, c.compliance / (scale * scale)));
+        }
+    }
+    let matrix = CsrMatrix::from_triplets(size, entries).ok()?;
+    let factors = matrix.factor_lu_ordered(MAX_SPARSE_ENTRIES).ok()?;
+    let mut solution = factors.solve(&rhs).ok()?;
+    let values = solution.split_off(m);
+    let change = dofs
+        .iter()
+        .zip(solution)
+        .map(|(&k, x)| (k, inverse[k].sqrt() * x))
+        .collect();
+    Some((values, Some(change)))
+}
+
+/// Scaled impulses of the free rows and, from a singular or a large set, the velocity change as (degree of freedom, value).
 type Step = (Vec<f64>, Option<Vec<(usize, f64)>>);
 
 // Entries of the dense matrix of a singular step: 64 Mi bytes in f64.
@@ -313,6 +378,42 @@ mod tests {
         oversized[0].lambda = 1.;
         assert!(refine(&[1.], &[0.], &mut oversized, 1e-12).is_none());
         assert_eq!(oversized[0].lambda, 1.);
+    }
+
+    // A chain of point masses hanging from a fixed one, with one compliant and one closed bounded row: more rows than the
+    // dense step takes. Every row holds and the impulses balance the change of momentum.
+    #[test]
+    fn a_long_chain_is_factored_as_a_sparse_system() {
+        let n = 2 * MAX_DENSE_ROWS;
+        let inverse: Vec<f64> = (0..n)
+            .map(|i| [0., 1., 0.1, 4.][i.min(1 + i % 3)])
+            .collect();
+        let free: Vec<f64> = (0..n)
+            .map(|i| if i == 0 { 0. } else { (i as f64).sin() })
+            .collect();
+        let mut rows: Vec<_> = (1..n)
+            .map(|i| Constraint::bilateral(vec![(i - 1, -1.), (i, 1.)], 0.01 * (i % 5) as f64))
+            .collect();
+        rows[7].compliance = 0.25;
+        rows[9] = Constraint::unilateral(vec![(9, 1.), (10, -1.)], -0.5);
+        let v = refine(&inverse, &free, &mut rows, 1e-11).unwrap();
+        for (i, c) in rows.iter().enumerate() {
+            assert!(
+                c.residual(&v, c.lambda).unwrap().abs() < 1e-11,
+                "row {i} {}",
+                c.lambda
+            );
+        }
+        assert!(rows[9].lambda >= 0.);
+        for i in 0..n {
+            let push: f64 = rows
+                .iter()
+                .flat_map(|c| c.jacobian.iter().map(move |&(k, x)| (k, x * c.lambda)))
+                .filter(|&(k, _)| k == i)
+                .map(|(_, x)| x)
+                .sum();
+            assert!((v[i] - free[i] - inverse[i] * push).abs() < 1e-10, "{i}");
+        }
     }
 
     #[test]

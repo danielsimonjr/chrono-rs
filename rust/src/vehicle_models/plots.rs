@@ -1,6 +1,6 @@
 //! `GenerateCharacteristicPlots` of the TMeasy and TMsimple tire classes of chrono_models: the file that the class
 //! writes for Gnuplot. The title and the file name are the port keys `Characteristic Plots|Title` and `File Name` of
-//! `tire-visual.tsv` and `cars3-visual.tsv`; the text is `plot_script` of the tire model.
+//! `tire-visual.tsv`, `cars3-visual.tsv` and `trucks-visual.tsv`; the text is `plot_script` of the tire model.
 use crate::{
     vehicle_json::Object,
     wheel::{TMeasyModel, TMsimpleTire},

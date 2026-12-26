@@ -7,7 +7,7 @@ import { createSystem } from "../web/chrono.mjs";
 const world = await createSystem(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const data = path => readFile(new URL(`../../data/vehicle/${path}`, import.meta.url), "utf8");
-const FILES = ["SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing"];
+const FILES = ["SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing", "BandANCF"];
 const rows = (await readFile(new URL("track-vehicle.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 
@@ -38,13 +38,10 @@ for (const r of rows) {
         assert.ok(error <= 1e-12, `file ${r[0]} number ${k}: ${a} vs ${expected[k]}`);
     });
 }
-assert.equal(rows.length, 4);
+assert.equal(rows.length, FILES.length);
 console.log(`track vehicle: ${rows.length} files, largest relative error ${worst.toExponential(3)}`);
 
-// Rejections: the ANCF band assembly, a missing part file, a wrong template, a bad pose.
-const ancf = await data("M113/vehicle/M113_Vehicle_BandANCF.json");
-const ancfParts = await catalog(ancf);
-assert.throws(() => world.trackedVehicle(ancf, ancfParts));
+// Rejections: a missing part file, a wrong template, a bad pose.
 const single = await data("M113/vehicle/M113_Vehicle_SinglePin.json");
 const parts = await catalog(single);
 const some = { ...parts };

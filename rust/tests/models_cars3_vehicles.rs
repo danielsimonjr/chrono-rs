@@ -2,13 +2,18 @@
 //! spring and shock getters, LogHardpointLocations, LogConstraintViolations and SetInitWheelAngVel against the
 //! compiled classes (models-cars3-vehicles.csv, written by src/tests/rust/models-cars3-vehicles.sh).
 use chrono_rs::{
+    axle::DoubleSpec,
     coupled::Couplings,
     math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
-    vehicle_models::car_vehicles::{hardpoint_locations, vehicle_spec},
+    vehicle_core::DriverCommands,
+    vehicle_models::{
+        self,
+        car_vehicles::{hardpoint_locations, vehicle_spec},
+    },
     wheel::Side,
-    wheeled::{BrakePart, LoggedPart, WheeledVehicle},
+    wheeled::{BrakePart, LoggedPart, ModelVehicleSpec, WheeledVehicle},
 };
 
 // Tolerances, declared before the comparison. Everything here is closed form from the same data. Lengths in m, angles
@@ -18,7 +23,7 @@ const RELATIVE: f64 = 3e-13;
 // Inertia tensors, relative to their largest moment.
 const INERTIA: f64 = 1e-14;
 
-const VARIANTS: [&str; 15] = [
+const VARIANTS: [&str; 17] = [
     "Sedan_Vehicle",
     "Sedan_Vehicle_Shafts",
     "BMW_E90_Vehicle",
@@ -34,6 +39,8 @@ const VARIANTS: [&str; 15] = [
     "Cherokee_Vehicle",
     "HMMWV_VehicleFull",
     "HMMWV_VehicleFull_RWD_Shafts_RackPinion",
+    "HMMWV_VehicleFull_Tierods",
+    "HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods",
 ];
 
 fn rows(variant: usize, kind: usize) -> Vec<Vec<&'static str>> {
@@ -144,7 +151,7 @@ fn assembly_matches_chrono() {
             wheels += 1;
         }
     }
-    assert_eq!(wheels, 64);
+    assert_eq!(wheels, 72);
     eprintln!("{:.1e} m, mass {:.1e}", length.0, mass.0);
 }
 
@@ -207,6 +214,29 @@ fn bodies_match_chrono() {
     );
 }
 
+/// The tie rods of the HMMWV with tierod bodies: mass, radius and inertia of the getters.
+#[test]
+fn tierod_bodies_match_the_getters() {
+    let mut count = 0;
+    for (k, name) in VARIANTS.iter().enumerate() {
+        for row in rows(k, 8) {
+            let class = format!(
+                "HMMWV_DoubleWishbone{}_Tierods",
+                ["Front", "Rear"][count % 2]
+            );
+            let files = vehicle_models::input_files(name).unwrap();
+            assert!(files.contains_key(&*class));
+            let spec = DoubleSpec::from_json(&vehicle_models::json(&class).unwrap()).unwrap();
+            let (rod, axle) = (spec.tierod_body.unwrap(), count % 2);
+            let j = rod.inertia;
+            let ours = [axle as f64, rod.mass, rod.radius, j.x, j.y, j.z];
+            assert_eq!(ours[..], numbers(&row[2..]), "{name}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, 4);
+}
+
 /// The state of the generator: the chassis rolled by 0.02 rad about the world X axis and turning about it.
 fn rolled(name: &str) -> Stand {
     let mut s = stand(name, 0.5, 0., [0.; 4]);
@@ -247,7 +277,7 @@ fn springs_and_shocks_match_chrono() {
             assert_eq!(s.car.shock_query(&s.world, axle, side), None);
         }
     }
-    assert_eq!(read, 96);
+    assert_eq!(read, 112);
     eprintln!("{:.1e} m or m/s, force {:.1e}", length.0, force.0);
 }
 
@@ -289,7 +319,7 @@ fn hardpoints_match_chrono() {
         assert!(expected.next().is_none(), "{name}");
         assert_eq!(ours[1].is_none(), name.starts_with("Gator"));
     }
-    assert_eq!(count, 334);
+    assert_eq!(count, 398);
     for name in [
         "",
         "Sedan",
@@ -349,8 +379,26 @@ fn constraint_logs_match_chrono() {
             .constraint_violations(&System::new(Vec3::ZERO))
             .is_none());
     }
-    assert_eq!(count, 288);
+    assert_eq!(count, 348);
     eprintln!("{count} joints, {:.1e} m", largest.0);
+}
+
+/// The driveshaft speed of a restart belongs to an analytical driveline, and a disconnected one stays disconnected.
+#[test]
+fn a_restarted_driveline_keeps_its_connection() {
+    let mut s = stand("Gator_Vehicle", 0.5, 0., [0.; 4]);
+    assert_eq!(s.car.set_driveshaft_speed(f64::NAN), None);
+    s.car.set_driveshaft_speed(3.).unwrap();
+    assert_eq!(s.car.driveshaft_speed(&s.train), Some(3.));
+    s.car.disconnect_driveline(&mut s.train).unwrap();
+    s.car.set_driveshaft_speed(4.).unwrap();
+    s.car
+        .synchronize(&mut s.world, &mut s.train, &DriverCommands::default())
+        .unwrap();
+    // Synchronize of a disconnected driveline returns at once; a connected one would take the speed 0 of the wheels.
+    assert_eq!(s.car.driveshaft_speed(&s.train), Some(4.));
+    let mut shafts = stand("Sedan_Vehicle", 0.5, 0., [0.; 4]);
+    assert_eq!(shafts.car.set_driveshaft_speed(3.), None);
 }
 
 #[test]
@@ -360,5 +408,71 @@ fn initial_wheel_speeds_match_chrono() {
         let v = numbers(&rows(k, 5)[0][2..]);
         assert_eq!(s.car.spindle_omegas(&s.train).unwrap(), v[..4], "{name}");
         assert!((s.car.speed(&s.world).unwrap() - v[4]).abs() <= CLOSED);
+    }
+}
+
+/// With `compiled_quirks` a vehicle in motion starts as after the C++ Initialize: the chassis moves, the axle shafts turn,
+/// and the other shafts of the driveline rest (ChShaft.cpp starts at speed 0). By default they take the axle speeds.
+#[test]
+fn a_compiled_start_leaves_the_driveline_shafts_at_rest() {
+    let start = |quirks| {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let (mut train, mut couplings) = (Train::default(), Couplings::default());
+        let car = WheeledVehicle::install_model(
+            &vehicle_spec("Sedan_Vehicle_Shafts").unwrap(),
+            None,
+            (&mut world, &mut train, &mut couplings),
+            Frame::new(0.5 * Vec3::Z, Quat::IDENTITY),
+            2.5,
+            [8.; 4],
+            quirks,
+        )
+        .unwrap();
+        let turning = train.shafts.iter().filter(|s| s.speed != 0.).count();
+        // The sign of GetSpindleOmega, as in the rows of kind 5.
+        assert_eq!(car.spindle_omegas(&train).unwrap(), [-8.; 4]);
+        (turning, train.shafts.len())
+    };
+    assert_eq!(start(true).0, 4);
+    let (turning, shafts) = start(false);
+    assert!(turning > 4 && turning <= shafts, "{turning} of {shafts}");
+}
+
+/// A sprocket brake (ChTrackBrakeSimple, ChTrackBrakeShafts) does not fit an axle of a wheeled vehicle.
+#[test]
+fn a_track_brake_is_refused_on_an_axle() {
+    let class = "Sedan_Vehicle_Shafts";
+    let mut files = vehicle_models::input_files(class).unwrap();
+    let text = vehicle_models::json(class).unwrap();
+    let load = |files: &std::collections::BTreeMap<&str, String>| {
+        let parts = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        ModelVehicleSpec::from_json(&text, &parts).is_some()
+    };
+    assert!(load(&files));
+    let brakes: Vec<_> = files
+        .keys()
+        .copied()
+        .filter(|k| k.contains("Brake"))
+        .collect();
+    assert!(!brakes.is_empty());
+    for name in brakes {
+        let wheel = files[name].clone();
+        for template in ["BrakeSimple", "BrakeShafts"] {
+            let mut part = wheel.clone();
+            for old in ["BrakeSimple", "BrakeShafts"] {
+                part = part.replace(&format!("\"Template\":\"{old}\""), "\"Template\":\"T\"");
+                part = part.replace(&format!("\"Template\": \"{old}\""), "\"Template\": \"T\"");
+            }
+            let wheeled = part.replace("\"T\"", &format!("\"{template}\""));
+            files.insert(name, wheeled.clone());
+            assert!(load(&files), "{template}");
+            let track = wheeled
+                .replace(&format!("\"{template}\""), &format!("\"Track{template}\""))
+                .replace("\"Brake\"", "\"TrackBrake\"");
+            assert_ne!(track, wheeled);
+            files.insert(name, track);
+            assert!(!load(&files), "Track{template}");
+        }
+        files.insert(name, wheel);
     }
 }

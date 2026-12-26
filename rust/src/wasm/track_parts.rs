@@ -42,6 +42,118 @@ pub extern "C" fn track_band_shoe() -> usize {
     parse(track::BandShoe::from_json).map_or(0, |shoe| publish(shoe.to_numbers()))
 }
 
+/// Read a sprocket file. Return the mesh of [track::TrackSprocket::visualization_mesh] in the layout of
+/// `surface_import`.
+#[no_mangle]
+pub extern "C" fn track_gear_mesh(radius: f64, width: f64, delta: f64) -> usize {
+    parse(track::TrackSprocket::from_json)
+        .and_then(|s| s.visualization_mesh(radius, width, delta))
+        .map_or(0, super::connected::output_asset)
+}
+
+/// Read a Chrono TrackShoeBandBushing file. Return its mass in kg (tread and web) and the centre and the size of the
+/// contact box of a web segment in m.
+#[no_mangle]
+pub extern "C" fn track_band_web() -> usize {
+    parse(track::BandShoe::from_json).map_or(0, |shoe| {
+        let web = shoe.web_contact_box();
+        let (c, s) = (web.center, web.size);
+        let mass = track::TrackShoe::Band(Box::new(shoe)).mass();
+        publish(vec![mass, c.x, c.y, c.z, s.x, s.y, s.z])
+    })
+}
+
+/// The color of band shoe `index` as three numbers.
+#[no_mangle]
+pub extern "C" fn track_band_color(index: usize) -> usize {
+    publish(track::BandShoe::color(index).map(f64::from).to_vec())
+}
+
+fn text_out(text: String) -> usize {
+    let n = text.len();
+    INPUT.set(text.into_bytes());
+    n
+}
+
+/// Read a Chrono TrackShoeBandBushing file. Leave its part name, the tread mesh name of TrackShoeBandBushing, in the
+/// input buffer and return its length in bytes. 0, with the input unchanged, for a rejected input.
+#[no_mangle]
+pub extern "C" fn track_band_name() -> usize {
+    parse(|text| {
+        track::BandShoe::from_json(text)?;
+        let file = crate::vehicle_json::Object::parse_vehicle(text)?;
+        Some(file.string("Name")?.to_owned())
+    })
+    .map_or(0, text_out)
+}
+
+/// The mesh name on the first line of the input and a Chrono TrackShoeBandBushing file after it. Leave the text of
+/// [track::BandShoe::tread_povray] (`povray`) or of [track::BandShoe::tread_wavefront], which does not hold the name,
+/// in the input buffer and return its length in bytes. 0, with the input unchanged, for a rejected input.
+#[no_mangle]
+pub extern "C" fn track_band_tread(povray: bool) -> usize {
+    let text = INPUT.with_borrow(|bytes| {
+        let (name, json) = std::str::from_utf8(bytes).ok()?.split_once('\n')?;
+        let shoe = track::BandShoe::from_json(json)?;
+        if povray {
+            shoe.tread_povray(name)
+        } else {
+            shoe.tread_wavefront()
+        }
+    });
+    text.map_or(0, text_out)
+}
+
+/// Run a [track::TrackRigPlot] over the steps of a rig: the output step in s, the road wheel count (at most 64), then
+/// per step the time after it, whether the driver has started (1 or 0) and the positions of the sprocket, the idler
+/// wheel and the road wheels, at most [MAX_OUTPUT] numbers. Leave the text in the input buffer and return its length
+/// plus 1, or 0 for a rejected input.
+#[no_mangle]
+pub extern "C" fn track_rig_plot() -> usize {
+    let input = Input::take();
+    let text = (|| {
+        if input.len() > MAX_OUTPUT {
+            return None;
+        }
+        let (&[step, wheels], rows) = input.split_first_chunk()?;
+        if !(0. ..=64.).contains(&wheels) || wheels.fract() != 0. {
+            return None;
+        }
+        let mut plot = track::TrackRigPlot::new(step)?;
+        let rows = rows.chunks_exact(8 + 3 * wheels as usize);
+        if !rows.remainder().is_empty() {
+            return None;
+        }
+        for row in rows {
+            let started = match row[1] {
+                0. => false,
+                1. => true,
+                _ => return None,
+            };
+            if !row.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            if plot.due(row[0], started) {
+                let points: Vec<_> = row[2..]
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&[x, y, z]| crate::math::Vec3::new(x, y, z))
+                    .collect();
+                plot.collect(row[0], points[0], points[1], &points[2..]);
+            }
+        }
+        Some(plot.text().to_string())
+    })();
+    text.map_or(0, |text| text_out(text) + 1)
+}
+
+/// Leave [track::TestRigRoadDriver::INFO_MESSAGE] in the input buffer and return its length.
+#[no_mangle]
+pub extern "C" fn track_rig_road_message() -> usize {
+    text_out(track::TestRigRoadDriver::INFO_MESSAGE.to_string())
+}
+
 /// Read a Chrono SprocketBand file. Return eight numbers for each piece of the
 /// tooth outline: 0, segment start xyz and end xyz, 0, or 1, arc origin xyz,
 /// radius, first and second angle and the counterclockwise flag.
@@ -332,7 +444,7 @@ pub extern "C" fn track_test_rig() -> usize {
 }
 
 // An assembly file followed by pairs of file name and file text, all separated by NUL.
-fn catalog(text: &str) -> Option<track::TrackAssemblyParts> {
+pub(super) fn catalog(text: &str) -> Option<track::TrackAssemblyParts> {
     let mut fields = text.split('\0');
     let description = track::TrackAssemblyDescription::from_json(fields.next()?)?;
     let rest: Vec<&str> = fields.collect();
@@ -553,6 +665,30 @@ pub extern "C" fn track_rig_inertia() -> usize {
         Some(out)
     });
     out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
+}
+
+/// [track::TrackAssembly::record] of the track assembly of a rig after Initialize: the text input is
+/// the JSON of the [crate::vehicle_core::record::TrackNames], the byte 1 and the catalog of
+/// [track_rig_step]; it receives the JSON of the [crate::vehicle_core::record::TrackRecord].
+/// Returns the length in bytes, or -1 with nothing changed for an invalid catalog, names that do not
+/// cover the parts or a text above 1 MiB.
+#[no_mangle]
+pub extern "C" fn track_rig_record() -> i32 {
+    let answer = parse(|text| {
+        let (names, files) = text.split_once('\u{1}').filter(|_| text.len() <= 1 << 20)?;
+        let names = crate::json::Value::parse(names)?;
+        let names = crate::vehicle_core::record::TrackNames::from_value(&names)?;
+        let parts = catalog(files)?;
+        let rig = track::TrackTestRig::new(&parts, true)?;
+        let rig = track::RigDynamics::new(&parts, rig, true)?;
+        let record = rig.assembly.record(&rig.world, &parts, &names)?;
+        Some(record.to_value().to_text())
+    });
+    let Some(size) = answer.as_ref().and_then(|a| i32::try_from(a.len()).ok()) else {
+        return -1;
+    };
+    INPUT.set(answer.unwrap_or_default().into_bytes());
+    size
 }
 
 /// `ChTrackTestRigDriver::LogInit` and `Log` of the data driver of the text input (a table

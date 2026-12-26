@@ -55,8 +55,9 @@ pub struct VehicleState {
     /// Throttle of the last Synchronize, from which `ChEngineShafts::GetOutputMotorshaftTorque` of the next one is
     /// evaluated (ChPowertrainAssembly::Synchronize reads it before setting the new throttle).
     pub throttle: f64,
-    /// The ChFunctionSetpoint of the first steering motor ([crate::drive::Drive::set_setpoint]), or None for a
-    /// steering without one. [WheeledVehicle::set_steering_setpoint] sets those of the other steerings.
+    /// The ChFunctionSetpoint of the first steering motor or the displacement of a rack
+    /// ([crate::drive::Drive::set_setpoint]), or None for a steering without one and for a rack whose next step takes
+    /// the present input. [WheeledVehicle::set_steering_setpoint] sets those of the other steerings.
     pub steering: Option<SetpointState>,
 }
 
@@ -211,6 +212,13 @@ impl WheeledVehicle {
                 }
             }
         }
+        // The inputs that a rack and the chassis loads hold belong to the motion before the restart. The
+        // setpoint of a rack gives the input of its last step.
+        for steering in self.steerings() {
+            if let Some(Joint::Drive(drive)) = scene.joints.get_mut(steering.actuator()) {
+                drive.forget_rack_input();
+            }
+        }
         match (
             state.steering,
             scene.joints.get_mut(self.car.steering.actuator()),
@@ -220,12 +228,6 @@ impl WheeledVehicle {
                 drive.set_setpoint(setpoint).then_some(())?
             }
             _ => return None,
-        }
-        // The inputs that a rack and the chassis loads hold belong to the motion before the restart.
-        for steering in self.steerings() {
-            if let Some(Joint::Drive(drive)) = scene.joints.get_mut(steering.actuator()) {
-                drive.forget_rack_input();
-            }
         }
         for &(id, [angle, speed]) in &state.shafts {
             let shaft = shafts.shafts.get_mut(id)?;

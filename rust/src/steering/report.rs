@@ -93,8 +93,8 @@ impl Steering {
     }
 }
 
-// The violations of the named joints, None for a joint outside `world`. The
-// drive of a rack logs the distance of its markers.
+// The violations of the named joints, None for a joint outside `world`. `rack`: the drive is the actuator of a ChRackPinion,
+// whose markers lie [MARKER] apart.
 fn violations(
     world: &System,
     joints: Vec<(&'static str, usize)>,
