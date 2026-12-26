@@ -1,4 +1,6 @@
-OPEN: May the lane change existing functions in rust/src/physics.rs, physics/applied.rs, physics/checkpoint.rs and physics/remove.rs, and the traits of rust/src/links/tsda.rs, to step the ODE shocks of the FEDA?
+ANSWERED: May the lane change existing functions in rust/src/physics.rs, physics/applied.rs, physics/checkpoint.rs and physics/remove.rs, and the traits of rust/src/links/tsda.rs, to step the ODE shocks of the FEDA?
+
+The answer: NO. The five files belong to core-system-rest, which adds the ODE springs of a System. The FEDA rows stay open and name "ODE springs in System".
 
 Facts
 - FEDA_DoubleWishbone builds its default shocks (damper mode 1) as ChLinkTSDA with a force functor and an ODE of two states. The wrapper FEDA uses them by default, so its replay needs them in the steps of `System`.

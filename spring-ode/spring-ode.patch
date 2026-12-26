@@ -1,0 +1,490 @@
+diff --git a/rust/src/links/tsda.rs b/rust/src/links/tsda.rs
+index 666efa7a..f4803766 100644
+--- a/rust/src/links/tsda.rs
++++ b/rust/src/links/tsda.rs
+@@ -16,7 +16,7 @@ use crate::{
+     math::{Frame, Quat, Vec3},
+     tsda::ForceLaw,
+ };
+-use std::rc::Rc;
++use std::sync::Arc;
+ 
+ /// What a force functor or an ODE sees of the link: the arguments of `ForceFunctor::evaluate` and the values that C++
+ /// reads through `link`.
+@@ -37,7 +37,7 @@ pub struct TsdaSample {
+ }
+ 
+ /// `ChLinkTSDA::ForceFunctor`.
+-pub trait TsdaForce {
++pub trait TsdaForce: Send + Sync {
+     /// The spring-damper force in N at `sample`.
+     fn evaluate(&self, sample: &TsdaSample) -> f64;
+     /// `exportJSON`: None, the JSON null of the C++ base class, unless the functor describes itself.
+@@ -54,7 +54,7 @@ impl TsdaForce for ForceLaw {
+ }
+ 
+ /// `ChLinkTSDA::ODE`: `y' = f(t, y)`, `y(0) = y0`.
+-pub trait TsdaOde {
++pub trait TsdaOde: Send + Sync {
+     /// `GetNumStates` and `SetInitialConditions`: `y0`, whose length is the number of states.
+     fn initial_conditions(&self, link: &LinkTsda) -> Vec<f64>;
+     /// `CalculateRHS`: `f(t, y)`, one value for each state.
+@@ -103,10 +103,10 @@ pub struct LinkTsda {
+     disabled: bool,
+     broken: bool,
+     compiled: bool,
+-    functor: Option<Rc<dyn TsdaForce>>,
++    functor: Option<Arc<dyn TsdaForce>>,
+     force: f64,
+     reaction: Vec3,
+-    ode: Option<Rc<dyn TsdaOde>>,
++    ode: Option<Arc<dyn TsdaOde>>,
+     states: Vec<f64>,
+     q: Vec<f64>,
+     jacobians: Option<Jacobians>,
+@@ -272,18 +272,18 @@ impl LinkTsda {
+     }
+ 
+     /// `RegisterForceFunctor`; None restores the linear law.
+-    pub fn register_force_functor(&mut self, functor: Option<Rc<dyn TsdaForce>>) {
++    pub fn register_force_functor(&mut self, functor: Option<Arc<dyn TsdaForce>>) {
+         self.functor = functor;
+     }
+ 
+     /// `GetForceFunctor`.
+-    pub fn force_functor(&self) -> Option<&Rc<dyn TsdaForce>> {
++    pub fn force_functor(&self) -> Option<&Arc<dyn TsdaForce>> {
+         self.functor.as_ref()
+     }
+ 
+     /// `RegisterODE`: takes the initial conditions as states. False, unchanged, for no state or more than
+     /// [Self::MAX_STATES], or a value that is not finite.
+-    pub fn register_ode(&mut self, ode: Rc<dyn TsdaOde>) -> bool {
++    pub fn register_ode(&mut self, ode: Arc<dyn TsdaOde>) -> bool {
+         let initial = ode.initial_conditions(self);
+         self.register_states(initial) && {
+             self.ode = Some(ode);
+@@ -426,6 +426,22 @@ impl LinkTsda {
+         }
+     }
+ 
++    /// The force in N at `sample`: of the functor, or of the linear law without one.
++    pub(crate) fn force_at(&self, sample: &TsdaSample) -> f64 {
++        self.functor
++            .as_ref()
++            .map_or_else(|| self.linear_force(sample), |f| f.evaluate(sample))
++    }
++
++    /// The right-hand side of the ODE at `sample`, empty without one.
++    pub(crate) fn rates_at(&self, sample: &TsdaSample) -> Vec<f64> {
++        self.ode.as_ref().map_or_else(Vec::new, |o| o.rhs(sample))
++    }
++
++    fn linear_force(&self, sample: &TsdaSample) -> f64 {
++        self.f - self.k * (sample.length - self.rest_length) - self.r * sample.velocity
++    }
++
+     /// `ComputeQ` at one state.
+     fn load(
+         &self,
+@@ -433,9 +449,7 @@ impl LinkTsda {
+         sample: &TsdaSample,
+         answer: &TsdaResponse,
+     ) -> (f64, Vec<f64>) {
+-        let force = answer.force.unwrap_or(
+-            self.f - self.k * (sample.length - self.rest_length) - self.r * sample.velocity,
+-        );
++        let force = answer.force.unwrap_or_else(|| self.linear_force(sample));
+         let (dir, ..) = span(sample.points, [Vec3::ZERO; 2]);
+         let mut q = Vec::with_capacity(12 + answer.rhs.len());
+         for (i, f) in [dir * force, -(dir * force)].into_iter().enumerate() {
+@@ -512,7 +526,7 @@ impl LinkTsda {
+             .iter()
+             .map(|s| TsdaResponse {
+                 force: self.functor.as_ref().map(|f| f.evaluate(s)),
+-                rhs: self.ode.as_ref().map_or_else(Vec::new, |o| o.rhs(s)),
++                rhs: self.rates_at(s),
+             })
+             .collect();
+         let jacobian = self.ode.as_ref().filter(|_| self.stiff).and_then(|o| {
+diff --git a/rust/src/physics.rs b/rust/src/physics.rs
+index 21d07595..b9f7980d 100644
+--- a/rust/src/physics.rs
++++ b/rust/src/physics.rs
+@@ -64,6 +64,7 @@ pub use sleep::Sleep;
+ use crate::broadphase::Sweep;
+ use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
+ use crate::hydraulic::{Actuator, Mount, Response, State};
++use crate::links::{LinkTsda, TsdaForce, TsdaOde, TsdaSample};
+ use crate::loads::{BodyLoad, Bushing};
+ use crate::math::{Frame, Quat, Vec3};
+ use crate::solver::{Apgd, ChronoPsor, PJacobi};
+@@ -821,6 +822,8 @@ pub struct Spring {
+ struct SpringLink {
+     geometry: Spring,
+     law: Option<ForceLaw>,
++    /// The force functor and the internal states of [System::set_spring_ode], which replace the law.
++    ode: Option<LinkTsda>,
+ }
+ 
+ /// Instantaneous state of a translational spring and damper at its two anchors.
+@@ -843,6 +846,7 @@ impl SpringLink {
+         bodies: &[Body],
+         stored: &[Body],
+         [qa, qb]: [Quat; 2],
++        time: f64,
+     ) -> (SpringState, [Vec3; 2], Vec3) {
+         let a = &bodies[self.geometry.a];
+         let b = &bodies[self.geometry.b];
+@@ -865,9 +869,17 @@ impl SpringLink {
+             body.velocity + body.angular_velocity.cross(arm)
+         };
+         let velocity = axis.dot(speed(self.geometry.b, rb) - speed(self.geometry.a, ra));
+-        let force = match &self.law {
+-            Some(law) => law.force(length, velocity),
+-            None => {
++        let force = match (&self.ode, &self.law) {
++            (Some(link), _) => link.force_at(&TsdaSample {
++                time,
++                rest_length: self.geometry.rest_length,
++                length,
++                velocity,
++                states: link.states().to_vec(),
++                points: [pa, pb],
++            }),
++            (None, Some(law)) => law.force(length, velocity),
++            (None, None) => {
+                 self.geometry.stiffness * (self.geometry.rest_length - length)
+                     - self.geometry.damping * velocity
+             }
+@@ -883,12 +895,30 @@ impl SpringLink {
+         )
+     }
+ 
+-    fn apply(&self, bodies: &mut [Body], stored: &[Body]) {
++    /// The right-hand side of the ODE at `time`; None without an ODE.
++    fn rates(&self, bodies: &[Body], stored: &[Body], time: f64) -> Option<Vec<f64>> {
++        let link = self.ode.as_ref()?;
+         let rotations = [
+             bodies[self.geometry.a].orientation,
+             bodies[self.geometry.b].orientation,
+         ];
+-        let (state, [pa, pb], axis) = self.evaluate(bodies, stored, rotations);
++        let (state, points, _) = self.evaluate(bodies, stored, rotations, time);
++        Some(link.rates_at(&TsdaSample {
++            time,
++            rest_length: self.geometry.rest_length,
++            length: state.length,
++            velocity: state.velocity,
++            states: link.states().to_vec(),
++            points,
++        }))
++    }
++
++    fn apply(&self, bodies: &mut [Body], stored: &[Body], time: f64) {
++        let rotations = [
++            bodies[self.geometry.a].orientation,
++            bodies[self.geometry.b].orientation,
++        ];
++        let (state, [pa, pb], axis) = self.evaluate(bodies, stored, rotations, time);
+         if state.length == 0.0 {
+             return;
+         }
+@@ -2092,7 +2122,7 @@ impl System {
+         a.validate().ok()?;
+         b.validate().ok()?;
+         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
+-        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations);
++        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations, self.time);
+         (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
+             .then_some(state)
+     }
+@@ -2160,6 +2190,46 @@ impl System {
+         self.push_spring(geometry, Some(law))
+     }
+ 
++    /// `ChLinkTSDA::RegisterForceFunctor` and `RegisterODE` on the spring `id`: from now on the functor gives its force
++    /// instead of the force law, and [Self::step] integrates the internal states, which start at the initial
++    /// conditions of the ODE. A step evaluates both at its start, as the `Update` at the end of the compiled step
++    /// before, and adds the time step times the right-hand side to the states, as ChTimestepperEulerImplicitLinearized
++    /// does for a link that is not stiff. Such a system has no [Self::checkpoint], and [Self::state_solve] and the
++    /// timesteppers that use it refuse it. False, unchanged, for an unknown or removed spring or initial conditions that
++    /// [LinkTsda::register_ode] refuses.
++    pub fn set_spring_ode(
++        &mut self,
++        id: usize,
++        force: std::sync::Arc<dyn TsdaForce>,
++        ode: std::sync::Arc<dyn TsdaOde>,
++    ) -> bool {
++        let Some(spring) = self.springs.get_mut(id) else {
++            return false;
++        };
++        let mut link = LinkTsda::new();
++        if self.removed_links.springs.contains(&id)
++            || !link.set_rest_length(spring.geometry.rest_length)
++            || !link.register_ode(ode)
++        {
++            return false;
++        }
++        link.register_force_functor(Some(force));
++        spring.ode = Some(link);
++        true
++    }
++
++    /// `ChLinkTSDA::GetStates`: the internal states of the spring `id`; None without [Self::set_spring_ode].
++    pub fn spring_states(&self, id: usize) -> Option<&[f64]> {
++        Some(self.springs.get(id)?.ode.as_ref()?.states())
++    }
++
++    /// `ChLinkTSDA::SetStates`. False, unchanged, for a spring without internal states, another number of them or a
++    /// value that is not finite.
++    pub fn set_spring_states(&mut self, id: usize, states: &[f64]) -> bool {
++        let link = self.springs.get_mut(id).and_then(|s| s.ode.as_mut());
++        link.is_some_and(|link| link.set_states(states))
++    }
++
+     fn push_spring(&mut self, link: Spring, law: Option<ForceLaw>) -> Result<usize, Error> {
+         if link.a == link.b
+             || self.body(link.a).is_none()
+@@ -2177,6 +2247,7 @@ impl System {
+         self.springs.push(SpringLink {
+             geometry: link,
+             law,
++            ode: None,
+         });
+         self.mark_link(LinkKind::Spring);
+         Ok(id)
+@@ -2919,8 +2990,18 @@ impl System {
+             crate::loads::apply_custom_loads(&self.custom_loads, &mut self.next)
+                 .ok_or(Error::InvalidBody)?;
+         }
+-        for spring in &self.springs {
+-            spring.apply(&mut self.next, &self.bodies);
++        // The internal states of the springs follow the explicit Euler step of ChLinkTSDA: unit masses and no Jacobian.
++        let mut spring_states = Vec::new();
++        for (id, spring) in self.springs.iter().enumerate() {
++            if let Some(rates) = spring.rates(&self.next, &self.bodies, self.time) {
++                let old = spring.ode.iter().flat_map(LinkTsda::states);
++                let states: Vec<f64> = old.zip(&rates).map(|(y, r)| y + dt * r).collect();
++                if !states.iter().all(|y| y.is_finite()) {
++                    return Err(Error::InvalidSpring);
++                }
++                spring_states.push((id, states));
++            }
++            spring.apply(&mut self.next, &self.bodies, self.time);
+         }
+         for link in &self.torsion {
+             let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
+@@ -3339,6 +3420,11 @@ impl System {
+         for link in &mut self.torsion {
+             link.track(&self.next);
+         }
++        for (id, states) in spring_states {
++            if let Some(link) = &mut self.springs[id].ode {
++                link.set_states(&states);
++            }
++        }
+         std::mem::swap(&mut self.bodies, &mut self.next);
+         for (id, fixed) in inactive {
+             let (old, body) = (&self.next[id], &mut self.bodies[id]);
+diff --git a/rust/src/physics/applied.rs b/rust/src/physics/applied.rs
+index eaa84d64..6eb7b23e 100644
+--- a/rust/src/physics/applied.rs
++++ b/rust/src/physics/applied.rs
+@@ -71,7 +71,10 @@ impl Applied {
+         }
+         crate::loads::apply_custom_loads(&system.custom_loads, &mut bodies)?;
+         for spring in &system.springs {
+-            spring.apply(&mut bodies, &system.bodies);
++            if spring.ode.is_some() {
++                return None;
++            }
++            spring.apply(&mut bodies, &system.bodies, system.time);
+         }
+         for link in &system.torsion {
+             for (id, force, torque) in link.loads(&bodies)? {
+diff --git a/rust/src/physics/checkpoint.rs b/rust/src/physics/checkpoint.rs
+index 3da86bc6..27b00078 100644
+--- a/rust/src/physics/checkpoint.rs
++++ b/rust/src/physics/checkpoint.rs
+@@ -2132,6 +2132,7 @@ impl System {
+             || self.forces.iter().any(Option::is_some)
+             || self.custom_loads.iter().any(|load| !load.has_record())
+             || !self.load_functions.is_empty()
++            || self.springs.iter().any(|link| link.ode.is_some())
+             || self.mesh_count() != 0
+             || self.sleeping
+             || self
+diff --git a/rust/src/physics/remove.rs b/rust/src/physics/remove.rs
+index bac9f96f..bf0b9948 100644
+--- a/rust/src/physics/remove.rs
++++ b/rust/src/physics/remove.rs
+@@ -140,7 +140,7 @@ impl System {
+             return false;
+         }
+         let link = &mut self.springs[id];
+-        link.law = None;
++        (link.law, link.ode) = (None, None);
+         (link.geometry.stiffness, link.geometry.damping) = (0., 0.);
+         self.force_update();
+         true
+diff --git a/rust/tests/link_tsda.rs b/rust/tests/link_tsda.rs
+index 7d64259c..dda9e854 100644
+--- a/rust/tests/link_tsda.rs
++++ b/rust/tests/link_tsda.rs
+@@ -12,7 +12,7 @@ use chrono_rs::{
+     math::{Frame, Quat, Vec3},
+     tsda::{ForceLaw, Response},
+ };
+-use std::rc::Rc;
++use std::sync::Arc;
+ 
+ const TOL: f64 = 4e-13;
+ const JACOBIAN_TOL: f64 = 4e-5;
+@@ -102,12 +102,12 @@ fn link(v: &[f64], compiled: bool) -> (LinkTsda, f64, [LockBodyState; 2]) {
+     assert!(link.set_actuator_force(v[8]));
+     link.set_stiff(v[2] == 1.);
+     match v[0] as u32 {
+-        1 => link.register_force_functor(Some(Rc::new(Cubic))),
+-        2 => link.register_force_functor(Some(Rc::new(OfStates))),
++        1 => link.register_force_functor(Some(Arc::new(Cubic))),
++        2 => link.register_force_functor(Some(Arc::new(OfStates))),
+         _ => assert!(link.force_functor().is_none()),
+     }
+     if v[1] > 0. {
+-        assert!(link.register_ode(Rc::new(Coupled(v[1] == 2.))));
++        assert!(link.register_ode(Arc::new(Coupled(v[1] == 2.))));
+     }
+     let start = [body(&v[19..]), body(&v[32..])];
+     assert!(link.initialize(&start, v[3] == 1., [vec3(&v[13..]), vec3(&v[16..])]));
+@@ -299,12 +299,12 @@ fn a_chrono_force_law_takes_the_rest_length_of_the_link() {
+     };
+     let rows = cases();
+     let (mut l, time, bodies) = link(&rows[3][0], false);
+-    l.register_force_functor(Some(Rc::new(law)));
++    l.register_force_functor(Some(Arc::new(law)));
+     l.update(time, &bodies).unwrap();
+     let want = 4. - 100. * l.deformation() - 10. * l.velocity();
+     assert!((l.force() - want).abs() < 1e-13);
+     assert!(l.force_functor().unwrap().export_json().is_none());
+-    l.register_force_functor(Some(Rc::new(Cubic)));
++    l.register_force_functor(Some(Arc::new(Cubic)));
+     assert_eq!(
+         l.force_functor().unwrap().export_json(),
+         Some(Value::Str("cubic".to_owned()))
+@@ -436,7 +436,7 @@ fn write_archive_and_read_archive_restore_the_link() {
+         assert!(restored.force_functor().is_none() && restored.num_states() == 0);
+         restored.register_force_functor(l.force_functor().cloned());
+         if v[1] > 0. {
+-            assert!(restored.register_ode(Rc::new(Coupled(v[1] == 2.))));
++            assert!(restored.register_ode(Arc::new(Coupled(v[1] == 2.))));
+         }
+         restored
+             .update(v[12], &[body(&v[45..]), body(&v[58..])])
+diff --git a/rust/tests/tsda.rs b/rust/tests/tsda.rs
+index 46d3dfb1..13cf1608 100644
+--- a/rust/tests/tsda.rs
++++ b/rust/tests/tsda.rs
+@@ -1,9 +1,11 @@
+ //! Translational spring-damper force laws integrated into a rigid system.
+ use chrono_rs::{
+-    math::Vec3,
++    links::{LinkTsda, TsdaForce, TsdaOde, TsdaSample},
++    math::{Quat, Vec3},
+     physics::{Body, Error, SpringState, System},
+     tsda::{ForceLaw, Response},
+ };
++use std::sync::Arc;
+ 
+ fn law() -> ForceLaw {
+     ForceLaw {
+@@ -162,3 +164,89 @@ fn invalid_laws_and_anchors_do_not_consume_ids_or_mutate_the_system() {
+     assert_eq!(saved, s.checkpoint().unwrap());
+     assert_eq!(s.add_tsda(0, 1, Vec3::ZERO, Vec3::ZERO, law()).unwrap(), 1);
+ }
++
++/// The force functor and the ODE of src/tests/rust/spring-ode.sh.
++struct Lagged;
++
++impl TsdaForce for Lagged {
++    fn evaluate(&self, s: &TsdaSample) -> f64 {
++        -400. * (s.length - s.rest_length) - s.states[1] + 5. * (20. * s.time).sin()
++    }
++}
++
++impl TsdaOde for Lagged {
++    fn initial_conditions(&self, _link: &LinkTsda) -> Vec<f64> {
++        vec![0.1, -2.]
++    }
++    fn rhs(&self, s: &TsdaSample) -> Vec<f64> {
++        let (v, y) = (s.velocity, &s.states);
++        let target = 60. * y[0] + 30. * v.min(y[0]) + 20. * s.length;
++        vec![(v - y[0]) / 0.04, (target - y[1]) / 0.004]
++    }
++}
++
++/// `System::set_spring_ode` against the compiled ChLinkTSDA with a force functor and an ODE in a stepped system
++/// (spring-ode.csv, src/tests/rust/spring-ode.sh): 400 steps of 1 ms.
++#[test]
++fn a_spring_with_internal_states_follows_the_compiled_system() {
++    let mut world = System::new(Vec3::new(0., 0., -9.81));
++    let mut base = Body::new(1., Vec3::ZERO).unwrap();
++    base.fixed = true;
++    let ground = world.add_body(base);
++    let mut body = Body::new(2., Vec3::new(0.3, 0.1, -0.8)).unwrap();
++    body.inertia = Vec3::new(0.02, 0.03, 0.04);
++    body.orientation = Quat::from_axis_angle(Vec3::Y, 0.4);
++    body.velocity = Vec3::new(0.5, 0.2, -0.3);
++    body.angular_velocity = body.orientation.rotate(Vec3::new(1., -2., 0.5));
++    let body = world.add_body(body);
++    let law = ForceLaw {
++        rest_length: 0.6,
++        spring: Response::Linear(0.),
++        damper: Response::Linear(0.),
++        stops: None,
++        preload: 0.,
++        stop_curves: None,
++    };
++    let id = world
++        .add_tsda(ground, body, Vec3::ZERO, Vec3::new(0.05, -0.02, 0.1), law)
++        .unwrap();
++    assert!(world.checkpoint().is_some() && world.spring_states(id).is_none());
++    assert!(!world.set_spring_states(id, &[0., 0.]));
++    assert!(!world.set_spring_ode(id + 1, Arc::new(Lagged), Arc::new(Lagged)));
++    assert!(world.set_spring_ode(id, Arc::new(Lagged), Arc::new(Lagged)));
++    // A checkpoint has no place for the states.
++    assert!(world.checkpoint().is_none());
++    assert!(!world.set_spring_states(id, &[0.]) && !world.set_spring_states(id, &[0., f64::NAN]));
++    assert_eq!(world.spring_states(id).unwrap(), [0.1, -2.]);
++
++    // Relative errors of every value; measured: 1.
++    const BOUND: f64 = 1e-3;
++    let mut largest = 0_f64;
++    let rows = include_str!("spring-ode.csv").lines();
++    for (i, line) in rows.enumerate() {
++        let r: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
++        assert_eq!(r[0], 20. * i as f64);
++        let (b, s) = (world.body(body).unwrap(), world.spring_state(id).unwrap());
++        let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
++        let y = world.spring_states(id).unwrap();
++        let own = [
++            p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z, s.length, s.velocity,
++            s.force, y[0], y[1],
++        ];
++        for (k, (a, b)) in own.iter().zip(&r[1..]).enumerate() {
++            let e = (a - b).abs() / b.abs().max(1.);
++            largest = largest.max(e);
++            assert!(e <= BOUND, "step {} value {k}: {a} against {b}", r[0]);
++        }
++        for _ in 0..20 {
++            world.step(1e-3).unwrap();
++        }
++    }
++    println!("spring with internal states, largest error: {largest:.1e}");
++    // The trial of a step that fails leaves the states.
++    let before = world.spring_states(id).unwrap().to_vec();
++    assert!(world.step(f64::NAN).is_err());
++    assert_eq!(world.spring_states(id).unwrap(), before);
++    assert!(world.remove_spring(id) && world.spring_states(id).is_none());
++    assert!(!world.set_spring_ode(id, Arc::new(Lagged), Arc::new(Lagged)));
++}
