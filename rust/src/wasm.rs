@@ -1009,6 +1009,7 @@ mod wheel;
 mod wheel_rig;
 mod wheeled;
 mod wheeled_sync;
+mod yaml_parser;
 
 #[no_mangle]
 pub extern "C" fn set_mesh_contact_mode(mode: u32) -> bool {

@@ -42769,6 +42769,115 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     };
 }
 
+// The ChParserYAML part of a YAML parser: the settings that all parsers share, the output database
+// and the frames that Output and Render choose. `text` is the YAML text of a parser of the caller
+// with the optional blocks output, visualization and simulation.frame_acceleration (any other key
+// is left to the caller) and the optional key name; an empty text gives the defaults of the
+// constructor. Nothing is printed and no file is opened: the methods return the terminal text, and
+// outputFile() gives { name, bytes }, the file that the C++ database writes when it is closed.
+// options.compiledQuirks starts with the image directory "." of the compiled class when the text has a
+// visualization block, instead of the documented "./images".
+export async function createYamlParser(source, text = "", label = "parser", options = {}) {
+    const quirks = options?.compiledQuirks ?? false;
+    const field = value => typeof value === "string" && !value.includes("\0");
+    check(field(text) && field(label) && text.length <= 1024 * 1024 && label.length <= 1024 && typeof quirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.yaml_parser_load === "function");
+    writeBytes(wasm, new TextEncoder().encode(`${label}\0${text}`));
+    const status = wasm.yaml_parser_load(quirks);
+    if (status < 0) throw new RangeError(readText(wasm, -status));
+    return {
+        ...yamlParserMethods(wasm),
+        // ChParserYAML::WriteOutput, which opens the output file. False without output.
+        writeOutput: () => !!wasm.yaml_parser_write_output(),
+        // Output(time): the frame that was written, or null when none is due. A call gives at most one frame.
+        output(time) {
+            check(Number.isFinite(time));
+            const frame = wasm.yaml_parser_output(time);
+            return frame < 0 ? null : frame;
+        },
+    };
+}
+
+// The methods of ChParserYAML on the parser that the Wasm instance holds.
+function yamlParserMethods(wasm) {
+    const field = (value, limit) => {
+        check(typeof value === "string" && !value.includes("\0"));
+        const bytes = new TextEncoder().encode(value);
+        check(bytes.length <= limit);
+        return bytes;
+    };
+    const maybeText = size => size > 0 ? readText(wasm, size) : "";
+    // GetName, the output settings, the visualization settings and the frame acceleration of the
+    // parser. frames are the next frames of output and render.
+    const settings = () => {
+        const [name, imageType, outputDir, imageDir] = readText(wasm, wasm.yaml_parser_settings()).split("\0");
+        const v = Array.from(geometryResult(wasm, 21));
+        return {
+            name, verbose: !!v[8], outputDir, imageDir,
+            output: { enabled: v[0] !== 2, format: outputFormats[v[0]], mode: outputModes[v[1]], fps: v[2] },
+            visual: { enabled: !!v[3], renderFps: v[4], cameraVertical: v[5] ? "Y" : "Z", cameraLocation: v.slice(12, 15),
+                cameraTarget: v.slice(15, 18), enableShadows: !!v[6], writeImages: !!v[7], imageType },
+            frameAccelerationDirection: v.slice(18, 21), hasFrameAcceleration: !!v[9],
+            frames: { output: v[10], render: v[11] },
+        };
+    };
+    return {
+        settings,
+        // GetFrameAcceleration at a time (s), m/s^2; null without one.
+        frameAcceleration(time) {
+            check(Number.isFinite(time));
+            const value = wasm.yaml_parser_frame_acceleration(time);
+            return Number.isNaN(value) ? null : value;
+        },
+        // SetVerbose: with it setOutputDir returns the terminal text.
+        setVerbose(verbose) {
+            check(typeof verbose === "boolean" && wasm.yaml_parser_set_verbose(verbose));
+        },
+        // SetOutputDir. `exists` tells whether the directory exists; output to one that does not is
+        // refused and changes nothing. `create` is the image directory to create, or null.
+        setOutputDir(dir, exists = true) {
+            check(typeof exists === "boolean");
+            writeBytes(wasm, field(dir, 4096));
+            const size = wasm.yaml_parser_set_output_dir(exists);
+            if (size <= 0) throw new RangeError(maybeText(-size));
+            const [create, text] = readText(wasm, size).split("\0");
+            return { create: create || null, text };
+        },
+        printOutputFileInfo: () => maybeText(wasm.yaml_parser_file_text(true)),
+        printOutputFileName(label, stem) {
+            field(label, 4096);
+            field(stem, 4096);
+            writeBytes(wasm, new TextEncoder().encode(`${label}\0${stem}`));
+            const size = wasm.yaml_parser_file_text(false);
+            check(size >= 0);
+            return maybeText(size);
+        },
+        // Render(vis, time) with the answer of ChVisualSystem::Run: { run, draw, image }. When draw is
+        // set, render one frame and write it to the file image, if there is one.
+        render(time, running = true) {
+            check(Number.isFinite(time) && typeof running === "boolean");
+            const size = wasm.yaml_parser_render(running, time);
+            return { run: size >= 0, draw: size > 0, image: size > 1 ? readText(wasm, size - 1) : null };
+        },
+        // Go on from the frames of another parser, as the static counters of the compiled class do
+        // for the second parser of a process.
+        setFrames({ output, render }) {
+            check([output, render].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
+            check(wasm.yaml_parser_set_frames(output, render));
+        },
+        // Name and bytes of the output file after the frames written so far; null before the first.
+        outputFile() {
+            const size = wasm.yaml_parser_output_file();
+            check(size >= 0);
+            if (size === 0) return null;
+            const all = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size);
+            const end = all.indexOf(0);
+            return { name: new TextDecoder().decode(all.subarray(0, end)), bytes: all.slice(end + 1) };
+        },
+    };
+}
+
 // Read one multibody, vehicle, wheel rig, FSI, SPH or TDPF YAML document into its typed description.
 // `kind` is "wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph" or "tdpf"; with
 // options.compiledQuirks the SPH and TDPF readers (also those of an FSI wrapper) keep the values of the compiled C++ parsers

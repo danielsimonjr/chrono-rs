@@ -139,6 +139,11 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SynChrono zombie row");
             continue;
         }
+        if (name === "parser-output") {
+            // Case, getter or call, then a number or a text with \n for a line break and \c for a comma.
+            assert.ok(/^[a-z0-9_]+$/.test(fields[0]) && /^[A-Za-z0-9_.()]+$/.test(fields[1]), "Invalid parser row");
+            continue;
+        }
         if (name === "parser-mbs-yaml" || name === "parser-fluid-yaml") {
             const [file, path, ...value] = fields;
             assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&

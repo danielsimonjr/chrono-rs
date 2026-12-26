@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 849 | 4603 | 25709 | 96.8% |
-| Rust items | 778 | 4608 | 25775 | 97.1% |
-| JavaScript items | 800 | 4639 | 25722 | 97.0% |
-| Tests | 836 | 4635 | 25690 | 96.8% |
+| Entries | 833 | 4603 | 25725 | 96.9% |
+| Rust items | 771 | 4608 | 25782 | 97.1% |
+| JavaScript items | 793 | 4639 | 25729 | 97.0% |
+| Tests | 820 | 4635 | 25706 | 96.9% |
 
 The audits of 1535 headers have 31161 entries.
 <!-- audits:end -->
@@ -555,6 +555,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [lidar-window](tests/lidar-window.csv) | 54 × 12 | Per-column firing times, range and labels with a moving sensor and targets | [Rust](tests/lidar_window.rs) · [Wasm](tests/lidar_window.mjs) | [Generator](../src/tests/rust/lidar-window.sh) |
 | [universal-swing](tests/universal-swing.csv) | 65 × 60 | Both anchor wrenches and moments at each center of mass over 4,096 steps | [Rust](tests/universal_swing.rs) · [Wasm](tests/universal_swing.mjs) | [Generator](../src/tests/rust/universal-swing.sh) |
 | [parser-yaml](tests/parser-yaml.csv) | 45 × 43 | Slider-crank wrapper, solver settings, motor command and eight steps on five bodies | [Rust](tests/parser_yaml.rs) · [Wasm](tests/parser_yaml.mjs) | [Generator](../src/tests/rust/parser-yaml.sh) |
+| [parser-output](tests/parser-output.csv) | 1315 × 3 | ChParserYAML, the base of the YAML parsers: the settings that LoadSimData and ReadFrameAcceleration keep for 6 texts (ASCII, HDF5, no output, rates of zero), the terminal text of SetOutputDir, PrintOutputFileInfo and PrintOutputFileName, the file of WriteOutput, and the frames and images that Output and Render choose at 14 times for the first and the second parser of a process | [Rust](tests/parser_output.rs) · [Wasm](tests/parser_output.mjs) | [Generator](../src/tests/rust/parser-output.sh) |
 | [mbs-yaml-build](tests/mbs-yaml-build.csv) | 549 × 17 | Five models of `data/yaml/mbs`, a synthetic model, a model with a point-line and a point-plane joint, a model with SPEED rotation motors on the REVOLUTE, CYLINDRICAL and FREE spindles, and a framed model (placed by `Populate` with a model frame and a name prefix) built from their YAML files by the real ChParserMbsYAML and stepped 400 times with load and motor controllers (bodies every 20 steps); the bushing model is refused by ChSolverBB, as by the port; the Wasm replay builds at the identity frame and skips the framed model | [Rust](tests/mbs_yaml_build.rs) · [Wasm](tests/mbs_yaml_build.mjs) | [Generator](../src/tests/rust/mbs-yaml-build.sh) |
 | [parser-fluid-yaml](tests/parser-fluid-yaml.csv) | 2096 × 3 | Members of the real ChParserSphYAML and ChParserTdpfYAML (sources compiled against stand-in Chrono::FSI headers whose SPH parameter structures and constructors are cut from the real ones) after they load the 10 fluid files of `data/yaml/fsi` and 24 synthetic files (every key, every enumeration value, unknown names, cylindrical walls, wave tank profiles, sea states, kernel processing), 10 of which they reject | [Rust](tests/parser_fluid_yaml.rs) · [Wasm](tests/parser_fluid_yaml.mjs) | [Generator](../src/tests/rust/parser-fluid-yaml.sh) |
 | [parser-mbs-yaml](tests/parser-mbs-yaml.csv) | 10314 × 3 | Members of the real ChParserMbsYAML, ChParserVehicleYAML and ChParserWheelRigYAML after they load 51 YAML files of `data/yaml`, and of the ChParserFsiYAML reader (its source compiled against stand-ins of the Chrono::FSI types) after it loads the 10 FSI wrappers of `data/yaml/fsi` and 11 synthetic files (bodies, geometry, joints, bushings, constraints, springs, loads, controllers, motors, FEA beams, solvers, output and visualization settings, vehicle model files, wheel rig tests and plots), six of which they reject (three are CRM terrains that the reference build cannot load) | [Rust](tests/parser_mbs_yaml.rs) · [Wasm](tests/parser_mbs_yaml.mjs) | [Generator](../src/tests/rust/parser-mbs-yaml.sh) |

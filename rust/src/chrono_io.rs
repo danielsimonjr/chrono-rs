@@ -13,6 +13,7 @@ pub mod csv;
 pub mod json_reader;
 pub mod output;
 pub mod output_ascii;
+pub mod output_database;
 pub mod output_hdf5;
 pub mod reader_record;
 pub mod utils;

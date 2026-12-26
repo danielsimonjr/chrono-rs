@@ -913,6 +913,7 @@ impl<P: Participant> Solver<P> for Mbs {
 
     /// OnWriteOutput: the frame of the coupling bodies.
     fn on_write_output(&mut self, frame: usize, time: f64, db: &mut OutputDb) -> Result<(), Error> {
+        let frame = i32::try_from(frame).map_err(|_| Error::Solver)?;
         db.write(frame, time, &[&self.output_components()], &[])
             .map_err(|_| Error::Solver)
     }

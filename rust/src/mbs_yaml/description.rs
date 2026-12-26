@@ -1121,13 +1121,10 @@ impl MbsDescription {
     fn read_sim_data(&mut self, a: &At) -> Res<()> {
         let d = self;
         {
-            if let Some(v) = a.opt("output") {
-                d.output = OutputSettings::read(&v)?;
+            let (output, mut visual) = super::parser::read_sim_data(a)?;
+            if let Some(output) = output {
+                d.output = output;
             }
-            let mut visual = a
-                .opt("visualization")
-                .map(|v| VisualSettings::read(&v))
-                .transpose()?;
             let sim = a.must("simulation")?;
             if let Some(v) = sim.opt("end_time") {
                 d.sim.end_time = v.f64()?;

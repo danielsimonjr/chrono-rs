@@ -6,7 +6,7 @@
 //! The messages that the C++ prints to `cout` are collected as lines (at
 //! most [MAX_MESSAGES]; later lines are counted, not stored). The output
 //! database (`ChOutputASCII` or `ChOutputHDF5` named `mbs_results` in the
-//! output directory) is kept in memory: [OutputDb::finish] gives the bytes
+//! output directory) is kept in memory: [OutputDatabase::finish] gives the bytes
 //! that the C++ writes to the file. The render schedule lists the frames
 //! that `ChVisualSystemVSG::Render` would draw, with the image file names of
 //! `WriteImageToFile`; the drawing itself belongs to the WebGPU renderer
@@ -17,11 +17,8 @@
 //! process and never reset. Each adapter counts its own frames from 0 by
 //! default; `compiled_quirks` shares one counter per thread, as compiled.
 use super::Error;
-use crate::chrono_io::output::{
-    file_name, Channel, Components, OutputError, OutputFormat, OutputMode,
-};
-use crate::chrono_io::output_ascii::OutputAscii;
-use crate::chrono_io::output_hdf5::OutputHdf5;
+use crate::chrono_io::output::{file_name, OutputFormat, OutputMode};
+use crate::chrono_io::output_database::OutputDatabase;
 use crate::math::Vec3;
 use crate::mbs_yaml::utils::{OutputSettings, VisualSettings};
 use std::cell::Cell;
@@ -43,46 +40,6 @@ thread_local! {
     static OUTPUT_FRAME: Cell<usize> = const { Cell::new(0) };
     /// `static int render_frame` of ChPreciceAdapter::Render.
     static RENDER_FRAME: Cell<usize> = const { Cell::new(0) };
-}
-
-/// `ChOutput`: the output database of the participant.
-#[derive(Debug)]
-pub enum OutputDb {
-    Ascii(Box<OutputAscii>),
-    Hdf5(Box<OutputHdf5>),
-}
-
-impl OutputDb {
-    fn new(format: OutputFormat, mode: OutputMode) -> Option<Self> {
-        match format {
-            OutputFormat::Ascii => Some(Self::Ascii(Box::new(OutputAscii::new(mode)))),
-            OutputFormat::Hdf5 => Some(Self::Hdf5(Box::new(OutputHdf5::new(mode)))),
-            OutputFormat::None => None,
-        }
-    }
-
-    /// `ChOutput::Write` of component sets and channels at `frame` and `time` (s).
-    pub fn write(
-        &mut self,
-        frame: usize,
-        time: f64,
-        sets: &[&Components],
-        channels: &[Channel],
-    ) -> Result<(), OutputError> {
-        let frame = i32::try_from(frame).map_err(|_| OutputError::Size)?;
-        match self {
-            Self::Ascii(db) => db.write(frame, time, sets, channels),
-            Self::Hdf5(db) => db.write(frame, time, sets, channels),
-        }
-    }
-
-    /// The bytes of the file (the C++ destructor writes the `SERIES` buffers).
-    pub fn finish(&self) -> Result<Vec<u8>, OutputError> {
-        match self {
-            Self::Ascii(db) => Ok(db.finish().into_bytes()),
-            Self::Hdf5(db) => db.finish(),
-        }
-    }
 }
 
 /// One frame of the render schedule: index, simulation time (s) and the
@@ -123,7 +80,7 @@ pub(super) struct Reporting {
     pub output: bool,
     pub output_dir: String,
     pub output_settings: OutputSettings,
-    pub db: Option<OutputDb>,
+    pub db: Option<OutputDatabase>,
     output_frame: usize,
     /// `m_visualize`, `m_vis_settings` (with its image directory).
     pub visualize: bool,
@@ -281,6 +238,7 @@ impl Reporting {
             return Err(Error::InvalidInput);
         }
         let settings = VisualSettings {
+            given: true,
             render: true,
             render_fps,
             camera_vertical,
@@ -314,7 +272,7 @@ impl Reporting {
             ) else {
                 return false;
             };
-            self.db = OutputDb::new(format, mode);
+            self.db = OutputDatabase::new(format, mode, false);
         }
         self.db.is_some()
     }

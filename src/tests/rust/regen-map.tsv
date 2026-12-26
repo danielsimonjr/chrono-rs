@@ -847,6 +847,7 @@ parser-urdf.csv	parser-urdf		parser-urdf.csv
 parser-urdf-shapes.csv	parser-urdf-shapes		parser-urdf-shapes.csv
 parser-urdf-step.csv	parser-urdf-step		parser-urdf-step.csv
 parser-yaml.csv	parser-yaml	?	-
+parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
 peri-fill.csv	peri-fill		peri-fill.csv
