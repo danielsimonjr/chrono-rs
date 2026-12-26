@@ -360,3 +360,18 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
   1. The kernels that use the operator are compared with compiled values in a fixture that the row names, not only the Rust type. An operator that no ported kernel uses is "n/a: no use in the ported code", and says so.
   2. The C++ types are single precision and the port computes in f64: the row or REPORT.md says which fixtures compare against the float results and with what bound.
 - The list `unauditedHeaders` of rust/check-parity.mjs grew from 23 to 25 in your branch. It may only shrink. Say in REPORT.md why, or give the two headers an audit.
+
+### models-wrappers: NO change of the physics files in your lane; the ODE springs go to core-system-rest (2026-12-26 13:17)
+
+- `rust/src/physics.rs`, `physics/applied.rs`, `physics/checkpoint.rs`, `physics/remove.rs` and `rust/src/links/tsda.rs` have one owner in this wave, the lane core-system-rest, which changes the same step now. Two lanes in that step is what broke merges on 2026-12-25.
+- Your description of the change is the specification that lane gets (the section below). Go on with the other rows. The FEDA rows that need the default shocks (damper mode 1) stay open and name the item "ODE springs in System". At your last gate, after the one merge of `origin/main`: if the item is in main, use it and close the rows; if not, the lead gives them to a short lane.
+
+### core-system-rest: item 4, the ODE springs of a System (2026-12-26 13:17)
+
+- Port ChLinkTSDA with a force functor and an ODE in the steps of `System`. The lane models-wrappers needs it for the default shocks of FEDA_DoubleWishbone (damper mode 1, two states).
+- Interface that the lane models-wrappers expects, keep these names: the field `ode: Option<LinkTsda>` in `SpringLink`; methods `set_spring_ode`, `spring_states`, `set_spring_states` of `System`.
+- Inside: `SpringLink::evaluate` and `apply` take the time and take the force from the functor when the field is set; the step computes `y + dt * rhs` before the solve and stores it after the step succeeds; `remove_spring` clears the field.
+- `rust/src/links/tsda.rs`: `TsdaForce` and `TsdaOde` need `Send + Sync` and `LinkTsda` holds them in `Arc`, because `native::Registry` keeps `System` in a static. That changes `register_force_functor`, `force_functor`, `register_ode` and `rust/tests/link_tsda.rs` in form only.
+- Checkpoints and applied loads: in C++ the states of a ChLinkTSDA with an ODE are states of the system. Find out whether ChCheckpointASCII writes them (build the compiled case). If it does, write and read them; if it does not, refuse such a system with an error. Do not drop the states without an error in either case.
+- Reference: a compiled ChLinkTSDA with a functor and an ODE in ChSystemNSC, 400 steps (fixture `spring-ode.csv`), replayed from the compiled state, native and Wasm. A System without such a spring keeps its bits.
+- Push this item early, after `Body::set_collision_model`, and name its commit in REPORT.md.
