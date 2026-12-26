@@ -772,6 +772,10 @@ fn content_without_a_place_in_the_file_is_refused() {
     };
     refuse("Sleeping body", &|s| s.set_sleeping_allowed(true));
     refuse("Feeder", &|s| assert!(s.add_feeder(1).is_some()));
+    refuse("Finite element mesh", &|s| {
+        let mesh = chrono_rs::ancf_core::Mesh::new_mixed([0.; 3]).unwrap();
+        assert!(s.add_mesh(mesh).is_some());
+    });
     refuse("Compiled quirk", &|s| {
         s.set_compiled_quirks(CompiledQuirks {
             cached_weight: true,

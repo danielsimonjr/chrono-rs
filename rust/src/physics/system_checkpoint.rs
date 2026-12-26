@@ -211,6 +211,7 @@ impl System {
             (joints().any(|j| constraints(j).is_none()), "Joint"),
             (self.sleeping, "Sleeping body"),
             (self.shafts.is_some(), "Shaft"),
+            (self.mesh_count() != 0, "Finite element mesh"),
             (!self.hydraulics.is_empty(), "Hydraulic actuator"),
             (!self.wheels.is_empty(), "Wheel"),
             (self.scm.is_some(), "SCM terrain"),
@@ -259,6 +260,8 @@ impl System {
                     items.extend(item);
                     torsion += 1;
                 }
+                // A system with a mesh has no checkpoint, and the links of a removed mesh are gone.
+                LinkKind::Mesh => {}
             }
         }
         items.extend(joints(joint..self.joints.len()));
