@@ -234,15 +234,16 @@ fn position(world: &System, id: usize) -> Option<Vec3> {
 }
 
 /// `ChSystem::DoAssembly(POSITION)`: move the bodies, weighted by their masses, until every joint and motor holds.
-/// None, with the system unchanged, when an iteration fails. Like the C++ it accepts the result of the last iteration.
-fn assemble_positions(world: &mut System) -> Option<()> {
+/// Returns whether an update fell below [ASSEMBLY_TOLERANCE] within [ASSEMBLY_ITERATIONS]; if not, the system holds the
+/// result of the last iteration (`NOT_CONVERGED`). None, with the system unchanged, when an iteration fails.
+fn assemble_positions(world: &mut System) -> Option<bool> {
     let mut bodies = world.bodies().to_vec();
     let velocities: Vec<_> = bodies
         .iter()
         .map(|b| (b.velocity, b.angular_velocity))
         .collect();
-    for _ in 0..ASSEMBLY_ITERATIONS {
     let mut converged = false;
+    for _ in 0..ASSEMBLY_ITERATIONS {
         for b in &mut bodies {
             (b.velocity, b.angular_velocity) = (Vec3::ZERO, Vec3::ZERO);
         }
