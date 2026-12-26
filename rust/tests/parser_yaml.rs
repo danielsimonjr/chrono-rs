@@ -296,8 +296,9 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
         for _ in 0..20 {
             model.step().unwrap();
         }
-        let state =
-            |b: &chrono_rs::physics::Body| (b.position, b.orientation, b.velocity, b.angular_velocity);
+        let state = |b: &chrono_rs::physics::Body| {
+            (b.position, b.orientation, b.velocity, b.angular_velocity)
+        };
         model
             .system()
             .bodies()
