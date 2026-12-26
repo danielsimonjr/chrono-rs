@@ -242,6 +242,7 @@ fn assemble_positions(world: &mut System) -> Option<()> {
         .map(|b| (b.velocity, b.angular_velocity))
         .collect();
     for _ in 0..ASSEMBLY_ITERATIONS {
+    let mut converged = false;
         for b in &mut bodies {
             (b.velocity, b.angular_velocity) = (Vec3::ZERO, Vec3::ZERO);
         }
@@ -256,7 +257,8 @@ fn assemble_positions(world: &mut System) -> Option<()> {
         if !largest.is_finite() {
             return None;
         }
-        if largest < ASSEMBLY_TOLERANCE {
+        converged = largest < ASSEMBLY_TOLERANCE;
+        if converged {
             break;
         }
     }
@@ -265,7 +267,7 @@ fn assemble_positions(world: &mut System) -> Option<()> {
         body.validate().ok()?;
         *world.body_mut(id)? = body;
     }
-    Some(())
+    Some(converged)
 }
 
 impl WheelRigModel {
@@ -491,7 +493,7 @@ impl WheelRigModel {
             let found = loaded_travel(self.rig.normal_load, |travel| {
                 let mut trial = world.clone();
                 self.hold_travel(&mut trial, travel)?;
-                assemble_positions(&mut trial)?;
+                assemble_positions(&mut trial).filter(|&converged| converged)?;
                 let force = self.static_reaction(&trial, motor)?;
                 world = trial;
                 Some(force)
@@ -511,15 +513,21 @@ impl WheelRigModel {
             assemble_positions(start)?;
             let start = self.world.clone();
             let mut world = start.clone();
-            let mut first = true;
+            // The first call is at the design configuration, the second one probes the ratio of the steering: only the
+            // sweep after them ends where the assembly does not converge.
+            let mut calls = 0;
             let map = steering_map(|coordinate, restart| {
                 let mut trial = if restart {
                     start.clone()
                 } else {
                     world.clone()
                 };
-                let moved = actuator.command(&mut trial, coordinate, 0., coordinate)
-                    && (std::mem::take(&mut first) || assemble_positions(&mut trial).is_some());
+                let mut moved = actuator.command(&mut trial, coordinate, 0., coordinate);
+                if calls > 0 && moved {
+                    let converged = assemble_positions(&mut trial);
+                    moved = converged.is_some_and(|c| c || calls == 1);
+                }
+                calls += 1;
                 world = trial;
                 moved.then(|| self.yaw_of(&world)).flatten()
             });
@@ -860,4 +868,34 @@ fn weigh(world: &mut System, id: usize, mass: f64, inertia: f64) -> Option<()> {
     body.set_mass(mass).then_some(())?;
     body.inertia = Vec3::new(inertia, inertia, inertia);
     body.validate().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bar pinned at both ends to fixed bodies, one of them moved by `gap` m along the bar.
+    fn bar(gap: f64) -> System {
+        let mut world = System::new(Vec3::ZERO);
+        let mut body = |x: f64, fixed| {
+            let mut b = Body::new(1., Vec3::new(x, 0., 0.)).unwrap();
+            b.fixed = fixed;
+            world.add_body(b)
+        };
+        let (left, right, bar) = (body(0., true), body(2., true), body(1., false));
+        for (end, x) in [(left, 0.), (right, 2.)] {
+            let at = Vec3::new(x, 0., 0.);
+            let pin = Joint::spherical(end, bar, at, world.bodies()).unwrap();
+            world.joints.push(pin);
+        }
+        world.body_mut(right).unwrap().position.x += gap;
+        world
+    }
+
+    #[test]
+    fn an_assembly_reports_whether_it_converged() {
+        assert_eq!(assemble_positions(&mut bar(0.)), Some(true));
+        // No position of the bar holds both pins.
+        assert_ne!(assemble_positions(&mut bar(0.1)), Some(true));
+    }
 }
