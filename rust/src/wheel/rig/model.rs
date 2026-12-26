@@ -54,7 +54,7 @@ pub struct WheelAssembly {
     pub wheel: WheelSpec,
     pub tire: WheelRigTire,
     pub suspension: Option<SuspensionSpec>,
-    /// Take `ChSuspension::GetMass` as compiled ([crate::axle::Axle::compiled_mass]).
+    /// Take `ChSuspension::GetMass` as compiled (`Axle::compiled_mass`).
     pub compiled_quirks: bool,
 }
 
