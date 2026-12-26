@@ -67,10 +67,10 @@ fn replays_the_cpp_motor_torque() {
             w.step(5e-3).unwrap();
             let reaction = w.link_reaction(0).unwrap();
             let torque = w.joints[0]
-                .rotation_speed_torque(reaction, w.bodies())
+                .rotation_speed_torque(&reaction, w.bodies())
                 .unwrap();
             let (force, moment) = w.joints[0]
-                .rotation_speed_reaction(reaction, w.bodies())
+                .rotation_speed_reaction(&reaction, w.bodies())
                 .unwrap();
             let actual = [
                 torque, force.x, force.y, force.z, moment.x, moment.y, moment.z,
@@ -94,7 +94,7 @@ fn replays_the_cpp_motor_torque() {
 fn other_joints_and_reactions_are_rejected() {
     let mut w = world(false, 0.);
     w.step(5e-3).unwrap();
-    let reaction = w.link_reaction(0).unwrap().clone();
+    let reaction = w.link_reaction(0).unwrap();
     let bodies = w.bodies();
     let weld = Joint::weld_at(1, 0, Vec3::new(0.5, 0., 0.), bodies).unwrap();
     assert_eq!(weld.rotation_speed_torque(&reaction, bodies), None);

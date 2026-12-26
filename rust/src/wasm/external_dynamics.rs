@@ -117,7 +117,7 @@ pub extern "C" fn external_dae_add(kind: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn external_state(id: usize) -> i32 {
     let Some(out) = WORLD.with_borrow(|w| {
-        Some(match w.external_items().get(id)? {
+        Some(match w.external_item(id)? {
             External::Ode(o) => {
                 let mut out = vec![0., o.num_states() as f64, f64::from(u8::from(o.is_stiff()))];
                 out.extend(o.states().iter().chain(o.rhs()));
@@ -163,7 +163,7 @@ pub extern "C" fn external_terms(id: usize, c: f64, c_a: f64, c_v: f64, c_x: f64
     if ![c, c_a, c_v, c_x].iter().all(|v| v.is_finite()) {
         return -1;
     }
-    let Some(item) = WORLD.with_borrow(|w| w.external_items().get(id).cloned()) else {
+    let Some(item) = WORLD.with_borrow(|w| w.external_item(id).cloned()) else {
         return -1;
     };
     let out = DATA.with_borrow(|d| match item {

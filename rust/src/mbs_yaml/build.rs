@@ -1091,7 +1091,7 @@ impl Model {
             Drives::RotationSpeed(i) => self
                 .system
                 .link_reaction(i)
-                .and_then(|r| self.system.joints[i].rotation_speed_torque(r, self.system.bodies()))
+                .and_then(|r| self.system.joints[i].rotation_speed_torque(&r, self.system.bodies()))
                 .unwrap_or_default(),
             Drives::Force(_) => f64::NAN,
         }

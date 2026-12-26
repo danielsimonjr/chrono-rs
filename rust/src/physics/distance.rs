@@ -1,39 +1,17 @@
-//! Distance constraints in active rigid-body order. Translation columns are
+//! The constraint vectors of a system in active rigid-body order, and the edits of its distance links. Translation columns are
 //! in world axes, angular columns are in the body's principal axes.
-use super::{Error, System};
+use super::{
+    rows::{ConstraintRow, JointRow},
+    Body, Error, System,
+};
 use crate::{
-    joints::{DistanceData, DistanceSample, Mode},
+    joints::{DistanceData, Mode},
     math::{Frame, Quat, Vec3},
 };
 
 mod descriptor;
 mod link;
 pub use link::DistanceLink;
-
-/// A signed distance gap and its sparse velocity Jacobian. Inactive bodies
-/// contribute to the current distance but have no columns.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DistanceRow {
-    pub mode: Mode,
-    pub distance: f64,
-    pub gap: f64,
-    pub jacobian: Vec<(usize, f64)>,
-}
-
-impl DistanceRow {
-    pub(super) fn scaled_gap(&self, scale: f64, clamp: Option<f64>) -> f64 {
-        let term = scale * self.gap;
-        match clamp {
-            Some(cap) if self.mode == Mode::Rod => term.clamp(-cap, cap),
-            Some(cap) => term.max(-cap),
-            None => term,
-        }
-    }
-
-    fn product(&self, v: &[f64]) -> f64 {
-        self.jacobian.iter().map(|&(j, a)| v[j] * a).sum()
-    }
-}
 
 fn finite(v: &[f64]) -> bool {
     v.iter().all(|x| x.is_finite())
@@ -50,15 +28,17 @@ fn accumulate(result: &mut [f64], terms: impl Iterator<Item = f64>) -> Result<()
 
 /// Keep both six-DOF sides for ChSystemDescriptor, even when one side
 /// is a disabled support. Active Jacobian products skip disabled sides.
-struct LinkBlocks {
-    distance: f64,
-    gap: f64,
-    jacobian: [[f64; 6]; 2],
+pub(super) struct LinkBlocks {
+    pub distance: f64,
+    pub gap: f64,
+    pub jacobian: [[f64; 6]; 2],
 }
 
 impl DistanceData {
-    fn blocks(&self, frames: [Frame; 2]) -> Result<LinkBlocks, Error> {
-        let [fa, fb] = frames;
+    /// The row between the bodies at `frames`, one frame for each body of the system.
+    pub(super) fn blocks(&self, frames: &[Frame]) -> Result<LinkBlocks, Error> {
+        let frame = |id: usize| frames.get(id).copied().ok_or(Error::ConstraintFailure);
+        let [fa, fb] = [frame(self.bodies[0])?, frame(self.bodies[1])?];
         let [ra, rb] = self.local;
         let delta = fa.transform_point(ra) - fb.transform_point(rb);
         let distance = delta.norm();
@@ -91,73 +71,74 @@ impl DistanceData {
 }
 
 impl System {
-    fn distance_rows_at(&self, x: &[f64]) -> Result<Vec<DistanceRow>, Error> {
+    /// The frames of all bodies with the active ones at the positions `x`.
+    fn frames_at(&self, x: &[f64]) -> Result<Vec<Frame>, Error> {
+        if x.len() != 7 * self.active_count() {
+            return Err(Error::InvalidBody);
+        }
+        let mut poses = x.as_chunks::<7>().0.iter();
+        let frame = |body: &Body| {
+            if let Some(&[a, b, c, w, x, y, z]) = body.is_active().then(|| poses.next()).flatten() {
+                return Ok(Frame {
+                    position: Vec3::new(a, b, c),
+                    rotation: Quat::new(w, x, y, z),
+                });
+            }
+            body.validate()?;
+            Ok(body.frame())
+        };
+        self.bodies.iter().map(frame).collect()
+    }
+
+    fn rows_at(&self, x: &[f64], time: f64) -> Result<Vec<ConstraintRow>, Error> {
         let mut next = 0;
-        let offsets = self
+        let offsets: Vec<Option<usize>> = self
             .bodies
             .iter()
             .map(|b| {
-                if !b.is_active() {
-                    None
-                } else {
-                    next += 1;
-                    Some(next - 1)
-                }
-            })
-            .collect::<Vec<_>>();
-        if x.len() != 7 * next {
-            return Err(Error::InvalidBody);
-        }
-        let pose = |id: usize| -> Result<Frame, Error> {
-            let body = self.bodies.get(id).ok_or(Error::ConstraintFailure)?;
-            if let Some(row) = offsets[id] {
-                let j = 7 * row;
-                Ok(Frame {
-                    position: Vec3::new(x[j], x[j + 1], x[j + 2]),
-                    rotation: Quat::new(x[j + 3], x[j + 4], x[j + 5], x[j + 6]),
+                b.is_active().then(|| {
+                    next += 6;
+                    next - 6
                 })
-            } else {
-                body.validate()?;
-                Ok(body.frame())
+            })
+            .collect();
+        let row = |r: JointRow| {
+            let [a, b] = r.bodies.map(|id| offsets[id]);
+            if a.is_none() && b.is_none() {
+                return Err(Error::ConstraintFailure);
             }
-        };
-        self.joints
-            .iter()
-            .map(|joint| {
-                let data = joint.distance_data().ok_or(Error::ConstraintFailure)?;
-                let [a, b] = data.bodies;
-                let blocks = data.blocks([pose(a)?, pose(b)?])?;
-                if offsets[a].is_none() && offsets[b].is_none() {
-                    return Err(Error::ConstraintFailure);
+            let mut jacobian = Vec::with_capacity(12);
+            for (offset, terms) in [a, b].into_iter().zip(r.blocks) {
+                if let Some(o) = offset {
+                    jacobian.extend(terms.into_iter().enumerate().map(|(j, v)| (o + j, v)));
                 }
-                let mut jacobian = Vec::with_capacity(12);
-                for (id, terms) in data.bodies.into_iter().zip(blocks.jacobian) {
-                    if let Some(row) = offsets[id] {
-                        jacobian
-                            .extend(terms.into_iter().enumerate().map(|(j, v)| (row * 6 + j, v)));
-                    }
-                }
-                Ok(DistanceRow {
-                    mode: data.mode,
-                    distance: blocks.distance,
-                    gap: blocks.gap,
-                    jacobian,
-                })
+            }
+            Ok(ConstraintRow {
+                joint: r.joint,
+                unilateral: r.unilateral,
+                gap: r.gap,
+                rate: r.rate,
+                distance: r.distance,
+                jacobian,
             })
-            .collect()
+        };
+        let rows = self.joint_rows(&self.frames_at(x)?, time)?;
+        rows.into_iter().map(row).collect()
     }
 
-    /// Evaluate the active distance rows in joint insertion order at the
-    /// current pose. Supports bilateral rods and both unilateral limits.
-    pub fn load_constraint_jacobians(&self) -> Result<Vec<DistanceRow>, Error> {
-        self.distance_rows_at(&self.state_gather()?.x)
+    /// The rows of all joints in the order of the joints at the current pose and time (`LoadConstraintJacobians`). Fails for
+    /// a joint that a step refuses at this pose, and for one between two bodies that are fixed or asleep.
+    pub fn load_constraint_jacobians(&self) -> Result<Vec<ConstraintRow>, Error> {
+        self.rows_at(&self.state_gather()?.x, self.time)
     }
 
-    fn validate_qc(&self, qc: &[f64], scale: f64) -> Result<(), Error> {
-        if qc.len() != self.joints.len() || !scale.is_finite() || !finite(qc) {
+    /// The rows, for a vector `qc` with one value for each.
+    fn rows_for(&self, qc: &[f64], scale: f64) -> Result<Vec<ConstraintRow>, Error> {
+        let rows = self.load_constraint_jacobians()?;
+        if qc.len() != rows.len() || !scale.is_finite() || !finite(qc) {
             return Err(Error::ConstraintFailure);
         }
-        Ok(())
+        Ok(rows)
     }
 
     /// Add c*C. Clamp the scaled term before accumulation. Limit constraints
@@ -168,27 +149,24 @@ impl System {
         scale: f64,
         clamp: Option<f64>,
     ) -> Result<(), Error> {
-        self.validate_qc(qc, scale)?;
+        let rows = self.rows_for(qc, scale)?;
         if clamp.is_some_and(|v| !v.is_finite() || v < 0.) {
             return Err(Error::ConstraintFailure);
         }
-        let rows = self.load_constraint_jacobians()?;
         accumulate(qc, rows.iter().map(|row| row.scaled_gap(scale, clamp)))
     }
 
-    /// The partial time derivative is zero for fixed-length rods and limits.
+    /// Add `scale Ct`, the partial time derivative of the driven joints.
     pub fn load_constraint_ct(&self, qc: &mut [f64], scale: f64) -> Result<(), Error> {
-        self.validate_qc(qc, scale)?;
-        self.load_constraint_jacobians()?;
-        Ok(())
+        let rows = self.rows_for(qc, scale)?;
+        accumulate(qc, rows.iter().map(|row| scale * row.rate))
     }
 
     pub fn load_constraint_cqv(&self, qc: &mut [f64], w: &[f64], scale: f64) -> Result<(), Error> {
-        self.validate_qc(qc, scale)?;
+        let rows = self.rows_for(qc, scale)?;
         if w.len() != 6 * self.active_count() || !finite(w) {
             return Err(Error::ConstraintFailure);
         }
-        let rows = self.load_constraint_jacobians()?;
         accumulate(qc, rows.iter().map(|row| scale * row.product(w)))
     }
 
@@ -198,12 +176,12 @@ impl System {
         lambda: &[f64],
         scale: f64,
     ) -> Result<(), Error> {
-        self.validate_qc(lambda, scale)?;
+        let rows = self.rows_for(lambda, scale)?;
         if r.len() != 6 * self.active_count() || !finite(r) {
             return Err(Error::ConstraintFailure);
         }
         let mut next = r.to_vec();
-        for (row, l) in self.load_constraint_jacobians()?.iter().zip(lambda) {
+        for (row, l) in rows.iter().zip(lambda) {
             let factor = l * scale;
             for &(index, coefficient) in &row.jacobian {
                 next[index] += coefficient * factor;
@@ -216,41 +194,7 @@ impl System {
         Ok(())
     }
 
-    /// Return multipliers in joint order. Reactions start at zero and are
-    /// not persisted by rigid-body checkpoints.
-    pub fn state_gather_reactions(&self) -> Result<Vec<f64>, Error> {
-        Ok(self
-            .load_constraint_jacobians()?
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let tension = self.distance_reaction(i).unwrap_or(0.);
-                if row.mode == Mode::MaxDistance {
-                    tension
-                } else {
-                    -tension
-                }
-            })
-            .collect())
-    }
-
-    /// ChLinkDistance stores the force on body B along B-to-A. Its sign
-    /// relative to L is reversed for rods and minimum-distance limits.
-    pub fn state_scatter_reactions(&mut self, lambda: &[f64]) -> Result<(), Error> {
-        self.validate_qc(lambda, 1.)?;
-        let rows = self.load_constraint_jacobians()?;
-        let mut next = Vec::with_capacity(lambda.len());
-        for (i, (&l, row)) in lambda.iter().zip(rows).enumerate() {
-            let tension = if row.mode == Mode::MaxDistance { l } else { -l };
-            let sample = DistanceSample::new(self.joints[i], &self.bodies, tension);
-            sample.loads().ok_or(Error::ConstraintFailure)?;
-            next.push((i, sample));
-        }
-        self.distance_reactions = next;
-        Ok(())
-    }
-
-    /// Add c*d(Cq*v)/dt along constant generalized speeds. Perturbing a
+    /// Add c*d(Cq*v + Ct)/dt along constant generalized speeds. Perturbing a
     /// copy of x leaves the system and its speed or contact history intact.
     pub fn load_constraint_bias(
         &self,
@@ -277,7 +221,7 @@ impl System {
         look_ahead: bool,
         (x, v, time): (&[f64], &[f64], f64),
     ) -> Result<(), Error> {
-        self.validate_qc(qc, scale)?;
+        self.rows_for(qc, scale)?;
         if !interval.is_finite() {
             return Err(Error::ConstraintFailure);
         }
@@ -296,9 +240,9 @@ impl System {
                 .increment(x, &step)
                 .map_err(|_| Error::ConstraintFailure)?;
             Ok(self
-                .distance_rows_at(&pos)?
+                .rows_at(&pos, time + k * delta)?
                 .iter()
-                .map(|row| row.product(v))
+                .map(|row| row.product(v) + row.rate)
                 .collect())
         };
         let c = scale / (2. * delta);

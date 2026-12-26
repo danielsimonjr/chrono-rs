@@ -94,7 +94,8 @@ impl System {
         self.bodies.iter().filter(|b| b.is_active()).count()
     }
 
-    /// Rigid-body layout, independent of collision geometry and joint count.
+    /// Rigid-body layout, independent of collision geometry and joint count. The shafts and the nodes of the meshes are not
+    /// in it: `ancf_core::Mesh::state` has the coordinates of a mesh.
     pub fn state_layout(&self) -> Result<StateLayout, Error> {
         let nv = self
             .active_count()

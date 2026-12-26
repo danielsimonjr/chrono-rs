@@ -133,6 +133,8 @@ fn every_supported_tag_appears_in_a_real_document() {
         include_str!("sequence-edit.json"),
         include_str!("sequence-fillet.json"),
         include_str!("solver-archive-1.json"),
+        include_str!("body-easy-archive-0.json"),
+        include_str!("body-easy-archive-1.json"),
         include_str!("archive-settings-1.json"),
         include_str!("archive-settings-2.json"),
         include_str!("archive-settings-3.json"),

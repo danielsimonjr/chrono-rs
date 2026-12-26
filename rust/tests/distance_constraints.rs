@@ -20,14 +20,11 @@ fn jacobian_residuals_and_bias() {
         assert_eq!(rows.len(), 3);
         let mut columns = [0.; 36];
         for (i, constraint) in rows.into_iter().enumerate() {
-            let sign = if constraint.mode == Mode::MaxDistance {
-                -1.
-            } else {
-                1.
-            };
+            let (mode, distance) = constraint.distance.unwrap();
+            let sign = if mode == Mode::MaxDistance { -1. } else { 1. };
             let length = [1.5, 2.125, 2.25][i];
             near(
-                &[constraint.gap, constraint.distance],
+                &[constraint.gap, distance],
                 &[row[62 + i], length + sign * row[62 + i]],
                 2e-14,
             );

@@ -13,6 +13,7 @@ pub use collision_draw::{
 mod collision_bounds;
 mod contact;
 mod contact_work;
+mod copy;
 mod external_dynamics;
 pub use external_dynamics::{
     DaeModel, External, ExternalDae, ExternalOde, LinearOde, OdeModel, PendulumDae, RotorDae,
@@ -1158,6 +1159,13 @@ pub struct CompiledQuirks {
     /// of the contact Jacobians is in comments (ChContactSMC.cpp:313-388). ChSystemSMC.h documents a stiff contact, so
     /// the default adds the Jacobians.
     pub inert_contact_stiffness: bool,
+    /// Give the multipliers of [System::state_gather_reactions] as the compiled links do: zero for the limits of a
+    /// ChLinkLock (ChLinkLock.cpp:952, a TODO), and those before [System::constraints_fetch_reactions] for the universal,
+    /// revolute-spherical and revolute-translational links, whose ConstraintsFetch_react scales a local copy
+    /// (ChLinkUniversal.cpp:375, ChLinkRevoluteSpherical.cpp:375, ChLinkRevoluteTranslational.cpp:489).
+    /// ChPhysicsItem.h documents that the item gathers its reactions and fetches them from the constraints, so the
+    /// default returns all of them. No step reads this switch.
+    pub gathered_multipliers: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1174,9 +1182,10 @@ struct WeightCache {
 enum LinkKind {
     Spring,
     Torsion,
+    Mesh,
 }
 
-// A spring or torsion link and the number of joints the system held when it was added.
+// A spring, torsion or mesh link and the number of joints the system held when it was added.
 #[derive(Clone, Copy, Debug)]
 struct LinkMark {
     kind: LinkKind,
@@ -1206,11 +1215,14 @@ pub struct System {
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
+    /// The multipliers of the rows of each joint, except those of the distance joints.
+    multipliers: Vec<Vec<f64>>,
     distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
-    link_reactions: Vec<(usize, crate::joints::LinkReaction)>,
+    /// The loads of each [`crate::joints::LinkReaction`]; its multipliers are in `multipliers`.
+    link_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     /// Normal Hooke penalty coefficients in N/m and N s/m. A new world uses
     /// 10,000 N/m and 10 N s/m. Neither value is a Chrono system default.
     pub contact_stiffness: f64,
@@ -1250,6 +1262,7 @@ pub struct System {
     sweep: Sweep,
     proximity: proximity::Proximities,
     callbacks: callbacks::Callbacks,
+    items: items::Registry,
     visualization: Option<VisualizationCallback>,
     hits: Vec<Hit>,
     // Contacts of a custom collision callback, added to the next accepted step only.
@@ -1266,6 +1279,8 @@ pub struct System {
     smc_force: Option<PhysicalSmcLaw>,
     // ChAssembly::shaftlist with the shaft links and shaft-to-body constraints, stepped with the bodies.
     shafts: Option<Box<shafts::ShaftItems>>,
+    // ChAssembly::meshlist with the links between mesh nodes and bodies, stepped with the bodies.
+    meshes: Option<Box<fea_mesh::MeshItems>>,
     // `ChBody::GetMarkers` and `GetForces` of every body, by index in the system; removed ones stay reserved.
     markers: Vec<Option<marker::Marker>>,
     forces: Vec<Option<force::Force>>,
@@ -1309,6 +1324,7 @@ impl System {
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
+            multipliers: Vec::new(),
             distance_reactions: Vec::new(),
             hydraulic_reactions: Vec::new(),
             prismatic_reactions: Vec::new(),
@@ -1347,6 +1363,7 @@ impl System {
             sweep: Sweep::default(),
             proximity: proximity::Proximities::default(),
             callbacks: callbacks::Callbacks::default(),
+            items: Default::default(),
             visualization: None,
             hits: Vec::new(),
             custom_hits: Vec::new(),
@@ -1361,6 +1378,7 @@ impl System {
             smc: None,
             smc_force: None,
             shafts: None,
+            meshes: None,
             markers: Vec::new(),
             forces: Vec::new(),
             step_qddot: Vec::new(),
@@ -1625,12 +1643,15 @@ impl System {
     /// rows (ChLinkRevoluteTranslational and the classes that follow it) or of a lock joint with markers
     /// (ChLinkLockLock, ChLinkLockSpherical, ChLinkLockRevolute, in the order of their constraints).
     /// Available after a successful step, cleared on checkpoint restore.
-    pub fn link_reaction(&self, id: usize) -> Option<&crate::joints::LinkReaction> {
+    pub fn link_reaction(&self, id: usize) -> Option<crate::joints::LinkReaction> {
         let slot = self
             .link_reactions
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
-        Some(&self.link_reactions[slot].1)
+        Some(crate::joints::LinkReaction {
+            multipliers: self.multipliers.get(id)?.clone(),
+            loads: self.link_reactions[slot].1,
+        })
     }
 
     /// Signed force (N) in a distance constraint after stepping or scattering reactions.
@@ -1944,13 +1965,25 @@ impl System {
     /// distance (negative for penetration). They take the materials of their bodies. As
     /// in Chrono, the broadphase and narrowphase callbacks and the filters of
     /// [Self::step_filtered] do not see them. An accepted step clears them; a failed
-    /// step keeps them. A checkpoint does not store them. Returns false, with the
+    /// step keeps them. The explicit, implicit and hydraulic steps solve no contacts and fail
+    /// while some wait. A checkpoint does not store them. Returns false, with the
     /// pending list unchanged, for an invalid contact or more than 16,384 contacts (a
     /// step takes about 1.6 KiB per contact).
     pub fn set_custom_contacts(&mut self, hits: &[Hit]) -> bool {
+        let valid = self.accepts_custom_contacts(hits);
+        if valid {
+            self.contact_hooks.materials.clear();
+            self.custom_hits.clear();
+            self.custom_hits.extend_from_slice(hits);
+        }
+        valid
+    }
+
+    /// Whether [Self::set_custom_contacts] takes `hits`.
+    pub(crate) fn accepts_custom_contacts(&self, hits: &[Hit]) -> bool {
         const MAX: usize = contact_hooks::MAX_CUSTOM_CONTACTS;
         let n = self.bodies.len();
-        let valid = hits.len() <= MAX
+        hits.len() <= MAX
             && hits.iter().all(|h| {
                 let c = &h.contact;
                 h.a < n
@@ -1962,13 +1995,7 @@ impl System {
                     && c.effective_radius.is_finite()
                     && c.normal.is_finite()
                     && (c.normal.norm() - 1.).abs() <= 1e-9
-            });
-        if valid {
-            self.contact_hooks.materials.clear();
-            self.custom_hits.clear();
-            self.custom_hits.extend_from_slice(hits);
-        }
-        valid
+            })
     }
 
     /// Contacts that [Self::set_custom_contacts] added for the next step.
@@ -2154,10 +2181,7 @@ impl System {
         self.link_order.push(LinkMark { kind, joints });
     }
 
-    /// The links of the sleeping pass, as (body, partner) with `None` for the world, in the order they were added
-    /// (ChAssembly::linklist): a spring or torsion link comes after the joints that the system held when it was
-    /// added. Joints are a public list without such a record: a joint removed from it moves the later links one
-    /// place, and springs and torsion links of a restored checkpoint, which holds no order, come after the joints.
+    /// The links of the sleeping pass, as (body, partner) with `None` for the world, in the order of [Self::links].
     fn sleeping_links(&self) -> Vec<(usize, Option<usize>)> {
         let joint = |joint: &crate::joints::Joint| match (joint, joint.bodies()) {
             (crate::joints::Joint::Guide { .. }, [body, _]) => (body, None),
@@ -2168,52 +2192,13 @@ impl System {
             let [a, b] = link.bodies();
             (a, Some(b))
         };
-        let live_joints = |range: std::ops::Range<usize>| {
-            range
-                .filter(|i| !self.removed_links.joints.contains(i))
-                .map(|i| joint(&self.joints[i]))
+        let bodies = |item| match item {
+            Item::Joint(i) => Some(joint(&self.joints[i])),
+            Item::Spring(i) => Some(spring(&self.springs[i])),
+            Item::Torsion(i) => Some(torsion(&self.torsion[i])),
+            _ => None,
         };
-        let mut links =
-            Vec::with_capacity(self.joints.len() + self.springs.len() + self.torsion.len());
-        let (mut joints, mut springs, mut torsions) = (0, 0, 0);
-        for mark in &self.link_order {
-            let next = match mark.kind {
-                LinkKind::Spring => self.springs.get(springs).map(spring),
-                LinkKind::Torsion => self.torsion.get(torsions).map(torsion),
-            };
-            let Some(next) = next else { continue };
-            let until = mark.joints.min(self.joints.len()).max(joints);
-            links.extend(live_joints(joints..until));
-            joints = until;
-            let removed = match mark.kind {
-                LinkKind::Spring => &self.removed_links.springs,
-                LinkKind::Torsion => &self.removed_links.torsion,
-            };
-            let index = match mark.kind {
-                LinkKind::Spring => springs,
-                LinkKind::Torsion => torsions,
-            };
-            if !removed.contains(&index) {
-                links.push(next);
-            }
-            match mark.kind {
-                LinkKind::Spring => springs += 1,
-                LinkKind::Torsion => torsions += 1,
-            }
-        }
-        links.extend(live_joints(joints..self.joints.len()));
-        let (springs, torsions) = (springs..self.springs.len(), torsions..self.torsion.len());
-        links.extend(
-            springs
-                .filter(|i| !self.removed_links.springs.contains(i))
-                .map(|i| spring(&self.springs[i])),
-        );
-        links.extend(
-            torsions
-                .filter(|i| !self.removed_links.torsion.contains(i))
-                .map(|i| torsion(&self.torsion[i])),
-        );
-        links
+        self.links().into_iter().filter_map(bodies).collect()
     }
 
     /// Number of rotational springs installed in this system.
@@ -2569,7 +2554,7 @@ impl System {
 
     /// Step a copy of this system. The cause of a failure stays here when the caller drops the copy.
     fn step_copy(&mut self, copy: &mut Self, dt: f64) -> Result<(), Error> {
-        let result = copy.step(dt);
+        let result = copy.step_without_end(dt);
         self.step_failure = copy.step_failure;
         result
     }
@@ -2617,9 +2602,10 @@ impl System {
         self.compiled_quirks
     }
 
-    /// `ChSystem::ForceUpdate`: the next step updates the system at its start. Only
+    /// `ChSystem::ForceUpdate`: the next step updates the system at its start. [Self::is_updated],
     /// [CompiledQuirks::cached_weight] and [CompiledQuirks::cached_loads] read it.
     pub fn force_update(&mut self) {
+        self.mark_outdated();
         self.weight_cache.items = None;
         if let Some(held) = &mut self.held_loads {
             held.items = None;
@@ -2705,6 +2691,10 @@ impl System {
     /// not finite at the end of the step fails it with [Error::InvalidBody]. The other types refuse a system with
     /// forces or shafts with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.with_step_hooks(|system| system.step_updated(dt))
+    }
+
+    fn step_updated(&mut self, dt: f64) -> Result<(), Error> {
         if self.timestepper == crate::timestepper::Type::EulerImplicitLinearized {
             // step_selected applies the forces and updates the markers.
             return self.step_items(dt);
@@ -2726,6 +2716,10 @@ impl System {
 
     fn step_items(&mut self, dt: f64) -> Result<(), Error> {
         use crate::timestepper::Type;
+        if self.mesh_count() != 0 && self.timestepper != Type::EulerImplicitLinearized {
+            self.step_failure = None;
+            return Err(Error::InvalidEnvironment);
+        }
         if self.shafts.is_some() {
             return self.step_with_shafts(dt);
         }
@@ -2795,19 +2789,21 @@ impl System {
         mut point: impl FnMut(&Hit) -> bool,
     ) -> Result<(), Error> {
         let mut decisions = std::collections::BTreeMap::new();
-        self.step_selected(
-            dt,
-            |_| {},
-            None,
-            |hits, _| {
-                hits.retain(|hit| {
-                    let (a, b) = (hit.a, hit.b);
-                    let key = (a.min(b), a.max(b));
-                    *decisions.entry(key).or_insert_with(|| pair(a, b)) && point(hit)
-                });
-                Ok(())
-            },
-        )
+        self.with_step_hooks(|system| {
+            system.step_selected(
+                dt,
+                |_| {},
+                None,
+                |hits, _| {
+                    hits.retain(|hit| {
+                        let (a, b) = (hit.a, hit.b);
+                        let key = (a.min(b), a.max(b));
+                        *decisions.entry(key).or_insert_with(|| pair(a, b)) && point(hit)
+                    });
+                    Ok(())
+                },
+            )
+        })
     }
 
     pub(crate) fn step_selected(
@@ -3021,7 +3017,11 @@ impl System {
         }
         // The bushings evaluate their force at the stored velocities of inactive bodies; their matrix blocks keep
         // the active bodies only.
-        let stiffness = self.implicit_stiffness(&self.next, dt)?;
+        let mut stiffness = self.implicit_stiffness(&self.next, dt)?;
+        let mut mesh_step = self.begin_mesh_step(dt)?;
+        if let Some(step) = &mut mesh_step {
+            stiffness.get_or_insert_with(Default::default).block = Some(step.take_block());
+        }
         for &(id, _) in &inactive {
             self.next[id].velocity = Vec3::ZERO;
             self.next[id].angular_velocity = Vec3::ZERO;
@@ -3119,6 +3119,12 @@ impl System {
                     drives[i] = r;
                 }
                 reactions.drives = drives;
+                let mut multipliers = self.multipliers.clone();
+                multipliers.resize(self.joints.len(), Vec::new());
+                for (&i, l) in kept.iter().zip(std::mem::take(&mut reactions.multipliers)) {
+                    multipliers[i] = l;
+                }
+                reactions.multipliers = multipliers;
                 let full = |i: &mut usize| *i = kept[*i];
                 reactions.sliders.iter_mut().for_each(|(i, _)| full(i));
                 reactions.universals.iter_mut().for_each(|(i, _)| full(i));
@@ -3235,10 +3241,9 @@ impl System {
         for (index, joint) in self.joints.iter().enumerate() {
             if let crate::joints::Joint::Marker(_) = joint {
                 let multiplier = projection
-                    .links
-                    .iter()
-                    .find(|(i, _)| *i == index)
-                    .and_then(|(_, r)| r.multipliers.first().copied());
+                    .multipliers
+                    .get(index)
+                    .and_then(|l| l.first().copied());
                 let mut updated = *joint;
                 updated
                     .advance_gear(&self.next, multiplier)
@@ -3249,8 +3254,15 @@ impl System {
             }
         }
         let items = self.next_items(time, &inactive).ok_or(Error::InvalidBody)?;
+        let meshes = match mesh_step {
+            Some(step) => Some(self.finish_mesh_step(step, projection.block.as_ref(), dt)?),
+            None => None,
+        };
         crate::drive::work::commit_motor_work(&mut self.joints, &self.next, &projection.drives, dt)
             .inspect_err(|_| self.step_failure = Some(StepFailure::NotFinite))?;
+        if meshes.is_some() {
+            self.meshes = meshes;
+        }
         self.applied = Some(applied);
         self.contact_meter = contact_meter;
         for (id, next) in bristles {
@@ -3288,6 +3300,7 @@ impl System {
         }
         crate::loads::link::follow_laws(&self.link_loads, &mut self.joints, time);
         self.reactions = projection.drives;
+        self.multipliers = projection.multipliers;
         self.hydraulic_samples.clear();
         self.hydraulic_reactions.clear();
         self.prismatic_reactions = projection.sliders;
@@ -3335,6 +3348,8 @@ mod checkpoint;
 mod shafts;
 mod system_checkpoint;
 pub use shafts::{ShaftItems, MAX_SHAFT_ITEMS};
+mod fea_mesh;
+pub use fea_mesh::{MAX_MESHES, MAX_MESH_LINKS};
 mod force;
 pub use force::{
     AlignmentFrame, Force, ForceSetup, ForceState, ForceType, ReferenceFrame, MAX_FORCES,
@@ -3342,10 +3357,16 @@ pub use force::{
 mod body_easy;
 pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
-pub(crate) use marker::{stale_acceleration, stale_world};
+pub(crate) use marker::{initial_acceleration, stale_acceleration, stale_world};
 pub use marker::{Marker, MarkerMotion, MotionType, MAX_LONG_NAME_BYTES, MAX_MARKERS, SHORT_NAME};
+mod rows;
+pub use rows::ConstraintRow;
+mod items;
+pub use items::{
+    CustomCollisionCallback, EndOfStepCallback, Item, NewItem, MAX_BATCH, MAX_COLLISION_CALLBACKS,
+};
 mod distance;
-pub use distance::{DistanceLink, DistanceRow};
+pub use distance::DistanceLink;
 mod explicit;
 mod failure;
 mod implicit;

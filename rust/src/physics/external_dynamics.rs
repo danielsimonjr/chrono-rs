@@ -59,6 +59,9 @@ impl External {
 #[derive(Clone, Debug, Default)]
 pub struct Items {
     list: Vec<External>,
+    // The index that the system gave each item, which a removal does not change.
+    ids: Vec<usize>,
+    next_id: usize,
     time: f64,
     failed: bool,
 }
@@ -327,8 +330,43 @@ impl System {
         if self.external.list.len() >= MAX_ITEMS || total > MAX_TOTAL_STATES {
             return None;
         }
+        let id = self.external.next_id;
+        self.external.next_id += 1;
         self.external.list.push(item);
-        Some(self.external.list.len() - 1)
+        self.external.ids.push(id);
+        Some(id)
+    }
+
+    /// `ChSystem::RemoveOtherPhysicsItem` for an external item: it leaves the system with its states. Its index is not used
+    /// again, and the other items keep theirs. False for an unknown or removed item.
+    pub fn remove_external(&mut self, id: usize) -> bool {
+        let Ok(place) = self.external.ids.binary_search(&id) else {
+            return false;
+        };
+        self.external.list.remove(place);
+        self.external.ids.remove(place);
+        self.force_update();
+        true
+    }
+
+    /// `ChSystem::RemoveAllOtherPhysicsItems` for the external items. Returns their number.
+    pub fn remove_all_external(&mut self) -> usize {
+        let count = self.external.list.len();
+        self.external.list.clear();
+        self.external.ids.clear();
+        self.force_update();
+        count
+    }
+
+    /// The indices of the external items that were not removed, in the order of [Self::external_items].
+    pub fn external_ids(&self) -> &[usize] {
+        &self.external.ids
+    }
+
+    /// The external item of index `id`.
+    pub fn external_item(&self, id: usize) -> Option<&External> {
+        let place = self.external.ids.binary_search(&id).ok()?;
+        self.external.list.get(place)
     }
 
     /// `ChSystem::Add` of a `ChExternalDynamicsODE`. Returns the item index, or `None` when the system already holds
@@ -343,14 +381,14 @@ impl System {
         self.add_external(External::Dae(item))
     }
 
-    /// The external items, in the order they were added.
+    /// The external items that were not removed, in the order they were added.
     pub fn external_items(&self) -> &[External] {
         &self.external.list
     }
 
     /// The ODE item of index `id`.
     pub fn external_ode(&self, id: usize) -> Option<&ExternalOde> {
-        match self.external.list.get(id)? {
+        match self.external_item(id)? {
             External::Ode(o) => Some(o),
             External::Dae(_) => None,
         }
@@ -358,7 +396,7 @@ impl System {
 
     /// The DAE item of index `id`.
     pub fn external_dae(&self, id: usize) -> Option<&ExternalDae> {
-        match self.external.list.get(id)? {
+        match self.external_item(id)? {
             External::Dae(d) => Some(d),
             External::Ode(_) => None,
         }

@@ -1164,16 +1164,25 @@ function rigidStateApi(wasm, counts) {
         setDistanceMode(handle, mode) {
             check(modes.includes(mode) && wasm.system_distance_mode(jointId(handle), modes.indexOf(mode)));
         },
-        // Sparse distance rows in joint order. Only active body velocity columns appear.
+        // The scalar constraints of all joints in joint order: joint index, unilateral, violation gap (C), its partial time
+        // derivative rate (Ct) and the entries [column, value] of Cq. Only active bodies have columns. The row of a
+        // distance joint also has its mode and its current distance.
         loadConstraintJacobians() {
             const data = geometryResult(wasm, wasm.system_distance_rows());
             let cursor = 1;
             return Array.from({ length: data[0] }, () => {
-                const mode = modes[data[cursor++]];
-                const distance = data[cursor++], gap = data[cursor++], width = data[cursor++];
+                const joint = data[cursor++], unilateral = data[cursor++] === 1;
+                const gap = data[cursor++], rate = data[cursor++];
+                const mode = modes[data[cursor++]], distance = data[cursor++], width = data[cursor++];
                 const jacobian = Array.from({ length: width }, () => [data[cursor++], data[cursor++]]);
-                return { mode, distance, gap, jacobian };
+                return { joint, unilateral, gap, rate, jacobian, ...(mode === undefined ? {} : { mode, distance }) };
             });
+        },
+        // GetNumConstraints, GetNumConstraintsBilateral and GetNumConstraintsUnilateral of the joints.
+        numConstraints() {
+            const rows = this.loadConstraintJacobians();
+            const unilateral = rows.filter(row => row.unilateral).length;
+            return { all: rows.length, bilateral: rows.length - unilateral, unilateral };
         },
         loadConstraintC: (qc, scale, clamp = null) =>
             distanceResidual(0, qc, scale, [], clamp ?? 0, clamp !== null),
@@ -1459,7 +1468,16 @@ function rigidStateApi(wasm, counts) {
 }
 
 export async function createSystem(source, gravity = [0, 0, 0]) {
-    return rigidApi(await instantiate(source), gravity, { standalone: true });
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    return rigidApi(await instantiate(module), gravity, { standalone: true, module });
+}
+
+// ChSystem::Create: an empty system without gravity whose contacts are "nsc" or "smc" with the default settings.
+export async function createSystemOf(source, contactMethod) {
+    check(contactMethod === "nsc" || contactMethod === "smc");
+    const system = await createSystem(source);
+    if (contactMethod === "smc") system.setSmc();
+    return system;
 }
 
 // The value of a { value } or { error } record.
@@ -2086,7 +2104,7 @@ function loadParams(kind, p) {
 
 const removedBodies = (wasm, count) => new Set(
     Array.from({ length: wasm.body_present ? count : 0 }, (_, i) => i).filter(i => !wasm.body_present(i)));
-function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies } = {}) {
+function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies, module, callbacks } = {}) {
     // An importer that adds bodies later passes the counts that it keeps.
     const counts = coupled ?? (typeof importedBodies === "object" ? importedBodies : { bodies: 0 });
     counts.removed ??= new Set();
@@ -2400,6 +2418,67 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const discMethods = ["single", "four-points", "envelope"];
     let registeredPair = null, registeredPoint = null, display = null, onProximity = null, onAddContact = null;
+    // The hooks of ChSystem::AdvanceDynamics and the items of ChSystem::AddBatch.
+    let endOfStep = null, endOfStepSet = false, collisionCallbacks = new Map(), nextCallback = 0, batch = [];
+    const addBatchKind = { body: "addBody", shaft: "addShaft", mesh: "addMesh", ode: "addExternalOde", dae: "addExternalDae" };
+    const itemOf = ([kind, index]) => ({ kind: ITEM_KINDS[kind], index });
+    function itemList(count) {
+        if (!count) return [];
+        const data = geometryResult(wasm, 2 * count);
+        return Array.from({ length: count }, (_, i) => itemOf(data.slice(2 * i, 2 * i + 2)));
+    }
+    function itemArgs(item) {
+        const kind = ITEM_KINDS.indexOf(item?.kind);
+        check(kind >= 0);
+        return [kind, index(item.index, 2 ** 31)];
+    }
+    function searchItem(among, name) {
+        nameBytes(name);
+        return itemList(wasm.system_item_search(among))[0] ?? null;
+    }
+    // The contacts of the registered custom collision callbacks, as readContacts returns contacts.
+    function callbackContacts(world) {
+        return [...collisionCallbacks.values()].flatMap(callback => {
+            const contacts = callback(world);
+            check(Array.isArray(contacts));
+            return contacts;
+        });
+    }
+    // A step of the system `world` between the hooks of ChSystem::AdvanceDynamics.
+    function hooked(world, step) {
+        while (batch.length) {
+            // An item that is refused stays in the batch and fails the step.
+            world.add(...batch[0]);
+            batch.shift();
+        }
+        const report = withCallbackContacts(world, step);
+        const callback = endOfStep;
+        if (callback) {
+            // A step inside the callback runs without it. The callback can set another one or none.
+            [endOfStep, endOfStepSet] = [null, false];
+            try {
+                callback(world);
+            } finally {
+                if (!endOfStepSet) endOfStep ??= callback;
+            }
+        }
+        return report;
+    }
+    // Run `use` with the contacts of the callbacks in the system. Those of addContact stay as they are.
+    function withCallbackContacts(world, use) {
+        if (!collisionCallbacks.size) return use();
+        setCustomContacts(callbackContacts(world));
+        try {
+            return use();
+        } finally {
+            setCustomContacts([]);
+        }
+    }
+    function setCustomContacts(contacts) {
+        writeVectors(wasm, wasm.mesh_values, contacts.flatMap(c => [c.a, c.b, c.depth, c.effectiveRadius ?? 0,
+            ...vector(c.normal), ...vector(c.pointA), ...vector(c.pointB)]));
+        check(wasm.system_custom_contacts());
+    }
     let collisionClock = null, collisionSeconds = { broad: 0, narrow: 0 };
     function collisionLines(flags, normalScale = 1) {
         check(Number.isInteger(flags) && flags >= 0 && flags <= 7 && Number.isFinite(normalScale));
@@ -2697,25 +2776,106 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
         registeredPair = registeredPoint = display = onProximity = onAddContact = null;
+        [endOfStep, endOfStepSet] = [null, true];
+        collisionCallbacks = new Map();
+        batch = [];
         counts.bodies = 0;
         counts.removed = new Set();
         counts.scanGeneration = {};
     };
+    // The custom collision callbacks of a copy of a system.
+    if (callbacks) [collisionCallbacks, nextCallback] = callbacks;
     if (importedBodies === undefined) reset(gravity);
     else if (typeof importedBodies === "number") counts.bodies = importedBodies;
+    const stateApi = coupled ? {} : rigidStateApi(wasm, counts);
     return {
         ...(coupled ? {} : {
             reset,
             step(dt) {
-                if (registeredPair || registeredPoint) {
-                    runFiltered(dt, {
-                        broadphase: registeredPair ?? undefined,
-                        narrowphase: registeredPoint ?? undefined,
-                    }, true);
-                } else {
-                    check(Number.isFinite(dt));
-                    composedStep(null, () => checkStep(wasm, wasm.step(dt)));
+                hooked(this, () => {
+                    if (registeredPair || registeredPoint) {
+                        runFiltered(dt, {
+                            broadphase: registeredPair ?? undefined,
+                            narrowphase: registeredPoint ?? undefined,
+                        }, true);
+                    } else {
+                        check(Number.isFinite(dt));
+                        composedStep(null, () => checkStep(wasm, wasm.step(dt)));
+                    }
+                });
+            },
+            // ChSystem::CustomEndOfStep: `callback` gets the system after each accepted step(),
+            // stepFiltered(), stepExplicit(), stepProjected() and stepImplicitHydraulics(); null removes it. A step inside
+            // the callback does not call it again.
+            setEndOfStepCallback(callback) {
+                check(callback === null || typeof callback === "function");
+                [endOfStep, endOfStepSet] = [callback, true];
+            },
+            // ChSystem::RegisterCustomCollisionCallback: `callback` gets the system before each of these steps and in
+            // computeCollisions(), and returns the contacts to add, as contacts() lists them ({ a, b, depth, normal, pointA,
+            // pointB, effectiveRadius }, the normal from a to b, depth negative for penetration). The explicit and hydraulic steps solve
+            // no contacts and fail when it returns one. Returns the handle for unregisterCustomCollisionCallback. reset() forgets the callbacks.
+            registerCustomCollisionCallback(callback) {
+                check(typeof callback === "function" && collisionCallbacks.size < 64);
+                collisionCallbacks.set(nextCallback, callback);
+                return nextCallback++;
+            },
+            unregisterCustomCollisionCallback(handle) { check(collisionCallbacks.delete(handle)); },
+            // ChSystem::Clone: a new system, in an instance of its own, without items and with the settings of this one: gravity,
+            // time, sleeping, threads, recovery speed, contact law and custom collision callbacks. "_copy" follows a name that
+            // is not empty; the solver and the timestepper keep their types with the default settings. Only for createSystem.
+            async copy() {
+                check(module !== undefined);
+                const twin = await instantiate(module);
+                const missing = wasm.memory.buffer.byteLength - twin.memory.buffer.byteLength;
+                if (missing > 0) twin.memory.grow(missing / 65536);
+                new Uint8Array(twin.memory.buffer).set(new Uint8Array(wasm.memory.buffer));
+                check(twin.system_keep_copy());
+                return rigidApi(twin, gravity, { standalone, module, importedBodies: 0,
+                    callbacks: [new Map(collisionCallbacks), nextCallback] });
+            },
+            // ChSystem::ComputeCollisions: detect the contacts at the current poses and return their number, with those of
+            // the custom collision callbacks.
+            computeCollisions() {
+                const count = withCallbackContacts(this, () => wasm.system_compute_collisions());
+                check(count >= 0);
+                return count;
+            },
+            // ChSystem::Add of an item by its kind: "body", "shaft", "mesh", "ode" or "dae" with the arguments of addBody,
+            // addShaft, addMesh, addExternalOde or addExternalDae, and "link" with the name of the add function of a joint,
+            // spring or torsion link and its arguments. Returns the item, { kind, index }.
+            add(kind, ...args) {
+                if (kind === "link") {
+                    const [name, ...rest] = args, before = wasm.system_item_list(false);
+                    check(typeof name === "string" && /^add[A-Z]/.test(name) && typeof this[name] === "function");
+                    this[name](...rest);
+                    const links = this.links();
+                    check(links.length === before + 1);
+                    return links.at(-1);
                 }
+                check(Object.hasOwn(addBatchKind, kind));
+                const index = this[addBatchKind[kind]](...args);
+                return { kind: kind === "ode" || kind === "dae" ? "external" : kind, index };
+            },
+            // ChSystem::AddBatch and FlushBatch: keep the arguments of add() until the next step() or flushBatch(), which
+            // returns the items. An item that is refused throws; those before it are added and those after it still wait.
+            // flushBatch() takes the refused item out of the batch, step() leaves it there.
+            addBatch(...args) {
+                check(batch.length < 65536 && (args[0] === "link" || Object.hasOwn(addBatchKind, args[0])));
+                batch.push(args);
+                wasm.system_force_update();
+            },
+            flushBatch() {
+                const added = [];
+                while (batch.length) added.push(this.add(...batch.shift()));
+                return added;
+            },
+            batchLength: () => batch.length,
+            // ChSystem::Remove of an item { kind, index }.
+            removeItem(item) {
+                const args = itemArgs(item);
+                if (item.kind === "body") return this.removeBody(item.index);
+                check(wasm.system_item_remove(...args));
             },
         }),
         ...loadApi(wasm, id, law => functionLaws?.handle(law)),
@@ -2765,9 +2925,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 check(Number.isFinite(dt) && dt > 0 && Number.isInteger(maxIterations)
                     && maxIterations > 0 && maxIterations <= 100000
                     && Number.isFinite(tolerance) && tolerance > 0);
-                const count = wasm.hydraulic_step_implicit?.(dt, maxIterations, tolerance);
-                check(count >= 0);
-                return count;
+                return hooked(this, () => {
+                    const count = wasm.hydraulic_step_implicit?.(dt, maxIterations, tolerance);
+                    check(count >= 0);
+                    return count;
+                });
             },
             // Exactly two unloaded swept meshes in zero gravity with scalar
             // BB NSC. Contact reports cover the final discrete substep only.
@@ -2832,9 +2994,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             },
             getAddContactCallback: () => onAddContact,
             // The contacts that the callback sees in the next step without filters, each with its `composite` before it.
-            contactCandidates,
-            stepFiltered: (dt, options) => runFiltered(dt, options, false),
-            ...rigidStateApi(wasm, counts),
+            contactCandidates() { return withCallbackContacts(this, contactCandidates); },
+            stepFiltered(dt, options) { hooked(this, () => runFiltered(dt, options, false)); },
+            ...stateApi,
+            stepExplicit(...args) { return hooked(this, () => stateApi.stepExplicit(...args)); },
+            stepProjected(...args) { return hooked(this, () => stateApi.stepProjected(...args)); },
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
                 counts.bodies = loadCheckpoint(wasm, 0, bytes);
@@ -3700,6 +3864,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies++;
             return i;
         },
+        // ChBodyEasyMesh: a body whose reference frame (referenceFrame()) is the frame of the mesh, placed at position
+        // (m) and rotation (WXYZ) in the world. The mass, the center of mass and the principal inertia are those of the
+        // solid inside the mesh at density (kg/m^3); with computeMass: false the body keeps 1 kg and 1 kg m^2 at the
+        // reference frame. With collide the mesh is the collision shape, with the sweep radius (m) of the C++. For the
+        // constructors with a file name, pass parseObj(source, text).
+        addEasyMesh(mesh, { density = 1000, computeMass = true, collide = false, sweepRadius = 0.001,
+            position = [0, 0, 0], rotation = [1, 0, 0, 0], fixed = false } = {}) {
+            check([computeMass, collide, fixed].every(flag => typeof flag === "boolean"));
+            check([density, sweepRadius].every(Number.isFinite) && typeof wasm.add_easy_mesh_body === "function");
+            const pose = [...vector(position), ...vehicleRotation(rotation)];
+            const { nv, nt, data } = indexedMesh(mesh, 2 ** 16);
+            writeVectors(wasm, wasm.mesh_values, ...data);
+            const i = wasm.add_easy_mesh_body(nv, nt, computeMass, density, collide, sweepRadius, fixed, ...pose);
+            check(i >= 0);
+            counts.bodies++;
+            return i;
+        },
         state(i) {
             id(i);
             const read = (start, n = 3) => Array.from({ length: n }, (_, j) => wasm.state(i, start + j));
@@ -4054,7 +4235,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Springs of addSpring, addSpringAt and addTsda.
         removeSpring: spring => removeLink(2, spring),
         removeTorsion: link => removeLink(3, link),
-        // ChSystem::RemoveAllLinks: every joint, spring and torsion link; refused when a load reads a joint.
+        // ChSystem::RemoveAllLinks: every joint, spring, torsion link and mesh link; refused when a load reads a joint.
         removeAllLinks() { check(wasm.system_remove?.(5, 0)); },
         // ChSystem::Clear: every body, link, load and terrain goes; the time, the settings and the callbacks stay, and
         // body handles start again from 0.
@@ -4127,6 +4308,36 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
         },
         removeAllShafts: () => wasm.system_shafts_remove_all(),
+        // ChSystem::GetLinks: the joints, springs, torsion links and mesh links as items { kind: "joint" | "spring" | "torsion" |
+        // "meshLink", index }, in the order in which they were added. No link here can be disabled, so numLinksActive() counts all.
+        links: () => itemList(wasm.system_item_list(false)),
+        numLinksActive: () => wasm.system_active_links(),
+        // ChSystem::GetOtherPhysicsItems: the items of addExternalOde and addExternalDae, { kind: "external", index }.
+        otherItems: () => itemList(wasm.system_item_list(true)),
+        removeAllOtherItems: () => wasm.system_remove_all_external(),
+        // ChObj::GetName and SetName of an item. The name of a link or external item is null until one is set or
+        // showHierarchy() gives it the default one. A checkpoint does not store the names of these.
+        itemName(item) {
+            const size = wasm.system_item_name(...itemArgs(item));
+            return size < 0 ? null : matrixText(wasm, size);
+        },
+        setItemName(item, name) {
+            nameBytes(name);
+            check(wasm.system_item_set_name(...itemArgs(item)));
+        },
+        // ChSystem::Search, SearchLink and SearchOtherPhysicsItem: the first item with this name, or null.
+        search: name => searchItem(0, name),
+        searchLink: name => searchItem(1, name),
+        searchOtherItem: name => searchItem(2, name),
+        // ChSystem::ShowHierarchy: the text with the identifiers and names of all items.
+        showHierarchy(level = 0) {
+            check(Number.isInteger(level) && level >= 0 && level <= 64);
+            return matrixText(wasm, wasm.system_show_hierarchy(level));
+        },
+        // ChSystem::Update: set the time (s) and update the markers and forces to it, without a step.
+        update(time) { check(Number.isFinite(time) && wasm.system_update(time)); },
+        // ChSystem::IsUpdated: false until a step, and after an item was added or removed or forceUpdate() was called.
+        isUpdated: () => wasm.system_is_updated(),
         shaftIds() {
             const n = wasm.system_shaft_ids();
             return n ? Array.from(geometryResult(wasm, n)) : [];
@@ -4141,6 +4352,72 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeBytes(wasm, new TextEncoder().encode(name));
             const i = wasm.system_shaft_search();
             return i < 0 ? null : i;
+        },
+        // ChSystem::AddMesh: `build` receives the empty mesh with the calls of createMixedMesh and adds nodes, elements and
+        // loads; the system then steps it with the bodies in one linear system. Returns the index of the mesh. The other
+        // calls: mesh (reads it and sets node states and loads), addMeshLink, meshLinkReaction, meshIds, removeMesh (refused
+        // while a link uses the mesh; removeItem({ kind: "meshLink", index }) removes a link), removeAllMeshes (with the links), setMeshName, searchMesh, setMeshAutomaticGravity.
+        addMesh(build) {
+            check(typeof build === "function" && wasm.fea_step_new(0, 0, 0));
+            build(mixedMeshMethods(wasm));
+            const i = wasm.system_mesh_add();
+            check(i >= 0);
+            return i;
+        },
+        mesh(mesh) {
+            const i = index(mesh, 2 ** 31);
+            check(wasm.fea_step_select(i));
+            const methods = mixedMeshMethods(wasm);
+            return Object.fromEntries(["node", "setNodeState", "nodeAcceleration", "setLoad", "reaction", "residual", "contacts",
+                "contactForce", "bodyLoadOutput", "setCompiledQuirks", "counts", "resetCallCounts", "state", "setState", "accelerations",
+                "setAccelerations", "supportsCheckpoint", "internalState", "loadInternalState", "incrementState", "stateIncrement", "addAccumulators", "addAccumulator", "emptyAccumulators",
+                "accumulate", "addMeshSurface", "meshSurface",
+                "meshSurfaceCount", "meshSurfaces", "clearMeshSurfaces", "contactSurface", "contactSurfaces", "appliedForces", "massProduct", "lumpedMass",
+                "massProperties"].map(name => [name, (...values) => {
+                check(wasm.fea_step_select(i));
+                return methods[name](...values);
+            }]));
+        },
+        // A link of a mesh node to a body at their current state: "frame" (ChLinkNodeFrame, with an optional world point),
+        // "slope" (ChLinkNodeSlopeFrame, with an optional world direction) or "mate" (ChLinkMateFix of an xyzrot node).
+        addMeshLink(kind, mesh, node, body, at) {
+            const k = index(["frame", "slope", "mate"].indexOf(kind), 3);
+            check(at === undefined || k < 2);
+            const i = wasm.system_mesh_link(k, index(mesh, 2 ** 31), index(node, 2 ** 31), id(body), at !== undefined,
+                ...vector(at ?? [0, 0, 0]));
+            check(i >= 0);
+            return i;
+        },
+        // The multipliers of a mesh link in the last step: for "frame" the force on the node in the frame of the link (N).
+        meshLinkReaction: link => Array.from(geometryResult(wasm, wasm.system_mesh_link_reaction(index(link, 2 ** 31)))),
+        meshIds() {
+            const n = wasm.system_mesh_ids();
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        removeMesh(mesh) {
+            check(wasm.system_mesh_remove(index(mesh, 2 ** 31)));
+        },
+        removeAllMeshes: () => wasm.system_meshes_remove_all(),
+        // Size of the WebAssembly memory in bytes; it never shrinks.
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        setMeshName(mesh, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.system_mesh_set_name(index(mesh, 2 ** 31)));
+        },
+        searchMesh(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            const i = wasm.system_mesh_search();
+            return i < 0 ? null : i;
+        },
+        setMeshAutomaticGravity(mesh, on) {
+            check(typeof on === "boolean" && wasm.system_mesh_set_automatic_gravity(index(mesh, 2 ** 31), on));
+        },
+        meshAutomaticGravity(mesh) {
+            const on = wasm.system_mesh_automatic_gravity(index(mesh, 2 ** 31));
+            check(on >= 0);
+            return on === 1;
         },
         // ChBody::AddMarker: a ChMarker at the center of mass of `body`; laws are modulations ({ kind: "constant" |
         // "ramp" | "sine" | "sineStep", ... }) of x, y, z (m) and the angle (rad) about `axis` (body axes). The marker
@@ -4315,14 +4592,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
         // imposeMarkerTransform; rotationRateAlong gives referenceFrame the point speed that ChFrameMoving computes
         // after setCoordsys, setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion;
-        // inertContactStiffness keeps the flag of setContactStiff without an effect.
+        // inertContactStiffness keeps the flag of setContactStiff without an effect; gatheredMultipliers makes
+        // stateGatherReactions return zero for the limits of a lock joint, and the values before
+        // constraintsFetchReactions for a universal, revolute-spherical or revolute-translational joint.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
                 revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
-                inertContactStiffness = false, ...unknown } = options;
+                inertContactStiffness = false, gatheredMultipliers = false, ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness];
+                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness, gatheredMultipliers];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -22498,8 +22777,15 @@ export async function createFeaLinks(source) {
 // { x, v }: the position-level and velocity-level coordinates (an xyzrot node: position and quaternion w x y z,
 // velocity and angular velocity in the node frame). An ANCF layer is { thickness, angle, density, young, poisson };
 // a Reissner layer adds shearFactor (1), torqueFactor (0.1) and damping (Rayleigh beta, 0).
+// addCable adds a ChElementCableANCF and addEulerBeam a ChElementBeamEuler; a system takes the same mesh by its addMesh.
 export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
     const wasm = await instantiate(source);
+    check(wasm.fea_step_new(...vector(gravity)));
+    return mixedMeshMethods(wasm);
+}
+
+// The calls of the mixed mesh that the instance `wasm` builds, or that fea_step_select names.
+function mixedMeshMethods(wasm) {
     const write = values => {
         const data = Float64Array.from(values);
         check(data.every(Number.isFinite));
@@ -22512,7 +22798,6 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
     const kinds = { xyz: 0, xyzD: 1, xyzDD: 2, xyzrot: 3, xyzDDD: 4 };
     const ancfLayers = layers => (check(Array.isArray(layers) && layers.length > 0),
         layers.flatMap(({ thickness, angle = 0, density, young, poisson }) => [thickness, angle, density, young, poisson]));
-    check(wasm.fea_step_new(...triple(gravity)));
     return {
         addNode(kind, { x, v }, fixed = false) {
             check(Object.hasOwn(kinds, kind) && x?.length > 0 && v?.length > 0);
@@ -22534,6 +22819,20 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         // ChElementBar between two xyz nodes: area m², density kg/m³, young Pa, damping (ratio to the stiffness) s.
         addBar(nodes, { area, density, young, damping = 0 }) {
             return id(wasm.fea_step_bar(...ids(nodes, 2), area, density, young, damping));
+        },
+        // ChElementCableANCF of a round section between two xyzD nodes: diameter m, density kg/m³, young Pa, alpha s
+        // (SetAlphaDamp).
+        addCable(nodes, { diameter, density, young, alpha = 0 }) {
+            return id(wasm.fea_step_cable(...ids(nodes, 2), diameter, density, young, alpha));
+        },
+        // ChElementBeamEuler between two xyzrot nodes with a ChBeamSectionEulerSimple, set up as ChBuilderBeamEuler does
+        // with the section Y direction `up`: a diameter, or widthY and widthZ (m), density kg/m³, young and shear Pa,
+        // Rayleigh damping alpha (1/s) and beta (s).
+        addEulerBeam(nodes, { up = [0, 1, 0], diameter, widthY, widthZ, density, young, shear, alpha = 0, beta = 0 }) {
+            const round = diameter !== undefined;
+            check(round ? widthY === undefined && widthZ === undefined : widthZ > 0);
+            return id(wasm.fea_step_euler_beam(...ids(nodes, 2), ...triple(up), round ? diameter : widthY, round ? 0 : widthZ,
+                density, young, shear, alpha, beta));
         },
         addShellAncf(nodes, { lengthX, lengthY, alpha = 0, layers }) {
             write(ancfLayers(layers));
@@ -22716,6 +23015,17 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             const np = [3, 6, 9, 7, 12][kinds[kind]];
             return { time: d[0], x: d.slice(1, 1 + np), v: d.slice(1 + np) };
         },
+        // NodeIntStateScatter and NodeIntStateScatterAcceleration: coordinates, velocities and accelerations of a node.
+        setNodeState(node, { x, v, a }) {
+            check(Number.isInteger(node) && node >= 0 && [x, v, a].every(values => values?.length > 0));
+            write([...x, ...v, ...a]);
+            check(wasm.fea_step_set_state(node));
+        },
+        // The accelerations of a node in the last step, in velocity coordinates.
+        nodeAcceleration(node) {
+            check(Number.isInteger(node) && node >= 0);
+            return read(wasm.fea_step_acceleration(node));
+        },
         // GetReactionOnNode of a link: the force in the link frame of a frame link, the torque of a slope link.
         reaction(link) {
             check(Number.isInteger(link));
@@ -22725,6 +23035,119 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         residual() {
             return read(wasm.fea_step_residual());
         },
+        // The state functions of ChMesh on the free nodes in order: position coordinates (a quaternion, scalar first, for an
+        // xyzrot node) and velocity coordinates (the angular velocity in the axes of the node).
+        // GetNumCoordsPosLevel, GetNumCoordsVelLevel, GetNumNodes, GetNumElements, GetNumContactSurfaces,
+        // GetNumCallsInternalForces and GetNumCallsJacobianLoad.
+        counts() {
+            const [positions, velocities, nodes, elements, contactSurfaces, forceCalls, matrixCalls] = read(wasm.fea_step_vector(0, 0));
+            return { positions, velocities, nodes, elements, contactSurfaces, forceCalls, matrixCalls };
+        },
+        resetCallCounts() { check(wasm.fea_step_clear(3)); },
+        // IntStateGather and IntStateScatter.
+        state() {
+            const { positions, velocities } = this.counts();
+            const d = positions ? read(wasm.fea_step_vector(1, 0)) : [];
+            check(d.length === positions + velocities);
+            return { x: d.slice(0, positions), v: d.slice(positions) };
+        },
+        setState({ x, v }) {
+            const { positions, velocities } = this.counts();
+            check(x?.length === positions && v?.length === velocities);
+            write([...x, ...v]);
+            check(wasm.fea_step_scatter(0));
+        },
+        accelerations: () => read(wasm.fea_step_vector(2, 0)),
+        setAccelerations(a) {
+            write(Array.from(a));
+            check(wasm.fea_step_scatter(1));
+        },
+        // SupportsCheckpoint, and the entries of the block of SaveInternalState: with state() and accelerations() they restart
+        // a mesh with the same nodes and elements. loadInternalState comes after setState and setAccelerations; it refuses the
+        // block of another mesh and then changes nothing.
+        supportsCheckpoint: () => read(wasm.fea_step_vector(0, 0))[7] === 1,
+        internalState: () => read(wasm.fea_step_vector(9, 0)),
+        loadInternalState(entries) {
+            write(Array.from(entries));
+            check(wasm.fea_step_scatter(2));
+        },
+        // IntStateIncrement and IntStateGetIncrement: the positions x moved by d, and the increment from x to `to`.
+        incrementState(x, d) {
+            check(x?.length === this.counts().positions);
+            write([...x, ...d]);
+            return read(wasm.fea_step_vector(7, 0));
+        },
+        stateIncrement(to, x) {
+            check(to?.length === this.counts().positions);
+            write([...to, ...x]);
+            return read(wasm.fea_step_vector(8, 0));
+        },
+        // The gravity (m/s²) of the mesh; zero is SetAutomaticGravity(false).
+        setGravity(gravity) { check(wasm.fea_step_set_gravity(...triple(gravity))); },
+        // AddMeshSurface: a ChMeshSurface of `faces` ({ kind: "tetrahedron" | "hexahedron" | "shell", element, face }) and
+        // of the faces that AddFacesFromNodeSet finds for `nodes`. Returns its index.
+        addMeshSurface({ faces = [], nodes = null }) {
+            const values = faces.flatMap(({ kind, element, face = 0 }) => [FEA_MESH_FACE_KINDS.indexOf(kind), element, face]);
+            write([faces.length, ...values, ...(nodes ?? [])]);
+            return id(wasm.fea_step_add_mesh_surface(nodes !== null));
+        },
+        // GetMeshSurface, GetNumMeshSurfaces and GetMeshSurfaces.
+        meshSurface(surface) {
+            const d = Array.from(read(wasm.fea_step_surface(0, surface)));
+            check(d.length > 0);
+            return Array.from({ length: (d.length - 1) / 3 }, (_, k) => {
+                const [kind, element, face] = d.slice(1 + 3 * k);
+                return kind === 2 ? { kind: "shell", element } : { kind: FEA_MESH_FACE_KINDS[kind], element, face };
+            });
+        },
+        meshSurfaceCount: () => wasm.fea_step_mesh_surface_count(),
+        meshSurfaces() { return Array.from({ length: this.meshSurfaceCount() }, (_, k) => this.meshSurface(k)); },
+        clearMeshSurfaces() { check(wasm.fea_step_clear(4)); },
+        // GetContactSurface and GetContactSurfaces: { nodes, radius, material } of a node cloud.
+        contactSurface(surface) {
+            const d = Array.from(read(wasm.fea_step_surface(1, surface)));
+            check(d.length > 0);
+            const [, radius, friction, restitution, young, poisson, ...nodes] = d;
+            return { nodes, radius, material: { friction, restitution, young, poisson } };
+        },
+        contactSurfaces() { return Array.from({ length: this.counts().contactSurfaces }, (_, k) => this.contactSurface(k)); },
+        // AddAccumulators: one more force accumulator in each node. The indices are for emptyAccumulators; -1 stands for
+        // NO_ACCUMULATOR. addAccumulator adds one to a single node.
+        addAccumulators() {
+            const indices = Array.from(read(wasm.fea_step_add_accumulators()));
+            check(indices.length > 0);
+            return indices;
+        },
+        addAccumulator: node => id(wasm.fea_step_add_accumulator(node)),
+        emptyAccumulators(indices) {
+            write(indices);
+            check(wasm.fea_step_empty_accumulators());
+        },
+        // A world force (N) at the node and, for an xyzrot node, a torque in its axes (N m).
+        accumulate(node, index, force, torque = [0, 0, 0]) {
+            write([...triple(force), ...triple(torque)]);
+            check(wasm.fea_step_accumulate(node, index));
+        },
+        // IntLoadResidual_F_applied, IntLoadResidual_Mv (c M w) and IntLoadLumpedMass_Md, whose `error` is the sum of the
+        // entries that lumping drops.
+        appliedForces: (c = 1) => read(wasm.fea_step_vector(3, c)),
+        massProduct(w, c = 1) {
+            write(Array.from(w));
+            return read(wasm.fea_step_vector(4, c));
+        },
+        lumpedMass(c = 1) {
+            const mass = read(wasm.fea_step_vector(5, c));
+            check(mass.length > 0);
+            return { mass: mass.slice(0, -1), error: mass.at(-1) };
+        },
+        // ComputeMassProperties: kg, m and kg m² about the origin in the world axes.
+        massProperties() {
+            const [mass, ...d] = read(wasm.fea_step_vector(6, 0));
+            return { mass, center: d.slice(0, 3), inertia: [d.slice(3, 6), d.slice(6, 9), d.slice(9, 12)] };
+        },
+        clearElements() { check(wasm.fea_step_clear(0)); },
+        clearNodes() { check(wasm.fea_step_clear(1)); },
+        clearContactSurfaces() { check(wasm.fea_step_clear(2)); },
         memoryBytes() {
             return wasm.memory.buffer.byteLength;
         },
@@ -25215,6 +25638,8 @@ function denseShape(m) {
     check(denseArray(data).length === rows * columns);
     return [rows, columns];
 }
+// The items of a system, in the order of crate::physics::Item.
+const ITEM_KINDS = ["body", "shaft", "joint", "spring", "torsion", "mesh", "external", "meshLink"];
 function matrixText(wasm, count) {
     check(count >= 0);
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, count));
@@ -25976,6 +26401,10 @@ function descriptorApi(wasm, options, rigid) {
             constraintsBiLoadC(factor = 1, clamp = null) {
                 check(Number.isFinite(factor) && (clamp === null || Number.isFinite(clamp)));
                 check(wasm.descriptor_rigid_constraints(1, factor, clamp ?? 0, clamp !== null));
+                revision++;
+            },
+            constraintsBiLoadCt(factor = 1) {
+                check(Number.isFinite(factor) && wasm.descriptor_rigid_constraints(3, factor, 0, false));
                 revision++;
             },
             constraintsFetchReactions(factor = 1) {
@@ -31545,6 +31974,8 @@ async function systemArchive(source, text, checkpoint) {
                 world: frameResult(wasm, wasm.chrono_archive_marker_frame(index, false)),
             };
         },
+        // The registered class of each body, as "ChBody" or "ChBodyEasySphere", in body order.
+        bodyClasses: () => bodyIds.map((_, i) => json(() => wasm.chrono_archive_body_class(i))),
         // ChBodyAuxRef keeps reference motion separate from the COM state.
         // Its acceleration cache precedes the final COM acceleration scatter.
         referenceFrame(index) {

@@ -5,7 +5,7 @@
 //! an absolute floor of 1e-15.
 use chrono_rs::composite::{
     from_components, inertia_from_cluster, inertia_shift_matrix, rotate_inertia, symmetric_tensor,
-    translate_inertia, Component, Tensor,
+    translate_inertia, Component, MassProperties, Tensor,
 };
 use chrono_rs::math::{Frame, Quat, Vec3};
 
@@ -78,6 +78,12 @@ fn inertia_utilities_match_cpp() {
             }
             4 => {
                 let t = symmetric_tensor(vec3(&row[5..8]), vec3(&row[8..11]));
+                let p = MassProperties {
+                    mass: row[1],
+                    com: vec3(&row[2..5]),
+                    inertia: t,
+                };
+                compare(&label, &[p.mass, p.com.x, p.com.y, p.com.z], &row[11..15]);
                 compare(&label, &flat(&t), &row[15..24]);
             }
             5 => {

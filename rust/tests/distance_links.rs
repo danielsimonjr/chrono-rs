@@ -100,7 +100,8 @@ fn distance_link_lifecycle() {
                 peak = peak.max(error);
             }
             let constraint = &sys.load_constraint_jacobians().unwrap()[id];
-            assert_eq!((constraint.mode, constraint.gap), (link.mode, link.gap));
+            let (mode, _) = constraint.distance.unwrap();
+            assert_eq!((mode, constraint.gap), (link.mode, link.gap));
         }
     }
     assert!(rows.next().is_none());

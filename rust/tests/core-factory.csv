@@ -1,6 +1,14 @@
 ChAssembly,0,1,1,0,0,1,0,1,1,1,1
 ChBody,0,1,1,0,0,1,0,1,1,1,1
 ChBodyAuxRef,0,1,1,0,0,1,0,1,1,1,1
+ChBodyEasyBox,0,1,0,0,1,1,1,1,1,1,1
+ChBodyEasyClusterOfSpheres,0,1,0,0,1,1,1,1,1,1,1
+ChBodyEasyConvexHull,0,1,0,0,1,1,1,1,1,1,1
+ChBodyEasyConvexHullAuxRef,0,1,0,0,1,1,1,1,1,1,1
+ChBodyEasyCylinder,0,1,0,0,1,1,1,1,1,1,1
+ChBodyEasyEllipsoid,0,1,0,0,1,1,1,1,1,1,1
+ChBodyEasyMesh,0,1,0,0,1,1,1,1,1,1,1
+ChBodyEasySphere,0,1,0,0,1,1,1,1,1,1,1
 ChConstraintTwoBodies,0,1,1,0,0,1,0,1,0,0,0
 ChForce,0,1,1,0,0,1,0,1,1,1,1
 ChFunctionConst,0,1,1,0,0,1,0,1,0,0,0
@@ -41,4 +49,5 @@ ChSystemDescriptor,0,1,1,0,0,1,0,1,0,0,0
 ChSystemNSC,0,1,1,0,0,1,0,1,0,0,0
 ChSystemSMC,0,1,1,0,0,1,0,1,0,0,0
 ChTimestepperHHT,0,1,1,0,0,1,0,1,0,0,0
+ChTriangleMeshConnected,0,1,1,0,0,1,0,1,0,0,0
 ChVariablesBodyOwnMass,0,1,1,0,0,1,0,1,0,0,0

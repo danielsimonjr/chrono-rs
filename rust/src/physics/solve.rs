@@ -15,11 +15,20 @@ impl System {
     pub(super) fn check_rigid_solve(&self, projected: bool) -> Result<(), Error> {
         if !self.joints.iter().all(|joint| {
             matches!(joint, Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. } if projected || *mode == Mode::Rod)
-        }) || self.stiff_custom_loads()
+        }) {
+            return Err(Error::ConstraintFailure);
+        }
+        self.check_rigid_items()
+    }
+
+    /// Refuse what is neither a rigid body nor a joint and adds unknowns, stiffness or contacts.
+    pub(super) fn check_rigid_items(&self) -> Result<(), Error> {
+        if self.stiff_custom_loads()
             || !self.hydraulics.is_empty()
             || !self.wheels.is_empty()
             || self.scm.is_some()
             || !self.contact_reports.is_empty()
+            || self.has_mesh_or_shaft()
             || self
                 .bodies
                 .iter()
@@ -36,6 +45,11 @@ impl System {
             return Err(Error::ConstraintFailure);
         }
         Ok(())
+    }
+
+    /// Whether the system holds a mesh or a shaft: the steps and solves of the rigid bodies alone would leave it behind.
+    pub(super) fn has_mesh_or_shaft(&self) -> bool {
+        self.mesh_count() != 0 || self.live_shaft_counts() != (0, 0)
     }
 
     /// Mass-only correction with zero constraint RHS.

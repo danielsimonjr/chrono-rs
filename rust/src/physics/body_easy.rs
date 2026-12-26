@@ -1,8 +1,56 @@
 //! `ChBodyEasyClusterOfSpheres` (ChBodyEasy.h): the mass properties of a cluster of spheres of one density and the
 //! sphere centers relative to the barycenter, which becomes the body origin. Overlapping spheres count twice, as in
 //! the C++. Lengths in m, density in kg/m³, mass in kg, inertia in kg m².
-use super::{Body, Error};
-use crate::math::{Frame, Vec3};
+//! [Body::easy_mesh] is `ChBodyEasyMesh`.
+use super::{Body, CollisionMesh, Error};
+use crate::{
+    math::{Frame, Vec3},
+    robot::part::mesh_body,
+    surface::TriangleMesh,
+};
+
+impl Body {
+    /// The default `sphere_swept` of `ChBodyEasyMesh`, in m.
+    pub const EASY_MESH_SWEEP: f64 = 0.001;
+
+    /// `ChBodyEasyMesh`: a body whose reference frame is the frame of the mesh, placed at `reference` in the world.
+    /// With a `density` (kg/m³) the mass, the center of mass and the principal inertia are those of the solid inside the
+    /// mesh (`compute_mass`); an open mesh gives the signed integrals of its faces, as in the C++. Without one the body
+    /// keeps the mass 1 kg and the inertia 1 kg m² of a new body, with its center of mass at the reference frame. With a
+    /// `sweep` radius (m, [Body::EASY_MESH_SWEEP] in the C++) the mesh is the collision shape of the body
+    /// (`create_collision`). For the constructors with a file name, read the mesh with
+    /// [crate::surface::ConnectedAsset::from_obj]. An error for a density or a mass that is not positive, a negative
+    /// radius or a value that is not finite.
+    pub fn easy_mesh(
+        mesh: &TriangleMesh,
+        density: Option<f64>,
+        sweep: Option<f64>,
+        reference: Frame,
+    ) -> Result<Self, Error> {
+        let mut body = match density {
+            Some(density) => {
+                if !(density.is_finite() && density > 0.) {
+                    return Err(Error::InvalidBody);
+                }
+                let solid = mesh.mass_properties_unchecked(true, 1.);
+                solid
+                    .and_then(|s| mesh_body(&s, density, reference))
+                    .ok_or(Error::InvalidBody)?
+            }
+            None => {
+                let mut body = Self::new(1., reference.position)?;
+                body.set_reference_to_world(reference)?;
+                body
+            }
+        };
+        if let Some(sweep) = sweep {
+            body.mesh = Some(CollisionMesh::new(mesh.clone()).ok_or(Error::InvalidBody)?);
+            body.mesh_sweep_radius = sweep;
+        }
+        body.validate()?;
+        Ok(body)
+    }
+}
 
 /// Most spheres of one cluster.
 pub const MAX_CLUSTER_SPHERES: usize = 65_536;

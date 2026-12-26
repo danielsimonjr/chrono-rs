@@ -65,6 +65,7 @@ pub extern "C" fn descriptor_rigid_constraints(
                 0 => world.constraints_bi_reset(d),
                 1 => world.constraints_bi_load_c(d, factor, enabled.then_some(clamp)),
                 2 => world.constraints_fetch_reactions(d, factor),
+                3 => world.constraints_bi_load_ct(d, factor),
                 _ => return false,
             }
             .is_ok()

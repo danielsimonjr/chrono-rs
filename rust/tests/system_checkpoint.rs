@@ -772,6 +772,10 @@ fn content_without_a_place_in_the_file_is_refused() {
     };
     refuse("Sleeping body", &|s| s.set_sleeping_allowed(true));
     refuse("Feeder", &|s| assert!(s.add_feeder(1).is_some()));
+    refuse("Finite element mesh", &|s| {
+        let mesh = chrono_rs::ancf_core::Mesh::new_mixed([0.; 3]).unwrap();
+        assert!(s.add_mesh(mesh).is_some());
+    });
     refuse("Compiled quirk", &|s| {
         s.set_compiled_quirks(CompiledQuirks {
             cached_weight: true,
@@ -843,4 +847,22 @@ fn a_restored_system_has_no_loads_of_the_last_step() {
     assert_eq!(kept(&sys), [1, 1]);
     sys.load_checkpoint(&text).unwrap();
     assert_eq!(kept(&sys), [0, 0]);
+}
+
+#[test]
+fn a_loaded_file_drops_the_multipliers_of_the_earlier_step() {
+    let mut saved = springs();
+    saved.step(1e-3).unwrap();
+    let text = saved.save_checkpoint().unwrap();
+    let mut fresh = springs();
+    fresh.load_checkpoint(&text).unwrap();
+    let mut stepped = springs();
+    for _ in 0..60 {
+        stepped.step(1e-3).unwrap();
+    }
+    stepped.load_checkpoint(&text).unwrap();
+    assert_eq!(
+        stepped.state_gather_reactions().unwrap(),
+        fresh.state_gather_reactions().unwrap()
+    );
 }

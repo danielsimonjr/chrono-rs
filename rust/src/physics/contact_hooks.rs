@@ -161,7 +161,8 @@ impl System {
     }
 
     /// The contacts that the callback of [Self::register_add_contact_callback] will see in the next step, with their
-    /// composite materials before it: those of [Self::contacts], and the custom ones without their own materials.
+    /// composite materials before it: those of [Self::contacts], the custom ones without their own materials and those of
+    /// the custom collision callbacks.
     /// Bodies that the step puts to sleep can remove some. Empty for the linear penalty law.
     pub fn contact_candidates(&mut self) -> Result<Vec<(Hit, Composite)>, Error> {
         self.contacts()?;
@@ -172,9 +173,11 @@ impl System {
         let custom = self.custom_hits.iter().enumerate();
         let custom = custom.filter(|(i, _)| own.get(*i).copied().flatten().is_none());
         let smc = self.smc.is_some();
+        let called = self.callback_contacts();
         self.hits
             .iter()
             .chain(custom.map(|(_, hit)| hit))
+            .chain(&called)
             .filter(|hit| !smc || hit.contact.depth < 0.)
             .map(|hit| Some((*hit, self.body_composite(hit)?)))
             .collect::<Option<_>>()

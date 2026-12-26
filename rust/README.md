@@ -1110,6 +1110,25 @@ The frame setters of ChBodyAuxRef and the assignments of ChBodyFrame are `Body::
 
 `System::remove_body` (`removeBody`) is ChSystem::RemoveBody, and `remove_joint`, `remove_spring` and `remove_torsion` (`removeJoint`, `removeSpring`, `removeTorsion`) are RemoveLink for the three lists of links. A ChSystem erases the item, which moves the later items of its list; here the index of a removed item stays reserved, so every other index and handle remains valid. `System::body` returns None for a removed body, JavaScript refuses its handle, and collision detection, ray casts, sensors and mass properties leave it out. A body that a link, a load, a bushing, a hydraulic actuator, a wheel or SCM terrain of the system uses cannot be removed: remove the links first. ChSystem has no such check. After `remove_joint` the explicit timesteppers refuse the system, because they take distance joints only. `body_counts` and `link_count` (`itemCounts`) are the counts of ChSystem, and `System::clear` is ChSystem::Clear. Checkpoints keep the removals. A body added during a run takes part in contacts at once, without the ChCollisionSystem::BindItem that C++ needs. The [reference](tests/core-remove.csv) agrees to 4.6e-13. `remove_all_links` and `remove_all_bodies` (`removeAllLinks`, `removeAllBodies`) are ChSystem::RemoveAllLinks and RemoveAllBodies: every link not yet removed, and every body, which is refused without a change while a link or another item still uses one of them; [core_remove_all.rs](tests/core_remove_all.rs) and [core_remove_all.mjs](tests/core_remove_all.mjs) replay [core-remove-all](tests/core-remove-all.csv) with a tolerance of 1e-12 (largest error 2.2e-14). `System::body_list` (`bodyList`) is ChAssembly::GetBodies: the bodies that were not removed in the order in which they were added, so the position of a body in it is its position in the C++ list after the same removals, while its index stays. ChSystem::AddBody gives a body added after a removal the list size as ChBody::GetIndex (ChSystem.cpp:179), which can be the index of a body still in the list; here the index of a new body is never used before. [core_remove_index.rs](tests/core_remove_index.rs) and [core_remove_index.mjs](tests/core_remove_index.mjs) replay [core-remove-index](tests/core-remove-index.csv) exactly, with removals at the start, the middle and the end.
 
+### Finite element meshes of a system
+
+`System::add_mesh` (`addMesh`) is ChSystem::AddMesh: a `fea::step::Mesh` steps with the bodies, joints and shafts of the system in one sparse linear system, as the descriptor of ChSystem holds them for a direct solver. `add_mesh_link` with `node_frame_link`, `node_slope_frame_link` and `mate_fix_link` (`addMeshLink` with `"frame"`, `"slope"` and `"mate"`) holds a node to a body as ChLinkNodeFrame, ChLinkNodeSlopeFrame and ChLinkMateFix. Limits and contacts stay with the selected solver, which sees them through their response in that system. `mesh_ids`, `mesh_count`, `search_mesh`, `remove_mesh` and `remove_all_meshes` follow ChAssembly; an index stays reserved after a removal until `remove_all_meshes`, and a mesh that a link uses cannot be removed. These links are links of the system: `links`, `link_count`, `search_link` and `remove_all_links` include them, and `remove_mesh_link` (`removeItem({ kind: "meshLink", index })`) removes one. The meshes of a system share the limits of 65536 force accumulators and 200000 surface faces. The gravity of the system acts on a mesh unless `set_mesh_automatic_gravity` (`setMeshAutomaticGravity`) turns it off.
+
+```js
+const rope = world.addMesh(m => {
+    m.addNode("xyzD", { x: [0, 0, 0, 1, 0, 0], v: [0, 0, 0, 0, 0, 0] }, true);
+    m.addNode("xyzD", { x: [0.5, 0, 0, 1, 0, 0], v: [0, 0, 0, 0, 0, 0] });
+    m.addCable([0, 1], { diameter: 0.02, density: 1000, young: 1e8 });  // addEulerBeam for xyzrot nodes
+});
+const link = world.addMeshLink("frame", rope, 1, body);
+world.step(1e-3);
+const force = world.meshLinkReaction(link), { x, v } = world.mesh(rope).node(1, "xyzD");
+```
+
+- [system_mesh.rs](tests/system_mesh.rs) and [system_mesh.mjs](tests/system_mesh.mjs) step the tables `fea-mixed-step` and `fea-mixed-mate` with their rigid body in the system: 1.1e-10 on the states and 5.4e-10 on the reactions.
+- [system_mesh_beam.rs](tests/system_mesh_beam.rs) and system_mesh.mjs restart 20 steps from compiled states ([system-mesh-beam](tests/system-mesh-beam.csv)): three Euler beams on a moving body agree to 3.4e-16 m and 2.7e-13 m/s. Three ANCF cables on a moving body, and a body that hangs on them, agree to 1.1e-10 m and 1.1e-7 m/s: ChElementCableANCF takes its stiffness by finite differences, and a shift of the nodes by 1e-15 m changes the compiled velocities by up to 3e-7 m/s.
+- A system with a mesh refuses the timesteppers other than the default, the steps and state solves of rigid bodies alone (`step_explicit`, `step_projected`, `step_implicit_hydraulics`, `state_solve`, the descriptor), and gives no checkpoint. A step whose matrix or factors exceed the storage limit fails with `StepFailure::StorageLimit` and leaves the system unchanged.
+
 ### Shafts of a system
 
 `System::add_shaft` (`addShaft`) is ChSystem::AddShaft: the shafts of a system step with its bodies in one solve, the coupled solve of `coupled::Couplings`, which joins the rows of the shafts, of the shaft links (`add_shaft_link`, `addShaftGear`: a ChShaftsCouple that ChSystem::Add takes) and of the shaft-to-body constraints (`add_shaft_coupling`, `addShaftBodyRotation`, `addShaftBodyTranslation`) to the rigid rows. `remove_shaft` keeps the index reserved and refuses a shaft that a shaft item uses, which the C++ would leave with a dangling shaft; `remove_all_shafts` removes the shafts with their items. `search_shaft`, `shaft_ids` (GetShafts) and `shaft_counts` follow ChAssembly; shafts do not sleep. `System::checkpoint` holds the train with its links, reactions, names and removed indices and restarts bit for bit. A system with shafts refuses the timestepper types other than the default, `step_filtered` and the coupled step of another train. The Wasm system train is apart from the standalone shaft train of `createSystem` that the vehicle code steps. [core_system_shafts.rs](tests/core_system_shafts.rs) and [core_system_shafts.mjs](tests/core_system_shafts.mjs) replay 48 steps of a compiled ChSystemNSC (SPARSE_QR against Chrono PSOR run to convergence) within 1e-12 (largest 2.1e-14), through RemoveShaft and RemoveAllShafts.
@@ -1117,6 +1136,10 @@ The frame setters of ChBodyAuxRef and the assignments of ChBodyFrame are `Body::
 `System::add_marker` (`addMarker`) and `System::add_force` (`addForce`) are ChBody::AddMarker and AddForce: a ChMarker that four motion laws (`loads::Modulation`: constant, ramp, sine, sine step) move relative to its body, and a ChForce or torque of a magnitude times a modulation along a direction plus three component laws, at a point that three laws move. `MarkerMotion` and `ForceSetup` are the one implementation that the archive replay of rust/src/chrono_archive uses too. Every step of the default timestepper, also `step_filtered` and the coupled steps, applies the forces and then updates the markers to the new body motion; a law that is not finite at the end of the step fails it with the system unchanged. `impose_marker_transform` (`imposeMarkerTransform`) sets the rest frame that keeps the marker at the pose, and `marker_updated_external_time` (`markerUpdatedExternalTime`) gives a marker moved from outside finite-difference rates. A system holds at most 16,384 markers and 16,384 forces, and their names of more than 128 bytes take at most 4 MiB together, so that a step stays under 96 MiB in Wasm. `CompiledQuirks::marker_updates` (`setCompiledQuirks({ markerUpdates: true })`) gives the compiled markers: the body acceleration of the previous step (ChTimestepperImplicit.cpp:594), the rest rotation turned back on the right (ChMarker.cpp:127) with the axis as given (ChMarker.cpp:126), and the part of q̇ along q of the finite difference (ChMarker.cpp:241). Forces act in each step at its start; with `CompiledQuirks::cached_weight` (`setCompiledQuirks({ cachedWeight })`) a step applies the sums of the last update, as the compiled ChBody does, so a ChForce setter between two steps acts one step late. A system with forces refuses the timestepper types other than the default and shafts. Removed markers and forces keep their index reserved; removing a body removes its markers and forces. [core_marker_force.rs](tests/core_marker_force.rs) and [core_marker_force.mjs](tests/core_marker_force.mjs) replay 40 steps of a compiled ChSystemNSC within 1e-12 times the larger of 1 and the reference magnitude (largest 2.5e-14).
 
 `ClusterOfSpheres` (`clusterOfSpheres`) is ChBodyEasyClusterOfSpheres: the mass, the inertia about the barycenter and the sphere centers relative to it, accumulated in the order of the C++ (overlaps count twice); `ClusterOfSpheres::body` makes a body with that mass and tensor, which carries one shape, so the spheres are not its collision shapes. `System::model_center` (`modelCenter`) is ChPhysicsItem::GetCenter, the middle of the world bounds. [core_cluster_spheres.rs](tests/core_cluster_spheres.rs) and [core_cluster_spheres.mjs](tests/core_cluster_spheres.mjs) match five compiled clusters bit for bit.
+
+`Body::easy_mesh` (`world.addEasyMesh`) is ChBodyEasyMesh: a body whose reference frame is the frame of a triangle mesh, with the mass, the center of mass and the principal inertia of the solid inside it at a density, or 1 kg and 1 kg m² without one, and with the mesh as its collision shape at a sweep radius (0.001 m in the C++). An open mesh gives the signed integrals of its faces, as in the C++. For the constructors with a file name, read the file with `ConnectedAsset::from_obj` (`parseObj`). [body_easy_mesh.rs](tests/body_easy_mesh.rs) and [body_easy_mesh.mjs](tests/body_easy_mesh.mjs) replay seven compiled bodies.
+
+`SystemArchive` (`loadSystemArchive`) reads and writes bodies of the eight ChBodyEasy classes; `body_classes` (`bodyClasses`) names the class of each. Such a record holds the members of ChBody or ChBodyAuxRef, so the body needs no constructor arguments, and a hull also keeps its mesh. The compiled reader fails on every archive with a hull (it writes `m_mesh` and reads `mesh`); this one reads it. A moving body with an offset reference frame may also start an archive: at time 0 its reference frame has the centripetal acceleration of the C++. [body_easy_archive.rs](tests/body_easy_archive.rs) and [body_easy_archive.mjs](tests/body_easy_archive.mjs) replay three compiled systems from the start and from step 8.
 
 `modal_eigen::ModalAnalysis` (`createModalEigen(...).analysis`) is ChModalAnalysis with ChModalAnalysisUndamped and ChModalAnalysisDamped: the frequency spans in Hz (GetNumRequestedModes, GetFrequencySpans), the position clipping that the C++ starts with, `load_matrices` (LoadMatrices: K and R zero for rigid bodies with the structure of M, M and Cq of the rigid solve, `systemMatrix` in JavaScript) and the solve of the spans with the Krylov-Schur eigensolvers. [modal_analysis.rs](tests/modal_analysis.rs) replays the 17 undamped C++ request sets through it and checks the damped solve against the quadratic eigensolver that [modal_damped.rs](tests/modal_damped.rs) replays; [modal_analysis.mjs](tests/modal_analysis.mjs) covers the same through Wasm.
 
@@ -9261,6 +9284,21 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   `fea-mixed-mate` holds the Reissner edge to the body by two `ChLinkMateFix` instead: 1.7e-10 on the states and
   3.6e-10 on the reactions. A finite-difference
   test checks every link row with offset frames, which `Initialize(node, body)` never builds.
+- The state functions of ChMesh work on the free nodes as one vector: `state`, `set_state` (`setState`), `accelerations`,
+  `increment_state` (`incrementState`), `state_increment` (`stateIncrement`), `applied_forces` (`appliedForces`),
+  `mass_product` (`massProduct`), `lumped_mass` (`lumpedMass`) and `mass_properties` (`massProperties`), with the counts
+  of `counts()`. The table `fea-mixed-state` agrees to 5.5e-11 of the largest value of a record. The compiled mesh
+  counts no mass for elements without ComputeNodalMass and keeps the lumping error of the last element only; both are
+  behind `set_compiled_quirks`. `clear_elements` and `clear_nodes` (`clearElements`, `clearNodes`) empty a mesh.
+- `save_internal_state` and `load_internal_state` (`internalState`, `loadInternalState`) are `ChMesh::SaveInternalState` and
+  `LoadInternalState`: the entries of the compiled `ChCheckpointWriter`, with the rates of the rotation nodes and the enhanced
+  strain of the ANCF 3423 shell. Together with `state` and `accelerations` they restart a mesh with the same nodes and
+  elements. A block that does not fit is refused with the mesh unchanged. The table `fea-mixed-checkpoint` holds a block, a
+  restart and ten steps after it: 6.9e-10 of the enhanced strain, which is the largest relative error, and 3.6e-11 on the
+  positions and velocities of the steps. A checkpoint of a whole `System` still refuses a mesh.
+- `add_accumulators` (`addAccumulators`) gives each node a slot that sums forces and torques (`accumulate`) until
+  `empty_accumulators` (`emptyAccumulators`). `add_mesh_surface` (`addMeshSurface`) stores a ChMeshSurface of given
+  faces or of a node set; `mesh_surface` and `contact_surface` (`meshSurface`, `contactSurface`) read them back.
 - `addBar(nodes, { area, density, young, damping })` (`Element::Bar` with `AxialBar`) adds a `ChElementBar` between two
   xyz nodes, the element of `fea::Mesh` with the same force and matrix. It has mass but no weight, as in Chrono.
   `fea-bar-step` holds a node with a body on a `ChLinkNodeFrame` by three bars, one of them to a tetrahedron, for 60
@@ -13565,6 +13603,64 @@ IDs. Keep the ID map alongside the link JSON. For imported systems with
 no constraint links or only spherical constraints, PSOR accepts initial
 linear velocity and quaternion rates tangent to the stored rotation.
 See [floating assemblies](tests/archive_free.mjs).
+
+### Items of a system
+
+An item of a system is `{kind, index}` (`physics::Item`): a body, shaft, joint, spring, torsion link, mesh, link of
+a mesh node to a body or external dynamics item. `world.add(kind, ...)` puts one in the list of its kind and `world.removeItem(item)` takes it out; the other items keep
+their indices. `world.addBatch(kind, ...)` keeps one until the next step or `world.flushBatch()`, so a callback can add items
+while a step runs. `world.links()` lists the joints, springs, torsion links and mesh links in the order in which they were added, and
+`world.otherItems()` the external items. `world.search(name)`, `searchLink` and `searchOtherItem` find the first item with a
+name, which `world.setItemName(item, name)` sets. `world.showHierarchy()` returns the text of `ChSystem::ShowHierarchy`.
+
+`world.setEndOfStepCallback(callback)` takes the place of an override of `ChSystem::CustomEndOfStep`.
+`world.registerCustomCollisionCallback(callback)` adds the contacts that the callback returns to each step.
+`world.computeCollisions()` counts the contacts at the current poses, `world.update(time)` sets the time with the markers and
+forces that follow it, and `world.isUpdated()` tells whether an item was added or removed since the last step.
+
+The [replay](tests/system_items.rs) edits one system 16 times and compares each state with the compiled one. Two things differ:
+
+- A compiled `ChLinkLock` adds a marker to each of its bodies, which the hierarchy lists. A joint here holds its own frames.
+- The brackets of a link hold its kind, where the compiled text has the compiler's name of the class.
+
+The loads, feeders and shaft links, which a `ChSystem` keeps among its other physics items, have their own lists. A checkpoint
+stores neither the batch, the callbacks nor the names of links and external items.
+
+### Copies of a system
+
+`System::empty_copy` (`await world.copy()`, for a system of `createSystem`) is `ChSystem::Clone`: a new system without items that
+has the gravity, time, sleeping, thread counts, recovery speed, contact law and custom collision callbacks of the original. The
+compiled copy constructor works in the same way: `_copy` follows a name that is not empty, and the solver and the timestepper
+have the type of the original with their default settings. The minimum bounce speed is again the documented 0.15 m/s; the
+compiled container of a new system leaves it without a value (`ChContactContainerNSC.cpp:23`). The Rust `Clone` of a `System`
+gives a full copy with all items. `System::create(ContactMethod)` (`createSystemOf(source, "nsc" | "smc")`) is `ChSystem::Create`.
+The [replay](tests/system_copy.rs) compares 24 settings of ten systems exactly, and eight steps of a body in a copy to 2.0e-15.
+
+### Constraint rows of all joints
+
+`world.loadConstraintJacobians()` (`System::load_constraint_jacobians`) returns the scalar constraints that a step solves for
+the joints, in joint order: `{joint, unilateral, gap, rate, jacobian}` with the violation `C`, its partial time derivative
+`Ct` and the entries `[column, value]` of `Cq`. A distance joint also has `mode` and `distance`. `world.numConstraints()`
+counts them. `loadConstraintC`, `loadConstraintCt`, `loadConstraintCqv`, `loadConstraintBias` and `loadResidualCqL` take one
+value for each row, and so do `stateGatherReactions`, which returns the multipliers of the last step, and
+`stateScatterReactions`. `world.descriptor()` holds the same rows.
+
+The [replay](tests/system_constraint_rows.rs) compares 22 link types and a system with four links with the compiled links. The
+rows are equal except for these:
+
+- The three point rows of a universal joint have the opposite sign.
+- The rows of prismatic, point-line, cylindrical, revolute-prismatic and screw joints use other normals of the same axis.
+- The rotation rows of cylindrical, planar, revolute-prismatic and screw joints measure the angle in radians. The compiled
+  rows hold half of its sine, so away from the assembled pose the two agree to first order only.
+- A prismatic joint without limits has its force at the mass center, unless the system has a maximum recovery speed.
+- A linear position motor is a prismatic joint and a drive, so its driven row comes last.
+
+`CompiledQuirks::gathered_multipliers` (`setCompiledQuirks({ gatheredMultipliers: true })`) returns the multipliers as the
+compiled links do: zero for the limits of a lock joint, and those before `constraintsFetchReactions` for a universal,
+revolute-spherical or revolute-translational joint.
+
+The multipliers are not part of a checkpoint. `systemMatrix("Cq")`, the `stateSolve` functions and the implicit and explicit
+steppers still accept distance joints only.
 
 ### Link forces, linear motors and mesh loads
 

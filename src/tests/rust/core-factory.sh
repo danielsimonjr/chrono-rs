@@ -20,6 +20,8 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/physics/ChAssembly.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChBodyAuxRef.h"
+#include "chrono/physics/ChBodyEasy.h"
+#include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/physics/ChForce.h"
 #include "chrono/physics/ChMarker.h"
 #include "chrono/functions/ChFunctionConst.h"
@@ -83,6 +85,14 @@ int main(int argc, char** argv) {
     probe<ChAssembly>("ChAssembly");
     probe<ChBody>("ChBody");
     probe<ChBodyAuxRef>("ChBodyAuxRef");
+    probe<ChBodyEasyBox>("ChBodyEasyBox");
+    probe<ChBodyEasyClusterOfSpheres>("ChBodyEasyClusterOfSpheres");
+    probe<ChBodyEasyConvexHull>("ChBodyEasyConvexHull");
+    probe<ChBodyEasyConvexHullAuxRef>("ChBodyEasyConvexHullAuxRef");
+    probe<ChBodyEasyCylinder>("ChBodyEasyCylinder");
+    probe<ChBodyEasyEllipsoid>("ChBodyEasyEllipsoid");
+    probe<ChBodyEasyMesh>("ChBodyEasyMesh");
+    probe<ChBodyEasySphere>("ChBodyEasySphere");
     probe<ChConstraintTwoBodies>("ChConstraintTwoBodies");
     probe<ChForce>("ChForce");
     probe<ChFunctionConst>("ChFunctionConst");
@@ -123,6 +133,7 @@ int main(int argc, char** argv) {
     probe<ChSystemNSC>("ChSystemNSC");
     probe<ChSystemSMC>("ChSystemSMC");
     probe<ChTimestepperHHT>("ChTimestepperHHT");
+    probe<ChTriangleMeshConnected>("ChTriangleMeshConnected");
     probe<ChVariablesBodyOwnMass>("ChVariablesBodyOwnMass");
     if (ChClassFactory::GetClass("ChFunction") || ChClassFactory::IsClassRegistered("chbody"))
         return 1;
@@ -158,7 +169,7 @@ int main(int argc, char** argv) {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
+    -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
 "$tmp/probe" "$out/core-factory.json" "$out/sample.csv" "${3:-$out/core-factory.json}" > "$out/cpp.csv"
 sed 's/[[:space:]]*$//' "$out/core-factory.json" > "$tmp/clean"

@@ -273,7 +273,7 @@ pub extern "C" fn rotation_speed_reaction(id: usize) -> usize {
         let Some((joint, reaction)) = world.joints.get(id).zip(world.link_reaction(id)) else {
             return 0;
         };
-        let Some((force, torque)) = joint.rotation_speed_reaction(reaction, world.bodies()) else {
+        let Some((force, torque)) = joint.rotation_speed_reaction(&reaction, world.bodies()) else {
             return 0;
         };
         DATA.with_borrow_mut(|data| {

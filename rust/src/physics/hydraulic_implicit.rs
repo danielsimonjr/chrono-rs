@@ -177,6 +177,7 @@ impl System {
         // The external items advance only in the steps of the bodies (physics/external_dynamics.rs).
         if self.hydraulics.is_empty()
             || !self.external_items().is_empty()
+            || self.has_mesh_or_shaft()
             || self.scm.is_some()
             || !self.gravity.is_finite()
             || !self.wheels.is_empty()
@@ -233,6 +234,18 @@ impl System {
         tolerance: f64,
     ) -> Result<usize, Error> {
         self.step_failure = None;
+        self.with_step_hooks(|s| s.solve_implicit_hydraulics(dt, max_iterations, tolerance))
+    }
+
+    fn solve_implicit_hydraulics(
+        &mut self,
+        dt: f64,
+        max_iterations: usize,
+        tolerance: f64,
+    ) -> Result<usize, Error> {
+        if !self.custom_contacts().is_empty() {
+            return Err(Error::InvalidEnvironment);
+        }
         let time = self.time + dt;
         if !time.is_finite()
             || time <= self.time
@@ -352,6 +365,7 @@ impl System {
         self.sweep = Default::default();
         self.contact_stats = None;
         self.reactions.clear();
+        self.multipliers.clear();
         self.distance_reactions.clear();
         self.prismatic_reactions.clear();
         self.universal_reactions.clear();

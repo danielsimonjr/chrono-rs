@@ -1190,6 +1190,14 @@ impl Element {
 }
 
 impl MeshElement for Element {
+    fn internal_state(&self) -> Vec<f64> {
+        Element::internal_state(self)
+    }
+
+    fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
+        Element::load_internal_state(self, block)
+    }
+
     fn node_count(&self) -> usize {
         4
     }
