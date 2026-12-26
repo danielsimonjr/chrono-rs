@@ -14479,6 +14479,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             setPowertrainLag(lag) {
                 check(typeof lag === "boolean" && wasm.wheeled_sync_switch(6, lag ? 1 : 0));
             },
+            // WheeledVehicle::set_steering_lag: a rack moves to the steering input of the previous synchronize, as the
+            // compiled ChRackPinion does in a system without contacts; off by default. Pitman and rotary arms keep theirs.
+            setSteeringLag(lag) {
+                check(typeof lag === "boolean" && wasm.wheeled_sync_switch(7, lag ? 1 : 0));
+            },
+            // WheeledVehicle::set_load_lag: setAerodynamicDrag and addExternalLoad act with the values of the previous
+            // synchronize, as the compiled ChChassis does in a system without contacts; off by default.
+            setLoadLag(lag) {
+                check(typeof lag === "boolean" && wasm.wheeled_sync_switch(8, lag ? 1 : 0));
+            },
             // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
             // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
             setCollide(parts, state) {
@@ -15277,8 +15287,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // tireStepSize (s, the interval of the bristle states; not positive takes the system step), tireCollision
         // ("singlePoint", "fourPoints", "envelope"), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and
         // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking and compiledQuirks
-        // (start, lock the brakes and, without a tireStepSize, step the tires by 1 ms as the compiled classes do). drive "awd6" is SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of
-        // MAN_10t. The tires are fitted; options that the port does not build yet throw. The handle has visualShapes
+        // (start, lock the brakes and, without a tireStepSize, step the tires by 1 ms as the compiled classes do, with the
+        // switches setBrakeLag, setPowertrainLag, setSteeringLag and setLoadLag on). drive "awd6" is
+        // SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of MAN_10t. The tires are fitted; options that the port
+        // does not build yet throw. The handle has visualShapes
         // beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);

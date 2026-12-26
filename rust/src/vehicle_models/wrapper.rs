@@ -542,7 +542,13 @@ impl VehicleModel {
     /// [WheeledVehicle::install_spinning] describes, and a brake that locked its
     /// hub keeps it when locking is disabled
     /// ([WheeledVehicle::enable_brake_locking_with]). The tires without a step
-    /// of their own take 1 ms at any system step. Off by default.
+    /// of their own take 1 ms at any system step. A step without NSC contacts
+    /// takes the brake command, the torques of a shaft engine and converter, the
+    /// steering input of a rack and the aerodynamic drag of the synchronization
+    /// before ([WheeledVehicle::set_brake_lag],
+    /// [WheeledVehicle::set_powertrain_lag],
+    /// [WheeledVehicle::set_steering_lag], [WheeledVehicle::set_load_lag]).
+    /// Off by default.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -693,6 +699,12 @@ impl VehicleModel {
             car.set_aerodynamic_drag(&mut w, cd, area, rho)
                 .ok_or(ModelError::Invalid)?;
         }
+        let lag = self.compiled_quirks;
+        car.set_brake_lag(&mut w, lag).ok_or(ModelError::Invalid)?;
+        car.set_powertrain_lag(lag);
+        car.set_steering_lag(&mut w, lag)
+            .ok_or(ModelError::Invalid)?;
+        car.set_load_lag(lag);
         if o.chassis_fixed {
             w.body_mut(car.car.chassis.body)
                 .ok_or(ModelError::Invalid)?

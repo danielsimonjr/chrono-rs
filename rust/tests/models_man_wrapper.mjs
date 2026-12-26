@@ -51,8 +51,6 @@ async function scene(name, options) {
     if (options.contactMethod === "smc") system.world.setSmc();
     const car = system.addVehicleModel(name, { position: [1, 2, 0.65],
         rotation: [Math.cos(0.15), 0, 0, Math.sin(0.15)], compiledQuirks: true, ...options });
-    // Without contacts the compiled brakes apply the command of the last step.
-    car.setBrakeLag(true);
     return { system, car };
 }
 

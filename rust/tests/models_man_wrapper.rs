@@ -121,8 +121,8 @@ fn scene(variant: usize) -> ModelVehicle {
         ..Default::default()
     }));
     *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
-    // Without contacts the compiled brakes apply the command of the last step.
-    m.vehicle.set_brake_lag(&mut m.world, true).unwrap();
+    // The compiled quirks apply the inputs of the last step: the brake lag shows in the braking windows.
+    assert!(m.vehicle.load_lag() && m.vehicle.powertrain_lag());
     m
 }
 
@@ -528,6 +528,7 @@ fn the_documented_start_moves_every_body() {
     let mut options = model(7);
     options.set_compiled_quirks(false);
     let m = options.initialize().unwrap();
+    assert!(!m.vehicle.load_lag() && !m.vehicle.powertrain_lag());
     let forward = Quat::from_axis_angle(Vec3::Z, 0.3).rotate(Vec3::X) * 4.;
     for body in m.world.bodies() {
         assert!((body.velocity - forward).norm() < 1e-12);
@@ -566,7 +567,6 @@ fn the_last_window_needs_the_locking_and_the_drag() {
     calm.world
         .set_bb_contact_settings(base.world.bb_contact_settings());
     *calm.world.wheel_terrain_mut() = base.world.wheel_terrain().clone();
-    calm.vehicle.set_brake_lag(&mut calm.world, true).unwrap();
     let speed = window(&calm, &l, 7, 6)[2];
     eprintln!("without drag {speed:.1e} m/s");
     assert!(speed > 2. * MARGIN * MEASURED[7][2], "{speed}");

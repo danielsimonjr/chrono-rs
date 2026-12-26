@@ -14,7 +14,7 @@
 use super::{
     axles::Further,
     parts::{Fitted, FittedBrake},
-    Axle, ManifestFiles, ModelVehicleSpec, Vehicle, VehicleSpec,
+    Axle, ManifestFiles, ModelVehicleSpec, Steering, Vehicle, VehicleSpec,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -25,7 +25,7 @@ use crate::{
     loads::{BodyLoad, Modulation},
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
-    physics::{Body, System},
+    physics::{contact_material::ContactMethod, Body, System},
     powertrain::{
         ConfiguredPowertrain, DriveMode, PowertrainQueries, ShaftPowertrainAssembly,
         ShaftPowertrainSpec, ShaftTorques,
@@ -109,6 +109,13 @@ pub struct WheeledVehicle {
     parked: bool,
     /// `m_external_loads` of the chassis, in the order they were added.
     loads: Vec<ExternalLoad>,
+    /// [Self::set_load_lag]: a step applies the external loads of the synchronization before.
+    load_lag: bool,
+    /// The values of the external loads at the last synchronization.
+    commanded: Vec<ChassisLoad>,
+    /// The values at the last synchronization before the last step, which the next step applies with the lag. A load
+    /// that is not in the list was added after it and acts as zero. None before the first step.
+    held: Option<Vec<ChassisLoad>>,
     /// `EnableCollision` of the chassis bodies.
     chassis_collide: bool,
     /// The chassis can touch the wheels and tires.
@@ -408,6 +415,9 @@ impl WheeledVehicle {
             parking: Vec::new(),
             parked: false,
             loads: Vec::new(),
+            load_lag: false,
+            commanded: Vec::new(),
+            held: None,
             chassis_collide: true,
             vehicle_collide: true,
             powertrain_lag: false,
@@ -464,7 +474,7 @@ impl WheeledVehicle {
             None => shafts.shafts.get_mut(self.car.line.drive)?.torque = torque,
         }
         let mut scene = world.clone();
-        self.update_loads(&mut scene)?;
+        let commanded = self.update_loads(&mut scene)?;
         self.steerings()
             .all(|s| set_steering(&mut scene, s.actuator(), inputs.steering))
             .then_some(())?;
@@ -477,6 +487,7 @@ impl WheeledVehicle {
         *train = shafts;
         self.simple = simple;
         self.fitted.line = line;
+        self.commanded = commanded;
         Some(())
     }
 
@@ -659,14 +670,20 @@ impl WheeledVehicle {
 
     /// `ChChassis::Synchronize`: evaluate each external load with the present
     /// motion of the chassis and set the force and torque loads that carry
-    /// it, in world axes.
-    fn update_loads(&self, world: &mut System) -> Option<()> {
+    /// it, in world axes. Returns the values of the loads; with
+    /// [Self::set_load_lag] the loads carry those of the last step.
+    fn update_loads(&self, world: &mut System) -> Option<Vec<ChassisLoad>> {
         if self.loads.is_empty() {
-            return Some(());
+            return Some(Vec::new());
         }
         let kinematics = self.car.chassis.kinematics(world)?;
         let com = kinematics.com.frame;
-        for entry in &self.loads {
+        // ChSystem updates at the start of a step of an NSC system with contacts (ChSystem.cpp:1661-1672).
+        let fresh = world.contact_method() == Some(ContactMethod::Nsc)
+            && !world.contact_reports().is_empty();
+        let held = self.held.as_ref().filter(|_| self.load_lag && !fresh);
+        let mut commanded = Vec::with_capacity(self.loads.len());
+        for (index, entry) in self.loads.iter().enumerate() {
             let load = match entry.kind {
                 Ok([cd, area, density]) => ChassisLoad {
                     force: kinematics.drag_force(cd, area, density)?,
@@ -674,6 +691,8 @@ impl WheeledVehicle {
                 },
                 Err(load) => load,
             };
+            commanded.push(load);
+            let load = held.map_or(load, |h| h.get(index).copied().unwrap_or_default());
             let [force, torque] = entry.ids;
             let (f, t) = (world.loads.get(force)?, world.loads.get(torque)?);
             if f.body != self.car.chassis.body
@@ -686,6 +705,53 @@ impl WheeledVehicle {
             world.loads[force].vector = com.rotation.rotate(load.force);
             world.loads[force].point = Some(com.position + com.rotation.rotate(load.point));
             world.loads[torque].vector = com.rotation.rotate(load.torque);
+        }
+        Some(commanded)
+    }
+
+    /// The external loads of the chassis ([Self::set_aerodynamic_drag], [Self::add_external_load]) act one step late,
+    /// as compiled in a system without contacts: `ChChassis::Synchronize` (ChChassis.cpp:274-288) sets the force of a
+    /// ChLoadBodyForce in chassis axes, `ChLoadBase::Update` (ChLoad.cpp:35-53) evaluates it, and ChSystem updates at
+    /// the start of a step only if an NSC system has contacts (ChSystem.cpp:1661-1672), otherwise at its end. So each
+    /// step applies the values of the synchronization before, turned with the present chassis, and a load that was added
+    /// after the first step acts from the second step on. The first step after installation, [Self::restart_from] or
+    /// this switch takes the present values. Off by default: `SetAerodynamicDrag` documents no delay.
+    pub fn set_load_lag(&mut self, lag: bool) {
+        if self.load_lag != lag {
+            self.load_lag = lag;
+            self.held = None;
+        }
+    }
+
+    /// The next step takes the present values of the loads, as the first one does.
+    pub(super) fn forget_loads(&mut self) {
+        self.held = None;
+    }
+
+    /// The switch of [Self::set_load_lag].
+    pub fn load_lag(&self) -> bool {
+        self.load_lag
+    }
+
+    /// The racks of the vehicle move to the steering input of the synchronization before, as compiled in a system
+    /// without contacts: `ChRackPinion::Synchronize` sets a ChFunctionConst that ChLinkLockLinActuator reads in its next
+    /// Update, at the end of the step ([crate::drive::Drive::set_stale_residual]). A step with NSC contacts takes the
+    /// present input. Off by default, as ChSteering documents no delay. The Pitman and rotary arms have a
+    /// ChFunctionSetpoint, whose compiled residual the port always uses; the switch does not change them. None, with the
+    /// world unchanged, when an actuator no longer matches the world.
+    pub fn set_steering_lag(&self, world: &mut System, lag: bool) -> Option<()> {
+        let racks = || {
+            let racks = self.steerings().filter(|s| matches!(s, Steering::Rack(_)));
+            racks.map(|s| s.actuator())
+        };
+        let is_drive = |id| matches!(world.joints.get(id), Some(Joint::Drive(d)) if d.steering_state(world.bodies()).is_some());
+        if !racks().all(is_drive) {
+            return None;
+        }
+        for id in racks() {
+            if let Some(Joint::Drive(drive)) = world.joints.get_mut(id) {
+                drive.set_stale_residual(lag);
+            }
         }
         Some(())
     }
@@ -761,6 +827,9 @@ impl WheeledVehicle {
             _ => couplings.step(world, train, step)?,
         }
         self.last_update = self.power.as_ref().and_then(|p| p.element_torques(train));
+        if self.load_lag {
+            self.held = Some(self.commanded.clone());
+        }
         Ok(())
     }
 
@@ -1183,6 +1252,17 @@ impl WheeledVehicle {
                 .into_iter()
                 .try_for_each(|v| w.f64(v))?;
         }
+        // The load lag and the values that the next steps apply with it.
+        w.bool(self.load_lag)?;
+        w.bool(self.held.is_some())?;
+        for values in std::iter::once(&self.commanded).chain(&self.held) {
+            w.usize(values.len())?;
+            for load in values {
+                [load.force, load.point, load.torque]
+                    .into_iter()
+                    .try_for_each(|v| w.vec3(v))?;
+            }
+        }
         Some(w.finish())
     }
 
@@ -1270,7 +1350,25 @@ impl WheeledVehicle {
         } else {
             None
         };
-        if !r.done() {
+        let (load_lag, has_held) = (r.bool()?, r.bool()?);
+        let mut values = || {
+            let count = r.count(3 * 3 * 8)?;
+            (count <= loads.len()).then_some(())?;
+            let mut list = Vec::with_capacity(count);
+            for _ in 0..count {
+                let load = ChassisLoad {
+                    force: r.vec3()?,
+                    point: r.vec3()?,
+                    torque: r.vec3()?,
+                };
+                load.valid().then_some(())?;
+                list.push(load);
+            }
+            Some(list)
+        };
+        let commanded = values()?;
+        let held = if has_held { Some(values()?) } else { None };
+        if !r.done() || (has_held && !load_lag) {
             return None;
         }
         // No gear check: a gear selected on the train directly leaves the
@@ -1313,6 +1411,9 @@ impl WheeledVehicle {
         self.loads = loads;
         self.powertrain_lag = powertrain_lag;
         self.last_update = last_update;
+        self.load_lag = load_lag;
+        self.commanded = commanded;
+        self.held = held;
         Some(())
     }
 

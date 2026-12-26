@@ -778,6 +778,14 @@ impl Drive {
         }
     }
 
+    /// Forget the input of the last step of a rack ([Self::steering]) with [Self::set_stale_residual] on, so that the
+    /// next step takes the present input, as the first one does. No effect on the other drives.
+    pub(crate) fn forget_rack_input(&mut self) {
+        if let Kind::Steering { updated, .. } = &mut self.kind {
+            *updated = None;
+        }
+    }
+
     /// The relative spin read in the last Update of the compiled ChLinkLockBrake, for its next step: the slip
     /// `spin(B) - spin(A)` about the brake axis in rad/s, whose sign alone is used. ChLinkLockBrake::UpdateForces
     /// turns the sliding torque against the relative spin of the last Update (ChLinkLockBrake.cpp:66-82); in the step

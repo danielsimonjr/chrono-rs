@@ -221,6 +221,12 @@ impl WheeledVehicle {
             }
             _ => return None,
         }
+        // The inputs that a rack and the chassis loads hold belong to the motion before the restart.
+        for steering in self.steerings() {
+            if let Some(Joint::Drive(drive)) = scene.joints.get_mut(steering.actuator()) {
+                drive.forget_rack_input();
+            }
+        }
         for &(id, [angle, speed]) in &state.shafts {
             let shaft = shafts.shafts.get_mut(id)?;
             if !(angle.is_finite() && speed.is_finite()) {
@@ -254,6 +260,7 @@ impl WheeledVehicle {
         *world = scene;
         *train = shafts;
         self.last_update = torques;
+        self.forget_loads();
         Some(())
     }
 }
