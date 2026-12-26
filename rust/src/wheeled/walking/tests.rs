@@ -287,7 +287,7 @@ fn brake_reactions_stay_on_their_chassis_and_gears_react_on_the_front() {
     assert_eq!(line.gears.len(), 2);
     assert_eq!(line.differentials.len(), 3);
     for (index, &id) in line.differentials[1..].iter().enumerate() {
-        let Link::Planetary { a, b, c, .. } = train.links[id] else {
+        let Some(([a, b, c], _)) = train.links[id].planetary_parts() else {
             panic!()
         };
         assert_eq!(a, line.carriers[index]);

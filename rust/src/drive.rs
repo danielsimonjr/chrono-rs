@@ -1136,7 +1136,7 @@ impl Drive {
             if !slip.is_finite() || !impulse.is_finite() {
                 return Err(());
             }
-            Constraint::bounded(jac, 0., impulse, impulse)
+            Constraint::load(jac, impulse)
         } else if let Some(limit) = self.limit {
             let bound = limit * dt;
             if !bound.is_finite() {

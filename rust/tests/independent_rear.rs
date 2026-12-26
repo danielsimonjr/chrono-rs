@@ -4,7 +4,7 @@ use chrono_rs::{
     joints::{Joint, Mode, Rotation, Solver},
     math::{Frame, Quat, Vec3},
     physics::System,
-    shaft::{checkpoint::Train, Link},
+    shaft::checkpoint::Train,
     steering::{set_steering, steering_state},
     wheeled::{Axle, Vehicle, VehicleSpec},
 };
@@ -58,7 +58,7 @@ fn mount(spec: VehicleSpec) -> (System, Train, Couplings, Vehicle) {
         )
         .unwrap();
     assert_eq!(car.driven, [1]);
-    let Link::Planetary { b, c, .. } = train.links[car.line.differentials[0]] else {
+    let Some(([_, b, c], _)) = train.links[car.line.differentials[0]].planetary_parts() else {
         panic!("missing rear differential")
     };
     assert_eq!([b, c], car.rear.shafts());

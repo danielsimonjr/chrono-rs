@@ -165,6 +165,8 @@ impl Couplings {
                     links: &self.links,
                     reactions: &mut reactions,
                     previous: warm.then(|| (train.reactions.clone(), self.reactions.as_slice())),
+                    housings: train.transmissions.iter().map(|t| t.shafts[2]).collect(),
+                    user_links: train.links.len(),
                 };
                 train.step_with(dt, Some(driver)).map_err(|error| {
                     failure = Some(error);
@@ -187,14 +189,18 @@ pub(crate) struct Driver<'a> {
     links: &'a [Coupling],
     reactions: &'a mut Vec<f64>,
     previous: Option<(Vec<f64>, &'a [f64])>,
+    /// The housing shafts of the transmissions, whose rows follow the `user_links` of the train.
+    housings: Vec<usize>,
+    user_links: usize,
 }
 
 impl Driver<'_> {
-    pub(crate) fn projected_sweep(&self) -> bool {
+    /// The solver works on the rows of Chrono as they are: a scaled row changes its steps and its stopping test.
+    pub(crate) fn raw_rows(&self) -> bool {
         use crate::joints::Solver;
         matches!(
             self.world.joint_solver,
-            Solver::ChronoPsor | Solver::PJacobi
+            Solver::ChronoPsor | Solver::PJacobi | Solver::ChronoBb
         )
     }
 
@@ -211,7 +217,28 @@ impl Driver<'_> {
         active: &[(usize, f64)],
         dt: f64,
     ) -> Result<Vec<f64>, Error> {
-        let normalize = !self.projected_sweep();
+        let normalize = !self.raw_rows();
+        // ChAutomaticTransmissionShafts gives its ChShaftsGearbox the chassis as truss, not the transmission block that
+        // turns with the chassis. Both agree for a converged solution only.
+        let mut carried = Vec::new();
+        for (row, _) in active
+            .iter()
+            .enumerate()
+            .filter(|(_, (link, _))| *link >= self.user_links)
+        {
+            let housing = rows.get(row).and_then(|r| r.jacobian().last().copied());
+            if let Some((shaft, _)) = housing.filter(|(shaft, _)| self.housings.contains(shaft)) {
+                let body = self.links.iter().find_map(|link| match *link {
+                    Coupling::Rotation {
+                        shaft: block,
+                        body,
+                        axis,
+                    } if block == shaft => Some((row, body, axis)),
+                    _ => None,
+                });
+                carried.extend(body);
+            }
+        }
         let previous = self.previous.map(|(shaft_reactions, coupling_reactions)| {
             crate::shaft::seed_rows(rows, active, &shaft_reactions, dt);
             coupling_reactions
@@ -228,6 +255,7 @@ impl Driver<'_> {
             reactions: self.reactions,
             velocity: Vec::new(),
             scales: Vec::new(),
+            carried,
         };
         self.world
             .step_inner(dt, |_| {}, Some(&mut extra))
@@ -250,6 +278,8 @@ pub(crate) struct ShaftRows<'a> {
     normalize: bool,
     previous: Option<&'a [f64]>,
     dt: f64,
+    /// Rows whose last entry is a shaft that turns with a body about an axis: (row, body, axis).
+    carried: Vec<(usize, usize, Vec3)>,
 }
 
 impl ShaftRows<'_> {
@@ -269,7 +299,18 @@ impl ShaftRows<'_> {
         let offset = free.len();
         inv.extend_from_slice(self.inverse);
         free.extend_from_slice(self.free);
-        constraints.extend(self.rows.iter().map(|r| r.shifted(offset)));
+        for (index, rigid) in self.rows.iter().enumerate() {
+            let mut row = rigid.shifted(offset);
+            if let Some(&(_, body, axis)) = self.carried.iter().find(|c| c.0 == index) {
+                let carrier = bodies.get(body).zip(row::unit(axis));
+                let (carrier, axis) = carrier.ok_or(StepFailure::Coupling(index))?;
+                row.move_last_entry(|v| match carrier.fixed {
+                    true => Vec::new(),
+                    false => row::components(6 * body + 3, axis * v).to_vec(),
+                });
+            }
+            constraints.push(row);
+        }
         for (index, link) in self.links.iter().enumerate() {
             let (mut row, scale) = link
                 .row_scaled(bodies, self.shafts, offset, self.normalize)

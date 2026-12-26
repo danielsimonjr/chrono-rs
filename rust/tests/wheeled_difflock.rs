@@ -2,23 +2,18 @@
 //! `disconnect_driveline` (ChWheeledVehicle::LockAxleDifferential,
 //! LockCentralDifferential and DisconnectDriveline) on the JSON HMMWV of
 //! wheeled_sync.rs, against the compiled vehicle
-//! (src/tests/rust/wheeled-difflock.sh, wheeled-difflock.csv): 2 s in steps of
-//! 1 ms with throttle 0.5 and, from 0.3 s, steering 0.5. Variant 0 locks the
+//! (src/tests/rust/wheeled-difflock.sh, wheeled-difflock.csv): 0.6 s in steps
+//! of 1 ms with throttle 0.5 and, from 0.1 s, a steering ramp up to 0.5. Variant 0 locks the
 //! rear, then the central, then both axle differentials and releases them all;
 //! variant 1 disconnects the driveline, then locks both axle differentials,
 //! which are disabled and transmit nothing, and the central one, which
 //! Disconnect leaves enabled.
 //!
 //! The replay has the compiled terms of wheeled_sync.rs: the plane row of the
-//! revolute-spherical link, the brake lag and the powertrain lag. With 4096
-//! sweeps on both sides it stays within 1.2e-4 m, 3.8e-4 m/s and 8e-3 rad/s;
-//! the rest is the stop of the solver at 150 sweeps, which moves the compiled
-//! vehicle by 3 m and 37 rad/s when its sweeps change by up to 15. Tolerances,
-//! by column after variant, step and time: x, y, z (m), speed (m/s), spindle
-//! omegas FL FR RL RR (rad/s), transmission motorshaft and driveshaft speeds
-//! (rad/s): 2e-3, 4e-4, 3e-4, 0.02, 0.8, 0.6, 0.3, 0.25, 0.75, 0.5 (measured
-//! natively or in Wasm 9.6e-4, 1.6e-4, 1.3e-4, 0.012, 0.36, 0.26, 0.14, 0.11,
-//! 0.36, 0.43).
+//! revolute-spherical link, the brake lag and the powertrain lag. Both sides
+//! take 4096 sweeps: with the 150 of the ChVehicle default the solver stops
+//! unconverged, and a compiled run of 2 s whose steering link starts 1e-11 m
+//! off can end 3 m away.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -52,10 +47,16 @@ const PARTS: [&str; 8] = [
     "driveline/HMMWV_Driveline4WD",
 ];
 
-/// Tolerance of each CSV column after variant, step and time.
-const TOLERANCE: [f64; 10] = [2e-3, 4e-4, 3e-4, 0.02, 0.8, 0.6, 0.3, 0.25, 0.75, 0.5];
+/// Tolerance of each CSV column after variant, step and time: x, y, z (m), speed (m/s), spindle omegas FL FR RL RR,
+/// transmission motorshaft and driveshaft speeds (rad/s). Measured natively or in
+/// Wasm: 9.2e-10, 1.5e-9, 2.4e-10, 7.5e-9, 1.9e-7, 1.3e-7, 2.4e-8, 2.3e-8, 6.6e-10, 3.8e-8.
+/// The compiled run whose steering link starts 3e-9 m off, about the length error of the steering quaternion in
+/// HMMWV_Vehicle_4WD.json, which the port normalizes, moves by 1.1e-11 m and 2e-7 rad/s.
+const TOLERANCE: [f64; 10] = [
+    5e-9, 8e-9, 1.5e-9, 4e-8, 1e-6, 7e-7, 1.5e-7, 1e-7, 4e-9, 2e-7,
+];
 
-fn scene() -> (System, Train, Couplings, WheeledVehicle) {
+fn scene(sweeps: usize) -> (System, Train, Couplings, WheeledVehicle) {
     let texts: Vec<(String, String)> = PARTS
         .iter()
         .map(|p| (format!("hmmwv/{p}.json"), data(p)))
@@ -73,7 +74,7 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
     let mut world = System::new(-9.81 * Vec3::Z);
     world.joint_solver = Solver::ChronoBb;
     assert!(world.set_bb_contact_settings(BbContactSettings {
-        max_iterations: 150,
+        max_iterations: sweeps,
         ..Default::default()
     }));
     assert!(world.set_max_penetration_recovery_speed(Some(0.6)));
@@ -102,13 +103,13 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
     (world, train, links, car)
 }
 
-fn run(variant: usize, events: bool) -> Vec<Vec<f64>> {
-    let (mut world, mut train, mut links, mut car) = scene();
+fn run(variant: usize, events: bool, sweeps: usize) -> Vec<Vec<f64>> {
+    let (mut world, mut train, mut links, mut car) = scene(sweeps);
     let p = car.power.unwrap();
     let mut rows = Vec::new();
     let (mut t, mut phase) = (0., 0);
-    for i in 0..=2000 {
-        if i % 20 == 0 {
+    for i in 0..=600 {
+        if i % 6 == 0 {
             let x = car.ref_frame(&world).unwrap().frame.position;
             let mut r = vec![
                 variant as f64,
@@ -125,10 +126,10 @@ fn run(variant: usize, events: bool) -> Vec<Vec<f64>> {
             ]);
             rows.push(r);
         }
-        if i == 2000 {
+        if i == 600 {
             break;
         }
-        if events && phase < 4 && t >= [0.8, 1.1, 1.4, 1.7][phase] {
+        if events && phase < 4 && t >= [0.2, 0.3, 0.4, 0.5][phase] {
             match (variant, phase) {
                 (0, 0) => car
                     .lock_axle_differential(&mut train, Some(1), true)
@@ -148,7 +149,11 @@ fn run(variant: usize, events: bool) -> Vec<Vec<f64>> {
         }
         let mut d = DriverCommands::default();
         assert!(d.set_throttle(0.5));
-        assert!(d.set_steering(if t >= 0.3 { 0.5 } else { 0. }));
+        assert!(d.set_steering(if t >= 0.1 {
+            f64::min(0.5, 2.5 * (t - 0.1))
+        } else {
+            0.
+        }));
         car.synchronize(&mut world, &mut train, &d).unwrap();
         t += 1e-3;
         car.advance(&mut world, &mut train, &mut links, 1e-3)
@@ -165,21 +170,21 @@ fn compiled() -> Vec<Vec<f64>> {
         .collect()
 }
 
-#[test]
-fn differential_locks_match_the_compiled_vehicle() {
+fn follows_the_compiled_vehicle(variant: usize) {
     let cpp = compiled();
-    let rust: Vec<Vec<f64>> = [run(0, true), run(1, true)].concat();
     assert_eq!(cpp.len(), 202);
+    let cpp = &cpp[variant * 101..(variant + 1) * 101];
+    let rust = run(variant, true, 4096);
     assert_eq!(rust.len(), cpp.len());
     let mut worst = [0f64; 12];
-    for (r, c) in rust.iter().zip(&cpp) {
+    for (r, c) in rust.iter().zip(cpp) {
         assert_eq!(r[..2], c[..2]);
         for k in 2..12 {
             worst[k] = worst[k].max((r[k] - c[k]).abs());
         }
     }
-    eprintln!("largest errors by column: {worst:?}");
-    for (r, c) in rust.iter().zip(&cpp) {
+    eprintln!("variant {variant}: largest errors by column: {worst:?}");
+    for (r, c) in rust.iter().zip(cpp) {
         for k in 2..12 {
             let error = (r[k] - c[k]).abs();
             assert!(
@@ -192,24 +197,35 @@ fn differential_locks_match_the_compiled_vehicle() {
             );
         }
     }
-    // The events change the run by more than the tolerances: the same run
-    // without them leaves at least one column out of bounds in each variant.
-    for variant in [0, 1] {
-        let free = run(variant, false);
-        let rows = &cpp[variant * 101..(variant + 1) * 101];
-        let excess = free
-            .iter()
-            .zip(rows)
-            .flat_map(|(r, c)| (2..12).map(move |k| (r[k] - c[k]).abs() / TOLERANCE[k - 2]))
-            .fold(0., f64::max);
-        eprintln!("variant {variant} without events: {excess:.1} times the tolerance");
-        assert!(excess > 2.);
-    }
+    // The events change the run: without them the wheel speeds and the driveshaft leave the table by more than a run of
+    // 1024 sweeps with them does.
+    let depart = |events| {
+        let rows = run(variant, events, 1024);
+        rows.iter()
+            .zip(cpp)
+            .flat_map(|(r, c)| [6, 7, 8, 9, 11].map(|k| (r[k] - c[k]).abs()))
+            .fold(0., f64::max)
+    };
+    let [with, without] = [depart(true), depart(false)];
+    eprintln!(
+        "variant {variant}, 1024 sweeps: {with:.1e} rad/s with the events, {without:.1e} without"
+    );
+    assert!(without > 0.01 && without > 10. * with);
+}
+
+#[test]
+fn axle_and_central_locks_match_the_compiled_vehicle() {
+    follows_the_compiled_vehicle(0);
+}
+
+#[test]
+fn locks_after_a_disconnect_match_the_compiled_vehicle() {
+    follows_the_compiled_vehicle(1);
 }
 
 #[test]
 fn locks_refuse_an_undriven_axle_and_stay_disabled_after_disconnect() {
-    let (_, mut train, _, mut car) = scene();
+    let (_, mut train, _, mut car) = scene(150);
     let line = car.car.line.clone();
     let modulation = |train: &Train, id: usize| train.clutch_state(id).unwrap().modulation;
     // Central, front and rear clutches of ChShaftsDriveline4WD, open at start.
@@ -264,7 +280,7 @@ fn locks_refuse_an_undriven_axle_and_stay_disabled_after_disconnect() {
 
     // A single driven axle: any index addresses its one differential, and
     // there is no central differential.
-    let (_, mut train, _, mut single) = scene();
+    let (_, mut train, _, mut single) = scene(150);
     single.car.driven = vec![1];
     single.car.line.carriers.truncate(1);
     single.car.line.differentials = vec![line.differentials[2]];

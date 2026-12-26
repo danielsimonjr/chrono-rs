@@ -117,18 +117,31 @@ impl Bb {
             })
         };
         project(&mut lambda)?;
+        // The loads of the step are part of M^-1 f, before the first gradient.
+        let mut free_velocity = free_velocity.to_vec();
+        for (c, &l) in constraints.iter().zip(&lambda).filter(|(c, _)| c.load) {
+            c.increment(&mut free_velocity, inverse_mass, l)?;
+        }
         let mut free = Vec::with_capacity(count);
         for c in constraints.iter() {
-            free.push(finite(rigid_product(c, free_velocity) + c.bias)?);
+            free.push(if c.load {
+                0.
+            } else {
+                finite(rigid_product(c, &free_velocity) + c.bias)?
+            });
         }
         // Form N*l and the free term separately, as in ChSystemDescriptor.
         let mut product = |x: &[f64], out: &mut [f64]| -> Result<(), SolveError> {
             velocity.fill(0.);
-            for (c, &l) in constraints.iter().zip(x) {
+            for (c, &l) in constraints.iter().zip(x).filter(|(c, _)| !c.load) {
                 c.increment(&mut velocity, inverse_mass, l)?;
             }
             for ((c, y), &l) in constraints.iter().zip(out).zip(x) {
-                *y = finite(rigid_product(c, &velocity) + c.compliance * l)?;
+                *y = if c.load {
+                    0.
+                } else {
+                    finite(rigid_product(c, &velocity) + c.compliance * l)?
+                };
             }
             Ok(())
         };
@@ -257,8 +270,8 @@ impl Bb {
                 break;
             }
         }
-        velocity.copy_from_slice(free_velocity);
-        for (c, &l) in constraints.iter().zip(&best) {
+        velocity.copy_from_slice(&free_velocity);
+        for (c, &l) in constraints.iter().zip(&best).filter(|(c, _)| !c.load) {
             c.increment(&mut velocity, inverse_mass, l)?;
         }
         for (c, l) in constraints.iter_mut().zip(best) {
@@ -275,5 +288,58 @@ impl Bb {
             },
             history,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ChLinkLockBrake adds the torque of a slipping brake to the forces and has no active constraint then.
+    #[test]
+    fn a_load_acts_as_a_force_and_leaves_the_iterations_of_the_other_rows() {
+        let solver = Bb {
+            max_iterations: 7,
+            ..Bb::chrono_default()
+        };
+        let (inverse, free) = ([1., 0.3, 2.5, 0.7], [1., -2., 3., 0.4]);
+        let rows = || {
+            vec![
+                Constraint::bilateral(vec![(0, 1.), (1, -0.4), (2, 0.3)], 0.1),
+                Constraint::bilateral(vec![(1, 1.), (2, 2.), (3, -1.)], -0.2),
+                Constraint::unilateral(vec![(0, 0.5), (3, 1.)], 0.),
+            ]
+        };
+        let load = [(1, 2.), (3, -0.6)];
+        for impulse in [0., 0.37] {
+            let mut pushed = free;
+            for (i, j) in load {
+                pushed[i] += inverse[i] * j * impulse;
+            }
+            let mut alone = rows();
+            let options = BbOptions::default();
+            let (want, _) = solver
+                .solve_chrono(&inverse, &pushed, &mut alone, &[], options)
+                .unwrap();
+            let mut with = rows();
+            with.insert(1, Constraint::load(load.to_vec(), impulse));
+            let (got, _) = solver
+                .solve_chrono(&inverse, &free, &mut with, &[], options)
+                .unwrap();
+            assert_eq!(got.velocity, want.velocity);
+            assert_eq!(got.iterations, want.iterations);
+            assert_eq!(with.remove(1).lambda, impulse);
+            for (a, b) in with.iter().zip(&alone) {
+                assert_eq!(a.lambda, b.lambda);
+            }
+            // A row with equal bounds, such as an open clutch, stays a constraint of ChSolverBB.
+            let mut bounded = rows();
+            let clutch = Constraint::bounded(load.to_vec(), 0., impulse, impulse);
+            bounded.insert(1, clutch);
+            let (other, _) = solver
+                .solve_chrono(&inverse, &free, &mut bounded, &[], options)
+                .unwrap();
+            assert_ne!(other.velocity, want.velocity);
+        }
     }
 }

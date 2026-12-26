@@ -7,7 +7,7 @@ use crate::{
     coupled::{Coupling, Couplings},
     math::Vec3,
     physics::System,
-    shaft::{checkpoint::Train, Link, Shaft},
+    shaft::{checkpoint::Train, Link, PhasedPlanetary, Shaft},
 };
 
 mod json;
@@ -216,14 +216,13 @@ impl ShaftDriveline {
         }
         let mut differentials = Vec::new();
         let mut locks = Vec::new();
-        let mut differential = |carrier, left, right, capacity| {
+        let mut differential = |carrier: usize, left: usize, right: usize, capacity| {
             differentials.push(train.links.len());
-            train.links.push(Link::Planetary {
-                a: carrier,
-                b: left,
-                c: right,
-                ratios: [-2., 1., 1.],
-            });
+            // ChShaftsPlanetary recovers the drift of its shaft angles.
+            let shafts = [carrier, left, right];
+            let phases = shafts.map(|id: usize| train.shafts[id].angle);
+            let planetary = PhasedPlanetary::from_angles(shafts, phases, [-2., 1., 1.]);
+            train.links.push(Link::PhasedPlanetary(planetary));
             locks.push(train.links.len());
             train.links.push(Link::Clutch {
                 a: left,

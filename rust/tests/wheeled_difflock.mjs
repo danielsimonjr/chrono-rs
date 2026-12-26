@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [2e-3, 4e-4, 3e-4, 0.02, 0.8, 0.6, 0.3, 0.25, 0.75, 0.5];
+const TOLERANCE = [5e-9, 8e-9, 1.5e-9, 4e-8, 1e-6, 7e-7, 1.5e-7, 1e-7, 4e-9, 2e-7];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -34,7 +34,7 @@ for (const variant of [0, 1]) {
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const { world } = system;
     world.setJointSolver("chrono-bb");
-    world.setBbContactSettings({ maxIterations: 150 });
+    world.setBbContactSettings({ maxIterations: 4096 });
     world.setMaxPenetrationRecoverySpeed(0.6);
     // The compiled terms of the vehicle without contacts, as in wheeled_sync.mjs.
     world.setCompiledQuirks({ revoluteSphericalJacobian: true });
@@ -52,8 +52,8 @@ for (const variant of [0, 1]) {
     assert.throws(() => car.lockCentralDifferential(1), RangeError);
     let time = 0;
     let phase = 0;
-    for (let i = 0; i <= 2000; ++i) {
-        if (i % 20 === 0) {
+    for (let i = 0; i <= 600; ++i) {
+        if (i % 6 === 0) {
             const s = car.state();
             const r = [...s.position, s.speed, ...s.spindleOmegas, s.motorshaftSpeed, s.driveshaftSpeed];
             const c = rows[row++];
@@ -64,9 +64,9 @@ for (const variant of [0, 1]) {
                 assert.ok(error <= TOLERANCE[k], `column ${k} at ${variant} ${i}: ${r[k]} vs ${c[k + 3]}`);
             }
         }
-        if (i === 2000) break;
-        if (phase < 4 && time >= [0.8, 1.1, 1.4, 1.7][phase]) EVENTS[variant][phase++](car);
-        car.synchronize({ throttle: 0.5, steering: time >= 0.3 ? 0.5 : 0 });
+        if (i === 600) break;
+        if (phase < 4 && time >= [0.2, 0.3, 0.4, 0.5][phase]) EVENTS[variant][phase++](car);
+        car.synchronize({ throttle: 0.5, steering: time >= 0.1 ? Math.min(0.5, 2.5 * (time - 0.1)) : 0 });
         time += 1e-3;
         car.advance(1e-3);
     }

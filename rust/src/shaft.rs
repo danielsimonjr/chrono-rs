@@ -496,7 +496,7 @@ fn solve(
         return Err(Error::InvalidStep);
     }
     let sweep = matches!(driver, Some(StepDriver::Sweep(_)));
-    let raw_rows = sweep || matches!(&driver, Some(StepDriver::Coupled(d)) if d.projected_sweep());
+    let raw_rows = sweep || matches!(&driver, Some(StepDriver::Coupled(d)) if d.raw_rows());
     let warm_coupled = matches!(&driver, Some(StepDriver::Coupled(d)) if d.warm_start());
     let mut inverse = Vec::with_capacity(shafts.len());
     let mut free = Vec::with_capacity(shafts.len());

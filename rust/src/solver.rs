@@ -69,6 +69,8 @@ pub struct Constraint {
     pub compliance: f64,
     /// Solved impulse, also used as an initial guess when warm starting.
     pub lambda: f64,
+    // The impulse is a known load of the step, so Chrono has no constraint for it.
+    load: bool,
     // Replaces the diagonal inverse mass of the solver for this row.
     response: Option<Box<Response>>,
 }
@@ -146,6 +148,22 @@ impl Constraint {
         Some(row)
     }
 
+    /// A known impulse of the step along the row. Chrono adds it to the forces: it has no constraint, so that it is not part
+    /// of the vectors of ChSolverBB.
+    pub(crate) fn load(jacobian: Vec<(usize, f64)>, impulse: f64) -> Self {
+        Self {
+            load: true,
+            ..Self::bounded(jacobian, 0., impulse, impulse)
+        }
+    }
+
+    /// Replace the last entry of the row by the entries that `entries` gives for its coefficient.
+    pub(crate) fn move_last_entry(&mut self, entries: impl FnOnce(f64) -> Vec<(usize, f64)>) {
+        if let Some((_, value)) = self.jacobian.pop() {
+            self.jacobian.extend(entries(value));
+        }
+    }
+
     pub(crate) fn shifted(&self, offset: usize) -> Self {
         let mut row = self.clone();
         for (index, _) in &mut row.jacobian {
@@ -159,6 +177,7 @@ impl Constraint {
         Self {
             jacobian,
             unilateral: false,
+            load: false,
             lower: f64::NEG_INFINITY,
             upper: f64::INFINITY,
             bias,
@@ -172,6 +191,7 @@ impl Constraint {
     pub fn unilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
         Self {
             unilateral: true,
+            load: false,
             lower: 0.0,
             ..Self::bilateral(jacobian, bias)
         }

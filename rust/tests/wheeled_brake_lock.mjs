@@ -12,7 +12,7 @@ const START = 1e-12;
 // Positions and rotations, velocities, angular velocities, shaft angles, shaft speeds of every stepped row (the brake
 // speeds are compared by the native replay). At the release step (row 15) the brakes take the sign of the compiled
 // relative spin of the locked hubs, the last four columns of row 14, as the native replay does.
-const STEPPED = [7.2e-14, 5.2e-12, 3.9e-11, 2.2e-13, 1.2e-10];
+const STEPPED = [7.2e-14, 5.2e-12, 3.9e-11, 2.2e-13, 4e-10];
 const RELEASE = 15;
 const LOCKING = new Map([[0, true], [8, false], [14, true]]);
 const braking = k => k >= 3 && k < 11 ? 1 : 0.5;

@@ -31,8 +31,8 @@
 //!   the transmission, the throttle of the last Synchronize and the steering
 //!   setpoint, [WheeledVehicle::restart_from]) over the next 20 steps, with
 //!   4096 Barzilai-Borwein sweeps on both sides (variant 2), against the next
-//!   row, every column within [CONVERGED]: 1.4e-9 m, 2.7e-5 rad/s at the wheels and
-//!   1e-7 rad/s at the motorshafts. The window across the steering step at
+//!   row, every column within [CONVERGED]: 4.1e-9 m, 2.7e-5 rad/s at the wheels and
+//!   1.6e-7 rad/s at the motorshafts. The window across the steering step at
 //!   1.65 s has its own, wider bounds ([STEERING_STEP]), the error of both
 //!   solvers in that step;
 //! - the same replay with the 150 sweeps of the ChVehicle default (variant 0),
@@ -380,10 +380,8 @@ fn disconnecting_frees_the_wheels_once() {
     for &id in &line.differentials[1..] {
         assert!(s.train.phased_planetary_state(id).unwrap().disabled);
     }
-    assert!(s
-        .train
-        .phased_planetary_state(line.differentials[0])
-        .is_none());
+    let central = s.train.phased_planetary_state(line.differentials[0]);
+    assert!(!central.unwrap().disabled);
     let train = s.train.clone();
     s.car.disconnect_driveline(&mut s.train).unwrap();
     assert!(same(&s.train, &train));
@@ -670,13 +668,15 @@ fn copy(s: &Scene) -> Scene {
 /// of the same column over every window ([CONVERGED], [STEERING_STEP]). The
 /// largest 150-sweep error of each column is 20 to 21000 times the largest
 /// converged error with the window of the steering step and 1e4 to 3e5 times
-/// without it: the solver, not the port. None for the columns compared
-/// exactly.
+/// without it: the solver, not the port. A compiled vehicle whose steering
+/// link starts one of these windows 1e-12 to 1e-8 m off leaves its own table
+/// in y by 2.5e-5 m in the median of 28 runs and by 7e-5 m at most. None for the columns
+/// compared exactly.
 const RESTARTED: [Option<f64>; 19] = [
     None,
     None,
     Some(2.6e-5),   // x (m); converged 7.1e-8
-    Some(2.8e-5),   // y; converged 1e-6
+    Some(4.3e-5),   // y; converged 1e-6
     Some(0.000103), // z; converged 7e-7
     Some(2.3e-6),   // e0; converged 1.4e-8
     Some(4.3e-5),   // e1; converged 2.8e-7
@@ -949,24 +949,27 @@ fn restoring_a_state_writes_it_and_a_rejected_state_changes_nothing() {
 /// steering step: 1.25 times the largest error measured, natively or in Wasm.
 /// The errors are those of the stop at 4096 sweeps: with 16384 on both sides
 /// the row at step 2500 agrees to 9.3e-11 m in z instead of 1.4e-9 m.
+/// The compiled vehicle whose steering link starts a window 1e-12 to 1e-8 m off
+/// leaves its own table by up to 2.8e-9 m, 2.7e-6 rad/s at the rear wheels and
+/// 6e-7 rad/s at the motorshafts (28 runs).
 const CONVERGED: [Option<f64>; 19] = [
     None,
     None,
-    Some(1.14e-9),
-    Some(9e-10),
-    Some(1.7e-9),
-    Some(3.9e-11),
-    Some(1.23e-9),
-    Some(1.13e-9),
-    Some(4.9e-10),
-    Some(9.4e-7),
+    Some(3.6e-9),
+    Some(1.8e-9),
+    Some(5.1e-9),
+    Some(1.1e-10),
+    Some(3.8e-9),
+    Some(3.7e-9),
+    Some(1.6e-9),
+    Some(3.5e-6),
     Some(1.22e-5),
     Some(3.3e-5),
-    Some(9.1e-7),
-    Some(9.5e-7),
+    Some(4.1e-6),
+    Some(4.1e-6),
     None,
     Some(1.16e-7),
-    Some(1.18e-7),
+    Some(2e-7),
     Some(2.2e-5),
     Some(3.7e-3),
 ];
@@ -980,10 +983,12 @@ const STEERING_WINDOW: usize = 82;
 /// 0 in one step, the arm turns at 300 rad/s and 4096 sweeps stop before the
 /// front uprights settle. With 16384 sweeps on both sides the window agrees
 /// to 4.6e-10 m, 6.5e-7 rad/s at the wheels and 6.5e-5 N·m.
+/// The compiled vehicle with its steering link up to 1e-8 m off leaves its
+/// own table there by up to 1.2e-7 m in x and 1.7e-6 m in y.
 const STEERING_STEP: [Option<f64>; 19] = [
     None,
     None,
-    Some(8.9e-8),
+    Some(1.2e-7),
     Some(1.3e-6),
     Some(8.8e-7),
     Some(1.8e-8),

@@ -7,7 +7,7 @@ use chrono_rs::{
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
     physics::System,
-    shaft::{checkpoint::Train, Link},
+    shaft::checkpoint::Train,
     steering::{set_steering, steering_state},
     wheeled::{Steering, VehicleSpec},
 };
@@ -132,7 +132,7 @@ fn front_drive_and_rear_brakes_during_articulation() {
         )
         .unwrap();
     assert_eq!(car.driven, [0]);
-    let Link::Planetary { b, c, .. } = train.links[car.line.differentials[0]] else {
+    let Some(([_, b, c], _)) = train.links[car.line.differentials[0]].planetary_parts() else {
         panic!()
     };
     assert_eq!([b, c], car.front.shafts());

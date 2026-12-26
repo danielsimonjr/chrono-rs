@@ -232,11 +232,7 @@ impl ShaftPowertrainAssembly {
             converter,
             driveshaft_torque: gearbox.output_torque,
             motorshaft_speed: speed(self.motor)?,
-            // ChShaftsGearbox has the chassis as housing; here the
-            // transmission block carries it, so its share (1 - ratio) of
-            // the output torque leaves the block-to-chassis reaction.
-            transmission_reaction_torque: reaction(1)?
-                - (1. - gearbox.ratio(gearbox.gear)?) * gearbox.output_torque,
+            transmission_reaction_torque: reaction(1)?,
             gear: gearbox.gear,
             gear_ratio,
         })

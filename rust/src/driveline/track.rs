@@ -1,12 +1,7 @@
 //! Tracked vehicle steering following ChTrackDrivelineBDS and ChSimpleTrackDriveline.
 //! Axle shafts use negative speed for forward sprocket rotation.
 use super::{Parameters, ShaftDriveline};
-use crate::{
-    coupled::Couplings,
-    math::Vec3,
-    physics::System,
-    shaft::{checkpoint::Train, Link},
-};
+use crate::{coupled::Couplings, math::Vec3, physics::System, shaft::checkpoint::Train};
 
 mod ancf;
 mod assembly;
@@ -207,10 +202,8 @@ pub(crate) fn unit_directions(directions: &[Vec3; 2]) -> bool {
 /// Use [ShaftDriveline::spindle_torques] to include the locking clutch.
 pub fn sprocket_torques(train: &Train, differential: usize) -> Option<[f64; 2]> {
     let link = *train.links.get(differential)?;
-    let Link::Planetary { a, b, c, ratios } = link else {
-        return None;
-    };
-    if ratios != [-2., 1., 1.] || [a, b, c].iter().any(|&id| id >= train.shafts.len()) {
+    let (shafts, ratios) = link.planetary_parts()?;
+    if ratios != [-2., 1., 1.] || shafts.iter().any(|&id| id >= train.shafts.len()) {
         return None;
     }
     let [_, left, right] = link.planetary_torques(*train.reactions.get(differential)?)?;
