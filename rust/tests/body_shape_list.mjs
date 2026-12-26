@@ -4,7 +4,7 @@
 // normals, distances and rays, 7e-11 for the reactions relative to the larger of 1 and their size, 1e-13 for the state.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem, createCollisionModels } from "../web/chrono.mjs";
+import { createSystem, createCollisionModels, createCollisionShape } from "../web/chrono.mjs";
 
 const POINT = 2.4e-15, FORCE = 7e-11, STATE = 1e-13;
 // The scene whose mesh has a frame, which the compiled class ignores.
@@ -43,18 +43,39 @@ const surfaces = [
     { vertices: clouds[2], faces: [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] },
 ];
 const meshShape = (k, radius) => ({ type: "triangleMesh", isStatic: false, isConvex: false, radius, ...surfaces[k] });
+const ends = [[[-0.3, 0, 0], [0.3, 0.05, 0]], [[0, -0.4, 0.02], [0.05, 0.4, -0.02]]];
+const arc = (x, y, radius, angle1, angle2, counterclockwise) =>
+    ({ type: "arc", origin: [x, y, 0], radius, angle1, angle2, counterclockwise });
+const line = (a, b, c, d) => ({ type: "segment", start: [a, b, 0], end: [c, d, 0] });
+// A half disc, a line with a round hole, a rectangle, a disc, a cup and a line with a round hill.
+const paths = [
+    [arc(0, 0, 0.3, 0, Math.PI, false), line(-0.3, 0, 0.3, 0)],
+    [line(-2, 0.1, -0.5, 0), arc(0, 0, 0.5, -Math.PI, 0, true), line(0.5, 0, 2, 0.04)],
+    [line(-0.3, -0.15, -0.3, 0.15), line(-0.3, 0.15, 0.3, 0.15), line(0.3, 0.15, 0.3, -0.15), line(0.3, -0.15, -0.3, -0.15)],
+    [arc(0, 0, 0.2, 2 * Math.PI, 0, false)],
+    [arc(0, 0, 0.35, -2.8, -0.3, true)],
+    [line(-2, 0, -0.6, 0), arc(0, -0.8, 1, Math.atan2(0.8, -0.6), Math.atan2(0.8, 0.6), false), line(0.6, 0, 2, 0)],
+];
+const pathShape = (pieces, sweepRadius = 0.001) => ({ type: "path2D", pieces, sweepRadius });
+const barrel = ([yLow, yHigh, axisVert], [axisHor, rOffset]) => ({ type: "barrel", yLow, yHigh, axisVert, axisHor, rOffset });
 const hull = k => ({ type: "convexHull", points: clouds[k] });
 const shape = v => [
     () => ({ type: "sphere", radius: v[1] }), () => ({ type: "box", lengths: v.slice(1, 4) }),
     () => ({ type: "cylinder", radius: v[1], height: v[2] }), () => ({ type: "capsule", radius: v[1], height: v[2] }),
-    () => hull(v[1]), () => meshShape(v[1], v[2]),
+    () => hull(v[1]), () => meshShape(v[1], v[2]), () => ({ type: "point", point: [0, 0, 0], radius: v[1] }),
+    () => ({ type: "cone", radius: v[1], height: v[2] }),
+    () => ({ type: "roundedBox", lengths: v.slice(1, 4), sphereRadius: v[11] }),
+    () => ({ type: "roundedCylinder", radius: v[1], height: v[2], sphereRadius: v[3] }),
+    () => ({ type: "ellipsoid", axes: v.slice(1, 4) }), () => barrel(v.slice(1, 4), v.slice(11, 13)),
+    () => ({ ...meshShape(v[1], v[2]), isConvex: true, connected: false }),
+    () => ({ type: "segment", points: ends[v[1]], owns: [true, true], radius: v[2] }), () => pathShape(paths[v[1]], v[2]),
 ][v[0]]();
 
 async function createScene(list) {
-    const world = await createSystem(source, [0, 0, -9.81]);
+    const [[step, friction, ...rest], smc] = [list[0].v, list[0].id === 1];
+    const world = await createSystem(source, rest.slice(0, 3));
     const models = world.collisionModels();
     world.setJointSolver("chrono-psor");
-    const [[step, friction], smc] = [list[0].v, list[0].id === 1];
     models.setDefaults({ system: smc ? "smc" : "nsc" });
     if (smc) {
         world.setSmc({ useMaterialProperties: false });
@@ -68,7 +89,9 @@ async function createScene(list) {
         assert.equal(body, row.id);
         world.setMaterial(body, { friction });
         const model = models.create();
-        assert.equal(model.state().envelope, v[8]);
+        // A 2D path drops the envelope.
+        const flat = list.some(r => r.kind === 2 && r.id === row.id && r.v[0] === 14);
+        assert.equal(flat ? 0 : model.state().envelope, v[8]);
         model.setFamily(v[5]);
         model.setFamilyMask(v[6]);
         for (const { v: s, scene } of list.filter(r => r.kind === 2 && r.id === row.id)) {
@@ -95,7 +118,7 @@ const near = (slot, error, limit, where) => {
     worst[slot] = Math.max(worst[slot], error);
     assert.ok(error < limit, `${where}: ${error}`);
 };
-for (let id = 0; id <= PLACED; id++) {
+for (let id = 0; id <= rows.at(-1).scene; id++) {
     const list = rows.filter(r => r.scene === id);
     const { world, step: dt } = await createScene(list);
     const last = list.at(-1).step;
@@ -133,7 +156,7 @@ for (let id = 0; id <= PLACED; id++) {
     }
 }
 console.log(`shape lists: ${contacts} contacts, ${states} states, ${hits} ray hits, largest errors ${worst}`);
-assert.deepEqual([contacts, states, hits, misses], [6839, 1720, 476, 4]);
+assert.deepEqual([contacts, states, hits, misses], [12262, 5150, 1063, 25]);
 
 // A refused model leaves the body unchanged.
 const world = await createSystem(source, [0, 0, -9.81]);
@@ -155,12 +178,18 @@ kept.setFamily(2);
 kept.disallowCollisionsWith(4);
 world.setCollisionModel(body, kept);
 assert.throws(() => world.checkpoint());
+const triangle = { type: "triangle", vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] };
+const soup = (isStatic, isConvex) =>
+    ({ ...triangle, type: "triangleMesh", faces: [[0, 1, 2]], isStatic, isConvex, connected: false });
 const thin = model([cube(1), raised(1)]);
 thin.setSafeMargin(0.6);
 const elsewhere = (await createCollisionModels(source)).create();
 elsewhere.addShape(cube(1));
 for (const refused of [
-    model(), model([cube(1), raised(1)], [{ type: "cone", radius: 1, height: 1 }]),
+    model(), model([cube(1), raised(1)], [triangle]), model([soup(true, true), raised(1)]), model([soup(false, false), raised(1)]),
+    model([pathShape([line(0, 0, 1, 0), line(1.1, 0, 2, 0)])]),
+    model([pathShape([{ type: "segment", start: [0, 0, 0], end: [1, 0, 1] }])]),
+    model([cube(1), raised(1)], [pathShape(paths[2])]), model([{ type: "path2D", empty: true }, raised(1)]),
     model([cube(1), raised(1)], [{ ...cube(1), material: "nsc" }]), model([{ type: "box", empty: true }, raised(1)]),
     model([{ type: "convexHull", points: Array(4).fill([0, 0, 0]) }, raised(1)]),
     thin, elsewhere, null, {},
@@ -181,3 +210,56 @@ world.setCollisionModel(body, model([meshShape(1, 0.01), raised(3)]));
 const { min, max } = world.modelBounds(body);
 assert.ok(min[2] > 2.8 && max[2] < 3.2);
 assert.ok(Math.abs(world.rayHit([0, 0, 5], [0, 0, 0]).point[2] - 3.11) < 1e-6);
+
+// The depths of the contacts of two bodies that turn together, the second one at `offset`.
+const touching = async (shapes, offset, turn = [1, 0, 0, 0]) => {
+    const pair = await createSystem(source, [0, 0, 0]);
+    const lists = pair.collisionModels();
+    for (const [i, s] of shapes.entries()) {
+        const id = pair.addBody({});
+        const list = lists.create();
+        list.addShape(s);
+        pair.setCollisionModel(id, list);
+        const [w, ...u] = turn;
+        const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const t = cross(u, offset).map(x => 2 * x), n = cross(u, t);
+        if (i) pair.setPosition(id, offset.map((x, k) => x + w * t[k] + n[k]));
+        pair.setOrientation(id, turn);
+    }
+    return pair.contacts().map(c => c.depth);
+};
+const only = depths => assert.ok(depths.length === 1 && Math.abs(depths[0] + 0.01) < 1e-7, `${depths}`);
+const disc = pathShape(paths[3]);
+// The compiled segment loses this contact in the XZ plane (cbt2DShape.cpp:189-196).
+const slope = pathShape([line(-1, -0.4, 1, 0.4)]), normal = [-0.4, 1, 0].map(x => x / Math.sqrt(1.16));
+for (const turn of [[1, 0, 0, 0], [Math.sqrt(0.5), Math.sqrt(0.5), 0, 0], [Math.sqrt(0.5), 0, Math.sqrt(0.5), 0], [0.5, 0.5, 0.5, 0.5]]) {
+    only(await touching([slope, disc], [0.6, 0.24, 0].map((x, k) => x + 0.19 * normal[k]), turn));
+}
+// The compiled class finds nothing on a full concave circle.
+only(await touching([pathShape(paths[4]), disc], [0, -0.16, 0]));
+only(await touching([pathShape([arc(0, 0, 0.35, 0, 2 * Math.PI, true)]), disc], [0, -0.16, 0]));
+assert.deepEqual(await touching([pathShape([arc(0, 0, 0.19, 0, 2 * Math.PI, true)]), disc], [0, -0.16, 0]), []);
+assert.deepEqual(await touching([pathShape(paths[4]), disc], [0, 0.16, 0]), []);
+// A ray passes a path; its frame moves it, which the compiled narrow phase ignores.
+world.setCollisionModel(body, model([pathShape(paths[4]), { position: [3, 1, 0] }]));
+const other = world.addBody({});
+world.setCollisionModel(other, model([disc]));
+world.setPosition(other, [0, -0.16, 0]);
+assert.equal(world.contacts().length, 0);
+world.setPosition(other, [3, 0.84, 0]);
+assert.equal(world.contacts().length, 1);
+assert.equal(world.rayHit([3, 0.84, 1], [3, 0.84, -1]), null);
+// The compiled class drops the position of a point and divides by zero at the poles of a barrel.
+world.setPosition(other, [9, 9, 9]);
+world.setCollisionModel(body, model([{ type: "point", point: [0, 0, 1], radius: 0.1 }]));
+assert.ok(apart(world.rayHit([0, 0, 3], [0, 0, 0]).point, [0, 0, 1.1]) < 1e-6);
+assert.equal(world.contactable(body).collisionShapeInstance(0).shape.type, "point");
+world.setCollisionModel(body, model([barrel([-0.2, 0.25, 0.8], [0.2, 0.15])]));
+assert.ok(Math.abs(world.rayHit([0, 3, 0], [0, 0, 0]).point[1] - 0.29) < 1e-3);
+assert.ok(Math.abs(world.rayHit([0, -3, 0], [0, 0, 0]).point[1] + 0.24) < 1e-3);
+// A mesh without connectivity has the type of a mesh, and no archive.
+const separate = await createCollisionShape(source, { ...meshShape(1, 0.02), isConvex: true, connected: false });
+const { type, radius, boundingBox, parameters } = separate.state();
+assert.deepEqual([type, radius, boundingBox.max], ["triangleMesh", 0.02, [0.2, 0.15, 0.1]]);
+assert.deepEqual(parameters.slice(0, 5), [2, 1, 0.02, 36, 12]);
+assert.throws(() => separate.archive());

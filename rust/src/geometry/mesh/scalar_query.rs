@@ -1,6 +1,7 @@
 //! Scalar Bullet contact generation for direct and compound convex pairs.
 use super::{mesh_pair, Aabb, CollisionMesh};
 use crate::geometry::scalar::{Core, Transform, V};
+use crate::geometry::smooth_shapes::Smooth;
 use crate::geometry::{
     CachedContact, ChildHistory, Contact, ContactManifold, ManifoldPoint, MeshContactOptions,
     Primitive, ScalarContact,
@@ -13,12 +14,16 @@ pub(in crate::geometry) struct Bounds {
 }
 
 impl Bounds {
-    // Both cbtBoxShape and cbtCylinderShape use cbtTransformAabb.
-    fn primitive(frame: &Transform, outer: V) -> Self {
+    fn extent(frame: &Transform, outer: V) -> V {
         let [x, y, z] = frame
             .rows
             .map(|V(x, y, z)| V(x.abs(), y.abs(), z.abs()).dot(outer));
-        let extent = V(x, y, z);
+        V(x, y, z)
+    }
+
+    // Both cbtBoxShape and cbtCylinderShape use cbtTransformAabb.
+    fn primitive(frame: &Transform, outer: V) -> Self {
+        let extent = Self::extent(frame, outer);
         Self {
             min: frame.origin - extent,
             max: frame.origin + extent,
@@ -67,7 +72,7 @@ impl Bounds {
 // of the smallest dimension when that is less, then accept Chrono's full
 // margin. Preserve each subtraction and restoration in scalar precision.
 // Chrono adds the envelope in double precision (ChCollisionModelBullet.cpp:138).
-fn primitive_core(half: Vec3, envelope: f32, margin: f32) -> V {
+pub(in crate::geometry) fn primitive_core(half: Vec3, envelope: f32, margin: f32) -> V {
     let outer = [half.x, half.y, half.z].map(|x| (x + f64::from(envelope)) as f32);
     let safe = 0.1 * outer.into_iter().fold(f32::INFINITY, f32::min);
     let [x, y, z] = outer.map(|s| {
@@ -96,16 +101,28 @@ impl Core<'_> {
                 radius,
                 half_height,
             } => V(radius, radius, half_height),
-            Self::Hull(points) => {
+            Self::Smooth(shape) => return Some(smooth_bounds(shape, frame, margin)),
+            Self::Path(shape) => {
+                let [min, max] = shape.bounds(frame, margin);
+                return Some(Bounds { min, max });
+            }
+            Self::Hull(points) | Self::Faces(points) => {
                 // The cached box of cbtPolyhedralConvexAabbCachingShape
-                // has the margin, and getAabb adds it a second time.
+                // has the margin, and getAabb adds it a second time. The constructor of the
+                // triangle mesh caches it with the default margin.
+                let cached = if matches!(self, Self::Faces(_)) {
+                    0.04
+                } else {
+                    margin
+                };
                 let (mut min, mut max) = (*points.first()?, *points.first()?);
                 for p in points {
                     min = V(min.0.min(p.0), min.1.min(p.1), min.2.min(p.2));
                     max = V(max.0.max(p.0), max.1.max(p.1), max.2.max(p.2));
                 }
                 let m = V(margin, margin, margin);
-                let (min, max) = (min - m, max + m);
+                let c = V(cached, cached, cached);
+                let (min, max) = (min - c, max + c);
                 let center = Transform {
                     origin: frame.apply((max + min) * 0.5),
                     ..*frame
@@ -115,6 +132,55 @@ impl Core<'_> {
             Self::Triangle(_) => return None,
         };
         Some(Bounds::primitive(frame, half + V(margin, margin, margin)))
+    }
+}
+
+fn smooth_bounds(shape: Smooth, frame: &Transform, margin: f32) -> Bounds {
+    let m = V(margin, margin, margin);
+    if let Some(half) = shape.half() {
+        return Bounds::primitive(frame, half + m);
+    }
+    match shape {
+        Smooth::Barrel {
+            vertical,
+            horizontal,
+            offset,
+            ..
+        } => {
+            let r = horizontal + offset;
+            let extent = Bounds::extent(frame, V(r, vertical, r)) + m;
+            Bounds {
+                min: frame.origin - extent,
+                max: frame.origin + extent,
+            }
+        }
+        Smooth::Segment(p, q) => {
+            let (p, q) = (frame.apply(p), frame.apply(q));
+            Bounds {
+                min: V(p.0.min(q.0), p.1.min(q.1), p.2.min(q.2)) - m,
+                max: V(p.0.max(q.0), p.1.max(q.1), p.2.max(q.2)) + m,
+            }
+        }
+        Smooth::Cone { .. } => {
+            // cbtConvexInternalShape::getAabbSlow adds the margin twice.
+            let reach = |d: V| {
+                let p = shape.support(d) + d.unit() * margin;
+                frame.apply(p)
+            };
+            let [x, y, z] = frame.rows;
+            let (max, min) = (
+                [reach(x), reach(y), reach(z)],
+                [reach(-x), reach(-y), reach(-z)],
+            );
+            Bounds {
+                min: V(min[0].0, min[1].1, min[2].2) - m,
+                max: V(max[0].0, max[1].1, max[2].2) + m,
+            }
+        }
+        _ => Bounds {
+            min: frame.origin - m,
+            max: frame.origin + m,
+        },
     }
 }
 
@@ -330,8 +396,34 @@ pub(super) fn convex_witnesses(
         }
         // The dedicated sphere-box algorithm and Chrono's
         // sphere-cylinder override are disabled in the vendored build.
-        [Core::Cylinder { .. } | Core::Hull(_) | Core::Triangle(_), _]
-        | [_, Core::Cylinder { .. } | Core::Hull(_) | Core::Triangle(_)]
+        // Two points never collide, and the algorithm of two segments is empty in C++
+        // (cbtSegmentSegmentCollisionAlgorithm::processCollision).
+        [Core::Smooth(Smooth::Point), Core::Smooth(Smooth::Point)]
+        | [Core::Smooth(Smooth::Segment(..)), Core::Smooth(Smooth::Segment(..))] => {
+            manifold.clear();
+            Vec::new()
+        }
+        // One contact for each pair of pieces, without persistence.
+        [Core::Path(a), Core::Path(b)] => {
+            manifold.clear();
+            crate::geometry::path_shapes::detect([a, b], &transforms, full)
+                .into_iter()
+                .collect()
+        }
+        [Core::Path(_), _] | [_, Core::Path(_)] => {
+            manifold.clear();
+            Vec::new()
+        }
+        [Core::Cylinder { .. }
+        | Core::Hull(_)
+        | Core::Triangle(_)
+        | Core::Faces(_)
+        | Core::Smooth(_), _]
+        | [_, Core::Cylinder { .. }
+        | Core::Hull(_)
+        | Core::Triangle(_)
+        | Core::Faces(_)
+        | Core::Smooth(_)]
         | [Core::Box(_), Core::Sphere]
         | [Core::Sphere, Core::Box(_)] => {
             crate::geometry::separated::detect_pair(cores, transforms, full, true, threshold, true)

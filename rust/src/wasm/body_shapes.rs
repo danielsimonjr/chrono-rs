@@ -327,6 +327,17 @@ fn write_collision(out: &mut Vec<f64>, shape: &CollisionShape) {
             out.push(*radius);
             write_mesh(out, mesh);
         }
+        ShapeGeometry::TriangleSoup { soup, radius, .. } => {
+            out.push(*radius);
+            let faces = soup.triangles();
+            let corners = 3 * faces.len();
+            out.extend([corners as f64, faces.len() as f64]);
+            faces
+                .iter()
+                .flat_map(|t| t.0)
+                .for_each(|p| write_vec3(out, p));
+            out.extend((0..corners).map(|i| i as f64));
+        }
         _ => {
             if let Some(d) = shape.lengths() {
                 write_vec3(out, d);
@@ -442,6 +453,7 @@ fn cost(shapes: &BodyShapes) -> usize {
             + match s.shape.geometry() {
                 ShapeGeometry::ConvexHull(p) => 3 * p.len(),
                 ShapeGeometry::TriangleMesh { mesh: Some(m), .. } => mesh(m),
+                ShapeGeometry::TriangleSoup { soup, .. } => 12 * soup.triangles().len(),
                 _ => 0,
             }
     });

@@ -401,7 +401,13 @@ fn core_witness(
     let wide = |p: V| Vec3::new(p.0.into(), p.1.into(), p.2.into());
     let center = V::narrow(frame.position);
     let half = match core {
-        Core::Triangle(_) | Core::Sphere | Core::Capsule { .. } | Core::Hull(_) => return None,
+        Core::Triangle(_)
+        | Core::Sphere
+        | Core::Capsule { .. }
+        | Core::Hull(_)
+        | Core::Faces(_)
+        | Core::Path(_)
+        | Core::Smooth(_) => return None,
         Core::Box(half) => half,
         Core::Cylinder {
             radius,

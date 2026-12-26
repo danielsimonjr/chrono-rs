@@ -14,6 +14,7 @@ mod capsule_box;
 mod capsule_pair;
 mod convex;
 mod cylinder;
+mod float_math;
 mod hull;
 mod intersection;
 mod manifold;
@@ -192,6 +193,7 @@ impl ChildHistory {
 mod mesh;
 pub(crate) use mesh::shape_list;
 mod pair;
+mod path_shapes;
 mod primitive_ray;
 pub(crate) mod ray;
 pub use primitive_ray::{primitive_ray, PrimitiveHit, RayPrimitive};
@@ -208,6 +210,7 @@ pub(crate) fn scalar_point(frame: Frame) -> Option<impl Fn(Vec3) -> Vec3> {
 }
 mod separated;
 mod simplex;
+mod smooth_shapes;
 mod sweep;
 pub use capsule::Capsule;
 pub use cylinder::Cylinder;

@@ -207,6 +207,7 @@ fn write_shape(
     }
     match shape.geometry() {
         G::ConvexHull(points) => w.vectors("points", points),
+        G::TriangleSoup { .. } => None,
         G::TriangleMesh {
             mesh,
             is_static,
@@ -491,7 +492,7 @@ pub(crate) fn read_model(r: &mut Reader, n: &Node) -> Option<(CollisionModel, u3
 impl CollisionShape {
     /// `ArchiveOut` of the shape class as the ChArchiveOutJSON document
     /// `{"shape": {...}}`. The parent shape is not part of the C++ archive.
-    /// None for an invalid material and above 2 MiB. With
+    /// None for an invalid material, a mesh without connectivity and above 2 MiB. With
     /// `compiled_quirks` a segment and a connected triangle lose their points
     /// as in C++ (ChCollisionShapeSegment.cpp, ChCollisionShapeConnectedTriangle.cpp).
     pub fn to_archive(&self, compiled_quirks: bool) -> Option<String> {

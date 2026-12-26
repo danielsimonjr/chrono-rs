@@ -5603,10 +5603,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         collisionModels: () => collisionModels(wasm),
         // Replace the contact shapes of a body by a copy of those of a model of collisionModels(). The frames of the
         // shapes are poses in the reference frame of the body. The body takes the envelope, the family and the mask of the
-        // model and keeps its material and its mass. Spheres, boxes, cylinders, capsules, convex hulls and triangle meshes
-        // with a sweep radius are accepted. Throws, with the body unchanged, for another kind, for shapes with different
-        // materials and for a safe margin that fills a shape. A body with several shapes, a
-        // shape with a frame or a hull has no binary checkpoint.
+        // model and keeps its material and its mass. Accepted types: "sphere", "box", "cylinder", "capsule", "cone",
+        // "ellipsoid", "barrel", "roundedBox", "roundedCylinder", "point", "segment", "convexHull", "triangleMesh" (with
+        // connected: false only a convex one that is not static) and "path2D". A path collides only with other paths and
+        // sets the envelope of the body to 0, so a model holds either paths or other shapes. Throws, with the body
+        // unchanged, for another type, for a path with a gap or out of the XY plane, for shapes with different materials
+        // and for a safe margin that fills a shape. Only a body with one sphere, box, cylinder, capsule or connected mesh
+        // without a frame has a binary checkpoint.
         setCollisionModel(body, model) {
             check(collisionModelOwners.get(model) === wasm);
             check(wasm.body_set_collision_model(id(body), model.index));
@@ -33030,7 +33033,7 @@ function convexRecord(s, points) {
 // ellipsoid {axes}; box {lengths}; roundedBox {lengths, sphereRadius};
 // cylinder, capsule and cone {radius, height}; roundedCylinder {radius,
 // height, sphereRadius}; convexHull {points}; triangleMesh {vertices, faces,
-// isStatic, isConvex, radius = 0}; barrel {yLow, yHigh, axisVert, axisHor,
+// isStatic, isConvex, radius = 0, connected = true (false for a triangle soup)}; barrel {yLow, yHigh, axisVert, axisHor,
 // rOffset}; point {point, radius}; segment {points, owns, radius}; triangle
 // {vertices}; connectedTriangle {vertices, neighbors (point or null each),
 // ownsVertex, ownsEdge, sphereRadius}; path2D {pieces ({type: "segment",
@@ -33056,7 +33059,7 @@ function collisionShapeValues(type, p) {
         roundedBox: () => [...vector(p.lengths), p.sphereRadius], cylinder: () => [p.radius, p.height],
         roundedCylinder: () => [p.radius, p.height, p.sphereRadius], capsule: () => [p.radius, p.height],
         cone: () => [p.radius, p.height], convexHull: () => points(p.points),
-        triangleMesh: () => [bit(p.isStatic), bit(p.isConvex), p.radius ?? 0, list(p.vertices).length,
+        triangleMesh: () => [bit(p.isStatic) + 2 * bit(!(p.connected ?? true)), bit(p.isConvex), p.radius ?? 0, list(p.vertices).length,
             list(p.faces).length, ...points(p.vertices), ...p.faces.flatMap(f => list(f, 3))],
         barrel: () => [p.yLow, p.yHigh, p.axisVert, p.axisHor, p.rOffset],
         point: () => [...vector(p.point), p.radius],
@@ -33243,7 +33246,8 @@ const VISUAL_SHAPES = [["sphere", "radius"], ["box", "lengths"], ["cylinder", "r
     ["line", "line"], ["segment"], ["spring", "radius", "resolution", "turns"]];
 const COLLISION_SIZES = { sphere: ["radius"], ellipsoid: ["lengths"], box: ["lengths"], roundedBox: ["lengths", "sphereRadius"],
     cylinder: ["radius", "height"], roundedCylinder: ["radius", "height", "sphereRadius"], capsule: ["radius", "height"],
-    cone: ["radius", "height"], convexHull: ["points"], triangleMesh: ["radius", "mesh"] };
+    cone: ["radius", "height"], convexHull: ["points"], triangleMesh: ["radius", "mesh"],
+    barrel: [], point: ["radius"], segment: ["radius"], path2D: ["sweepRadius"] };
 const URDF_MATERIAL = { mu: 0.8, cr: 0.01, Y: 2e7, nu: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
 const MATERIAL_DATA = { mu: 0.8, cr: 0.01, young: 2e7, poisson: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
 const GEOMETRY_COLORS = ["colorBoxes", "colorSpheres", "colorCylinders", "colorCones", "colorMeshes"];

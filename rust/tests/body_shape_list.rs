@@ -9,16 +9,21 @@
 //! the rays), 8.0e-12 for the reactions relative to the larger of 1 N s and their size, and 1.4e-14 for the state in SI
 //! units. The declared bound before the first comparison was 1e-9.
 use chrono_rs::{
-    collision::{CollisionModel, CollisionShape, CollisionShapeType, ModelDefaults, ShapeGeometry},
+    collision::{
+        shape::{BarrelShape, SegmentShape},
+        CollisionModel, CollisionShape, CollisionShapeType, ModelDefaults, ShapeGeometry,
+    },
     joints::Solver,
+    line_path::{LinePath, Piece},
     math::{Frame, Quat, Vec3},
     physics::{
         contact_material::{ContactMaterial, ContactMaterialNsc, ContactMethod},
         Body, Error, Nsc, RayFilter, Smc, System, VIS_SHAPES,
     },
     solver::ChronoPsor,
-    surface::{HullPoints, TriangleMesh},
+    surface::{HullPoints, Triangle, TriangleMesh, TriangleSoup},
 };
+use std::f64::consts::{PI, TAU};
 
 const ROWS: &str = include_str!("body-shape-list.csv");
 const POINT: f64 = 2.4e-15;
@@ -132,6 +137,58 @@ fn surface(k: usize) -> TriangleMesh {
     TriangleMesh::new(vertices, faces).unwrap()
 }
 
+const ENDS: [[Vec3; 2]; 2] = [
+    [Vec3::new(-0.3, 0., 0.), Vec3::new(0.3, 0.05, 0.)],
+    [Vec3::new(0., -0.4, 0.02), Vec3::new(0.05, 0.4, -0.02)],
+];
+
+fn arc(x: f64, y: f64, radius: f64, angle1: f64, angle2: f64, counterclockwise: bool) -> Piece {
+    Piece::Arc {
+        origin: Frame::new(Vec3::new(x, y, 0.), Quat::IDENTITY),
+        radius,
+        angle1,
+        angle2,
+        counterclockwise,
+    }
+}
+
+fn line(a: f64, b: f64, c: f64, d: f64) -> Piece {
+    Piece::Segment {
+        start: Vec3::new(a, b, 0.),
+        end: Vec3::new(c, d, 0.),
+    }
+}
+
+/// A half disc, a line with a round hole, a rectangle, a disc, a cup and a line with a round hill.
+fn path(k: usize) -> Vec<Piece> {
+    match k {
+        0 => vec![arc(0., 0., 0.3, 0., PI, false), line(-0.3, 0., 0.3, 0.)],
+        1 => vec![
+            line(-2., 0.1, -0.5, 0.),
+            arc(0., 0., 0.5, -PI, 0., true),
+            line(0.5, 0., 2., 0.04),
+        ],
+        2 => vec![
+            line(-0.3, -0.15, -0.3, 0.15),
+            line(-0.3, 0.15, 0.3, 0.15),
+            line(0.3, 0.15, 0.3, -0.15),
+            line(0.3, -0.15, -0.3, -0.15),
+        ],
+        3 => vec![arc(0., 0., 0.2, TAU, 0., false)],
+        4 => vec![arc(0., 0., 0.35, -2.8, -0.3, true)],
+        _ => vec![
+            line(-2., 0., -0.6, 0.),
+            arc(0., -0.8, 1., 0.8f64.atan2(-0.6), 0.8f64.atan2(0.6), false),
+            line(0.6, 0., 2., 0.),
+        ],
+    }
+}
+
+fn path_shape(pieces: Vec<Piece>, sweep_radius: f64) -> CollisionShape {
+    let path = LinePath::new(pieces.into_iter().map(|p| (p, 1.)).collect(), false);
+    CollisionShape::new(ShapeGeometry::Path2D { path, sweep_radius }, None).unwrap()
+}
+
 fn mesh_shape(mesh: TriangleMesh, radius: f64) -> CollisionShape {
     let geometry = ShapeGeometry::TriangleMesh {
         mesh: Some(mesh),
@@ -149,6 +206,50 @@ fn shape(v: &[f64; 13]) -> CollisionShape {
         2 => CollisionShape::cylinder(None, v[1], v[2]),
         3 => CollisionShape::capsule(None, v[1], v[2]),
         4 => CollisionShape::new(ShapeGeometry::ConvexHull(cloud(v[1] as usize)), None),
+        6 => CollisionShape::new(
+            ShapeGeometry::Point {
+                point: Vec3::ZERO,
+                radius: v[1],
+            },
+            None,
+        ),
+        7 => CollisionShape::cone(None, v[1], v[2]),
+        8 => CollisionShape::rounded_box(None, vector(&v[1..4]), v[11]),
+        9 => CollisionShape::rounded_cylinder(None, v[1], v[2], v[3]),
+        12 => {
+            let mesh = surface(v[1] as usize);
+            let corners = |f: &[usize; 3]| Triangle(f.map(|i| mesh.vertices()[i]));
+            let soup = TriangleSoup::new(mesh.faces().iter().map(corners).collect()).unwrap();
+            CollisionShape::new(
+                ShapeGeometry::TriangleSoup {
+                    soup,
+                    is_static: false,
+                    is_convex: true,
+                    radius: v[2],
+                },
+                None,
+            )
+        }
+        13 => CollisionShape::new(
+            ShapeGeometry::Segment(SegmentShape {
+                points: ENDS[v[1] as usize],
+                owns: [true; 2],
+                radius: v[2],
+            }),
+            None,
+        ),
+        14 => Some(path_shape(path(v[1] as usize), v[2])),
+        10 => CollisionShape::ellipsoid(None, vector(&v[1..4])),
+        11 => CollisionShape::new(
+            ShapeGeometry::Barrel(BarrelShape {
+                y_low: v[1],
+                y_high: v[2],
+                axis_vert: v[3],
+                axis_hor: v[11],
+                r_offset: v[12],
+            }),
+            None,
+        ),
         _ => Some(mesh_shape(surface(v[1] as usize), v[2])),
     }
     .unwrap()
@@ -183,6 +284,7 @@ fn scene(rows: &[&Row]) -> (System, f64) {
         match row.kind {
             0 => {
                 step = v[0];
+                world.gravity = vector(&v[2..]);
                 if row.id == 1 {
                     assert!(world.set_smc(Some(Smc {
                         use_material_properties: false,
@@ -211,7 +313,6 @@ fn scene(rows: &[&Row]) -> (System, f64) {
                     ContactMethod::Nsc
                 };
                 let mut model = ModelDefaults::for_system(method).model();
-                assert_eq!(f64::from(model.envelope()), v[8]);
                 assert!(model.set_family(v[5] as i32) && model.set_family_mask(v[6] as i16));
                 for shape_row in rows.iter().filter(|r| r.kind == 2 && r.id == row.id) {
                     let mut place = frame(&shape_row.v[4..]);
@@ -226,6 +327,8 @@ fn scene(rows: &[&Row]) -> (System, f64) {
                     row.scene,
                     row.id
                 );
+                // A 2D path drops the envelope.
+                assert_eq!(body.collision_envelope as f32, v[8] as f32);
                 assert_eq!(world.add_body(body), row.id);
             }
             _ => {}
@@ -239,7 +342,7 @@ fn contacts_and_motion_match_chrono() {
     let rows = rows();
     let (mut contacts, mut states, mut worst) = (0, 0, [0f64; 3]);
     let last = rows.last().unwrap().scene;
-    assert_eq!(last, PLACED);
+    assert_eq!(last, 38);
     for id in 0..=last {
         let rows: Vec<&Row> = rows.iter().filter(|r| r.scene == id).collect();
         let (mut world, dt) = scene(&rows);
@@ -324,7 +427,7 @@ fn contacts_and_motion_match_chrono() {
         }
     }
     println!("shape lists: {contacts} contacts, {states} states, largest errors {worst:?}");
-    assert_eq!((contacts, states), (6839, 1720));
+    assert_eq!((contacts, states), (12262, 5150));
     assert!(worst[0] < POINT && worst[1] < FORCE && worst[2] < STATE);
 }
 
@@ -333,7 +436,7 @@ fn contacts_and_motion_match_chrono() {
 fn rays_match_chrono() {
     let rows = rows();
     let (mut hits, mut misses, mut worst) = (0, 0, 0f64);
-    for id in 0..=PLACED {
+    for id in 0..=rows.last().unwrap().scene {
         let rows: Vec<&Row> = rows.iter().filter(|r| r.scene == id).collect();
         let (mut world, _) = scene(&rows);
         for row in rows.iter().filter(|r| r.kind == 3) {
@@ -358,7 +461,7 @@ fn rays_match_chrono() {
         }
     }
     println!("shape list rays: {hits} hits, {misses} misses, largest error {worst:e}");
-    assert_eq!((hits, misses), (476, 4));
+    assert_eq!((hits, misses), (1063, 25));
     assert!(worst < POINT);
 }
 
@@ -406,7 +509,21 @@ fn a_refused_model_leaves_the_body_unchanged() {
     let mut kept = model(&[(cube(1.), raised(0.5)), (hull(0), raised(1.))]);
     assert!(kept.set_family(2) && kept.disallow_collisions_with(4));
     assert!(body.set_collision_model(&kept));
-    let point = CollisionShape::cone(None, 1., 1.).unwrap();
+    let triangle = Triangle([Vec3::ZERO, Vec3::X, Vec3::Y]);
+    let other = |g| CollisionShape::new(g, None).unwrap();
+    let soup = |is_static, is_convex| {
+        other(ShapeGeometry::TriangleSoup {
+            soup: TriangleSoup::new(vec![triangle]).unwrap(),
+            is_static,
+            is_convex,
+            radius: 0.,
+        })
+    };
+    let gap = vec![line(0., 0., 1., 0.), line(1.1, 0., 2., 0.)];
+    let steep = Piece::Segment {
+        start: Vec3::ZERO,
+        end: Vec3::new(1., 0., 1.),
+    };
     let nsc = ContactMaterial::Nsc(ContactMaterialNsc::default());
     let coated = CollisionShape::cuboid(Some(nsc), Vec3::new(1., 1., 1.)).unwrap();
     let empty = CollisionShape::empty(CollisionShapeType::Box);
@@ -417,7 +534,24 @@ fn a_refused_model_leaves_the_body_unchanged() {
     turned.rotation = Quat::new(2., 0., 0., 0.);
     for refused in [
         model(&[]),
-        model(&[(cube(1.), raised(1.)), (point, Frame::IDENTITY)]),
+        model(&[
+            (cube(1.), raised(1.)),
+            (other(ShapeGeometry::Triangle(triangle)), Frame::IDENTITY),
+        ]),
+        // C++ takes the static mesh with a tree and decomposes the other one.
+        model(&[(soup(true, true), raised(1.))]),
+        model(&[(soup(false, false), raised(1.))]),
+        // C++ throws for these paths, and a path takes the envelope away from other shapes.
+        model(&[(path_shape(gap, 0.), Frame::IDENTITY)]),
+        model(&[(path_shape(vec![steep], 0.), Frame::IDENTITY)]),
+        model(&[
+            (cube(1.), raised(1.)),
+            (path_shape(path(2), 0.), Frame::IDENTITY),
+        ]),
+        model(&[(
+            CollisionShape::empty(CollisionShapeType::Path2D),
+            raised(1.),
+        )]),
         model(&[(cube(1.), raised(1.)), (coated, Frame::IDENTITY)]),
         model(&[(empty, raised(1.))]),
         model(&[(CollisionShape::new(flat, None).unwrap(), raised(1.))]),
@@ -484,4 +618,132 @@ fn an_offset_hull_keeps_its_symmetry() {
         assert!((v.x.abs() - 0.28984196).abs() < 1e-7, "{v:?}");
         assert!((v.y.abs() - 0.34094830).abs() < 1e-7, "{v:?}");
     }
+}
+
+/// The depths of the contacts of two bodies that turn together, the second one at `offset`.
+fn touching(shapes: [CollisionShape; 2], offset: Vec3, turn: Quat) -> Vec<f64> {
+    let mut world = System::new(Vec3::ZERO);
+    for (shape, position) in shapes.into_iter().zip([Vec3::ZERO, offset]) {
+        let mut body = Body::new(1., turn.rotate(position)).unwrap();
+        body.orientation = turn;
+        assert!(body.set_collision_model(&model(&[(shape, Frame::IDENTITY)])));
+        world.add_body(body);
+    }
+    let contacts = world.contacts().unwrap();
+    contacts.iter().map(|c| c.contact.depth).collect()
+}
+
+/// The box of cbt2DsegmentShape takes the height of the first end and widens along the axes X and Y of the world, so that
+/// the compiled path loses this contact in the XZ plane (cbt2DShape.cpp:189-196). The port has it in every plane.
+#[test]
+fn a_path_collides_in_every_plane() {
+    let slope = path_shape(vec![line(-1., -0.4, 1., 0.4)], 0.001);
+    let normal = Vec3::new(-0.4, 1., 0.) * 1.16f64.sqrt().recip();
+    let offset = Vec3::new(0.6, 0.24, 0.) + normal * 0.19;
+    let half = 0.5f64.sqrt();
+    for turn in [
+        Quat::IDENTITY,
+        Quat::new(half, half, 0., 0.),
+        Quat::new(half, 0., half, 0.),
+        Quat::new(0.5, 0.5, 0.5, 0.5),
+    ] {
+        let depths = touching([slope.clone(), path_shape(path(3), 0.001)], offset, turn);
+        assert_eq!(depths.len(), 1, "{turn:?}");
+        assert!((depths[0] + 0.01).abs() < 1e-7, "{depths:?}");
+    }
+}
+
+/// The compiled class finds nothing on a full concave circle, whose range of angles is empty in single precision, and
+/// drops the rotation of an arc (ChCollisionModelBullet.cpp:336-352).
+#[test]
+fn a_concave_arc_holds_a_disc() {
+    let offset = Vec3::Y * -0.16;
+    let mut turned = arc(0., 0., 0.35, PI - 2.8, PI - 0.3, true);
+    if let Piece::Arc { origin, .. } = &mut turned {
+        origin.rotation = Quat::new(0., 0., 0., 1.);
+    }
+    for cup in [
+        path(4),
+        vec![arc(0., 0., 0.35, 0., TAU, true)],
+        vec![turned],
+    ] {
+        let pair = [path_shape(cup, 0.001), path_shape(path(3), 0.001)];
+        let depths = touching(pair, offset, Quat::IDENTITY);
+        assert_eq!(depths.len(), 1);
+        assert!((depths[0] + 0.01).abs() < 1e-7, "{depths:?}");
+    }
+    // A smaller cup than the disc never touches it, and the open side of a cup neither.
+    let small = path_shape(vec![arc(0., 0., 0.19, 0., TAU, true)], 0.001);
+    let disc = path_shape(path(3), 0.001);
+    assert!(touching([small, disc.clone()], offset, Quat::IDENTITY).is_empty());
+    let cup = path_shape(path(4), 0.001);
+    assert!(touching([cup, disc], -offset, Quat::IDENTITY).is_empty());
+}
+
+/// Bullet reads a piece of a path as a mesh when it casts a ray; a ray passes a path here. The frame of a path moves it,
+/// which the compiled narrow phase ignores (ChCollisionAlgorithmsBullet.cpp:387).
+#[test]
+fn a_frame_moves_a_path_and_rays_pass_it() {
+    let mut world = System::new(Vec3::ZERO);
+    let cup = path_shape(path(4), 0.001);
+    let disc = path_shape(path(3), 0.001);
+    let place = Frame::new(Vec3::new(3., 1., 0.), Quat::IDENTITY);
+    for (shape, frame) in [(cup, place), (disc, Frame::IDENTITY)] {
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        assert!(body.set_collision_model(&model(&[(shape, frame)])));
+        assert_eq!(body.collision_envelope, 0.);
+        world.add_body(body);
+    }
+    assert!(world.contacts().unwrap().is_empty());
+    world.body_mut(1).unwrap().position = Vec3::new(3., 0.84, 0.);
+    assert_eq!(world.contacts().unwrap().len(), 1);
+    let hit = world.ray_hit(
+        Vec3::new(3., 0.84, 1.),
+        Vec3::new(3., 0.84, -1.),
+        RayFilter::default(),
+    );
+    assert!(hit.unwrap().is_none());
+}
+
+/// ChCollisionModelBullet leaves the position of a point shape out (ChCollisionModelBullet.cpp:224-232), and the support
+/// map of cbtBarrelShape divides by zero along its axis (cbtBarrelShape.cpp).
+#[test]
+fn a_point_has_its_position_and_a_barrel_its_poles() {
+    let ray = |shape: ShapeGeometry, from: Vec3| {
+        let mut world = System::new(Vec3::ZERO);
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        let shape = CollisionShape::new(shape, None).unwrap();
+        assert!(body.set_collision_model(&model(&[(shape, Frame::IDENTITY)])));
+        world.add_body(body);
+        let hit = world.ray_hit(from, Vec3::ZERO, RayFilter::default());
+        hit.unwrap().unwrap().point
+    };
+    let point = ShapeGeometry::Point {
+        point: Vec3::Z,
+        radius: 0.1,
+    };
+    assert!((ray(point, Vec3::Z * 3.) - Vec3::Z * 1.1).norm() < 1e-6);
+    let barrel = ShapeGeometry::Barrel(BarrelShape {
+        y_low: -0.2,
+        y_high: 0.25,
+        axis_vert: 0.8,
+        axis_hor: 0.2,
+        r_offset: 0.15,
+    });
+    // The compiled surface has the envelope of 0.03 and the margin of 0.01 around the barrel: a ray beside the axis hits
+    // it at 0.29014.
+    assert!((ray(barrel.clone(), Vec3::Y * 3.).y - 0.29).abs() < 1e-3);
+    assert!((ray(barrel, Vec3::Y * -3.).y + 0.24).abs() < 1e-3);
+}
+
+/// A mesh without connectivity has the type of a mesh, and no archive.
+#[test]
+fn a_triangle_soup_is_a_mesh_without_archive() {
+    let mut row = [0.; 13];
+    row[..3].copy_from_slice(&[12., 1., 0.02]);
+    let shape = shape(&row);
+    assert_eq!(shape.kind(), CollisionShapeType::TriangleMesh);
+    assert_eq!(shape.radius(), Some(0.02));
+    assert_eq!(shape.bounding_box().max, Vec3::new(0.2, 0.15, 0.1));
+    assert!(shape.to_archive(false).is_none());
 }

@@ -133,7 +133,11 @@ impl Primitive {
                 rim(t.origin - z * h, z, x, r, &mut line);
                 rim(t.origin + z * h, z, x, r, &mut line);
             }
-            Core::Triangle(_) | Core::Hull(_) => return None,
+            Core::Triangle(_)
+            | Core::Hull(_)
+            | Core::Faces(_)
+            | Core::Smooth(_)
+            | Core::Path(_) => return None,
         }
         Some(lines)
     }

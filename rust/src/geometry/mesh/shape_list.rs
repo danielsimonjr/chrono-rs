@@ -7,13 +7,15 @@ use super::mesh_pair::{
 use super::scalar_query::convex_witnesses;
 use super::{Aabb, CollisionMesh};
 use crate::collision::{shape::ShapeGeometry, CollisionModel, CollisionShape};
+use crate::geometry::path_shapes::{self, PathShape};
 use crate::geometry::primitive_ray::{core_ray, PrimitiveHit};
 use crate::geometry::ray::Segment;
 use crate::geometry::scalar::{Core, Transform, V};
+use crate::geometry::smooth_shapes::SmoothShape;
 use crate::geometry::{
     CachedContact, ChildHistory, Contact, ContactManifold, ManifoldPoint, Primitive,
 };
-use crate::math::Frame;
+use crate::math::{Frame, Vec3};
 use crate::surface::HullPoints;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -25,6 +27,11 @@ enum ChildShape {
     Primitive(Primitive),
     /// The points of the `cbtConvexHullShape`, moved inward by the safe margin.
     Hull(Vec<V>),
+    Smooth(SmoothShape),
+    /// The corners of the faces of a mesh without connectivity.
+    Faces(Vec<V>),
+    /// A piece of a 2D path. Its margin holds the envelope, which the model then drops.
+    Path(PathShape),
     /// A face of [ShapeList::meshes], whose vertices are in the axes of the list.
     Face(usize, usize),
 }
@@ -50,6 +57,8 @@ pub(crate) struct ShapeList {
     margin: f32,
     /// `ChCollisionModel::GetSafeMargin` after `Populate`: the last shape that sets it wins.
     report: f32,
+    /// Whether the shapes are 2D paths.
+    path: bool,
     /// Tells apart the lists that contact histories belong to.
     id: u64,
 }
@@ -80,8 +89,17 @@ impl ShapeList {
             compound: false,
             margin: 0.,
             report: initial,
+            path: false,
             id: 0,
         };
+        // The envelope that a path drops would change the other shapes.
+        let paths = instances
+            .iter()
+            .filter(|i| matches!(i.shape.geometry(), ShapeGeometry::Path2D { .. }))
+            .count();
+        if paths != 0 && paths != instances.len() {
+            return None;
+        }
         for instance in instances {
             let frame = instance.frame;
             if !frame.position.is_finite() || (frame.rotation.norm() - 1.).abs() > 1e-9 {
@@ -114,7 +132,21 @@ impl ShapeList {
         });
     }
 
-    // One shape with its margin; None inside after a mesh, whose faces are injected here.
+    // A shape of the general narrow phase at the frame that its core has.
+    #[allow(clippy::option_option)]
+    fn smooth(
+        &mut self,
+        shape: SmoothShape,
+        frame: Frame,
+        margin: f32,
+    ) -> Option<Option<(ChildShape, f32)>> {
+        shape.core(0., margin)?;
+        let shape = ChildShape::Smooth(shape);
+        self.inject(shape, Some(frame), margin, frame == Frame::IDENTITY);
+        Some(None)
+    }
+
+    // One shape with its margin; None inside after a shape that is injected here.
     #[allow(clippy::option_option)]
     fn child(
         &mut self,
@@ -143,6 +175,56 @@ impl ShapeList {
             ShapeGeometry::Capsule(Some(c)) => {
                 self.report = narrowed(initial, 0.2 * c.radius().min(c.height() / 2.));
                 primitive(Primitive::Capsule(*c), c.radius() as f32)
+            }
+            ShapeGeometry::Point { point, radius } => {
+                self.report = *radius as f32;
+                let at = Frame {
+                    position: frame.transform_point(*point),
+                    ..frame
+                };
+                self.smooth(SmoothShape::Point(*radius), at, self.report)
+            }
+            ShapeGeometry::Cone(Some(c)) => {
+                let (radius, height) = (c.radius(), c.height());
+                let safe = f64::from(initial).min(0.2 * radius.min(height));
+                self.report = safe as f32;
+                // The core lies inside of the cone by the safe margin: the same apex angle, a raised base and a lowered
+                // apex (ChCollisionModelBullet.cpp:210-226).
+                let slant = (radius * radius + height * height).sqrt();
+                let offset = -safe * (slant / radius - 1.) / 2.;
+                let at = Frame {
+                    position: frame.transform_point(Vec3::Z * offset),
+                    ..frame
+                };
+                self.smooth(SmoothShape::Cone(radius, height, safe), at, self.report)
+            }
+            ShapeGeometry::RoundedBox(Some(b)) => {
+                let l = b.lengths();
+                self.report = narrowed(initial, 0.1 * l.x.min(l.y).min(l.z));
+                let shape = SmoothShape::RoundedBox(l * 0.5, b.sphere_radius());
+                self.smooth(shape, frame, initial)
+            }
+            ShapeGeometry::RoundedCylinder(Some(c)) => {
+                let (radius, half) = (c.radius(), c.height() / 2.);
+                self.report = narrowed(initial, 0.2 * radius.min(half));
+                let shape = SmoothShape::RoundedCylinder(radius, half, c.sphere_radius());
+                self.smooth(shape, frame, initial)
+            }
+            ShapeGeometry::Ellipsoid(Some(e)) => {
+                self.smooth(SmoothShape::Ellipsoid(e.axes() * 0.5), frame, initial)
+            }
+            ShapeGeometry::Barrel(b) => {
+                let sizes = [b.axis_vert, b.axis_hor, b.y_high - b.y_low];
+                if !(sizes.into_iter().all(|x| x > 0. && x.is_finite())
+                    && b.y_low.is_finite()
+                    && b.r_offset >= 0.
+                    && b.r_offset.is_finite())
+                {
+                    return None;
+                }
+                let least = (b.axis_vert / 2.).min(b.axis_hor / 2.).min(sizes[2]);
+                self.report = narrowed(initial, 0.15 * least);
+                self.smooth(SmoothShape::Barrel(*b), frame, initial)
             }
             ShapeGeometry::ConvexHull(points) => {
                 let cloud = HullPoints::new(points.clone())?;
@@ -178,6 +260,42 @@ impl ShapeList {
                 }
                 Some(None)
             }
+            // InjectSegmentProxy.
+            ShapeGeometry::Segment(s) => {
+                self.report = s.radius as f32;
+                let ends = s.points.map(|p| frame.transform_point(p));
+                let finite = |p: &Vec3| V::narrow(*p).sq().is_finite();
+                ends.iter().all(finite).then_some(())?;
+                self.smooth(SmoothShape::Segment(ends), Frame::IDENTITY, self.report)
+            }
+            ShapeGeometry::Path2D {
+                path: Some(path),
+                sweep_radius,
+            } => {
+                let envelope = if self.path { 0. } else { self.model.envelope() };
+                self.path = true;
+                let centered = frame == Frame::IDENTITY;
+                for piece in path_shapes::pieces(path, *sweep_radius)? {
+                    if self.children.len() >= MAX_CHILDREN {
+                        return None;
+                    }
+                    let margin = envelope + initial;
+                    self.inject(ChildShape::Path(piece), Some(frame), margin, centered);
+                }
+                Some(None)
+            }
+            // InjectTriangleMesh reads the static flag first; the margin is the envelope, and the safe margin stays.
+            ShapeGeometry::TriangleSoup {
+                soup,
+                is_static: false,
+                is_convex: true,
+                ..
+            } => {
+                let points = soup.triangles().iter().flat_map(|t| t.0);
+                let points: Vec<V> = points.map(V::narrow).collect();
+                (!points.is_empty() && points.iter().all(|p| p.sq().is_finite()))
+                    .then_some(Some((ChildShape::Faces(points), 0.)))
+            }
             _ => None,
         }
     }
@@ -190,6 +308,11 @@ impl ShapeList {
     /// Children of the collision object.
     pub(crate) fn len(&self) -> usize {
         self.children.len()
+    }
+
+    /// Whether the list has 2D paths, for which the model has no envelope.
+    pub(crate) fn has_paths(&self) -> bool {
+        self.path
     }
 
     /// Whether the collision object is a compound.
@@ -211,6 +334,9 @@ impl ShapeList {
             .map(|child| {
                 let (core, margin) = match &child.shape {
                     ChildShape::Primitive(p) => p.scalar_core(envelope, child.margin)?,
+                    ChildShape::Faces(points) => (Core::Faces(points), envelope),
+                    ChildShape::Path(shape) => (Core::Path(*shape), child.margin),
+                    ChildShape::Smooth(shape) => shape.core(envelope, child.margin)?,
                     ChildShape::Hull(points) => (Core::Hull(points), envelope + child.margin),
                     &ChildShape::Face(mesh, face) => {
                         return Leaf::face(&self.meshes[mesh], mesh, face, envelope, child.margin)
@@ -224,14 +350,18 @@ impl ShapeList {
                     offsets: [envelope, child.margin],
                 })
             })
-            .collect::<Option<_>>()?;
+            .collect::<Option<Vec<_>>>()?;
         Some(Collider {
             frame,
+            margin: if self.compound {
+                envelope + self.margin
+            } else {
+                leaves[0].margin
+            },
             leaves,
             meshes: self.meshes.iter().collect(),
             compound: self.compound,
             envelope,
-            margin: envelope + self.margin,
             report: self.report.into(),
         })
     }
@@ -254,7 +384,9 @@ impl ShapeList {
                 }
             }
         };
-        for leaf in collider.leaves.iter().filter(|l| l.face.is_none()) {
+        // A 2D path has no surface for a ray.
+        let solid = |l: &&Leaf| l.face.is_none() && !matches!(l.core, Core::Path(_));
+        for leaf in collider.leaves.iter().filter(solid) {
             let env = f64::from(collider.envelope);
             keep(core_ray(ray.ends(), leaf.pose(&object)?, leaf.core, leaf.margin, env).ok()?);
         }
@@ -477,7 +609,14 @@ pub(crate) fn contacts(
             let _ = manifold.report_pair(frames[0], frames[1], limit, report)?;
         }
         let (x, y) = (&a.leaves[i], &b.leaves[j]);
-        let reversed = matches!((x.core, y.core), (Core::Box(_), Core::Capsule { .. }));
+        let reversed = matches!(
+            (x.core, y.core),
+            (Core::Box(_), Core::Capsule { .. })
+                | (
+                    Core::Path(PathShape::Segment { .. }),
+                    Core::Path(PathShape::Arc { .. })
+                )
+        );
         if old.is_none() {
             if let (Some((m, f)), Some((n, g))) = (x.face, y.face) {
                 let [left, right] = &mut surfaces;

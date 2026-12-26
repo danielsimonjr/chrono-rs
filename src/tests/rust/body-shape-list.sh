@@ -8,8 +8,12 @@
 #   kind 1: a body in the order of AddBody. Fixed, mass, principal inertia (3), family, family mask, safe margin of its
 #           collision model after Populate, envelope
 #   kind 2: a shape of body id in the order of AddShape. Type (0 sphere, 1 box, 2 cylinder, 3 capsule, 4 convex hull,
-#           5 connected triangle mesh), three parameters (radius; lengths; radius and height; radius and height; index of
-#           the points; index of the mesh and sweep radius), frame (position, quaternion)
+#           5 connected triangle mesh, 6 point, 7 cone, 8 rounded box, 9 rounded cylinder, 10 ellipsoid, 11 barrel, 12
+#           convex mesh without connectivity, 13 segment, 14 2D path), three
+#           parameters (radius; lengths; radius and height; radius and height; index of the points; index of the mesh and
+#           sweep radius; radius; radius and height; lengths; radius, height and radius of the edges; axes; Y_low, Y_high and
+#           axis_vert; index of the mesh and its unused radius; index of the ends and radius; index of the path and sweep radius), frame (position, quaternion), two parameters (rounded box: radius of the edges; barrel: axis_hor and
+#           R_offset)
 # Rows of step 0 and later:
 #   kind 3: state of body id after the step (step 0: the initial state). Position, quaternion, velocity and angular
 #           velocity in world axes
@@ -45,13 +49,17 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionModel.h"
 #include "chrono/collision/ChCollisionSystem.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
+#include "chrono/geometry/ChTriangleMeshSoup.h"
+#include "chrono/geometry/ChLineArc.h"
+#include "chrono/geometry/ChLinePath.h"
+#include "chrono/geometry/ChLineSegment.h"
 
 using namespace chrono;
 
-enum Type { SPHERE, BOX, CYLINDER, CAPSULE, HULL, MESH };
+enum Type { SPHERE, BOX, CYLINDER, CAPSULE, HULL, MESH, POINT, CONE, ROUNDEDBOX, ROUNDEDCYL, ELLIPSOID, BARREL, SOUP, SEGMENT, PATH };
 struct Shape {
     int type;
-    std::array<double, 3> p;
+    std::array<double, 5> p;
     ChFrame<> frame;
 };
 struct Item {
@@ -105,6 +113,48 @@ std::shared_ptr<ChTriangleMeshConnected> surface(int k) {
     return mesh;
 }
 
+// The class keeps pointers to the ends.
+const ChVector3d ends[2][2] = {{{-0.3, 0, 0}, {0.3, 0.05, 0}}, {{0, -0.4, 0.02}, {0.05, 0.4, -0.02}}};
+
+// 2D paths: a half disc, a line with a round hole, a rectangle, a disc, a cup and a line with a round hill.
+std::shared_ptr<ChLinePath> path(int k) {
+    auto line = chrono_types::make_shared<ChLinePath>();
+    auto segment = [&](double a, double b, double c, double d) {
+        line->AddSubLine(chrono_types::make_shared<ChLineSegment>(ChVector3d(a, b, 0), ChVector3d(c, d, 0)));
+    };
+    auto arc = [&](double x, double y, double r, double first, double last, bool concave) {
+        line->AddSubLine(chrono_types::make_shared<ChLineArc>(ChCoordsys<>(ChVector3d(x, y, 0)), r, first, last, concave));
+    };
+    switch (k) {
+        case 0:
+            arc(0, 0, 0.3, 0, CH_PI, false);
+            segment(-0.3, 0, 0.3, 0);
+            break;
+        case 1:
+            segment(-2, 0.1, -0.5, 0);
+            arc(0, 0, 0.5, -CH_PI, 0, true);
+            segment(0.5, 0, 2, 0.04);
+            break;
+        case 2:
+            segment(-0.3, -0.15, -0.3, 0.15);
+            segment(-0.3, 0.15, 0.3, 0.15);
+            segment(0.3, 0.15, 0.3, -0.15);
+            segment(0.3, -0.15, -0.3, -0.15);
+            break;
+        case 3:
+            arc(0, 0, 0.2, CH_2PI, 0, false);
+            break;
+        case 4:
+            arc(0, 0, 0.35, -2.8, -0.3, true);
+            break;
+        default:
+            segment(-2, 0, -0.6, 0);
+            arc(0, -0.8, 1, std::atan2(0.8, -0.6), std::atan2(0.8, 0.6), false);
+            segment(0.6, 0, 2, 0);
+    }
+    return line;
+}
+
 std::shared_ptr<ChCollisionShape> make(const Shape& s, std::shared_ptr<ChContactMaterial> m) {
     const auto& p = s.p;
     switch (s.type) {
@@ -120,6 +170,31 @@ std::shared_ptr<ChCollisionShape> make(const Shape& s, std::shared_ptr<ChContact
             auto points = cloud(int(p[0]));
             return chrono_types::make_shared<ChCollisionShapeConvexHull>(m, points);
         }
+        case POINT:
+            return chrono_types::make_shared<ChCollisionShapePoint>(m, VNULL, p[0]);
+        case CONE:
+            return chrono_types::make_shared<ChCollisionShapeCone>(m, p[0], p[1]);
+        case ROUNDEDBOX:
+            return chrono_types::make_shared<ChCollisionShapeRoundedBox>(m, p[0], p[1], p[2], p[3]);
+        case ROUNDEDCYL:
+            return chrono_types::make_shared<ChCollisionShapeRoundedCylinder>(m, p[0], p[1], p[2]);
+        case ELLIPSOID:
+            return chrono_types::make_shared<ChCollisionShapeEllipsoid>(m, p[0], p[1], p[2]);
+        case BARREL:
+            return chrono_types::make_shared<ChCollisionShapeBarrel>(m, p[0], p[1], p[2], p[3], p[4]);
+        case SOUP: {
+            auto soup = chrono_types::make_shared<ChTriangleMeshSoup>();
+            const auto mesh = surface(int(p[0]));
+            for (unsigned int i = 0; i < mesh->GetNumTriangles(); ++i)
+                soup->AddTriangle(mesh->GetTriangle(i));
+            return chrono_types::make_shared<ChCollisionShapeTriangleMesh>(m, soup, false, true, p[1]);
+        }
+        case SEGMENT: {
+            const auto& e = ends[int(p[0])];
+            return chrono_types::make_shared<ChCollisionShapeSegment>(m, &e[0], &e[1], true, true, p[1]);
+        }
+        case PATH:
+            return chrono_types::make_shared<ChCollisionShapePath2D>(m, path(int(p[0])), p[1]);
         default:
             return chrono_types::make_shared<ChCollisionShapeTriangleMesh>(m, surface(int(p[0])), false, false, p[1]);
     }
@@ -147,7 +222,7 @@ class Collect : public ChContactContainer::ReportContactCallback {
     int scene, step;
 };
 
-void run(int scene, bool smc, int steps, const std::vector<Item>& items) {
+void run(int scene, bool smc, int steps, const std::vector<Item>& items, ChVector3d gravity = {0, 0, -9.81}) {
     std::shared_ptr<ChSystem> sys;
     std::shared_ptr<ChContactMaterial> material;
     if (smc) {
@@ -172,9 +247,9 @@ void run(int scene, bool smc, int steps, const std::vector<Item>& items) {
         sys->SetSolver(solver);
     }
     sys->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
-    sys->SetGravitationalAcceleration({0, 0, -9.81});
+    sys->SetGravitationalAcceleration(gravity);
     const double h = smc ? 0.0005 : 0.002;
-    row(scene, -1, 0, smc, {h, 0.5});
+    row(scene, -1, 0, smc, {h, 0.5, gravity.x(), gravity.y(), gravity.z()});
     std::vector<std::shared_ptr<ChBody>> bodies;
     for (const auto& item : items) {
         auto body = chrono_types::make_shared<ChBody>();
@@ -211,7 +286,7 @@ void run(int scene, bool smc, int steps, const std::vector<Item>& items) {
             const auto& p = s.frame.GetPos();
             const auto& q = s.frame.GetRot();
             row(scene, -1, 2, int(i),
-                {double(s.type), s.p[0], s.p[1], s.p[2], p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3()});
+                {double(s.type), s.p[0], s.p[1], s.p[2], p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3(), s.p[3], s.p[4]});
         }
     }
     auto collect = chrono_types::make_shared<Collect>();
@@ -232,6 +307,9 @@ void run(int scene, bool smc, int steps, const std::vector<Item>& items) {
                 {p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3(), v.x(), v.y(), v.z(), w.x(), w.y(), w.z()});
         }
     }
+    // Bullet takes the pieces of a 2D path for a mesh when it casts a ray (cbtCollisionWorld.cpp:373).
+    if (gravity.y() != 0)
+        return;
     // The collision objects take the final poses.
     sys->ComputeCollisions();
     int ray = 0;
@@ -305,6 +383,75 @@ int main(int argc, char** argv) {
     // The compiled class drops the frame of a triangle mesh (ChCollisionModelBullet.cpp, InjectTriangleProxy).
     Item placed{false, 10, {{MESH, {2, 0.02, 0}, at(0, 0, 0.5, 0.3)}}, {0, 0, 0.25}, tilt, {0.4, 0.1, -0.8}, {0.3, -0.5, 0.2}};
     run(scene++, false, 60, {patch, placed});
+    // The other convex shapes, alone on a box and together on a mesh, on boxes, on hulls and on points.
+    auto alone = [&](Shape s, double z) { return Item{false, 5, {s}, {0, 0, z}, tilt, {0.4, 0.1, -0.8}, {0.3, -0.5, 0.2}}; };
+    run(scene++, false, 80, {patch, alone({CONE, {0.3, 0.5}, center}, 0.24)});
+    run(scene++, false, 80, {flat, alone({ROUNDEDBOX, {0.6, 0.4, 0.3, 0.05}, center}, 0.24)});
+    run(scene++, false, 80, {patch, alone({ROUNDEDCYL, {0.25, 0.4, 0.06}, at(0.05, 0, 0.02, 1.2, {1, 0, 0.1})}, 0.3)});
+    run(scene++, false, 80, {alone({ELLIPSOID, {0.6, 0.4, 0.25}, center}, 0.16), flat});
+    run(scene++, false, 80, {patch, alone({BARREL, {-0.2, 0.25, 0.8, 0.2, 0.15}, center}, 0.27)});
+    run(scene++, false, 80, {patch, alone({BARREL, {-0.5, 0.5, 0.5, 0.3, 0.1}, at(0, 0, 0, 1.6, {1, 0, 0})}, 0.29)});
+    Item round{false, 20,
+               {{CONE, {0.15, 0.3}, at(0.5, 0.1, 0.1, 1.5, {1, 0.2, 0})}, {BARREL, {-0.12, 0.12, 0.4, 0.1, 0.1}, at(-0.2, 0.35, 0.1, 0.3)},
+                {ROUNDEDBOX, {0.3, 0.3, 0.3, 0.04}, at(0, -0.3, 0.12, 0.2)}, {ROUNDEDCYL, {0.15, 0.2, 0.03}, at(-0.5, -0.2, 0.12, 1.4, {1, 0, 0.1})},
+                {ELLIPSOID, {0.3, 0.2, 0.25}, at(0.1, 0.4, 0.1, 0.4)}, {POINT, {0.02}, at(0.4, -0.3, 0)}},
+               {0, 0, 0.1}, tilt, {0.4, 0.1, -0.8}, {0.3, -0.5, 0.2}};
+    run(scene++, false, 60, {rough, round});
+    run(scene++, true, 100, {patch, round});
+    Item top = round;
+    top.pos = {0.05, 0.02, 0.55};
+    top.rot = QuatFromAngleX(0.1);
+    top.vel = {0, 0, -1};
+    run(scene++, false, 60, {patch, boxes, top});
+    run(scene++, false, 60, {top, hulls, patch});
+    round.pos = {0.03, 0, 0.12};
+    run(scene++, false, 60, {list, round, top});
+    // Points on points never touch; a point meets a sphere and a capsule.
+    Item points{false, 5, {{POINT, {0.05}, at(0.2, 0.2, 0)}, {POINT, {0.05}, at(-0.2, 0.2, 0)}, {POINT, {0.05}, at(0, -0.2, 0)}}, {0, 0, 0.04}, QUNIT, {0, 0, -0.1}, VNULL};
+    Item falling = points;
+    falling.pos = {0, 0, 0.25};
+    falling.vel = {0, 0, -1.5};
+    ball.pos = {0, 0, 0.5};
+    bar.pos = {0, -0.2, 0.9};
+    bar.rot = QuatFromAngleY(1.5);
+    run(scene++, false, 80, {patch, points, falling, ball, bar});
+    // Convex meshes without connectivity, alone, on each other, on a sphere and on a mesh.
+    run(scene++, false, 80, {patch, alone({SOUP, {1, 0.02, 0}, center}, 0.16)});
+    Item soups{false, 20, {{SOUP, {2, 0.02, 0}, at(0.25, 0, 0.15, 0.1)}, {SOUP, {1, 0.02, 0}, at(-0.4, 0.02, 0.12, -0.15, {0, 1, 1})}},
+               {0, 0, 0.16}, tilt, {0.4, 0.1, -0.8}, {0.3, -0.5, 0.2}};
+    Item upper = alone({SOUP, {1, 0.02, 0}, center}, 0.65);
+    upper.pos = {-0.4, 0, 0.65};
+    ball.pos = {0.3, 0.05, 0.9};
+    run(scene++, false, 80, {flat, soups, upper, ball});
+    run(scene++, false, 60, {soups, rough});
+    // Segments with a radius on a box, on a mesh and under a capsule; two segments never touch.
+    Item rods{false, 5, {{SEGMENT, {0, 0.04, 0}, center}, {SEGMENT, {1, 0.03, 0}, center}}, {0, 0, 0.1}, tilt, {0.4, 0.1, -0.8}, {0.3, -0.5, 0.2}};
+    Item rod = rods;
+    rod.shapes.pop_back();
+    rod.pos = {0, 0, 0.3};
+    bar.pos = {0, 0.1, 0.5};
+    run(scene++, false, 80, {patch, rods, rod, bar});
+    run(scene++, false, 60, {rough, rods});
+    rod.pos = {0, 0, 0.06};
+    bar.pos = {0, 0.05, 0.24};
+    run(scene++, true, 100, {rod, flat, bar});
+    // 2D paths in the XY plane.
+    const ChVector3d down(0, -9.81, 0);
+    auto plane = [&](bool fixed, std::vector<Shape> s, ChVector3d p, double angle, ChVector3d v = VNULL, double w = 0) {
+        return Item{fixed, fixed ? 1. : 5., s, p, QuatFromAngleZ(angle), v, {0, 0, w}};
+    };
+    const Shape coin{PATH, {0, 0.001}, center}, hole{PATH, {1, 0.001}, center}, brick{PATH, {2, 0.001}, center},
+        disc{PATH, {3, 0.001}, center}, cup{PATH, {4, 0.001}, center}, hill{PATH, {5, 0.002}, center};
+    run(scene++, false, 150, {plane(true, {hole}, VNULL, 0), plane(false, {coin}, {0.35, 0.33, 0.0005}, 0.4, {-0.5, -1, 0}, 1)}, down);
+    run(scene++, false, 120, {plane(true, {hill}, VNULL, 0), plane(false, {brick}, {0.1, 0.45, 0}, 0.3, {0.2, -1, 0}, 1),
+                              plane(false, {coin}, {0.1, 0.95, 0}, 0.2, {0, -1.5, 0}), plane(false, {brick}, {-1.2, 0.3, 0}, 0.1, {0, -1.5, 0})}, down);
+    run(scene++, false, 120, {plane(true, {cup}, VNULL, 0.2), plane(false, {disc}, {0.05, -0.05, 0}, 0.1, {0.3, -1, 0}, 2)}, down);
+    run(scene++, true, 200, {plane(false, {brick}, {0.1, 0.4, 0}, 0.1, {0.2, -1, 0}, 1), plane(false, {disc}, {-1, 0.24, 0}, 0.1, {0.3, -1, 0}, 2),
+                             plane(true, {hill}, VNULL, 0)}, down);
+    // Two paths of one model: only the first has the envelope in its margin.
+    run(scene++, false, 120, {plane(false, {brick, coin}, {0.05, 0.45, 0}, 0.1, {0.2, -1, 0}, 1), plane(true, {hole}, VNULL, 0)}, down);
+    // An ellipsoid thinner than the margin.
+    run(scene++, false, 80, {patch, alone({ELLIPSOID, {0.5, 0.3, 0.06}, center}, 0.12)});
     if (!csv)
         throw std::runtime_error("failed to write the rows of the shape lists");
 }
