@@ -2502,6 +2502,48 @@ console.log(columns.get("limb1_joint1"));
 
 Native Rust provides `urdf::Robot::parse`, `forward`, `jacobian` and `mass_properties`. Pass a coordinate for every joint in declaration order, including fixed joints. Use the returned poses in link order for mass properties and Jacobians. Native mass aggregation returns an error for a massless robot.
 
+#### Chrono parser for URDF
+
+`createUrdfParser` is ChParserURDF. It reads the model tree with all six joint types and holds the settings of the Chrono system.
+
+```js
+import { createUrdfParser } from "./chrono.mjs";
+const parser = await createUrdfParser(source, xml, { filename: "rs.urdf" });
+console.log(parser.printModelBodyTree());
+parser.setAllJointsActuationType("position");
+console.log(parser.printModelJoints());
+console.log(parser.model.links.filter(link => link.discarded).map(link => link.name));
+```
+
+- `model` lists links and joints in the order of their names, with visuals, collision shapes, materials, limits, safety, calibration, dynamics and mimic records. A link is `discarded` when it has no inertia or a mass or moment below 1e-6; its shapes go to the parent.
+- `xmlString`, `printModelBodyTree`, `printModelBodies` and `printModelJoints` return the text of the C++ functions byte for byte.
+- The reader refuses a malformed link, a repeated element, an axis of zero length, two parents for one link and a detached cycle, which urdfdom reports or ignores. A visual material with an empty name belongs to its visual alone, and `model.materials` holds it after the named ones. A comment may hold `--`, as tinyxml2 reads it; CDATA sections, a DOCTYPE and processing instructions are refused. It takes up to 8 MiB, 10,000 links and 256 joints in a chain. In Rust use `urdf::Parser`.
+
+`populate` is PopulateSystem. It makes `parser.world`, which has the methods of a rigid world, from the text and the mesh files of a `Map`.
+
+```js
+const meshes = new Map([["meshes/arm.obj", objText]]);
+const robot = await createUrdfParser(source, xml, { filename: "arm.urdf", meshes });
+robot.setRootInitPose({ position: [0, 0, 1] });
+robot.setJointActuationType("elbow", "speed");
+robot.setAllBodiesMeshCollisionType("convexHull");
+robot.setBodyContactMaterial("hand", { mu: 0.9 });
+const { bodies, joints, warnings } = robot.populate({ gravity: [0, 0, -9.81], contactMethod: "smc" });
+robot.setMotorFunction("elbow", { kind: "ramp", intercept: 0, slope: 0.5 });
+robot.world.step(1e-3);
+console.log(robot.world.referenceFrame(robot.body("hand")), robot.printChronoJoints());
+const text = robot.customProcess("gazebo", (element, world) => console.log(element.attributes.reference));
+```
+
+- The settings are `setRootInitPose`, `setJointActuationType`, `setAllJointsActuationType`, `setBodyMeshCollisionType`, `setAllBodiesMeshCollisionType`, `setDefaultContactMaterial`, `setBodyContactMaterial` and `enableCollisionVisualization`. They end with `populate`.
+- `rootBody`, `body`, `link`, `motor`, `collisionGeometry`, `collisionShapes`, `visualizationBoundingBox` and `collisionBoundingBox` read the result by name. `addRobot(text, options)` gives a parser whose `populate()` adds one more robot to the same world.
+- A positive motor value moves the child link against the joint axis, as the motors of the C++ class do. A position motor takes a constant, a ramp or a sine.
+- Bodies do not collide until `world.setCollisionEnabled(body, true)`. In the contacts of the world a body has one shape, so only a sole sphere, box, cylinder or triangle mesh at the frame of its link takes part. `collisionShapes` lists every shape.
+- `customProcess` calls a function for each child element of the robot with a given name and returns the text with the changes. The function cannot start another `customProcess` of the same world.
+- The defaults follow the documentation of the class. `compiledQuirks: true` builds what the compiled class builds instead, such as mirrored limits of a revolute joint; `rust/src/urdf/populate.rs` lists the differences with their source lines. With a second robot of the same names, `link`, `motor` and `setMotorFunction` use its own joints, where the compiled class finds those of the first.
+- One parser takes mesh files of 8 MiB, 100,000 mesh vertices and triangles and 10,000 shapes. The robots of one world share the last two limits, and the 8 MiB count the files of the robots that `populate` has not built yet. In JavaScript one world takes 16 robots with 8 MiB of URDF text and 1,000 links in all. In Rust use `urdf::Parser::populate`.
+- `customProcess` takes documents with 220,000 items: attributes, texts, comments and the two ends of each element.
+
 #### Fixed-base dynamics
 
 Run `node gravity.mjs > gravity.csv` to compute RoboSimian holding torques in four poses. The example checks each torque against the change in gravitational potential per radian of joint rotation.

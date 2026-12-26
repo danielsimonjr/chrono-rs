@@ -376,7 +376,13 @@ impl Parser<'_> {
 
     fn string(&mut self) -> Option<String> {
         self.eat(b'"')?;
-        let mut out = String::new();
+        // One allocation: a large text full of escapes must not grow by doubling.
+        let (mut end, mut size) = (self.at, 0);
+        while *self.bytes.get(end)? != b'"' {
+            end += if self.bytes[end] == b'\\' { 2 } else { 1 };
+            size += 1;
+        }
+        let mut out = String::with_capacity(size);
         loop {
             let run = self.at;
             while !matches!(self.bytes.get(self.at)?, b'"' | b'\\' | 0..=0x1f) {
@@ -426,6 +432,19 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_string_of_escapes_takes_its_length_once() {
+        let text = format!("\"{}\\u20ac\"", "\\\"".repeat(5000));
+        let Some(Value::Str(s)) = Value::parse(&text) else {
+            panic!()
+        };
+        assert_eq!(s, "\"".repeat(5000) + "\u{20ac}");
+        assert!(s.capacity() < 5010, "{}", s.capacity());
+        for cut in ["\"", "\"a", "\"\\", "\"\\\"", "\"\\u20"] {
+            assert_eq!(Value::parse(cut), None);
+        }
+    }
 
     #[test]
     fn repeated_keys_are_kept_on_request_and_the_first_is_found() {

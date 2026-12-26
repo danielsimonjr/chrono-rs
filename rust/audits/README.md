@@ -117,8 +117,8 @@ item or a test that never names the item.
 | src/chrono_multicore/visualization | 1 | 50 | 0 | 21 | 29 | 100.0% |
 | src/chrono_mumps | 3 | 31 | 0 | 18 | 13 | 100.0% |
 | src/chrono_pardisomkl | 2 | 14 | 3 | 8 | 3 | 50.0% |
-| src/chrono_parsers | 5 | 508 | 1 | 466 | 41 | 97.6% |
-| src/chrono_parsers/urdf | 2 | 45 | 33 | 10 | 2 | 5.7% |
+| src/chrono_parsers | 5 | 508 | 0 | 467 | 41 | 100.0% |
+| src/chrono_parsers/urdf | 2 | 45 | 0 | 10 | 35 | 100.0% |
 | src/chrono_parsers/yaml | 8 | 207 | 85 | 1 | 121 | 58.7% |
 | src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1532 | 31109 | 1731 | 4560 | 24818 | 93.5% |
+| **All folders** | 1532 | 31109 | 1697 | 4561 | 24851 | 93.6% |
 
 ## Entries by header
 
@@ -1217,9 +1217,9 @@ item or a test that never names the item.
 | [ChApiParsers.h](ChApiParsers.h.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChParserAdams.h](ChParserAdams.h.tsv) | 20 | 0 | 4 | 16 | 0 / 4 / 16 | 0 / 4 / 16 | 0 / 4 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 0 | 0 | 24 | 0 / 0 / 24 | 0 / 0 / 24 | 0 / 0 / 24 | 100.0% | 100.0% | 100.0% |
-| [ChParserPython.h](ChParserPython.h.tsv) | 19 | 1 | 18 | 0 | 1 / 18 / 0 | 1 / 18 / 0 | 1 / 18 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChParserPython.h](ChParserPython.h.tsv) | 19 | 0 | 19 | 0 | 0 / 19 / 0 | 0 / 19 / 0 | 0 / 19 / 0 | — | — | — |
 | [ChSwigutils.h](ChSwigutils.h.tsv) | 442 | 0 | 442 | 0 | 0 / 442 / 0 | 0 / 442 / 0 | 0 / 442 / 0 | — | — | — |
-| [ChParserURDF.h](ChParserURDF.h.tsv) | 36 | 33 | 1 | 2 | 33 / 1 / 2 | 33 / 1 / 2 | 33 / 1 / 2 | 5.7% | 5.7% | 5.7% |
+| [ChParserURDF.h](ChParserURDF.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |
 | [ChParserURDFVisualizationVSG.h](ChParserURDFVisualizationVSG.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
 | [ChParserCfdYAML.h](ChParserCfdYAML.h.tsv) | 9 | 8 | 1 | 0 | 6 / 1 / 2 | 8 / 1 / 0 | 8 / 1 / 0 | 25.0% | 0.0% | 0.0% |
 | [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 5 | 0 | 12 | 5 / 0 / 12 | 5 / 0 / 12 | 5 / 0 / 12 | 70.6% | 70.6% | 70.6% |
@@ -1734,7 +1734,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31109 | 1731 | 4560 | 24818 | 1519 / 4565 / 25025 | 1642 / 4594 / 24873 | 1650 / 4592 / 24867 | 94.3% | 93.8% | 93.8% |
+| **All reviewed declarations** | 31109 | 1697 | 4561 | 24851 | 1485 / 4566 / 25058 | 1608 / 4595 / 24906 | 1616 / 4593 / 24900 | 94.4% | 93.9% | 93.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

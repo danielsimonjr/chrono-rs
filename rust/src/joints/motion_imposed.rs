@@ -158,6 +158,37 @@ impl Joint {
     }
 }
 
+/// The laws of the motors along Z that ChLinkMotorLinearPosition and ChLinkMotorLinearSpeed impose. Each returns false,
+/// changing nothing, for another joint or a value that is not finite.
+impl Joint {
+    /// The position in m along Z of [Self::motion_imposed], from the next step.
+    pub(crate) fn set_z_position(&mut self, law: MotorFunction) -> bool {
+        match self {
+            Self::MotionImposed(link) if law.sample(0.).is_some() => {
+                link.position[2] = law;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Go on along Z from the position imposed at `time` s with the speed `speed` in m/s: the sum of `speed * dt`
+    /// that a ChLinkMotorLinearSpeed keeps.
+    pub(crate) fn set_z_speed(&mut self, speed: f64, time: f64) -> bool {
+        let Self::MotionImposed(link) = self else {
+            return false;
+        };
+        let Some([value, _]) = link.position[2].sample(time) else {
+            return false;
+        };
+        let law = MotorFunction::Ramp {
+            intercept: value - speed * time,
+            slope: speed,
+        };
+        self.set_z_position(law)
+    }
+}
+
 fn sample(law: MotorFunction, t: f64) -> Sample {
     law.sample(t)
         .map_or([f64::NAN; 4], |[value, rate]| [value, rate, 0., 0.])

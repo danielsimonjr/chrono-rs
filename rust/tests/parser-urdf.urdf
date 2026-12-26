@@ -1,0 +1,164 @@
+<?xml version="1.0"?>
+<!-- A model for the parser tests: every joint type, links without inertia, and file order unlike name order. -->
+<robot name="field rover">
+  <material name="steel">
+    <color rgba="0.5 0.6 0.7 1"/>
+  </material>
+  <material name="decal">
+    <texture filename="textures/decal.png"/>
+  </material>
+  <link name="zeta_arm">
+    <inertial>
+      <origin xyz="0.1 0.02 -0.03" rpy="0.3 -0.2 0.5"/>
+      <mass value="2.5"/>
+      <inertia ixx="0.03" ixy="0.001" ixz="-0.002" iyy="0.04" iyz="0.003" izz="0.05"/>
+    </inertial>
+    <visual name="arm_shell">
+      <origin xyz="0.2 0 0" rpy="0 1.5707963267948966 0"/>
+      <geometry><cylinder radius="0.05" length="0.4"/></geometry>
+      <material name="steel"/>
+    </visual>
+    <collision name="arm_hull">
+      <origin xyz="0.2 0 0" rpy="0 1.5707963267948966 0"/>
+      <geometry><cylinder radius="0.06" length="0.42"/></geometry>
+    </collision>
+  </link>
+  <link name="chassis">
+    <inertial>
+      <origin xyz="0.05 -0.01 0.02" rpy="0.1 0.2 0.3"/>
+      <mass value="12"/>
+      <inertia ixx="0.5" ixy="0.02" ixz="0.03" iyy="0.7" iyz="-0.04" izz="0.9"/>
+    </inertial>
+    <visual>
+      <geometry><box size="0.8 0.5 0.2"/></geometry>
+      <material name="paint"><color rgba="0.8 0.1 0.2 0.9"/></material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 0.15"/>
+      <geometry><sphere radius="0.07"/></geometry>
+      <material name="decal"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0.25"/>
+      <geometry><box size="0.8 0.5 0.2"/></geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0.15"/>
+      <geometry><sphere radius="0.08"/></geometry>
+    </collision>
+  </link>
+  <link name="a_mast_with_a_name_longer_than_the_column">
+    <inertial>
+      <mass value="0.8"/>
+      <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.02" iyz="0" izz="0.015"/>
+    </inertial>
+    <visual>
+      <geometry><mesh filename="../../data/urdf/meshes/box.obj" scale="0.01 0.02 0.03"/></geometry>
+      <material name="paint"><color rgba="0 0 0 1"/></material>
+    </visual>
+  </link>
+  <link name="wheel">
+    <inertial>
+      <mass value="1.2"/>
+      <inertia ixx="0.02" ixy="0" ixz="0" iyy="0.03" iyz="0" izz="0.02"/>
+    </inertial>
+    <collision>
+      <origin rpy="1.5707963267948966 0 0"/>
+      <geometry><cylinder radius="0.2" length="0.1"/></geometry>
+    </collision>
+  </link>
+  <link name="bracket">
+    <visual>
+      <origin xyz="0 0 0.05"/>
+      <geometry><box size="0.1 0.1 0.1"/></geometry>
+      <material name="steel"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.05"/>
+      <geometry><box size="0.1 0.12 0.14"/></geometry>
+    </collision>
+  </link>
+  <link name="lidar">
+    <inertial>
+      <mass value="0.4"/>
+      <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.002"/>
+    </inertial>
+  </link>
+  <link name="tag">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/>
+    </inertial>
+  </link>
+  <link name="puck">
+    <inertial>
+      <mass value="0.6"/>
+      <inertia ixx="0.004" ixy="0" ixz="0" iyy="0.004" iyz="0" izz="0.006"/>
+    </inertial>
+  </link>
+  <link name="drone">
+    <inertial>
+      <mass value="0.7"/>
+      <inertia ixx="0.005" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.007"/>
+    </inertial>
+  </link>
+  <joint name="wheel_axle" type="continuous">
+    <parent link="chassis"/>
+    <child link="wheel"/>
+    <origin xyz="0.3 0.3 -0.1"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0.1" friction="0.02"/>
+  </joint>
+  <joint name="shoulder" type="revolute">
+    <origin xyz="0.4 0 0.1" rpy="0.2 -0.4 0.6"/>
+    <parent link="chassis"/>
+    <child link="zeta_arm"/>
+    <axis xyz="0 2 1"/>
+    <limit lower="-0.5" upper="1.25" effort="40" velocity="3"/>
+    <safety_controller soft_lower_limit="-0.4" soft_upper_limit="1.1" k_position="100" k_velocity="10"/>
+    <calibration rising="0.25"/>
+  </joint>
+  <joint name="bracket_mount" type="fixed">
+    <parent link="chassis"/>
+    <child link="bracket"/>
+    <origin xyz="-0.3 0 0.1" rpy="0 0 0.7"/>
+  </joint>
+  <joint name="a_scan_joint_with_a_name_longer_than_the_column" type="continuous">
+    <parent link="bracket"/>
+    <child link="lidar"/>
+    <origin xyz="0 0 0.12"/>
+    <axis xyz="0 0 1"/>
+    <mimic joint="wheel_axle" multiplier="0.5" offset="0.1"/>
+  </joint>
+  <joint name="lift" type="prismatic">
+    <parent link="chassis"/>
+    <child link="a_mast_with_a_name_longer_than_the_column"/>
+    <origin xyz="0 0.2 0.1"/>
+    <axis xyz="0 0 1"/>
+    <limit upper="0.3" effort="200" velocity="0.5"/>
+  </joint>
+  <joint name="tag_weld" type="fixed">
+    <parent link="zeta_arm"/>
+    <child link="tag"/>
+    <origin xyz="0.4 0 0"/>
+  </joint>
+  <joint name="slider" type="planar">
+    <parent link="chassis"/>
+    <child link="puck"/>
+    <origin xyz="0 -0.4 0.1"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+  <joint name="tether" type="floating">
+    <parent link="chassis"/>
+    <child link="drone"/>
+    <origin xyz="0 0 1" rpy="0 0 1"/>
+  </joint>
+  <gazebo reference="wheel">
+    <mu1>0.9</mu1>
+    <turnGravityOff>false</turnGravityOff>
+  </gazebo>
+  <station name="dock" at="1 2 3"/>
+  <gazebo>
+    <plugin name="drive &amp; steer" filename="libdrive.so"><rate>50</rate></plugin>
+  </gazebo>
+</robot>
