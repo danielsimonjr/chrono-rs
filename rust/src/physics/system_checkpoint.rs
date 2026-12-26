@@ -513,6 +513,7 @@ impl System {
     fn read_history(&mut self, history: History) -> Done {
         self.distance_reactions.clear();
         self.link_reactions.clear();
+        self.multipliers.clear();
         let l = history.multipliers;
         let mut row = 0;
         for i in (0..self.joints.len()).filter(|i| !self.removed_links.joints.contains(i)) {

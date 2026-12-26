@@ -848,3 +848,21 @@ fn a_restored_system_has_no_loads_of_the_last_step() {
     sys.load_checkpoint(&text).unwrap();
     assert_eq!(kept(&sys), [0, 0]);
 }
+
+#[test]
+fn a_loaded_file_drops_the_multipliers_of_the_earlier_step() {
+    let mut saved = springs();
+    saved.step(1e-3).unwrap();
+    let text = saved.save_checkpoint().unwrap();
+    let mut fresh = springs();
+    fresh.load_checkpoint(&text).unwrap();
+    let mut stepped = springs();
+    for _ in 0..60 {
+        stepped.step(1e-3).unwrap();
+    }
+    stepped.load_checkpoint(&text).unwrap();
+    assert_eq!(
+        stepped.state_gather_reactions().unwrap(),
+        fresh.state_gather_reactions().unwrap()
+    );
+}
