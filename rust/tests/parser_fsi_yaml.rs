@@ -704,6 +704,56 @@ fn particles_match(fluid: &chrono_rs::sph::run::System, label: &str) -> usize {
     count
 }
 
+/// The containers of `AddBoxContainer` and `AddCylindricalContainer` with the size, place and walls of the file.
+#[test]
+fn containers_of_the_file_are_those_made_by_hand() {
+    use chrono_rs::mbs_yaml::sph::Domain;
+    use chrono_rs::sph::problem::Grid;
+    let description = |label: &str, options| match fluid(label, options).unwrap().model() {
+        FluidModel::Sph(d) => d.clone(),
+        FluidModel::Tdpf(_) => panic!("an SPH file"),
+    };
+    let points = |p: &Problem| p.bce_points().collect::<Vec<_>>();
+    // A tank without walls in a larger container with one wall.
+    let mut d = description("scenes/sph.yaml", DOCUMENTED);
+    let Some(Domain::Box(mut fluid)) = d.fluid_domain else {
+        panic!("a box of fluid")
+    };
+    fluid.wall_code = 0;
+    d.fluid_domain = Some(Domain::Box(fluid));
+    let mut seen = std::collections::BTreeSet::new();
+    for wall in 0..6 {
+        let mut outer = fluid;
+        outer.dimensions = Vec3::new(0.6, 0.7, 0.8);
+        outer.origin = Vec3::new(0.05, 0., -0.1);
+        outer.wall_code = 1 << wall;
+        d.container = Some(Domain::Box(outer));
+        let (made, _) = Problem::from_description(&d).unwrap();
+        let mut hand = Problem::new(Grid::Cartesian, 0.05, 3).unwrap();
+        hand.construct_box(fluid.dimensions, fluid.origin, 0)
+            .unwrap();
+        hand.add_box_container(outer.dimensions, outer.origin, 1 << wall)
+            .unwrap();
+        assert_eq!(points(&made), points(&hand), "{wall}");
+        assert!(!points(&made).is_empty() && seen.insert(points(&made)));
+    }
+    let d = description("rust/tests/parser-fluid-sph-cyl2.yaml", DOCUMENTED);
+    let (made, _) = Problem::from_description(&d).unwrap();
+    let layers = usize::try_from(d.sph.num_bce_layers).unwrap();
+    let mut hand = Problem::new(Grid::Cylindrical, d.sph.initial_spacing, layers).unwrap();
+    hand.construct_cylinder(0., 0.3, 0.2, Vec3::ZERO, 0)
+        .unwrap();
+    // CylSide::SIDE_INT, which has no radius here, and CylSide::Z_POS.
+    hand.add_cylindrical_container(0., 0.35, 0.6, Vec3::new(0., 0., -0.05), 1 + 8)
+        .unwrap();
+    assert!(!points(&made).is_empty());
+    assert_eq!(points(&made), points(&hand));
+    // The compiled parser takes the top wall for a bit of BoxSide (ChParserSphYAML.cpp:1013) and builds none.
+    let d = description("rust/tests/parser-fluid-sph-cyl2.yaml", COMPILED);
+    let (made, _) = Problem::from_description(&d).unwrap();
+    assert!(points(&made).is_empty());
+}
+
 #[test]
 fn created_systems_have_the_recorded_particles() {
     let none = |_: &str| None;
