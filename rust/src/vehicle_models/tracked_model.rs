@@ -25,8 +25,9 @@
 //! `SetBrakeType`, as the wrappers document it; with
 //! [TrackedModel::set_compiled_quirks] the brake of the compiled classes.
 //!
-//! `SetCollisionSystemType` chooses a collision back-end that the contact
-//! detection of [System] replaces. What the port does not build,
+//! `SetCollisionSystemType` chooses a collision back-end and has no
+//! counterpart: the caller gives the contacts of the vehicle
+//! ([System::set_custom_contacts]). What the port does not build,
 //! [TrackedModel::initialize] refuses with [TrackedModelError] and leaves the
 //! system unchanged: the ANCF band track
 //! (`TrackShoeType::BAND_ANCF`), whose bodies and belts

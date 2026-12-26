@@ -178,7 +178,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/tracked_vehicle/track_assembly | 10 | 96 | 0 | 10 | 86 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/track_shoe | 10 | 190 | 0 | 10 | 180 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/track_wheel | 4 | 36 | 0 | 4 | 32 | 100.0% |
-| src/chrono_vehicle/tracked_vehicle/vehicle | 1 | 6 | 0 | 1 | 5 | 100.0% |
+| src/chrono_vehicle/tracked_vehicle/vehicle | 1 | 6 | 1 | 1 | 4 | 80.0% |
 | src/chrono_vehicle/utils | 5 | 100 | 0 | 1 | 99 | 100.0% |
 | src/chrono_vehicle/visualization | 3 | 34 | 0 | 34 | 0 | — |
 | src/chrono_vehicle/wheeled_vehicle | 14 | 239 | 24 | 21 | 194 | 89.0% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1532 | 31109 | 2180 | 4395 | 24534 | 91.8% |
+| **All folders** | 1532 | 31109 | 2181 | 4395 | 24533 | 91.8% |
 
 ## Entries by header
 
@@ -1587,7 +1587,7 @@ item or a test that never names the item.
 | [ChSingleTrackWheel.h](ChSingleTrackWheel.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
 | [DoubleTrackWheel.h](DoubleTrackWheel.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [SingleTrackWheel.h](SingleTrackWheel.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
-| [TrackedVehicle.h](TrackedVehicle.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
+| [TrackedVehicle.h](TrackedVehicle.h.tsv) | 6 | 1 | 1 | 4 | 1 / 1 / 4 | 1 / 1 / 4 | 1 / 1 / 4 | 80.0% | 80.0% | 80.0% |
 | [ChAdaptiveSpeedController.h](ChAdaptiveSpeedController.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChSpeedController.h](ChSpeedController.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 2 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 0 | 1 | 47 | 0 / 5 / 43 | 0 / 1 / 47 | 0 / 7 / 41 | 100.0% | 100.0% | 100.0% |
@@ -1734,7 +1734,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31109 | 2180 | 4395 | 24534 | 1886 / 4400 / 24823 | 2042 / 4429 / 24638 | 2078 / 4427 / 24604 | 92.9% | 92.3% | 92.2% |
+| **All reviewed declarations** | 31109 | 2181 | 4395 | 24533 | 1887 / 4400 / 24822 | 2043 / 4429 / 24637 | 2079 / 4427 / 24603 | 92.9% | 92.3% | 92.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
