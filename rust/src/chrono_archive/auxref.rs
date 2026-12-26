@@ -38,9 +38,15 @@ impl CachedAcceleration {
             || !close(pose.rotation, expected.frame.rotation)
             || (velocity - expected.velocity).norm() > 1e-10 * expected.velocity.norm().max(1.)
             || !close(rate, expected.quaternion_rate()?.dt())
-            || ((time == 0. || body.fixed) && !stationary(world.object("m_csys_dtdt")?))
         {
             return None;
+        }
+        if time == 0. || body.fixed {
+            // Update has run on a body whose accelerations are zero.
+            let (a, q) = crate::physics::initial_acceleration(body, body.reference_to_com)?;
+            if (linear - a).norm() > 1e-10 * a.norm().max(1.) || !close(second, q) {
+                return None;
+            }
         }
         // At a moving checkpoint the older COM acceleration is no longer
         // available. Preserve its finite REF cache, never feed it into COM.

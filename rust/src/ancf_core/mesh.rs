@@ -17,13 +17,23 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, radians.
 use super::{solve_dense, Error};
+use crate::fea::contact::mesh_surface::{MeshFace, SurfaceElement};
 use crate::functions::Interpolator;
 use crate::linear::CsrMatrix;
 use crate::math::{Frame, Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
+mod accumulators;
+mod checkpoint;
 mod contact;
+mod joined;
+mod state;
+mod surfaces;
+pub use accumulators::MAX_ACCUMULATORS;
+pub(crate) use joined::{BodyPose, JoinedStep};
+pub use state::MeshMassProperties;
+pub use surfaces::MAX_MESH_SURFACES;
 mod loads;
 pub use contact::{
     ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
@@ -291,6 +301,17 @@ pub trait Element {
     /// Internal forces `Fi` (the negative of the elastic and damping force) for the element coordinates `x` and
     /// velocities `v`, in velocity coordinates; caches what `krm` needs.
     fn internal_forces(&mut self, x: &[f64], v: &[f64]) -> Result<Vec<f64>, Error>;
+    /// Whether the matrices depend on the accelerations of the nodes, which the mesh then gives before the forces.
+    fn uses_accelerations(&self) -> bool {
+        false
+    }
+    /// The accelerations of the nodes in the last step (`GetPosDt2`, `GetAngAccLocal`), in velocity coordinates.
+    fn set_accelerations(&mut self, _a: &[f64]) {}
+    /// Whether the C++ element overrides `ChElementBase::ComputeNodalMass`. The compiled `ChMesh` counts no mass for one that
+    /// does not.
+    fn reports_nodal_mass(&self) -> bool {
+        true
+    }
     /// `Kfactor K + Rfactor R + Mfactor M`, row-major in velocity coordinates, for the last evaluated state.
     fn krm(&self, k: f64, r: f64, m: f64) -> Result<Vec<f64>, Error>;
     /// Generalised gravity force for the acceleration `g`, in velocity coordinates.
@@ -300,6 +321,29 @@ pub trait Element {
     /// [`Mesh::new_mixed`]).
     fn slot_dofs(&self, _slot: usize) -> usize {
         self.node_dofs()
+    }
+    /// The numbers of the checkpoint block of the element (`ChElementBase::SaveInternalState`): the state that the
+    /// coordinates of its nodes do not give. Empty by default.
+    fn internal_state(&self) -> Vec<f64> {
+        Vec::new()
+    }
+    /// Load a block of [`Element::internal_state`] (`ChElementBase::LoadInternalState`). A refusal leaves the element as it
+    /// was; the default refuses every block with numbers.
+    fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
+        if block.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidInput)
+        }
+    }
+    /// The faces that a `ChMeshSurface` finds on the element with the nodes `ids`; none by default.
+    fn surface_element(&self, _ids: &[usize]) -> SurfaceElement {
+        SurfaceElement::Other
+    }
+    /// Whether the first three coordinates of the node in the slot `slot` are its position; not so for the
+    /// `ChNodeFEAcurv` of a brick, which holds curvatures.
+    fn slot_has_position(&self, _slot: usize) -> bool {
+        true
     }
     /// Whether the node in the slot `slot` is a rotation node (seven position and six velocity coordinates).
     fn slot_rotates(&self, _slot: usize) -> bool {
@@ -376,19 +420,56 @@ pub enum Link {
     },
 }
 
+impl Link {
+    /// The node and the body of the link.
+    pub fn ends(&self) -> (usize, usize) {
+        match *self {
+            Self::NodeFrame { node, body, .. }
+            | Self::NodeSlopeFrame { node, body, .. }
+            | Self::MateFix { node, body, .. } => (node, body),
+        }
+    }
+
+    /// The same link between the node `node` and the body `body`.
+    pub(crate) fn between(mut self, new_node: usize, new_body: usize) -> Self {
+        match &mut self {
+            Self::NodeFrame { node, body, .. }
+            | Self::NodeSlopeFrame { node, body, .. }
+            | Self::MateFix { node, body, .. } => (*node, *body) = (new_node, new_body),
+        }
+        self
+    }
+}
+
 #[derive(Clone, Debug)]
 struct MeshNode {
     x: Vec<f64>,
     v: Vec<f64>,
+    /// Acceleration of the velocity coordinates in the last step (`GetPosDt2`, `GetAngAccLocal`), empty before it.
+    a: Vec<f64>,
     rotates: bool,
     fixed: bool,
     force: [f64; 3],
     torque: [f64; 3],
     mass: f64,
     inertia: [[f64; 3]; 3],
+    /// The force accumulators: a world force (N) and, on a rotation node, a torque in its axes (N m).
+    accumulators: Vec<[f64; 6]>,
 }
 
 impl MeshNode {
+    /// The applied force and torque with all accumulators.
+    fn applied(&self) -> [f64; 6] {
+        let ([a, b, c], [d, e, f]) = (self.force, self.torque);
+        let mut sum = [a, b, c, d, e, f];
+        for slot in &self.accumulators {
+            for (s, x) in sum.iter_mut().zip(slot) {
+                *s += x;
+            }
+        }
+        sum
+    }
+
     fn position(&self) -> Vec3 {
         Vec3::new(self.x[0], self.x[1], self.x[2])
     }
@@ -433,6 +514,20 @@ enum ShellLoadKind {
 /// The element of a face pressure, its `Q` and, when it is stiff, its `K` (row-major, element coordinates).
 type FaceTerms = (usize, Vec<f64>, Vec<f64>);
 
+/// What a step stores once its linear system is solved.
+struct Pending {
+    rows: Vec<Row>,
+    evaluations: Vec<loads::Evaluation>,
+    contact: Option<contact::Evaluation>,
+}
+
+/// The linear system of one step with the evaluations it was made from.
+struct ImplicitSystem {
+    h: System,
+    rhs: Vec<f64>,
+    pending: Pending,
+}
+
 /// One row of a link: the value of the constraint and its Jacobian as (node, velocity coordinate, value).
 struct Row {
     link: usize,
@@ -458,6 +553,10 @@ pub struct Mesh<E: Element> {
     contact: Option<contact::Contacts>,
     body_loads: Vec<loads::BodyLoad>,
     face_pressures: Vec<loads::FacePressure>,
+    /// Calls of the internal forces and of the matrices of the elements by the implicit steps.
+    calls: state::Calls,
+    /// The faces of each `ChMeshSurface`.
+    surfaces: Vec<Vec<MeshFace>>,
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -531,6 +630,8 @@ impl<E: Element> Mesh<E> {
             contact: None,
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
+            calls: state::Calls::default(),
+            surfaces: Vec::new(),
         })
     }
 
@@ -968,12 +1069,14 @@ impl<E: Element> Mesh<E> {
         self.nodes.push(MeshNode {
             x: x.to_vec(),
             v: v.to_vec(),
+            a: Vec::new(),
             rotates: false,
             fixed,
             force: [0.; 3],
             torque: [0.; 3],
             mass: 0.,
             inertia: [[0.; 3]; 3],
+            accumulators: Vec::new(),
         });
         Ok(self.nodes.len() - 1)
     }
@@ -1005,12 +1108,14 @@ impl<E: Element> Mesh<E> {
         self.nodes.push(MeshNode {
             x,
             v,
+            a: Vec::new(),
             rotates: true,
             fixed,
             force: [0.; 3],
             torque: [0.; 3],
             mass: 0.,
             inertia: [[0.; 3]; 3],
+            accumulators: Vec::new(),
         });
         Ok(self.nodes.len() - 1)
     }
@@ -1045,6 +1150,51 @@ impl<E: Element> Mesh<E> {
             out.extend_from_slice(&self.nodes.get(id).ok_or(Error::InvalidInput)?.x);
         }
         Ok(out)
+    }
+
+    /// Set the position-level coordinates `x`, the velocities `v` and the accelerations `a` of a node, each with as many
+    /// values as the node has (`NodeIntStateScatter` and `NodeIntStateScatterAcceleration`). The quaternion of a rotation
+    /// node has a norm within 1e-9 of one. A refusal leaves the node unchanged.
+    pub fn set_node_state(
+        &mut self,
+        id: usize,
+        x: &[f64],
+        v: &[f64],
+        a: &[f64],
+    ) -> Result<(), Error> {
+        let node = self.nodes.get_mut(id).ok_or(Error::InvalidInput)?;
+        let unit = |x: &[f64]| unit_quaternion([x[3], x[4], x[5], x[6]]).is_some();
+        if x.len() != node.x.len()
+            || v.len() != node.v.len()
+            || a.len() != node.v.len()
+            || !x.iter().chain(v).chain(a).all(|a| a.is_finite())
+            || (node.rotates && !unit(x))
+        {
+            return Err(Error::InvalidInput);
+        }
+        node.x.copy_from_slice(x);
+        node.v.copy_from_slice(v);
+        node.a = a.to_vec();
+        Ok(())
+    }
+
+    /// The accelerations of a node in the last step, in velocity coordinates (`GetPosDt2`, `GetAngAccLocal`): zero before
+    /// the first one.
+    pub fn node_acceleration(&self, id: usize) -> Option<Vec<f64>> {
+        let node = self.nodes.get(id)?;
+        Some(if node.a.is_empty() {
+            vec![0.; node.v.len()]
+        } else {
+            node.a.clone()
+        })
+    }
+
+    /// Set the velocities and accelerations of all nodes to zero (`ChMesh::ForceToRest`).
+    pub fn force_to_rest(&mut self) {
+        for node in &mut self.nodes {
+            node.v.fill(0.);
+            node.a.fill(0.);
+        }
     }
 
     /// Set the velocities of a node (as many values as the node has velocity coordinates).
@@ -1349,7 +1499,8 @@ impl<E: Element> Mesh<E> {
         }
     }
 
-    fn link_rows(link: &Link) -> usize {
+    /// Number of rows of `link`.
+    pub(crate) fn link_rows(link: &Link) -> usize {
         match link {
             Link::NodeFrame { .. } => 3,
             Link::NodeSlopeFrame { .. } => 2,
@@ -1361,99 +1512,101 @@ impl<E: Element> Mesh<E> {
     fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         for (id, link) in self.links.iter().enumerate() {
-            match *link {
-                Link::NodeFrame {
-                    node,
-                    body,
-                    position,
-                    rotation,
-                } => {
-                    let (n, b) = (&self.nodes[node], &self.nodes[body]);
-                    let aro = matrix(Quat::new(
-                        rotation[0],
-                        rotation[1],
-                        rotation[2],
-                        rotation[3],
-                    ));
-                    let aow = matrix(b.rotation());
-                    let arw = mat_mul3(&aow, &aro);
-                    let point =
-                        b.position() + mul(&aow, Vec3::new(position[0], position[1], position[2]));
-                    let residual = mul_t(&arw, n.position() - point);
-                    let jrb = transposed_times_skew(&aro, mul_t(&aow, n.position() - b.position()));
-                    for (k, value) in [residual.x, residual.y, residual.z].into_iter().enumerate() {
-                        let mut jacobian = Vec::new();
-                        for j in 0..3 {
-                            jacobian.push((node, j, arw[j][k]));
-                            jacobian.push((body, j, -arw[j][k]));
-                            jacobian.push((body, 3 + j, jrb[k][j]));
-                        }
-                        rows.push(Row {
-                            link: id,
-                            value,
-                            jacobian,
-                        });
-                    }
-                }
-                Link::MateFix {
-                    node,
-                    body,
-                    position1,
-                    rotation1,
-                    position2,
-                    rotation2,
-                } => rows.extend(self.mate_rows(
-                    id,
-                    node,
-                    body,
-                    [position1, position2],
-                    [rotation1, rotation2],
-                )),
-                Link::NodeSlopeFrame {
-                    node,
-                    body,
-                    rotation,
-                } => {
-                    let (n, b) = (&self.nodes[node], &self.nodes[body]);
-                    let aro = matrix(Quat::new(
-                        rotation[0],
-                        rotation[1],
-                        rotation[2],
-                        rotation[3],
-                    ));
-                    let aow = matrix(b.rotation());
-                    let arw = mat_mul3(&aow, &aro);
-                    let slope = Vec3::new(n.x[3], n.x[4], n.x[5]);
-                    let residual = mul_t(&arw, slope);
-                    let jrb = transposed_times_skew(&aro, mul_t(&aow, slope));
-                    for (k, value) in [(1, residual.y), (2, residual.z)] {
-                        let mut jacobian = Vec::new();
-                        for j in 0..3 {
-                            jacobian.push((node, 3 + j, arw[j][k]));
-                            jacobian.push((body, 3 + j, jrb[k][j]));
-                        }
-                        rows.push(Row {
-                            link: id,
-                            value,
-                            jacobian,
-                        });
-                    }
-                }
-            }
+            let (node, body) = link.ends();
+            Self::rows_between(id, link, &self.nodes[node], &self.nodes[body], &mut rows);
         }
         rows
     }
 
+    /// The rows of `link` between the states of its node `n` and its body `b`, as the link `id`.
+    fn rows_between(id: usize, link: &Link, n: &MeshNode, b: &MeshNode, rows: &mut Vec<Row>) {
+        match *link {
+            Link::NodeFrame {
+                node,
+                body,
+                position,
+                rotation,
+            } => {
+                let aro = matrix(Quat::new(
+                    rotation[0],
+                    rotation[1],
+                    rotation[2],
+                    rotation[3],
+                ));
+                let aow = matrix(b.rotation());
+                let arw = mat_mul3(&aow, &aro);
+                let point =
+                    b.position() + mul(&aow, Vec3::new(position[0], position[1], position[2]));
+                let residual = mul_t(&arw, n.position() - point);
+                let jrb = transposed_times_skew(&aro, mul_t(&aow, n.position() - b.position()));
+                for (k, value) in [residual.x, residual.y, residual.z].into_iter().enumerate() {
+                    let mut jacobian = Vec::new();
+                    for j in 0..3 {
+                        jacobian.push((node, j, arw[j][k]));
+                        jacobian.push((body, j, -arw[j][k]));
+                        jacobian.push((body, 3 + j, jrb[k][j]));
+                    }
+                    rows.push(Row {
+                        link: id,
+                        value,
+                        jacobian,
+                    });
+                }
+            }
+            Link::MateFix {
+                node,
+                body,
+                position1,
+                rotation1,
+                position2,
+                rotation2,
+            } => rows.extend(Self::mate_rows(
+                id,
+                (node, n),
+                (body, b),
+                [position1, position2],
+                [rotation1, rotation2],
+            )),
+            Link::NodeSlopeFrame {
+                node,
+                body,
+                rotation,
+            } => {
+                let aro = matrix(Quat::new(
+                    rotation[0],
+                    rotation[1],
+                    rotation[2],
+                    rotation[3],
+                ));
+                let aow = matrix(b.rotation());
+                let arw = mat_mul3(&aow, &aro);
+                let slope = Vec3::new(n.x[3], n.x[4], n.x[5]);
+                let residual = mul_t(&arw, slope);
+                let jrb = transposed_times_skew(&aro, mul_t(&aow, slope));
+                for (k, value) in [(1, residual.y), (2, residual.z)] {
+                    let mut jacobian = Vec::new();
+                    for j in 0..3 {
+                        jacobian.push((node, 3 + j, arw[j][k]));
+                        jacobian.push((body, 3 + j, jrb[k][j]));
+                    }
+                    rows.push(Row {
+                        link: id,
+                        value,
+                        jacobian,
+                    });
+                }
+            }
+        }
+    }
+
     /// The rows of `ChLinkMateGeneric::Update` with all six constrained, body 1 the node and body 2 the body.
     fn mate_rows(
-        &self,
         id: usize,
-        node: usize,
-        body: usize,
+        (node, b1): (usize, &MeshNode),
+        (body, b2): (usize, &MeshNode),
         p: [[f64; 3]; 2],
         q: [[f64; 4]; 2],
     ) -> Vec<Row> {
-        let (b1, b2) = (&self.nodes[node], &self.nodes[body]);
         let vec = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
         let quat = |a: [f64; 4]| Quat::new(a[0], a[1], a[2], a[3]);
         let skew = |v: Vec3| [[0., -v.z, v.y], [v.z, 0., -v.x], [-v.y, v.x, 0.]];
@@ -1532,18 +1685,20 @@ impl<E: Element> Mesh<E> {
     /// Generalised forces on all free coordinates: applied node forces and torques, gravity on the node masses, the
     /// gyroscopic torques, element internal forces and element gravity. Caches the element states.
     fn forces(&mut self, offsets: &[Option<usize>], size: usize) -> Result<Vec<f64>, Error> {
+        self.calls.count_forces();
         let mut f = vec![0.; size];
         let gravity = self.gravity;
         for (node, offset) in self.nodes.iter().zip(offsets) {
             if let Some(o) = offset {
+                let applied = node.applied();
                 for j in 0..3 {
-                    f[o + j] += node.force[j];
+                    f[o + j] += applied[j];
                 }
                 if node.rotates {
                     let w = Vec3::new(node.v[3], node.v[4], node.v[5]);
                     let gyro = w.cross(mul(&node.inertia, w));
                     for (j, g) in [gyro.x, gyro.y, gyro.z].into_iter().enumerate() {
-                        f[o + 3 + j] += node.torque[j] - g;
+                        f[o + 3 + j] += applied[3 + j] - g;
                     }
                 }
             }
@@ -1554,6 +1709,17 @@ impl<E: Element> Mesh<E> {
             .map(|(ids, _)| self.element_state(ids))
             .collect();
         for ((ids, element), (x, v)) in self.elements.iter_mut().zip(states) {
+            if element.uses_accelerations() {
+                let mut a = Vec::with_capacity(v.len());
+                for node in ids.iter().map(|&id| &self.nodes[id]) {
+                    if node.a.is_empty() {
+                        a.resize(a.len() + node.v.len(), 0.);
+                    } else {
+                        a.extend_from_slice(&node.a);
+                    }
+                }
+                element.set_accelerations(&a);
+            }
             let internal = element.internal_forces(&x, &v)?;
             let weight = element.gravity_forces(gravity)?;
             let mut local = 0;
@@ -1803,6 +1969,7 @@ impl<E: Element + Clone> Mesh<E> {
     pub fn residual_forces(&self) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
         let mut f = self.clone().forces(&offsets, size)?;
+        self.calls.count_forces();
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(&offsets, &evaluations, &mut f);
         let faces = self.face_pressure_terms()?;
@@ -1849,6 +2016,7 @@ impl<E: Element> Mesh<E> {
         self.add_face_pressures(offsets, &faces, [1., 0., 0.], Some(&mut f), None);
         let mut k = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [1., 0., 0.], &mut k)?;
+        self.calls.count_matrices();
         self.add_load_jacobians(offsets, &evaluations, [1., 0., 0.], &mut k);
         self.add_face_pressures(offsets, &faces, [1., 0., 0.], None, Some(&mut k));
         let mut rhs = f;
@@ -1892,9 +2060,32 @@ impl<E: Element> Mesh<E> {
         size: usize,
         dt: f64,
     ) -> Result<(), Error> {
+        let sparse = self
+            .sparse(size + self.link_row_count())
+            .ok_or(Error::InvalidInput)?;
+        let step = self.prepare_implicit(offsets, size, dt, sparse, RECOVERY_CLAMP)?;
+        let v = step.h.solve(step.rhs)?;
+        self.commit_implicit(offsets, size, dt, step.pending, &v)
+    }
+
+    /// Number of rows of all links of the mesh.
+    pub(crate) fn link_row_count(&self) -> usize {
+        self.links.iter().map(Self::link_rows).sum()
+    }
+
+    /// The linear system of one step of `ChTimestepperEulerImplicitLinearized` at the current state: the matrix
+    /// `[M + dt R + dt² K, Cqᵀ; Cq, 0]` of the free coordinates and the links of the mesh, and its right-hand side. A
+    /// row corrects its position error by at most `recovery` (m/s).
+    fn prepare_implicit(
+        &mut self,
+        offsets: &[Option<usize>],
+        size: usize,
+        dt: f64,
+        sparse: bool,
+        recovery: f64,
+    ) -> Result<ImplicitSystem, Error> {
         let rows = self.rows();
         let stride = size + rows.len();
-        let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
         let mut f = self.forces(offsets, size)?;
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(offsets, &evaluations, &mut f);
@@ -1941,25 +2132,52 @@ impl<E: Element> Mesh<E> {
         self.add_load_jacobians(offsets, &evaluations, [dt * dt, dt, 1.], &mut h);
         self.add_face_pressures(offsets, &faces, [dt * dt, dt, 1.], None, Some(&mut h));
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
-            (c / dt).clamp(-RECOVERY_CLAMP, RECOVERY_CLAMP)
+            (c / dt).clamp(-recovery, recovery)
         });
-        let v = h.solve(rhs)?;
-        if !v.iter().all(|a| a.is_finite()) {
+        self.calls.count_matrices();
+        Ok(ImplicitSystem {
+            h,
+            rhs,
+            pending: Pending {
+                rows,
+                evaluations,
+                contact,
+            },
+        })
+    }
+
+    /// Take the solution `v` of the system of [`Self::prepare_implicit`]: the velocities at the end of the step, then
+    /// the multipliers of the rows of the mesh times `-dt`. An error leaves the nodes and the time unchanged.
+    fn commit_implicit(
+        &mut self,
+        offsets: &[Option<usize>],
+        size: usize,
+        dt: f64,
+        pending: Pending,
+        v: &[f64],
+    ) -> Result<(), Error> {
+        if v.len() != size + pending.rows.len() || !v.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
         }
         for (node, offset) in self.nodes.iter_mut().zip(offsets) {
             if let Some(o) = offset {
                 let len = node.v.len();
-                node.v.copy_from_slice(&v[*o..*o + len]);
+                let next = &v[*o..*o + len];
+                node.a = next
+                    .iter()
+                    .zip(&node.v)
+                    .map(|(new, old)| (new - old) * (1. / dt))
+                    .collect();
+                node.v.copy_from_slice(next);
                 let step: Vec<f64> = node.v.iter().map(|a| dt * a).collect();
                 node.increment(&step);
             }
         }
-        self.store_reactions(&rows, &v[size..], dt);
-        if let (Some(c), Some(e)) = (self.contact.as_mut(), contact) {
+        self.store_reactions(&pending.rows, &v[size..], dt);
+        if let (Some(c), Some(e)) = (self.contact.as_mut(), pending.contact) {
             c.commit(e);
         }
-        self.commit_load_outputs(evaluations);
+        self.commit_load_outputs(pending.evaluations);
         self.time += dt;
         Ok(())
     }

@@ -873,6 +873,7 @@ pub extern "C" fn fea_mesh_surface_query(op: u32) -> usize {
                         SurfaceElement::Tetrahedron(n) => (0., n.to_vec()),
                         SurfaceElement::Hexahedron(n) => (1., n.to_vec()),
                         SurfaceElement::Shell => (2., Vec::new()),
+                        SurfaceElement::Other => (3., Vec::new()),
                     };
                     out.push(kind);
                     out.extend((0..8).map(|k| nodes.get(k).map_or(0., |&n| n as f64)));

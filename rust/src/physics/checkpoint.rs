@@ -2121,7 +2121,8 @@ impl System {
     /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, markers or
     /// forces, with a [crate::loads::LoadCustom] (its model is code, which no record holds; a
     /// hydrodynamic load and a [crate::loads::BodyInertiaLoad] have a record) or a
-    /// [crate::loads::LoadFunction], or with a body whose sleep state or thresholds differ from the defaults.
+    /// [crate::loads::LoadFunction], with a finite element mesh, or with a body whose sleep state or thresholds differ
+    /// from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
         // with compiled quirks, nor the markers and forces.
@@ -2130,6 +2131,7 @@ impl System {
             || self.forces.iter().any(Option::is_some)
             || self.custom_loads.iter().any(|load| !load.has_record())
             || !self.load_functions.is_empty()
+            || self.mesh_count() != 0
             || self.sleeping
             || self
                 .bodies

@@ -73,7 +73,7 @@ fn replays_the_cpp_spindles() {
             actual.extend([omega.x, omega.y, omega.z]);
             actual.push(motor.rotation_speed_rate(w.bodies()).unwrap());
             let reaction = w.link_reaction(0).unwrap();
-            actual.push(motor.rotation_speed_torque(reaction, w.bodies()).unwrap());
+            actual.push(motor.rotation_speed_torque(&reaction, w.bodies()).unwrap());
             for (i, (a, e)) in actual.iter().zip(&v[2..]).enumerate() {
                 let kind = usize::from(i + 1 == actual.len());
                 let tolerance = [TOLERANCE, TORQUE_TOLERANCE][kind];
@@ -115,7 +115,7 @@ fn replays_a_spindle_that_changes_between_steps() {
             current = v[0] as usize;
             assert!(w.joints[0].set_rotation_spindle(codes[current]));
             assert!(w.joints[0]
-                .rotation_speed_torque(w.link_reaction(0).unwrap(), w.bodies())
+                .rotation_speed_torque(&w.link_reaction(0).unwrap(), w.bodies())
                 .is_none());
             w = System::from_checkpoint(&w.checkpoint().unwrap()).unwrap();
         }
@@ -124,7 +124,7 @@ fn replays_a_spindle_that_changes_between_steps() {
         let (p, q, u, o) = (b.position, b.orientation, b.velocity, b.angular_velocity);
         let rate = motor.rotation_speed_rate(w.bodies()).unwrap();
         let reaction = w.link_reaction(0).unwrap();
-        let torque = motor.rotation_speed_torque(reaction, w.bodies()).unwrap();
+        let torque = motor.rotation_speed_torque(&reaction, w.bodies()).unwrap();
         let actual = [
             w.time(),
             p.x,

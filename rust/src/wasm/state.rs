@@ -431,7 +431,8 @@ pub extern "C" fn system_matrix_text(kind: u32, one_indexed: bool) -> usize {
     n
 }
 
-/// Row header is mode, current distance, signed gap and entry count.
+/// Row header is joint, one-sided flag, C, Ct, mode and current distance (-1 and 0 for another joint than a distance) and
+/// entry count.
 /// Each sparse entry is a velocity index followed by its coefficient.
 #[no_mangle]
 pub extern "C" fn system_distance_rows() -> usize {
@@ -442,8 +443,18 @@ pub extern "C" fn system_distance_rows() -> usize {
         data.clear();
         data.push(rows.len() as f64);
         for row in rows {
-            let kind = distance::mode_id(row.mode);
-            data.extend([kind, row.distance, row.gap, row.jacobian.len() as f64]);
+            let (mode, distance) = row
+                .distance
+                .map_or((-1., 0.), |(mode, d)| (distance::mode_id(mode), d));
+            data.extend([
+                row.joint as f64,
+                f64::from(row.unilateral),
+                row.gap,
+                row.rate,
+                mode,
+                distance,
+                row.jacobian.len() as f64,
+            ]);
             for (index, value) in row.jacobian {
                 data.extend([index as f64, value]);
             }

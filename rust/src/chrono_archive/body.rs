@@ -167,6 +167,81 @@ fn restore_motion(o: &Object, body: &mut Body, orientation: Quat, initial: bool)
     Some(())
 }
 
+/// `ArchiveInConstructor` and `ArchiveOutConstructor` of the ChBodyEasy classes (ChBodyEasy.h): the class whose members a
+/// body record of class `name` holds. The constructor record of these classes is their version, and for the two hulls also
+/// the mesh of the hull, which only the constructor uses: the mass, the inertia and the frames follow it in the record.
+pub(super) fn base_class(name: &str) -> Option<&'static str> {
+    match name {
+        "ChBody"
+        | "ChBodyEasyBox"
+        | "ChBodyEasyClusterOfSpheres"
+        | "ChBodyEasyConvexHull"
+        | "ChBodyEasyCylinder"
+        | "ChBodyEasyEllipsoid"
+        | "ChBodyEasySphere" => Some("ChBody"),
+        "ChBodyAuxRef" | "ChBodyEasyConvexHullAuxRef" | "ChBodyEasyMesh" => Some("ChBodyAuxRef"),
+        _ => None,
+    }
+}
+
+/// Whether the record is a body of a class derived from ChBodyAuxRef, or that class.
+pub(super) fn auxiliary(o: &Object) -> bool {
+    o.string("_type").and_then(base_class) == Some("ChBodyAuxRef")
+}
+
+/// The ChTriangleMeshConnected of a hull record: finite vertices and faces between them, and none of the lists that a hull
+/// leaves empty. The compiled reader asks for `mesh` where the writer gives `m_mesh` (ChBodyEasy.cpp:323 and :330, :409 and
+/// :416), so it fails on every archive with a hull.
+fn hull_mesh(o: &Object) -> Option<()> {
+    if !fields(
+        o,
+        &[
+            "_type",
+            "_object_ID",
+            "ChGeometry__Type",
+            "m_vertices",
+            "m_normals",
+            "m_UV",
+            "m_colors",
+            "m_face_v_indices",
+            "m_face_n_indices",
+            "m_face_uv_indices",
+            "m_face_col_indices",
+            "m_face_mat_indices",
+            "m_filename",
+            "m_properties_per_vertex",
+            "m_properties_per_face",
+        ],
+    ) || o.string("_type")? != "ChTriangleMeshConnected"
+        || o.string("ChGeometry__Type")? != "TRIANGLEMESH_CONNECTED"
+        || o.id("_object_ID")? == 0
+    {
+        return None;
+    }
+    o.string("m_filename")?;
+    for list in [
+        "m_normals",
+        "m_UV",
+        "m_colors",
+        "m_face_n_indices",
+        "m_face_uv_indices",
+        "m_face_col_indices",
+        "m_face_mat_indices",
+        "m_properties_per_vertex",
+        "m_properties_per_face",
+    ] {
+        if !o.empty_array(list) {
+            return None;
+        }
+    }
+    let vertices = o.objects("m_vertices")?;
+    vertices.iter().try_for_each(|v| vector(v).map(|_| ()))?;
+    o.objects("m_face_v_indices")?.iter().try_for_each(|f| {
+        let corner = |key| f.id(key).is_some_and(|i| (i as usize) < vertices.len());
+        (fields(f, &["x", "y", "z"]) && ["x", "y", "z"].into_iter().all(corner)).then_some(())
+    })
+}
+
 pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
     if !fields(
         o,
@@ -203,6 +278,7 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
             "sleep_minspeed",
             "sleep_minwvel",
             "sleep_starttime",
+            "m_mesh",
         ],
     ) {
         return None;
@@ -211,11 +287,16 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
     // Names and integer tags are metadata. References use the object ID.
     o.string("m_name")?;
     o.signed("m_tag")?;
-    let auxiliary = match o.string("_type")? {
-        "ChBody" => false,
-        "ChBodyAuxRef" => true,
-        _ => return None,
-    };
+    let class = o.string("_type")?;
+    base_class(class)?;
+    let auxiliary = auxiliary(o);
+    let hull = matches!(class, "ChBodyEasyConvexHull" | "ChBodyEasyConvexHullAuxRef");
+    if o.contains("m_mesh") != hull {
+        return None;
+    }
+    if hull {
+        hull_mesh(o.object("m_mesh")?)?;
+    }
     if o.contains("ref_to_com") != auxiliary
         || o.contains("ref_to_abs") != auxiliary
         || o.id("_object_ID")? == 0

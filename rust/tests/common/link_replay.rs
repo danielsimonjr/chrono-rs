@@ -68,7 +68,7 @@ pub fn replay_impacts(
                 })
                 .collect();
             world.step(DT).unwrap();
-            let reaction = world.link_reaction(0).unwrap().clone();
+            let reaction = world.link_reaction(0).unwrap();
             assert_eq!(
                 reaction.multipliers.len(),
                 spec.multipliers[scene.min(spec.multipliers.len() - 1)]
@@ -85,7 +85,7 @@ pub fn replay_impacts(
                         world.body(i).unwrap().moving_frame()
                     );
                 }
-                assert_eq!(other.link_reaction(0), Some(&reaction));
+                assert_eq!(other.link_reaction(0).as_ref(), Some(&reaction));
             }
             // The loads follow Newton and Euler for each free body.
             let mut loads = Vec::new();

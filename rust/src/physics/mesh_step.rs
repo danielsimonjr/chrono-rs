@@ -583,6 +583,8 @@ impl System {
             || !self.torsion.is_empty()
             || !self.hydraulics.is_empty()
             || !self.bushings.is_empty()
+            || !self.external_items().is_empty()
+            || self.has_mesh_or_shaft()
         {
             return Err(UnsupportedScene);
         }

@@ -181,11 +181,11 @@ fn rejects_invalid_definitions_and_keeps_the_state() {
     // last reaction stays.
     let mut world = build(s, G);
     world.step(DT).unwrap();
-    let last = world.link_reaction(0).cloned();
+    let last = world.link_reaction(0);
     let before = world.body(0).unwrap().moving_frame();
     let tight = Joint::pulley(0, 1, p, z, v(0.1, 0., 0.), z, 1., 0.2, world.bodies()).unwrap();
     world.joints[0] = tight;
     assert!(world.step(DT).is_err());
-    assert_eq!(world.link_reaction(0).cloned(), last);
+    assert_eq!(world.link_reaction(0), last);
     assert_eq!(world.body(0).unwrap().moving_frame(), before);
 }
