@@ -75,7 +75,7 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     assert.throws(() => car.suspension(0, 2), RangeError);
     assert.throws(() => car.suspension(-1, 0), RangeError);
     const bodies = sim.world.massProperties().mass;
-    assert.throws(() => sim.addTruckVehicle("Kraz_tractor"), RangeError);
+    assert.throws(() => sim.addTruckVehicle("Kraz_trailer"), RangeError);
     assert.throws(() => sim.addTruckVehicle(model, { position: [0, 0, NaN] }), RangeError);
     assert.equal(sim.world.massProperties().mass, bodies);
 }
@@ -99,15 +99,25 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
 }
 
 // A world keeps at most 64 trucks (MAX_TRUCKS of rust/src/wasm/trucks.rs): the 65th is refused with the world
-// unchanged, so repeated calls stay bounded.
+// unchanged, so repeated calls stay bounded. The memory is that of the instance that holds the
+// trucks, with the largest vehicle: Kraz, a tractor with its trailer.
 {
+    const instantiate = WebAssembly.instantiate;
+    let memory;
+    WebAssembly.instantiate = async (...args) => {
+        const instance = await instantiate(...args);
+        memory = (instance.instance ?? instance).exports.memory;
+        return instance;
+    };
     const sim = await createShaftCoupledSystem(module);
-    let count = 0;
+    WebAssembly.instantiate = instantiate;
+    let count = 0, bytes = 0;
     for (; count < 70; count++) {
+        bytes = memory.buffer.byteLength;
         // massProperties refuses an empty world.
         const before = count === 0 ? 0 : sim.world.massProperties().mass;
         try {
-            sim.addTruckVehicle("U401_Vehicle", { position: [10 * count, 0, 0.5] });
+            sim.addTruckVehicle("Kraz", { position: [20 * count, 0, 0.5] });
         } catch (e) {
             assert.ok(e instanceof RangeError);
             assert.equal(sim.world.massProperties().mass, before);
@@ -115,6 +125,9 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
         }
     }
     assert.equal(count, 64);
+    console.log(`64 trucks: ${bytes} bytes of memory`);
+    assert.ok(bytes <= 48 * 2 ** 20, `${bytes} bytes`);
+    assert.equal(memory.buffer.byteLength, bytes);
 }
 
 // The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel), whose wheeled vehicle has no

@@ -15077,28 +15077,61 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
-        // The truck vehicle classes of vehicle_models::trucks from their descriptions: model "Duro_Vehicle" (with
-        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer)
-        // or "MTV_Vehicle", options position, rotation, speed (m/s) and spin (front left, front right, then the
-        // speed of every rear left and rear right wheel, rad/s). Returns the chassis body, the stabilizer bodies
-        // (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer chassis of Kraz,
-        // the rear chassis of MTV, and suspension(axle, side), the spring and shock getters of the vehicle classes
-        // (m, m/s, N) of this vehicle; the axles of Kraz are the three of the tractor then the three of the trailer.
+        // The truck vehicle classes of vehicle_models::truck_vehicle from their descriptions: model "Duro_Vehicle" (with
+        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer),
+        // "Kraz_tractor", "MTV_Vehicle", "LMTV_Vehicle", "UAZBUS_Vehicle", "UAZBUS_SAEVehicle" or "mrole_VehicleFull"
+        // (AWD), the four last but "UAZBUS_SAEVehicle", and "MTV_Vehicle", also with "_Shafts" for shaft brakes; options
+        // position, rotation, speed (m/s) and spin (front left, front right, then the speed of every rear left and rear
+        // right wheel, rad/s; both steered axles of the mrole take the front speeds). Returns the chassis body, the
+        // stabilizer bodies (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer
+        // chassis of Kraz, the rear chassis of MTV and LMTV, and of this vehicle: axle(axle), its { spindles, shafts }
+        // IDs left then right; suspension(axle, side), the spring and shock getters of the vehicle classes (m, m/s, N);
+        // debugLog({ springs, shocks, constraints }), DebugLog as data: the springs and shocks per axle as [left, right]
+        // and per axle and side, then per steering (side null), the joints [{ name, joint, position, rotation }] of
+        // suspensionViolations. The axles of Kraz are the three of the tractor then the three of the trailer.
         addTruckVehicle(model, options = {}) {
             check(typeof wasm.truck_vehicle_add === "function");
-            const code = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle"].indexOf(model);
+            const names = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle", "Kraz_tractor", "MTV_Vehicle_Shafts",
+                "LMTV_Vehicle", "LMTV_Vehicle_Shafts", "UAZBUS_Vehicle", "UAZBUS_Vehicle_Shafts", "UAZBUS_SAEVehicle",
+                "mrole_VehicleFull", "mrole_VehicleFull_Shafts"];
+            const code = names.indexOf(model);
             check(code >= 0);
             const size = wasm.truck_vehicle_add(code, ...vehicleMotion(options));
-            check(size === [19, 3, 4, 4][code]);
+            const duro = code === 0, kraz = code === 2, rear = /^L?MTV/.test(model);
+            check(size === (duro ? 19 : kraz || rear ? 4 : 3));
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies = data[0];
             refreshTrain();
-            const truck = data[size - 1], axles = [2, 2, 6, 3][code];
+            const truck = data[size - 1];
+            const axles = kraz ? 6 : model.startsWith("mrole") ? 4 : /^(MTV|Kraz)/.test(model) ? 3 : 2;
+            const spring = d => ({ length: d[0], deformation: d[1], force: d[2] });
+            const shock = d => ({ length: d[0], velocity: d[1], force: d[2] });
             return {
                 chassis: data[1],
-                stabilizer: code === 0 ? { bodies: data.slice(2, 8), joints: data.slice(8, 18) } : null,
-                trailerChassis: code === 2 ? data[2] : null,
-                rearChassis: code === 3 ? data[2] : null,
+                stabilizer: duro ? {
+                    bodies: data.slice(2, 8),
+                    joints: data.slice(8, 18),
+                    // The cylinders of Duro_Vehicle::AddVisualizationLink: { body, ends: [p, q], radius, color } in body
+                    // axes (m), arm and pin of the left and right rocker, then the front and rear rods.
+                    links() {
+                        const n = wasm.truck_stabilizer_links(truck);
+                        check(n === 88);
+                        const d = Array.from(geometryResult(wasm, n));
+                        return Array.from({ length: 8 }, (_, i) => {
+                            const [body, ...v] = d.slice(11 * i, 11 * i + 11);
+                            return { body, ends: [v.slice(0, 3), v.slice(3, 6)], radius: v[6], color: v.slice(7) };
+                        });
+                    },
+                } : null,
+                trailerChassis: kraz ? data[2] : null,
+                rearChassis: rear ? data[2] : null,
+                axle(axle) {
+                    check(Number.isInteger(axle) && axle >= 0 && axle < axles);
+                    const n = wasm.truck_axle(truck, axle);
+                    check(n === 4);
+                    const d = Array.from(geometryResult(wasm, n));
+                    return { spindles: d.slice(0, 2), shafts: d.slice(2) };
+                },
                 suspension(axle, side) {
                     check(Number.isInteger(axle) && axle >= 0 && axle < axles && (side === 0 || side === 1));
                     const n = wasm.truck_suspension_query(truck, axle, side);
@@ -15107,6 +15140,27 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     return {
                         springLength: d[0], springDeformation: d[1], springForce: d[2],
                         shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
+                    };
+                },
+                debugLog({ springs = true, shocks = true, constraints = true } = {}) {
+                    check([springs, shocks, constraints].every(b => typeof b === "boolean"));
+                    const n = wasm.truck_debug_log(truck, (springs ? 1 : 0) + (shocks ? 2 : 0) + (constraints ? 4 : 0));
+                    check(n >= 0);
+                    const labels = n > 0 ? pathString(wasm, n).split("\n") : [];
+                    const d = Array.from(geometryResult(wasm, geometryResult(wasm, 1)[0]));
+                    let at = 4, name = 0;
+                    const take = count => d.slice(at, at += count);
+                    const pairs = (count, read) => Array.from({ length: count }, () => [read(take(3)), read(take(3))]);
+                    return {
+                        springs: pairs(d[1], spring),
+                        shocks: pairs(d[2], shock),
+                        constraints: Array.from({ length: d[3] }, () => {
+                            const [index, side, count] = take(3);
+                            return { index, side: side === 2 ? null : side, joints: Array.from({ length: count }, () => {
+                                const [joint, position, rotation] = take(3);
+                                return { name: labels[name++], joint, position, rotation };
+                            }) };
+                        }),
                     };
                 },
             };
@@ -15194,8 +15248,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return syncedVehicle(wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0,
                 (createPowertrain ? 1 : 0) + (createTires ? 2 : 0)));
         },
-        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
-        // refused until the wheeled vehicle builds shaft brakes) with the options of its
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "mrole_Reduced"; "Duro",
+        // "U401", "UAZBUS", "UAZBUS_SAE", "LMTV" and "mrole_Full" are refused until the wheeled vehicle builds their
+        // brakes, chassis and axles, and vehicleModelParts gives their classes) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -15203,41 +15258,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
         // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
         // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, FL FR RL RR), aerodynamicDrag [cd, area m^2, air
-        // density kg/m^3] and brakeLocking. The tires are fitted; options that the port does not build yet throw.
+        // density kg/m^3], brakeLocking and operation ("road", "soil", "sand": the tire inflation of mrole). The tires
+        // are fitted; options that the port does not build yet throw.
         addVehicleModel(name, options = {}) {
-            check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);
-            check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
-            const choices = {
-                contactMethod: ["contact", ["nsc", "smc"]],
-                chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
-                brake: ["brake", ["simple", "shafts"]],
-                drive: ["drive", ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]],
-                steering: ["steering", ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]],
-                engine: ["engine", ["shafts", "simpleMap", "simple"]],
-                transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
-                    "manualShafts"]],
-                tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf",
-                    "ancfLumped", "reissner"]],
-            };
-            const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
-                rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
-                aerodynamicDrag: ["drag", 3] };
-            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
-            const fields = [name];
-            for (const [key, value] of Object.entries(options)) {
-                if (Object.hasOwn(choices, key)) {
-                    const code = choices[key][1].indexOf(value);
-                    check(code >= 0);
-                    fields.push(`${choices[key][0]}=${code}`);
-                } else if (Object.hasOwn(numbers, key)) {
-                    const list = numbers[key][1] === 1 ? [value] : value;
-                    check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
-                    fields.push(`${numbers[key][0]}=${list.join(",")}`);
-                } else {
-                    check(Object.hasOwn(flags, key) && typeof value === "boolean");
-                    fields.push(`${flags[key]}=${value ? 1 : 0}`);
-                }
-            }
+            check(typeof wasm.vehicle_model_add === "function");
+            const fields = wrapperFields(name, options);
             writeText(wasm, fields.join("\0"));
             return syncedVehicle(wasm.vehicle_model_add());
         },
@@ -41722,6 +41747,46 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
     };
 }
 
+// The codes of the options of addVehicleModel and vehicleModelParts, in the order of rust/src/wasm/vehicle_models.rs.
+const WRAPPER_CHOICES = {
+    contactMethod: ["contact", ["nsc", "smc"]],
+    chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
+    brake: ["brake", ["simple", "shafts"]],
+    drive: ["drive", ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]],
+    steering: ["steering", ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]],
+    engine: ["engine", ["shafts", "simpleMap", "simple"]],
+    transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt", "manualShafts"]],
+    tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped",
+        "reissner"]],
+    operation: ["operation", ["road", "soil", "sand"]],
+};
+// The NUL-separated INPUT of vehicle_model_add and vehicle_model_parts: the wrapper name and the options of
+// addVehicleModel.
+function wrapperFields(name, options) {
+    check(typeof name === "string" && name.length > 0);
+    check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
+    const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
+        rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
+        aerodynamicDrag: ["drag", 3] };
+    const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
+    const fields = [name];
+    for (const [key, value] of Object.entries(options)) {
+        if (Object.hasOwn(WRAPPER_CHOICES, key)) {
+            const code = WRAPPER_CHOICES[key][1].indexOf(value);
+            check(code >= 0);
+            fields.push(`${WRAPPER_CHOICES[key][0]}=${code}`);
+        } else if (Object.hasOwn(numbers, key)) {
+            const list = numbers[key][1] === 1 ? [value] : value;
+            check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+            fields.push(`${numbers[key][0]}=${list.join(",")}`);
+        } else {
+            check(Object.hasOwn(flags, key) && typeof value === "boolean");
+            fields.push(`${flags[key]}=${value ? 1 : 0}`);
+        }
+    }
+    return fields;
+}
+
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
 // tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
 // Marder track parts, track assemblies and vehicles, whose "Input File" keys
@@ -41878,8 +41943,66 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
         },
         tir(file) { return get(2, file); },
-        // GenerateCharacteristicPlots(directory) of the TMeasy and TMsimple tire classes of the Generic vehicle and the
-        // FEDA, for a part named `part`: the path of the Gnuplot file and its text { path, script }. compiledQuirks
+        // The classes that the wrapper `name` of addVehicleModel builds with its options, without an installation:
+        // vehicle, engine and transmission (null without the type), tire, maxTireSpeed (m/s, mrole::GetMaxTireSpeed;
+        // null for the other wrappers) and the options in force, those of the wrapper's constructor where none is
+        // given. The description of a vehicle class whose name ends in "_Shafts" is that class with shaft brakes.
+        // Throws for options that no class of the wrapper serves.
+        vehicleModelParts(name, options = {}) {
+            check(typeof wasm.vehicle_model_parts === "function");
+            writeText(wasm, wrapperFields(name, options).join("\0"));
+            const n = wasm.vehicle_model_parts();
+            check(n > 0);
+            const [vehicle, engine, transmission, tire, speed, text] = pathString(wasm, n).split("\0");
+            const v = text.split(",").map(Number);
+            const chosen = (key, code) => WRAPPER_CHOICES[key][1][code];
+            return {
+                vehicle, engine: engine || null, transmission: transmission || null, tire,
+                maxTireSpeed: speed === "" ? null : Number(speed),
+                options: {
+                    contactMethod: chosen("contactMethod", v[0]), chassisFixed: v[1] === 1,
+                    chassisCollision: chosen("chassisCollision", v[2]), brake: chosen("brake", v[3]),
+                    drive: chosen("drive", v[4]), steering: chosen("steering", v[5]), engine: chosen("engine", v[6]),
+                    transmission: chosen("transmission", v[7]), tire: chosen("tire", v[8]),
+                    operation: chosen("operation", v[9]), tireStepSize: v[10], position: v.slice(11, 14),
+                    rotation: v.slice(14, 18), speed: v[18], wheelSpeeds: v.slice(19, 23), brakeLocking: v[23] === 1,
+                    aerodynamicDrag: v[24] === 1,
+                },
+            };
+        },
+        // The description of a rigid tire class constructed with use_mesh: its "Contact Mesh" names the mesh. With
+        // json(name) it feeds tireVisualization, which gives GetVisualizationWidth and the shapes of
+        // AddVisualizationAssets and RemoveVisualizationAssets.
+        meshTireJson(name) {
+            check(typeof wasm.vehicle_model_mesh_tire === "function");
+            check(typeof name === "string" && name.length > 0 && name.length <= 1024);
+            writeBytes(wasm, encoder.encode(name));
+            const n = wasm.vehicle_model_mesh_tire();
+            if (n < 0) throw new RangeError(`no contact mesh: ${name}`);
+            return pathString(wasm, n);
+        },
+        // LogHardpointLocations of a truck vehicle class of addTruckVehicle (not "Kraz"): per logged axle its index and
+        // points { SPINDLE: [x, y, z], ... } of the left side in m (inches for mrole_VehicleFull and Kraz_tractor, as the
+        // C++ calls ask for). The compiled toe-bar templates print the tie rod and draglink points under the names of
+        // their neighbours; compiledQuirks returns those names.
+        truckHardpoints(name, { compiledQuirks = false } = {}) {
+            check(typeof wasm.truck_hardpoints === "function" && typeof compiledQuirks === "boolean");
+            check(typeof name === "string" && name.length > 0 && name.length <= 64);
+            writeBytes(wasm, encoder.encode(name));
+            const n = wasm.truck_hardpoints(compiledQuirks);
+            if (n < 0) throw new RangeError(`no hardpoint log: ${name}`);
+            const names = pathString(wasm, n).split("\n");
+            const d = Array.from(geometryResult(wasm, 1 + 4 * names.length));
+            const axles = [];
+            names.forEach((point, i) => {
+                const axle = d[1 + 4 * i];
+                if (axles.at(-1)?.axle !== axle) axles.push({ axle, points: {} });
+                axles.at(-1).points[point] = d.slice(2 + 4 * i, 5 + 4 * i);
+            });
+            return axles;
+        },
+        // GenerateCharacteristicPlots(directory) of the TMeasy and TMsimple tire classes, for a part
+        // named `part`: the path of the Gnuplot file and its text { path, script }. compiledQuirks
         // gives the path without the separator and the unusable text that the compiled classes write.
         tirePlots(name, { directory = ".", part = "", compiledQuirks = false } = {}) {
             const fields = [name, directory, part];

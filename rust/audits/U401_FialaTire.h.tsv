@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 U401_FialaTire(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~U401_FialaTire()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~U401_FialaTire()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNormalStiffnessForce(double depth)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
 GetNormalDampingForce(double depth, double velocity)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
-GetVisualizationWidth()	42	missing	missing	missing — Visualization, plotting and logging are not ported.
+GetVisualizationWidth()	42	rust/src/vehicle_models/tire_output.rs tire_visual	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The width of the class description, compared with the compiled class.
 SetFialaParams()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
 GetTireMass()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
 GetTireInertia()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	49	missing	missing	missing — Visualization, plotting and logging are not ported.
-RemoveVisualizationAssets()	50	missing	missing	missing — Visualization, plotting and logging are not ported.
+AddVisualizationAssets(VisualizationType vis)	49	rust/src/wheel/visual.rs SpindleVisual::add_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — Every shape of the four visualization types on both sides at two wheel offsets, compared with the compiled class.
+RemoveVisualizationAssets()	50	rust/src/wheel/visual.rs SpindleVisual::remove_tire	createVehicleModels json + tireVisualization	rust/tests/models_tire_output.rs + rust/tests/models_tire_output.mjs — The shape count after the removal, compared with the compiled class.
