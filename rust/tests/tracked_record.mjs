@@ -211,4 +211,40 @@ for (const [c, file] of [[5, "M113_RS/track_assembly/M113_TrackAssemblySinglePin
     }
     assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength} bytes`);
 }
+// A record writes every field that its text leaves out: the largest accepted message (2^18 values, an object counting for
+// 16) of each kind, in calls after each other, and one body more.
+{
+    const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
+    const run = (kind, record, op, args = []) => {
+        const bytes = new TextEncoder().encode(JSON.stringify({ kind, record, op, args }));
+        const at = raw.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+        return raw.vehicle_record();
+    };
+    const weight = v => Array.isArray(v) ? 1 + v.reduce((n, x) => n + weight(x), 0) :
+        v !== null && typeof v === "object" ? 16 + Object.values(v).reduce((n, x) => n + weight(x), 0) : 1;
+    // Lists of `item` in shoes or brakes, as many as fit, with `more` items above the limit.
+    const full = (kind, key, item, op, more) => {
+        const part = () => ({ output: true, components: { [key]: [] } });
+        const hosts = Array.from({ length: 40 }, part);
+        const record = kind === "tracked" ?
+            { tracks: [0, 1].map(i => ({ part: { output: true }, suspensions: [{}],
+                shoes: hosts.filter((_, k) => k % 2 === i).map(p => ({ part: p })) })), output: { format: "ascii", name: "run" } } :
+            { chassis: {}, axles: hosts.slice(20).map((p, k) => ({ brakes: [hosts[k], p], wheels: [{}, {}] })), output: { format: "ascii", name: "run" } };
+        const room = 2 ** 18 - weight({ kind, record, op, args: [] });
+        const count = Math.floor(room / weight(item)) + more;
+        for (let i = 0; i < count; i++) hosts[i % 40].components[key].push(item);
+        return run(kind, record, op);
+    };
+    for (const [key, item] of [["bodies", {}], ["springs", {}], ["joints", {}], ["springs", { functor: Array(100).fill(0) }],
+        ["bodies", { assets: { primitives: [{}, {}, {}, {}] } }]]) {
+        for (const [kind, op] of [["tracked", "read"], ["tracked", "outputTargets"], ["vehicle", "outputTargets"]]) {
+            assert.ok(full(kind, key, item, op, 0) > 0, `${kind} ${key} ${op}`);
+            assert.equal(full(kind, key, item, op, 1), 0, `${kind} ${key} ${op}`);
+        }
+    }
+    const memory = raw.memory.buffer.byteLength / 2 ** 20;
+    assert.ok(memory < 96, `${memory} MiB`);
+    console.log(`Largest records: ${memory} MiB`);
+}
 console.log(`Tracked records: export error ${exported}, ${count} values of installed tracks, error ${installed}`);

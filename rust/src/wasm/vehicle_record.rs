@@ -25,6 +25,19 @@ use std::cell::RefCell;
 /// Largest message in bytes.
 const MAX_MESSAGE: usize = 1 << 20;
 
+/// The largest [weight] of a message. A record writes every field that its text leaves out: `{}`
+/// in a list of two bytes grows to more than a kilobyte.
+const MAX_WEIGHT: usize = 1 << 18;
+
+/// The number of values in `value`, an object counting for 16.
+fn weight(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => 1 + items.iter().map(weight).sum::<usize>(),
+        Value::Object(fields) => 16 + fields.iter().map(|(_, v)| weight(v)).sum::<usize>(),
+        _ => 1,
+    }
+}
+
 thread_local! {
     static CLOCK: RefCell<StepClock> = RefCell::new(StepClock::default());
 }
@@ -376,7 +389,8 @@ fn message(bytes: &[u8]) -> Option<String> {
     if bytes.len() > MAX_MESSAGE {
         return None;
     }
-    let request = Value::parse(std::str::from_utf8(bytes).ok()?)?;
+    let request = Value::parse(std::str::from_utf8(bytes).ok()?)
+        .filter(|request| weight(request) <= MAX_WEIGHT)?;
     let (record, op) = (request.get("record")?, request.get("op")?.as_str()?);
     let args = Args(request.get("args")?.as_array()?);
     let (record, result) = match request.get("kind")?.as_str()? {
@@ -402,7 +416,8 @@ fn message(bytes: &[u8]) -> Option<String> {
 
 /// Apply one operation to a part, wheeled or tracked vehicle record
 /// (`kind` "part", "vehicle" or "tracked"). INPUT holds the JSON
-/// message `{kind, record, op, args}` of at most 1 MiB and receives
+/// message `{kind, record, op, args}` of at most 1 MiB and 2^18 values, an
+/// object counting for 16 of them, and receives
 /// `{record, result}` with the changed record. Returns the byte count of the
 /// answer, or 0 for an invalid message; INPUT is then empty.
 #[no_mangle]
