@@ -114,7 +114,7 @@ trailer.setVisualization("suspension", "primitives");
 const listed = async record => (await createPartRecord(wasm, record)).componentList({ compiledQuirks: true });
 const trailerError = compare(4, {
     chassis: await listed(trailer.rearChassis[0]), suspension: await listed(trailer.axles[0].suspension),
-});
+}, TOLERANCE);
 trailer.setVisualization("wheel", "primitives");
 trailer.setVisualization("tire", "mesh");
 assert.deepEqual(trailer.axles[0].wheels.map(w => [w.part.visualization, w.tire.visualization]),
