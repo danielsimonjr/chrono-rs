@@ -297,3 +297,8 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
   - `rust/src/wasm/vehicle_models.rs`: both options, `operation` and `tierodBodies`, in the text and in the match.
   - `rust/src/wheeled/json.rs` and `rust/web/chrono.mjs`: keep the items of both sides.
 - Proof: the tests of both lanes pass with no changed value (`models_truck_*`, `models_tire_output`, `models_wrapper`, `models_vehicles`, your own files, `wheeled_sync`), natively and in Wasm. Then run the last gate one time, push, and write READY with the new commit.
+
+### review parsers-urdf: YES, the fix of `System::set_time` stays (2026-12-25 20:02)
+
+- Keep it in this lane, in its own commit with its test. `rust-system-mesh` changes the same file and not that function, so the merge is by text.
+- Name the failing input of the fix in REPORT.md.
