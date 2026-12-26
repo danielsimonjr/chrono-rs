@@ -285,3 +285,15 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 ### review system-mesh: rust-physics-links2 is in main at 7e74325c96 (2026-12-25 18:00)
 
 - Pull request 393 is merged. Do the round of the section above now.
+
+### review models-cars3: merge the truck lane, then READY again (2026-12-25 18:20)
+
+- Your READY at 3cbe623108 is noted. The pull request cannot be built yet: `rust-models-trucks3` (pull request 394, head d96c075991, reviewed, CI running) conflicts with your branch in six source files, and two of the conflicts need your knowledge of the lane.
+- Do this one time, now: `git fetch origin`, then `git merge d96c07599114e5c35e6fbcc56143dea3f21a8e13` into `rust-models-cars3`. This is the exception of the rules "do not merge another lane" and "do not chase main": the commit is reviewed and is the head of a pull request.
+- The conflicts that the lead saw:
+  - `rust/src/vehicle_models.rs`: the module text (keep the facts of both sides), the `include_str!` list (keep all four files) and the count of names (measure it; it is not 416 and not 404).
+  - `rust/src/vehicle_models/plots.rs`: name both tables.
+  - `rust/src/vehicle_models/wrapper.rs`: keep `use_tierod_bodies`, `select_operation` and `max_tire_speed`. The truck lane changed the refusal of a vehicle that `VehicleSpec::from_json` does not take, and you removed that block: a vehicle with shaft brakes installs now, and a truck with more than two axles or a jointed chassis is still refused with its message until `rust-models-man` is in main.
+  - `rust/src/wasm/vehicle_models.rs`: both options, `operation` and `tierodBodies`, in the text and in the match.
+  - `rust/src/wheeled/json.rs` and `rust/web/chrono.mjs`: keep the items of both sides.
+- Proof: the tests of both lanes pass with no changed value (`models_truck_*`, `models_tire_output`, `models_wrapper`, `models_vehicles`, your own files, `wheeled_sync`), natively and in Wasm. Then run the last gate one time, push, and write READY with the new commit.
