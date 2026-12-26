@@ -471,6 +471,7 @@ mod tests {
                         mesh_envelope,
                         primitive_envelope: envelope - mesh_envelope,
                         mesh_first,
+                        primitive_child: None,
                     },
                 )
                 .unwrap()

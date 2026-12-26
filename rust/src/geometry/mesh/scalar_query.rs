@@ -887,6 +887,7 @@ mod tests {
                         mesh_envelope: 1. / 256.,
                         primitive_envelope: 3. / 256.,
                         rounding: 0.25,
+                        primitive_child: None,
                     },
                     &mut 100,
                     None,

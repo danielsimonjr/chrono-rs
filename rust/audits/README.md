@@ -157,7 +157,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/chassis | 10 | 81 | 4 | 12 | 65 | 94.2% |
 | src/chrono_vehicle/cosim | 7 | 91 | 1 | 0 | 90 | 98.9% |
 | src/chrono_vehicle/cosim/mbs | 5 | 97 | 0 | 4 | 93 | 100.0% |
-| src/chrono_vehicle/cosim/terrain | 6 | 155 | 23 | 11 | 121 | 84.0% |
+| src/chrono_vehicle/cosim/terrain | 6 | 155 | 22 | 11 | 122 | 84.7% |
 | src/chrono_vehicle/cosim/tire | 3 | 31 | 17 | 3 | 11 | 39.3% |
 | src/chrono_vehicle/driver | 7 | 134 | 0 | 9 | 125 | 100.0% |
 | src/chrono_vehicle/fmi/cosim/fmu2_force_element_tire | 1 | 8 | 0 | 0 | 8 | 100.0% |
@@ -167,7 +167,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle_ptrain | 1 | 8 | 0 | 0 | 8 | 100.0% |
 | src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver | 1 | 12 | 0 | 1 | 11 | 100.0% |
 | src/chrono_vehicle/powertrain | 14 | 139 | 0 | 13 | 126 | 100.0% |
-| src/chrono_vehicle/terrain | 13 | 244 | 0 | 34 | 210 | 100.0% |
+| src/chrono_vehicle/terrain | 13 | 244 | 0 | 33 | 211 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle | 12 | 273 | 86 | 23 | 164 | 65.6% |
 | src/chrono_vehicle/tracked_vehicle/brake | 4 | 27 | 2 | 4 | 21 | 91.3% |
 | src/chrono_vehicle/tracked_vehicle/driveline | 4 | 41 | 3 | 4 | 34 | 91.9% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1535 | 31161 | 1945 | 4466 | 24750 | 92.7% |
+| **All folders** | 1535 | 31161 | 1779 | 4566 | 24816 | 93.3% |
 
 ## Entries by header
 
@@ -1475,12 +1475,12 @@ item or a test that never names the item.
 | [ChVehicleCosimTrackedVehicleNode.h](ChVehicleCosimTrackedVehicleNode.h.tsv) | 25 | 0 | 1 | 24 | 0 / 1 / 24 | 0 / 2 / 23 | 0 / 2 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleCosimViperNode.h](ChVehicleCosimViperNode.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleCosimWheeledVehicleNode.h](ChVehicleCosimWheeledVehicleNode.h.tsv) | 20 | 0 | 1 | 19 | 0 / 1 / 19 | 0 / 1 / 19 | 0 / 1 / 19 | 100.0% | 100.0% | 100.0% |
-| [ChVehicleCosimTerrainNodeChrono.h](ChVehicleCosimTerrainNodeChrono.h.tsv) | 20 | 0 | 0 | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 100.0% | 100.0% | 100.0% |
-| [ChVehicleCosimTerrainNodeGranularDEM.h](ChVehicleCosimTerrainNodeGranularDEM.h.tsv) | 32 | 1 | 3 | 28 | 1 / 3 / 28 | 1 / 3 / 28 | 1 / 3 / 28 | 96.6% | 96.6% | 96.6% |
-| [ChVehicleCosimTerrainNodeGranularOMP.h](ChVehicleCosimTerrainNodeGranularOMP.h.tsv) | 39 | 1 | 1 | 37 | 1 / 1 / 37 | 1 / 1 / 37 | 1 / 1 / 37 | 97.4% | 97.4% | 97.4% |
+| [ChVehicleCosimTerrainNodeChrono.h](ChVehicleCosimTerrainNodeChrono.h.tsv) | 20 | 1 | 0 | 19 | 0 / 0 / 20 | 0 / 0 / 20 | 1 / 0 / 19 | 100.0% | 100.0% | 95.0% |
+| [ChVehicleCosimTerrainNodeGranularDEM.h](ChVehicleCosimTerrainNodeGranularDEM.h.tsv) | 32 | 0 | 3 | 29 | 0 / 3 / 29 | 0 / 3 / 29 | 0 / 3 / 29 | 100.0% | 100.0% | 100.0% |
+| [ChVehicleCosimTerrainNodeGranularOMP.h](ChVehicleCosimTerrainNodeGranularOMP.h.tsv) | 39 | 0 | 1 | 38 | 0 / 1 / 38 | 0 / 1 / 38 | 0 / 1 / 38 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleCosimTerrainNodeGranularSPH.h](ChVehicleCosimTerrainNodeGranularSPH.h.tsv) | 24 | 20 | 4 | 0 | 20 / 4 / 0 | 20 / 4 / 0 | 20 / 4 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVehicleCosimTerrainNodeRigid.h](ChVehicleCosimTerrainNodeRigid.h.tsv) | 20 | 1 | 1 | 18 | 1 / 1 / 18 | 1 / 1 / 18 | 1 / 1 / 18 | 94.7% | 94.7% | 94.7% |
-| [ChVehicleCosimTerrainNodeSCM.h](ChVehicleCosimTerrainNodeSCM.h.tsv) | 20 | 0 | 2 | 18 | 0 / 2 / 18 | 0 / 2 / 18 | 0 / 2 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChVehicleCosimTerrainNodeRigid.h](ChVehicleCosimTerrainNodeRigid.h.tsv) | 20 | 0 | 1 | 19 | 0 / 1 / 19 | 0 / 1 / 19 | 0 / 1 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChVehicleCosimTerrainNodeSCM.h](ChVehicleCosimTerrainNodeSCM.h.tsv) | 20 | 1 | 2 | 17 | 0 / 2 / 18 | 0 / 2 / 18 | 1 / 2 / 17 | 100.0% | 100.0% | 94.4% |
 | [ChVehicleCosimTireNodeBypass.h](ChVehicleCosimTireNodeBypass.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleCosimTireNodeFlexible.h](ChVehicleCosimTireNodeFlexible.h.tsv) | 20 | 17 | 3 | 0 | 17 / 3 / 0 | 17 / 3 / 0 | 17 / 3 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChVehicleCosimTireNodeRigid.h](ChVehicleCosimTireNodeRigid.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
@@ -1523,7 +1523,7 @@ item or a test that never names the item.
 | [SCMGpuTypes.h](SCMGpuTypes.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
 | [SCMRaycastGpu.h](SCMRaycastGpu.h.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
 | [SCMRaycastGpuTypes.h](SCMRaycastGpuTypes.h.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
-| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 0 | 3 | 65 | 0 / 3 / 65 | 0 / 3 / 65 | 0 / 3 / 65 | 100.0% | 100.0% | 100.0% |
+| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 0 | 2 | 66 | 0 / 2 / 66 | 0 / 2 / 66 | 0 / 2 / 66 | 100.0% | 100.0% | 100.0% |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 1 | 1 | 6 | 1 / 1 / 6 | 1 / 1 / 6 | 1 / 1 / 6 | 85.7% | 85.7% | 85.7% |
 | [ChIdler.h](ChIdler.h.tsv) | 16 | 9 | 1 | 6 | 9 / 1 / 6 | 9 / 1 / 6 | 9 / 1 / 6 | 40.0% | 40.0% | 40.0% |
 | [ChSprocket.h](ChSprocket.h.tsv) | 32 | 7 | 1 | 24 | 7 / 1 / 24 | 7 / 1 / 24 | 7 / 1 / 24 | 77.4% | 77.4% | 77.4% |
@@ -1737,7 +1737,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31161 | 1945 | 4466 | 24750 | 1835 / 4471 / 24855 | 1895 / 4500 / 24766 | 1909 / 4498 / 24754 | 93.1% | 92.9% | 92.8% |
+| **All reviewed declarations** | 31161 | 1779 | 4566 | 24816 | 1679 / 4571 / 24911 | 1729 / 4600 / 24832 | 1753 / 4598 / 24810 | 93.7% | 93.5% | 93.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

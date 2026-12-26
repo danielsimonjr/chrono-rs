@@ -351,7 +351,7 @@ pub(super) fn detect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::{Quat, Vec3};
+    use crate::math::{Frame, Quat, Vec3};
     use std::f64::consts::FRAC_PI_4;
 
     // cbtBoxBoxDetector::getClosestPoints linked against Chrono_core,
