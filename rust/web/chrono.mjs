@@ -8581,6 +8581,23 @@ export async function createSph(source) {
         check(values.every(Number.isFinite));
         return values;
     };
+    // The input block of sph_isph_kernels and sph_isph_operators; returns the number of markers.
+    const implicitInput = ({
+        kernel: name = "cubic", h, hMultiplier = 2, d0Multiplier = 1.2, restDensity = 1000, minDistance = 0.01,
+        periods = [0, 0, 0], dt = 0, omega = 1, sweeps = 1, numFluid, law = null,
+    }, markers, { start, list }, matrix) => {
+        const n = markers?.length;
+        check(Number.isInteger(n) && n > 0 && n <= 16384 && start?.length === n + 1 && list?.length > 0
+            && list.length <= 131072 && matrix?.length === list.length);
+        const fluid = numFluid ?? markers.filter(m => m.code < 0).length;
+        const head = scalars(kernel(name), h, hMultiplier, d0Multiplier, restDensity, minDistance, ...vector(periods), dt, omega,
+            sweeps, fluid, Number(law !== null), law?.k ?? 0, law?.n ?? 1, law?.tau0 ?? 0, law?.muMax ?? 1);
+        const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure, m.viscosity ?? 0,
+            m.code, ...vector(m.tauDiagonal ?? [0, 0, 0]), ...vector(m.tauOffDiagonal ?? [0, 0, 0]),
+            ...vector(m.predicted ?? [0, 0, 0]), ...vector(m.vectorRhs ?? [0, 0, 0]), m.rhs ?? 0]);
+        writeVectors(wasm, wasm.mesh_values, head, body, Array.from(start), Array.from(list), Array.from(matrix));
+        return n;
+    };
     return {
         // EPSILON of SphGeneral.cuh: the cutoff of the kernel gradients over h, and the least kernel sum that counts.
         epsilon: finite(wasm.sph_epsilon()),
@@ -8967,20 +8984,9 @@ export async function createSph(source) {
         // iterations from zero relaxed by omega. law: { k, n, tau0, muMax } is the Herschel-Bulkley viscosity. tensors, L and
         // meanVelocity are null where the kernel leaves its arrays alone. compiledQuirks keeps the volume factor of
         // UpdateDensity (SphGeneral.cu:654). At most 2^14 markers and 2^17 list entries.
-        implicitKernels({
-            kernel: name = "cubic", h, hMultiplier = 2, d0Multiplier = 1.2, restDensity = 1000, minDistance = 0.01,
-            periods = [0, 0, 0], dt = 0, omega = 1, sweeps = 1, numFluid, law = null, compiledQuirks = false,
-        }, markers, { start, list }, matrix) {
-            const n = markers?.length;
-            check(Number.isInteger(n) && n > 0 && n <= 16384 && start?.length === n + 1 && list?.length > 0
-                && list.length <= 131072 && matrix?.length === list.length && typeof compiledQuirks === "boolean");
-            const fluid = numFluid ?? markers.filter(m => m.code < 0).length;
-            const head = scalars(kernel(name), h, hMultiplier, d0Multiplier, restDensity, minDistance, ...vector(periods), dt, omega,
-                sweeps, fluid, Number(law !== null), law?.k ?? 0, law?.n ?? 1, law?.tau0 ?? 0, law?.muMax ?? 1);
-            const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure, m.viscosity ?? 0,
-                m.code, ...vector(m.tauDiagonal ?? [0, 0, 0]), ...vector(m.tauOffDiagonal ?? [0, 0, 0]),
-                ...vector(m.predicted ?? [0, 0, 0]), ...vector(m.vectorRhs ?? [0, 0, 0]), m.rhs ?? 0]);
-            writeVectors(wasm, wasm.mesh_values, head, body, Array.from(start), Array.from(list), Array.from(matrix));
+        implicitKernels({ compiledQuirks = false, ...parameters }, markers, lists, matrix) {
+            check(typeof compiledQuirks === "boolean");
+            const n = implicitInput(parameters, markers, lists, matrix), { list } = lists;
             const out = geometryResult(wasm, wasm.sph_isph_kernels(n, compiledQuirks));
             let at = 0;
             const one = () => out[at++], take = k => Array.from(out.subarray(at, (at += k)));
@@ -8998,6 +9004,16 @@ export async function createSph(source) {
             const entries = Array.from({ length: list.length }, () => ({ gradient: take(3), laplacian: one(), value: one() }));
             const [vectorResidual, residual, meanRhs, leastPressure, densityError] = take(5);
             return { markers: result, entries, vectorResidual, residual, meanRhs, leastPressure, densityError };
+        },
+        // Function_Gradient_Laplacian_Operator in a form that no compiled step takes, for the parameters, markers and lists of
+        // implicitKernels: the conservative gradientType 0 to 3 and laplacianType 0 to 2, or `corrected` with the tensors G and
+        // L. Per list entry { gradient, laplacian }, null where the kernel gives no finite value.
+        implicitOperators(parameters, markers, lists, { gradientType = 0, laplacianType = 0, corrected = false } = {}) {
+            check(typeof corrected === "boolean" && [0, 1, 2, 3].includes(gradientType) && [0, 1, 2].includes(laplacianType));
+            const n = implicitInput(parameters, markers, lists, lists?.list?.map(() => 0));
+            const out = geometryResult(wasm, wasm.sph_isph_operators(n, corrected ? -1 : gradientType, laplacianType));
+            return Array.from({ length: out.length / 5 }, (_, e) => out[5 * e] === 1
+                ? { gradient: Array.from(out.subarray(5 * e + 1, 5 * e + 4)), laplacian: out[5 * e + 4] } : null);
         },
         // Velocity and acceleration that the implicit step prescribes for a boundary marker (BCE_Vel_Acc): of a body
         // { rot, velocity, acceleration, angularVelocity, angularAcceleration } (angular values in body axes) at the local

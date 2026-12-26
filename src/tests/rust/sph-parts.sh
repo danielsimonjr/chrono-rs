@@ -13,6 +13,9 @@
 #  71 c, i, pos(3), vel(3), rho, p, mu, code, tau diag(3), tau off(3), predicted velocity(3), b3(3), b1
 #  72 c, i, rho, volume              calcRho_kernel (a ghost marker keeps rho and the initial volume 1e-3)
 #  73 c, n, A_G(3), A_L, A_f         Function_Gradient_Laplacian_Operator, conservative form
+#  92 c, form, n, finite, A_G(3), A_L       the other forms of Function_Gradient_Laplacian_Operator, for the lists of every
+#     third marker: 1 to 3 conservative with gradient_type and laplacian_type (1, 1), (2, 2) and (3, 0), 4 not conservative
+#     with the tensors of rows 74 and 76; zeros where a value is not finite
 #  74 c, i, G(9), normal(3)          calcNormalizedRho_Gi_fillInMatrixIndices, not for ghost markers
 #  75 c, i, A(27)                    calc_A_tensor
 #  76 c, i, finite, L(6)             calc_L_tensor, fluid particles (six zeros where the C++ gives NaN)
@@ -187,6 +190,20 @@ int main(int, char** argv) {
         std::vector<Real3> AG(list.size(), mR3(0));
         launch(n, [&] { Function_Gradient_Laplacian_Operator(pr.data(), vel.data(), r1.data(), V.data(), G.data(), L.data(), AL.data(), AG.data(), Af.data(), list.data(), start.data(), &err); });
         for (size_t e = 0; e < list.size(); ++e) put(73) << c << e << AG[e] << AL[e] << Af[e];
+        for (int form = 1; form < 5; ++form) {
+            paramsD.Conservative_Form = form < 4;
+            paramsD.gradient_type = form % 4;
+            paramsD.laplacian_type = form % 3;
+            std::vector<Real> al(list.size(), 0), af(list.size(), 0);
+            std::vector<Real3> ag(list.size(), mR3(0));
+            launch(n, [&] { Function_Gradient_Laplacian_Operator(pr.data(), vel.data(), r1.data(), V.data(), G.data(), L.data(), al.data(), ag.data(), af.data(), list.data(), start.data(), &err); });
+            for (size_t i = 0; i < n; i += 3)
+                for (uint e = start[i]; e < start[i + 1]; ++e) {
+                    const bool ok = std::isfinite(ag[e].x + ag[e].y + ag[e].z + al[e]);
+                    put(92) << c << form << e << ok << (ok ? ag[e] : mR3(0)) << (ok ? al[e] : 0);
+                }
+        }
+        paramsD.Conservative_Form = true; paramsD.gradient_type = 0; paramsD.laplacian_type = 0;
         std::vector<Real4> v0 = rpm, v1 = rpm, sr(n, mR4(0));
         const int4 none = int4{0, 0, 0, 0};
         for (int law = 0; law < 2; ++law) {

@@ -42,11 +42,64 @@ pub struct Scene<'a> {
 }
 
 /// The operators that `Function_Gradient_Laplacian_Operator` fills for each list entry: `A_G`
-/// (1/m) and `A_L` (1/m²) of the conservative form.
+/// (1/m) and `A_L` (1/m²).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Operators {
     pub gradient: Vec<Vec3>,
     pub laplacian: Vec<f64>,
+}
+
+/// `gradient_type` of `ChFsiParamsSPH`: the entries of the gradient of a pair in the conservative
+/// form, without the kernel gradient. The C++ always takes the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GradientType {
+    /// 0: `V_j (p_j - p_i)`.
+    #[default]
+    Difference,
+    /// 1: `V_j (p_j + p_i)`.
+    Sum,
+    /// 2: `m_j rho_i (p_j / rho_j² + p_i / rho_i²)`.
+    DensitySymmetric,
+    /// 3: `(V_j² + V_i²) / V_i (rho_i p_j + rho_j p_i) / (rho_i + rho_j)`.
+    VolumeSymmetric,
+}
+
+/// `laplacian_type` of `ChFsiParamsSPH` for the conservative form. The C++ always takes the
+/// first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaplacianType {
+    /// 0: the difference of a pair without the part of the gradient of the marker.
+    #[default]
+    Gradient,
+    /// 1: `2 m_j / rho_i`, the form of Morris.
+    Mass,
+    /// 2: `2 (V_j² + V_i²) / V_i`.
+    Volume,
+}
+
+/// The branches of `Function_Gradient_Laplacian_Operator`.
+#[derive(Clone, Copy, Debug)]
+pub enum OperatorForm<'a> {
+    /// `Conservative_Form`, which the C++ always sets.
+    Conservative {
+        gradient: GradientType,
+        laplacian: LaplacianType,
+    },
+    /// The operators with the correction tensors `G` and `L` of each marker, of
+    /// [Scene::correction_tensors] and [Scene::l_tensors].
+    Corrected {
+        g: &'a [[f64; 9]],
+        l: &'a [[f64; 6]],
+    },
+}
+
+impl Default for OperatorForm<'_> {
+    fn default() -> Self {
+        Self::Conservative {
+            gradient: GradientType::default(),
+            laplacian: LaplacianType::default(),
+        }
+    }
 }
 
 /// The Herschel-Bulkley law of the non-Newtonian model (`HB_k`, `HB_n`, `HB_tau0`, `mu_max`).
@@ -187,30 +240,67 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    /// `Function_Gradient_Laplacian_Operator` in the conservative form with `gradient_type` 0 and
-    /// `laplacian_type` 0, for the marker volumes of [Self::density]. The entries of ghost and
-    /// helper markers stay zero. None for volumes that do not match.
+    /// `Function_Gradient_Laplacian_Operator` in the form of the implicit step, for the marker
+    /// volumes of [Self::density]. The entries of ghost and helper markers stay zero. None for
+    /// volumes that do not match.
     pub fn operators(&self, volume: &[f64]) -> Option<Operators> {
+        self.operators_of(OperatorForm::default(), volume)
+    }
+
+    /// `Function_Gradient_Laplacian_Operator` in the given form, otherwise as [Self::operators].
+    /// The symmetric gradients read the densities of the scene, which `calcRho_kernel` has
+    /// updated in the C++. None also for tensors that do not match.
+    pub fn operators_of(&self, form: OperatorForm, volume: &[f64]) -> Option<Operators> {
         // A volume is infinite where a marker has no neighbor in its support, as compiled.
-        if volume.len() != self.position.len() {
+        let n = self.position.len();
+        if volume.len() != n {
             return None;
+        }
+        if let OperatorForm::Corrected { g, l } = form {
+            if g.len() != n || l.len() != n {
+                return None;
+            }
         }
         let mut op = Operators {
             gradient: vec![Vec3::ZERO; self.list.len()],
             laplacian: vec![0.; self.list.len()],
         };
-        for i in 0..self.position.len() {
-            if self.code(i) <= -2. {
-                continue;
-            }
+        for i in (0..n).filter(|&i| self.code(i) > -2.) {
             let s = self.start[i] as usize;
-            let v_i = volume[i];
+            let (v_i, rho_i) = (volume[i], self.rho_pres_mu[i][0]);
             for c in self.range(i) {
                 let j = self.list[c] as usize;
-                let g = self.grad(self.distance(i, j));
-                op.gradient[c] = g * volume[j];
-                let own = op.gradient[s] - g * volume[j];
-                op.gradient[s] = own;
+                let (v_j, rho_j) = (volume[j], self.rho_pres_mu[j][0]);
+                let w = self.grad(self.distance(i, j));
+                // The entry of the neighbor, and what the entry of the marker gains.
+                let (entry, own) = match form {
+                    OperatorForm::Conservative { gradient, .. } => match gradient {
+                        GradientType::Difference => (w * v_j, -(w * v_j)),
+                        GradientType::Sum => (w * v_j, w * v_j),
+                        GradientType::DensitySymmetric => {
+                            let common = w * (self.mass() * rho_i);
+                            (
+                                common * (1. / (rho_j * rho_j)),
+                                common * (1. / (rho_i * rho_i)),
+                            )
+                        }
+                        GradientType::VolumeSymmetric => {
+                            let common = w * (1. / v_i * (v_j * v_j + v_i * v_i) / (rho_i + rho_j));
+                            (common * rho_i, common * rho_j)
+                        }
+                    },
+                    OperatorForm::Corrected { g, .. } => {
+                        let g = &g[i];
+                        let row = |k: usize| {
+                            v_j * (w.x * g[3 * k] + w.y * g[3 * k + 1] + w.z * g[3 * k + 2])
+                        };
+                        let corrected = Vec3::new(row(0), row(1), row(2));
+                        (corrected, -corrected)
+                    }
+                };
+                op.gradient[c] = entry;
+                let sum = op.gradient[s] + own;
+                op.gradient[s] = sum;
             }
             for c in self.range(i) {
                 let j = self.list[c] as usize;
@@ -222,12 +312,44 @@ impl<'a> Scene<'a> {
                 let eij = rij / d;
                 let h_ij = 0.5 * (self.p.h + self.p.h);
                 let v_j = volume[j];
-                let common = 1.0 / v_j * (v_j * v_j + v_i * v_i) * rij.dot(self.grad(rij));
+                let w = self.grad(rij);
                 let den = d * d + h_ij * h_ij * self.p.eps_min_dis;
-                op.laplacian[c] -= common / den;
-                op.laplacian[s] += common / den;
-                for k in self.range(i) {
-                    op.laplacian[k] -= common * op.gradient[k].dot(eij);
+                let squares = v_j * v_j + v_i * v_i;
+                // The pair term, and whether the gradient of the marker enters.
+                let (term, gradient) = match form {
+                    OperatorForm::Conservative { laplacian, .. } => match laplacian {
+                        LaplacianType::Gradient => {
+                            let common = 1.0 / v_j * squares * rij.dot(w);
+                            (common / den, Some(common))
+                        }
+                        LaplacianType::Mass => (
+                            2. / self.rho_pres_mu[i][0] * self.mass() * rij.dot(w) / den,
+                            None,
+                        ),
+                        LaplacianType::Volume => (2. / v_i * squares * rij.dot(w) / den, None),
+                    },
+                    OperatorForm::Corrected { l, .. } => {
+                        let l = &l[i];
+                        let common = 1.0 / v_j
+                            * squares
+                            * (l[0] * eij.x * w.x
+                                + l[1] * eij.x * w.y
+                                + l[2] * eij.x * w.z
+                                + l[1] * eij.y * w.x
+                                + l[3] * eij.y * w.y
+                                + l[4] * eij.y * w.z
+                                + l[2] * eij.z * w.x
+                                + l[4] * eij.z * w.y
+                                + l[5] * eij.z * w.z);
+                        (common / (d + h_ij * self.p.eps_min_dis), Some(common))
+                    }
+                };
+                op.laplacian[c] -= term;
+                op.laplacian[s] += term;
+                if let Some(common) = gradient {
+                    for k in self.range(i) {
+                        op.laplacian[k] -= common * op.gradient[k].dot(eij);
+                    }
                 }
             }
         }

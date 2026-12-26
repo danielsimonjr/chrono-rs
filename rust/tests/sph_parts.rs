@@ -14,7 +14,8 @@ use chrono_rs::{
         isph::{
             kernels::{
                 clamp_pressure, density_error, initialize_variables, jacobi_sor_iter, subtract,
-                update_and_calc_res, HerschelBulkley, Scene,
+                update_and_calc_res, GradientType, HerschelBulkley, LaplacianType, OperatorForm,
+                Scene,
             },
             Error, Params, Prescribed,
         },
@@ -180,6 +181,61 @@ fn density_and_operators_match_the_kernels() {
             assert_eq!(r[1..], case.rpm[i][1..]);
         }
     }
+    println!("largest error {:e}", REPLAY.largest());
+}
+
+// The forms of Function_Gradient_Laplacian_Operator that the compiled parameters never choose.
+#[test]
+fn other_operator_forms_match_the_kernel() {
+    let data = data();
+    let mut finite = [0; 5];
+    for c in 0..3 {
+        let case = case(&data, c);
+        let (scene, volume) = (case.scene(), case.volume());
+        let tensors = scene.correction_tensors(&volume).unwrap();
+        let g: Vec<[f64; 9]> = tensors.iter().map(|t| t.map_or([0.; 9], |t| t.0)).collect();
+        let a = scene.a_tensors(&volume, &g).unwrap();
+        // The kernel leaves zeros for a boundary marker and NaN for a singular system.
+        let l: Vec<[f64; 6]> = (scene.l_tensors(&volume, &a).unwrap().iter())
+            .zip(&case.rpm)
+            .map(|(l, r)| l.unwrap_or([if r[3] == -1. { f64::NAN } else { 0. }; 6]))
+            .collect();
+        let (rpm, _) = scene.pre_process();
+        let scene = case.with(&rpm);
+        let conservative = |gradient, laplacian| OperatorForm::Conservative {
+            gradient,
+            laplacian,
+        };
+        let forms = [
+            OperatorForm::default(),
+            conservative(GradientType::Sum, LaplacianType::Mass),
+            conservative(GradientType::DensitySymmetric, LaplacianType::Volume),
+            conservative(GradientType::VolumeSymmetric, LaplacianType::Gradient),
+            OperatorForm::Corrected { g: &g, l: &l },
+        ];
+        let result = forms.map(|f| scene.operators_of(f, &volume).unwrap());
+        for r in of(&data, 92., c) {
+            let (f, e) = (r[1] as usize, r[2] as usize);
+            let row = [
+                xyz(result[f].gradient[e]).to_vec(),
+                vec![result[f].laplacian[e]],
+            ]
+            .concat();
+            assert_eq!(row.iter().all(|v| v.is_finite()), r[3] == 1., "{c} {f} {e}");
+            if r[3] == 1. {
+                finite[f] += 1;
+                all(&row[..3], &r[4..7], "A_G");
+                all(&row[3..], &r[7..], "A_L");
+            }
+        }
+        assert!(scene.operators_of(forms[1], &volume[1..]).is_none());
+        for (g, l) in [(&g[1..], &l[..]), (&g[..], &l[1..])] {
+            assert!(scene
+                .operators_of(OperatorForm::Corrected { g, l }, &volume)
+                .is_none());
+        }
+    }
+    assert!(finite[1..].iter().all(|&n| n > 1000), "{finite:?}");
     println!("largest error {:e}", REPLAY.largest());
 }
 

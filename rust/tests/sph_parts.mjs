@@ -70,6 +70,30 @@ for (let c = 0; c < 3; c++) {
     each(82, (m, r) => main.all([m.constrainedRhs, m.clampedPressure], r, "my_Functor"));
 }
 
+// The other forms of Function_Gradient_Laplacian_Operator.
+{
+    const forms = [{}, { gradientType: 1, laplacianType: 1 }, { gradientType: 2, laplacianType: 2 }, { gradientType: 3 }, { corrected: true }];
+    const seen = [0, 0, 0, 0, 0];
+    for (let c = 0; c < 3; c++) {
+        const { parameters, markers, lists, matrix } = scene(c);
+        const result = forms.map(f => sph.implicitOperators(parameters, markers, lists, f));
+        for (const [own, f, e, finite, ...row] of tagged(92)) {
+            if (own !== c) continue;
+            const entry = result[f][e];
+            assert.equal(entry !== null, finite === 1);
+            if (!entry) continue;
+            seen[f]++;
+            main.all([...entry.gradient, entry.laplacian], row, "Function_Gradient_Laplacian_Operator");
+        }
+        const plain = sph.implicitKernels(parameters, markers, lists, matrix).entries;
+        result[0].forEach((entry, e) => assert.deepEqual(entry, { gradient: plain[e].gradient, laplacian: plain[e].laplacian }));
+        rejects(() => sph.implicitOperators(parameters, markers, lists, { gradientType: 4 }));
+        rejects(() => sph.implicitOperators(parameters, markers, lists, { laplacianType: 3 }));
+        rejects(() => sph.implicitOperators(parameters, markers.slice(1), lists));
+    }
+    assert.ok(seen.slice(1).every(n => n > 1000));
+}
+
 {
     const { parameters, markers, lists, matrix } = scene(0);
     const run = (p = {}, m = markers, l = lists, a = matrix) => sph.implicitKernels({ ...parameters, ...p }, m, l, a);
