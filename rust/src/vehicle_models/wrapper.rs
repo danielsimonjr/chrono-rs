@@ -1191,4 +1191,16 @@ mod tests {
             }
         }
     }
+
+    /// ChVehicle.cpp:62-66, and the recovery speed of a new ChSystem.
+    #[test]
+    fn a_new_system_has_the_gravity_and_solver_of_the_vehicle() {
+        let mut m = VehicleModel::new("HMMWV_Full").unwrap();
+        m.set_tire_type(TireKind::TMeasy);
+        let world = m.initialize().unwrap().world;
+        assert_eq!(world.gravity, Vec3::new(0., 0., -9.81));
+        assert_eq!(world.joint_solver, Solver::ChronoBb);
+        assert_eq!(world.bb_contact_settings().max_iterations, 150);
+        assert_eq!(world.max_penetration_recovery_speed(), Some(0.6));
+    }
 }
