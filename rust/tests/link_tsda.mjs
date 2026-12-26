@@ -177,6 +177,17 @@ big.initialize([0, 0, 0], [0, 0, 0]);
 big.update(0);
 const damping = big.jacobians().damping;
 assert.ok(damping.length === 76 && Math.abs(damping[75][75] + 2) < 1e-6 && damping[75][74] === 0);
+// A flag of the raw export is any number that is not 0: with the flag 100, one force is asked and not 100.
+let fresh;
+WebAssembly.instantiate = async (...args) => {
+    const instance = await instantiate(...args);
+    fresh = instance.exports;
+    return instance;
+};
+await createLinkTSDA(source, { stiffness: 10 });
+WebAssembly.instantiate = instantiate;
+fresh.mesh_values(1);
+assert.equal(fresh.link_tsda_finish(0, 100, 0), 1);
 const memory = raw.memory.buffer.byteLength;
 assert.ok(memory < 96 * 2 ** 20, `${memory}`);
 console.log(`link tsda: ${cases.length} cases, worst ${worst.toExponential(2)}, Jacobians ${worstJacobian.toExponential(2)}, ` +

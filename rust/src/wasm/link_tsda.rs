@@ -112,7 +112,9 @@ pub extern "C" fn link_tsda_samples(time: f64) -> usize {
 /// linear law acts) and the right-hand side of the ODE, then with `jacobian` the rows of `df/dy`. False, with the
 /// link unchanged, for another length or a non-finite value.
 #[no_mangle]
-pub extern "C" fn link_tsda_finish(time: f64, force: bool, jacobian: bool) -> bool {
+pub extern "C" fn link_tsda_finish(time: f64, force: i32, jacobian: i32) -> bool {
+    // A caller of the export can pass any number: `usize::from` of a bool that holds 100 is 100.
+    let (force, jacobian) = (force != 0, jacobian != 0);
     LINK.with_borrow_mut(|(link, bodies)| {
         let n = link.num_states();
         let count = if link.stiff() { 25 + n } else { 1 };
