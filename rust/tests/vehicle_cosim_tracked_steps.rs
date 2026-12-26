@@ -15,6 +15,8 @@ use chrono_rs::vehicle_models::wrapper::EngineKind;
 
 const TABLE: &str = include_str!("vehicle-cosim-tracked-steps.csv");
 const STEPS: usize = 36;
+/// The step from state 36 with the sprocket gears moved 0.03 m along their axes, so that the guide pins touch them.
+const GUIDE: usize = STEPS + 1;
 const STEP: f64 = 5e-4;
 const SHOES: [usize; 2] = [63, 64];
 /// The sprocket gears of the left and of the right track.
@@ -115,8 +117,8 @@ fn each_step_matches_the_compiled_node() {
     let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
     assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
     let (mut worst, mut force, mut point) = ([0_f64; 5], 0_f64, 0_f64);
-    let mut on_gears = 0;
-    for step in 0..STEPS {
+    let (mut on_gears, mut guides) = (0, 0);
+    for step in (0..STEPS).chain([GUIDE]) {
         assert!(node.vehicle.set_state(&state(&all, step)));
         let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
         let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
@@ -151,6 +153,8 @@ fn each_step_matches_the_compiled_node() {
                 .unwrap();
             if on_gear(want) {
                 on_gears += 1;
+                // The guide pins touch the side of the gear.
+                guides += usize::from(want.contact.normal.y.abs() > 0.9);
                 let depth = (c.hit.contact.depth - want.contact.depth).abs();
                 point = point.max(distance(&c.hit)).max(depth);
             }
@@ -166,6 +170,7 @@ fn each_step_matches_the_compiled_node() {
     assert!(force <= FORCE);
     assert!(point <= POINT);
     assert!(on_gears > 10);
+    assert_eq!(guides, 13);
 }
 
 /// The JSON constructor of the node reads `data/vehicle/M113/vehicle/M113_Vehicle_SinglePin.json`; the vehicle of the steps

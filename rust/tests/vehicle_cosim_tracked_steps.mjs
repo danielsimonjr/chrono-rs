@@ -46,8 +46,9 @@ const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
 const vehicle = await createSteppedTrackedVehicle(wasm, place);
 assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
 const worst = [0, 0, 0, 0, 0];
-let force = 0, point = 0, onGears = 0;
-for (let step = 0; step < STEPS; step++) {
+let force = 0, point = 0, onGears = 0, guides = 0;
+// The last step is that from state 36 with the sprocket gears moved along their axes: the guide pins touch them.
+for (const step of [...Array(STEPS).keys(), STEPS + 1]) {
     vehicle.setState(state(step));
     const contacts = of("C", step).map(contact);
     vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
@@ -66,6 +67,7 @@ for (let step = 0; step < STEPS; step++) {
             .reduce((x, y) => gap(x.point, want.point) <= gap(y.point, want.point) ? x : y);
         if (onGear(want)) {
             onGears++;
+            if (Math.abs(want.normal[1]) > 0.9) guides++;
             point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
         }
         const f = of("C", step)[i].slice(14, 17);
@@ -75,6 +77,7 @@ for (let step = 0; step < STEPS; step++) {
 console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
 assert(worst.every((e, k) => e <= STATE[k]));
 assert(force <= FORCE && point <= POINT && onGears > 10);
+assert.equal(guides, 13);
 
 // Rejections keep the vehicle.
 const before = vehicle.state();

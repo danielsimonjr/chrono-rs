@@ -8,6 +8,7 @@ use super::{BodyState, CosimError, TerrainForce};
 use crate::coupled::Couplings;
 use crate::driveline::track::{connect_sprockets, TrackShoe};
 use crate::driver::DriverInputs;
+use crate::geometry::Contact;
 use crate::joints::Solver;
 use crate::math::{Frame, Vec3};
 use crate::physics::contact_material::ContactMethod;
@@ -162,11 +163,22 @@ impl SteppedTrackedVehicle {
         valid
     }
 
-    /// The contacts of the last step with their forces: those of the sprockets, then the wheel contacts.
-    pub fn contacts(&self) -> &[ContactReport] {
-        self.systems
-            .as_ref()
-            .map_or(&[], |s| s.world.contact_reports())
+    /// The contacts of the last step with their forces: those of the sprockets, with the gear as the body A, then the
+    /// wheel contacts.
+    pub fn contacts(&self) -> Vec<ContactReport> {
+        let Some(s) = &self.systems else {
+            return Vec::new();
+        };
+        let gears = [0, 1].map(|i| s.drive.installed.tracks[i].sprocket);
+        let gear_first = |r: &ContactReport| {
+            // [connect_sprockets] gives the contacts of the guide pins in the other order.
+            if gears.contains(&r.hit.b) {
+                reversed(r)
+            } else {
+                *r
+            }
+        };
+        s.world.contact_reports().iter().map(gear_first).collect()
     }
 
     fn build(&self, pose: Frame) -> Option<TrackedSystems> {
@@ -342,6 +354,25 @@ impl TrackedVehicleModel for SteppedTrackedVehicle {
                 }
             }
         }
+    }
+}
+
+/// The same contact with the bodies in the other order.
+fn reversed(r: &ContactReport) -> ContactReport {
+    let c = r.hit.contact;
+    ContactReport {
+        hit: Hit {
+            a: r.hit.b,
+            b: r.hit.a,
+            contact: Contact {
+                point_a: c.point_b,
+                point_b: c.point_a,
+                normal: -c.normal,
+                ..c
+            },
+        },
+        force: -r.force,
+        torque: -r.torque,
     }
 }
 

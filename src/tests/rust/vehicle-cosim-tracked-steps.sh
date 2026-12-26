@@ -11,6 +11,9 @@
 # in the last place along each axis before step MOVE_AT (0), after its state was recorded, forward or back by a fixed
 # pattern: the joints see relative positions only, so that a common move would cancel. The difference of state MOVE_AT + 1
 # to the committed table, which has MOVE=0, is the sensitivity of that compiled step to rounding.
+# After the last step, the sprocket gears move along their axes, the left one by 0.03 m and the right one by -0.03 m, more
+# than the backlash of 0.02 m, so that the guide pins of the shoes touch them: state STEPS + 1 is state STEPS with the
+# moved gears, and one step leads from it to state STEPS + 2.
 # OUT/vehicle-cosim-tracked-steps.csv, headerless, 17 significant digits, rows by kind:
 #   B, state n (before step n), body (sys->GetBodies() order), COM position xyz, rotation e0..e3, velocity xyz, angular
 #     velocity in world axes xyz
@@ -152,9 +155,23 @@ int main(int argc, char** argv) {
         shoes[1] = car->GetVehicle()->GetNumTrackShoes(RIGHT);
         state(*car->GetVehicle(), 0);
     }
-    for (int is = 0; is < steps; is++) {
+    for (int is = 0; is <= steps; is++) {
+        // The label of the state before the step.
+        int n = is == steps ? steps + 1 : is;
+        if (car && is == steps) {
+            auto sys = car->GetVehicle()->GetSystem();
+            for (auto side : {LEFT, RIGHT}) {
+                auto gear = car->GetVehicle()->GetTrackAssembly(side)->GetSprocket()->GetGearBody();
+                gear->SetPos(gear->GetPos() + gear->GetRot().GetAxisY() * (side == LEFT ? 0.03 : -0.03));
+                // A smooth system runs no Update before a step: the gears must move the markers of their joints.
+                gear->Update(sys->GetChTime(), UpdateFlags::UPDATE_ALL_NO_VISUAL);
+            }
+            for (auto& link : sys->GetLinks())
+                link->Update(sys->GetChTime(), UpdateFlags::UPDATE_ALL_NO_VISUAL);
+            state(*car->GetVehicle(), n);
+        }
         if (car)
-            receiving = is;
+            receiving = n;
         if (car && move && is == move_at) {
             unsigned int pattern = 1;
             for (auto& b : car->GetVehicle()->GetSystem()->GetBodies()) {
@@ -171,9 +188,9 @@ int main(int argc, char** argv) {
         node->Synchronize(is, is * step);
         node->Advance(step);
         if (car) {
-            contacts->step = is;
+            contacts->step = n;
             car->GetVehicle()->GetSystem()->GetContactContainer()->ReportAllContacts(contacts);
-            state(*car->GetVehicle(), is + 1);
+            state(*car->GetVehicle(), n + 1);
         }
     }
     if (csv)
