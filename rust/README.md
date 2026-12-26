@@ -9504,7 +9504,7 @@ and the force of `ChContactSMC` (`physics::smc`, contact mass 1 for a cloud node
 enters the step explicitly: on the node translation, and as force and torque on the body.
 
 ```js
-mesh.setContact({ envelope: 0.002, margin: 0.001 });
+mesh.setContact({ envelope: 0, margin: 0.01 }); // the defaults of ChSystemSMC
 const material = { friction: 0.3, restitution: 0.8, young: 2e5, poisson: 0.3 };
 mesh.addContactBox(body, [1, 1, 0.1], material);
 mesh.addNodeCloud([0, 1, 2, 3, 4, 5, 6, 7, 8], 0.005, material);
@@ -9513,16 +9513,13 @@ const contacts = mesh.contacts(), { force, torque } = mesh.contactForce(body);
 ```
 
 - The fixture `fea-mesh-contact` drops a tilted, sliding 2 × 2 grid of ANCF 3423 shells on the box of a fixed body
-  for 100 steps of 1 ms. The number of contacts agrees at every step (none until step 10, up to nine), and before the
-  first contact the states agree to 1.4e-12. From the first contact on, the witness points differ from Bullet's by
-  one or two single-precision ulps: the scalar GJK of the port and `cbtGjkPairDetector` reach the box face through
-  different simplices, with different f32 noise on the normal. Through the Hertz stiffness that changes the forces
-  by about 1e-5 of their size: the largest errors over the 100 steps are 1.8e-7 m on positions, 8.3e-5 m/s on
-  velocities, 1.2e-7 m on the points, 2.5e-5 on the normals, 3.2e-5 N on the contact forces and 8.0e-5 on the force
-  and torque of the box, the same natively and in WebAssembly.
+  for 100 steps of 1 ms. The number of contacts agrees at every step (none until step 10, up to nine). The largest
+  errors over the 100 steps are 5.8e-15 m on positions, 2.1e-12 m/s on velocities, 3.6e-15 m on the points, 2.3e-16
+  on the normals, 1.2e-13 N on the contact forces and 2.5e-13 on the force and torque of the box.
 - The fixture `fea-mesh-contact-free` puts the box on a free body that rises at 0.3 m/s and turns: the body takes
-  the opposite force of each node and its torque, within the same bounds (2.2e-7 m and 1.4e-4 m/s on the nodes,
-  7.2e-5 on the resultant, 1.9e-8 m/s on the body).
+  the opposite force of each node and its torque, within the same bounds.
+- The constructor of ChSystemSMC sets the envelope of new shapes to 0 and their margin to 0.01 m, whatever the defaults
+  of ChCollisionModel were before it.
 - The compiled pair of a point and a box is the convex-convex GJK of Bullet: `USE_BUGGY_SPHERE_BOX_ALGORITHM` is not
   defined, so `cbtSphereBoxCollisionAlgorithm` is not registered (cbtDefaultCollisionConfiguration.cpp:273-283).
 - A mesh holds at most 64 clouds and 64 boxes; a cloud lists distinct nodes. Invalid settings, surfaces or boxes,
