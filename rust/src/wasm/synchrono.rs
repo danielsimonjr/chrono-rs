@@ -13,7 +13,7 @@ use crate::{
         manager::{Agent, Zombie, ZombieBudget},
         messages::{
             AgentKey, ApproachLane, Envelope, FlatBuffersManager, MapState, NodeLevel, Payload,
-            SpatState,
+            SpatState, TypedMessage,
         },
         multipath::{MultiPathAccDriver, MultiPathSteering},
         Message, VehicleState, WheeledChannel, WheeledReceiver,
@@ -1586,6 +1586,28 @@ pub extern "C" fn syn_message_type() -> i32 {
         .as_ref()
         .and_then(Envelope::from_json)
         .map_or(-1, |e| i32::from(e.payload.message_type()))
+}
+
+/// `SetMessageType` of the envelope (JSON) in the input buffer, after a decoder with `decoded` or a constructor, unless
+/// `set` is negative. The type in the low byte, and in the next one the quit flag that the manager reads: 0 none, 1 clear,
+/// 2 set. -1 for another type or no message.
+#[no_mangle]
+pub extern "C" fn syn_message_set_type(decoded: bool, set: i32) -> i32 {
+    let typed = input_json()
+        .as_ref()
+        .and_then(Envelope::from_json)
+        .and_then(|e| {
+            let mut message = match decoded {
+                true => TypedMessage::decoded(e),
+                false => TypedMessage::new(e),
+            };
+            (set < 0 || u8::try_from(set).is_ok_and(|t| message.set_message_type(t)))
+                .then_some(message)
+        });
+    typed.map_or(-1, |m| {
+        let quit = m.quit().map_or(0, |quit| 1 + i32::from(quit));
+        i32::from(m.message_type()) | quit << 8
+    })
 }
 
 /// The packet in the input buffer as a SynMessageMap in JSON, `{ node: {

@@ -38168,6 +38168,30 @@ export async function createSynMessages(source) {
 // core::CdrWriter: write fields [[type, value]] (bool, u8, i8, u16, i16, u32, i32, u64, i64,
 // f32, f64, string, bytes and blob as hexadecimal, align) to a CDR stream. Returns
 // { bytesWritten, bytes } with the stream in hexadecimal; 64-bit integers may be decimal
+        // SynMessage with its type field: NONE (0) for a message built locally, or with decoded the type of the factory.
+        // setMessageType takes 0 to 7. quit() is what SynChronoManager reads: the flag of a message of the type
+        // Simulation_State (7), or null for a message that goes to the agents.
+        typedMessage(message, { decoded = false } = {}) {
+            check(message !== null && typeof message === "object" && typeof decoded === "boolean");
+            const text = JSON.stringify({ source: [-1, -1], destination: [-1, -1], ...message });
+            let type;
+            const set = value => {
+                writeText(wasm, text);
+                const v = wasm.syn_message_set_type(decoded, value);
+                if (v < 0) throw new RangeError("not a message or a type");
+                type = v & 255;
+                return [null, false, true][v >> 8];
+            };
+            set(-1);
+            return {
+                getMessageType: () => type,
+                setMessageType(value) {
+                    check(Number.isInteger(value) && value >= 0 && value <= 255);
+                    set(value);
+                },
+                quit: () => set(type),
+            };
+        },
 // strings. encapsulation (true) writes the 4-byte header. At most 65536 fields.
 export async function rosCdrWrite(source, fields, { encapsulation = true } = {}) {
     check(Array.isArray(fields));

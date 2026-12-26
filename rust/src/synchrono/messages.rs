@@ -515,6 +515,55 @@ impl Payload {
     }
 }
 
+/// A `SynMessage` with its type field, which the C++ sets apart from the class of the message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypedMessage {
+    pub envelope: Envelope,
+    message_type: u8,
+}
+
+impl TypedMessage {
+    /// A message built locally: its type is NONE (0).
+    pub fn new(envelope: Envelope) -> Self {
+        Self {
+            envelope,
+            message_type: 0,
+        }
+    }
+
+    /// A message from `SynMessageFactory`: the type of its payload.
+    pub fn decoded(envelope: Envelope) -> Self {
+        Self {
+            message_type: envelope.payload.message_type(),
+            envelope,
+        }
+    }
+
+    /// `GetMessageType`.
+    pub fn message_type(&self) -> u8 {
+        self.message_type
+    }
+
+    /// `SetMessageType`. False, with the type unchanged, for a value that is not in `SynFlatBuffers::Type` (0 to 7).
+    pub fn set_message_type(&mut self, message_type: u8) -> bool {
+        let valid = message_type <= SIMULATION_STATE;
+        if valid {
+            self.message_type = message_type;
+        }
+        valid
+    }
+
+    /// The check of `SynChronoManager::ProcessReceivedMessages`: a message of the type Simulation_State gives its quit
+    /// flag; other messages go to the agents. None also for another class with that type, where the C++ reads a null
+    /// pointer (SynChronoManager.cpp:281).
+    pub fn quit(&self) -> Option<bool> {
+        match self.envelope.payload {
+            Payload::Simulation { quit } if self.message_type == SIMULATION_STATE => Some(quit),
+            _ => None,
+        }
+    }
+}
+
 /// SynMessageMap: messages by source node, then source agent.
 pub type MessageMap = std::collections::BTreeMap<i32, std::collections::BTreeMap<i32, Envelope>>;
 

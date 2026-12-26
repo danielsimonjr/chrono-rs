@@ -148,6 +148,20 @@ for (const [k, line] of types.entries()) {
     assert.deepEqual(got, expected, name);
 }
 assert.equal(codec.messageType(codec.decode(named.approach_toplevel)[0]), 6);
+// The constructor and SetMessageType of a SynSimulationMessage with the quit flag (synchrono-message-type.sh).
+const stop = { type: "simulation", source: [1, 2], destination: [3, 4], quit: true };
+const typed = codec.typedMessage(stop);
+const typeRows = (await readFile(new URL("synchrono-message-type.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(typeRows.length, 9);
+for (const [set, get] of typeRows.map(l => l.split(",").map(Number))) {
+    if (set >= 0) typed.setMessageType(set);
+    assert.equal(typed.getMessageType(), get);
+    assert.equal(typed.quit(), get === 7 ? true : null);
+}
+for (const bad of [8, -1, 0.5]) assert.throws(() => typed.setMessageType(bad), RangeError);
+assert.equal(typed.getMessageType(), 7);
+assert.equal(codec.typedMessage(stop, { decoded: true }).quit(), true);
+assert.throws(() => codec.typedMessage({ type: "nothing" }), RangeError);
 assert.throws(() => codec.messageType({ type: "nothing" }), RangeError);
 const batchMap = codec.decodeMap(named.batch);
 const batch = codec.decode(named.batch);
