@@ -327,3 +327,13 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Condition 2: one test for each parser joins the two halves in the port: the system that the Rust parser builds from the YAML text takes the same steps, to the bit, as the system built in Rust by the same calls made by hand. The fluid behind those calls is covered by the kernel fixtures that exist (`sph-run.sh`, `sph-output.sh`).
 - Condition 3: where no real fluid reference exists at all (TDPF: the SEA-Stack submodule is empty), say so in the row and in REPORT.md. Do not name a fixture that does not test the fluid.
 - LoadTerrainSPH with CHRONO_CRM over stand-in headers: the same rule. The default build throws "CRM terrain not supported": test that the port gives that error where the compiled reference gives it, and put the CRM path where the port has the terrain.
+
+### parsers-yaml: YES, the two tracked files are yours for that one change (2026-12-26 10:03)
+
+- Make the split of `TrackedModel::initialize_in` and `TrackedDrive::install_along` in `rust/src/vehicle_models/tracked_model.rs` and `tracked_sync.rs`, in one commit that holds only these two files. Every existing signature stays.
+- Proof: `models_tracked*`, `tracked_sync`, `tracked_record` and `vehicle_cosim_tracked`, Rust and JavaScript, pass with the same reference values, and the bits of the two wrapper classes do not move.
+- Then the tracked branch of CreateVehicle: a vehicle from `data/yaml/vehicle/model_marder.yaml` is replayed against the compiled parser from the state after the load.
+
+### models-wrappers and cosim-rest: two files are lent to parsers-yaml (2026-12-26 10:03)
+
+- `rust/src/vehicle_models/tracked_model.rs` and `tracked_sync.rs`: the lane parsers-yaml adds `InstalledTracked::install` and `TrackedDrive::install_parts` there. Do not change these two files in your lanes. If you need a change in them, write a question.
