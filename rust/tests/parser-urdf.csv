@@ -1,0 +1,640 @@
+0,xml,5296,18311866732842770528
+0,names,field rover,field rover
+0,tree,Body tree in <field rover> model
+0,tree,  Root body chassis has 6 child(ren)
+0,tree,    child(1):  bracket
+0,tree,        child(1):  lidar
+0,tree,    child(2):  a_mast_with_a_name_longer_than_the_column
+0,tree,    child(3):  zeta_arm
+0,tree,        child(1):  tag
+0,tree,    child(4):  puck
+0,tree,    child(5):  drone
+0,tree,    child(6):  wheel
+0,tree,
+0,bodies,Body list in <field rover> model
+0,bodies,  a_mast_with_a_name_longer_than_the_columndiscarded?      collision?      
+0,bodies,  bracket                  discarded? Y    collision? Y    
+0,bodies,  chassis                  discarded?      collision? Y    
+0,bodies,  drone                    discarded?      collision?      
+0,bodies,  lidar                    discarded?      collision?      
+0,bodies,  puck                     discarded?      collision?      
+0,bodies,  tag                      discarded? Y    collision?      
+0,bodies,  wheel                    discarded?      collision? Y    
+0,bodies,  zeta_arm                 discarded?      collision? Y    
+0,bodies,
+0,joints,Joint list in <field rover> model
+0,joints,  [P] prismatic Joint: lift                     Link: a_mast_with_a_name_longer_than_the_columnParent:chassis                  
+0,joints,  [P] fixed     Joint: bracket_mount            Link: bracket                  Parent:chassis                  
+0,joints,  [P] floating  Joint: tether                   Link: drone                    Parent:chassis                  
+0,joints,  [P] continuous Joint: a_scan_joint_with_a_name_longer_than_the_columnLink: lidar                    Parent:bracket                  
+0,joints,  [P] planar    Joint: slider                   Link: puck                     Parent:chassis                  
+0,joints,  [P] fixed     Joint: tag_weld                 Link: tag                      Parent:zeta_arm                 
+0,joints,  [P] continuous Joint: wheel_axle               Link: wheel                    Parent:chassis                  
+0,joints,  [P] revolute  Joint: shoulder                 Link: zeta_arm                 Parent:chassis                  
+0,joints,
+0,material,decal,0,0,0,1,textures/decal.png
+0,material,paint,0.80000001192092896,0.10000000149011612,0.20000000298023224,0.89999997615814209,-
+0,material,steel,0.5,0.60000002384185791,0.69999998807907104,1,-
+0,link,a_mast_with_a_name_longer_than_the_column,chassis,0,1,0.80000000000000004,0,0,0,1,0,0,0,0.01,0.02,0.014999999999999999,0,0,0
+0,visual,a_mast_with_a_name_longer_than_the_column,3,0,0,0,1,0,0,0,0.01,0.02,0.029999999999999999,../../data/urdf/meshes/box.obj,paint,0.80000001192092896,0.10000000149011612,0.20000000298023224,0.89999997615814209
+0,link,bracket,chassis,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0
+0,visual,bracket,1,0,0,0.050000000000000003,1,0,0,0,0.10000000000000001,0.10000000000000001,0.10000000000000001,-,steel,0.5,0.60000002384185791,0.69999998807907104,1
+0,collision,bracket,1,0,0,0.050000000000000003,1,0,0,0,0.10000000000000001,0.12,0.14000000000000001,-
+0,link,chassis,-,6,1,12,0.050000000000000003,-0.01,0.02,0.98334744325635581,0.034270798550482096,0.10602051106179562,0.14357217502739189,0.5,0.69999999999999996,0.90000000000000002,0.02,0.029999999999999999,-0.040000000000000001
+0,visual,chassis,1,0,0,0,1,0,0,0,0.80000000000000004,0.5,0.20000000000000001,-,paint,0.80000001192092896,0.10000000149011612,0.20000000298023224,0.89999997615814209
+0,visual,chassis,0,0,0,0.14999999999999999,1,0,0,0,0.070000000000000007,0,0,-,decal,0,0,0,1
+0,collision,chassis,1,0,0,0,0.99219766722932912,0,0,0.12467473338522771,0.80000000000000004,0.5,0.20000000000000001,-
+0,collision,chassis,0,0,0,0.14999999999999999,1,0,0,0,0.080000000000000002,0,0,-
+0,link,drone,chassis,0,1,0.69999999999999996,0,0,0,1,0,0,0,0.0050000000000000001,0.0060000000000000001,0.0070000000000000001,0,0,0
+0,link,lidar,bracket,0,1,0.40000000000000002,0,0,0,1,0,0,0,0.001,0.001,0.002,0,0,0
+0,link,puck,chassis,0,1,0.59999999999999998,0,0,0,1,0,0,0,0.0040000000000000001,0.0040000000000000001,0.0060000000000000001,0,0,0
+0,link,tag,zeta_arm,0,1,0.001,0,0,0,1,0,0,0,9.9999999999999995e-08,9.9999999999999995e-08,9.9999999999999995e-08,0,0,0
+0,link,wheel,chassis,0,1,1.2,0,0,0,1,0,0,0,0.02,0.029999999999999999,0.02,0,0,0
+0,collision,wheel,2,0,0,0,0.70710678118654757,0.70710678118654746,0,0,0.20000000000000001,0.10000000000000001,0,-
+0,link,zeta_arm,chassis,1,1,2.5,0.10000000000000001,0.02,-0.029999999999999999,0.94955540750125567,0.16849094096611827,-0.058856783978165426,0.2578588952842697,0.029999999999999999,0.040000000000000001,0.050000000000000003,0.001,-0.002,0.0030000000000000001
+0,visual,zeta_arm,2,0.20000000000000001,0,0,0.70710678118654757,0,0.70710678118654746,0,0.050000000000000003,0.40000000000000002,0,-,steel,0.5,0.60000002384185791,0.69999998807907104,1
+0,collision,zeta_arm,2,0.20000000000000001,0,0,0.70710678118654757,0,0.70710678118654746,0,0.059999999999999998,0.41999999999999998,0,-
+0,joint,a_scan_joint_with_a_name_longer_than_the_column,1,bracket,lidar,0,0,0.12,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,wheel_axle,0.5,0.10000000000000001
+0,joint,bracket_mount,5,chassis,bracket,-0.29999999999999999,0,0.10000000000000001,0.93937271284737889,0,0,0.34289780745545134,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+0,joint,lift,2,chassis,a_mast_with_a_name_longer_than_the_column,0,0.20000000000000001,0.10000000000000001,1,0,0,0,0,0,1,1,0,0.29999999999999999,200,0.5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+0,joint,shoulder,0,chassis,zeta_arm,0.40000000000000002,0,0.10000000000000001,0.92575449676128219,0.15189085770253108,-0.15993317091416487,0.30713052585829886,0,2,1,1,-0.5,1.25,40,3,1,-0.40000000000000002,1.1000000000000001,100,10,1,1,0.25,0,0,0,0,0,0,-,0,0
+0,joint,slider,3,chassis,puck,0,-0.40000000000000002,0.10000000000000001,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+0,joint,tag_weld,5,zeta_arm,tag,0.40000000000000002,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+0,joint,tether,4,chassis,drone,0,0,1,0.87758256189037276,0,0,0.47942553860420301,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+0,joint,wheel_axle,1,chassis,wheel,0.29999999999999999,0.29999999999999999,-0.10000000000000001,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0.10000000000000001,0.02,0,-,0,0
+0,joints1,Joint list in <field rover> model
+0,joints1,  [P] prismatic Joint: lift                     Link: a_mast_with_a_name_longer_than_the_columnParent:chassis                  
+0,joints1,  [P] fixed     Joint: bracket_mount            Link: bracket                  Parent:chassis                  
+0,joints1,  [P] floating  Joint: tether                   Link: drone                    Parent:chassis                  
+0,joints1,  [A] continuous Joint: a_scan_joint_with_a_name_longer_than_the_columnLink: lidar                    Parent:bracket                  
+0,joints1,  [P] planar    Joint: slider                   Link: puck                     Parent:chassis                  
+0,joints1,  [P] fixed     Joint: tag_weld                 Link: tag                      Parent:zeta_arm                 
+0,joints1,  [P] continuous Joint: wheel_axle               Link: wheel                    Parent:chassis                  
+0,joints1,  [P] revolute  Joint: shoulder                 Link: zeta_arm                 Parent:chassis                  
+0,joints1,
+1,xml,2280,12899920296807718906
+1,names,box,box
+1,tree,Body tree in <box> model
+1,tree,  Root body base_link has 3 child(ren)
+1,tree,    child(1):  box0
+1,tree,    child(2):  box1
+1,tree,    child(3):  box2
+1,tree,
+1,bodies,Body list in <box> model
+1,bodies,  base_link                discarded? Y    collision?      
+1,bodies,  box0                     discarded?      collision? Y    
+1,bodies,  box1                     discarded?      collision? Y    
+1,bodies,  box2                     discarded?      collision? Y    
+1,bodies,
+1,joints,Joint list in <box> model
+1,joints,  [P] fixed     Joint: joint0                   Link: box0                     Parent:base_link                
+1,joints,  [P] fixed     Joint: joint1                   Link: box1                     Parent:base_link                
+1,joints,  [P] fixed     Joint: joint2                   Link: box2                     Parent:base_link                
+1,joints,
+1,material,mat1,0,0,0,1,./meshes/box.mtl
+1,material,mat2,0,0,0,1,file://meshes/box.mtl
+1,link,base_link,-,3,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0
+1,link,box0,base_link,0,1,1,0,0,0,1,0,0,0,0.010800000000000001,0.0083000000000000001,0.0041999999999999997,0,0,0
+1,visual,box0,1,0,0,0,1,0,0,0,0.10000000000000001,0.20000000000000001,0.29999999999999999,-,-
+1,collision,box0,1,0,0,0,1,0,0,0,0.10000000000000001,0.20000000000000001,0.29999999999999999,-
+1,link,box1,base_link,0,1,1,0,0,0,1,0,0,0,0.010800000000000001,0.0083000000000000001,0.0041999999999999997,0,0,0
+1,visual,box1,3,0,0,0,1,0,0,0,1,1,1,./meshes/box.obj,mat1,0,0,0,1
+1,collision,box1,3,0,0,0,1,0,0,0,1,1,1,./meshes/box.obj
+1,link,box2,base_link,0,1,1,0,0,0,1,0,0,0,0.010800000000000001,0.0083000000000000001,0.0041999999999999997,0,0,0
+1,visual,box2,3,0,0,0,1,0,0,0,1,1,1,file://meshes/box.obj,mat2,0,0,0,1
+1,collision,box2,3,0,0,0,1,0,0,0,1,1,1,file://meshes/box.obj
+1,joint,joint0,5,base_link,box0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+1,joint,joint1,5,base_link,box1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+1,joint,joint2,5,base_link,box2,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,xml,10741,5999221232152203617
+2,names,physics,physics
+2,tree,Body tree in <physics> model
+2,tree,  Root body base_link has 4 child(ren)
+2,tree,    child(1):  left_leg
+2,tree,        child(1):  left_base
+2,tree,            child(1):  left_back_wheel
+2,tree,            child(2):  left_front_wheel
+2,tree,    child(2):  right_leg
+2,tree,        child(1):  right_base
+2,tree,            child(1):  right_back_wheel
+2,tree,            child(2):  right_front_wheel
+2,tree,    child(3):  gripper_pole
+2,tree,        child(1):  left_gripper
+2,tree,            child(1):  left_tip
+2,tree,        child(2):  right_gripper
+2,tree,            child(1):  right_tip
+2,tree,    child(4):  head
+2,tree,        child(1):  box
+2,tree,
+2,bodies,Body list in <physics> model
+2,bodies,  base_link                discarded?      collision? Y    
+2,bodies,  box                      discarded?      collision? Y    
+2,bodies,  gripper_pole             discarded?      collision? Y    
+2,bodies,  head                     discarded?      collision? Y    
+2,bodies,  left_back_wheel          discarded?      collision? Y    
+2,bodies,  left_base                discarded?      collision? Y    
+2,bodies,  left_front_wheel         discarded?      collision? Y    
+2,bodies,  left_gripper             discarded?      collision? Y    
+2,bodies,  left_leg                 discarded?      collision? Y    
+2,bodies,  left_tip                 discarded?      collision? Y    
+2,bodies,  right_back_wheel         discarded?      collision? Y    
+2,bodies,  right_base               discarded?      collision? Y    
+2,bodies,  right_front_wheel        discarded?      collision? Y    
+2,bodies,  right_gripper            discarded?      collision? Y    
+2,bodies,  right_leg                discarded?      collision? Y    
+2,bodies,  right_tip                discarded?      collision? Y    
+2,bodies,
+2,joints,Joint list in <physics> model
+2,joints,  [P] fixed     Joint: tobox                    Link: box                      Parent:head                     
+2,joints,  [P] prismatic Joint: gripper_extension        Link: gripper_pole             Parent:base_link                
+2,joints,  [P] continuous Joint: head_swivel              Link: head                     Parent:base_link                
+2,joints,  [P] continuous Joint: left_back_wheel_joint    Link: left_back_wheel          Parent:left_base                
+2,joints,  [P] fixed     Joint: left_base_joint          Link: left_base                Parent:left_leg                 
+2,joints,  [P] continuous Joint: left_front_wheel_joint   Link: left_front_wheel         Parent:left_base                
+2,joints,  [P] revolute  Joint: left_gripper_joint       Link: left_gripper             Parent:gripper_pole             
+2,joints,  [P] fixed     Joint: base_to_left_leg         Link: left_leg                 Parent:base_link                
+2,joints,  [P] fixed     Joint: left_tip_joint           Link: left_tip                 Parent:left_gripper             
+2,joints,  [P] continuous Joint: right_back_wheel_joint   Link: right_back_wheel         Parent:right_base               
+2,joints,  [P] fixed     Joint: right_base_joint         Link: right_base               Parent:right_leg                
+2,joints,  [P] continuous Joint: right_front_wheel_joint  Link: right_front_wheel        Parent:right_base               
+2,joints,  [P] revolute  Joint: right_gripper_joint      Link: right_gripper            Parent:gripper_pole             
+2,joints,  [P] fixed     Joint: base_to_right_leg        Link: right_leg                Parent:base_link                
+2,joints,  [P] fixed     Joint: right_tip_joint          Link: right_tip                Parent:right_gripper            
+2,joints,
+2,material,black,0,0,0,1,-
+2,material,blue,0,0,0.80000001192092896,1,-
+2,material,white,1,1,1,1,-
+2,link,base_link,-,4,1,10,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,base_link,2,0,0,0,1,0,0,0,0.20000000000000001,0.59999999999999998,0,-,blue,0,0,0.80000001192092896,1
+2,collision,base_link,2,0,0,0,1,0,0,0,0.20000000000000001,0.59999999999999998,0,-
+2,link,box,head,0,1,1,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,box,1,-0.040000000000000001,0,0,1,0,0,0,0.080000000000000002,0.080000000000000002,0.080000000000000002,-,blue,0,0,0.80000001192092896,1
+2,collision,box,1,0,0,0,1,0,0,0,0.080000000000000002,0.080000000000000002,0.080000000000000002,-
+2,link,gripper_pole,base_link,2,1,0.050000000000000003,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,gripper_pole,2,0.10000000000000001,0,0,0.7071231599922605,0,0.70709040200144146,0,0.01,0.20000000000000001,0,-,-
+2,collision,gripper_pole,2,0.10000000000000001,0,0,0.7071231599922605,0,0.70709040200144146,0,0.01,0.20000000000000001,0,-
+2,link,head,base_link,1,1,2,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,head,0,0,0,0,1,0,0,0,0.20000000000000001,0,0,-,white,1,1,1,1
+2,collision,head,0,0,0,0,1,0,0,0,0.20000000000000001,0,0,-
+2,link,left_back_wheel,left_base,0,1,1,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,left_back_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-,black,0,0,0,1
+2,collision,left_back_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-
+2,link,left_base,left_leg,2,1,10,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,left_base,1,0,0,0,1,0,0,0,0.40000000000000002,0.10000000000000001,0.10000000000000001,-,white,1,1,1,1
+2,collision,left_base,1,0,0,0,1,0,0,0,0.40000000000000002,0.10000000000000001,0.10000000000000001,-
+2,link,left_front_wheel,left_base,0,1,1,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,left_front_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-,black,0,0,0,1
+2,collision,left_front_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-
+2,link,left_gripper,gripper_pole,1,1,0.050000000000000003,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,left_gripper,3,0,0,0,1,0,0,0,1,1,1,meshes/l_finger.dae,-
+2,collision,left_gripper,3,0,0,0,1,0,0,0,1,1,1,meshes/l_finger.dae
+2,link,left_leg,base_link,1,1,10,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,left_leg,1,0,0,-0.29999999999999999,0.7071231599922605,0,0.70709040200144146,0,0.59999999999999998,0.10000000000000001,0.20000000000000001,-,white,1,1,1,1
+2,collision,left_leg,1,0,0,-0.29999999999999999,0.7071231599922605,0,0.70709040200144146,0,0.59999999999999998,0.10000000000000001,0.20000000000000001,-
+2,link,left_tip,left_gripper,0,1,0.050000000000000003,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,left_tip,3,0.091370000000000007,0.0049500000000000004,0,1,0,0,0,1,1,1,meshes/l_finger_tip.dae,-
+2,collision,left_tip,3,0.091370000000000007,0.0049500000000000004,0,1,0,0,0,1,1,1,meshes/l_finger_tip.dae
+2,link,right_back_wheel,right_base,0,1,1,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,right_back_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-,black,0,0,0,1
+2,collision,right_back_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-
+2,link,right_base,right_leg,2,1,10,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,right_base,1,0,0,0,1,0,0,0,0.40000000000000002,0.10000000000000001,0.10000000000000001,-,white,1,1,1,1
+2,collision,right_base,1,0,0,0,1,0,0,0,0.40000000000000002,0.10000000000000001,0.10000000000000001,-
+2,link,right_front_wheel,right_base,0,1,1,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,right_front_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-,black,0,0,0,1
+2,collision,right_front_wheel,2,0,0,0,0.7071231599922605,0.70709040200144146,0,0,0.035000000000000003,0.10000000000000001,0,-
+2,link,right_gripper,gripper_pole,1,1,0.050000000000000003,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,right_gripper,3,0,0,0,4.6326794879957757e-05,-0.99999999892691405,0,0,1,1,1,meshes/l_finger.dae,-
+2,collision,right_gripper,3,0,0,0,4.6326794879957757e-05,-0.99999999892691405,0,0,1,1,1,meshes/l_finger.dae
+2,link,right_leg,base_link,1,1,10,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,right_leg,1,0,0,-0.29999999999999999,0.7071231599922605,0,0.70709040200144146,0,0.59999999999999998,0.10000000000000001,0.20000000000000001,-,white,1,1,1,1
+2,collision,right_leg,1,0,0,-0.29999999999999999,0.7071231599922605,0,0.70709040200144146,0,0.59999999999999998,0.10000000000000001,0.20000000000000001,-
+2,link,right_tip,right_gripper,0,1,0.050000000000000003,0,0,0,1,0,0,0,1,1,1,0,0,0
+2,visual,right_tip,3,0.091370000000000007,0.0049500000000000004,0,4.6326794879957757e-05,-0.99999999892691405,0,0,1,1,1,meshes/l_finger_tip.dae,-
+2,collision,right_tip,3,0.091370000000000007,0.0049500000000000004,0,4.6326794879957757e-05,-0.99999999892691405,0,0,1,1,1,meshes/l_finger_tip.dae
+2,joint,base_to_left_leg,5,base_link,left_leg,0,0.22,0.25,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,base_to_right_leg,5,base_link,right_leg,0,-0.22,0.25,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,gripper_extension,2,base_link,gripper_pole,0.19,0,0.20000000000000001,1,0,0,0,1,0,0,1,-0.38,0,1000,0.5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,head_swivel,1,base_link,head,0,0,0.29999999999999999,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,left_back_wheel_joint,1,left_base,left_back_wheel,-0.13333333333299999,0,-0.085000000000000006,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,left_base_joint,5,left_leg,left_base,0,0,-0.59999999999999998,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,left_front_wheel_joint,1,left_base,left_front_wheel,0.13333333333299999,0,-0.085000000000000006,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,left_gripper_joint,0,gripper_pole,left_gripper,0.20000000000000001,0.01,0,1,0,0,0,0,0,1,1,0,0.54800000000000004,1000,0.5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,left_tip_joint,5,left_gripper,left_tip,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,right_back_wheel_joint,1,right_base,right_back_wheel,-0.13333333333299999,0,-0.085000000000000006,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,right_base_joint,5,right_leg,right_base,0,0,-0.59999999999999998,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,right_front_wheel_joint,1,right_base,right_front_wheel,0.13333333333299999,0,-0.085000000000000006,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,right_gripper_joint,0,gripper_pole,right_gripper,0.20000000000000001,-0.01,0,1,0,0,0,0,0,-1,1,0,0.54800000000000004,1000,0.5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,right_tip_joint,5,right_gripper,right_tip,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joint,tobox,5,head,box,0.18140000000000001,0,0.1414,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+2,joints1,Joint list in <physics> model
+2,joints1,  [P] fixed     Joint: tobox                    Link: box                      Parent:head                     
+2,joints1,  [A] prismatic Joint: gripper_extension        Link: gripper_pole             Parent:base_link                
+2,joints1,  [P] continuous Joint: head_swivel              Link: head                     Parent:base_link                
+2,joints1,  [P] continuous Joint: left_back_wheel_joint    Link: left_back_wheel          Parent:left_base                
+2,joints1,  [P] fixed     Joint: left_base_joint          Link: left_base                Parent:left_leg                 
+2,joints1,  [P] continuous Joint: left_front_wheel_joint   Link: left_front_wheel         Parent:left_base                
+2,joints1,  [P] revolute  Joint: left_gripper_joint       Link: left_gripper             Parent:gripper_pole             
+2,joints1,  [P] fixed     Joint: base_to_left_leg         Link: left_leg                 Parent:base_link                
+2,joints1,  [P] fixed     Joint: left_tip_joint           Link: left_tip                 Parent:left_gripper             
+2,joints1,  [P] continuous Joint: right_back_wheel_joint   Link: right_back_wheel         Parent:right_base               
+2,joints1,  [P] fixed     Joint: right_base_joint         Link: right_base               Parent:right_leg                
+2,joints1,  [P] continuous Joint: right_front_wheel_joint  Link: right_front_wheel        Parent:right_base               
+2,joints1,  [P] revolute  Joint: right_gripper_joint      Link: right_gripper            Parent:gripper_pole             
+2,joints1,  [P] fixed     Joint: base_to_right_leg        Link: right_leg                Parent:base_link                
+2,joints1,  [P] fixed     Joint: right_tip_joint          Link: right_tip                Parent:right_gripper            
+2,joints1,
+3,xml,49307,17539118209769877797
+3,names,robosim,robosim
+3,tree,Body tree in <robosim> model
+3,tree,  Root body base_link has 1 child(ren)
+3,tree,    child(1):  torso
+3,tree,        child(1):  limb1_link0
+3,tree,            child(1):  limb1_link1
+3,tree,                child(1):  limb1_link2
+3,tree,                    child(1):  limb1_link3
+3,tree,                        child(1):  limb1_link4
+3,tree,                            child(1):  limb1_link5
+3,tree,                                child(1):  limb1_link6
+3,tree,                                    child(1):  limb1_ftadapter_link
+3,tree,                                        child(1):  limb1_ft_link
+3,tree,                                    child(2):  limb1_link7
+3,tree,                                        child(1):  limb1_link8
+3,tree,        child(2):  limb2_link0
+3,tree,            child(1):  limb2_link1
+3,tree,                child(1):  limb2_link2
+3,tree,                    child(1):  limb2_link3
+3,tree,                        child(1):  limb2_link4
+3,tree,                            child(1):  limb2_link5
+3,tree,                                child(1):  limb2_link6
+3,tree,                                    child(1):  limb2_ftadapter_link
+3,tree,                                        child(1):  limb2_ft_link
+3,tree,                                    child(2):  limb2_link7
+3,tree,                                        child(1):  limb2_link8
+3,tree,        child(3):  limb3_link0
+3,tree,            child(1):  limb3_link1
+3,tree,                child(1):  limb3_link2
+3,tree,                    child(1):  limb3_link3
+3,tree,                        child(1):  limb3_link4
+3,tree,                            child(1):  limb3_link5
+3,tree,                                child(1):  limb3_link6
+3,tree,                                    child(1):  limb3_ftadapter_link
+3,tree,                                        child(1):  limb3_ft_link
+3,tree,                                    child(2):  limb3_link7
+3,tree,                                        child(1):  limb3_link8
+3,tree,        child(4):  limb4_link0
+3,tree,            child(1):  limb4_link1
+3,tree,                child(1):  limb4_link2
+3,tree,                    child(1):  limb4_link3
+3,tree,                        child(1):  limb4_link4
+3,tree,                            child(1):  limb4_link5
+3,tree,                                child(1):  limb4_link6
+3,tree,                                    child(1):  limb4_ftadapter_link
+3,tree,                                        child(1):  limb4_ft_link
+3,tree,                                    child(2):  limb4_link7
+3,tree,                                        child(1):  limb4_link8
+3,tree,        child(5):  sled
+3,tree,
+3,bodies,Body list in <robosim> model
+3,bodies,  base_link                discarded? Y    collision?      
+3,bodies,  limb1_ft_link            discarded?      collision?      
+3,bodies,  limb1_ftadapter_link     discarded?      collision?      
+3,bodies,  limb1_link0              discarded? Y    collision? Y    
+3,bodies,  limb1_link1              discarded?      collision? Y    
+3,bodies,  limb1_link2              discarded?      collision? Y    
+3,bodies,  limb1_link3              discarded?      collision? Y    
+3,bodies,  limb1_link4              discarded?      collision? Y    
+3,bodies,  limb1_link5              discarded?      collision? Y    
+3,bodies,  limb1_link6              discarded?      collision? Y    
+3,bodies,  limb1_link7              discarded?      collision? Y    
+3,bodies,  limb1_link8              discarded?      collision? Y    
+3,bodies,  limb2_ft_link            discarded?      collision?      
+3,bodies,  limb2_ftadapter_link     discarded?      collision?      
+3,bodies,  limb2_link0              discarded? Y    collision? Y    
+3,bodies,  limb2_link1              discarded?      collision? Y    
+3,bodies,  limb2_link2              discarded?      collision? Y    
+3,bodies,  limb2_link3              discarded?      collision? Y    
+3,bodies,  limb2_link4              discarded?      collision? Y    
+3,bodies,  limb2_link5              discarded?      collision? Y    
+3,bodies,  limb2_link6              discarded?      collision? Y    
+3,bodies,  limb2_link7              discarded?      collision? Y    
+3,bodies,  limb2_link8              discarded?      collision? Y    
+3,bodies,  limb3_ft_link            discarded?      collision?      
+3,bodies,  limb3_ftadapter_link     discarded?      collision?      
+3,bodies,  limb3_link0              discarded? Y    collision? Y    
+3,bodies,  limb3_link1              discarded?      collision? Y    
+3,bodies,  limb3_link2              discarded?      collision? Y    
+3,bodies,  limb3_link3              discarded?      collision? Y    
+3,bodies,  limb3_link4              discarded?      collision? Y    
+3,bodies,  limb3_link5              discarded?      collision? Y    
+3,bodies,  limb3_link6              discarded?      collision? Y    
+3,bodies,  limb3_link7              discarded?      collision? Y    
+3,bodies,  limb3_link8              discarded?      collision? Y    
+3,bodies,  limb4_ft_link            discarded?      collision?      
+3,bodies,  limb4_ftadapter_link     discarded?      collision?      
+3,bodies,  limb4_link0              discarded? Y    collision? Y    
+3,bodies,  limb4_link1              discarded?      collision? Y    
+3,bodies,  limb4_link2              discarded?      collision? Y    
+3,bodies,  limb4_link3              discarded?      collision? Y    
+3,bodies,  limb4_link4              discarded?      collision? Y    
+3,bodies,  limb4_link5              discarded?      collision? Y    
+3,bodies,  limb4_link6              discarded?      collision? Y    
+3,bodies,  limb4_link7              discarded?      collision? Y    
+3,bodies,  limb4_link8              discarded?      collision? Y    
+3,bodies,  sled                     discarded?      collision? Y    
+3,bodies,  torso                    discarded?      collision? Y    
+3,bodies,
+3,joints,Joint list in <robosim> model
+3,joints,  [P] fixed     Joint: limb1_ft_joint           Link: limb1_ft_link            Parent:limb1_ftadapter_link     
+3,joints,  [P] fixed     Joint: limb1_ftadapter_joint    Link: limb1_ftadapter_link     Parent:limb1_link6              
+3,joints,  [P] fixed     Joint: limb1_joint0             Link: limb1_link0              Parent:torso                    
+3,joints,  [P] revolute  Joint: limb1_joint1             Link: limb1_link1              Parent:limb1_link0              
+3,joints,  [P] revolute  Joint: limb1_joint2             Link: limb1_link2              Parent:limb1_link1              
+3,joints,  [P] revolute  Joint: limb1_joint3             Link: limb1_link3              Parent:limb1_link2              
+3,joints,  [P] revolute  Joint: limb1_joint4             Link: limb1_link4              Parent:limb1_link3              
+3,joints,  [P] revolute  Joint: limb1_joint5             Link: limb1_link5              Parent:limb1_link4              
+3,joints,  [P] revolute  Joint: limb1_joint6             Link: limb1_link6              Parent:limb1_link5              
+3,joints,  [P] revolute  Joint: limb1_joint7             Link: limb1_link7              Parent:limb1_link6              
+3,joints,  [P] revolute  Joint: limb1_joint8             Link: limb1_link8              Parent:limb1_link7              
+3,joints,  [P] fixed     Joint: limb2_ft_joint           Link: limb2_ft_link            Parent:limb2_ftadapter_link     
+3,joints,  [P] fixed     Joint: limb2_ftadapter_joint    Link: limb2_ftadapter_link     Parent:limb2_link6              
+3,joints,  [P] fixed     Joint: limb2_joint0             Link: limb2_link0              Parent:torso                    
+3,joints,  [P] revolute  Joint: limb2_joint1             Link: limb2_link1              Parent:limb2_link0              
+3,joints,  [P] revolute  Joint: limb2_joint2             Link: limb2_link2              Parent:limb2_link1              
+3,joints,  [P] revolute  Joint: limb2_joint3             Link: limb2_link3              Parent:limb2_link2              
+3,joints,  [P] revolute  Joint: limb2_joint4             Link: limb2_link4              Parent:limb2_link3              
+3,joints,  [P] revolute  Joint: limb2_joint5             Link: limb2_link5              Parent:limb2_link4              
+3,joints,  [P] revolute  Joint: limb2_joint6             Link: limb2_link6              Parent:limb2_link5              
+3,joints,  [P] revolute  Joint: limb2_joint7             Link: limb2_link7              Parent:limb2_link6              
+3,joints,  [P] revolute  Joint: limb2_joint8             Link: limb2_link8              Parent:limb2_link7              
+3,joints,  [P] fixed     Joint: limb3_ft_joint           Link: limb3_ft_link            Parent:limb3_ftadapter_link     
+3,joints,  [P] fixed     Joint: limb3_ftadapter_joint    Link: limb3_ftadapter_link     Parent:limb3_link6              
+3,joints,  [P] fixed     Joint: limb3_joint0             Link: limb3_link0              Parent:torso                    
+3,joints,  [P] revolute  Joint: limb3_joint1             Link: limb3_link1              Parent:limb3_link0              
+3,joints,  [P] revolute  Joint: limb3_joint2             Link: limb3_link2              Parent:limb3_link1              
+3,joints,  [P] revolute  Joint: limb3_joint3             Link: limb3_link3              Parent:limb3_link2              
+3,joints,  [P] revolute  Joint: limb3_joint4             Link: limb3_link4              Parent:limb3_link3              
+3,joints,  [P] revolute  Joint: limb3_joint5             Link: limb3_link5              Parent:limb3_link4              
+3,joints,  [P] revolute  Joint: limb3_joint6             Link: limb3_link6              Parent:limb3_link5              
+3,joints,  [P] revolute  Joint: limb3_joint7             Link: limb3_link7              Parent:limb3_link6              
+3,joints,  [P] revolute  Joint: limb3_joint8             Link: limb3_link8              Parent:limb3_link7              
+3,joints,  [P] fixed     Joint: limb4_ft_joint           Link: limb4_ft_link            Parent:limb4_ftadapter_link     
+3,joints,  [P] fixed     Joint: limb4_ftadapter_joint    Link: limb4_ftadapter_link     Parent:limb4_link6              
+3,joints,  [P] fixed     Joint: limb4_joint0             Link: limb4_link0              Parent:torso                    
+3,joints,  [P] revolute  Joint: limb4_joint1             Link: limb4_link1              Parent:limb4_link0              
+3,joints,  [P] revolute  Joint: limb4_joint2             Link: limb4_link2              Parent:limb4_link1              
+3,joints,  [P] revolute  Joint: limb4_joint3             Link: limb4_link3              Parent:limb4_link2              
+3,joints,  [P] revolute  Joint: limb4_joint4             Link: limb4_link4              Parent:limb4_link3              
+3,joints,  [P] revolute  Joint: limb4_joint5             Link: limb4_link5              Parent:limb4_link4              
+3,joints,  [P] revolute  Joint: limb4_joint6             Link: limb4_link6              Parent:limb4_link5              
+3,joints,  [P] revolute  Joint: limb4_joint7             Link: limb4_link7              Parent:limb4_link6              
+3,joints,  [P] revolute  Joint: limb4_joint8             Link: limb4_link8              Parent:limb4_link7              
+3,joints,  [P] fixed     Joint: sled_joint               Link: sled                     Parent:torso                    
+3,joints,  [P] fixed     Joint: base_to_torso            Link: torso                    Parent:base_link                
+3,joints,
+3,material,blue,0,0,0.80000001192092896,1,-
+3,link,base_link,-,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0
+3,link,limb1_ft_link,limb1_ftadapter_link,0,1,0.19541800000000001,-0.000135,0.000118,8.3999999999999995e-05,1,0,0,0,8.6000000000000003e-05,5.5999999999999999e-05,5.7000000000000003e-05,0,0,0
+3,visual,limb1_ft_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_force_torque_sensor.stl,-
+3,link,limb1_ftadapter_link,limb1_link6,1,1,0.25373499999999999,-0.0053099999999999996,-0.00059999999999999995,-0.0018730000000000001,1,0,0,0,0.00042000000000000002,0.00024000000000000001,0.00023000000000000001,0,0,0
+3,visual,limb1_ftadapter_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_ft_adapter.stl,-
+3,link,limb1_link0,torso,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0
+3,visual,limb1_link0,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_fts.stl,-
+3,collision,limb1_link0,2,-0.025000000000000001,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.050000000000000003,0.14499999999999999,0,-
+3,link,limb1_link1,limb1_link0,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb1_link1,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb1_link1,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb1_link2,limb1_link1,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb1_link2,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb1_link2,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb1_link2,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb1_link3,limb1_link2,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb1_link3,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb1_link3,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb1_link4,limb1_link3,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb1_link4,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb1_link4,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb1_link4,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb1_link5,limb1_link4,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb1_link5,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb1_link5,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb1_link6,limb1_link5,2,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb1_link6,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb1_link6,2,0.105,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.32000000000000001,0,-
+3,collision,limb1_link6,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb1_link7,limb1_link6,1,1,3.1775000000000002,-0.0052599999999999999,0.042307999999999998,8.7999999999999998e-05,1,0,0,0,0.010977000000000001,0.0053299999999999997,0.011405,0.00070200000000000004,2.5999999999999998e-05,-2.8e-05
+3,visual,limb1_link7,3,0.12024,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel_mount.stl,-
+3,collision,limb1_link7,2,0.12024,0.02,0,0.70710548251123639,-0.70710807985947366,0,0,0.0545,0.17499999999999999,0,-
+3,link,limb1_link8,limb1_link7,0,1,1.4993259999999999,0,0,-0.00022900000000000001,1,0,0,0,0.006378,0.0063769999999999999,0.0091549999999999999,0,0,0
+3,visual,limb1_link8,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel.stl,-
+3,collision,limb1_link8,2,0,0,0,1,0,0,0,0.12,0.123,0,-
+3,link,limb2_ft_link,limb2_ftadapter_link,0,1,0.19541800000000001,-0.000135,0.000118,8.3999999999999995e-05,1,0,0,0,8.6000000000000003e-05,5.5999999999999999e-05,5.7000000000000003e-05,0,0,0
+3,visual,limb2_ft_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_force_torque_sensor.stl,-
+3,link,limb2_ftadapter_link,limb2_link6,1,1,0.25373499999999999,-0.0053099999999999996,-0.00059999999999999995,-0.0018730000000000001,1,0,0,0,0.00042000000000000002,0.00024000000000000001,0.00023000000000000001,0,0,0
+3,visual,limb2_ftadapter_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_ft_adapter.stl,-
+3,link,limb2_link0,torso,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0
+3,visual,limb2_link0,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_fts.stl,-
+3,collision,limb2_link0,2,-0.025000000000000001,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.050000000000000003,0.14499999999999999,0,-
+3,link,limb2_link1,limb2_link0,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb2_link1,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb2_link1,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb2_link2,limb2_link1,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb2_link2,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb2_link2,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb2_link2,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb2_link3,limb2_link2,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb2_link3,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb2_link3,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb2_link4,limb2_link3,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb2_link4,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb2_link4,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb2_link4,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb2_link5,limb2_link4,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb2_link5,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb2_link5,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb2_link6,limb2_link5,2,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb2_link6,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link_w_wheel.stl,-
+3,collision,limb2_link6,2,0.105,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.32000000000000001,0,-
+3,collision,limb2_link6,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,collision,limb2_link6,2,0,-0.19,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.080000000000000002,0.037499999999999999,0,-
+3,link,limb2_link7,limb2_link6,1,1,3.1775000000000002,-0.0052599999999999999,0.042307999999999998,8.7999999999999998e-05,1,0,0,0,0.010977000000000001,0.0053299999999999997,0.011405,0.00070200000000000004,2.5999999999999998e-05,-2.8e-05
+3,visual,limb2_link7,3,0.12024,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel_mount.stl,-
+3,collision,limb2_link7,2,0.12024,0.02,0,0.70710548251123639,-0.70710807985947366,0,0,0.0545,0.17499999999999999,0,-
+3,link,limb2_link8,limb2_link7,0,1,1.4993259999999999,0,0,-0.00022900000000000001,1,0,0,0,0.006378,0.0063769999999999999,0.0091549999999999999,0,0,0
+3,visual,limb2_link8,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel.stl,-
+3,collision,limb2_link8,2,0,0,0,1,0,0,0,0.12,0.123,0,-
+3,link,limb3_ft_link,limb3_ftadapter_link,0,1,0.19541800000000001,-0.000135,0.000118,8.3999999999999995e-05,1,0,0,0,8.6000000000000003e-05,5.5999999999999999e-05,5.7000000000000003e-05,0,0,0
+3,visual,limb3_ft_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_force_torque_sensor.stl,-
+3,link,limb3_ftadapter_link,limb3_link6,1,1,0.25373499999999999,-0.0053099999999999996,-0.00059999999999999995,-0.0018730000000000001,1,0,0,0,0.00042000000000000002,0.00024000000000000001,0.00023000000000000001,0,0,0
+3,visual,limb3_ftadapter_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_ft_adapter.stl,-
+3,link,limb3_link0,torso,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0
+3,visual,limb3_link0,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_fts.stl,-
+3,collision,limb3_link0,2,-0.025000000000000001,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.050000000000000003,0.14499999999999999,0,-
+3,link,limb3_link1,limb3_link0,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb3_link1,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb3_link1,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb3_link2,limb3_link1,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb3_link2,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb3_link2,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb3_link2,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb3_link3,limb3_link2,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb3_link3,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb3_link3,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb3_link4,limb3_link3,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb3_link4,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb3_link4,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb3_link4,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb3_link5,limb3_link4,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb3_link5,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb3_link5,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb3_link6,limb3_link5,2,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb3_link6,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link_w_wheel.stl,-
+3,collision,limb3_link6,2,0.105,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.32000000000000001,0,-
+3,collision,limb3_link6,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,collision,limb3_link6,2,0,-0.19,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.080000000000000002,0.037499999999999999,0,-
+3,link,limb3_link7,limb3_link6,1,1,3.1775000000000002,-0.0052599999999999999,0.042307999999999998,8.7999999999999998e-05,1,0,0,0,0.010977000000000001,0.0053299999999999997,0.011405,0.00070200000000000004,2.5999999999999998e-05,-2.8e-05
+3,visual,limb3_link7,3,0.12024,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel_mount.stl,-
+3,collision,limb3_link7,2,0.12024,0.02,0,0.70710548251123639,-0.70710807985947366,0,0,0.0545,0.17499999999999999,0,-
+3,link,limb3_link8,limb3_link7,0,1,1.4993259999999999,0,0,-0.00022900000000000001,1,0,0,0,0.006378,0.0063769999999999999,0.0091549999999999999,0,0,0
+3,visual,limb3_link8,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel.stl,-
+3,collision,limb3_link8,2,0,0,0,1,0,0,0,0.12,0.123,0,-
+3,link,limb4_ft_link,limb4_ftadapter_link,0,1,0.19541800000000001,-0.000135,0.000118,8.3999999999999995e-05,1,0,0,0,8.6000000000000003e-05,5.5999999999999999e-05,5.7000000000000003e-05,0,0,0
+3,visual,limb4_ft_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_force_torque_sensor.stl,-
+3,link,limb4_ftadapter_link,limb4_link6,1,1,0.25373499999999999,-0.0053099999999999996,-0.00059999999999999995,-0.0018730000000000001,1,0,0,0,0.00042000000000000002,0.00024000000000000001,0.00023000000000000001,0,0,0
+3,visual,limb4_ftadapter_link,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_ft_adapter.stl,-
+3,link,limb4_link0,torso,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0
+3,visual,limb4_link0,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_fts.stl,-
+3,collision,limb4_link0,2,-0.025000000000000001,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.050000000000000003,0.14499999999999999,0,-
+3,link,limb4_link1,limb4_link0,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb4_link1,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb4_link1,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb4_link2,limb4_link1,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb4_link2,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb4_link2,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb4_link2,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb4_link3,limb4_link2,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb4_link3,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb4_link3,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb4_link4,limb4_link3,1,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb4_link4,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb4_link4,2,0.065000000000000002,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.23999999999999999,0,-
+3,collision,limb4_link4,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb4_link5,limb4_link4,1,1,0.42876999999999998,-0.050402000000000002,0.012815999999999999,0,1,0,0,0,0.00067000000000000002,0.00095500000000000001,0.00072599999999999997,6.2000000000000003e-05,0,0
+3,visual,limb4_link5,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_pitch_link.stl,-
+3,collision,limb4_link5,2,-0.070000000000000007,0,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.070000000000000007,0,-
+3,link,limb4_link6,limb4_link5,2,1,4.0785400000000003,0.066970000000000002,-0.090098999999999999,-8.3999999999999995e-05,1,0,0,0,0.010580000000000001,0.025014000000000002,0.031182000000000001,-0.0087650000000000002,-1.9999999999999999e-06,6.9999999999999999e-06
+3,visual,limb4_link6,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_roll_link.stl,-
+3,collision,limb4_link6,2,0.105,-0.12,0,3.2757930646791603e-05,0.70710548175245136,-3.2758050973610621e-05,0.70710807910068585,0.055,0.32000000000000001,0,-
+3,collision,limb4_link6,2,0,-0.035000000000000003,0,0.49999816339744835,0.49999999999662692,0.49999999999662692,-0.50000183660255171,0.055,0.074999999999999997,0,-
+3,link,limb4_link7,limb4_link6,1,1,3.1775000000000002,-0.0052599999999999999,0.042307999999999998,8.7999999999999998e-05,1,0,0,0,0.010977000000000001,0.0053299999999999997,0.011405,0.00070200000000000004,2.5999999999999998e-05,-2.8e-05
+3,visual,limb4_link7,3,0.12024,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel_mount.stl,-
+3,collision,limb4_link7,2,0.12024,0.02,0,0.70710548251123639,-0.70710807985947366,0,0,0.0545,0.17499999999999999,0,-
+3,link,limb4_link8,limb4_link7,0,1,1.4993259999999999,0,0,-0.00022900000000000001,1,0,0,0,0.006378,0.0063769999999999999,0.0091549999999999999,0,0,0
+3,visual,limb4_link8,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_wheel.stl,-
+3,collision,limb4_link8,2,0,0,0,1,0,0,0,0.12,0.123,0,-
+3,link,sled,torso,0,1,2.7687750000000002,0,0,0.146762,1,0,0,0,0.034855999999999998,0.082427,0.105853,6.9999999999999999e-06,-1.9999999999999999e-06,0
+3,visual,sled,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_sled.stl,-
+3,collision,sled,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_sled_coll.stl
+3,link,torso,base_link,5,1,46.658335000000001,0.040287999999999997,-0.0019369999999999999,-0.073574000000000001,1,0,0,0,1.2721340000000001,2.5687760000000002,3.0869840000000002,0.0088900000000000003,-0.139427,0.00032499999999999999
+3,visual,torso,3,0,0,0,1,0,0,0,1,1,1,./stl/robosim_chassis.stl,blue,0,0,0.80000001192092896,1
+3,collision,torso,1,0,0,0,1,0,0,0,0.25700000000000001,0.5,0.23799999999999999,-
+3,collision,torso,1,0,0,0,1,0,0,0,0.93000000000000005,0.23000000000000001,0.23799999999999999,-
+3,collision,torso,1,0.25392999999999999,0.075769000000000003,0,0.98185947073000501,0,0,-0.18961007288062115,0.36257,0.23000000000000001,0.23799999999999999,-
+3,collision,torso,1,-0.25392999999999999,0.075769000000000003,0,0.98185947073000501,0,0,0.18961007288062115,0.36257,0.23000000000000001,0.23799999999999999,-
+3,collision,torso,1,0.25392999999999999,-0.075769000000000003,0,0.98185947073000501,0,0,0.18961007288062115,0.36257,0.23000000000000001,0.23799999999999999,-
+3,collision,torso,1,-0.25392999999999999,-0.075769000000000003,0,0.98185947073000501,0,0,-0.18961007288062115,0.36257,0.23000000000000001,0.23799999999999999,-
+3,collision,torso,2,0.41704999999999998,0,-0.15864,0.98162722499045618,0,-0.19080878165728218,0,0.050000000000000003,0.14399999999999999,0,-
+3,joint,base_to_torso,5,base_link,torso,0,0,0,1.3267948966775328e-06,0.99999999999911982,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb1_ft_joint,5,limb1_ftadapter_link,limb1_ft_link,0.0263755,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb1_ftadapter_joint,5,limb1_link6,limb1_ftadapter_link,0.20738999999999999,-0.121,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb1_joint0,5,torso,limb1_link0,0.29326000000000002,0.2094,0.036499999999999998,0.70105606883320182,-0.092296339746442635,-0.70105864396066109,-0.092296000723679106,0,0,0,1,-3.4906000000000001,3.4906000000000001,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,0,0,0,-,0,0
+3,joint,limb1_joint1,0,limb1_link0,limb1_link1,0.17202999999999999,0,0,1.3267948966775328e-06,0.99999999999911982,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb1_joint2,0,limb1_link1,limb1_link2,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb1_joint3,0,limb1_link2,limb1_link3,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb1_joint4,0,limb1_link3,limb1_link4,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb1_joint5,0,limb1_link4,limb1_link5,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb1_joint6,0,limb1_link5,limb1_link6,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb1_joint7,0,limb1_link6,limb1_link7,0.1925,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb1_joint8,0,limb1_link7,limb1_link8,0.12024,0.17199999999999999,0,0.70738826916719977,-0.70682518110536596,0,0,0,0,1,1,-2e+19,2e+19,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_ft_joint,5,limb2_ftadapter_link,limb2_ft_link,0.0263755,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb2_ftadapter_joint,5,limb2_link6,limb2_ftadapter_link,0.20738999999999999,-0.121,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb2_joint0,5,torso,limb2_link0,-0.29326000000000002,0.2094,0.036499999999999998,0.70105606883320182,0.092296339746442635,-0.70105864396066109,0.092296000723679106,0,0,0,1,-3.4906000000000001,3.4906000000000001,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,0,0,0,-,0,0
+3,joint,limb2_joint1,0,limb2_link0,limb2_link1,0.17202999999999999,0,0,1.3267948966775328e-06,0.99999999999911982,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_joint2,0,limb2_link1,limb2_link2,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_joint3,0,limb2_link2,limb2_link3,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_joint4,0,limb2_link3,limb2_link4,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_joint5,0,limb2_link4,limb2_link5,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_joint6,0,limb2_link5,limb2_link6,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_joint7,0,limb2_link6,limb2_link7,0.1925,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb2_joint8,0,limb2_link7,limb2_link8,0.12024,0.17199999999999999,0,0.70738826916719977,-0.70682518110536596,0,0,0,0,1,1,-2e+19,2e+19,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_ft_joint,5,limb3_ftadapter_link,limb3_ft_link,0.0263755,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb3_ftadapter_joint,5,limb3_link6,limb3_ftadapter_link,0.20738999999999999,-0.121,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb3_joint0,5,torso,limb3_link0,-0.29326000000000002,-0.2094,0.036499999999999998,0.092296930881212283,0.70105852150173142,-0.092297269907392482,0.70105594637472202,0,0,0,1,-3.4906000000000001,3.4906000000000001,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,0,0,0,-,0,0
+3,joint,limb3_joint1,0,limb3_link0,limb3_link1,0.17202999999999999,0,0,1.3267948966775328e-06,0.99999999999911982,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_joint2,0,limb3_link1,limb3_link2,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_joint3,0,limb3_link2,limb3_link3,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_joint4,0,limb3_link3,limb3_link4,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_joint5,0,limb3_link4,limb3_link5,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_joint6,0,limb3_link5,limb3_link6,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_joint7,0,limb3_link6,limb3_link7,0.1925,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb3_joint8,0,limb3_link7,limb3_link8,0.12024,0.17199999999999999,0,0.70738826916719977,-0.70682518110536596,0,0,0,0,1,1,-2e+19,2e+19,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_ft_joint,5,limb4_ftadapter_link,limb4_ft_link,0.0263755,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb4_ftadapter_joint,5,limb4_link6,limb4_ftadapter_link,0.20738999999999999,-0.121,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joint,limb4_joint0,5,torso,limb4_link0,0.29326000000000002,-0.2094,0.036499999999999998,-0.092295070565983461,0.70105876641835663,0.092295409585330321,0.70105619129044749,0,0,0,1,-3.4906000000000001,3.4906000000000001,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,0,0,0,-,0,0
+3,joint,limb4_joint1,0,limb4_link0,limb4_link1,0.17202999999999999,0,0,1.3267948966775328e-06,0.99999999999911982,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_joint2,0,limb4_link1,limb4_link2,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_joint3,0,limb4_link2,limb4_link3,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_joint4,0,limb4_link3,limb4_link4,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_joint5,0,limb4_link4,limb4_link5,0.28649999999999998,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_joint6,0,limb4_link5,limb4_link6,0,0,0,1,0,0,0,0,-1,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_joint7,0,limb4_link6,limb4_link7,0.1925,-0.11700000000000001,0,1,0,0,0,1,0,0,1,-6.2831849999999996,6.2831849999999996,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,limb4_joint8,0,limb4_link7,limb4_link8,0.12024,0.17199999999999999,0,0.70738826916719977,-0.70682518110536596,0,0,0,0,1,1,-2e+19,2e+19,1000,0.5,0,0,0,0,0,0,0,0,0,0,1,1,10,0,-,0,0
+3,joint,sled_joint,5,torso,sled,0,0,0.20999999999999999,0.70710689672598181,0.70710666564709435,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-,0,0
+3,joints1,Joint list in <robosim> model
+3,joints1,  [P] fixed     Joint: limb1_ft_joint           Link: limb1_ft_link            Parent:limb1_ftadapter_link     
+3,joints1,  [P] fixed     Joint: limb1_ftadapter_joint    Link: limb1_ftadapter_link     Parent:limb1_link6              
+3,joints1,  [P] fixed     Joint: limb1_joint0             Link: limb1_link0              Parent:torso                    
+3,joints1,  [A] revolute  Joint: limb1_joint1             Link: limb1_link1              Parent:limb1_link0              
+3,joints1,  [P] revolute  Joint: limb1_joint2             Link: limb1_link2              Parent:limb1_link1              
+3,joints1,  [P] revolute  Joint: limb1_joint3             Link: limb1_link3              Parent:limb1_link2              
+3,joints1,  [P] revolute  Joint: limb1_joint4             Link: limb1_link4              Parent:limb1_link3              
+3,joints1,  [P] revolute  Joint: limb1_joint5             Link: limb1_link5              Parent:limb1_link4              
+3,joints1,  [P] revolute  Joint: limb1_joint6             Link: limb1_link6              Parent:limb1_link5              
+3,joints1,  [P] revolute  Joint: limb1_joint7             Link: limb1_link7              Parent:limb1_link6              
+3,joints1,  [P] revolute  Joint: limb1_joint8             Link: limb1_link8              Parent:limb1_link7              
+3,joints1,  [P] fixed     Joint: limb2_ft_joint           Link: limb2_ft_link            Parent:limb2_ftadapter_link     
+3,joints1,  [P] fixed     Joint: limb2_ftadapter_joint    Link: limb2_ftadapter_link     Parent:limb2_link6              
+3,joints1,  [P] fixed     Joint: limb2_joint0             Link: limb2_link0              Parent:torso                    
+3,joints1,  [P] revolute  Joint: limb2_joint1             Link: limb2_link1              Parent:limb2_link0              
+3,joints1,  [P] revolute  Joint: limb2_joint2             Link: limb2_link2              Parent:limb2_link1              
+3,joints1,  [P] revolute  Joint: limb2_joint3             Link: limb2_link3              Parent:limb2_link2              
+3,joints1,  [P] revolute  Joint: limb2_joint4             Link: limb2_link4              Parent:limb2_link3              
+3,joints1,  [P] revolute  Joint: limb2_joint5             Link: limb2_link5              Parent:limb2_link4              
+3,joints1,  [P] revolute  Joint: limb2_joint6             Link: limb2_link6              Parent:limb2_link5              
+3,joints1,  [P] revolute  Joint: limb2_joint7             Link: limb2_link7              Parent:limb2_link6              
+3,joints1,  [P] revolute  Joint: limb2_joint8             Link: limb2_link8              Parent:limb2_link7              
+3,joints1,  [P] fixed     Joint: limb3_ft_joint           Link: limb3_ft_link            Parent:limb3_ftadapter_link     
+3,joints1,  [P] fixed     Joint: limb3_ftadapter_joint    Link: limb3_ftadapter_link     Parent:limb3_link6              
+3,joints1,  [P] fixed     Joint: limb3_joint0             Link: limb3_link0              Parent:torso                    
+3,joints1,  [P] revolute  Joint: limb3_joint1             Link: limb3_link1              Parent:limb3_link0              
+3,joints1,  [P] revolute  Joint: limb3_joint2             Link: limb3_link2              Parent:limb3_link1              
+3,joints1,  [P] revolute  Joint: limb3_joint3             Link: limb3_link3              Parent:limb3_link2              
+3,joints1,  [P] revolute  Joint: limb3_joint4             Link: limb3_link4              Parent:limb3_link3              
+3,joints1,  [P] revolute  Joint: limb3_joint5             Link: limb3_link5              Parent:limb3_link4              
+3,joints1,  [P] revolute  Joint: limb3_joint6             Link: limb3_link6              Parent:limb3_link5              
+3,joints1,  [P] revolute  Joint: limb3_joint7             Link: limb3_link7              Parent:limb3_link6              
+3,joints1,  [P] revolute  Joint: limb3_joint8             Link: limb3_link8              Parent:limb3_link7              
+3,joints1,  [P] fixed     Joint: limb4_ft_joint           Link: limb4_ft_link            Parent:limb4_ftadapter_link     
+3,joints1,  [P] fixed     Joint: limb4_ftadapter_joint    Link: limb4_ftadapter_link     Parent:limb4_link6              
+3,joints1,  [P] fixed     Joint: limb4_joint0             Link: limb4_link0              Parent:torso                    
+3,joints1,  [P] revolute  Joint: limb4_joint1             Link: limb4_link1              Parent:limb4_link0              
+3,joints1,  [P] revolute  Joint: limb4_joint2             Link: limb4_link2              Parent:limb4_link1              
+3,joints1,  [P] revolute  Joint: limb4_joint3             Link: limb4_link3              Parent:limb4_link2              
+3,joints1,  [P] revolute  Joint: limb4_joint4             Link: limb4_link4              Parent:limb4_link3              
+3,joints1,  [P] revolute  Joint: limb4_joint5             Link: limb4_link5              Parent:limb4_link4              
+3,joints1,  [P] revolute  Joint: limb4_joint6             Link: limb4_link6              Parent:limb4_link5              
+3,joints1,  [P] revolute  Joint: limb4_joint7             Link: limb4_link7              Parent:limb4_link6              
+3,joints1,  [P] revolute  Joint: limb4_joint8             Link: limb4_link8              Parent:limb4_link7              
+3,joints1,  [P] fixed     Joint: sled_joint               Link: sled                     Parent:torso                    
+3,joints1,  [P] fixed     Joint: base_to_torso            Link: torso                    Parent:base_link                
+3,joints1,
