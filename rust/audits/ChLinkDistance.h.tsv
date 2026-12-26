@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChLinkDistance()	34	missing	missing	missing — No detached uninitialized link object. Use add_distance_link to create an initialized link.
+ChLinkDistance()	34	rust/src/chrono_archive/distance.rs DistanceArchive::default	blankDistanceArchive	rust/tests/link_direct.rs + rust/tests/link_direct.mjs — The values of the compiled constructor; no link of an archive until it has bodies and a length.
 ChLinkDistance(const ChLinkDistance& other)	35	rust/src/physics/distance/link.rs System::clone_distance_link	world.cloneDistanceLink	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — Independent link geometry with the same body IDs. The copied link acquires force samples on the next scatter or step.
 ~ChLinkDistance()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone() const	39	rust/src/physics/distance/link.rs System::clone_distance_link	world.cloneDistanceLink	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — Independent link geometry with the same body IDs. The copied link acquires force samples on the next scatter or step.

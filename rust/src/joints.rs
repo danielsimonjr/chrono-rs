@@ -195,6 +195,16 @@ pub enum Rotation {
     },
 }
 
+impl Rotation {
+    /// The joint keeps the multipliers of its rows after a step: the lock joints with marker orientations.
+    fn reports_multipliers(self) -> bool {
+        matches!(
+            self,
+            Self::LockFixed { .. } | Self::LockSpherical { .. } | Self::LockRevolute { .. }
+        )
+    }
+}
+
 fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
     let (first, second) = (bodies.get(a)?, bodies.get(b)?);
     if a == b
@@ -946,12 +956,9 @@ pub(crate) fn project_stiff(
                     universals.push((index, constraints.len()));
                 }
                 anchored_rows(joint, previous, dt, &mut constraints).map_err(|()| fail)?;
-                // GetReaction1 and GetReaction2 of ChLinkLockLock, ChLinkMateFix, ChLinkLockSpherical and
-                // ChLinkMateSpherical, as world loads on both bodies.
-                if matches!(
-                    rotation,
-                    Rotation::LockFixed { .. } | Rotation::LockSpherical { .. }
-                ) {
+                // GetReaction1 and GetReaction2 of ChLinkLockLock, ChLinkMateFix, ChLinkLockSpherical,
+                // ChLinkMateSpherical and ChLinkLockRevolute, as world loads on both bodies.
+                if rotation.reports_multipliers() {
                     links.push(link::LinkRows {
                         index,
                         start,
@@ -1522,11 +1529,7 @@ pub(crate) fn project_stiff(
     }
     for rows in links {
         let joint = joints[rows.index];
-        let reaction = if let Joint::Anchored {
-            rotation: Rotation::LockFixed { .. } | Rotation::LockSpherical { .. },
-            ..
-        } = joint
-        {
+        let reaction = if let Joint::Anchored { .. } = joint {
             // ChLinkLock and ChLinkMateGeneric scatter the multipliers through the Jacobians of the Update that
             // follows the step, at the end pose, and GetFrame2Abs is at that pose too.
             let mut end = Vec::with_capacity(rows.count);
@@ -1586,6 +1589,7 @@ pub(crate) fn project_stiff(
 mod bushing;
 mod checkpoint;
 pub(crate) mod contact;
+mod direct;
 #[cfg(test)]
 mod distance_tests;
 mod gear;
@@ -1593,7 +1597,9 @@ pub(crate) mod implicit;
 mod link;
 pub(crate) mod lock;
 mod marker;
+mod mate;
 mod motion_imposed;
+mod motor;
 mod motor_rotation;
 mod prismatic;
 mod rev_sph;
@@ -1603,18 +1609,24 @@ mod slide;
 mod universal;
 mod universal_markers;
 mod violation;
+pub(crate) mod wrapper;
 pub use bushing::{BushingType, LinkBushing};
+pub use direct::{DirectLink, DirectPoints, DirectType};
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use lock::{
-    LinkLock, LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState,
-    LockType, RotRepresentation,
+    BrakeMode, LinkLock, LinkLockBrake, LinkLockClearance, LinkLockGear, LinkLockPulley,
+    LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState, LockType,
+    RotRepresentation,
 };
 pub use marker::{LineSegment, LinkParameters, MarkerLink, MarkerRule};
+pub use mate::{MateLink, MotionLaws};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
+pub use motor::{MotorKind, MotorLink};
 pub use motor_rotation::{motor_angle_wrapped, motor_num_turns, RotationSpeedLink};
 pub use violation::JointViolation;
+pub use wrapper::{KinematicLink, WrapperJoint};
 pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:

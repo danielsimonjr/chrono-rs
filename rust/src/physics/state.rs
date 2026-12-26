@@ -31,7 +31,7 @@ fn push(out: &mut Vec<f64>, v: Vec3) {
     out.extend([v.x, v.y, v.z]);
 }
 
-fn parent_acceleration(q: Quat, qddot: Quat) -> Vec3 {
+pub(super) fn parent_acceleration(q: Quat, qddot: Quat) -> Vec3 {
     (qddot * q.conjugate()).vector() * 2.
 }
 

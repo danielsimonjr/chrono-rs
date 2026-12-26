@@ -267,6 +267,14 @@ assets-point-point.csv	assets-point-point		cpp.csv
 assets-shape-geometry.txt	assets-shape-geometry		cpp.txt
 assets-visual-settings.txt	assets-visual-settings		cpp.txt
 assets-visual-model.txt	assets-visual-model		cpp.txt
+assets-visual-system.txt	assets-visual-system		cpp.txt
+assets-archive.txt	assets-archive		cases.txt
+assets-archive-fea.csv	assets-archive		fea.csv
+exchange-assets.json	exchange-assets		assets.json
+exchange-assets-all.txt	exchange-assets		assets-all.txt
+exchange-assets-selected.txt	exchange-assets		assets-selected.txt
+exchange-assets-output.txt	exchange-assets		output.txt
+chrono-io-readers.txt	chrono-io-readers		cases.txt
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv
 core-sequence-splice.csv	core-sequence-splice		cpp.csv
@@ -332,6 +340,7 @@ euler-support.csv	euler-frame		euler-support.csv
 euler-winding.csv	euler-frame		euler-winding.csv
 exchange-path-samples.csv	exchange-text		path-samples.csv
 exchange-writer-csv-delimiter.txt	exchange-text		writer-csv-delimiter.txt
+io-checkpoint-ascii.txt	io-checkpoint-ascii		cases.txt
 io-checkpoint-block.txt	io-checkpoint-block		cpp.txt
 exchange-povray-program.csv	exchange-povray		povray-program.csv
 exchange-povray-names-files.txt	exchange-povray-names		povray-names-files.txt
@@ -610,6 +619,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+joint-lock-multipliers.csv	joint-lock-multipliers		cpp.csv
 rev-sph-jacobian.csv	rev-sph-jacobian		rows.csv
 joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
@@ -627,6 +637,15 @@ link-bushing.csv	link-bushing		cpp.csv
 link-force-prismatic.csv	link-force-prismatic		cpp.csv
 link-force.csv	link-force		cpp.csv
 link-lock.csv	link-lock		cpp.csv
+link-lock-law.csv	link-lock-law		cpp.csv
+link-direct.csv	link-direct		cpp.csv
+link-mate.csv	link-mate		cpp.csv
+link-joint.csv	link-joint		cpp.csv
+link-motor.csv	link-motor		cpp.csv
+shaft-couplings.csv	shaft-couplings		cpp.csv
+hydraulic-cylinder.csv	hydraulic-cylinder		cpp.csv
+link-rsda.csv	link-rsda		cpp.csv
+link-tsda.csv	link-tsda		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv
 lumped-psor.csv	lumped		lumped-psor.csv
 lumped-scalar.csv	lumped		lumped-scalar.csv
@@ -729,6 +748,10 @@ models-tires.csv	models-tires		tires.csv
 models-feda-tire-pressure.csv	models-feda-tire		pressure.csv
 models-feda-tire.csv	models-feda-tire		sweep.csv
 models-wrapper.csv	models-wrapper		run.csv
+models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv
+models-truck-wrappers-defaults.csv	models-truck-wrappers		defaults.csv
+models-truck-wrappers-run.csv	models-truck-wrappers		run.csv
+models-truck-wrappers-states.csv	models-truck-wrappers		states.csv
 models-wishbones-bodies.csv	models-wishbones		wishbones-bodies.csv
 models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv
@@ -1215,6 +1238,14 @@ models-cars2-driveline.csv	models-cars2		cars2-driveline.csv
 models-cars2-vehicle.csv	models-cars2		cars2-vehicle.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
+models-tire-output.csv	models-tire-output		visual.csv
+models-tire-plots.txt	models-tire-output		plots.txt
+models-truck-hardpoints.csv	models-truck-logs		hardpoints.csv
+models-truck-links.csv	models-truck-logs		links.csv
+models-truck-placement.csv	models-truck-logs		placement.csv
+models-truck-queries.csv	models-truck-logs		queries.csv
+models-truck-springs.txt	models-truck-logs		springs.txt
+models-truck-violations.csv	models-truck-logs		violations.csv
 models-trucks-configs.csv	models-trucks		configs.csv
 models-trucks-defaults.csv	models-trucks		defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv

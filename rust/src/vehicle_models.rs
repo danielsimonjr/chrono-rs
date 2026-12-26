@@ -78,17 +78,19 @@
 //! the documented value and [compiled_json] gives the compiled one.
 //!
 //! The descriptions leave out what the C++ classes also hold: the chassis
-//! contact shapes and their material, the `use_mesh` option of the rigid tires,
-//! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
-//! and the visualization meshes. The roll stabilizer that
+//! contact shapes and their material, the collision cylinder that `HMMWV_Wheel`
+//! adds to the spindle for the rim, and the visualization meshes and the
+//! `use_mesh` option of the tires, except for the tires of the Duro, Kraz, MTV,
+//! Unimog, UAZBUS and mrole ([tire_output]). The roll stabilizer that
 //! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
-//! rods, 90 kg) has no key. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs
-//! are not in the table: no reader takes a rear chassis on a torsion connector
-//! with a steering subsystem and plain axles, or leaf spring axles on a rear
-//! chassis. `HMMWV_PitmanArmShafts` has no JSON template:
-//! its description is the `PitmanArm` of its arm and link, with the arm limit
-//! (the steering wheel limit over the column gear ratio); the column is
-//! [crate::hmmwv::pitman_arm_shafts], which reads its arm and column from this table.
+//! rods, 90 kg) has no key. `UAZBUS_SAEVehicle`, `LMTV_Vehicle`, `MTV_Vehicle`
+//! with shaft brakes and `mrole_VehicleFull` come from `models-truck-logs.sh`.
+//! `MTV_Vehicle` with leaf springs is not in the table: its rear springs stand
+//! on the beams of the balancer, which [crate::axle::LeafSpec] does not take.
+//! `HMMWV_PitmanArmShafts` has no JSON template: its description is the
+//! `PitmanArm` of its arm and link, with the arm limit (the steering wheel limit
+//! over the column gear ratio); the column is [crate::hmmwv::pitman_arm_shafts],
+//! which reads its arm and column from this table.
 //! The column of each `PitmanArmShafts` class (HMMWV, mrole) is also in the
 //! table under the port keys `Steering Column|Gear Ratio`, `Inertia` and
 //! `Compliance`; [pitman_column] reads it.
@@ -102,6 +104,7 @@
 
 pub mod tracked;
 pub mod tracked_model;
+pub mod truck_vehicle;
 pub mod trucks;
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
@@ -112,7 +115,7 @@ pub mod trucks;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 30] = [
+const TABLES: [&str; 32] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -139,6 +142,8 @@ const TABLES: [&str; 30] = [
     include_str!("vehicle_models/jeep.tsv"),
     include_str!("vehicle_models/gclass.tsv"),
     include_str!("vehicle_models/citybus.tsv"),
+    include_str!("vehicle_models/trucks-visual.tsv"),
+    include_str!("vehicle_models/trucks-vehicles.tsv"),
     include_str!("vehicle_models/generic-suspension.tsv"),
     include_str!("vehicle_models/tire-visual.tsv"),
     include_str!("vehicle_models/feda-suspension.tsv"),
@@ -189,6 +194,7 @@ pub mod cars;
 pub mod feda;
 pub mod generic;
 pub mod plots;
+pub mod tire_output;
 pub mod wrapper;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -550,7 +556,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 398);
+        assert_eq!(names.len(), 404);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

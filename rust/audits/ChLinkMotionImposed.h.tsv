@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
 ChLinkMotionImposed()	49	rust/src/joints/motion_imposed.rs Joint::motion_imposed	world.addMotionImposed	rust/tests/joint_motion_imposed.rs — Three scenes, 153 rows, native and Wasm.
-ChLinkMotionImposed(const ChLinkMotionImposed& other)	50	missing	missing	missing — No individual copy API.
-~ChLinkMotionImposed()	51	missing	missing	missing — Rust and Wasm own assembly lifetimes.
-Clone() const	54	missing	missing	missing — No virtual clone API.
+ChLinkMotionImposed(const ChLinkMotionImposed& other)	50	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.
+~ChLinkMotionImposed()	51	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	54	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.
 SetPositionFunction(std::shared_ptr<ChFunctionPosition> mf)	61	rust/src/joints/motion_imposed.rs Joint::motion_imposed	world.addMotionImposed	rust/tests/joint_motion_imposed.rs — Three scalar laws (constant, ramp, sine) as ChFunctionPositionXYZFunctions; other position functions are open.
-GetPositionFunction() const	64	missing	missing	missing — No law getter.
+GetPositionFunction() const	64	rust/src/joints/mate.rs MateLink::laws	createLinkMate getPositionFunction	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — As set; three laws.
 SetRotationFunction(std::shared_ptr<ChFunctionRotation> mf)	71	rust/src/joints/motion_imposed.rs Joint::motion_imposed	world.addMotionImposed	rust/tests/joint_motion_imposed.rs — Three angle laws in the four Cardan and Euler sequences, as ChFunctionRotationABCFunctions; other rotation functions are open.
-GetRotationFunction() const	74	missing	missing	missing — No law getter.
-GetFrameM2()	78	missing	missing	missing — The moving frame is internal to the rows.
-GetFrame2Rel() const	81	missing	missing	missing — The moving frame is internal to the rows.
-LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	85	missing	missing	missing — The stiffness block is only for implicit integrators with KRM blocks in the descriptor.
-ArchiveOut(ChArchiveOut& archive_out)	88	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_motion_imposed.rs (not named) — Restart at step 150 of each scene.
+GetRotationFunction() const	74	rust/src/joints/mate.rs MateLink::laws	createLinkMate getRotationFunction	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — As set; three laws and the sequence.
+GetFrameM2()	78	rust/src/joints/mate.rs MateLink::frame_m2	createLinkMate getFrameM2	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — Four laws at eight times.
+GetFrame2Rel() const	81	rust/src/joints/mate.rs MateLink::frames_rel	createLinkMate getFrame2Rel	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — The moving frame in the axes of body 2 at eight poses.
+LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	85	rust/src/joints/mate.rs MateLink::load_krm	createLinkMate loadKRM	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — The matrix at seven poses; also against central differences of the loads.
+ArchiveOut(ChArchiveOut& archive_out)	88	rust/src/joints/mate.rs MateLink::write_archive	createLinkMate checkpoint	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — A restored joint goes on with the same bits.
 ArchiveIn(ChArchiveIn& archive_in)	91	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_motion_imposed.rs — Restore through the system checkpoint.
-Update(double time, UpdateFlags update_flags)	99	rust/src/joints/motion_imposed.rs append	world.step	rust/tests/joint_motion_imposed.rs (not named) — Position rows from frame 1 in the moving frame, rotation rows from the quaternion vector part, exact C++ Jacobians.
-IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel)	100	rust/src/joints/motion_imposed.rs append	world.step	rust/tests/joint_motion_imposed.rs (not named) — Rate terms: minus the law velocity in the moving frame axes, and half minus the angular velocity.
+Update(double time, UpdateFlags update_flags)	99	rust/src/joints/mate.rs MateLink::update	createLinkMate update	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — Violations and Jacobians of eight poses.
+IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel)	100	rust/src/joints/mate.rs MateLink::int_load_constraint_ct	createLinkMate loads	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — c = 2 at seven times in four sequences.

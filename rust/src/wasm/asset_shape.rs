@@ -6,8 +6,8 @@ use super::geometry::{DATA, INPUT};
 use crate::{
     assets::point_point::{PointPointKind, PointPointShape, RotSpringShape},
     assets::shape::{
-        Camera, LineShape, ModelFileShape, PathShape, ShapeLine, ShapeProperties,
-        TriangleMeshShape, MAX_MODIFIED_VERTICES,
+        Camera, LineShape, ModelFileShape, PathShape, ShapeProperties, TriangleMeshShape,
+        MAX_MODIFIED_VERTICES,
     },
     geometry::Aabb,
     line_bezier::LineBezier,
@@ -247,7 +247,7 @@ pub extern "C" fn asset_shape_line_bezier() -> u32 {
     let Some(line) = input_text().and_then(|t| LineBezier::parse(&t)) else {
         return 0;
     };
-    SHAPES.with_borrow_mut(|s| s.line.set_line_geometry(ShapeLine::Bezier(Arc::new(line))));
+    SHAPES.with_borrow_mut(|s| s.line.set_line_geometry(line.into()));
     1
 }
 
@@ -268,7 +268,7 @@ pub extern "C" fn asset_shape_line_segment(
     }
     SHAPES.with_borrow_mut(|s| {
         s.line
-            .set_line_geometry(ShapeLine::Other(Arc::new(Piece::Segment { start, end })))
+            .set_line_geometry(Piece::Segment { start, end }.into())
     });
     1
 }

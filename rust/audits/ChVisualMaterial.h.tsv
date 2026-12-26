@@ -68,6 +68,6 @@ GetHapkeRoughness	131	rust/src/rays/material.rs Material.hapke_parameters	create
 GetBSDF	134	rust/src/rays/material.rs Material.bsdf	createVisualMaterial material.bsdf	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — The ChVisualBSDFType label, read after SetBSDF(HAPKE) and SetBSDF(VDBVOL); the renderer follows Material.reflectance.
 GetClassID	136	rust/src/camera.rs Label.class_id	createVisualMaterial material.classId	rust/tests/optix_sensors.rs + rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Read back in segmentation pixels and after each step of the material replay.
 GetInstanceID	137	rust/src/camera.rs Label.instance_id	createVisualMaterial material.instanceId	rust/tests/optix_sensors.rs + rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Read back in segmentation pixels and after each step of the material replay.
-ArchiveOut	140	missing	missing	missing — Visual asset serialization.
-ArchiveIn	143	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	140	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The members that C++ writes; it leaves out five others.
+ArchiveIn	143	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Values out of the range of the setters are refused.
 Default()	157	rust/src/rays/material.rs Material::default	createSystem.raySensors materials	rust/tests/optix_sensors.rs — A fresh value on each call, so no shared object to mutate.

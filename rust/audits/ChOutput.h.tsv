@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 Format	41	rust/src/chrono_io/output.rs OutputFormat	createOutput format	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — ASCII and HDF5; NONE writes nothing.
 Mode	52	rust/src/chrono_io/output.rs OutputMode	createOutput mode	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — FRAMES and SERIES.
-Settings()	59	rust/src/mbs_yaml/utils.rs OutputSettings	missing	missing — The YAML output settings live with the model parser.
-PrintInfo() const	66	missing	missing	missing — Console printing only.
+Settings()	59	rust/src/mbs_yaml/utils.rs OutputSettings::default	outputSettings	rust/tests/exchange_assets.rs + rust/tests/exchange_assets.mjs — The three fields of the compiled Settings().
+PrintInfo() const	66	rust/src/chrono_io/output.rs print_info	outputSettings	rust/tests/exchange_assets.rs + rust/tests/exchange_assets.mjs — The text of print_info equals the compiled console text byte for byte for three settings.
 Channel	76	rust/src/chrono_io/output.rs Channel	write channels	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — Two channels with units.
 Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels)	89	rust/src/chrono_io/output_ascii.rs OutputAscii::write + rust/src/chrono_io/output_hdf5.rs OutputHdf5::write	write	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — Components hold the getter values. A channel or component count that changes in SERIES is refused (C++ aborts or indexes past its buffers). WriteMarkers is never called by the C++ Write and has no counterpart. Items, violations, SERIES numbers and file size have limits (rust/tests/output_limits.rs + .mjs).
-GetFormatAsString(Format type)	91	rust/src/chrono_io/output.rs OutputFormat::as_str	missing	rust/tests/output_hdf5.rs (not named) + rust/tests/output_hdf5.mjs — Used for file names.
-GetModeAsString(Mode mode)	93	rust/src/chrono_io/output.rs OutputMode::as_str	missing	rust/tests/output_hdf5.rs (not named) + rust/tests/output_hdf5.mjs — Used for file names and the HDF5 groups.
+GetFormatAsString(Format type)	91	rust/src/chrono_io/output.rs OutputFormat::as_str	outputFormatAsString	rust/tests/exchange_assets.rs + rust/tests/exchange_assets.mjs — The three names.
+GetModeAsString(Mode mode)	93	rust/src/chrono_io/output.rs OutputMode::as_str	outputModeAsString	rust/tests/exchange_assets.rs + rust/tests/exchange_assets.mjs — The two names.
 MeshNodeState	100	rust/src/chrono_io/output.rs NodeState	meshNodes nodes	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — Unsupported nodes are left out by the caller.
-GetMeshNodeState(const std::shared_ptr<fea::ChNodeFEAbase>& node)	112	missing	missing	missing — Reads live FEA nodes; the caller fills NodeState.
+GetMeshNodeState(const std::shared_ptr<fea::ChNodeFEAbase>& node)	112	rust/src/chrono_io/output.rs NodeState::from_node and NodeState::from_frame_node	outputNodeState	rust/tests/exchange_assets.rs + rust/tests/exchange_assets.mjs — Seven node classes; None for xyzP and curv. Exact, and 1e-15 for the angular velocity.
 GetMeshOutputName(const fea::ChMesh& mesh)	115	rust/src/chrono_io/output.rs mesh_output_name	meshNodes mesh	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — The mesh_<id> fallback is unreachable in C++ because ChObj names an unnamed object _obj_<id>.

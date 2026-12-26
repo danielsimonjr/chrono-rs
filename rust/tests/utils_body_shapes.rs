@@ -8,7 +8,7 @@ use chrono_rs::{
     },
     collision::{shape::ShapeGeometry, HacdParameters},
     color::Color,
-    geometry::{Cone, Cuboid, Cylinder, Sphere},
+    geometry::{AnyGeometry, Cone, Cuboid, Cylinder, Sphere},
     line_path::Piece,
     line_poly::LinePoly,
     math::{Frame, Quat, Vec3},
@@ -143,10 +143,11 @@ impl Values<'_> {
 }
 
 fn line(points: Vec<Vec3>) -> ShapeLine {
-    match points[..] {
-        [start, end] => ShapeLine::Other(Arc::new(Piece::Segment { start, end })),
-        _ => ShapeLine::Other(Arc::new(LinePoly::new(points, false).unwrap())),
-    }
+    let line = match points[..] {
+        [start, end] => AnyGeometry::Piece(Piece::Segment { start, end }, false),
+        _ => AnyGeometry::Poly(LinePoly::new(points, false).unwrap()),
+    };
+    ShapeLine::new(line).unwrap()
 }
 
 fn material_data(r: &mut Values) -> ContactMaterialData {
