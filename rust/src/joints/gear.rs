@@ -68,6 +68,8 @@ pub struct GearState {
     pub(super) axis_b: Vec3,
     /// `react_force.x` of the last step, in N: the update at the end of a step still sees the one before.
     pub(super) reaction: f64,
+    /// The markers hold the phase correction of [crate::physics::CompiledQuirks::gear_phase].
+    pub(super) compiled: bool,
 }
 
 impl GearState {
@@ -92,10 +94,17 @@ impl GearState {
 
     /// [Self::place] at the poses `bodies`: the new marker positions in the axes of A and B; updates the axis of
     /// marker 2 too.
-    fn update(&mut self, a: usize, b: usize, bodies: &[Body]) -> Option<(Vec3, Vec3)> {
+    fn update(
+        &mut self,
+        a: usize,
+        b: usize,
+        bodies: &[Body],
+        compiled: bool,
+    ) -> Option<(Vec3, Vec3)> {
         let (first, second) = pair(a, b, bodies)?;
         let mut next = *self;
-        let [m1, m2] = next.place(first.frame(), second.frame(), false)?;
+        let [m1, m2] = next.place(first.frame(), second.frame(), compiled)?;
+        next.compiled = compiled;
         next.axis_b = m2.rotation.rotate(Vec3::X).normalized();
         *self = next;
         Some((m1.position, m2.position))
@@ -291,11 +300,12 @@ impl Joint {
             radii: [0.; 2],
             axis_b: Vec3::X,
             reaction: 0.,
+            compiled: false,
         };
         if !state.valid() {
             return None;
         }
-        let (p1, p2) = state.update(a, b, bodies)?;
+        let (p1, p2) = state.update(a, b, bodies, false)?;
         let link = MarkerLink {
             a,
             b,
@@ -333,15 +343,40 @@ impl Joint {
 
     /// The update at the end of an accepted step: re-place the markers at the poses `bodies`, with the reaction of the
     /// step before, then keep the multiplier of this step (N, the C++ `react_force.x` is its opposite).
-    pub(crate) fn advance_gear(&mut self, bodies: &[Body], multiplier: Option<f64>) -> Option<()> {
+    pub(crate) fn advance_gear(
+        &mut self,
+        bodies: &[Body],
+        multiplier: Option<f64>,
+        compiled: bool,
+    ) -> Option<()> {
+        let reaction = -multiplier.unwrap_or(0.);
+        self.update_gear(bodies, compiled, |state| state.reaction = reaction)
+    }
+
+    /// Place the markers of a gear again if they hold the other phase correction.
+    pub(crate) fn place_gear(&mut self, bodies: &[Body], compiled: bool) -> Option<()> {
+        match self {
+            Self::Marker(link) if matches!(link.rule, MarkerRule::Gear(s) if s.compiled != compiled) => {
+                self.update_gear(bodies, compiled, |_| {})
+            }
+            _ => Some(()),
+        }
+    }
+
+    fn update_gear(
+        &mut self,
+        bodies: &[Body],
+        compiled: bool,
+        finish: impl FnOnce(&mut GearState),
+    ) -> Option<()> {
         let Self::Marker(link) = self else {
             return Some(());
         };
         let MarkerRule::Gear(mut state) = link.rule else {
             return Some(());
         };
-        let (p1, p2) = state.update(link.a, link.b, bodies)?;
-        state.reaction = -multiplier.unwrap_or(0.);
+        let (p1, p2) = state.update(link.a, link.b, bodies, compiled)?;
+        finish(&mut state);
         link.p1 = p1;
         link.p2 = p2;
         link.rule = MarkerRule::Gear(state);

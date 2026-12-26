@@ -3,12 +3,159 @@
 //! Kind 0: rigid-body modes. Kind 1: scaled problem, shifted solve and multipliers.
 //! Kind 2: undamped modes by Krylov-Schur. Kind 3: damped modes by Krylov-Schur. Kind 4: undamped modes by the Lanczos method.
 //! Kind 5: generic problem A x = λ B x with A in the place of K and B in that of M.
+use super::any_geometry::output;
 use super::geometry::DATA;
+use super::WORLD;
 use crate::modal_eigen::{
-    KrylovSchurSolver, LanczosSolver, ModalProblem, ModeRequest, RigidBodyModes, SparseMatrix, C64,
+    KrylovSchurSolver, LanczosSolver, ModalAnalysis, ModalError, ModalInput, ModalMatrices,
+    ModalProblem, ModeRequest, RigidBodyModes, SparseMatrix, SystemModes, C64,
 };
 
+use crate::timer::TimedStep;
+use std::cell::RefCell;
+
 const MAX_SIZE: usize = 5000;
+
+type Analysis = TimedStep<(ModalAnalysis, ModalInput), Result<SystemModes, ModalError>>;
+
+thread_local! {
+    static PENDING: RefCell<Option<Analysis>> = const { RefCell::new(None) };
+}
+
+// The world of a timed analysis goes back to its place.
+fn give_back(input: ModalInput) {
+    if let ModalInput::System(system) = input {
+        WORLD.set(*system);
+    }
+}
+
+/// Begin the Solve of a ChModalAnalysisUndamped or ChModalAnalysisDamped with the clock of the caller: go on with
+/// [modal_analysis_resume] until it returns another value than 0. DATA holds the triplets as [modal_eigen] with `n` rows
+/// and `m` constraints, or none with `n` = 0 for the matrices of the world, which no other call may use until the end. Then
+/// 0 or 1 each for damped, the scaling of the constraints, the position clipping and the verbose text, the tolerance, the
+/// maximum number of iterations and the spans as pairs of mode count and frequency (Hz), in the limits of the kinds 2 and
+/// 3 of [modal_eigen]. False, with nothing changed, for invalid input and while an analysis is under way.
+#[no_mangle]
+pub extern "C" fn modal_analysis_begin(
+    n: usize,
+    m: usize,
+    nm: usize,
+    nk: usize,
+    nr: usize,
+    nc: usize,
+) -> bool {
+    if PENDING.with_borrow(Option::is_some) {
+        return false;
+    }
+    let step = DATA.with_borrow(|data| {
+        let given;
+        let (matrices, rest) = if n == 0 {
+            ([m, nm, nk, nr, nc] == [0; 5]).then_some((None, &data[..]))?
+        } else {
+            given = system(data, n, m, [nm, nk, nr, nc])?;
+            let matrices = ModalMatrices {
+                k: given.stiffness,
+                r: given.damping,
+                m: given.mass,
+                cq: given.jacobian,
+            };
+            (Some(matrices), given.rest)
+        };
+        let (head, spans) = rest.split_first_chunk::<6>()?;
+        let flag = |v: f64| (v == 0. || v == 1.).then_some(v == 1.);
+        let [damped, scale, clip, verbose] = [head[0], head[1], head[2], head[3]].map(flag);
+        let (damped, [tolerance, max_iterations]) = (damped?, [head[4], head[5]]);
+        let (pairs, []) = spans.as_chunks::<2>() else {
+            return None;
+        };
+        let (n, m) = match &matrices {
+            Some(matrices) => (n, matrices.cq.rows()),
+            // A body has six coordinates, and the joints are fewer rows than an analysis takes.
+            None => (6 * WORLD.with_borrow(|w| w.bodies().len()), 0),
+        };
+        if !(iterations_ok(max_iterations) && tolerance.is_finite() && tolerance > 0.)
+            || if damped { 2 * n + m } else { n + m } > MAX_KRYLOV_SIZE
+        {
+            return None;
+        }
+        let spans = pairs
+            .iter()
+            .map(|&[c, frequency]| {
+                Some(ModeRequest {
+                    count: flag_count(c)?,
+                    frequency,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let mut analysis = ModalAnalysis::with_spans(spans, scale?)?;
+        if analysis.num_requested_modes() > MAX_GENERIC_MODES {
+            return None;
+        }
+        analysis.set_clip_position_coords(clip?);
+        analysis.set_verbose(verbose?);
+        let solver = KrylovSchurSolver {
+            tolerance,
+            max_iterations: max_iterations as usize,
+        };
+        let input = match matrices {
+            Some(matrices) => ModalInput::Matrices(matrices),
+            None => ModalInput::System(Box::new(WORLD.take())),
+        };
+        Some(analysis.timed_solve(input, solver, damped))
+    });
+    let begun = step.is_some();
+    PENDING.set(step);
+    begun
+}
+
+/// Go on with the analysis at `now`, ns: 0 when it reads its clock again, -1 for a failed solve or none begun, else the
+/// length of DATA with the number of modes, the length of a vector, GetTimeMatrixAssembly, GetTimeEigenSolver and
+/// GetTimeSolutionPostProcessing (s), the length of the verbose text, which is in the text output, the eigenvalues as (re,
+/// im), the natural frequencies (Hz) and the vectors as (re, im).
+#[no_mangle]
+pub extern "C" fn modal_analysis_resume(now: u64) -> i32 {
+    let Some(mut step) = PENDING.take() else {
+        return -1;
+    };
+    let Some(((analysis, input), end)) = step.resume(now) else {
+        PENDING.set(Some(step));
+        return 0;
+    };
+    give_back(input);
+    let Some(Ok(solution)) = end else {
+        return -1;
+    };
+    let modes = &solution.modes;
+    let mut out = vec![
+        modes.eigenvalues.len() as f64,
+        modes.eigenvectors.first().map_or(0, Vec::len) as f64,
+        analysis.time_matrix_assembly(),
+        analysis.time_eigen_solver(),
+        analysis.time_solution_post_processing(),
+        output(Some(analysis.report().to_owned())) as f64,
+    ];
+    out.extend(modes.eigenvalues.iter().flat_map(|z| [z.re, z.im]));
+    out.extend(&solution.frequencies);
+    out.extend(
+        modes
+            .eigenvectors
+            .iter()
+            .flatten()
+            .flat_map(|z| [z.re, z.im]),
+    );
+    DATA.with_borrow_mut(|data| publish(data, out) as i32)
+}
+
+/// End an analysis before its end and give the world back. False without one.
+#[no_mangle]
+pub extern "C" fn modal_analysis_cancel() -> bool {
+    let end = PENDING.take().and_then(TimedStep::cancel);
+    let cancelled = end.is_some();
+    if let Some((_, input)) = end {
+        give_back(input);
+    }
+    cancelled
+}
 
 fn triplets(input: &mut &[f64], count: usize, rows: usize, cols: usize) -> Option<SparseMatrix> {
     let part = input.split_off(..count.checked_mul(3)?)?;

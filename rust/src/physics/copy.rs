@@ -49,6 +49,7 @@ impl System {
         copy.smc_force = None;
         copy.register_add_contact_callback(None);
         copy.reset_collision_timers();
+        copy.clear_timing();
         copy.callbacks = Default::default();
         copy.visualization = None;
         copy.items.forget_end_of_step();

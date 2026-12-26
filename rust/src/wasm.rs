@@ -283,11 +283,12 @@ pub extern "C" fn system_num_threads() -> usize {
 /// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`,
 /// 16 `CompiledQuirks::revolute_spherical_jacobian`, 32 `CompiledQuirks::cached_loads`,
 /// 64 `CompiledQuirks::marker_updates`, 128 `CompiledQuirks::rotation_rate_along`,
-/// 256 `CompiledQuirks::inert_contact_stiffness`, 512 `CompiledQuirks::gathered_multipliers`.
+/// 256 `CompiledQuirks::inert_contact_stiffness`, 512 `CompiledQuirks::gathered_multipliers`,
+/// 1024 `CompiledQuirks::gear_phase`, 2048 `CompiledQuirks::redundant_constraints`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 1023 {
+    if bits > 4095 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
@@ -301,6 +302,8 @@ pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
         rotation_rate_along: bits & 128 != 0,
         inert_contact_stiffness: bits & 256 != 0,
         gathered_multipliers: bits & 512 != 0,
+        gear_phase: bits & 1024 != 0,
+        redundant_constraints: bits & 2048 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
@@ -566,6 +569,7 @@ mod load_objects;
 mod loaders;
 mod loads;
 mod matrix;
+mod matrix_write;
 mod mbd_matrix;
 mod mbs_yaml;
 mod mesh;
@@ -644,6 +648,7 @@ mod spring;
 mod squad;
 mod state;
 mod step;
+mod step_timers;
 mod synchrono;
 mod tdpf;
 mod tensor;

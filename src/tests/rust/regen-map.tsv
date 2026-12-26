@@ -787,6 +787,11 @@ motor-rotation-spindle.csv	motor-rotation-spindle		cpp.csv
 motor-rotation-spindle-switch.csv	motor-rotation-spindle-switch		cpp.csv
 joints-recovery-clamp.csv	joints-recovery-clamp		cpp.csv
 modal-analysis-hz.csv	modal-analysis-hz		cpp.csv
+modal-analysis-verbose.txt	modal-analysis-verbose		
+system-timers.csv	system-timers		
+system-solver-matrices.txt	system-solver-matrices		
+system-redundant-constraints.txt	system-redundant-constraints		
+system-composition-strategy.csv	system-composition-strategy		
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
 multicore-assembly.csv	multicore-assembly		cpp.csv

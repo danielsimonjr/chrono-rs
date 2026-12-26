@@ -306,6 +306,18 @@ pub extern "C" fn multicore_nsc_contact_products() -> i32 {
         .unwrap_or(-1)
 }
 
+/// The laws of the eight codes in DATA.
+pub(super) fn composition_laws() -> Option<CompositionLaws> {
+    DATA.with_borrow(|d| {
+        let codes: [f64; 8] = d[..].try_into().ok()?;
+        let laws: Vec<CombineLaw> = codes
+            .into_iter()
+            .map(CombineLaw::from_code)
+            .collect::<Option<_>>()?;
+        Some(CompositionLaws(laws.try_into().ok()?))
+    })
+}
+
 /// `SetMaterialCompositionStrategy` with one law per coefficient group
 /// ([`CompositionLaws`]): DATA holds eight codes, 0 min, 1 max, 2 sum, 3
 /// mean, for friction, cohesion, restitution, damping, compliance, adhesion
@@ -313,15 +325,7 @@ pub extern "C" fn multicore_nsc_contact_products() -> i32 {
 /// unchanged, without a system or for another DATA length or code.
 #[no_mangle]
 pub extern "C" fn multicore_system_set_composition(smooth: bool) -> bool {
-    let laws = DATA.with_borrow(|d| {
-        let codes: [f64; 8] = d[..].try_into().ok()?;
-        let laws: Vec<CombineLaw> = codes
-            .into_iter()
-            .map(CombineLaw::from_code)
-            .collect::<Option<_>>()?;
-        Some(CompositionLaws(laws.try_into().ok()?))
-    });
-    let Some(laws) = laws else {
+    let Some(laws) = composition_laws() else {
         return false;
     };
     on_system!(smooth, sys => {

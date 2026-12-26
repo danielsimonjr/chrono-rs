@@ -4,8 +4,8 @@
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::{
-        ApgdSolveStats, Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Nsc,
-        SolveStats, StepFailure,
+        ApgdSolveStats, Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Laps, Nsc,
+        Phase, SolveStats, StepFailure,
     },
     solver::{Bb, Constraint, Psor},
 };
@@ -858,6 +858,25 @@ pub(crate) fn project_positions(
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift. The linearised implicit terms of stiff loads, when
 // given, are part of the system matrix of the step.
 pub(crate) fn project_stiff(
+    solver: (Solver, SolverSettings),
+    links: (&[Joint], &[f64], Option<&implicit::Stiffness>),
+    shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    contacts: Option<ContactStep<'_>>,
+    previous: &[Body],
+    bodies: &mut [Body],
+    dt: f64,
+) -> Result<Projection, StepFailure> {
+    let laps = &mut Laps::off();
+    crate::timer::run_now(async {
+        Some(project_phases(solver, links, shafts, contacts, previous, bodies, dt, laps).await)
+    })
+    // Without a clock no reading waits.
+    .unwrap_or(Err(StepFailure::NotFinite))
+}
+
+/// [project_stiff] with the timers of the step.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn project_phases(
     (solver, mut settings): (Solver, SolverSettings),
     (joints, previous_reactions, stiffness): (&[Joint], &[f64], Option<&implicit::Stiffness>),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
@@ -865,6 +884,7 @@ pub(crate) fn project_stiff(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
+    laps: &mut Laps,
 ) -> Result<Projection, StepFailure> {
     let mut result = Projection {
         drives: vec![0.; joints.len()],
@@ -1250,6 +1270,9 @@ pub(crate) fn project_stiff(
         }
     }
     if constraints.is_empty() && stiffness.is_none() {
+        for phase in [Phase::Jacobian, Phase::LsSetup, Phase::LsSolve] {
+            laps.lap(phase).await?;
+        }
         result.distances.extend(
             distances
                 .into_iter()
@@ -1257,6 +1280,7 @@ pub(crate) fn project_stiff(
         );
         return Ok(result);
     }
+    laps.lap(Phase::Jacobian).await?;
     // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. The solver of the world then
     // finds the impulses of the limits and contacts only.
     let mut joined = match (stiffness, block) {
@@ -1288,6 +1312,7 @@ pub(crate) fn project_stiff(
         // takes a load with mass alone.
         return Err(StepFailure::UnsupportedSolver);
     }
+    laps.lap(Phase::LsSetup).await?;
     let (mut velocity, stats) = if rows.is_empty() {
         (free, None)
     } else if solver == Solver::Apgd {
@@ -1440,6 +1465,7 @@ pub(crate) fn project_stiff(
             impulses: impulses.map(|c| c.lambda).collect(),
         });
     }
+    laps.lap(Phase::LsSolve).await?;
     if let Some(extra) = shafts {
         extra.finish(
             &velocity[6 * bodies.len()..shaft_end.0],

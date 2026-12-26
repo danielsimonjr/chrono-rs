@@ -576,6 +576,46 @@ pub extern "C" fn motion_imposed_joint(
     })
 }
 
+/// ChLinkMateGeneric: frames as for [motion_imposed_joint]; bit k of `mask` holds movement k of x, y, z, rx, ry, rz.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn mate_joint(
+    a: usize,
+    b: usize,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    aw: f64,
+    aqx: f64,
+    aqy: f64,
+    aqz: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    bw: f64,
+    bqx: f64,
+    bqy: f64,
+    bqz: f64,
+    mask: u32,
+) -> bool {
+    if mask > 63 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let joint = Joint::mate(
+            a,
+            b,
+            frame([ax, ay, az], [aw, aqx, aqy, aqz]),
+            frame([bx, by, bz], [bw, bqx, bqy, bqz]),
+            std::array::from_fn(|k| mask >> k & 1 == 1),
+            world.bodies(),
+        );
+        let made = joint.is_some();
+        world.joints.extend(joint);
+        made
+    })
+}
+
 /// ChLinkMotorRotation::GetMotorNumTurns of the motor angle `angle` (rad), or NaN when undefined.
 #[no_mangle]
 pub extern "C" fn motor_angle_turns(angle: f64) -> f64 {

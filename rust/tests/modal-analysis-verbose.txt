@@ -1,0 +1,59 @@
+case: 0 011 010
+Search for modes around the frequency 0.5: successful.
+ nmodes  = 2 of 2
+ shift   = (-9.8696,0)
+ niter   = 1
+ missed  = 0 (found by the check for repeated eigenvalues)
+Search for modes around the frequency 3: successful.
+ nmodes  = 2 of 2
+ shift   = (-355.306,0)
+ niter   = 1
+ missed  = 0 (found by the check for repeated eigenvalues)
+4 modes found. The system has 0 rigid-body modes; its first elastic frequency is about 0.302284.
+   Eig 0= (-3.60736,0)
+   Eig 1= (-42.8764,0)
+   Eig 2= (-273.451,0)
+   Eig 3= (-341.468,0)
+case: 1 011 010
+Search for modes around the frequency 0.5: successful.
+ nmodes  = 2 of 2
+ shift   = (7.63285e-07,0)
+ niter   = 1
+ missed  = 0 (found by the check for repeated eigenvalues)
+Search for modes around the frequency 3: successful.
+ nmodes  = 2 of 2
+ shift   = (-355.306,0)
+ niter   = 1
+ missed  = 0 (found by the check for repeated eigenvalues)
+4 modes found. The system has 1 rigid-body modes; its first elastic frequency is about 1.39048.
+   Eig 0= (0,0)
+   Eig 1= (-76.3285,0)
+   Eig 2= (-254.025,0)
+   Eig 3= (-257.818,0)
+case: 2 011 010
+Search for modes around the frequency 1: successful.
+ nmodes  = 3 of 3
+ shift   = (0,6.28319)
+ niter   = 1
+ missed  = 0 (found by the check for repeated eigenvalues)
+3 modes found. The system has 0 rigid-body modes; its first elastic frequency is about 0.302284.
+   Eig 0= (-0.00721473,1.89929)
+   Eig 1= (-0.0857527,6.54744)
+   Eig 2= (-0.225274,10.6107)
+case: 3 011 111
+Search for modes around the frequency 0.5: successful.
+ nmodes  = 2 of 2
+ shift   = (-9.8696,0)
+ niter   = 1
+ missed  = 0 (found by the check for repeated eigenvalues)
+Search for modes around the frequency 3: successful.
+ nmodes  = 2 of 2
+ shift   = (-355.306,0)
+ niter   = 1
+ missed  = 0 (found by the check for repeated eigenvalues)
+4 modes found. The system has 0 rigid-body modes; its first elastic frequency is about 0.302284.
+   Eig 0= (-3.60736,0)
+   Eig 1= (-42.8764,0)
+   Eig 2= (-273.451,0)
+   Eig 3= (-341.468,0)
+case: 4 011 000

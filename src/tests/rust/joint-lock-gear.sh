@@ -11,7 +11,8 @@
 # forth at every step; 5 internal bevel gears with an enforced phase whose error starts above pi (wrapped, then clamped
 # to -45 degrees); 6 spur gears whose rotation 1 starts just below +pi and crosses it; 7 spur gears with an enforced
 # phase whose error starts above 45 degrees (clamped); 8 bevel gears whose shafts meet at 18.3 degrees (cosine 0.949,
-# below the 0.96 that separates bevel from spur gears); 9 spur gears with shafts at 13.8 degrees (cosine 0.971).
+# below the 0.96 that separates bevel from spur gears); 9 spur gears with shafts at 13.8 degrees (cosine 0.971);
+# 10 spur gears with an enforced phase whose error starts below -pi: the update takes a turn off above pi only.
 # Headerless cpp.csv, one row per step: scene, step, time, a1, a2, r1, r2, marker 1 position[3], marker 2 position[3],
 # marker 2 rotation[wxyz], shaft 1 position in body 1[3], then for body 1 and body 2: rotation[wxyz] and world
 # angular velocity[3]; then the multiplier of the gear row.
@@ -113,7 +114,7 @@ void run(int scene, const Scene& s) {
 int main() {
     std::cout << std::setprecision(17);
     const ChQuaterniond id = QUNIT;
-    const Scene scenes[10] = {
+    const Scene scenes[11] = {
         {{0.6, 0, 0}, id, {0, 0, 0.05}, 0.5, 0.35, 0, false, false, false, 0, 1.0},
         {{0.3, 0.1, 0}, id, {0, 0, 0}, 0.25, 0.3, 0.2, true, true, true, 0, -0.5},
         {{0.4, 0, -0.4}, QuatFromAngleY(CH_PI_2), {0, 0, 0}, 0.8, 0.2, 0, false, false, false, 0, 0.3},
@@ -123,8 +124,9 @@ int main() {
         {{-0.6, 0.01, 0}, id, {0, 0, 0}, 1.0, 0.25, 0, false, false, false, 0, -3.0},
         {{0.6, 0, 0}, id, {0, 0, 0}, 1.0, 0.25, 0, false, true, false, -1.2, 0.0},
         {{0.5, 0, -0.1}, QuatFromAngleY(0.32), {0, 0, 0}, 0.8, 0.2, 0, false, false, false, 0, 0.3},
-        {{0.5, 0, 0}, QuatFromAngleY(0.24), {0, 0, 0}, 0.8, 0.2, 0, false, false, false, 0, 0.3}};
-    for (int i = 0; i < 10; i++)
+        {{0.5, 0, 0}, QuatFromAngleY(0.24), {0, 0, 0}, 0.8, 0.2, 0, false, false, false, 0, 0.3},
+        {{0.6, 0, 0}, id, {0, 0, 0}, 1.0, 0.25, 0, false, true, false, CH_2PI - 0.5, 0.0}};
+    for (int i = 0; i < 11; i++)
         run(i, scenes[i]);
 }
 CPP

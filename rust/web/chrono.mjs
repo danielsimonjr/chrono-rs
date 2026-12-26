@@ -1060,6 +1060,10 @@ function rigidStateApi(wasm, counts) {
         // "R", "Cq") in the active velocity order: { rows, cols, entries: [[row, col, value], ...] } with the
         // structural entries in row-major order.
         systemMatrix,
+        // Solve(assembly) of a ChModalAnalysisUndamped or, with { damped: true }, a ChModalAnalysisDamped of these
+        // matrices, with the options and the result of createModalEigen(source).solve. The times include that of the
+        // matrix assembly.
+        modalAnalysis: (spans, options) => modalAnalysis(wasm, {}, spans, options),
         writeSystemMatrices({ M = true, K = true, R = true, Cq = true, oneIndexed = true } = {}) {
             const flags = [M, K, R, Cq];
             check([...flags, oneIndexed].every(f => typeof f === "boolean"));
@@ -2482,6 +2486,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(wasm.system_custom_contacts());
     }
     let collisionClock = null, collisionSeconds = { broad: 0, narrow: 0 };
+    let stepClock = null;
     function collisionLines(flags, normalScale = 1) {
         check(Number.isInteger(flags) && flags >= 0 && flags <= 7 && Number.isFinite(normalScale));
         const size = wasm.collision_lines(flags, normalScale);
@@ -2565,6 +2570,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         writeVectors(wasm, wasm.mesh_values, values);
         check(wasm.contact_set_composites());
+    };
+    // One step of the world, of the contacts of DATA at `time` if given, with the clock of setClock.
+    const runStep = (dt, time = 0, count = -1) => {
+        if (!stepClock) return checkStep(wasm, count < 0 ? wasm.step(dt) : wasm.step_filtered(dt, time, count));
+        check(wasm.step_timed_begin(dt, time, count));
+        checkStep(wasm, runTimed(stepClock, wasm.step_timed_resume, wasm.step_timed_cancel) > 0);
     };
     // A failed step or callback leaves no composites behind.
     const composedStep = (filter, step) => {
@@ -2753,7 +2764,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             };
             composedStep(seen, () => {
                 writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
-                checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
+                runStep(dt, time, hits.length);
             });
             return;
         }
@@ -2772,7 +2783,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         });
         composedStep((contact, i) => i >= hits.length || mask[i] ? contact : null, () => {
             writeVectors(wasm, wasm.mesh_values, rows, mask);
-            checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
+            runStep(dt, time, hits.length);
         });
     }
     const reset = (g = [0, 0, 0]) => {
@@ -2802,9 +2813,77 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                         }, true);
                     } else {
                         check(Number.isFinite(dt));
-                        composedStep(null, () => checkStep(wasm, wasm.step(dt)));
+                        composedStep(null, () => runStep(dt));
                     }
                 });
+            },
+            // The clock of the timers of step() and stepFiltered(), a function that gives ms, such as () => performance.now();
+            // null, as at the start, for none, with which they are 0. It must not use this system. An error of the clock
+            // ends the step with the system as before it.
+            setClock(read) {
+                check(read === null || typeof read === "function");
+                stepClock = read;
+            },
+            // GetTimerStep, GetTimerAdvance, GetTimerLSsolve, GetTimerLSsetup, GetTimerJacobian, GetTimerCollision,
+            // GetTimerSetup and GetTimerUpdate of ChSystem for the last step, in s. A step of another timestepper than
+            // the default one, or with shafts, has only step and advance.
+            stepTimers() {
+                const names = ["step", "advance", "lsSolve", "lsSetup", "jacobian", "collision", "setup", "update"];
+                const values = geometryResult(wasm, wasm.system_step_timers());
+                return Object.fromEntries(names.map((name, i) => [name, values[i]]));
+            },
+            // GetRTF: the time that the last step took over its size. setRTF holds until the next step.
+            rtf: () => geometryResult(wasm, wasm.system_step_timers())[8],
+            setRTF(factor) { check(Number.isFinite(factor) && wasm.system_set_rtf(factor)); },
+            // ChSystem::ResetTimers, also for the timers of the collision system; each step does it first.
+            resetTimers() {
+                wasm.system_reset_timers();
+                collisionSeconds = { broad: 0, narrow: 0 };
+            },
+            // SetMaterialCompositionStrategy: how the contacts of the next steps combine two surfaces, as setComposition of the
+            // multicore system: "min", "max", "sum" or "mean" for each coefficient group, the C++ law for a group left out.
+            // null restores the C++ strategy. Not for setSpringDamper.
+            setMaterialCompositionStrategy(laws) {
+                if (laws !== null) writeVectors(wasm, wasm.mesh_values, compositionCodes(laws));
+                check(wasm.system_set_composition(laws !== null));
+            },
+            // GetMaterialCompositionStrategy: the result of each law for the coefficients a and b, in single precision.
+            combineCoefficients(a, b) {
+                check([a, b].every(Number.isFinite));
+                const values = geometryResult(wasm, wasm.system_combine(a, b));
+                return Object.fromEntries(CONTACT_MATERIAL_FIELDS.laws.map((k, i) => [k, values[i]]));
+            },
+            // RemoveRedundantConstraints: take the dependent rows from the mates and imposed motions. Gives { rows: [{ row,
+            // joint, local, removed }], rank, before, after, report }; `removed` is false for a row of another joint, which
+            // stays. removeLinks also removes the mates without a row.
+            removeRedundantConstraints({ removeLinks = false, tolerance = 1e-6 } = {}) {
+                check(typeof removeLinks === "boolean" && Number.isFinite(tolerance));
+                const n = wasm.system_remove_redundant(removeLinks, tolerance);
+                check(n >= 4);
+                const [length, rank, before, after, ...rows] = geometryResult(wasm, n);
+                const report = readText(wasm, length);
+                return { rank, before, after, report, rows: Array.from({ length: rows.length / 4 }, (_, i) => {
+                    const [row, joint, local, removed] = rows.slice(4 * i, 4 * i + 4);
+                    return { row, joint, local, removed: removed === 1 };
+                }) };
+            },
+            // EnableSolverMatrixWrite: keep the linear problem of each step() as the files that C++ writes for a system with
+            // an "iterative" or a "direct" solver; null for none. solverMatrixWrite is IsSolverMatrixWriteEnabled.
+            enableSolverMatrixWrite(files) {
+                const kind = [null, "iterative", "direct"].indexOf(files);
+                check(kind >= 0 && wasm.system_matrix_write(kind));
+            },
+            solverMatrixWrite: () => [null, "iterative", "direct"][wasm.system_matrix_write_enabled()],
+            // The files of the last step as { name: text }, with names such as "solve_1_0_Z.dat". Throws after a step with
+            // contacts, stiff loads, wheels, meshes or shafts, whose problem is not available.
+            solverMatrixFiles() {
+                const n = wasm.system_matrix_files();
+                check(n >= 0);
+                if (n === 0) return {};
+                const lengths = Array.from(geometryResult(wasm, n)), text = readText(wasm, lengths.reduce((a, b) => a + b));
+                let at = 0;
+                const parts = lengths.map(length => text.slice(at, at += length));
+                return Object.fromEntries(Array.from({ length: n / 2 }, (_, i) => [parts[2 * i], parts[2 * i + 1]]));
             },
             // ChSystem::CustomEndOfStep: `callback` gets the system after each accepted step(),
             // stepFiltered(), stepExplicit(), stepProjected() and stepImplicitHydraulics(); null removes it. A step inside
@@ -4776,14 +4855,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // after setCoordsys, setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion;
         // inertContactStiffness keeps the flag of setContactStiff without an effect; gatheredMultipliers makes
         // stateGatherReactions return zero for the limits of a lock joint, and the values before
-        // constraintsFetchReactions for a universal, revolute-spherical or revolute-translational joint.
+        // constraintsFetchReactions for a universal, revolute-spherical or revolute-translational joint; gearPhase corrects
+        // a phase error of a lock gear below -pi the long way round; redundantConstraints makes removeRedundantConstraints
+        // take the last QR pivots and remove the springs with the links.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
                 revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
-                inertContactStiffness = false, gatheredMultipliers = false, ...unknown } = options;
+                inertContactStiffness = false, gatheredMultipliers = false, gearPhase = false, redundantConstraints = false,
+                ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness, gatheredMultipliers];
+                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness, gatheredMultipliers,
+                gearPhase, redundantConstraints];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -6537,6 +6620,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             [...position, ...angles].forEach((law, slot) => check(wasm.motion_imposed_law(slot, ...modulationArguments(law))));
             check(wasm.motion_imposed_joint(id(a), id(b), ...vector(frameA.position), ...frameA.rotation,
                 ...vector(frameB.position), ...frameB.rotation, codes[sequence]));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkMateGeneric between two world poses {position, rotation}: `constrained` tells which of x, y, z, rx, ry, rz
+        // of frame A it holds on frame B, in the axes of frame B. ChLinkMateRevolute leaves rz free, ChLinkMateFix nothing.
+        addMate(a, b, frameA, frameB, constrained) {
+            check(constrained?.length === 6 && [...constrained].every(c => typeof c === "boolean"));
+            check(wasm.mate_joint(id(a), id(b), ...vector(frameA.position), ...vehicleRotation(frameA.rotation),
+                ...vector(frameB.position), ...vehicleRotation(frameB.rotation),
+                constrained.reduce((bits, c, k) => bits | (c ? 1 << k : 0), 0)));
             return wasm.joint_count() - 1;
         },
         // ChLinkLockPointSpline. point is marker 1 in world axes. The line runs between two
@@ -10857,6 +10949,45 @@ function modeRequests(requests) {
     return requests;
 }
 
+// Go on with a computation of the module that stops at each reading of its clock, a function that gives ms, until `resume`
+// returns another value than 0, its result. An error of the clock ends it, with the state of before.
+function runTimed(clock, resume, cancel) {
+    let n = 0;
+    try {
+        while (n === 0) {
+            const now = clock();
+            check(Number.isFinite(now) && now >= 0 && now < 2 ** 43);
+            n = resume(BigInt(Math.round(now * 1e6)));
+        }
+    } finally {
+        // Nothing after the end.
+        cancel();
+    }
+    return n;
+}
+
+// The Solve of ChModalAnalysisUndamped or ChModalAnalysisDamped: `parts` are the triplets of a modalSystem, none for the
+// matrices of the world of the instance.
+function modalAnalysis(wasm, { size = 0, constraints = 0, parts = [[], [], [], []] }, spans, { damped = false,
+    scaleConstraints = true, clipPositionCoords = true, verbose = false, tolerance = 1e-6, maxIterations = 500,
+    clock = () => performance.now(), ...unknown } = {}) {
+    check(!Object.keys(unknown).length && typeof clock === "function");
+    const flags = [damped, scaleConstraints, clipPositionCoords, verbose];
+    check(flags.every(flag => typeof flag === "boolean") && [tolerance, maxIterations].every(Number.isFinite));
+    writeVectors(wasm, wasm.mesh_values, ...parts, [...flags.map(Number), tolerance, maxIterations], modeRequests(spans).flat());
+    check(wasm.modal_analysis_begin(size, constraints, ...parts.map(p => p.length / 3)));
+    const n = runTimed(clock, wasm.modal_analysis_resume, wasm.modal_analysis_cancel);
+    check(n > 0);
+    const v = Array.from(geometryResult(wasm, n)), [count, length, assembly, solver, post, text] = v;
+    const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+    return {
+        eigenvalues: pairs(6, count), frequencies: v.slice(6 + 2 * count, 6 + 3 * count),
+        vectors: Array.from({ length: count }, (_, i) => pairs(6 + 3 * count + 2 * i * length, length)),
+        report: text ? readText(wasm, text) : "",
+        times: { matrixAssembly: assembly, eigenSolver: solver, solutionPostProcessing: post },
+    };
+}
+
 export async function createModalEigen(source) {
     const wasm = await instantiate(source);
     const run = (kind, system, ...extra) => {
@@ -10892,6 +11023,12 @@ export async function createModalEigen(source) {
             return { numRequestedModes: d[0], clipPositionCoords: d[1] === 1, scaleConstraints,
                 frequencySpans: spans.map((_, k) => [d[2 + 2 * k], d[3 + 2 * k]]) };
         },
+        // Solve(K, M, Cq) of a ChModalAnalysisUndamped, or Solve(K, R, M, Cq) of a ChModalAnalysisDamped with damped: the
+        // modes of the spans [count, frequency in Hz], with the natural frequencies (Hz), the text that the verbose C++
+        // prints as report, and the times of GetTimeMatrixAssembly (0 for given matrices), GetTimeEigenSolver and
+        // GetTimeSolutionPostProcessing in s by `clock`, a function that gives ms. The world has modalAnalysis for its own
+        // matrices. The limits are those of undampedModes and dampedModes.
+        solve: (system, spans, options) => modalAnalysis(wasm, modalSystem(system), spans, options),
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
         // request [count, frequency], the base frequency in Hz as ChModalAnalysis::ChFreqSpan; the module turns it
         // into the angular frequency 2 pi frequency of the C++ eigensolvers, as GetRequests does. Eigenvalues and vectors are [re, im] pairs; a vector holds
@@ -27718,6 +27855,15 @@ export async function contactMaterialFromArchive(source, kind, text) {
     return code === 0 ? { method, material: fields } : fields;
 }
 
+// The codes of the composition laws { friction: "max", ... }, with the C++ law for a group left out.
+function compositionCodes(laws) {
+    check(laws && typeof laws === "object" && !Array.isArray(laws));
+    check(Object.keys(laws).every(k => CONTACT_MATERIAL_FIELDS.laws.includes(k)) &&
+        Object.values(laws).every(v => COMBINE_LAWS.includes(v)));
+    const plain = ["min", "min", "min", "min", "sum", "min", "mean", "mean"];
+    return CONTACT_MATERIAL_FIELDS.laws.map((k, i) => COMBINE_LAWS.indexOf(laws[k] ?? plain[i]));
+}
+
 // ChContactMaterialCompositeNSC or ChContactMaterialCompositeSMC of two surfaces.
 // Omitted material fields keep the C++ defaults. `laws` replaces the law of a
 // coefficient group by "min", "max", "sum" or "mean", as a derived
@@ -27725,13 +27871,10 @@ export async function contactMaterialFromArchive(source, kind, text) {
 export async function combineContactMaterials(source, method, a = {}, b = {}, laws = {}) {
     const code = contactMethodCode(method);
     const names = CONTACT_MATERIAL_FIELDS[method];
-    for (const m of [a, b, laws])
+    for (const m of [a, b])
         check(m && typeof m === "object" && !Array.isArray(m));
     check([a, b].every(m => Object.keys(m).every(k => names.includes(k))));
-    check(Object.keys(laws).every(k => CONTACT_MATERIAL_FIELDS.laws.includes(k)) &&
-        Object.values(laws).every(v => COMBINE_LAWS.includes(v)));
-    const plain = ["min", "min", "min", "min", "sum", "min", "mean", "mean"];
-    const codes = CONTACT_MATERIAL_FIELDS.laws.map((k, i) => COMBINE_LAWS.indexOf(laws[k] ?? plain[i]));
+    const codes = compositionCodes(laws);
     const wasm = await instantiate(source);
     check(typeof wasm.contact_material_composite === "function" && wasm.contact_material_default(code) > 0);
     const defaults = geometryResult(wasm, names.length);
@@ -41829,7 +41972,7 @@ export async function createAdmmSequence(source) {
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
 // of all items for Herting). Each state gives the reduced positions and velocities and the loads
 // on the internal items; the results are those of the reduction and of each state. `automaticGravity`
-// (SetModalAutomaticGravity) is on by default, as in ChCmsAssembly.
+// (SetModalAutomaticGravity) is on by default, as in ChCmsAssembly. `clock` gives the time in ms for `times`.
 export async function reduceCms(source, model, options = {}) {
     check(model && typeof model === "object" && options && typeof options === "object");
     const { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb = 0, internalConstraints: nci = 0 } = model;
@@ -41838,7 +41981,9 @@ export async function reduceCms(source, model, options = {}) {
     const n = 6 * (nb + ni);
     const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
         automaticGravity = true, compiledQuirks = false, damping = { kind: "none" },
-        modes, numModes, tolerance = 1e-10, gravity = [0, 0, 0], states = [], reset = false } = options;
+        modes, numModes, tolerance = 1e-10, gravity = [0, 0, 0], states = [], reset = false,
+        clock = () => performance.now() } = options;
+    check(typeof clock === "function");
     check(reduction === "craig-bampton" || reduction === "herting");
     const herting = reduction === "herting";
     const flags = (herting ? 1 : 0) | (staticCorrection ? 2 : 0) | (internalNodesUpdate ? 4 : 0)
@@ -41883,7 +42028,9 @@ export async function reduceCms(source, model, options = {}) {
     }
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
-    const size = wasm.cms_reduce(nb, ni, ncb, nci, count, states.length, flags);
+    check(wasm.cms_reduce_begin(nb, ni, ncb, nci, count, states.length, flags));
+    const size = runTimed(clock, wasm.cms_reduce_resume, wasm.cms_reduce_cancel);
+    check(size > 0);
     const data = geometryResult(wasm, size);
     let offset = 0;
     const read = length => data.subarray(offset, offset += length);
@@ -41922,6 +42069,9 @@ export async function reduceCms(source, model, options = {}) {
     });
     // SetFullStateReset after the states: the reduced and the full state.
     if (reset) result.reset = { x: list(), v: list(), fullPositions: list(), fullVelocities: list() };
+    // GetTimeMatrixAssembly, GetTimeModalSolver and GetTimeSetup in s, 0 for given modes, and their sum after ResetTimers.
+    const [matrixAssembly, modalSolver, setup, afterReset] = read(4);
+    result.times = { matrixAssembly, modalSolver, setup, afterReset };
     check(offset === size);
     return result;
 }
@@ -45073,10 +45223,7 @@ function multicoreHooks(wasm, smooth, compiledQuirks) {
         // ("min", "max", "sum" or "mean" per coefficient group; the C++ law
         // for a group left out).
         setComposition(laws = {}) {
-            check(laws && typeof laws === "object" && Object.keys(laws).every(k => CONTACT_MATERIAL_FIELDS.laws.includes(k))
-                && Object.values(laws).every(v => COMBINE_LAWS.includes(v)));
-            const plain = ["min", "min", "min", "min", "sum", "min", "mean", "mean"];
-            writeVectors(wasm, wasm.mesh_values, CONTACT_MATERIAL_FIELDS.laws.map((k, i) => COMBINE_LAWS.indexOf(laws[k] ?? plain[i])));
+            writeVectors(wasm, wasm.mesh_values, compositionCodes(laws));
             check(wasm.multicore_system_set_composition(smooth));
         },
         // RegisterAddContactCallback: onAddContact(contact, composite) runs

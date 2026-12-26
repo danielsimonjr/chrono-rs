@@ -15,11 +15,8 @@
 
 use super::timers::TimerSet;
 use crate::cxx_text::stream;
-use std::cell::Cell;
-use std::future::{poll_fn, Future};
-use std::pin::{pin, Pin};
-use std::rc::Rc;
-use std::task::{Context, Poll, Waker};
+pub use crate::timer::TimedStep;
+pub(super) use crate::timer::{run_now, Clock, Time};
 
 pub(super) const STEP: &str = "step";
 pub(super) const UPDATE: &str = "update";
@@ -322,142 +319,37 @@ impl RunControl {
     }
 
     pub(super) fn phases(&self) -> Phases {
-        Phases::new(
-            &self.timers,
-            self.clock.map_or(Source::Off, Source::Function),
-        )
+        Phases::new(&self.timers, Clock::native(self.clock))
     }
 
     pub(super) fn manual_phases(&self, time: &Time) -> Phases {
-        Phases::new(&self.timers, Source::Manual(Rc::clone(time)))
+        Phases::new(&self.timers, Clock::manual(time))
     }
-}
-
-/// What a [`TimedStep`] tells its step: the time, ns, or its end.
-#[derive(Clone, Copy)]
-pub(super) enum Reading {
-    At(u64),
-    Cancel,
-}
-
-pub(super) type Time = Rc<Cell<Option<Reading>>>;
-
-enum Source {
-    Off,
-    Function(fn() -> u64),
-    Manual(Time),
 }
 
 // The timers of the step under way. They replace those of the system when
 // the step succeeds.
 pub(super) struct Phases {
     timers: TimerSet,
-    source: Source,
-    last: u64,
+    clock: Clock,
 }
 
 impl Phases {
-    fn new(timers: &TimerSet, source: Source) -> Self {
+    fn new(timers: &TimerSet, clock: Clock) -> Self {
         let mut timers = timers.clone();
         timers.reset();
-        Self {
-            timers,
-            source,
-            last: 0,
-        }
-    }
-
-    // The time, never before the last one: a clock that goes back gives an
-    // empty interval. None ends the step before it changes the system.
-    async fn now(&mut self) -> Option<u64> {
-        let now = match &self.source {
-            Source::Off => 0,
-            Source::Function(clock) => clock(),
-            Source::Manual(time) => {
-                match poll_fn(|_| time.take().map_or(Poll::Pending, Poll::Ready)).await {
-                    Reading::At(now) => now,
-                    Reading::Cancel => return None,
-                }
-            }
-        };
-        self.last = self.last.max(now);
-        Some(self.last)
+        Self { timers, clock }
     }
 
     pub(super) async fn start(&mut self, name: &str) -> Option<()> {
-        let now = self.now().await?;
+        let now = self.clock.now().await?;
         self.timers.start(name, now);
         Some(())
     }
 
     pub(super) async fn stop(&mut self, name: &str) -> Option<()> {
-        let now = self.now().await?;
+        let now = self.clock.now().await?;
         self.timers.stop(name, now);
         Some(())
-    }
-}
-
-// Run a step whose clock is always ready.
-pub(super) fn run_now<T>(step: impl Future<Output = Option<T>>) -> Option<T> {
-    match pin!(step).poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(out) => out,
-        Poll::Pending => None,
-    }
-}
-
-// Gives the system and the report of the step, None for a refused step,
-// which leaves the system as it was.
-type StepFuture<S, R> = dyn Future<Output = (S, Option<R>)>;
-
-/// A step that stops at each reading of its clock. It holds the system, not
-/// a copy, and gives it back at its end.
-pub struct TimedStep<S, R> {
-    step: Pin<Box<StepFuture<S, R>>>,
-    time: Time,
-    done: bool,
-}
-
-impl<S, R> TimedStep<S, R> {
-    pub(super) fn new<F>(step: impl FnOnce(Time) -> F) -> Self
-    where
-        F: Future<Output = (S, Option<R>)> + 'static,
-    {
-        let time = Time::default();
-        Self {
-            step: Box::pin(step(Rc::clone(&time))),
-            time,
-            done: false,
-        }
-    }
-
-    fn go_on(&mut self, reading: Reading) -> Option<(S, Option<R>)> {
-        if self.done {
-            return None;
-        }
-        self.time.set(Some(reading));
-        let context = &mut Context::from_waker(Waker::noop());
-        match self.step.as_mut().poll(context) {
-            Poll::Ready(end) => {
-                self.done = true;
-                Some(end)
-            }
-            Poll::Pending => None,
-        }
-    }
-
-    /// Go on with the time `now`, ns. None while the step reads its clock
-    /// again; at its end the system and the report of the step, or, where
-    /// the step is refused, the system as before it and no report. None on
-    /// every call after the end.
-    pub fn resume(&mut self, now: u64) -> Option<(S, Option<R>)> {
-        self.go_on(Reading::At(now))
-    }
-
-    /// End the step before its end: the system as before it. None after
-    /// the end.
-    pub fn cancel(mut self) -> Option<S> {
-        // The first poll of a step runs to its first reading, which sees
-        // the end too.
-        Some(self.go_on(Reading::Cancel)?.0)
     }
 }

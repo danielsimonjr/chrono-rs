@@ -109,6 +109,14 @@ impl Registry {
     }
 }
 
+/// What [System::begin_step_hooks] keeps for the end of the step.
+pub(super) enum StepHooks {
+    /// A step inside another one, without hooks.
+    Nested,
+    /// The contacts of `add_contact` when a collision callback has added others.
+    Outer(Option<Vec<super::Hit>>),
+}
+
 impl System {
     /// `ChSystem::Add`: put an item in the list of its kind. None, with the system unchanged, for an item that the add
     /// function of its kind refuses, and for a joint that names a missing body.
@@ -280,6 +288,16 @@ impl System {
         }
     }
 
+    /// The name of an item that the system holds; a link without an identity takes one.
+    pub(super) fn item_name_or_new(&mut self, item: Item) -> String {
+        if self.item_name(item).is_none() {
+            self.items.info.entry(item).or_default();
+        }
+        self.item_name(item)
+            .map(Cow::into_owned)
+            .unwrap_or_default()
+    }
+
     fn named(&self, items: Vec<Item>, name: &str) -> Option<Item> {
         let same = |i: &Item| {
             self.items
@@ -447,8 +465,15 @@ impl System {
         &mut self,
         step: impl FnOnce(&mut Self) -> Result<T, super::Error>,
     ) -> Result<T, super::Error> {
+        let hooks = self.begin_step_hooks()?;
+        let report = step(self);
+        self.end_step_hooks(hooks, report, false)
+    }
+
+    /// The part of [Self::with_step_hooks] before the step. An error leaves the system unchanged.
+    pub(super) fn begin_step_hooks(&mut self) -> Result<StepHooks, super::Error> {
         if self.items.stepping {
-            return step(self);
+            return Ok(StepHooks::Nested);
         }
         if let Err(refused) = self.flush_batch() {
             self.items.batch.insert(0, *refused);
@@ -467,9 +492,21 @@ impl System {
             self.custom_hits = all;
         }
         self.items.stepping = true;
-        let report = step(self);
+        Ok(StepHooks::Outer(pending))
+    }
+
+    /// The part after the step with the result `report`; `cancelled` for a step without one.
+    pub(super) fn end_step_hooks<T>(
+        &mut self,
+        hooks: StepHooks,
+        report: Result<T, super::Error>,
+        cancelled: bool,
+    ) -> Result<T, super::Error> {
+        let StepHooks::Outer(pending) = hooks else {
+            return report;
+        };
         self.items.stepping = false;
-        if report.is_err() {
+        if report.is_err() || cancelled {
             // The pending contacts stay as they were before the failed step.
             self.custom_hits = pending.unwrap_or(std::mem::take(&mut self.custom_hits));
             return report;

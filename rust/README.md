@@ -1146,6 +1146,31 @@ const force = world.meshLinkReaction(link), { x, v } = world.mesh(rope).node(1, 
 
 `modal_eigen::ModalAnalysis` (`createModalEigen(...).analysis`) is ChModalAnalysis with ChModalAnalysisUndamped and ChModalAnalysisDamped: the frequency spans in Hz (GetNumRequestedModes, GetFrequencySpans), the position clipping that the C++ starts with, `load_matrices` (LoadMatrices: K and R zero for rigid bodies with the structure of M, M and Cq of the rigid solve, `systemMatrix` in JavaScript) and the solve of the spans with the Krylov-Schur eigensolvers. [modal_analysis.rs](tests/modal_analysis.rs) replays the 17 undamped C++ request sets through it and checks the damped solve against the quadratic eigensolver that [modal_damped.rs](tests/modal_damped.rs) replays; [modal_analysis.mjs](tests/modal_analysis.mjs) covers the same through Wasm.
 
+`ModalAnalysis::solve_system` (`world.modalAnalysis(spans, options)`, and `createModalEigen(...).solve` for given matrices) is `Solve(assembly)`: it has the three timers of ChModalAnalysis, the natural frequencies and, when verbose, the text that the compiled eigensolver prints ([modal-analysis-verbose.txt](tests/modal-analysis-verbose.txt), character for character). The crate has no clock. A native caller gives one with `set_clock`; `timed_solve` gives a `TimedStep` that stops at each reading, which JavaScript resumes with its `clock` option (`performance.now` by default). `reduceCms` reads the timers of ChCmsAssembly in the same way (`times`).
+
+### Timers, matrix files, redundant constraints and material laws of a system
+
+These are the calls of `ChSystem` about a step as a whole.
+
+- Timers: `System::set_clock` gives a native clock, and `world.setClock(clock)` one in milliseconds. After a step
+  `System::step_timers` (`world.stepTimers()`) returns the seconds of each phase, and `rtf` the real time factor.
+  `set_rtf` (`setRTF`) and `reset_timers` (`resetTimers`) are `SetRTF` and `ResetTimers`. A system without a clock takes
+  the same steps. The [replay](tests/system_timers.rs) counts the readings of the compiled step.
+- Matrix files: `System::enable_solver_matrix_write` (`world.enableSolverMatrixWrite(true)`) keeps the files that
+  `EnableSolverMatrixWrite` writes for each solve, by name, in `solver_matrix_files` (`world.solverMatrixFiles()`). A step
+  with contacts, stiff loads or another timestepper is refused. The [replay](tests/system_solver_matrices.rs) compares the
+  files of [an iterative and a direct solver](tests/system-solver-matrices.txt).
+- Redundant constraints: `System::remove_redundant_constraints(remove_links, tolerance)`
+  (`world.removeRedundantConstraints(options)`) finds the dependent rows of the joints with a rank-revealing QR
+  factorization and clears them in the masks of the mates, or removes the joints that have no row left. It returns the
+  report text of `RemoveRedundantConstraints`. `CompiledQuirks::redundant_constraints` (`redundantConstraints`) keeps the
+  compiled choice, which can clear an independent row with a small pivot (ChSystem.cpp:1525) and removes springs with
+  `remove_links` (ChSystem.cpp:1622). The [replay](tests/system_redundant_constraints.rs) covers
+  [seven mechanisms](tests/system-redundant-constraints.txt).
+- Material laws: `System::set_material_composition_strategy` takes any `CompositionStrategy`, and
+  `world.setMaterialCompositionStrategy({friction: "max"})` one law for each coefficient group. `null` restores the laws of
+  C++. The [replay](tests/system_composition_strategy.rs) covers NSC and SMC contacts.
+
 ### Inertia tensor of a body
 
 `Body::from_local_inertia` takes the tensor of ChBody::SetInertia, SetInertiaXX and SetInertiaXY in the axes of the reference frame; in JavaScript `addBody` takes `inertia` and `inertiaXY` for a body without a shape and for every shape. The body stores principal moments, so `Body::orientation` and `state()` follow the principal axes, and `reference_moving_frame` (`referenceFrame`) follows the given ones. `Body::inertia_tensor`, `inverse_inertia_tensor` and `quaternion_inertia` (`inertiaTensors`) return ChBody::GetInertia, GetInvInertia and ComputeQInertia in the given axes. `Body::force_to_rest` (`forceToRest`) clears the velocities and accelerations. The [reference](tests/core-body-inertia.csv) agrees to 4e-15 for the tensors and to 3.1e-15 for the poses of a free body, a sphere, a capsule and a cylinder on a floor. The pose of a box agrees to 2.1e-8: it is a product of two rotations that differs from the quaternion of C++ in the last bit, and Bullet collides boxes in single precision.
@@ -13970,7 +13995,9 @@ and moves shaft 1 along its axis onto the plane of the contact point. `world.gea
 radii, markers, marker axis and shaft 1 of the last update. Bevel gears settle after one shift when their shaft axes
 point away from the common apex; with both axes toward the apex the radii are negative and shaft 1 moves back and
 forth at every step, in the C++ as here. An internal gear of ratio one has no radius and is rejected. The compliant
-teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers ten scenes of 80 steps.
+teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers eleven scenes of 80 steps.
+A phase error below -pi is corrected the short way. `CompiledQuirks::gear_phase` (`gearPhase`) takes a turn off an
+error above pi only, as the compiled gear does (ChLinkLockGear.cpp:267).
 
 ### Revolute-translational joint
 
