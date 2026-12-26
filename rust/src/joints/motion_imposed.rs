@@ -4,7 +4,11 @@
 //! part of the relative quaternion. The row Jacobians and the rate terms are the
 //! ones of ChLinkMotionImposed::Update and IntLoadConstraint_Ct.
 //! C++ body 1 is A and C++ body 2 is B.
-use super::{components, pair, row, Joint};
+use super::{
+    components,
+    direct::{self, Row},
+    pair, row, Joint,
+};
 use crate::{
     functions::Sample,
     math::{Frame, Quat, Vec3},
@@ -182,6 +186,77 @@ fn angle(law: MotorFunction, start: f64, t: f64) -> f64 {
     })
 }
 
+/// The frame M in frame 2 axes at `time`, and the rate terms of `IntLoadConstraint_Ct` in the order x, y, z, rx, ry, rz.
+pub(super) fn motion(
+    position: [MotorFunction; 3],
+    angles: [MotorFunction; 3],
+    sequence: AngleSequence,
+    time: f64,
+) -> Option<(Frame, [f64; 6])> {
+    let [px, py, pz] = position;
+    let [aa, ab, ac] = angles;
+    let motion =
+        PositionXYZ::new(|t| sample(px, t), |t| sample(py, t), |t| sample(pz, t)).evaluate(time)?;
+    let law = RotationAngles::new(
+        sequence,
+        |t| angle(aa, time, t),
+        |t| angle(ab, time, t),
+        |t| angle(ac, time, t),
+    );
+    let rotation = law.orientation(time)?;
+    let v = rotation.conjugate().rotate(-motion.velocity);
+    let w = -law.evaluate(time)?.angular_velocity;
+    let moving = Frame {
+        position: motion.position,
+        rotation,
+    };
+    Some((moving, [v.x, v.y, v.z, 0.5 * w.x, 0.5 * w.y, 0.5 * w.z]))
+}
+
+/// The rows of `ChLinkMotionImposed::Update` in the order x, y, z, rx, ry, rz: frame `f1` of the first body on the frame
+/// `moving`, which is given in the axes of frame `f2` of the second body. With `moving` at the identity these are the rows
+/// of ChLinkMateGeneric.
+pub(super) fn mate_rows([f1, f2]: [Frame; 2], moving: Frame, [a, b]: [Frame; 2]) -> [Row; 6] {
+    let (q_a, q_b, q_m) = (a.rotation, b.rotation, moving.rotation);
+    // Frames in world axes: frame 1, frame 2 and the moving frame M.
+    let w1_pos = a.position + q_a.rotate(f1.position);
+    let w1_rot = q_a * f1.rotation;
+    let w2_pos = b.position + q_b.rotate(f2.position);
+    let w2_rot = q_b * f2.rotation;
+    let m_pos = w2_pos + w2_rot.rotate(moving.position);
+    let m_rot = w2_rot * q_m;
+    let rel_pos = m_rot.conjugate().rotate(w1_pos - m_pos);
+    let rel_rot = m_rot.conjugate() * w1_rot;
+    // Frame M in body B axes, and frame 1 seen from body B.
+    let m_in_b = f2.position + f2.rotation.rotate(moving.position);
+    let reach = q_b.conjugate().rotate(w1_pos - m_pos);
+    let imaginary = Vec3::new(rel_rot.x, rel_rot.y, rel_rot.z);
+    let axis = |i: usize| [Vec3::X, Vec3::Y, Vec3::Z][i % 3];
+    std::array::from_fn(|i| {
+        let e = axis(i);
+        if i < 3 {
+            let u = m_rot.rotate(e);
+            let u_a = q_a.conjugate().rotate(u);
+            let u_b = q_b.conjugate().rotate(u);
+            let c = [rel_pos.x, rel_pos.y, rel_pos.z][i];
+            direct::row(
+                c,
+                u,
+                -(u_a.cross(f1.position)),
+                -u,
+                u_b.cross(m_in_b + reach),
+            )
+        } else {
+            // Row i of 0.5 * (e0 I + [v]x) rotated into body A axes.
+            let s = (e * rel_rot.w + e.cross(imaginary)) * 0.5;
+            let in_a = f1.rotation.rotate(s);
+            let in_b = -(q_b.conjugate().rotate(q_a.rotate(in_a)));
+            let c = [rel_rot.x, rel_rot.y, rel_rot.z][i - 3];
+            direct::row(c, Vec3::ZERO, in_a, Vec3::ZERO, in_b)
+        }
+    })
+}
+
 /// The active rows in the order x, y, z, rx, ry, rz.
 pub(super) fn append(
     link: MotionImposedLink,
@@ -195,73 +270,32 @@ pub(super) fn append(
         return Err(());
     }
     let (first, second) = pair(link.a, link.b, previous).ok_or(())?;
-    let (q_a, q_b) = (first.frame().rotation, second.frame().rotation);
-    let [px, py, pz] = link.position;
-    let [aa, ab, ac] = link.angles;
-    let motion = PositionXYZ::new(|t| sample(px, t), |t| sample(py, t), |t| sample(pz, t))
-        .evaluate(time)
-        .ok_or(())?;
-    let rotation = RotationAngles::new(
-        link.sequence,
-        |t| angle(aa, time, t),
-        |t| angle(ab, time, t),
-        |t| angle(ac, time, t),
+    let (moving, rates) = motion(link.position, link.angles, link.sequence, time).ok_or(())?;
+    let frame = |position, rotation| Frame { position, rotation };
+    let rows = mate_rows(
+        [frame(link.p1, link.q1), frame(link.p2, link.q2)],
+        moving,
+        [first.frame(), second.frame()],
     );
-    let q_m = rotation.orientation(time).ok_or(())?;
-    let omega = rotation.evaluate(time).ok_or(())?.angular_velocity;
-    // Frames in world axes: frame 1, frame 2 and the moving frame M.
-    let w1_pos = first.position + q_a.rotate(link.p1);
-    let w1_rot = q_a * link.q1;
-    let w2_pos = second.position + q_b.rotate(link.p2);
-    let w2_rot = q_b * link.q2;
-    let m_pos = w2_pos + w2_rot.rotate(motion.position);
-    let m_rot = w2_rot * q_m;
-    let rel_pos = m_rot.conjugate().rotate(w1_pos - m_pos);
-    let rel_rot = m_rot.conjugate() * w1_rot;
-    // Frame M in body B axes, and frame 1 seen from body B.
-    let m_in_b = link.p2 + link.q2.rotate(motion.position);
-    let reach = q_b.conjugate().rotate(w1_pos - m_pos);
-    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-    let (v_rot, w_rot) = (q_m.conjugate().rotate(-motion.velocity), -omega);
-    let bias = |c: f64, rate: f64| -> Result<f64, ()> {
-        let value = (c / dt).clamp(-speed, speed) + rate;
-        value.is_finite().then_some(value).ok_or(())
-    };
-    let comp = |v: Vec3, i: usize| [v.x, v.y, v.z][i];
-    for (i, e) in axes.into_iter().enumerate() {
+    for (i, r) in rows.into_iter().enumerate() {
         if !link.mask[i] {
             continue;
         }
-        let u = m_rot.rotate(e);
-        let u_a = q_a.conjugate().rotate(u);
-        let u_b = q_b.conjugate().rotate(u);
-        let mut jac = row(link.a, u);
-        jac.extend(components(6 * link.a + 3, -(u_a.cross(link.p1))));
-        jac.extend(row(link.b, -u));
-        jac.extend(components(6 * link.b + 3, u_b.cross(m_in_b + reach)));
-        constraints.push(Constraint::bilateral(
-            jac,
-            bias(comp(rel_pos, i), comp(v_rot, i))?,
-        ));
-    }
-    let imaginary = Vec3::new(rel_rot.x, rel_rot.y, rel_rot.z);
-    let c_rot = [rel_rot.x, rel_rot.y, rel_rot.z];
-    for (i, e) in axes.into_iter().enumerate() {
-        if !link.mask[3 + i] {
-            continue;
+        let part = |k: usize| Vec3::new(r[k], r[k + 1], r[k + 2]);
+        let mut jac = Vec::with_capacity(12);
+        if i < 3 {
+            jac.extend(row(link.a, part(1)));
         }
-        // Row i of 0.5 * (e0 I + [v]x) rotated into body A axes.
-        let s = (e * rel_rot.w + e.cross(imaginary)) * 0.5;
-        let in_a = link.q1.rotate(s);
-        let mut jac = components(6 * link.a + 3, in_a).to_vec();
-        jac.extend(components(
-            6 * link.b + 3,
-            -(q_b.conjugate().rotate(q_a.rotate(in_a))),
-        ));
-        constraints.push(Constraint::bilateral(
-            jac,
-            bias(c_rot[i], 0.5 * comp(w_rot, i))?,
-        ));
+        jac.extend(components(6 * link.a + 3, part(4)));
+        if i < 3 {
+            jac.extend(row(link.b, part(7)));
+        }
+        jac.extend(components(6 * link.b + 3, part(10)));
+        let bias = (r[0] / dt).clamp(-speed, speed) + rates[i];
+        if !bias.is_finite() {
+            return Err(());
+        }
+        constraints.push(Constraint::bilateral(jac, bias));
     }
     Ok(())
 }

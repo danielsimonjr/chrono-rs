@@ -1,7 +1,7 @@
 //! Terrain classes of `src/chrono_vehicle/terrain` that stand alone, one
 //! instance per module instance. Results go to the shared output buffer.
 use super::geometry::{DATA, INPUT};
-use crate::assets::shape::ShapeLine;
+use crate::geometry::AnyGeometry;
 use crate::geometry::CollisionMesh;
 use crate::math::{Frame, Quat, Vec3};
 use crate::surface::ConnectedAsset;
@@ -159,7 +159,8 @@ pub(super) fn road_ground_output(ground: &RoadGround) -> Option<usize> {
         let (kind, properties, points, name, data) = match shape {
             RoadShape::Mesh(m) => (0., Some(&m.properties), 0, m.name(), Vec::new()),
             RoadShape::Line(l) => {
-                let ShapeLine::Bezier(curve) = l.line_geometry()? else {
+                let line = l.line_geometry()?;
+                let AnyGeometry::Bezier(Some(curve)) = line.geometry().as_ref() else {
                     return None;
                 };
                 let knots = curve.path().points().flat_map(xyz).collect();

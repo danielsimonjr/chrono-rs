@@ -183,7 +183,7 @@ impl RandomSurface {
                 };
                 for (name, knots) in names.into_iter().zip([left, right]) {
                     let line = LineBezier::new(BezierCurve::new(knots, false)?);
-                    let mut shape = LineShape::new(ShapeLine::Bezier(Arc::new(line)));
+                    let mut shape = LineShape::new(ShapeLine::from(line));
                     shape.set_name(name)?;
                     shape.set_num_render_points(points)?;
                     shapes.push(RoadShape::Line(shape));

@@ -16,6 +16,7 @@ use crate::{
     },
     collision::{shape::ShapeGeometry, CollisionShape, HacdParameters},
     color::Color,
+    geometry::AnyGeometry,
     line_path::Piece,
     line_poly::LinePoly,
     math::{Frame, Quat, Vec3},
@@ -186,9 +187,10 @@ impl Reader<'_> {
             return None;
         }
         let line = match points[..] {
-            [start, end] => ShapeLine::Other(Arc::new(Piece::Segment { start, end })),
-            _ => ShapeLine::Other(Arc::new(LinePoly::new(points.clone(), false)?)),
+            [start, end] => AnyGeometry::Piece(Piece::Segment { start, end }, false),
+            _ => AnyGeometry::Poly(LinePoly::new(points.clone(), false)?),
         };
+        let line = ShapeLine::new(line)?;
         lines.push(points);
         Some(LineShape::new(position, rotation, line))
     }

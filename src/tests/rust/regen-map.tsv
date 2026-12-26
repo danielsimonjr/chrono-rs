@@ -261,6 +261,14 @@ assets-point-point.csv	assets-point-point		cpp.csv
 assets-shape-geometry.txt	assets-shape-geometry		cpp.txt
 assets-visual-settings.txt	assets-visual-settings		cpp.txt
 assets-visual-model.txt	assets-visual-model		cpp.txt
+assets-visual-system.txt	assets-visual-system		cpp.txt
+assets-archive.txt	assets-archive		cases.txt
+assets-archive-fea.csv	assets-archive		fea.csv
+exchange-assets.json	exchange-assets		assets.json
+exchange-assets-all.txt	exchange-assets		assets-all.txt
+exchange-assets-selected.txt	exchange-assets		assets-selected.txt
+exchange-assets-output.txt	exchange-assets		output.txt
+chrono-io-readers.txt	chrono-io-readers		cases.txt
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv
 core-sequence-splice.csv	core-sequence-splice		cpp.csv
@@ -326,6 +334,7 @@ euler-support.csv	euler-frame		euler-support.csv
 euler-winding.csv	euler-frame		euler-winding.csv
 exchange-path-samples.csv	exchange-text		path-samples.csv
 exchange-writer-csv-delimiter.txt	exchange-text		writer-csv-delimiter.txt
+io-checkpoint-ascii.txt	io-checkpoint-ascii		cases.txt
 io-checkpoint-block.txt	io-checkpoint-block		cpp.txt
 exchange-povray-program.csv	exchange-povray		povray-program.csv
 exchange-povray-names-files.txt	exchange-povray-names		povray-names-files.txt
@@ -604,6 +613,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+joint-lock-multipliers.csv	joint-lock-multipliers		cpp.csv
 rev-sph-jacobian.csv	rev-sph-jacobian		rows.csv
 joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
@@ -621,6 +631,15 @@ link-bushing.csv	link-bushing		cpp.csv
 link-force-prismatic.csv	link-force-prismatic		cpp.csv
 link-force.csv	link-force		cpp.csv
 link-lock.csv	link-lock		cpp.csv
+link-lock-law.csv	link-lock-law		cpp.csv
+link-direct.csv	link-direct		cpp.csv
+link-mate.csv	link-mate		cpp.csv
+link-joint.csv	link-joint		cpp.csv
+link-motor.csv	link-motor		cpp.csv
+shaft-couplings.csv	shaft-couplings		cpp.csv
+hydraulic-cylinder.csv	hydraulic-cylinder		cpp.csv
+link-rsda.csv	link-rsda		cpp.csv
+link-tsda.csv	link-tsda		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv
 lumped-psor.csv	lumped		lumped-psor.csv
 lumped-scalar.csv	lumped		lumped-scalar.csv

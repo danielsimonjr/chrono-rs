@@ -7,8 +7,9 @@ use super::{
 };
 use crate::{
     joints::{
-        BushingType, LinkBushing, LinkLock, LockBodyState, LockCoords, LockForceDof, LockLimitDof,
-        LockType, RotRepresentation,
+        BushingType, LinkBushing, LinkLock, LinkLockBrake, LinkLockClearance, LinkLockGear,
+        LinkLockPulley, LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockType,
+        RotRepresentation,
     },
     loads::Modulation,
     math::{Frame, Quat, Vec3},
@@ -17,26 +18,104 @@ use std::cell::RefCell;
 
 /// Values of one body state: position, rotation (scalar first), velocity, local angular velocity, acceleration and
 /// local angular acceleration.
-const BODY_VALUES: usize = 19;
+pub(super) const BODY_VALUES: usize = 19;
 /// Values of one marker frame: position, then rotation.
-const FRAME_VALUES: usize = 7;
+pub(super) const FRAME_VALUES: usize = 7;
 
 thread_local! {
     /// The standalone ChLinkBushing; it takes the body states of the lock joint (`link_lock_bodies`).
     static BUSHING: RefCell<LinkBushing> = RefCell::new(LinkBushing::new(BushingType::Mount));
-    static LOCK: RefCell<(LinkLock, [LockBodyState; 2])> =
-        RefCell::new((LinkLock::with_type(LockType::Free), [LockBodyState::at_rest(Frame::IDENTITY); 2]));
+    pub(super) static LOCK: RefCell<(AnyLock, [LockBodyState; 2])> = RefCell::new((
+        AnyLock::Plain(LinkLock::with_type(LockType::Free)),
+        [LockBodyState::at_rest(Frame::IDENTITY); 2],
+    ));
 }
 
-fn input(len: usize) -> Option<Vec<f64>> {
+/// The standalone lock joint: a plain one, or one with a law (`link_law_create`), whose exports are in `link_lock_law`.
+/// The exports of this file work on the lock joint inside each of them.
+#[derive(Clone)]
+#[allow(clippy::large_enum_variant)]
+pub(super) enum AnyLock {
+    Plain(LinkLock),
+    Pulley(LinkLockPulley),
+    Gear(LinkLockGear),
+    Clearance(LinkLockClearance),
+    Brake(LinkLockBrake),
+}
+
+impl std::ops::Deref for AnyLock {
+    type Target = LinkLock;
+    fn deref(&self) -> &LinkLock {
+        match self {
+            Self::Plain(l) => l,
+            Self::Pulley(l) => l.link(),
+            Self::Gear(l) => l.link(),
+            Self::Clearance(l) => l.link(),
+            Self::Brake(l) => l.link(),
+        }
+    }
+}
+
+impl std::ops::DerefMut for AnyLock {
+    fn deref_mut(&mut self) -> &mut LinkLock {
+        match self {
+            Self::Plain(l) => l,
+            Self::Pulley(l) => l.link_mut(),
+            Self::Gear(l) => l.link_mut(),
+            Self::Clearance(l) => l.link_mut(),
+            Self::Brake(l) => l.link_mut(),
+        }
+    }
+}
+
+impl AnyLock {
+    /// `Update(time, flags)`; only a pulley and a gear read the flag VISUAL_ASSETS.
+    pub(super) fn update_at(
+        &mut self,
+        time: f64,
+        [b1, b2]: &[LockBodyState; 2],
+        visual_assets: bool,
+    ) -> Option<()> {
+        match self {
+            Self::Plain(l) => l.update(time, b1, b2),
+            Self::Pulley(l) => l.update(time, b1, b2, visual_assets),
+            Self::Gear(l) => l.update(time, b1, b2, visual_assets),
+            Self::Clearance(l) => l.update(time, b1, b2),
+            Self::Brake(l) => l.update(time, b1, b2),
+        }
+    }
+
+    fn archive(&self) -> Vec<u8> {
+        match self {
+            Self::Plain(l) => l.write_archive(),
+            Self::Pulley(l) => l.write_archive(),
+            Self::Gear(l) => l.write_archive(),
+            Self::Clearance(l) => l.write_archive(),
+            Self::Brake(l) => l.write_archive(),
+        }
+    }
+
+    /// The joint of an archive of the same class.
+    fn restored(&self, bytes: &[u8]) -> Option<Self> {
+        Some(match self {
+            Self::Plain(_) => Self::Plain(LinkLock::read_archive(bytes)?),
+            Self::Pulley(_) => Self::Pulley(LinkLockPulley::read_archive(bytes)?),
+            Self::Gear(_) => Self::Gear(LinkLockGear::read_archive(bytes)?),
+            Self::Clearance(_) => Self::Clearance(LinkLockClearance::read_archive(bytes)?),
+            Self::Brake(_) => Self::Brake(LinkLockBrake::read_archive(bytes)?),
+        })
+    }
+}
+
+pub(super) fn input(len: usize) -> Option<Vec<f64>> {
     DATA.with_borrow(|d| (d.len() == len && d.iter().all(|v| v.is_finite())).then(|| d.clone()))
 }
 
-fn vec3(v: &[f64]) -> Vec3 {
+pub(super) fn vec3(v: &[f64]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
 }
 
-fn body(v: &[f64]) -> LockBodyState {
+pub(super) fn body(v: &[f64]) -> LockBodyState {
     LockBodyState {
         position: vec3(&v[0..3]),
         rotation: Quat::new(v[3], v[4], v[5], v[6]),
@@ -47,7 +126,7 @@ fn body(v: &[f64]) -> LockBodyState {
     }
 }
 
-fn frame(v: &[f64]) -> Option<Frame> {
+pub(super) fn frame(v: &[f64]) -> Option<Frame> {
     let q = Quat::new(v[3], v[4], v[5], v[6]);
     ((q.norm() - 1.).abs() <= 1e-10).then(|| Frame {
         position: vec3(&v[0..3]),
@@ -76,11 +155,11 @@ pub extern "C" fn link_lock_create(kind: f64, motion: bool) -> bool {
         return false;
     }
     LOCK.with_borrow_mut(|(link, _)| {
-        *link = if motion {
+        *link = AnyLock::Plain(if motion {
             LinkLock::lock_lock()
         } else {
             LinkLock::with_type(kind)
-        };
+        });
     });
     true
 }
@@ -236,7 +315,10 @@ pub extern "C" fn link_lock_rest_length(length: f64) -> bool {
 pub extern "C" fn link_lock_op(op: f64, flag: bool, value: f64) -> bool {
     LOCK.with_borrow_mut(|(link, [b1, b2])| match index(op) {
         Some(0) => {
-            link.set_disabled(flag);
+            match link {
+                AnyLock::Brake(brake) => brake.set_disabled(flag),
+                link => link.set_disabled(flag),
+            }
             true
         }
         Some(1) => {
@@ -269,7 +351,7 @@ pub extern "C" fn link_lock_op(op: f64, flag: bool, value: f64) -> bool {
 /// `Update(time)` at the stored body states. False, unchanged, for a non-finite time or result.
 #[no_mangle]
 pub extern "C" fn link_lock_update(time: f64) -> bool {
-    LOCK.with_borrow_mut(|(link, [b1, b2])| link.update(time, b1, b2).is_some())
+    LOCK.with_borrow_mut(|(link, bodies)| link.update_at(time, bodies, true).is_some())
 }
 
 fn coords(c: &LockCoords) -> [f64; 7] {
@@ -403,10 +485,28 @@ pub extern "C" fn link_lock_loads(
         let Some(l) = input(link.num_constraints()) else {
             return 0;
         };
-        let q1 = link.int_load_constraint_c(c_c, false, 0.);
-        let q2 = link.int_load_constraint_c(c_clamp, true, recovery_clamp);
+        let (q1, q2) = match &*link {
+            AnyLock::Gear(g) => (
+                g.int_load_constraint_c(c_c, false, 0.),
+                g.int_load_constraint_c(c_clamp, true, recovery_clamp),
+            ),
+            link => (
+                link.int_load_constraint_c(c_c, false, 0.),
+                link.int_load_constraint_c(c_clamp, true, recovery_clamp),
+            ),
+        };
         let q3 = link.int_load_constraint_ct(c_ct);
-        let Some(cql) = link.int_load_residual_cql(&l, c_cql, b1, b2) else {
+        let (cql, load) = match &*link {
+            AnyLock::Gear(g) => (
+                g.int_load_residual_cql(&l, c_cql, b1, b2),
+                g.int_load_residual_f(c_f, b1, b2),
+            ),
+            link => (
+                link.int_load_residual_cql(&l, c_cql, b1, b2),
+                link.int_load_residual_f(c_f, b1, b2),
+            ),
+        };
+        let Some(cql) = cql else {
             return 0;
         };
         let mut next = link.clone();
@@ -420,7 +520,7 @@ pub extern "C" fn link_lock_loads(
         let (force, torque) = next.reaction2();
         v.extend([force.x, force.y, force.z, torque.x, torque.y, torque.z]);
         v.extend(cql.concat());
-        v.extend(link.int_load_residual_f(c_f, b1, b2).concat());
+        v.extend(load.concat());
         let count = publish(&v);
         if count > 0 {
             *link = next;
@@ -430,20 +530,20 @@ pub extern "C" fn link_lock_loads(
 }
 
 /// Largest archive in bytes that `link_lock_restore` reads. A joint with every term, every modulation, motion functions
-/// and 19 multipliers has 3512 bytes.
+/// and 19 multipliers has 3512 bytes; the settings and the state of a gear add 430.
 const MAX_ARCHIVE: usize = 4096;
 
 /// `ArchiveOut`: writes the bytes of `LinkLock::write_archive` (one value per byte) and returns their count.
 #[no_mangle]
 pub extern "C" fn link_lock_checkpoint() -> usize {
     LOCK.with_borrow(|(link, _)| {
-        let bytes: Vec<f64> = link.write_archive().into_iter().map(f64::from).collect();
+        let bytes: Vec<f64> = link.archive().into_iter().map(f64::from).collect();
         publish(&bytes)
     })
 }
 
 /// `ArchiveIn`: replace the joint by the archive in the shared buffer (one value per byte, `len` values, at most
-/// 4096). False, unchanged, for a damaged archive.
+/// 4096). False, unchanged, for a damaged archive or one of another class.
 #[no_mangle]
 pub extern "C" fn link_lock_restore(len: usize) -> bool {
     if len > MAX_ARCHIVE {
@@ -452,13 +552,13 @@ pub extern "C" fn link_lock_restore(len: usize) -> bool {
     let Some(bytes) = archive_bytes(len) else {
         return false;
     };
-    match LinkLock::read_archive(&bytes) {
-        Some(restored) => LOCK.with_borrow_mut(|(link, _)| {
+    LOCK.with_borrow_mut(|(link, _)| match link.restored(&bytes) {
+        Some(restored) => {
             *link = restored;
             true
-        }),
+        }
         None => false,
-    }
+    })
 }
 
 /// `SupportsCheckpoint`: 1 unless a limit is active.
@@ -468,7 +568,7 @@ pub extern "C" fn link_lock_supports_checkpoint() -> bool {
 }
 
 /// The archive bytes in the shared buffer: `len` values, each a byte.
-fn archive_bytes(len: usize) -> Option<Vec<u8>> {
+pub(super) fn archive_bytes(len: usize) -> Option<Vec<u8>> {
     DATA.with_borrow(|d| {
         (d.len() == len)
             .then(|| {

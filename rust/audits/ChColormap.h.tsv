@@ -10,5 +10,5 @@ GetDataFilename	59	rust/src/color.rs Colormap::data_filename	createColor c.dataF
 GetImageFilename	62	rust/src/color.rs Colormap::image_filename	createColor c.imageFilename	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Same names as the C++ table.
 GetFilenames	65	rust/src/color.rs Colormap::ALL	createColor c.dataFilename	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Each type of Colormap::ALL with Colormap::data_filename and Colormap::image_filename.
 GetTypeAsString	68	rust/src/color.rs Colormap::type_name	createColor c.typeAsString	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Same names as the C++ switch.
-ArchiveOut	71	missing	missing	missing — Visual asset serialization.
-ArchiveIn	74	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	71	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The map name is added; C++ writes none.
+ArchiveIn	74	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — C++ cannot read its own text.

@@ -122,12 +122,10 @@ impl LinearSpring {
         };
         let (a, va) = at(0);
         let (b, vb) = at(1);
-        let delta = a - b;
-        let length = delta.norm_squared().sqrt();
+        let (_, length, speed) = crate::links::tsda::span([a, b], [va, vb]);
         if !length.is_finite() || length == 0. {
             return None;
         }
-        let speed = (delta / length).dot(va - vb);
         let deformation = length - self.rest;
         let force = self.actuator - self.stiffness * deformation - self.damping * speed;
         force.is_finite().then_some(LinearSpringState {

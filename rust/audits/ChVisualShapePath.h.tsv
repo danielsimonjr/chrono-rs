@@ -10,5 +10,5 @@ SetNumRenderPoints	42	rust/src/line_spline.rs Line::irrlicht_line	createLinePath
 GetThickness	44	rust/src/assets/shape.rs PathShape::thickness	createAssetShapes path.getThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 10.
 SetThickness	45	rust/src/assets/shape.rs PathShape::set_thickness	createAssetShapes path.setThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
 GetBoundingBox	48	rust/src/assets/shape.rs PathShape::bounding_box	createAssetShapes path.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — ChLinePath keeps the empty box of ChGeometry.
-ArchiveOut	51	missing	missing	missing — Visual shape serialization.
-ArchiveIn	54	missing	missing	missing — Visual shape deserialization.
+ArchiveOut	51	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	54	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

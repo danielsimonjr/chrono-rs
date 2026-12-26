@@ -380,3 +380,24 @@ fn rejects_invalid_gears_and_keeps_the_state_in_a_checkpoint() {
         stepped.bodies()[2].angular_velocity
     );
 }
+
+/// Spur gears of radius 1 m with an enforced phase of 4 or -4 rad: marker 1 turns 45 degrees the short way about shaft 1.
+/// The compiled gear takes a turn off an error above pi only, so it turns the same way for both (ChLinkLockGear.cpp:323).
+#[test]
+fn a_gear_corrects_a_phase_error_of_either_sign_the_short_way() {
+    let mut w = System::new(Vec3::ZERO);
+    w.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    w.add_body(Body::new(1., Vec3::X * 2.).unwrap());
+    let shafts = [Vec3::ZERO, Vec3::X * 2.].map(|p| Frame::new(p, Quat::IDENTITY));
+    for (phase, side) in [(4., 1.), (-4., -1.), (4. + TAU, 1.)] {
+        let spec = GearSpec {
+            enforce_phase: true,
+            phase,
+            ..GearSpec::default()
+        };
+        let gear = Joint::lock_gear(0, 1, shafts[0], shafts[1], spec, w.bodies()).unwrap();
+        let marker = gear.gear_report(w.bodies()).unwrap().markers[0];
+        let want = Vec3::new(1., side, 0.) * 0.5f64.sqrt();
+        assert!((marker - want).norm() < 1e-14, "{phase}: {marker:?}");
+    }
+}
