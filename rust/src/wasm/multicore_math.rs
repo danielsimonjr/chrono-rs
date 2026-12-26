@@ -57,15 +57,16 @@ pub extern "C" fn multicore_rectangular(code: usize, left_len: usize, single: u3
     .unwrap_or(-1)
 }
 
+/// The SVD (`polar` 0) or the polar factors (1) of the matrices in the buffer; -1 for another value.
 #[no_mangle]
-pub extern "C" fn multicore_mixed(polar: bool) -> i32 {
+pub extern "C" fn multicore_mixed(polar: u32) -> i32 {
     use crate::multicore_math::{mixed_polar, mixed_svd};
     DATA.with_borrow_mut(|data| {
-        if data.len() > MAX_BATCH * 9 {
+        if data.len() > MAX_BATCH * 9 || polar > 1 {
             return None;
         }
         let input: Vec<_> = data.iter().map(|&x| x as f32).collect();
-        let result = if polar {
+        let result = if polar == 1 {
             mixed_polar(&input)
         } else {
             mixed_svd(&input)
