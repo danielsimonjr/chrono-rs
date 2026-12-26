@@ -36,9 +36,9 @@ fn create(data: &[f64]) -> Option<(WaveView, WaveField)> {
         colormap: *Colormap::ALL.get(v[10] as usize)?,
         opacity: v[11] as f32,
     })?;
-    if resolution * resolution * rows.len() > MAX_WORK {
-        return None;
-    }
+    (resolution * resolution)
+        .checked_mul(rows.len())
+        .filter(|&work| work <= MAX_WORK)?;
     if v[12] != 0. {
         view.set_compiled_quirks();
     }

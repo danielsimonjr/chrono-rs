@@ -96,3 +96,6 @@ assert.ok(await createTdpfWaveView(module, { components: list(2048), resolution:
 await assert.rejects(createTdpfWaveView(module, { components: list(2049), resolution: 256 }));
 
 console.log(`tdpf view: ${corners} corners, errors ${JSON.stringify(errors)}, ${(fine.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
+// 256 x 256 x 65536 is 2^32, which a 32-bit product would wrap to 0.
+await assert.rejects(createTdpfWaveView(module, { components: list(65536), resolution: 256 }));
+await assert.rejects(createTdpfWaveView(module, { components: list(65537), resolution: 2 }));
