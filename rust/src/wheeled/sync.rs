@@ -183,7 +183,9 @@ pub(crate) fn world_load(body: usize, point: Option<Vec3>) -> BodyLoad {
 }
 
 /// `ChChassis::Synchronize`: evaluate each external load with the present motion of the chassis and set the force
-/// and torque loads that carry it, in the axes of the chassis body: a load that a later step keeps turns with it.
+/// and torque loads that carry it, in the axes of the chassis body: a load that a later step keeps turns with it. The
+/// values are in the axes of the COM frame, those of the reference frame ([crate::chassis::Chassis::kinematics]); the
+/// loads of the system are in the principal axes of the body.
 /// Returns the values of the loads. With `held` the loads of the system carry those values instead, zero for a load
 /// beyond the end of the list.
 pub(crate) fn update_chassis_loads(
@@ -196,6 +198,7 @@ pub(crate) fn update_chassis_loads(
         return Some(Vec::new());
     }
     let kinematics = chassis.kinematics(world)?;
+    let principal = chassis.reference.rotation;
     let mut commanded = Vec::with_capacity(loads.len());
     for (index, entry) in loads.iter().enumerate() {
         let load = match entry.kind {
@@ -213,10 +216,10 @@ pub(crate) fn update_chassis_loads(
             return None;
         }
         let f = &mut world.loads[force];
-        (f.vector, f.local) = (load.force, true);
-        (f.point, f.point_local) = (Some(load.point), true);
+        (f.vector, f.local) = (principal.rotate(load.force), true);
+        (f.point, f.point_local) = (Some(principal.rotate(load.point)), true);
         let t = &mut world.loads[torque];
-        (t.vector, t.local) = (load.torque, true);
+        (t.vector, t.local) = (principal.rotate(load.torque), true);
     }
     Some(commanded)
 }
@@ -411,11 +414,9 @@ impl WheeledVehicle {
         (world, train, couplings): (&mut System, &mut Train, &Couplings),
         first: (usize, usize),
     ) -> Option<()> {
-        let chassis: Vec<usize> = std::iter::once(&self.car.chassis)
-            .chain(&self.car.rear_chassis)
-            .map(|c| c.body)
-            .collect();
-        for id in (first.0..world.bodies().len()).filter(|id| !chassis.contains(id)) {
+        // ChChassisRear::Initialize (ChChassis.cpp) gives the rear chassis no velocity.
+        let chassis = self.car.chassis.body;
+        for id in (first.0..world.bodies().len()).filter(|id| *id != chassis) {
             world.body_mut(id)?.velocity = Vec3::ZERO;
         }
         let mut spinning: Vec<usize> = self.axles().flat_map(Axle::shafts).collect();
@@ -475,7 +476,11 @@ impl WheeledVehicle {
             )?,
         };
         let power = match power {
-            Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
+            Some(p) => Some(
+                p.clone()
+                    .in_chassis_frame(car.chassis.reference.rotation)
+                    .install_assembly(world, train, links, car.chassis.body)?,
+            ),
             None => None,
         };
         let mut vehicle = Self {
@@ -551,7 +556,6 @@ impl WheeledVehicle {
             None => shafts.shafts.get_mut(self.car.line.drive)?.torque = torque,
         }
         let mut scene = world.clone();
-        let commanded = self.update_loads(&mut scene)?;
         self.steerings()
             .all(|s| set_steering(&mut scene, s.actuator(), inputs.steering))
             .then_some(())?;
@@ -560,11 +564,30 @@ impl WheeledVehicle {
             &mut shafts,
             &vec![inputs.brake; 2 * self.axle_count()],
         )?;
+        // A hub that locks or releases marks the system out of date (ChLinkLock::RebuildLink, ChLinkLock.cpp:1935), so
+        // that the next step starts with an Update (ChSystem.cpp:1670): nothing acts one step late in it.
+        let locked = |w: &System, id| brake_state(w, id).map(|b| b.locked);
+        let afresh = self
+            .hub_brake_ids()
+            .flatten()
+            .any(|id| locked(world, id) != locked(&scene, id));
+        if afresh {
+            let brakes = self.hub_brake_ids().flatten();
+            for id in brakes.chain(self.steerings().map(|s| s.actuator())) {
+                if let Some(Joint::Drive(drive)) = scene.joints.get_mut(id) {
+                    drive.forget_last_input();
+                }
+            }
+        }
+        let commanded = self.update_loads(&mut scene, afresh)?;
         *world = scene;
         *train = shafts;
         self.simple = simple;
         self.fitted.line = line;
         self.commanded = commanded;
+        if afresh {
+            self.last_update = None;
+        }
         Some(())
     }
 
@@ -724,11 +747,12 @@ impl WheeledVehicle {
     }
 
     /// `ChChassis::Synchronize` ([update_chassis_loads]). Returns the values of the loads; with [Self::set_load_lag]
-    /// the loads of the system carry those of the last step.
-    fn update_loads(&self, world: &mut System) -> Option<Vec<ChassisLoad>> {
+    /// the loads of the system carry those of the last step, unless `afresh`.
+    fn update_loads(&self, world: &mut System, afresh: bool) -> Option<Vec<ChassisLoad>> {
         // ChSystem updates at the start of a step of an NSC system with contacts (ChSystem.cpp:1661-1672).
-        let fresh = world.contact_method() == Some(ContactMethod::Nsc)
-            && !world.contact_reports().is_empty();
+        let fresh = afresh
+            || world.contact_method() == Some(ContactMethod::Nsc)
+                && !world.contact_reports().is_empty();
         let held = self.held.as_deref().filter(|_| self.load_lag && !fresh);
         update_chassis_loads(&self.loads, &self.car.chassis, world, held)
     }
@@ -739,12 +763,29 @@ impl WheeledVehicle {
     /// the start of a step only if an NSC system has contacts (ChSystem.cpp:1661-1672), otherwise at its end. So each
     /// step applies the values of the synchronization before, turned with the present chassis, and a load that was added
     /// after the first step acts from the second step on. The first step after installation, [Self::restart_from] or
-    /// this switch takes the present values. Off by default: `SetAerodynamicDrag` documents no delay.
+    /// this switch takes the present values, or those of [Self::set_held_load], and a step in which a hub locks or
+    /// releases the present ones. Off by default: `SetAerodynamicDrag` documents no delay.
     pub fn set_load_lag(&mut self, lag: bool) {
         if self.load_lag != lag {
             self.load_lag = lag;
             self.held = None;
         }
+    }
+
+    /// The values that the external load `index` had at the synchronization before the present state, which the next
+    /// step applies with [Self::set_load_lag]: [Self::restart_from] forgets them. The loads that are not set act as
+    /// zero in that step. None, with the vehicle unchanged, without the lag, for an unknown index or a value that is not
+    /// finite.
+    pub fn set_held_load(&mut self, index: usize, load: ChassisLoad) -> Option<()> {
+        if !self.load_lag || index >= self.loads.len() || !load.valid() {
+            return None;
+        }
+        let held = self.held.get_or_insert_default();
+        if held.len() <= index {
+            held.resize(index + 1, ChassisLoad::default());
+        }
+        held[index] = load;
+        Some(())
     }
 
     /// The next step takes the present values of the loads, as the first one does.
@@ -1447,6 +1488,148 @@ impl WheeledVehicle {
             (Some(p), _) => p.gear(train),
             (None, Some(p)) => Some(p.gear()),
             (None, None) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        coupled::Coupling,
+        vehicle_models::wrapper::{
+            BrakeType, EngineKind, TireKind, TransmissionKind, VehicleModel,
+        },
+    };
+
+    /// The loads act in the axes of the COM frame, which has the orientation of the reference frame, for a chassis with
+    /// products of inertia too: ARTcar_Chassis (ARTcar_Chassis.cpp:41) turns the principal axes of its body. The replay of
+    /// tests/models_fleet_wrappers.rs compares the motion of that vehicle under drag with the compiled one.
+    #[test]
+    fn loads_act_in_the_axes_of_the_reference_frame() {
+        let mut model = VehicleModel::new("ARTcar").unwrap();
+        model.set_tire_type(TireKind::TMeasy);
+        let turned = Quat::from_axis_angle(Vec3::Z, 0.3);
+        assert!(model.set_init_position(Frame::new(Vec3::Z, turned)));
+        assert!(model.set_init_fwd_vel(4.));
+        assert!(model.set_aerodynamic_drag(0.5, 50., 1.2));
+        let mut m = model.initialize().unwrap();
+        let load = ChassisLoad {
+            force: Vec3::new(3., -4., 5.),
+            point: Vec3::new(0.1, 0.02, -0.03),
+            torque: Vec3::new(0.4, -0.5, 0.6),
+        };
+        m.vehicle.add_external_load(&mut m.world, load).unwrap();
+        m.synchronize(&DriverCommands::default()).unwrap();
+        let body = &m.world.bodies()[m.chassis_body()];
+        let axes = m.ref_frame().unwrap().frame.rotation;
+        let principal = axes.conjugate() * body.orientation;
+        assert!(principal.x.hypot(principal.y).hypot(principal.z) > 1e-3);
+        let drag = Vec3::new(-0.5 * 0.5 * 50. * 1.2 * 16., 0., 0.);
+        let expected = [
+            (drag, Some(Vec3::ZERO)),
+            (Vec3::ZERO, None),
+            (load.force, Some(load.point)),
+            (load.torque, None),
+        ];
+        assert_eq!(m.world.loads.len(), expected.len());
+        for (l, (vector, point)) in m.world.loads.iter().zip(expected) {
+            assert!(l.local && l.point.is_some() == point.is_some());
+            let near = |local: Vec3, com: Vec3| {
+                let error = (body.orientation.rotate(local) - axes.rotate(com)).norm();
+                assert!(error <= 1e-13 * com.norm().max(1.), "{local:?} for {com:?}");
+            };
+            near(l.vector, vector);
+            if let Some(p) = point {
+                near(l.point.unwrap(), p);
+            }
+        }
+    }
+
+    /// The engine and transmission blocks of a chassis with products of inertia (Ixz = -402.7 kg·m² of
+    /// FMTV_ChassisFront.cpp:34) turn about the X axis of the reference frame, as in ChEngineShafts::Initialize, and
+    /// not about the first principal axis, 16 degrees off.
+    #[test]
+    fn the_powertrain_turns_about_the_axis_of_the_reference_frame() {
+        let model = VehicleModel::new("LMTV").unwrap();
+        let built = model.initialize().unwrap();
+        let chassis = &built.vehicle.car.chassis;
+        assert_ne!(chassis.reference.rotation, Quat::IDENTITY);
+        let forward = chassis.reference_frame(&built.world).unwrap().rotation;
+        let body = built.world.body(chassis.body).unwrap();
+        for id in built.vehicle.power.unwrap().couplings {
+            let Coupling::Rotation { axis, .. } = built.links.links[id] else {
+                panic!("not a block");
+            };
+            let error = body.orientation.rotate(axis) - forward.rotate(Vec3::X);
+            assert!(error.norm() < 1e-14, "{error:?}");
+        }
+    }
+
+    /// A step in which a hub locks or releases applies no input of the step before, although the lags of the compiled
+    /// vehicle are on: `ChLinkLock::RebuildLink` marks the system out of date (ChLinkLock.cpp:1935). Every other step
+    /// of the compiled vehicle has the lags.
+    #[test]
+    fn a_hub_that_locks_or_releases_ends_every_lag_of_the_step() {
+        let mut model = VehicleModel::new("mrole_Reduced").unwrap();
+        model.set_brake_type(BrakeType::Simple);
+        model.set_engine_type(EngineKind::Shafts);
+        model.set_transmission_type(TransmissionKind::AutomaticShafts);
+        model.enable_brake_locking(true);
+        model.set_compiled_quirks(true);
+        assert!(model.set_init_fwd_vel(20.));
+        assert!(model.set_aerodynamic_drag(0.5, 50., 1.2));
+        let mut m = model.initialize().unwrap();
+        let commands = |steering, throttle, braking| {
+            let mut d = DriverCommands::default();
+            assert!(d.set_steering(steering) && d.set_throttle(throttle) && d.set_braking(braking));
+            d
+        };
+        // The steering changes slowly, so that the recovery speed limit does not cut the correction of the rack. The
+        // brakes of a locked hub have no torque that could be late.
+        let steps = [
+            (commands(0.001, 0.2, 0.), None),
+            (commands(0.002, 0.6, 0.5), Some(false)),
+            (commands(0.001, 1., 1.), Some(true)),
+            (commands(0.003, 0.4, 0.995), Some(false)),
+            (commands(0.002, 0.9, 0.5), Some(true)),
+            (commands(0.001, 0.1, 0.4), Some(false)),
+        ];
+        for (i, (driver, afresh)) in steps.into_iter().enumerate() {
+            let mut late = [false; 4].map(|_| m.clone());
+            let [steering, power, brake, load] = &mut late;
+            steering
+                .vehicle
+                .set_steering_lag(&mut steering.world, false)
+                .unwrap();
+            power.vehicle.set_powertrain_lag(false);
+            brake
+                .vehicle
+                .set_brake_lag(&mut brake.world, false)
+                .unwrap();
+            load.vehicle.set_load_lag(false);
+            let step = |m: &mut crate::vehicle_models::wrapper::ModelVehicle| {
+                m.synchronize(&driver).unwrap();
+                m.advance(1e-3).unwrap();
+                let bodies = m.world.bodies().iter();
+                let mut state: Vec<f64> = bodies
+                    .flat_map(|b| {
+                        let (v, w) = (b.velocity, b.angular_velocity);
+                        [v.x, v.y, v.z, w.x, w.y, w.z]
+                    })
+                    .collect();
+                state.extend(m.train.shafts.iter().map(|s| s.speed));
+                state
+            };
+            let state = step(&mut m);
+            for (name, late) in ["steering", "powertrain", "brake", "load"]
+                .into_iter()
+                .zip(&mut late)
+            {
+                if let Some(afresh) = afresh.filter(|_| i != 3 || name != "brake") {
+                    assert_eq!(step(late) == state, afresh, "step {i}: {name}");
+                }
+            }
         }
     }
 }

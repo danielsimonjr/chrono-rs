@@ -53,6 +53,7 @@ impl ShaftPowertrainSpec {
             forward: gearbox.numbers("Forward Gear Ratios")?.to_vec(),
             reverse: gearbox.number("Reverse Gear Ratio")?,
             connection,
+            block_axis: crate::math::Vec3::X,
         };
         spec.valid().then_some(spec)
     }

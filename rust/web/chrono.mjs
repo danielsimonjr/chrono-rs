@@ -15048,6 +15048,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
                 check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
             },
+            // WheeledVehicle::set_held_load: the values that load `index` had at the synchronize before the present state,
+            // which the next step applies with setLoadLag(true) (restartFrom forgets them; a load that is not set acts as
+            // zero in that step). Throws a RangeError without the lag or for an unknown index.
+            setHeldLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                check(Number.isInteger(index) && index >= 0);
+                check([force, point, torque].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)));
+                check(wasm.wheeled_sync_held_load(index, ...force, ...point, ...torque));
+            },
             // ChWheeledVehicle::LockAxleDifferential: an axle from 0 (front) or -1 (every driven axle);
             // after disconnectDriveline the axle clutches are disabled and transmit nothing.
             lockAxleDifferential(axle, lock) {

@@ -32,6 +32,10 @@ const replay = async (lag, variant) => {
         assert.throws(() => car.setSteeringLag(bad), RangeError);
         assert.throws(() => car.setLoadLag(bad), RangeError);
     }
+    // The values of the synchronize before a restart: only with the lag, for a load of the vehicle, and finite.
+    assert.throws(() => car.setHeldLoad(1, { force: [1, 0, 0] }), RangeError);
+    assert.throws(() => car.setHeldLoad(0, { torque: [0, NaN, 0] }), RangeError);
+    if (!lag) assert.throws(() => car.setHeldLoad(0, { force: [1, 0, 0] }), RangeError);
     const worst = new Array(8).fill(0);
     let index;
     for (const [i, row] of table.filter(r => r[0] === variant).entries()) {

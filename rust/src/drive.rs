@@ -848,11 +848,16 @@ impl Drive {
         }
     }
 
-    /// Forget the input of the last step of a rack ([Self::steering]) with [Self::set_stale_residual] on, so that the
+    /// Forget the input of the last step of a steering or brake drive with [Self::set_stale_residual] on, so that the
     /// next step takes the present input, as the first one does. No effect on the other drives.
-    pub(crate) fn forget_rack_input(&mut self) {
-        if let Kind::Steering { updated, .. } = &mut self.kind {
-            *updated = None;
+    pub(crate) fn forget_last_input(&mut self) {
+        match &mut self.kind {
+            Kind::Steering { updated, .. } | Kind::Brake { updated, .. } => *updated = None,
+            Kind::AngularSteering {
+                setpoint: Some(setpoint),
+                ..
+            } => setpoint.updated = None,
+            _ => {}
         }
     }
 

@@ -695,6 +695,31 @@ pub extern "C" fn wheeled_sync_external_load(
     .unwrap_or(-1)
 }
 
+/// [WheeledVehicle::set_held_load]: the values of load `index` that the next step applies with the load lag, as
+/// [wheeled_sync_external_load] takes them. False, with the vehicle unchanged, without a vehicle or the lag, for an
+/// unknown index or a value that is not finite.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn wheeled_sync_held_load(
+    index: usize,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> bool {
+    let load = ChassisLoad {
+        force: Vec3::new(fx, fy, fz),
+        point: Vec3::new(px, py, pz),
+        torque: Vec3::new(tx, ty, tz),
+    };
+    with_vehicle(|car| car.set_held_load(index, load).is_some()).unwrap_or(false)
+}
+
 /// `LockAxleDifferential(axle, lock != 0)` with `axle` -1 for every driven
 /// axle, or `LockCentralDifferential(0, lock != 0)` when `central` is 1.
 /// False, with the train unchanged, without a vehicle, for an axle that is

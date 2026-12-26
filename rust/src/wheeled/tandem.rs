@@ -105,6 +105,7 @@ impl MultiAxleSpec {
             spin,
             |scene, shafts, links, chassis, inputs| {
                 self.line
+                    .in_chassis_frame(chassis.reference.rotation)
                     .install(scene, shafts, links, chassis.body, &inputs)
             },
         )
