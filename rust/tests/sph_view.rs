@@ -5,7 +5,7 @@ use chrono_rs::{
     geometry::Aabb,
     math::{Frame, Quat, Vec3, Vec3f},
     mbs_yaml::sph::{ReadOptions, SphDescription, SphVisual},
-    render::{view::srgb_to_linear, Scene},
+    render::{view::srgb_to_linear, Material, Scene},
     sph::{output::Counts, view::*},
 };
 
@@ -484,6 +484,35 @@ fn the_state_of_a_system_feeds_the_view() {
     let (mut system, _) = System::from_problem(&mut problem, config, &props, &[]).unwrap();
     let id = system
         .add_body(
+
+    // A scene with room for a part of the view stays as it is.
+    let mut full = Scene::default();
+    while full.add_material(Material::default()).is_some() {}
+    let count = full.materials().len();
+    let mut view = SphView::new();
+    assert!(!view.attach(&mut full, &state));
+    // One free place holds the material of the clouds, but not those of the boxes.
+    let mut tight = Scene::default();
+    for _ in 1..count {
+        tight.add_material(Material::default()).unwrap();
+    }
+    assert!(!view.attach(&mut tight, &state));
+    assert_eq!(tight.materials().len(), count - 1);
+    assert!(tight.objects().is_empty() && tight.vertices().is_empty());
+
+    // Many settings take the time of a sorted map, not of a list for each tag.
+    for tag in 0..1 << 20 {
+        view.set_active_box_visibility(tag % 2 == 0, tag);
+    }
+    let shown = |view: &SphView| {
+        view.wire_boxes(&later)
+            .iter()
+            .map(|b| b.visible)
+            .collect::<Vec<_>>()
+    };
+    let before = shown(&view);
+    view.set_active_box_visibility(true, -1);
+    assert_ne!(before, shown(&view));
             &[Vec3::ZERO, Vec3::new(0.01, 0., 0.)],
             BodyState {
                 position: Vec3::new(0.05, 0.05, 0.3),

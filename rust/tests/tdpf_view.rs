@@ -6,7 +6,7 @@ use chrono_rs::{
         sph::ReadOptions,
         tdpf::{TdpfDescription, TdpfVisual},
     },
-    render::Scene,
+    render::{Material, Scene},
     tdpf::{
         view::*,
         waves::{WaveComponent, WaveField},
@@ -263,3 +263,9 @@ fn defaults_are_the_documented_ones_and_bad_input_is_rejected() {
         assert!(!scene.objects()[0].visible);
     }
 }
+    // A scene with room for a part of the view stays as it is.
+    let mut scene = Scene::default();
+    while scene.add_material(Material::default()).is_some() {}
+    let mut view = WaveView::new(params).unwrap();
+    assert!(!view.attach(&mut scene));
+    assert!(scene.vertices().is_empty() && scene.indices().is_empty());

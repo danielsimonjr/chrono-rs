@@ -576,7 +576,7 @@ impl SphView {
         if self.objects.is_some() || !state.valid() {
             return false;
         }
-        self.objects = self.add_objects(scene, state);
+        self.objects = scene.all_or_none(|scene| self.add_objects(scene, state));
         self.objects.is_some()
     }
 

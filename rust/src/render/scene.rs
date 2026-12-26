@@ -705,6 +705,33 @@ impl Scene {
         Some(self.materials.len() - 1)
     }
 
+    /// Run `add`, which only adds to the scene, and take back what it added when it returns None.
+    pub(crate) fn all_or_none<T>(&mut self, add: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let sizes = [
+            self.vertices.len(),
+            self.indices.len(),
+            self.meshes.len(),
+            self.textures.len(),
+            self.materials.len(),
+            self.objects.len(),
+        ];
+        let (changed, clouds) = (self.changed.clone(), self.clouds.len());
+        let added = add(self);
+        if added.is_none() {
+            let [vertices, indices, meshes, textures, materials, objects] = sizes;
+            self.vertices.truncate(vertices);
+            self.indices.truncate(indices);
+            self.meshes.truncate(meshes);
+            self.textures.truncate(textures);
+            self.materials.truncate(materials);
+            self.objects.truncate(objects);
+            self.clouds.truncate(clouds);
+            self.shared.retain(|_, mesh| *mesh < meshes);
+            self.changed = changed;
+        }
+        added
+    }
+
     pub fn set_material(&mut self, id: usize, material: Material) -> bool {
         if id >= self.materials.len() || !material.valid(self.textures.len()) {
             return false;

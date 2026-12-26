@@ -330,7 +330,7 @@ impl WaveView {
     /// second call or a full scene.
     pub fn attach(&mut self, scene: &mut Scene) -> bool {
         if self.objects.is_none() {
-            self.objects = self.add_objects(scene);
+            self.objects = scene.all_or_none(|scene| self.add_objects(scene));
             return self.objects.is_some();
         }
         false
