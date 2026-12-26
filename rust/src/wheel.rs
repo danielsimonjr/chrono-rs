@@ -28,9 +28,11 @@ pub use pac02::{Pac02Coefficients, Pac02Tire, Side};
 pub use pac89::Pac89Tire;
 pub use queries::TireReport;
 pub use rig::{
-    delayed, terrain_force_about, test_rig_ramp, test_rig_rot_speed, HubState, RigEvents,
-    RigFunction, RigMechanism, RigOutputs, TerrainParamsGranular, TerrainParamsRigid,
-    TerrainParamsScm, TerrainPatchSize, WheelRigMode, WheelRigTerrain, WheelTestRig,
+    delayed, hub_yaw, loaded_travel, steering_map, terrain_force_about, test_rig_ramp,
+    test_rig_rot_speed, HubState, LoadedTravel, RigEvents, RigFunction, RigMechanism, RigOutputs,
+    SteeringActuator, SteeringMap, TerrainParamsGranular, TerrainParamsRigid, TerrainParamsScm,
+    TerrainPatchSize, WheelAssembly, WheelRigMode, WheelRigModel, WheelRigSoil, WheelRigTerrain,
+    WheelRigTire, WheelTestRig,
 };
 pub use rig::{
     CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,
@@ -585,8 +587,14 @@ impl System {
     /// (`m_tireforce` of ChForceElementTire after Advance: N and N·m), for a wheel with the force lag of
     /// [Self::set_tire_force_lag]; None for another wheel.
     pub fn tmeasy_lagged_loads(&self, id: usize) -> Option<[Vec3; 2]> {
-        match &self.wheels.get(id)?.tire {
-            Some(Tire::TMeasy(_, old)) => old.lagged,
+        self.tmeasy_model(id)?;
+        self.tire_lagged_loads(id)
+    }
+
+    /// [Self::tmeasy_lagged_loads] of a TMeasy or a handling tire.
+    pub fn tire_lagged_loads(&self, id: usize) -> Option<[Vec3; 2]> {
+        match self.wheels.get(id)?.tire.as_ref()? {
+            Tire::TMeasy(_, old) | Tire::Handling(_, old) => old.lagged,
             _ => None,
         }
     }

@@ -1,0 +1,863 @@
+//! The multibody model of `ChWheelTestRig`: `CreateMechanism`, `CreateTerrain`, `Initialize` and `Advance` for the
+//! wheel assemblies of its class VehicleWheelAssembly, on rigid and on SCM terrain.
+use super::{
+    hub_yaw, loaded_travel, steering_map, HubState, LoadedTravel, RigEvents, RigOutputs,
+    TerrainParamsRigid, TerrainParamsScm, WheelRigMode, WheelRigTerrain, WheelTestRig,
+};
+use crate::{
+    coupled::{Coupling, Couplings},
+    drive::Drive,
+    functions::forward_derivative,
+    geometry::CollisionMesh,
+    joints::Joint,
+    math::{Frame, Quat, Vec3},
+    mbs_yaml::vehicle::SteeringInput,
+    physics::{Body, System},
+    rotation::AngleSequence,
+    scm::{ActiveDomain, Grid},
+    shaft::{checkpoint::Train, MotorFunction, MotorMode, SetpointState, Shaft},
+    soil::Soil,
+    terrain::Terrain,
+    vehicle_cosim::TerrainForce,
+    wheel::{HandlingModel, RigidTire, Side, TMeasyModel, WheelSpec},
+    wheeled::SuspensionSpec,
+};
+
+/// Wheel centre without a suspension and mounting point of a suspension on the chassis, in m.
+const WHEEL_AT: Vec3 = Vec3::new(0., 0.3, -0.4);
+const MOUNT_AT: Vec3 = Vec3::new(0., 0., -0.4);
+/// Largest speed in m/s at which a motor corrects its position, the default of a ChSystem.
+const RECOVERY_SPEED: f64 = 0.6;
+/// Newton iterations and update norm of `DoAssembly(POSITION)`.
+const ASSEMBLY_ITERATIONS: usize = 6;
+const ASSEMBLY_TOLERANCE: f64 = 1e-6;
+/// Height in m of the road under the tire while there is no terrain.
+const NO_ROAD: f64 = -1e6;
+/// Inertia of the two shafts of the wheel motor, in kg m^2.
+const SHAFT_INERTIA: f64 = 0.1;
+/// Elastic stiffness in Pa/m and damping in Pa s/m of the SCM soil.
+const SCM_ELASTIC: f64 = 2e8;
+const SCM_DAMPING: f64 = 3e4;
+
+/// The tire of a [WheelAssembly]. A force element tire rolls on rigid terrain only.
+#[derive(Clone, Debug)]
+pub enum WheelRigTire {
+    TMeasy(TMeasyModel),
+    Handling(HandlingModel),
+    Rigid(RigidTire, Option<CollisionMesh>),
+}
+
+/// `ChWheelTestRig::WheelAssembly` as the constructors of `ChWheelTestRig` fill it (VehicleWheelAssembly): a wheel with
+/// its tire, alone or on the left spindle of a suspension.
+#[derive(Clone, Debug)]
+pub struct WheelAssembly {
+    pub wheel: WheelSpec,
+    pub tire: WheelRigTire,
+    pub suspension: Option<SuspensionSpec>,
+    /// Take `ChSuspension::GetMass` as compiled ([crate::axle::Axle::compiled_mass]).
+    pub compiled_quirks: bool,
+}
+
+impl WheelAssembly {
+    /// `HasSuspension`.
+    pub fn has_suspension(&self) -> bool {
+        self.suspension.is_some()
+    }
+
+    /// Whether the assembly has a steering actuator: a suspension that takes tie rods.
+    pub fn is_steerable(&self) -> bool {
+        self.suspension
+            .as_ref()
+            .is_some_and(SuspensionSpec::steerable)
+    }
+
+    fn mount(&self, world: &mut System, spindle: usize) -> Option<usize> {
+        let id = world.add_wheel(spindle, self.wheel, 0., None)?;
+        match self.tire.clone() {
+            WheelRigTire::TMeasy(t) => world.fit_tmeasy(id, t)?,
+            WheelRigTire::Handling(t) => world.fit_handling(id, t, Side::Left)?,
+            WheelRigTire::Rigid(t, mesh) => return world.fit_rigid(id, t, mesh).map(|()| id),
+        }
+        world.set_tire_force_lag(id, true).then_some(id)
+    }
+}
+
+/// The parameters of the terrain types that [WheelRigModel::new] builds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WheelRigSoil {
+    /// `SetTerrainRigid`.
+    Rigid(TerrainParamsRigid),
+    /// `SetTerrainSCM`, for a rigid tire.
+    Scm(TerrainParamsScm),
+}
+
+/// `ChWheelTestRig::SteeringActuator`: the motor that steers the wheel. Its coordinate is zero as installed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SteeringActuator {
+    /// `SteeringActuatorLinear` (ChLinkMotorLinearPosition): `body` slides along `axis` of `base`, in m.
+    Linear {
+        joint: usize,
+        base: usize,
+        body: usize,
+        axis: Vec3,
+        rest: f64,
+    },
+    /// `SteeringActuatorRotational` (ChLinkMotorRotationAngle): a [Drive::angular_steering], in rad.
+    Rotational { joint: usize },
+}
+
+fn along(world: &System, [base, body]: [usize; 2], axis: Vec3) -> Option<f64> {
+    let (base, body) = (world.body(base)?, world.body(body)?);
+    Some(base.point_to_local(body.position).dot(axis))
+}
+
+impl SteeringActuator {
+    /// Slide `body` along the world `axis` of `base` with a prismatic guide, as the steering rack of the rig. None,
+    /// with the system unchanged, for bodies or an axis that cannot be joined.
+    pub fn linear(world: &mut System, base: usize, body: usize, axis: Vec3) -> Option<Self> {
+        let at = world.body(body)?.position;
+        let guide = Joint::prismatic(base, body, at, axis, world.bodies())?;
+        let law = MotorFunction::Setpoint(SetpointState {
+            clock: world.time(),
+            ..SetpointState::default()
+        });
+        let bodies = world.bodies();
+        let motor = Drive::linear_position(base, body, at, axis, law, RECOVERY_SPEED, bodies)?;
+        let axis = world.body(base)?.direction_to_local(axis.normalized());
+        let rest = along(world, [base, body], axis)?;
+        world.joints.extend([guide, Joint::Drive(motor)]);
+        Some(Self::Linear {
+            joint: world.joints.len() - 1,
+            base,
+            body,
+            axis,
+            rest,
+        })
+    }
+
+    /// Turn `body` about the world `axis` of `base` with a revolute joint at `at`, by at most `range` rad.
+    /// None, with the system unchanged, for bodies, an axis or a range that [Drive::angular_steering] refuses.
+    pub fn rotational(
+        world: &mut System,
+        base: usize,
+        body: usize,
+        at: Vec3,
+        axis: Vec3,
+        range: f64,
+    ) -> Option<Self> {
+        let hinge = Joint::revolute(base, body, at, axis, world.bodies())?;
+        let motor = Drive::angular_steering(base, body, axis, range, world.bodies())?;
+        world.joints.extend([hinge, Joint::Drive(motor)]);
+        Some(Self::Rotational {
+            joint: world.joints.len() - 1,
+        })
+    }
+
+    /// `GetCoordinate`, in m or rad.
+    pub fn coordinate(&self, world: &System) -> Option<f64> {
+        match *self {
+            Self::Linear {
+                base,
+                body,
+                axis,
+                rest,
+                ..
+            } => Some(along(world, [base, body], axis)? - rest),
+            Self::Rotational { joint } => match world.joints.get(joint)? {
+                Joint::Drive(d) => Some(d.steering_state(world.bodies())?.displacement),
+                _ => None,
+            },
+        }
+    }
+
+    /// `SetFunction` for the next step, which starts at the time of the system: the `value` and the `rate` of the
+    /// function at that time. The step corrects toward `held`, the value of the last update of the motor. False, with
+    /// the system unchanged, for a value that is not finite or a system without the motor.
+    pub fn command(&self, world: &mut System, value: f64, rate: f64, held: f64) -> bool {
+        let (Self::Linear { joint, .. } | Self::Rotational { joint }) = *self;
+        let clock = world.time();
+        let Some(Joint::Drive(drive)) = world.joints.get_mut(joint) else {
+            return false;
+        };
+        let state = SetpointState {
+            value,
+            rate,
+            clock,
+            last_x: clock,
+            updated: Some(held),
+        };
+        drive.set_setpoint(state)
+    }
+}
+
+/// Bodies, joints and motors of [WheelRigModel], as indices into its system and its shafts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Parts {
+    ground: usize,
+    carrier: usize,
+    chassis: usize,
+    slip: Option<usize>,
+    hub: usize,
+    wheel: usize,
+    lin_motor: Option<usize>,
+    drop_motor: Option<usize>,
+    travel_motor: Option<usize>,
+    slip_lock: Option<usize>,
+    rot_motor: Option<usize>,
+    actuator: Option<SteeringActuator>,
+}
+
+/// `ChWheelTestRig`: a wheel or a wheel on a suspension, held by a carrier that moves along +X over a terrain patch.
+///
+/// The ground is body 0 of the rig, the carrier slides on it along X and the chassis on the carrier along Z. The
+/// chassis holds the wheel through the slip body, or the suspension. Each substep has the order of the C++: the tire
+/// loads of the substep before act on the hub, the speed motors follow their functions at the start of the substep and
+/// the position motors correct toward the function at the last update. Granular and CRM terrain and the terrain type
+/// NONE, which `Advance` dereferences as a null pointer, are refused.
+#[derive(Clone, Debug)]
+pub struct WheelRigModel {
+    rig: WheelTestRig,
+    world: System,
+    train: Train,
+    couplings: Couplings,
+    parts: Parts,
+    hub_offset: f64,
+    loaded: Option<LoadedTravel>,
+    // Slip angle and actuator function at the last update of the links.
+    slip_held: [f64; 2],
+    steer_held: f64,
+    force: TerrainForce,
+}
+
+fn position(world: &System, id: usize) -> Option<Vec3> {
+    Some(world.body(id)?.position)
+}
+
+/// `ChSystem::DoAssembly(POSITION)`: move the bodies, weighted by their masses, until every joint and motor holds.
+/// None, with the system unchanged, when an iteration fails. Like the C++ it accepts the result of the last iteration.
+fn assemble_positions(world: &mut System) -> Option<()> {
+    let mut bodies = world.bodies().to_vec();
+    let velocities: Vec<_> = bodies
+        .iter()
+        .map(|b| (b.velocity, b.angular_velocity))
+        .collect();
+    for _ in 0..ASSEMBLY_ITERATIONS {
+        for b in &mut bodies {
+            (b.velocity, b.angular_velocity) = (Vec3::ZERO, Vec3::ZERO);
+        }
+        let previous = bodies.clone();
+        // Over one second the velocities are the displacements.
+        crate::joints::project_positions(&world.joints, &previous, &mut bodies).ok()?;
+        let largest = bodies
+            .iter()
+            .filter(|b| !b.fixed)
+            .map(|b| b.velocity.norm().max(b.angular_velocity.norm()))
+            .fold(0., f64::max);
+        if !largest.is_finite() {
+            return None;
+        }
+        if largest < ASSEMBLY_TOLERANCE {
+            break;
+        }
+    }
+    for (id, (mut body, (v, w))) in bodies.into_iter().zip(velocities).enumerate() {
+        (body.velocity, body.angular_velocity) = (v, w);
+        body.validate().ok()?;
+        *world.body_mut(id)? = body;
+    }
+    Some(())
+}
+
+impl WheelRigModel {
+    /// The constructor and `Initialize(mode, drop_speed)`: build the mechanism and the terrain patch in `world`, which
+    /// gives the contact method and the solver and must hold no body. The settings, functions and the terrain size are
+    /// those of `rig`, whose terrain type must be the one of `soil`; the rig must not be initialized. The drop speed is
+    /// in m/s. A wheel on a suspension goes to the travel at which the suspension carries the normal load
+    /// ([loaded_travel]); a steering angle input computes the [super::SteeringMap]. A steering input without a steerable
+    /// suspension or outside TEST mode is dropped, as in the C++. None for invalid input, an assembly that fails, a
+    /// tire that the terrain does not take and a terrain that cannot be built.
+    pub fn new(
+        mut world: System,
+        mut rig: WheelTestRig,
+        assembly: &WheelAssembly,
+        soil: WheelRigSoil,
+        mode: WheelRigMode,
+        drop_speed: f64,
+    ) -> Option<Self> {
+        let kind = match soil {
+            WheelRigSoil::Rigid(_) => WheelRigTerrain::Rigid,
+            WheelRigSoil::Scm(_) => WheelRigTerrain::Scm,
+        };
+        let rigid = matches!(assembly.tire, WheelRigTire::Rigid(..));
+        if !world.bodies().is_empty() || rig.terrain != kind || !rig.valid_settings() {
+            return None;
+        }
+        if kind == WheelRigTerrain::Scm && !rigid {
+            return None;
+        }
+        world.gravity = Vec3::new(0., 0., -rig.gravity);
+        *world.wheel_terrain_mut() = Terrain::flat(NO_ROAD, 0.8)?;
+        let (mut train, mut couplings) = (Train::default(), Couplings::default());
+        let test = mode == WheelRigMode::Test;
+
+        let mut ground = Body::new(1., Vec3::ZERO).ok()?;
+        ground.fixed = true;
+        let ground = world.add_body(ground);
+        let carrier = world.add_body(Body::new(1., Vec3::ZERO).ok()?);
+        let chassis = world.add_body(Body::new(1., Vec3::ZERO).ok()?);
+        let guide = Joint::prismatic(ground, carrier, Vec3::ZERO, Vec3::X, world.bodies())?;
+        world.joints.push(guide);
+        let speed_motor = |world: &mut System, a, b, axis| {
+            let drive =
+                Drive::linear_tracked(a, b, Vec3::ZERO, axis, 0., RECOVERY_SPEED, world.bodies())?;
+            world.joints.push(Joint::Drive(drive));
+            Some(world.joints.len() - 1)
+        };
+        let lin_motor = match test && rig.drives_carrier() {
+            true => Some(speed_motor(&mut world, ground, carrier, Vec3::X)?),
+            false => None,
+        };
+        let slide = Joint::prismatic(chassis, carrier, Vec3::ZERO, Vec3::Z, world.bodies())?;
+        world.joints.push(slide);
+        let drop_motor = match test {
+            true => Some(speed_motor(&mut world, chassis, carrier, Vec3::Z)?),
+            false => None,
+        };
+        let mut parts = Parts {
+            ground,
+            carrier,
+            chassis,
+            slip: None,
+            hub: 0,
+            wheel: 0,
+            lin_motor,
+            drop_motor,
+            travel_motor: None,
+            slip_lock: None,
+            rot_motor: None,
+            actuator: None,
+        };
+        let wheel_mass = assembly.wheel.mass;
+        let mut assembly_mass = 0.;
+        let frame = Frame::new(WHEEL_AT, Quat::from_axis_angle(Vec3::X, -rig.camber));
+        if let Some(suspension) = &assembly.suspension {
+            let rack = match assembly.is_steerable() {
+                true => {
+                    let rack = world.add_body(Body::new(1., MOUNT_AT).ok()?);
+                    let actuator = SteeringActuator::linear(&mut world, chassis, rack, Vec3::Y)?;
+                    parts.actuator = Some(actuator);
+                    Some(rack)
+                }
+                false => None,
+            };
+            let axle = suspension.install(
+                &mut world,
+                &mut train,
+                &mut couplings,
+                chassis,
+                MOUNT_AT,
+                [0.; 2],
+                rack,
+            )?;
+            assembly_mass += match assembly.compiled_quirks {
+                true => axle.compiled_mass(&world)?,
+                false => axle.mass(&world)?,
+            };
+            let [left, right] = axle.spindles();
+            if axle.is_independent() {
+                let at = Frame::new(position(&world, right)?, Quat::IDENTITY);
+                let vertical = [false, false, true, false, false, false];
+                let lock = Joint::mate(right, chassis, at, at, vertical, world.bodies())?;
+                world.joints.push(lock);
+            }
+            parts.hub = left;
+        } else {
+            let mut hub = Body::new(1., WHEEL_AT).ok()?;
+            hub.orientation = frame.rotation;
+            hub.fixed = mode == WheelRigMode::Suspend;
+            parts.hub = world.add_body(hub);
+            parts.slip = Some(world.add_body(Body::new(1., MOUNT_AT).ok()?));
+        }
+        let hub_mass = world.body(parts.hub)?.mass();
+        parts.wheel = assembly.mount(&mut world, parts.hub)?;
+        // The wheel and the tire. The spindle of a wheel without a suspension has no mass of its own.
+        let mounted = world.body(parts.hub)?.mass() - hub_mass;
+        assembly_mass += mounted;
+        if parts.slip.is_some() {
+            let hub = world.body_mut(parts.hub)?;
+            hub.set_mass(mounted).then_some(())?;
+            hub.inertia = hub.inertia - Vec3::new(1., 1., 1.) + Vec3::new(0.01, 0.02, 0.01);
+        }
+        let radius = world.tire_radius(parts.wheel)?;
+        let mut plan = rig.mechanism(wheel_mass, assembly_mass, radius);
+        if parts.slip.is_none() {
+            // A suspension takes the place of the slip body in the total mass.
+            if let Some(SteeringActuator::Linear { body, .. }) = parts.actuator {
+                assembly_mass += wheel_mass;
+                weigh(&mut world, body, wheel_mass, plan.inertia)?;
+            }
+            plan = rig.mechanism(wheel_mass, assembly_mass - wheel_mass, radius);
+        }
+        weigh(&mut world, carrier, plan.carrier_mass, plan.inertia)?;
+        weigh(&mut world, chassis, plan.chassis_mass, plan.inertia)?;
+
+        if let Some(slip) = parts.slip {
+            weigh(&mut world, slip, wheel_mass, plan.inertia)?;
+            let at = Frame::new(WHEEL_AT, Quat::IDENTITY);
+            let rest = [MotorFunction::Constant(0.); 3];
+            let lock = Joint::motion_imposed(
+                chassis,
+                slip,
+                at,
+                at,
+                rest,
+                rest,
+                AngleSequence::CardanXyz,
+                world.bodies(),
+            )?;
+            world.joints.push(lock);
+            parts.slip_lock = Some(world.joints.len() - 1);
+            let turn = -std::f64::consts::FRAC_PI_2 - rig.camber;
+            let at = Frame::new(WHEEL_AT, Quat::from_axis_angle(Vec3::X, turn));
+            let axle = Joint::lock_revolute(parts.hub, slip, at, world.bodies())?;
+            world.joints.push(axle);
+        } else if test {
+            let at = position(&world, parts.hub)?;
+            let hold = MotorFunction::Setpoint(SetpointState::default());
+            let bodies = world.bodies();
+            let drive = Drive::linear_position(
+                chassis,
+                parts.hub,
+                at,
+                Vec3::Z,
+                hold,
+                RECOVERY_SPEED,
+                bodies,
+            )?;
+            world.joints.push(Joint::Drive(drive));
+            parts.travel_motor = Some(world.joints.len() - 1);
+        }
+        let height = |w: &System| Some(position(w, parts.hub)?.z - position(w, chassis)?.z);
+        let hub_offset = height(&world)?;
+        if test && rig.drives_wheel() {
+            let shaft = Shaft {
+                inertia: SHAFT_INERTIA,
+                angle: 0.,
+                speed: 0.,
+                torque: 0.,
+                fixed: false,
+            };
+            let first = train.shafts.len();
+            train.shafts.extend([shaft, shaft]);
+            let axis = Vec3::new(0., -1., 0.);
+            for (i, body) in [chassis, parts.hub].into_iter().enumerate() {
+                let shaft = first + i;
+                couplings.add(Coupling::Rotation { shaft, body, axis }, &world, &train)?;
+            }
+            let zero = MotorFunction::Constant(0.);
+            parts.rot_motor =
+                Some(train.add_driven_motor(first, first + 1, MotorMode::Speed, zero)?);
+        }
+        if !test || parts.actuator.is_none() {
+            rig.steer = None;
+        }
+
+        let mut model = Self {
+            rig,
+            world,
+            train,
+            couplings,
+            parts,
+            hub_offset,
+            loaded: None,
+            slip_held: [0.; 2],
+            steer_held: 0.,
+            force: TerrainForce::default(),
+        };
+        model.settle()?;
+        let hub = position(&model.world, parts.hub)?;
+        model
+            .rig
+            .initialize(mode, drop_speed, hub, radius)
+            .then_some(())?;
+        model.lay_terrain(soil)?;
+        Some(model)
+    }
+
+    /// `ComputeLoadedTravel` and `ComputeSteeringMap`.
+    fn settle(&mut self) -> Option<()> {
+        if let Some(motor) = self.parts.travel_motor {
+            let mut world = self.world.clone();
+            let found = loaded_travel(self.rig.normal_load, |travel| {
+                let mut trial = world.clone();
+                self.hold_travel(&mut trial, travel)?;
+                assemble_positions(&mut trial)?;
+                let force = self.static_reaction(&trial, motor)?;
+                world = trial;
+                Some(force)
+            });
+            // The rig keeps the design configuration when that one fails.
+            if let Some(found) = found {
+                self.world = world;
+                self.loaded = Some(found);
+            }
+        }
+        let yaw = self.yaw()?;
+        self.rig.steer_yaw0 = yaw;
+        if let (Some(actuator), Some(SteeringInput::Angle)) =
+            (self.parts.actuator, self.rig.steering_input())
+        {
+            let start = &mut self.world;
+            assemble_positions(start)?;
+            let start = self.world.clone();
+            let mut world = start.clone();
+            let mut first = true;
+            let map = steering_map(|coordinate, restart| {
+                let mut trial = if restart {
+                    start.clone()
+                } else {
+                    world.clone()
+                };
+                let moved = actuator.command(&mut trial, coordinate, 0., coordinate)
+                    && (std::mem::take(&mut first) || assemble_positions(&mut trial).is_some());
+                world = trial;
+                moved.then(|| self.yaw_of(&world)).flatten()
+            });
+            self.rig.steer_yaw0 = self.yaw()?;
+            if map.is_none() {
+                // The actuator does not steer the wheel.
+                self.rig.steer = None;
+            }
+            self.rig.steer_map = map;
+        }
+        Some(())
+    }
+
+    fn hold_travel(&self, world: &mut System, travel: f64) -> Option<()> {
+        let joint = world.joints.get_mut(self.parts.travel_motor?)?;
+        let Joint::Drive(drive) = joint else {
+            return None;
+        };
+        let state = SetpointState {
+            value: travel,
+            updated: Some(travel),
+            ..SetpointState::default()
+        };
+        drive.set_setpoint(state).then_some(())
+    }
+
+    /// Force in N of a motor in the static configuration of `world`: the multiplier of a step from rest, whose
+    /// equations at the start of the step are those of `DoAssembly(ACCELERATION)`.
+    fn static_reaction(&self, world: &System, motor: usize) -> Option<f64> {
+        let (mut trial, mut train, mut couplings) =
+            (world.clone(), self.train.clone(), self.couplings.clone());
+        trial
+            .set_max_penetration_recovery_speed(Some(0.))
+            .then_some(())?;
+        couplings
+            .step(&mut trial, &mut train, self.rig.step_size)
+            .ok()?;
+        trial.drive_reaction(motor)
+    }
+
+    fn lay_terrain(&mut self, soil: WheelRigSoil) -> Option<()> {
+        let (height, offset) = self.rig.terrain_location();
+        let at = Vec3::new(self.rig.patch_center_x(), offset, height);
+        let frame = Frame::new(at, Quat::IDENTITY);
+        let size = self.rig.size;
+        match soil {
+            WheelRigSoil::Rigid(p) => {
+                let mut terrain = Terrain::default();
+                let mu = f64::from(p.mu);
+                terrain.add_box_patch(frame, size.length, size.width, 0.1, None, mu)?;
+                terrain.initialize(&mut self.world).then_some(())?;
+                let patch = self.world.bodies().len() - 1;
+                let body = self.world.body_mut(patch)?;
+                body.material.friction = Some(mu);
+                body.material.restitution = Some(f64::from(p.cr));
+                body.hertz_material.young = f64::from(p.young);
+                body.validate().ok()?;
+                *self.world.wheel_terrain_mut() = terrain;
+            }
+            WheelRigSoil::Scm(p) => {
+                let soil = Soil {
+                    k_phi: p.k_phi,
+                    k_c: p.k_c,
+                    n: p.n,
+                    cohesion: p.cohesion,
+                    friction_deg: p.friction_deg,
+                    janosi: p.janosi,
+                    elastic: SCM_ELASTIC,
+                    damping: SCM_DAMPING,
+                };
+                let mut grid = Grid::centered(size.length, size.width, p.grid_spacing, soil)?
+                    .with_reference_frame(frame)?;
+                grid.add_body(self.parts.hub, self.soil_mesh()?, None)?;
+                let hub = position(&self.world, self.parts.hub)?;
+                let side = 2. * self.rig.radius;
+                let domain = ActiveDomain {
+                    body: self.parts.chassis,
+                    center: self.world.body(self.parts.chassis)?.point_to_local(hub),
+                    dimensions: Vec3::new(side, 1., side),
+                };
+                grid.add_active_domain(domain).then_some(())?;
+                self.world.set_scm(Some(grid)).then_some(())?;
+            }
+        }
+        Some(())
+    }
+
+    /// The contact mesh of a rigid tire as the soil rays of Bullet meet it. None for a cylinder, which the grid takes
+    /// from the body.
+    fn soil_mesh(&self) -> Option<Option<crate::scm::Mesh>> {
+        let hub = self.world.body(self.parts.hub)?;
+        let Some(mesh) = &hub.mesh else {
+            return Some(None);
+        };
+        let place = hub.frame().inverse() * hub.collision_frame();
+        let corners = mesh.vertices().iter().map(|&v| place.transform_point(v));
+        // An SMC system gives its collision models no envelope.
+        let envelope = match self.world.nsc() {
+            Some(_) => hub.collision_envelope,
+            None => 0.,
+        };
+        let faces = mesh.faces().to_vec();
+        let mesh =
+            crate::scm::Mesh::rounded(corners.collect(), faces, hub.mesh_sweep_radius, envelope)?;
+        Some(Some(mesh))
+    }
+
+    /// `Advance(step)`: the phase logic and the steering feedback at the present time, then substeps of at most the
+    /// multibody step size over `step` seconds. None, with the model unchanged, for a step that is not positive and
+    /// finite or takes more than 2^20 substeps, and when a substep fails.
+    pub fn advance(&mut self, step: f64) -> Option<RigEvents> {
+        let size = self.rig.step_size;
+        if !(step.is_finite() && step > 0. && step / size <= f64::from(1 << 20)) {
+            return None;
+        }
+        let mut next = self.clone();
+        let time = next.world.time();
+        let hub = position(&next.world, next.parts.hub)?;
+        let load = next.parts.travel_motor.map(|_| next.force.force.z);
+        let events = next.rig.advance_loaded(time, hub.z, load)?;
+        if events.drop_done {
+            let motors = [next.parts.drop_motor, next.parts.travel_motor];
+            for motor in motors.into_iter().flatten() {
+                next.world.remove_joint(motor).then_some(())?;
+            }
+        }
+        if let Some(coordinate) = next.steering_coordinate() {
+            let yaw = next.yaw()?;
+            next.rig.correct_steering(time, step, yaw, coordinate);
+        }
+        let mut t = 0.;
+        while t < step {
+            let h = size.min(step - t);
+            if h <= 1e-6 * size {
+                break;
+            }
+            next.substep(h)?;
+            t += h;
+        }
+        *self = next;
+        Some(events)
+    }
+
+    fn substep(&mut self, h: f64) -> Option<()> {
+        let time = self.world.time();
+        let drop = self
+            .rig
+            .drop_motor_speed(time)
+            .filter(|_| self.rig.drop_active());
+        let speeds = [
+            (self.parts.lin_motor, self.rig.carrier_speed(time)),
+            (self.parts.drop_motor, drop),
+        ];
+        for (motor, speed) in speeds {
+            if let (Some(motor), Some(speed)) = (motor, speed) {
+                let Joint::Drive(drive) = self.world.joints.get_mut(motor)? else {
+                    return None;
+                };
+                drive.set_speed(speed).then_some(())?;
+            }
+        }
+        if let (Some(motor), Some(speed)) = (self.parts.rot_motor, self.rig.wheel_speed(time)) {
+            let law = MotorFunction::Constant(speed);
+            self.train.set_motor_function(motor, law).then_some(())?;
+        }
+        if let Some(lock) = self.parts.slip_lock {
+            let [value, rate] = self.slip_held;
+            let law = MotorFunction::Setpoint(SetpointState {
+                value: -value,
+                rate: -rate,
+                clock: time,
+                last_x: time,
+                updated: Some(-value),
+            });
+            let zero = MotorFunction::Constant(0.);
+            self.world
+                .joints
+                .get_mut(lock)?
+                .set_imposed_angles([zero, zero, law])
+                .then_some(())?;
+        }
+        if let Some(actuator) = self.parts.actuator {
+            let law = |t: f64| self.rig.steering_motion(t);
+            let (value, rate) = (law(time), forward_derivative(law, time));
+            actuator
+                .command(&mut self.world, value, rate, self.steer_held)
+                .then_some(())?;
+        }
+        let contact = self.world.tire_report(self.parts.wheel).map(|r| r.frame);
+        self.couplings
+            .step(&mut self.world, &mut self.train, h)
+            .ok()?;
+        let time = self.world.time();
+        let slip = |t: f64| self.rig.slip_angle_motion(t);
+        self.slip_held = [slip(time), forward_derivative(slip, time)];
+        self.steer_held = self.rig.steering_motion(time);
+        self.force = self.terrain_load(contact)?;
+        // The force element tires roll on the radius of the last step.
+        self.rig.radius = self.world.tire_radius(self.parts.wheel)?;
+        Some(())
+    }
+
+    /// `ChTire::ReportTireForce` after a substep: the contact or soil load on the hub of a rigid tire, and for a force
+    /// element tire the load that the substep computed in the contact frame of its start.
+    fn terrain_load(&self, contact: Option<Option<Frame>>) -> Option<TerrainForce> {
+        let point = position(&self.world, self.parts.hub)?;
+        let Some(frame) = contact else {
+            let hub = self.parts.hub;
+            let load = match self.world.scm() {
+                Some(_) => self.world.scm_load(hub)?,
+                None => self.world.contact_load(hub)?,
+            };
+            return Some(TerrainForce {
+                point,
+                force: load.force,
+                moment: load.torque,
+            });
+        };
+        let Some(frame) = frame else {
+            return Some(TerrainForce {
+                point,
+                ..TerrainForce::default()
+            });
+        };
+        let [force, moment] = self.world.tire_lagged_loads(self.parts.wheel)?;
+        let axes = crate::rotation::raw_quat_matrix(frame.rotation);
+        let world = |v: Vec3| {
+            let row = |i: usize| axes[i][0] * v.x + axes[i][1] * v.y + axes[i][2] * v.z;
+            Vec3::new(row(0), row(1), row(2))
+        };
+        let force = world(force);
+        Some(TerrainForce {
+            point,
+            force,
+            moment: world(moment) + (frame.position - point).cross(force),
+        })
+    }
+
+    fn yaw(&self) -> Option<f64> {
+        self.yaw_of(&self.world)
+    }
+
+    fn yaw_of(&self, world: &System) -> Option<f64> {
+        let mount = world.body(self.parts.slip.unwrap_or(self.parts.chassis))?;
+        let hub = world.body(self.parts.hub)?;
+        Some(hub_yaw(mount.orientation, hub.orientation))
+    }
+
+    /// The settings, phases and measured quantities of the rig.
+    pub fn rig(&self) -> &WheelTestRig {
+        &self.rig
+    }
+
+    pub fn system(&self) -> &System {
+        &self.world
+    }
+
+    /// What `ComputeLoadedTravel` found, None for a wheel without a suspension and outside TEST mode.
+    pub fn loaded_travel(&self) -> Option<LoadedTravel> {
+        self.loaded
+    }
+
+    /// `GetPos`: the position of the carrier, in m.
+    pub fn pos(&self) -> Option<Vec3> {
+        position(&self.world, self.parts.carrier)
+    }
+
+    /// `GetWheelPos`: the position of the wheel centre, in m.
+    pub fn wheel_pos(&self) -> Option<Vec3> {
+        position(&self.world, self.parts.hub)
+    }
+
+    /// Position of the rig chassis, in m.
+    pub fn chassis_pos(&self) -> Option<Vec3> {
+        position(&self.world, self.parts.chassis)
+    }
+
+    /// Pose and velocities of the hub.
+    pub fn hub(&self) -> Option<HubState> {
+        let b = self.world.body(self.parts.hub)?;
+        Some(HubState {
+            pos: b.position,
+            rot: b.orientation,
+            lin_vel: b.velocity,
+            ang_vel_local: b.orientation.conjugate().rotate(b.angular_velocity),
+        })
+    }
+
+    /// `ReportForces` of the wheel assembly: the terrain force in N and moment in N m on the wheel, at the wheel centre.
+    pub fn tire_force(&self) -> TerrainForce {
+        self.force
+    }
+
+    /// `ReportWheelForce`: [Self::tire_force], or zero while
+    /// measurements are off ([WheelTestRig::output_enabled]).
+    pub fn report_wheel_force(&self) -> TerrainForce {
+        if self.rig.output {
+            self.force
+        } else {
+            TerrainForce::default()
+        }
+    }
+
+    /// The steering actuator of the wheel assembly.
+    pub fn steering_actuator(&self) -> Option<SteeringActuator> {
+        self.parts.actuator
+    }
+
+    fn steering_coordinate(&self) -> Option<f64> {
+        self.parts.actuator?.coordinate(&self.world)
+    }
+
+    /// The state that [WheelTestRig::output_channels] and the measuring functions of the rig take.
+    pub fn outputs(&self) -> Option<RigOutputs> {
+        let carrier = self.world.body(self.parts.carrier)?;
+        let p = &self.parts;
+        let height = position(&self.world, p.hub)?.z - position(&self.world, p.chassis)?.z;
+        Some(RigOutputs {
+            wheel_force: self.force.force,
+            wheel_moment: self.force.moment,
+            lin_motor_force: p
+                .lin_motor
+                .map(|m| self.world.drive_reaction(m).unwrap_or(0.)),
+            rot_motor_load: p
+                .rot_motor
+                .map(|m| self.train.reactions.get(m).copied().unwrap_or(0.)),
+            carrier_x: carrier.position.x,
+            carrier_speed: carrier.velocity.x,
+            steering_actuator: self.steering_coordinate(),
+            hub_yaw: self.yaw(),
+            suspension_travel: p.slip.is_none().then_some(height - self.hub_offset),
+        })
+    }
+}
+
+fn weigh(world: &mut System, id: usize, mass: f64, inertia: f64) -> Option<()> {
+    let body = world.body_mut(id)?;
+    body.set_mass(mass).then_some(())?;
+    body.inertia = Vec3::new(inertia, inertia, inertia);
+    body.validate().ok()
+}

@@ -1602,6 +1602,7 @@ for (const path of [
     "src/chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTireNode.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
+    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeFlexible.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimRigNode.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimViperNode.h",
@@ -1612,6 +1613,7 @@ for (const path of [
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularDEM.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularOMP.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularSPH.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimOtherNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimDBPRig.h",
@@ -2108,6 +2110,7 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigInteractiveDriver.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChDeformableTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChSolidFEATire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChANCFTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ANCFTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ANCFToroidalTire.h",
@@ -2242,9 +2245,6 @@ const unauditedHeaders = new Set([
     "src/chrono_synchrono/communication/mpi/SynMPICommunicator.h",
     "src/chrono_synchrono/flatbuffer/message/SynFlatBuffers_generated.h",
     "src/chrono_synchrono/utils/SynDataPath.h",
-    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularSPH.h",
-    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeFlexible.h",
-    "src/chrono_vehicle/wheeled_vehicle/tire/ChSolidFEATire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h",
 ]);
 if (full) {

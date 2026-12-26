@@ -812,6 +812,31 @@ fn anchored_rows(
     Ok(())
 }
 
+/// One iteration of `DoAssembly(POSITION)`: the velocities of `bodies`, zero at entry, become the displacements over one
+/// second that close every joint and motor from the poses of `previous`, the least ones weighted by mass, and the poses
+/// move by them.
+pub(crate) fn project_positions(
+    joints: &[Joint],
+    previous: &[Body],
+    bodies: &mut [Body],
+) -> Result<(), StepFailure> {
+    let settings = SolverSettings {
+        recovery_speed: Some(1e3),
+        ..SolverSettings::default()
+    };
+    let solver = (Solver::BarzilaiBorwein, settings);
+    project_stiff(
+        solver,
+        (joints, &[], None),
+        None,
+        None,
+        previous,
+        bodies,
+        1.,
+    )
+    .map(|_| ())
+}
+
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift. The linearised implicit terms of stiff loads, when
 // given, are part of the system matrix of the step.
 pub(crate) fn project_stiff(

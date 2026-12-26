@@ -3778,6 +3778,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(body >= 0);
             return body;
         },
+        // ChWheelTestRig::SteeringActuatorRotational: a hinge between two bodies at a point about an axis, with a motor
+        // that turns at most `range` rad. `command` sets the angle and its rate at the present time and the angle of
+        // the last update; `coordinate` is GetCoordinate in rad.
+        addSteeringActuator(base, body, at, axis, range) {
+            check(Number.isFinite(range));
+            const joint = wasm.steering_actuator_rotational(index(base, 2 ** 31), index(body, 2 ** 31), ...vector(at),
+                ...vector(axis), range);
+            check(joint >= 0);
+            return {
+                joint,
+                command(value, rate, held) {
+                    check([value, rate, held].every(Number.isFinite));
+                    check(wasm.steering_actuator_command(joint, value, rate, held));
+                },
+                coordinate: () => wasm.steering_actuator_coordinate(joint),
+            };
+        },
         // ChTire::GetTemplateName of the fitted tire, or null for a bare rim.
         tireTemplate(handle) {
             const name = new TextDecoder().decode(readBytes(wasm, wasm.wheel_tire_template(index(handle, 2 ** 31))));
@@ -37007,21 +37024,13 @@ export async function createCarrierRig(source, tireJSON, options = {}) {
     };
 }
 
-// ChWheelTestRig logic for a wheel without a suspension. Options: compiledQuirks
-// (gravity 9.8 as compiled, else the documented 9.81), gravity, normalLoad (N),
-// camber (rad), stepSize, timeDelay, settlingTime (s, negative for the default),
-// terrain ("SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"), patch
-// { length, width, depth } (m). Motion functions are { constant } or
-// { sine: [amplitude, frequencyHz, phase] }; constantSlip: [slip, baseSpeed].
-// The multibody model gives the hub state; the rig gives phases, motor
-// functions and the output channels.
-export async function createWheelTestRig(source, options = {}) {
+// The settings and motion functions of a ChWheelTestRig, checked and passed to the instance.
+function wheelTestRigSettings(wasm, options) {
     const {
         compiledQuirks = false, gravity = NaN, normalLoad = 1000, camber = 0, stepSize = 1e-3, timeDelay = 0,
         settlingTime = -1, terrain = "NONE", patch = { length: 0, width: 0, depth: 0 },
-        longSpeed, angSpeed, slipAngle, constantSlip,
+        longSpeed, angSpeed, slipAngle, constantSlip, steeringAngle, steeringActuator, steeringFeedback,
     } = options;
-    const wasm = await instantiate(source);
     const kind = ["SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"].indexOf(terrain);
     check(kind >= 0 && typeof compiledQuirks === "boolean");
     check(wasm.wheel_test_rig_new(compiledQuirks, gravity, normalLoad, camber, stepSize, timeDelay, settlingTime,
@@ -37029,12 +37038,30 @@ export async function createWheelTestRig(source, options = {}) {
     const fun = (which, f) => {
         if (f === undefined) return;
         if (f.sine !== undefined) check(wasm.wheel_test_rig_function(which, 1, ...f.sine));
+        else if (f.ramp !== undefined) check(wasm.wheel_test_rig_function(which, 3, f.ramp[0], f.ramp[1], 0));
         else check(wasm.wheel_test_rig_function(which, 0, f.constant, 0, 0));
     };
     fun(0, longSpeed);
     fun(1, angSpeed);
     fun(2, slipAngle);
     if (constantSlip !== undefined) check(wasm.wheel_test_rig_function(0, 2, constantSlip[0], constantSlip[1], 0));
+    check(steeringAngle === undefined || steeringActuator === undefined);
+    fun(3, steeringAngle);
+    fun(4, steeringActuator);
+    if (steeringFeedback !== undefined) check(wasm.wheel_test_rig_feedback(true, steeringFeedback));
+}
+
+// ChWheelTestRig logic for a wheel without a suspension. Options: compiledQuirks
+// (gravity 9.8 as compiled, else the documented 9.81), gravity, normalLoad (N),
+// camber (rad), stepSize, timeDelay, settlingTime (s, negative for the default),
+// terrain ("SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"), patch
+// { length, width, depth } (m). Motion functions are { constant } or
+// { sine: [amplitude, frequencyHz, phase] } or { ramp: [start, slope] }; constantSlip: [slip, baseSpeed].
+// The multibody model gives the hub state; the rig gives phases, motor
+// functions and the output channels.
+export async function createWheelTestRig(source, options = {}) {
+    const wasm = await instantiate(source);
+    wheelTestRigSettings(wasm, options);
     const data = n => Array.from(geometryResult(wasm, n));
     const orNull = x => (Number.isNaN(x) ? null : x);
     return {
@@ -37066,13 +37093,14 @@ export async function createWheelTestRig(source, options = {}) {
             };
         },
         /** hub { pos, rot (w, x, y, z), linVel, angVelLocal }; outputs { wheelForce, wheelMoment, linMotorForce,
-         * rotMotorLoad, carrierX, carrierSpeed, steeringActuator } (null without the item).
+         * rotMotorLoad, carrierX, carrierSpeed, steeringActuator, hubYaw } (null without the item).
          * Returns { channels: 21 values of GetOutputChannels, patchEnd }. */
         channels(hub, out) {
             const n = x => (x === null || x === undefined ? NaN : x);
             const v = [...hub.pos, ...hub.rot, ...hub.linVel, ...hub.angVelLocal, ...out.wheelForce, ...out.wheelMoment,
-                n(out.linMotorForce), n(out.rotMotorLoad), out.carrierX, out.carrierSpeed, n(out.steeringActuator)];
-            check(v.length === 24);
+                n(out.linMotorForce), n(out.rotMotorLoad), out.carrierX, out.carrierSpeed, n(out.steeringActuator),
+                n(out.hubYaw)];
+            check(v.length === 25);
             const bytes = new Uint8Array(new Float64Array(v).buffer);
             const at = wasm.input_buffer(bytes.length) >>> 0;
             check(at !== 0);
@@ -37083,6 +37111,90 @@ export async function createWheelTestRig(source, options = {}) {
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
+}
+
+// The multibody model of ChWheelTestRig: a wheel, or a wheel on a suspension, that a carrier moves over a terrain
+// patch. Options are those of createWheelTestRig (terrain "RIGID" or "SCM", patch with a length and a width) with
+// steeringAngle (rad) or steeringActuator (m) functions, steeringFeedback (time constant in s), mode "SUSPEND", "DROP"
+// or "TEST", dropSpeed (m/s) and soil (the fields of wheelTestRigTerrainDefaults, which gives the omitted ones).
+// `files` holds the JSON texts { wheel, tire, suspension } and the OBJ text { mesh } of a rigid tire.
+export async function createWheelRigModel(source, files, options = {}) {
+    const {mode = "TEST", dropSpeed = 0.1, soil = {}, terrain, ...settings} = options;
+    const wasm = await instantiate(source);
+    wheelTestRigSettings(wasm, {...settings, terrain});
+    const code = ["SUSPEND", "DROP", "TEST"].indexOf(mode);
+    const defaults = readRigTerrainDefaults(wasm);
+    const base = terrain === "SCM" ? defaults.scm : defaults.rigid;
+    check(code >= 0 && (terrain === "SCM" || terrain === "RIGID") && Object.keys(soil).every(k => k in base));
+    const {visMesh, ...numbers} = {...base, ...soil};
+    const values = [code, dropSpeed, settings.compiledQuirks ? 1 : 0, ...Object.values(numbers)];
+    check(values.every(Number.isFinite));
+    const texts = [files.wheel, files.tire, files.mesh ?? "", files.suspension ?? ""];
+    check(texts.every(t => typeof t === "string" && !t.includes("\0")));
+    writeVectors(wasm, wasm.mesh_values, values);
+    writeText(wasm, texts.join("\0"));
+    check(wasm.wheel_rig_model_new());
+    const data = n => Array.from(geometryResult(wasm, n));
+    return {
+        // Advance(step) in s: { dropDone, outputEnabled }.
+        advance(step) {
+            check(Number.isFinite(step) && step > 0);
+            const e = wasm.wheel_rig_model_advance(step);
+            check(e >= 0);
+            return {dropDone: (e & 1) !== 0, outputEnabled: (e & 2) !== 0};
+        },
+        // GetPos, GetWheelPos, the hub state, ReportWheelForce (zero before the measurements) and the other
+        // measurements of the rig. `loadedTravel` is null without a suspension under load.
+        state() {
+            const d = data(wasm.wheel_rig_model_state());
+            const [travel, force, designForce] = d.slice(44, 47);
+            return {
+                time: d[0], mass: d[1], terrainHeight: d[2], terrainOffset: d[3], output: d[4] === 1,
+                dropActive: d[5] === 1, timeDelay: d[6], normalLoad: d[7], pos: d.slice(8, 11),
+                wheelPos: d.slice(11, 14), chassisPos: d.slice(14, 17),
+                hub: {rot: d.slice(17, 21), linVel: d.slice(21, 24), angVelLocal: d.slice(24, 27)},
+                steeringActuator: d[27], steeringAngle: d[28], steeringCorrection: d[29],
+                linMotorForce: d[30], rotMotorLoad: d[31], tireForce: d.slice(32, 35), tireMoment: d.slice(35, 38),
+                wheelForce: d.slice(38, 41), wheelMoment: d.slice(41, 44),
+                loadedTravel: Number.isNaN(travel) ? null : {travel, force, designForce},
+                steered: d[47] === 1, channels: d.slice(48),
+            };
+        },
+        // GetSteeringMap: [coordinate, angle] pairs, empty without a steering angle input.
+        steeringMap() {
+            const n = wasm.wheel_rig_model_map();
+            const d = n ? data(n) : [];
+            return Array.from({length: n / 2}, (_, i) => d.slice(2 * i, 2 * i + 2));
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+function readRigTerrainDefaults(wasm) {
+    const d = Array.from(geometryResult(wasm, wasm.wheel_rig_terrain_defaults()));
+    return {
+        rigid: {mu: d[0], cr: d[1], young: d[2]},
+        scm: {kPhi: d[3], kC: d[4], n: d[5], cohesion: d[6], frictionDeg: d[7], janosi: d[8], gridSpacing: d[9],
+            visMesh: d[10] === 1},
+        granular: {radius: d[11], density: d[12], friction: d[13], cohesion: d[14], young: d[15]},
+    };
+}
+
+// The defaults of TerrainParamsRigid, TerrainParamsSCM and TerrainParamsGranular of ChWheelTestRig, in SI units
+// (the friction angle in degrees).
+export async function wheelTestRigTerrainDefaults(source) {
+    return readRigTerrainDefaults(await instantiate(source));
+}
+
+// ChWheelTestRig::CalculateTerrainForce: the sum of the forces and torques on `bodies`, a list of
+// { pos, force, torque }, about `point`: { force, moment }.
+export async function wheelTestRigTerrainForce(source, bodies, point) {
+    const numbers = [...vector(point), ...bodies.flatMap(b => [...vector(b.pos), ...vector(b.force), ...vector(b.torque)])];
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, numbers);
+    const d = Array.from(geometryResult(wasm, wasm.wheel_rig_terrain_force()));
+    check(d.length === 6);
+    return {force: d.slice(0, 3), moment: d.slice(3)};
 }
 
 async function wheelRig(source, tireJSON,

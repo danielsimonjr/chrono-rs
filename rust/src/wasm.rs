@@ -991,6 +991,7 @@ mod validation;
 mod variables;
 mod vehicle_models;
 mod wheel;
+mod wheel_rig;
 mod wheeled;
 mod wheeled_sync;
 

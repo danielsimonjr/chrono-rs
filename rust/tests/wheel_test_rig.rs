@@ -2,8 +2,8 @@
 //! the HMMWV wheel and Fiala tire on a rigid patch in five scenarios (TEST with
 //! constant slip, slip angle and camber; TEST with given speed functions, a
 //! settling time, no gravity and a rising drop; DROP; SUSPEND; TEST with a
-//! normal load too small). The multibody model is not ported: the replay feeds
-//! the recorded hub state and raw forces of each step to [WheelTestRig] and
+//! normal load too small). The multibody model has its own replay in
+//! wheel_rig_model.rs; here the replay feeds the recorded hub state and raw forces of each step to [WheelTestRig] and
 //! compares what the rig computes from them: masses and terrain placement,
 //! the drop and measurement phases, the time delay, the 21 output channels,
 //! the patch end and the motor functions.
@@ -14,7 +14,7 @@
 //! port from a quaternion rotation, and through atan: 1e-14 rad. The steering
 //! angle of a wheel without a suspension is the hub yaw on the slip body, zero
 //! up to the joint violation of the compiled run (1.9e-8 rad measured;
-//! `CalcHubYaw` is not ported, so the port reports zero): 5e-8 rad.
+//! the replay passes no hub yaw, so the rig reports zero): 5e-8 rad.
 use chrono_rs::functions::sine;
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::wheel::{
@@ -175,6 +175,8 @@ fn rig_logic_replays_the_compiled_rig() {
                 carrier_x: r[36],
                 carrier_speed: r[35],
                 steering_actuator: None,
+                hub_yaw: None,
+                suspension_travel: None,
             };
             let ch = rig.output_channels(&hub, &out);
             assert_eq!(ch.len(), 21);
