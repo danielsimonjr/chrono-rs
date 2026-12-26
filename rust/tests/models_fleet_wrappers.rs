@@ -172,7 +172,7 @@ fn scene(variant: usize, z: f64, without: Option<Choice>) -> ModelVehicle {
         && !matches!(name(variant), "ARTcar" | "Cherokee")
         && m.vehicle.car.line.locks.len() > 2
     {
-        m.lock_central_differential(true).unwrap();
+        m.lock_central_differential(Some(0), true).unwrap();
     }
     m
 }

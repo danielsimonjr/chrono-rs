@@ -457,7 +457,8 @@ fn the_g500_wrapper_builds_the_replayed_vehicle() {
         let line = &mut s.car;
         line.lock_axle_differential(&mut s.train, Some(1), true)
             .unwrap();
-        line.lock_central_differential(&mut s.train, true).unwrap();
+        line.lock_central_differential(&mut s.train, Some(0), true)
+            .unwrap();
         for t in [0.09, 0.091, 0.092] {
             line.synchronize(&mut s.world, &mut s.train, &inputs(t))
                 .unwrap();

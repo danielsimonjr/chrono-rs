@@ -1047,11 +1047,11 @@ impl ModelVehicle {
             .lock_axle_differential(&mut self.train, axle, lock)
     }
 
-    /// `LockCentralDifferential(0, lock)`, see
-    /// [WheeledVehicle::lock_central_differential].
-    pub fn lock_central_differential(&mut self, lock: bool) -> Option<()> {
+    /// `LockCentralDifferential(which, lock)`, every clutch for None (`which =
+    /// -1`), see [WheeledVehicle::lock_central_differential].
+    pub fn lock_central_differential(&mut self, which: Option<usize>, lock: bool) -> Option<()> {
         self.vehicle
-            .lock_central_differential(&mut self.train, lock)
+            .lock_central_differential(&mut self.train, which, lock)
     }
 
     /// `GetVehicle().GetMass()` in kg.

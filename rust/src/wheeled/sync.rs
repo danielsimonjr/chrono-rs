@@ -974,14 +974,21 @@ impl WheeledVehicle {
         self.car.line.lock_axle_differential(train, axle, lock)
     }
 
-    /// `LockCentralDifferential(0, lock)`: engage or release the locking
-    /// clutch of the central differential of a two-axle driveline, which
-    /// [Self::disconnect_driveline] leaves enabled, as the compiled
-    /// ChShaftsDriveline4WD::Disconnect does. None, with the train unchanged,
-    /// for a driveline without a central differential (ChShaftsDriveline2WD
-    /// prints a warning) or IDs that do not match the train.
-    pub fn lock_central_differential(&self, train: &mut Train, lock: bool) -> Option<()> {
-        self.car.line.lock_central_differential(train, None, lock)
+    /// `LockCentralDifferential(which, lock)`: engage or release a locking
+    /// clutch between the axles, every one for None (`which = -1`); see
+    /// [crate::driveline::ShaftDriveline::lock_central_differential] for the
+    /// numbers. [Self::disconnect_driveline] leaves these clutches enabled, as
+    /// the compiled ChShaftsDriveline4WD::Disconnect does. None, with the
+    /// train unchanged, for a driveline without a central differential
+    /// (ChShaftsDriveline2WD prints a warning), an unknown `which` or IDs that
+    /// do not match the train.
+    pub fn lock_central_differential(
+        &self,
+        train: &mut Train,
+        which: Option<usize>,
+        lock: bool,
+    ) -> Option<()> {
+        self.car.line.lock_central_differential(train, which, lock)
     }
 
     /// True after [Self::disconnect_driveline].

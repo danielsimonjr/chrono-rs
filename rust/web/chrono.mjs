@@ -15062,10 +15062,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
                 check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
             },
-            // ChWheeledVehicle::LockCentralDifferential of a two-axle driveline.
-            lockCentralDifferential(lock) {
-                check(typeof lock === "boolean");
-                check(wasm.wheeled_sync_lock_differential(1, 0, lock ? 1 : 0));
+            // ChWheeledVehicle::LockCentralDifferential: which = -1 for every clutch between the axles. Two driven
+            // axles have one, whatever which; for three and four see lockDrivelineCentral.
+            lockCentralDifferential(lock, which = 0) {
+                check(typeof lock === "boolean" && Number.isInteger(which) && which >= -1);
+                check(wasm.wheeled_sync_lock_differential(1, which, lock ? 1 : 0));
             },
             // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
             // suspension is not steerable; returns ParkingBrake.

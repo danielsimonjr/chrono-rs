@@ -318,7 +318,7 @@ fn mrole(case: usize) -> ModelVehicle {
     let mut m = model.initialize().unwrap();
     if case == 1 {
         m.lock_axle_differential(Some(0), true).unwrap();
-        m.lock_central_differential(true).unwrap();
+        m.lock_central_differential(Some(0), true).unwrap();
     }
     *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     assert!(m.world.set_bb_contact_settings(BbContactSettings {
@@ -560,10 +560,10 @@ fn mrole_reduced_forwards_the_options_and_the_locks() {
     let line = m.vehicle.car.line.clone();
     let modulation = |m: &ModelVehicle, c: usize| m.train.clutch_state(c).unwrap().modulation;
     m.lock_axle_differential(Some(1), true).unwrap();
-    m.lock_central_differential(true).unwrap();
+    m.lock_central_differential(Some(0), true).unwrap();
     let locked: Vec<f64> = line.locks.iter().map(|&c| modulation(&m, c)).collect();
     assert_eq!(locked, [1., 0., 1.]);
     m.lock_axle_differential(None, false).unwrap();
-    m.lock_central_differential(false).unwrap();
+    m.lock_central_differential(Some(0), false).unwrap();
     assert!(line.locks.iter().all(|&c| modulation(&m, c) == 0.));
 }

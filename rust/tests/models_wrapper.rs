@@ -373,7 +373,7 @@ fn options_reach_the_vehicle() {
     assert!((frame.velocity.x - 3.).abs() < 1e-12);
     assert!(m.lock_axle_differential(Some(1), true).is_some());
     assert!(m.lock_axle_differential(None, false).is_some());
-    assert!(m.lock_central_differential(true).is_some());
+    assert!(m.lock_central_differential(Some(0), true).is_some());
     // The fixed chassis keeps its place through a step.
     m.synchronize(&DriverCommands::default()).unwrap();
     m.advance(TIME_STEP).unwrap();
@@ -467,9 +467,9 @@ fn differential_locks_reach_the_clutches() {
     let central = line.locks[..first].to_vec();
     let rear = vec![line.locks[first + 1]];
     assert!(!central.is_empty() && !rear.is_empty());
-    m.lock_central_differential(true).unwrap();
+    m.lock_central_differential(Some(0), true).unwrap();
     assert!(modulation(&m, &central).iter().all(|&x| x == 1.));
-    m.lock_central_differential(false).unwrap();
+    m.lock_central_differential(Some(0), false).unwrap();
     assert!(modulation(&m, &central).iter().all(|&x| x == 0.));
     m.lock_axle_differential(Some(1), true).unwrap();
     assert!(modulation(&m, &rear).iter().all(|&x| x == 1.));
