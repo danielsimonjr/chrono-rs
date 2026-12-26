@@ -242,12 +242,9 @@ fn rigid_terrain_against_recorded_spindle_states() {
     assert_eq!(t.proxy(0), Some(0));
 }
 
-// The cylinder of the bypass tire node on rigid terrain. The narrow phase
-// rounds the cylinder by the safe margin as Bullet does, so that an exchange
-// with the contacts of the C++ gives its force to rounding. The two codes do
-// not keep the same points of earlier steps in every exchange: Bullet has both
-// shapes in compounds (see vehicle_cosim_terrain_nodes.rs). The other
-// exchanges differ by whole contacts.
+// The cylinder of the bypass tire node on rigid terrain. Bullet holds the
+// cylinder and the terrain box in compounds: the points of earlier steps move
+// with the bodies, and the pose of a child has its own rounding.
 #[test]
 fn bypass_cylinder_on_rigid_terrain() {
     let trace = Trace::parse(include_str!("vehicle-cosim-bypass.csv")).unwrap();
@@ -279,9 +276,13 @@ fn bypass_cylinder_on_rigid_terrain() {
         let d = (0..3).map(|i| (got[k][i] - want[k][i]).powi(2));
         d.sum::<f64>().sqrt() / want[k][2]
     };
-    // Measured: 1.9e-15.
-    for k in (112..134).chain([298, 299]) {
-        assert!(error(k) < 1e-14, "exchange {k}: {:e}", error(k));
+    let worst = (33..300).map(error).fold(0., f64::max);
+    println!("bypass cylinder: largest error {worst:e}");
+    // Measured: 1.3e-14, and 1.9e-15 in the first group.
+    for k in 33..300 {
+        let first = (112..134).contains(&k) || k >= 298;
+        let bound = if first { 1e-14 } else { 2e-14 };
+        assert!(error(k) < bound, "exchange {k}: {:e}", error(k));
     }
 }
 

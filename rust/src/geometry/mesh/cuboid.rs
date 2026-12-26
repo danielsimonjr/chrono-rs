@@ -247,6 +247,7 @@ impl CollisionMesh {
             mesh_envelope,
             primitive_envelope,
             mesh_first,
+            ..
         } = options;
         let h = cuboid.lengths() * 0.5 - Vec3::new(rounding, rounding, rounding);
         let tol = h.norm() * 128. * f64::EPSILON;

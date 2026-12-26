@@ -454,6 +454,7 @@ pub(super) fn detect(
                 mesh_envelope: envelope(a),
                 primitive_envelope: envelope(b),
                 mesh_first: per_triangle.then(|| candidates.proxy_precedes(a, b)),
+                primitive_child: bodies[b].compound_child(),
             };
             let fixed_pair = bodies[a].fixed && bodies[b].fixed;
             let start = child_hits.len();
@@ -465,7 +466,7 @@ pub(super) fn detect(
                 // Keep sphere orientation for Bullet's local-anchor round trip.
                 mesh.scalar_query(
                     frame,
-                    bodies[b].collision_frame(),
+                    bodies[b].object_frame(),
                     shape,
                     settings,
                     &mut remaining,
@@ -524,12 +525,14 @@ pub(super) fn detect(
             // capsule first. Other direct pairs use proxy creation order.
             let capsule_box =
                 |a: usize, b: usize| bodies[a].capsule.is_some() && bodies[b].cuboid.is_some();
-            let (a, b) =
-                if capsule_box(i, j) || (!capsule_box(j, i) && candidates.proxy_precedes(i, j)) {
-                    (i, j)
-                } else {
-                    (j, i)
-                };
+            // A compound comes before a shape without a frame of its own.
+            let compound = |k: usize| bodies[k].compound.is_some();
+            let first = if compound(i) != compound(j) {
+                compound(i)
+            } else {
+                capsule_box(i, j) || (!capsule_box(j, i) && candidates.proxy_precedes(i, j))
+            };
+            let (a, b) = if first { (i, j) } else { (j, i) };
             let first = bodies[a].primitive_shape().ok_or(Error::InvalidBody)?;
             let second = bodies[b].primitive_shape().ok_or(Error::InvalidBody)?;
             let key = (a.min(b), a.max(b));
@@ -539,9 +542,10 @@ pub(super) fn detect(
                 .map(|state| state.direct.clone())
                 .unwrap_or_default();
             let contacts = first
-                .scalar_direct(
+                .scalar_direct_in(
                     second,
-                    [bodies[a].collision_frame(), bodies[b].collision_frame()],
+                    [bodies[a].object_frame(), bodies[b].object_frame()],
+                    [bodies[a].compound_child(), bodies[b].compound_child()],
                     [envelope(a), envelope(b)],
                     [bodies[a].scalar_margin(), bodies[b].scalar_margin()],
                     &mut direct,

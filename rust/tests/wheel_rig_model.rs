@@ -32,6 +32,18 @@ fn rows(kind: f64, case: f64) -> Vec<Vec<f64>> {
         .collect()
 }
 
+/// The rows of a kind that has no case.
+fn rows_of(kind: f64) -> Vec<Vec<f64>> {
+    let line = |l: &str| {
+        l.split(',')
+            .map(|x| x.parse().unwrap())
+            .collect::<Vec<f64>>()
+    };
+    let rows: Vec<_> = CSV.lines().map(line).filter(|r| r[0] == kind).collect();
+    assert!(!rows.is_empty());
+    rows
+}
+
 fn world() -> System {
     let mut world = System::new(Vec3::ZERO);
     world.joint_solver = Solver::BarzilaiBorwein;
@@ -154,9 +166,10 @@ const TOLERANCES: [[f64; 14]; 9] = [
     [
         1e-12, 1e-12, 1e-12, 4e-7, 1e-12, 2e-5, 3e-12, 1e-12, 1e-12, 2e-1, 8e-2, 2e0, 8e-2, 2e-11,
     ],
-    // measured 5.6e-17, 0.0e+00, 0.0e+00, 1.1e-07, 5.3e-07, 5.2e-06, 1.2e-04, 0.0e+00, 0.0e+00, 0.0e+00, 0.0e+00, 3.8e-01, 9.1e-01, 0.0e+00
+    // measured 5.6e-17, 0.0e+00, 0.0e+00, 6.7e-16, 6.7e-16, 1.7e-13, 9.3e-13, 0.0e+00, 0.0e+00, 0.0e+00, 0.0e+00, 7.1e-10, 1.2e-02, 0.0e+00
     [
-        1e-12, 1e-12, 1e-12, 6e-7, 3e-6, 3e-5, 6e-4, 1e-12, 1e-12, 1e-12, 1e-12, 2e0, 5e0, 1e-12,
+        1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 9e-12, 1e-12, 1e-12, 1e-12, 1e-12, 7e-9, 1e-1,
+        1e-12,
     ],
     // measured 1.3e-09, 2.9e-08, 0.0e+00, 7.2e-11, 1.3e-09, 1.0e-08, 6.4e-08, 2.9e-10, 6.8e-11, 1.0e-04, 1.7e-05, 4.9e-05, 2.1e-05, 6.1e-09
     [
@@ -311,6 +324,49 @@ fn rig_model_against_the_compiled_rig() {
 }
 
 #[test]
+fn loads_outside_the_range_of_the_suspension() {
+    for r in rows_of(5.) {
+        let (mut rig, soil, mode) = settings(3);
+        rig.normal_load = r[1];
+        let m = WheelRigModel::new(world(), rig, &assembly(3), soil, mode, 0.5).unwrap();
+        let (travel, hub) = (m.loaded_travel().unwrap(), m.hub().unwrap().pos);
+        println!("load {}: {travel:?} against {r:?}", r[1]);
+        assert!((travel.travel - r[2]).abs() < 1e-7);
+        assert!((travel.force - r[3]).abs() < 1e-6 * r[3].abs());
+        assert!((hub - Vec3::new(r[4], r[5], r[6])).norm() < 1e-7);
+        let points = m
+            .rig()
+            .steering_map()
+            .map_or(1, |map| map.angle.table().len());
+        assert_eq!(points as f64, r[7]);
+    }
+}
+
+// A cylinder that lies flat has no unique contact point: the compiled code picks another one for each of these cambers
+// and then goes another way. All of them have no contact before the shapes overlap, and one at the first overlap.
+#[test]
+fn a_flat_cylinder_starts_with_one_contact() {
+    let rows = rows_of(6.);
+    for camber in [0., 1e-17, -1e-17, 4e-17, 1e-15] {
+        let (mut rig, soil, mode) = settings(2);
+        rig.camber = camber;
+        let mut m = WheelRigModel::new(world(), rig, &assembly(2), soil, mode, 0.5).unwrap();
+        let run: Vec<_> = rows.iter().filter(|r| r[1] == camber).collect();
+        assert_eq!(run.len(), 48);
+        for r in run {
+            m.advance(1e-3).unwrap();
+            let z = m.hub().unwrap().pos.z;
+            if r[2] <= 46. {
+                assert_eq!(m.system().contact_reports().len() as f64, r[3], "{r:?}");
+            }
+            // Measured: 1.1e-16 before the contact, 5e-7 after it.
+            let bound = if r[2] < 46. { 1e-14 } else { 5e-6 };
+            assert!((z - r[4]).abs() < bound, "{z} {r:?}");
+        }
+    }
+}
+
+#[test]
 fn rotational_actuator_against_the_compiled_motor() {
     let mut world = world();
     world.gravity = Vec3::new(0., 0., -9.81);
@@ -383,7 +439,7 @@ fn invalid_input_is_refused() {
     .is_none());
 
     let mut m = build(7, &|_, _, _| ()).unwrap();
-    for step in [0., -1e-3, f64::NAN, f64::INFINITY, 1e9] {
+    for step in [0., -1e-3, f64::NAN, f64::INFINITY, 1e9, 65.5365] {
         assert!(m.advance(step).is_none());
         assert_eq!(m.system().time(), 0.);
     }

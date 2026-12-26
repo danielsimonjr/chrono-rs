@@ -95,7 +95,10 @@ impl TrianglePair {
         };
         detect_pair(
             [Core::Triangle(self.triangle.map(V::narrow)), core],
-            [self.mesh_frame, self.primitive_frame],
+            [
+                Transform::new(self.mesh_frame)?,
+                Transform::new(self.primitive_frame)?,
+            ],
             [self.mesh_margin as f32, self.primitive_margin as f32],
             self.mesh_first,
             threshold as f32,
@@ -108,14 +111,12 @@ impl TrianglePair {
 // detector boundary. This also preserves the triangle-first SAT helpers.
 pub(super) fn detect_pair(
     [left, right]: [Core; 2],
-    [left_frame, right_frame]: [Frame; 2],
+    [mut a, mut b]: [Transform; 2],
     [left_margin, right_margin]: [f32; 2],
     left_first: bool,
     threshold: f32,
     include_penetration: bool,
 ) -> Option<ScalarContact> {
-    let mut a = Transform::new(left_frame)?;
-    let mut b = Transform::new(right_frame)?;
     let offset = (a.origin + b.origin) * 0.5;
     a.origin = a.origin - offset;
     b.origin = b.origin - offset;

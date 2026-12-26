@@ -5,18 +5,15 @@ use crate::geometry::{
     bullet_queries::{clip, snap},
     ScalarContact,
 };
-use crate::math::Frame;
 
 const PARALLEL: f32 = 1e-5;
 
 pub(super) fn detect(
-    [capsule, cuboid]: [Frame; 2],
+    [capsule, cuboid]: [Transform; 2],
     half_height: f32,
     box_core: V,
     [radius, margin]: [f32; 2],
 ) -> Option<Vec<ScalarContact>> {
-    let capsule = Transform::new(capsule)?;
-    let cuboid = Transform::new(cuboid)?;
     let half = box_core + V(margin, margin, margin);
     // cbtTransform::inverseTimes subtracts origins before rotating. Only
     // the local Z column of the capsule's relative orientation is needed.
@@ -90,9 +87,13 @@ mod tests {
     use super::*;
     use crate::math::{Quat, Vec3};
 
+    fn pose(frame: Frame) -> Transform {
+        Transform::new(frame).unwrap()
+    }
+
     fn cube(center: Vec3, half_height: f32) -> Vec<ScalarContact> {
         detect(
-            [Frame::new(center, Quat::IDENTITY), Frame::IDENTITY],
+            [Frame::new(center, Quat::IDENTITY), Frame::IDENTITY].map(pose),
             half_height,
             V(1., 1., 1.),
             [0.25, 0.],
@@ -139,7 +140,7 @@ mod tests {
         let cuboid = Frame::new(Vec3::new(2., 3., 4.), rotation);
         let capsule = Frame::new(Vec3::new(2., 4.125, 4.), rotation);
         let hits = detect(
-            [capsule, cuboid],
+            [capsule, cuboid].map(pose),
             0.375,
             V(0.9375, 0.9375, 0.9375),
             [0.25, 0.0625],
@@ -163,7 +164,7 @@ mod tests {
             Quat::from_axis_angle(Vec3::Y, 0.25),
         );
         let hits = detect(
-            [capsule, Frame::IDENTITY],
+            [capsule, Frame::IDENTITY].map(pose),
             0.1875,
             V(0.2421875, 0.1796875, 0.2421875),
             [0.125, 0.0078125],

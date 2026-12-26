@@ -525,6 +525,7 @@ impl Terrain for RigidTerrain {
 
     fn on_initialize(&mut self, setup: &TerrainSetup) -> Result<(), CosimError> {
         self.validate()?;
+        body.compound = (body.reference_to_com != Frame::IDENTITY).then_some(Frame::IDENTITY);
         let mut sys = System::new(Vec3::new(0., 0., GRAVITY));
         sys.mesh_contact_mode = MeshContactMode::Scalar;
         let smc = self.method == ContactMethod::Smc;
@@ -604,6 +605,8 @@ impl Terrain for RigidTerrain {
         self.first = first;
         self.mesh = mesh;
         self.obstacle_bodies = obstacle_bodies;
+        // The compiled container sits at the origin with the box off its center.
+        container.compound = Some(Frame::new(-container.position, Quat::IDENTITY));
         self.system = Some(sys);
         Ok(())
     }

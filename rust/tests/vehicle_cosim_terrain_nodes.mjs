@@ -12,7 +12,7 @@ const table = read("vehicle-cosim-terrain-nodes.csv").trim().split("\n");
 const CUBE = read("../../data/models/cube.obj");
 const DT = 2e-3, MIB = 1 << 20;
 // Declared in vehicle_cosim_terrain_nodes.rs with their causes.
-const TOL = 3e-14, RIGID_TOL = 5e-4, RIGID_OBSTACLE_TOL = [2e-8, 2e-6, 2e-5, 3e-3];
+const TOL = 3e-14, RIGID_TOL = 1e-12, RIGID_OBSTACLE_TOL = [1e-14, 1e-14, 1e-14, 1e-14];
 
 const fields = (kind, scene) => table.filter(l => l.startsWith(`${kind},${scene},`)).map(l => l.split(",").slice(2));
 const rows = (kind, scene) => fields(kind, scene).map(r => r.map(Number));

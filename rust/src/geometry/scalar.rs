@@ -130,6 +130,7 @@ impl Core {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Transform {
     pub(super) origin: V,
     pub(super) rows: [V; 3],
@@ -165,6 +166,30 @@ impl Transform {
         Some(Self {
             origin: V::narrow(frame.position),
             rows,
+        })
+    }
+
+    // Pose of a compound child in the pose `child` of this collision object.
+    // cbtTransformCH rounds the quaternion of the child, and
+    // cbtMatrix3x3::setRotation gives its matrix in scalar precision. The
+    // world pose is the scalar product of the two (cbtTransform::operator*).
+    pub(super) fn compound_child(&self, child: Frame) -> Option<Self> {
+        let q = child.rotation;
+        if !q.is_finite() || (q.norm() - 1.).abs() > 1e-9 {
+            return None;
+        }
+        let [w, x, y, z] = [q.w, q.x, q.y, q.z].map(|c| c as f32);
+        let s = 2. / (x * x + y * y + z * z + w * w);
+        let (xs, ys, zs) = (x * s, y * s, z * s);
+        let (wx, wy, wz) = (w * xs, w * ys, w * zs);
+        let (xx, xy, xz) = (x * xs, x * ys, x * zs);
+        let (yy, yz, zz) = (y * ys, y * zs, z * zs);
+        let a = V(1. - (yy + zz), xy - wz, xz + wy);
+        let b = V(xy + wz, 1. - (xx + zz), yz - wx);
+        let c = V(xz - wy, yz + wx, 1. - (xx + yy));
+        Some(Self {
+            origin: self.apply(V::narrow(child.position)),
+            rows: self.rows.map(|r| a * r.0 + b * r.1 + c * r.2),
         })
     }
 

@@ -23,17 +23,14 @@ const DT: f64 = 2e-3;
 /// Largest error of a force or moment over the largest one of its object in
 /// the scene, for SCM terrain. Measured: 3.2e-15.
 const TOL: f64 = 3e-14;
-/// The same for rigid terrain. The container box has a frame, and in Bullet
-/// it is the child of a compound: the narrow phase takes it as the first
-/// shape whatever the proxy order, and the contact points move with the body,
-/// not with the child. The narrow phase of [chrono_rs::physics::System] does
-/// neither, so the contact points differ in the last bits of their single
-/// precision. Measured: 1.9e-4 (scene 5), and 8.4e-5 in the other scenes.
-const RIGID_TOL: f64 = 5e-4;
+/// The same for rigid terrain. The container box and the wheel cylinder have
+/// a frame, and in Bullet each is the child of a compound. Measured: 1.2e-13
+/// with the NSC solver (scene 7), and 5.4e-15 in the other scenes.
+const RIGID_TOL: f64 = 1e-12;
 /// Errors of the obstacle on rigid terrain after one exchange from the
 /// reference: position (m), quaternion, velocity (m/s) and angular velocity
-/// (rad/s). Same cause. Measured: 4.5e-9, 4.7e-7, 3.7e-6 and 6.1e-4.
-const RIGID_OBSTACLE_TOL: [f64; 4] = [2e-8, 2e-6, 2e-5, 3e-3];
+/// (rad/s). Measured: 0, 3.4e-16, 1.2e-16 and 5e-17.
+const RIGID_OBSTACLE_TOL: [f64; 4] = [1e-14; 4];
 
 fn vec3(v: &[f64]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])

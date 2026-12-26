@@ -199,6 +199,8 @@ pub(crate) struct MeshContactOptions {
     pub primitive_envelope: f64,
     /// Coupled NSC dispatch order, absent for reduced support patches.
     pub mesh_first: Option<bool>,
+    /// Pose of the primitive in its collision object, for the child of a compound.
+    pub primitive_child: Option<Frame>,
 }
 
 /// Axis-aligned bounds. The default inverted box accumulates points via `include`.

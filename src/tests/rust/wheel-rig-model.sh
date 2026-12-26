@@ -23,6 +23,10 @@
 #      (force xyz, moment xyz), GetDBP, longitudinal slip, slip angle,
 #      camber angle, suspension travel
 #   3, step, time, GetCoordinate, angle of the arm
+#   5, normal load, travel motor position and force, hub position xyz, number of points of the steering map: the
+#      rig of case 3 after Initialize with loads inside and outside the range of the suspension
+#   6, camber, step of 1 ms, number of contacts, hub height: case 2 with a camber of at most 1e-15, the cylinder flat
+#      on the patch
 #   4, the default TerrainParamsRigid (3), TerrainParamsSCM (8) and TerrainParamsGranular (5)
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -151,6 +155,48 @@ static void run(int k, Rig::Mode mode, int steps, int every, double drop = 0.5) 
     }
 }
 
+static void loaded(double load) {
+    ChSystemSMC sys;
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    sys.SetSolver(std::make_shared<ChSolverSparseQR>());
+    auto wheel = ReadWheelJSON(GetVehicleDataFile("hmmwv/wheel/HMMWV_Wheel.json"));
+    auto tire = ReadTireJSON(GetVehicleDataFile("hmmwv/tire/HMMWV_TMeasyTire.json"));
+    Rig rig(sys, wheel, tire, ReadSuspensionJSON(GetVehicleDataFile("hmmwv/suspension/HMMWV_DoubleWishboneFront.json")));
+    rig.SetStepsize(1e-3);
+    rig.SetTerrainRigid(Rig::TerrainPatchSize(6, 4), Rig::TerrainParamsRigid());
+    rig.SetNormalLoad(load);
+    rig.SetLongSpeedFunction(std::make_shared<ChFunctionConst>(2.0));
+    rig.SetAngSpeedFunction(std::make_shared<ChFunctionConst>(4.4));
+    rig.SetSteeringAngleFunction(std::make_shared<ChFunctionSine>(0.15, 2.0));
+    rig.Initialize(Rig::Mode::TEST, 0.5);
+    std::printf("5");
+    p(load), p(rig.m_travel_motor->GetMotorPos()), p(rig.m_travel_motor->GetMotorForce());
+    V(rig.m_wheel_assembly->GetHub()->GetPos());
+    p((double)rig.GetSteeringMap().GetTable().size());
+    std::printf("\n");
+}
+
+static void flat(double camber) {
+    ChSystemSMC sys;
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    sys.SetSolver(std::make_shared<ChSolverSparseQR>());
+    auto wheel = ReadWheelJSON(GetVehicleDataFile("hmmwv/wheel/HMMWV_Wheel.json"));
+    auto tire = ReadTireJSON(GetVehicleDataFile("hmmwv/tire/HMMWV_RigidTire.json"));
+    Rig rig(sys, wheel, tire);
+    rig.SetStepsize(1e-3);
+    Rig::TerrainParamsRigid road;
+    road.mu = 0.7f;
+    rig.SetTerrainRigid(Rig::TerrainPatchSize(6, 4), road);
+    rig.SetNormalLoad(3500);
+    rig.SetCamberAngle(camber);
+    rig.Initialize(Rig::Mode::DROP, 0.5);
+    for (int i = 1; i <= 48; i++) {
+        rig.Advance(1e-3);
+        std::printf("6"), p(camber), p(i), p((double)sys.GetNumContacts()), p(rig.m_wheel_assembly->GetHub()->GetPos().z());
+        std::printf("\n");
+    }
+}
+
 static void arm() {
     ChSystemSMC sys;
     sys.SetSolver(std::make_shared<ChSolverSparseQR>());
@@ -189,6 +235,10 @@ int main(int argc, char** argv) {
     run(6, M::SUSPEND, 40, 2);
     run(7, M::SUSPEND, 20, 2);
     run(8, M::DROP, 60, 2);
+    for (double camber : {0.0, 1e-17, -1e-17, 4e-17, 1e-15})
+        flat(camber);
+    for (double load : {0.0, 15000.0, 30000.0, 100000.0, 1000000.0})
+        loaded(load);
     arm();
     Rig::TerrainParamsRigid r;
     Rig::TerrainParamsSCM c;

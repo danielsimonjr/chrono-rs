@@ -322,6 +322,7 @@ impl RigidPatch {
                 body.orientation = frame.rotation;
                 body.reference_to_com =
                     Frame::new(Vec3::new(0., 0., -0.5 * self.thickness), Quat::IDENTITY);
+                body.compound = Some(Frame::IDENTITY);
                 body
             }
             Surface::Mesh(mesh) => {

@@ -637,10 +637,10 @@ impl WheelRigModel {
 
     /// `Advance(step)`: the phase logic and the steering feedback at the present time, then substeps of at most the
     /// multibody step size over `step` seconds. None, with the model unchanged, for a step that is not positive and
-    /// finite or takes more than 2^20 substeps, and when a substep fails.
+    /// finite or takes more than 65,536 substeps, and when a substep fails.
     pub fn advance(&mut self, step: f64) -> Option<RigEvents> {
         let size = self.rig.step_size;
-        if !(step.is_finite() && step > 0. && step / size <= f64::from(1 << 20)) {
+        if !(step.is_finite() && step > 0. && step / size <= f64::from(1 << 16)) {
             return None;
         }
         let mut next = self.clone();
