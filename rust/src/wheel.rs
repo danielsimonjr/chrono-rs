@@ -287,7 +287,11 @@ impl Wheel {
         };
         let mut next = next;
         if let (Some(previous), Some(n)) = (lag, next.as_mut()) {
-            let (now, applied) = match patch {
+            // A disc that leaves the terrain so fast that the damping turns the normal force negative has no contact:
+            // the compiled Synchronize clears `in_contact` (ChTMeasyTire.cpp:144, ChPac02Tire.cpp:1788,
+            // ChPac89Tire.cpp:94, ChTMsimpleTire.cpp:126), and GetTireForce then returns zero in place of the force of
+            // the last Advance (ChForceElementTire.cpp:51).
+            let (now, applied) = match patch.filter(|_| state.force != Vec3::ZERO) {
                 Some(patch) => lag_loads(
                     contact_axes(axle, patch, self.method),
                     patch.point - state.position,

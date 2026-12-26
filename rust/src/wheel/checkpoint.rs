@@ -396,4 +396,33 @@ mod tests {
             copy.body(id).unwrap().velocity
         );
     }
+
+    /// A tire that leaves the terrain so fast that the damping outweighs the spring has no contact, and the force of the
+    /// step before does not act on the spindle either (ChTMeasyTire.cpp:144, ChForceElementTire.cpp:51).
+    #[test]
+    fn a_tire_that_leaves_the_terrain_drops_its_lagged_force() {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let id = world.add_body(Body::new(80., 0.45 * Vec3::Z).unwrap());
+        let spec = WheelSpec::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json"
+        ))
+        .unwrap();
+        let tire = TMeasyModel::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/tire/HMMWV_TMeasyTire.json"
+        ))
+        .unwrap();
+        let wheel = world.add_tmeasy_wheel(id, spec, 0., tire).unwrap();
+        assert!(world.set_tire_force_lag(wheel, true));
+        for _ in 0..2 {
+            world.step(1e-3).unwrap();
+        }
+        let fall = |mut world: System, speed: f64| {
+            world.body_mut(id).unwrap().velocity = speed * Vec3::Z;
+            world.step(1e-3).unwrap();
+            world.body(id).unwrap().velocity.z - speed
+        };
+        // At 1 m/s the tire still pushes with the force of the last step; at 50 m/s only gravity acts.
+        assert!(fall(world.clone(), 1.) > 0.);
+        assert!((fall(world, 50.) + 9.81e-3).abs() < 1e-13);
+    }
 }
