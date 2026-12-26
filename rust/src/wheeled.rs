@@ -31,6 +31,7 @@ mod simple;
 mod sync;
 mod tandem;
 mod test_rig;
+mod torsion;
 mod trailer;
 mod walking;
 mod xwd;
@@ -121,6 +122,7 @@ pub use tandem::{
     MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, XwdVehicle,
     XwdVehicleSpec,
 };
+pub use torsion::{TorsionTruckSpec, TorsionTruckVehicle};
 pub use trailer::{TrailerAssembly, TrailerSpec};
 pub use walking::{WalkingBeamSpec, WalkingBeamVehicle};
 pub use xwd::XwdDrive;

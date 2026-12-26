@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Duro_Driveline4WD(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The description holds the values of the constructed class.
-~Duro_Driveline4WD()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Automatic cleanup.
+~Duro_Driveline4WD()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetCentralDifferentialBoxInertia()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read by models-drivelines.sh and compared after the port reader.
 GetFrontDifferentialBoxInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read by models-drivelines.sh and compared after the port reader.
 GetRearDifferentialBoxInertia()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read by models-drivelines.sh and compared after the port reader.

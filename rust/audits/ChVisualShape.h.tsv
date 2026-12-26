@@ -21,7 +21,7 @@ GetMaterials	98	rust/src/assets/shape.rs ShapeProperties::materials	createAssetS
 GetMaterial	101	rust/src/assets.rs Placement.material	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Material ID and appearance per placement.
 GetNumMaterials	104	rust/src/assets/shape.rs ShapeProperties::num_materials	createAssetShapes properties.getNumMaterials	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Counted after each material call.
 GetBoundingBox	108	rust/src/assets/shape.rs ShapeProperties::bounding_box	createAssetShapes properties.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The empty box of a shape without geometry: min at the largest double, max at the lowest.
-ArchiveOut	111	missing	missing	missing — Visual asset serialization.
-ArchiveIn	114	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	111	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	114	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.
 GetTypeAsString	117	rust/src/render/model.rs Shape::type_name	createVisualShape typeAsString	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — All 17 names of ChVisualShape::Type, through SHAPE_TYPES and type_name.
 ReportUnsupported	122	rust/src/render/model.rs report_unsupported	createVisualShape reportUnsupported	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Once per type and back-end, as the C++ warning.

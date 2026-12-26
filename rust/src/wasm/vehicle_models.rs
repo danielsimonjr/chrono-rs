@@ -167,6 +167,17 @@ fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String
     )
 }
 
+/// The description of the tire class named in INPUT with the contact mesh of
+/// `use_mesh`, see [crate::vehicle_models::tire_output::tire_visual]: a JSON
+/// `RigidTire` with "Contact Mesh". Replaces INPUT and returns the length in
+/// bytes, or -1 for a class without a contact mesh.
+#[no_mangle]
+pub extern "C" fn vehicle_model_mesh_tire() -> i32 {
+    output(INPUT.with_borrow(|bytes| {
+        crate::vehicle_models::tire_output::mesh_tire_json(std::str::from_utf8(bytes).ok()?)
+    }))
+}
+
 /// [crate::vehicle_models::feda::pac02_file]: the index (0 to 3) of the TIR
 /// file that `FEDA_Pac02Tire` loads at the inflation `pressure` in Pa, or -1
 /// for a pressure that is not finite.
@@ -269,11 +280,12 @@ pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
 /// map, 2 simple), `transmission` (0 automatic shafts, 1 automatic simple
 /// map, 2 automatic simple CVT, 3 manual shafts), `tire` (0 rigid, 1 rigid
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
-/// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `position` (x, y,
-/// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (four
-/// rad/s), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0, 1) and `tierodBodies` (0,
-/// 1); lists are comma-separated. DATA receives the values of
-/// `wheeled_sync_add`. Returns their number, or 0 with the system unchanged
+/// lumped, 9 Reissner), `operation` (0 road, 1 soil, 2 sand), `pressure`
+/// (Pa), `tireStep` (s), `position` (x, y, z m), `rotation` (unit
+/// quaternion), `speed` (m/s), `wheelSpeeds` (four rad/s), `drag` (cd, area
+/// m², air density kg/m³), `brakeLocking` (0, 1) and `tierodBodies` (0, 1);
+/// lists are comma-separated. DATA receives the values of `wheeled_sync_add`.
+/// Returns their number, or 0 with the system unchanged
 /// for an unknown name or option, a value that the setter refuses, an option
 /// that the port does not build yet or while the bodies of an installed
 /// vehicle are in the world.
@@ -286,6 +298,58 @@ pub extern "C" fn vehicle_model_add() -> usize {
     super::wheeled_sync::install(|world, train, links| {
         model.initialize_in(world, train, links).ok()
     })
+}
+
+/// The classes that the wrapper of `vehicle_model_add` builds with its options, without an installation: INPUT
+/// holds the same fields. Replaces INPUT with the vehicle, engine, transmission and tire class (empty where the
+/// wrapper builds none), then the largest tire speed in m/s (`mrole::GetMaxTireSpeed`, empty for a wrapper without
+/// it), then the options in force as comma-separated numbers: contact, fixed, collision, brake, drive, steering,
+/// engine, transmission, tire, operation (codes of `vehicle_model_add`), tire step size, position, rotation, speed,
+/// the four wheel speeds, brake locking and 1 where a drag is set; the fields are separated by NUL. Returns the
+/// length in bytes, or -1 for options that `vehicle_model_add` cannot read or that no class of the wrapper serves.
+#[no_mangle]
+pub extern "C" fn vehicle_model_parts() -> i32 {
+    output(INPUT.with_borrow(|bytes| {
+        let model = read_model(std::str::from_utf8(bytes).ok()?)?;
+        let parts = model.parts().ok()?;
+        let o = model.options();
+        let (p, q) = (o.init_position.position, o.init_position.rotation);
+        let mut numbers = vec![
+            f64::from(u8::from(
+                o.contact_method == crate::physics::contact_material::ContactMethod::Smc,
+            )),
+            f64::from(u8::from(o.chassis_fixed)),
+            f64::from(o.chassis_collision as u8),
+            f64::from(u8::from(
+                o.brake == crate::vehicle_models::BrakeType::Shafts,
+            )),
+            f64::from(o.drive as u8),
+            f64::from(o.steering as u8),
+            f64::from(o.engine as u8),
+            f64::from(o.transmission as u8),
+            f64::from(o.tire as u8),
+            f64::from(o.operation as u8),
+            o.tire_step_size,
+        ];
+        numbers.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z, o.init_fwd_vel]);
+        numbers.extend(o.init_wheel_ang_vel);
+        numbers.extend([
+            f64::from(u8::from(o.brake_locking)),
+            f64::from(u8::from(o.aerodynamic_drag.is_some())),
+        ]);
+        let numbers: Vec<String> = numbers.iter().map(|v| format!("{v:?}")).collect();
+        Some(format!(
+            "{}\0{}\0{}\0{}\0{}\0{}",
+            parts.vehicle,
+            parts.engine.unwrap_or(""),
+            parts.transmission.unwrap_or(""),
+            parts.tire,
+            model
+                .max_tire_speed()
+                .map_or(String::new(), |v| format!("{v:?}")),
+            numbers.join(","),
+        ))
+    }))
 }
 
 fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel> {
@@ -409,6 +473,11 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
                 true
             }
             "tierodBodies" => model.use_tierod_bodies(pick(2)? == 1),
+            "operation" => {
+                use TireOperation as O;
+                model.select_operation([O::Road, O::Soil, O::Sand][pick(3)?]);
+                true
+            }
             _ => false,
         };
         if !ok {

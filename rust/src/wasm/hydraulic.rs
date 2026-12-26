@@ -193,6 +193,26 @@ pub extern "C" fn hydraulic_add(
     })
 }
 
+/// Publish the areas, the chamber lengths and the chamber volumes (2 values each) of a cylinder with the diameters `piston`
+/// and `rod` and the chamber lengths `a` and `b` at zero stroke. 0 for a cylinder or a stroke that [Cylinder] refuses.
+#[no_mangle]
+pub extern "C" fn hydraulic_cylinder(piston: f64, rod: f64, a: f64, b: f64, stroke: f64) -> usize {
+    let cylinder = Cylinder {
+        piston_diameter: piston,
+        rod_diameter: rod,
+        lengths: [a, b],
+    };
+    let state = || {
+        let ([a1, a2], [l1, l2], [v1, v2]) = (
+            cylinder.areas()?,
+            cylinder.chamber_lengths(stroke)?,
+            cylinder.volumes(stroke)?,
+        );
+        Ok::<_, String>(super::links::publish(&[a1, a2, l1, l2, v1, v2]))
+    };
+    state().unwrap_or(0)
+}
+
 #[no_mangle]
 pub extern "C" fn hydraulic_command(id: usize, command: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.set_hydraulic_command(id, command))

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Duro_AutomaticTransmissionShafts(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the values of the constructed class.
-~Duro_AutomaticTransmissionShafts()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Automatic cleanup.
+~Duro_AutomaticTransmissionShafts()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetGearRatios(std::vector<double>& fwd, double& rev)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
 GetTransmissionBlockInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
 GetIngearShaftInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.

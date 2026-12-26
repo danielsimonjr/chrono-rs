@@ -57,6 +57,29 @@ pub struct Placement {
     pub wireframe: bool,
 }
 
+/// `ChVisualModelInstance`: a model that several objects can share, drawn in the frame of
+/// its owner.
+#[derive(Clone, Debug)]
+pub struct ModelInstance {
+    model: std::sync::Arc<VisualModel>,
+}
+
+impl ModelInstance {
+    pub fn new(model: std::sync::Arc<VisualModel>) -> Self {
+        Self { model }
+    }
+
+    /// `GetModel`.
+    pub fn model(&self) -> &std::sync::Arc<VisualModel> {
+        &self.model
+    }
+
+    /// `Update`: the model in the world `frame` of the owner.
+    pub fn update(&self, frame: Frame) -> Option<Snapshot> {
+        self.model.snapshot(frame)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     /// ChVisualModel::GetBoundingBox transformed to world coordinates.
@@ -278,8 +301,12 @@ pub use blender::{
     MAX_COMMAND_BYTES,
 };
 
+mod archive;
+pub mod glyph_shape;
 mod mutable;
 pub mod point_point;
+pub mod record;
+pub use archive::ASSET_CLASSES;
 pub mod shape;
 pub use mutable::MeshBuffers;
 

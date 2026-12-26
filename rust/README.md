@@ -1136,9 +1136,41 @@ The frame setters of ChBodyAuxRef and the assignments of ChBodyFrame are `Body::
 
 `lock_jacobians` computes the relative marker coordinates and the complete Jacobians of `ChLinkLock::UpdateState` in the operation order of the compiled Eigen products; the multicore link rows and the lock, prismatic and spherical rows of the archive reader call the same function. The screw and the lock joints with a law of a `System` (linear actuator, trajectory, point spline, pulley, clearance, gear) read their settings back with `Joint::link_parameters`, in JavaScript `world.linkParameters(handle)`: the thread and ratio of a screw, the law and offset of an actuator, the line of a trajectory, the radii and shafts of a pulley (world axes), the clearance, and the options and shaft frames of a gear.
 
+### Lock joints with a law
+
+`joints::LinkLockPulley`, `LinkLockGear`, `LinkLockClearance` and `LinkLockBrake` are the classes ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake on a `LinkLock`, which `link()` gives with its rows, limits, loads and solver terms. JavaScript: `createLinkLockPulley(source, { radius1, radius2, phase, enforcePhase })`, `createLinkLockGear(source, { ratio, pressureAngle, pitchAngle, phase, epicyclic, enforcePhase })`, `createLinkLockClearance(source, { clearance, friction, restitution, diameter })` and `createLinkLockBrake(source, { torque, stickingCoeff, mode })`; each object also has the methods of `createLinkLock`. A pulley and a gear count the full turns of their shafts, which `save_internal_state` keeps in the order of the C++ checkpoint; `enforcePhase` corrects a phase error of either sign the short way, by at most an eighth of a turn at each update; a gear takes rigid teeth, or a spring and damper along the tooth normal whose compliance `load_krm` gives. The pulley and the gear of a `System` place their markers with the same functions, the gear with the default phase correction. The [reference](tests/link-lock-law.csv) replays 13 joints within 9.6e-13; one of them is a subclass of ChLinkLockPulley that keeps the belt length, the others are the compiled classes.
+
+`link_mut().set_compiled_quirks(true)` (JavaScript `setCompiledQuirks(true)`) also turns on what these compiled classes do against their documentation. The pulley loses the belt length that it imposes, because `ChLinkLockLock::UpdateTime` resets it (ChLinkLock.cpp:2098), so its residual is the whole belt length. The pulley and the gear correct a phase error below -π the long way (ChLinkLockPulley.cpp:148, ChLinkLockGear.cpp:323). The friction of the clearance acts only while the X row of the mask is locked, which the constructor turns off, and then pushes the pin along its sliding. The brake never sticks: `must_stick` is written and never read, and at rest it pushes along its axis instead of giving no torque. By default the pulley holds its belt length, the friction acts at the wall against the sliding, and a brake with a sticking coefficient above one holds from zero speed until the reaction exceeds the coefficient times the torque.
+
+### Joints with rows of their own
+
+`joints::DirectLink` is one of ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational and ChLinkUniversal between two body frames, outside a world. `from_frame`, `from_frames` and `from_points` are the forms of `Initialize`; the points and directions can be on the bodies or in world axes, and the distance is given or measured. `update` takes the frames of the bodies; then the joint gives its violations, Jacobians, link frames, points, directions and solver terms, and after `int_state_scatter_reactions` the reactions on both bodies. JavaScript: `createDirectLink(source, { type, body1, body2, ... })` with the type `"revolute"`, `"revoluteSpherical"`, `"revoluteTranslational"` or `"universal"`. The joints of a world and these joints share the rows. Four things follow the documentation and differ from the compiled classes, which `set_compiled_quirks(true)` gives: ChLinkRevoluteTranslational has a reaction (compiled: always zero), the plane row of ChLinkRevoluteSpherical turns body 1 the right way (compiled: `ChLinkRevoluteSpherical.cpp:225`), a disabled joint loads no body (compiled: `IntLoadResidual_CqL` of ChLinkRevoluteSpherical and ChLinkRevoluteTranslational does), and the link frames of a violated joint are rotations.
+
+### Mates and imposed motions
+
+`joints::MateLink` is ChLinkMateGeneric between two body frames, outside a world: `new` takes the constrained movements of frame 1 with respect to frame 2, `revolute` is ChLinkMateRevolute with `set_flipped`, and `motion_imposed` is ChLinkMotionImposed with three laws for the position and three for the angles. The joint gives its rows, the moving frame M, the reactions on both bodies, the solver terms and, with `set_use_tangent_stiffness`, the stiffness of `LoadKRMMatrices`. JavaScript: `createLinkMate(source, { constrain, revolute, motion, flipped, tangentStiffness })`. The mates of a world and these joints share the rows. Three things follow the documentation and differ from the compiled classes, which `set_compiled_quirks(true)` gives: a flipped mate holds opposed axes after every form of `Initialize` (compiled: the forms with frames lose the choice), the stiffness of a mate is the derivative of its loads also when body 2 is turned (compiled: the blocks of the rotation of body 2 miss a turn, `ChLinkMate.cpp`), and the reaction of an imposed motion acts in the frame M, in which it is given (compiled: the torque has the arm from frame 2).
+
+### Motors
+
+`joints::MotorLink` is one of the six motors between two bodies, outside a world: ChLinkMotorRotationAngle, -Speed and -Torque turn frame 1 about the Z axis of frame 2, ChLinkMotorLinearPosition, -Speed and -Force move it along that axis. The motor is a `MateLink` whose frame 1 is turned back by the imposed angle, or whose Z row has the imposed position. It gives the angle with full turns or the position with two derivatives, the torque or force, the reactions, the hidden variable of a speed motor and the solver terms. JavaScript: `createLinkMotor(source, { kind, law, constraint, offset, avoidDrift })`. `set_compiled_quirks(true)` gives the compiled range (−2π, 2π) of the wrapped angle, which the header documents as [−π, π], keeps the rates of a linear motor at those of the last update after a solve (ChLinkMotorLinear has no `IntStateScatterAcceleration`), and gives for the four motors that take their stiffness from ChLinkMateGeneric the compiled matrix (see the mates above). An archive also keeps the hidden variable, which the C++ archive leaves out, so a restored speed motor does not jump back.
+
+### Joint or bushing
+
+`joints::WrapperJoint` is ChJoint: one interface for a kinematic joint of eight types and a bushing that is stiff where the joint would hold. The bushings of an MBS YAML model take their matrices from the same function. JavaScript: `createJoint(source, { type, body1, body2, frame, bushing })`. The force is in the axes of body 2, as the header documents; `set_compiled_quirks(true)` gives it in the axes of the joint frame, as the compiled class does.
+
 ### Bushing links
 
 `joints::LinkBushing` is ChLinkBushing: a FREE `LinkLock` whose force terms hold the diagonal of the 6 × 6 stiffness and damping matrices of `initialize` (all six degrees of freedom for `BushingType::Mount`, the three translations for `BushingType::Spherical`; the coupling terms take no part, as in C++). `force` and `torque` are `GetForce` and `GetTorque` in the axes of marker 2; `link()` gives the lock joint with its accumulated loads and solver terms. JavaScript: `createLinkBushing(source, { type })`. The [reference](tests/link-bushing.csv) replays five compiled bushings within 8e-14 natively and 1.3e-13 in Wasm.
+
+### Spring links with functors and internal states
+
+`links::LinkTsda` is ChLinkTSDA between points of two bodies: the linear law, a force functor (`TsdaForce`, also every `tsda::ForceLaw`) and up to 64 internal states with an ODE (`TsdaOde`). `update(time, bodies)` gives the length, its rate, the force and the generalized force; a stiff link also gives the Jacobians by forward differences, and `load_krm` the matrix block of `LoadKRMMatrices`. JavaScript passes its functors to `createLinkTSDA(source, { restLength, stiffness, damping, actuator, stiff })` through `registerForceFunctor` and `registerODE`; `update` evaluates them between two Wasm calls.
+
+`set_compiled_quirks(true)` gives the compiled results that contradict the headers: the getters of a stiff link and `CalculateJac` see the state of the last perturbation instead of the current one, the lumped mass ignores its factor, and the Jacobians stay after `IsStiff(false)`.
+
+`links::LinkRsda` and `createLinkRSDA` are ChLinkRSDA in the same form: a rotational spring about the Z axis of a frame on body 1, with a linear law or a functor (`RsdaTorque`, also every `torque_functors::TorqueFunctor`), full turns, Jacobians and the internal state of the C++ checkpoints. The angle must change by less than π between two updates.
+
+`LinkRsda::set_compiled_quirks(true)` gives three compiled results: a functor gets the angle without its full turns, so its torque jumps where `GetAngle` is continuous; after three or more turns in one direction an angle that comes back through zero loses turns (ChLinkRSDA.cpp, `AdjustAngle`); and the Jacobians stay after `IsStiff(false)`.
 
 ### Measuring contact forces and torques
 
@@ -1562,7 +1594,7 @@ console.log(state.stroke, state.speed, actuator.evaluate(state, 0.6).force);
 - `initial()` returns an independent state. Stroke and speed start at zero. Positive motion extends the rod. The normalized spool starts at zero and the piston, rod and optional line pressures start at 3.3 MPa, 4.4 MPa and zero. Supply all three pressure entries in pascals even when the line is inactive.
 - `evaluate(state, command)` returns cylinder force in N, two valve flows and throttle flow in m³/s, spool rate in 1/s and three pressure rates in Pa/s. A positive first flow enters the piston chamber. A positive second flow leaves the rod chamber. Commands are clamped to the interval from −1 to 1.
 - `step(state, command, dt)` advances stroke in metres at the supplied constant speed in m/s and integrates the pressures and spool. Passing a fourth argument couples a translating mass in kg. External force in N is positive for extension. A spring in N/m opposes displacement from zero stroke and a damper in N·s/m opposes velocity. All three load terms default to zero.
-- Set `pump`, `tank`, `oilBulk`, `hoseBulk` and `cylinderBulk` in Pa and `hoses` as three volumes in m³. The optional `cylinder` object accepts `pistonDiameter`, `rodDiameter` and two initial chamber `lengths` in metres. The last 8 mm of travel engage the end dampers. Steps that close either chamber completely are rejected.
+- Set `pump`, `tank`, `oilBulk`, `hoseBulk` and `cylinderBulk` in Pa and `hoses` as three volumes in m³. The optional `cylinder` object accepts `pistonDiameter`, `rodDiameter` and two initial chamber `lengths` in metres. The last 8 mm of travel engage the end dampers. Steps that close either chamber completely are rejected. `getAreas()` gives the two pressure areas, `computeChamberLengths(stroke)` and `computeChamberVolumes(stroke)` the two chambers.
 - The `valve` object accepts `frequency` in Hz, normalized `deadZone`, `nominalFlow` in m³/s, `nominalDrop` and linearization `limit` in Pa. The default is a 35 Hz valve rated at 24 L/min at 35 bar. The dead zone uses the C++ constructor value of 0.000001.
 - The default model follows `ChHydraulicActuator2`. Set `throttle: true` for `ChHydraulicActuator3` or pass an object with `diameter` in metres, oil `density` in kg/m³, pressure `limit` in Pa and dimensionless `discharge`. As in the C++ equations, the third pressure responds to the valve and throttle flow imbalance without changing the first two pressure rates.
 - Both modes use explicit fourth-order Runge–Kutta with a constant command during each step. Stiff hydraulic lines may require very small steps. Check convergence by halving the time step. The model has no cavitation or pressure relief and can produce negative pressures.
@@ -1740,12 +1772,19 @@ class are rejected as a whole. In JavaScript use `writeMathArchiveBinary` and
 `readMathArchiveBinary`.
 
 `chrono_io::csv::CsvWriter` follows ChWriterCSV and `chrono_io::utils` writes the
-ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
-`WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
+ChUtilsInputOutput text: body checkpoints, visualization assets, `WriteMeshPovray`
+and `WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
 script. These types return text and never write files or start processes.
 `cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
-JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
-`writeGnuPlot`.
+JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray`,
+`writeBodyShapesCheckpoint`, `readBodyShapesCheckpoint`,
+`writeVisualizationAssets` and `writeGnuPlot`. A body checkpoint keeps every bit
+with `{ precision: 17 }`; the C++ writer has six digits.
+
+`outputSettings` gives the defaults of `ChOutput::Settings` and the text of
+`PrintInfo`, `outputFormatAsString` and `outputModeAsString` the names, and
+`outputNodeState` turns a node of `createFeaNodes` into an entry for
+`createOutput`.
 
 Every ChGnuPlot command matches the compiled class byte for byte
 (`gnuplot_script.rs`). The compiled `SetColorSequence(2)` sets linetype 6
@@ -1756,6 +1795,33 @@ destructor does: the file name (`GnuPlot::with_file`), the flushed script and
 the shell command with `-persist` (`set_persist`), measured against the
 compiled destructor run with a stand-in gnuplot (`gnuplot-run.sh`); the caller
 writes the file and runs the command. In JavaScript use `runGnuPlot`.
+
+### Readers of ChUtilsJSON and ChUtilsYAML
+
+`chrono_io::json_reader` and `chrono_io::yaml_reader` are the readers of `ChUtilsJSON.h` and
+`ChUtilsYAML.h`: vectors, rotations, frames, colors, contact materials, bushing data, joint types,
+body and spring geometry, force and torque laws, functions, enumerations, ChMapData and
+ChYamlFileHandler.
+
+```js
+const json = await createJsonReaders(module);
+const { freeLength, force } = json.readTsdaFunctor({ "Free Length": 0.5, "Spring Coefficient": 9000 });
+force(0.4, 0);                                                   // N, at 0.4 m and 0 m/s
+
+const doc = await createYamlDocument(module, text);
+doc.readRotation("model.bodies.0.orientation");                  // [e0, e1, e2, e3]
+const files = await createYamlFileHandler(module);
+files.setReferenceDirectory("models/rover.yaml");
+doc.readBodyGeometry("model.bodies.0", { fileHandler: files });  // materials and shapes
+```
+
+What C++ asserts or throws for is an error here, and a refused call changes nothing. A document has at
+most 1 MiB. Files are named, never opened: `files` lists the names that exist. A force or torque law with
+the members of two laws is refused, where C++ silently drops one. Three defects of C++ stay behind
+`compiledQuirks: true`: an unknown joint type becomes a LOCK joint (ChUtilsJSON.cpp:150), a second
+`ChMapData::Read` changes the point count but keeps the first table in front (ChUtilsJSON.cpp:573), and
+`ReadBodyGeometry` without the contact materials throws for every collision shape (ChUtilsYAML.cpp:389).
+YAML text is the subset of the model parsers: no tags, anchors or flow mappings.
 
 ### HDF5 files without the HDF5 library
 
@@ -2628,6 +2694,8 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - `addSpherical(a, b, point)` keeps two anchors coincident, its residual in world axes; `addLockSpherical(a, b, point)` is ChLinkLockSpherical (or ChLinkMateSpherical), its residual in the axes of a marker on body b. `addRevolute(a, b, point, axis)` also restricts rotation to the hinge axis. Specify both point and axis in world coordinates at assembly. `addWeld(a, b)` locks the current relative pose; `addWeld(a, b, point)` is ChLinkLockLock (or ChLinkMateFix) at a world point, its residual in the axes of marker B (world axes at assembly, then fixed to body b), so a weld or a ball joint on a turning body follows the C++ while it removes an error ([joint_weld_turning.rs](tests/joint_weld_turning.rs), 6.4e-13 against the compiled classes). `world.linkReactions(joint)` gives GetReaction1 and GetReaction2 of the point weld and the ball joint as world loads on both bodies, the multipliers mapped through the end pose as the C++ does (5.6e-10). Use small steps to limit drift from linearized projection.
 - `addLinearSetpointMotor(a, b, point, axis, recoverySpeed)` and `addAngleSetpointMotor(a, b, point, rotation, travel)` are ChLinkMotorLinearPosition (FREE guide) and ChLinkMotorRotationAngle driven by a ChFunctionSetpoint; command them with `setPositionSetpoint(handle, metres)` and `setSteering(handle, input)` before each step. By default the step corrects toward the setpoint of the last step while it follows the new rate, as DoStepDynamics alone does without contacts (`Drive::set_stale_residual`, on for every setpoint drive); `setStaleResidual(handle, false)` corrects toward the new setpoint, the order of a caller that runs ChSystem::Update after the command ([motor_setpoint_residual.rs](tests/motor_setpoint_residual.rs), 7e-15 against the compiled motors). As ChFunctionSetpoint::SetSetpoint does (ChFunctionSetpoint.cpp:42-46), a command takes the rate (y - last y) / (x - last x) at the system time x, summed step by step as ChSystem sums it, only when x grew: a command every step divides by the difference of the sums, not by the step, which differs in the last bits; the motor keeps value and rate through the steps without a command; a second command before the same step keeps the rate; the first command of a motor at time x > 0 takes y / x. `setAngleSetpoint(handle, radians)` (`Drive::set_angle_setpoint`) commands the angle motor in radians, as SetSetpoint takes it. `setpointState(handle)` (`Drive::setpoint`, a `shaft::SetpointState`, radians for the angle motor) returns `{ value, rate, since, updated }`. The train motors with the law `{ kind: "setpoint" }` keep the same state, which `drivenMotorState` returns as `{ value, rate, clock, lastCall, updated }` and `setMotorFunction` takes back (a unit test in `shaft/drive.rs` and the end of motor_setpoint_substeps.mjs check the held rate); [motor_setpoint_substeps.rs](tests/motor_setpoint_substeps.rs) replays the body motors with a command every fourth step and every step to 1.6e-14, value and rate of the function exactly. The angle drive takes a travel below 2π: its residual is half the turn read from the quaternion, which holds the angle modulo 4π, so the motor holds targets beyond π as ChLinkMotorRotationAngle does (the third scene of the replay turns to 6 rad); `steering_state` still reports the angle in (-π, π].
 - `addLockRevolute(a, b, point, orientation)` follows Chrono's `ChLinkLockRevolute`. The scalar-first quaternion sets the world orientation of both markers. Their local Z axis is free to turn. For a hinge along world Y, use `[Math.SQRT1_2, -Math.SQRT1_2, 0, 0]`. Rust takes the same world pose as `Joint::lock_revolute(a, b, frame, world.bodies())`.
+  After a step, `linkMultipliers(joint)` returns the multipliers of its rows X, Y, Z, E1 and E2, divided by the step, and
+  `linkReactions(joint)` the world loads on both bodies, as `GetReaction1` and `GetReaction2` give them.
 - Use `addRevolute` for `ChLinkRevolute`. The direct joint measures pivot separation in world axes. The Lock formulation measures it in marker B's rotating axes, so keep the original body order when reproducing a model. Both accept simple brakes. Checkpoints with a Lock hinge store both local marker rotations and require a reader that supports anchored subtag 4.
 - `addSpringAt(a, b, localA, localB, length, stiffness, damping)` uses attachment points in each body's local frame. `addTorsion(a, b, axis, stiffness, damping, preload = 0)` uses a world axis that subsequently follows A and takes the current angle as rest. Positive preload applies torque to B along the axis. Pair it with a hinge for coaxial motion. Keep relative rotation below π per step for turn counting.
 - `setFriction(coefficient, slipSpeed = 0.2)` enables sliding friction for the penalty model. Tangential force magnitude is proportional to the normal force and tanh of tangential speed divided by slip speed in m/s. The default coefficient is zero. There is no static friction history.
@@ -4161,6 +4229,56 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
   replay io-checkpoint-block compares the line byte for byte and the
   values to the bit.
 
+### Checkpoint files of ChCheckpointASCII
+
+`chrono_io::checkpoint::Checkpoint` and `createCheckpointFile` write and read the text of
+`ChCheckpointASCII`, byte for byte: a `SYSTEM` file with the state vectors, accelerations, internal
+states, multipliers and timestepper, or a `COMPONENT` file with bodies, shafts, joints, couples,
+springs, motors and other items.
+
+```js
+const file = await createCheckpointFile(module, "COMPONENT");
+file.readFile(text);
+const states = file.load(components);     // the same lists with the states of the file
+const again = await createCheckpointFile(module, "COMPONENT");
+again.setTime(file.getTime());
+again.save(states);
+again.writeFile();                        // equal to text
+```
+
+A load takes the components as they are, because the file does not name the kinds. A refused call
+throws the message of the C++ exception and changes nothing; C++ leaves the lists before the failure
+loaded. Files of the two older `SYSTEM` layouts load too. In C++ a second `ReadFile` on one object reads
+the first file again (ChCheckpointASCII.cpp:175); here it replaces the file. C++ takes `nan` and `inf` in a
+line of internal states, cuts the fraction of an integer off, and reads a file that was cut inside its last
+number. Here all three are errors; `compiledQuirks: true` keeps the last two. C++ writes two or more ODE
+states of a `ChLinkTSDA` in a column that it cannot read back (ChCheckpointASCII.cpp:438 and :653). They
+are written on one line and read in both forms; `compiledQuirks: true` keeps the column. A native file has
+at most 64 MiB, and one call in JavaScript at most 4 MiB of text and 2 MiB of values.
+
+`System::save_checkpoint` and `load_checkpoint`, `saveSystemCheckpoint` and `loadSystemCheckpoint` in
+JavaScript, are `Save(ChSystem*)` and `Load(ChSystem*)`: the `SYSTEM` file of a real system.
+
+```js
+const text = system.saveSystemCheckpoint();
+const next = await build();               // the same bodies, joints and links in the same order
+next.loadSystemCheckpoint(text);          // the next steps are those of system, to the bit
+```
+
+The files of C++ load, are written again byte for byte and continue as C++ does. The file holds the
+states and accelerations, the quaternion derivatives of the bodies, the turns of the torsion links, the
+multipliers and the history of an implicit timestepper. It holds no model, no contact history and no
+body accumulators, as in C++; `checkpoint` keeps them. A body of the port stores its
+angular velocity and acceleration in world axes. Where rounding does not give them back from the
+derivatives, one more line holds them, which C++ skips.
+
+Bodies, springs, torsion links, body loads, elastic bushings, markers, forces, and distance, ball,
+revolute, universal, fixed and prismatic joints are supported. Other content is refused by name:
+drives and other joints, shafts, hydraulics, wheels, SCM terrain, external dynamics, feeders, custom
+loads, plastic bushings, allowed sleeping and compiled quirks. After a step the port keeps the multipliers
+of rods, `ChLinkLockLock`, `ChLinkLockSpherical` and `ChLinkLockRevolute` only, so the file has zeros for the other joints; no
+step reads them. In JavaScript a system has at most 8192 bodies and links and a text at most 16 MiB.
+
 ### Sparse solves, vehicle drivers and broadcasts
 
 - `createDirectSolver` accepts `symmetricLower: true` to mirror lower
@@ -5642,6 +5760,8 @@ The generators cover ARTcar, BMW E90, CityBus, FEDA, Gator, G500 (folder `gclass
 
 `vehicle_models::wrapper::VehicleModel` is the one type for the wrapper classes of chrono_models/vehicle (`hmmwv::HMMWV_Full`, `hmmwv::HMMWV_Reduced`, `sedan::Sedan`, `bmw::BMW_E90`, `artcar::ARTcar`, `gclass::G500`, `gator::Gator`, `citybus::CityBus`, `jeep::Cherokee`): it takes the name of the model, holds the options of the C++ setters (tire, engine, transmission, drive, brake and steering types, chassis collision, contact method, initial pose, speed and wheel speeds, tire pressure and step, aerodynamic drag, brake locking) and `initialize` builds the vehicle class, powertrain and tires that the options select from the class descriptions, in a new system configured as `ChVehicle` configures its own or (`initialize_in`) in a given one. `parts` names the classes. In the browser `addVehicleModel(name, options)` of `createShaftCoupledSystem` installs it in the shared world and returns the handle of `addSyncedWheeledVehicle`. The HMMWV_Full and HMMWV_Reduced with TMeasy tires follow the compiled wrappers through a settle, a throttle ramp and a sinusoidal steer ([models-wrapper](tests/models_wrapper.rs)): the HMMWV_Full within the tolerances of the JSON HMMWV of [wheeled-sync](tests/wheeled_sync.rs), the HMMWV_Reduced, without the revolute-spherical joint of the full steering, to 7.5e-4 m after 1.5 s. The tires apply their force one step late, as `ChWheel::Synchronize` does. Each model family adds its list of classes to the wrapper; the wrapper builds four-wheeled vehicles and has no options beyond those the wrappers share. Options that the port does not build yet are refused with `ModelError::Unsupported` and leave the system unchanged: chassis contact shapes, SMC contact, rigid, Fiala and deformable tires on a vehicle, a separate tire step, initial wheel speeds, brake locking and the simple-map and CVT powertrains.
 
+The truck wrappers are data of the same type (`vehicle_models::trucks::WRAPPERS`): `duro::Duro`, `unimog::U401`, `uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`, `mrole::mrole_Full` and `mrole::mrole_Reduced`. `parts` (JavaScript `vehicleModelParts(name, options)` of `createVehicleModels`) gives the classes of each option set and the options in force, equal to the compiled constructors and to the classes that the compiled `Initialize` builds in 72 option sets ([models-truck-wrappers](tests/models_truck_wrappers.rs)). The LMTV pairs its simple engine with its own simple transmission whatever `SetTransmissionType` says, and a tire type that LMTV or mrole does not handle is refused, where the compiled `Initialize` calls a null tire. `select_operation` is the tire inflation mode of mrole (road, soil, sand): it selects the TMeasy class and `max_tire_speed` (110, 70 and 30 km/h). Of the seven only `mrole_Reduced` is stepped: `initialize` refuses the others, which need shaft brakes (Duro, U401, UAZBUS_SAE and the default UAZBUS), the torsion chassis (LMTV) or four axles (mrole_Full). The compiled `mrole_Reduced::Initialize` crashes for every tire, because `mrole::Initialize` puts tires on the axles 2 and 3 of a vehicle with two (mrole.cpp:158, 202, 228 and 254; mrole_VehicleReduced.cpp:75): `bash src/tests/rust/models-truck-wrappers.sh BUILD OUT crash` runs it and ends with signal 11. The port puts four tires on the two axles, and the reference takes the same steps one by one. `mrole_Chassis` also adds its two contact boxes for `CollisionType::NONE` (mrole_Chassis.cpp:97-98), which the reference removes; the port adds none. As in the brakes of the synchronized vehicle, a compiled step without contacts moves the rack by the steering input of the step before; it also applies the aerodynamic drag of the speed one step before, where the port takes the present speed.
+
 `vehicle_models::tracked_model::TrackedModel` is the wrapper of the tracked models (`m113::M113`, `marder::Marder`): it holds the options of their setters (track shoe type, double-pin topology, driveline, brake, engine and transmission types, track bushings and RSDA, gyration mode, initial pose and speed, aerodynamic drag, `CreateTrack`), `parts` names the classes that they select and `vehicle_parts` composes the vehicle description of the shoe type with the assemblies, brakes, driveline and shoe bushing and RSDA data of the options. `initialize` installs the chassis and both track assemblies, each with the axle shaft of its sprocket, in a new system configured as the `ChVehicle` constructor configures its own (`ChSolverBB` with 150 iterations, gravity -9.81 m/s² along Z), or (`initialize_in`) in a given one. The driveline and the powertrain are named, not installed: `parts` gives their classes and `TrackedVehicle::driveline` the driveline description. The M113 and Marder assemblies build `M113_BrakeSimple` and `Marder_BrakeShafts` whatever `SetBrakeType` asks: the default follows the setter and `set_compiled_quirks` gives the compiled brake. The Marder has no shoe, driveline, bushing or gyration setters: those return false. Options that the port does not build yet are refused with `TrackedModelError::Unsupported` and leave the model unchanged: the ANCF band track, SMC contact, chassis contact shapes, suspension bushings and two double-pin connectors without track bushings. The installed bodies follow the compiled wrappers in seven cases ([models-tracked-wrapper](tests/models_tracked_wrapper.rs)); `Synchronize` and `Advance` wait for a stepped tracked vehicle. The `Set*VisualizationType` methods are those of `InstalledTracked`, and `visual_shapes` gives the shapes they add: the sprockets, track wheels and band shoes take the shapes of `vehicle_models::tracked::part_visuals`, the idler carriers and suspension arms those of `TrackAssembly::visuals` (any type but NONE shows their primitives, as their templates do). The chassis and the single-pin and double-pin shoes take NONE only: the box and mesh data of their classes are not in the tables. In the browser `trackedModel(name, options)` of `createVehicleModels` initializes the wrapper and returns the selected classes and every body, and `trackedModelVisuals(name, options, visualization)` the shapes of the visualization types.
 
 Left out for now: the frequency selective shock of the FEDA double wishbones (damper mode 1, a shock with an internal state) and `Gator_SimpleDriveline`, which have no template.
@@ -5673,7 +5793,11 @@ Drivelines, steering mechanisms and double wishbones come from three more genera
 - `src/tests/rust/models-tracked-visual.sh` writes `src/vehicle_models/tracked-visual.tsv`: what the M113 and Marder part classes give through their own methods, read by `vehicle_models::tracked`: `GetMeshFile` (the key "Visualization|Mesh" of the templates), `GetVehicleSide` of the track wheels, `GetType` of the shoes, `GetTreadVisualizationMeshName` of the band shoe, `getArmBushingData` of `M113_Suspension` with `use_bushings`, and the radius, width and spacing of the gear mesh that `M113_SprocketDoublePin` and `Marder_SprocketSinglePin` build with `ChSprocket::CreateVisualizationMesh` in place of their mesh files, which `data/vehicle` does not hold. `part_visuals` (`trackedPartVisuals`) gives the shapes of `AddVisualizationAssets` per body; `tests/models_tracked_visual.rs` compares their count, type, radius and mesh name with those of four compiled vehicles, and loads each mesh file with the vertex and face counts of the compiled mesh.
 - `src/tests/rust/models-tracked-wrapper.sh` builds the M113 and Marder wrappers in eleven cases (defaults; double pin with BDS driveline, shafts brake, pose and speed; two connectors with bushings and RSDA, simple engine and fixed chassis; band bushing with simple-map powertrain, gyration and drag; single pin with bushings, no track and manual transmission; Marder defaults; Marder with simple brake, no track and pose; band bushing with the track bushings and RSDA that its shoes ignore, the CVT transmission and a fixed chassis; Marder with shafts brake, simple-map powertrain, drag, pose and speed; double pin with one connector, bushings, RSDA, BDS driveline and gyration; single pin with RSDA only and a backward speed) and prints, after `Initialize`, the selected classes, shoe counts, chassis velocity, drag force, the solver, gravity and recovery speed of the system and the mass and pose of each part body, for `tests/models_tracked_wrapper.rs` and `.mjs`; then, for the M113 with single-pin and band-bushing shoes and the Marder, the shapes that the `Set*VisualizationType` methods add in four runs that give each subsystem a different visualization type.
 
-`vehicle_models::trucks` holds what the truck vehicle classes add to their parts. `install_duro` installs `Duro_Vehicle` with the `RollStabilizer` of its `Initialize`: on each side a 25 kg rocker hinged on the chassis about its lateral axis and two 10 kg rods from the stabilizer connectors of the front and rear De Dion tubes (`dedion_connectors`, `ChDeDionAxle::GetConnectorLocation`) to 0.2 m above them, with a ball joint at each rod end. `spring_query` and `shock_query` are the `GetSpring*` and `GetShock*` getters of the vehicle classes by axle and side. `tests/models_trucks.{rs,mjs}` compare the six stabilizer bodies and ten joints with the compiled vehicle turned 0.3 rad (`models-trucks-stabilizer.csv`, 7.1e-16), and the getters of `Duro_Vehicle`, `U401_Vehicle`, `Kraz_tractor` with `Kraz_trailer` and `MTV_Vehicle` after `Initialize`, a roll of every chassis body (0.02 rad about the world X axis, 0.3 rad/s) that makes the two sides of each axle differ, and one update (`models-trucks-springs.csv`, 26 rows, 1.1e-10 N on forces of 1e4 N). `addTruckVehicle` takes the models `Duro_Vehicle`, `U401_Vehicle`, `Kraz` (the tractor and the trailer, both or neither) and `MTV_Vehicle`. `trucks::WRAPPERS` holds the `Duro` and `U401` wrappers as data of the shared `vehicle_models::wrapper::VehicleModel`: their constructor defaults and the engine, transmission, tire and brake classes that 17 option sets select match the compiled wrappers (`models-trucks-defaults.csv`, `models-trucks-configs.csv`; Duro builds only the shaft powertrain, U401 only the simple-map one, and an unhandled tire type falls through to TMsimple). `initialize` refuses both until `wheeled::WheeledVehicle` builds shaft brakes. The C++ getters of Duro, U401, LMTV and MTV cast every axle to the toe-bar class of the front axle (`Duro_Vehicle.cpp:269-289`), undefined for the rear axle; the port reads each axle through its own template, and the generator reads the rear axle through its class.
+`vehicle_models::tire_output` holds the visualization output of the tire classes of the Duro, Kraz, MTV, Unimog, UAZBUS and mrole models. Their descriptions name the mesh files, so `TireVisual::from_json` and `tireVisualization` give the shapes of `AddVisualizationAssets`; `mesh_tire_json` (`meshTireJson`) is the description of a rigid tire constructed with `use_mesh`, and `plots::characteristic_plots` (`tirePlots`) gives the path and the Gnuplot text of `GenerateCharacteristicPlots`. `tests/models_tire_output.{rs,mjs}` compare 19 classes with the compiled ones (`models-tire-output.csv`, 403 records, 0 error; the numbers of the plots to one unit of their sixth digit). `ChTMeasyTire::WritePlots` writes an empty file (`ChTMeasyTire.cpp:483`) and the TMsimple script leaves a quote open; `compiled_quirks` returns those files. A `ChTMsimpleTire` that was never synchronized reads its slip velocity and wheel speed before they have a value, so the generator puts the tire at standstill.
+
+`vehicle_models::truck_vehicle` installs the truck vehicle classes by name: `install` takes the thirteen names of `TRUCK_VEHICLES` (`Duro_Vehicle`, `U401_Vehicle`, `Kraz_tractor` alone or with its trailer, `LMTV_Vehicle`, `MTV_Vehicle`, `UAZBUS_Vehicle`, `UAZBUS_SAEVehicle`, `mrole_VehicleFull`, some also with `_Shafts` for shaft brakes) and returns the axles, steerings and chassis bodies as a `TruckVehicle`. `LMTV_Vehicle` is read by `wheeled::TorsionTruckSpec`: a steered leaf spring axle on the main chassis and a plain one on a rear chassis that rolls on a torsion connector. `debug_log` is `DebugLog` as data (springs, shocks, joint violations) and `hardpoints` is `LogHardpointLocations`; in JavaScript use `addTruckVehicle(name)`, its `axle`, `suspension` and `debugLog`, and `truckHardpoints(name)` of `createVehicleModels`. `tests/models_truck_logs.{rs,mjs}` compare nine installed vehicles (positions 4e-15 m), 40 rows of spring and shock getters (1.1e-10 N), 130 joint violations of displaced vehicles (2.7e-15) and 181 hardpoints (0 error) with the compiled classes. The travel of a rack actuator is measured along the chassis axis, and in Chrono between two points 2 m apart, which differs by 7.2e-6 m at turns of 0.01 rad. The toe-bar templates print the tie rod, spindle and knuckle points under the name of the point before them; `compiled_quirks` gives those names. `UAZBUS_SAEVehicle` and `LMTV_Vehicle` drive the suspension indexes [1, 1] in C++; the descriptions hold [0, 1]. Left out: the chassis collision types other than `NONE` of every class (no collision shapes in the chassis descriptions), `MTV_Vehicle` with `use_walking_beam` false, and the drivelines of the mrole vehicles other than `AWD`.
+
+`vehicle_models::trucks` holds what the truck vehicle classes add to their parts. `install_duro` installs `Duro_Vehicle` with the `RollStabilizer` of its `Initialize`: on each side a 25 kg rocker hinged on the chassis about its lateral axis and two 10 kg rods from the stabilizer connectors of the front and rear De Dion tubes (`dedion_connectors`, `ChDeDionAxle::GetConnectorLocation`) to 0.2 m above them, with a ball joint at each rod end. `spring_query` and `shock_query` are the `GetSpring*` and `GetShock*` getters of the vehicle classes by axle and side. `tests/models_trucks.{rs,mjs}` compare the six stabilizer bodies and ten joints with the compiled vehicle turned 0.3 rad (`models-trucks-stabilizer.csv`, 7.1e-16), and the getters of `Duro_Vehicle`, `U401_Vehicle`, `Kraz_tractor` with `Kraz_trailer` and `MTV_Vehicle` after `Initialize`, a roll of every chassis body (0.02 rad about the world X axis, 0.3 rad/s) that makes the two sides of each axle differ, and one update (`models-trucks-springs.csv`, 26 rows, 1.1e-10 N on forces of 1e4 N). `addTruckVehicle` takes `Kraz` for the tractor and the trailer, both or neither. `trucks::WRAPPERS` holds the `Duro` and `U401` wrappers as data of the shared `vehicle_models::wrapper::VehicleModel`: their constructor defaults and the engine, transmission, tire and brake classes that 17 option sets select match the compiled wrappers (`models-trucks-defaults.csv`, `models-trucks-configs.csv`; Duro builds only the shaft powertrain, U401 only the simple-map one, and an unhandled tire type falls through to TMsimple). `initialize` refuses both until `wheeled::WheeledVehicle` builds shaft brakes. The C++ getters of Duro, U401, LMTV and MTV cast every axle to the toe-bar class of the front axle (`Duro_Vehicle.cpp:269-289`), undefined for the rear axle; the port reads each axle through its own template, and the generator reads the rear axle through its class.
 
 The double wishbones of the mrole (`mrole_DoubleWishboneFront` and `Rear`) are in the table `trucks.tsv`, read by `DoubleSpec`: a linear spring with the stops of `enable_stops` and a `DegressiveDamperForce` with one coefficient per stroke, written with the port keys `Damping Coefficient Compression` and `Expansion` of `tsda` (the C++ JSON template takes one coefficient). `tests/models_trucks.{rs,mjs}` compare their geometry exactly and their spring and shock forces at 120 samples with the class functors (`models-wishbones.sh trucks`, 0 error).
 
@@ -11882,6 +12006,34 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   name (`m.set("fresnelExp", 12.5)`), reads them with `values()`, and
   keeps texture names with `setTexture` and `texture`. The replay
   assets-material checks them.
+- `render::visual_system::VisualSystem` and `await createVisualSystem(source)` hold the state of `ChVisualSystem` as records for a three.js or Babylon.js scene: attached systems with their counters, item bindings, cameras, grids, visualization-only models, sky mode, frames of the current image and image names. The page owns the window, the loop and the canvas:
+
+  ```js
+  const visual = await createVisualSystem(module);
+  visual.attachSystem(world, { contacts: world.contacts().length });
+  visual.addCamera([4, -6, 2], [0, 0, 0.5]);
+  visual.initialize();
+  while (visual.run()) {
+      world.step(0.005);
+      visual.updateSystem(world);
+      visual.render(performance.now() / 1000);
+      // Draw from visual.getCameras(), getGrids(), getBindings(); getRtf() is the real-time factor.
+  }
+  ```
+
+  `ChVisualSystem::Render` keeps the last simulation time in one static variable of all visual systems, so with two of them the factor is wrong. By default each visual system has its own; `render(clock, { compiledQuirks: true })` gives the compiled value.
+- `assets::record::Asset` reads and writes the ChArchiveOutJSON text of every serializable class of `chrono/assets`: the visual shapes, ChGlyphs, ChVisualShapeFEA, ChVisualModel, ChVisualMaterial, ChTexture, ChCamera and ChColormap. In the browser an asset is a plain record with the member names of C++:
+
+  ```js
+  const model = await readAssetArchive(module, text);          // { type: "ChVisualModel", m_shapes: [...] }
+  model.m_shapes[0].shape.material_list[0].Kd = { R: 1, G: 0.5, B: 0 };
+  const changed = await writeAssetArchive(module, model);
+  const box = await defaultAsset(module, "ChVisualShapeBox");  // the C++ default constructor
+  ```
+
+  An object that two others share is one object in Rust (`Arc`) and in JavaScript. An unknown class or member and a value out of the range of its setter are refused, and a text holds at most 2 MiB. The port writes what the C++ text loses: the class names of the ChGlyphs properties, without which C++ cannot read its own file, the glyph type of ChVisualShapeFEA, which C++ writes under the key of the data type (ChVisualShapeFEA.cpp:1228), and the color map of ChVisualShapeFEA and ChColormap. `compiledQuirks: true` gives the C++ text and the glyph type that C++ reads. As in C++ a material leaves out its emissive power, anisotropy, BSDF, Hapke parameters and labels, and a model its FEA shapes. A cam curve needs its motion law and is refused.
+- `assets::glyph_shape::GlyphShape` and `await createGlyphShape(source)` are a ChGlyphs that is filled glyph by glyph, with `reserve`, `addProperty`, `getProperties` and `irrlicht` for the buffers. `FeaShape::update_glyphs` and `updateFea(sources, { glyphType, scale, thickness, color })` fill it with the symbols of ChVisualShapeFEA for all eight glyph types from the positions, vectors and principal axes of the mesh. C++ turns the principal directions of a stress into the world frame twice (ChVisualShapeFEA.cpp:1110 and 1124), so its stress symbols point the wrong way in a turned element; the port takes world directions and turns nothing.
+- `assets::record::SurfaceShape` and `await createSurfaceShape(source, geometry)` are ChVisualShapeSurface. `assets::ModelInstance` and `await createVisualModelInstance(model)` are ChVisualModelInstance: `getModel()` and `update(frame)`.
 - `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
 - `enableWireframe(value)`, `erase(mesh)`, `clear()` and `addShapeFea(settings)` with `getNumShapesFea`, `getShapeFea` and `getShapesFea` complete ChVisualModel. `getNumShapes` counts the instances and, as AddShapeFEA does, two shapes for each FEA shape: its surface mesh and its glyphs. `erase` removes every instance of the mesh, as the C++ documentation says; ChVisualModel::Erase removes only the first (ChVisualModel.cpp:45-50), which `{ compiledQuirks: true }` reproduces. `clear` removes the instances and FEA shapes but keeps meshes and materials, whose IDs stay valid. The replay assets-visual-model compares the remaining instances, the flags, the shape counts and the FEA data types with the C++ text.
 - `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.
@@ -12518,6 +12670,14 @@ On a shaft system, `addTorsion(a, b, stiffness, damping = 0, rest = 0)` joins tw
 Call `torsionState(id)` for the current unwrapped `twist` (angle A − angle B − rest), relative angular speed `rate`, torque on A in N·m, stored spring `energy` in joules and damping `lossPower` in watts. Shaft B receives the opposite torque. In Rust use `shaft::Link::torsion` and `torsion_state`. The solver evaluates spring and damper torque implicitly at the end of the step.
 
 Run `node shaft-torsion.mjs chrono_rs.wasm shaft-torsion.bin > shaft-torsion.csv` for two freely rotating shafts with an initial half-radian twist. Choose a new checkpoint filename or omit it. From the repository root, run `cargo run --locked --example shaft_torsion -- path/to/shaft-torsion.bin path/to/shaft-torsion.csv` to replay the checkpoint and check the energy balance. Over three seconds the damper dissipates 14.26 J. Backward Euler removes another 0.71 J at the 1 ms step size. Reduce the step to limit this numerical damping.
+
+### Shaft laws and the freewheel of a linear solver
+
+`shaft::ShaftsLoad` is ChShaftsLoad with a law of your own: implement `shaft::ShaftShaftTorque`, or pass a closure, that gives the torque on shaft 1 from the rotation and the speed of shaft 1 relative to shaft 2. `update` returns the torque, the load on both shafts and the matrices K and R by the differences of the C++ class. The C++ header names shaft B as the shaft that takes the torque; the compiled load gives it to shaft 1, as here. JavaScript: `createShaftsLoad(source, { computeShaftShaftTorque })`.
+
+`shaft::SystemFreewheel` is ChShaftsFreewheel as the row of a system with any solver. A linear solver has no bounds, so `setup` decides at the start of each step whether the wheel is engaged: it engages when the backlash closes within the step and is released when its reaction pulled in the last two steps. A free wheel keeps its row with a zero Jacobian and unit compliance; an engaged one has a small compliance with a direct solver. JavaScript: `createSystemFreewheel(source, { forward, pitch, phase })`. The shaft train above needs none of this: it always solves the freewheel as a one-sided row.
+
+`shaft::ShaftCoupling` and `shaftCouplingCounts(source, kind)` give the numbers of coordinates and rows that a coupling reports to the solver.
 
 ### Shaft item queries and archives
 

@@ -2,15 +2,15 @@
 //! ChLinePoly paths. Each edge has equal parameter duration, including
 //! a closing edge if requested. Repeated points retain their intervals.
 use crate::{
+    geometry::{
+        archive::{Node, Reader, Writer},
+        AnyGeometry,
+    },
     line_spline::Line,
     math::Vec3,
-    vehicle_json::{points, Object},
 };
 
-const POLY: &str = "_version_ChLinePoly";
-const LINE: &str = "_version_N6chrono6ChLineE";
-const GEO: &str = "_version_N6chrono10ChGeometryE";
-const KIND: &str = "ChGeometry__Type";
+const MAX_BYTES: usize = 16 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinePoly {
@@ -53,48 +53,29 @@ impl LinePoly {
 
     /// Read a standalone version-zero ChArchiveOutJSON record named "line".
     pub fn from_archive(text: &str) -> Option<Self> {
-        if text.len() > 16 * 1024 * 1024 {
-            return None;
+        match AnyGeometry::of_class(text, MAX_BYTES, "line", "ChLinePoly")? {
+            AnyGeometry::Poly(line) => Some(line),
+            _ => None,
         }
-        let root = Object::parse_archive(text)?;
-        let o = root.object("line")?;
-        if !root.only_keys(&["line"])
-            || !o.only_keys(&[
-                POLY,
-                LINE,
-                GEO,
-                KIND,
-                "closed",
-                "complexityU",
-                "points",
-                "degree",
-            ])
-            || o.id(POLY)? != 0
-            || o.id(LINE)? != 0
-            || o.id(GEO)? != 0
-            || o.string(KIND)? != "LINE_POLY"
-            || o.id("degree")? != 1
-            || o.id("complexityU")? != 2
-        {
-            return None;
-        }
-        let ps = o.objects("points")?;
-        if ps.len() > Self::MAX_POINTS {
-            return None;
-        }
-        let points = points::read(ps)?;
-        Self::new(points, o.boolean("closed")?)
     }
 
-    /// Write the default standalone ChLinePoly layout with GCC type tags.
+    /// Write the default standalone ChLinePoly layout with GCC type tags, at most 16 MiB.
     pub fn to_archive(&self) -> String {
-        let mut out = format!(
-            r#"{{"line":{{"{POLY}":0,"{LINE}":0,"{GEO}":0,"{KIND}":"LINE_POLY","closed":{},"complexityU":2,"points":"#,
-            self.closed
-        );
-        points::write(&mut out, &self.points);
-        out.push_str(r#","degree":1}}"#);
-        out
+        AnyGeometry::Poly(self.clone())
+            .to_named_archive("line", MAX_BYTES)
+            .expect("MAX_POINTS finite points stay below the limit")
+    }
+
+    /// The members of ChLinePoly itself.
+    pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
+        w.vectors("points", &self.points)?;
+        w.raw("degree", 1);
+        Some(())
+    }
+
+    pub(crate) fn read(r: &mut Reader, n: &Node, closed: bool) -> Option<Self> {
+        (n.id("degree")? == 1).then_some(())?;
+        Self::new(r.vectors(n, "points")?, closed)
     }
 }
 
