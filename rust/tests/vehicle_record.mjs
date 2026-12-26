@@ -3,50 +3,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createPartRecord, createVehicleClock, createVehicleRecord, tireVisualization } from "../web/chrono.mjs";
+import { logged, readTable } from "./common/vehicle_record.mjs";
 
 const TOLERANCE = 1e-12;
-const LOG_DIGITS = 1e-5;
 const wasm = readFileSync(process.argv[2]);
-const table = readFileSync(new URL("vehicle-record.csv", import.meta.url), "utf8").trim().split("\n").map(line => {
-    const [, c, name, key, value] = /^(\d),(\w+),([^,]*),(.*)$/.exec(line);
-    return { c: Number(c), name, key, value };
-});
-const rows = (c, name) => table.filter(r => r.c === c && r.name === name);
-
-function input(c) {
-    const root = {};
-    for (const { key, value } of rows(c, "in")) {
-        const path = key.slice(1).split("/");
-        let at = root;
-        path.forEach((k, i) => {
-            if (i === path.length - 1) at[k] = JSON.parse(value);
-            else at = at[k] ??= /^\d+$/.test(path[i + 1]) ? [] : {};
-        });
-    }
-    return root;
-}
-
-function leaves(path, value, out = []) {
-    if (value !== null && typeof value === "object" && Object.keys(value).length > 0)
-        for (const [k, v] of Object.entries(value)) leaves(`${path}/${k}`, v, out);
-    else out.push([path, value]);
-    return out;
-}
-
-function compare(c, value) {
-    const found = leaves("", value), expected = rows(c, "out");
-    assert.equal(found.length, expected.length);
-    let worst = 0;
-    found.forEach(([path, v], i) => {
-        assert.equal(path, expected[i].key);
-        const want = JSON.parse(expected[i].value);
-        if (typeof want === "number") {
-            worst = Math.max(worst, Math.abs(v - want));
-            assert.ok(Math.abs(v - want) <= TOLERANCE, `${path}: ${v} ${want}`);
-        } else assert.deepEqual(v, want, path);
-    });
-    return worst;
-}
+const { rows, input, compare } = readTable(new URL("vehicle-record.csv", import.meta.url));
 
 const part = await createPartRecord(wasm, input(0));
 assert.equal(part.name, "before");
@@ -55,7 +16,7 @@ part.create({ Type: "T", Template: "U", Name: "after", Output: true });
 part.setVisualization("mesh");
 part.setVisualization("primitives");
 part.removeVisualizationAsset(0, 1);
-const partError = compare(0, part.componentList({ compiledQuirks: true }));
+const partError = compare(0, part.componentList({ compiledQuirks: true }), TOLERANCE);
 assert.equal(part.componentList()["linear motors"][0].name, "slider");
 assert.ok(part.outputEnabled() && part.hasBushings());
 assert.equal(part.bodyTag(2), 0x20007);
@@ -116,7 +77,7 @@ assert.deepEqual(car.outputTargets()[2].parts.map(p => p.name),
 car.setVisualization("chassis", "primitives");
 car.setVisualization("steering", "mesh");
 car.setVisualization("suspension", "primitives");
-const carError = compare(1, car.componentList({ compiledQuirks: true }));
+const carError = compare(1, car.componentList({ compiledQuirks: true }), TOLERANCE);
 assert.equal(car.componentList().tire.length, 4);
 const log = rows(1, "log").map(r => JSON.parse(r.value));
 assert.deepEqual(car.subsystemTypes({ compiledQuirks: true }).trimEnd().split("\n"), log);
@@ -125,9 +86,8 @@ const groups = car.constraintViolations();
 assert.deepEqual(groups.map(g => [g.index, g.side]),
     [[0, "left"], [0, "right"], [1, "left"], [1, "right"], [0, null]]);
 for (const { key, value } of rows(1, "viol").filter(r => r.key.includes("/"))) {
-    const want = JSON.parse(value).slice(24).trim().split(/\s+/).map(Number);
-    assert.ok(groups[key.split("/")[0]].joints.some(j => j.violations.length === want.length &&
-        j.violations.every((v, i) => Math.abs(v - want[i]) <= LOG_DIGITS * Math.abs(want[i]))), value);
+    const text = JSON.parse(value).slice(24);
+    assert.ok(groups[key.split("/")[0]].joints.some(j => logged(j.violations, text)), value);
 }
 
 const beam = await createVehicleRecord(wasm, input(2));

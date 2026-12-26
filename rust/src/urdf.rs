@@ -122,10 +122,22 @@ pub struct SelfLoads {
 
 mod assets;
 mod collision;
+mod custom;
 mod pair;
 mod pairs;
 mod self_contact;
+pub use crate::xml::document::{XmlContent, XmlDocument, XmlElement};
 pub use collision::{Collider, Shape};
+pub use custom::CustomProcessor;
+pub use model::{
+    JointCalibration, JointDynamics, JointLimits, JointMimic, JointSafety, JointType, Model,
+    ModelJoint, ModelLink, ModelMaterial, Visual, MAX_DEPTH, MAX_LINKS,
+};
+pub use parser::{ActuationType, MeshCollisionType, Parser};
+pub use populate::{
+    BodyVisual, PopulatedBody, PopulatedJoint, Population, MAX_MESH_BYTES, MAX_MESH_ELEMENTS,
+    MAX_SHAPES, MESH_RADIUS,
+};
 mod dynamics;
 mod energy;
 mod ground;
@@ -133,7 +145,10 @@ mod inertia;
 mod joint;
 mod kinematics;
 mod mass;
+mod model;
+mod parser;
 mod passive;
+mod populate;
 mod rnea;
 mod schur;
 mod step;

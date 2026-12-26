@@ -22,12 +22,15 @@
 //! centre of mass), 1e-12 for the quaternion components; flags and counts
 //! exactly.
 use chrono_rs::{
-    driveline::track::{DoublePinTopology, TrackDriveline, TrackShoe, VisualShape},
+    driveline::track::{
+        AncfElementType, BodyKind, DoublePinTopology, TrackDriveline, TrackShoe, VisualShape,
+    },
     joints::Solver,
     math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
     physics::contact_material::ContactMethod,
     surface::ObjReport,
+    tire_fea::links::ContactSurface,
     vehicle_models::{
         tracked::ModelShape,
         tracked_model::{
@@ -260,6 +263,10 @@ fn initialize_matches_the_compiled_wrappers() {
             for (k, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
                 worst = worst.max(near(&at, s * x, b[9 + k]));
             }
+            // The contact material, in the single precision of Chrono.
+            let m = body.material;
+            let got = [m.friction, m.restitution].map(|x| x.unwrap_or(-1.));
+            assert_eq!(got, b[13..], "{at} material");
             bodies += 1;
         }
         worst = worst.max(near(&format!("{what} mass"), mass, r[19]));
@@ -302,6 +309,156 @@ fn documented_brakes_follow_set_brake_type() {
     }
 }
 
+/// The M113 with an ANCF band track of a case of models-tracked-wrapper-ancf.csv.
+fn ancf_case(index: usize) -> TrackedModel {
+    let mut m = TrackedModel::new("M113").unwrap();
+    assert!(m.set_track_shoe_type(TrackShoeType::BandAncf));
+    let tilt = |axis, angle| Quat::from_axis_angle(axis, angle);
+    let (element, elements, curvature, frame) = match index {
+        0 => return m,
+        1 => (AncfElementType::Ancf8, [2, 1], true, pose()),
+        _ => (
+            AncfElementType::Ancf8,
+            [1, 3],
+            false,
+            Frame::new(
+                Vec3::new(-0.5, 0.25, 2.),
+                tilt(Vec3::Y, 0.2) * tilt(Vec3::X, -0.1),
+            ),
+        ),
+    };
+    assert!(m.set_ancf_element_type(element));
+    assert!(m.set_ancf_num_elements(elements[0], elements[1]));
+    assert!(m.set_ancf_curvature_constraints(curvature));
+    m.set_contact_method(ContactMethod::Smc);
+    if index == 2 {
+        m.set_brake_type(BrakeType::Shafts);
+    }
+    assert!(m.set_init_position(frame));
+    m
+}
+
+/// The belts and bodies that the M113 initializes for `BAND_ANCF`
+/// (models-tracked-wrapper-ancf.csv, groups in the generator). Tolerance,
+/// declared before the comparison: 2e-13 (m, and slopes without unit; the
+/// largest error is 2.2e-14) for the treads and web nodes, 2e-13 times the sum of the weights for the weighted sums over all nodes,
+/// 1e-12 relative to max(1, |value|) for the other bodies; counts exactly.
+#[test]
+fn ancf_band_vehicle_matches_the_compiled_wrapper() {
+    const BELT: f64 = 2e-13;
+    let rows: Vec<Vec<f64>> = include_str!("models-tracked-wrapper-ancf.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let mut compared = [0; 5];
+    let mut worst = [0_f64; 5];
+    for c in 0..3 {
+        let m = ancf_case(c);
+        let vehicle = m.vehicle_parts().unwrap();
+        let belts = [m.ancf_belt(0).unwrap(), m.ancf_belt(1).unwrap()];
+        let frame = m.options().init_position;
+        let bodies: Vec<_> = vehicle.bodies(frame).unwrap();
+        let mut rest = bodies.iter().filter(|b| b.kind != BodyKind::Shoe);
+        for row in rows.iter().filter(|r| r[1] == c as f64) {
+            let (group, want) = (row[0] as usize, &row[3..]);
+            let belt = belts.get(row[2] as usize);
+            let v3 = |v: Vec3| [v.x, v.y, v.z];
+            let mut check = |got: &[f64], want: &[f64], tolerance: f64| {
+                assert_eq!(got.len(), want.len());
+                for (g, w) in got.iter().zip(want) {
+                    let e = (g - w).abs() / if group == 4 { w.abs().max(1.) } else { 1. };
+                    assert!(e <= tolerance, "case {c} {row:?}: {g} against {w}");
+                    worst[group] = worst[group].max(e);
+                }
+                compared[group] += 1;
+            };
+            // The quaternion with the sign of the reference.
+            let q4 = |q: Quat, w: &[f64]| {
+                let q = [q.w, q.x, q.y, q.z];
+                let dot: f64 = q.iter().zip(w).map(|(a, b)| a * b).sum();
+                q.map(|x| x * dot.signum())
+            };
+            match group {
+                0 => {
+                    let belt = belt.unwrap();
+                    let web = belt.shoe().ancf().unwrap();
+                    let (faces, radius) = match belt.contact() {
+                        Some(ContactSurface::Faces(faces, radius)) => (faces.len(), *radius),
+                        Some(ContactSurface::Nodes(_)) => panic!("a node cloud"),
+                        None => (0, 0.),
+                    };
+                    let [elements, nodes, _, constraints] = belt.counts();
+                    let got = [
+                        f64::from(web.element == AncfElementType::Ancf8),
+                        web.elements[0] as f64,
+                        web.elements[1] as f64,
+                        f64::from(web.constrain_curvature),
+                        belt.shoe_count() as f64,
+                        elements as f64,
+                        nodes as f64,
+                        constraints as f64,
+                        faces as f64,
+                        radius,
+                    ];
+                    check(&got, want, 0.);
+                }
+                1 => {
+                    let tread = belt.unwrap().treads()[want[0] as usize];
+                    let q = q4(tread.rotation, &want[4..]);
+                    check(&[&v3(tread.position)[..], &q].concat(), &want[1..], BELT);
+                }
+                2 => {
+                    let belt = belt.unwrap();
+                    let per = belt.nodes().len() / belt.shoe_count();
+                    let n = &belt.nodes()[want[0] as usize * per + want[1] as usize];
+                    let got = [v3(n.position), v3(n.slope), v3(n.curvature)].concat();
+                    check(&got, &want[2..], BELT);
+                }
+                3 => {
+                    let nodes = belt.unwrap().nodes();
+                    let mut sums = [Vec3::ZERO; 2];
+                    for (i, n) in nodes.iter().enumerate() {
+                        sums[0] += i as f64 * n.position;
+                        sums[1] += i as f64 * n.slope;
+                    }
+                    let weights = (nodes.len() * (nodes.len() - 1) / 2) as f64;
+                    let got = sums.map(|v| v3(v * (1. / weights))).concat();
+                    let want: Vec<f64> = want[1..].iter().map(|x| x / weights).collect();
+                    check(&got, &want, BELT);
+                }
+                _ => {
+                    let b = rest.next().unwrap();
+                    let side = b.side.map_or(-1., |s| s as f64);
+                    assert_eq!([side, b.kind as usize as f64, b.index as f64], row[2..5]);
+                    let q = q4(b.frame.rotation, &want[9..]);
+                    let got = [&[b.mass][..], &v3(b.com), &v3(b.frame.position), &q].concat();
+                    check(&got, &want[2..], TOLERANCE);
+                }
+            }
+        }
+        assert!(rest.next().is_none());
+    }
+    assert_eq!(compared.iter().sum::<usize>(), rows.len());
+    eprintln!("rows {compared:?}, largest errors {worst:?}");
+}
+
+/// Without the band, without tracks and for a third side there is no belt;
+/// `ancf_belt` takes the options of the setters alone.
+#[test]
+fn ancf_belts_are_refused_without_their_track() {
+    let m = ancf_case(0);
+    assert_eq!(m.parts().unwrap().vehicle, "M113_Vehicle_BandANCF");
+    assert_eq!(m.ancf_belt(2).err(), Some(TrackedModelError::Invalid));
+    let mut bare = m.clone();
+    bare.create_track(false);
+    assert_eq!(bare.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
+    let mut bushing = m.clone();
+    assert!(bushing.set_track_shoe_type(TrackShoeType::BandBushing));
+    assert_eq!(bushing.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
+    let marder = TrackedModel::new("Marder").unwrap();
+    assert_eq!(marder.ancf_belt(0).err(), Some(TrackedModelError::Invalid));
+}
+
 #[test]
 fn defaults_follow_the_constructors() {
     for name in ["M113", "Marder"] {
@@ -324,7 +481,7 @@ fn defaults_follow_the_constructors() {
 fn refused_options_leave_the_model_unchanged() {
     // The Marder wrapper has no M113 setters.
     let mut marder = TrackedModel::new("Marder").unwrap();
-    let before = marder;
+    let before = marder.clone();
     assert!(!marder.set_track_shoe_type(TrackShoeType::DoublePin));
     assert!(!marder.set_driveline_type(DrivelineTypeTv::Bds));
     assert!(!marder.set_track_bushings(true));
@@ -333,7 +490,7 @@ fn refused_options_leave_the_model_unchanged() {
     assert_eq!(marder, before);
     // Invalid values.
     let mut m = TrackedModel::new("M113").unwrap();
-    let before = m;
+    let before = m.clone();
     assert!(!m.set_init_fwd_vel(f64::NAN));
     assert!(!m.set_init_position(Frame::new(Vec3::ZERO, Quat::new(f64::NAN, 0., 0., 0.))));
     assert!(!m.set_init_position(Frame::new(Vec3::new(f64::INFINITY, 0., 0.), Quat::IDENTITY)));
@@ -348,12 +505,7 @@ fn refused_options_leave_the_model_unchanged() {
     assert_eq!(m, before);
     assert!(m.set_ancf_num_elements(64, 1));
     // Options that the port does not build: the system stays unchanged.
-    let refused: [fn(&mut TrackedModel); 5] = [
-        |m| m.set_contact_method(ContactMethod::Smc),
-        |m| m.set_chassis_collision_type(ChassisCollision::Primitives),
-        |m| {
-            m.set_suspension_bushings(true);
-        },
+    let refused: [fn(&mut TrackedModel); 2] = [
         |m| {
             m.set_track_shoe_type(TrackShoeType::BandAncf);
         },
@@ -387,47 +539,65 @@ fn a_second_vehicle_joins_a_given_system() {
     assert!(w.bodies().len() > 2 * n);
 }
 
-/// Type code, mesh vertex and face counts and size (cylinder radius, box
-/// length along x) of a shape, the columns of models-tracked-wrapper-visual.csv.
-fn shape_numbers(shape: &ModelShape) -> [f64; 4] {
+/// The columns of models-tracked-wrapper-visual.csv of a shape: type code,
+/// mesh vertex and face counts, size, centre and z axis.
+fn shape_numbers(shape: &ModelShape) -> [f64; 12] {
+    let numbers = |kind: f64, counts: [f64; 2], size: Vec3, at: Vec3, z: Vec3| {
+        let mut n = [0.; 12];
+        n[..3].copy_from_slice(&[kind, counts[0], counts[1]]);
+        for (k, v) in [size, at, z].into_iter().enumerate() {
+            n[3 + 3 * k..6 + 3 * k].copy_from_slice(&[v.x, v.y, v.z]);
+        }
+        n
+    };
+    let plain = |kind, counts| numbers(kind, counts, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
     match shape {
         ModelShape::MeshFile { file, .. } => {
-            let text = std::fs::read_to_string(format!(
-                "{}/../data/vehicle/{file}",
-                env!("CARGO_MANIFEST_DIR")
-            ))
-            .unwrap();
+            let path = format!("{}/../data/vehicle/{file}", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(path).unwrap();
             let mesh = ObjReport::from_obj(&text, false, false).unwrap();
-            [
-                0.,
-                mesh.vertices.len() as f64,
-                mesh.indices.len() as f64,
-                0.,
-            ]
+            plain(0., [mesh.vertices.len() as f64, mesh.indices.len() as f64])
         }
         // The gear mesh of ChSprocket::CreateVisualizationMesh is not built: its
         // counts are not compared (NaN).
-        ModelShape::GearMesh { .. } => [0., f64::NAN, f64::NAN, 0.],
+        ModelShape::GearMesh { .. } => plain(0., [f64::NAN; 2]),
         ModelShape::Primitive { shape, .. } => match shape {
             VisualShape::Mesh { vertices, faces } => {
-                [0., vertices.len() as f64, faces.len() as f64, 0.]
+                plain(0., [vertices.len() as f64, faces.len() as f64])
             }
-            VisualShape::Cylinder { radius, .. } => [1., 0., 0., *radius],
-            VisualShape::Box { size, .. } => [2., 0., 0., size.x],
-            VisualShape::Outline { .. } => [3., 0., 0., 0.],
-            VisualShape::Sphere { .. } => [4., 0., 0., 0.],
+            VisualShape::Cylinder { ends, radius } => {
+                let span = ends[1] - ends[0];
+                let size = Vec3::new(*radius, span.norm(), 0.);
+                let center = (ends[0] + ends[1]) * 0.5;
+                numbers(1., [0.; 2], size, center, span * (1. / span.norm()))
+            }
+            VisualShape::Box { frame, size } => {
+                let z = frame.rotation.rotate(Vec3::Z);
+                numbers(2., [0.; 2], *size, frame.position, z)
+            }
+            VisualShape::Outline { .. } => plain(3., [0.; 2]),
+            VisualShape::Sphere { .. } => plain(4., [0.; 2]),
         },
     }
 }
 
 /// The wrapper of a vehicle of the visual rows with the visualization types
-/// of a run: subsystem k gets type (k + run) % 4; the chassis and segmented
-/// shoes stay NONE.
+/// of a run: subsystem k gets type (k + run) % 4; shoes whose mesh file is
+/// missing get NONE for MESH.
 fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
-    let mut m = TrackedModel::new(if vehicle < 2 { "M113" } else { "Marder" }).unwrap();
+    let mut m = TrackedModel::new(if vehicle == 2 { "Marder" } else { "M113" }).unwrap();
     if vehicle == 1 {
         assert!(m.set_track_shoe_type(TrackShoeType::BandBushing));
     }
+    if vehicle > 2 {
+        assert!(m.set_track_shoe_type(TrackShoeType::DoublePin));
+    }
+    if vehicle == 4 {
+        assert!(m.set_double_pin_track_shoe_type(DoublePinTopology::TwoConnectors));
+        assert!(m.set_track_bushings(true));
+    }
+    // The compiled class shows nothing for a chassis without collision shapes.
+    m.set_compiled_quirks(true);
     let mut v = m.initialize().unwrap();
     let types = [
         VisualizationType::None,
@@ -437,7 +607,7 @@ fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
     ];
     let vis = |k: usize| types[(k + run) % 4];
     let i = &mut v.installed;
-    assert!(i.set_chassis_visualization_type(VisualizationType::None));
+    i.set_chassis_visualization_type(vis(7));
     i.set_sprocket_visualization_type(vis(0));
     i.set_idler_visualization_type(vis(1));
     i.set_suspension_visualization_type(vis(2));
@@ -446,12 +616,10 @@ fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
     if vehicle == 2 {
         i.set_roller_visualization_type(vis(5));
     }
-    let shoe = if vehicle == 1 {
-        vis(6)
-    } else {
-        VisualizationType::None
-    };
-    assert!(i.set_track_shoe_visualization_type(shoe));
+    i.set_track_shoe_visualization_type(match vis(6) {
+        VisualizationType::Mesh if vehicle > 1 => VisualizationType::None,
+        vis => vis,
+    });
     v
 }
 
@@ -462,7 +630,7 @@ fn visualization_types_match_the_compiled_wrappers() {
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
     let mut shapes = 0;
-    for vehicle in 0..3 {
+    for vehicle in 0..5 {
         for run in 0..4 {
             let v = visual_case(vehicle, run);
             let port = v.installed.visual_shapes().unwrap();
@@ -475,18 +643,20 @@ fn visualization_types_match_the_compiled_wrappers() {
             for r in &mine {
                 let (side, kind, index) = (r[2] as i64, r[3] as i64, r[4] as usize);
                 let id = match kind {
+                    0 => v.installed.chassis.body,
+                    8 | 9 => v.installed.tracks[side as usize].connectors[0][kind as usize - 8],
                     10 => v.installed.tracks[side as usize].connectors[0][index],
                     _ => body(&v, side, kind, index),
                 };
                 if !bodies.insert(id) {
                     continue;
                 }
-                let want: Vec<[f64; 4]> = mine
+                let want: Vec<&[f64]> = mine
                     .iter()
                     .filter(|b| b[2..5] == r[2..5] && b[5] >= 0.)
-                    .map(|b| [b[6], b[7], b[8], b[9]])
+                    .map(|b| &b[6..])
                     .collect();
-                let got: Vec<[f64; 4]> = port
+                let got: Vec<[f64; 12]> = port
                     .iter()
                     .filter(|(b, _)| *b == id)
                     .map(|(_, s)| shape_numbers(s))
@@ -498,7 +668,13 @@ fn visualization_types_match_the_compiled_wrappers() {
                     if !g[1].is_nan() {
                         assert_eq!([g[1], g[2]], [w[1], w[2]], "{at}");
                     }
-                    near(&at, g[3], w[3]);
+                    // A cylinder is the same with its axis turned round.
+                    let dot: f64 = (9..12).map(|k| g[k] * w[k]).sum();
+                    let turned = g[0] == 1. && dot < 0.;
+                    for k in 3..12 {
+                        let sign = if turned && k > 8 { -1. } else { 1. };
+                        near(&at, sign * g[k], w[k]);
+                    }
                 }
                 shapes += want.len();
             }
@@ -521,16 +697,27 @@ fn visualization_types_match_the_compiled_wrappers() {
     println!("visual: {shapes} shapes");
 }
 
+/// The double-pin shoe and the Marder shoe name mesh files that data/vehicle
+/// does not hold; the compiled classes crash, the port names the file.
 #[test]
-fn refused_visualization_types_leave_the_vehicle_unchanged() {
-    let mut v = TrackedModel::new("M113").unwrap().initialize().unwrap();
-    let before = v.installed.visualization;
-    assert!(!v
-        .installed
-        .set_chassis_visualization_type(VisualizationType::Mesh));
-    assert!(!v
-        .installed
-        .set_track_shoe_visualization_type(VisualizationType::Primitives));
-    assert_eq!(v.installed.visualization, before);
-    assert!(v.installed.visual_shapes().unwrap().is_empty());
+fn missing_shoe_meshes_name_their_file() {
+    for (vehicle, file) in [
+        (3, "M113/meshes/TrackShoeDoublePin.obj"),
+        (2, "vehicle/M113/TrackShoe.obj"),
+    ] {
+        let mut v = visual_case(vehicle, 1);
+        v.installed.visualization = Default::default();
+        assert!(v.installed.visual_shapes().unwrap().is_empty());
+        v.installed
+            .set_track_shoe_visualization_type(VisualizationType::Mesh);
+        let shapes = v.installed.visual_shapes().unwrap();
+        let shoe = v.installed.tracks[1].shoes[0];
+        let mine: Vec<_> = shapes.iter().filter(|(b, _)| *b == shoe).collect();
+        let [(_, ModelShape::MeshFile { file: named, .. })] = mine[..] else {
+            panic!("{mine:?}");
+        };
+        assert_eq!(named, file);
+        let root = env!("CARGO_MANIFEST_DIR");
+        assert!(!std::path::Path::new(&format!("{root}/../data/vehicle/{file}")).exists());
+    }
 }

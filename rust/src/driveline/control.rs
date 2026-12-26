@@ -4,6 +4,20 @@
 use super::ShaftDriveline;
 use crate::shaft::{checkpoint::Train, Link};
 
+/// `ChShaftsPlanetary::SetDisabled(true)` of the planetary link `id`: it transmits nothing from then on. None for
+/// another link; `train` can hold a partial change then.
+pub(super) fn disable_planetary(train: &mut Train, id: usize) -> Option<()> {
+    let Some(&Link::Planetary { a, b, c, ratios }) = train.links.get(id) else {
+        return None;
+    };
+    // The phased form carries the flag and takes the planetary's place.
+    let phased = train.add_phased_planetary([a, b, c], ratios)?;
+    train.set_planetary_disabled(phased, true).then_some(())?;
+    let disabled = train.links.pop()?;
+    train.links[id] = disabled;
+    Some(())
+}
+
 impl ShaftDriveline {
     /// GetTemplateName: "ShaftsDriveline2WD" to "ShaftsDriveline8WD" by the number of driven axles.
     pub fn template_name(&self) -> Option<&'static str> {
@@ -159,14 +173,7 @@ impl ShaftDriveline {
         let (planetaries, clutches) = self.axle_differentials()?;
         let mut trial = train.clone();
         for (&planetary, &clutch) in planetaries.iter().zip(clutches) {
-            let Some(&Link::Planetary { a, b, c, ratios }) = trial.links.get(planetary) else {
-                return None;
-            };
-            // A disabled ChShaftsPlanetary: the phased form carries the flag and takes the planetary's place.
-            let id = trial.add_phased_planetary([a, b, c], ratios)?;
-            trial.set_planetary_disabled(id, true).then_some(())?;
-            let disabled = trial.links.pop()?;
-            trial.links[planetary] = disabled;
+            disable_planetary(&mut trial, planetary)?;
             trial.set_clutch_disabled(clutch, true).then_some(())?;
         }
         *train = trial;

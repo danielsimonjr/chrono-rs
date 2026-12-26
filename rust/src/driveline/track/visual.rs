@@ -12,7 +12,12 @@ use super::{
     SprocketProfile, TensionerLink, TrackAssembly, TrackAssemblyParts, TrackShoe, TrackSprocket,
     TrackWheel,
 };
-use crate::math::{Frame, Quat, Vec3};
+use crate::{
+    chrono_io::utils::{write_mesh_povray, PovMesh},
+    color::Color,
+    math::{Frame, Quat, Vec3},
+    surface::{ConnectedAsset, TriangleMesh},
+};
 use core::f64::consts::FRAC_PI_2;
 
 /// A diffuse color: red, green and blue in [0, 1], as the `float` values of `ChColor`.
@@ -283,6 +288,37 @@ fn primitives(list: &[ShapeKind], index: usize) -> Vec<(VisualShape, Rgb)> {
     out.concat()
 }
 
+impl super::TrackShoe {
+    /// The shapes of the bodies of the pin shoe file `text`, which `self` was read from: the shoe,
+    /// then its connectors (`ChTrackShoeSegmented::AddVisualizationAssets`,
+    /// `ChTrackShoeDoublePin::AddVisualizationAssets`). With `collision` the shoe has the shapes
+    /// of its contact, else the primitives of the file. `None` for a band shoe.
+    pub(crate) fn pin_shoe_visuals(
+        &self,
+        text: &str,
+        collision: bool,
+    ) -> Option<Vec<Vec<VisualShape>>> {
+        let (contact, connectors) = match self {
+            Self::SinglePin(shoe) => (&shoe.contact, Vec::new()),
+            Self::DoublePin(spec) => {
+                let (shapes, _) = spec.connector_visual_shapes();
+                let two = spec.shoe.topology == super::DoublePinTopology::TwoConnectors;
+                (&spec.contact, vec![shapes; 1 + usize::from(two)])
+            }
+            Self::Band(_) => return None,
+        };
+        let drawn = if collision {
+            contact.shapes.iter().map(|s| s.kind.clone()).collect()
+        } else {
+            ShapeKind::visual_primitives(text, contact)?
+        };
+        let shoe = primitives(&drawn, 0).into_iter().map(|(shape, _)| shape);
+        let mut out = vec![shoe.collect()];
+        out.extend(connectors);
+        Some(out)
+    }
+}
+
 impl DoublePinShoeSpec {
     /// `AddConnectorVisualization1` and `AddConnectorVisualization2`: the shapes of one connector
     /// body, two end caps and a box per connector, and their color.
@@ -322,9 +358,62 @@ impl BandShoe {
 
     /// `ChTrackShoeBandBushing::AddWebVisualization`: the box of a web segment and its hinge.
     pub fn web_visual_shapes(&self) -> [VisualShape; 2] {
-        let (_, _, length) = self.web_segment();
-        let size = Vec3::new(length, self.belt_width, self.web_thickness);
-        [plain_box(Vec3::ZERO, size), self.hinge(length / 2.)]
+        let web = self.web_contact_box();
+        [plain_box(web.center, web.size), self.hinge(web.size.x / 2.)]
+    }
+
+    /// `ChTrackShoeBand::GetColor`: the color of shoe `index`.
+    pub fn color(index: usize) -> Rgb {
+        match index {
+            0 => [0.7, 0.4, 0.4],
+            i if i % 2 == 0 => [0.4, 0.7, 0.4],
+            _ => [0.4, 0.4, 0.7],
+        }
+    }
+
+    /// The two teeth of the tread as meshes with the normals of `ToothMesh`: +Y and -Y for the faces, and those of the
+    /// profile points for the tooth surface. `None` when the tooth has no profile.
+    pub fn tread_meshes(&self) -> Option<[ConnectedAsset; 2]> {
+        let (_, profile) = self.profile_points()?;
+        let n = profile.len();
+        let mut normals = vec![Vec3::Y, Vec3::new(0., -1., 0.)];
+        normals.extend(profile.iter().map(|p| Vec3::new(p[0], 0., p[1])));
+        let mut indices = vec![[Some(0); 3]; n - 1];
+        indices.resize(2 * (n - 1), [Some(1); 3]);
+        for i in 2..=n {
+            indices.push([i, i, i + 1].map(Some));
+            indices.push([i, i + 1, i + 1].map(Some));
+        }
+        let tooth = |y: f64| {
+            let VisualShape::Mesh { vertices, faces } = self.tooth_mesh(y)? else {
+                return None;
+            };
+            let mut mesh = ConnectedAsset::from_mesh(TriangleMesh::new(vertices, faces).ok()?);
+            (mesh.normals, mesh.normal_indices) = (normals.clone(), indices.clone());
+            Some(mesh)
+        };
+        let y = self.belt_width / 2. - self.tooth_width / 2.;
+        Some([tooth(y)?, tooth(-y)?])
+    }
+
+    /// `WriteTreadVisualizationMesh`: the text of the Wavefront file of the tread, which C++ names after
+    /// `GetTreadVisualizationMeshName`.
+    pub fn tread_wavefront(&self) -> Option<String> {
+        ConnectedAsset::write_wavefront(&self.tread_meshes()?)
+    }
+
+    /// `ExportTreadVisualizationMeshPovray`: the text of the PovRay include file of the tread, in white. `None` for a
+    /// mesh name that is not an identifier, as the names with spaces of the JSON files: C++ writes those too, but
+    /// PovRay cannot read the file.
+    pub fn tread_povray(&self, name: &str) -> Option<String> {
+        let mesh = ConnectedAsset::merge(&self.tread_meshes()?)?;
+        let mesh = PovMesh {
+            vertices: mesh.mesh.vertices(),
+            normals: &mesh.normals,
+            faces: mesh.mesh.faces(),
+        };
+        let white = Color::new(1., 1., 1.);
+        write_mesh_povray(&mesh, name, white, Vec3::ZERO, Quat::IDENTITY, false)
     }
 
     /// A rod across the belt at `x`, a quarter of the web thickness in radius, that stands out by

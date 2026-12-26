@@ -194,6 +194,47 @@ pub extern "C" fn vehicle_model_feda_pac02_json(pressure: f64) -> i32 {
     output(crate::vehicle_models::feda::pac02_json(pressure))
 }
 
+/// [crate::vehicle_models::car_vehicles::hardpoint_locations] of the vehicle class named
+/// in INPUT: DATA holds the points xyz of the front, then of the rear axle.
+/// Replaces INPUT with their names, one per line, the two axles separated by
+/// NUL and an axle without a log empty, and returns the length in bytes, or -1,
+/// with INPUT and DATA unchanged, for another class.
+#[no_mangle]
+pub extern "C" fn vehicle_model_hardpoints() -> i32 {
+    let axles = INPUT.with_borrow(|bytes| {
+        let class = std::str::from_utf8(bytes).ok()?;
+        crate::vehicle_models::car_vehicles::hardpoint_locations(class)
+    });
+    let Some(axles) = axles else {
+        return -1;
+    };
+    let points = axles.iter().flatten().flatten();
+    let values = points.flat_map(|(_, p)| [p.x, p.y, p.z]).collect();
+    super::geometry::DATA.set(values);
+    let names = axles.map(|axle| {
+        let names: Vec<_> = axle.into_iter().flatten().map(|(n, _)| n).collect();
+        names.join("\n")
+    });
+    output(Some(names.join("\0")))
+}
+
+/// [crate::vehicle_models::car_wrappers::ArtcarOptions::json]: replaces the class name in INPUT with its description under
+/// the motor voltage ratio, the stall torque (N·m) and the rolling resistance coefficient of `artcar::ARTcar` and returns
+/// the length in bytes, or -1, with INPUT unchanged, for another name or a value that is refused.
+#[no_mangle]
+pub extern "C" fn vehicle_model_artcar(
+    voltage_ratio: f64,
+    stall_torque: f64,
+    rolling_resistance: f64,
+) -> i32 {
+    let options = crate::vehicle_models::car_wrappers::ArtcarOptions {
+        voltage_ratio,
+        stall_torque,
+        rolling_resistance,
+    };
+    output(INPUT.with_borrow(|bytes| options.json(std::str::from_utf8(bytes).ok()?)))
+}
+
 /// [crate::vehicle_models::feda::suspension_json]: replaces INPUT with the description of the front or `rear` double
 /// wishbone of the FEDA for a ride height and a damper mode and returns its length in bytes, or -1 for another damper
 /// mode than 2 and 3.
@@ -240,23 +281,136 @@ pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
 /// map, 2 automatic simple CVT, 3 manual shafts), `tire` (0 rigid, 1 rigid
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
 /// lumped, 9 Reissner), `operation` (0 road, 1 soil, 2 sand), `pressure`
-/// (Pa), `tireStep` (s), `position` (x, y, z m), `rotation` (unit
-/// quaternion), `speed` (m/s), `wheelSpeeds` (four rad/s), `drag` (cd, area
-/// m², air density kg/m³) and `brakeLocking` (0, 1); lists are
+/// (Pa), `tireStep` (s), `tireCollision` (0
+/// single point, 1 four points, 2 envelope), `position` (x, y,
+/// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (rad/s,
+/// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0
+/// or 1), `tierodBodies` (0 or 1) and `quirks` (0 or 1:
+/// [VehicleModel::set_compiled_quirks]). Lists are
 /// comma-separated. DATA receives the values of `wheeled_sync_add`. Returns
-/// their number, or 0 with the system unchanged
-/// for an unknown name or option, a value that the setter refuses, an option
-/// that the port does not build yet or while the bodies of an installed
-/// vehicle are in the world.
+/// their number, or 0 with the system unchanged for an unknown name or option,
+/// a `contact` that is not the contact law of the shared world, a value that
+/// the setter refuses, an option that the port does not build yet or while the
+/// bodies of an installed vehicle are in the world.
+///
+/// [VehicleModel::set_compiled_quirks]: crate::vehicle_models::wrapper::VehicleModel::set_compiled_quirks
 #[no_mangle]
 pub extern "C" fn vehicle_model_add() -> usize {
     let Some(model) = INPUT.with_borrow(|bytes| read_model(std::str::from_utf8(bytes).ok()?))
     else {
         return 0;
     };
+    let given = INPUT.with_borrow(|bytes| {
+        let mut fields = bytes.split(|b| *b == 0).skip(1);
+        fields.any(|f| f.starts_with(b"contact="))
+    });
     super::wheeled_sync::install(|world, train, links| {
+        if given && world.contact_method() != Some(model.options().contact_method) {
+            return None;
+        }
         model.initialize_in(world, train, links).ok()
     })
+}
+
+/// [VehicleModel::visual_shapes] of the vehicle that [vehicle_model_add]
+/// built with the same INPUT, for a visualization type (0 none, 1 primitives,
+/// 2 mesh, 3 collision) of the chassis, suspensions, steering mechanisms,
+/// wheels and tires. Replaces INPUT with JSON and returns its length in bytes:
+/// `{"bodies":[...],"links":[...]}`. A shape of a body has `part` (0 chassis,
+/// 1 suspension, 2 steering, 3 wheel, 4 tire), `body`, `type` ("sphere",
+/// "box", "cylinder" or "mesh"), `position` and `rotation` in the body, and
+/// `radius`, `height`, `size` or `file`; a link has `part`, `type` ("tsda" or
+/// "distance"), `id` and `coil` (radius, resolution and turns, or null for a
+/// segment). -1, with INPUT unchanged, for a code above 3, without that
+/// vehicle and for data that the descriptions do not hold.
+///
+/// [VehicleModel::visual_shapes]: crate::vehicle_models::wrapper::VehicleModel::visual_shapes
+#[no_mangle]
+pub extern "C" fn vehicle_model_visuals(
+    chassis: u32,
+    suspension: u32,
+    steering: u32,
+    wheel: u32,
+    tire: u32,
+) -> i32 {
+    let types = (|| {
+        Some(crate::vehicle_models::wrapper::VehicleVisualization {
+            chassis: visualization_type(chassis)?,
+            suspension: visualization_type(suspension)?,
+            steering: visualization_type(steering)?,
+            wheel: visualization_type(wheel)?,
+            tire: visualization_type(tire)?,
+        })
+    })();
+    let Some(types) = types else {
+        return -1;
+    };
+    let Some(model) = INPUT.with_borrow(|bytes| read_model(std::str::from_utf8(bytes).ok()?))
+    else {
+        return -1;
+    };
+    let shapes = super::wheeled_sync::with_vehicle(|car| {
+        super::WORLD.with_borrow(|world| model.visual_shapes(world, car, types).ok())
+    });
+    output(shapes.flatten().map(|s| shapes_json(&s)))
+}
+
+fn visualization_type(code: u32) -> Option<crate::mbs_yaml::utils::VisualizationType> {
+    use crate::mbs_yaml::utils::VisualizationType as V;
+    [V::None, V::Primitives, V::Mesh, V::Collision]
+        .get(code as usize)
+        .copied()
+}
+
+// The JSON of [vehicle_model_visuals].
+fn shapes_json(shapes: &crate::vehicle_models::wrapper::VehicleShapes) -> String {
+    use crate::axle::{LinkShape, VisualLink};
+    use crate::vehicle_core::record::ShapeKind;
+    let bodies = shapes.bodies.iter().map(|s| {
+        let i = &s.item;
+        let (p, q, l) = (i.frame.position, i.frame.rotation, i.lengths);
+        let rest = match i.kind {
+            ShapeKind::Sphere => format!("\"type\":\"sphere\",\"radius\":{:?}", i.radius),
+            ShapeKind::Box => {
+                format!("\"type\":\"box\",\"size\":[{:?},{:?},{:?}]", l.x, l.y, l.z)
+            }
+            ShapeKind::Cylinder => format!(
+                "\"type\":\"cylinder\",\"radius\":{:?},\"height\":{:?}",
+                i.radius, i.height
+            ),
+            _ => format!("\"type\":\"mesh\",\"file\":{}", quoted(i.name.as_deref())),
+        };
+        format!(
+            "{{\"part\":{},\"body\":{},\"position\":[{:?},{:?},{:?}],\"rotation\":[{:?},{:?},{:?},{:?}],{rest}}}",
+            s.part as u8, s.body, p.x, p.y, p.z, q.w, q.x, q.y, q.z
+        )
+    });
+    let links = shapes.links.iter().map(|(part, link)| {
+        let (kind, id, shape) = match link {
+            VisualLink::Tsda(id, shape) => ("tsda", id, shape),
+            VisualLink::Distance(id, shape) => ("distance", id, shape),
+        };
+        let coil = match shape {
+            LinkShape::Segment => "null".to_owned(),
+            LinkShape::Spring {
+                radius,
+                resolution,
+                turns,
+            } => {
+                format!("{{\"radius\":{radius:?},\"resolution\":{resolution},\"turns\":{turns:?}}}")
+            }
+        };
+        format!(
+            "{{\"part\":{},\"type\":\"{kind}\",\"id\":{id},\"coil\":{coil}}}",
+            *part as u8
+        )
+    });
+    let (bodies, links): (Vec<_>, Vec<_>) = (bodies.collect(), links.collect());
+    format!(
+        "{{\"bodies\":[{}],\"links\":[{}]}}",
+        bodies.join(","),
+        links.join(",")
+    )
 }
 
 /// The classes that the wrapper of `vehicle_model_add` builds with its options, without an installation: INPUT
@@ -400,6 +554,11 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
             }
             "pressure" => numbers.len() == 1 && model.set_tire_pressure(numbers[0]),
             "tireStep" => numbers.len() == 1 && model.set_tire_step_size(numbers[0]),
+            "tireCollision" => {
+                use crate::terrain::DiscMethod as D;
+                model.set_tire_collision_type([D::Single, D::FourPoints, D::Envelope][pick(3)?]);
+                true
+            }
             "speed" => numbers.len() == 1 && model.set_init_fwd_vel(numbers[0]),
             "position" => {
                 let &[x, y, z] = numbers.as_slice() else {
@@ -415,11 +574,10 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
                 frame.rotation = Quat::new(w, x, y, z);
                 true
             }
-            "wheelSpeeds" => {
-                let &[a, b, c, d] = numbers.as_slice() else {
-                    return None;
-                };
-                model.set_init_wheel_ang_vel([a, b, c, d])
+            "wheelSpeeds" => model.set_init_wheel_ang_vels(&numbers),
+            "quirks" => {
+                model.set_compiled_quirks(pick(2)? == 1);
+                true
             }
             "drag" => {
                 let &[cd, area, rho] = numbers.as_slice() else {
@@ -431,6 +589,7 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
                 model.enable_brake_locking(pick(2)? == 1);
                 true
             }
+            "tierodBodies" => model.use_tierod_bodies(pick(2)? == 1),
             "operation" => {
                 use TireOperation as O;
                 model.select_operation([O::Road, O::Soil, O::Sand][pick(3)?]);
@@ -445,15 +604,15 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
     model.set_init_position(frame).then_some(model)
 }
 
-// The most numbers of one option (a rotation quaternion or the four wheel speeds).
-const MAX_OPTION_NUMBERS: usize = 4;
+// The most numbers of one option (the wheel speeds of four axles).
+const MAX_OPTION_NUMBERS: usize = 8;
 
 // A `key=value` option of a wrapper INPUT with its numbers.
 type Setting<'a> = (&'a str, Vec<f64>);
 
 // The name and the `key=value` options of a NUL-separated wrapper INPUT,
 // each value a comma-separated list of finite numbers; None for a repeated
-// key, more than 32 options, more than four numbers in one option or a value
+// key, more than 32 options, more than eight numbers in one option or a value
 // that is not such a list.
 fn read_options(text: &str) -> Option<(&str, Vec<Setting<'_>>)> {
     let mut fields = text.split('\0');
@@ -490,7 +649,8 @@ fn pick(numbers: &[f64], n: usize) -> Option<usize> {
 /// wrapper (`M113`, `Marder`) named in the NUL-separated INPUT with its
 /// options and `Initialize` it in a system of its own. INPUT: the name, then
 /// `key=value` options, each at most once: `contact` (0 NSC, 1 SMC), `fixed`
-/// (0, 1), `collision` (0 none, 1 primitives, 2 hulls, 3 mesh), `brake` (0
+/// (0, 1), `collision` (0 none, 1 primitives, 2 hulls, 3 mesh), `hulls` (the
+/// text of the Wavefront file of the chassis hulls), `brake` (0
 /// simple, 1 shafts), `shoe` (0 single pin, 1 double pin, 2 band bushing, 3
 /// band ANCF), `connectors` (0 one, 1 two double-pin connectors), `driveline`
 /// (0 BDS, 1 simple), `engine` (0 shafts, 1 simple map, 2 simple),
@@ -499,17 +659,21 @@ fn pick(numbers: &[f64], n: usize) -> Option<usize> {
 /// `trackStiffness`, `gyration`, `track` (`CreateTrack`) and `quirks`
 /// (`compiled_quirks`) (0, 1), `position` (x, y, z m), `rotation` (unit
 /// quaternion), `speed` (m/s) and `drag` (cd, area m², air density kg/m³).
-/// DATA receives 16 numbers: the shoe counts left and right, the chassis
+/// DATA receives 21 numbers: the shoe counts left and right, the chassis
 /// fixed flag, the chassis velocity xyz in m/s, the driveline (0 simple, 1
 /// BDS), the gyration mode, the brakes left and right (0 simple, 1 shafts),
 /// the engine and the transmission (0 shafts, 1 simple map, 2 simple, -1
 /// none), the track bushings and RSDA flags, the double-pin connectors per
-/// shoe (0 for other shoes) and the drag force along x in N; then 11
+/// shoe (0 for other shoes), the drag force along x in N and of the system the
+/// contact method (0 NSC, 1 SMC), the joint solver as the code of
+/// `system_joint_solver`, its largest number of iterations, gravity along z in
+/// m/s² and the contact recovery speed in m/s (-1 without a limit); then 13
 /// numbers per body: side (-1 chassis, 0 left, 1 right), kind (0 chassis, 1
 /// sprocket, 2 idler carrier, 3 idler wheel, 4 arm, 5 road wheel, 6 roller,
 /// 7 shoe, 8 and 9 the first and second double-pin connector, 10 band web
-/// with index shoe·1000 + web), index, mass in kg, position xyz in m and
-/// rotation e0 e1 e2 e3. Returns the number of values, or 0 with DATA
+/// with index shoe·1000 + web), index, mass in kg, position xyz in m,
+/// rotation e0 e1 e2 e3, and the friction and restitution of its contact
+/// material (-1 for a body without contacts). Returns the number of values, or 0 with DATA
 /// unchanged for an unknown name or option, a value that the setter refuses
 /// or an option that the port does not build yet.
 #[no_mangle]
@@ -535,6 +699,126 @@ pub extern "C" fn vehicle_model_tracked() -> usize {
     }
 }
 
+/// [crate::vehicle_models::tracked_model::TrackedModel::ancf_belt]: the belt
+/// of `side` (0 left, 1 right) of the tracked wrapper of INPUT, whose options
+/// are those of [vehicle_model_tracked] and `ancfElement` (0 for 4 nodes, 1 for
+/// 8), `ancfElements` (along and across a web) and `ancfCurvature` (0 or 1).
+/// Fills DATA with the numbers of
+/// [track_ancf_belt](super::track_ancf::track_ancf_belt) and returns their
+/// count, or 0 with DATA unchanged for refused options, another shoe type and
+/// more than 2^20 numbers.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked_belt(side: u32) -> usize {
+    use super::track_ancf::{belt_fits, belt_numbers};
+    use crate::driveline::track::TrackShoe;
+    let numbers = INPUT.with_borrow(|bytes| {
+        let (model, vis) = read_tracked(std::str::from_utf8(bytes).ok()?)?;
+        let vehicle = vis.is_empty().then(|| model.vehicle_parts().ok())??;
+        let track = vehicle.tracks.get(side as usize)?;
+        let TrackShoe::Band(shoe) = &track.shoe else {
+            return None;
+        };
+        // Before the belt takes memory.
+        let count = track.description.shoes.count;
+        if !belt_fits(shoe.ancf()?, model.ancf_contact(), count) {
+            return None;
+        }
+        let belt = model.ancf_belt(side as usize).ok()?;
+        belt_numbers(&belt, &track.description.web?, model.compiled_quirks())
+    });
+    numbers.map_or(0, |values| {
+        let n = values.len();
+        super::geometry::DATA.with(|d| d.replace(values));
+        n
+    })
+}
+
+/// The contact setup that `Initialize` of the tracked wrapper of INPUT makes
+/// ([crate::vehicle_models::tracked_model::TrackedModel::chassis_collision_model]
+/// and `contact_materials`), with the options of [vehicle_model_tracked]. DATA receives the contact method (0 NSC, 1 SMC) and the shape count,
+/// the family (-1 without a model), the family group and the mask of the
+/// chassis; per shape its type (0 box, 1 convex hull), side lengths (m; 0 for a
+/// hull), position (m), rotation e0 e1 e2 e3, material, point count and
+/// points (m); then per material of a track the side (0 left, 1 right), the
+/// kind (1 sprocket, 3 idler wheel, 5 road wheel, 6 roller, 7 shoe, 8 shoe
+/// against the sprocket), the index of the part (of the contact shape for a
+/// shoe) and the material. A material is its friction, restitution, Young
+/// modulus (Pa), Poisson ratio, kn, gn, kt and gt; the last six are -1 in an
+/// NSC system. Returns the number of values, or 0 with DATA unchanged for
+/// refused options.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked_contact() -> usize {
+    use crate::collision::ShapeGeometry;
+    use crate::physics::contact_material::{ContactMaterial, ContactMethod};
+    fn numbers(m: &ContactMaterial) -> [f64; 8] {
+        let (f, rest) = match m {
+            ContactMaterial::Nsc(m) => (m.friction, [-1.; 6]),
+            ContactMaterial::Smc(m) => (
+                m.friction,
+                [m.young_modulus, m.poisson_ratio, m.kn, m.gn, m.kt, m.gt],
+            ),
+        };
+        let mut out = [0.; 8];
+        out[..2].copy_from_slice(&[f.static_friction, f.restitution]);
+        out[2..].copy_from_slice(&rest);
+        out.map(f64::from)
+    }
+    let row = INPUT.with_borrow(|bytes| {
+        let (model, vis) = read_tracked(std::str::from_utf8(bytes).ok()?)?;
+        if !vis.is_empty() {
+            return None;
+        }
+        let method = model.options().contact_method;
+        let chassis = model.chassis_collision_model(method).ok()?;
+        let mut out = vec![f64::from(method == ContactMethod::Smc)];
+        out.extend(chassis.as_ref().map_or([0., -1., 0., 0.], |m| {
+            let count = m.num_shapes() as f64;
+            [
+                count,
+                f64::from(m.family()),
+                f64::from(m.family_group()),
+                f64::from(m.family_mask()),
+            ]
+        }));
+        for s in chassis.iter().flat_map(|m| m.shape_instances()) {
+            let (code, size, points) = match s.shape.geometry() {
+                ShapeGeometry::Box(Some(b)) => (0., b.lengths(), &[][..]),
+                ShapeGeometry::ConvexHull(points) => (1., crate::math::Vec3::ZERO, &points[..]),
+                _ => return None,
+            };
+            let (p, q) = (s.frame.position, s.frame.rotation);
+            out.extend([code, size.x, size.y, size.z, p.x, p.y, p.z]);
+            out.extend([q.w, q.x, q.y, q.z]);
+            out.extend(numbers(s.shape.material()?));
+            out.push(points.len() as f64);
+            out.extend(points.iter().flat_map(|p| [p.x, p.y, p.z]));
+        }
+        for side in 0..2 {
+            let m = model.contact_materials(side)?;
+            let mut add = |kind: f64, list: &[_]| {
+                list.iter().enumerate().try_for_each(|(i, m)| {
+                    let m: &crate::physics::contact_material::ContactMaterialData = m;
+                    out.extend([side as f64, kind, i as f64]);
+                    out.extend(numbers(&m.create_material(method)?));
+                    Some(())
+                })
+            };
+            add(1., &[m.sprocket])?;
+            add(3., &[m.idler_wheel])?;
+            add(5., &m.road_wheels)?;
+            add(6., &m.rollers)?;
+            add(7., &m.shoe)?;
+            add(8., &[m.shoe_sprocket])?;
+        }
+        Some(out)
+    });
+    row.map_or(0, |values| {
+        let n = values.len();
+        super::geometry::DATA.with(|d| d.replace(values));
+        n
+    })
+}
+
 /// [crate::vehicle_models::tracked_model::InstalledTracked::visual_shapes]:
 /// build and `Initialize` the tracked wrapper of INPUT as
 /// [vehicle_model_tracked] does, give its subsystems the visualization types
@@ -544,8 +828,8 @@ pub extern "C" fn vehicle_model_tracked() -> usize {
 /// with the JSON array of the shapes: `{side, kind, index, shape}` with the
 /// body codes of [vehicle_model_tracked] and the shapes of
 /// [vehicle_model_get] kind 9. Returns the length in bytes, or -1 with
-/// nothing changed for refused options or a type that the setter refuses
-/// (the chassis and single-pin or double-pin shoes take only NONE).
+/// nothing changed for refused options. The shapes of the chassis are in its
+/// reference frame.
 #[no_mangle]
 pub extern "C" fn vehicle_model_tracked_visuals() -> i32 {
     let Some((model, vis)) =
@@ -558,23 +842,15 @@ pub extern "C" fn vehicle_model_tracked_visuals() -> i32 {
     };
     let i = &mut v.installed;
     for (k, t) in vis {
-        let ok = match k {
+        match k {
             0 => i.set_chassis_visualization_type(t),
-            7 => i.set_track_shoe_visualization_type(t),
-            _ => {
-                match k {
-                    1 => i.set_sprocket_visualization_type(t),
-                    2 => i.set_idler_visualization_type(t),
-                    3 => i.set_suspension_visualization_type(t),
-                    4 => i.set_idler_wheel_visualization_type(t),
-                    5 => i.set_road_wheel_visualization_type(t),
-                    _ => i.set_roller_visualization_type(t),
-                }
-                true
-            }
-        };
-        if !ok {
-            return -1;
+            1 => i.set_sprocket_visualization_type(t),
+            2 => i.set_idler_visualization_type(t),
+            3 => i.set_suspension_visualization_type(t),
+            4 => i.set_idler_wheel_visualization_type(t),
+            5 => i.set_road_wheel_visualization_type(t),
+            6 => i.set_roller_visualization_type(t),
+            _ => i.set_track_shoe_visualization_type(t),
         }
     }
     let Some(shapes) = v.installed.visual_shapes() else {
@@ -594,12 +870,48 @@ pub extern "C" fn vehicle_model_tracked_visuals() -> i32 {
     output(Some(format!("[{}]", items.join(","))))
 }
 
+/// [crate::driveline::track::TrackAssembly::record] of both tracks after
+/// `Initialize`: INPUT holds the wrapper as in [vehicle_model_tracked], the
+/// byte 1 and the JSON array of the left and right
+/// [crate::vehicle_core::record::TrackNames]; it receives the JSON array of
+/// the left and right [crate::vehicle_core::record::TrackRecord]. Returns the
+/// length in bytes, or -1 with nothing changed for refused options, names that
+/// do not cover the parts or a text above 1 MiB.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked_record() -> i32 {
+    use crate::{json::Value, vehicle_core::record::TrackNames};
+    let answer = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes)
+            .ok()
+            .filter(|t| t.len() <= 1 << 20)?;
+        let (options, names) = text.split_once('\u{1}')?;
+        let (model, vis) = read_tracked(options)?;
+        let names = Value::parse(names)?;
+        let [left, right] = names.as_array()? else {
+            return None;
+        };
+        let names = [
+            TrackNames::from_value(left)?,
+            TrackNames::from_value(right)?,
+        ];
+        if !vis.is_empty() {
+            return None;
+        }
+        let v = model.initialize().ok()?;
+        let i = &v.installed;
+        let tracks = i.tracks.iter().zip(&i.vehicle.tracks).zip(&names);
+        let records = tracks.map(|((t, p), n)| Some(t.record(&v.world, p, n)?.to_value()));
+        Some(Value::Array(records.collect::<Option<_>>()?).to_text())
+    });
+    output(answer)
+}
+
 // A visualization setting of [vehicle_model_tracked_visuals]: the subsystem
 // (0 chassis, 1 sprocket, 2 idler, 3 suspension, 4 idler wheel, 5 road wheel,
 // 6 roller, 7 track shoe) and the type.
 type VisSetting = (usize, crate::mbs_yaml::utils::VisualizationType);
 
-fn read_tracked(
+pub(super) fn read_tracked(
     text: &str,
 ) -> Option<(
     crate::vehicle_models::tracked_model::TrackedModel,
@@ -621,8 +933,21 @@ fn read_tracked(
         "visRoller",
         "visTrackShoe",
     ];
-    let (name, fields) = read_options(text)?;
+    // The Wavefront file with the hulls of the chassis is a text option.
+    let (texts, options): (Vec<_>, Vec<_>) = text
+        .split('\0')
+        .take(64)
+        .partition(|field| field.starts_with("hulls="));
+    if texts.len() > 1 {
+        return None;
+    }
+    let hulls = texts.first().and_then(|field| field.strip_prefix("hulls="));
+    let options = options.join("\0");
+    let (name, fields) = read_options(&options)?;
     let mut model = TrackedModel::new(name)?;
+    if hulls.is_some_and(|obj| !model.set_chassis_hulls(obj)) {
+        return None;
+    }
     let mut frame = model.options().init_position;
     let mut vis = Vec::new();
     for (key, numbers) in fields {
@@ -683,6 +1008,19 @@ fn read_tracked(
                 model.set_transmission_type(all[pick(all.len())?]);
                 true
             }
+            "ancfElement" => {
+                use AncfElementType as E;
+                model.set_ancf_element_type([E::Ancf4, E::Ancf8][pick(2)?])
+            }
+            "ancfElements" => {
+                let &[length, width] = numbers.as_slice() else {
+                    return None;
+                };
+                let whole =
+                    |x: f64| (x.fract() == 0. && (1. ..=1e3).contains(&x)).then_some(x as usize);
+                model.set_ancf_num_elements(whole(length)?, whole(width)?)
+            }
+            "ancfCurvature" => model.set_ancf_curvature_constraints(flag()?),
             "trackBushings" => model.set_track_bushings(flag()?),
             "suspensionBushings" => model.set_suspension_bushings(flag()?),
             "trackStiffness" => model.set_track_stiffness(flag()?),
@@ -805,12 +1143,19 @@ fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> 
         f64::from(shoes.rsda.is_some()),
         connectors,
         v.drag_force().map_or(0., |f| f.x),
+        f64::from(w.smc().is_some()),
+        f64::from(super::joint_solver_code(w.joint_solver)),
+        w.bb_contact_settings().max_iterations as f64,
+        w.gravity.z,
+        w.max_penetration_recovery_speed().unwrap_or(-1.),
     ];
     for (side, kind, index, id) in tracked_bodies(v) {
         let b = w.body(id)?;
         let (p, q) = (b.position, b.orientation);
         out.extend([side, kind, index as f64, b.mass(), p.x, p.y, p.z]);
         out.extend([q.w, q.x, q.y, q.z]);
+        let m = b.material;
+        out.extend([m.friction, m.restitution].map(|v| v.unwrap_or(-1.)));
     }
     Some(out)
 }

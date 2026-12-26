@@ -82,6 +82,7 @@ fn wheel_and_tire_shapes_are_removed_separately_and_none_adds_nothing() {
         radius: 0.,
         width: 0.22,
         mesh: None,
+        ..wheel.clone()
     };
     spindle
         .add_wheel(&bare, VisualizationType::Collision)

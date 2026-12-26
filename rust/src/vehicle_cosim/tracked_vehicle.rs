@@ -17,10 +17,10 @@
 //! [TrackedVehicleModel] is what the node needs from `ChTrackedVehicle`.
 //! [InitialTrackedVehicle] provides it from the port's tracked vehicle parts
 //! (`TrackedVehicle` files) at its initialized configuration: the shoe states,
-//! geometry and mass, the sprocket radius and the chassis position. The port
-//! has no stepped tracked vehicle (the multibody system of both track
-//! assemblies, chassis, driveline and powertrain with the shoe-wheel contacts),
-//! so [InitialTrackedVehicle] refuses to step: a co-simulation runs its
+//! geometry and mass, the sprocket radius and the chassis position. The
+//! contacts of the shoes with the sprockets and wheels are not connected to the
+//! stepped vehicle ([crate::vehicle_models::tracked_sync::TrackedDrive]), so
+//! [InitialTrackedVehicle] refuses to step: a co-simulation runs its
 //! initialization and the exchange of step 0. Units are SI.
 
 use super::dbp::RampToConstant;
@@ -28,13 +28,14 @@ use super::geometry::CosimGeometry;
 use super::nodes::{TerrainNode, TrackedMbs, TrackedMbsNode, VehicleDriver};
 use super::replay::{traffic_error, Recorder, Trace, TraceTerrain, Traffic};
 use super::{serial, BodyState, CosimError, TerrainForce};
+use crate::driveline::track::material_data;
 use crate::driveline::track::{
     BodyKind, PlacedBody, ShapeKind, SprocketProfile, TrackShoe, TrackedVehicleDescription,
     TrackedVehicleParts,
 };
 use crate::driver::DriverInputs;
 use crate::math::{Frame, Quat, Vec3};
-use crate::mbs_yaml::utils::{BoxShape, ContactMaterial, SphereShape};
+use crate::mbs_yaml::utils::{BoxShape, SphereShape};
 use crate::vehicle_json::Object;
 
 /// The `ChTrackedVehicle` calls of `ChVehicleCosimTrackedVehicleNode`; side 0
@@ -253,33 +254,6 @@ impl<V: TrackedVehicleModel> TrackedMbs for TrackedVehicleNode<V> {
     }
 }
 
-/// `ReadMaterialInfoJSON` into `ChContactMaterialData` (single precision):
-/// friction and restitution, then the optional Young modulus and Poisson
-/// ratio and the optional normal and tangential coefficients, with the
-/// defaults of `ChContactMaterialData`.
-fn material_data(o: &Object) -> Option<ContactMaterial> {
-    let d = ContactMaterial::default();
-    let f = |x: f64| x as f32;
-    let mut m = ContactMaterial {
-        mu: f(o.number("Coefficient of Friction")?),
-        cr: f(o.number("Coefficient of Restitution")?),
-        ..d
-    };
-    if o.contains("Properties") {
-        let p = o.object("Properties")?;
-        m.young = f(p.number("Young Modulus")?);
-        m.poisson = f(p.number("Poisson Ratio")?);
-    }
-    if o.contains("Coefficients") {
-        let c = o.object("Coefficients")?;
-        m.kn = f(c.number("Normal Stiffness")?);
-        m.gn = f(c.number("Normal Damping")?);
-        m.kt = f(c.number("Tangential Stiffness")?);
-        m.gt = f(c.number("Tangential Damping")?);
-    }
-    Some(m)
-}
-
 /// A tracked vehicle of the port's `TrackedVehicle` parts at its initialized
 /// configuration (see the module documentation): it places every body and
 /// reports the shoes, but refuses to step.
@@ -486,10 +460,10 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
         Ok(())
     }
 
-    /// Refused: the port has no stepped tracked vehicle.
+    /// Refused: this vehicle holds its initial state only.
     fn step(&mut self, _h: f64) -> Result<(), CosimError> {
         Err(CosimError::Invalid(
-            "the port has no stepped tracked vehicle (ChTrackedVehicle dynamics)",
+            "an initial tracked vehicle does not step",
         ))
     }
 

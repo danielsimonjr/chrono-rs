@@ -15,6 +15,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
+    terrain::DiscMethod,
     wheeled::{Axle, AxleSpec, ShaftVehicle, ShaftVehicleSpec, SuspensionSpec},
 };
 
@@ -418,6 +419,7 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
     tire: TireKind::Rigid,
     tire_pressure: 0.,
     tire_step_size: -1.,
+    tire_collision: DiscMethod::Single,
     init_position: Frame {
         position: Vec3::new(0., 0., 1.),
         rotation: Quat::IDENTITY,
@@ -439,10 +441,10 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 ///
 /// The compiled `mrole_Reduced::Initialize` crashes: `mrole::Initialize` puts tires on the axles 2 and 3 of every
 /// vehicle (mrole.cpp:158, 202, 228, 254) and `mrole_VehicleReduced` has two. The port puts them on those two.
-/// [super::wrapper::VehicleModel::initialize] builds `mrole_Reduced`. It refuses the others for now:
-/// [crate::wheeled::WheeledVehicle] has neither shaft brakes (Duro, U401, UAZBUS_SAE, the default of UAZBUS), the
-/// torsion chassis of the LMTV nor the four axles of `mrole_VehicleFull`, and the wrapper has no simple-map
-/// powertrain. `mrole` has a class for each `SetDriveType`; the descriptions hold the default 4WD, and
+/// [super::wrapper::VehicleModel::initialize] builds `U401` and, with the shaft powertrain, `mrole_Reduced`. It refuses
+/// Duro, whose vehicle class has a roll stabilizer outside the subsystems, and the LMTV, whose torsion chassis
+/// [crate::wheeled::WheeledVehicle] does not hold. It refuses UAZBUS_SAE, UAZBUS with shaft brakes (the default) and
+/// `mrole_Full` until a test compares them with the compiled wrappers. `mrole` has a class for each `SetDriveType`; the descriptions hold the default 4WD, and
 /// `mrole_VehicleReduced` with simple brakes.
 pub const WRAPPERS: [ModelClasses; 7] = [
     ModelClasses {

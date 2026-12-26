@@ -26,6 +26,12 @@
 #  13, rig case, step, then the fields of kind 4 from the time on.
 #  14, rig case, step, flags after Process(ChTrackTestRig*), InContact of NONE, the 11 flags and ALL, the sprocket
 #      resistive torque of the rig side xyz, the counts of the 7 lists, 1 if Process wrote a row else 0, the row.
+#  15, case, step, segment, start xyz, end xyz, color rgb: the segments that renderOtherGraphics of
+#      ChTrackedVehicleVisualSystemIrrlicht draws after Process with normals and forces (scale 2e-3) of cases 0 and 1, normals
+#      only of case 2 and forces only (scale 1e-3) of case 3. Irrlicht is not needed: sed copies the two functions of the
+#      source file into a class whose DrawSegment writes the row.
+#  16, case, line, the numbers of a line of the file of WriteContacts, whose last comma is left out, for a manager with the
+#      default stream precision.
 # The rig cases come last, so the earlier records keep their seeded numbers.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -38,6 +44,9 @@ root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 abi=${CH_REF_ABI_FLAGS:-}
+sed -n '/::renderOtherGraphics()/,/^}/p; /::renderContacts(/,/^}/p' \
+    "$root/src/chrono_vehicle/tracked_vehicle/ChTrackedVehicleVisualSystemIrrlicht.cpp" |
+    sed 's/ChTrackedVehicleVisualSystemIrrlicht::/Renderer::/' > "$out/render.inc"
 cat > "$out/contact.cpp" <<'CPP'
 #include <cmath>
 #include <cstdint>
@@ -59,6 +68,7 @@ using namespace chrono;
 using namespace chrono::vehicle;
 
 static std::ofstream csv;
+static std::string directory;
 
 // Seeded generator: the same numbers on every platform.
 static uint64_t seed = 0x2545F4914F6CDD1DULL;
@@ -78,6 +88,33 @@ static ChQuaterniond Rot() {
 }
 static void Out(const ChVector3d& v) { csv << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
 static void Out(const ChQuaterniond& q) { csv << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3(); }
+
+static int case_id, step_id, segment_id;
+namespace irrlicht {
+namespace tools {
+static void DrawSegment(void*, const ChVector3d& a, const ChVector3d& b, const ChColor& c, bool) {
+    csv << 15 << ',' << case_id << ',' << step_id << ',' << segment_id++;
+    Out(a);
+    Out(b);
+    csv << ',' << c.R << ',' << c.G << ',' << c.B << '\n';
+}
+}  // namespace tools
+}  // namespace irrlicht
+
+// The members that the copied functions read, with no coordinate frames to draw.
+class Renderer {
+  public:
+    ChTrackedVehicle* m_tvehicle;
+    bool m_render_frame_idlers[2] = {false, false}, m_render_frame_shoes[2] = {false, false},
+         m_render_frame_sprockets[2] = {false, false};
+    double m_axis_idlers[2], m_axis_shoes[2], m_axis_sprockets[2];
+    template <class T>
+    void RenderFrame(const T&, double) {}
+    void renderOtherGraphics();
+    void renderContacts(const std::list<ChTrackContactManager::ContactInfo>& lst, const ChColor& col, bool normals,
+                        bool forces, double scale_normals, double scale_forces);
+};
+#include "render.inc"
 
 struct Reported {
     ChVector3d pA, pB;
@@ -164,7 +201,19 @@ static void ContactManager() {
     // Bodies that contacts pick from: the monitored parts, the monitored shoes, others.
     for (size_t k = 0; k < cases.size(); k++) {
         const auto& cs = cases[k];
-        ChTrackContactManager m;
+        auto manager = chrono_types::make_shared<ChTrackContactManager>();
+        ChTrackContactManager& m = *manager;
+        vehicle.m_contact_manager = manager;
+        vehicle.SetRenderContactNormals(k != 3);
+        if (k != 2)
+            vehicle.SetRenderContactForces(true, k == 3 ? 1e-3 : 2e-3);
+        // The same manager with the default precision of its file.
+        ChTrackContactManager file;
+        file.SetTrackShoeIndexLeft(cs.shoeL);
+        file.SetTrackShoeIndexRight(cs.shoeR);
+        file.SetContactCollection(cs.collect);
+        Renderer renderer;
+        renderer.m_tvehicle = &vehicle;
         m.SetTrackShoeIndexLeft(cs.shoeL);
         m.SetTrackShoeIndexRight(cs.shoeR);
         m.SetContactCollection(cs.collect);
@@ -174,6 +223,7 @@ static void ContactManager() {
                                        5 + nL + nR, 5 + nL + nR + 1, 5 + nL + nR + 2};
         for (int step = 0; step < 6; step++) {
             m.MonitorContacts(cs.add[step]);
+            file.MonitorContacts(cs.add[step]);
             csv << 3 << ',' << k << ',' << step << ',' << cs.add[step] << '\n';
             container->list.clear();
             const double time = 0.01 * step + 0.1 * k;
@@ -222,7 +272,18 @@ static void ContactManager() {
                 << m.m_shoe_R_contacts.size() << ',' << int(!text.empty());
             if (!text.empty()) csv << ',' << text.substr(0, text.size() - 2);  // drop the trailing ",\n"
             csv << '\n';
+            file.Process(&vehicle);
+            case_id = int(k);
+            step_id = step;
+            segment_id = 0;
+            renderer.renderOtherGraphics();
         }
+        const std::string path = directory + "/contacts_" + std::to_string(k) + ".txt";
+        file.WriteContacts(path);
+        std::ifstream in(path);
+        std::string line;
+        for (int n = 0; std::getline(in, line); n++)
+            csv << 16 << ',' << k << ',' << n << ',' << line.substr(0, line.size() - 1) << '\n';
     }
 }
 
@@ -433,12 +494,13 @@ int main(int argc, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
+    directory = argv[3];
     ContactManager();
     CollisionManager();
     RigManager();
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" -I"$out" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/contact.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/contact"
-"$out/contact" "$out/cpp.csv" "$repo/data" > "$out/log.txt"
+"$out/contact" "$out/cpp.csv" "$repo/data" "$out" > "$out/log.txt"

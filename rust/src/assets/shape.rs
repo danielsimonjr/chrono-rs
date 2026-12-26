@@ -172,12 +172,19 @@ impl ModelFileShape {
     }
 
     fn box_of(&self, contents: &[u8], binary_only: bool) -> Aabb {
+        self.read_mesh(contents, binary_only)
+            .map_or_else(Aabb::default, |m| m.mesh.bounds())
+    }
+
+    /// The mesh in the contents of the file, chosen by the extension as in [Self::bounding_box]; with `binary_only` as
+    /// in [Self::bounding_box_compiled].
+    pub(crate) fn read_mesh(&self, contents: &[u8], binary_only: bool) -> Option<ConnectedAsset> {
         let binary = contents.len() >= 84
             && contents[80..84].try_into().is_ok_and(|n: [u8; 4]| {
                 (contents.len() - 84) as u64 == 50 * u64::from(u32::from_le_bytes(n))
             });
         let ext = self.filename.rsplit_once('.');
-        let mesh = match ext {
+        match ext {
             Some((stem, "obj" | "OBJ")) if !stem.is_empty() && !stem.ends_with('/') => {
                 std::str::from_utf8(contents)
                     .ok()
@@ -189,8 +196,7 @@ impl ModelFileShape {
                 ConnectedAsset::from_stl(contents, true).ok()
             }
             _ => None,
-        };
-        mesh.map_or_else(Aabb::default, |m| m.mesh.bounds())
+        }
     }
 }
 

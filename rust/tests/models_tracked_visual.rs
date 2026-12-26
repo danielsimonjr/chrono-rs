@@ -27,11 +27,12 @@ use chrono_rs::{
 };
 
 const RADIUS_TOLERANCE: f64 = 1e-15;
-const VEHICLES: [&str; 4] = [
+const VEHICLES: [&str; 5] = [
     "M113_Vehicle_SinglePin",
     "M113_Vehicle_DoublePin",
     "M113_Vehicle_BandBushing",
     "Marder_Vehicle",
+    "M113_Vehicle_BandANCF",
 ];
 
 /// The class that the key `key` of a description names (a key that is itself
@@ -45,9 +46,18 @@ fn input(class: &str, key: &str) -> String {
 
 /// The part class of a body kind of one side of a vehicle.
 fn part(vehicle: &str, side: usize, kind: i64) -> String {
-    let v = TrackedVehicleDescription::from_json(&vehicle_models::json(vehicle).unwrap()).unwrap();
-    let a = TrackAssemblyDescription::from_json(&vehicle_models::json(&v.tracks[side]).unwrap())
-        .unwrap();
+    let assembly = match vehicle.strip_prefix("M113_Vehicle_BandANCF") {
+        Some(_) => [
+            "M113_TrackAssemblyBandANCFLeft",
+            "M113_TrackAssemblyBandANCFRight",
+        ][side]
+            .to_owned(),
+        None => {
+            let json = vehicle_models::json(vehicle).unwrap();
+            TrackedVehicleDescription::from_json(&json).unwrap().tracks[side].clone()
+        }
+    };
+    let a = TrackAssemblyDescription::from_json(&vehicle_models::json(&assembly).unwrap()).unwrap();
     match kind {
         1 => a.sprocket.file,
         3 => input(&a.idler.file, "Idler Wheel Input File"),
@@ -175,7 +185,7 @@ fn shapes_match_the_compiled_classes() {
         }
     }
     println!("{checked} shapes, {meshes} mesh files, {gear_meshes} gear meshes");
-    assert_eq!((checked, meshes, gear_meshes), (92, 24, 4));
+    assert_eq!((checked, meshes, gear_meshes), (124, 32, 4));
 }
 
 #[test]
@@ -196,7 +206,7 @@ fn wheels_report_the_side_of_their_assembly() {
             }
         }
     }
-    assert_eq!(count, 16);
+    assert_eq!(count, 20);
     // Classes without a side.
     assert_eq!(tracked::vehicle_side("M113_SprocketSinglePinLeft"), None);
     assert_eq!(tracked::vehicle_side("no such class"), None);
@@ -209,6 +219,7 @@ fn shoes_have_a_central_guide_pin() {
         "M113_TrackShoeDoublePin",
         "M113_TrackShoeDoublePinTwoConnectors",
         "M113_TrackShoeBandBushing",
+        "M113_TrackShoeBandANCF",
         "Marder_TrackShoeSinglePin",
     ] {
         assert_eq!(
@@ -218,10 +229,19 @@ fn shoes_have_a_central_guide_pin() {
         );
     }
     assert_eq!(tracked::guide_pin_type("M113_IdlerWheelLeft"), None);
-    assert_eq!(
-        tracked::tread_mesh_name("M113_TrackShoeBandBushing"),
-        Some("M113_Tread")
-    );
+    for shoe in ["M113_TrackShoeBandBushing", "M113_TrackShoeBandANCF"] {
+        assert_eq!(tracked::tread_mesh_name(shoe), Some("M113_Tread"));
+    }
+    // An ANCF web is no body: only the tread has shapes.
+    for vis in [
+        VisualizationType::None,
+        VisualizationType::Primitives,
+        VisualizationType::Mesh,
+    ] {
+        let bodies = |shoe| tracked::part_visuals(shoe, vis).unwrap().len();
+        assert_eq!(bodies("M113_TrackShoeBandANCF"), 1);
+        assert_eq!(bodies("M113_TrackShoeBandBushing"), 2);
+    }
     assert_eq!(tracked::tread_mesh_name("M113_TrackShoeSinglePin"), None);
 }
 
@@ -244,7 +264,7 @@ fn arm_bushing_follows_use_bushings() {
 
 #[test]
 fn other_classes_have_no_visuals() {
-    for class in ["M113_Chassis", "M113_Suspension_Left", "no such class"] {
+    for class in ["M113_BrakeSimple", "M113_Suspension_Left", "no such class"] {
         assert_eq!(
             tracked::part_visuals(class, VisualizationType::Mesh),
             None,

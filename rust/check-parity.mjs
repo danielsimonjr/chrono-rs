@@ -426,6 +426,28 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid OpenSim shape row");
             continue;
         }
+        if (name === "parser-urdf-step") {
+            // Row kind, case, then numbers with the names of a body, a link or its two ends.
+            const names = { case: [], body: [2], link: [2, 4, 5], step: [3], motor: [] }[fields[0]];
+            assert.ok(names?.every(i => /^[a-z]+$/.test(fields[i])) && fields.slice(1).every((x, i) => names.includes(i + 1) ||
+                (x.trim() && Number.isFinite(Number(x)))), "Invalid URDF step row");
+            continue;
+        }
+        if (name === "parser-urdf-shapes") {
+            // Row kind, case, then printed text, or the name of a link or joint and numbers; a visual ends in file names.
+            assert.ok(/^\d$/.test(fields[1]) && ((fields[0] === "text" && /^\d$/.test(fields[2]) && fields.length > 3) || /^(case|aabb)$/.test(fields[0]) ||
+                (/^(visual|collision|point|bounds|geometry|gbox|gpoint|query|ends)$/.test(fields[0]) && /^\w+$/.test(fields[2]))) &&
+                (/^(text|visual)$/.test(fields[0]) || fields.slice(1).every((x, i) => (i === 1 && !/^(case|aabb)$/.test(fields[0])) ||
+                    (x.trim() && Number.isFinite(Number(x))))), "Invalid URDF shape row");
+            continue;
+        }
+        if (name === "parser-urdf") {
+            // Case, row kind, then printed text or the names and numbers of a record; a missing name is a dash.
+            assert.ok(/^\d$/.test(fields[0]) && (/^(xml|names|tree|bodies|joints|joints1)$/.test(fields[1]) ||
+                (/^(material|link|visual|collision|joint)$/.test(fields[1]) && fields.slice(2).every(x => x.trim()) &&
+                    fields.slice(-3).some(x => Number.isFinite(Number(x))))), "Invalid URDF model row");
+            continue;
+        }
         if (name === "gnuplot-run") {
             // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
             assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),
@@ -452,10 +474,10 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 x.trim() && Number.isFinite(Number(x)))), "Invalid powertrain query row");
             continue;
         }
-        if (name === "vehicle-record") {
-            // Case, table, key and a value: a number, a quoted string, a flag, an empty list or a checkpoint line.
+        if (name === "vehicle-record" || name === "tracked-record") {
+            // Case, table, key and a value: a number, a quoted string, a flag, null, an empty list or a checkpoint line.
             assert.ok(/^\d$/.test(fields[0]) && /^[a-z]+$/.test(fields[1]) && fields[2] &&
-                (/^(true|false|\[\]|\{\}|"[^"]*"|COMPONENT)$/.test(fields[3]) ||
+                (/^(true|false|null|\[\]|\{\}|"[^"]*"|COMPONENT)$/.test(fields[3]) ||
                     fields[3].trim().split(/\s+/).every(x => x && Number.isFinite(Number(x)))), "Invalid vehicle record row");
             continue;
         }
@@ -490,6 +512,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             // Ten numbers of a body shape, then the name of a mesh shape (empty for other shapes).
             assert.ok(fields.length === 11 && fields.slice(0, 10).every(x => x.trim() && Number.isFinite(Number(x))) &&
                 /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
+            continue;
+        }
+        if (name === "track-outputs") {
+            // A row kind; kinds 6, 7, 8, 10 and 11 hold lines of text, the others numbers.
+            const [kind, ...values] = fields;
+            assert.ok(/^(6|7|8|10|11)$/.test(kind) ? values.length > 0 : /^\d$/.test(kind) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid track output row");
             continue;
         }
         if (name === "robot-shapes") {
@@ -533,6 +562,20 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const [kind, ...values] = fields;
             assert.ok(["file", "path", "norm", "header"].includes(kind) || (["empty", "size", "data"].includes(kind) &&
                 values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid validation state row");
+            continue;
+        }
+        if (name === "models-man-hardpoints" || name === "models-man-debug-log") {
+            // The printed names among the numbers: the point, or the axle title, side and spring-damper.
+            const [from, to] = name.endsWith("log") ? [2, 5] : [3, 4];
+            assert.ok(fields.every((x, i) => i >= from && i < to ? /^[A-Za-z_]+$/.test(x)
+                : x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
+            continue;
+        }
+        if (name === "models-cars3-vehicles") {
+            // Rows of kind 3 and 4 name a hardpoint and a joint in their fourth field.
+            const text = ["3", "4"].includes(fields[1]) ? 3 : -1;
+            assert.ok(fields.every((x, i) => i === text ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
+                "Invalid vehicle row");
             continue;
         }
         if (name === "sensor-graph") {

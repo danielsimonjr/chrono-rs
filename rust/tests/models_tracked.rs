@@ -147,6 +147,20 @@ fn values(group: usize, text: &str) -> Vec<f64> {
             }
             v
         }
+        10 => {
+            let description = TrackAssemblyDescription::from_json(text).unwrap();
+            let layers = description.web.unwrap();
+            // The steel of the class is the default steel, so the compiled reader, which loses the
+            // steel of a file, gives the same belt.
+            assert_eq!(layers, layers.compiled());
+            let mut numbers = layers.to_numbers();
+            for v in &mut numbers[24..] {
+                *v = f64::from(*v as f32);
+            }
+            // The belt of the class has the triangles of its shells for contact.
+            numbers.push(1.);
+            numbers
+        }
         _ => panic!("unknown group {group}"),
     }
 }
@@ -169,18 +183,29 @@ fn tracked() -> Vec<&'static str> {
 fn tracked_models_match_cpp() {
     let text = include_str!("models-tracked.csv");
     let names = tracked();
-    assert_eq!(text.lines().count(), names.len());
+    let layers = text.lines().filter(|l| l.split(',').nth(1) == Some("10"));
+    assert_eq!(text.lines().count(), names.len() + layers.count());
     let mut worst = 0_f64;
     let mut count = 0;
-    let mut groups = [0; 10];
-    for (n, line) in text.lines().enumerate() {
+    let mut next = 0;
+    let mut groups = [0; 11];
+    for line in text.lines() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
-        assert_eq!(row[0] as usize, n);
+        let n = row[0] as usize;
         let group = row[1] as usize;
+        // The layers follow the row of their assembly.
+        next += usize::from(group != 10);
+        assert_eq!(n + 1, next);
         groups[group] += 1;
         let name = names[n];
         let actual = values(group, &vehicle_models::json(name).unwrap());
-        let expected = &row[2..];
+        let mut expected = &row[2..];
+        // The numbers of an ANCF web end the list of the reader, after its derived geometry.
+        if group == 0 && name == "M113_TrackShoeBandANCF" {
+            let (shoe, web) = expected.split_at(expected.len() - 4);
+            assert_eq!(actual[actual.len() - 5..], [web, &[0.]].concat());
+            expected = shoe;
+        }
         // A band shoe reader adds its derived geometry after the class numbers.
         if group == 0 && actual[0] == 2. {
             assert!(actual.len() > expected.len(), "{name}");
@@ -393,7 +418,7 @@ fn m113_single_pin_shoes_match_cpp() {
     eprintln!("{n} shoes, largest difference {worst:e}");
 }
 
-/// Every body of the four vehicles after Initialize at the origin
+/// Every body of the five vehicles after Initialize at the origin
 /// (models-tracked-bodies.csv: vehicle, side, kind, index, mass, centre of mass,
 /// reference position and rotation e0..e3) against
 /// [TrackedVehicleParts::bodies](chrono_rs::driveline::track::TrackedVehicleParts::bodies)
@@ -403,11 +428,12 @@ fn m113_single_pin_shoes_match_cpp() {
 #[test]
 fn vehicle_bodies_match_cpp() {
     use chrono_rs::driveline::track::BodyKind;
-    const VEHICLES: [&str; 4] = [
+    const VEHICLES: [&str; 5] = [
         "M113_Vehicle_SinglePin",
         "M113_Vehicle_DoublePin",
         "M113_Vehicle_BandBushing",
         "Marder_Vehicle",
+        "M113_Vehicle_BandANCF",
     ];
     let rows: Vec<Vec<f64>> = include_str!("models-tracked-bodies.csv")
         .lines()
@@ -428,7 +454,7 @@ fn vehicle_bodies_match_cpp() {
         let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == v as f64).collect();
         let mut next = bodies.iter();
         for row in &mine {
-            band += usize::from(v == 2 && (row[2] == 7. || row[2] == 10.));
+            band += usize::from([2, 4].contains(&v) && (row[2] == 7. || row[2] == 10.));
             let b = next
                 .next()
                 .unwrap_or_else(|| panic!("{name}: no body for {row:?}"));
@@ -474,8 +500,9 @@ fn vehicle_bodies_match_cpp() {
         assert!(next.next().is_none(), "{name}: more bodies than C++");
     }
     eprintln!("{compared} bodies, largest relative error {worst:e}; {band} band bodies");
-    // The 211 band shoes of M113_Vehicle_BandBushing and their 211 web segments.
-    assert_eq!(band, 2 * 211);
+    // The 211 band shoes of M113_Vehicle_BandBushing and their 211 web segments, and
+    // the 211 treads of M113_Vehicle_BandANCF.
+    assert_eq!(band, 3 * 211);
 }
 
 /// The M113 tracks, sprocket, shoe and powertrain of the port are read from

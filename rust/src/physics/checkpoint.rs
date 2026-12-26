@@ -272,6 +272,11 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             }
             Some(())
         }
+        Response::Quadratic { linear, quadratic } => {
+            w.u8(6)?;
+            w.f64(*linear)?;
+            w.f64(*quadratic)
+        }
         Response::AirCoil {
             rate,
             pressure,
@@ -369,6 +374,10 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
                 expansion: r.f64()?,
             })
         }
+        6 => Some(Response::Quadratic {
+            linear: r.f64()?,
+            quadratic: r.f64()?,
+        }),
         7 => Some(Response::AirCoil {
             rate: r.f64()?,
             pressure: r.f64()?,
@@ -2113,7 +2122,8 @@ impl System {
     /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, markers or
     /// forces, with a [crate::loads::LoadCustom] (its model is code, which no record holds; a
     /// hydrodynamic load and a [crate::loads::BodyInertiaLoad] have a record) or a
-    /// [crate::loads::LoadFunction], or with a body whose sleep state or thresholds differ from the defaults.
+    /// [crate::loads::LoadFunction], with a finite element mesh, or with a body whose sleep state or thresholds differ
+    /// from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
         // with compiled quirks, nor the markers and forces.
@@ -2122,6 +2132,7 @@ impl System {
             || self.forces.iter().any(Option::is_some)
             || self.custom_loads.iter().any(|load| !load.has_record())
             || !self.load_functions.is_empty()
+            || self.mesh_count() != 0
             || self.sleeping
             || self
                 .bodies
@@ -4079,6 +4090,34 @@ mod tests {
     }
 
     #[test]
+    fn quadratic_springs_roundtrip_and_replay() {
+        let mut system = System::from_checkpoint(&legacy_springs(1., 0.).finish()).unwrap();
+        system.body_mut(1).unwrap().velocity = 0.3 * Vec3::X;
+        let spring = Response::Quadratic {
+            linear: 30.,
+            quadratic: 500.,
+        };
+        let law = ForceLaw {
+            rest_length: 0.9,
+            spring: spring.clone(),
+            damper: Response::Linear(0.),
+            stops: None,
+            preload: 0.,
+            stop_curves: None,
+        };
+        system.add_tsda(0, 1, Vec3::ZERO, Vec3::X, law).unwrap();
+        let bytes = system.checkpoint().unwrap();
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        assert_eq!(copy.springs[2].law.as_ref().unwrap().spring, spring);
+        for _ in 0..3 {
+            system.step(0.001).unwrap();
+            copy.step(0.001).unwrap();
+            assert_eq!(copy.checkpoint().unwrap(), system.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
     fn air_springs_roundtrip_and_a_closed_column_fails_the_step() {
         let mut system = System::from_checkpoint(&legacy_springs(1., 0.).finish()).unwrap();
         let mut law = ForceLaw {
@@ -4154,6 +4193,14 @@ mod tests {
             record(zero.clone(), duplicate, false),
             record(zero.clone(), descending, false),
             record(
+                Response::Quadratic {
+                    linear: 1.,
+                    quadratic: -1.,
+                },
+                zero.clone(),
+                false,
+            ),
+            record(
                 Response::AirCoil {
                     rate: 1.,
                     pressure: 1.,
@@ -4162,6 +4209,14 @@ mod tests {
                     exponent: 1.,
                 },
                 zero.clone(),
+                false,
+            ),
+            record(
+                zero.clone(),
+                Response::Quadratic {
+                    linear: 1.,
+                    quadratic: 1.,
+                },
                 false,
             ),
             record(

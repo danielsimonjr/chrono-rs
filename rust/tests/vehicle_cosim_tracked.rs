@@ -1,7 +1,7 @@
 //! ChVehicleCosimTrackedVehicleNode against the compiled run of
 //! src/tests/rust/vehicle-cosim-tracked.sh (vehicle-cosim-tracked.csv): the
 //! M113 single-pin vehicle of data/vehicle/M113 at (-5, 0, 0.5) beside the
-//! rigid terrain node. The port has no stepped tracked vehicle, so the run
+//! rigid terrain node. The node does not step the vehicle, so the run
 //! covers the node's initialization (census, 127 shoe locations, interface,
 //! the ground contact geometry and mass of a shoe) and the exchange of step 0
 //! (the states of all shoes, the forces received for them and the chassis

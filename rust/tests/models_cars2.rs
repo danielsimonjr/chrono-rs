@@ -40,6 +40,7 @@ use chrono_rs::{
     powertrain::ShaftPowertrainSpec,
     shaft::{checkpoint::Train, Shaft},
     tsda::ForceLaw,
+    vehicle_core::DriverCommands,
     vehicle_models::{
         self,
         wrapper::{BrakeType, EngineKind, ModelError, TireKind, VehicleModel},
@@ -771,8 +772,8 @@ fn cherokee_shaft_powertrain_reads() {
 /// `jeep::Cherokee` selects its classes as the compiled wrapper does: shaft
 /// brakes for both brake types, the simple-map engine and transmission for
 /// every type, TMeasy tires for every non-rigid type, and `Cherokee_Vehicle`
-/// of `jeep.tsv`. Initialize waits for the simple-map powertrain of the
-/// wheeled vehicle (and its shaft brakes) and leaves the system unchanged.
+/// of `jeep.tsv`. Initialize builds the vehicle with its four shaft brakes and
+/// the simple-map powertrain.
 #[test]
 fn cherokee_selects_the_compiled_classes() {
     let mut model = VehicleModel::new("Cherokee").unwrap();
@@ -793,15 +794,11 @@ fn cherokee_selects_the_compiled_classes() {
     model.set_tire_type(TireKind::TMeasy);
     let mut world = System::new(-9.81 * Vec3::Z);
     let (mut train, mut links) = (Train::default(), Couplings::default());
-    let before = format!("{world:?}{train:?}{links:?}");
-    let error = model
+    let car = model
         .initialize_in(&mut world, &mut train, &mut links)
-        .err();
-    assert_eq!(
-        error,
-        Some(ModelError::Unsupported("simple-map powertrain"))
-    );
-    assert_eq!(format!("{world:?}{train:?}{links:?}"), before);
+        .unwrap();
+    assert!(car.power.is_none() && car.simple_powertrain().is_some());
+    assert!(car.hub_brake_ids().all(|id| id.is_none()));
     // The vehicle class has shaft brakes on every wheel.
     let text = vehicle_models::json("Cherokee_Vehicle").unwrap();
     let files = vehicle_models::input_files("Cherokee_Vehicle").unwrap();
@@ -814,11 +811,33 @@ fn cherokee_selects_the_compiled_classes() {
     );
 }
 
-/// A vehicle class with shaft brakes and the shaft powertrain reaches the
-/// vehicle description, which the wheeled vehicle refuses for its shaft
-/// brakes (`Unsupported`, not `Invalid`), and the system stays unchanged.
+/// The wrapper builds a vehicle class with shaft brakes, as in C++: a brake shaft and its clutch for each wheel in place
+/// of the four hub brake joints, and with the shaft powertrain of the HMMWV_Full.
 #[test]
-fn shaft_brakes_are_unsupported() {
+fn shaft_brakes_are_installed() {
+    use chrono_rs::vehicle_models::wrapper::{DriveKind, SteeringKind};
+    let mut model = VehicleModel::new("G500").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    model.set_engine_type(EngineKind::Shafts);
+    let [simple, shafts] = [BrakeType::Simple, BrakeType::Shafts].map(|brake| {
+        model.set_brake_type(brake);
+        let m = model.initialize().unwrap();
+        (m.world.joints.len(), m.train.shafts.len())
+    });
+    assert_eq!((simple.0 - 4, simple.1 + 4), shafts);
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_drive_type(DriveKind::Rwd);
+    model.set_steering_type(SteeringKind::RackPinion);
+    model.set_tire_type(TireKind::TMeasy);
+    assert_eq!(model.initialize().err(), Some(ModelError::NoVehicleClass));
+    model.set_brake_type(BrakeType::Shafts);
+    assert!(model.initialize().unwrap().train.shafts.len() > 4 + 4);
+}
+
+/// A vehicle class with shaft brakes and the shaft powertrain: the braking
+/// input reaches the four brake clutches.
+#[test]
+fn shaft_brakes_take_the_braking_input() {
     use chrono_rs::vehicle_models::wrapper::{DriveKind, SteeringKind};
     let mut model = VehicleModel::new("HMMWV_Full").unwrap();
     model.set_drive_type(DriveKind::Rwd);
@@ -827,17 +846,22 @@ fn shaft_brakes_are_unsupported() {
     model.set_tire_type(TireKind::TMeasy);
     let mut world = System::new(-9.81 * Vec3::Z);
     let (mut train, mut links) = (Train::default(), Couplings::default());
-    let before = format!("{world:?}{train:?}{links:?}");
-    let error = model
+    let mut car = model
         .initialize_in(&mut world, &mut train, &mut links)
-        .err();
-    assert_eq!(
-        error,
-        Some(ModelError::Unsupported(
-            "shaft brakes on the wheels of a vehicle"
-        ))
-    );
-    assert_eq!(format!("{world:?}{train:?}{links:?}"), before);
+        .unwrap();
+    assert!(car.power.is_some());
+    let mut driver = DriverCommands::default();
+    assert!(driver.set_braking(0.25));
+    car.synchronize(&mut world, &mut train, &driver).unwrap();
+    let quarter = car.brake_torques(&world, &train).unwrap();
+    assert!(driver.set_braking(1.));
+    car.synchronize(&mut world, &mut train, &driver).unwrap();
+    let full = car.brake_torques(&world, &train).unwrap();
+    assert_eq!(full.len(), 4);
+    for (q, f) in quarter.into_iter().zip(full) {
+        let (q, f) = (q.unwrap(), f.unwrap());
+        assert!(f > 0. && (q - 0.25 * f).abs() <= 1e-12 * f, "{q} {f}");
+    }
 }
 
 /// Cherokee_Vehicle of `jeep.tsv` against the compiled vehicle after

@@ -4,7 +4,6 @@
 //! ChFunctionSetpoint. The configuration (parts, joints, couplings, terrain, solver) stays as installed.
 use super::WheeledVehicle;
 use crate::{
-    brake::set_braking,
     joints::Joint,
     math::{Quat, Vec3},
     physics::System,
@@ -35,14 +34,18 @@ pub struct VehicleState {
     pub bodies: Vec<(usize, BodyMotion)>,
     /// Shafts of the train with their angle (rad) and speed (rad/s).
     pub shafts: Vec<(usize, [f64; 2])>,
-    /// One history for each wheel of the vehicle, in the order of its wheels. Empty keeps the tires as they are, as
+    /// One history for each wheel of the vehicle, in the order of its wheels, then for each outside wheel of an axle
+    /// with twin wheels, left then right. Empty keeps the tires as they are, as
     /// a vehicle whose tires live elsewhere (the bypass tires of a co-simulation) needs.
     pub tires: Vec<TireHistory>,
-    /// The braking input of the last Synchronize of each hub brake, in the order of the brakes (`GetBrakeTorque`
-    /// over the largest torque): the brakes take it as their command and, with [WheeledVehicle::set_brake_lag], as
+    /// The braking input of the last Synchronize of each brake, in the order of the brakes (`GetBrakeTorque`
+    /// over the largest torque; any input for a wheel without a brake): the brakes take it as their command and, with [WheeledVehicle::set_brake_lag], as
     /// the command that the next step applies. Empty keeps the brakes as they are.
     pub brakes: Vec<f64>,
-    /// Gear of the automatic transmission: -1 reverse, 0 neutral, forward gears from 1.
+    /// Gear of the automatic transmission: -1 reverse, 0 neutral, forward gears from 1. A vehicle with a simple
+    /// powertrain or without one takes the state of its powertrain from
+    /// [WheeledVehicle::set_simple_powertrain_state]; this gear, the shift time, the output torque and the throttle
+    /// are 0 for it.
     pub gear: i32,
     /// Seconds since the last gear shift (`time - m_last_time_gearshift` of ChAutomaticTransmissionShafts).
     pub shift_elapsed: f64,
@@ -52,8 +55,9 @@ pub struct VehicleState {
     /// Throttle of the last Synchronize, from which `ChEngineShafts::GetOutputMotorshaftTorque` of the next one is
     /// evaluated (ChPowertrainAssembly::Synchronize reads it before setting the new throttle).
     pub throttle: f64,
-    /// The ChFunctionSetpoint of a steering motor ([crate::drive::Drive::set_setpoint]), or None for a steering
-    /// without one.
+    /// The ChFunctionSetpoint of the first steering motor or the displacement of a rack
+    /// ([crate::drive::Drive::set_setpoint]), or None for a steering without one and for a rack whose next step takes
+    /// the present input. [WheeledVehicle::set_steering_setpoint] sets those of the other steerings.
     pub steering: Option<SetpointState>,
 }
 
@@ -149,7 +153,8 @@ impl WheeledVehicle {
     /// count,
     /// a brake count other than zero or the brake count, a brake command outside [0, 1],
     /// a value that is not finite, a rotation that is not a unit quaternion to 1e-6, a gear that the transmission does
-    /// not have, a negative time since the shift, a throttle outside [0, 1], a vehicle without a powertrain or a
+    /// not have, a negative time since the shift, a throttle outside [0, 1], a transmission state other than 0 for a
+    /// vehicle without a shaft powertrain or a
     /// steering state that its steering does not take.
     pub fn restart_from(
         &mut self,
@@ -157,9 +162,9 @@ impl WheeledVehicle {
         train: &mut Train,
         state: &VehicleState,
     ) -> Option<()> {
-        let power = self.power.as_ref()?;
         let range = self.body_range();
-        if !(state.tires.is_empty() || state.tires.len() == self.car.wheels.len())
+        let wheels: Vec<usize> = self.wheels().chain(self.outer_wheels()).collect();
+        if !(state.tires.is_empty() || state.tires.len() == wheels.len())
             || !(state.shift_elapsed.is_finite() && state.shift_elapsed >= 0.)
             || !state.output_torque.is_finite()
             || !(0.0..=1.).contains(&state.throttle)
@@ -183,25 +188,35 @@ impl WheeledVehicle {
             body.velocity = m.velocity;
             body.angular_velocity = m.angular_velocity;
         }
-        for (&wheel, tire) in self.car.wheels.iter().zip(&state.tires) {
+        for (&wheel, tire) in wheels.iter().zip(&state.tires) {
             if !scene.set_tmeasy_history(wheel, tire.bristles, tire.lagged) {
                 return None;
             }
         }
+        let mut shafts = train.clone();
         if !state.brakes.is_empty() {
-            if state.brakes.len() != self.car.brakes.len() {
-                return None;
-            }
-            for (&id, &command) in self.car.brakes.iter().zip(&state.brakes) {
-                if !set_braking(&mut scene, id, command) {
-                    return None;
-                }
+            let commands = &state.brakes;
+            (commands.len() == 2 * self.axle_count()).then_some(())?;
+            commands
+                .iter()
+                .all(|c| (0.0..=1.).contains(c))
+                .then_some(())?;
+            self.command_brakes(&mut scene, &mut shafts, commands)?;
+            for (id, &command) in self.hub_brake_ids().zip(commands) {
+                let Some(id) = id else { continue };
                 let Some(Joint::Drive(drive)) = scene.joints.get_mut(id) else {
                     return None;
                 };
                 if drive.stale_residual() && !drive.set_brake_lagged_command(Some(command)) {
                     return None;
                 }
+            }
+        }
+        // The inputs that a rack and the chassis loads hold belong to the motion before the restart. The
+        // setpoint of a rack gives the input of its last step.
+        for steering in self.steerings() {
+            if let Some(Joint::Drive(drive)) = scene.joints.get_mut(steering.actuator()) {
+                drive.forget_rack_input();
             }
         }
         match (
@@ -214,7 +229,6 @@ impl WheeledVehicle {
             }
             _ => return None,
         }
-        let mut shafts = train.clone();
         for &(id, [angle, speed]) in &state.shafts {
             let shaft = shafts.shafts.get_mut(id)?;
             if !(angle.is_finite() && speed.is_finite()) {
@@ -222,21 +236,33 @@ impl WheeledVehicle {
             }
             (shaft.angle, shaft.speed) = (angle, speed);
         }
-        let gearbox = shafts.transmissions.get_mut(power.transmission)?;
-        let gears = i32::try_from(gearbox.forward.len()).ok()?;
-        if !(-1..=gears).contains(&state.gear) {
-            return None;
-        }
-        gearbox.gear = state.gear;
-        gearbox.elapsed = state.shift_elapsed;
-        gearbox.output_torque = state.output_torque;
-        shafts.engines.get_mut(power.engine)?.throttle = state.throttle;
-        // The recorded state is one at the end of a step: its torques are those of the last update
-        // ([Self::set_powertrain_lag]).
-        let torques = power.element_torques(&shafts)?;
+        let torques = match &self.power {
+            Some(power) => {
+                let gearbox = shafts.transmissions.get_mut(power.transmission)?;
+                let gears = i32::try_from(gearbox.forward.len()).ok()?;
+                if !(-1..=gears).contains(&state.gear) {
+                    return None;
+                }
+                gearbox.gear = state.gear;
+                gearbox.elapsed = state.shift_elapsed;
+                gearbox.output_torque = state.output_torque;
+                shafts.engines.get_mut(power.engine)?.throttle = state.throttle;
+                // The recorded state is one at the end of a step: its torques are those of the last update
+                // ([Self::set_powertrain_lag]).
+                Some(power.element_torques(&shafts)?)
+            }
+            None => {
+                let idle = [state.shift_elapsed, state.output_torque, state.throttle];
+                if state.gear != 0 || idle != [0.; 3] {
+                    return None;
+                }
+                None
+            }
+        };
         *world = scene;
         *train = shafts;
-        self.last_update = Some(torques);
+        self.last_update = torques;
+        self.forget_loads();
         Some(())
     }
 }

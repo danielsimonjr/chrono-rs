@@ -11,6 +11,10 @@
 use crate::{dense::solve_general, linear::CsrMatrix, loads::ImplicitTerms, solver::Constraint};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod joined;
+pub(super) use joined::Joined;
+pub(crate) use joined::{Block, BlockSolution, WorldRow};
+
 /// Largest dense matrix of bilateral rows, as for the refinement of joint systems. More rows stay in the iterative solution.
 const MAX_ROWS: usize = 512;
 /// Accepted velocity residual of an eliminated row, as for the contact solution of the step.
@@ -28,6 +32,8 @@ pub(crate) struct Stiffness {
     entries: BTreeMap<(usize, usize), f64>,
     /// Momentum of the loads on a degree of freedom, beside the force of the start of the step.
     momentum: BTreeMap<usize, f64>,
+    /// Unknowns of finite element meshes: with them the whole step is one linear system.
+    pub(crate) block: Option<Block>,
     /// Whether a load gave `K` or `R`, and not mass alone (`ChKRMBlock::HasKRComponents`).
     has_kr: bool,
 }
@@ -56,12 +62,13 @@ impl Stiffness {
         }
     }
 
+    /// Whether the matrix has `K` or `R` terms. A finite element mesh always brings them.
     pub(crate) fn has_kr(&self) -> bool {
-        self.has_kr
+        self.has_kr || self.block.is_some()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.block.is_none()
     }
 
     /// Bodies with stiff loads in the order of elimination. The body with the fewest remaining neighbours comes first (minimum

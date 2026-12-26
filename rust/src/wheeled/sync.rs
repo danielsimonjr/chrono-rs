@@ -1,5 +1,5 @@
-//! ChWheeledVehicle::Synchronize and Advance for a vehicle that
-//! [VehicleSpec::install] built, with an optional ChPowertrainAssembly: of
+//! ChWheeledVehicle::Synchronize and Advance for a vehicle of two to four
+//! axles that [VehicleSpec::install] or its kin built, with an optional ChPowertrainAssembly: of
 //! shaft engine and transmission files ([ShaftPowertrainAssembly]), or of
 //! ChEngineSimple or ChEngineSimpleMap with ChAutomaticTransmissionSimpleMap
 //! or ChAutomaticTransmissionSimpleCVT ([ConfiguredPowertrain],
@@ -8,20 +8,24 @@
 //! Synchronize follows the C++ order: it reads the powertrain output torque
 //! and the driveline speed of the last step, passes the speed to the
 //! powertrain, the torque to the driveline input shaft, the steering input to
-//! the steering actuator and the braking input to the four hub brakes. The
+//! every steering actuator and the braking input to every brake. The
 //! tires of the [System] evaluate their forces on the spindles inside the
 //! step. Advance takes one coupled step of the bodies and the shafts.
-use super::{Axle, ManifestFiles, Vehicle, VehicleSpec};
+use super::{
+    axles::Further,
+    parts::{Fitted, FittedBrake},
+    Axle, ManifestFiles, ModelVehicleSpec, Steering, Vehicle, VehicleSpec,
+};
 use crate::{
     archive::{Reader, Writer},
-    brake::{set_brake_lag, set_brake_locking_with, set_braking},
+    brake::{brake_state, set_brake_lag, set_brake_locking_with, set_braking},
     coupled::Couplings,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
     loads::{BodyLoad, Modulation},
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
-    physics::{Body, System},
+    physics::{contact_material::ContactMethod, Body, System},
     powertrain::{
         ConfiguredPowertrain, DriveMode, PowertrainQueries, ShaftPowertrainAssembly,
         ShaftPowertrainSpec, ShaftTorques,
@@ -65,11 +69,11 @@ impl ChassisLoad {
 /// system that carry it, as `AddExternalForceTorque` adds a ChLoadBodyForce
 /// and a ChLoadBodyTorque.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ExternalLoad {
+pub(crate) struct ExternalLoad {
     /// `ChassisDragForce` with the drag coefficient, the area in m² and the
     /// air density in kg/m³, or values that the caller updates.
     kind: Result<[f64; 3], ChassisLoad>,
-    ids: [usize; 2],
+    pub(crate) ids: [usize; 2],
 }
 
 /// An installed wheeled vehicle stepped as ChWheeledVehicle does. Lengths
@@ -78,6 +82,10 @@ struct ExternalLoad {
 pub struct WheeledVehicle {
     /// Component IDs of the installed assembly.
     pub car: Vehicle,
+    /// The kind of each brake and the analytical driveline, if one takes the place of the shafts.
+    pub(super) fitted: Fitted,
+    /// The steering mechanisms after the first and the axles after the second.
+    pub(super) further: Further,
     /// The shaft powertrain, if one was installed.
     pub power: Option<ShaftPowertrainAssembly>,
     /// The powertrain of the simple engine and transmission classes, if one
@@ -101,6 +109,13 @@ pub struct WheeledVehicle {
     parked: bool,
     /// `m_external_loads` of the chassis, in the order they were added.
     loads: Vec<ExternalLoad>,
+    /// [Self::set_load_lag]: a step applies the external loads of the synchronization before.
+    load_lag: bool,
+    /// The values of the external loads at the last synchronization.
+    commanded: Vec<ChassisLoad>,
+    /// The values at the last synchronization before the last step, which the next step applies with the lag. A load
+    /// that is not in the list was added after it and acts as zero. None before the first step.
+    held: Option<Vec<ChassisLoad>>,
     /// `EnableCollision` of the chassis bodies.
     chassis_collide: bool,
     /// The chassis can touch the wheels and tires.
@@ -113,6 +128,10 @@ pub struct WheeledVehicle {
     pub(super) last_update: Option<ShaftTorques>,
 }
 
+/// What the vehicle file declares apart from its parts: the turning radius (m), the steering angle (rad) if it has
+/// one, and whether the suspension of each axle is steerable.
+type Declared<'a> = (f64, Option<f64>, &'a [bool]);
+
 /// Set the collision mask of bodies that keep their family. None, with the
 /// world unchanged, when a body does not exist or its contact tree is full.
 fn set_masks(world: &mut System, bodies: impl IntoIterator<Item = usize>, mask: u16) -> Option<()> {
@@ -123,6 +142,83 @@ fn set_masks(world: &mut System, bodies: impl IntoIterator<Item = usize>, mask: 
     }
     *world = scene;
     Some(())
+}
+
+/// `ChChassis::AddExternalForceTorque`: add the load `kind` (a drag with its coefficient, area in m² and air
+/// density in kg/m³, or given values) of `chassis` to `loads` and its force and torque loads to `world`. Returns the
+/// index in `loads`, or None, with everything unchanged, with [MAX_CHASSIS_LOADS] loads or without the body.
+pub(crate) fn add_chassis_load(
+    loads: &mut Vec<ExternalLoad>,
+    chassis: &crate::chassis::Chassis,
+    world: &mut System,
+    kind: Result<[f64; 3], ChassisLoad>,
+) -> Option<usize> {
+    if loads.len() >= MAX_CHASSIS_LOADS {
+        return None;
+    }
+    let body = chassis.body;
+    let position = world.bodies().get(body)?.position;
+    let mut trial = world.clone();
+    let ids = [
+        trial.add_load(world_load(body, Some(position)))?,
+        trial.add_load(world_load(body, None))?,
+    ];
+    *world = trial;
+    loads.push(ExternalLoad { kind, ids });
+    Some(loads.len() - 1)
+}
+
+/// A zero force on `body` at the world point `point`, or a zero torque without a point, in world axes.
+pub(crate) fn world_load(body: usize, point: Option<Vec3>) -> BodyLoad {
+    BodyLoad {
+        body,
+        vector: Vec3::ZERO,
+        local: false,
+        point,
+        point_local: false,
+        reaction: None,
+        modulation: Modulation::Constant(1.),
+        compiled_frame: None,
+    }
+}
+
+/// `ChChassis::Synchronize`: evaluate each external load with the present motion of the chassis and set the force
+/// and torque loads that carry it, in the axes of the chassis body: a load that a later step keeps turns with it.
+/// Returns the values of the loads. With `held` the loads of the system carry those values instead, zero for a load
+/// beyond the end of the list.
+pub(crate) fn update_chassis_loads(
+    loads: &[ExternalLoad],
+    chassis: &crate::chassis::Chassis,
+    world: &mut System,
+    held: Option<&[ChassisLoad]>,
+) -> Option<Vec<ChassisLoad>> {
+    if loads.is_empty() {
+        return Some(Vec::new());
+    }
+    let kinematics = chassis.kinematics(world)?;
+    let mut commanded = Vec::with_capacity(loads.len());
+    for (index, entry) in loads.iter().enumerate() {
+        let load = match entry.kind {
+            Ok([cd, area, density]) => ChassisLoad {
+                force: kinematics.drag_force(cd, area, density)?,
+                ..ChassisLoad::default()
+            },
+            Err(load) => load,
+        };
+        commanded.push(load);
+        let load = held.map_or(load, |h| h.get(index).copied().unwrap_or_default());
+        let [force, torque] = entry.ids;
+        let (f, t) = (world.loads.get(force)?, world.loads.get(torque)?);
+        if f.body != chassis.body || t.body != f.body || f.point.is_none() || t.point.is_some() {
+            return None;
+        }
+        let f = &mut world.loads[force];
+        (f.vector, f.local) = (load.force, true);
+        (f.point, f.point_local) = (Some(load.point), true);
+        let t = &mut world.loads[torque];
+        (t.vector, t.local) = (load.torque, true);
+    }
+    Some(commanded)
 }
 
 impl WheeledVehicle {
@@ -248,14 +344,16 @@ impl WheeledVehicle {
     ///
     /// With `compiled_quirks` false the vehicle starts consistent with its
     /// joints, as documented for a vehicle that starts in motion: every body
-    /// takes the chassis motion at its center and the driveline and
-    /// powertrain shafts take the speeds that the axle shafts impose. With
-    /// `true` it starts in the state of the C++ Initialize: only the chassis
-    /// moves at `speed`, the other bodies start at rest apart from the
-    /// spindle spin, and every shaft but the axle shafts starts at rest, so
-    /// the first step takes up the axle speeds in the driveline (a rear
-    /// wheel set to 8 rad/s on the Sedan at rest turns at 1.1 rad/s after
-    /// it).
+    /// takes the chassis motion at its center and the driveline shafts take
+    /// the speeds that the axle shafts impose. With `true` it starts in the
+    /// state of the C++ Initialize: only the chassis moves at `speed`, the
+    /// other bodies start at rest apart from the spindle spin, and the
+    /// driveline shafts start at the speeds of [crate::driveline::ShaftDriveline::compiled_quirks]:
+    /// those of two or more driven axles follow the axle shafts, those of one
+    /// driven axle start at rest, so that the first step takes up the axle
+    /// speeds in the driveline (a rear wheel set to 8 rad/s on the Sedan at
+    /// rest turns at 1.1 rad/s after it). The powertrain and brake shafts
+    /// start at rest in both cases.
     /// Invalid input, such as a value that is not finite, leaves the three
     /// systems unchanged.
     pub fn install_spinning(
@@ -267,27 +365,72 @@ impl WheeledVehicle {
         omega: [f64; 4],
         compiled_quirks: bool,
     ) -> Option<Self> {
-        let first = world.bodies().len();
-        let first_shaft = train.shafts.len();
+        let first = (world.bodies().len(), train.shafts.len());
         let car =
             Self::install_assembly(spec, power, (world, train, couplings), frame, speed, omega)?;
         if compiled_quirks {
-            let chassis: Vec<usize> = std::iter::once(&car.car.chassis)
-                .chain(&car.car.rear_chassis)
-                .map(|c| c.body)
-                .collect();
-            for id in (first..world.bodies().len()).filter(|id| !chassis.contains(id)) {
-                world.body_mut(id)?.velocity = Vec3::ZERO;
-            }
-            let axles: Vec<usize> = [&car.car.front, &car.car.rear]
-                .into_iter()
-                .flat_map(|a| a.shafts())
-                .collect();
-            for id in (first_shaft..train.shafts.len()).filter(|id| !axles.contains(id)) {
-                train.shafts[id].speed = 0.;
-            }
+            car.start_as_compiled((world, train, couplings), first)?;
         }
         Some(car)
+    }
+
+    /// [Self::install_spinning] for a vehicle of [ModelVehicleSpec]: shaft brakes, axles without brakes and an
+    /// analytical driveline are driven by [Self::synchronize] as well.
+    pub fn install_model(
+        spec: &ModelVehicleSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: [f64; 4],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let first = (world.bodies().len(), train.shafts.len());
+        let steerable = [0, 1].map(|i| spec.axles[i].suspension.steerable());
+        let declared = (spec.turning_radius, spec.steering_angle, &steerable[..]);
+        let car = spec.install_with(
+            (world, train, couplings),
+            frame,
+            speed,
+            omega,
+            |(car, fitted), world, train, links| {
+                let parts = (car, fitted, Further::default());
+                Self::assembled(parts, declared, power, first.0, (world, train, links))
+            },
+        )?;
+        if compiled_quirks {
+            car.start_as_compiled((world, train, couplings), first)?;
+        }
+        Some(car)
+    }
+
+    /// The state of the C++ Initialize described in [Self::install_spinning], for a vehicle whose bodies and shafts
+    /// start at the IDs `first`.
+    pub(super) fn start_as_compiled(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &Couplings),
+        first: (usize, usize),
+    ) -> Option<()> {
+        let chassis: Vec<usize> = std::iter::once(&self.car.chassis)
+            .chain(&self.car.rear_chassis)
+            .map(|c| c.body)
+            .collect();
+        for id in (first.0..world.bodies().len()).filter(|id| !chassis.contains(id)) {
+            world.body_mut(id)?.velocity = Vec3::ZERO;
+        }
+        let mut spinning: Vec<usize> = self.axles().flat_map(Axle::shafts).collect();
+        if self.fitted.line.is_none() {
+            let line = &self.car.line;
+            line.compiled_quirks(train, couplings)?;
+            spinning.push(line.drive);
+            for shafts in [&line.branches, &line.carriers, &line.groups] {
+                spinning.extend(shafts);
+            }
+        }
+        for id in (first.1..train.shafts.len()).filter(|id| !spinning.contains(id)) {
+            train.shafts[id].speed = 0.;
+        }
+        Some(())
     }
 
     fn install_assembly(
@@ -299,56 +442,77 @@ impl WheeledVehicle {
         omega: [f64; 4],
     ) -> Option<Self> {
         let first = world.bodies().len();
+        let steerable = [0, 1].map(|i| spec.axles[i].suspension.steerable());
+        let declared = (spec.turning_radius, spec.steering_angle, &steerable[..]);
         spec.install_with(
             (world, train, couplings),
             frame,
             speed,
             omega,
             |car, world, train, links| {
-                let steering_angle = match spec.steering_angle {
-                    Some(angle) => Some(angle),
-                    None => super::estimate_steering_angle(
-                        world,
-                        &car.chassis,
-                        car.front.spindles(),
-                        car.wheelbase,
-                        spec.turning_radius,
-                    )?,
-                };
-                let mut parking = Vec::new();
-                for (axle, part) in [&car.front, &car.rear].into_iter().zip(&spec.axles) {
-                    if !part.suspension.steerable() {
-                        for id in axle.hubs() {
-                            let Joint::Anchored { rotation, .. } = world.joints.get(id)? else {
-                                return None;
-                            };
-                            parking.push((id, *rotation));
-                        }
-                    }
-                }
-                let power = match power {
-                    Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
-                    None => None,
-                };
-                Some(Self {
-                    car,
-                    power,
-                    simple: None,
-                    bodies: first..world.bodies().len(),
-                    disconnected: false,
-                    turning_radius: spec.turning_radius,
-                    steering_angle,
-                    drive_mode: DriveMode::Forward,
-                    parking,
-                    parked: false,
-                    loads: Vec::new(),
-                    chassis_collide: true,
-                    vehicle_collide: true,
-                    powertrain_lag: false,
-                    last_update: None,
-                })
+                let parts = (car, Fitted::HUBS, Further::default());
+                Self::assembled(parts, declared, power, first, (world, train, links))
             },
         )
+    }
+
+    /// The vehicle of an installed assembly whose bodies start at the ID `first`, with its shaft powertrain.
+    pub(super) fn assembled(
+        (car, fitted, further): (Vehicle, Fitted, Further),
+        (turning_radius, steering_angle, steerable): Declared,
+        power: Option<&ShaftPowertrainSpec>,
+        first: usize,
+        (world, train, links): (&System, &mut Train, &mut Couplings),
+    ) -> Option<Self> {
+        let steering_angle = match steering_angle {
+            Some(angle) => Some(angle),
+            None => super::estimate_steering_angle(
+                world,
+                &car.chassis,
+                car.front.spindles(),
+                car.wheelbase,
+                turning_radius,
+            )?,
+        };
+        let power = match power {
+            Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
+            None => None,
+        };
+        let mut vehicle = Self {
+            car,
+            fitted,
+            further,
+            power,
+            simple: None,
+            bodies: first..world.bodies().len(),
+            disconnected: false,
+            turning_radius,
+            steering_angle,
+            drive_mode: DriveMode::Forward,
+            parking: Vec::new(),
+            parked: false,
+            loads: Vec::new(),
+            load_lag: false,
+            commanded: Vec::new(),
+            held: None,
+            chassis_collide: true,
+            vehicle_collide: true,
+            powertrain_lag: false,
+            last_update: None,
+        };
+        let mut parking = Vec::new();
+        for (axle, steerable) in vehicle.axles().zip(steerable) {
+            if !steerable {
+                for id in axle.hubs() {
+                    let Joint::Anchored { rotation, .. } = world.joints.get(id)? else {
+                        return None;
+                    };
+                    parking.push((id, *rotation));
+                }
+            }
+        }
+        vehicle.parking = parking;
+        Some(vehicle)
     }
 
     /// `ChWheeledVehicle::Synchronize(time, driver_inputs)` with the clamped
@@ -367,8 +531,7 @@ impl WheeledVehicle {
         driver: &DriverCommands,
     ) -> Option<()> {
         let inputs = driver.inputs();
-        let drive = self.car.line.drive;
-        let speed = train.shafts.get(drive)?.speed;
+        let speed = self.driveshaft_speed(train)?;
         let torque = match (&self.power, &self.simple) {
             (Some(p), _) => p.output_torque(train)?,
             (None, Some(p)) => p.queries().driveshaft_torque,
@@ -382,22 +545,78 @@ impl WheeledVehicle {
         if let Some(p) = &mut simple {
             p.synchronize(speed, inputs.throttle, self.drive_mode)?;
         }
-        shafts.shafts[drive].torque = torque;
-        let mut scene = world.clone();
-        self.update_loads(&mut scene)?;
-        if !set_steering(&mut scene, self.car.steering.actuator(), inputs.steering)
-            || !self
-                .car
-                .brakes
-                .iter()
-                .all(|&id| set_braking(&mut scene, id, inputs.brake))
-        {
-            return None;
+        let mut line = self.fitted.line.clone();
+        match &mut line {
+            Some(line) => line.synchronize(&mut shafts, torque)?,
+            None => shafts.shafts.get_mut(self.car.line.drive)?.torque = torque,
         }
+        let mut scene = world.clone();
+        let commanded = self.update_loads(&mut scene)?;
+        self.steerings()
+            .all(|s| set_steering(&mut scene, s.actuator(), inputs.steering))
+            .then_some(())?;
+        self.command_brakes(
+            &mut scene,
+            &mut shafts,
+            &vec![inputs.brake; 2 * self.axle_count()],
+        )?;
         *world = scene;
         *train = shafts;
         self.simple = simple;
+        self.fitted.line = line;
+        self.commanded = commanded;
         Some(())
+    }
+
+    /// Set the braking input of each brake (`ChBrake::Synchronize`), one value per wheel of [Self::wheels]; a wheel
+    /// without a brake takes none.
+    pub(super) fn command_brakes(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        commands: &[f64],
+    ) -> Option<()> {
+        for ((id, kind), &command) in self.brakes().zip(commands) {
+            let set = match kind {
+                FittedBrake::Hub => set_braking(world, id, command),
+                FittedBrake::Shaft(brake) => brake.set(train, command),
+                FittedBrake::Absent => true,
+            };
+            set.then_some(())?;
+        }
+        Some(())
+    }
+
+    /// `GetBrakeTorque` of the brakes, left then right of every axle from the front, in N·m: the largest torque at the
+    /// last braking input, or None for a wheel without a brake. None for IDs that do not match the systems.
+    pub fn brake_torques(&self, world: &System, train: &Train) -> Option<Vec<Option<f64>>> {
+        self.brakes()
+            .map(|(id, kind)| {
+                Some(match kind {
+                    FittedBrake::Hub => Some(brake_state(world, id)?.capacity),
+                    FittedBrake::Shaft(brake) => Some(brake.limit(train)?),
+                    FittedBrake::Absent => None,
+                })
+            })
+            .collect()
+    }
+
+    /// `ChDriveline::GetOutputDriveshaftSpeed` in rad/s: the speed of the input shaft of the driveline, or for an
+    /// analytical driveline the speed that its last synchronization computed. None for IDs that do not match the
+    /// train.
+    pub fn driveshaft_speed(&self, train: &Train) -> Option<f64> {
+        match &self.fitted.line {
+            Some(line) => Some(line.output_driveshaft_speed()),
+            None => Some(train.shafts.get(self.car.line.drive)?.speed),
+        }
+    }
+
+    /// Set the driveshaft speed (rad/s) that an analytical driveline holds between two synchronizations, as a
+    /// restart from a recorded state needs. None, with the vehicle unchanged, for a value that is not finite or a
+    /// vehicle with a shaft driveline, whose state the train holds.
+    pub fn set_driveshaft_speed(&mut self, speed: f64) -> Option<()> {
+        let connected = !self.disconnected;
+        self.fitted.line.as_mut()?.resume(speed, connected)
     }
 
     /// `ChVehicle::InitializePowertrain` with a ChPowertrainAssembly of a
@@ -501,60 +720,62 @@ impl WheeledVehicle {
         world: &mut System,
         kind: Result<[f64; 3], ChassisLoad>,
     ) -> Option<usize> {
-        if self.loads.len() >= MAX_CHASSIS_LOADS {
-            return None;
-        }
-        let body = self.car.chassis.body;
-        let position = world.bodies().get(body)?.position;
-        let load = |point| BodyLoad {
-            body,
-            vector: Vec3::ZERO,
-            local: false,
-            point,
-            point_local: false,
-            reaction: None,
-            modulation: Modulation::Constant(1.),
-            compiled_frame: None,
-        };
-        let mut trial = world.clone();
-        let ids = [
-            trial.add_load(load(Some(position)))?,
-            trial.add_load(load(None))?,
-        ];
-        *world = trial;
-        self.loads.push(ExternalLoad { kind, ids });
-        Some(self.loads.len() - 1)
+        add_chassis_load(&mut self.loads, &self.car.chassis, world, kind)
     }
 
-    /// `ChChassis::Synchronize`: evaluate each external load with the present
-    /// motion of the chassis and set the force and torque loads that carry
-    /// it, in world axes.
-    fn update_loads(&self, world: &mut System) -> Option<()> {
-        if self.loads.is_empty() {
-            return Some(());
+    /// `ChChassis::Synchronize` ([update_chassis_loads]). Returns the values of the loads; with [Self::set_load_lag]
+    /// the loads of the system carry those of the last step.
+    fn update_loads(&self, world: &mut System) -> Option<Vec<ChassisLoad>> {
+        // ChSystem updates at the start of a step of an NSC system with contacts (ChSystem.cpp:1661-1672).
+        let fresh = world.contact_method() == Some(ContactMethod::Nsc)
+            && !world.contact_reports().is_empty();
+        let held = self.held.as_deref().filter(|_| self.load_lag && !fresh);
+        update_chassis_loads(&self.loads, &self.car.chassis, world, held)
+    }
+
+    /// The external loads of the chassis ([Self::set_aerodynamic_drag], [Self::add_external_load]) act one step late,
+    /// as compiled in a system without contacts: `ChChassis::Synchronize` (ChChassis.cpp:274-288) sets the force of a
+    /// ChLoadBodyForce in chassis axes, `ChLoadBase::Update` (ChLoad.cpp:35-53) evaluates it, and ChSystem updates at
+    /// the start of a step only if an NSC system has contacts (ChSystem.cpp:1661-1672), otherwise at its end. So each
+    /// step applies the values of the synchronization before, turned with the present chassis, and a load that was added
+    /// after the first step acts from the second step on. The first step after installation, [Self::restart_from] or
+    /// this switch takes the present values. Off by default: `SetAerodynamicDrag` documents no delay.
+    pub fn set_load_lag(&mut self, lag: bool) {
+        if self.load_lag != lag {
+            self.load_lag = lag;
+            self.held = None;
         }
-        let kinematics = self.car.chassis.kinematics(world)?;
-        let com = kinematics.com.frame;
-        for entry in &self.loads {
-            let load = match entry.kind {
-                Ok([cd, area, density]) => ChassisLoad {
-                    force: kinematics.drag_force(cd, area, density)?,
-                    ..ChassisLoad::default()
-                },
-                Err(load) => load,
-            };
-            let [force, torque] = entry.ids;
-            let (f, t) = (world.loads.get(force)?, world.loads.get(torque)?);
-            if f.body != self.car.chassis.body
-                || t.body != f.body
-                || f.point.is_none()
-                || t.point.is_some()
-            {
-                return None;
+    }
+
+    /// The next step takes the present values of the loads, as the first one does.
+    pub(super) fn forget_loads(&mut self) {
+        self.held = None;
+    }
+
+    /// The switch of [Self::set_load_lag].
+    pub fn load_lag(&self) -> bool {
+        self.load_lag
+    }
+
+    /// The racks of the vehicle move to the steering input of the synchronization before, as compiled in a system
+    /// without contacts: `ChRackPinion::Synchronize` sets a ChFunctionConst that ChLinkLockLinActuator reads in its next
+    /// Update, at the end of the step ([crate::drive::Drive::set_stale_residual]). A step with NSC contacts takes the
+    /// present input. Off by default, as ChSteering documents no delay. The Pitman and rotary arms have a
+    /// ChFunctionSetpoint, whose compiled residual the port always uses; the switch does not change them. None, with the
+    /// world unchanged, when an actuator no longer matches the world.
+    pub fn set_steering_lag(&self, world: &mut System, lag: bool) -> Option<()> {
+        let racks = || {
+            let racks = self.steerings().filter(|s| matches!(s, Steering::Rack(_)));
+            racks.map(|s| s.actuator())
+        };
+        let is_drive = |id| matches!(world.joints.get(id), Some(Joint::Drive(d)) if d.steering_state(world.bodies()).is_some());
+        if !racks().all(is_drive) {
+            return None;
+        }
+        for id in racks() {
+            if let Some(Joint::Drive(drive)) = world.joints.get_mut(id) {
+                drive.set_stale_residual(lag);
             }
-            world.loads[force].vector = com.rotation.rotate(load.force);
-            world.loads[force].point = Some(com.position + com.rotation.rotate(load.point));
-            world.loads[torque].vector = com.rotation.rotate(load.torque);
         }
         Some(())
     }
@@ -630,6 +851,9 @@ impl WheeledVehicle {
             _ => couplings.step(world, train, step)?,
         }
         self.last_update = self.power.as_ref().and_then(|p| p.element_torques(train));
+        if self.load_lag {
+            self.held = Some(self.commanded.clone());
+        }
         Ok(())
     }
 
@@ -667,14 +891,19 @@ impl WheeledVehicle {
         if self.disconnected {
             return Some(());
         }
-        self.car.line.disconnect(train)?;
+        match &mut self.fitted.line {
+            Some(line) => line.disconnect(train, false)?,
+            None => {
+                self.car.line.disconnect(train)?;
+            }
+        }
         self.disconnected = true;
         Some(())
     }
 
     /// `LockAxleDifferential(axle, lock)`: engage (modulation 1) or release
-    /// (0) the locking clutch of the differential of axle `axle` (0 front, 1
-    /// rear), or of every driven axle for None (`axle = -1`). Each clutch
+    /// (0) the locking clutch of the differential of axle `axle` (from 0, the
+    /// front), or of every driven axle for None (`axle = -1`). Each clutch
     /// transmits at most the locking torque of the driveline file. A single
     /// driven axle has one differential, which any index addresses, as
     /// ChShaftsDriveline2WD ignores the argument. With two driven axles, an
@@ -682,13 +911,17 @@ impl WheeledVehicle {
     /// warning and changes nothing. After [Self::disconnect_driveline] the
     /// axle clutches are disabled: the modulation is stored but transmits
     /// nothing, as in C++. None, with the train
-    /// unchanged, for such an axle or IDs that do not match the train.
+    /// unchanged, for such an axle, an analytical driveline, for which
+    /// ChDrivelineWV prints a warning and changes nothing, or IDs that do not match the train.
     pub fn lock_axle_differential(
         &self,
         train: &mut Train,
         axle: Option<usize>,
         lock: bool,
     ) -> Option<()> {
+        if self.fitted.line.is_some() {
+            return None;
+        }
         // ChShaftsDriveline*WD compares the vehicle axle with m_driven_axles; the
         // driveline takes the index among the driven axles. 2WD ignores it.
         let axle = match axle {
@@ -770,9 +1003,10 @@ impl WheeledVehicle {
         Some(sum)
     }
 
-    /// `GetSpindleOmega` of the four inside wheels, front left, front
-    /// right, rear left, rear right: the speed of each suspension axle shaft
-    /// in rad/s, negative when the vehicle rolls forward.
+    /// `GetSpindleOmega` of the inside wheels of the first two axles, front
+    /// left, front right, rear left, rear right: the speed of each suspension
+    /// axle shaft in rad/s, negative when the vehicle rolls forward.
+    /// [Self::wheel_omegas] gives every axle.
     pub fn spindle_omegas(&self, train: &Train) -> Option<[f64; 4]> {
         let [fl, fr] = self.car.front.shafts();
         let [rl, rr] = self.car.rear.shafts();
@@ -882,7 +1116,8 @@ impl WheeledVehicle {
     /// `ChWheeledVehicle::EnableBrakeLocking`: with `lock`, a braking input
     /// above 0.99 locks the hub of every wheel and one of at most 0.99
     /// releases it. A brake that is locked when locking is disabled releases
-    /// its hub at once. None, with the world unchanged, when a brake no
+    /// its hub at once. The shaft brakes do not lock, as ChBrakeShafts
+    /// ignores the switch. None, with the world unchanged, when a brake no
     /// longer matches the world.
     pub fn enable_brake_locking(&self, world: &mut System, lock: bool) -> Option<()> {
         self.enable_brake_locking_with(world, lock, false)
@@ -899,10 +1134,9 @@ impl WheeledVehicle {
         compiled_quirks: bool,
     ) -> Option<()> {
         let mut scene = world.clone();
-        self.car
-            .brakes
-            .iter()
-            .all(|&id| set_brake_locking_with(&mut scene, id, lock, compiled_quirks))
+        self.hub_brake_ids()
+            .flatten()
+            .all(|id| set_brake_locking_with(&mut scene, id, lock, compiled_quirks))
             .then(|| *world = scene)
     }
 
@@ -911,10 +1145,9 @@ impl WheeledVehicle {
     /// longer matches the world.
     pub fn set_brake_lag(&self, world: &mut System, lag: bool) -> Option<()> {
         let mut scene = world.clone();
-        self.car
-            .brakes
-            .iter()
-            .all(|&id| set_brake_lag(&mut scene, id, lag))
+        self.hub_brake_ids()
+            .flatten()
+            .all(|id| set_brake_lag(&mut scene, id, lag))
             .then(|| *world = scene)
     }
 
@@ -948,15 +1181,13 @@ impl WheeledVehicle {
     /// contact of the shapes on the spindles, the rigid tires, with every
     /// other shape. None when a body does not exist.
     pub fn set_wheel_collide(&self, world: &mut System, state: bool) -> Option<()> {
-        let spindles = [&self.car.front, &self.car.rear]
-            .map(Axle::spindles)
-            .concat();
+        let spindles = self.axles().flat_map(Axle::spindles);
         set_masks(world, spindles, if state { u16::MAX } else { 0 })
     }
 
     /// `GetNumberAxles`.
     pub fn axle_count(&self) -> usize {
-        2
+        self.axles().count()
     }
 
     /// `GetWheelbase` in m.
@@ -966,9 +1197,9 @@ impl WheeledVehicle {
 
     /// `GetSpindlePos`, `GetSpindleRot`, `GetSpindleLinVel` and
     /// `GetSpindleAngVel`: the state of a spindle body in world axes, for
-    /// axle 0 (front) or 1. None for another axle or a missing body.
+    /// an axle from 0 (front). None for another axle or a missing body.
     pub fn spindle(&self, world: &System, axle: usize, side: Side) -> Option<MovingFrame> {
-        let axle = [&self.car.front, &self.car.rear].get(axle).copied()?;
+        let axle = self.axles().nth(axle)?;
         let id = axle.spindles()[usize::from(side == Side::Right)];
         Some(world.body(id)?.moving_frame())
     }
@@ -1033,6 +1264,10 @@ impl WheeledVehicle {
             .into_iter()
             .try_for_each(|v| w.f64(v))?;
         }
+        // The driveshaft speed that an analytical driveline passes to the powertrain at the next synchronization.
+        if let Some(line) = &self.fitted.line {
+            w.f64(line.output_driveshaft_speed())?;
+        }
         // The powertrain lag and the torques of the last update that the next step applies with it.
         w.bool(self.powertrain_lag)?;
         w.bool(self.last_update.is_some())?;
@@ -1040,6 +1275,17 @@ impl WheeledVehicle {
             [t.engine, t.converter[0], t.converter[1], t.converter[2]]
                 .into_iter()
                 .try_for_each(|v| w.f64(v))?;
+        }
+        // The load lag and the values that the next steps apply with it.
+        w.bool(self.load_lag)?;
+        w.bool(self.held.is_some())?;
+        for values in std::iter::once(&self.commanded).chain(&self.held) {
+            w.usize(values.len())?;
+            for load in values {
+                [load.force, load.point, load.torque]
+                    .into_iter()
+                    .try_for_each(|v| w.vec3(v))?;
+            }
         }
         Some(w.finish())
     }
@@ -1107,6 +1353,10 @@ impl WheeledVehicle {
             }
             None => None,
         };
+        let mut line = self.fitted.line.clone();
+        if let Some(line) = &mut line {
+            line.resume(r.f64()?, !disconnected)?;
+        }
         let powertrain_lag = r.bool()?;
         let last_update = if r.bool()? {
             let t = ShaftTorques {
@@ -1124,7 +1374,25 @@ impl WheeledVehicle {
         } else {
             None
         };
-        if !r.done() {
+        let (load_lag, has_held) = (r.bool()?, r.bool()?);
+        let mut values = || {
+            let count = r.count(3 * 3 * 8)?;
+            (count <= loads.len()).then_some(())?;
+            let mut list = Vec::with_capacity(count);
+            for _ in 0..count {
+                let load = ChassisLoad {
+                    force: r.vec3()?,
+                    point: r.vec3()?,
+                    torque: r.vec3()?,
+                };
+                load.valid().then_some(())?;
+                list.push(load);
+            }
+            Some(list)
+        };
+        let commanded = values()?;
+        let held = if has_held { Some(values()?) } else { None };
+        if !r.done() || (has_held && !load_lag) {
             return None;
         }
         // No gear check: a gear selected on the train directly leaves the
@@ -1136,9 +1404,12 @@ impl WheeledVehicle {
             matches!(world.joints.get(id), Some(Joint::Anchored { rotation, .. })
                 if if parked { matches!(rotation, Rotation::LockFixed { .. }) } else { *rotation == free })
         });
-        let line = &self.car.line;
-        let first = line.differentials.len().checked_sub(line.carriers.len())?;
-        let clutches_match = line.locks.get(first..)?.iter().all(|&id| {
+        let shafts = &self.car.line;
+        let first = shafts
+            .differentials
+            .len()
+            .checked_sub(shafts.carriers.len())?;
+        let clutches_match = shafts.locks.get(first..)?.iter().all(|&id| {
             train
                 .clutch_state(id)
                 .is_some_and(|c| c.disabled == disconnected)
@@ -1156,6 +1427,7 @@ impl WheeledVehicle {
         }
         self.drive_mode = drive_mode;
         self.simple = simple;
+        self.fitted.line = line;
         self.parked = parked;
         self.disconnected = disconnected;
         self.chassis_collide = chassis_collide;
@@ -1163,6 +1435,9 @@ impl WheeledVehicle {
         self.loads = loads;
         self.powertrain_lag = powertrain_lag;
         self.last_update = last_update;
+        self.load_lag = load_lag;
+        self.commanded = commanded;
+        self.held = held;
         Some(())
     }
 

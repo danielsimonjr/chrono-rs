@@ -14,7 +14,8 @@ use chrono_rs::{
         self,
         trucks::{self, RollStabilizer},
         wrapper::{
-            BrakeType, ChassisCollision, EngineKind, TireKind, TransmissionKind, VehicleModel,
+            BrakeType, ChassisCollision, EngineKind, ModelError, TireKind, TransmissionKind,
+            VehicleModel,
         },
     },
     wheeled::{Axle, MultiAxleSpec, ShaftVehicle, ShaftVehicleSpec, TrailerSpec, WalkingBeamSpec},
@@ -532,6 +533,7 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
     let defaults = table(include_str!("models-trucks-defaults.csv"));
     let configs = table(include_str!("models-trucks-configs.csv"));
     assert_eq!((defaults.len(), configs.len()), (2, 34));
+    let mut built = Vec::new();
     for (w, name) in ["Duro", "U401"].into_iter().enumerate() {
         // The wrapper finds the entry of trucks::WRAPPERS by name.
         let classes = vehicle_models::wrapper::model_classes(name).unwrap();
@@ -606,14 +608,52 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
             }
             // Both brake types build shaft brakes (code 2).
             assert!(row[23..27].iter().all(|&b| b == 2.));
-            // The vehicle classes have shaft brakes, which the wheeled vehicle of the wrapper does not build:
-            // Initialize is refused and a given system stays unchanged.
+            // The wheeled vehicle holds no roll stabilizer, so Duro is refused; U401 is built with its four shaft
+            // brakes and its powertrain unless its tires need a contact mesh. A refused call leaves a given
+            // system unchanged.
             let mut s = scene();
             let before = format!("{:?}", (&s.world, &s.train, &s.links));
-            assert!(m
-                .initialize_in(&mut s.world, &mut s.train, &mut s.links)
-                .is_err());
-            assert_eq!(format!("{:?}", (&s.world, &s.train, &s.links)), before);
+            match m.initialize_in(&mut s.world, &mut s.train, &mut s.links) {
+                Ok(car) => {
+                    assert_eq!(name, "U401");
+                    built.push(c);
+                    assert_eq!(car.simple_powertrain().is_some(), power.is_some());
+                    let torques = car.brake_torques(&s.world, &s.train).unwrap();
+                    assert!(torques.iter().all(|t| *t == Some(0.)));
+                    assert!(car.hub_brake_ids().all(|id| id.is_none()));
+                }
+                Err(e) => {
+                    assert!(matches!(e, ModelError::Unsupported(_)), "{e:?}");
+                    assert_eq!(format!("{:?}", (&s.world, &s.train, &s.links)), before);
+                }
+            }
         }
     }
+    // Only the contact mesh of the rigid tire (option set 4) is not built.
+    let all: Vec<usize> = (0..17).filter(|&c| c != 4).collect();
+    assert_eq!(built, all);
+    // A handling tire on Duro reaches the refusal of the stabilizer. U401 without a powertrain has the bodies and the
+    // mass of the compiled wrapper (option set 1, whose powertrain has no bodies).
+    let build = |name: &str| {
+        let mut m = VehicleModel::new(name).unwrap();
+        m.set_engine_type(EngineKind::Simple);
+        m.set_tire_type(TireKind::TMeasy);
+        let mut s = scene();
+        let car = m.initialize_in(&mut s.world, &mut s.train, &mut s.links);
+        car.map(|car| {
+            // GetMass of some suspension classes miscounts bodies: Axle::compiled_mass names them.
+            let mut mass = car.mass(&s.world).unwrap();
+            for axle in [0, 1] {
+                let axle = car.suspension(axle).unwrap();
+                mass += axle.compiled_mass(&s.world).unwrap() - axle.mass(&s.world).unwrap();
+            }
+            (s.world.bodies().len() as f64, mass)
+        })
+    };
+    let refusal = ModelError::Unsupported("roll stabilizer of Duro_Vehicle");
+    assert_eq!(build("Duro"), Err(refusal));
+    let row = configs.iter().find(|r| r[..2] == [1., 1.]).unwrap();
+    let (bodies, mass) = build("U401").unwrap();
+    assert_eq!(bodies, row[2]);
+    assert!((mass / row[3] - 1.).abs() <= 1e-15, "{mass}");
 }

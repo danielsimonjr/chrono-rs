@@ -1,15 +1,15 @@
 use super::{
-    damper::{RateLaw, Shock},
+    damper::{RateLaw, Shock, SuspensionForce},
     idler::Tensioner,
-    BandShoe, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology, SinglePinLayout,
-    TrackAssemblyParts, TrackShoe,
+    BandShoe, BandWeb, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology,
+    ShoeContact, SinglePinLayout, TrackAssemblyParts, TrackShoe,
 };
 use crate::{
     coupled::Coupling,
     joints::{Joint, Rotation},
     loads::Bushing,
     math::{Frame, Quat, Vec3},
-    physics::{Body, System},
+    physics::{Body, Material, System},
     shaft::MotorFunction,
     tsda::{ForceLaw, Response},
 };
@@ -99,8 +99,26 @@ pub struct TrackAssembly {
     pub tensioner: TensionerLink,
     /// The shock of each suspension, if it has one.
     pub shocks: Vec<Option<ShockLink>>,
+    /// The torsion index ([System::torsion]) of the spring of each suspension arm.
+    pub arm_springs: Vec<usize>,
     /// The joint index of the gear revolute.
     pub sprocket_joint: usize,
+    /// Whether the spring of each arm also holds the damper element of `ChTranslationalDamperSuspension`.
+    pub arm_dampers: Vec<bool>,
+    /// The element between the chassis and each arm: a joint, or the bushing of
+    /// [DamperSuspension::arm_bushing](super::DamperSuspension::arm_bushing) with the chassis as body A.
+    pub arm_joints: Vec<PinLink>,
+    /// The joint index of each road wheel on its arm.
+    pub road_wheel_joints: Vec<usize>,
+    /// The torsion indices of the bending springs of the track (`ChLinkRSDA` at the pins), in the order of the shoes,
+    /// and their stiffness in N·m/rad and damping in N·m·s/rad. None without a bending law.
+    pub bending: Vec<usize>,
+    pub bending_law: Option<[f64; 2]>,
+    /// The joint index of the idler carrier (prismatic or revolute), of the idler wheel and
+    /// of each roller.
+    pub idler_joint: usize,
+    pub idler_wheel_joint: usize,
+    pub roller_joints: Vec<usize>,
     /// The coupling of the axle shaft (the shaft index given to the installer) to
     /// the gear.
     pub coupling: Coupling,
@@ -117,7 +135,7 @@ pub struct TrackAssembly {
     pub suspension_locations: Vec<Vec3>,
 }
 
-/// The element at a pin of the chain (`ChJoint`).
+/// The element of a `ChJoint`: at a pin of the chain or between the chassis and an arm.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PinLink {
     /// A joint index of the system.
@@ -191,7 +209,82 @@ fn joint(world: &mut System, joint: Option<Joint>) -> Option<usize> {
     Some(world.joints.len() - 1)
 }
 
+/// The material of each kind of body of an assembly, in any representation.
+pub(super) struct PartMaterials<T> {
+    pub sprocket: T,
+    pub road_wheels: Vec<T>,
+    pub idler_wheel: T,
+    pub rollers: Vec<T>,
+    pub shoe: T,
+    /// The connectors of a double-pin shoe or the webs of a band shoe.
+    pub link: Option<T>,
+}
+
+/// Round a material to the `float` values of Chrono.
+pub(super) fn float(m: Material) -> Material {
+    let f = |v: Option<f64>| v.map(|v| f64::from(v as f32));
+    Material {
+        friction: f(m.friction),
+        restitution: f(m.restitution),
+        stiffness: m.stiffness,
+        damping: m.damping,
+    }
+}
+
 impl TrackAssembly {
+    /// The contact materials of the parts on the bodies, in the single precision of Chrono: the
+    /// gear, the road wheels, the idler wheel, the rollers, and the shoes with their connectors.
+    /// A shoe has the material of its first contact shape (a band shoe that of its body); the
+    /// connectors of a double-pin shoe have the one that meets the sprocket. `None`, with the
+    /// materials before it set, for a shoe without contact shapes.
+    pub(crate) fn set_materials(
+        &self,
+        world: &mut System,
+        parts: &TrackAssemblyParts,
+    ) -> Option<()> {
+        let first = |c: &ShoeContact| c.materials.get(c.shapes.first()?.material).copied();
+        let (shoe, link) = match &parts.shoe {
+            TrackShoe::SinglePin(shoe) => (first(&shoe.contact)?, None),
+            TrackShoe::DoublePin(shoe) => (first(&shoe.contact)?, Some(shoe.connector_material)),
+            TrackShoe::Band(shoe) => (shoe.body_material, Some(shoe.body_material)),
+        };
+        let materials = PartMaterials {
+            sprocket: parts.sprocket.material,
+            road_wheels: parts.suspensions.iter().map(|s| s.wheel.material).collect(),
+            idler_wheel: parts.idler_wheel.material,
+            rollers: parts.rollers.iter().map(|p| p.material).collect(),
+            shoe,
+            link,
+        };
+        self.each_material(&materials, |id, m| {
+            world.body_mut(id)?.material = float(m);
+            Some(())
+        })
+    }
+
+    /// Call `set` with each body that has contacts and its material.
+    pub(super) fn each_material<T: Copy>(
+        &self,
+        parts: &PartMaterials<T>,
+        mut set: impl FnMut(usize, T) -> Option<()>,
+    ) -> Option<()> {
+        set(self.sprocket, parts.sprocket)?;
+        for (&w, &m) in self.road_wheels.iter().zip(&parts.road_wheels) {
+            set(w, m)?;
+        }
+        set(self.idler_wheel, parts.idler_wheel)?;
+        for (&r, &m) in self.rollers.iter().zip(&parts.rollers) {
+            set(r, m)?;
+        }
+        for &s in &self.shoes {
+            set(s, parts.shoe)?;
+        }
+        for &c in self.connectors.iter().flatten() {
+            set(c, parts.link?)?;
+        }
+        Some(())
+    }
+
     /// Build the assembly of `parts` on the body `chassis` of `world`, at `location`
     /// in the chassis reference frame, with its shoes when `create_shoes` is set.
     /// `shaft` names the axle shaft of [Self::coupling]. On `None` the world may hold
@@ -237,6 +330,10 @@ impl TrackAssembly {
         let mut arms = Vec::new();
         let mut road_wheels = Vec::new();
         let mut shocks = Vec::new();
+        let mut arm_joints = Vec::new();
+        let mut arm_springs = Vec::new();
+        let mut arm_dampers = Vec::new();
+        let mut road_wheel_joints = Vec::new();
         for (r, p) in d.suspensions.iter().zip(&parts.suspensions) {
             let susp = &p.suspension;
             // The torsion spring of RotationalDamperSuspension (LinearSpringTorque) has no
@@ -248,15 +345,23 @@ impl TrackAssembly {
             let pose = susp.arm_pose(chassis_frame, location + r.location)?;
             let arm = body(world, susp.arm_mass, pose.arm, susp.arm_inertia)?;
             let bodies = world.bodies();
-            let pin = if r.lock_arm {
-                lock(chassis, arm, pose.joint, bodies)
-            } else {
-                Joint::lock_revolute(chassis, arm, pose.joint, bodies)
-            };
-            joint(world, pin)?;
+            arm_joints.push(match susp.arm_bushing {
+                _ if r.lock_arm => {
+                    let weld = lock(chassis, arm, pose.joint, bodies);
+                    PinLink::Joint(joint(world, weld)?)
+                }
+                Some(data) => revolute_bushing(world, chassis, arm, pose.joint, &data)?,
+                None => {
+                    let hinge = Joint::lock_revolute(chassis, arm, pose.joint, bodies);
+                    PinLink::Joint(joint(world, hinge)?)
+                }
+            });
             let frames = in_bodies(world, [chassis, arm], pose.joint.rotation)?;
             let spring = [linear(&susp.spring)?, spring_damping, susp.preload];
-            rsda(world, [chassis, arm], frames, spring)?;
+            arm_springs.push(rsda(world, [chassis, arm], frames, spring)?);
+            arm_dampers.push(
+                susp.spring_damper.is_some() && matches!(susp.shock, Shock::Translational { .. }),
+            );
             if susp.rest_angle != 0. {
                 return None;
             }
@@ -289,7 +394,9 @@ impl TrackAssembly {
                     )?))
                 }
             };
-            let wheel = wheel(world, &p.wheel, chassis_frame, location + r.location, arm)?;
+            let (wheel, revolute) =
+                wheel(world, &p.wheel, chassis_frame, location + r.location, arm)?;
+            road_wheel_joints.push(revolute);
             arms.push(arm);
             road_wheels.push(wheel);
             shocks.push(shock);
@@ -305,6 +412,7 @@ impl TrackAssembly {
             idler.carrier_inertia,
         )?;
         let bodies = world.bodies();
+        let idler_joint = world.joints.len();
         let tensioner = match &idler.tensioner {
             Tensioner::Spring {
                 free_length,
@@ -368,7 +476,7 @@ impl TrackAssembly {
                 link
             }
         };
-        let idler_wheel = wheel(
+        let (idler_wheel, idler_wheel_joint) = wheel(
             world,
             &parts.idler_wheel,
             chassis_frame,
@@ -377,14 +485,11 @@ impl TrackAssembly {
         )?;
         // Rollers: ChTrackAssembly::Initialize, always on the chassis body.
         let mut rollers = Vec::new();
+        let mut roller_joints = Vec::new();
         for (r, p) in d.rollers.iter().zip(&parts.rollers) {
-            rollers.push(wheel(
-                world,
-                p,
-                chassis_frame,
-                location + r.location,
-                chassis,
-            )?);
+            let (id, revolute) = wheel(world, p, chassis_frame, location + r.location, chassis)?;
+            rollers.push(id);
+            roller_joints.push(revolute);
         }
         let chain = if create_shoes {
             Chain::install(world, parts, chassis_frame, location)?
@@ -403,7 +508,16 @@ impl TrackAssembly {
             pins: chain.pins,
             tensioner,
             shocks,
+            arm_springs,
+            arm_dampers,
             sprocket_joint,
+            arm_joints,
+            road_wheel_joints,
+            bending: chain.bending,
+            bending_law: parts.description.shoes.rsda.filter(|_| create_shoes),
+            idler_joint,
+            idler_wheel_joint,
+            roller_joints,
             coupling,
             axle_inertia: s.axle_inertia,
             ccw: !chain.clockwise,
@@ -417,6 +531,59 @@ impl TrackAssembly {
                 .collect(),
         })
     }
+
+    /// `ChTrackAssemblySegmented::EnableTrackBendingStiffness`: switch the bending springs of all shoes on or off.
+    /// They are on after the installation, and a track without them stays as it is. With `compiled_quirks` the call
+    /// does the opposite, because `EnableTrackBendingStiffness(val)` of the shoes calls `SetDisabled(val)`
+    /// (ChTrackShoeSinglePin.cpp:88, ChTrackShoeDoublePin.cpp:324). False, with `world` unchanged, when a spring is
+    /// not in it.
+    pub fn enable_track_bending_stiffness(
+        &self,
+        world: &mut System,
+        enable: bool,
+        compiled_quirks: bool,
+    ) -> bool {
+        let Some([stiffness, damping]) = self.bending_law else {
+            return true;
+        };
+        let on = f64::from(enable != compiled_quirks);
+        self.bending.iter().all(|&id| world.torsion(id).is_some())
+            && self
+                .bending
+                .iter()
+                .all(|&id| world.set_torsion_law(id, on * stiffness, on * damping, 0.))
+    }
+
+    /// `ReportSuspensionForce` of suspension `i` at the current state. With `compiled_quirks` the spring angle and rate
+    /// of a `ChTranslationalDamperSuspension` with a spring damper are doubled, because it adds those of the damper to
+    /// those of the spring (ChTranslationalDamperSuspension.cpp:175). None for an unknown suspension or `world`.
+    pub fn suspension_force(
+        &self,
+        world: &System,
+        i: usize,
+        compiled_quirks: bool,
+    ) -> Option<SuspensionForce> {
+        let torsion = |id: usize| world.torsion(id)?.state(world.bodies());
+        let [spring_torque, angle, rate] = torsion(*self.arm_springs.get(i)?)?;
+        let twice = compiled_quirks && *self.arm_dampers.get(i)?;
+        let elements = if twice { 2. } else { 1. };
+        let [shock, shock_displacement, shock_velocity] = match *self.shocks.get(i)? {
+            None => [0.; 3],
+            Some(ShockLink::Spring(id)) => {
+                let s = world.spring_state(id)?;
+                [s.force, s.length, s.velocity]
+            }
+            Some(ShockLink::Torsion(id)) => torsion(id)?,
+        };
+        Some(SuspensionForce {
+            spring_torque,
+            spring_displacement: elements * angle,
+            spring_velocity: elements * rate,
+            shock,
+            shock_displacement,
+            shock_velocity,
+        })
+    }
 }
 
 /// The bodies and pins of the shoes.
@@ -426,6 +593,7 @@ struct Chain {
     shoes: Vec<usize>,
     connectors: Vec<Vec<usize>>,
     pins: Vec<Vec<PinLink>>,
+    bending: Vec<usize>,
 }
 
 impl Chain {
@@ -474,6 +642,9 @@ impl Chain {
                 Some(chain)
             }
             TrackShoe::Band(shoe) => {
+                let BandWeb::Bushing { bushing, .. } = &shoe.web else {
+                    return None;
+                };
                 let layout = parts.band_spec(location)?.assemble()?;
                 let (mass, inertia, _) = shoe.web_segment();
                 let mut chain = Self::default();
@@ -484,7 +655,7 @@ impl Chain {
                     let web = web.iter().map(|&f| body(world, mass, chassis * f, inertia));
                     chain.connectors.push(web.collect::<Option<_>>()?);
                 }
-                chain.connect_band(world, shoe)?;
+                chain.connect_band(world, shoe, bushing)?;
                 Some(chain)
             }
         }
@@ -492,7 +663,12 @@ impl Chain {
 
     // ChTrackShoeBandBushing::Connect: a bushing from the tread to the first web segment,
     // between the segments, and from the last one to the next tread.
-    fn connect_band(&mut self, world: &mut System, shoe: &BandShoe) -> Option<()> {
+    fn connect_band(
+        &mut self,
+        world: &mut System,
+        shoe: &BandShoe,
+        bushing: &BushingData,
+    ) -> Option<()> {
         let (_, _, length) = shoe.web_segment();
         for i in 0..self.shoes.len() {
             let mut b = self.shoes[i];
@@ -500,7 +676,7 @@ impl Chain {
             let next = self.shoes[(i + 1) % self.shoes.len()];
             for (n, &a) in self.connectors[i].iter().chain([&next]).enumerate() {
                 let hinge = DoublePinJoint::Revolute;
-                let link = pin(world, hinge, a, b, ahead, Some(&shoe.bushing))?;
+                let link = pin(world, hinge, a, b, ahead, Some(bushing))?;
                 if n == 0 {
                     self.pins.push(vec![link]);
                 }
@@ -537,7 +713,7 @@ impl Chain {
                 _ => DoublePinJoint::Revolute,
             };
             let link = pin(world, kind, next, this, local, shoes.bushing.as_ref())?;
-            bend(world, this, next, shoes.rsda)?;
+            self.bending.extend(bend(world, this, next, shoes.rsda)?);
             self.pins.push(vec![link]);
         }
         Some(())
@@ -569,13 +745,13 @@ impl Chain {
                 pins.push(pin(world, own, c, this, at, bushing)?);
             }
             for &c in connectors {
-                bend(world, this, c, shoes.rsda)?;
+                self.bending.extend(bend(world, this, c, shoes.rsda)?);
             }
             for &c in connectors {
                 pin(world, onward, next, c, ahead, bushing)?;
             }
             for &c in connectors {
-                bend(world, c, next, shoes.rsda)?;
+                self.bending.extend(bend(world, c, next, shoes.rsda)?);
             }
             self.pins.push(pins);
         }
@@ -599,10 +775,7 @@ fn pin(
         base.rotation * Quat::from_axis_angle(Vec3::X, FRAC_PI_2),
     );
     if let Some(data) = bushing {
-        // ChJoint::CreateBushing of a revolute.
-        let [k, c] = data.revolute();
-        let mount = Bushing::new(a, b, hinge, k, c, world.bodies())?;
-        return world.add_bushing(mount).map(PinLink::Bushing);
+        return revolute_bushing(world, a, b, hinge, data);
     }
     let bodies = world.bodies();
     let link = match kind {
@@ -624,6 +797,19 @@ fn pin(
         DoublePinJoint::Revolute => Joint::lock_revolute(a, b, hinge, bodies),
     };
     joint(world, link).map(PinLink::Joint)
+}
+
+// ChJoint::CreateBushing of a revolute about the Z axis of the world frame `hinge`.
+fn revolute_bushing(
+    world: &mut System,
+    a: usize,
+    b: usize,
+    hinge: Frame,
+    data: &BushingData,
+) -> Option<PinLink> {
+    let [k, c] = data.revolute();
+    let mount = Bushing::new(a, b, hinge, k, c, world.bodies())?;
+    world.add_bushing(mount).map(PinLink::Bushing)
 }
 
 // A ChLinkRSDA from `a` to `b` about the Z axis of its frame on `a`, with the frame rotations
@@ -654,13 +840,13 @@ fn in_bodies(world: &System, [a, b]: [usize; 2], frame: Quat) -> Option<[Quat; 2
 }
 
 // The ChLinkRSDA of track bending from `a` to `b` about their Y axes: the torque is zero when the
-// axes of the two bodies are parallel.
-fn bend(world: &mut System, a: usize, b: usize, law: Option<[f64; 2]>) -> Option<()> {
+// axes of the two bodies are parallel. Returns its torsion index, if there is a law.
+fn bend(world: &mut System, a: usize, b: usize, law: Option<[f64; 2]>) -> Option<Option<usize>> {
     let Some([stiffness, damping]) = law else {
-        return Some(());
+        return Some(None);
     };
     let frame = Quat::from_axis_angle(Vec3::X, -FRAC_PI_2);
-    rsda(world, [a, b], [frame; 2], [stiffness, damping, 0.]).map(|_| ())
+    rsda(world, [a, b], [frame; 2], [stiffness, damping, 0.]).map(Some)
 }
 
 impl TensionerLink {
@@ -698,6 +884,25 @@ impl TensionerLink {
             offset,
             world.bodies(),
         )
+    }
+
+    /// The distance of the two points of a distance tensioner at the current poses minus the
+    /// distance that its actuator imposes at the current time, in m. `None` for a spring.
+    pub(super) fn extension_error(&self, world: &System) -> Option<f64> {
+        let Self::Actuator {
+            initial,
+            distance,
+            time,
+            offset,
+            holding,
+            ..
+        } = *self
+        else {
+            return None;
+        };
+        let part = if holding { 1. } else { world.time() / time };
+        let target = initial + (distance - initial) * part + offset;
+        Some(self.state(world)?[0] - target)
     }
 
     /// Switch a distance tensioner to the final distance once the time of `world` reaches
@@ -809,20 +1014,20 @@ fn local(world: &System, a: usize, b: usize, pa: Vec3, pb: Vec3) -> Option<(Vec3
 }
 
 // ChTrackWheel::Initialize: the wheel at `location` with the chassis orientation, on a
-// revolute about its Y axis to the carrier.
+// revolute about its Y axis to the carrier. Returns the body and the joint index.
 fn wheel(
     world: &mut System,
     parts: &super::TrackWheel,
     chassis: Frame,
     location: Vec3,
     carrier: usize,
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     if !parts.double {
         return None;
     }
     let pose = parts.pose(chassis, location)?;
     let id = body(world, parts.mass, pose.wheel, parts.inertia)?;
     let bodies = world.bodies();
-    joint(world, Joint::lock_revolute(carrier, id, pose.joint, bodies))?;
-    Some(id)
+    let revolute = Joint::lock_revolute(carrier, id, pose.joint, bodies);
+    Some((id, joint(world, revolute)?))
 }

@@ -40,6 +40,7 @@ pub use rig::{
 pub use rigid::RigidTire;
 pub use tmeasy::{TMeasyKinematics, TMeasyModel, TMeasyTire, TMeasyVertical};
 pub use tmsimple::{TMsimpleAxis, TMsimpleTire};
+pub(crate) use visual::segment_cylinder;
 pub use visual::{
     SpindlePart, SpindleShape, SpindleVisual, TireVisual, WheelVisual, MAX_MESH_NAME,
 };

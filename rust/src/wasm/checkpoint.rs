@@ -44,6 +44,7 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
             let count = world.bodies().len();
             WORLD.with(|slot| slot.replace(world));
             super::wheeled_sync::forget();
+            super::tracked_sync::forget();
             count as i32
         }
         1 => {
@@ -68,6 +69,7 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
             let count = train.shafts.len();
             TRAIN.with(|slot| slot.replace(train));
             super::wheeled_sync::forget();
+            super::tracked_sync::forget();
             count as i32
         }
         4 => super::wheeled_sync::load_coupled(bytes),

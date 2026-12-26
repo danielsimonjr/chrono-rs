@@ -1,6 +1,6 @@
 //! JSON readers of ChTrackAssemblySinglePin (TrackAssemblySinglePin),
-//! ChTrackAssemblyDoublePin (TrackAssemblyDoublePin) and ChTrackAssemblyBandBushing
-//! (TrackAssemblyBandBushing).
+//! ChTrackAssemblyDoublePin (TrackAssemblyDoublePin), ChTrackAssemblyBandBushing
+//! (TrackAssemblyBandBushing) and ChTrackAssemblyBandANCF (TrackAssemblyBandANCF).
 //!
 //! An assembly description names the part files of a track and gives the
 //! location of the sprocket, the idler, each suspension and each roller in the
@@ -10,6 +10,7 @@
 //! [TrackAssemblyParts] turns the parts into the specifications of the chain
 //! assembly. The `Output` flags only select what Chrono writes to its output
 //! files; the reader checks their type and drops them.
+use super::ancf::AncfLayers;
 use super::band::{BandShoe, BandSpec, BandWheel};
 use super::{
     shoe::{index, positive, ShapeKind},
@@ -91,16 +92,18 @@ pub enum ChainKind {
     SinglePin,
     DoublePin,
     BandBushing,
+    BandAncf,
 }
 
 impl ChainKind {
-    /// `GetTemplateName` of ChTrackAssemblySinglePin, ChTrackAssemblyDoublePin and
-    /// ChTrackAssemblyBandBushing.
+    /// `GetTemplateName` of ChTrackAssemblySinglePin, ChTrackAssemblyDoublePin,
+    /// ChTrackAssemblyBandBushing and ChTrackAssemblyBandANCF.
     pub fn template_name(self) -> &'static str {
         match self {
             Self::SinglePin => "TrackAssemblySinglePin",
             Self::DoublePin => "TrackAssemblyDoublePin",
             Self::BandBushing => "TrackAssemblyBandBushing",
+            Self::BandAncf => "TrackAssemblyBandANCF",
         }
     }
 }
@@ -145,6 +148,8 @@ pub struct TrackAssemblyDescription {
     pub suspensions: Vec<SuspensionRef>,
     pub rollers: Vec<PartRef>,
     pub shoes: ShoeRef,
+    /// The layers and the contact material of the web mesh (`TrackAssemblyBandANCF`).
+    pub web: Option<AncfLayers>,
 }
 
 fn flag(object: &Object, key: &str) -> Option<()> {
@@ -168,13 +173,15 @@ fn nonempty(file: &str) -> Option<String> {
 }
 
 impl TrackAssemblyDescription {
-    /// Read a Chrono TrackAssemblySinglePin or TrackAssemblyDoublePin file.
+    /// Read a Chrono TrackAssemblySinglePin, TrackAssemblyDoublePin, TrackAssemblyBandBushing
+    /// or TrackAssemblyBandANCF file.
     pub fn from_json(text: &str) -> Option<Self> {
         let fields = Object::parse_vehicle(text)?;
         let chain = match fields.part()? {
             ("TrackAssembly", "TrackAssemblySinglePin") => ChainKind::SinglePin,
             ("TrackAssembly", "TrackAssemblyDoublePin") => ChainKind::DoublePin,
             ("TrackAssembly", "TrackAssemblyBandBushing") => ChainKind::BandBushing,
+            ("TrackAssembly", "TrackAssemblyBandANCF") => ChainKind::BandAncf,
             _ => return None,
         };
         let brake = fields.object("Brake")?;
@@ -211,7 +218,7 @@ impl TrackAssemblyDescription {
         let shoes = fields.object("Track Shoes")?;
         flag(shoes, "Output")?;
         // A band assembly ignores both blocks, as Chrono does.
-        let pins = chain != ChainKind::BandBushing;
+        let pins = matches!(chain, ChainKind::SinglePin | ChainKind::DoublePin);
         let rsda = if pins && shoes.contains("RSDA Data") {
             let data = shoes.object("RSDA Data")?;
             let pair = [
@@ -243,6 +250,10 @@ impl TrackAssemblyDescription {
                 rsda,
                 bushing,
             },
+            web: match chain {
+                ChainKind::BandAncf => Some(AncfLayers::from_object(&fields)?),
+                _ => None,
+            },
         };
         (!result.suspensions.is_empty()).then_some(result)
     }
@@ -254,7 +265,13 @@ impl TrackAssemblyDescription {
         let sprocket = TrackSprocket::from_json(&read(&self.sprocket.file)?)?;
         let shoe_text = read(&self.shoes.file)?;
         let shoe = match self.chain {
-            ChainKind::BandBushing => TrackShoe::Band(Box::new(BandShoe::from_json(&shoe_text)?)),
+            ChainKind::BandBushing | ChainKind::BandAncf => {
+                let shoe = BandShoe::from_json(&shoe_text)?;
+                if shoe.ancf().is_some() != (self.chain == ChainKind::BandAncf) {
+                    return None;
+                }
+                TrackShoe::Band(Box::new(shoe))
+            }
             _ => TrackShoe::from_json(&shoe_text)?,
         };
         let matches = matches!(
@@ -268,7 +285,7 @@ impl TrackAssemblyDescription {
                 SprocketProfile::DoublePin { .. },
                 TrackShoe::DoublePin(_)
             ) | (
-                ChainKind::BandBushing,
+                ChainKind::BandBushing | ChainKind::BandAncf,
                 SprocketProfile::Band { .. },
                 TrackShoe::Band(_)
             )
@@ -380,8 +397,7 @@ pub struct TrackAssemblyParts {
 
 impl TrackAssemblyParts {
     /// The assembly as numbers: the kind (0 single pin, 1 double pin, 2 band
-    /// bushing), shoe
-    /// count, suspension count, roller count, sprocket location (3), idler
+    /// bushing, 3 band ANCF), shoe count, suspension count, roller count, sprocket location (3), idler
     /// location (3), the RSDA flag with its stiffness and damping, the bushing
     /// flag with K_lin, D_lin, K_rot, D_rot and the four values of the `DOF`
     /// block, the suspension locations, the roller locations, the sprocket teeth,
@@ -395,6 +411,7 @@ impl TrackAssemblyParts {
                 ChainKind::SinglePin => 0.,
                 ChainKind::DoublePin => 1.,
                 ChainKind::BandBushing => 2.,
+                ChainKind::BandAncf => 3.,
             },
             d.shoes.count as f64,
             d.suspensions.len() as f64,
@@ -507,7 +524,7 @@ impl TrackAssemblyParts {
             road_wheels,
             tread_length: shoe.tooth_base_length,
             web_length: shoe.web_length,
-            web_segments: shoe.web_segments,
+            web_segments: shoe.web_segments(),
             count: self.description.shoes.count,
         };
         spec.valid().then_some(spec)
@@ -830,9 +847,10 @@ impl TrackedVehicleParts {
                 }
                 TrackShoe::Band(shoe) => {
                     let (mass, ..) = shoe.web_segment();
-                    if shoe.web_segments > 1000 {
+                    if shoe.web_segments() > 1000 {
                         return None;
                     }
+                    let rigid = shoe.ancf().is_none();
                     for (i, frames) in track
                         .band_spec(offset)?
                         .assemble()?
@@ -843,7 +861,7 @@ impl TrackedVehicleParts {
                         let (&tread, web) = frames.split_first()?;
                         let kind = BodyKind::Shoe;
                         put(side, kind, i, shoe.tread_mass, world(tread), Vec3::ZERO);
-                        for (k, &f) in web.iter().enumerate() {
+                        for (k, &f) in web.iter().enumerate().filter(|_| rigid) {
                             let kind = BodyKind::WebSegment;
                             put(side, kind, 1000 * i + k, mass, world(f), Vec3::ZERO);
                         }

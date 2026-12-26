@@ -2,6 +2,8 @@
 mod body_easy;
 mod markers_forces;
 mod moving;
+mod system_items;
+mod system_meshes;
 mod system_shafts;
 
 use super::{
@@ -98,6 +100,16 @@ pub extern "C" fn body_name(id: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn system_set_name() -> bool {
     input_name(|name| WORLD.with_borrow_mut(|world| world.set_name(name).then_some(()))).is_some()
+}
+
+/// Replace the system by its copy without items (`ChSystem::Clone`), for an instance that holds a copy of the memory of
+/// another one. False, with the system kept, if the name of the copy is too long.
+#[no_mangle]
+pub extern "C" fn system_keep_copy() -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let copy = world.empty_copy();
+        copy.map(|copy| *world = copy).is_some()
+    })
 }
 
 /// `ChSystem::GetName`: the name goes to the text buffer and the call returns its length in bytes.
@@ -1354,6 +1366,22 @@ pub extern "C" fn body_material(
     })
 }
 
+// The coefficients that body_material sets, NaN for one that follows the global
+// setting; 0 for a body that does not exist.
+#[no_mangle]
+pub extern "C" fn body_material_state(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.material;
+        let values = [m.friction, m.restitution, m.stiffness, m.damping];
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(values.map(|v| v.unwrap_or(f64::NAN)));
+            out.len()
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn collision_filter(id: usize, family: u32, mask: u32) -> bool {
     if family >= 16 || mask > u16::MAX as u32 {
@@ -1800,43 +1828,45 @@ pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
                 return false;
             }
             world
-                .step_selected(
-                    dt,
-                    |_| {},
-                    None,
-                    |hits, _| {
-                        if hits.len() != count
-                            || !hits
-                                .iter()
-                                .zip(points.as_chunks::<13>().0)
-                                .all(|(hit, point)| hit_record(hit) == *point)
-                        {
-                            return Err(crate::physics::Error::InvalidStep);
-                        }
-                        if editing {
-                            for ((hit, keep), row) in
-                                hits.iter_mut().zip(mask).zip(edits.as_chunks::<11>().0)
+                .with_step_hooks(|world| {
+                    world.step_selected(
+                        dt,
+                        |_| {},
+                        None,
+                        |hits, _| {
+                            if hits.len() != count
+                                || !hits
+                                    .iter()
+                                    .zip(points.as_chunks::<13>().0)
+                                    .all(|(hit, point)| hit_record(hit) == *point)
                             {
-                                if *keep == 0. {
-                                    continue;
-                                }
-                                let vec = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
-                                if !hit.set_edited_contact(crate::geometry::Contact {
-                                    depth: row[0],
-                                    effective_radius: row[1],
-                                    normal: vec(2),
-                                    point_a: vec(5),
-                                    point_b: vec(8),
-                                }) {
-                                    return Err(crate::physics::Error::InvalidBody);
+                                return Err(crate::physics::Error::InvalidStep);
+                            }
+                            if editing {
+                                for ((hit, keep), row) in
+                                    hits.iter_mut().zip(mask).zip(edits.as_chunks::<11>().0)
+                                {
+                                    if *keep == 0. {
+                                        continue;
+                                    }
+                                    let vec = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+                                    if !hit.set_edited_contact(crate::geometry::Contact {
+                                        depth: row[0],
+                                        effective_radius: row[1],
+                                        normal: vec(2),
+                                        point_a: vec(5),
+                                        point_b: vec(8),
+                                    }) {
+                                        return Err(crate::physics::Error::InvalidBody);
+                                    }
                                 }
                             }
-                        }
-                        let mut decisions = mask.iter();
-                        hits.retain(|_| decisions.next() == Some(&1.));
-                        Ok(())
-                    },
-                )
+                            let mut decisions = mask.iter();
+                            hits.retain(|_| decisions.next() == Some(&1.));
+                            Ok(())
+                        },
+                    )
+                })
                 .is_ok()
         })
     })

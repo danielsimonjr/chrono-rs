@@ -52,7 +52,6 @@ fn to_local(q: Quat, j: Tensor) -> Tensor {
 }
 
 /// `R J Rᵀ`: a tensor in the axes of the rotation `q` expressed in world axes.
-#[cfg(test)]
 fn to_world(q: Quat, j: Tensor) -> Tensor {
     to_local(q.conjugate(), j)
 }
@@ -65,7 +64,7 @@ impl PartInertia {
     /// A part of one body (`ChSprocket`, `ChTrackWheel`, `ChTrackShoeSinglePin`): the
     /// mass and inertia of the body, the COM frame at the part frame, which is the
     /// body frame.
-    fn body(world: &System, id: usize) -> Option<Self> {
+    pub(crate) fn body(world: &System, id: usize) -> Option<Self> {
         let b = world.body(id)?;
         Some(Self {
             mass: b.mass(),
@@ -95,6 +94,93 @@ impl PartInertia {
             transform,
             com: Frame::new(transform.inverse_transform_point(c.com), Quat::IDENTITY),
             inertia: to_local(transform.rotation, c.inertia),
+        })
+    }
+
+    /// `ChTrackShoeBandANCF::UpdateInertiaProperties`: a part of the given `mass` at the frame
+    /// `transform` of its tread body, with the centre and the inertia of the tread and the `web`.
+    pub(super) fn shoe(
+        mass: f64,
+        transform: Frame,
+        tread_mass: f64,
+        tread_inertia: Vec3,
+        web: Component,
+    ) -> Option<Self> {
+        let tread = Component {
+            frame: transform,
+            mass: tread_mass,
+            inertia: diagonal(tread_inertia),
+            is_void: false,
+        };
+        let c = composite::from_components(&[tread, web])?;
+        Some(Self {
+            mass,
+            transform,
+            com: Frame::new(transform.inverse_transform_point(c.com), Quat::IDENTITY),
+            inertia: to_local(transform.rotation, c.inertia),
+        })
+    }
+
+    /// The composite of `parts` as a part at `transform`; with `compiled_quirks` as the
+    /// compiled `UpdateInertiaProperties` of [TrackAssembly::inertia] and of
+    /// `ChTrackedVehicle` (ChTrackedVehicle.cpp:344 and :350, which repeat the errors of the assembly).
+    pub(crate) fn composite(
+        parts: &[Self],
+        transform: Frame,
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        if compiled_quirks {
+            return Self::compiled_composite(parts, transform);
+        }
+        let components: Vec<Component> = parts
+            .iter()
+            .map(|p| Component {
+                frame: p.com_in_world(),
+                mass: p.mass,
+                inertia: p.inertia,
+                is_void: false,
+            })
+            .collect();
+        let c = composite::from_components(&components)?;
+        Some(Self {
+            mass: c.mass,
+            transform,
+            com: Frame::new(transform.inverse_transform_point(c.com), Quat::IDENTITY),
+            inertia: to_local(transform.rotation, c.inertia),
+        })
+    }
+
+    // The sums of `ChPart::AddInertiaProperties` and the shift by the mass-weighted centre `M c` in place of `c`. The
+    // result need not be positive definite, and neither need the inertia of a part.
+    fn compiled_composite(parts: &[Self], transform: Frame) -> Option<Self> {
+        let mass: f64 = parts.iter().map(|p| p.mass).sum();
+        let mut moment = Vec3::ZERO;
+        let mut inertia = [[0.; 3]; 3];
+        let mut add = |term: Tensor, sign: f64| {
+            for (sum, x) in inertia
+                .as_flattened_mut()
+                .iter_mut()
+                .zip(term.as_flattened())
+            {
+                *sum += sign * x;
+            }
+        };
+        for p in parts {
+            let frame = p.com_in_world();
+            moment += p.mass * frame.position;
+            add(to_world(frame.rotation, p.inertia), 1.);
+            add(composite::shift(p.mass, frame.position), 1.);
+        }
+        add(composite::shift(1., moment), -1.);
+        let finite = inertia.as_flattened().iter().all(|x| x.is_finite());
+        (mass > 0. && finite).then(|| Self {
+            mass,
+            transform,
+            com: Frame::new(
+                transform.inverse_transform_point(moment / mass),
+                transform.rotation,
+            ),
+            inertia: to_local(transform.rotation, inertia),
         })
     }
 
@@ -199,33 +285,7 @@ impl TrackAssembly {
         for i in 0..self.shoes.len() {
             parts.push(self.shoe_inertia(world, i)?);
         }
-        let components: Vec<Component> = parts
-            .iter()
-            .map(|p| Component {
-                frame: p.com_in_world(),
-                mass: p.mass,
-                inertia: p.inertia,
-                is_void: false,
-            })
-            .collect();
-        let c = composite::from_components(&components)?;
-        let mut world_inertia = c.inertia;
-        let mut rotation = Quat::IDENTITY;
-        if compiled_quirks {
-            let excess = composite::shift(c.mass * (c.mass - 1.), c.com);
-            for (row, e) in world_inertia.iter_mut().zip(excess) {
-                for (v, e) in row.iter_mut().zip(e) {
-                    *v -= e;
-                }
-            }
-            rotation = transform.rotation;
-        }
-        Some(PartInertia {
-            mass: c.mass,
-            transform,
-            com: Frame::new(transform.inverse_transform_point(c.com), rotation),
-            inertia: to_local(transform.rotation, world_inertia),
-        })
+        PartInertia::composite(&parts, transform, compiled_quirks)
     }
 }
 

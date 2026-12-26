@@ -2,8 +2,8 @@
 //! (`ChVehicleCosimTrackedVehicleNode`, [TrackedVehicleNode]): the node over
 //! the port's tracked vehicle at its initialized configuration
 //! ([InitialTrackedVehicle]) beside a replay of the terrain rank of a
-//! recorded run ([TrackedReplay]), both ranks in this instance. The port has
-//! no stepped tracked vehicle, so the run covers the initialization and the
+//! recorded run ([TrackedReplay]), both ranks in this instance. The node does
+//! not step the vehicle, so the run covers the initialization and the
 //! exchange of step 0. [cosim_tracked_open] makes either rank the node of
 //! this instance instead, for a Web Worker that drives it through the
 //! exports of [super::vehicle_cosim] (`cosim_poll`, `cosim_deliver`, ...).

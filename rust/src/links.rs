@@ -41,6 +41,19 @@ impl Link {
         (self.stiffness, self.damping, self.preload) = (0., 0., 0.);
     }
 
+    /// Change the stiffness (N m/rad), damping (N m s/rad) and preload (N m) and keep the rest angle and the turns.
+    /// False, with the link unchanged, for a value that is not finite or a negative coefficient.
+    pub(crate) fn set_law(&mut self, stiffness: f64, damping: f64, preload: f64) -> bool {
+        let ok = [stiffness, damping]
+            .iter()
+            .all(|c| c.is_finite() && *c >= 0.)
+            && preload.is_finite();
+        if ok {
+            (self.stiffness, self.damping, self.preload) = (stiffness, damping, preload);
+        }
+        ok
+    }
+
     /// The bodies A and B of the torsion link (ChLink::GetBody1 and GetBody2), as given to the constructor.
     pub fn bodies(&self) -> [usize; 2] {
         [self.a, self.b]

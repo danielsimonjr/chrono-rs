@@ -23,6 +23,7 @@
 mod model;
 mod output;
 pub use model::{RigActuator, SuspensionRigModel};
+pub(crate) use output::PlotClock;
 pub use output::{RigCylinder, RigPlot, RigPlotSample, RigVisualization};
 
 use crate::cubic_spline::CubicSpline;

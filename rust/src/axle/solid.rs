@@ -1,10 +1,11 @@
 //! ChSolidAxle with four longitudinal links, a transverse trackbar and
 //! a steering bell crank pivoted on the axle tube.
-use super::{connect, lock_hinge, mirror, Hub, LeafElement, Mount};
+use super::{connect, lock_hinge, mirror, on_body, reference_base, Hub, LeafElement, Mount};
 use crate::{
+    chassis::Chassis,
     coupled::Couplings,
     joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
 };
@@ -88,11 +89,49 @@ impl SolidSpec {
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<SolidAxle> {
+        self.install_standard(
+            (world, train, couplings),
+            (chassis, Frame::IDENTITY),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    /// [Self::install] with `location` in chassis reference coordinates, also when
+    /// the chassis principal axes are rotated relative to that frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_mounted(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: Chassis,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<SolidAxle> {
+        self.install_standard(
+            (world, train, couplings),
+            (chassis.body, chassis.reference),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    fn install_standard(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        (chassis, reference): (usize, Frame),
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<SolidAxle> {
         if !self.valid() || !location.is_finite() || !spin.into_iter().all(f64::is_finite) {
             return None;
         }
-        let base = world.body(chassis)?;
-        base.validate().ok()?;
+        let base = &reference_base(world.body(chassis)?, reference)?;
         let support = steering.unwrap_or(chassis);
         world.body(support)?.validate().ok()?;
         let mount = Mount {
@@ -203,7 +242,7 @@ impl SolidSpec {
                     .add_tsda(
                         chassis,
                         tube,
-                        location + m(e.chassis),
+                        on_body(reference, location + m(e.chassis)),
                         m(e.axle) - t.com,
                         e.law.clone(),
                     )

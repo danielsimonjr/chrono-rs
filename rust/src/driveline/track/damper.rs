@@ -7,6 +7,7 @@
 //! rotation about the suspension Y axis is the carrier angle. The torsional
 //! spring gives `preload - k (angle - rest)`, and a curve replaces `k x` by an
 //! interpolated table. A shock gives `-c v`, or minus a table of the rate.
+use super::BushingData;
 use crate::{
     functions::Interpolator,
     math::{Frame, Quat, Vec3},
@@ -87,6 +88,9 @@ pub struct DamperSuspension {
     /// (translational suspension only).
     pub spring_damper: Option<f64>,
     pub shock: Shock,
+    /// `getArmBushingData`: the bushing in place of the revolute joint between chassis and arm. The descriptions have
+    /// none.
+    pub arm_bushing: Option<BushingData>,
 }
 
 /// Placement of the arm for a given chassis and suspension location.
@@ -108,6 +112,23 @@ impl ArmPose {
     pub fn shock_length(&self) -> f64 {
         self.shock.map_or(0., |[c, a]| (a - c).norm())
     }
+}
+
+/// `ChTrackSuspension::ForceTorque`, the result of `ReportSuspensionForce` of an installed suspension. The shock
+/// values are zero without a shock.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SuspensionForce {
+    /// Torque of the torsional spring with its damper in N·m (`spring_ft`).
+    pub spring_torque: f64,
+    /// Angle of the torsional spring in rad (`spring_displ`) and its rate in rad/s (`spring_velocity`).
+    pub spring_displacement: f64,
+    pub spring_velocity: f64,
+    /// Force in N of a translational shock, or torque in N·m of a rotational one (`shock_ft`).
+    pub shock: f64,
+    /// Length in m of a translational shock, or angle in rad of a rotational one (`shock_displ`), and its rate
+    /// (`shock_velocity`).
+    pub shock_displacement: f64,
+    pub shock_velocity: f64,
 }
 
 /// The three torques and forces that ReportSuspensionForce sums.
@@ -150,6 +171,7 @@ impl DamperSuspension {
             && self.preload.is_finite()
             && self.spring.valid()
             && self.spring_damper.is_none_or(f64::is_finite)
+            && self.arm_bushing.is_none_or(|b| b.valid())
             && shock_ok
     }
 
@@ -269,6 +291,7 @@ impl DamperSuspension {
             preload: spring.number_or("Preload", 0.)?,
             spring_damper,
             shock,
+            arm_bushing: None,
         };
         suspension.valid().then_some(suspension)
     }

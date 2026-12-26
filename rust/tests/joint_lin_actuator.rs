@@ -141,7 +141,7 @@ fn replays_the_cpp_actuator_and_its_reactions() {
                 })
                 .collect();
             world.step(DT).unwrap();
-            let reaction = world.link_reaction(0).unwrap().clone();
+            let reaction = world.link_reaction(0).unwrap();
             assert_eq!(reaction.multipliers.len(), 1);
             if step == 200 {
                 let restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
@@ -153,7 +153,7 @@ fn replays_the_cpp_actuator_and_its_reactions() {
                     other.body(0).unwrap().moving_frame(),
                     world.body(0).unwrap().moving_frame()
                 );
-                assert_eq!(other.link_reaction(0), Some(&reaction));
+                assert_eq!(other.link_reaction(0).as_ref(), Some(&reaction));
             }
             let mut loads = Vec::new();
             for (i, &(v0, q0)) in incoming.iter().enumerate() {
@@ -272,10 +272,10 @@ fn rejects_invalid_definitions_and_keeps_the_state() {
     assert!(Joint::lin_actuator(0, 1, p, q, bad, 0.8, bodies).is_none());
     let mut world = build(s);
     world.step(DT).unwrap();
-    let last = world.link_reaction(0).cloned();
+    let last = world.link_reaction(0);
     world.body_mut(0).unwrap().position = Vec3::new(f64::NAN, 0., 0.);
     assert!(world.step(DT).is_err());
-    assert_eq!(world.link_reaction(0).cloned(), last);
+    assert_eq!(world.link_reaction(0), last);
     // A checkpoint with a changed tag or a bad law is refused.
     let mut data = build(s).checkpoint().unwrap();
     let len = data.len();

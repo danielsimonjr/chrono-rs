@@ -80,6 +80,69 @@ impl CsrMatrix {
         })
     }
 
+    /// The square matrix of `size` rows with each of `blocks` on its diagonal, from the row `first` on, and the triplets
+    /// `border` outside the blocks. The blocks are in order and do not overlap, and the border columns of a block row are
+    /// after all blocks. One allocation of the final length holds the result; zeros are left out. More than `limit` stored
+    /// entries are refused before that allocation.
+    pub(crate) fn bordered(
+        size: usize,
+        blocks: &[(usize, &Self)],
+        border: Vec<(usize, usize, f64)>,
+        limit: usize,
+    ) -> Result<Self, LinearError> {
+        let border = Self::from_triplets(size, border)?;
+        let total = blocks
+            .iter()
+            .flat_map(|(_, m)| &m.values)
+            .filter(|&&v| v != 0.)
+            .count()
+            .saturating_add(border.values.len());
+        if total > limit {
+            return Err(LinearError::StorageLimit);
+        }
+        let mut result = Self {
+            offsets: Vec::with_capacity(size + 1),
+            columns: Vec::with_capacity(total),
+            values: Vec::with_capacity(total),
+        };
+        result.offsets.push(0);
+        let mut blocks = blocks.iter().peekable();
+        for row in 0..size {
+            while blocks
+                .next_if(|(first, m)| first + m.offsets.len() <= row + 1)
+                .is_some()
+            {}
+            if let Some((first, m)) = blocks.peek().filter(|(first, _)| *first <= row) {
+                for k in m.offsets[row - first]..m.offsets[row - first + 1] {
+                    let (column, value) = (first + m.columns[k], m.values[k]);
+                    if column >= size || !value.is_finite() {
+                        return Err(LinearError::InvalidEntry);
+                    }
+                    if value != 0. {
+                        result.columns.push(column);
+                        result.values.push(value);
+                    }
+                }
+            }
+            for k in border.offsets[row]..border.offsets[row + 1] {
+                if result.columns.len() > result.offsets[row]
+                    && result.columns.last() >= Some(&border.columns[k])
+                {
+                    return Err(LinearError::InvalidInput);
+                }
+                result.columns.push(border.columns[k]);
+                result.values.push(border.values[k]);
+            }
+            result.offsets.push(result.values.len());
+        }
+        Ok(result)
+    }
+
+    /// The diagonal entry of each of the first `n` rows, zero where none is stored.
+    pub(crate) fn diagonal(&self, n: usize) -> Vec<f64> {
+        (0..n).map(|i| self.entry(i, i)).collect()
+    }
+
     /// Assemble a square matrix from zero-based (row, column, value) entries.
     /// Repeated entries are added, as in element-wise stiffness assembly.
     /// Supply both triangles of a symmetric matrix.
@@ -468,5 +531,31 @@ mod tests {
             matrix.solve_minres(&[0.0, 1.0], 1e-9, 5),
             Err(LinearError::NumericalBreakdown)
         );
+    }
+
+    #[test]
+    fn bordered_blocks_equal_their_triplets() {
+        let a = CsrMatrix::from_triplets(2, [(0, 0, 2.), (0, 1, 1.), (1, 1, 3.)]).unwrap();
+        let b = CsrMatrix::from_triplets(1, [(0, 0, 5.)]).unwrap();
+        let border = vec![
+            (0, 0, 7.),
+            (4, 1, -1.),
+            (1, 4, -1.),
+            (4, 0, 2.),
+            (0, 4, 2.),
+            (4, 4, -0.5),
+        ];
+        let whole = [(1, 1, 2.), (1, 2, 1.), (2, 2, 3.), (3, 3, 5.)];
+        let whole = CsrMatrix::from_triplets(5, whole.into_iter().chain(border.clone())).unwrap();
+        let blocks = [(1, &a), (3, &b)];
+        let joined = CsrMatrix::bordered(5, &blocks, border.clone(), 10).unwrap();
+        assert_eq!(joined.offsets, whole.offsets);
+        assert_eq!(joined.columns, whole.columns);
+        assert_eq!(joined.values, whole.values);
+        assert_eq!(joined.diagonal(5), [7., 2., 3., 5., -0.5]);
+        let refused = CsrMatrix::bordered(5, &blocks, border, 9);
+        assert_eq!(refused.unwrap_err(), LinearError::StorageLimit);
+        // A border entry inside a block.
+        assert!(CsrMatrix::bordered(5, &blocks, vec![(1, 1, 1.)], 10).is_err());
     }
 }

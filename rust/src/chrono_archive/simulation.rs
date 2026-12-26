@@ -725,7 +725,7 @@ impl Simulation {
         if let Joint::RotationSpeed(_) = self.system.joints[joint] {
             let reaction = self.system.link_reaction(joint);
             let torque = reaction
-                .and_then(|r| self.system.joints[joint].rotation_speed_torque(r, self.bodies()));
+                .and_then(|r| self.system.joints[joint].rotation_speed_torque(&r, self.bodies()));
             return Some(torque.unwrap_or_default());
         }
         Some(self.system.drive_reaction(joint).unwrap_or_default() * self.torque_scales[index])

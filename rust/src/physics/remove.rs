@@ -105,6 +105,7 @@ impl System {
             || self.wheels.iter().any(|wheel| wheel.spindle() == id)
             || self.scm.as_ref().is_some_and(|grid| grid.uses_body(id))
             || self.uses_body_in_shafts(id)
+            || self.uses_body_in_meshes(id)
     }
 
     /// ChSystem::RemoveLink for a joint. The joint becomes a mate without rows at the same index. Returns false without
@@ -123,6 +124,9 @@ impl System {
         self.joints[id] = Joint::detached(a, b);
         if let Some(reaction) = self.reactions.get_mut(id) {
             *reaction = 0.;
+        }
+        if let Some(multipliers) = self.multipliers.get_mut(id) {
+            multipliers.clear();
         }
         self.removed_links.joints.insert(id);
         self.force_update();
@@ -153,8 +157,8 @@ impl System {
         true
     }
 
-    /// ChSystem::RemoveAllLinks: [Self::remove_joint], [Self::remove_spring] and [Self::remove_torsion] for every link
-    /// not yet removed. Returns false without a change when a load of the system reads one of the joints.
+    /// ChSystem::RemoveAllLinks: [Self::remove_joint], [Self::remove_spring], [Self::remove_torsion] and
+    /// [Self::remove_mesh_link] for every link not yet removed. Returns false without a change when a load of the system reads one of the joints.
     pub fn remove_all_links(&mut self) -> bool {
         let joints: Vec<usize> = (0..self.joints.len())
             .filter(|i| !self.removed_links.joints.contains(i))
@@ -173,6 +177,9 @@ impl System {
         }
         for i in 0..self.torsion.len() {
             self.remove_torsion(i);
+        }
+        for i in 0..self.mesh_link_slots() {
+            self.remove_mesh_link(i);
         }
         true
     }
@@ -245,6 +252,7 @@ impl System {
             - removed.joints.len()
             - removed.springs.len()
             - removed.torsion.len()
+            + self.mesh_link_count()
     }
 
     /// ChSystem::Clear: remove every body, link, load and terrain. The time, the gravity, the solvers, the timestepper
@@ -273,6 +281,7 @@ impl System {
         self.smc = old.smc;
         self.smc_force = old.smc_force;
         self.callbacks = old.callbacks;
+        self.items.keep_callbacks(old.items);
         self.contact_hooks.keep_settings(old.contact_hooks);
         self.visualization = old.visualization;
     }

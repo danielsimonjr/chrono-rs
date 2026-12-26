@@ -24,9 +24,9 @@ world.resetWheelTerrain(0, Math.fround(0.9));
 // Refused names and options leave the system empty.
 const refused = [
     ["HMMWV", { tire: "tmeasy" }],
-    ["HMMWV_Full", {}],
+    ["HMMWV_Full", { tire: "rigidMesh" }],
     ["HMMWV_Full", { tire: "tmeasy", chassisCollision: "primitives" }],
-    ["HMMWV_Full", { tire: "tmeasy", wheelSpeeds: [1, 1, 1, 1] }],
+    ["HMMWV_Full", { tire: "tmeasy", wheelSpeeds: [1, 1, 1, 1, 1, 1] }],
     ["HMMWV_Full", { tire: "tmeasy", drive: "fwd" }],
     ["HMMWV_Full", { tire: "tmeasy", rotation: [2, 0, 0, 0] }],
     ["HMMWV_Full", { tire: "tmeasy", engine: "simpleMap" }],
@@ -109,7 +109,7 @@ await replay("HMMWV_Reduced", 2);
     const fixed = s.addVehicleModel("HMMWV_Full", {
         tire: "pac02", chassisFixed: true, speed: 3, aerodynamicDrag: [0.5, 5, 1.2], drive: "awd", brake: "simple",
         steering: "pitmanArm", engine: "shafts", transmission: "automaticShafts", contactMethod: "nsc",
-        chassisCollision: "none", tirePressure: 0, tireStepSize: -1, wheelSpeeds: [0, 0, 0, 0], brakeLocking: false,
+        chassisCollision: "none", tirePressure: 0, tireStepSize: 5e-4, tireCollision: "fourPoints", wheelSpeeds: [0, 0, 0, 0], brakeLocking: false,
         rotation: [1, 0, 0, 0],
     });
     fixed.lockAxleDifferential(1, true);
@@ -118,6 +118,47 @@ await replay("HMMWV_Reduced", 2);
     fixed.synchronize();
     fixed.advance(1e-3);
     assert.deepEqual(fixed.state().position, [0, 0, 1]);
+}
+// The contact method, tire step, tire collision type, wheel speeds and brake locking reach the parts.
+for (const compiledQuirks of [false, true]) {
+    const s = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const smc = { tire: "tmeasy", contactMethod: "smc" };
+    // A given system keeps its contact law, which is NSC here.
+    assert.throws(() => s.addVehicleModel("HMMWV_Full", smc), RangeError);
+    s.world.setSmc();
+    const car = s.addVehicleModel("HMMWV_Full", { ...smc, tireCollision: "envelope", wheelSpeeds: [1, 2, 3, 4],
+        engine: "simpleMap", transmission: "automaticSimpleMap", brakeLocking: true, compiledQuirks });
+    for (const wheel of car.wheels) {
+        assert.equal(s.world.wheelDiscMethod(wheel), "envelope");
+        // ChTire keeps 1 ms, the port follows the system.
+        assert.equal(s.world.tireStep(wheel), compiledQuirks ? 1e-3 : null);
+    }
+    car.state().spindleOmegas.forEach((w, i) => assert.ok(Math.abs(Math.abs(w) - (i + 1)) <= 1e-14, `wheel ${i}: ${w}`));
+    car.synchronize({ braking: 1 });
+    car.synchronize({ braking: 1 });
+    assert.ok(car.brakes.every(id => s.world.brakeState(id).locked));
+    const other = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const free = other.addVehicleModel("HMMWV_Full", { tire: "tmeasy", tireStepSize: 1e-4, tireCollision: "fourPoints" });
+    for (const wheel of free.wheels) {
+        assert.equal(other.world.wheelDiscMethod(wheel), "four-points");
+        assert.equal(other.world.tireStep(wheel), 1e-4);
+    }
+    free.synchronize({ braking: 1 });
+    free.synchronize({ braking: 1 });
+    assert.ok(free.brakes.every(id => !other.world.brakeState(id).locked));
+}
+// tierodBodies: four tie rod bodies of 6 kg in place of four distance constraints, for HMMWV_Full alone.
+{
+    const options = { tire: "tmeasy", position: [0, 0, 0.6] };
+    const build = async extra => (await createShaftCoupledSystem(module, [0, 0, -9.81]))
+        .addVehicleModel("HMMWV_Full", { ...options, ...extra }).state();
+    const [plain, off, rods] = [await build({}), await build({ tierodBodies: false }), await build({ tierodBodies: true })];
+    assert.deepEqual(off, plain);
+    assert.ok(Math.abs(rods.mass - plain.mass - 24) < 1e-9);
+    const s = await createShaftCoupledSystem(module, [0, 0, -9.81]), before = s.checkpoint();
+    assert.throws(() => s.addVehicleModel("HMMWV_Reduced", { ...options, tierodBodies: true }), RangeError);
+    assert.throws(() => s.addVehicleModel("HMMWV_Full", { ...options, tierodBodies: 1 }));
+    assert.deepEqual(s.checkpoint(), before);
 }
 // The raw export refuses malformed option text without growing the memory.
 {

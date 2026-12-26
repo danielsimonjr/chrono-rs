@@ -1,10 +1,11 @@
 //! MacPherson suspension with a telescoping strut, one lower control arm
 //! and a steering tie rod on each side: a distance constraint or a tie rod body.
-use super::{connect, mirror, Hub, Mount, Tierod};
+use super::{connect, mirror, on_body, reference_base, Hub, Mount, Tierod};
 use crate::{
+    chassis::Chassis,
     coupled::Couplings,
     joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
 };
@@ -97,11 +98,49 @@ impl StrutSpec {
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<StrutAxle> {
+        self.install_standard(
+            (world, train, couplings),
+            (chassis, Frame::IDENTITY),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    /// [Self::install] with `location` in chassis reference coordinates, also when
+    /// the chassis principal axes are rotated relative to that frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_mounted(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: Chassis,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<StrutAxle> {
+        self.install_standard(
+            (world, train, couplings),
+            (chassis.body, chassis.reference),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    fn install_standard(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        (chassis, reference): (usize, Frame),
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<StrutAxle> {
         if !self.valid() || !location.is_finite() || !spin.into_iter().all(f64::is_finite) {
             return None;
         }
-        let base = world.body(chassis)?;
-        base.validate().ok()?;
+        let base = &reference_base(world.body(chassis)?, reference)?;
         let support = steering.unwrap_or(chassis);
         world.body(support)?.validate().ok()?;
         let mount = Mount {
@@ -164,7 +203,13 @@ impl StrutSpec {
             let mut element = |e: &StrutElement| {
                 let anchor = mirror(e.upright - self.upright.com, side);
                 let id = trial
-                    .add_tsda(chassis, upright, local(e.chassis), anchor, e.law.clone())
+                    .add_tsda(
+                        chassis,
+                        upright,
+                        on_body(reference, local(e.chassis)),
+                        anchor,
+                        e.law.clone(),
+                    )
                     .ok()?;
                 (trial.spring_state(id)?.length > 0.).then_some(id)
             };

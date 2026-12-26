@@ -113,7 +113,7 @@ fn a_hinge_with_a_rotational_spring_carries_the_weight() {
     for _ in 0..60 {
         w.step(DT).unwrap();
     }
-    let got = &w.link_reaction(0).unwrap().multipliers;
+    let got = w.link_reaction(0).unwrap().multipliers;
     for (g, e) in got.iter().zip([0., 9.8, 0., 0., 0.]) {
         assert!((g - e).abs() < 1e-11, "{got:?}");
     }

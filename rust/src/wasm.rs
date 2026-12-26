@@ -17,6 +17,7 @@ thread_local! {
 
 /// Install a new world from `reset` or an importer and return its number. A checkpoint restore keeps the number.
 pub(crate) fn install_world(world: System) -> u64 {
+    wheeled_sync::leave_world();
     WORLD.with(|w| w.replace(world));
     WORLD_SOURCE.with(|n| {
         n.set(n.get() + 1);
@@ -282,11 +283,11 @@ pub extern "C" fn system_num_threads() -> usize {
 /// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`,
 /// 16 `CompiledQuirks::revolute_spherical_jacobian`, 32 `CompiledQuirks::cached_loads`,
 /// 64 `CompiledQuirks::marker_updates`, 128 `CompiledQuirks::rotation_rate_along`,
-/// 256 `CompiledQuirks::inert_contact_stiffness`.
+/// 256 `CompiledQuirks::inert_contact_stiffness`, 512 `CompiledQuirks::gathered_multipliers`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 511 {
+    if bits > 1023 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
@@ -299,6 +300,7 @@ pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
         marker_updates: bits & 64 != 0,
         rotation_rate_along: bits & 128 != 0,
         inert_contact_stiffness: bits & 256 != 0,
+        gathered_multipliers: bits & 512 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
@@ -994,8 +996,10 @@ mod suspension;
 mod suspension_rig;
 mod timer;
 mod tire_fea;
+mod track_ancf;
 mod track_contact;
 mod track_parts;
+mod tracked_sync;
 mod trucks;
 mod urdf;
 mod validation;
@@ -1107,8 +1111,13 @@ pub extern "C" fn set_chrono_bb_solver() {
 /// 3 PJacobi, 4 ChronoPsor (ChSolverPSOR, the default of a ChSystemNSC), 5 Apgd, 6 ChronoBb.
 #[no_mangle]
 pub extern "C" fn system_joint_solver() -> u32 {
+    WORLD.with_borrow(|world| joint_solver_code(world.joint_solver))
+}
+
+// The code of [system_joint_solver].
+fn joint_solver_code(solver: crate::joints::Solver) -> u32 {
     use crate::joints::Solver;
-    WORLD.with_borrow(|world| match world.joint_solver {
+    match solver {
         Solver::Psor => 0,
         Solver::BarzilaiBorwein => 1,
         Solver::BarzilaiBorweinContact => 2,
@@ -1116,7 +1125,7 @@ pub extern "C" fn system_joint_solver() -> u32 {
         Solver::ChronoPsor => 4,
         Solver::Apgd => 5,
         Solver::ChronoBb => 6,
-    })
+    }
 }
 
 #[no_mangle]

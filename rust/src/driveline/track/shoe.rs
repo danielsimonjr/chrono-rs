@@ -435,12 +435,13 @@ pub enum TrackShoe {
 }
 
 impl TrackShoe {
-    /// `GetTemplateName` of ChTrackShoeSinglePin, ChTrackShoeDoublePin and ChTrackShoeBandBushing.
+    /// `GetTemplateName` of ChTrackShoeSinglePin, ChTrackShoeDoublePin,
+    /// ChTrackShoeBandBushing and ChTrackShoeBandANCF.
     pub fn template_name(&self) -> &'static str {
         match self {
             Self::SinglePin(_) => "TrackShoeSinglePin",
             Self::DoublePin(_) => "TrackShoeDoublePin",
-            Self::Band(_) => "TrackShoeBandBushing",
+            Self::Band(s) => s.template_name(),
         }
     }
 
