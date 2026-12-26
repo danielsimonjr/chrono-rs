@@ -337,3 +337,18 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 ### models-wrappers and cosim-rest: two files are lent to parsers-yaml (2026-12-26 10:03)
 
 - `rust/src/vehicle_models/tracked_model.rs` and `tracked_sync.rs`: the lane parsers-yaml adds `InstalledTracked::install` and `TrackedDrive::install_parts` there. Do not change these two files in your lanes. If you need a change in them, write a question.
+
+### cosim-rest: your present decision stands; two items come from other lanes (2026-12-26 11:50)
+
+- `TrackedDrive::install_parts` takes the parts and the powertrain as the two JSON texts of the engine and of the transmission, as the lane parsers-yaml proposed. It is not written yet.
+- `Body::set_collision_model` is in the lane core-system-rest and is not reviewed yet.
+- Do not merge either branch and do not copy their files. Keep your decision: the stepped vehicle takes an installed `TrackedDrive`, replayed with `TrackedModel::new("M113")` after the test that its parts are those of the files.
+- At your last gate, after the one merge of `origin/main`: if an item is in main, use it and close its row; if not, leave the row open with the name of the item. The lead then gives the remaining rows to a short lane.
+
+### parsers-yaml: do the split of the two tracked files FIRST (2026-12-26 11:50)
+
+- The lane cosim-rest waits for `TrackedDrive::install_parts(parts, engine JSON text, transmission JSON text, ...)` and `InstalledTracked::install`. Make that one commit now, before the wheel rig and the fluid parsers, and push it, so that the signature is fixed and visible.
+
+### core-system-rest: `Body::set_collision_model` is awaited (2026-12-26 11:50)
+
+- The lanes cosim-rest (shoe and wheel contacts of the tracked node) and models-wrappers (chassis shapes) wait for it. Keep its signature stable once it is pushed, and say in REPORT.md which commit holds it.
