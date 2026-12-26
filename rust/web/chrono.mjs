@@ -41222,7 +41222,7 @@ const waveColorModes = ["none", "height", "velocity", "velocityX", "velocityY", 
 // { omega, k, direction, amplitude, phase } (rad/s, rad/m, rad, m, rad) of createTdpfHydro().waveComponents() on water of
 // `depth` (m, 0 for deep water). The grid has `resolution` vertices along each side (at most 256); color.by names the
 // quantity that the colormap shows over color.range. It is visible and follows the waves 30 times per second;
-// compiledQuirks gives the constructor as compiled (hidden, 20 times per second, opacity 0.4 from the first update on).
+// compiledQuirks gives the constructor as compiled (hidden, 20 times per second, 0.4 of the opacity from the first update on).
 // Returns { triangles, colorBar, visible, setVisible(on), update(time), geometry(), mesh(), lines() }: update returns whether
 // the surface moved, geometry() the { positions, normals, colors, uv, indices } for mesh of createRenderScene, mesh() the
 // { positions, normals, colors } for its updateMesh, and lines() the segments of a wireframe for its lines and updateLines.

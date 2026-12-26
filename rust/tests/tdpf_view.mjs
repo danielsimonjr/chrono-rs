@@ -33,6 +33,8 @@ for (let id = 0; id < 7; id++) {
         const mesh = view.mesh();
         for (const r of of(2).filter(r => r[0] === step)) {
             const parts = { positions: [3, 2], normals: [3, 5], colors: [4, 8] };
+            // The shader multiplies the alpha of the vertex and the opacity of the material.
+            r[11] *= s[10];
             for (const [name, [n, at]] of Object.entries(parts)) {
                 // The C++ has zero normals before its first update and in a wireframe.
                 if (name === "normals" && (updates === 0 || s[5] === 1)) continue;
@@ -94,8 +96,8 @@ scene.updateLines(wires, edges);
 const list = n => Array.from({ length: n }, () => components[0]);
 assert.ok(await createTdpfWaveView(module, { components: list(2048), resolution: 256 }));
 await assert.rejects(createTdpfWaveView(module, { components: list(2049), resolution: 256 }));
-
-console.log(`tdpf view: ${corners} corners, errors ${JSON.stringify(errors)}, ${(fine.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 // 256 x 256 x 65536 is 2^32, which a 32-bit product would wrap to 0.
 await assert.rejects(createTdpfWaveView(module, { components: list(65536), resolution: 256 }));
 await assert.rejects(createTdpfWaveView(module, { components: list(65537), resolution: 2 }));
+
+console.log(`tdpf view: ${corners} corners, errors ${JSON.stringify(errors)}, ${(fine.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);

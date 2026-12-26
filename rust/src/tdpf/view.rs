@@ -118,6 +118,7 @@ pub struct WaveView {
     compiled_quirks: bool,
     mesh: TriangleMesh,
     colors: Vec<Color>,
+    /// The alpha of the vertex colors, which multiplies the opacity.
     alpha: f32,
     // The mesh and the object in the scene.
     objects: Option<(usize, usize)>,
@@ -151,7 +152,7 @@ impl WaveView {
             compiled_quirks: false,
             colors: vec![Color::WHITE; vertices.len()],
             mesh: TriangleMesh::new(vertices, faces).ok()?,
-            alpha: params.opacity,
+            alpha: 1.,
             objects: None,
         })
     }
@@ -175,7 +176,7 @@ impl WaveView {
 
     /// The constructor as compiled: the surface starts hidden and follows the
     /// waves 20 times per second (`ChTdpfVisualizationVSG.cpp:141`), and from
-    /// its first update on its opacity is 0.4 (`:441`).
+    /// its first update on its opacity is 0.4 of the set one (`:441`).
     pub fn set_compiled_quirks(&mut self) {
         self.compiled_quirks = true;
         self.visible = false;
@@ -271,12 +272,13 @@ impl WaveView {
         g
     }
 
-    /// The color of each corner of [WaveView::geometry].
+    /// The color of each corner of [WaveView::geometry]. The alpha holds the
+    /// opacity.
     pub fn corner_colors(&self) -> Vec<[f32; 4]> {
         (self.mesh.faces().iter().flatten())
             .map(|&v| {
                 let c = self.colors[v];
-                [c.r, c.g, c.b, self.alpha]
+                [c.r, c.g, c.b, self.alpha * self.params.opacity]
             })
             .collect()
     }
@@ -344,20 +346,32 @@ impl WaveView {
             return false;
         };
         let updated = self.update(waves, time);
-        let done = !updated
-            || if self.params.wireframe {
+        let done = !updated || {
+            let drawn = if self.params.wireframe {
                 let (segments, colors) = self.lines();
                 scene.update_lines(mesh, &segments, &colors)
             } else {
                 let g = self.geometry();
-                let material = scene.objects().get(object).map(|o| o.material);
-                let opacity = Material {
-                    opacity: self.alpha,
-                    ..Material::default()
-                };
                 scene.update_geometry(mesh, &g.positions, &g.normals, &self.solid_colors())
-                    && material.is_some_and(|id| scene.set_material(id, opacity))
             };
+            let id = scene.objects().get(object).map(|o| o.material);
+            // A solid material of the C++ does not blend, whatever the alpha of the vertices.
+            let opacity = match self.params.opacity {
+                1. => 1.,
+                opacity => self.alpha * opacity,
+            };
+            drawn
+                && id.is_some_and(|id| {
+                    let material = scene.materials()[id];
+                    scene.set_material(
+                        id,
+                        Material {
+                            opacity,
+                            ..material
+                        },
+                    )
+                })
+        };
         done && scene.set_visible(object, self.visible)
     }
 }

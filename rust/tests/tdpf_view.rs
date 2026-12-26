@@ -101,7 +101,10 @@ fn surfaces_equal_the_compiled_view() {
                 if updates > 0 && !params.wireframe {
                     check(&mut normal, NORMAL, g.normals[k], &r[5..8]);
                 }
-                check(&mut color, COLOR, colors[k], &r[8..12]);
+                let [red, green, blue, alpha] = colors[k];
+                check(&mut color, COLOR, [red, green, blue], &r[8..11]);
+                // The shader multiplies the alpha of the vertex and the opacity of the material.
+                assert_eq!(alpha, r[11] as f32 * params.opacity);
                 corners += 1;
             }
         }
@@ -267,5 +270,11 @@ fn defaults_are_the_documented_ones_and_bad_input_is_rejected() {
     let mut scene = Scene::default();
     while scene.add_material(Material::default()).is_some() {}
     let mut view = WaveView::new(params).unwrap();
+        // The alpha that the compiled library writes at an update holds for both ways of drawing.
+        assert_eq!(scene.materials()[0].opacity, params.opacity);
+        view.set_compiled_quirks();
+        view.set_visible(true);
+        assert!(view.render(&mut scene, &waves, 3.));
+        assert_eq!(scene.materials()[0].opacity, 0.4 * params.opacity);
     assert!(!view.attach(&mut scene));
     assert!(scene.vertices().is_empty() && scene.indices().is_empty());

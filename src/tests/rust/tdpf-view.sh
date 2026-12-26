@@ -73,7 +73,8 @@ template <int N> struct FindVec4BufferData {
 namespace chrono {
 namespace vsg3d {
 struct ShapeBuilder {
-    // The corners of CreateTrimeshColShape: its vertex colors carry the opacity.
+    // The corners of CreateTrimeshColShape: the opacity goes to its material, and the vertex colors have the alpha 1 of
+    // vec4CH (ChShapeBuilderVSG.cpp:309 and :385).
     vsg::ref_ptr<vsg::Group> CreateTrimeshColShape(std::shared_ptr<ChTriangleMeshConnected> mesh, vsg::ref_ptr<vsg::MatrixTransform>, const ChColor&,
                                                    float opacity, bool, bool wireframe) {
         auto g = std::make_shared<vsg::Group>();
@@ -88,7 +89,7 @@ struct ShapeBuilder {
                 const auto& c = mesh->GetCoordsColors()[f[i]];
                 for (double x : {p.x(), p.y(), p.z()}) g->vertices->v.push_back((float)x);
                 for (float x : {0.f, 0.f, 0.f}) g->normals->v.push_back(x);
-                for (float x : {c.R, c.G, c.B, opacity}) g->colors->v.push_back(x);
+                for (float x : {c.R, c.G, c.B, 1.f}) g->colors->v.push_back(x);
             }
         return g;
     }

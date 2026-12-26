@@ -10909,7 +10909,7 @@ The colors of rigid and flexible markers are the documented ones;
 at most 256 × 256 vertices that follows a `WaveField`, colored by the height or a
 velocity of the water, as a surface or a wireframe. It is visible and follows
 the waves 30 times per second as documented; `set_compiled_quirks` hides it,
-updates it 20 times per second and sets its opacity to 0.4. In JavaScript,
+updates it 20 times per second and draws it with 0.4 of its opacity. In JavaScript,
 `createTdpfWaveView` takes the components of `createTdpfHydro().waveComponents()`,
 and its `geometry()`, `mesh()` and `lines()` fit `createRenderScene`.
 
