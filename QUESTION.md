@@ -1,14 +1,14 @@
-ANSWERED: May a replay of the real parser sources against stand-in fluid headers close the fluid rows of src/chrono_parsers/yaml?
+OPEN: May the lane parsers-yaml split TrackedDrive::install_along and TrackedModel::initialize_in (rust/src/vehicle_models/tracked_sync.rs, tracked_model.rs) so that a tracked vehicle can be built from JSON files?
 
 Facts
-- ChParserSphYAML (4 open rows), ChParserTdpfYAML (5), ChParserFsiYAML (5) and ChParserCfdYAML (8) need Chrono::FSI. The SPH system needs CUDA. The TDPF system needs SEA-Stack, whose submodule is empty in the clone (`git submodule status`: -c02556b5).
-- The committed generators `parser-fluid-yaml.sh` and `parser-mbs-yaml.sh` already compile the real ChParserSphYAML.cpp, ChParserTdpfYAML.cpp and ChParserFsiYAML.cpp against stand-in headers. `sph-run.sh` and `sph-output.sh` run the real SPH kernels and output code on the host.
-- ChParserWheelRigYAML.h:125 LoadTerrainSPH is compiled under CHRONO_CRM only; the reference build throws "CRM terrain not supported" (ChParserWheelRigYAML.cpp:361).
+- ChParserVehicleYAML::CreateVehicle builds `vehicle::TrackedVehicle(&sys, vehicle_json)` for a tracked vehicle, for example data/yaml/vehicle/model_marder.yaml (single pin shoes, kinematic joints, shaft brakes, simple driveline).
+- The port reads these files (TrackedVehicleDescription::load) but installs and steps only the two wrapper classes: both functions take a TrackedModel, whose parts come from the embedded table by class name.
 
-Present decision
-- GetFluidSystem*, GetFsiSystem, GetMultibodySystem, SetOutputDir, Output and WriteOutput are ported. Each row closes with a replay of the real parser source over the stand-in headers for what the parser itself does (order of calls, frames, file names), together with the existing kernel fixtures for the fluid behind it. The audit cell and the report say "stand-in headers".
-- LoadTerrainSPH closes the same way, with CHRONO_CRM defined over stand-in headers.
-- Nothing is closed as n/a for a missing CUDA device or submodule.
+Proposed change, no change of a result
+- `TrackedModel::initialize_in` calls a new function `InstalledTracked::install(parts: TrackedVehicleParts, options, ...)` after it chose the parts, and `TrackedDrive::install_along` calls a new `TrackedDrive::install_parts(...)` with the texts of the engine and the transmission. Every existing signature stays. The tests models_tracked*, tracked_sync and vehicle_cosim_tracked must pass with the same reference values.
+
+Default until an answer
+- The lane first ports the wheel rig, the wheeled vehicle and the fluid parsers. Then it makes the change above in one commit of its own that holds only these two files, so that a merge conflict with models-wrappers is easy to solve.
 
 What an answer changes
-- "No": these rows stay open and the report lists each with the build that it needs.
+- "No": the tracked branch of CreateVehicle stays open and the report lists it.
