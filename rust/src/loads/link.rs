@@ -487,6 +487,19 @@ pub(crate) fn follow_laws(loads: &[LinkLoad], joints: &mut [Joint], time: f64) {
     }
 }
 
+/// [follow_laws] at the time `new` for a clock that jumps from `old`. The position that a speed motor along Z has reached
+/// at `old` holds at `new`.
+pub(crate) fn move_clock(loads: &[LinkLoad], joints: &mut [Joint], [old, new]: [f64; 2]) {
+    for load in loads {
+        if let LinkLoad::MotorSpeed { joint, .. } = load {
+            if let Some(joint) = joints.get_mut(*joint) {
+                joint.set_z_speed(0., old);
+            }
+        }
+    }
+    follow_laws(loads, joints, new);
+}
+
 impl System {
     /// ChLinkMotorRotationTorque: `modulation(t)` N m about the world direction `axis`, which follows the body
     /// `second` (C++ body 2). The torque acts on `first` and its opposite on `second`. Add the spindle as a joint.
@@ -636,6 +649,33 @@ mod tests {
         };
         let [first, second] = [0, 1].map(|i| spin(&free.bodies()[i]));
         assert!(second > 1e-4 && (first + second).abs() < 1e-15);
+    }
+
+    #[test]
+    fn motors_follow_a_clock_that_is_set() {
+        // The speed motors keep their angle and position in a variable of their own, so a new clock changes only the
+        // speed.
+        let dt = 1e-3;
+        for (kind, mut w) in motors(Modulation::Ramp {
+            intercept: 0.,
+            slope: 0.1,
+        })
+        .into_iter()
+        .enumerate()
+        .filter(|&(kind, _)| kind != 2)
+        {
+            let place = |w: &System| turn(w) + w.bodies()[1].position.z;
+            (0..10).for_each(|_| w.step(dt).unwrap());
+            let before = place(&w);
+            assert!(!w.set_time(f64::NAN));
+            assert!(w.set_time(0.05));
+            // The angle motor comes to the angle of its function, the others go on with 0.1 * 0.05.
+            let steps = [20, 1][kind.min(1)];
+            (0..steps).for_each(|_| w.step(dt).unwrap());
+            let expected = [0.1 * 0.07, before + 0.005 * dt][kind.min(1)];
+            let error = (place(&w) - expected).abs();
+            assert!(error < 1e-14, "{kind}: {error}");
+        }
     }
 
     #[test]
