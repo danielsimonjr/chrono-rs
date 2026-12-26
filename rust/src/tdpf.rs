@@ -24,6 +24,7 @@ pub mod state_space;
 mod rm3_data;
 #[allow(clippy::approx_constant)]
 mod sphere;
+pub mod view;
 pub mod waves;
 
 /// Limit on the velocity samples within the kernel's time horizon, including the

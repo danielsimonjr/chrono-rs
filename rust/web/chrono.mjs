@@ -9443,6 +9443,91 @@ export async function createSphRun(source, {
     return sphRunHandle(wasm, markers);
 }
 
+const sphColorModes = ["none", "height", "velocity", "velocityX", "velocityY", "velocityZ", "density", "pressure"];
+const sphClouds = ["sph", "wall", "rigid", "flex"];
+const sphBarTitles = [null, "Height", "Velocity", "Velocity", "Velocity", "Velocity", "Density", "Pressure"];
+
+// The view of sph_view: `state` holds the values that follow the options, or null for the system of the instance.
+function sphViewImage(wasm, state, { show = {}, colors = {}, color = null, colormap = "Jet", colorBar = true, visible = null,
+    frame = null, boxes = false, boxColor = [1, 1, 1], boxVisibility = [] } = {}) {
+    const names = object => check(object && Object.keys(object).every(k => sphClouds.includes(k)));
+    names(show);
+    names(colors);
+    const shown = { sph: true, wall: false, rigid: true, flex: true, ...show };
+    const paint = { sph: [.1, .4, .65], wall: [.65, .3, .03], rigid: [.1, .6, .3], flex: [.4, .1, .65], ...colors };
+    const { by = "none", range = [0, 1], up = [0, 0, 1], bimodal = false } = typeof color === "function" ? {} : color ?? {};
+    const mode = sphColorModes.indexOf(by), map = palettes.indexOf(colormap);
+    const { planes = [], mode: rule = "all", sph = true, wall = true } = visible ?? {};
+    check(mode >= 0 && map >= 0 && range.length === 2 && ["any", "all"].includes(rule) && Array.isArray(planes) && Array.isArray(boxVisibility));
+    check([boxes, colorBar, bimodal, ...sphClouds.map(k => shown[k])].every(v => typeof v === "boolean"));
+    check([sph, wall].every(v => typeof v === "boolean" || typeof v === "function"));
+    check(planes.length > 0 || visible === null || typeof sph === "function" || typeof wall === "function");
+    const filtered = v => Number(planes.length > 0 && v === true);
+    writeVectors(wasm, wasm.mesh_values, [...sphClouds.map(k => Number(shown[k])), Number(boxes), ...sphClouds.flatMap(k => vector(paint[k])),
+        ...vector(boxColor), mode, ...range, ...vector(up), Number(bimodal), map, Number(frame !== null),
+        ...vector(frame?.pos ?? [0, 0, 0]), ...quaternionTuple(frame?.rot ?? [1, 0, 0, 0], 4), Number(rule === "all"), filtered(sph),
+        filtered(wall), planes.length, boxVisibility.length], planes.flatMap(p => [...vector(p.point), ...vector(p.normal)]),
+    boxVisibility.flatMap(b => [index(b.tag + 1, 2 ** 31) - 1, Number(b.visible)]), state ?? []);
+    const d = geometryResult(wasm, wasm.sph_view(state === null));
+    check(d.length > 0);
+    let at = 9;
+    const clouds = sphClouds.map((kind, k) => {
+        const radius = d[k], filter = [sph, wall][k];
+        const particles = Array.from({ length: d[4 + k] }, (_, n) => {
+            const v = Array.from(d.subarray(at, at += 7)), position = v.slice(0, 3);
+            return { pose: { position, rotation: [1, 0, 0, 0] }, scale: [radius, radius, radius],
+                color: k === 0 && typeof color === "function" ? vector(color(n, position)) : v.slice(3, 6),
+                visible: v[6] === 1 && (typeof filter !== "function" || Boolean(filter(n, position))) };
+        });
+        return { kind, visible: shown[kind], radius, particles };
+    });
+    const wires = Array.from({ length: d[8] }, () => {
+        const v = Array.from(d.subarray(at, at += 15));
+        return { tag: v[0], pose: { position: v.slice(1, 4), rotation: v.slice(7, 11) }, scale: v.slice(4, 7), color: v.slice(11, 14),
+            visible: v[14] === 1 };
+    });
+    return { clouds, boxes: wires, colorBar: colorBar && mode > 0 ? { title: sphBarTitles[mode], range: [...range], colormap, bimodal } : null };
+}
+
+// ChSphVisualizationVSG without its window, for markers of any source. `state`: { spacing (m), time, freeFlowDuration (s),
+// domain: { min, max }, markers: { sph, wall, rigid, flex } lists of { position, velocity, density, pressure, viscosity },
+// bodies: [{ position, min, max, tag }] with the active box about each body }. The options and the result are those of
+// createSphRun().view. A Wasm instance takes at most 2^15 markers.
+export async function sphView(source, { spacing, time = 0, freeFlowDuration = 0, domain, markers, bodies = [] }, options = {}) {
+    const wasm = await instantiate(source);
+    const lists = sphClouds.map(k => markers[k] ?? []);
+    check(Array.isArray(bodies) && lists.every(Array.isArray));
+    const rows = lists.flat().flatMap(({ position, velocity = [0, 0, 0], density = 0, pressure = 0, viscosity = 0 }) =>
+        [...vector(position), ...vector(velocity), density, pressure, viscosity]);
+    const image = sphViewImage(wasm, [spacing, time, freeFlowDuration, ...vector(domain.min), ...vector(domain.max),
+        ...lists.map(l => l.length), bodies.length,
+        ...bodies.flatMap(b => [...vector(b.position), ...vector(b.min), ...vector(b.max), index(b.tag, 2 ** 31)])].concat(rows), options);
+    return { ...image, memoryBytes: wasm.memory.buffer.byteLength };
+}
+
+// Settings of ChSphVisualizationVSG (`kind` "sph") and ChTdpfVisualizationVSG ("tdpf") from the visualization block of a
+// simulation file: { options, text } with the options of sphView or createTdpfWaveView and the text of PrintInfo. `catalog`
+// holds the text of the model and solver files by name. Throws the reason when the file or a setting is refused.
+export async function fluidViewSettings(source, kind, label, text, catalog = {}) {
+    const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
+    const parts = Object.entries(catalog).flat();
+    check(["sph", "tdpf"].includes(kind) && [label, text, ...parts].every(field) && parts.length <= 512);
+    check([text, ...parts].reduce((n, t) => n + t.length, 0) <= 2 ** 22);
+    const wasm = await instantiate(source);
+    writeText(wasm, [kind, label, text, ...parts].join("\0"));
+    const length = wasm.fluid_view_settings();
+    check(length > 0);
+    const result = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, length));
+    const [status, first, ...rest] = result.split("\n");
+    if (status !== "ok") throw new Error([first, ...rest].join("\n"));
+    const s = JSON.parse(first), color = { by: sphColorModes[s.mode], range: s.range };
+    const options = kind === "tdpf" ? { color, colormap: palettes[s.map], updateFrequency: s.frequency } : {
+        show: Object.fromEntries(sphClouds.map((k, i) => [k, s.shown[i]])), boxes: s.boxes, color: { ...color, up: s.up, bimodal: s.bimodal },
+        colormap: palettes[s.map], visible: s.planes.length === 0 ? null : { mode: s.all ? "all" : "any", sph: s.sph, wall: s.wall,
+            planes: s.planes.map(p => ({ point: p.slice(0, 3), normal: p.slice(3) })) } };
+    return { options, text: rest.join("\n") };
+}
+
 // The 19 values of a marker in the order of sph_run_state.
 function sphMarker(d, k) {
     return {
@@ -10002,6 +10087,15 @@ function sphRunHandle(wasm, markers) {
         setFreeFlowDuration(duration) {
             check(Number.isFinite(duration) && wasm.sph_run_free_flow_duration(duration) === 1);
         },
+        // ChSphVisualizationVSG without its window: { clouds, boxes, colorBar } for setParticles and the wire boxes of
+        // createRenderScene. clouds holds { kind, visible, radius, particles } for the SPH particles and for the markers on
+        // walls, rigid bodies and flexible meshes; boxes the computational domain (tag -1) and the active box of each body
+        // (tag: its index), each a cube of half size 1 with a pose and a scale. Options: show and colors per kind ("sph",
+        // "wall", "rigid", "flex"); color { by: "height" | "velocity" | "velocityX" | "velocityY" | "velocityZ" | "density" |
+        // "pressure", range, up, bimodal } or a function (n, position) for the SPH particles, with a colormap; colorBar;
+        // visible { planes: [{ point, normal }], mode: "any" | "all", sph, wall }, where a function (n, position) for sph or
+        // wall replaces the planes; frame { pos, rot } of the markers; boxes with boxColor and boxVisibility [{ tag, visible }].
+        view: options => sphViewImage(wasm, null, options),
         synchronize(bodyX) {
             check(Number.isFinite(bodyX));
             const moved = wasm.sph_run_synchronize(bodyX);
@@ -17415,6 +17509,9 @@ const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePi
     "ChFilterLidarReduce", "ChFilterRadarXYZReturn", "ChFilterRadarProcess", "ChFilterRadarSavePC",
     "ChFilterRadarAccess", "ChFilterRadarXYZAccess", "ChFilterVisualizePointCloud", "ChFilterImageResize"];
 
+// The wavelengths of the red, green and blue channel of the physics-based camera (nm).
+export const physicalCameraWavelengths = Object.freeze([700, 546.1, 435.8]);
+
 // GetCameraIntrinsicMatrix of ChCameraSensor, or of ChPhysCameraSensor when
 // `sensorWidth` and `focalLength` (metres) replace `fov`: { matrix (3 rows of
 // K, x right and y down from the top left corner), fov (radians) }. The focal
@@ -17509,9 +17606,6 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
     const kind = ["camera", "lidar", "radar"][d[0]];
     const none = v => Number.isNaN(v) ? null : v;
     const count = { camera: 5, lidar: 11, radar: 6 }[kind];
-// The wavelengths of the red, green and blue channel of the physics-based camera (nm).
-export const physicalCameraWavelengths = Object.freeze([700, 546.1, 435.8]);
-
     const v = d.slice(4, 4 + count);
     const settings = kind === "camera" ? { width: v[0], height: v[1], fov: v[2], supersample: v[3],
         lens: ["pinhole", "fov"][v[4]] }
@@ -40825,6 +40919,53 @@ function tdpfHydroInit(wasm, bytes, bodies, options) {
     const components = wasm.tdpf_hydro_init(bodies);
     check(components >= 0);
     return components;
+}
+
+const waveColorModes = ["none", "height", "velocity", "velocityX", "velocityY", "velocityZ"];
+
+// ChTdpfVisualizationVSG without its window: the water surface as a grid that follows waves. `components` holds the waves
+// { omega, k, direction, amplitude, phase } (rad/s, rad/m, rad, m, rad) of createTdpfHydro().waveComponents() on water of
+// `depth` (m, 0 for deep water). The grid has `resolution` vertices along each side (at most 256); color.by names the
+// quantity that the colormap shows over color.range. It is visible and follows the waves 30 times per second;
+// compiledQuirks gives the constructor as compiled (hidden, 20 times per second, opacity 0.4 from the first update on).
+// Returns { triangles, colorBar, visible, setVisible(on), update(time), geometry(), mesh(), lines() }: update returns whether
+// the surface moved, geometry() the { positions, normals, colors, uv, indices } for mesh of createRenderScene, mesh() the
+// { positions, normals, colors } for its updateMesh, and lines() the segments of a wireframe for its lines and updateLines.
+export async function createTdpfWaveView(source, { components, depth = 0, center = [0, 0], size = [100, 100], resolution = 100,
+    wireframe = false, color = null, colormap = "Blue", opacity = 1, updateFrequency = null, compiledQuirks = false }) {
+    const wasm = await instantiate(source);
+    const { by = "none", range = [0, 0] } = color ?? {};
+    const mode = waveColorModes.indexOf(by), map = palettes.indexOf(colormap);
+    check(mode >= 0 && map >= 0 && Array.isArray(components) && components.length <= 65536);
+    check([center, size, range].every(v => v.length === 2) && typeof wireframe === "boolean" && typeof compiledQuirks === "boolean");
+    check(updateFrequency === null || updateFrequency > 0);
+    index(resolution, 257);
+    writeVectors(wasm, wasm.mesh_values, [depth, ...center, ...size, resolution, Number(wireframe), mode, ...range, map, opacity,
+        Number(compiledQuirks), updateFrequency ?? 0], components.flatMap(c => [c.omega, c.k, c.direction, c.amplitude, c.phase]));
+    const triangles = wasm.tdpf_wave_view_create();
+    check(triangles > 0);
+    const corners = (part, n) => {
+        const d = geometryResult(wasm, wasm.tdpf_wave_view_mesh(part));
+        check(d.length === 3 * triangles * n);
+        return Float32Array.from(d);
+    };
+    const mesh = () => ({ positions: corners(0, 3), normals: corners(1, 3), colors: corners(3, 4) });
+    return {
+        triangles, mesh, wireframe,
+        geometry: () => ({ ...mesh(), uv: corners(2, 2), indices: Uint32Array.from({ length: 3 * triangles }, (_, i) => i) }),
+        lines: () => Float64Array.from(geometryResult(wasm, wasm.tdpf_wave_view_mesh(4))),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        get visible() { return wasm.tdpf_wave_view_visible(-1) === 1; },
+        get colorBar() { return this.visible ? { title: "waves", range: [...range], colormap } : null; },
+        setVisible(on) {
+            check(typeof on === "boolean" && wasm.tdpf_wave_view_visible(Number(on)) >= 0);
+        },
+        update(time) {
+            const moved = wasm.tdpf_wave_view_update(time);
+            check(moved >= 0);
+            return moved === 1;
+        },
+    };
 }
 
 // The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of

@@ -50,7 +50,7 @@ const MAX_YAML_FILES: usize = 256;
 // the other, so that two systems never hold their marker arrays and neighbor lists at once (the
 // largest of each, stepped, need 102 MiB together); a refused create keeps both slots.
 thread_local! {
-    static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+    pub(super) static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
     static FSI: RefCell<Option<SphFsi>> = const { RefCell::new(None) };
     static REASON: RefCell<String> = const { RefCell::new(String::new()) };
 }

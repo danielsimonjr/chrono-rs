@@ -1083,6 +1083,7 @@ sph-output.csv	sph-output		sph-output.csv
 sph-logging.csv	sph-logging		sph-logging.csv
 sph-check.csv	sph-check		sph-check.csv
 sph-splashsurf.csv	sph-splashsurf		sph-splashsurf.csv
+sph-view.csv	sph-view		sph-view.csv
 sph-boundary.csv	sph-boundary		sph-boundary.csv
 sph-cfd.csv	sph-cfd		sph-cfd.csv
 sph-crm.csv	sph-crm		sph-crm.csv
@@ -1122,6 +1123,7 @@ tdpf-floating.csv	tdpf-floating		tdpf-floating.csv
 tdpf-joints.csv	tdpf-joints		tdpf-joints.csv
 tdpf-added-mass.csv	tdpf-added-mass		tdpf-added-mass.csv
 tdpf-state-space.csv	tdpf-state-space		tdpf-state-space.csv
+tdpf-view.csv	tdpf-view		tdpf-view.csv
 tdpf-hydro.csv	tdpf-hydro		tdpf-hydro.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-

@@ -10882,6 +10882,42 @@ console.log(run.state().markers[0]);
 Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package. From the source root run
 `cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 21 samples with the native step.
 
+### Views of SPH and TDPF fluids
+
+`sph::view::SphView` is ChSphVisualizationVSG without its window. It takes the
+markers of a running `sph::run::System` (`SphState::of`) or of any other source
+and gives four particle clouds (SPH particles and the markers on walls, rigid
+bodies and flexible meshes) with a color and a visibility per marker, and the
+wire boxes of the domain and of the active boxes. `attach` and `render` put them
+into a `render::scene::Scene`. In JavaScript, `sphView` and `view` of
+`createSphRun` return plain records that also fit the instanced meshes of
+three.js and Babylon.js:
+
+```js
+const { clouds, boxes, colorBar } = run.view({
+    show: { wall: true }, boxes: true, colormap: "Fast",
+    color: { by: "pressure", range: [-100, 200], bimodal: true },
+    visible: { planes: [{ point: [0, 0, 0], normal: [0, 1, 0] }] },
+});
+```
+
+The colors of rigid and flexible markers are the documented ones;
+`SphView::COMPILED_BODY_COLORS` holds those of the C++ constructor, and
+`set_marker_color` of the SPH particles works, where the C++ ignores it.
+
+`tdpf::view::WaveView` is ChTdpfVisualizationVSG without its window: a grid of
+at most 256 × 256 vertices that follows a `WaveField`, colored by the height or a
+velocity of the water, as a surface or a wireframe. It is visible and follows
+the waves 30 times per second as documented; `set_compiled_quirks` hides it,
+updates it 20 times per second and sets its opacity to 0.4. In JavaScript,
+`createTdpfWaveView` takes the components of `createTdpfHydro().waveComponents()`,
+and its `geometry()`, `mesh()` and `lines()` fit `createRenderScene`.
+
+`fluidViewSettings` reads the options of both views from the visualization block
+of a YAML simulation file. `sph-view` and `tdpf-view` replay the real C++ files
+over stand-in headers of VulkanSceneGraph; the waves of `tdpf-view` are two
+Airy components of its generator, not a result of SEA-Stack.
+
 ### SPH kernels, equations of state and grid helpers
 
 `createSph` gives the pointwise functions of `SphGeneral.cuh` in 64-bit arithmetic. They need no fluid state.
@@ -13201,6 +13237,7 @@ sensors.dispose();
 - `radar(options)` accepts the options of `system.radar`, and `surfaceCamera(options)` the ones of `system.surfaceCamera`. Both return the same frames; the radar also sees surfaces up to 1.5 times `far`. The materials hold the backscatter coefficient `radarBackscatter` and the `label` of the class and the instance. During an exposure, each column of the radar fires at its own time, and each pixel of the camera at a random time from `seed`.
 - `colorCamera(options)` renders the scene like the OptiX color camera. `factor` squared samples make a pixel, and the last one goes through its center. `gamma` encodes the color. `integrator: "legacy"` adds direct light, transparency and mirror images, and `indirect: true` adds one bounce in a random direction. `integrator: "path"` follows one path for each sample. `"volumetric"`, `"transient"`, `"timegated"` and `"mitransient"` run on the CPU only; the compiled `CameraShader` dispatches none of them (camera_shader.cuh:90-109), so with `compiledQuirks: true` every surface that is not Hapke is black while misses see the background, as `optix-integrators.csv` shows for the compiled shaders. Without it they are this port's own estimators, not ports: the C++ tree has none. `"volumetric"` with `fog: true` replaces the constant fog color by the single scattering of point and directional lights in a homogeneous medium of extinction `fogScattering` and albedo `fogColor`, isotropic and without absorption, at 16 points of equal transmittance along a camera ray; a directional light arrives from outside the medium and the others lose `exp(-fogScattering r)` on their way. `camera_integrators.rs` checks `fogColor ⊙ color / 4π · (1 − e^(−σd))` for a directional light to 1e-12, shadows, and the 16-point rule against the integral for a point light to 0.2 %. `"transient"` and `"mitransient"` give the steady image of `"path"`, and `"timegated"` keeps the light of the paths whose length lies on `bins: { start, width, count }` (seconds; 100 bins of 1 ns by default, at most 4096). `compiledQuirks` applies the scene fog to a camera with `physical: true` whatever `fog` says, as `phys_cam_raygen.cu` does. `frame.color(column, row)`, `distance`, `albedo` and `normal` read one pixel, and `frame.rgba()` returns bytes. Rows start at the bottom.
 - `colorCamera({ aperture: { radius, focalDistance } })`, in Rust `ColorCamera::aperture`, is the thin lens of the Metal back-end, `SetDepthOfField`, in metres. Each sample starts at a random point of the aperture and aims at the point of its pinhole ray at the focal distance. Surfaces at that distance stay sharp, and a zero radius, the default, is the pinhole. The CPU and the GPU have it for all integrators that they run. `lensRay(aperture, direction, [a, b])` gives the start and the direction of one sample.
+- `sensors.surface(origin, direction)`, in Rust `Scene::nearest` and `Scene::surface`, gives the range, normal, texture coordinates, tangent and material where a ray meets the scene. The image of a cylinder covers its height as in `cylinder.cu`, also for a cylinder lower than its radius. The end disks have their own normals, where the shader gives both (0, 1, 0).
 - `transientCamera(options)` takes the options of `colorCamera` with `integrator: "transient"` (seconds, the default) or `"mitransient"` (metres of optical path) and returns `{ width, height, count, data, light }`: `light(column, row)` gives `count + 1` linear colors, the light of each bin of `bins` and last the light outside the axis together with the light without a length (background, ambient, fog and directional lights). A path files its light under its length from the camera to the light source. The sum over the bins is the color of the path integrator to 1e-12, and a single bounce on a wall falls in the bin of `(|camera − P| + |P − light|) / c`, as `camera_integrators.rs` and `camera_integrators.mjs` check. It runs on the CPU, at most 2^20 colors (24 MiB), and refuses `compiledQuirks: true`.
 - `fog: true` applies the fog of the scene. A ChPhysCameraSensor ignores its `use_fog` and always applies it (`phys_cam_raygen.cu:32`); `compiledQuirks: true` (`ColorCamera::compiled_quirks`) gives that result.
 - The lighting of `colorCamera` consists of `lights`, `ambient`, `background` (a color, `{ zenith, horizon }` or `{ map }`), `fogColor`, `fogScattering` in 1/m and `fog: true`. The `type` of a light is `point`, `spot`, `directional`, `rectangle`, `disk` or `environment`. With a positive `range`, a light has 1 % of its color at this distance.
@@ -13237,7 +13274,6 @@ Run `node radar.mjs > radar.csv` to track an approaching box, a receding sphere 
 
 ```js
 const scene = await createSystem(source, [0, 0, 0]);
-- `sensors.surface(origin, direction)`, in Rust `Scene::nearest` and `Scene::surface`, gives the range, normal, texture coordinates, tangent and material where a ray meets the scene. The image of a cylinder covers its height as in `cylinder.cu`, also for a cylinder lower than its radius. The end disks have their own normals, where the shader gives both (0, 1, 0).
 scene.addBody({ fixed: true, position: [10, 0, 0], radius: 1 });
 const scan = scene.radar({ velocity: [3, 0, 0], backscatter: [0.8] });
 const echo = scan.hit(0);
