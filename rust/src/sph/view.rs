@@ -6,6 +6,8 @@ use super::{
     output::Counts,
     run::{System, MAX_MARKERS},
 };
+use std::collections::BTreeMap;
+
 use crate::{
     color::{Color, Colormap},
     cxx_text::general,
@@ -324,7 +326,7 @@ pub struct SphView {
     box_color: Color,
     boxes: bool,
     /// `SetActiveBoxVisibility` of single boxes, the last call last.
-    box_visibility: Vec<(i32, bool)>,
+    box_visibility: BTreeMap<i32, bool>,
     color: Option<Box<dyn MarkerColor>>,
     colormap: Colormap,
     colormap_gui: bool,
@@ -347,7 +349,7 @@ impl Default for SphView {
             ],
             box_color: Color::WHITE,
             boxes: false,
-            box_visibility: vec![],
+            box_visibility: BTreeMap::new(),
             color: None,
             colormap: Colormap::Jet,
             colormap_gui: true,
@@ -491,8 +493,7 @@ impl SphView {
             self.boxes = visible;
             self.box_visibility.clear();
         } else {
-            self.box_visibility.retain(|&(t, _)| t != tag);
-            self.box_visibility.push((tag, visible));
+            self.box_visibility.insert(tag, visible);
         }
     }
 
@@ -553,13 +554,13 @@ impl SphView {
         let suspended = state.time < state.free_flow_duration;
         let at = |origin: Vec3, bounds: Aabb, tag, color| {
             let frame = Frame::new(origin + bounds.center(), Quat::IDENTITY);
-            let single = self.box_visibility.iter().find(|(t, _)| *t == tag);
+            let single = self.box_visibility.get(&tag);
             WireBox {
                 tag,
                 frame: self.frame.map_or(frame, |f| f * frame),
                 half_size: bounds.size() * 0.5,
                 color,
-                visible: single.map_or(self.boxes, |s| s.1) && (tag == -1 || !suspended),
+                visible: *single.unwrap_or(&self.boxes) && (tag == -1 || !suspended),
             }
         };
         let green = Color::new(0., 1., 0.);
