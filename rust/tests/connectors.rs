@@ -1,9 +1,10 @@
 //! Rear chassis connectors in the vehicle reference frames.
 use chrono_rs::{
     chassis::{Chassis, ChassisSpec, ConnectorSpec},
-    joints::{Joint, Rotation},
+    joints::{Joint, Rotation, Solver},
     math::{Frame, Quat, Vec3},
-    physics::System,
+    physics::{BbContactSettings, Body, System},
+    steering::{set_steering, steering_state},
 };
 
 const FRONT: &str = include_str!("../../data/vehicle/mtv/chassis/FMTV_Chassis.json");
@@ -15,6 +16,12 @@ const UTV: &str = include_str!("../../data/vehicle/utv_trailer/UTV_TrailerChassi
 const UTV_HITCH: &str = include_str!("../../data/vehicle/utv_trailer/UTV_TrailerHitch.json");
 const FIFTH: &str =
     r#"{"Type":"ChassisConnector","Template":"ChassisConnectorFifthWheel","Name":"Fifth wheel"}"#;
+
+const ACV: [&str; 3] = [
+    include_str!("../../data/vehicle/articulated_chassis/ACV_FrontChassis.json"),
+    include_str!("../../data/vehicle/articulated_chassis/ACV_RearChassis.json"),
+    include_str!("../../data/vehicle/articulated_chassis/ACV_Connector.json"),
+];
 
 fn scene(fixed: bool) -> (System, Chassis, Frame) {
     let mut world = System::new(Vec3::ZERO);
@@ -212,5 +219,115 @@ fn bad_connectors_and_invalid_attachments_leave_world_unchanged() {
             .attach(&mut world, &base, ConnectorSpec::from_json(HITCH).unwrap())
             .is_none());
         assert_eq!(world.checkpoint().unwrap(), saved);
+    }
+}
+
+/// The bounds of the articulated connector: angle (rad), position (m), quaternion, velocity (m/s), angular velocity
+/// (rad/s); measured, native and Wasm: [8.9e-12, 9.2e-12, 3.6e-12, 9.0e-9, 1.0e-8].
+const ARTICULATED: [f64; 5] = [5e-11, 5e-11, 2e-11, 5e-8, 5e-8];
+
+/// `ChassisConnectorArticulated` against connector-articulated.csv (src/tests/rust/connector-articulated.sh):
+/// GetMaxSteeringAngle, then the motor of Initialize between two chassis for 1000 steps of 1 ms, with the front chassis
+/// fixed and free.
+#[test]
+fn an_articulated_connector_follows_the_compiled_one() {
+    let mut lines = include_str!("connector-articulated.csv").lines().map(|l| {
+        l.split(',')
+            .map(|v| v.parse().unwrap())
+            .collect::<Vec<f64>>()
+    });
+    let connector = ConnectorSpec::from_json(ACV[2]).unwrap();
+    let ConnectorSpec::Articulated { max_angle } = connector else {
+        panic!("{connector:?}")
+    };
+    assert_eq!(max_angle, lines.next().unwrap()[0]);
+    let rows: Vec<_> = lines.collect();
+    assert_eq!(rows.len(), 44);
+    // The steering input that the reference gives before a step. The residual of the compiled motor holds the angle of the
+    // last Update, so a step without contacts turns the rear chassis by the input of the step before
+    // (ChLinkMotorRotationAngle::Update).
+    let input = |step: usize| match step {
+        0 => 0.,
+        n => 0.9 * (4. * 1e-3 * (n as f64 - 1.)).sin().powi(3),
+    };
+    let mut worst = [0_f64; 5];
+    for variant in 0..2 {
+        let mut world = System::new(Vec3::new(0., 0., -9.81));
+        world.joint_solver = Solver::BarzilaiBorwein;
+        assert!(world.set_bb_contact_settings(BbContactSettings {
+            max_iterations: 1000,
+            ..Default::default()
+        }));
+        let turn = Quat::from_axis_angle(Vec3::Z, 0.73) * Quat::from_axis_angle(Vec3::Y, -0.28);
+        let pose = Frame::new(Vec3::new(3., 4., -1.), turn);
+        let speed = if variant == 0 { 0. } else { 5. };
+        let front = ChassisSpec::from_json(ACV[0])
+            .unwrap()
+            .install(&mut world, pose, speed, variant == 0)
+            .unwrap();
+        let connected = ChassisSpec::from_json(ACV[1])
+            .unwrap()
+            .attach(&mut world, &front, connector)
+            .unwrap();
+        let actuator = connected.actuator.unwrap();
+        // The compiled rear chassis starts at rest (ChChassis.cpp:294-330).
+        let rear = world.body_mut(connected.chassis.body).unwrap();
+        (rear.velocity, rear.angular_velocity) = (Vec3::ZERO, Vec3::ZERO);
+        if variant == 1 {
+            world.body_mut(front.body).unwrap().angular_velocity =
+                turn.rotate(Vec3::new(0.2, -0.3, 0.5));
+        }
+        let mut compare = |world: &System, step: usize| {
+            let Some(r) = rows
+                .iter()
+                .find(|r| r[0] == variant as f64 && r[1] == step as f64)
+            else {
+                return;
+            };
+            let state = steering_state(world, actuator).unwrap();
+            assert!((input(step) - r[2]).abs() < 1e-15);
+            assert_eq!(state.input, input(step.saturating_sub(1)));
+            let mut check = |k: usize, e: f64| {
+                worst[k] = worst[k].max(e);
+                assert!(
+                    e <= ARTICULATED[k],
+                    "variant {variant} step {step} value {k}: {e}"
+                );
+            };
+            check(0, (state.displacement - r[3]).abs());
+            for (body, r) in [front.body, connected.chassis.body]
+                .into_iter()
+                .zip(r[4..].chunks(13))
+            {
+                let v = |i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);
+                let Body {
+                    position,
+                    orientation: q,
+                    velocity,
+                    angular_velocity,
+                    ..
+                } = world.body(body).unwrap();
+                check(1, (*position - v(0)).norm());
+                let e = [q.w - r[3], q.x - r[4], q.y - r[5], q.z - r[6]];
+                check(2, e.iter().map(|e| e.abs()).fold(0., f64::max));
+                check(3, (*velocity - v(7)).norm());
+                check(4, (*angular_velocity - v(10)).norm());
+            }
+        };
+        compare(&world, 0);
+        for step in 1..=1000 {
+            assert!(set_steering(&mut world, actuator, input(step - 1)));
+            world.step(1e-3).unwrap();
+            compare(&world, step);
+        }
+        assert!(!set_steering(&mut world, actuator, 1.1));
+        assert!(!set_steering(&mut world, actuator, f64::NAN));
+    }
+    println!("articulated connector, largest errors:");
+    worst.iter().for_each(|e| println!("  {e:.1e}"));
+    for bad in ["0", "-30", "180", "1e999", "\"30\""] {
+        let text = ACV[2].replace("30", bad);
+        assert_ne!(text, ACV[2]);
+        assert!(ConnectorSpec::from_json(&text).is_none(), "{bad}");
     }
 }

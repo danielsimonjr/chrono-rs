@@ -55,6 +55,7 @@ fn pose() -> Frame {
     )
 }
 
+/// The value of `SuspensionTypeWV` with the code that the compiled reference wrote.
 fn suspension(code: i64) -> SuspensionKind {
     match code {
         1 => SuspensionKind::DoubleWishbone,

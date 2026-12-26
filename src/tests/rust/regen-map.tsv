@@ -80,6 +80,7 @@ bullet-pairs.csv	bullet-pairs		bullet-pairs.csv
 bullet-settings.csv	bullet-settings		bullet-settings.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
 camera-intrinsics.csv	camera-intrinsics		camera-intrinsics.csv
+connector-articulated.csv	connector-articulated		connector-articulated.csv
 metal-despeckle.csv	metal-despeckle		metal-despeckle.csv
 metal-post.csv	metal-post		metal-post.csv
 cascade-inertia.csv	cascade-step	?	-

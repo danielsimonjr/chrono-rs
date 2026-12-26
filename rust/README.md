@@ -5473,6 +5473,8 @@ Use `world.addChassis(json, options)` on a rigid system or the `world` of a shaf
 | `ChassisConnectorTorsion` | Roll about reference X with linear stiffness K and damping K/100 |
 | `ChassisConnectorArticulated` | Driven yaw about reference Z. Positive input turns the rear clockwise relative to the front |
 
+The articulated connector turns by the input that you give before the step. The compiled motor keeps the angle of its last update, so it follows a new input one step late in a step without contacts.
+
 The package includes an articulated vehicle example with two free chassis sections and no gravity.
 
 ```js

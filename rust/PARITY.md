@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 401 | 4604 | 26156 | 98.5% |
-| Rust items | 341 | 4609 | 26211 | 98.7% |
-| JavaScript items | 363 | 4640 | 26158 | 98.6% |
-| Tests | 388 | 4636 | 26137 | 98.5% |
+| Entries | 389 | 4608 | 26164 | 98.5% |
+| Rust items | 336 | 4613 | 26212 | 98.7% |
+| JavaScript items | 355 | 4644 | 26162 | 98.7% |
+| Tests | 377 | 4640 | 26144 | 98.6% |
 
 The audits of 1535 headers have 31161 entries.
 <!-- audits:end -->
@@ -383,6 +383,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [interactive-driver](tests/interactive-driver.csv) | 68 × 14 | ChInteractiveDriver through two scripts: cumulative key presses up to every clamp, the braking coupling of the throttle keys, Advance with steps that are and are not multiples of the internal step, zero and negative steps, gains, increments and internal steps, the lock and joystick modes, the held keyboard mode with throttle, brake, steering and clutch keys, and the default keyboard mode before and after an explicit one: the modes, the four targets and the four inputs after each run | [Rust](tests/interactive_driver.rs) · [Wasm](tests/interactive_driver.mjs) | [Generator](../src/tests/rust/interactive-driver.sh) |
 | [chassis-shapes](tests/chassis-shapes.csv) | 82 × 1/7/15 | ChRigidChassis and ChRigidChassisRear built from the 31 chassis files of data/vehicle: HasCollision, HasPrimitives, HasMesh and the shapes that SetVisualizationType(PRIMITIVES), MESH and COLLISION puts on the body (kind, frame, radius, height, lengths); the row of the one file whose mesh is not in the data directory holds its index alone | [Rust](tests/rigid_chassis.rs) · [Wasm](tests/rigid_chassis.mjs) | [Generator](../src/tests/rust/chassis-shapes.sh) |
 | [rigid-chassis](tests/rigid-chassis.csv) | 31 × 28 | Every RigidChassis and RigidChassisRear file of data/vehicle read by the real classes: body mass, COM position, inertia tensor about the COM, driver frame, rear and front connector points | [Rust](tests/rigid_chassis.rs) · [Wasm](tests/rigid_chassis.mjs) | [Generator](../src/tests/rust/rigid-chassis.sh) |
+| [connector-articulated](tests/connector-articulated.csv) | 45 × 1/30 | ChassisConnectorArticulated of data/vehicle/articulated_chassis: GetMaxSteeringAngle, then the motor angle and the state of both chassis in 1000 steps of 1 ms, with the front chassis fixed and free | [Rust](tests/connectors.rs) · [Wasm](tests/connectors.mjs) |
 | [controller-steering](tests/controller-steering.csv) | 122 × 24 | Forward and rear steering, speed saturation and reset on a lane change | [Rust](tests/controller_steering.rs) · [Wasm](tests/controller_steering.mjs) | [Generator](../src/tests/rust/controller-steering.sh) |
 | [control-filters](tests/control-filters.csv) | 15094 × 12 | Analogue, Butterworth, ISO 2631-1 and 2631-5 filters, running and moving averages, motion filters and both seat loggers | [Rust](tests/control_filters.rs) · [Wasm](tests/control_filters.mjs) | [Generator](../src/tests/rust/control-filters.sh) |
 | [control-steering](tests/control-steering.csv) | 1142 × 24 | XT, SR (open and closed path), Stanley and pure-pursuit steering controllers and the adaptive speed controller on a lane change and a circle, with resets, rear steering and JSON file constructors. The pure-pursuit rows compare with a derived class that has the documented target and angle. The compiled class is in the last column and differs | [Rust](tests/control_steering.rs) · [Wasm](tests/control_steering.mjs) | [Generator](../src/tests/rust/control-steering.sh) |
