@@ -324,6 +324,14 @@ async function replayCase(id) {
             checked++;
         }
     }
+    if (id === 18) {
+        // PrintTimeSteps: each call of timeStep after a step logs the values of its row 20, here two calls for each step but the last.
+        const lines = run.printTimeSteps().trimEnd().split("\n");
+        const expected = mine.filter(r => r[0] === 20).flatMap(r => [r, r].map(r => [r[5], r[3], r[4]].map(x => Number(x.toPrecision(6))))).slice(0, -1);
+        assert.equal(lines[0], "index,time_step,min_courant_viscous_time_step,min_acceleration_time_step");
+        assert.deepEqual(lines.slice(1).map(l => l.split(",").map(Number)), expected.map((x, i) => [i, ...x]));
+        assert.match(run.printStats(), new RegExp(`Quantity: time_step\n  Calls: ${expected.length}\n`));
+    }
     if (fea) {
         run.setMeshStates(fea.states(steps));
         const { markers } = run.state();
@@ -457,6 +465,8 @@ let coupledPeak = 0;
     const run = await createSphRun(module, caseOptions(17));
     const t = run.timeStep(true);
     assert.deepEqual(t, { courant: Number.MAX_VALUE, acceleration: Number.MAX_VALUE, current: null });
+    assert.equal(run.printStats(), "\n=== Quantity Statistics ===\n");
+    assert.throws(() => run.printTimeSteps(), /'time_step' not found/);
     assert.throws(() => run.timeStep(1));
 }
 await assert.rejects(createSphRun(module, caseOptions(2)));

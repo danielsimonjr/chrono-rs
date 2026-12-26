@@ -274,7 +274,16 @@ fn clean(text: &str) -> Vec<String> {
 }
 
 fn compare_texts(c: usize, case: &[(i32, Vec<f64>)], p: &Problem) {
-    assert_eq!(p.log(), text(&of(case, 22)[0]), "case {c}");
+    let mut log = p.log().to_owned();
+    // The generator puts its surface into the fluid itself, so its text lacks the line of `AddFeaSurface`,
+    // which fsi_interface.rs replays (rows 12).
+    if let Some(r) = of(case, 11).first() {
+        let kind = if r[0] == 1. { "segments" } else { "faces" };
+        let line = format!("Add FEA surface with {} {kind}\n", r[6]);
+        assert_eq!(log.matches(&line).count(), 1, "case {c}");
+        log = log.replace(&line, "");
+    }
+    assert_eq!(log, text(&of(case, 22)[0]), "case {c}");
     let files = p.initial_marker_files();
     for r in of(case, 23) {
         let which = r[0] as usize;

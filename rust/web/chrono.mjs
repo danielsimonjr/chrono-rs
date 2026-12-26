@@ -9102,8 +9102,9 @@ export async function createSph(source) {
 //     removeCenter, checkEmbedded } (one surface: pattern "FULL", "STAR", "CENTERED", "OUTWARD" or "INWARD"), or with
 //     { name, mesh, average, checkEmbedded } AddFeaMesh of a mesh as in fsiInterface.addFeaMesh1D (patterns "FULL", "CENTERED").
 // sides are the BoxSide or CylSide bits; levels are 16-bit gray levels in reading order. Returns { sph, bce, removed,
-// offsets, sphAabb, aabb, domain, bc, bodies, wavemaker, log, files } with { grid, position } per particle and marker, at most
+// offsets, sphAabb, aabb, domain, bc, bodies, wavemaker, isFsiSolid, log, files } with { grid, position } per particle and marker, at most
 // 2^16 in all. bodies holds { numBce, removed } of each solid, the wave maker last; wavemaker is { size, pos, motor } or null;
+// isFsiSolid tells for each feaMesh operation whether its mesh or its own surface has elements in the fluid;
 // log is what the C++ prints with SetVerbose(true) (verbose: true) and files the texts of SaveInitialMarkers.
 // compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer, the narrow periodic domain of the wave
 // tank and the center-of-mass frame of the pruned solids.
@@ -9274,8 +9275,46 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
         const size = wasm.sph_problem_text(i);
         return size === 0 ? "" : readText(wasm, size);
     });
-    return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc, bodies, wavemaker, log,
+    const isFsiSolid = ops.filter(o => o.op === "feaMesh").map(() => take(1)[0] === 1);
+    return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc, bodies, wavemaker, isFsiSolid, log,
         files: { "sph_grid.txt": sphGrid, "bce_grid.txt": bceGrid, "body_bce.txt": bodyBce } };
+}
+
+// The warnings of CheckSPHParameters, or its exception as an Error.
+function sphWarnings(wasm, size) {
+    check(size !== -1);
+    if (size < 0) throw new Error(readText(wasm, -size));
+    return size === 0 ? [] : readText(wasm, size).split("\0").slice(0, -1);
+}
+
+// ChFsiFluidSystemSPH::CheckSPHParameters (sph::check): the list of its warnings for these settings, by default those of
+// InitParams; throws an Error with the message of its exception. problem "crm" or "cfd"; viscosityMethod "laminar",
+// "artificialUnilateral" or "artificialBilateral"; rheology "muOfI" or "mcc"; domain { min, max } and h in m, viscosity in Pa s;
+// spacingRatio is d0_multiplier (h over the spacing); layers is num_bce_layers; shifting null or { method, xsph, push, pull }
+// with the methods of createSphRun; without a method the coefficients say what SetShiftingMethod's functions changed.
+export async function checkSphParameters(source, {
+    problem = "crm", implicit = false, nonNewtonian = false, viscosityMethod = "artificialUnilateral", viscosity = 1e-3, rheology = "muOfI",
+    mccM = 0, mccKappa = 0, mccLambda = 0, mccVLambda = 0, domain = { min: [0, 0, 0], max: [0, 0, 0] }, h = 0.012, spacingRatio = 1.2,
+    kernel = "cubic", layers = 3, shifting = { method: "xsph" },
+} = {}) {
+    const wasm = await instantiate(source);
+    const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
+    check(typeof implicit === "boolean" && typeof nonNewtonian === "boolean");
+    const { method = null, xsph = 0.5, push = 3, pull = 1 } = shifting ?? {};
+    writeVectors(wasm, wasm.mesh_values, [pick(["cfd", "crm"], problem), Number(implicit), Number(nonNewtonian),
+        pick(["laminar", "artificialUnilateral", "artificialBilateral"], viscosityMethod), viscosity, pick(["muOfI", "mcc"], rheology),
+        mccM, mccKappa, mccLambda, mccVLambda, ...vector(domain.min), ...vector(domain.max), h, spacingRatio, pick(SPH_KERNELS, kernel), layers,
+        pick([null, "ppst", "xsph", "ppstXsph", "diffusion", "diffusionXsph"], method), xsph, push, pull]);
+    return sphWarnings(wasm, wasm.sph_check());
+}
+
+// ChFsiFluidSystemSPH::SetContainerDim with Initialize (sph::check::container_domain): the default computational domain
+// { min, max } (m) of a container of the size `dimensions` (m) with the kernel length h (m), centered at the origin.
+export async function sphContainerDomain(source, dimensions, h) {
+    const wasm = await instantiate(source);
+    check(Number.isFinite(h));
+    const d = geometryResult(wasm, wasm.sph_container_domain(...vector(dimensions), h));
+    return { min: Array.from(d.subarray(0, 3)), max: Array.from(d.subarray(3, 6)) };
 }
 
 // ChFsiFluidSystemSPH explicit step (sph::run): the WCSPH (problem "cfd") or CRM (problem "crm") step of
@@ -9740,6 +9779,9 @@ function sphFsiHandle(wasm, markers) {
             check(n >= 0);
             return n;
         },
+        // PrintStats and PrintTimeSteps of the fluid, as in createSphRun: the step sizes of the fluid sub-steps.
+        printStats: () => loggedText(wasm, wasm.sph_run_log_text(true, 0)),
+        printTimeSteps: () => loggedText(wasm, wasm.sph_run_log_text(true, 1)),
         // ChFsiSystem::SetGravitationalAcceleration (m/s^2) of both phases; throws for a refused value.
         setGravity(gravity) {
             check(wasm.sph_fsi_gravity(...vector(gravity)) === 1);
@@ -9805,6 +9847,19 @@ function sphRunHandle(wasm, markers) {
             markers = n;
             return geometryResult(wasm, wasm.sph_run_state())[4] - 1;
         },
+        // ChFsiFluidSystemSPH::AddBoxSPH: fluid particles at the ChGridSampler points of the box { center, halfDim } (m) at the
+        // spacing of the system, before the first step. zeroHeight (m) gives the hydrostatic state as in createSphRun, velocity
+        // is in m/s. They follow the fluid particles in state(). Returns their number.
+        addBox({ center, halfDim, zeroHeight = null, velocity = [0, 0, 0] }) {
+            writeVectors(wasm, wasm.mesh_values, [...vector(center), ...vector(halfDim), Number(zeroHeight !== null), zeroHeight ?? 0,
+                ...vector(velocity)]);
+            const n = wasm.sph_run_add_box();
+            check(n > 0);
+            markers += n;
+            return n;
+        },
+        // CheckSPHParameters of Initialize: the warnings about the settings of this system, as checkSphParameters.
+        checkParameters: () => sphWarnings(wasm, wasm.sph_run_check()),
         // UseNodeDirections, before the first step: how the 1-D meshes curve between their nodes, "none" (default, or
         // "average" for meshes built with average: true) or "exact", with the directions of setMeshStates.
         useNodeDirections(mode) {
@@ -9896,11 +9951,16 @@ function sphRunHandle(wasm, markers) {
         // use_variable_time_step (true or false; without an argument it stays, as the fluid file set it): returns
         // { courant, acceleration, current }, the least Courant-viscous and acceleration time steps of the last step (s)
         // and GetCurrentStepSize, 0.3 times the smaller from the second step on (null with the fixed step or before it).
+        // Each call that returns a computed step logs it, as GetCurrentStepSize.
         timeStep(variable) {
             check(variable === undefined || typeof variable === "boolean");
             const d = geometryResult(wasm, wasm.sph_run_time_step(variable === undefined ? 2 : Number(variable)));
             return { courant: d[0], acceleration: d[1], current: d[2] < 0 ? null : d[2] };
         },
+        // PrintStats as text, and PrintTimeSteps as the text of its file: the computed step sizes that timeStep returned.
+        // printTimeSteps throws while no computed step size is logged.
+        printStats: () => loggedText(wasm, wasm.sph_run_log_text(false, 0)),
+        printTimeSteps: () => loggedText(wasm, wasm.sph_run_log_text(false, 1)),
         // SetFreeFlowDuration (s): every particle stays active before it.
         setFreeFlowDuration(duration) {
             check(Number.isFinite(duration) && wasm.sph_run_free_flow_duration(duration) === 1);
@@ -10094,6 +10154,72 @@ export async function createSphOutput(source) {
         },
         bodyHeader: () => readText(wasm, wasm.sph_solid_row(2)),
         nodeHeader: () => readText(wasm, wasm.sph_solid_row(3)),
+    };
+}
+
+// The text of a logger, or its reason as an Error.
+function loggedText(wasm, size) {
+    if (size < -1) throw new Error(readText(wasm, -size));
+    return readText(wasm, size);
+}
+
+// CountLogger and QuantityLogger of SphUtilsLogging.cuh (sph::logging): counts holds integers by name, quantities real
+// numbers. add is AddCount or AddValue, increment and set are Increment and SetValue; stats(name) is GetStats, statsText()
+// the text of PrintStats, statsJson(extra) the text of PrintStatsJson with `extra` JSON members after it; enable(on),
+// enabled() and clear(). quantities.valuesText(names) is the file of WriteQuantityValuesToFile and throws for a name without
+// values. allStatsText() is PrintAllStats. At most 2^20 values and 1024 names of 256 bytes for each logger. By
+// default quantities.set overwrites the last value and the JSON escapes a name; compiledQuirks appends and escapes nothing.
+export async function createSphLogger(source, { compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_log_add === "function" && typeof compiledQuirks === "boolean");
+    const logger = (id, valid) => {
+        const add = what => (name, value) => {
+            check(typeof name === "string" && valid(value));
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.sph_log_add(id, what, value, compiledQuirks) === 1);
+        };
+        const increment = add(1);
+        return {
+            add: add(0),
+            increment: (name, delta = 1) => increment(name, delta),
+            set: add(2),
+            stats(name) {
+                check(typeof name === "string");
+                writeBytes(wasm, new TextEncoder().encode(name));
+                const [min, max, avg, total, callCount, lastValue] = geometryResult(wasm, wasm.sph_log_stats(id));
+                return { min, max, avg, total, callCount, ...(id === 1 && { lastValue }) };
+            },
+            statsText() {
+                writeBytes(wasm, new Uint8Array(0));
+                return readText(wasm, wasm.sph_log_text(id, compiledQuirks));
+            },
+            statsJson(extra = "") {
+                check(typeof extra === "string");
+                writeBytes(wasm, new TextEncoder().encode(extra));
+                return readText(wasm, wasm.sph_log_text(3 + id, compiledQuirks));
+            },
+            enable(on) {
+                check(typeof on === "boolean" && wasm.sph_log_control(id, Number(on)) === Number(on));
+            },
+            enabled: () => wasm.sph_log_control(id, 3) === 1,
+            clear() { check(wasm.sph_log_control(id, 2) >= 0); },
+        };
+    };
+    return {
+        counts: logger(0, Number.isSafeInteger),
+        quantities: {
+            ...logger(1, Number.isFinite),
+            valuesText(names) {
+                check(Array.isArray(names) && names.length <= 1024 && names.every(n => typeof n === "string" && !n.includes("\0")));
+                writeBytes(wasm, new TextEncoder().encode(names.join("\0")));
+                return loggedText(wasm, wasm.sph_log_values(names.length));
+            },
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        allStatsText() {
+            writeBytes(wasm, new Uint8Array(0));
+            return readText(wasm, wasm.sph_log_text(2, compiledQuirks));
+        },
     };
 }
 

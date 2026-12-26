@@ -1072,6 +1072,8 @@ crm-terrain.csv	sph-problem		crm-terrain.csv
 sph-fea-run.csv	sph-run		sph-fea-run.csv
 sph-run.csv	sph-run		sph-run.csv
 sph-output.csv	sph-output		sph-output.csv
+sph-logging.csv	sph-logging		sph-logging.csv
+sph-check.csv	sph-check		sph-check.csv
 sph-splashsurf.csv	sph-splashsurf		sph-splashsurf.csv
 sph-boundary.csv	sph-boundary		sph-boundary.csv
 sph-cfd.csv	sph-cfd		sph-cfd.csv

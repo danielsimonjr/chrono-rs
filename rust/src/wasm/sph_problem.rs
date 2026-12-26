@@ -224,6 +224,8 @@ fn build(input: &[f64]) -> Option<Vec<f64>> {
     let mut removed = Vec::new();
     let mut system = System::new(Vec3::ZERO);
     let mut bodies = Vec::new();
+    // IsFsiSolid of each FEA surface or mesh, in the order of the operations.
+    let (mut fea, mut meshes) = (Vec::new(), 0);
     for op in input[ops_at..levels_at].as_chunks::<OP_WIDTH>().0 {
         let a = &op[1..];
         match index(op[0])? {
@@ -318,7 +320,10 @@ fn build(input: &[f64]) -> Option<Vec<f64>> {
                     check_embedded: a[9] != 0.,
                 });
             }
-            10 => p.add_fea_surface(data.surface()?, a[0] != 0.),
+            10 => {
+                let i = p.add_fea_surface(data.surface()?, a[0] != 0.);
+                fea.push(f64::from(i.is_some_and(|i| p.is_fsi_surface(i))));
+            }
             11 => {
                 let name = data.count()?;
                 let name = data.take(name)?.iter();
@@ -328,6 +333,8 @@ fn build(input: &[f64]) -> Option<Vec<f64>> {
                 let mesh = FeaInput::read(&mut r, [true; 2])?;
                 data.0 = r.0;
                 p.add_fea_mesh(&name, &mesh.mesh(), a[1] != 0., a[0] != 0.)?;
+                fea.push(f64::from(p.is_fsi_mesh(meshes)));
+                meshes += 1;
             }
             _ => return None,
         }
@@ -358,7 +365,7 @@ fn build(input: &[f64]) -> Option<Vec<f64>> {
     let (os, ob) = p.offsets();
     let rows = m.sph.len() + m.bce.len();
     let mut out = Vec::new();
-    let extra = removed.len() + solids.len() + wave.len();
+    let extra = removed.len() + solids.len() + wave.len() + fea.len();
     out.try_reserve_exact(5 + extra + 27 + 6 * rows).ok()?;
     out.extend([
         m.sph.len() as f64,
@@ -394,6 +401,7 @@ fn build(input: &[f64]) -> Option<Vec<f64>> {
             x.z,
         ]);
     }
+    out.extend(fea);
     TEXTS.set([log, sph, bce, body]);
     Some(out)
 }

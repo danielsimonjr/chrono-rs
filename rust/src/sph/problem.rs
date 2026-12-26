@@ -271,6 +271,8 @@ pub struct Problem {
     references: Vec<Frame>,
     /// FEA surfaces with their embedded check.
     surfaces: Vec<(FeaSurface, bool)>,
+    /// The 1-D and the 2-D surface of each mesh of `add_fea_mesh`, as numbers in `surfaces`.
+    fea_meshes: Vec<[Option<usize>; 2]>,
     /// The body markers of the last [Problem::prepare].
     body_bce: Vec<Vec<Vec3>>,
 }
@@ -333,6 +335,7 @@ impl Problem {
             meshes: Vec::new(),
             references: Vec::new(),
             surfaces: Vec::new(),
+            fea_meshes: Vec::new(),
             body_bce: Vec::new(),
         })
     }

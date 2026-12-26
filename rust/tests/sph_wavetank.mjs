@@ -100,7 +100,16 @@ for (const [id, c] of cases) {
         });
     }
     for (const [body, count] of of(c, 17)) assert.equal(r.bodies[body].numBce, count, `case ${id} body ${body}`);
-    assert.equal(r.log, text(of(c, 22)[0]), `case ${id} log`);
+    let log = r.log;
+    // The generator puts its surface into the fluid itself, so its text lacks the line of AddFeaSurface,
+    // which fsi_interface.mjs replays (rows 12).
+    const [surface] = of(c, 11);
+    if (surface) {
+        const line = `Add FEA surface with ${surface[6]} ${surface[0] === 1 ? "segments" : "faces"}\n`;
+        assert.equal(log.split(line).length, 2, `case ${id} surface line`);
+        log = log.replace(line, "");
+    }
+    assert.equal(log, text(of(c, 22)[0]), `case ${id} log`);
     const files = Object.values(r.files);
     for (const [which, ...codes] of of(c, 23)) assert.deepEqual(clean(files[which]), clean(text(codes)), `case ${id} file ${which}`);
     const [w] = of(c, 4);

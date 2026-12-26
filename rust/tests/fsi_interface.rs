@@ -10,6 +10,7 @@
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1, |reference|);
 //! counts, indices, texts and refusals are exact.
+use chrono_rs::bce::{CablePattern, ShellPattern};
 use chrono_rs::sph::problem::{FeaSurface, Grid, Problem};
 use chrono_rs::{
     fea::contact::{
@@ -17,8 +18,9 @@ use chrono_rs::{
         ContactNode, NodeKind,
     },
     fsi::{
-        CouplingScheme, Error, FeaMesh, FluidPhase, FsiBody, FsiBodyState, FsiMeshForce,
-        FsiMeshState, FsiSystem, Interface, InterfaceKind, Load, NodeState, SpringFluid,
+        CouplingScheme, Error, FeaMesh, FluidPhase, FsiBody, FsiBodyState, FsiMesh1D, FsiMesh2D,
+        FsiMeshForce, FsiMeshState, FsiSystem, Interface, InterfaceKind, Load, NodeState,
+        SpringFluid,
     },
     math::{Quat, Vec3},
     mbs_yaml::{
@@ -590,6 +592,61 @@ fn a_mesh_gives_the_compiled_surfaces() {
         };
         assert_eq!(p.add_fea_mesh("bad", &bad, false, true), None);
         assert_eq!((p.log().to_owned(), p.fea_surfaces().len()), before);
+        assert!(!p.is_fsi_mesh(1));
+    }
+    // AddFeaSurface and IsFsiSolid: rows 11 ask for the mesh, s1, s2, t1 and an empty set after each step.
+    let (s1, _, t1) = surfaces();
+    let one = FsiMesh1D::segments(&s1);
+    let two = FsiMesh2D::triangles(&t1);
+    let cable = FeaSurface::from_segments(&one, CablePattern::Full, false);
+    let shell = FeaSurface::from_triangles(&two, ShellPattern::Centered);
+    let none = SurfaceKind::SegmentSet;
+    let empty = FsiMesh1D::segments(&ContactSurface::new(none, None, None));
+    let empty = FeaSurface::from_segments(&empty, CablePattern::Full, false);
+    let no_faces = FeaSurface::Shell {
+        nodes: Vec::new(),
+        triangles: Vec::new(),
+        pattern: ShellPattern::Centered,
+        remove_center: false,
+    };
+    for (r, mesh) in meshes.iter().enumerate() {
+        let mut p = Problem::new(Grid::Cartesian, 0.1, 3).unwrap();
+        let mut ids = [None; 3];
+        let asked = rows("11").into_iter().filter(|x| x[0] == r as f64);
+        let mut steps = 0;
+        for row in asked {
+            match row[1] as usize {
+                0 => assert!(!p.is_fsi_surface(0)),
+                1 => {
+                    p.add_fea_mesh("mesh", mesh, false, true).unwrap();
+                    // The surfaces of the mesh itself are not solids of their own.
+                    assert!((0..p.num_fea_surfaces()).all(|i| !p.is_fsi_surface(i)));
+                    p.set_verbose(true);
+                }
+                2 => ids[0] = p.add_fea_surface(cable.clone(), true),
+                3 => ids[1] = p.add_fea_surface(shell.clone(), false),
+                _ => {
+                    let before = p.num_fea_surfaces();
+                    ids[2] = p.add_fea_surface(empty.clone(), true);
+                    assert_eq!(p.add_fea_surface(no_faces.clone(), true), None);
+                    assert_eq!(p.num_fea_surfaces(), before);
+                }
+            }
+            let is = |i: Option<usize>| f64::from(i.is_some_and(|i| p.is_fsi_surface(i)));
+            let got = [
+                f64::from(p.is_fsi_mesh(0)),
+                is(ids[0]),
+                0.,
+                is(ids[1]),
+                is(ids[2]),
+            ];
+            assert_eq!(got, row[2..], "mesh {r} step {}", row[1]);
+            steps += 1;
+        }
+        assert_eq!(steps, 5);
+        let text = rows("12").into_iter().find(|x| x[0] == r as f64).unwrap();
+        let text: String = text[1..].iter().map(|&c| char::from(c as u8)).collect();
+        assert_eq!(p.log(), text);
     }
 }
 

@@ -24,6 +24,9 @@
 #  9,character codes                                       what Initialize prints
 #  10,mesh,character codes                                 what the REAL ChFsiProblemSPH::AddFeaMesh (cut out of
 #      ChFsiProblemSPH.cpp) prints for the mesh of routes 2 mesh and 2 mesh + 1
+#  11,mesh,step,IsFsiSolid of the mesh,of s1,s2,t1 and an empty segment set   the REAL ChFsiProblemSPH::IsFsiSolid before
+#      (step 0) and after AddFeaMesh (1), and after AddFeaSurface of s1 (2), of t1 (3) and of the empty sets (4)
+#  12,mesh,character codes                                 what those calls of the REAL AddFeaSurface print
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -39,7 +42,8 @@ fsi="$root/src/chrono_fsi"
     sed -n '/^void ChFsiInterfaceSPH::ExchangeSolidStates() {/,/^}/p' "$fsi/sph/ChFsiInterfaceSPH.cpp"
     sed -n '/^void ChFsiInterfaceSPH::ExchangeSolidForces() {/,/^}/p' "$fsi/sph/ChFsiInterfaceSPH.cpp"
 } > "$tmp/exchange.inc"
-sed -n '/^void ChFsiProblemSPH::AddFeaMesh(/,/^}/p' "$fsi/sph/ChFsiProblemSPH.cpp" > "$tmp/add_mesh.inc"
+sed -n '/^void ChFsiProblemSPH::AddFea\(Mesh\|Surface\)(/,/^}/p; /^bool ChFsiProblemSPH::IsFsiSolid(std::shared_ptr<fea/,/^}/p' \
+    "$fsi/sph/ChFsiProblemSPH.cpp" > "$tmp/add_mesh.inc"
 cat > "$tmp/main.cpp" <<'CPP'
 #include <algorithm>
 #include <cstdio>
@@ -420,12 +424,17 @@ static void fluid_system() {
     out << ',' << threw << ',' << f.GetSimTime() << ',' << (std::abs(error) < 1e-12 ? 0 : 1) << '\n';
 }
 
-// The members of ChFsiProblemSPH that its AddFeaMesh uses.
+// The members of ChFsiProblemSPH that its FEA functions use.
 struct ChFsiProblemSPH {
     bool m_verbose = true;
     TestFsi* m_sysFSI;
     std::map<std::shared_ptr<ChMesh>, unsigned int> m_fsi_meshes1D, m_fsi_meshes2D;
+    std::map<std::shared_ptr<ChContactSurface>, unsigned int> m_fsi_surfaces1D, m_fsi_surfaces2D;
     void AddFeaMesh(std::shared_ptr<fea::ChMesh> mesh, bool check_embedded);
+    void AddFeaSurface(std::shared_ptr<fea::ChContactSurfaceSegmentSet> surface, bool check_embedded);
+    void AddFeaSurface(std::shared_ptr<fea::ChContactSurfaceMesh> surface, bool check_embedded);
+    bool IsFsiSolid(std::shared_ptr<fea::ChMesh> mesh);
+    bool IsFsiSolid(std::shared_ptr<fea::ChContactSurface> surface);
 };
 using std::cout;
 using std::endl;
@@ -435,7 +444,8 @@ using std::endl;
 // contact surfaces come in the order 2-D, empty 1-D, s2, s1 (the first with xyz elements is taken), 2 a mesh of two
 // cable elements and one tetrahedron without surfaces.
 static void routes() {
-    std::string printed[3];
+    std::string printed[3], surfaces[3];
+    std::vector<int> solid[3];
     for (int r = 0; r < 3; r++) {
         Scene c;
         StubFluid fluid;
@@ -483,9 +493,27 @@ static void routes() {
             mesh->SetName("mesh " + std::to_string(r));
             std::ostringstream text;
             auto* old = std::cout.rdbuf(text.rdbuf());
+            auto empty = chrono_types::make_shared<ChContactSurfaceSegmentSet>(mat);
+            auto ask = [&] {
+                for (bool b : {problem.IsFsiSolid(mesh), problem.IsFsiSolid(std::shared_ptr<ChContactSurface>(c.s1)),
+                               problem.IsFsiSolid(std::shared_ptr<ChContactSurface>(c.s2)), problem.IsFsiSolid(std::shared_ptr<ChContactSurface>(c.t1)),
+                               problem.IsFsiSolid(std::shared_ptr<ChContactSurface>(empty))})
+                    solid[r].push_back(b);
+            };
+            ask();
             problem.AddFeaMesh(mesh, true);
-            std::cout.rdbuf(old);
             printed[r] = text.str();
+            text.str("");
+            ask();
+            problem.AddFeaSurface(c.s1, true);
+            ask();
+            problem.AddFeaSurface(c.t1, false);
+            ask();
+            problem.AddFeaSurface(empty, true);
+            problem.AddFeaSurface(chrono_types::make_shared<ChContactSurfaceMesh>(mat), true);
+            ask();
+            std::cout.rdbuf(old);
+            surfaces[r] = text.str();
         }
         auto id = [&](std::shared_ptr<ChNodeFEAxyz> p) { return std::find(n.begin(), n.end(), p) - n.begin(); };
         auto m1 = fsi.AddFeaMesh1D(mesh, false);
@@ -500,6 +528,16 @@ static void routes() {
     for (int r = 0; r < 3; r++) {
         out << "10," << r;
         for (char ch : printed[r]) out << ',' << int(ch);
+        out << '\n';
+    }
+    for (int r = 0; r < 3; r++) {
+        for (int k = 0; k < 5; k++) {
+            out << "11," << r << ',' << k;
+            for (int j = 0; j < 5; j++) out << ',' << solid[r][5 * k + j];
+            out << '\n';
+        }
+        out << "12," << r;
+        for (char ch : surfaces[r]) out << ',' << int(ch);
         out << '\n';
     }
 }

@@ -140,6 +140,21 @@ assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
     assert.deepEqual(timed.settings(), { scheme: "concurrent", stepCfd: 1e-4, stepMbd: 1e-4, verbose: true });
 }
 
+// PrintStats and PrintTimeSteps of the coupled system: the fixed step logs nothing; with the variable time step every fluid
+// sub-step after the first logs its computed size, 0.3 times the smaller limit.
+{
+    const solver = coarse["sph_solver.yaml"], variable = solver.replace("use_variable_time_step: false", "use_variable_time_step: true");
+    assert.notEqual(variable, solver);
+    const [fixed, free] = [await createSphFsiFromYaml(source, wrapper, coarse), await createSphFsiFromYaml(source, wrapper, { ...coarse, "sph_solver.yaml": variable })];
+    fixed.step();
+    free.step();
+    assert.equal(fixed.printStats(), "\n=== Quantity Statistics ===\n");
+    assert.throws(() => fixed.printTimeSteps(), /'time_step' not found/);
+    const rows = free.printTimeSteps().trimEnd().split("\n").slice(1).map(l => l.split(",").map(Number));
+    assert.ok(rows.length > 0 && free.printStats().includes(`Quantity: time_step\n  Calls: ${rows.length}\n`));
+    for (const [, step, courant, acceleration] of rows) assert.ok(Math.abs(step / (0.3 * Math.min(courant, acceleration)) - 1) < 1e-5);
+}
+
 // Rejections on the instance of the coupled system: a refused wrapper, a refused fluid file and a refused step leave
 // both systems of the instance as they were.
 const fsiExports = exports;

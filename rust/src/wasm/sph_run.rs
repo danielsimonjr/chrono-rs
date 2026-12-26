@@ -233,7 +233,7 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     };
     for _ in 0..n_surfaces {
         let check_embedded = surfaces.take(1)?[0] != 0.;
-        p.add_fea_surface(surfaces.surface()?, check_embedded);
+        p.add_fea_surface(surfaces.surface()?, check_embedded)?;
     }
     // The moving patch is not a problem with surfaces.
     if !surfaces.0.is_empty() || (terrain.is_some() && n_surfaces > 0) {
@@ -1506,7 +1506,7 @@ pub extern "C" fn sph_run_boundary_method(method: u32) -> i32 {
 
 /// `use_variable_time_step` of the system (0 off, 1 on, 2 as it is), then publish the least Courant-viscous
 /// and acceleration time steps of the last step and `GetCurrentStepSize` (s, -1 for the fixed
-/// step). Returns 3, or -1 without a system or for another flag (unchanged).
+/// step), which logs a computed step (`System::next_step_size`). Returns 3, or -1 without a system or for another flag (unchanged).
 #[no_mangle]
 pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
     let out = RUN.with_borrow_mut(|slot| match (slot.as_mut(), variable) {
@@ -1515,7 +1515,7 @@ pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
                 s.set_variable_time_step(variable == 1);
             }
             let (c, a) = s.time_step_limits();
-            Some(vec![c, a, s.current_step_size().unwrap_or(-1.)])
+            Some(vec![c, a, s.next_step_size().unwrap_or(-1.)])
         }
         _ => None,
     });
@@ -1523,6 +1523,24 @@ pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
         Some(v) => publish(v) as i32,
         None => -1,
     }
+}
+
+/// The step log of the system (`fsi` false) or of the fluid of the coupled system (true) as text in the
+/// byte buffer: `PrintStats` (`which` 0) or `PrintTimeSteps` (1). Returns its length, the negative
+/// length of the reason without logged time steps, or -1 without a system or for another `which`.
+#[no_mangle]
+pub extern "C" fn sph_run_log_text(fsi: bool, which: u32) -> i32 {
+    let text = |s: &System| match which {
+        0 => Some(Ok(s.step_log().stats_text())),
+        1 => Some(s.step_log().time_steps_text()),
+        _ => None,
+    };
+    let out = if fsi {
+        FSI.with_borrow(|slot| slot.as_ref().and_then(|f| text(f.fsi.fluid())))
+    } else {
+        RUN.with_borrow(|slot| slot.as_ref().and_then(|run| text(&run.0)))
+    };
+    out.map_or(-1, super::sph_logging::reply)
 }
 
 fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {

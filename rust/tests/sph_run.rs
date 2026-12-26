@@ -50,6 +50,7 @@
 //! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
 use chrono_rs::{
     bce::{CablePattern, CableSegment, ShellPattern, ShellTriangle},
+    cxx_text::stream,
     fsi::FsiMeshState,
     geometry::Aabb,
     math::{Frame, Quat, Vec3},
@@ -58,6 +59,7 @@ use chrono_rs::{
         boundary::{Method as Boundary, Problem as Physics},
         crm::{Rheology, Viscosity},
         dynamics,
+        logging::TIME_STEPS,
         problem::{
             box_side, BcType, FeaSurface, Grid, ParticleProperties, Problem, Shape, ALL_SIDES,
         },
@@ -724,7 +726,7 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             }
         }
         // GetCurrentStepSize of case 18: the fixed step first, then computeTimeStep.
-        let dt = match sys.current_step_size() {
+        let dt = match sys.next_step_size() {
             Some(h) if case == 18. => h.max(1e-6),
             _ => head[9],
         };
@@ -856,6 +858,22 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     }
     if steps <= max_steps {
         assert_eq!(checked, mine.len(), "case {case}: rows left unchecked");
+    }
+    if case == 18. {
+        // PrintTimeSteps: the computed step sizes of every step after the first, from the rows 20.
+        let mut lines = vec!["index,".to_string() + &TIME_STEPS.join(",")];
+        for (i, r) in (mine.iter().filter(|r| r[0] == 20.))
+            .take(steps - 1)
+            .enumerate()
+        {
+            let [c, a, h] = [r[3], r[4], r[5]].map(stream);
+            lines.push(format!("{i},{h},{c},{a}"));
+        }
+        assert_eq!(
+            sys.step_log().time_steps_text().unwrap().trim_end(),
+            lines.join("\n")
+        );
+        assert_eq!(sys.step_log().stats("time_step").call_count, steps - 1);
     }
     checked
 }
@@ -1365,6 +1383,9 @@ fn the_coupled_fluid_follows_its_variable_time_step() {
     let mut fsi = FsiSystem::new(fluid, &mut mbs, &[0], fixed).unwrap();
     fsi.step(&mut mbs, h).unwrap();
     assert_eq!(fsi.fluid().time(), probe.time());
+    // The first sub-step is the fixed one; every later one asks computeTimeStep.
+    let log = fsi.fluid().step_log().stats("time_step");
+    assert!(log.call_count >= steps.len() - 1 && log.last_value > 0.);
     let n = probe.num_fluid();
     assert_eq!(
         fsi.fluid().state().position[..n],

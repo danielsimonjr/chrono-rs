@@ -11243,6 +11243,20 @@ and the `CRM_FULL` file of a fluid has a header of 16 names over 12 values and a
 them, and a granular file at `CFD_FULL` has the columns of `STATE_PRESSURE`; `compiledQuirks` keeps the compiled files. The
 files of a running implicit system leave the strain-rate columns out. A call takes at most 2^15 markers in Wasm.
 
+`createSphLogger(source)` holds the CountLogger and the QuantityLogger of SphUtilsLogging.cuh (`sph::logging` natively):
+`counts` and `quantities` take `add`, `increment` and `set`, and give `stats(name)`, `statsText()`, `statsJson(extra)` and
+`quantities.valuesText(names)`, the texts that PrintStats, PrintStatsJson and WriteQuantityValuesToFile write. A running system
+logs its variable time step: `createSphRun(...).printStats()` and `printTimeSteps()`. Upstream, `SetValue` of a quantity appends
+although its comment says that it overwrites (SphUtilsLogging.cuh:220), and the JSON keeps a quotation mark in a name; by default
+the last value is overwritten and names are escaped, `compiledQuirks` keeps the compiled result. `sph-logging` replays 224 rows
+byte for byte. A logger holds at most 2^20 values and 1024 names.
+
+`checkSphParameters(source, settings)` is CheckSPHParameters of ChFsiFluidSystemSPH (`sph::check`): it returns the warnings about
+settings that harm a run and throws with the message of the C++ for settings that no run accepts; `createSphRun` refuses the
+latter, and its `checkParameters()` gives the warnings. `sphContainerDomain(source, dimensions, h)` is the default domain of
+SetContainerDim, and `createSphRun(...).addBox({ center, halfDim, zeroHeight, velocity })` is AddBoxSPH, before the first step.
+`(await buildSphProblem(...)).isFsiSolid` tells for each `feaMesh` operation whether its mesh or surface was added with elements (IsFsiSolid).
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use

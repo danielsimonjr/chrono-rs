@@ -50,8 +50,10 @@
 //! [System::set_compiled_quirks] gives the compiled result.
 
 use super::boundary::{self, Method, Problem};
+use super::check::Checked;
 use super::crm::{self, Rheology, Viscosity};
 use super::grid::{self, SearchParams};
+use super::logging::QuantityLogger;
 use super::problem::{self, ParticleProperties, Problem as Grids, Shape};
 use super::shifting;
 use super::types::{MarkerGroup, MarkerSet, OutputLevel};
@@ -385,6 +387,8 @@ pub struct System {
     free_flow_duration: f64,
     /// The least Courant-viscous and acceleration time steps of the last step (s).
     time_step_limits: (f64, f64),
+    /// The time steps of [System::next_step_size].
+    step_log: QuantityLogger,
 }
 
 // TransformAABB of SphDataManager.cu: the box of the body frame in absolute axes, from the rows
@@ -447,6 +451,39 @@ fn h_multiplier(kernel: Kernel) -> f64 {
 }
 
 impl Config {
+    /// `FsiDataManager::AddSphParticle`. None for a value that is not finite, a density that is not
+    /// positive, or Cam-Clay pressures that its assertions refuse.
+    fn particle_row(&self, p: &Particle) -> Option<ParticleRow> {
+        let finite = p.position.is_finite()
+            && p.velocity.is_finite()
+            && [p.density, p.pressure, p.tau_diag, p.consolidation_pressure]
+                .iter()
+                .all(|x| x.is_finite());
+        if !finite || p.density <= 0. {
+            return None;
+        }
+        let mut tau = [Vec3::ZERO; 3];
+        if self.problem == Problem::Crm {
+            tau[0] = Vec3::splat(p.tau_diag);
+            if self.granular.rheology == Rheology::Mcc {
+                // AddSphParticle asserts pressure > 0 and pc >= pressure.
+                let (pc, pr) = (p.consolidation_pressure, p.pressure);
+                if !(pr > 0. && pc >= pr) {
+                    return None;
+                }
+                let g = &self.granular;
+                let sv = g.mcc_v_lambda - g.mcc_lambda * (pc / 1000.).ln()
+                    + g.mcc_kappa * (pc / pr).ln();
+                tau[2] = Vec3::new(pc, 0., sv);
+            }
+        }
+        Some(ParticleRow {
+            velocity: p.velocity,
+            rho_pres_mu: [p.density, p.pressure, self.mu0, -1.],
+            tau,
+        })
+    }
+
     fn valid(&self) -> bool {
         let positive = [self.d0, self.h, self.rho0, self.sound_speed];
         let finite = [
@@ -458,7 +495,6 @@ impl Config {
             self.free_surface_threshold,
         ];
         let g = &self.granular;
-        // The settings that CheckSPHParameters refuses for a granular problem.
         let granular = self.problem == Problem::Cfd
             || (g.young_modulus > 0.
                 && g.poisson_ratio > -1.
@@ -472,22 +508,14 @@ impl Config {
                 ]
                 .iter()
                 .all(|x| x.is_finite())
-                && self.viscosity != Viscosity::Laminar
                 // SetElasticSPH: "Incorrect friction coefficients for MU(I) rheology".
-                && (g.rheology != Rheology::MuOfI || g.mu_fric_2 >= g.mu_fric_s)
-                && (g.rheology != Rheology::Mcc
-                    || ([g.mcc_m, g.mcc_kappa, g.mcc_lambda, g.mcc_v_lambda]
-                        .iter()
-                        .all(|x| x.is_finite() && *x > 0.)
-                        && g.mcc_lambda > g.mcc_kappa)));
+                && (g.rheology != Rheology::MuOfI || g.mu_fric_2 >= g.mu_fric_s));
         let shifting = self
             .shifting
             .is_none_or(|(_, v)| v.iter().all(|x| x.is_finite()));
-        // The implicit step runs the fluid problem only (CheckSPHParameters).
         let implicit = match self.integrator {
             Integrator::Implicit(s) => {
-                self.problem == Problem::Cfd
-                    && s.abs_tol >= 0.
+                s.abs_tol >= 0.
                     && s.abs_tol.is_finite()
                     && s.rel_tol >= 0.
                     && s.rel_tol.is_finite()
@@ -507,7 +535,33 @@ impl Config {
             && self.domain_max.is_finite()
             && granular
             && shifting
-            && !(self.problem == Problem::Cfd && self.viscosity == Viscosity::ArtificialBilateral)
+            && self.checked(3).check().is_ok()
+    }
+
+    /// The input of `CheckSPHParameters` for this system with `num_bce_layers` boundary layers. An
+    /// absent method has the default coefficients, because the step does not keep unused ones.
+    pub fn checked(&self, num_bce_layers: u32) -> Checked {
+        let g = &self.granular;
+        let (method, shifting) = match self.shifting {
+            Some((method, [xsph, push, pull, ..])) => (Some(method), [xsph, push, pull]),
+            None => (None, Checked::default().shifting),
+        };
+        Checked {
+            problem: self.problem,
+            implicit: matches!(self.integrator, Integrator::Implicit(_)),
+            non_newtonian: false,
+            viscosity: self.viscosity,
+            mu0: self.mu0,
+            rheology: g.rheology,
+            mcc: [g.mcc_m, g.mcc_kappa, g.mcc_lambda, g.mcc_v_lambda],
+            domain: (self.domain_min, self.domain_max),
+            h: self.h,
+            d0_multiplier: self.h / self.d0,
+            kernel: self.kernel,
+            num_bce_layers,
+            shifting_method: method,
+            shifting,
+        }
     }
 
     fn search(&self) -> Option<SearchParams> {
@@ -665,6 +719,27 @@ pub struct Particle {
     pub consolidation_pressure: f64,
 }
 
+impl Particle {
+    /// The particle at `position` (m) with the state of a `ParticlePropertiesCallback`.
+    pub fn at(position: Vec3, s: problem::ParticleState) -> Self {
+        Self {
+            position,
+            velocity: s.velocity,
+            density: s.density,
+            pressure: s.pressure,
+            tau_diag: s.tau_diag,
+            consolidation_pressure: s.consolidation_pressure,
+        }
+    }
+}
+
+/// The arrays of one particle after `FsiDataManager::AddSphParticle`.
+struct ParticleRow {
+    velocity: Vec3,
+    rho_pres_mu: [f64; 4],
+    tau: [Vec3; 3],
+}
+
 impl System {
     /// `ChFsiFluidSystemSPH::Initialize`: the particle mass is the kernel sum of
     /// [super::problem::marker_mass]. The particles take their state as
@@ -682,39 +757,11 @@ impl System {
             return None;
         }
         let mass = super::problem::marker_mass(config.kernel, config.d0, config.h, config.rho0)?;
-        let crm = config.problem == Problem::Crm;
-        let mcc = crm && config.granular.rheology == Rheology::Mcc;
+        let mcc = config.problem == Problem::Crm && config.granular.rheology == Rheology::Mcc;
         let mut state = Arrays::default();
         for p in particles {
-            let finite = p.position.is_finite()
-                && p.velocity.is_finite()
-                && [p.density, p.pressure, p.tau_diag, p.consolidation_pressure]
-                    .iter()
-                    .all(|x| x.is_finite());
-            if !finite || p.density <= 0. {
-                return None;
-            }
-            let mut tau = [Vec3::ZERO; 3];
-            if crm {
-                tau[0] = Vec3::splat(p.tau_diag);
-                if mcc {
-                    // AddSphParticle asserts pressure > 0 and pc >= pressure.
-                    let (pc, pr) = (p.consolidation_pressure, p.pressure);
-                    if !(pr > 0. && pc >= pr) {
-                        return None;
-                    }
-                    let g = &config.granular;
-                    let sv = g.mcc_v_lambda - g.mcc_lambda * (pc / 1000.).ln()
-                        + g.mcc_kappa * (pc / pr).ln();
-                    tau[2] = Vec3::new(pc, 0., sv);
-                }
-            }
-            state.push(
-                p.position,
-                p.velocity,
-                [p.density, p.pressure, config.mu0, -1.],
-                tau,
-            );
+            let r = config.particle_row(p)?;
+            state.push(p.position, r.velocity, r.rho_pres_mu, r.tau);
         }
         let wall_tau = [
             Vec3::ZERO,
@@ -759,6 +806,7 @@ impl System {
             default_box: None,
             free_flow_duration: 0.,
             time_step_limits: (f64::MAX, f64::MAX),
+            step_log: QuantityLogger::default(),
         })
     }
 
@@ -1059,6 +1107,27 @@ impl System {
     pub fn current_step_size(&self) -> Option<f64> {
         let (c, a) = self.time_step_limits;
         (self.config.variable_time_step && self.frame != 0).then(|| 0.3 * c.min(a))
+    }
+
+    /// [Self::current_step_size] for the step that follows. A computed step size and its two limits
+    /// go to [Self::step_log], as `computeTimeStep` logs them; past `logging::MAX_VALUES` values the
+    /// log keeps what it has.
+    pub fn next_step_size(&mut self) -> Option<f64> {
+        let step = self.current_step_size()?;
+        let (c, a) = self.time_step_limits;
+        self.step_log.add_time_steps([step, c, a]);
+        Some(step)
+    }
+
+    /// `CheckSPHParameters` of `Initialize`: the warnings about the settings of this system.
+    pub fn check_parameters(&self) -> Result<Vec<String>, String> {
+        self.config.checked(self.layers as u32).check()
+    }
+
+    /// The log of [Self::next_step_size]: `stats_text` is `ChFsiFluidSystemSPH::PrintStats` and
+    /// `time_steps_text` is `PrintTimeSteps`.
+    pub fn step_log(&self) -> &QuantityLogger {
+        &self.step_log
     }
 
     /// `ChFsiFluidSystemSPH::SetActiveDomain`: the active box of every body and mesh node
@@ -1911,16 +1980,7 @@ impl System {
         let particles = m
             .sph
             .iter()
-            .map(|&p| {
-                props.state(p).map(|s| Particle {
-                    position: p,
-                    velocity: s.velocity,
-                    density: s.density,
-                    pressure: s.pressure,
-                    tau_diag: s.tau_diag,
-                    consolidation_pressure: s.consolidation_pressure,
-                })
-            })
+            .map(|&p| Some(Particle::at(p, props.state(p)?)))
             .collect::<Option<Vec<_>>>()
             .ok_or(problem::Error::InvalidInput)?;
         let config = Config {
