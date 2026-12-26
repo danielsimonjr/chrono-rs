@@ -284,21 +284,19 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
         ("1e-4", "0", Part::Integrator),
         ("max_iterations: 100", "max_iterations: 1.5", Part::Input),
         ("max_iterations: 100", "max_iterations: 0", Part::Solver),
-        (
-            "sharpness_factor: 1.0",
-            "sharpness_factor: 0.8",
-            Part::Solver,
-        ),
-        (
-            "overrelaxation_factor: 1.0",
-            "overrelaxation_factor: 0.8",
-            Part::Solver,
-        ),
     ] {
         let bad = SOLVER.replace(key, replacement);
         assert_ne!(bad, SOLVER);
         let e = model_or_error(SCENE, MODEL, &bad).expect_err(replacement);
         assert_eq!(e.part, part, "{replacement}: {e}");
+    }
+    // ChSolverBB reads neither factor.
+    let kept = format!("{:?}", model_or_error(SCENE, MODEL, SOLVER).unwrap());
+    for key in ["sharpness_factor", "overrelaxation_factor"] {
+        let other = SOLVER.replace(&format!("{key}: 1.0"), &format!("{key}: 0.8"));
+        assert_ne!(other, SOLVER);
+        let model = model_or_error(SCENE, MODEL, &other).unwrap();
+        assert_eq!(format!("{model:?}"), kept, "{key}");
     }
     let e = model_or_error(
         &SCENE.replace("end_time: 100", "end_time: 100\n  frame_acceleration:\n    direction: [1, 0, 0]\n    function:\n      type: CONSTANT\n      value: 1"),

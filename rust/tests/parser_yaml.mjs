@@ -74,6 +74,15 @@ await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[sol
     { name: "RangeError", message: "contact 'slider': collision shapes need the SMC contact method" });
 await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "APGD") }),
     { message: "solver 'APGD': only BARZILAI_BORWEIN, SPARSE_LU, SPARSE_QR, MINRES, GMRES and BICGSTAB are supported" });
+// ChSolverBB reads neither factor.
+for (const key of ["sharpness_factor", "overrelaxation_factor"]) {
+    const other = parts[solver].replace(`${key}: 1.0`, `${key}: 0.8`);
+    assert.notEqual(other, parts[solver]);
+    const a = await parseMbsYaml(source, scene, parts), b = await parseMbsYaml(source, scene, { ...parts, [solver]: other });
+    a.step();
+    b.step();
+    assert.deepEqual(b.state(), a.state());
+}
 for (const invalid of [null, "", " ".repeat(1024 * 1024 + 1), scene.replace("type: MBS", "type: FEA"),
     scene.replace(model, "../" + model)]) {
     await assert.rejects(parseMbsYaml(source, invalid, parts), RangeError);

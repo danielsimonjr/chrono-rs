@@ -483,9 +483,8 @@ impl Builder<'_> {
                 "at least one iteration is needed",
             );
         }
+        // ChSolverBB reads neither overrelaxation_factor nor sharpness_factor (ChIterativeSolverVI.h:61).
         for (key, ok) in [
-            ("overrelaxation_factor", v.overrelaxation_factor == 1.),
-            ("sharpness_factor", v.sharpness_factor == 1.),
             (
                 "enable_diagonal_preconditioner",
                 v.enable_diagonal_preconditioner,
