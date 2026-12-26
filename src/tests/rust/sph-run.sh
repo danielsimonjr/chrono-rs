@@ -8,8 +8,9 @@
 #   2. ChFsiProblemCartesian::Construct, ChFsiProblemSPH::ProcessBody (InsidePoint with its one-spacing envelope) and
 #      Initialize (cut out of ChFsiProblemSPH.cpp, see sph-problem-prelude.sh) write the particles, the wall markers and
 #      the computational domain; the hash-set order of the C++ is replaced by the grid order of the port;
-#   3. the host driver runs the REAL kernels, cut out of the .cu files with sed and compiled unchanged with the 64-bit
-#      Real (see sph-host.sh): fillActiveListD, calcHashD, findCellStartEndD, OriginalToSortedD, reorderDataD,
+#   3. the host driver runs the REAL kernels, cut out of the .cu files with sed and compiled with the 64-bit Real (see
+#      sph-host.sh), unchanged but for the inner sum of Shifting (SphForceISPH.cu), which leaves out the marker itself
+#      except in cases 11 and 25 (its Distance is never zero, so the compiled guard d > 0 keeps the self term): fillActiveListD, calcHashD, findCellStartEndD, OriginalToSortedD, reorderDataD,
 #      neighborSearchNum, neighborSearchID (SphCollisionSystem.cu); CfdAdamiBC_D, CrmAdamiBC_D, CfdCalcRHS_D with
 #      CfdCalcDvDt_D and the consistent operators, CrmCalcRHS_D with CrmCalcDvDt_D, Calc_Shifting_D (SphForceWCSPH.cu);
 #      EulerStep_D with the position, velocity, density and stress steps, CopySortedToOriginalWCSPH_D
@@ -71,7 +72,8 @@
 #   26 c, i, position(3), velocity(3)   mesh marker after the last exchange
 #   27 c, point(3) in the frame of the plate, position(3) in the absolute frame
 #   28 c, frame position(3), quaternion(4)
-#   30 c, step, MaxVel, Ave_RHS, Ave_after, Ave_pressure   after the pressure solve of an implicit step
+#   30 c, step, MaxVel, Ave_RHS, Ave_after, Ave_pressure   after the pressure solve of an implicit step (the sums of
+#     SphForceISPH.cu:972, :1110 and :1185, transcribed)
 #   31 c, step, least (4) and largest (4) component of sr_tau_I_mu_i_Original over the markers after an implicit step
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
