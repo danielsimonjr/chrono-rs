@@ -798,15 +798,18 @@ impl WheeledVehicle {
         self.load_lag
     }
 
-    /// The racks of the vehicle move to the steering input of the synchronization before, as compiled in a system
-    /// without contacts: `ChRackPinion::Synchronize` sets a ChFunctionConst that ChLinkLockLinActuator reads in its next
-    /// Update, at the end of the step ([crate::drive::Drive::set_stale_residual]). A step with NSC contacts takes the
+    /// The racks and the articulated connector of the vehicle move to the steering input of the synchronization before,
+    /// as compiled in a system without contacts: `ChRackPinion::Synchronize` and `ChChassisConnectorArticulated::Synchronize`
+    /// set a ChFunctionConst that ChLinkLockLinActuator and ChLinkMotorRotationAngle read in their next Update, at the end
+    /// of the step ([crate::drive::Drive::set_stale_residual]). A step with NSC contacts takes the
     /// present input. Off by default, as ChSteering documents no delay. The Pitman and rotary arms have a
     /// ChFunctionSetpoint, whose compiled residual the port always uses; the switch does not change them. None, with the
     /// world unchanged, when an actuator no longer matches the world.
     pub fn set_steering_lag(&self, world: &mut System, lag: bool) -> Option<()> {
         let racks = || {
-            let racks = self.steerings().filter(|s| matches!(s, Steering::Rack(_)));
+            let constant =
+                |s: &&Steering| matches!(s, Steering::Rack(_) | Steering::Articulated { .. });
+            let racks = self.steerings().filter(constant);
             racks.map(|s| s.actuator())
         };
         let is_drive = |id| matches!(world.joints.get(id), Some(Joint::Drive(d)) if d.steering_state(world.bodies()).is_some());

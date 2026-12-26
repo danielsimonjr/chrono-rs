@@ -63,6 +63,8 @@ enum Kind {
         input: f64,
         /// History of a ChFunctionSetpoint, or None for a ChFunctionConst, which has no rate.
         setpoint: Option<SetpointState>,
+        /// As in [Kind::Steering] for a ChFunctionConst; None for a ChFunctionSetpoint, whose history holds it.
+        updated: Option<f64>,
     },
     Gear {
         axis_b: Vec3,
@@ -325,10 +327,12 @@ impl Drive {
     /// new setpoint. The rack of [Self::steering] (ChLinkLockLinActuator with
     /// the ChFunctionConst of ChRackPinion) has no rate and then corrects toward
     /// the input of its last step; it starts with the switch off, the order of
-    /// the vehicle assemblies of the port. A [Self::brake] with the switch on
+    /// the vehicle assemblies of the port, and so does [Self::angular_constant].
+    /// A [Self::brake] with the switch on
     /// applies the torque of the command of its last step (see
     /// [crate::brake::set_brake_lag]); it starts with the switch off.
-    /// Only for [Self::steering], [Self::angular_steering], [Self::brake]
+    /// Only for [Self::steering], [Self::angular_steering],
+    /// [Self::angular_constant], [Self::brake]
     /// and [Self::linear_position] with a [MotorFunction::Setpoint]; returns
     /// false, with the drive unchanged, for the others.
     pub fn set_stale_residual(&mut self, enabled: bool) -> bool {
@@ -336,10 +340,7 @@ impl Drive {
             self.kind,
             Kind::Steering { .. }
                 | Kind::Brake { .. }
-                | Kind::AngularSteering {
-                    setpoint: Some(_),
-                    ..
-                }
+                | Kind::AngularSteering { .. }
                 | Kind::PositionLinear {
                     law: MotorFunction::Setpoint(_),
                     ..
@@ -475,9 +476,15 @@ impl Drive {
                 law: MotorFunction::Setpoint(setpoint),
                 ..
             } => setpoint.advance(dt),
-            // Only a rack with the residual of the last Update keeps its input, so that the others restore exactly
+            // Only a rack or a connector with the residual of the last Update keeps its input, so that the others restore exactly
             // from the original records; one switched on uses the new input in its first step.
-            Kind::Steering { input, updated, .. } => *updated = stale.then_some(*input),
+            Kind::Steering { input, updated, .. }
+            | Kind::AngularSteering {
+                input,
+                updated,
+                setpoint: None,
+                ..
+            } => *updated = stale.then_some(*input),
             Kind::Brake {
                 modulation,
                 updated,
@@ -533,7 +540,8 @@ impl Drive {
     }
 
     /// As [Self::angular_steering] for a ChFunctionConst, which the articulated chassis connector uses: the command
-    /// carries no rate.
+    /// carries no rate. The drive turns to the input that it has at the step, or with [Self::set_stale_residual] on to that
+    /// of the step before, as compiled in a system without contacts.
     pub fn angular_constant(
         a: usize,
         b: usize,
@@ -563,6 +571,7 @@ impl Drive {
             travel,
             input: 0.,
             setpoint,
+            updated: None,
         };
         Some(drive)
     }
@@ -852,7 +861,13 @@ impl Drive {
     /// next step takes the present input, as the first one does. No effect on the other drives.
     pub(crate) fn forget_last_input(&mut self) {
         match &mut self.kind {
-            Kind::Steering { updated, .. } | Kind::Brake { updated, .. } => *updated = None,
+            Kind::Steering { updated, .. }
+            | Kind::Brake { updated, .. }
+            | Kind::AngularSteering {
+                updated,
+                setpoint: None,
+                ..
+            } => *updated = None,
             Kind::AngularSteering {
                 setpoint: Some(setpoint),
                 ..
@@ -1006,7 +1021,11 @@ impl Drive {
             }
             speed
         } else if let Kind::AngularSteering {
-            neutral, setpoint, ..
+            neutral,
+            travel,
+            setpoint,
+            updated,
+            ..
         } = self.kind
         {
             // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the residual is the Z part of the quaternion (e0, v)
@@ -1018,7 +1037,10 @@ impl Drive {
             let rate = setpoint.map_or(0., |s| s.rate);
             let held = match setpoint {
                 Some(s) => s.residual_value(self.stale && !fresh),
-                None => self.steering_state(previous).ok_or(())?.target,
+                None => match updated {
+                    Some(input) if self.stale && !fresh => travel * input,
+                    _ => self.steering_state(previous).ok_or(())?.target,
+                },
             };
             let q = self.angular_residual(neutral, held, first, second);
             let z = neutral.conjugate().rotate(self.axis_a);

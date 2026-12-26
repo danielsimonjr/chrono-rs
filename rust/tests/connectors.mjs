@@ -23,23 +23,27 @@ const rotation = product(turn(0.73, 2), turn(-0.28, 1));
 const rotate = v => product(product(rotation, [0, ...v]), rotation.map((x, k) => k ? -x : x)).slice(1);
 const gap = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]));
 
-// The steering input that the reference gives before a step. The residual of the compiled motor holds the angle of the last
-// Update, so a step without contacts turns the rear chassis by the input of the step before (ChLinkMotorRotationAngle::Update).
+// The steering input that the reference gives before a step.
 const input = step => step > 0 ? 0.9 * Math.sin(4 * 1e-3 * (step - 1)) ** 3 : 0;
 
-for (const variant of [0, 1]) {
+// By default a step turns the rear chassis by the input that it has. The residual of the compiled motor holds the angle of the
+// last Update (ChLinkMotorRotationAngle::Update), so that a step without contacts turns it by the input of the step before:
+// setStaleResidual does the same, and without it the port gets every input one step late.
+for (const [variant, lag] of [[0, false], [1, false], [0, true], [1, true]]) {
+    const given = step => input(lag ? step : step - 1);
     const world = await createSystem(wasm, [0, 0, -9.81]);
     world.setJointSolver("bb");
     world.setBbContactSettings({ maxIterations: 1000 });
     const front = world.addChassis(FRONT, { position: [3, 4, -1], rotation, speed: variant ? 5 : 0, fixed: !variant });
     const { chassis: rear, actuator } = world.addRearChassis(front, REAR, CONNECTOR);
+    world.setStaleResidual(actuator, lag);
     // The compiled rear chassis starts at rest (ChChassis.cpp:294-330).
     world.setVelocity(rear.body, [0, 0, 0]);
     world.setAngularVelocity(rear.body, [0, 0, 0]);
     if (variant) world.setAngularVelocity(front.body, rotate([0.2, -0.3, 0.5]));
     for (let step = 0; step <= 1000; step++) {
         if (step) {
-            world.setSteering(actuator, input(step - 1));
+            world.setSteering(actuator, given(step));
             world.step(1e-3);
         }
         const row = rows.find(r => r[0] === variant && r[1] === step);
@@ -47,7 +51,7 @@ for (const variant of [0, 1]) {
         const { displacement, target } = world.steeringState(actuator);
         assert.ok(Math.abs(input(step) - row[2]) < 1e-15);
         // GetMaxSteeringAngle times the input, turned the other way.
-        assert.ok(Math.abs(target + limit * input(step - 1)) < 1e-15);
+        assert.ok(Math.abs(target + limit * given(step)) < 1e-15);
         const errors = [Math.abs(displacement - row[3]), 0, 0, 0, 0];
         for (const [i, { body }] of [front, rear].entries()) {
             const r = row.slice(4 + 13 * i, 17 + 13 * i), s = world.state(body);

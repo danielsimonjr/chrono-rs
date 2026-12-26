@@ -6807,8 +6807,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [value, rate, since, stepped, updated] = geometryResult(wasm, 5);
             return { value, rate, since, updated: stepped ? updated : null };
         },
-        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does (the
-        // default); false corrects toward the new setpoint, as after a ChSystem::Update.
+        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does (true, the
+        // default of a setpoint motor); false corrects toward the new setpoint, as after a ChSystem::Update (the default
+        // of a rack and of the actuator of addRearChassis).
         setStaleResidual(handle, enabled) {
             check(typeof enabled === "boolean");
             check(wasm.drive_stale_residual(index(handle, wasm.joint_count()), enabled ? 1 : 0));
@@ -15120,8 +15121,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             setPowertrainLag(lag) {
                 check(typeof lag === "boolean" && wasm.wheeled_sync_switch(6, lag ? 1 : 0));
             },
-            // WheeledVehicle::set_steering_lag: a rack moves to the steering input of the previous synchronize, as the
-            // compiled ChRackPinion does in a system without contacts; off by default. Pitman and rotary arms keep theirs.
+            // WheeledVehicle::set_steering_lag: a rack or an articulated connector moves to the steering input of the
+            // previous synchronize, as the compiled ones do in a system without contacts; off by default. Pitman and rotary arms keep theirs.
             setSteeringLag(lag) {
                 check(typeof lag === "boolean" && wasm.wheeled_sync_switch(7, lag ? 1 : 0));
             },

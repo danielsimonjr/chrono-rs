@@ -228,7 +228,9 @@ const ARTICULATED: [f64; 5] = [5e-11, 5e-11, 2e-11, 5e-8, 5e-8];
 
 /// `ChassisConnectorArticulated` against connector-articulated.csv (src/tests/rust/connector-articulated.sh):
 /// GetMaxSteeringAngle, then the motor of Initialize between two chassis for 1000 steps of 1 ms, with the front chassis
-/// fixed and free.
+/// fixed and free. By default a step turns the rear chassis by the input that it has. The residual of the compiled motor holds
+/// the angle of the last Update (ChLinkMotorRotationAngle::Update), so that a step without contacts turns it by the input of
+/// the step before: `set_stale_residual` does the same, and without it the port gets every input one step late.
 #[test]
 fn an_articulated_connector_follows_the_compiled_one() {
     let mut lines = include_str!("connector-articulated.csv").lines().map(|l| {
@@ -243,15 +245,14 @@ fn an_articulated_connector_follows_the_compiled_one() {
     assert_eq!(max_angle, lines.next().unwrap()[0]);
     let rows: Vec<_> = lines.collect();
     assert_eq!(rows.len(), 44);
-    // The steering input that the reference gives before a step. The residual of the compiled motor holds the angle of the
-    // last Update, so a step without contacts turns the rear chassis by the input of the step before
-    // (ChLinkMotorRotationAngle::Update).
+    // The steering input that the reference gives before a step.
     let input = |step: usize| match step {
         0 => 0.,
         n => 0.9 * (4. * 1e-3 * (n as f64 - 1.)).sin().powi(3),
     };
     let mut worst = [0_f64; 5];
-    for variant in 0..2 {
+    for (variant, lag) in [(0, false), (1, false), (0, true), (1, true)] {
+        let given = |step: usize| input(if lag { step } else { step.saturating_sub(1) });
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.joint_solver = Solver::BarzilaiBorwein;
         assert!(world.set_bb_contact_settings(BbContactSettings {
@@ -270,6 +271,10 @@ fn an_articulated_connector_follows_the_compiled_one() {
             .attach(&mut world, &front, connector)
             .unwrap();
         let actuator = connected.actuator.unwrap();
+        let Some(Joint::Drive(drive)) = world.joints.get_mut(actuator) else {
+            panic!("no motor")
+        };
+        assert!(!drive.stale_residual() && drive.set_stale_residual(lag));
         // The compiled rear chassis starts at rest (ChChassis.cpp:294-330).
         let rear = world.body_mut(connected.chassis.body).unwrap();
         (rear.velocity, rear.angular_velocity) = (Vec3::ZERO, Vec3::ZERO);
@@ -286,7 +291,7 @@ fn an_articulated_connector_follows_the_compiled_one() {
             };
             let state = steering_state(world, actuator).unwrap();
             assert!((input(step) - r[2]).abs() < 1e-15);
-            assert_eq!(state.input, input(step.saturating_sub(1)));
+            assert_eq!(state.input, given(step));
             let mut check = |k: usize, e: f64| {
                 worst[k] = worst[k].max(e);
                 assert!(
@@ -316,7 +321,11 @@ fn an_articulated_connector_follows_the_compiled_one() {
         };
         compare(&world, 0);
         for step in 1..=1000 {
-            assert!(set_steering(&mut world, actuator, input(step - 1)));
+            assert!(set_steering(&mut world, actuator, given(step)));
+            // A restored system holds the input of the last step too.
+            if step == 500 {
+                world = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+            }
             world.step(1e-3).unwrap();
             compare(&world, step);
         }
