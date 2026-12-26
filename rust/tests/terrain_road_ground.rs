@@ -3,6 +3,7 @@
 //! and visual shapes of the ground body, the mesh, the curves and the contacts
 //! of a sphere with the ground.
 use chrono_rs::{
+    geometry::AnyGeometry,
     math::Vec3,
     physics::{Body, System},
     terrain::{
@@ -138,9 +139,8 @@ fn ground_shapes_match_the_compiled_terrains() {
                     (0., m.name(), Vec3::ZERO, size)
                 }
                 RoadShape::Line(l) => {
-                    let chrono_rs::assets::shape::ShapeLine::Bezier(curve) =
-                        l.line_geometry().unwrap()
-                    else {
+                    let line = l.line_geometry().unwrap();
+                    let AnyGeometry::Bezier(Some(curve)) = line.geometry().as_ref() else {
                         panic!("a Bezier curve");
                     };
                     for (k, p) in curve.path().points().enumerate() {
