@@ -249,6 +249,27 @@ fn malformed_and_oversized_input_is_refused() {
     ] {
         assert!(ParserYaml::load("bad", text, false).is_err(), "{text}");
     }
+    // The largest text: 1 MiB in 32768 lines, the most that a document has. One byte or one line more is refused.
+    let mut largest = format!("{:31}\n", "name: big");
+    for i in 1..32768 {
+        largest += &format!("{:31}\n", format!("k{i}: 1"));
+    }
+    assert_eq!(largest.len(), 1 << 20);
+    assert_eq!(
+        ParserYaml::load("big", &largest, false).unwrap().name,
+        "big"
+    );
+    largest.push(' ');
+    assert!(ParserYaml::load("big", &largest, false).is_err());
+    let lines = "name: big\n".to_owned() + &"k: 1\n".repeat(32768);
+    assert!(ParserYaml::load("big", &lines, false).is_err());
+    // A time far away gives one frame, not all that were missed.
+    let text = "output:\n  format: ASCII\n  mode: SERIES\n  fps: 100\n";
+    let mut far = ParserYaml::load("far", text, false).unwrap();
+    assert_eq!(far.output_due(1e300), Some(0));
+    far.output_done();
+    assert!(matches!(far.render(true, 1e300), RenderFrame::Draw(_)));
+    assert_eq!(far.frames(), [1, 1]);
     let mut p = ParserYaml::default();
     assert!(p.set_output_dir(&"d".repeat(MAX_NAME), |_| true).is_ok());
     let before = p.clone();

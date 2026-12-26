@@ -128,6 +128,26 @@ for (const text of ["output: [", "output:\n  mode: SERIES\n", "output:\n  format
     await assert.rejects(createYamlParser(source, text), RangeError);
 }
 await assert.rejects(createYamlParser(source, " ".repeat(1024 * 1024 + 1)), RangeError);
+// The largest text: 1 MiB in 32768 lines, the most that a document has; the memory of the instance that holds it.
+const { instantiate } = WebAssembly;
+let memory;
+WebAssembly.instantiate = async (...args) => {
+    const instance = await instantiate(...args);
+    memory = instance.exports.memory;
+    return instance;
+};
+const largest = ["name: big", ...Array.from({ length: 32767 }, (_, i) => `k${i}: 1`)].map(l => `${l.padEnd(31)}\n`).join("");
+assert.equal(largest.length, 1024 * 1024);
+const big = await createYamlParser(source, largest);
+WebAssembly.instantiate = instantiate;
+assert.equal(big.settings().name, "big");
+assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `${memory.buffer.byteLength}`);
+await assert.rejects(createYamlParser(source, `${largest} `), RangeError);
+await assert.rejects(createYamlParser(source, `name: big\n${"k: 1\n".repeat(32768)}`), RangeError);
+// A time far away gives one frame, not all that were missed.
+const far = await createYamlParser(source, "output:\n  format: ASCII\n  mode: SERIES\n  fps: 100\n");
+assert.deepEqual([far.output(1e300), far.settings().frames.output], [0, 1]);
+assert.equal(far.render(1e300).draw, true);
 none.setOutputDir("d".repeat(4096));
 const kept = none.settings();
 assert.throws(() => none.setOutputDir("d".repeat(4097)), RangeError);
@@ -135,4 +155,4 @@ assert.throws(() => none.output(NaN), RangeError);
 assert.throws(() => none.render(NaN), RangeError);
 assert.deepEqual(none.settings(), kept);
 
-console.log(`parser_output: ${cases.size} cases, ${calls} calls of Output and Render`);
+console.log(`parser_output: ${cases.size} cases, ${calls} calls of Output and Render, memory ${memory.buffer.byteLength} bytes`);
