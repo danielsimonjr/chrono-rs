@@ -128,6 +128,7 @@ impl<E: Element> Mesh<E> {
         };
         let finite = |p: &[f64; 3]| p.iter().all(|a| a.is_finite());
         match link {
+            Link::NodeFace { .. } => false,
             Link::NodeFrame {
                 position, rotation, ..
             } => !n.rotates && finite(position) && unit_quaternion(*rotation).is_some(),

@@ -123,7 +123,7 @@ fn reissner_nodes(nodes: &[TireNode], ids: &[usize]) -> [ReissnerNode; 4] {
 /// `ChDampingReissnerRayleigh` of the C++ tires keeps it
 /// (`ChMaterialShellReissner.cpp:615`): the first layer, in element and layer
 /// order, that uses the material fixes the matrix for all others.
-fn layer_materials(mesh: &TireMesh, compiled_quirks: bool) -> Vec<LayerMaterial> {
+pub(super) fn layer_materials(mesh: &TireMesh, compiled_quirks: bool) -> Vec<LayerMaterial> {
     let mut materials = mesh.materials.clone();
     if !compiled_quirks || mesh.shell != Shell::Reissner {
         return materials;

@@ -58,6 +58,7 @@ pub mod analysis;
 mod json;
 pub mod links;
 mod mesh;
+pub mod stepping;
 
 pub use mesh::{NodeKind, Region, TireElement, TireMesh, TireNode};
 
