@@ -726,6 +726,19 @@ fn refused_profiles() {
         .count();
     assert_eq!(count, 51);
     assert_eq!(compiled.profiles().len(), 51);
+    // Replaced profiles without collision keep their meshes, up to the limit of the triangles of a mesh.
+    let mut compiled = ProfileBody::new(true);
+    let fine = profile(vec![polygon(&ring(4096), 0.)], vec![], 1., 1., 0.01, false);
+    compiled.add_profile(fine.clone()).unwrap();
+    let count = (0..100)
+        .take_while(|_| compiled.replace_profile(0, fine.clone()).is_ok())
+        .count();
+    let triangles: usize = compiled.visuals().iter().map(|m| m.faces().len()).sum();
+    assert!(
+        count < 99 && triangles <= step::MAX_TRIANGLES,
+        "{count} {triangles}"
+    );
+    assert_eq!(compiled.visuals().len(), count + 1);
 }
 
 /// A circle keeps three corners however coarse its mesh may be: two would

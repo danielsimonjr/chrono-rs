@@ -457,8 +457,9 @@ impl ProfileBody {
         };
         shown.extend(solids.iter().cloned());
         let triangles = |s: &Arc<Solid>| s.mesh.as_ref().map_or(0, |m| m.faces().len());
-        if solids.iter().map(triangles).sum::<usize>() > MAX_TRIANGLES
-            || solids.iter().map(|s| s.pieces).sum::<usize>() > MAX_PIECES
+        // `shown` holds each solid and what the compiled result keeps.
+        if shown.iter().map(triangles).sum::<usize>() > MAX_TRIANGLES
+            || shown.iter().map(|s| s.pieces).sum::<usize>() > MAX_PIECES
             || shown.iter().map(|s| s.shapes.len()).sum::<usize>() > MAX_PATHS
         {
             return Err(ProfileError::Invalid);
