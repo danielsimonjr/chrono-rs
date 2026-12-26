@@ -13,7 +13,7 @@ use crate::{
         manager::{Agent, Zombie, ZombieBudget},
         messages::{
             AgentKey, ApproachLane, Envelope, FlatBuffersManager, MapState, NodeLevel, Payload,
-            SpatState, TypedMessage,
+            SpatState, TypedMessage, WheelMotion, WheeledState,
         },
         multipath::{MultiPathAccDriver, MultiPathSteering},
         Message, VehicleState, WheeledChannel, WheeledReceiver,
@@ -112,19 +112,7 @@ fn read_state(data: &[f64], source: [u32; 2], time: f64) -> Option<VehicleState>
     if !rest.is_empty() || !(2..=257).contains(&frames.len()) {
         return None;
     }
-    let mut frames = frames.iter().map(|r| {
-        let v = |i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);
-        MovingFrame {
-            frame: Frame {
-                position: v(0),
-                rotation: Quat::new(r[3], r[4], r[5], r[6]),
-            },
-            velocity: v(7),
-            angular_velocity: v(10),
-            acceleration: v(13),
-            angular_acceleration: v(16),
-        }
-    });
+    let mut frames = frames.iter().map(motion_of);
     let state = VehicleState {
         source,
         time,
@@ -408,12 +396,47 @@ pub extern "C" fn syn_env_message(packet: bool) -> usize {
 /// A SynChrono agent of the table: a vehicle or copter state agent or an
 /// SCM terrain agent.
 #[derive(Clone)]
-enum WasmAgent {
+pub(super) enum WasmAgent {
     State(Box<StateAgent>),
     Scm(ScmTerrainAgent),
 }
 
 impl WasmAgent {
+    /// The agent of a description, or an SCM terrain agent for `None`.
+    pub(super) fn open(description: Option<Payload>) -> Option<Self> {
+        Some(match description {
+            Some(d) => WasmAgent::State(Box::new(StateAgent::new(d)?)),
+            None => WasmAgent::Scm(ScmTerrainAgent::new()),
+        })
+    }
+
+    /// The estimated bytes under a manager, whose exchanges fill a terrain
+    /// agent without a call: such an agent counts as full from the start.
+    pub(super) fn reserved(&self) -> usize {
+        match self {
+            WasmAgent::Scm(_) => FULL_SCM.max(self.cost()),
+            _ => self.cost(),
+        }
+    }
+
+    /// Whether the terrain keeps within [MAX_SCM_NODES] with this message.
+    fn takes(&self, message: &Envelope) -> bool {
+        match (self, &message.payload) {
+            (WasmAgent::Scm(scm), Payload::Scm(state)) => {
+                scm.terrain().map_or(0, |t| t.len()) + state.nodes.len() <= MAX_SCM_NODES
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the agent can register one more zombie.
+    fn takes_zombie(&self) -> bool {
+        match self {
+            WasmAgent::Scm(scm) => scm.zombies().len() < MAX_SCM_ZOMBIES,
+            _ => true,
+        }
+    }
+
     fn agent(&mut self) -> &mut dyn Agent {
         match self {
             WasmAgent::State(a) => a.as_mut(),
@@ -425,7 +448,7 @@ impl WasmAgent {
     /// of the JSON text of its two messages (a number takes 8 bytes in
     /// memory and as few as 1 in the text), [NODE_BYTES] for each SCM node
     /// of its terrain, its waiting changes and its message.
-    fn cost(&self) -> usize {
+    pub(super) fn cost(&self) -> usize {
         let text = |p: &Payload| {
             Envelope {
                 source: AgentKey::default(),
@@ -449,6 +472,39 @@ impl WasmAgent {
     }
 }
 
+/// The agent under a manager: a message or a zombie past the limits of a
+/// terrain agent is left out.
+impl Agent for WasmAgent {
+    fn set_key(&mut self, key: AgentKey) {
+        self.agent().set_key(key);
+    }
+    fn key(&self) -> AgentKey {
+        match self {
+            WasmAgent::State(a) => a.key(),
+            WasmAgent::Scm(a) => a.key(),
+        }
+    }
+    fn update(&mut self) {
+        self.agent().update();
+    }
+    fn gather_messages(&mut self, out: &mut Vec<Envelope>) {
+        self.agent().gather_messages(out);
+    }
+    fn gather_description_messages(&mut self, out: &mut Vec<Envelope>) {
+        self.agent().gather_description_messages(out);
+    }
+    fn process_message(&mut self, message: &Envelope) {
+        if self.takes(message) {
+            self.agent().process_message(message);
+        }
+    }
+    fn register_zombie(&mut self, zombie: AgentKey) {
+        if self.takes_zombie() {
+            self.agent().register_zombie(zombie);
+        }
+    }
+}
+
 thread_local! {
     /// The agents with their [WasmAgent::cost].
     static AGENTS: RefCell<Vec<Option<(WasmAgent, usize)>>> = const { RefCell::new(Vec::new()) };
@@ -456,22 +512,24 @@ thread_local! {
 
 /// The estimated bytes that the agents of one instance may hold together,
 /// so that the table stays far below the 96 MiB of one Wasm call.
-const AGENT_BUDGET: usize = 48 << 20;
+pub(super) const AGENT_BUDGET: usize = 48 << 20;
 /// The estimated bytes of one SCM node in a map or message (an entry of a
 /// B-tree map takes about 22 bytes).
 const NODE_BYTES: usize = 32;
 
 /// Open agents at once.
-const MAX_AGENTS: usize = 256;
+pub(super) const MAX_AGENTS: usize = 256;
 /// Nodes that an SCM agent keeps waiting or in its terrain.
 const MAX_SCM_NODES: usize = 1 << 15;
+/// The estimated bytes of an SCM agent with every node list full.
+const FULL_SCM: usize = 3 * MAX_SCM_NODES * NODE_BYTES;
 /// JSON text that an agent or manager call parses: its value tree stays
 /// below about 40 MiB.
-const MAX_CALL_JSON: usize = 1 << 20;
+pub(super) const MAX_CALL_JSON: usize = 1 << 20;
 /// Zombies that an SCM agent registers.
 const MAX_SCM_ZOMBIES: usize = 4096;
 
-fn input_json() -> Option<Value> {
+pub(super) fn input_json() -> Option<Value> {
     INPUT.with_borrow(|bytes| {
         (bytes.len() <= MAX_CALL_JSON).then_some(())?;
         Value::parse(std::str::from_utf8(bytes).ok()?)
@@ -516,7 +574,7 @@ fn levels_json<'a>(nodes: impl Iterator<Item = (&'a (i32, i32), &'a f64)>) -> Va
     )
 }
 
-fn key_json(k: AgentKey) -> Value {
+pub(super) fn key_json(k: AgentKey) -> Value {
     Value::Array(vec![
         Value::Float(k.node.into()),
         Value::Float(k.agent.into()),
@@ -571,18 +629,16 @@ pub extern "C" fn syn_agent_key(a_node: i32, a_agent: i32, b_node: i32, b_agent:
 /// 1). Returns the agent id, or -1 for a bad description or a full table.
 #[no_mangle]
 pub extern "C" fn syn_agent_open(kind: u32) -> i32 {
-    let agent = match kind {
-        0 => {
-            let Some(description) = input_json().as_ref().and_then(Envelope::from_json) else {
-                return -1;
-            };
-            let Some(agent) = StateAgent::new(description.payload) else {
-                return -1;
-            };
-            WasmAgent::State(Box::new(agent))
-        }
-        1 => WasmAgent::Scm(ScmTerrainAgent::new()),
+    let description = match kind {
+        0 => match input_json().as_ref().and_then(Envelope::from_json) {
+            Some(e) => Some(e.payload),
+            None => return -1,
+        },
+        1 => None,
         _ => return -1,
+    };
+    let Some(agent) = WasmAgent::open(description) else {
+        return -1;
     };
     let cost = agent.cost();
     AGENTS.with_borrow_mut(|table| {
@@ -617,7 +673,11 @@ pub extern "C" fn syn_agent_open(kind: u32) -> i32 {
 /// SCMParameters (SCM, agent unchanged): `"soft"`, `"mid"`, `"hard"` or the
 /// eight values of SetParameters, giving the eight values of the soil; 15
 /// SetZombieVisualizationFilesFromJSON (state agent, the vehicle JSON text as
-/// a JSON string).
+/// a JSON string); 16 the state that SynWheeledVehicleAgent::Update reads from
+/// a vehicle: `{ time, chassis, wheels }` with the motion of the chassis
+/// reference frame (19 numbers: position, rotation wxyz, velocity, angular
+/// velocity, acceleration and angular acceleration in parent axes) and of each
+/// spindle, with the wheel offset (m) as a number 20.
 #[no_mangle]
 pub extern "C" fn syn_agent_call(id: u32, op: u32) -> isize {
     let arg = if matches!(op, 0 | 2 | 5 | 6 | 10..=13) {
@@ -635,17 +695,7 @@ pub extern "C" fn syn_agent_call(id: u32, op: u32) -> isize {
             return slot.take().map(|_| Value::Null);
         }
         let (agent, cost) = slot.as_mut()?;
-        if matches!(op, 0 | 10..=12 | 14) {
-            return agent_call(op, agent, arg);
-        }
-        // A call that may change the agent works on a copy, which replaces
-        // the agent only when the table stays within the budget.
-        let mut trial = agent.clone();
-        let reply = agent_call(op, &mut trial, arg)?;
-        let trial_cost = trial.cost();
-        (used - *cost + trial_cost <= AGENT_BUDGET).then_some(())?;
-        (*agent, *cost) = (trial, trial_cost);
-        Some(reply)
+        agent_step(op, agent, cost, AGENT_BUDGET - used, arg)
     });
     let Some(reply) = reply else {
         return -1;
@@ -657,6 +707,68 @@ pub extern "C" fn syn_agent_call(id: u32, op: u32) -> isize {
 }
 
 /// The work of `syn_agent_call` on one agent.
+/// [agent_call] on an agent of `cost` estimated bytes in a set with room for
+/// `free` more. A call that may change the agent works on a copy, which
+/// replaces the agent only when it fits.
+pub(super) fn agent_step(
+    op: u32,
+    agent: &mut WasmAgent,
+    cost: &mut usize,
+    free: usize,
+    arg: Value,
+) -> Option<Value> {
+    if matches!(op, 0 | 10..=12 | 14) {
+        return agent_call(op, agent, arg);
+    }
+    let mut trial = agent.clone();
+    let reply = agent_call(op, &mut trial, arg)?;
+    let trial_cost = trial.cost();
+    (trial_cost <= *cost + free).then_some(())?;
+    (*agent, *cost) = (trial, trial_cost);
+    Some(reply)
+}
+
+/// A moving frame of 19 numbers: position, rotation wxyz, velocity, angular
+/// velocity, acceleration and angular acceleration in parent axes.
+fn motion_of(r: &[f64; 19]) -> MovingFrame {
+    let v = |i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);
+    MovingFrame {
+        frame: Frame {
+            position: v(0),
+            rotation: Quat::new(r[3], r[4], r[5], r[6]),
+        },
+        velocity: v(7),
+        angular_velocity: v(10),
+        acceleration: v(13),
+        angular_acceleration: v(16),
+    }
+}
+
+/// The argument of the call 16 of an agent.
+fn vehicle_state(arg: &Value) -> Option<WheeledState> {
+    let numbers = |v: &Value| -> Option<Vec<f64>> {
+        let list = v.as_array()?;
+        (list.len() <= 20).then_some(())?;
+        list.iter().map(Value::as_f64).collect()
+    };
+    let motion = |v: &[f64]| Some(motion_of(v.try_into().ok()?));
+    let wheels = arg.get("wheels")?.as_array()?;
+    (wheels.len() <= 256).then_some(())?;
+    let wheel = |v: &Value| {
+        let v = numbers(v)?;
+        let (&offset, frame) = v.split_last()?;
+        Some(WheelMotion {
+            spindle: motion(frame)?,
+            offset,
+        })
+    };
+    WheeledState::from_vehicle(
+        arg.get("time")?.as_f64()?,
+        &motion(&numbers(arg.get("chassis")?)?)?,
+        &wheels.iter().map(wheel).collect::<Option<Vec<_>>>()?,
+    )
+}
+
 fn agent_call(op: u32, agent: &mut WasmAgent, arg: Value) -> Option<Value> {
     {
         let reply = match (op, agent) {
@@ -691,18 +803,13 @@ fn agent_call(op: u32, agent: &mut WasmAgent, arg: Value) -> Option<Value> {
             }
             (7, a) => {
                 let message = Envelope::from_json(&arg)?;
-                if let (WasmAgent::Scm(scm), Payload::Scm(state)) = (&*a, &message.payload) {
-                    let room = scm.terrain().map_or(0, |t| t.len()) + state.nodes.len();
-                    (room <= MAX_SCM_NODES).then_some(())?;
-                }
+                a.takes(&message).then_some(())?;
                 a.agent().process_message(&message);
                 Value::Null
             }
             (8, a) => {
                 let key = json_key(&arg)?;
-                if let WasmAgent::Scm(scm) = &*a {
-                    (scm.zombies().len() < MAX_SCM_ZOMBIES).then_some(())?;
-                }
+                a.takes_zombie().then_some(())?;
                 a.agent().register_zombie(key);
                 Value::Null
             }
@@ -756,6 +863,11 @@ fn agent_call(op: u32, agent: &mut WasmAgent, arg: Value) -> Option<Value> {
                     return None;
                 };
                 a.set_zombie_visualization_files_from_json(text)
+                    .then_some(())?;
+                Value::Null
+            }
+            (16, WasmAgent::State(a)) => {
+                a.set_state(Payload::WheeledState(vehicle_state(&arg)?))
                     .then_some(())?;
                 Value::Null
             }
@@ -862,11 +974,14 @@ fn zombie_json(z: &Zombie) -> Value {
     ])
 }
 
+pub(super) fn zombies_json(zombies: &[Zombie]) -> Value {
+    Value::Array(zombies.iter().map(zombie_json).collect())
+}
+
 /// The zombies as JSON text in the byte buffer; returns the byte count.
 #[no_mangle]
 pub extern "C" fn syn_zombies_json() -> usize {
-    let text = ZOMBIES
-        .with_borrow(|zombies| Value::Array(zombies.iter().map(zombie_json).collect()).to_text());
+    let text = ZOMBIES.with_borrow(|zombies| zombies_json(zombies).to_text());
     let n = text.len();
     INPUT.with(|slot| slot.replace(text.into_bytes()));
     n

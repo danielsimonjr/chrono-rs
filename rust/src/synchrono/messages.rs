@@ -18,6 +18,7 @@
 //!   never reads it, and its `SetState` assigns `time = time`.
 
 use super::fb::{Builder, Offset, Table};
+use super::schema::verify_within;
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
@@ -228,6 +229,40 @@ pub struct WheeledState {
     pub time: f64,
     pub chassis: Pose,
     pub wheels: Vec<Pose>,
+}
+
+/// A wheel that SynWheeledVehicleAgent::Update reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelMotion {
+    /// The reference frame of the spindle body with its motion, in parent
+    /// axes.
+    pub spindle: MovingFrame,
+    /// The wheel centre along the Y axis of the spindle, in metres.
+    pub offset: f64,
+}
+
+impl WheeledState {
+    /// SynWheeledVehicleAgent::Update: the state of a vehicle from the
+    /// reference frame of its chassis and its wheels, axle by axle. A wheel
+    /// pose is ChWheel::GetState (the wheel centre, turned as the spindle);
+    /// its derivatives are those of the spindle frame, so they leave out the
+    /// motion of the centre about the spindle origin. `None` for a number that
+    /// is not finite or a rotation that is not a unit quaternion.
+    pub fn from_vehicle(time: f64, chassis: &MovingFrame, wheels: &[WheelMotion]) -> Option<Self> {
+        time.is_finite().then_some(())?;
+        let wheel = |w: &WheelMotion| {
+            let frame = w.spindle.frame;
+            let centre = frame.position + frame.rotation.rotate(Vec3::new(0., w.offset, 0.));
+            let mut pose = Pose::from_moving(&w.spindle)?;
+            pose.pos = [centre.x, centre.y, centre.z];
+            (pose.pos.iter().all(|x| x.is_finite())).then_some(pose)
+        };
+        Some(Self {
+            time,
+            chassis: Pose::from_moving(chassis)?,
+            wheels: wheels.iter().map(wheel).collect::<Option<_>>()?,
+        })
+    }
 }
 
 /// SynWheeledVehicleDescriptionMessage. A non-empty `json` replaces the
@@ -511,6 +546,33 @@ impl Payload {
             Payload::Scm(_) => TERRAIN_STATE,
             Payload::Approach(_) => APPROACH_STATE,
             Payload::Simulation { .. } => SIMULATION_STATE,
+        }
+    }
+}
+
+impl Payload {
+    /// SynFlatBuffers::Agent::TypeTraits: the type of the payload in the union
+    /// of an Agent State or Description, 0 (NONE) for a class outside it.
+    pub fn agent_type(&self) -> u8 {
+        match self {
+            Payload::WheeledState(_) => WHEELED_STATE,
+            Payload::WheeledDescription(_) => WHEELED_DESCRIPTION,
+            Payload::TrackedState(_) => TRACKED_STATE,
+            Payload::TrackedDescription(_) => TRACKED_DESCRIPTION,
+            Payload::Environment(_) => ENVIRONMENT_STATE,
+            Payload::EnvironmentDescription => ENVIRONMENT_DESCRIPTION,
+            Payload::CopterState(_) => COPTER_STATE,
+            Payload::CopterDescription(_) => COPTER_DESCRIPTION,
+            _ => 0,
+        }
+    }
+
+    /// SynFlatBuffers::Terrain::TypeTraits: 1 (SCM_State) for the SCM state, 0
+    /// (NONE) for a class outside the union of a Terrain State.
+    pub fn terrain_type(&self) -> u8 {
+        match self {
+            Payload::Scm(_) => SCM_STATE,
+            _ => 0,
         }
     }
 }
@@ -1147,6 +1209,107 @@ fn read_scm(t: &Table) -> Option<ScmState> {
     })
 }
 
+/// The table of the type `sub` of the union of an Agent State or Description
+/// table; `described` reads the JSON field that only a Description has.
+fn read_agent(value: &Table, sub: u8, described: bool) -> Result<Payload, MessageError> {
+    use MessageError::{Malformed as Bad, Unsupported};
+    let json = if described {
+        text(value, 8).ok_or(Bad)?
+    } else {
+        String::new()
+    };
+    let body = value.table(6).ok_or(Bad)?;
+    Ok(match sub {
+        WHEELED_STATE => {
+            let body = body.ok_or(Bad)?;
+            Payload::WheeledState(WheeledState {
+                time: body.f64_or(4, 0.).ok_or(Bad)?,
+                chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
+                wheels: read_poses(&body, 8).ok_or(Bad)?,
+            })
+        }
+        TRACKED_STATE => {
+            let body = body.ok_or(Bad)?;
+            Payload::TrackedState(TrackedState {
+                time: body.f64_or(4, 0.).ok_or(Bad)?,
+                chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
+                track_shoes: read_poses(&body, 8).ok_or(Bad)?,
+                sprockets: read_poses(&body, 10).ok_or(Bad)?,
+                idlers: read_poses(&body, 12).ok_or(Bad)?,
+                road_wheels: read_poses(&body, 14).ok_or(Bad)?,
+            })
+        }
+        COPTER_STATE => {
+            let body = body.ok_or(Bad)?;
+            Payload::CopterState(CopterState {
+                time: body.f64_or(4, 0.).ok_or(Bad)?,
+                chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
+                propellers: read_poses(&body, 8).ok_or(Bad)?,
+            })
+        }
+        ENVIRONMENT_STATE => {
+            let body = body.ok_or(Bad)?;
+            let map = body.table(4).ok_or(Bad)?.ok_or(Bad)?;
+            let spat = body.table(6).ok_or(Bad)?.ok_or(Bad)?;
+            Payload::Environment(EnvironmentState {
+                map: nested_map(&map).ok_or(Bad)?,
+                spat: nested_spat(&spat).ok_or(Bad)?,
+            })
+        }
+        WHEELED_DESCRIPTION => {
+            let mut d = WheeledDescription {
+                json,
+                ..Default::default()
+            };
+            if d.json.is_empty() {
+                let t = body.ok_or(Bad)?;
+                d.chassis_vis_file = text(&t, 4).ok_or(Bad)?;
+                d.wheel_vis_file = text(&t, 6).ok_or(Bad)?;
+                d.tire_vis_file = text(&t, 8).ok_or(Bad)?;
+                d.num_wheels = t.i32_or(10, 0).ok_or(Bad)?;
+            }
+            Payload::WheeledDescription(d)
+        }
+        TRACKED_DESCRIPTION => {
+            let mut d = TrackedDescription {
+                json,
+                ..Default::default()
+            };
+            if d.json.is_empty() {
+                let t = body.ok_or(Bad)?;
+                let files = [
+                    &mut d.chassis_vis_file,
+                    &mut d.track_shoe_vis_file,
+                    &mut d.left_sprocket_vis_file,
+                    &mut d.right_sprocket_vis_file,
+                    &mut d.left_idler_vis_file,
+                    &mut d.right_idler_vis_file,
+                    &mut d.left_road_wheel_vis_file,
+                    &mut d.right_road_wheel_vis_file,
+                ];
+                for (i, file) in files.into_iter().enumerate() {
+                    *file = text(&t, 4 + 2 * i as u16).ok_or(Bad)?;
+                }
+                d.num_track_shoes = t.i32_or(20, 0).ok_or(Bad)?;
+                d.num_sprockets = t.i32_or(22, 0).ok_or(Bad)?;
+                d.num_idlers = t.i32_or(24, 0).ok_or(Bad)?;
+                d.num_road_wheels = t.i32_or(26, 0).ok_or(Bad)?;
+            }
+            Payload::TrackedDescription(d)
+        }
+        COPTER_DESCRIPTION => {
+            let t = body.ok_or(Bad)?;
+            Payload::CopterDescription(CopterDescription {
+                chassis_vis_file: text(&t, 4).ok_or(Bad)?,
+                propeller_vis_file: text(&t, 6).ok_or(Bad)?,
+                num_props: t.i32_or(8, 0).ok_or(Bad)?,
+            })
+        }
+        ENVIRONMENT_DESCRIPTION => Payload::EnvironmentDescription,
+        _ => return Err(Unsupported),
+    })
+}
+
 fn decode_message(m: &Table, compiled_quirks: bool) -> Result<Envelope, MessageError> {
     use MessageError::{Malformed as Bad, Unsupported};
     let tag = m.u8_or(4, 0).ok_or(Bad)?;
@@ -1154,96 +1317,19 @@ fn decode_message(m: &Table, compiled_quirks: bool) -> Result<Envelope, MessageE
     let destination = key(m, 10).ok_or(Bad)?;
     let value = m.table(6).ok_or(Bad)?.ok_or(Bad)?;
     let payload = match tag {
-        AGENT_STATE => {
+        // SynMessageFactory takes a state type in a state and a description type in a description.
+        AGENT_STATE | AGENT_DESCRIPTION => {
             let sub = value.u8_or(4, 0).ok_or(Bad)?;
-            let body = value.table(6).ok_or(Bad)?.ok_or(Bad)?;
-            match sub {
-                WHEELED_STATE => Payload::WheeledState(WheeledState {
-                    time: body.f64_or(4, 0.).ok_or(Bad)?,
-                    chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
-                    wheels: read_poses(&body, 8).ok_or(Bad)?,
-                }),
-                TRACKED_STATE => Payload::TrackedState(TrackedState {
-                    time: body.f64_or(4, 0.).ok_or(Bad)?,
-                    chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
-                    track_shoes: read_poses(&body, 8).ok_or(Bad)?,
-                    sprockets: read_poses(&body, 10).ok_or(Bad)?,
-                    idlers: read_poses(&body, 12).ok_or(Bad)?,
-                    road_wheels: read_poses(&body, 14).ok_or(Bad)?,
-                }),
-                COPTER_STATE => Payload::CopterState(CopterState {
-                    time: body.f64_or(4, 0.).ok_or(Bad)?,
-                    chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
-                    propellers: read_poses(&body, 8).ok_or(Bad)?,
-                }),
-                ENVIRONMENT_STATE => {
-                    let map = body.table(4).ok_or(Bad)?.ok_or(Bad)?;
-                    let spat = body.table(6).ok_or(Bad)?.ok_or(Bad)?;
-                    Payload::Environment(EnvironmentState {
-                        map: nested_map(&map).ok_or(Bad)?,
-                        spat: nested_spat(&spat).ok_or(Bad)?,
-                    })
-                }
-                _ => return Err(Unsupported),
+            let states = [
+                WHEELED_STATE,
+                TRACKED_STATE,
+                COPTER_STATE,
+                ENVIRONMENT_STATE,
+            ];
+            if states.contains(&sub) != (tag == AGENT_STATE) {
+                return Err(Unsupported);
             }
-        }
-        AGENT_DESCRIPTION => {
-            let sub = value.u8_or(4, 0).ok_or(Bad)?;
-            let json = text(&value, 8).ok_or(Bad)?;
-            let body = value.table(6).ok_or(Bad)?;
-            match (sub, body) {
-                (WHEELED_DESCRIPTION, body) => {
-                    let mut d = WheeledDescription {
-                        json,
-                        ..Default::default()
-                    };
-                    if d.json.is_empty() {
-                        let t = body.ok_or(Bad)?;
-                        d.chassis_vis_file = text(&t, 4).ok_or(Bad)?;
-                        d.wheel_vis_file = text(&t, 6).ok_or(Bad)?;
-                        d.tire_vis_file = text(&t, 8).ok_or(Bad)?;
-                        d.num_wheels = t.i32_or(10, 0).ok_or(Bad)?;
-                    }
-                    Payload::WheeledDescription(d)
-                }
-                (TRACKED_DESCRIPTION, body) => {
-                    let mut d = TrackedDescription {
-                        json,
-                        ..Default::default()
-                    };
-                    if d.json.is_empty() {
-                        let t = body.ok_or(Bad)?;
-                        let files = [
-                            &mut d.chassis_vis_file,
-                            &mut d.track_shoe_vis_file,
-                            &mut d.left_sprocket_vis_file,
-                            &mut d.right_sprocket_vis_file,
-                            &mut d.left_idler_vis_file,
-                            &mut d.right_idler_vis_file,
-                            &mut d.left_road_wheel_vis_file,
-                            &mut d.right_road_wheel_vis_file,
-                        ];
-                        for (i, file) in files.into_iter().enumerate() {
-                            *file = text(&t, 4 + 2 * i as u16).ok_or(Bad)?;
-                        }
-                        d.num_track_shoes = t.i32_or(20, 0).ok_or(Bad)?;
-                        d.num_sprockets = t.i32_or(22, 0).ok_or(Bad)?;
-                        d.num_idlers = t.i32_or(24, 0).ok_or(Bad)?;
-                        d.num_road_wheels = t.i32_or(26, 0).ok_or(Bad)?;
-                    }
-                    Payload::TrackedDescription(d)
-                }
-                (COPTER_DESCRIPTION, body) => {
-                    let t = body.ok_or(Bad)?;
-                    Payload::CopterDescription(CopterDescription {
-                        chassis_vis_file: text(&t, 4).ok_or(Bad)?,
-                        propeller_vis_file: text(&t, 6).ok_or(Bad)?,
-                        num_props: t.i32_or(8, 0).ok_or(Bad)?,
-                    })
-                }
-                (ENVIRONMENT_DESCRIPTION, _) => Payload::EnvironmentDescription,
-                _ => return Err(Unsupported),
-            }
+            read_agent(&value, sub, tag == AGENT_DESCRIPTION)?
         }
         SPAT_STATE => Payload::Spat(read_spat(&value).ok_or(Bad)?),
         MAP_STATE => Payload::Map(read_map(&value).ok_or(Bad)?),
@@ -1283,19 +1369,59 @@ pub fn decode_buffer_with(
     data: &[u8],
     compiled_quirks: bool,
 ) -> Result<Vec<Envelope>, MessageError> {
-    if data.len() > MAX_BYTES {
+    message_tables(data, true)?
+        .iter()
+        .map(|m| decode_message(m, compiled_quirks))
+        .collect()
+}
+
+/// [decode_buffer] of a buffer without the size in front (GetBuffer), as
+/// [FlatBuffersManager::finish] writes it with `size_prefixed` false.
+pub fn decode_plain_buffer(data: &[u8]) -> Result<Vec<Envelope>, MessageError> {
+    message_tables(data, false)?
+        .iter()
+        .map(|m| decode_message(m, false))
+        .collect()
+}
+
+/// The union of the Agent State or Agent Description of message `index` of a
+/// size-prefixed buffer: `message_as_*` and `description_as_*`, which give the
+/// table of the type that the buffer names. The schema lets a State hold a
+/// description type and a Description a state type; [decode_buffer] refuses
+/// both, as SynMessageFactory does, and this function reads them.
+/// [MessageError::Unsupported] for another message or an unknown type.
+pub fn agent_table(data: &[u8], index: usize) -> Result<Payload, MessageError> {
+    use MessageError::{Malformed as Bad, Unsupported};
+    let tables = message_tables(data, true)?;
+    let m = tables.get(index).ok_or(Bad)?;
+    let tag = m.u8_or(4, 0).ok_or(Bad)?;
+    if tag != AGENT_STATE && tag != AGENT_DESCRIPTION {
+        return Err(Unsupported);
+    }
+    let value = m.table(6).ok_or(Bad)?.ok_or(Bad)?;
+    let sub = value.u8_or(4, 0).ok_or(Bad)?;
+    read_agent(&value, sub, tag == AGENT_DESCRIPTION)
+}
+
+/// The Message tables of a buffer.
+fn message_tables(data: &[u8], size_prefixed: bool) -> Result<Vec<Table<'_>>, MessageError> {
+    // The check of the library, and no table used more than once: what a
+    // buffer decodes to stays in proportion to its length.
+    if data.len() > MAX_BYTES || !verify_within(data, size_prefixed, data.len()) {
         return Err(MessageError::Malformed);
     }
-    let root = Table::root(data).ok_or(MessageError::Malformed)?;
+    let root = if size_prefixed {
+        Table::root(data)
+    } else {
+        Table::plain_root(data)
+    }
+    .ok_or(MessageError::Malformed)?;
     let list = match root.vector(4, 4, 4).ok_or(MessageError::Malformed)? {
         None => return Ok(Vec::new()),
         Some(v) if v.len <= MAX_ITEMS => v,
         Some(_) => return Err(MessageError::Malformed),
     };
     (0..list.len)
-        .map(|i| {
-            let message = root.element_table(list, i).ok_or(MessageError::Malformed)?;
-            decode_message(&message, compiled_quirks)
-        })
+        .map(|i| root.element_table(list, i).ok_or(MessageError::Malformed))
         .collect()
 }

@@ -38236,6 +38236,15 @@ export async function synAgentKeys(source, key = [-1, -1], other = [-1, -1]) {
     return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
 }
 
+const synMessage = (m) => {
+    check(m !== null && typeof m === "object" && !Array.isArray(m));
+    return { source: [-1, -1], destination: [-1, -1], ...m };
+};
+const synKey = (k) => {
+    check(Array.isArray(k) && k.length === 2);
+    return k;
+};
+
 // SynWheeledVehicleAgent, SynTrackedVehicleAgent and SynCopterAgent (description: a
 // description message in the JSON form of createSynMessages, source and destination
 // optional) or SynSCMTerrainAgent (description "scm"). Messages are those JSON objects.
@@ -38245,15 +38254,10 @@ export async function synAgentKeys(source, key = [-1, -1], other = [-1, -1]) {
 // 48 MiB of messages and SCM nodes together.
 export async function createSynAgent(source, description) {
     const wasm = await instantiate(source);
-    const message = (m) => {
-        check(m !== null && typeof m === "object" && !Array.isArray(m));
-        return { source: [-1, -1], destination: [-1, -1], ...m };
-    };
     const scm = description === "scm";
-    if (!scm) writeText(wasm, JSON.stringify(message(description)));
+    if (!scm) writeText(wasm, JSON.stringify(synMessage(description)));
     const id = wasm.syn_agent_open(scm ? 1 : 0);
     if (id < 0) throw new RangeError("not a wheeled, tracked or copter description, or 256 agents");
-    let callback = null;
     let open = true;
     function call(op, arg = null) {
         check(open);
@@ -38262,30 +38266,53 @@ export async function createSynAgent(source, description) {
         if (n < 0) throw new RangeError("refused");
         return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
     }
-    const key = (k) => {
-        check(Array.isArray(k) && k.length === 2);
-        return k;
+    const { agent } = synAgentObject(call);
+    agent.setKey = (k) => { call(1, synKey(k)); };
+    agent.close = () => {
+        if (open) call(13);
+        open = false;
     };
-    return {
+    return agent;
+}
+
+// The members that an agent has alone and under a manager. notify(m) runs the
+// callback of setProcessMessageCallback.
+function synAgentObject(call) {
+    let callback = null;
+    const notify = (m) => { if (callback) callback(m); };
+    const agent = {
         // SynAgent::GetKey: [node, agent], [0, 0] before setKey.
         get key() { return call(0); },
-        setKey(k) { call(1, key(k)); },
         update() { call(2); },
-        setState(m) { call(3, message(m)); },
+        setState(m) { call(3, synMessage(m)); },
+        // SynWheeledVehicleAgent::Update: the state of a wheeled agent from a vehicle.
+        // chassis is the motion of the chassis reference frame, 19 numbers: position (m),
+        // rotation wxyz, velocity, angular velocity, acceleration and angular acceleration
+        // in world axes. Each wheel, axle by axle, is { spindle, offset }: the motion of
+        // the spindle body and the wheel offset along its Y axis (m). At most 256 wheels.
+        updateFromVehicle({ time, chassis, wheels } = {}) {
+            const motion = (v) => {
+                const list = Array.from(v ?? []);
+                check(list.length === 19 && list.every(Number.isFinite));
+                return list;
+            };
+            check(Number.isFinite(time) && Array.isArray(wheels) && wheels.every(w => Number.isFinite(w?.offset)));
+            call(16, { time, chassis: motion(chassis), wheels: wheels.map(w => [...motion(w.spindle), w.offset]) });
+        },
         record(nodes) { check(Array.isArray(nodes)); call(4, nodes); },
         gatherMessages() { return call(5); },
         gatherDescriptionMessages() { return call(6); },
         // ProcessMessage, then the callback of setProcessMessageCallback.
         processMessage(m) {
-            const full = message(m);
+            const full = synMessage(m);
             call(7, full);
-            if (callback) callback(full);
+            notify(full);
         },
         setProcessMessageCallback(fn) {
             check(fn === null || typeof fn === "function");
             callback = fn;
         },
-        registerZombie(k) { call(8, key(k)); },
+        registerZombie(k) { call(8, synKey(k)); },
         // SCM: SetTerrain (null detaches), the terrain levels, the changes waiting
         // for the next message and the registered zombies.
         setTerrain(levels) { check(levels === null || Array.isArray(levels)); call(9, levels); },
@@ -38298,11 +38325,130 @@ export async function createSynAgent(source, description) {
         // SetZombieVisualizationFilesFromJSON: the description of a wheeled or
         // tracked agent from the Zombie object of a vehicle JSON text.
         setZombieVisualizationFilesFromJSON(text) { check(typeof text === "string"); call(15, text); },
-        close() {
-            if (open) call(13);
-            open = false;
-        },
     };
+    return { agent, notify, listens: () => callback !== null };
+}
+
+// SynChronoManager of one node of a group. communicator (SynMPICommunicator's part) is a
+// NetRunner of chrono-net.mjs, or an object with node.rank and allGather(bytes, options),
+// which resolves to { packets: [{ rank, bytes }] } with the packets of all nodes in rank
+// order; an initialize() of it, if any, runs first. Messages are the JSON objects of
+// createSynMessages, keys are [node, agent].
+//
+// addAgent(description or "scm") returns the agent object of createSynAgent without
+// setKey and close (null after initialize), addZombie(description) takes its key from
+// the source. initialize() exchanges the descriptions and creates the zombies: false
+// without a communicator. synchronize(time) updates the agents and exchanges their states
+// once each heartbeat (s, 0.01 at first): false when it is not due. quitSimulation() tells
+// every node to stop: isOk turns false. A failed exchange rejects and keeps the zombies; the
+// changes that an SCM agent had recorded for it are not sent again.
+// Each message reaches an agent once; compiledQuirks delivers those of initialize() twice,
+// as the C++ manager does. At most 256 nodes, 2 MiB from a node, 4 MiB for one
+// exchange, and 36 MiB of agents, where an SCM agent takes 3 MiB.
+export async function createSynManager(source, { nodeId, numNodes, communicator = null, compiledQuirks = false } = {}) {
+    check(Number.isInteger(nodeId) && Number.isInteger(numNodes) && typeof compiledQuirks === "boolean");
+    check(nodeId >= 0 && nodeId < 2 ** 31 && numNodes >= 1 && numNodes <= 256);
+    const wasm = await instantiate(source);
+    check(wasm.syn_manager_open(nodeId, numNodes, compiledQuirks) === 1);
+    const agents = [];
+    let runner = null;
+    let busy = false;
+    const reply = (n) => JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+    function call(op, arg) {
+        if (arg !== undefined) writeText(wasm, JSON.stringify(arg));
+        const n = wasm.syn_manager_call(op);
+        if (n < 0) throw new RangeError("refused");
+        return reply(n);
+    }
+    // No change of the manager while an exchange waits for the other nodes.
+    const idle = () => { if (busy) throw new Error("an exchange is running"); };
+    async function exclusive(run) {
+        idle();
+        busy = true;
+        try {
+            return await run();
+        } finally {
+            busy = false;
+        }
+    }
+    async function exchange(kind, options) {
+        const start = performance.now();
+        if (kind === 1) call(5);
+        const updated = performance.now();
+        const n = wasm.syn_manager_packet(kind);
+        if (n < 0) throw new RangeError("the messages of this node do not fit in a packet");
+        const packet = new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n).slice();
+        const gathered = performance.now();
+        const { packets } = await runner.allGather(packet, options);
+        const received = performance.now();
+        const others = packets.filter(p => p.rank !== runner.node.rank).map(p => p.bytes);
+        const size = others.reduce((sum, b) => sum + 4 + b.length, 0);
+        if (size > 4 * 1024 * 1024) throw new RangeError("more than 4 MiB in one exchange");
+        const at = wasm.input_buffer(size) >>> 0;
+        check(at !== 0 || size === 0);
+        let offset = at;
+        for (const bytes of others) {
+            new DataView(wasm.memory.buffer).setUint32(offset, bytes.length, true);
+            new Uint8Array(wasm.memory.buffer, offset + 4, bytes.length).set(bytes);
+            offset += 4 + bytes.length;
+        }
+        if (wasm.syn_manager_deliver(kind) < 0) throw new RangeError("a packet of another node cannot be read");
+        if (kind === 1) {
+            call(9, [updated - start, gathered - updated, received - gathered, performance.now() - received].map(t => Math.max(t, 0) / 1000));
+            if (agents.some(a => a.listens())) {
+                for (let k = 0, m = call(11, 0); m !== null; m = call(11, ++k)) for (const a of agents) a.notify(m);
+            }
+        }
+    }
+    const manager = {
+        // GetAgents, GetZombies: agents with their keys, zombies as createSynZombies gives them.
+        get agents() { return agents.map(a => a.agent); },
+        get zombies() { return call(7); },
+        get isOk() { return call(0).isOk; },
+        get heartbeat() { return call(0).heartbeat; },
+        // { nodeId, numNodes, heartbeat, isOk, initialized, communicatorInitialized, nextSync, skipped,
+        // agents, zombies, last, total }: skipped counts messages without a zombie, times the agents.
+        get info() { return call(0); },
+        addAgent(description) {
+            idle();
+            const key = call(1, description === "scm" ? "scm" : synMessage(description));
+            if (key === false) return null;
+            const index = agents.length;
+            const entry = synAgentObject((op, arg = null) => call(8, [index, op, arg]));
+            agents.push(entry);
+            return entry.agent;
+        },
+        addZombie(description) { idle(); return call(2, synMessage(description)); },
+        setHeartbeat(seconds) { idle(); check(Number.isFinite(seconds)); call(3, seconds); },
+        setCommunicator(value) {
+            idle();
+            check(typeof value?.allGather === "function" && Number.isInteger(value.node?.rank));
+            if (!call(4)) return false;
+            runner = value;
+            return true;
+        },
+        // SynCommunicator::AddIncomingMessages: messages for the next exchange, before those of the other nodes.
+        addIncomingMessages(messages) { idle(); check(Array.isArray(messages)); call(6, messages.map(synMessage)); },
+        initialize: (options) => exclusive(async () => {
+            if (runner === null) return false;
+            await runner.initialize?.();
+            await exchange(0, options);
+            return true;
+        }),
+        synchronize: (time, options) => exclusive(async () => {
+            check(Number.isFinite(time));
+            if (wasm.syn_manager_due(time) !== 1) return false;
+            await exchange(1, options);
+            return true;
+        }),
+        quitSimulation: (options) => exclusive(async () => {
+            if (runner !== null && call(0).isOk) await exchange(2, options);
+        }),
+        // PrintStepStatistics: the times of the last exchange (ms) and their sums (s).
+        printStepStatistics: () => call(10),
+    };
+    if (communicator !== null) manager.setCommunicator(communicator);
+    return manager;
 }
 
 export async function createSynZombies(source) {
@@ -38386,6 +38532,8 @@ export async function createSynMessages(source) {
         check(count > 0);
         return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, count).slice();
     }
+    const length = wasm.syn_schema();
+    const schema = JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, length)));
     return {
         encode(messages) {
             check(Array.isArray(messages));
@@ -38396,6 +38544,31 @@ export async function createSynMessages(source) {
             check(typeof compiledQuirks === "boolean");
             return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json(Number(compiledQuirks)))));
         },
+        // GetBuffer: a packet without the size in front.
+        decodePlain: (packet) => JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_plain_to_json()))),
+        // message_as_* and description_as_*: { type, message } of the Agent State or Description at `index`
+        // of the packet, with the type of its union (schema.agent) and the table that the union holds.
+        agentTable(packet, index = 0) {
+            check(Number.isInteger(index) && index >= 0 && index < 2 ** 31);
+            return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_agent_table(index))));
+        },
+        // VerifySizePrefixedBufferBuffer, or VerifyBufferBuffer with sizePrefixed false.
+        verify(packet, { sizePrefixed = true } = {}) {
+            check(typeof sizePrefixed === "boolean");
+            writeBytes(wasm, packet);
+            return wasm.syn_schema_verify(sizePrefixed ? 0 : 1) === 1;
+        },
+        // VerifyTypeVector of the union "message", "agent" or "terrain": the fields 4 (types) and 6 (values) of
+        // the root table of a size-prefixed buffer.
+        verifyTypes(packet, union) {
+            const what = ["message", "agent", "terrain"].indexOf(union);
+            check(what >= 0);
+            writeBytes(wasm, packet);
+            return wasm.syn_schema_verify(2 + what) === 1;
+        },
+        // The enumerations of the schema, { message, agent, terrain, color }: the name of each value from 0; and
+        // the defaults nodeLevel [x, y, level] and wheels (the wheel count of a description).
+        schema,
         // SynMessageMap: { node: { agent: message } }, the last message of each source.
         decodeMap(packet, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
@@ -44158,7 +44331,7 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         check(wasm.data_path_set(kind));
     }
     function get(kind, name) {
-        if ([3, 4, 6, 8].includes(kind)) writeBytes(wasm, encode(name, 4096));
+        if ([3, 4, 6, 8, 10].includes(kind)) writeBytes(wasm, encode(name, 4096));
         const n = wasm.data_path_get(kind);
         return n === 0 ? "" : pathString(wasm, n);
     }
@@ -44198,6 +44371,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         setValidationDataPath(path) { set(4, path); },
         getValidationDataPath() { return get(7); },
         getValidationDataFile(name) { return get(8, name); },
+        // SynDataPath: the SynChrono prefix, default "../data/synchrono/".
+        setSynchronoDataPath(path) { set(5, path); },
+        getSynchronoDataPath() { return get(9); },
+        getSynchronoDataFile(name) { return get(10, name); },
         resource(name) { return get(4, name); },
         createOutputDirectory,
         readText: read,

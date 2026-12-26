@@ -1107,6 +1107,7 @@ synchrono-zombies.csv	synchrono-zombies		synchrono-zombies.csv and synchrono-zom
 synchrono-run.csv	synchrono-run		synchrono-run.csv and synchrono-run.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-gps.csv	synchrono-gps		synchrono-gps.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-multipath.csv	synchrono-multipath		synchrono-multipath.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
+synchrono-exchange.csv	synchrono-exchange		synchrono-exchange.csv, synchrono-exchange.txt and synchrono-schema.txt
 synchrono-mpi.csv	synchrono-mpi	?	-
 synchrono-wheeled.csv	synchrono-wheeled		cpp.csv
 system-assembly.csv	slider-assembly	--system-assembly	system-assembly.csv

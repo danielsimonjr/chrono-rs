@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+SYN_API void SetSynchronoDataPath(const std::string& path)	34	rust/src/data_path.rs DataPaths::set_synchrono_data_path	createDataPaths.setSynchronoDataPath	rust/tests/synchrono_exchange.rs + rust/tests/synchrono_exchange.mjs — three prefixes of the compiled functions, exact
+SYN_API const std::string& GetSynchronoDataPath()	37	rust/src/data_path.rs DataPaths::synchrono_data_path	createDataPaths.getSynchronoDataPath	rust/tests/synchrono_exchange.rs + rust/tests/synchrono_exchange.mjs — three prefixes of the compiled functions, exact
+SYN_API std::string GetSynchronoDataFile(const std::string& filename)	40	rust/src/data_path.rs DataPaths::synchrono_data_file	createDataPaths.getSynchronoDataFile	rust/tests/synchrono_exchange.rs + rust/tests/synchrono_exchange.mjs — three prefixes of the compiled functions, exact

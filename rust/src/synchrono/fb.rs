@@ -293,6 +293,11 @@ impl<'a> Table<'a> {
         Self::follow(data, 4)
     }
 
+    /// The root of a buffer without a size prefix.
+    pub fn plain_root(data: &'a [u8]) -> Option<Self> {
+        Self::follow(data, 0)
+    }
+
     // Follow the unsigned offset stored at `link` to a table.
     fn follow(data: &'a [u8], link: usize) -> Option<Self> {
         let at = Self::target(data, link)?;
