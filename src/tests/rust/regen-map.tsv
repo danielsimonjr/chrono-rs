@@ -479,6 +479,8 @@ fea-ffrf-body-rot.json	fea-ffrf-body		fea-ffrf-body-rot.json
 fea-ffrf-body-xyz.json	fea-ffrf-body		fea-ffrf-body-xyz.json
 fea-ffrf-body.csv	fea-ffrf-body		fea-ffrf-body.csv
 fea-ffrf-body.txt	fea-ffrf-body		fea-ffrf-body.txt
+fea-ffrf-contact.csv	fea-ffrf-contact		fea-ffrf-contact.csv
+fea-ffrf-contact.txt	fea-ffrf-contact		fea-ffrf-contact.txt
 fea-ffrf-component.csv	fea-ffrf-component		fea-ffrf-component.csv
 fea-ffrf-component.json	fea-ffrf-component		fea-ffrf-component.json
 fea-ffrf-component.txt	fea-ffrf-component		fea-ffrf-component.txt

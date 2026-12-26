@@ -42546,6 +42546,11 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
         return [...position, ...rotation];
     };
     const action = kind => { if (!wasm.ffrf_body_action(kind)) fail(); };
+    // The coefficients of a ChContactMaterialSMC, by default those of its constructor.
+    const contactMaterial = ({ friction = 0.6, restitution = 0.4, young = 2e5, poisson = 0.3, kn = 2e5, kt = 2e5, gn = 40, gt = 20 } = {}) =>
+        [friction, restitution, young, poisson, kn, kt, gn, gt];
+    const contactId = i => { if (i < 0) fail(); return i; };
+    const contactIndex = i => { check(Number.isInteger(i) && i >= 0 && i < 2 ** 31); return i; };
     const residual = (applied, c) => {
         check(Number.isFinite(c));
         const count = wasm.ffrf_body_residual(applied, c);
@@ -42604,6 +42609,68 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
         setBoundaryLoad(index, { force = [0, 0, 0], torque = [0, 0, 0] } = {}) {
             check(Number.isInteger(index) && index >= 0 && index < 170);
             if (!wasm.ffrf_body_load(index, ...vector(force), ...vector(torque))) fail();
+        },
+        // The contact settings of a ChSystemSMC for the body: the collision envelope and the safe margin of the boxes (m),
+        // UseMaterialProperties, and the law "default", or "hooke" or "hertz" of ChContactForcePhysicalSMC.
+        setContact({ envelope = 0, margin = 0.01, materialProperties = true, law = "default" } = {}) {
+            const kind = ["default", "hooke", "hertz"].indexOf(law);
+            check(Number.isFinite(envelope) && Number.isFinite(margin) && typeof materialProperties === "boolean" && kind >= 0);
+            if (!wasm.ffrf_body_contact(envelope, margin, materialProperties, kind)) fail();
+        },
+        // AddContactNodeCloud: spheres of radius (m) on the boundary nodes, all of them for an empty list. material:
+        // { friction, restitution, young, poisson, kn, kt, gn, gt }. Returns the index of the surface.
+        addContactNodeCloud(material, radius, nodes = []) {
+            check(material && typeof material === "object" && typeof radius === "number" && Array.isArray(nodes) && nodes.every(i => Number.isInteger(i) && i >= 0));
+            writeVectors(wasm, wasm.mesh_values, contactMaterial(material), nodes);
+            return contactId(wasm.ffrf_body_node_cloud(radius));
+        },
+        // A box of side lengths (m) on a body of mass (kg) that the surfaces touch. Returns its index.
+        addContactBox({ frame, lengths, mass = 1, material }) {
+            writeVectors(wasm, wasm.mesh_values, frameData(frame), vector(lengths), [mass], contactMaterial(material));
+            return contactId(wasm.ffrf_body_contact_box());
+        },
+        // The frame of a box and its velocity (m/s) and local angular velocity (rad/s).
+        moveContactBox(index, { frame, velocity = [0, 0, 0], angularVelocity = [0, 0, 0] }) {
+            contactIndex(index);
+            writeVectors(wasm, wasm.mesh_values, frameData(frame), vector(velocity), vector(angularVelocity));
+            if (!wasm.ffrf_body_move_box(index)) fail();
+        },
+        // ComputeCollisions for the body: finds the contacts at the state and holds their forces for a step of dt (s). Call
+        // it before each step(dt). Returns contacts().
+        computeContacts(dt) {
+            check(Number.isFinite(dt));
+            if (!wasm.ffrf_body_compute_contacts(dt)) fail();
+            return this.contacts();
+        },
+        // The contacts of the last computeContacts: { surface, node, box, pointSurface, pointBox, normal (from the surface
+        // to the box), distance, radius, force (on the box) }.
+        contacts() {
+            const d = field(18);
+            return Array.from({ length: d.length / 17 }, (_, i) => d.slice(17 * i, 17 * i + 17)).map(c => ({
+                surface: c[0], node: c[1], box: c[2], pointSurface: c.slice(3, 6), pointBox: c.slice(6, 9), normal: c.slice(9, 12),
+                distance: c[12], radius: c[13], force: c.slice(14, 17),
+            }));
+        },
+        // A surface with its collision models at the current state, as SyncCollisionModels places them:
+        // { radius, points: [{ node, position, rotation }] }.
+        contactSurface(index) {
+            const count = wasm.ffrf_body_contact_surface(contactIndex(index));
+            if (count === 0) fail();
+            const d = Array.from(geometryResult(wasm, count));
+            return { radius: d[0], points: Array.from({ length: (d.length - 1) / 8 }, (_, i) => d.slice(1 + 8 * i, 9 + 8 * i))
+                .map(p => ({ node: p[0], position: p.slice(1, 4), rotation: p.slice(4) })) };
+        },
+        // Removes the contact surfaces with their contacts and forces; the boxes and the settings stay.
+        clearContactSurfaces() { action(7); },
+        // GetTotalAABB: { min, max } of the boundary nodes, each enlarged by its largest contact sphere.
+        totalAABB() { const b = field(19); return { min: b.slice(0, 3), max: b.slice(3) }; },
+        // SupportsCheckpoint, SaveInternalState and LoadInternalState: the entries that ChFfrfBody adds to state().
+        supportsCheckpoint: () => true,
+        saveInternalState() { return field(20); },
+        loadInternalState(entries) {
+            check(Array.isArray(entries) && entries.every(x => typeof x === "number"));
+            writeVectors(wasm, wasm.mesh_values, entries);
+            if (!wasm.ffrf_body_load_internal()) fail();
         },
         // IntLoadResidual_F times c: the generalized forces with the loads on the boundary nodes, in solver order.
         loadResidualF(c = 1) { return residual(0, c); },

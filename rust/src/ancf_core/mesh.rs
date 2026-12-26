@@ -35,6 +35,7 @@ pub(crate) use joined::{BodyPose, JoinedStep};
 pub use state::MeshMassProperties;
 pub use surfaces::MAX_MESH_SURFACES;
 mod loads;
+pub(crate) use contact::Contacts;
 pub use contact::{
     ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
 };
@@ -442,7 +443,7 @@ impl Link {
 }
 
 #[derive(Clone, Debug)]
-struct MeshNode {
+pub(crate) struct MeshNode {
     x: Vec<f64>,
     v: Vec<f64>,
     /// Acceleration of the velocity coordinates in the last step (`GetPosDt2`, `GetAngAccLocal`), empty before it.
@@ -458,6 +459,57 @@ struct MeshNode {
 }
 
 impl MeshNode {
+    /// A massless node without rotation, from its position, velocity and acceleration.
+    pub(crate) fn moving(x: Vec<f64>, v: Vec<f64>, a: Vec<f64>) -> Self {
+        Self {
+            x,
+            v,
+            a,
+            rotates: false,
+            fixed: false,
+            force: [0.; 3],
+            torque: [0.; 3],
+            mass: 0.,
+            inertia: [[0.; 3]; 3],
+            accumulators: Vec::new(),
+        }
+    }
+
+    /// The node with a rotation, and its angular velocity and acceleration in its axes.
+    pub(crate) fn rotating(mut self, q: Quat, w: Vec3, b: Vec3) -> Self {
+        self.x.extend([q.w, q.x, q.y, q.z]);
+        self.v.extend([w.x, w.y, w.z]);
+        self.a.extend([b.x, b.y, b.z]);
+        self.rotates = true;
+        self
+    }
+
+    /// A rigid body of `mass` at rest at `frame`; None for a mass that is not positive and a frame without a unit rotation.
+    pub(crate) fn carrier(frame: &crate::math::Frame, mass: f64) -> Option<Self> {
+        let (p, q) = (frame.position, frame.rotation);
+        let unit = (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
+        let valid = p.is_finite() && (unit - 1.).abs() <= 1e-10 && mass.is_finite() && mass > 0.;
+        valid.then(|| {
+            let node = Self::moving(vec![p.x, p.y, p.z], vec![0.; 3], vec![0.; 3]);
+            let mut node = node.rotating(q, Vec3::ZERO, Vec3::ZERO);
+            node.mass = mass;
+            node
+        })
+    }
+
+    pub(crate) fn mass(&self) -> f64 {
+        self.mass
+    }
+
+    pub(crate) fn set_velocity(&mut self, v: Vec3, w: Vec3) {
+        self.v = vec![v.x, v.y, v.z, w.x, w.y, w.z];
+    }
+
+    /// The angular velocity and acceleration of a rotation node with an acceleration.
+    pub(crate) fn angular_rates(&self) -> [Vec3; 2] {
+        [&self.v, &self.a].map(|r| Vec3::new(r[3], r[4], r[5]))
+    }
+
     /// The applied force and torque with all accumulators.
     fn applied(&self) -> [f64; 6] {
         let ([a, b, c], [d, e, f]) = (self.force, self.torque);

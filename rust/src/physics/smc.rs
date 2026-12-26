@@ -311,10 +311,24 @@ pub(crate) fn surface_force(
     relative: Vec3,
     dt: f64,
 ) -> Option<Vec3> {
-    composite_force(
+    surface_law_force(settings, None, [a, b], contact, relative, dt)
+}
+
+/// [surface_force] with the contact law of a system.
+pub(crate) fn surface_law_force(
+    settings: Smc,
+    law: Option<super::PhysicalSmcLaw>,
+    [a, b]: [&Surface; 2],
+    contact: Contact,
+    relative: Vec3,
+    dt: f64,
+) -> Option<Vec3> {
+    let pair = composite(&DefaultComposition, a, b);
+    law_force(
         settings,
+        law,
         [a.mass, b.mass],
-        &composite(&DefaultComposition, a, b),
+        &pair,
         contact,
         relative,
         dt,

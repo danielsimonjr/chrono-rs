@@ -1,0 +1,8 @@
+0 zero	FFRF contact node radius must be positive and finite
+0 nan	FFRF contact node radius must be positive and finite
+0 range	FFRF contact node index 100 is out of range or repeated
+0 repeated	FFRF contact node index 1 is out of range or repeated
+1 zero	FFRF contact node radius must be positive and finite
+1 nan	FFRF contact node radius must be positive and finite
+1 range	FFRF contact node index 100 is out of range or repeated
+1 repeated	FFRF contact node index 1 is out of range or repeated

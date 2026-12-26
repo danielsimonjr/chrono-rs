@@ -195,7 +195,7 @@ pub fn solve_dense(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Result<Vec<f64
 
 mod mesh;
 pub(crate) use mesh::chrono_normalized;
-pub(crate) use mesh::{BodyPose, JoinedStep, MAX_MATRIX_ENTRIES};
+pub(crate) use mesh::{BodyPose, Contacts, JoinedStep, MeshNode, MAX_MATRIX_ENTRIES};
 pub use mesh::{
     ContactMaterial, ContactSettings, Element, LinearSolver, Link, Mesh, MeshContact,
     MeshMassProperties, MAX_ACCUMULATORS, MAX_BODY_LOADS, MAX_CONTACT_BOXES, MAX_DENSE,
