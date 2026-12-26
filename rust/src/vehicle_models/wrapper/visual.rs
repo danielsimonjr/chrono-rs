@@ -28,8 +28,11 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VehicleVisualization {
     pub chassis: VisualizationType,
-    /// `SetChassisRearVisualizationType` of the LMTV; no effect on a vehicle with one chassis.
+    /// `SetChassisRearVisualizationType` of the LMTV and the MTV; no effect on a vehicle with one chassis.
     pub chassis_rear: VisualizationType,
+    /// `SetSubchassisVisualizationType` of the MTV: the walking beams, with the same shapes for every type but `NONE`;
+    /// no effect on a vehicle without them.
+    pub subchassis: VisualizationType,
     pub suspension: VisualizationType,
     pub steering: VisualizationType,
     pub wheel: VisualizationType,
@@ -42,6 +45,7 @@ impl Default for VehicleVisualization {
         Self {
             chassis: none,
             chassis_rear: none,
+            subchassis: none,
             suspension: none,
             steering: none,
             wheel: none,
@@ -61,6 +65,8 @@ pub enum VehiclePart {
     ChassisRear,
     /// The arms of the anti-roll bars and the roll stabilizer of the Duro, which show for every type.
     AntirollBar,
+    /// The walking beams of the MTV.
+    Subchassis,
 }
 
 /// A shape on a body of the [System]: a sphere, box, cylinder or triangle mesh. Its frame is in body axes from the
@@ -188,7 +194,7 @@ pub(super) fn rims(axle: &Object) -> Option<Vec<(&str, Side, f64)>> {
 
 impl VehicleModel {
     /// The shapes that the vehicle shows after `Initialize` and one `Set*VisualizationType` call per group, in the
-    /// order chassis, suspensions, steering mechanisms, anti-roll bars, then wheels and tires, each from the front axle.
+    /// order chassis, walking beams, suspensions, steering mechanisms, anti-roll bars, then wheels and tires, each from the front axle.
     /// The anti-roll bars show for every type, as their classes draw them once in `Initialize`. `car` is the
     /// vehicle that [Self::initialize_in] built in `world` with these options. The points of the suspensions and
     /// steering mechanisms are fixed to the bodies at their current poses, as in C++: call it before the first step.
@@ -205,8 +211,9 @@ impl VehicleModel {
         use VisualizationType as V;
         let bad = ModelError::Invalid;
         let parts = self.parts()?;
-        let text = super::super::json(parts.vehicle).ok_or(bad)?;
-        let files = super::super::input_files(parts.vehicle).ok_or(bad)?;
+        let edits = self.edits(parts.vehicle);
+        let (text, _) = super::super::compiled_vehicle(parts.vehicle, false, &edits).ok_or(bad)?;
+        let files = super::super::compiled_input_files(parts.vehicle, false, &edits).ok_or(bad)?;
         let catalog: BTreeMap<_, _> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let manifest = Manifest::read(&text, &catalog).ok_or(bad)?;
         let object = Object::parse_vehicle(&text).ok_or(bad)?;
@@ -234,6 +241,17 @@ impl VehicleModel {
             for item in chassis_items(text, vis, &contact, quirks).ok_or(bad)? {
                 out.push(part, body, item);
             }
+        }
+
+        if let Some((spec, location)) = manifest.balancer() {
+            let balancer = car.balancer().ok_or(bad)?;
+            let mount = Frame::new(location, Quat::IDENTITY);
+            let shapes = Subsystem::Balancer(spec, balancer)
+                .visual_shapes(world, origin, mount, types.subchassis != V::None)
+                .ok_or(bad)?;
+            out.cylinders(VehiclePart::Subchassis, &shapes.cylinders)
+                .ok_or(bad)?;
+            out.boxes(VehiclePart::Subchassis, &shapes.boxes);
         }
 
         let suspensions = manifest.suspensions();

@@ -40,8 +40,8 @@ use chrono_rs::{
     vehicle_models::{
         self,
         wrapper::{
-            BrakeType, ChassisCollision, DriveKind, EngineKind, ModelError, ModelVehicle,
-            SteeringKind, TireKind, TransmissionKind, VehicleModel,
+            BrakeType, DriveKind, EngineKind, ModelError, ModelVehicle, SteeringKind, TireKind,
+            TransmissionKind, VehicleModel,
         },
     },
     wheel::{HandlingModel, Side, WheelSpec},
@@ -287,19 +287,18 @@ fn refused_options_leave_the_system_unchanged() {
         Couplings::default(),
     );
     let before = format!("{world:?}{train:?}{links:?}");
-    // No table names the contact mesh of a rigid tire.
+    // The contact mesh of a rigid tire comes from the caller; the tires with finite elements have no wheel here.
     model.set_tire_type(TireKind::RigidMesh);
     assert!(matches!(
         model.initialize_in(&mut world, &mut train, &mut links),
-        Err(ModelError::Unsupported(_))
+        Err(ModelError::MissingFile(_))
     ));
-    model.set_tire_type(TireKind::TMeasy);
-    model.set_chassis_collision_type(ChassisCollision::Primitives);
+    model.set_tire_type(TireKind::Ancf);
     assert!(matches!(
         model.initialize_in(&mut world, &mut train, &mut links),
-        Err(ModelError::Unsupported(_))
+        Err(ModelError::NoTireClass)
     ));
-    model.set_chassis_collision_type(ChassisCollision::None);
+    model.set_tire_type(TireKind::TMeasy);
     let refused = |m: &VehicleModel, w: &mut System, t: &mut Train, l: &mut Couplings| {
         m.initialize_in(w, t, l).err()
     };

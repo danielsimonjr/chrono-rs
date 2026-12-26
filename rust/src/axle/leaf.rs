@@ -212,7 +212,7 @@ impl LeafSpec {
     ) -> Option<LeafAxle> {
         self.install_standard(
             (world, train, couplings),
-            (chassis, Frame::IDENTITY),
+            (chassis, Frame::IDENTITY, None),
             location,
             spin,
             steering,
@@ -220,7 +220,8 @@ impl LeafSpec {
     }
 
     /// Place the suspension in chassis reference coordinates even when
-    /// the chassis principal axes are rotated relative to that frame.
+    /// the chassis principal axes are rotated relative to that frame. The
+    /// springs go to the left and right walking `beams` where these are given.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn install_mounted(
         &self,
@@ -231,10 +232,11 @@ impl LeafSpec {
         location: Vec3,
         spin: [f64; 2],
         steering: Option<usize>,
+        beams: Option<[usize; 2]>,
     ) -> Option<LeafAxle> {
         self.install_standard(
             (world, train, couplings),
-            (chassis.body, chassis.reference),
+            (chassis.body, chassis.reference, beams),
             location,
             spin,
             steering,
@@ -244,14 +246,14 @@ impl LeafSpec {
     fn install_standard(
         &self,
         systems: (&mut System, &mut Train, &mut Couplings),
-        (chassis, reference): (usize, Frame),
+        (chassis, reference, beams): (usize, Frame, Option<[usize; 2]>),
         location: Vec3,
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<LeafAxle> {
         self.assemble(
             systems,
-            (chassis, reference),
+            (chassis, reference, beams),
             location,
             spin,
             steering,
@@ -290,7 +292,7 @@ impl LeafSpec {
     ) -> Option<(LeafAxle, G)> {
         self.assemble(
             systems,
-            (chassis, Frame::IDENTITY),
+            (chassis, Frame::IDENTITY, None),
             location,
             spin,
             steering,
@@ -303,7 +305,7 @@ impl LeafSpec {
     fn assemble<G>(
         &self,
         (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
-        (chassis, reference): (usize, Frame),
+        (chassis, reference, beams): (usize, Frame, Option<[usize; 2]>),
         location: Vec3,
         spin: [f64; 2],
         steering: Option<usize>,
@@ -367,18 +369,22 @@ impl LeafSpec {
             } else {
                 mount.add_hub(&mut trial, tube, side, alignment[i], spin[i], -1.)?
             };
-            let mut add_element = |e: &LeafElement| {
-                let a = reference.transform_point(location + mirror(e.chassis, side));
+            let mut add_element = |e: &LeafElement, beam: Option<usize>| {
+                let p = location + mirror(e.chassis, side);
+                let (support, a) = match beam {
+                    Some(id) => (id, trial.body(id)?.point_to_local(base.point_to_world(p))),
+                    None => (chassis, reference.transform_point(p)),
+                };
                 let b = mirror(e.axle, side) - t.com;
                 let id = trial
-                    .add_tsda_allowing_overlap(chassis, tube, a, b, e.law.clone())
+                    .add_tsda_allowing_overlap(support, tube, a, b, e.law.clone())
                     .ok()?;
                 (trial.spring_state(id)?.length > 0.).then_some(id)
             };
             Some(Side {
                 hub,
-                shock: add_element(&self.shock)?,
-                spring: add_element(&self.spring)?,
+                shock: add_element(&self.shock, None)?,
+                spring: add_element(&self.spring, beams.map(|ids| ids[i]))?,
             })
         };
         let sides = [add_side(0, 1.)?, add_side(1, -1.)?];

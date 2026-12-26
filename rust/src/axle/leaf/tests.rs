@@ -46,6 +46,7 @@ fn fmtv_front_uses_moving_reference_axes_and_chassis_local_anchors() {
             location,
             spin,
             Some(arm.link),
+            None,
         )
         .unwrap();
     let bar = axle.steering.unwrap();

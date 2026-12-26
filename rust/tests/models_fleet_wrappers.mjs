@@ -18,6 +18,15 @@ const only = process.argv[3];
 const NAMES = [["Sedan", "simple"], ["BMW_E90", "shafts"], ["ARTcar", "shafts"], ["G500", "shafts"], ["Gator", "simple"],
     ["CityBus", "simple"], ["Cherokee", "shafts"], ["U401", "shafts"], ["UAZBUS", "shafts"], ["UAZBUS_SAE", null],
     ["Duro", "shafts"], ["LMTV", "simple"], ["mrole_Reduced", "simple"], ["mrole_Full", "simple"]];
+// The variants after those of NAMES: the wrapper, whether it has the options of the odd variants, and its setting.
+const SETTINGS = [["mrole_Reduced", true, { drive: "fwd", brake: "shafts" }], ["mrole_Reduced", true, { drive: "rwd" }],
+    ["mrole_Reduced", false, { drive: "simple" }], ["mrole_Full", true, { drive: "fwd" }],
+    ["mrole_Full", false, { drive: "rwd" }], ["mrole_Full", true, { drive: "awd6" }],
+    ["mrole_Full", true, { drive: "awd8" }], ["mrole_Full", true, { drive: "simple" }],
+    ["mrole_Full", false, { drive: "simpleXwd" }], ["MTV", false, {}], ["MTV", true, {}],
+    ["MTV", false, { walkingBeam: true }], ["MTV", true, { walkingBeam: true }]];
+const VARIANTS = [...NAMES.flatMap(([name, brake]) => [[name, brake, false, {}], [name, brake, true, {}]]),
+    ...SETTINGS.map(([name, odd, setting]) => [name, "simple", odd, setting])];
 const MARGIN = 4;
 const ROUNDING = [1e-14, 1e-14, 1e-11, 1e-10, 1e-11, 1e-13];
 const conjugate = q => [q[0], -q[1], -q[2], -q[3]];
@@ -39,10 +48,10 @@ function choices(name, brake, odd, z) {
     const simple = (brake === "simple") !== (odd && name !== "mrole_Reduced");
     if (simple && brake !== null && name !== "ARTcar") o.brakeLocking = true;
     if (!odd) return { ...o, tireStepSize: 2e-4 };
-    Object.assign(o, { contactMethod: "smc", speed: 4, wheelSpeeds: [6, 6.5, 7, 7.5], aerodynamicDrag: [0.5, 50, 1.2] });
+    Object.assign(o, { contactMethod: "smc", speed: 4, wheelSpeeds: name === "MTV" ? [6, 6.5, 7, 7.5, 8, 8.5] : [6, 6.5, 7, 7.5], aerodynamicDrag: [0.5, 50, 1.2] });
     if (name !== "Sedan") o.tireCollision = "envelope";
     if (!["ARTcar", "UAZBUS_SAE", "mrole_Reduced"].includes(name)) o.brake = simple ? "simple" : "shafts";
-    if (name.startsWith("mrole") || name === "LMTV")
+    if (name.startsWith("mrole") || name.endsWith("MTV"))
         Object.assign(o, { engine: "simpleMap", transmission: "automaticSimpleMap" });
     return o;
 }
@@ -55,10 +64,13 @@ function chooseSolver(world, name) {
     world.setChronoPsorSettings({ maxIterations: 10000, omega: 1.95 });
 }
 
+// The places of the driveline shafts of the port in the compiled order, by their number: none, 2WD, 4WD, 6WD and 8WD.
+const LINES = { 0: [], 2: [0, 1], 5: [0, 1, 2, 4, 3], 7: [0, 1, 2, 3, 4, 6, 5],
+    11: [0, 1, 5, 2, 6, 3, 7, 4, 8, 9, 10] };
 const largest = Array(6).fill(0);
 let compared = 0;
-for (let variant = 0; variant < 2 * NAMES.length; variant++) {
-    const [name, brake] = NAMES[variant >> 1], odd = variant % 2 === 1;
+for (let variant = 0; variant < VARIANTS.length; variant++) {
+    const [name, brake, odd, setting] = VARIANTS[variant];
     if (only && only !== name) continue;
     const [head, ...rows] = table.filter(r => r[0] === variant);
     const [, , mass, , z, nb, ns, nt, nl] = head;
@@ -70,12 +82,15 @@ for (let variant = 0; variant < 2 * NAMES.length; variant++) {
     world.setMaxPenetrationRecoverySpeed(0.6);
     world.resetWheelTerrain(0, Math.fround(0.9));
     if (odd) world.setSmc();
-    const car = system.addVehicleModel(name, choices(name, brake, odd, z));
+    const car = system.addVehicleModel(name, { ...choices(name, brake, odd, z), ...setting });
     if (odd) {
-        // The Gator has the simple driveline without a clutch, and CityBus no LockAxleDifferential.
-        if (name === "Gator") assert.throws(() => car.lockAxleDifferential(-1, true), RangeError);
+        // The Gator and SetDriveType(SIMPLE) have the simple driveline without a clutch, CityBus has no
+        // LockAxleDifferential, and a 2WD driveline has no central clutch.
+        const simple = name === "Gator" || setting.drive === "simple";
+        if (simple) assert.throws(() => car.lockAxleDifferential(-1, true), RangeError);
         else if (name !== "CityBus") car.lockAxleDifferential(-1, true);
-        if (!["Sedan", "BMW_E90", "ARTcar", "Gator", "CityBus", "Cherokee"].includes(name))
+        if (!["Sedan", "BMW_E90", "ARTcar", "Gator", "CityBus", "Cherokee"].includes(name) && !simple &&
+            !["fwd", "rwd"].includes(setting.drive))
             car.lockCentralDifferential(true);
     }
     const states = rows.map(r => {
@@ -100,13 +115,13 @@ for (let variant = 0; variant < 2 * NAMES.length; variant++) {
         return { id, turn: product(conjugate(b.slice(3, 7)), installed[id].orientation) };
     });
     // The shafts of the port: the axle shafts, the driveline, the shaft brakes and the powertrain. The compiled order has
-    // the brake shafts of an axle after its axle shafts and the rear differential box before the front one.
+    // the brake shafts of an axle after its axle shafts and other places of the differential boxes and group shafts.
     const { axles } = car, hub = car.brakes, torques = car.brakeTorques();
     const shaftBrakes = i => hub[i] === null && torques[i] !== null;
     const brakeCount = torques.filter((_, i) => shaftBrakes(i)).length;
     const powerCount = car.powertrain && car.simplePowertrain() === null ? 6 : 0;
     const lineCount = ns - 2 * axles - brakeCount - powerCount;
-    const line = { 0: [], 2: [0, 1], 5: [0, 1, 2, 4, 3] }[lineCount].map(i => 2 * axles + i);
+    const line = LINES[lineCount].map(i => 2 * axles + i);
     let next = 2 * axles + lineCount;
     const shafts = Array.from({ length: axles }, (_, a) => [2 * a, 2 * a + 1,
         ...[2 * a, 2 * a + 1].filter(shaftBrakes).map(() => next++)]).flat();

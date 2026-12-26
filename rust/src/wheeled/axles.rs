@@ -2,13 +2,13 @@
 //! over every axle that the methods of the vehicle use.
 use super::{
     parts::{Fitted, FittedBrake},
-    Axle, MultiAxleAssembly, MultiAxleSpec, SimpleDrive, Steering, TorsionTruckSpec, Vehicle,
-    WheelBrake, WheeledVehicle, XwdVehicleSpec, NO_PART,
+    Axle, Balancer, MultiAxleAssembly, MultiAxleSpec, SimpleAxlesSpec, SimpleDrive, Steering,
+    TorsionTruckSpec, Vehicle, WalkingBeamSpec, WheelBrake, WheeledVehicle, NO_PART,
 };
 use crate::{
     chassis::Chassis,
     coupled::Couplings,
-    driveline::{ShaftDriveline, SimpleDriveline, SimpleLine},
+    driveline::{ShaftDriveline, SimpleLine},
     joints::Joint,
     math::Frame,
     physics::System,
@@ -26,6 +26,8 @@ pub(super) struct Further {
     outer_wheels: Vec<[usize; 2]>,
     /// The hub brake ID, [NO_PART] for a shaft brake, and the kind of each brake.
     brakes: Vec<(usize, FittedBrake)>,
+    /// The walking beams under the springs of a tandem.
+    balancer: Option<Balancer>,
 }
 
 /// The assembly in the parts of a [WheeledVehicle], with the rear chassis of a jointed frame.
@@ -48,6 +50,7 @@ fn split((car, rear_chassis): InstalledAxles) -> Option<(Vehicle, Fitted, Furthe
         wheels: wheels.split_off(4),
         outer_wheels: outer.split_off(2).into_iter().flatten().collect(),
         steering: Vec::new(),
+        balancer: None,
     };
     let [front, rear]: [Axle; 2] = axles.try_into().ok()?;
     let (line, analytical) = car.line;
@@ -122,9 +125,32 @@ impl WheeledVehicle {
         })
     }
 
-    /// [Self::install_multi_axle] for a vehicle with ChSimpleDrivelineXWD, which drives any of its axles.
-    pub fn install_xwd(
-        spec: &XwdVehicleSpec,
+    /// [Self::install_torsion] for a truck with a tandem of rear axles whose springs stand on two walking beams.
+    pub fn install_walking_beam(
+        spec: &WalkingBeamSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: &[f64],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let mut balancer = None;
+        let install = |w: &mut System, t: &mut Train, l: &mut Couplings| {
+            let car = spec.install_with((w, t, l), frame, speed, omega, compiled_quirks)?;
+            balancer = Some(car.balancer);
+            let line = car.vehicle.with_line(|line| (line, None));
+            Some((line, Some(car.rear.chassis)))
+        };
+        let mut car = Self::install_axles(&spec.vehicle, power, systems, compiled_quirks, install)?;
+        car.further.balancer = balancer;
+        Some(car)
+    }
+
+    /// [Self::install_multi_axle] for a vehicle with ChSimpleDriveline, which drives two of its axles, or
+    /// ChSimpleDrivelineXWD, which drives any of them.
+    pub fn install_simple_axles(
+        spec: &SimpleAxlesSpec,
         power: Option<&ShaftPowertrainSpec>,
         systems: (&mut System, &mut Train, &mut Couplings),
         frame: Frame,
@@ -133,13 +159,11 @@ impl WheeledVehicle {
         compiled_quirks: bool,
     ) -> Option<Self> {
         Self::install_axles(spec, power, systems, compiled_quirks, |w, t, l| {
-            let car = spec.install(w, t, l, frame, speed, omega)?;
-            let model = SimpleDriveline::Xwd {
-                bias: car.line.bias,
-            };
-            let line = SimpleLine::new(model, t, &car.line.axles)?;
-            let car = car.with_line(|_| (SimpleDrive::NO_SHAFTS, Some(line)));
-            Some((car, None))
+            let car = spec.install_line((w, t, l), frame, speed, omega)?;
+            Some((
+                car.with_line(|line| (SimpleDrive::NO_SHAFTS, Some(line))),
+                None,
+            ))
         })
     }
 
@@ -182,6 +206,11 @@ impl WheeledVehicle {
     /// The steering mechanisms in the order of the vehicle file.
     pub fn steerings(&self) -> impl Iterator<Item = &Steering> {
         std::iter::once(&self.car.steering).chain(&self.further.steering)
+    }
+
+    /// The walking beams of a vehicle of [Self::install_walking_beam] (`ChWheeledVehicle::GetSubchassis`).
+    pub fn balancer(&self) -> Option<&Balancer> {
+        self.further.balancer.as_ref()
     }
 
     /// The IDs of the single or inside wheels, left then right of every axle from the front.

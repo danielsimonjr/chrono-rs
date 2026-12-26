@@ -285,7 +285,8 @@ pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
 /// single point, 1 four points, 2 envelope), `position` (x, y,
 /// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (rad/s,
 /// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0
-/// or 1), `tierodBodies` (0 or 1) and `quirks` (0 or 1:
+/// or 1), `tierodBodies` (0 or 1), `walkingBeam` (0 or 1, MTV alone) and
+/// `quirks` (0 or 1:
 /// [VehicleModel::set_compiled_quirks]). Lists are
 /// comma-separated. After the options, U+0001 before each path and each text: the
 /// Wavefront files of [vehicle_model_contact_files] by their paths in `data/vehicle`. DATA receives the values of `wheeled_sync_add`. Returns
@@ -322,7 +323,7 @@ pub extern "C" fn vehicle_model_add() -> usize {
 /// 2 mesh, 3 collision) of the chassis, suspensions, steering mechanisms,
 /// wheels, tires and rear chassis. Replaces INPUT with JSON and returns its length in bytes:
 /// `{"bodies":[...],"links":[...]}`. A shape of a body has `part` (0 chassis,
-/// 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bar), `body`, `type` ("sphere",
+/// 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bar, 7 subchassis), `body`, `type` ("sphere",
 /// "box", "cylinder" or "mesh"), `position` and `rotation` in the body, and
 /// `radius`, `height`, `size` or `file`; a link has `part`, `type` ("tsda" or
 /// "distance"), `id` and `coil` (radius, resolution and turns, or null for a
@@ -337,6 +338,7 @@ pub extern "C" fn vehicle_model_visuals(
     wheel: u32,
     tire: u32,
     chassis_rear: u32,
+    subchassis: u32,
 ) -> i32 {
     let types = (|| {
         Some(crate::vehicle_models::wrapper::VehicleVisualization {
@@ -346,6 +348,7 @@ pub extern "C" fn vehicle_model_visuals(
             wheel: visualization_type(wheel)?,
             tire: visualization_type(tire)?,
             chassis_rear: visualization_type(chassis_rear)?,
+            subchassis: visualization_type(subchassis)?,
         })
     })();
     let Some(types) = types else {
@@ -790,6 +793,7 @@ fn read_fields(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleMode
                 true
             }
             "tierodBodies" => model.use_tierod_bodies(pick(2)? == 1),
+            "walkingBeam" => model.use_walking_beam_rear_suspension(pick(2)? == 1),
             "operation" => {
                 use TireOperation as O;
                 model.select_operation([O::Road, O::Soil, O::Sand][pick(3)?]);

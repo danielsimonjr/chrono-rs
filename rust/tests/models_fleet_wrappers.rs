@@ -9,16 +9,19 @@
 //!
 //! [WheeledVehicle::restart_from]: chrono_rs::wheeled::WheeledVehicle::restart_from
 use chrono_rs::{
+    coupled::Couplings,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{contact_material::ContactMethod, BbContactSettings, CompiledQuirks},
+    physics::{
+        contact_material::ContactMethod, BbContactSettings, Body, CompiledQuirks, Smc, System,
+    },
     powertrain::PowertrainQueries,
-    shaft::SetpointState,
+    shaft::{checkpoint::Train, SetpointState},
     solver::ChronoPsor,
     terrain::{DiscMethod, Terrain},
     vehicle_core::DriverCommands,
     vehicle_models::wrapper::{
-        BrakeType, EngineKind, ModelVehicle, TireKind, TransmissionKind, VehicleModel,
+        BrakeType, DriveKind, EngineKind, ModelVehicle, TireKind, TransmissionKind, VehicleModel,
     },
     wheeled::{BodyMotion, ChassisLoad, TireHistory, VehicleState},
 };
@@ -40,6 +43,35 @@ const NAMES: [&str; 14] = [
     "mrole_Reduced",
     "mrole_Full",
 ];
+/// A variant after those of [NAMES]: the wrapper, whether it has the options of the odd variants, and its setting.
+type Setting = (&'static str, bool, fn(&mut VehicleModel));
+const SETTINGS: [Setting; 13] = [
+    ("mrole_Reduced", true, |m| {
+        m.set_drive_type(DriveKind::Fwd);
+        m.set_brake_type(BrakeType::Shafts);
+    }),
+    ("mrole_Reduced", true, |m| m.set_drive_type(DriveKind::Rwd)),
+    ("mrole_Reduced", false, |m| {
+        m.set_drive_type(DriveKind::Simple)
+    }),
+    ("mrole_Full", true, |m| m.set_drive_type(DriveKind::Fwd)),
+    ("mrole_Full", false, |m| m.set_drive_type(DriveKind::Rwd)),
+    ("mrole_Full", true, |m| m.set_drive_type(DriveKind::Awd6)),
+    ("mrole_Full", true, |m| m.set_drive_type(DriveKind::Awd8)),
+    ("mrole_Full", true, |m| m.set_drive_type(DriveKind::Simple)),
+    ("mrole_Full", false, |m| {
+        m.set_drive_type(DriveKind::SimpleXwd)
+    }),
+    ("MTV", false, |_| ()),
+    ("MTV", true, |_| ()),
+    ("MTV", false, |m| {
+        assert!(m.use_walking_beam_rear_suspension(true))
+    }),
+    ("MTV", true, |m| {
+        assert!(m.use_walking_beam_rear_suspension(true))
+    }),
+];
+const VARIANTS: usize = 2 * NAMES.len() + SETTINGS.len();
 const WINDOWS: usize = 4;
 const ROW_STEPS: usize = 20;
 const TIME_STEP: f64 = 1e-3;
@@ -63,7 +95,18 @@ const MARGIN: f64 = 4.;
 const ROUNDING: Errors = [1e-14, 1e-14, 1e-11, 1e-10, 1e-11, 1e-13];
 
 fn name(variant: usize) -> &'static str {
-    NAMES[variant / 2]
+    match variant.checked_sub(2 * NAMES.len()) {
+        Some(i) => SETTINGS[i].0,
+        None => NAMES[variant / 2],
+    }
+}
+
+/// Whether the variant has the options of the odd variants.
+fn with_options(variant: usize) -> bool {
+    match variant.checked_sub(2 * NAMES.len()) {
+        Some(i) => SETTINGS[i].1,
+        None => variant % 2 == 1,
+    }
 }
 
 /// ChSolverPSOR with this relaxation converges below 1e-7 rad/s in most windows, where the 4096 Barzilai-Borwein
@@ -105,13 +148,15 @@ fn model(variant: usize, z: f64, without: Option<Choice>) -> VehicleModel {
         m.set_engine_type(EngineKind::Shafts);
         m.set_transmission_type(TransmissionKind::AutomaticShafts);
     }
-    if variant.is_multiple_of(2) && has(Choice::TireStep) {
+    if !with_options(variant) && has(Choice::TireStep) {
         assert!(m.set_tire_step_size(2e-4));
     }
-    if variant % 2 == 1 {
+    if with_options(variant) {
         m.set_contact_method(ContactMethod::Smc);
         assert!(m.set_init_fwd_vel(4.));
-        assert!(m.set_init_wheel_ang_vel([6., 6.5, 7., 7.5]));
+        let omega = [6., 6.5, 7., 7.5, 8., 8.5];
+        let count = if name == "MTV" { 6 } else { 4 };
+        assert!(m.set_init_wheel_ang_vels(&omega[..count]));
         if has(Choice::Drag) {
             assert!(m.set_aerodynamic_drag(0.5, 50., 1.2));
         }
@@ -124,10 +169,13 @@ fn model(variant: usize, z: f64, without: Option<Choice>) -> VehicleModel {
                 BrakeType::Shafts => BrakeType::Simple,
             });
         }
-        if (name.starts_with("mrole") || name == "LMTV") && has(Choice::SimpleMap) {
+        if (name.starts_with("mrole") || name.ends_with("MTV")) && has(Choice::SimpleMap) {
             m.set_engine_type(EngineKind::SimpleMap);
             m.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
         }
+    }
+    if let Some(i) = variant.checked_sub(2 * NAMES.len()) {
+        SETTINGS[i].2(&mut m);
     }
     // The shaft brakes ignore the flag; ARTcar and UAZBUS_SAE do not have it.
     let locks = m.options().brake == BrakeType::Simple && !matches!(name, "ARTcar" | "UAZBUS_SAE");
@@ -156,7 +204,7 @@ fn scene(variant: usize, z: f64, without: Option<Choice>) -> ModelVehicle {
         ..Default::default()
     });
     *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
-    let locks = |c| variant % 2 == 1 && without != Some(c);
+    let locks = |c| with_options(variant) && without != Some(c);
     // CityBus has no LockAxleDifferential; the simple driveline of the Gator has no clutch.
     if locks(Choice::AxleLock) && name(variant) != "CityBus" {
         let clutches = !m.vehicle.car.line.locks.is_empty();
@@ -328,8 +376,20 @@ impl Maps {
         let mut driveline = Vec::new();
         if !line.locks.is_empty() {
             driveline.push(line.drive);
-            driveline.extend(line.branches.iter().filter(|id| **id != line.drive));
-            driveline.extend(line.carriers.iter().rev());
+            let (inputs, boxes) = (&line.branches, &line.carriers);
+            match boxes.len() {
+                1 => driveline.push(boxes[0]),
+                2 => driveline.extend([inputs[0], inputs[1], boxes[1], boxes[0]]),
+                // ChShaftsDriveline6WD.cpp:118, 161 and 197: the boxes of the front, the last and the first rear axle.
+                3 => {
+                    driveline.extend(inputs);
+                    driveline.extend([boxes[0], boxes[2], boxes[1]]);
+                }
+                _ => {
+                    driveline.extend(inputs.iter().zip(boxes).flat_map(|(a, b)| [a, b]));
+                    driveline.extend(&line.groups);
+                }
+            }
         }
         let known = |id: &usize| axle_shafts.contains(id) || driveline.contains(id);
         let mut rest: Vec<usize> = (0..m.train.shafts.len()).filter(|id| !known(id)).collect();
@@ -588,6 +648,43 @@ fn each_option_is_needed() {
         let powered = name.starts_with("mrole") || *name == "LMTV";
         assert_eq!(counts(options, Some(SimpleMap)) != all, powered);
     }
+    // The hang-on clutch of the 6WD and the front group clutch of the 8WD driveline are not the other central clutches.
+    for variant in [33, 34] {
+        needed(variant, CentralLock);
+    }
+    // MTV with leaf springs and with the walking beam axles.
+    for defaults in [37, 39] {
+        needed(defaults, TireStep);
+        needed(defaults, BrakeLocking);
+        for option in [Drag, Envelope, AxleLock] {
+            needed(defaults + 1, option);
+        }
+    }
+}
+
+/// The drive type and the rear suspension select the shafts, the clutches and the bodies of the vehicle: a wrapper
+/// without its setting differs from the compiled one in their numbers, except for the two 2WD drivelines, which turn
+/// another axle, and the simple drivelines, which have other driven axles.
+#[test]
+fn each_setting_changes_the_vehicle() {
+    let size = |m: &VehicleModel| {
+        let v = m.initialize().unwrap();
+        (
+            v.world.bodies().len(),
+            v.train.shafts.len(),
+            v.vehicle.car.driven.clone(),
+        )
+    };
+    for (i, (name, _, set)) in SETTINGS.into_iter().enumerate() {
+        let mut m = VehicleModel::new(name).unwrap();
+        m.set_tire_type(TireKind::TMeasy);
+        let before = size(&m);
+        set(&mut m);
+        // Two of the MTV settings are the defaults.
+        assert_eq!(before != size(&m), !matches!(i, 9 | 10), "{name} {i}");
+    }
+    let mut m = VehicleModel::new("LMTV").unwrap();
+    assert!(!m.use_walking_beam_rear_suspension(true));
 }
 
 macro_rules! replays {
@@ -601,6 +698,27 @@ macro_rules! replays {
             replay(2 * $wrapper + 1);
         }
     )*};
+    ($($test:ident = $variant:literal)*) => {$(
+        #[test]
+        fn $test() {
+            replay($variant);
+        }
+    )*};
+}
+replays! {
+    mrole_reduced_fwd_with_shaft_brakes_follows_the_compiled_wrapper = 28
+    mrole_reduced_rwd_follows_the_compiled_wrapper = 29
+    mrole_reduced_simple_driveline_follows_the_compiled_wrapper = 30
+    mrole_full_fwd_follows_the_compiled_wrapper = 31
+    mrole_full_rwd_follows_the_compiled_wrapper = 32
+    mrole_full_awd6_follows_the_compiled_wrapper = 33
+    mrole_full_awd8_follows_the_compiled_wrapper = 34
+    mrole_full_simple_driveline_follows_the_compiled_wrapper = 35
+    mrole_full_simple_xwd_follows_the_compiled_wrapper = 36
+    mtv_follows_the_compiled_wrapper = 37
+    mtv_with_options_follows_the_compiled_wrapper = 38
+    mtv_walking_beam_follows_the_compiled_wrapper = 39
+    mtv_walking_beam_with_options_follows_the_compiled_wrapper = 40
 }
 replays! {
     sedan_follows_the_compiled_wrapper sedan_with_options_follows_the_compiled_wrapper 0
@@ -619,12 +737,40 @@ replays! {
     mrole_full_follows_the_compiled_wrapper mrole_full_with_options_follows_the_compiled_wrapper 13
 }
 
+/// The constructor with a ChSystem*: the vehicle goes after the bodies of the given system, whose contact law stays,
+/// and has the masses, places and velocities of the compiled vehicle bit for bit as in a system of its own.
+#[test]
+fn a_wrapper_in_a_given_system_has_the_compiled_bodies() {
+    for variant in 0..VARIANTS {
+        let r = reference(variant);
+        let own = scene(variant, r.height, None);
+        Maps::new(&own, &r);
+        let mut world = System::new(Vec3::new(0., 0., -9.81));
+        assert!(world.set_smc(Some(Smc::default())));
+        world.add_body(Body::new(2., Vec3::new(-50., 0., 5.)).unwrap());
+        let (mut train, mut links) = (Train::default(), Couplings::default());
+        let vehicle = model(variant, r.height, None)
+            .initialize_in(&mut world, &mut train, &mut links)
+            .unwrap();
+        assert!(world.smc().is_some(), "{}", name(variant));
+        assert_eq!(vehicle.body_range(), 1..own.world.bodies().len() + 1);
+        for (a, b) in own.world.bodies().iter().zip(&world.bodies()[1..]) {
+            assert_eq!(a.mass(), b.mass());
+            assert_eq!((a.position, a.orientation), (b.position, b.orientation));
+            assert_eq!(
+                (a.velocity, a.angular_velocity),
+                (b.velocity, b.angular_velocity)
+            );
+        }
+    }
+}
+
 /// The state after Initialize against the first state row, before any restart: masses, axle and steering counts, and
 /// the speeds of all bodies and shafts, which hold `SetInitFwdVel` and `SetInitWheelAngVel`. The positions are compared
 /// by [Maps::new].
 #[test]
 fn the_initial_state_matches_the_compiled_wrapper() {
-    for variant in 0..2 * NAMES.len() {
+    for variant in 0..VARIANTS {
         let r = reference(variant);
         let m = scene(variant, r.height, None);
         let maps = Maps::new(&m, &r);
@@ -637,6 +783,15 @@ fn the_initial_state_matches_the_compiled_wrapper() {
             r.axles
         };
         assert_eq!(m.vehicle.axle_count(), axles);
+        // GetChassis()->GetBody()->GetFrameRefToAbs is the frame of SetInitPosition here, turned about Z by the start
+        // angle, with the speed of SetInitFwdVel along its X axis.
+        let frame = m.ref_frame().unwrap();
+        let start = model(variant, r.height, None);
+        let o = start.options();
+        let gap = (frame.frame.position - o.init_position.position).norm();
+        let turn = frame.frame.rotation.conjugate() * o.init_position.rotation;
+        let speed = o.init_position.rotation.rotate(Vec3::X * o.init_fwd_vel) - frame.velocity;
+        assert!(gap <= 1e-12 && turn.vector().norm() <= 1e-12 && speed.norm() <= 1e-11);
         assert_eq!(m.vehicle.steerings().count(), r.starts[0].steering.len());
         let mut sum: f64 = r.masses.iter().sum();
         assert!((m.mass().unwrap() - sum).abs() <= 1e-12 * sum);

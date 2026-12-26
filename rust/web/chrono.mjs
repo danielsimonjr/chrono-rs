@@ -15965,7 +15965,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "Cherokee", "Sedan",
         // "BMW_E90", "ARTcar", "G500", "Gator", "CityBus", "U401", "UAZBUS", "mrole_Reduced", "MAN_5t", "MAN_7t",
-        // "MAN_10t", "Duro", "UAZBUS_SAE", "LMTV", "mrole_Full") with the options of its
+        // "MAN_10t", "Duro", "UAZBUS_SAE", "LMTV", "MTV", "mrole_Full") with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -15977,10 +15977,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // ("singlePoint", "fourPoints", "envelope"), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and
         // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking, tierodBodies
         // (HMMWV_Full alone, UseTierodBodies: tie rods as bodies with joints in place of distance constraints),
+        // walkingBeam (MTV alone, UseWalkingBeamRearSuspension: rear axles with three links in place of leaf springs),
         // operation ("road", "soil", "sand": the tire inflation of mrole) and compiledQuirks
         // (start, lock the brakes and, without a tireStepSize, step the tires by 1 ms as the compiled classes do, with the
         // switches setBrakeLag, setPowertrainLag, setSteeringLag and setLoadLag on). drive "awd6" is
-        // SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of MAN_10t. The tires are fitted.
+        // SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of MAN_10t; mrole_Full takes every drive. The tires are fitted.
         // files { path: text } holds the Wavefront files that chassisCollision "hulls" and "mesh" and tire "rigidMesh"
         // read, by their paths in data/vehicle (vehicleModelFiles lists them); a missing one throws, and so do options
         // that the port does not build yet: two rigid tires on one spindle (CityBus) and deformable tires. The world
@@ -15992,20 +15993,21 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, input);
             const car = syncedVehicle(wasm.vehicle_model_add());
             // SetChassisVisualizationType, SetSuspensionVisualizationType, SetSteeringVisualizationType,
-            // SetWheelVisualizationType, SetTireVisualizationType and SetChassisRearVisualizationType (chassisRear, of the
-            // LMTV) with "none" (the default), "primitives", "mesh" or
+            // SetWheelVisualizationType, SetTireVisualizationType, SetChassisRearVisualizationType (chassisRear, of the LMTV
+            // and the MTV) and SetSubchassisVisualizationType (subchassis, the walking beams of the MTV) with "none" (the default), "primitives", "mesh" or
             // "collision", as the shapes that the vehicle then shows: { bodies: [{ part, body, type, position, rotation,
             // radius | size | height | file }], links: [{ part, type: "tsda" or "distance", id, coil }] }. part is
-            // "chassis", "suspension", "steering", "wheel", "tire", "chassisRear" or "antirollBar", whose arms show
-            // for every type; type is "sphere", "box" (size in m), "cylinder"
+            // "chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "subchassis" or "antirollBar", whose
+            // arms show for every type; type is "sphere", "box" (size in m), "cylinder"
             // (along Z, radius and height in m) or "mesh" (file in the vehicle data folder); a pose is in body axes from
             // the center of mass, for the chassis in its reference frame; coil is { radius, resolution, turns } or null
             // for a segment. Call it before the first step. "collision" shows the contact shapes of the chassis, or else
             // its mesh; with compiledQuirks no hulls, and nothing for a chassis without contact shapes.
             car.visualShapes = (types = {}) => {
                 check(types && typeof types === "object");
-                const parts = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar"];
-                const settable = parts.slice(0, 6);
+                const parts = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar",
+                    "subchassis"];
+                const settable = parts.filter(p => p !== "antirollBar");
                 const names = ["none", "primitives", "mesh", "collision"];
                 check(Object.entries(types).every(([k, v]) => settable.includes(k) && names.includes(v)));
                 writeText(wasm, input);
@@ -43666,7 +43668,7 @@ function wrapperFields(name, { files: _files, ...options }) {
         rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
         aerodynamicDrag: ["drag", 3] };
     const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies",
-        compiledQuirks: "quirks" };
+        walkingBeam: "walkingBeam", compiledQuirks: "quirks" };
     const fields = [name];
     for (const [key, value] of Object.entries(options)) {
         if (Object.hasOwn(WRAPPER_CHOICES, key)) {

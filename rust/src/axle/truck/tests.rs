@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     joints::{Rotation, Solver},
     math::Frame,
-    physics::Body,
+    physics::{Body, Spring},
     steering::{set_steering, RotarySpec},
 };
 
@@ -424,6 +424,7 @@ fn rear_pair_uses_separate_walking_beams_and_chassis_fixed_shock_mounts() {
                 Vec3::new(x, 0., 0.),
                 [1., 2.],
                 beams,
+                false,
             )
             .unwrap();
         let body = |id| world.body(id).unwrap();
@@ -457,6 +458,44 @@ fn rear_pair_uses_separate_walking_beams_and_chassis_fixed_shock_mounts() {
         }
         axle
     });
+    // ChSolidThreeLinkAxle::Construct gives the left beam to both springs and world Y to the universal joints.
+    let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
+    let compiled = replacement(MTV_R, INERTIA)
+        .unwrap()
+        .install_mounted(
+            &mut w,
+            &mut t,
+            &mut l,
+            rear,
+            Vec3::new(-4.8, 0., 0.),
+            [1., 2.],
+            beams,
+            true,
+        )
+        .unwrap();
+    for i in 0..2 {
+        let spring = |w: &System, a: &TruckAxle| w.spring(a.springs[i]).unwrap().clone();
+        let bodies = |s: &Spring| [s.a, s.b];
+        assert!(bodies(&spring(&w, &compiled)).contains(&beams[0]));
+        assert!(bodies(&spring(&world, &axles[1])).contains(&beams[i]));
+        // The bearing axis on the chassis stands at a right angle to the reference direction.
+        let bearing = |w: &System, a: &TruckAxle| match w.joints[a.universals[i]] {
+            Joint::Anchored {
+                b,
+                rotation: Rotation::Universal { axis_b, .. },
+                ..
+            } => w.body(b).unwrap().direction_to_world(axis_b),
+            _ => panic!(),
+        };
+        let chassis_y = pose.rotation.rotate(Vec3::Y);
+        for (axis, along, across) in [
+            (bearing(&w, &compiled), chassis_y, Vec3::Y),
+            (bearing(&world, &axles[1]), Vec3::Y, chassis_y),
+        ] {
+            assert!(axis.dot(across).abs() < 1e-12);
+            assert!(axis.dot(along).abs() > 0.1);
+        }
+    }
     // A positive left beam pitch lowers the forward seat and raises the rear seat.
     let pitch = Quat::from_axis_angle(Vec3::Y, 0.08);
     world.body_mut(beams[0]).unwrap().orientation = pose.rotation * pitch;
@@ -490,7 +529,8 @@ fn rear_pair_uses_separate_walking_beams_and_chassis_fixed_shock_mounts() {
                 rear,
                 Vec3::ZERO,
                 [0.; 2],
-                bad
+                bad,
+                false,
             )
             .is_none());
         assert_eq!(before, links.checkpoint(&world, &train).unwrap());

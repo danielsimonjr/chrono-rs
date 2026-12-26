@@ -85,6 +85,7 @@ impl TorsionTruckSpec {
                 parts.location,
                 rates,
                 (i == 0).then_some(steering.link()),
+                None,
             )?)));
         }
         let vehicle = v.finish(

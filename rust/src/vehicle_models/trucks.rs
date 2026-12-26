@@ -3,9 +3,12 @@
 //! spring and shock queries of the truck vehicle classes.
 //!
 //! Masses are in kg, inertias in kg·m², lengths in m.
-use super::wrapper::{
-    BrakeType, ChassisCollision, DriveKind, EngineKind, ModelClasses, ModelOptions, SteeringKind,
-    TireKind, TransmissionKind,
+use super::{
+    wrapper::{
+        BrakeType, ChassisCollision, DriveKind, EngineKind, ModelClasses, ModelOptions,
+        SteeringKind, TireKind, TransmissionKind,
+    },
+    Edit,
 };
 use crate::{
     axle::{AxleGuidance, GuidanceSpec, TsdaQuery, VisualCylinder},
@@ -350,8 +353,92 @@ const UAZBUS_SAE_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
     truck_vehicles("UAZBUS_SAEVehicle");
 /// `mrole_VehicleFull` builds its two rack-pinions whatever `SetSteeringType` and `SetRigidSteeringColumn` say
 /// (mrole_VehicleFull.cpp:79-81).
-const MROLE_FULL_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
-    truck_vehicles_by_brake("mrole_VehicleFull", "mrole_VehicleFull_Shafts");
+const MROLE_FULL_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 56] =
+    mrole_vehicles("mrole_VehicleFull", "mrole_VehicleFull_Shafts");
+/// `mrole_VehicleReduced` has one description, whose brakes [mrole_edits] replaces.
+const MROLE_REDUCED_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 56] =
+    mrole_vehicles("mrole_VehicleReduced", "mrole_VehicleReduced");
+const MTV_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
+    truck_vehicles_by_brake("MTV_Vehicle", "MTV_Vehicle_Shafts");
+
+/// [truck_vehicles_by_brake] for every value of `SetDriveType`.
+const fn mrole_vehicles(
+    simple: &'static str,
+    shafts: &'static str,
+) -> [((DriveKind, BrakeType, SteeringKind), &'static str); 56] {
+    use DriveKind::{Awd, Awd6, Awd8, Fwd, Rwd, Simple, SimpleXwd};
+    let drives = [Fwd, Rwd, Awd, Awd6, Awd8, Simple, SimpleXwd];
+    let one = truck_vehicles_by_brake(simple, shafts);
+    let mut all = [one[0]; 56];
+    let mut i = 0;
+    while i < all.len() {
+        let ((_, brake, steering), class) = one[i % 8];
+        all[i] = ((drives[i / 8], brake, steering), class);
+        i += 1;
+    }
+    all
+}
+
+/// The driveline of `mrole_VehicleFull` and `mrole_VehicleReduced` for a drive type, with its driven axles, and the
+/// shaft brakes of the latter. FWD and RWD of the full vehicle drive the first and the second steered axle
+/// (mrole_VehicleFull.cpp:182-187); the reduced vehicle takes its 4WD for the types of more axles.
+pub(super) fn mrole_edits(class: &str, drive: DriveKind, brake: BrakeType) -> Vec<Edit> {
+    let full = class != "mrole_VehicleReduced";
+    let line = match (drive, full) {
+        (DriveKind::Fwd, _) => Some(("mrole_Driveline2WD", "0")),
+        (DriveKind::Rwd, _) => Some(("mrole_Driveline2WD", "1")),
+        (DriveKind::Awd6, true) => Some(("mrole_Driveline6WD", "0,2,3")),
+        (DriveKind::Awd8, true) => Some(("mrole_Driveline8WD", "0,1,2,3")),
+        (DriveKind::Simple, true) => Some(("mrole_SimpleDriveline", "2,3")),
+        (DriveKind::Simple, false) => Some(("mrole_SimpleDriveline", "0,1")),
+        (DriveKind::SimpleXwd, true) => Some(("mrole_SimpleDrivelineXWD", "0,1,2,3")),
+        _ => None,
+    };
+    let mut edits = Vec::new();
+    if let Some((line, axles)) = line {
+        edits.push(Edit::part("Driveline|Input File", line));
+        edits.push(Edit(super::DRIVEN_AXLES, b'v', axles));
+    }
+    if !full && brake == BrakeType::Shafts {
+        edits.extend(
+            [
+                "Axles[0]|Left Brake Input File",
+                "Axles[0]|Right Brake Input File",
+                "Axles[1]|Left Brake Input File",
+                "Axles[1]|Right Brake Input File",
+            ]
+            .map(|path| Edit::part(path, "mrole_BrakeShafts")),
+        );
+    }
+    edits
+}
+
+/// The rear suspensions of `MTV_Vehicle` without `use_walking_beam`; the description names those with it.
+pub(super) const MTV_LEAF_SPRINGS: [Edit; 2] = [
+    Edit::part("Axles[1]|Suspension Input File", "MTV_LeafspringAxle1"),
+    Edit::part("Axles[2]|Suspension Input File", "MTV_LeafspringAxle2"),
+];
+
+const FMTV_ENGINES: &[(EngineKind, &str)] = &[
+    (EngineKind::Shafts, "FMTV_EngineShafts"),
+    (EngineKind::SimpleMap, "FMTV_EngineSimpleMap"),
+    (EngineKind::Simple, "FMTV_EngineSimple"),
+];
+const FMTV_TRANSMISSIONS: &[(TransmissionKind, &str)] = &[
+    (
+        TransmissionKind::AutomaticShafts,
+        "FMTV_AutomaticTransmissionShafts",
+    ),
+    (
+        TransmissionKind::AutomaticSimpleMap,
+        "FMTV_AutomaticTransmissionSimpleMap",
+    ),
+];
+const FMTV_TIRES: &[(TireKind, &str)] = &[
+    (TireKind::Rigid, "FMTV_RigidTire"),
+    (TireKind::RigidMesh, "FMTV_RigidTire"),
+    (TireKind::TMeasy, "FMTV_TMeasyTire"),
+];
 
 const UAZBUS_ENGINES: &[(EngineKind, &str)] = &[(EngineKind::SimpleMap, "UAZBUS_EngineSimpleMap")];
 const UAZBUS_TRANSMISSIONS: &[(TransmissionKind, &str)] = &[(
@@ -467,7 +554,7 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 };
 
 /// The truck wrappers of [super::wrapper], data of [super::wrapper::VehicleModel]: `duro::Duro`, `unimog::U401`,
-/// `uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`, `mrole::mrole_Full` and `mrole::mrole_Reduced`. Each lists the
+/// `uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`, `fmtv::MTV`, `mrole::mrole_Full` and `mrole::mrole_Reduced`. Each lists the
 /// classes that its `Initialize` builds as compiled. Duro builds only the shaft engine and the shaft automatic
 /// transmission (the simple-map and simple cases are commented out in Duro.cpp), so its default simple-map choice
 /// leaves the vehicle without powertrain; U401 and the UAZBUS build only the simple-map pair. A tire type that Duro
@@ -479,9 +566,8 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 /// The vehicle classes other than those of mrole pass the driven axles `[1, 1]` to ChShaftsDriveline4WD, so both
 /// differentials turn the rear axle; the port drives both axles unless
 /// [super::wrapper::VehicleModel::set_compiled_quirks] is on. The bodies of the roll stabilizer of the Duro come after
-/// those of its subsystems ([add_stabilizer]). `mrole` has a class for each `SetDriveType`; the descriptions hold the
-/// default 4WD, and `mrole_VehicleReduced` with simple brakes.
-pub const WRAPPERS: [ModelClasses; 7] = [
+/// those of its subsystems ([add_stabilizer]). `mrole` builds a driveline for each `SetDriveType`.
+pub const WRAPPERS: [ModelClasses; 8] = [
     ModelClasses {
         name: "Duro",
         vehicles: &DURO_VEHICLES,
@@ -551,26 +637,17 @@ pub const WRAPPERS: [ModelClasses; 7] = [
     ModelClasses {
         name: "LMTV",
         vehicles: &LMTV_VEHICLES,
-        engines: &[
-            (EngineKind::Shafts, "FMTV_EngineShafts"),
-            (EngineKind::SimpleMap, "FMTV_EngineSimpleMap"),
-            (EngineKind::Simple, "FMTV_EngineSimple"),
-        ],
-        transmissions: &[
-            (
-                TransmissionKind::AutomaticShafts,
-                "FMTV_AutomaticTransmissionShafts",
-            ),
-            (
-                TransmissionKind::AutomaticSimpleMap,
-                "FMTV_AutomaticTransmissionSimpleMap",
-            ),
-        ],
-        tires: &[
-            (TireKind::Rigid, "FMTV_RigidTire"),
-            (TireKind::RigidMesh, "FMTV_RigidTire"),
-            (TireKind::TMeasy, "FMTV_TMeasyTire"),
-        ],
+        engines: FMTV_ENGINES,
+        transmissions: FMTV_TRANSMISSIONS,
+        tires: FMTV_TIRES,
+        defaults: SHAFT_DEFAULTS,
+    },
+    ModelClasses {
+        name: "MTV",
+        vehicles: &MTV_VEHICLES,
+        engines: FMTV_ENGINES,
+        transmissions: FMTV_TRANSMISSIONS,
+        tires: FMTV_TIRES,
         defaults: SHAFT_DEFAULTS,
     },
     ModelClasses {
@@ -583,10 +660,7 @@ pub const WRAPPERS: [ModelClasses; 7] = [
     },
     ModelClasses {
         name: "mrole_Reduced",
-        vehicles: &[(
-            (DriveKind::Awd, BrakeType::Simple, SteeringKind::PitmanArm),
-            "mrole_VehicleReduced",
-        )],
+        vehicles: &MROLE_REDUCED_VEHICLES,
         engines: MROLE_ENGINES,
         transmissions: MROLE_TRANSMISSIONS,
         tires: MROLE_TIRES,

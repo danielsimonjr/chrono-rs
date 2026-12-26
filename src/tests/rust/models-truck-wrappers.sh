@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash models-truck-wrappers.sh BUILD OUT [crash] (shared Chrono_core and Chrono_vehicle)
-# The truck wrapper classes uaz::UAZBUS, uaz::UAZBUS_SAE, fmtv::LMTV, mrole::mrole_Full and mrole::mrole_Reduced of
+# The truck wrapper classes uaz::UAZBUS, uaz::UAZBUS_SAE, fmtv::LMTV, fmtv::MTV, mrole::mrole_Full and mrole::mrole_Reduced of
 # chrono_models/vehicle, compiled here. Writes into OUT (headerless CSV, 17 significant digits):
 #  - defaults.csv: the members of a wrapper as its constructor sets them: wrapper, contact method, chassis collision
 #    type, chassis fixed, engine type, transmission type, tire type, brake type, steering type, brake locking, tire
@@ -70,6 +70,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionShafts.h"
 #include "chrono_models/vehicle/mrole/powertrain/mrole_EngineShafts.h"
 #include "chrono_models/vehicle/mtv/LMTV.h"
+#include "chrono_models/vehicle/mtv/MTV.h"
 #include "chrono_models/vehicle/uaz/UAZBUS.h"
 #include "chrono_models/vehicle/uaz/UAZBUS_SAE.h"
 
@@ -376,6 +377,7 @@ int main(int argc, char** argv) {
     defaults<uaz::UAZBUS>(f, "UAZBUS");
     defaults<uaz::UAZBUS_SAE>(f, "UAZBUS_SAE");
     defaults<fmtv::LMTV>(f, "LMTV");
+    defaults<fmtv::MTV>(f, "MTV");
     defaults<mrole::mrole_Full>(f, "mrole_Full");
     defaults<mrole::mrole_Reduced>(f, "mrole_Reduced");
     std::fclose(f);
@@ -383,6 +385,7 @@ int main(int argc, char** argv) {
     choices<uaz::UAZBUS>(f, "UAZBUS", true);
     choices<uaz::UAZBUS_SAE>(f, "UAZBUS_SAE", true);
     choices<fmtv::LMTV>(f, "LMTV", false);
+    choices<fmtv::MTV>(f, "MTV", false);
     choices<mrole::mrole_Full>(f, "mrole_Full", false);
     std::fclose(f);
     f = open("run.csv");

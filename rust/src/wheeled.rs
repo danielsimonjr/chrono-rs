@@ -122,8 +122,8 @@ pub fn part_inertia(
 }
 pub use simple::SimpleDrive;
 pub use tandem::{
-    MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, XwdVehicle,
-    XwdVehicleSpec,
+    MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, SimpleAxlesSpec,
+    XwdVehicle, XwdVehicleSpec,
 };
 pub use torsion::{TorsionTruckSpec, TorsionTruckVehicle};
 pub use trailer::{TrailerAssembly, TrailerSpec};
@@ -843,7 +843,7 @@ impl<B> AxleSpec<B> {
                 s.install_mounted(scene, shafts, links, support, at, rates, link)?,
             )),
             SuspensionSpec::Leaf(s) => Axle::Leaf(Box::new(
-                s.install_mounted(scene, shafts, links, support, at, rates, link)?,
+                s.install_mounted(scene, shafts, links, support, at, rates, link, None)?,
             )),
             _ => return None,
         })

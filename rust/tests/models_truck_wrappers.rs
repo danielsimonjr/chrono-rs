@@ -1,4 +1,5 @@
 //! The truck wrapper classes of `vehicle_models::trucks::WRAPPERS` (`uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`,
+//! `fmtv::MTV`,
 //! `mrole::mrole_Full`, `mrole::mrole_Reduced`) against the compiled wrappers
 //! (src/tests/rust/models-truck-wrappers.sh): the constructor defaults, the classes that `Initialize` builds for each
 //! option value, and `mrole_Reduced` stepped by `Synchronize` and `Advance`. The compiled `mrole_Reduced::Initialize`
@@ -31,10 +32,11 @@ use chrono_rs::{
     wheeled::{BodyMotion, TireHistory, VehicleState},
 };
 
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 6] = [
     "UAZBUS",
     "UAZBUS_SAE",
     "LMTV",
+    "MTV",
     "mrole_Full",
     "mrole_Reduced",
 ];
@@ -241,9 +243,10 @@ fn options_choose_the_compiled_classes() {
         assert_eq!(m.parts(), Err(ModelError::NoTireClass));
         m.set_tire_type(TireKind::TMeasy);
         m.set_drive_type(DriveKind::Awd8);
-        assert_eq!(m.parts(), Err(ModelError::NoVehicleClass));
+        let one_driveline = name.ends_with("MTV");
+        assert_eq!(m.parts() == Err(ModelError::NoVehicleClass), one_driveline);
     }
-    // mrole_Reduced takes the classes of mrole_Full; the descriptions hold it with simple brakes only.
+    // mrole_Reduced takes the classes of mrole_Full, with simple and with shaft brakes.
     let mut m = VehicleModel::new("mrole_Reduced").unwrap();
     m.set_tire_type(TireKind::TMeasy);
     let parts = m.parts().unwrap();
@@ -256,7 +259,7 @@ fn options_choose_the_compiled_classes() {
     );
     assert_eq!(parts.tire, "mrole_TMeasyTire");
     m.set_brake_type(BrakeType::Shafts);
-    assert_eq!(m.parts(), Err(ModelError::NoVehicleClass));
+    assert_eq!(m.parts(), Ok(parts));
     // The operation modes are options of mrole only.
     let mut lmtv = VehicleModel::new("LMTV").unwrap();
     lmtv.set_tire_type(TireKind::TMeasy);
@@ -266,7 +269,7 @@ fn options_choose_the_compiled_classes() {
 }
 
 /// Rows of models-truck-wrappers-choices.csv.
-const ROWS: usize = 72;
+const ROWS: usize = 88;
 
 #[test]
 fn a_shaft_and_a_simple_part_are_refused() {

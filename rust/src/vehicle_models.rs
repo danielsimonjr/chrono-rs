@@ -90,8 +90,8 @@
 //! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
 //! rods, 90 kg) has no key. `UAZBUS_SAEVehicle`, `LMTV_Vehicle`, `MTV_Vehicle`
 //! with shaft brakes and `mrole_VehicleFull` come from `models-truck-logs.sh`.
-//! `MTV_Vehicle` with leaf springs is not in the table: its rear springs stand
-//! on the beams of the balancer, which [crate::axle::LeafSpec] does not take.
+//! `MTV_Vehicle` has the walking beam suspension in the table; [wrapper]
+//! gives it the leaf spring axles, whose descriptions the table also holds.
 //! `HMMWV_PitmanArmShafts` has no JSON template: its description is the
 //! `PitmanArm` of its arm and link, with the arm limit (the steering wheel limit
 //! over the column gear ratio); the column is [crate::hmmwv::pitman_arm_shafts],
@@ -454,18 +454,40 @@ fn chassis_classes(vehicle: &str) -> impl Iterator<Item = (&'static str, &'stati
 /// `UAZBUS_Vehicle`). `None` for an unknown class or a named class without a
 /// description.
 pub fn input_files(class: &str) -> Option<std::collections::BTreeMap<&'static str, String>> {
-    compiled_input_files(class, false)
+    compiled_input_files(class, false, &[])
 }
 
-/// [input_files] of the description and with the part descriptions of [compiled_json].
-pub fn compiled_input_files(
+/// A value of a description in place of the one in the table: the path, the kind and the text of a row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Edit(pub &'static str, pub u8, pub &'static str);
+
+impl Edit {
+    /// The part `class` at the key `path`.
+    pub(crate) const fn part(path: &'static str, class: &'static str) -> Self {
+        Self(path, b's', class)
+    }
+}
+
+fn edited<'a>(row: &Row<'a>, edits: &[Edit]) -> Option<Row<'a>> {
+    let &Edit(_, kind, value) = edits.iter().find(|e| e.0 == row.path)?;
+    Some(Row {
+        kind,
+        value,
+        ..*row
+    })
+}
+
+/// [input_files] of the description with `edits` and with the part descriptions of [compiled_json].
+pub(crate) fn compiled_input_files(
     class: &str,
     compiled_quirks: bool,
+    edits: &[Edit],
 ) -> Option<std::collections::BTreeMap<&'static str, String>> {
     let mut files = std::collections::BTreeMap::new();
     let mut found = false;
     for r in rows().filter(|r| r.class == class) {
         found = true;
+        let r = edited(&r, edits).unwrap_or(r);
         let named = r.kind == b's' || (compiled_quirks && r.kind == b'S');
         if named && r.path.ends_with("Input File") && !files.contains_key(r.value) {
             files.insert(r.value, compiled_json(r.value, compiled_quirks)?);
@@ -475,15 +497,24 @@ pub fn compiled_input_files(
 }
 
 /// The path of the driven axles in the description of a vehicle.
-const DRIVEN_AXLES: &str = "Driveline|Suspension Indexes";
+pub(crate) const DRIVEN_AXLES: &str = "Driveline|Suspension Indexes";
 
-/// The description of the vehicle class `class` with the values of the compiled class ([compiled_json]) except its
-/// driven axles, and the axles that the compiled class drives where they differ: `[1, 1]`, which the readers of
-/// [crate::wheeled] refuse in a file. None for an unknown class.
-pub fn compiled_vehicle(class: &str) -> Option<(String, Option<Vec<usize>>)> {
-    let documented = |r: &Row| (r.path == DRIVEN_AXLES).then(|| value(r)).flatten();
-    let text = render(class, true, documented)?;
-    let driven = rows().find(|r| r.class == class && r.path == DRIVEN_AXLES && r.kind == b'V');
+/// The description of the vehicle class `class` with `edits` and, with `compiled_quirks`, the values of the compiled
+/// class ([compiled_json]) except its driven axles, and the axles that the compiled class drives where they differ:
+/// `[1, 1]`, which the readers of [crate::wheeled] refuse in a file. None for an unknown class.
+pub(crate) fn compiled_vehicle(
+    class: &str,
+    compiled_quirks: bool,
+    edits: &[Edit],
+) -> Option<(String, Option<Vec<usize>>)> {
+    let text = render(class, compiled_quirks, |r| match edited(r, edits) {
+        Some(row) => value(&row),
+        None => (r.path == DRIVEN_AXLES).then(|| value(r)).flatten(),
+    })?;
+    let chosen = edits.iter().any(|e| e.0 == DRIVEN_AXLES);
+    let driven = rows()
+        .filter(|_| compiled_quirks && !chosen)
+        .find(|r| r.class == class && r.path == DRIVEN_AXLES && r.kind == b'V');
     let driven = match driven {
         Some(r) => Some(numbers(r.value)?.iter().map(|&x| x as usize).collect()),
         None => None,

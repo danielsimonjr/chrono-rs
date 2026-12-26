@@ -4,6 +4,7 @@ use super::{
     MountedWheels, Quat, ShaftDriveline, ShaftSpec, Steering, SteeringSpec, System, Train,
     WheelBrake, XwdDrive,
 };
+use crate::driveline::{SimpleDriveline, SimpleLine};
 
 /// Two to four axles and a 2WD or 4WD shaft driveline.
 pub type MultiAxleSpec = MultiAxleDefinition<ShaftSpec>;
@@ -41,6 +42,9 @@ pub struct MultiAxleDefinition<D> {
     /// `ChWheeledVehicle::GetMaxSteeringAngle`.
     pub steering_angle: Option<f64>,
 }
+
+/// Two to four axles with the analytical ChSimpleDriveline or ChSimpleDrivelineXWD, as [super::WheeledVehicle] steps it.
+pub type SimpleAxlesSpec = MultiAxleDefinition<SimpleDriveline>;
 
 /// Installed component IDs for a [MultiAxleDefinition]. The wheels and brakes
 /// contain one left/right pair per axle. Retain the IDs with a checkpoint.
@@ -132,6 +136,21 @@ impl XwdVehicleSpec {
             spin,
             |_, _, _, _, inputs| XwdDrive::new(self.line, inputs),
         )
+    }
+}
+
+impl SimpleAxlesSpec {
+    /// [XwdVehicleSpec::install] with the driveline in the form that a [super::WheeledVehicle] steps.
+    pub(super) fn install_line(
+        &self,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        spin: &[f64],
+    ) -> Option<MultiAxleAssembly<SimpleLine>> {
+        self.assemble(systems, frame, speed, spin, |_, train, _, _, inputs| {
+            SimpleLine::new(self.line, train, &inputs)
+        })
     }
 }
 

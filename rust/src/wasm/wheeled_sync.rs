@@ -723,7 +723,7 @@ pub extern "C" fn wheeled_sync_held_load(
 /// `LockAxleDifferential(axle, lock != 0)` with `axle` -1 for every driven
 /// axle, or `LockCentralDifferential(axle, lock != 0)` when `central` is 1.
 /// False, with the train unchanged, without a vehicle, for an axle that is
-/// not driven, a driveline without a central differential or a flag above 1.
+/// not driven, a driveline without that central differential or a flag above 1.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_lock_differential(central: u32, axle: i32, lock: u32) -> bool {
     if central > 1 || lock > 1 || axle < -1 {

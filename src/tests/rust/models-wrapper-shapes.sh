@@ -12,7 +12,7 @@
 #    at SetInitPosition((1, 2, 0.65), 0.3 rad about Z; 0 for the Sedan and the Gator, suspension-unit-axes.h) after
 #    Initialize and, for the kinds 0 to 3, one Set...VisualizationType call:
 #      0: body index (free bodies in sys->GetBodies() order), COM position xyz, rotation e0..e3, mass;
-#      1: part (0 chassis, 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bars, which no call changes), type (0 NONE, 1 PRIMITIVES, 2 MESH, 3
+#      1: part (0 chassis, 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bars, which no call changes, 7 subchassis), type (0 NONE, 1 PRIMITIVES, 2 MESH, 3
 #         COLLISION), number of shapes on the free bodies and on the links, the number after a second call with NONE,
 #         and the first type of this part with the same rows 2 and 3 (they stand once, under that type);
 #      2: part, type, body index, shape (0 cylinder, 1 box, 2 triangle mesh, 3 sphere), its frame in body axes from the center of
@@ -136,6 +136,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/mtv/FMTV_Wheel.h"
 #include "chrono_models/vehicle/mtv/LMTV.h"
 #include "chrono_models/vehicle/mtv/LMTV_ChassisRear.h"
+#include "chrono_models/vehicle/mtv/MTV.h"
 #include "chrono_models/vehicle/mtv/MTV_ChassisRear.h"
 #include "chrono_models/vehicle/sedan/Sedan.h"
 #include "chrono_models/vehicle/sedan/Sedan_Chassis.h"
@@ -169,6 +170,11 @@ static size_t shapes(const ChPhysicsItem& item) {
 }
 
 template <class M>
+static constexpr bool TWO_CHASSIS = std::is_same_v<M, fmtv::LMTV> || std::is_same_v<M, fmtv::MTV>;
+// The rear suspension of the MTV.
+static bool walking_beam = false;
+
+template <class M>
 static std::unique_ptr<M> build(TireModelType tire, CollisionType collision, ChContactMethod method) {
     // The unit axes of suspension-unit-axes.h are given in world axes.
     constexpr bool straight = std::is_same_v<M, sedan::Sedan> || std::is_same_v<M, gator::Gator>;
@@ -176,6 +182,8 @@ static std::unique_ptr<M> build(TireModelType tire, CollisionType collision, ChC
     m->SetContactMethod(method);
     m->SetTireType(tire);
     m->SetChassisCollisionType(collision);
+    if constexpr (std::is_same_v<M, fmtv::MTV>)
+        m->UseWalkingBeamRearSuspension(walking_beam);
     m->SetInitPosition(ChCoordsys<>(ChVector3d(1, 2, 0.65), QuatFromAngleZ(straight ? 0 : 0.3)));
     initialize(*m);
     if (straight)
@@ -257,8 +265,12 @@ static void collect(ChSystem& sys,
 
 template <class M>
 static void visual(const std::string& name) {
-    const int parts = std::is_same_v<M, fmtv::LMTV> ? 6 : 5;
-    for (int part = 0; part < parts; part++) {
+    std::vector<int> parts = {0, 1, 2, 3, 4};
+    if (TWO_CHASSIS<M>)
+        parts.push_back(5);
+    if (std::is_same_v<M, fmtv::MTV>)
+        parts.push_back(7);
+    for (int part : parts) {
         std::vector<std::string> seen;
         for (int type = 0; type < 4; type++) {
             auto m = build<M>(TireModelType::TMEASY, CollisionType::NONE, ChContactMethod::NSC);
@@ -274,9 +286,13 @@ static void visual(const std::string& name) {
                         return m->SetWheelVisualizationType(vis);
                     case 4:
                         return m->SetTireVisualizationType(vis);
-                    default:
-                        if constexpr (std::is_same_v<M, fmtv::LMTV>)
+                    case 5:
+                        if constexpr (TWO_CHASSIS<M>)
                             m->SetChassisRearVisualizationType(vis);
+                        return;
+                    default:
+                        if constexpr (std::is_same_v<M, fmtv::MTV>)
+                            m->SetSubchassisVisualizationType(vis);
                 }
             };
             std::vector<std::shared_ptr<ChBody>> bodies;
@@ -294,7 +310,7 @@ static void visual(const std::string& name) {
             };
             auto set = [&](VisualizationType vis) { choose(part, vis); };
             // The shapes that Initialize leaves, by part.
-            for (int k = 0; k < parts; k++) {
+            for (int k : parts) {
                 const auto before = count();
                 choose(k, VisualizationType::NONE);
                 const auto after = count();
@@ -409,7 +425,7 @@ static void collide(const std::string& name) {
                 << (model ? model->GetFamilyMask() : 0) << ',';
             if (i == 0)
                 m->SetChassisVisualizationType(VisualizationType::COLLISION);
-            else if constexpr (std::is_same_v<M, fmtv::LMTV>)
+            else if constexpr (TWO_CHASSIS<M>)
                 m->SetChassisRearVisualizationType(VisualizationType::COLLISION);
             csv << shapes(*list[i]) << '\n';
             if (model)
@@ -654,7 +670,7 @@ int main(int, char** argv) {
     front<uaz::UAZBUS_Chassis>("uaz", "UAZBUS_Chassis");
     front<unimog::U401_Chassis>("unimog", "U401_Chassis");
     rear<fmtv::LMTV_ChassisRear>("mtv", "LMTV_ChassisRear");
-    rear<fmtv::MTV_ChassisRear>("mtv", "MTV_ChassisRear", true);
+    rear<fmtv::MTV_ChassisRear>("mtv", "MTV_ChassisRear");
     rear<kraz::Kraz_trailer_Chassis>("kraz", "Kraz_trailer_Chassis", true);
     rim<bmw::BMW_E90_FrontWheel>("bmw", "BMW_E90_FrontWheel");
     rim<bmw::BMW_E90_RearWheel>("bmw", "BMW_E90_RearWheel");
@@ -702,6 +718,9 @@ int main(int, char** argv) {
     wrapper<uaz::UAZBUS_SAE>("UAZBUS_SAE");
     wrapper<duro::Duro>("Duro");
     wrapper<fmtv::LMTV>("LMTV");
+    wrapper<fmtv::MTV>("MTV");
+    walking_beam = true;
+    wrapper<fmtv::MTV>("MTV walking beam");
     wrapper<mrole::mrole_Reduced>("mrole_Reduced");
     wrapper<mrole::mrole_Full>("mrole_Full");
     wrapper<man::MAN_5t>("MAN_5t");

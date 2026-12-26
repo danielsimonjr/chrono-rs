@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash models-fleet-wrappers.sh BUILD OUT
-# The wrapper classes of chrono_models/vehicle with two axles, and mrole_Full with four, with TMeasy tires on a flat
-# RigidTerrain patch (friction 0.9f), stepped by their own Synchronize and Advance in steps of 1 ms with the ChVehicle
+# The wrapper classes of chrono_models/vehicle with two axles, MTV with three and mrole_Full with four, with TMeasy tires on
+# a flat RigidTerrain patch (friction 0.9f), stepped by their own Synchronize and Advance in steps of 1 ms with the ChVehicle
 # solver (Barzilai-Borwein) at 20000 iterations, which do not converge for the Cherokee: it runs with ChSolverPSOR,
 # relaxation 1.95. The vehicle starts where its lowest tire touches the ground (rounded to
 # 1 mm), at (1, 2) m turned by 0.3 rad about Z; the Sedan and the Gator are not turned.
@@ -10,6 +10,8 @@
 # among SetContactMethod(SMC), SetTireCollisionType(ENVELOPE), SetInitFwdVel(4), SetInitWheelAngVel(6, 6.5, 7, 7.5),
 # SetAerodynamicDrag(0.5, 50, 1.2), the other brake type, LockAxleDifferential(-1) and LockCentralDifferential(0) after
 # Initialize, and the simple-map powertrain where the default is the shaft one.
+# Further runs with one of the two option sets give mrole every other SetDriveType, with shaft brakes for mrole_Reduced
+# and SetRigidSteeringColumn(true) for mrole_Full, which changes nothing, and the MTV UseWalkingBeamRearSuspension(true).
 # The Duro runs with the shaft powertrain, the only one that it has; its default leaves it without one.
 # mrole_Reduced goes through models-initialize.h, since its Initialize crashes.
 # The arms of the Gator front suspension and the universal joints of the Sedan rear suspension get unit axes at a right
@@ -63,6 +65,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionSetpoint.h"
 #include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
+#include "chrono/physics/ChShaftsMotorPosition.h"
 #include "chrono/solver/ChIterativeSolver.h"
 #include "chrono/solver/ChSolverPSOR.h"
 #include "chrono_vehicle/powertrain/ChAutomaticTransmissionShafts.h"
@@ -78,6 +81,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/gclass/G500.h"
 #include "chrono_models/vehicle/jeep/Cherokee.h"
 #include "chrono_models/vehicle/mtv/LMTV.h"
+#include "chrono_models/vehicle/mtv/MTV.h"
 #include "chrono_models/vehicle/sedan/Sedan.h"
 #include "chrono_models/vehicle/uaz/UAZBUS.h"
 #include "chrono_models/vehicle/uaz/UAZBUS_SAE.h"
@@ -98,8 +102,12 @@ static double max_torque(ChBrake& b) {
     throw std::runtime_error("brake class");
 }
 
+// The options of one run beside those that every wrapper has.
 template <class M>
-static std::unique_ptr<M> build(bool options, double z) {
+using More = std::function<void(M&)>;
+
+template <class M>
+static std::unique_ptr<M> build(bool options, const More<M>& more, double z) {
     // The unit axes of suspension-unit-axes.h are given in world axes.
     constexpr bool straight = std::is_same_v<M, sedan::Sedan> || std::is_same_v<M, gator::Gator>;
     auto m = std::make_unique<M>();
@@ -115,17 +123,23 @@ static std::unique_ptr<M> build(bool options, double z) {
         m->SetContactMethod(ChContactMethod::SMC);
         m->SetInitFwdVel(4);
         m->SetInitWheelAngVel({6, 6.5, 7, 7.5});
+        // MTV_Vehicle::Initialize reads six values.
+        if constexpr (std::is_same_v<M, fmtv::MTV>)
+            m->SetInitWheelAngVel({6, 6.5, 7, 7.5, 8, 8.5});
         m->SetAerodynamicDrag(0.5, 50, 1.2);
         if constexpr (requires { m->SetTireCollisionType(ChTire::CollisionType::ENVELOPE); })
             m->SetTireCollisionType(ChTire::CollisionType::ENVELOPE);
         if constexpr (requires { m->SetBrakeType(BrakeType::SIMPLE); })
             if constexpr (!std::is_same_v<M, mrole::mrole_Reduced>)
                 m->SetBrakeType(m->m_brake_type == BrakeType::SIMPLE ? BrakeType::SHAFTS : BrakeType::SIMPLE);
-        if constexpr (std::is_base_of_v<mrole::mrole, M> || std::is_same_v<M, fmtv::LMTV>) {
+        if constexpr (std::is_base_of_v<mrole::mrole, M> || std::is_same_v<M, fmtv::LMTV> ||
+                      std::is_same_v<M, fmtv::MTV>) {
             m->SetEngineType(EngineModelType::SIMPLE_MAP);
             m->SetTransmissionType(TransmissionModelType::AUTOMATIC_SIMPLE_MAP);
         }
     }
+    if (more)
+        more(*m);
     // ChBrakeShafts ignores the flag.
     if constexpr (requires { m->EnableBrakeLocking(true); })
         if (m->m_brake_type == BrakeType::SIMPLE)
@@ -141,17 +155,17 @@ static std::unique_ptr<M> build(bool options, double z) {
 }
 
 template <class M>
-static void run(Output o, int variant, bool options) {
+static void run(Output o, int variant, bool options, const More<M>& more) {
     double z = 0;
     {
-        auto m = build<M>(options, 1);
+        auto m = build<M>(options, more, 1);
         double low = std::numeric_limits<double>::infinity();
         for (auto& axle : m->GetVehicle().GetAxles())
             for (auto& wheel : axle->GetWheels())
                 low = std::min(low, wheel->GetSpindle()->GetPos().z() - wheel->GetTire()->GetRadius());
         z = std::round((1 - low) * 1000) / 1000;
     }
-    auto m = build<M>(options, z);
+    auto m = build<M>(options, more, z);
     auto& v = m->GetVehicle();
     auto* sys = v.GetSystem();
     for (auto& axle : v.GetAxles()) {
@@ -182,6 +196,9 @@ static void run(Output o, int variant, bool options) {
         if (auto rack = std::dynamic_pointer_cast<ChLinkLockLinActuator>(link))
             steering.push_back(rack->GetActuatorFunction());
     }
+    for (auto& item : sys->GetOtherPhysicsItems())
+        if (auto motor = std::dynamic_pointer_cast<ChShaftsMotorPosition>(item))
+            steering.push_back(motor->GetPositionFunction());
     std::vector<std::shared_ptr<ChTMeasyTire>> tires;
     for (auto& axle : v.GetAxles())
         for (auto& wheel : axle->GetWheels())
@@ -283,7 +300,10 @@ int main(int, char** argv) {
     std::vector<Run> runs;
     auto add = [&]<class M>(std::type_identity<M>) {
         for (bool options : {false, true})
-            runs.push_back([=](Output o, int k) { run<M>(o, k, options); });
+            runs.push_back([=](Output o, int k) { run<M>(o, k, options, {}); });
+    };
+    auto add_with = [&]<class M>(std::type_identity<M>, bool options, std::type_identity_t<More<M>> more) {
+        runs.push_back([=](Output o, int k) { run<M>(o, k, options, more); });
     };
     add(std::type_identity<sedan::Sedan>());
     add(std::type_identity<bmw::BMW_E90>());
@@ -299,6 +319,21 @@ int main(int, char** argv) {
     add(std::type_identity<fmtv::LMTV>());
     add(std::type_identity<mrole::mrole_Reduced>());
     add(std::type_identity<mrole::mrole_Full>());
+    const std::type_identity<mrole::mrole_Reduced> reduced{};
+    const std::type_identity<mrole::mrole_Full> full{};
+    add_with(reduced, true, [](auto& m) { m.SetDriveType(DrivelineTypeWV::FWD), m.SetBrakeType(BrakeType::SHAFTS); });
+    add_with(reduced, true, [](auto& m) { m.SetDriveType(DrivelineTypeWV::RWD); });
+    add_with(reduced, false, [](auto& m) { m.SetDriveType(DrivelineTypeWV::SIMPLE); });
+    add_with(full, true, [](auto& m) { m.SetDriveType(DrivelineTypeWV::FWD); });
+    add_with(full, false, [](auto& m) { m.SetDriveType(DrivelineTypeWV::RWD); });
+    add_with(full, true, [](auto& m) { m.SetDriveType(DrivelineTypeWV::AWD6); });
+    add_with(full, true, [](auto& m) { m.SetDriveType(DrivelineTypeWV::AWD8); });
+    add_with(full, true, [](auto& m) { m.SetDriveType(DrivelineTypeWV::SIMPLE); });
+    add_with(full, false, [](auto& m) { m.SetDriveType(DrivelineTypeWV::SIMPLE_XWD), m.SetRigidSteeringColumn(true); });
+    const std::type_identity<fmtv::MTV> mtv{};
+    add(mtv);
+    for (bool options : {false, true})
+        add_with(mtv, options, [](auto& m) { m.UseWalkingBeamRearSuspension(true); });
     if (!argv[2]) {
         std::printf("%zu\n", runs.size());
         return 0;

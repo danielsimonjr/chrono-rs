@@ -29,11 +29,8 @@
 //! the powertrain and the tire model, since a wrapper may build one class for
 //! several types.
 //!
-//! A vehicle has two to four axles. Limits of this version that a model family
-//! meets when it adds its data: one vehicle class
-//! per driveline, brake and steering choice, and no options beyond the ones
-//! shared by the wrappers (no `SetRigidSteeringColumn` or `UseTierodBodies`
-//! of `HMMWV_Full`). The tires apply their force one step late, as
+//! A vehicle has two to four axles. The wrapper has no
+//! `SetRigidSteeringColumn` of `HMMWV_Full`. The tires apply their force one step late, as
 //! `ChWheel::Synchronize` does ([System::set_tire_force_lag]).
 use crate::{
     antiroll::AntirollBarSpec,
@@ -47,8 +44,8 @@ use crate::{
     terrain::DiscMethod,
     vehicle_core::DriverCommands,
     wheeled::{
-        AxleSpec, ModelVehicleSpec, MultiAxleSpec, SteeringSpec, SuspensionSpec, TorsionTruckSpec,
-        VehicleSpec, WheeledVehicle, XwdVehicleSpec,
+        AxleSpec, BalancerSpec, ModelVehicleSpec, MultiAxleSpec, SimpleAxlesSpec, SteeringSpec,
+        SuspensionSpec, TorsionTruckSpec, VehicleSpec, WalkingBeamSpec, WheeledVehicle,
     },
 };
 use std::collections::BTreeMap;
@@ -389,6 +386,7 @@ pub struct VehicleModel {
     omegas_set: usize,
     compiled_quirks: bool,
     tierod_bodies: bool,
+    walking_beam: bool,
 }
 
 // ChTire::m_stepsize of a new tire in s (ChTire.cpp:40).
@@ -406,6 +404,7 @@ impl VehicleModel {
             omegas_set: 0,
             compiled_quirks: false,
             tierod_bodies: false,
+            walking_beam: false,
         })
     }
 
@@ -588,6 +587,17 @@ impl VehicleModel {
         let ok = self.name() == "HMMWV_Full";
         if ok {
             self.tierod_bodies = bodies;
+        }
+        ok
+    }
+
+    /// `MTV::UseWalkingBeamRearSuspension`: rear axles with three links in place of leaf springs (the default); their
+    /// springs stand on the walking beams either way. False, unchanged, for the other wrappers, which have no such
+    /// option.
+    pub fn use_walking_beam_rear_suspension(&mut self, walking_beam: bool) -> bool {
+        let ok = self.name() == "MTV";
+        if ok {
+            self.walking_beam = walking_beam;
         }
         ok
     }
@@ -803,18 +813,37 @@ impl VehicleModel {
     /// The description of the vehicle class `class`, with the values of the compiled class under
     /// [Self::set_compiled_quirks].
     fn manifest(&self, class: &str) -> Option<Manifest> {
-        let (text, driven) = if self.compiled_quirks {
-            super::compiled_vehicle(class)?
-        } else {
-            (super::json(class)?, None)
-        };
-        let files = super::compiled_input_files(class, self.compiled_quirks)?;
+        let edits = self.edits(class);
+        let (text, driven) = super::compiled_vehicle(class, self.compiled_quirks, &edits)?;
+        let files = super::compiled_input_files(class, self.compiled_quirks, &edits)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let mut manifest = Manifest::read(&text, &catalog)?;
         if let Some(driven) = driven {
             manifest.set_driven(driven);
         }
         Some(manifest)
+    }
+
+    /// The parts of the vehicle class that follow the options beyond its description.
+    fn edits(&self, class: &str) -> Vec<super::Edit> {
+        match self.name() {
+            "mrole_Full" | "mrole_Reduced" => {
+                super::trucks::mrole_edits(class, self.options.drive, self.options.brake)
+            }
+            "MTV" if !self.walking_beam => super::trucks::MTV_LEAF_SPRINGS.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The initial speeds of the wheels of a vehicle with `axles` axles.
+    fn start_omegas(&self, axles: usize) -> Option<Vec<f64>> {
+        if self.compiled_quirks && self.name() == "mrole_Full" {
+            // mrole_VehicleFull.cpp:168-175 gives the first two speeds to both steered axles and the next two to
+            // both rear axles, and reads no other.
+            let o = self.options.init_wheel_ang_vel;
+            return Some(vec![o[0], o[1], o[0], o[1], o[2], o[3], o[2], o[3]]);
+        }
+        self.init_wheel_ang_vels(axles)
     }
 
     /// The vehicle of a manifest.
@@ -847,24 +876,21 @@ impl VehicleModel {
                 }
                 Some(car)
             }
-            Manifest::Multi(spec) if quirks && self.name() == "mrole_Full" => {
-                // mrole_VehicleFull.cpp:168-175 gives the first two speeds to both steered axles and the next two to
-                // both rear axles, and reads no other.
-                let o = self.options.init_wheel_ang_vel;
-                let omega = [o[0], o[1], o[0], o[1], o[2], o[3], o[2], o[3]];
-                Car::install_multi_axle(spec, power, systems, frame, speed, &omega, quirks)
-            }
             Manifest::Multi(spec) => {
-                let omega = self.init_wheel_ang_vels(spec.axles.len())?;
+                let omega = self.start_omegas(spec.axles.len())?;
                 Car::install_multi_axle(spec, power, systems, frame, speed, &omega, quirks)
             }
             Manifest::Torsion(spec) => {
-                let omega = self.init_wheel_ang_vels(spec.vehicle.axles.len())?;
+                let omega = self.start_omegas(spec.vehicle.axles.len())?;
                 Car::install_torsion(spec, power, systems, frame, speed, &omega, quirks)
             }
-            Manifest::Xwd(spec) => {
-                let omega = self.init_wheel_ang_vels(spec.axles.len())?;
-                Car::install_xwd(spec, power, systems, frame, speed, &omega, quirks)
+            Manifest::Walking(spec) => {
+                let omega = self.start_omegas(spec.vehicle.axles.len())?;
+                Car::install_walking_beam(spec, power, systems, frame, speed, &omega, quirks)
+            }
+            Manifest::Simple(spec) => {
+                let omega = self.start_omegas(spec.axles.len())?;
+                Car::install_simple_axles(spec, power, systems, frame, speed, &omega, quirks)
             }
         }
     }
@@ -913,7 +939,8 @@ enum Manifest {
     Model(ModelVehicleSpec),
     Multi(MultiAxleSpec),
     Torsion(TorsionTruckSpec),
-    Xwd(XwdVehicleSpec),
+    Walking(WalkingBeamSpec),
+    Simple(SimpleAxlesSpec),
 }
 
 impl Manifest {
@@ -924,10 +951,11 @@ impl Manifest {
         let two = || VehicleSpec::from_json(text, files).map(Self::Two);
         let model = || ModelVehicleSpec::from_json(text, files).map(Self::Model);
         let multi = || MultiAxleSpec::from_json(text, files).map(Self::Multi);
-        let xwd = || XwdVehicleSpec::from_json(text, files).map(Self::Xwd);
+        let simple = || SimpleAxlesSpec::from_json(text, files).map(Self::Simple);
+        let walking = || WalkingBeamSpec::from_json(text, files).map(Self::Walking);
         let torsion = || TorsionTruckSpec::from_json(text, files).map(Self::Torsion);
         let shafts = || two().or_else(model).or_else(multi);
-        shafts().or_else(torsion).or_else(xwd)
+        shafts().or_else(torsion).or_else(walking).or_else(simple)
     }
 
     /// The axles that the differentials turn, in the order of the driveline.
@@ -937,7 +965,8 @@ impl Manifest {
             Self::Model(s) => &mut s.driven,
             Self::Multi(s) => &mut s.driven,
             Self::Torsion(s) => &mut s.vehicle.driven,
-            Self::Xwd(s) => &mut s.driven,
+            Self::Walking(s) => &mut s.vehicle.driven,
+            Self::Simple(s) => &mut s.driven,
         } = axles;
     }
 
@@ -951,7 +980,16 @@ impl Manifest {
             Self::Model(s) => list(&s.axles),
             Self::Multi(s) => list(&s.axles),
             Self::Torsion(s) => list(&s.vehicle.axles),
-            Self::Xwd(s) => list(&s.axles),
+            Self::Walking(s) => list(&s.vehicle.axles),
+            Self::Simple(s) => list(&s.axles),
+        }
+    }
+
+    /// The balancer of the walking beams, with its place in the frame of the rear chassis.
+    fn balancer(&self) -> Option<(&BalancerSpec, Vec3)> {
+        match self {
+            Self::Walking(s) => Some((&s.balancer, s.location)),
+            _ => None,
         }
     }
 
@@ -965,7 +1003,8 @@ impl Manifest {
             Self::Model(s) => list(&s.axles),
             Self::Multi(s) => list(&s.axles),
             Self::Torsion(s) => list(&s.vehicle.axles),
-            Self::Xwd(s) => list(&s.axles),
+            Self::Walking(s) => list(&s.vehicle.axles),
+            Self::Simple(s) => list(&s.axles),
         }
     }
 
@@ -979,7 +1018,11 @@ impl Manifest {
                 vehicle: MultiAxleSpec { steering, .. },
                 ..
             })
-            | Self::Xwd(XwdVehicleSpec { steering, .. }) => {
+            | Self::Walking(WalkingBeamSpec {
+                vehicle: MultiAxleSpec { steering, .. },
+                ..
+            })
+            | Self::Simple(SimpleAxlesSpec { steering, .. }) => {
                 steering.iter().map(|(s, mount)| (s, *mount)).collect()
             }
         }

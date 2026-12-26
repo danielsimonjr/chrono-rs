@@ -26,15 +26,18 @@ const CONTACT = 0;
 // Masses, inertias, frames and sums of the spindles, relative above 1; largest difference 6.4e-16.
 const RIGID = 4e-15;
 const MODELS = ["HMMWV_Full", "HMMWV_Reduced", "Sedan", "BMW_E90", "ARTcar", "G500", "Gator", "CityBus", "Cherokee",
-    "U401", "UAZBUS", "UAZBUS_SAE", "Duro", "LMTV", "mrole_Reduced", "mrole_Full", "MAN_5t", "MAN_7t", "MAN_10t"];
-const CLASSES = ["FEDA_Chassis", "Generic_Chassis", "Kraz_tractor_Chassis", "Kraz_trailer_Chassis", "MTV_ChassisRear"];
-const PARTS = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar"];
+    "U401", "UAZBUS", "UAZBUS_SAE", "Duro", "LMTV", "MTV", "MTV walking beam", "mrole_Reduced", "mrole_Full", "MAN_5t", "MAN_7t",
+    "MAN_10t"];
+// The wrapper of a name of MODELS.
+const wrapper = name => name.replace(" walking beam", "");
+const CLASSES = ["FEDA_Chassis", "Generic_Chassis", "Kraz_tractor_Chassis", "Kraz_trailer_Chassis"];
+const PARTS = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar", "subchassis"];
 const TYPES = ["none", "primitives", "mesh", "collision"];
 const COLLISION = ["none", "primitives", "hulls", "mesh"];
 
 const base = name => {
     const yaw = name === "Sedan" || name === "Gator" ? 0 : 0.15;
-    return { compiledQuirks: true, tire: "tmeasy", position: [1, 2, 0.65], rotation: [Math.cos(yaw), 0, 0, Math.sin(yaw)] };
+    return { compiledQuirks: true, ...(name.endsWith("walking beam") && { walkingBeam: true }), tire: "tmeasy", position: [1, 2, 0.65], rotation: [Math.cos(yaw), 0, 0, Math.sin(yaw)] };
 };
 const texts = new Map();
 const text = async path => {
@@ -44,7 +47,7 @@ const text = async path => {
 // The options with the files that they need.
 const withFiles = async (name, options) => {
     const files = {};
-    for (const path of models.vehicleModelFiles(name, options)) files[path] = await text(path);
+    for (const path of models.vehicleModelFiles(wrapper(name), options)) files[path] = await text(path);
     return { ...options, files };
 };
 
@@ -95,7 +98,7 @@ const worst = { visual: 0, contact: 0, rigid: 0 };
 const count = [0, 0, 0];
 for (const name of MODELS) {
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-    const car = system.addVehicleModel(name, base(name));
+    const car = system.addVehicleModel(wrapper(name), base(name));
     const left = rows(0, name).map((_, id) => id);
     // The body at the place and with the mass of the compiled one, and the turn from its axes to the compiled ones.
     const ids = rows(0, name).map(row => {
@@ -146,7 +149,7 @@ for (const name of MODELS) {
     for (const types of [{ chassis: "box" }, { wheels: "mesh" }, { antirollBar: "mesh" }, { tire: 2 }, null, "mesh"])
         assert.throws(() => car.visualShapes(types), RangeError, JSON.stringify(types));
 }
-assert.deepEqual(count, [2252, 672, 403]);
+assert.deepEqual(count, [2490, 744, 461]);
 
 // The contact shapes of the chassis (kinds 4 and 5).
 const sums = shape => {
@@ -180,11 +183,11 @@ let shapes = 0;
 for (const name of MODELS) for (const [kind, chassisCollision] of COLLISION.entries()) {
     const contactMethod = kind % 2 ? "smc" : "nsc";
     const options = await withFiles(name, { ...base(name), chassisCollision, contactMethod });
-    const own = models.vehicleModelContact(name, options);
+    const own = models.vehicleModelContact(wrapper(name), options);
     assert.equal(own.contactMethod, contactMethod);
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     if (contactMethod === "smc") system.world.setSmc();
-    const car = system.addVehicleModel(name, options);
+    const car = system.addVehicleModel(wrapper(name), options);
     const visual = car.visualShapes({ chassis: "collision", chassisRear: "collision" });
     const totals = rows(4, name).filter(r => r[0] === String(kind)).map(r => r.map(Number));
     assert.equal(own.chassis.length, totals.length, name);
@@ -214,7 +217,7 @@ for (const name of CLASSES) for (const [kind, collision] of COLLISION.entries())
     if (model) contact(model, list, `${name} ${collision}`);
     shapes += list.length;
 }
-assert.equal(shapes, 101);
+assert.equal(shapes, 104);
 
 // The documented type "none" has no contact shapes; "collision" shows the hulls, or the mesh file without shapes.
 for (const name of ["Duro", "mrole_Full", "HMMWV_Full"])
@@ -246,12 +249,12 @@ let wheels = 0;
 for (const name of MODELS) for (const [kind, tire] of ["rigid", "rigidMesh", "tmeasy"].entries()) {
     if (name === "BMW_E90" || name === "Sedan" && kind === 1) continue;
     const options = await withFiles(name, { ...base(name), tire });
-    const own = models.vehicleModelContact(name, options).spindles;
+    const own = models.vehicleModelContact(wrapper(name), options).spindles;
     const { world, ...system } = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     // Two contact shapes on one body are not in the world of the port.
     const twins = name === "CityBus" && kind < 2;
-    if (twins) assert.throws(() => system.addVehicleModel(name, options), RangeError);
-    const car = twins ? null : system.addVehicleModel(name, options);
+    if (twins) assert.throws(() => system.addVehicleModel(wrapper(name), options), RangeError);
+    const car = twins ? null : system.addVehicleModel(wrapper(name), options);
     for (const [axle, sides] of own.entries()) for (const [side, model] of sides.entries()) {
         const label = `${name} ${tire} axle ${axle} side ${side}`;
         const list = spindles.get([name, kind, axle, side].join());
@@ -288,7 +291,7 @@ for (const name of MODELS) for (const [kind, tire] of ["rigid", "rigidMesh", "tm
         close([...frame.position, turn(frame.orientation, s.rotation)], [...s.position, 0], label);
     }
 }
-assert.equal(wheels, 200);
+assert.equal(wheels, 224);
 
 // A smoke test without C++ values: the truck settles on a fixed box with its spindles one tire radius above it.
 for (const tire of ["rigid", "rigidMesh"]) {
@@ -347,14 +350,15 @@ for (const tire of ["rigid", "rigidMesh"]) {
     };
     raw.reset(0, 0, -9.81);
     write("MAN_10t\0drive=4");
-    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 1, 1), -1);
+    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 1, 1, 1), -1);
     assert.ok(raw.vehicle_model_add() > 0);
-    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 4, 0), -1);
-    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 1, 4), -1);
-    assert.equal(raw.vehicle_model_visuals(0xffffffff, 0, 0, 0, 0, 0), -1);
-    assert.ok(raw.vehicle_model_visuals(2, 1, 1, 2, 2, 0) > 0);
+    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 4, 0, 0), -1);
+    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 1, 4, 0), -1);
+    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 1, 1, 4), -1);
+    assert.equal(raw.vehicle_model_visuals(0xffffffff, 0, 0, 0, 0, 0, 0), -1);
+    assert.ok(raw.vehicle_model_visuals(2, 1, 1, 2, 2, 0, 0) > 0);
     // INPUT now holds the JSON, which is no wrapper.
-    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 1, 0), -1);
+    assert.equal(raw.vehicle_model_visuals(1, 1, 1, 1, 1, 0, 0), -1);
     const path = "hmmwv/hmmwv_chassis_col.obj", limit = 2 ** 21;
     // The most triangles that fit.
     const face = "f 1 2 3\n", vertices = "v 0 0 0\nv 1 0 0\nv 0 1 0\n";

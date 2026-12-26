@@ -35,7 +35,7 @@ const CONTACT: f64 = 0.;
 // is 6.4e-16.
 const RIGID: f64 = 4e-15;
 
-const MODELS: [&str; 19] = [
+const MODELS: [&str; 21] = [
     "HMMWV_Full",
     "HMMWV_Reduced",
     "Sedan",
@@ -50,6 +50,8 @@ const MODELS: [&str; 19] = [
     "UAZBUS_SAE",
     "Duro",
     "LMTV",
+    "MTV",
+    "MTV walking beam",
     "mrole_Reduced",
     "mrole_Full",
     "MAN_5t",
@@ -57,14 +59,13 @@ const MODELS: [&str; 19] = [
     "MAN_10t",
 ];
 /// The chassis classes of kind 5 that no wrapper of the port builds.
-const CLASSES: [&str; 5] = [
+const CLASSES: [&str; 4] = [
     "FEDA_Chassis",
     "Generic_Chassis",
     "Kraz_tractor_Chassis",
     "Kraz_trailer_Chassis",
-    "MTV_ChassisRear",
 ];
-const PARTS: [VehiclePart; 7] = [
+const PARTS: [VehiclePart; 8] = [
     VehiclePart::Chassis,
     VehiclePart::Suspension,
     VehiclePart::Steering,
@@ -72,6 +73,7 @@ const PARTS: [VehiclePart; 7] = [
     VehiclePart::Tire,
     VehiclePart::ChassisRear,
     VehiclePart::AntirollBar,
+    VehiclePart::Subchassis,
 ];
 const TYPES: [VisualizationType; 4] = [
     VisualizationType::None,
@@ -122,8 +124,14 @@ fn file(path: &str) -> Option<String> {
     std::fs::read_to_string(format!("{folder}{path}")).ok()
 }
 
+/// The wrapper of a name, which can have the walking beam suspension of the MTV.
 fn model(name: &str) -> VehicleModel {
-    let mut m = VehicleModel::new(name).unwrap();
+    let (class, walking) = match name.strip_suffix(" walking beam") {
+        Some(class) => (class, true),
+        None => (name, false),
+    };
+    let mut m = VehicleModel::new(class).unwrap();
+    assert_eq!(m.use_walking_beam_rear_suspension(walking), class == "MTV");
     m.set_compiled_quirks(true);
     m.set_tire_type(TireKind::TMeasy);
     let yaw = if name == "Sedan" || name == "Gator" {
@@ -155,6 +163,7 @@ fn only(part: usize, vis: VisualizationType) -> VehicleVisualization {
         &mut types.tire,
         &mut types.chassis_rear,
         &mut none,
+        &mut types.subchassis,
     ][part] = vis;
     types
 }
@@ -378,7 +387,7 @@ fn the_visual_shapes_match_the_compiled_wrappers() {
         }
     }
     println!("{count:?} shapes, links and calls, largest difference {worst:.1e}");
-    assert_eq!(count, [2252, 672, 403]);
+    assert_eq!(count, [2490, 744, 461]);
 }
 
 #[test]
@@ -391,6 +400,7 @@ fn every_group_takes_its_own_type() {
         steering: VisualizationType::Primitives,
         wheel: VisualizationType::Mesh,
         tire: VisualizationType::Primitives,
+        subchassis: VisualizationType::Primitives,
     };
     let shapes = m.visual_shapes(&v.world, &v.vehicle, all).unwrap();
     let count = |part| shapes.bodies.iter().filter(|s| s.part == part).count();
@@ -591,7 +601,7 @@ fn the_chassis_contact_shapes_match_the_compiled_wrappers() {
         }
     }
     println!("{count:?} chassis and shapes, largest difference {worst:.1e}");
-    assert_eq!(count, [80, shapes.values().map(Vec::len).sum()]);
+    assert_eq!(count, [96, shapes.values().map(Vec::len).sum()]);
 }
 
 /// The documented type NONE has no contact shapes, and the visualization type COLLISION shows the hulls, or the mesh

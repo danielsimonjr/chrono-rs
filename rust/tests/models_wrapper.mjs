@@ -25,7 +25,7 @@ world.resetWheelTerrain(0, Math.fround(0.9));
 const refused = [
     ["HMMWV", { tire: "tmeasy" }],
     ["HMMWV_Full", { tire: "rigidMesh" }],
-    ["HMMWV_Full", { tire: "tmeasy", chassisCollision: "primitives" }],
+    ["HMMWV_Full", { tire: "ancf" }],
     ["HMMWV_Full", { tire: "tmeasy", wheelSpeeds: [1, 1, 1, 1, 1, 1] }],
     ["HMMWV_Full", { tire: "tmeasy", drive: "fwd" }],
     ["HMMWV_Full", { tire: "tmeasy", rotation: [2, 0, 0, 0] }],
