@@ -181,12 +181,16 @@ int main(int, char** argv) {
                         seg->own[0] = own1[s][0];
                         seg->own[1] = own1[s][1];
                         m->contact_surface->segs.push_back(seg);
-                        row(11, {double(c), double(s), double(s + 1), double(own1[s][0]), double(own1[s][1])});
                     }
                     std::vector<ChVector3i> ids;
                     std::vector<ChVector3d> coords, p;
                     sys.CreateFeaMesh1DBce(m, pattern, rc, ids, coords, p);
-                    markers(ids, coords, p);
+                    sys.m_data_mgr = std::make_unique<FsiDataManager>();
+                    sys.AddFeaMesh1DBce({m, p, coords, ids});
+                    const auto& data = *sys.m_data_mgr;
+                    for (int s = 0; s < 4; ++s)
+                        row(11, {double(c), double(data.flex1D_Nodes_H[s].x), double(data.flex1D_Nodes_H[s].y), double(own1[s][0]), double(own1[s][1])});
+                    markers(data.flex1D_BCEsolids_H, data.flex1D_BCEcoords_H, data.markers);
                     ++c;
                 }
     // A vertical cable exercises the x-axis fallback of GetOrthogonalAxes.
