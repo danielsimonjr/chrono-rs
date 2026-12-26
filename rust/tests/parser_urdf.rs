@@ -252,6 +252,36 @@ fn undefined_and_shared_materials() {
 }
 
 #[test]
+fn materials_without_a_name_belong_to_their_visuals() {
+    // CAD exporters write these; urdfdom does not share them and leaves them out of the materials of the model.
+    let visual = |material: &str| {
+        format!("<visual><geometry><sphere radius='1'/></geometry>{material}</visual>")
+    };
+    let text = format!(
+        "<robot name=''><material name=''><color rgba='1 1 1 1'/></material>
+         <material name='zinc'><color rgba='0 0 1 1'/></material><link name='a'>{}{}{}{}</link></robot>",
+        visual("<material name=''><color rgba='1 0 0 1'/></material>"),
+        visual("<material name=''><color rgba='0 1 0 0.5'/><texture filename='t.png'/></material>"),
+        visual("<material name=''/>"),
+        visual("<material name='zinc'/>"),
+    );
+    let parser = Parser::new("", &text).unwrap();
+    assert_eq!(parser.name(), "");
+    let m = parser.model();
+    let read = |i: usize| {
+        let id = m.links[0].visuals[i].material?;
+        Some((m.materials[id].color, m.materials[id].texture.as_str()))
+    };
+    assert_eq!(read(0), Some(([1., 0., 0., 1.], "")));
+    assert_eq!(read(1), Some(([0., 1., 0., 0.5], "t.png")));
+    assert_eq!(read(2), None);
+    assert_eq!(read(3), Some(([0., 0., 1., 1.], "")));
+    // The two of the model in the order of their names, then those of the visuals.
+    let names: Vec<_> = m.materials.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["", "zinc", "", ""]);
+}
+
+#[test]
 fn malformed_text_is_refused() {
     let robot = |body: &str| Parser::new("", &format!("<robot name='r'>{body}</robot>"));
     let pair = |joint: &str| {
@@ -303,6 +333,7 @@ fn malformed_text_is_refused() {
     for text in [
         "",
         "<robot/>",
+        "<robot name='r'><link name=''/></robot>",
         "<model name='r'><link name='a'/></model>",
         "<robot name='r' version='2.0'><link name='a'/></robot>",
         "<robot name='r'><link name='a'/>",

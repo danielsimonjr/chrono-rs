@@ -3,7 +3,9 @@
 //!
 //! The reader refuses a text that urdfdom refuses. It also refuses what urdfdom reports on the console and then keeps
 //! half read or picks from: a malformed link or material, a repeated child element (urdfdom takes the first), a size that
-//! is not positive, a joint axis of zero length, a link with two parent joints and links that the root does not reach.
+//! is not positive, a joint axis of zero length, a link with two parent joints and links that the root does not reach. Not
+//! read are a link or joint with an empty name and the markup that no URDF element needs: CDATA sections, a DOCTYPE and
+//! processing instructions.
 use super::{child, collision, inertia, number, origin, required, vector, xml, Inertial, Result};
 use super::{xml::Node, Collider, Shape};
 use crate::math::{Frame, Vec3};
@@ -160,7 +162,8 @@ pub struct Model {
     pub name: String,
     pub links: Vec<ModelLink>,
     pub joints: Vec<ModelJoint>,
-    /// In the order of their names.
+    /// In the order of their names, then those that visuals define without a name, each for its visual alone; the map
+    /// `urdf::ModelInterface::materials_` does not hold these.
     pub materials: Vec<ModelMaterial>,
     /// Index of the root link.
     pub root: usize,
@@ -269,7 +272,8 @@ pub(super) fn joint(node: &Node, links: &BTreeMap<String, usize>) -> Result<Mode
 
 /// A material element; `defined` tells whether it has a color or a texture and not only a name.
 fn material(node: &Node) -> Result<(ModelMaterial, bool)> {
-    let name = required(node, "name")?.to_owned();
+    let name = node.attr("name").ok_or("missing name on material")?;
+    let name = name.to_owned();
     let texture = child(node, "texture")?
         .and_then(|t| t.attr("filename"))
         .map(str::to_owned);
@@ -305,7 +309,7 @@ impl Model {
         if doc.name != "robot" {
             return Err("expected a robot root element".into());
         }
-        let name = required(&doc, "name")?.to_owned();
+        let name = doc.attr("name").ok_or("missing name on robot")?.to_owned();
         if doc.attr("version").is_some_and(|v| v != "1.0") {
             return Err("only URDF version 1.0 is supported".into());
         }
@@ -325,6 +329,8 @@ impl Model {
         let mut links = Vec::new();
         // The material name of each visual, resolved when every definition is known by its name.
         let mut names = Vec::new();
+        // The definitions without a name: link, visual and material.
+        let mut unnamed: Vec<(usize, usize, ModelMaterial)> = Vec::new();
         for node in elements("link") {
             let name = required(node, "name")?.to_owned();
             if name.len() > crate::physics::object::MAX_NAME {
@@ -364,8 +370,13 @@ impl Model {
             // A definition in a visual serves the later links, unless the name is taken.
             let used: Vec<Option<String>> = used
                 .into_iter()
-                .map(|entry| {
+                .enumerate()
+                .map(|(visual, entry)| {
                     let (key, definition) = entry?;
+                    if key.is_empty() {
+                        unnamed.extend(definition.map(|m| (links.len(), visual, m)));
+                        return None;
+                    }
                     if let Some(m) = definition {
                         materials.entry(key.clone()).or_insert(m);
                     }
@@ -391,6 +402,11 @@ impl Model {
             for (visual, key) in link.visuals.iter_mut().zip(used) {
                 visual.material = key.as_ref().and_then(|k| index.get(k.as_str()).copied());
             }
+        }
+        let mut materials: Vec<ModelMaterial> = materials.into_values().collect();
+        for (link, visual, m) in unnamed {
+            links[link].visuals[visual].material = Some(materials.len());
+            materials.push(m);
         }
         let mut joints: Vec<ModelJoint> = Vec::new();
         let mut joint_ids = BTreeMap::new();
@@ -434,7 +450,7 @@ impl Model {
             root,
             link_order: ids.into_values().collect(),
             joint_order,
-            materials: materials.into_values().collect(),
+            materials,
             links,
         };
         let walk = model.walk();

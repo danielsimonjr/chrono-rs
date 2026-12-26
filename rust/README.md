@@ -2517,7 +2517,7 @@ console.log(parser.model.links.filter(link => link.discarded).map(link => link.n
 
 - `model` lists links and joints in the order of their names, with visuals, collision shapes, materials, limits, safety, calibration, dynamics and mimic records. A link is `discarded` when it has no inertia or a mass or moment below 1e-6; its shapes go to the parent.
 - `xmlString`, `printModelBodyTree`, `printModelBodies` and `printModelJoints` return the text of the C++ functions byte for byte.
-- The reader refuses a malformed link, a repeated element, an axis of zero length, two parents for one link and a detached cycle, which urdfdom reports or ignores. It takes up to 8 MiB, 10,000 links and 256 joints in a chain. In Rust use `urdf::Parser`.
+- The reader refuses a malformed link, a repeated element, an axis of zero length, two parents for one link and a detached cycle, which urdfdom reports or ignores. A visual material with an empty name belongs to its visual alone, and `model.materials` holds it after the named ones. It takes up to 8 MiB, 10,000 links and 256 joints in a chain. In Rust use `urdf::Parser`.
 
 `populate` is PopulateSystem. It makes `parser.world`, which has the methods of a rigid world, from the text and the mesh files of a `Map`.
 
