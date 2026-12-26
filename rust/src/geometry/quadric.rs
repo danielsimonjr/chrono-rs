@@ -2,7 +2,7 @@
 //! Cone and ellipsoid geometry from ChCone.cpp and ChEllipsoid.cpp.
 //! Analytic centroidal moments and upstream getter values use separate fields.
 //! Optional parallel-ring tessellation builds a closed connected surface.
-use super::{any::AnyGeometry, Aabb, Cuboid, Cylinder};
+use super::{any::AnyGeometry, archive::MAX_BYTES, Aabb, Cuboid, Cylinder};
 use crate::{math::Vec3, surface::TriangleMesh};
 use std::f64::consts::{PI, TAU};
 
@@ -88,14 +88,14 @@ impl Cone {
     /// The ChArchiveJSON document `{"solid": {...}}` of ChCone.
     pub fn to_archive(self) -> String {
         AnyGeometry::Cone(Some(self))
-            .to_named_archive("solid")
+            .to_named_archive("solid", MAX_BYTES)
             .unwrap_or_default()
     }
 
     /// Read the class archive. None for dimensions that `new` refuses, such
     /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
-        match AnyGeometry::of_class(text, "ChCone")? {
+        match AnyGeometry::of_class(text, MAX_BYTES, "solid", "ChCone")? {
             AnyGeometry::Cone(solid) => {
                 solid.filter(|s| Self::new(s.radius(), s.height()).is_some())
             }
@@ -156,14 +156,14 @@ impl Ellipsoid {
     /// The ChArchiveJSON document `{"solid": {...}}` of ChEllipsoid.
     pub fn to_archive(self) -> String {
         AnyGeometry::Ellipsoid(Some(self))
-            .to_named_archive("solid")
+            .to_named_archive("solid", MAX_BYTES)
             .unwrap_or_default()
     }
 
     /// Read the class archive. None for dimensions that `new` refuses, such
     /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
-        match AnyGeometry::of_class(text, "ChEllipsoid")? {
+        match AnyGeometry::of_class(text, MAX_BYTES, "solid", "ChEllipsoid")? {
             AnyGeometry::Ellipsoid(solid) => solid.filter(|s| Self::new(s.axes()).is_some()),
             _ => None,
         }

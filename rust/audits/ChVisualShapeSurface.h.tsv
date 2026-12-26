@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapeSurface	25	rust/src/nurbs_surface/display.rs NurbsSurface::irrlicht_surface	createNurbsSurface.irrlichtSurface	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Snapshot of ChIrrNodeShape::UpdateSurface on NURBS patches.
-ChVisualShapeSurface()	27	missing	missing	missing — Requires initialized geometry.
+ChVisualShapeSurface()	27	rust/src/assets/archive.rs Asset::default_of	createSurfaceShape	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — No surface, 5 by 5.
 ChVisualShapeSurface(surf)	28	rust/src/nurbs_surface/display.rs DisplaySurface.resolution	createNurbsSurface.irrlichtSurface.resolution	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Resolution and geometry chosen on a patch at sampling time.
 ~ChVisualShapeSurface()	30	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-GetSurfaceGeometry	33	missing	missing	missing — Patch held by caller.
-SetSurfaceGeometry	36	missing	missing	missing — Caller samples a different patch or edits the control net in place.
+GetSurfaceGeometry	33	rust/src/assets/record.rs SurfaceShape::surface_geometry	createSurfaceShape.getSurfaceGeometry	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — None after the default constructor.
+SetSurfaceGeometry	36	rust/src/assets/record.rs SurfaceShape::set_surface_geometry	createSurfaceShape.setSurfaceGeometry	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Another geometry is refused.
 IsWireframe	39	rust/src/nurbs_surface/display.rs DisplaySurface.wireframe	createNurbsSurface.irrlichtSurface.wireframe	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Flag on each snapshot.
 SetWireframe	42	rust/src/nurbs_surface/display.rs NurbsSurface::irrlicht_surface	createNurbsSurface.irrlichtSurface	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Explicit wireframe argument switches output geometry.
 GetResolutionU	45	rust/src/nurbs_surface/display.rs DisplaySurface.resolution	createNurbsSurface.irrlichtSurface.resolution	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — First entry.
@@ -12,6 +12,6 @@ GetResolutionV	48	rust/src/nurbs_surface/display.rs DisplaySurface.resolution	cr
 SetResolutionU	51	rust/src/nurbs_surface/display.rs NurbsSurface::irrlicht_surface	createNurbsSurface.irrlichtSurface	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — First input entry.
 SetResolutionV	54	rust/src/nurbs_surface/display.rs NurbsSurface::irrlicht_surface	createNurbsSurface.irrlichtSurface	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Second input entry.
 SetResolution	57	rust/src/nurbs_surface/display.rs NurbsSurface::irrlicht_surface	createNurbsSurface.irrlichtSurface	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Use matching U and V counts.
-GetBoundingBox	63	missing	missing	missing — Sampled display buffer bounds differ from the shape getter.
-ArchiveOut	66	missing	missing	missing — Visual shape serialization.
-ArchiveIn	69	missing	missing	missing — Visual shape deserialization.
+GetBoundingBox	63	rust/src/assets/record.rs SurfaceShape::bounding_box	createSurfaceShape.getBoundingBox	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The empty box of ChGeometry; None without a surface.
+ArchiveOut	66	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	69	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

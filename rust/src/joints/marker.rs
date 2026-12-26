@@ -276,8 +276,8 @@ impl Joint {
     /// Each shaft is a world point and axis (the Z axis of the C++ shaft
     /// frame) on its body. `radius_a` and `radius_b` are the pulley radii in
     /// metres. The step fails when the shafts are closer than the radius
-    /// difference, because no open belt exists then. C++ `SetEnforcePhase`
-    /// is not supported.
+    /// difference, because no open belt exists then.
+    /// [super::LinkLockPulley] also enforces a phase.
     #[allow(clippy::too_many_arguments)]
     pub fn pulley(
         a: usize,
@@ -336,11 +336,40 @@ impl Joint {
     }
 }
 
+/// The open belt of ChLinkLockPulley::Update in the plane of pulley 1, in world axes.
+pub(super) struct Belt {
+    /// The ends of the upper and of the lower segment, on pulley 1 and on pulley 2.
+    pub upper: [Vec3; 2],
+    pub lower: [Vec3; 2],
+    /// Unit direction from shaft 1 to the upper end on pulley 1.
+    pub radial: Vec3,
+    /// Distance of the shafts across the direction of shaft 1.
+    pub distance: f64,
+}
+
+/// The [Belt] about the shaft points `s1` and `s2` with the unit direction `z1` of shaft 1. Its points are not finite
+/// when the shafts are closer than the difference of the radii.
+pub(super) fn belt(s1: Vec3, z1: Vec3, s2: Vec3, [ra, rb]: [f64; 2]) -> Belt {
+    let across = s2 - s1;
+    let d21 = across - z1 * z1.dot(across);
+    let dir = d21.normalized();
+    let distance = d21.norm();
+    let gamma = ((ra - rb) / distance).acos();
+    let side = z1.cross(dir) * gamma.sin();
+    let (up, low) = (dir * gamma.cos() + side, dir * gamma.cos() - side);
+    Belt {
+        upper: [s1 + up * ra, s1 + d21 + up * rb],
+        lower: [s1 + low * ra, s1 + d21 + low * rb],
+        radial: up,
+        distance,
+    }
+}
+
 /// Axes of marker 2 of ChLinkLockClearance: Z is the hole axis and X points
 /// from the hole center to the pin center. At a centered pin, C++ takes world X
 /// as the Y axis. That is no rotation unless the hole axis is perpendicular to
 /// world X, so this function takes the part of world X that is.
-fn clearance_axes(z: Vec3, d: Vec3) -> [Vec3; 3] {
+pub(super) fn clearance_axes(z: Vec3, d: Vec3) -> [Vec3; 3] {
     let across = z.cross(d);
     let y = if across.norm() >= f64::MIN_POSITIVE {
         across.normalized()
@@ -420,17 +449,10 @@ pub(super) fn append(
             radius_a,
             radius_b,
         } => {
-            // ChLinkLockPulley::Update: belt tangent points on the upper side.
             let s1 = first.position + qa.rotate(shaft_a);
             let s2 = second.position + qb.rotate(shaft_b);
-            let z1 = qa.rotate(axis_a).normalized();
-            let across = s2 - s1;
-            let d21 = across - z1 * z1.dot(across);
-            let dir = d21.normalized();
-            let gamma = ((radius_a - radius_b) / d21.norm()).acos();
-            let upper = dir * gamma.cos() + z1.cross(dir) * gamma.sin();
-            let up1 = s1 + upper * radius_a;
-            let up2 = s1 + d21 + upper * radius_b;
+            let belt = belt(s1, qa.rotate(axis_a).normalized(), s2, [radius_a, radius_b]);
+            let [up1, up2] = belt.upper;
             r1 = up1 - first.position;
             p = up1;
             let belt = up2 - up1;

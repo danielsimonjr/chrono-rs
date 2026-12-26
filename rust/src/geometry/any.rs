@@ -3,11 +3,12 @@
 //! each class answers, and the ChArchiveJSON fields of the classes.
 //! Lengths are in meters and every geometry is in its own frame.
 use super::{
-    archive::{class, Node, Reader, Writer},
+    archive::{class, Node, Reader, Writer, MAX_BYTES},
     Aabb, Capsule, Cone, Cuboid, Cylinder, Ellipsoid, IntAabb, RoundedBox, RoundedCylinder, Sphere,
 };
 use crate::{
     cam::{Cam, Follower},
+    curve::BezierCurve,
     line_bezier::LineBezier,
     line_path::{Element, LinePath, Piece},
     line_poly::LinePoly,
@@ -424,15 +425,15 @@ impl AnyGeometry {
     }
 
     /// The ChArchiveOutJSON document `{"geometry": {...}}`, with the C++
-    /// fields in the C++ order. None for a polyline, Bezier line, surface or
-    /// soup, whose own types write their archives, for a cam, which needs its
-    /// motion law ([Cam::to_archive]), and above 2 MiB.
+    /// fields in the C++ order. None for a soup, whose own type writes its
+    /// archive, for a cam, which needs its motion law ([Cam::to_archive]), and
+    /// above 2 MiB.
     pub fn to_archive(&self) -> Option<String> {
-        self.to_named_archive("geometry")
+        self.to_named_archive("geometry", MAX_BYTES)
     }
 
-    pub(super) fn to_named_archive(&self, name: &str) -> Option<String> {
-        Writer::document(name, |w| self.write(w))
+    pub(crate) fn to_named_archive(&self, name: &str, limit: usize) -> Option<String> {
+        Writer::document_within(limit, name, |w| self.write(w))
     }
 
     /// Read what `to_archive` or C++ wrote, with any name for the document's
@@ -447,9 +448,9 @@ impl AnyGeometry {
         })
     }
 
-    /// Read a document `{"solid": {...}}` of one class.
-    pub(super) fn of_class(text: &str, class: &str) -> Option<Self> {
-        Reader::named_document(text, Some("solid"), |r, n| {
+    /// Read a document `{"name": {...}}` of one class and at most `limit` bytes.
+    pub(crate) fn of_class(text: &str, limit: usize, name: &str, class: &str) -> Option<Self> {
+        Reader::default().read_document(limit, text, Some(name), |r, n, _| {
             n.has(&format!("_version_{class}")).then_some(())?;
             Self::read(r, n, class)
         })
@@ -471,10 +472,20 @@ impl AnyGeometry {
         if self.is_line() {
             w.version(class::LINE, 0);
         }
+        if matches!(self, Self::Surface(_)) {
+            w.version(SURFACE, 0);
+        }
         self.write_base(w);
         if self.is_line() {
             w.raw("closed", self.is_closed()?);
-            w.raw("complexityU", 2);
+            // The compiled GetComplexity of ChLineBezier alone is not the unused base value.
+            w.raw(
+                "complexityU",
+                match self {
+                    Self::Bezier(Some(line)) => line.complexity(),
+                    _ => 2,
+                },
+            );
         }
         match self {
             Self::Sphere(g) => w.number("rad", g.map_or(0., Sphere::radius)),
@@ -576,9 +587,19 @@ impl AnyGeometry {
                 w.numbers("m_properties_per_vertex", &[])?;
                 w.numbers("m_properties_per_face", &[])
             }
-            Self::Poly(_) | Self::Bezier(_) | Self::Surface(_) | Self::Soup(_) | Self::Cam(_) => {
-                None
-            }
+            Self::Poly(line) => line.write(w),
+            Self::Bezier(line) => match line {
+                None => {
+                    w.null("m_path");
+                    Some(())
+                }
+                Some(line) => w.object("m_path", |w| {
+                    w.identity("");
+                    line.path().write(w)
+                }),
+            },
+            Self::Surface(surface) => surface.write(w),
+            Self::Soup(_) | Self::Cam(_) => None,
         }
     }
 
@@ -595,11 +616,15 @@ impl AnyGeometry {
         if shape.is_line() {
             r.version(n, class::LINE, 0)?;
         }
+        if matches!(shape, Self::Surface(_)) {
+            r.version(n, SURFACE, 0)?;
+        }
         r.version(n, class::GEOMETRY, 0)?;
         n.expect("ChGeometry__Type", shape.kind().as_str())?;
+        let mut complexity = 0;
         let closed = shape.is_line() && {
-            // C++ writes the unused base value; the class sets its own.
-            n.signed("complexityU")?;
+            // C++ writes the unused base value, except in ChLineBezier.
+            complexity = n.signed("complexityU")?;
             n.boolean("closed")?
         };
         // Zero dimensions are those of the default constructor.
@@ -741,6 +766,20 @@ impl AnyGeometry {
                 let some = !vertices.is_empty() || !faces.is_empty();
                 Self::Mesh(optional(some, || TriangleMesh::new(vertices, faces).ok())?)
             }
+            Self::Poly(_) => return LinePoly::read(r, n, closed).map(Self::Poly),
+            Self::Bezier(_) if Reader::is_null(n, "m_path")? => {
+                r.null(n, "m_path")?;
+                Self::Bezier(None)
+            }
+            Self::Bezier(_) => {
+                let line = LineBezier::new(r.object(n, "m_path", |r, n| {
+                    r.optional_identity(n)?;
+                    BezierCurve::read(r, n, false)
+                })?);
+                (complexity as usize == line.complexity()).then_some(())?;
+                Self::Bezier(Some(line))
+            }
+            Self::Surface(_) => Self::Surface(NurbsSurface::read(r, n)?),
             _ => return None,
         };
         // No other class closes, so a set flag has no counterpart here.
@@ -748,6 +787,7 @@ impl AnyGeometry {
     }
 }
 
+const SURFACE: &str = "N6chrono9ChSurfaceE";
 const MESH: &str = "N6chrono14ChTriangleMeshE";
 const EMPTY_INDICES: [&str; 4] = [
     "m_face_n_indices",

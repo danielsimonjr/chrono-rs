@@ -3,6 +3,7 @@
 mod archive;
 mod channels;
 mod display;
+pub(crate) mod property_archive;
 pub use display::{IrrlichtMesh, IrrlichtVertex};
 mod repair;
 pub use repair::{MeshRepair, RepairOptions};

@@ -40,8 +40,8 @@ impl Joint {
                 b,
                 local_a,
                 local_b,
-                rotation: super::Rotation::LockFixed { .. } | super::Rotation::LockSpherical { .. },
-            } => Some(([a, b], [local_a, local_b])),
+                rotation,
+            } if rotation.reports_multipliers() => Some(([a, b], [local_a, local_b])),
             _ => None,
         }
     }
@@ -120,6 +120,7 @@ mod tests {
             2 => Joint::revolute_translational(1, 2, frame, 0.2, bodies),
             4 => Joint::weld_at(1, 2, frame.position, bodies),
             5 => Joint::lock_spherical(1, 2, frame.position, bodies),
+            6 => Joint::lock_revolute(1, 2, frame, bodies),
             _ => {
                 let pin = Frame::new(frame.position + turn.rotate(Vec3::X * 0.101), turn);
                 Joint::clearance(1, 2, pin, frame, 0.1, bodies)
@@ -131,7 +132,7 @@ mod tests {
     /// A link behind other joints reads its own rows: its load moves the bodies that hang on it, in every joint order.
     #[test]
     fn the_load_of_a_link_does_not_depend_on_the_joint_order() {
-        for kind in 0..6 {
+        for kind in 0..7 {
             for place in 0..3 {
                 let mut world = System::new(Vec3::new(1., 2., -9.81));
                 for i in 0..4 {
