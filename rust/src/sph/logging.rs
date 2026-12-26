@@ -10,7 +10,7 @@
 //! - `PrintStatsJson` (SphUtilsLogging.cuh:135 and :272) writes a name without escapes, so a name
 //!   with a quote gives a text that is no JSON. By default the name is escaped.
 
-use crate::cxx_text::stream;
+use crate::{cxx_text::stream, robot::shapes::json_text as json_string};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -111,17 +111,8 @@ fn escaped(name: &str, compiled_quirks: bool) -> String {
     if compiled_quirks {
         return name.into();
     }
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        match c {
-            '"' | '\\' => out.extend(['\\', c]),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out
+    let quoted = json_string(name);
+    quoted[1..quoted.len() - 1].into()
 }
 
 /// `PrintStatsJson`: one object `key` with the fields of each name, then the `extra` text.

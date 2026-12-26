@@ -15,7 +15,7 @@ use crate::{
     geometry::Aabb,
     math::{Frame, Quat, Vec3, Vec3f},
     mbs_yaml::sph::SphVisual,
-    render::{shapes, Material, Object, Particle, Scene},
+    render::{shapes, symbols::box_edges, Material, Object, Particle, Scene},
 };
 
 /// Largest number of planes of one [MarkerPlanes].
@@ -587,15 +587,7 @@ impl SphView {
         for id in &mut clouds {
             *id = scene.add_object(Object::new(sphere, material))?;
         }
-        let corner = |k: usize| {
-            let half = |bit: usize| if k & bit == 0 { -1. } else { 1. };
-            Vec3::new(half(1), half(2), half(4))
-        };
-        let edges: Vec<_> = (0..8)
-            .flat_map(|k| [1, 2, 4].map(|bit| (k, bit)))
-            .filter(|(k, bit)| k & bit == 0)
-            .map(|(k, bit)| [corner(k), corner(k | bit)])
-            .collect();
+        let edges = box_edges(Vec3::splat(-1.), Vec3::splat(1.));
         let edges = scene.add_lines(&edges, &[])?;
         let boxes = (self.wire_boxes(state).iter())
             .map(|b| {
