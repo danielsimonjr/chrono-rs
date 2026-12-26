@@ -743,6 +743,10 @@ models-tires.csv	models-tires		tires.csv
 models-feda-tire-pressure.csv	models-feda-tire		pressure.csv
 models-feda-tire.csv	models-feda-tire		sweep.csv
 models-wrapper.csv	models-wrapper		run.csv
+models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv
+models-truck-wrappers-defaults.csv	models-truck-wrappers		defaults.csv
+models-truck-wrappers-run.csv	models-truck-wrappers		run.csv
+models-truck-wrappers-states.csv	models-truck-wrappers		states.csv
 models-wishbones-bodies.csv	models-wishbones		wishbones-bodies.csv
 models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv
@@ -1238,6 +1242,14 @@ models-cars2-driveline.csv	models-cars2		cars2-driveline.csv
 models-cars2-vehicle.csv	models-cars2		cars2-vehicle.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
+models-tire-output.csv	models-tire-output		visual.csv
+models-tire-plots.txt	models-tire-output		plots.txt
+models-truck-hardpoints.csv	models-truck-logs		hardpoints.csv
+models-truck-links.csv	models-truck-logs		links.csv
+models-truck-placement.csv	models-truck-logs		placement.csv
+models-truck-queries.csv	models-truck-logs		queries.csv
+models-truck-springs.txt	models-truck-logs		springs.txt
+models-truck-violations.csv	models-truck-logs		violations.csv
 models-trucks-configs.csv	models-trucks		configs.csv
 models-trucks-defaults.csv	models-trucks		defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv

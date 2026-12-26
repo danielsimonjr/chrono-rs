@@ -56,7 +56,8 @@ use crate::{
     wheeled::{ShaftVehicleSpec, VehicleSpec, WheeledVehicle},
 };
 
-pub use super::BrakeType;
+use super::truck_vehicle::TRUCK_VEHICLES;
+pub use super::{trucks::TireOperation, BrakeType};
 
 /// `TireModelType` of ChSubsysDefs.h.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +158,9 @@ pub struct ModelOptions {
     pub aerodynamic_drag: Option<[f64; 3]>,
     /// `EnableBrakeLocking`.
     pub brake_locking: bool,
+    /// The tire inflation mode of `mrole::mrole` (`SelectRoadOperation`, ...); the other wrappers have none and
+    /// ignore it.
+    pub operation: TireOperation,
 }
 
 /// The classes that a wrapper builds for each option value.
@@ -197,6 +201,7 @@ const HMMWV_DEFAULTS: ModelOptions = ModelOptions {
     init_wheel_ang_vel: [0.; 4],
     aerodynamic_drag: None,
     brake_locking: false,
+    operation: TireOperation::Road,
 };
 
 const HMMWV_ENGINES: &[(EngineKind, &str)] = &[
@@ -501,6 +506,19 @@ impl VehicleModel {
         self.options.brake_locking = lock;
     }
 
+    /// `mrole::SelectRoadOperation`, `SelectOffroadSoilOperation` and
+    /// `SelectOffroadSandOperation`.
+    pub fn select_operation(&mut self, operation: TireOperation) {
+        self.options.operation = operation;
+    }
+
+    /// `mrole::GetMaxTireSpeed` in m/s for the operation mode, or None for a
+    /// wrapper without the modes.
+    pub fn max_tire_speed(&self) -> Option<f64> {
+        let mrole = self.name().starts_with("mrole_");
+        mrole.then(|| self.options.operation.max_tire_speed())
+    }
+
     /// The vehicle, engine, transmission and tire classes that `Initialize`
     /// builds with these options; the engine and transmission are None where
     /// the model does not provide the type.
@@ -516,15 +534,19 @@ impl VehicleModel {
         let find = |list: &[(TireKind, &'static str)]| {
             list.iter().find(|(k, _)| *k == o.tire).map(|(_, n)| *n)
         };
+        let engine = c.engines.iter().find(|(k, _)| *k == o.engine).map(|e| e.1);
         Ok(ModelParts {
             vehicle,
-            engine: c.engines.iter().find(|(k, _)| *k == o.engine).map(|e| e.1),
-            transmission: c
-                .transmissions
-                .iter()
-                .find(|(k, _)| *k == o.transmission)
-                .map(|t| t.1),
-            tire: find(c.tires).ok_or(ModelError::NoTireClass)?,
+            engine,
+            transmission: engine
+                .and_then(super::trucks::own_transmission)
+                .or_else(|| {
+                    let mut list = c.transmissions.iter();
+                    list.find(|(k, _)| *k == o.transmission).map(|t| t.1)
+                }),
+            tire: o
+                .operation
+                .tire_class(find(c.tires).ok_or(ModelError::NoTireClass)?),
         })
     }
 
@@ -604,9 +626,13 @@ impl VehicleModel {
         let files = super::input_files(parts.vehicle).ok_or(ModelError::Invalid)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let Some(spec) = VehicleSpec::from_json(&text, &catalog) else {
-            // The wheeled vehicle installs simple hub brakes only.
+            // The wheeled vehicle installs two axles with simple hub brakes on
+            // one chassis.
             return Err(match ShaftVehicleSpec::from_json(&text, &catalog) {
                 Some(_) => ModelError::Unsupported("shaft brakes on the wheels of a vehicle"),
+                None if TRUCK_VEHICLES.contains(&parts.vehicle) => {
+                    ModelError::Unsupported("more than two axles or a jointed chassis")
+                }
                 None => ModelError::Invalid,
             });
         };

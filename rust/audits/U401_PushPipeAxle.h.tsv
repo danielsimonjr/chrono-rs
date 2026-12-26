@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 U401_PushPipeAxle(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — The description holds the values of the constructed class.
-~U401_PushPipeAxle()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Automatic cleanup.
+~U401_PushPipeAxle()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getLocation(PointId which)	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
 getCamberAngle()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
 getToeAngle()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
