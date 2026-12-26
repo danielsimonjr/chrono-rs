@@ -256,6 +256,10 @@ async function replayCase(id) {
         }
         // GetCurrentStepSize of case 18, as the file sets it: the fixed step first, then computeTimeStep.
         run.step(id === 18 ? Math.max(run.timeStep().current ?? dt, 1e-6) : dt, { record: true });
+        if (id === 17 && step === steps - 1) {
+            const { active, extended } = run.activeCounts();
+            assert.ok(0 < active && active < extended && extended < run.markers, `${active} ${extended}`);
+        }
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
         // Rows 20 (cases 0, 3, 4 and 18): computeTimeStep after the step, the next step size with the variable time step.
