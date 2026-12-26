@@ -4923,6 +4923,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         clampSpeed(body) {
             check(wasm.clamp_speed?.(id(body)));
         },
+        // ChBody::Update without a step: limit the speeds of the body when its limits are on, then update its markers and
+        // forces to the time (s). The time of the system stays.
+        updateBody(body, time) { check(Number.isFinite(time) && wasm.body_update(id(body), time)); },
         setUseGyroTorque(body, enabled) {
             check(typeof enabled === "boolean" && wasm.set_use_gyro_torque?.(id(body), enabled));
         },

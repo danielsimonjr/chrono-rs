@@ -1297,6 +1297,7 @@ models-trucks-configs.csv	models-trucks		configs.csv
 models-trucks-defaults.csv	models-trucks		defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv
 models-trucks-stabilizer.csv	models-trucks		stabilizer.csv
+core-body-update.csv	core-marker-force	--update	core-body-update.csv
 core-marker-force.csv	core-marker-force		core-marker-force.csv
 core-cluster-spheres.csv	core-cluster-spheres		core-cluster-spheres.csv
 models-generic-suspension.csv	models-generic-suspension		models-generic-suspension.csv

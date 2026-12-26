@@ -57,6 +57,36 @@ async function scene() {
     return { world, body, markers: [m1, m2], forces: [f1, f2, f3] };
 }
 
+const markerValues = ({ motionType, local, absolute: a }) => [["functions", "keyframed", "external"].indexOf(motionType),
+    ...local.position, ...local.orientation, ...a.position, ...a.orientation, ...a.velocity, ...a.angularVelocity,
+    ...a.acceleration, ...a.angularAcceleration];
+const forceValues = s => [...s.pointAbs, ...s.pointRel, ...s.dirAbs, ...s.dirRel, ...s.totalAbs, ...s.bodyForce, ...s.bodyTorque, ...s.qf];
+
+// core-body-update.csv: ChBody::Update at four times without a step.
+{
+    const { world, body, markers, forces } = await scene();
+    const calls = (await readFile(new URL("core-body-update.csv", import.meta.url), "utf8")).trim().split("\n")
+        .map(line => line.split(",").map(Number));
+    assert.equal(calls.length, 4);
+    for (const r of calls) {
+        if (r[0] === 2) {
+            world.setSpeedLimits(body, { linear: 2.5, angular: 1.5 });
+            world.setVelocity(body, [3, -4, 1]);
+            world.setAngularVelocity(body, world.bodyFrame(body, [2, 1, -2], [0, 0, 0]).directionToParent);
+        }
+        world.updateBody(body, r[1]);
+        const f = world.movingFrame(body);
+        const actual = [2, 3, 1, 1, ...f.position, ...f.orientation, ...f.velocity, ...world.directionToLocal(body, f.angularVelocity),
+            ...markers.flatMap(m => markerValues(world.marker(m))), ...forces.flatMap(id => forceValues(world.force(id)))];
+        assert.equal(actual.length + 2, r.length);
+        actual.forEach((a, k) => assert.ok(Math.abs(a - r[2 + k]) <= TOLERANCE * Math.max(1, Math.abs(r[2 + k])),
+            `update ${r[0]} value ${k + 2}: ${a} vs ${r[2 + k]}`));
+    }
+    const last = JSON.stringify([markers.map(m => world.marker(m)), forces.map(f => world.force(f)), world.movingFrame(body)]);
+    for (const [b, t] of [[7, 1], [body, NaN], [body, Number.MAX_VALUE]]) assert.throws(() => world.updateBody(b, t), RangeError);
+    assert.equal(JSON.stringify([markers.map(m => world.marker(m)), forces.map(f => world.force(f)), world.movingFrame(body)]), last);
+}
+
 const { world, body, markers, forces } = await scene();
 // The second system of the generator: marker m3 with an axis of length 1.53.
 const second = await createSystem(module, [0, 0, -1]);
@@ -68,9 +98,6 @@ second.setOrientation(body3, axisAngle([1, 0, 0], 0.4));
 second.setAngularVelocity(body3, [1, -2, 0.5]);
 const m3 = second.addMarker(body3, { axis: [0.3, -1.2, 0.9], laws: [ramp(0.1, 0.2), null, null, ramp(0.4, 1.5)] });
 second.imposeMarkerTransform(m3, { position: [0.2, 0.3, -0.1], orientation: axisAngle([1, 0, 0], 0.5) });
-const markerValues = ({ motionType, local, absolute: a }) => [["functions", "keyframed", "external"].indexOf(motionType),
-    ...local.position, ...local.orientation, ...a.position, ...a.orientation, ...a.velocity, ...a.angularVelocity,
-    ...a.acceleration, ...a.angularAcceleration];
 // GetMotionX, GetMotionY, GetMotionZ and GetMotionAngle, and the modulations of a force.
 assert.deepEqual(world.marker(markers[0]).laws, [ramp(0.1, 0.5), sine(0.2, 1.5, 0.3), constant(0.05), ramp(0.2, 0.75)]);
 assert.deepEqual(world.force(forces[0]).laws,
@@ -104,9 +131,7 @@ for (const r of rows) {
     });
     forces.forEach((id, k) => {
         if (n >= 31 && k === 1) return actual.push(...new Array(28).fill(0));
-        const s = world.force(id);
-        actual.push(...s.pointAbs, ...s.pointRel, ...s.dirAbs, ...s.dirRel, ...s.totalAbs, ...s.bodyForce,
-            ...s.bodyTorque, ...s.qf);
+        actual.push(...forceValues(world.force(id)));
     });
     second.step(DT);
     const third = second.marker(m3);
