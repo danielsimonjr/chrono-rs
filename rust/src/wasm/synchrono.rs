@@ -706,7 +706,6 @@ pub extern "C" fn syn_agent_call(id: u32, op: u32) -> isize {
     n as isize
 }
 
-/// The work of `syn_agent_call` on one agent.
 /// [agent_call] on an agent of `cost` estimated bytes in a set with room for
 /// `free` more. A call that may change the agent works on a copy, which
 /// replaces the agent only when it fits.
