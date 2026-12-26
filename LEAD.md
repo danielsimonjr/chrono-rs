@@ -319,3 +319,11 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Port the list of contact shapes of a body: box, convex hull and triangle mesh with a sweep radius, each with its own frame in the body, one material, a family and a mask; and their narrow phase against the terrain and the other bodies in the steps of `System`. A body with one shape at its reference frame keeps its bits.
 - Reference for the data: `vehicle_models::tracked_model::TrackedModel::chassis_collision_model` in main returns a `collision::CollisionModel` with offset boxes or hulls. Take that type as the input, so that the wrappers of the lane models-wrappers and the tracked vehicles need no change.
 - Test against compiled C++: a chassis with an offset box and one with two hulls that falls on rigid terrain, replayed from the compiled state.
+
+### parsers-yaml: YES, with three conditions (2026-12-26 08:31)
+
+- The replay of the real parser source over stand-in headers closes a row of the fluid parsers for what the parser does: the order of the calls, the arguments, the frames, the file names. The audit cell and REPORT.md say "stand-in headers".
+- Condition 1: the stand-in header records every call with its arguments, and the test compares the whole record. A stand-in that accepts a call and drops an argument proves nothing for that argument.
+- Condition 2: one test for each parser joins the two halves in the port: the system that the Rust parser builds from the YAML text takes the same steps, to the bit, as the system built in Rust by the same calls made by hand. The fluid behind those calls is covered by the kernel fixtures that exist (`sph-run.sh`, `sph-output.sh`).
+- Condition 3: where no real fluid reference exists at all (TDPF: the SEA-Stack submodule is empty), say so in the row and in REPORT.md. Do not name a fixture that does not test the fluid.
+- LoadTerrainSPH with CHRONO_CRM over stand-in headers: the same rule. The default build throws "CRM terrain not supported": test that the port gives that error where the compiled reference gives it, and put the CRM path where the port has the terrain.
