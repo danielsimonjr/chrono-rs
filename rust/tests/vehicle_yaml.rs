@@ -363,6 +363,30 @@ fn outputs_count_all_axles_and_clutches_follow_the_solver() {
     assert_eq!(decided("bb.yaml"), 0);
 }
 
+/// CreateVehicle sets the type of the chassis to MESH and of all other subsystems of a tracked vehicle to PRIMITIVES.
+#[test]
+fn each_part_of_a_tracked_vehicle_gets_its_visualization_type() {
+    use chrono_rs::vehicle_models::tracked_model::TrackedVisualization;
+    use VisualizationType::{Mesh, Primitives};
+    let files = data(3);
+    let mut p = parser(3, &files, false);
+    p.create_vehicle(&view(&files)).unwrap();
+    let Some(ParsedVehicle::Tracked(car)) = p.vehicle() else {
+        panic!("a tracked vehicle")
+    };
+    let expected = TrackedVisualization {
+        chassis: Mesh,
+        sprocket: Primitives,
+        idler: Primitives,
+        suspension: Primitives,
+        idler_wheel: Primitives,
+        road_wheel: Primitives,
+        roller: Primitives,
+        track_shoe: Primitives,
+    };
+    assert_eq!(car.installed.visualization, expected);
+}
+
 /// The tires follow the step of the solver file; those of the compiled parser keep 1 ms (ChTire.cpp:40).
 #[test]
 fn tires_follow_the_step_of_the_file() {
