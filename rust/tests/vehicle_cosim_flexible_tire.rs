@@ -1,7 +1,7 @@
 //! `ChVehicleCosimTireNodeFlexible` against the compiled node: the messages of
 //! its initialization and of six exchanges, and its output files. The table is
 //! made by src/tests/rust/vehicle-cosim-flexible-tire.sh.
-use chrono_rs::math::Vec3;
+use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::vehicle_cosim::replay::{OpenLoopReplay, Trace, Traffic};
 use chrono_rs::vehicle_cosim::{BodyState, FlexibleTire, MeshContact, Tire, TireNode};
 
@@ -242,6 +242,19 @@ fn the_documented_tire_has_its_mass_and_sends_vertices_in_its_frame() {
         "{}",
         documented.mass()
     );
+}
+
+/// The runs of the table turn the spindle about its own axle only. The angular velocity of the message is in world axes
+/// (`ChVehicleCosimTireNodeFlexible.cpp:214`), that of the node in its own: a tilted spindle turns about the axis of the message.
+#[test]
+fn a_tilted_spindle_turns_about_the_axis_of_the_message() {
+    let mut tire = resting(false);
+    let mut state = tire.spindle().unwrap();
+    state.rot = Quat::new(0.8, 0.6, 0., 0.);
+    state.ang_vel = Vec3::new(0.3, -2., 5.);
+    tire.apply_spindle_state(&state).unwrap();
+    let got = tire.spindle().unwrap();
+    assert!((got.ang_vel - state.ang_vel).norm() < 1e-14, "{got:?}");
 }
 
 #[test]
