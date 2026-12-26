@@ -329,6 +329,53 @@ fn the_files_of_the_demo_build_both_vehicles() {
     }
 }
 
+/// SetOutput of every axle and steering, and ChShaftsClutch in a system with a linear and with an iterative solver.
+#[test]
+fn outputs_count_all_axles_and_clutches_follow_the_solver() {
+    let scenes = sections(SCENES);
+    let create = |case: usize, from: &str, to: &str| {
+        let files = data(case);
+        let wrapper = &scenes[format!("{case}.yaml").as_str()];
+        assert!(wrapper.contains(from));
+        let read = |name: &str| scenes.get(name).or_else(|| files.get(name)).cloned();
+        let exists = |name: &str| files.contains_key(name);
+        let text = wrapper.replace(from, to);
+        let d = VehicleDescription::load(&text, &read, "", &exists).unwrap();
+        let mut p = VehicleParser::new(d, false).unwrap();
+        p.create_vehicle(&view(&files)).unwrap();
+        p.created().unwrap().clone()
+    };
+    let quiet = "gravity: [0, 0, -9.81]\n";
+    let output = format!("{quiet}output:\n  format: ASCII\n  mode: SERIES\n  fps: 10\n");
+    assert_eq!(create(4, quiet, quiet).outputs.axles, 0);
+    assert_eq!(create(4, quiet, &output).outputs.axles, 3);
+    // The brakes of the Polaris are clutches between shafts.
+    let decided = |solver: &str| {
+        let mut c = create(0, "lu_smc.yaml", solver);
+        assert!(c.synchronize(&driver(0, 0)));
+        c.advance(5e-4).unwrap();
+        let links = 0..c.train.links.len();
+        links
+            .filter(|&id| c.train.linear_clutch_state(id).is_some())
+            .count()
+    };
+    assert_eq!(decided("lu_smc.yaml"), 4);
+    assert_eq!(decided("bb.yaml"), 0);
+}
+
+/// The tires follow the step of the solver file; those of the compiled parser keep 1 ms (ChTire.cpp:40).
+#[test]
+fn tires_follow_the_step_of_the_file() {
+    let files = data(1);
+    for (quirks, step) in [(false, None), (true, Some(1e-3))] {
+        let mut p = parser(1, &files, quirks);
+        p.create_vehicle(&view(&files)).unwrap();
+        let world = &p.created().unwrap().world;
+        let steps: Vec<_> = (0..8).filter_map(|id| world.tire_step(id)).collect();
+        assert_eq!(steps, [step; 4]);
+    }
+}
+
 /// The inputs of a step act in that step, and one step late in the compiled classes.
 #[test]
 fn the_default_has_no_delays() {
