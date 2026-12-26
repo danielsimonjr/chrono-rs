@@ -571,8 +571,8 @@ fn put<const N: usize>(values: impl FnOnce(&Grid) -> [f64; N]) -> usize {
     })
 }
 
-/// The two back-ends, the five GPU settings and
-/// SCMTerrain::GetNumContactForceGpuSteps (8 values).
+/// The two back-ends, the five GPU settings,
+/// SCMTerrain::GetNumContactForceGpuSteps and GetNumRaycastGpuSteps (9 values).
 #[no_mangle]
 pub extern "C" fn scm_backend() -> usize {
     put(|grid| {
@@ -587,6 +587,7 @@ pub extern "C" fn scm_backend() -> usize {
             flag(g.profile),
             flag(g.raycast_fp64),
             grid.contact_force_gpu_steps() as f64,
+            grid.ray_cast_gpu_steps() as f64,
         ]
     })
 }

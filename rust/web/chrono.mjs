@@ -5318,13 +5318,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check([g.async, g.profile, g.raycastFp64].every(on => typeof on === "boolean"));
             check(wasm.scm_set_gpu_settings(g.minHits, g.reserveHits, g.async, g.profile, g.raycastFp64));
         },
-        // GetRayCastBackend, GetContactForceBackend, GetGpuSettings, IsGpuAvailable (false: no step uses a GPU) and
-        // GetNumContactForceGpuSteps.
+        // GetRayCastBackend, GetContactForceBackend, GetGpuSettings, IsGpuAvailable (false: no step uses a GPU),
+        // GetNumContactForceGpuSteps and GetNumRaycastGpuSteps.
         scmBackend() {
-            check(wasm.scm_backend?.() === 8);
-            const [ray, force, minHits, reserveHits, async, profile, fp64, contactForceGpuSteps] = geometryResult(wasm, 8);
+            check(wasm.scm_backend?.() === 9);
+            const [ray, force, minHits, reserveHits, async, profile, fp64, contactForceGpuSteps, rayCastGpuSteps] = geometryResult(wasm, 9);
             const kinds = ["auto", "cpu", "gpu"];
-            return { rayCast: kinds[ray], contactForce: kinds[force], gpuAvailable: false, contactForceGpuSteps,
+            return { rayCast: kinds[ray], contactForce: kinds[force], gpuAvailable: false, contactForceGpuSteps, rayCastGpuSteps,
                 gpuSettings: { minHits, reserveHits, async: async === 1, profile: profile === 1, raycastFp64: fp64 === 1 } };
         },
         // The times of the soil work that step(dt) does from the present state, in ms (GetTimer...): the module does it

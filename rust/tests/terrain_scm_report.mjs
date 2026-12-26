@@ -82,7 +82,7 @@ const load = world.scmLoad(body);
 const loadError = largest([...load.force, ...load.torque], rows("force")[0]);
 assert.ok(loadError <= LOAD_TOL, `load error ${loadError}`);
 const b = world.scmBackend();
-assert.deepEqual([Number(b.gpuAvailable), 0, b.contactForceGpuSteps], rows("available")[0]);
+assert.deepEqual([Number(b.gpuAvailable), b.rayCastGpuSteps, b.contactForceGpuSteps], rows("available")[0]);
 const part = label => Number(after.split("\n").find(l => l.includes(label)).split(/\s+/).at(-1));
 const [activeDomains, rayTesting, rayCasting, contactPatches, contactForces, bulldozing, visualization] = rows("timers")[0];
 world.scmSetTimers({ activeDomains, rayTesting, rayCasting, contactPatches, contactForces, bulldozing, visualization,

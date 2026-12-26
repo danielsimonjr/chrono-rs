@@ -216,8 +216,9 @@ fn step_statistics_match_the_compiled_text() {
     let b = close("torque", load.torque, &force[3..], LOAD_TOL);
     println!("load error {:e}", a.max(b));
     let available = &rows("available")[0];
-    let steps = sys.scm().unwrap().contact_force_gpu_steps() as f64;
-    assert_eq!(available, &[0., 0., steps]);
+    let grid = sys.scm().unwrap();
+    let steps = [grid.ray_cast_gpu_steps(), grid.contact_force_gpu_steps()].map(|n| n as f64);
+    assert_eq!(available, &[0., steps[0], steps[1]]);
     // The compiled times: the getters, and the text for the parts of
     // bulldozing, which have none.
     let printed = |label: &str| -> f64 {

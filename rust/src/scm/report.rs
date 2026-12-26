@@ -216,6 +216,13 @@ impl Grid {
         self.report.gpu_steps
     }
 
+    /// `SCMTerrain::GetNumRaycastGpuSteps`: always 0. The rays of a step are
+    /// cast on the CPU whatever [Self::ray_cast_backend] asks for, as in a
+    /// compiled build without a GPU.
+    pub fn ray_cast_gpu_steps(&self) -> usize {
+        0
+    }
+
     /// The clock of [Self::step_timers]: nanoseconds from a fixed instant.
     /// None, the default, leaves the timers as they are, at first zero.
     pub fn set_clock(&mut self, clock: Option<fn() -> u64>) {
