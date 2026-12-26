@@ -5,6 +5,7 @@ use super::{
     scene::{Material, Object, Particle, Scene},
     shapes,
 };
+use crate::cxx_text::general;
 use crate::{
     color::{Color, Colormap},
     math::{Frame, Quat, Vec3},
@@ -182,9 +183,11 @@ pub struct Shape {
     pub imaginary: Vec<f64>,
     /// In Hz.
     pub frequency: f64,
+    /// The damping ratio, for the text of the panel.
+    pub damping: Option<f64>,
 }
 
-/// `ChModalVisualizationVSG`: motion of a system in one of its vibration modes.
+/// `ChModalVisualizationVSG` and `ChModalVisualSystemIrrlicht`: motion of a system in one of its vibration modes.
 #[derive(Clone, Debug)]
 pub struct ModalView {
     modes: Vec<Shape>,
@@ -203,6 +206,7 @@ impl ModalView {
             m.real.len() == size
                 && (m.imaginary.is_empty() || m.imaginary.len() == size)
                 && m.frequency.is_finite()
+                && m.damping.is_none_or(f64::is_finite)
                 && m.real.iter().chain(&m.imaginary).all(|v| v.is_finite())
         };
         modes.iter().all(valid).then_some(Self {
@@ -229,6 +233,18 @@ impl ModalView {
 
     pub fn set_speed(&mut self, factor: f64) {
         self.speed = factor.max(0.);
+    }
+
+    /// The panel of `ChModalVisualSystemIrrlicht`: the number, frequency and damping ratio of the mode, the amplitude and
+    /// the speed factor. With `compiled_quirks` the text has no damping ratio: `UpdateModes` stores the ratios and then
+    /// calls the overload that clears them (ChModalVisualSystemIrrlicht.h:389-390 and 373).
+    pub fn panel(&self, compiled_quirks: bool) -> [String; 3] {
+        let m = &self.modes[self.mode];
+        let mut text = format!("n = {}\nf = {}", self.mode(), general(m.frequency, 3));
+        if let Some(damping) = m.damping.filter(|_| !compiled_quirks) {
+            text += &format!("\nz = {}", general(damping, 2));
+        }
+        [text, general(self.amplitude, 6), general(self.speed, 6)]
     }
 
     /// Increment of the state at a time, for `ChAssembly::IntStateIncrement`. The shape has a unit

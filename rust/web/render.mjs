@@ -223,22 +223,32 @@ export async function createRenderScene(source) {
             };
         },
         /**
-         * Motion of bodies in a vibration mode, after ChModalVisualizationVSG. modes: { frequency
-         * in Hz, real, imaginary } with 6 numbers for each body. show selects a mode from 1 and
-         * returns its number in the range. poses moves the start poses to a time.
+         * Motion of bodies in a vibration mode, after ChModalVisualizationVSG and
+         * ChModalVisualSystemIrrlicht. modes: { frequency in Hz, real, imaginary, damping } with 6
+         * numbers for each body and an optional damping ratio, for all modes or none. show selects a
+         * mode from 1 and returns its number in the range. panel gives the texts of the Irrlicht
+         * panel; the compiled one never shows the damping ratio (compiledQuirks). poses moves the start poses to a time.
          */
         modes(modes) {
             const size = modes[0]?.real.length ?? 0;
-            write(modes.flatMap(({ frequency, real, imaginary = real.map(() => 0) }) => {
+            const damped = modes[0]?.damping !== undefined;
+            write(modes.flatMap(({ frequency, real, imaginary = real.map(() => 0), damping }) => {
+                check((damping !== undefined) === damped);
                 check(real.length === size && imaginary.length === size);
-                return [frequency, ...real, ...imaginary];
+                return [frequency, damping ?? 0, ...real, ...imaginary];
             }));
-            check(wasm.render_modes(size));
+            check(wasm.render_modes(size, damped));
             return {
                 show({ mode = 1, amplitude = 1, speed = 1, fixedFrequency = false } = {}) {
+                    check(Number.isInteger(mode) && Math.abs(mode) < 2 ** 31);
                     const shown = wasm.render_mode(mode, amplitude, speed, fixedFrequency);
                     check(shown);
                     return shown;
+                },
+                panel({ compiledQuirks = false } = {}) {
+                    check(typeof compiledQuirks === "boolean");
+                    const [mode, amplitude, speed] = string(wasm.render_mode_panel(compiledQuirks)).split("\0");
+                    return { mode, amplitude, speed };
                 },
                 poses(start, time) {
                     write(start.flatMap(flat));

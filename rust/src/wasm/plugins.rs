@@ -89,26 +89,27 @@ pub extern "C" fn render_network_counts(network: usize) -> bool {
     })
 }
 
-/// Input for each mode: frequency, real and imaginary parts of the shape.
+/// Input for each mode: frequency, damping ratio (used with `damped`), real and imaginary parts of the shape.
 #[no_mangle]
-pub extern "C" fn render_modes(size: usize) -> bool {
+pub extern "C" fn render_modes(size: usize, damped: bool) -> bool {
     with(|state, data| {
-        let row = size.saturating_mul(2).saturating_add(1);
+        let row = size.saturating_mul(2).saturating_add(2);
         let rows = data.chunks_exact(row);
         let whole = rows.remainder().is_empty() && size > 0 && size.is_multiple_of(6);
         let shapes = rows.map(|r| Shape {
             frequency: r[0],
-            real: r[1..=size].to_vec(),
-            imaginary: r[size + 1..].to_vec(),
+            damping: damped.then_some(r[1]),
+            real: r[2..size + 2].to_vec(),
+            imaginary: r[size + 2..].to_vec(),
         });
         state.plugins.modes = whole.then(|| ModalView::new(shapes.collect())).flatten();
         state.plugins.modes.is_some()
     })
 }
 
-/// Set the display of a mode. The result is the number of the mode in the range from 1.
+/// Set the display of a mode; a number outside the range from 1 selects the nearest. The result is the number of the mode.
 #[no_mangle]
-pub extern "C" fn render_mode(mode: usize, amplitude: f64, speed: f64, fixed: bool) -> usize {
+pub extern "C" fn render_mode(mode: i32, amplitude: f64, speed: f64, fixed: bool) -> usize {
     with(|state, _| {
         let Some(view) = &mut state.plugins.modes else {
             return 0;
@@ -116,11 +117,21 @@ pub extern "C" fn render_mode(mode: usize, amplitude: f64, speed: f64, fixed: bo
         if !amplitude.is_finite() || !speed.is_finite() {
             return 0;
         }
-        view.select(mode);
+        view.select(mode.max(1) as usize);
         view.set_amplitude(amplitude);
         view.set_speed(speed);
         view.fixed_frequency = fixed;
         view.mode()
+    })
+}
+
+/// Write the three texts of the panel into the byte buffer, with a NUL between them, as [ModalView::panel]. Zero without modes.
+#[no_mangle]
+pub extern "C" fn render_mode_panel(compiled_quirks: bool) -> usize {
+    with(|state, _| {
+        let modes = state.plugins.modes.as_ref();
+        let panel = modes.map(|m| m.panel(compiled_quirks));
+        panel.map_or(0, |texts| super::display::text(state, &texts.join("\0")))
     })
 }
 

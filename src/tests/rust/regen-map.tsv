@@ -622,6 +622,7 @@ irrlicht-glyphs.csv	irrlicht-glyphs	?	-
 irrlicht-line.csv	irrlicht-line	?	-
 irrlicht-mesh.csv	irrlicht-mesh	?	-
 irrlicht-paths.csv	irrlicht-paths		cpp.csv
+irrlicht-modes.csv	irrlicht-modes	?	-
 irrlicht-surface.csv	irrlicht-surface	?	-
 irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv

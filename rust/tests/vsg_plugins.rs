@@ -134,6 +134,7 @@ fn modal_motion_matches_chrono_vsg() {
         frequency: r[2],
         real: r[3..15].to_vec(),
         imaginary: r[15..].to_vec(),
+        damping: None,
     });
     let mut view = ModalView::new(shapes.collect()).unwrap();
     let start: Vec<_> = of(5.).map(|r| frame(&r[1..])).collect();
@@ -168,6 +169,7 @@ fn modal_motion_matches_chrono_vsg() {
         real,
         imaginary,
         frequency: 1.,
+        damping: None,
     };
     assert!(ModalView::new(vec![wrong(vec![1.; 6], vec![1.; 5])]).is_none());
     assert!(ModalView::new(vec![wrong(vec![1.; 6], vec![]), wrong(vec![1.; 5], vec![])]).is_none());

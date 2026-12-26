@@ -4234,7 +4234,7 @@ renderer.render({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0
   Chrono vehicles. Both give the `camera` for `render`.
 - `pick` finds the object under a pixel ray. `dragPoint` gives the point that a dragged point follows.
 - `forceNetwork` draws many segments with one draw call and a fixed capacity. `modes` moves bodies
-  in a vibration mode. `flexibleBody` shows a reduced body with its deformation, stress or beam loads;
+  in a vibration mode, and its `panel()` gives the texts of the modal panel of Chrono::Irrlicht. `flexibleBody` shows a reduced body with its deformation, stress or beam loads;
   `color` is the plain color of the parts without the quantity.
 - `png` makes an image file from the pixels of `render`.
 - `scene.gallery(name, width, height)` loads one of the examples in `scene.layout.gallery`.

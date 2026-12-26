@@ -28,7 +28,7 @@ fn put_camera(data: &mut Vec<f64>, c: Camera) {
     put(data, &[c.eye, c.target, c.up]);
 }
 
-fn text(state: &mut State, text: &str) -> usize {
+pub(super) fn text(state: &mut State, text: &str) -> usize {
     state.bytes = text.as_bytes().to_vec();
     text.len()
 }
