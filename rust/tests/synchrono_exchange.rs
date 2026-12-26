@@ -354,8 +354,10 @@ fn node(hub: &LocalHub, rank: usize, arrivals: &AtomicU32, quirks: bool) -> Rows
         manager.add_incoming_messages(vec![
             state(0, AgentKey::new(0, 1), 77.),
             state(2, AgentKey::new(9, 9), 78.),
-            message(AgentKey::default(), Payload::Simulation { quit: false }),
         ]);
+        // A second call adds to the first.
+        let more = Payload::Simulation { quit: false };
+        manager.add_incoming_messages(vec![message(AgentKey::default(), more)]);
     }
     for t in [0.05, 0.051, 0.06] {
         synchronize(&mut manager, t, &mut out);

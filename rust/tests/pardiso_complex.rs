@@ -51,6 +51,21 @@ fn solutions_equal_the_mkl_adapter() {
     println!("complex pardiso: {count} systems, {worst:.1e}");
     assert_eq!(count, 7);
     assert!(worst < TOLERANCE);
+    // The text of the set-up names the size; with the quirk it is 0.
+    for (quirks, size) in [(None, 3), (Some(true), 0)] {
+        let mut s = ComplexDirectLs::new(DirectKind::SparseLu);
+        s.verbose = true;
+        s.compiled_quirks = quirks.unwrap_or(s.compiled_quirks);
+        let mut unit = SparseMatrix::new(3, 3, true).unwrap();
+        (0..3).for_each(|i| unit.set_element(i, i, 1., 0., true).unwrap());
+        s.set_matrix(unit).unwrap();
+        s.setup().unwrap();
+        assert!(
+            s.log().contains(&format!("n = {size}  nnz = 3")),
+            "{}",
+            s.log()
+        );
+    }
     // A wrong size and a singular matrix.
     assert!(solver.solve(&[1.; 2], &[0.; 2]).is_err());
     assert!(ComplexLu::from_triplets(2, [(0, 0, 1., 1.), (1, 0, 1., 0.)]).is_err());

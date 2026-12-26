@@ -303,6 +303,19 @@ fn refused_input() {
     let many = vec![[1.; 2]; builder::MAX_MATERIALS + 1];
     assert_eq!(builder::material_meshes(&good, &many), None);
     assert!(builder::material_meshes(&good, &many[1..]).is_some());
+    // The largest mesh, and one face more.
+    let faces = |n: usize| {
+        let vertices = vec![Vec3::ZERO, Vec3::X, Vec3::Y];
+        ConnectedAsset::from_mesh(TriangleMesh::new(vertices, vec![[0, 1, 2]; n]).unwrap())
+    };
+    let (full, above) = (faces(builder::MAX_FACES), faces(builder::MAX_FACES + 1));
+    let soup = builder::color_soup(&full, white).unwrap();
+    assert_eq!(soup.geometry.positions.len(), 3 * builder::MAX_FACES);
+    assert!(builder::color_smooth(&full, white).is_some());
+    assert!(builder::material_meshes(&full, &[[1.; 2]]).is_some());
+    assert_eq!(builder::color_soup(&above, white), None);
+    assert_eq!(builder::color_smooth(&above, white), None);
+    assert_eq!(builder::material_meshes(&above, &[[1.; 2]]), None);
     // Two materials need material indices, which the C++ only asserts.
     assert_eq!(builder::material_meshes(&patch(0), &[[1.; 2]; 2]), None);
     // An unassigned face is left out.

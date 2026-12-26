@@ -881,6 +881,9 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             let what = format!("case {case} step {step} load stage {}", r[3]);
             close3(f, &r[4..7], &what);
             close3(t, &r[7..10], &what);
+            if r[3] as usize + 1 == rec.loads.len() {
+                assert_eq!(sys.body_load(0), Some((f, t)));
+            }
             checked += 1;
         }
     }

@@ -161,6 +161,12 @@ fn settings_and_names_equal_the_compiled_ones() {
         assert_eq!(settings_text(&s), text(&info[2..]));
     }
     assert_eq!(of(21.).count(), 5);
+    // The stream of the C++ prints six digits.
+    let precise = TdpfVisual {
+        update_fps: 59.94015,
+        ..TdpfVisual::default()
+    };
+    assert!(settings_text(&precise).contains("frequency: 59.9402\n"));
     let bad = TdpfVisual {
         update_fps: 0.,
         ..TdpfVisual::default()
@@ -264,17 +270,17 @@ fn defaults_are_the_documented_ones_and_bad_input_is_rejected() {
         view.set_visible(false);
         assert!(view.render(&mut scene, &waves, 2.));
         assert!(!scene.objects()[0].visible);
-    }
-}
-    // A scene with room for a part of the view stays as it is.
-    let mut scene = Scene::default();
-    while scene.add_material(Material::default()).is_some() {}
-    let mut view = WaveView::new(params).unwrap();
         // The alpha that the compiled library writes at an update holds for both ways of drawing.
         assert_eq!(scene.materials()[0].opacity, params.opacity);
         view.set_compiled_quirks();
         view.set_visible(true);
         assert!(view.render(&mut scene, &waves, 3.));
         assert_eq!(scene.materials()[0].opacity, 0.4 * params.opacity);
+    }
+    // A scene with room for a part of the view stays as it is.
+    let mut scene = Scene::default();
+    while scene.add_material(Material::default()).is_some() {}
+    let mut view = WaveView::new(params).unwrap();
     assert!(!view.attach(&mut scene));
     assert!(scene.vertices().is_empty() && scene.indices().is_empty());
+}
