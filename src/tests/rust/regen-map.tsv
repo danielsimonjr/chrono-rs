@@ -732,6 +732,10 @@ models-man-suspensions-forces.csv	models-man		man-suspensions-forces.csv
 models-man-vehicles.csv	models-man		man-vehicles.csv
 models-man-hardpoints.csv	models-man		man-hardpoints.csv
 models-man-debug-log.csv	models-man		man-debug-log.csv
+models-car-wrappers-choices.csv	models-car-wrappers		car-wrappers-choices.csv
+models-car-wrappers-defaults.csv	models-car-wrappers		car-wrappers-defaults.csv
+models-car-wrappers-fixed.csv	models-car-wrappers		car-wrappers-fixed.csv
+models-fleet-wrappers.csv	models-fleet-wrappers		fleet-wrappers.csv
 models-man-wrapper.csv	models-man-wrapper		man-wrapper.csv
 models-man-visual.csv	models-man-visual		man-visual.csv
 models-man-rigid.csv	models-man-visual		man-rigid.csv

@@ -269,29 +269,15 @@ fn options_choose_the_compiled_classes() {
 const ROWS: usize = 72;
 
 #[test]
-fn vehicles_that_the_wheeled_vehicle_does_not_build_are_refused() {
-    let refusal = |name: &str, edit: &dyn Fn(&mut VehicleModel)| {
-        let mut m = VehicleModel::new(name).unwrap();
-        m.set_tire_type(TireKind::TMeasy);
-        m.set_engine_type(EngineKind::Shafts);
-        edit(&mut m);
-        m.initialize().err()
-    };
-    let layout = Some(ModelError::Unsupported(
-        "more than two axles or a jointed chassis",
-    ));
-    let shafts = Some(ModelError::Unsupported(
-        "shaft brakes on the wheels of a vehicle",
-    ));
-    assert_eq!(refusal("LMTV", &|_| {}), layout);
-    assert_eq!(refusal("mrole_Full", &|_| {}), layout);
-    assert_eq!(refusal("UAZBUS", &|_| {}), shafts);
-    assert_eq!(refusal("UAZBUS_SAE", &|_| {}), shafts);
-    let map = refusal("mrole_Reduced", &|m| {
-        m.set_engine_type(EngineKind::SimpleMap)
-    });
-    assert_eq!(map, Some(ModelError::Unsupported("simple-map powertrain")));
-    assert_eq!(refusal("mrole_Reduced", &|_| {}), None);
+fn a_shaft_and_a_simple_part_are_refused() {
+    let mut m = VehicleModel::new("LMTV").unwrap();
+    m.set_tire_type(TireKind::TMeasy);
+    m.set_engine_type(EngineKind::Shafts);
+    m.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
+    let mixed = ModelError::Unsupported("a shaft and a simple part");
+    assert_eq!(m.initialize().err(), Some(mixed));
+    m.set_transmission_type(TransmissionKind::AutomaticShafts);
+    assert!(m.initialize().is_ok());
 }
 
 const TIME_STEP: f64 = 1e-3;

@@ -171,7 +171,8 @@ pub const WRAPPERS: [ModelClasses; 6] = [
             ..DEFAULTS
         },
     },
-    // The other tire types leave the wheels of the Gator without tires, and its Initialize then reads null tires.
+    // The other tire types leave the wheels of the Gator without tires, and its Initialize then reads null tires. Every
+    // driveline type except RWD gives the simple driveline.
     ModelClasses {
         name: "Gator",
         vehicles: &[
@@ -190,6 +191,46 @@ pub const WRAPPERS: [ModelClasses; 6] = [
             (
                 (DriveKind::Rwd, Shafts, SteeringKind::RackPinion),
                 "Gator_Vehicle_RWD_Shafts",
+            ),
+            (
+                (DriveKind::Fwd, Simple, SteeringKind::RackPinion),
+                "Gator_Vehicle",
+            ),
+            (
+                (DriveKind::Fwd, Shafts, SteeringKind::RackPinion),
+                "Gator_Vehicle_Shafts",
+            ),
+            (
+                (DriveKind::Awd, Simple, SteeringKind::RackPinion),
+                "Gator_Vehicle",
+            ),
+            (
+                (DriveKind::Awd, Shafts, SteeringKind::RackPinion),
+                "Gator_Vehicle_Shafts",
+            ),
+            (
+                (DriveKind::Awd6, Simple, SteeringKind::RackPinion),
+                "Gator_Vehicle",
+            ),
+            (
+                (DriveKind::Awd6, Shafts, SteeringKind::RackPinion),
+                "Gator_Vehicle_Shafts",
+            ),
+            (
+                (DriveKind::Awd8, Simple, SteeringKind::RackPinion),
+                "Gator_Vehicle",
+            ),
+            (
+                (DriveKind::Awd8, Shafts, SteeringKind::RackPinion),
+                "Gator_Vehicle_Shafts",
+            ),
+            (
+                (DriveKind::SimpleXwd, Simple, SteeringKind::RackPinion),
+                "Gator_Vehicle",
+            ),
+            (
+                (DriveKind::SimpleXwd, Shafts, SteeringKind::RackPinion),
+                "Gator_Vehicle_Shafts",
             ),
         ],
         engines: &[(EngineKind::Simple, "Gator_EngineSimple")],

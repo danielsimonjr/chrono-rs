@@ -122,9 +122,8 @@ for (const [index, [options, nb, windows, locked]] of cases.entries()) {
     world.setBbContactSettings({ maxIterations: 4096 });
     world.setMaxPenetrationRecoverySpeed(0.6);
     world.resetWheelTerrain(0, Math.fround(0.9));
-    for (const name of ["UAZBUS", "UAZBUS_SAE", "LMTV", "mrole_Full", "Duro"]) {
-        assert.throws(() => system.addVehicleModel(name, { tire: "tmeasy" }), RangeError, name);
-    }
+    assert.throws(() => system.addVehicleModel("LMTV", { tire: "tmeasy", engine: "shafts",
+        transmission: "automaticSimpleMap" }), RangeError);
     const car = system.addVehicleModel("mrole_Reduced", { tire: "tmeasy", position: [0, 0, 0.64], ...options });
     if (locked) {
         car.lockAxleDifferential(0, true);

@@ -16,7 +16,7 @@ use crate::{
     physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
     terrain::DiscMethod,
-    wheeled::{Axle, AxleSpec, ShaftVehicle, ShaftVehicleSpec, SuspensionSpec},
+    wheeled::{Axle, AxleSpec, ShaftVehicle, ShaftVehicleSpec, SuspensionSpec, WheeledVehicle},
 };
 
 /// Mass of each rocker arm of the Duro roll stabilizer
@@ -247,6 +247,24 @@ pub fn install_duro(
     Some((car, stabilizer))
 }
 
+/// The stabilizer of [install_duro] on an installed [WheeledVehicle] whose bodies are the last ones of `world`. None,
+/// with both unchanged, where [install_duro] refuses the axles `spec` or when other bodies follow.
+pub fn add_stabilizer(
+    car: &mut WheeledVehicle,
+    world: &mut System,
+    spec: &[AxleSpec<impl Sized>; 2],
+) -> Option<RollStabilizer> {
+    let chassis = car.car.chassis;
+    let reference = chassis.reference_frame(world)?;
+    let front = dedion_connectors(&spec[0], &car.car.front, reference)?;
+    let rear = dedion_connectors(&spec[1], &car.car.rear, reference)?;
+    let mut scene = world.clone();
+    let stabilizer = RollStabilizer::install(&mut scene, chassis.body, reference, front, rear)?;
+    car.take_bodies(world.bodies().len(), scene.bodies().len())?;
+    *world = scene;
+    Some(stabilizer)
+}
+
 /// `GetSpringForce`, `GetSpringLength` and `GetSpringDeformation(axle, side)`
 /// of the truck vehicle classes (`Duro_Vehicle`, `U401_Vehicle`,
 /// `LMTV_Vehicle`, `MTV_Vehicle`, `Kraz_tractor`, `Kraz_trailer`): the spring
@@ -441,11 +459,11 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 ///
 /// The compiled `mrole_Reduced::Initialize` crashes: `mrole::Initialize` puts tires on the axles 2 and 3 of every
 /// vehicle (mrole.cpp:158, 202, 228, 254) and `mrole_VehicleReduced` has two. The port puts them on those two.
-/// [super::wrapper::VehicleModel::initialize] builds `U401` and, with the shaft powertrain, `mrole_Reduced`. It refuses
-/// Duro, whose vehicle class has a roll stabilizer outside the subsystems, and the LMTV, whose torsion chassis
-/// [crate::wheeled::WheeledVehicle] does not hold. It refuses UAZBUS_SAE, UAZBUS with shaft brakes (the default) and
-/// `mrole_Full` until a test compares them with the compiled wrappers. `mrole` has a class for each `SetDriveType`; the descriptions hold the default 4WD, and
-/// `mrole_VehicleReduced` with simple brakes.
+/// The vehicle classes other than those of mrole pass the driven axles `[1, 1]` to ChShaftsDriveline4WD, so both
+/// differentials turn the rear axle; the port drives both axles unless
+/// [super::wrapper::VehicleModel::set_compiled_quirks] is on. The bodies of the roll stabilizer of the Duro come after
+/// those of its subsystems ([add_stabilizer]). `mrole` has a class for each `SetDriveType`; the descriptions hold the
+/// default 4WD, and `mrole_VehicleReduced` with simple brakes.
 pub const WRAPPERS: [ModelClasses; 7] = [
     ModelClasses {
         name: "Duro",

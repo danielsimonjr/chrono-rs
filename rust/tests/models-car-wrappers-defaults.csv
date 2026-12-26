@@ -1,0 +1,14 @@
+Sedan,0,nsc,none,0,-,-,rigid,simple,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+Sedan,1,nsc,none,0,-,-,rigid,simple,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+BMW_E90,0,nsc,none,0,-,-,tmeasy,simple,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+BMW_E90,1,nsc,none,0,-,-,tmeasy,simple,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+ARTcar,0,nsc,none,0,-,-,tmeasy,-,-,-,-,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+ARTcar,1,nsc,none,0,-,-,tmeasy,-,-,-,-,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+G500,0,nsc,none,0,simpleMap,automaticSimpleMap,rigid,shafts,pitmanArm,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+G500,1,nsc,none,0,simpleMap,automaticSimpleMap,rigid,simple,pitmanArm,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+Gator,0,nsc,none,0,-,-,rigid,simple,-,simple,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+Gator,1,nsc,none,0,-,-,rigid,simple,-,simple,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+CityBus,0,nsc,none,0,-,-,tmeasy,simple,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+CityBus,1,nsc,none,0,-,-,rigid,simple,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+Cherokee,0,nsc,none,0,-,-,tmeasy,shafts,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0
+Cherokee,1,nsc,none,0,-,-,tmeasy,shafts,-,-,0,-1,0,0,1,1,0,0,0,0,0,0,0,0,0

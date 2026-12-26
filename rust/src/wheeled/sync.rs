@@ -994,6 +994,12 @@ impl WheeledVehicle {
         self.bodies.clone()
     }
 
+    /// Count the bodies `first..end`, which the vehicle class adds right behind those of its subsystems, among the
+    /// bodies of the vehicle. None, unchanged, for a range that does not follow.
+    pub(crate) fn take_bodies(&mut self, first: usize, end: usize) -> Option<()> {
+        (first == self.bodies.end && end >= first).then(|| self.bodies.end = end)
+    }
+
     /// `GetMinTurningRadius`: the declared minimum turning radius in metres,
     /// or 20 when the vehicle file has none.
     pub fn min_turning_radius(&self) -> f64 {

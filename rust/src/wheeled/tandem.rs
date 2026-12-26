@@ -26,7 +26,8 @@ pub struct MultiAxleDefinition<D> {
     pub steering_indices: Vec<Option<usize>>,
     pub axles: Vec<AxleSpec<BrakePart>>,
     pub line: D,
-    /// Driven axle indices in increasing order.
+    /// Driven axle indices from front to back. An index twice puts two differentials on one axle, as the vehicle
+    /// classes that pass [1, 1] to `ChShaftsDriveline4WD::Initialize` do; the reader of a file refuses it.
     pub driven: Vec<usize>,
     /// A single tire model applied to all rims. None means bare rims.
     pub tire: Option<FialaTire>,
@@ -152,7 +153,7 @@ impl<D> MultiAxleDefinition<D> {
             && (0..m).all(|i| self.steering_indices.contains(&Some(i)))
             && !self.driven.is_empty()
             && self.driven.iter().all(|&i| i < n)
-            && self.driven.windows(2).all(|p| p[0] < p[1])
+            && self.driven.windows(2).all(|p| p[0] <= p[1])
     }
 
     fn assemble<L>(

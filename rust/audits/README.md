@@ -66,13 +66,13 @@ item or a test that never names the item.
 | src/chrono_models/robot/robosimian | 2 | 120 | 0 | 0 | 120 | 100.0% |
 | src/chrono_models/robot/turtlebot | 1 | 77 | 0 | 9 | 68 | 100.0% |
 | src/chrono_models/robot/viper | 1 | 109 | 0 | 12 | 97 | 100.0% |
-| src/chrono_models/vehicle/artcar | 13 | 175 | 31 | 15 | 129 | 80.6% |
-| src/chrono_models/vehicle/bmw | 18 | 181 | 30 | 17 | 134 | 81.7% |
-| src/chrono_models/vehicle/citybus | 17 | 219 | 28 | 17 | 174 | 86.1% |
-| src/chrono_models/vehicle/duro | 14 | 189 | 29 | 15 | 145 | 83.3% |
+| src/chrono_models/vehicle/artcar | 13 | 175 | 13 | 15 | 147 | 91.9% |
+| src/chrono_models/vehicle/bmw | 18 | 181 | 10 | 17 | 154 | 93.9% |
+| src/chrono_models/vehicle/citybus | 17 | 219 | 10 | 17 | 192 | 95.0% |
+| src/chrono_models/vehicle/duro | 14 | 189 | 12 | 15 | 162 | 93.1% |
 | src/chrono_models/vehicle/feda | 16 | 211 | 50 | 16 | 145 | 74.4% |
-| src/chrono_models/vehicle/gator | 17 | 157 | 31 | 17 | 109 | 77.9% |
-| src/chrono_models/vehicle/gclass | 14 | 134 | 21 | 16 | 97 | 82.2% |
+| src/chrono_models/vehicle/gator | 17 | 157 | 10 | 17 | 130 | 92.9% |
+| src/chrono_models/vehicle/gclass | 14 | 134 | 16 | 16 | 102 | 86.4% |
 | src/chrono_models/vehicle/generic | 4 | 34 | 2 | 4 | 28 | 93.3% |
 | src/chrono_models/vehicle/generic/brake | 2 | 7 | 0 | 2 | 5 | 100.0% |
 | src/chrono_models/vehicle/generic/driveline | 3 | 25 | 0 | 3 | 22 | 100.0% |
@@ -87,7 +87,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/hmmwv/steering | 3 | 38 | 0 | 3 | 35 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/suspension | 2 | 86 | 0 | 4 | 82 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 4 | 9 | 68 | 94.4% |
-| src/chrono_models/vehicle/jeep | 15 | 133 | 30 | 15 | 88 | 74.6% |
+| src/chrono_models/vehicle/jeep | 15 | 133 | 10 | 15 | 108 | 91.5% |
 | src/chrono_models/vehicle/kraz | 18 | 184 | 29 | 18 | 137 | 82.5% |
 | src/chrono_models/vehicle/m113 | 9 | 128 | 0 | 14 | 114 | 100.0% |
 | src/chrono_models/vehicle/m113/driveline | 2 | 9 | 0 | 2 | 7 | 100.0% |
@@ -102,13 +102,13 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/marder | 14 | 168 | 0 | 22 | 146 | 100.0% |
 | src/chrono_models/vehicle/marder/powertrain | 6 | 33 | 0 | 5 | 28 | 100.0% |
 | src/chrono_models/vehicle/mrole/driveline | 6 | 50 | 0 | 6 | 44 | 100.0% |
-| src/chrono_models/vehicle/mrole | 15 | 246 | 25 | 21 | 200 | 88.9% |
+| src/chrono_models/vehicle/mrole | 15 | 246 | 16 | 21 | 209 | 92.9% |
 | src/chrono_models/vehicle/mrole/powertrain | 5 | 29 | 0 | 4 | 25 | 100.0% |
-| src/chrono_models/vehicle/mtv | 24 | 319 | 65 | 26 | 228 | 77.8% |
+| src/chrono_models/vehicle/mtv | 24 | 319 | 48 | 26 | 245 | 83.6% |
 | src/chrono_models/vehicle/mtv/powertrain | 6 | 33 | 0 | 5 | 28 | 100.0% |
-| src/chrono_models/vehicle/sedan | 17 | 174 | 29 | 17 | 128 | 81.5% |
-| src/chrono_models/vehicle/uaz | 20 | 300 | 54 | 23 | 223 | 80.5% |
-| src/chrono_models/vehicle/unimog | 17 | 193 | 29 | 16 | 148 | 83.6% |
+| src/chrono_models/vehicle/sedan | 17 | 174 | 10 | 17 | 147 | 93.6% |
+| src/chrono_models/vehicle/uaz | 20 | 300 | 21 | 23 | 256 | 92.4% |
+| src/chrono_models/vehicle/unimog | 17 | 193 | 12 | 16 | 165 | 93.2% |
 | src/chrono_multicore | 6 | 294 | 0 | 64 | 230 | 100.0% |
 | src/chrono_multicore/collision | 4 | 43 | 0 | 11 | 32 | 100.0% |
 | src/chrono_multicore/constraints | 3 | 50 | 0 | 4 | 46 | 100.0% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1535 | 31161 | 849 | 4603 | 25709 | 96.8% |
+| **All folders** | 1535 | 31161 | 635 | 4603 | 25923 | 97.6% |
 
 ## Entries by header
 
@@ -794,7 +794,7 @@ item or a test that never names the item.
 | [RoboSimianURDF.h](RoboSimianURDF.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 0 | 9 | 68 | 0 / 9 / 68 | 0 / 9 / 68 | 0 / 9 / 68 | 100.0% | 100.0% | 100.0% |
 | [Viper.h](Viper.h.tsv) | 109 | 0 | 12 | 97 | 0 / 12 / 97 | 0 / 13 / 96 | 0 / 12 / 97 | 100.0% | 100.0% | 100.0% |
-| [ARTcar.h](ARTcar.h.tsv) | 33 | 30 | 2 | 1 | 27 / 2 / 4 | 27 / 2 / 4 | 30 / 2 / 1 | 12.9% | 12.9% | 3.2% |
+| [ARTcar.h](ARTcar.h.tsv) | 33 | 12 | 2 | 19 | 7 / 2 / 24 | 7 / 2 / 24 | 12 / 2 / 19 | 77.4% | 77.4% | 61.3% |
 | [ARTcar_AutomaticTransmissionSimpleMap.h](ARTcar_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_BrakeShafts.h](ARTcar_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_BrakeSimple.h](ARTcar_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -807,7 +807,7 @@ item or a test that never names the item.
 | [ARTcar_TMeasyTire.h](ARTcar_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_Vehicle.h](ARTcar_Vehicle.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_Wheel.h](ARTcar_Wheel.h.tsv) | 16 | 0 | 3 | 13 | 0 / 3 / 13 | 0 / 3 / 13 | 0 / 3 / 13 | 100.0% | 100.0% | 100.0% |
-| [BMW_E90.h](BMW_E90.h.tsv) | 32 | 29 | 2 | 1 | 29 / 2 / 1 | 29 / 2 / 1 | 29 / 2 / 1 | 3.3% | 3.3% | 3.3% |
+| [BMW_E90.h](BMW_E90.h.tsv) | 32 | 9 | 2 | 21 | 7 / 2 / 23 | 7 / 2 / 23 | 9 / 2 / 21 | 76.7% | 76.7% | 70.0% |
 | [BMW_E90_AntiRollBarFront.h](BMW_E90_AntiRollBarFront.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_AntiRollBarRear.h](BMW_E90_AntiRollBarRear.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_AutomaticTransmissionSimpleMap.h](BMW_E90_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
@@ -825,7 +825,7 @@ item or a test that never names the item.
 | [BMW_E90_TMsimpleTireFront.h](BMW_E90_TMsimpleTireFront.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_TMsimpleTireRear.h](BMW_E90_TMsimpleTireRear.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_Vehicle.h](BMW_E90_Vehicle.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
-| [CityBus.h](CityBus.h.tsv) | 30 | 27 | 2 | 1 | 27 / 2 / 1 | 27 / 2 / 1 | 27 / 2 / 1 | 3.6% | 3.6% | 3.6% |
+| [CityBus.h](CityBus.h.tsv) | 30 | 9 | 2 | 19 | 7 / 2 / 21 | 7 / 2 / 21 | 9 / 2 / 19 | 75.0% | 75.0% | 67.9% |
 | [CityBus_AutomaticTransmissionSimpleMap.h](CityBus_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [CityBus_BrakeShafts.h](CityBus_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [CityBus_BrakeSimple.h](CityBus_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -842,7 +842,7 @@ item or a test that never names the item.
 | [CityBus_ToeBarLeafspringAxle.h](CityBus_ToeBarLeafspringAxle.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
 | [CityBus_Vehicle.h](CityBus_Vehicle.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
 | [CityBus_Wheel.h](CityBus_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [Duro.h](Duro.h.tsv) | 34 | 25 | 2 | 7 | 25 / 2 / 7 | 25 / 2 / 7 | 25 / 2 / 7 | 21.9% | 21.9% | 21.9% |
+| [Duro.h](Duro.h.tsv) | 34 | 8 | 2 | 24 | 6 / 2 / 26 | 6 / 2 / 26 | 8 / 2 / 24 | 81.3% | 81.3% | 75.0% |
 | [Duro_AutomaticTransmissionShafts.h](Duro_AutomaticTransmissionShafts.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [Duro_BrakeShafts.h](Duro_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [Duro_Chassis.h](Duro_Chassis.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
@@ -872,7 +872,7 @@ item or a test that never names the item.
 | [FEDA_TMsimpleTire.h](FEDA_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [FEDA_Vehicle.h](FEDA_Vehicle.h.tsv) | 20 | 3 | 1 | 16 | 3 / 1 / 16 | 3 / 1 / 16 | 3 / 1 / 16 | 84.2% | 84.2% | 84.2% |
 | [FEDA_Wheel.h](FEDA_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [Gator.h](Gator.h.tsv) | 33 | 30 | 2 | 1 | 30 / 2 / 1 | 30 / 2 / 1 | 30 / 2 / 1 | 3.2% | 3.2% | 3.2% |
+| [Gator.h](Gator.h.tsv) | 33 | 9 | 2 | 22 | 7 / 2 / 24 | 7 / 2 / 24 | 9 / 2 / 22 | 77.4% | 77.4% | 71.0% |
 | [Gator_AutomaticTransmissionSimple.h](Gator_AutomaticTransmissionSimple.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [Gator_AutomaticTransmissionSimpleMap.h](Gator_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [Gator_BrakeShafts.h](Gator_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -889,7 +889,7 @@ item or a test that never names the item.
 | [Gator_TMeasyTire.h](Gator_TMeasyTire.h.tsv) | 18 | 0 | 2 | 16 | 0 / 2 / 16 | 0 / 2 / 16 | 0 / 2 / 16 | 100.0% | 100.0% | 100.0% |
 | [Gator_Vehicle.h](Gator_Vehicle.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
 | [Gator_Wheel.h](Gator_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [G500.h](G500.h.tsv) | 35 | 20 | 2 | 13 | 11 / 2 / 22 | 11 / 2 / 22 | 20 / 2 / 13 | 66.7% | 66.7% | 39.4% |
+| [G500.h](G500.h.tsv) | 35 | 15 | 2 | 18 | 6 / 2 / 27 | 6 / 2 / 27 | 15 / 2 / 18 | 81.8% | 81.8% | 54.5% |
 | [G500_AutomaticTransmissionSimpleMap.h](G500_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [G500_BrakeShafts.h](G500_BrakeShafts.h.tsv) | 8 | 0 | 2 | 6 | 0 / 2 / 6 | 0 / 2 / 6 | 0 / 2 / 6 | 100.0% | 100.0% | 100.0% |
 | [G500_BrakeSimple.h](G500_BrakeSimple.h.tsv) | 6 | 0 | 2 | 4 | 0 / 2 / 4 | 0 / 2 / 4 | 0 / 2 / 4 | 100.0% | 100.0% | 100.0% |
@@ -966,7 +966,7 @@ item or a test that never names the item.
 | [HMMWV_RigidTire.h](HMMWV_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_TMeasyTire.h](HMMWV_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_TMsimpleTire.h](HMMWV_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [Cherokee.h](Cherokee.h.tsv) | 32 | 29 | 2 | 1 | 29 / 2 / 1 | 29 / 2 / 1 | 29 / 2 / 1 | 3.3% | 3.3% | 3.3% |
+| [Cherokee.h](Cherokee.h.tsv) | 32 | 9 | 2 | 21 | 7 / 2 / 23 | 7 / 2 / 23 | 9 / 2 / 21 | 76.7% | 76.7% | 70.0% |
 | [Cherokee_AutomaticTransmissionSimpleMap.h](Cherokee_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_AutomaticTransmissionStafts.h](Cherokee_AutomaticTransmissionStafts.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_BrakeShafts.h](Cherokee_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1086,7 +1086,7 @@ item or a test that never names the item.
 | [mrole_Driveline8WD.h](mrole_Driveline8WD.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [mrole_SimpleDriveline.h](mrole_SimpleDriveline.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
 | [mrole_SimpleDrivelineXWD.h](mrole_SimpleDrivelineXWD.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [mrole.h](mrole.h.tsv) | 46 | 20 | 2 | 24 | 20 / 2 / 24 | 20 / 2 / 24 | 20 / 2 / 24 | 54.5% | 54.5% | 54.5% |
+| [mrole.h](mrole.h.tsv) | 46 | 11 | 2 | 33 | 9 / 2 / 35 | 9 / 2 / 35 | 11 / 2 / 33 | 79.5% | 79.5% | 75.0% |
 | [mrole_BrakeShafts.h](mrole_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [mrole_BrakeSimple.h](mrole_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [mrole_Chassis.h](mrole_Chassis.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
@@ -1117,7 +1117,7 @@ item or a test that never names the item.
 | [FMTV_TMeasyTire.h](FMTV_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [FMTV_ToebarLeafspringAxle.h](FMTV_ToebarLeafspringAxle.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
 | [FMTV_Wheel.h](FMTV_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [LMTV.h](LMTV.h.tsv) | 35 | 26 | 2 | 7 | 26 / 2 / 7 | 26 / 2 / 7 | 26 / 2 / 7 | 21.2% | 21.2% | 21.2% |
+| [LMTV.h](LMTV.h.tsv) | 35 | 9 | 2 | 24 | 7 / 2 / 26 | 7 / 2 / 26 | 9 / 2 / 24 | 78.8% | 78.8% | 72.7% |
 | [LMTV_ChassisRear.h](LMTV_ChassisRear.h.tsv) | 9 | 0 | 2 | 7 | 0 / 2 / 7 | 0 / 2 / 7 | 0 / 2 / 7 | 100.0% | 100.0% | 100.0% |
 | [LMTV_LeafspringAxle.h](LMTV_LeafspringAxle.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
 | [LMTV_Vehicle.h](LMTV_Vehicle.h.tsv) | 18 | 3 | 1 | 14 | 3 / 1 / 14 | 3 / 1 / 14 | 3 / 1 / 14 | 82.4% | 82.4% | 82.4% |
@@ -1136,7 +1136,7 @@ item or a test that never names the item.
 | [FMTV_EngineShafts.h](FMTV_EngineShafts.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [FMTV_EngineSimple.h](FMTV_EngineSimple.h.tsv) | 5 | 0 | 1 | 4 | 0 / 1 / 4 | 0 / 1 / 4 | 0 / 1 / 4 | 100.0% | 100.0% | 100.0% |
 | [FMTV_EngineSimpleMap.h](FMTV_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [Sedan.h](Sedan.h.tsv) | 31 | 28 | 2 | 1 | 28 / 2 / 1 | 28 / 2 / 1 | 28 / 2 / 1 | 3.4% | 3.4% | 3.4% |
+| [Sedan.h](Sedan.h.tsv) | 31 | 9 | 2 | 20 | 7 / 2 / 22 | 7 / 2 / 22 | 9 / 2 / 20 | 75.9% | 75.9% | 69.0% |
 | [Sedan_AIDriver.h](Sedan_AIDriver.h.tsv) | 5 | 0 | 2 | 3 | 0 / 2 / 3 | 0 / 2 / 3 | 0 / 2 / 3 | 100.0% | 100.0% | 100.0% |
 | [Sedan_AutomaticTransmissionSimpleMap.h](Sedan_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [Sedan_BrakeShafts.h](Sedan_BrakeShafts.h.tsv) | 5 | 0 | 1 | 4 | 0 / 1 / 4 | 0 / 1 / 4 | 0 / 1 / 4 | 100.0% | 100.0% | 100.0% |
@@ -1153,7 +1153,7 @@ item or a test that never names the item.
 | [Sedan_TMsimpleTire.h](Sedan_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Sedan_Vehicle.h](Sedan_Vehicle.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [Sedan_Wheel.h](Sedan_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [UAZBUS.h](UAZBUS.h.tsv) | 34 | 25 | 2 | 7 | 25 / 2 / 7 | 25 / 2 / 7 | 25 / 2 / 7 | 21.9% | 21.9% | 21.9% |
+| [UAZBUS.h](UAZBUS.h.tsv) | 34 | 8 | 2 | 24 | 6 / 2 / 26 | 6 / 2 / 26 | 8 / 2 / 24 | 81.3% | 81.3% | 75.0% |
 | [UAZBUS_AutomaticTransmissionSimpleMap.h](UAZBUS_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_BrakeShafts.h](UAZBUS_BrakeShafts.h.tsv) | 8 | 0 | 2 | 6 | 0 / 2 / 6 | 0 / 2 / 6 | 0 / 2 / 6 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_BrakeSimple.h](UAZBUS_BrakeSimple.h.tsv) | 6 | 0 | 2 | 4 | 0 / 2 / 4 | 0 / 2 / 4 | 0 / 2 / 4 | 100.0% | 100.0% | 100.0% |
@@ -1165,7 +1165,7 @@ item or a test that never names the item.
 | [UAZBUS_Pac02Tire.h](UAZBUS_Pac02Tire.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_RigidTire.h](UAZBUS_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_RotaryArm.h](UAZBUS_RotaryArm.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [UAZBUS_SAE.h](UAZBUS_SAE.h.tsv) | 30 | 24 | 2 | 4 | 24 / 2 / 4 | 24 / 2 / 4 | 24 / 2 / 4 | 14.3% | 14.3% | 14.3% |
+| [UAZBUS_SAE.h](UAZBUS_SAE.h.tsv) | 30 | 8 | 2 | 20 | 6 / 2 / 22 | 6 / 2 / 22 | 8 / 2 / 20 | 78.6% | 78.6% | 71.4% |
 | [UAZBUS_SAELeafspringAxle.h](UAZBUS_SAELeafspringAxle.h.tsv) | 29 | 0 | 1 | 28 | 0 / 1 / 28 | 0 / 1 / 28 | 0 / 1 / 28 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_SAEToeBarLeafspringAxle.h](UAZBUS_SAEToeBarLeafspringAxle.h.tsv) | 38 | 0 | 1 | 37 | 0 / 1 / 37 | 0 / 1 / 37 | 0 / 1 / 37 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_SAEVehicle.h](UAZBUS_SAEVehicle.h.tsv) | 17 | 2 | 1 | 14 | 2 / 1 / 14 | 2 / 1 / 14 | 2 / 1 / 14 | 87.5% | 87.5% | 87.5% |
@@ -1173,7 +1173,7 @@ item or a test that never names the item.
 | [UAZBUS_ToeBarLeafspringAxle.h](UAZBUS_ToeBarLeafspringAxle.h.tsv) | 26 | 0 | 1 | 25 | 0 / 1 / 25 | 0 / 1 / 25 | 0 / 1 / 25 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_Vehicle.h](UAZBUS_Vehicle.h.tsv) | 17 | 2 | 1 | 14 | 2 / 1 / 14 | 2 / 1 / 14 | 2 / 1 / 14 | 87.5% | 87.5% | 87.5% |
 | [UAZBUS_Wheel.h](UAZBUS_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [U401.h](U401.h.tsv) | 34 | 25 | 2 | 7 | 25 / 2 / 7 | 25 / 2 / 7 | 25 / 2 / 7 | 21.9% | 21.9% | 21.9% |
+| [U401.h](U401.h.tsv) | 34 | 8 | 2 | 24 | 6 / 2 / 26 | 6 / 2 / 26 | 8 / 2 / 24 | 81.3% | 81.3% | 75.0% |
 | [U401_AutomaticTransmissionSimpleMap.h](U401_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [U401_BrakeShafts.h](U401_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [U401_BrakeSimple.h](U401_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1737,7 +1737,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31161 | 849 | 4603 | 25709 | 778 / 4608 / 25775 | 800 / 4639 / 25722 | 836 / 4635 / 25690 | 97.1% | 97.0% | 96.8% |
+| **All reviewed declarations** | 31161 | 635 | 4603 | 25923 | 540 / 4608 / 26013 | 562 / 4639 / 25960 | 622 / 4635 / 25904 | 98.0% | 97.9% | 97.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

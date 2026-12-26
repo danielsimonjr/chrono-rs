@@ -15964,9 +15964,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "Cherokee", "Sedan",
         // "BMW_E90", "ARTcar", "G500", "Gator", "CityBus", "U401", "UAZBUS", "mrole_Reduced", "MAN_5t", "MAN_7t",
-        // "MAN_10t"; "Duro", "UAZBUS_SAE", "LMTV" and "mrole_Full" are refused, as are options of "UAZBUS",
-        // "mrole_Reduced", "G500" and "CityBus" that no test compares with the compiled wrapper, such as a simple
-        // powertrain; vehicleModelParts gives the classes of all of them) with the options of its
+        // "MAN_10t", "Duro", "UAZBUS_SAE", "LMTV", "mrole_Full") with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",

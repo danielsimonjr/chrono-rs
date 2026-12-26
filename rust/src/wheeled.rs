@@ -452,7 +452,7 @@ impl<B> VehicleDefinition<ShaftSpec, B> {
         chassis: Chassis,
         axles: [&Axle; 2],
     ) -> Option<ShaftDriveline> {
-        if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1]) {
+        if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1] | [1, 1]) {
             return None;
         }
         let driven: Vec<_> = self

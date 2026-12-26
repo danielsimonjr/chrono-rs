@@ -443,15 +443,41 @@ fn render_adding(
 /// `UAZBUS_Vehicle`). `None` for an unknown class or a named class without a
 /// description.
 pub fn input_files(class: &str) -> Option<std::collections::BTreeMap<&'static str, String>> {
+    compiled_input_files(class, false)
+}
+
+/// [input_files] of the description and with the part descriptions of [compiled_json].
+pub fn compiled_input_files(
+    class: &str,
+    compiled_quirks: bool,
+) -> Option<std::collections::BTreeMap<&'static str, String>> {
     let mut files = std::collections::BTreeMap::new();
     let mut found = false;
     for r in rows().filter(|r| r.class == class) {
         found = true;
-        if r.kind == b's' && r.path.ends_with("Input File") && !files.contains_key(r.value) {
-            files.insert(r.value, json(r.value)?);
+        let named = r.kind == b's' || (compiled_quirks && r.kind == b'S');
+        if named && r.path.ends_with("Input File") && !files.contains_key(r.value) {
+            files.insert(r.value, compiled_json(r.value, compiled_quirks)?);
         }
     }
     found.then_some(files)
+}
+
+/// The path of the driven axles in the description of a vehicle.
+const DRIVEN_AXLES: &str = "Driveline|Suspension Indexes";
+
+/// The description of the vehicle class `class` with the values of the compiled class ([compiled_json]) except its
+/// driven axles, and the axles that the compiled class drives where they differ: `[1, 1]`, which the readers of
+/// [crate::wheeled] refuse in a file. None for an unknown class.
+pub fn compiled_vehicle(class: &str) -> Option<(String, Option<Vec<usize>>)> {
+    let documented = |r: &Row| (r.path == DRIVEN_AXLES).then(|| value(r)).flatten();
+    let text = render(class, true, documented)?;
+    let driven = rows().find(|r| r.class == class && r.path == DRIVEN_AXLES && r.kind == b'V');
+    let driven = match driven {
+        Some(r) => Some(numbers(r.value)?.iter().map(|&x| x as usize).collect()),
+        None => None,
+    };
+    Some((text, driven))
 }
 
 // [input_files] with owned names, for a description whose parts are chosen.

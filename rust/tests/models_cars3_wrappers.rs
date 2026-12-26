@@ -30,10 +30,9 @@ const NAMES: [&str; 7] = [
 /// solver: compiled runs with 4096 and with 20000 sweeps differ over the run by errors of the same size (1.1e-4 m, 1.5e-2 m/s and
 /// 2.9e-2 rad/s for the Cherokee, 2.2e-6 m, 2.1e-3 m/s and 9.6e-2 rad/s for the ARTcar).
 ///
-/// The CityBus is open and has no test: it needs more sweeps than `System::set_bb_contact_settings` accepts. Its errors in
-/// the units of the rows below are 1.2e-4 1.2e-4 1.1e-1 2.4e-1 1.2e-1 2.8e-7 after 4096 sweeps, the limit, above its
-/// bounds here. A build with a higher limit gives 5.4e-8 4.7e-7 5.4e-5 1.1e-4 8.1e-5 3.3e-10 after 16384 sweeps, within
-/// them, and 6.8e-10 3.2e-10 4.8e-8 7.1e-8 8.9e-8 3.3e-13 after 40000.
+/// The CityBus has no test here: its errors are 1.2e-4 1.2e-4 1.1e-1 2.4e-1 1.2e-1 2.8e-7 after 4096 sweeps, the limit,
+/// and shrink with the sweeps to 5.4e-8 4.7e-7 5.4e-5 1.1e-4 8.1e-5 3.3e-10 after 16384 and to 6.8e-10 3.2e-10 4.8e-8
+/// 7.1e-8 8.9e-8 3.3e-13 after 40000. tests/models_fleet_wrappers.rs replays its wrapper.
 /// The solver is slow because a hub brake that slides holds a row with equal bounds, beside the joint rows of the axle, where
 /// ChLinkLockBrake adds a torque and no constraint (ChLinkLockBrake.cpp:59). Both reach the same solution.
 const BOUNDS: [Errors; 7] = [
@@ -47,7 +46,7 @@ const BOUNDS: [Errors; 7] = [
     [3e-9, 9e-9, 9e-6, 5e-5, 2e-6, 0.0],
     // Gator: 2.3e-12 1.5e-11 1.3e-9 1.6e-8 4.6e-10 4.3e-13
     [1e-11, 6e-11, 2e-9, 2e-8, 2e-9, 2e-12],
-    // CityBus, open
+    // CityBus, not replayed here
     [9e-7, 7e-7, 2e-3, 4e-3, 1e-3, 3e-8],
     // Cherokee: 7.0e-5 1.8e-4 4.2e-2 6.8e-2 2.9e-2 9.5e-5
     [3e-4, 7e-4, 2e-1, 3e-1, 1e-1, 4e-4],
@@ -485,7 +484,7 @@ fn the_g500_wrapper_builds_the_replayed_vehicle() {
 /// with the compiled logs.
 #[test]
 fn wrappers_give_the_logs_of_their_vehicle() {
-    for (name, count) in [("HMMWV_Full", 16), ("G500", 15)] {
+    for name in NAMES.into_iter().chain(["HMMWV_Full"]) {
         let model = model(name, 0.6);
         let built = model.initialize().unwrap();
         let class = model.parts().unwrap().vehicle;
@@ -502,21 +501,20 @@ fn wrappers_give_the_logs_of_their_vehicle() {
         )
         .unwrap();
         for (axle, side) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            // The front axle of the Gator has one spring damper on each side, reported as the shock
+            // (ChSingleWishbone.cpp), and its rigid rear suspension has none.
+            let sprung = name != "Gator";
+            let damped = sprung || axle == 0;
             let spring = built.vehicle.spring_query(&built.world, axle, side);
-            assert!(spring.is_some());
+            assert_eq!(spring.is_some(), sprung, "{name}");
             assert_eq!(spring, car.spring_query(&world, axle, side));
             let shock = built.vehicle.shock_query(&built.world, axle, side);
-            assert!(shock.is_some());
+            assert_eq!(shock.is_some(), damped, "{name}");
             assert_eq!(shock, car.shock_query(&world, axle, side));
         }
         let joints = built.vehicle.constraint_violations(&built.world).unwrap();
         assert_eq!(joints, car.constraint_violations(&world).unwrap());
-        let points = hardpoint_locations(class).unwrap();
-        assert_eq!(points[0].as_ref().unwrap().len(), count, "{name}");
-    }
-    // The other wrappers name the vehicle class whose hardpoints they log; the rear axle of the Gator has none.
-    for name in NAMES {
-        let class = VehicleModel::new(name).unwrap().parts().unwrap().vehicle;
+        // The rear axle of the Gator has no hardpoints.
         let [front, rear] = hardpoint_locations(class).unwrap();
         assert!(
             front.is_some() && rear.is_none() == (name == "Gator"),

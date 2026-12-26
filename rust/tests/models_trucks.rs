@@ -608,16 +608,16 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
             }
             // Both brake types build shaft brakes (code 2).
             assert!(row[23..27].iter().all(|&b| b == 2.));
-            // The wheeled vehicle holds no roll stabilizer, so Duro is refused; U401 is built with its four shaft
-            // brakes and its powertrain unless its tires need a contact mesh. A refused call leaves a given
-            // system unchanged.
+            // Both are built with their four shaft brakes and their powertrain unless the tires need a contact mesh.
+            // A refused call leaves a given system unchanged.
             let mut s = scene();
             let before = format!("{:?}", (&s.world, &s.train, &s.links));
             match m.initialize_in(&mut s.world, &mut s.train, &mut s.links) {
                 Ok(car) => {
-                    assert_eq!(name, "U401");
-                    built.push(c);
-                    assert_eq!(car.simple_powertrain().is_some(), power.is_some());
+                    built.push((w, c));
+                    let simple = power.is_some_and(|(e, _)| e.contains("SimpleMap"));
+                    assert_eq!(car.simple_powertrain().is_some(), simple);
+                    assert_eq!(car.power.is_some(), power.is_some() && !simple);
                     let torques = car.brake_torques(&s.world, &s.train).unwrap();
                     assert!(torques.iter().all(|t| *t == Some(0.)));
                     assert!(car.hub_brake_ids().all(|id| id.is_none()));
@@ -630,30 +630,31 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
         }
     }
     // Only the contact mesh of the rigid tire (option set 4) is not built.
-    let all: Vec<usize> = (0..17).filter(|&c| c != 4).collect();
-    assert_eq!(built, all);
-    // A handling tire on Duro reaches the refusal of the stabilizer. U401 without a powertrain has the bodies and the
-    // mass of the compiled wrapper (option set 1, whose powertrain has no bodies).
-    let build = |name: &str| {
+    let all = (0..2).flat_map(|w| (0..17).map(move |c| (w, c)));
+    assert_eq!(built, all.filter(|b| b.1 != 4).collect::<Vec<_>>());
+    // Without a powertrain both have the bodies and the mass of the compiled wrapper (option set 1, whose powertrain has
+    // no bodies). GetMass leaves out the six bodies of the roll stabilizer, the last ones of the Duro.
+    for (w, name, outside) in [(0., "Duro", 6), (1., "U401", 0)] {
         let mut m = VehicleModel::new(name).unwrap();
         m.set_engine_type(EngineKind::Simple);
         m.set_tire_type(TireKind::TMeasy);
         let mut s = scene();
-        let car = m.initialize_in(&mut s.world, &mut s.train, &mut s.links);
-        car.map(|car| {
-            // GetMass of some suspension classes miscounts bodies: Axle::compiled_mass names them.
-            let mut mass = car.mass(&s.world).unwrap();
-            for axle in [0, 1] {
-                let axle = car.suspension(axle).unwrap();
-                mass += axle.compiled_mass(&s.world).unwrap() - axle.mass(&s.world).unwrap();
-            }
-            (s.world.bodies().len() as f64, mass)
-        })
-    };
-    let refusal = ModelError::Unsupported("roll stabilizer of Duro_Vehicle");
-    assert_eq!(build("Duro"), Err(refusal));
-    let row = configs.iter().find(|r| r[..2] == [1., 1.]).unwrap();
-    let (bodies, mass) = build("U401").unwrap();
-    assert_eq!(bodies, row[2]);
-    assert!((mass / row[3] - 1.).abs() <= 1e-15, "{mass}");
+        let car = m
+            .initialize_in(&mut s.world, &mut s.train, &mut s.links)
+            .unwrap();
+        // GetMass of some suspension classes miscounts bodies: Axle::compiled_mass names them.
+        let mut mass = car.mass(&s.world).unwrap();
+        for axle in [0, 1] {
+            let axle = car.suspension(axle).unwrap();
+            mass += axle.compiled_mass(&s.world).unwrap() - axle.mass(&s.world).unwrap();
+        }
+        let bodies = s.world.bodies();
+        mass -= bodies[bodies.len() - outside..]
+            .iter()
+            .map(|b| b.mass())
+            .sum::<f64>();
+        let row = configs.iter().find(|r| r[..2] == [w, 1.]).unwrap();
+        assert_eq!(bodies.len() as f64, row[2]);
+        assert!((mass / row[3] - 1.).abs() <= 1e-15, "{mass}");
+    }
 }
