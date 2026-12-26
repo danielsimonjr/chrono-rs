@@ -213,3 +213,49 @@ console.log(`models man wrapper: ${compared} values, largest errors`, largest.ma
     console.log(`models man wrapper memory ${bytes} bytes`);
     assert.ok(bytes <= 96 * 2 ** 20, `${bytes} bytes`);
 }
+// A vehicle after a reset moves as the first one of a new module, bit for bit: the shafts and couplings of the vehicle
+// before it are gone, and vehicles in turn do not add up in the memory.
+{
+    const add = (raw, text) => {
+        raw.reset(0, 0, -9.81);
+        const bytes = new TextEncoder().encode(text);
+        const offset = raw.input_buffer(bytes.length);
+        new Uint8Array(raw.memory.buffer, offset, bytes.length).set(bytes);
+        assert.ok(raw.vehicle_model_add() > 0, text);
+    };
+    const drive = (raw, steps) => {
+        for (let i = 0; i < steps; i++) {
+            assert.equal(raw.wheeled_sync_synchronize(0.2, 1, 0, 0), 1);
+            assert.equal(raw.wheeled_sync_advance(1e-3), 1);
+        }
+        return Array.from({ length: raw.system_counts() && 13 }, (_, i) => raw.state(0, i));
+    };
+    const fresh = (await WebAssembly.instantiate(module, {})).exports, used = (await WebAssembly.instantiate(module, {})).exports;
+    add(fresh, "MAN_5t\0speed=5");
+    for (const before of ["MAN_5t\0speed=5", "MAN_7t", "MAN_10t\0drive=4\0brake=1"]) {
+        add(used, before);
+        drive(used, 3);
+    }
+    add(used, "MAN_5t\0speed=5");
+    assert.deepEqual(drive(used, 20), drive(fresh, 20));
+    // The vehicles of the other exports, which the caller steps, and a shaft train alone, which has no world.
+    const car = raw => {
+        raw.reset(0, 0, -9.81);
+        assert.ok(raw.model_car_add(1, 2, 3, 2, 2, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 5, 0, 0, 0, 0) > 0);
+        for (let i = 0; i < 10; i++) assert.equal(raw.shaft_coupled_step(1e-3), 1);
+        return [raw.shaft_link_count(), ...Array.from({ length: 13 }, (_, i) => raw.state(0, i))];
+    };
+    const [one, two] = [car(fresh), car(used)];
+    assert.deepEqual(two, one);
+    assert.deepEqual(car(used), one);
+    const shafts = (await WebAssembly.instantiate(module, {})).exports;
+    assert.equal(shafts.shaft_add(1, 0, 2, 0, 0), 1);
+    shafts.reset(0, 0, -9.81);
+    assert.equal(shafts.shaft_read(0, 1), 2);
+    let first;
+    for (let i = 0; i < 200; i++) {
+        add(used, "MAN_10t\0drive=4\0brake=1");
+        if (i === 9) first = used.memory.buffer.byteLength;
+    }
+    assert.equal(used.memory.buffer.byteLength, first);
+}

@@ -56,6 +56,17 @@ fn with_installed<T>(f: impl FnOnce(&mut Installed) -> T) -> Option<T> {
     })
 }
 
+/// `reset` or an importer replaces the world: the couplings to its bodies and
+/// the shaft train of them, that of every installed vehicle, leave with it, as
+/// they leave with a deleted ChSystem. A train without couplings stays.
+pub(super) fn leave_world() {
+    let vehicle = VEHICLE.take().is_some();
+    if vehicle || COUPLINGS.with_borrow(|c| !c.links.is_empty()) {
+        TRAIN.take();
+        COUPLINGS.take();
+    }
+}
+
 /// A restore that replaced the world or the train without the state of the
 /// vehicle: the vehicle is gone, and a new one can be installed.
 pub(super) fn forget() {
