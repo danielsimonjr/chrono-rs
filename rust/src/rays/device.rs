@@ -763,7 +763,10 @@ fn lighting_table(
     let flags = [0, camera.indirect.into(), camera.fogged_rays().into()];
     table.0.extend(flags);
     table.index(lamps.len(), "light count")?;
-    table.0.extend([lighting.max_depth, 0, 0, 0]);
+    table.0.push(lighting.max_depth);
+    let lens = (camera.aperture).map_or([0.; 2], |a| [a.radius, a.focal_distance]);
+    table.floats(lens, "aperture")?;
+    table.0.push(0);
 
     for lamp in lamps {
         let none = (Vec3::ZERO, Vec3::ZERO, true, 0.);

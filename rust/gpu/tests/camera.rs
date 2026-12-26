@@ -9,7 +9,7 @@ use chrono_gpu::{rays::Tracer, Error, Gpu, Options};
 use chrono_rs::{
     camera::Lens,
     math::Vec3,
-    rays::{Background, ColorCamera, ColorPixel, Lighting, Scene, Shot},
+    rays::{Aperture, Background, ColorCamera, ColorPixel, Lighting, Scene, Shot},
 };
 use studio::{camera, studios, studios_of, Studio};
 use table::turned;
@@ -36,10 +36,24 @@ fn colors_match_the_cpu() {
     for (i, Studio { world, lighting }) in worlds.iter().enumerate() {
         let tracer = Tracer::new(&gpu, &world.scene).unwrap();
         let dispatched = |run: &&table::Run| matches!(run.parameters[7] as u32, 0 | 5);
-        for (j, run) in world.runs.iter().filter(dispatched).enumerate() {
-            let camera = camera(run, 2);
+        // Each image also through a thin lens.
+        let lens = Aperture {
+            radius: 0.05,
+            focal_distance: 3.,
+        };
+        let runs = world.runs.iter().filter(dispatched);
+        for (j, (run, aperture)) in runs.flat_map(|r| [(r, None), (r, Some(lens))]).enumerate() {
+            let mut camera = camera(run, 2);
+            camera.aperture = aperture;
             let seed = run.parameters[10] as u32;
-            let images: Vec<Vec<_>> = (turned(&run.shot, TURN).iter())
+            let mut shots = turned(&run.shot, TURN);
+            if aperture.is_some() {
+                // The start on the aperture and the aim round once more. In the highlight of a
+                // smooth surface TURN changes the f64 value by more than JUMP, so a smaller turn
+                // measures how fast it changes there.
+                shots.extend(turned(&run.shot, TURN / 10.));
+            }
+            let images: Vec<Vec<_>> = (shots.iter())
                 .map(|shot| {
                     let image = camera.render(&world.scene, shot, lighting, seed).unwrap();
                     image.iter().map(values).collect()

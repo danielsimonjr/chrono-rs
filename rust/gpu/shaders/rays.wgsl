@@ -497,9 +497,14 @@ fn rotate(q: vec4f, v: vec3f) -> vec3f {
 
 // The ray of a direction in the sensor frame at a fraction of the exposure.
 fn emit(u: f32, direction: vec3f) -> Ray {
+    return emit_from(u, vec3f(0.0), direction);
+}
+
+// The same from a point near the sensor, in its frame.
+fn emit_from(u: f32, offset: vec3f, direction: vec3f) -> Ray {
     let q = normalize(params.rotation[0] + (params.rotation[1] - params.rotation[0]) * u);
     let key = clamp(params.key.x + u * params.key.y, 0.0, 1.0);
-    return Ray(params.travel.xyz * u, normalize(rotate(q, direction)), key, params.near, params.far, params.ignore);
+    return Ray(params.travel.xyz * u + rotate(q, offset), normalize(rotate(q, direction)), key, params.near, params.far, params.ignore);
 }
 
 // The table holds the cosine and sine of the azimuth of each column, the same
@@ -1152,7 +1157,17 @@ fn start(w: ptr<function, Walk>, pixel: u32) {
         p.x = random();
         p.y = random();
     }
-    let ray = emit((*w).time, through_lens(vec2f(f32(pixel % params.width), f32(pixel / params.width)) + p));
+    var view = through_lens(vec2f(f32(pixel % params.width), f32(pixel / params.width)) + p);
+    // The thin lens: start on the aperture and aim at the point of the ray at the focal distance.
+    var offset = vec3f(0.0);
+    let lens = bitcast<vec2f>(table[10].yz);
+    if (lens.x > 0.0) {
+        let r = lens.x * sqrt(random());
+        let turn = 6.28318530718 * random();
+        offset = vec3f(0.0, -r * cos(turn), r * sin(turn));
+        view = normalize(view * lens.y - offset);
+    }
+    let ray = emit_from((*w).time, offset, view);
     (*w).key = ray.key;
     (*w).at = ray.origin;
     (*w).view = ray.direction;

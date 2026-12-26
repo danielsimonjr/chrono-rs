@@ -7005,8 +7005,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             // The arguments of rays_color without gamma, seed and gpu; sets the time axis.
             function colorArgs(options) {
                 const { factor = 1, integrator = "legacy", indirect = false, fog = false, seed = 0,
-                    compiledQuirks = false, physical = false, bins = {}, denoise = false } = options;
+                    compiledQuirks = false, physical = false, bins = {}, denoise = false, aperture = {} } = options;
                 const { start = 0, width: binWidth = 1e-9, count = 100 } = bins;
+                const { radius = 0, focalDistance = 1 } = aperture;
+                check(Number.isFinite(radius) && Number.isFinite(focalDistance));
                 // The defaults of camera::Denoiser.
                 check(typeof denoise === "boolean" || (denoise && typeof denoise === "object" && !Array.isArray(denoise)));
                 const { passes = 5, sigmaColor = Infinity, sigmaAlbedo = 0.1, sigmaNormal = 0.3 } = denoise === true ? {} : denoise || {};
@@ -7021,7 +7023,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     16 * Number(physical) + 32 * Math.max(code - 1, 0);
                 const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
                 return { args: [width, height, fov, ...lens, factor, flags], seed, lighting: rayLighting(options, fogScattering), count,
-                    cpu: code >= 2, axis: [start, binWidth, count], denoiser: denoise ? [passes, sigmaColor, sigmaAlbedo, sigmaNormal] : [0, 1, 1, 1] };
+                    cpu: code >= 2, axis: [start, binWidth, count], denoiser: denoise ? [passes, sigmaColor, sigmaAlbedo, sigmaNormal] : [0, 1, 1, 1],
+                    lens: [radius, focalDistance] };
             }
             // The Wasm module holds one job at a time. `cpu` keeps a job off the GPU.
             function image(entry, call, cpu = false) {
@@ -7057,6 +7060,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 schlickPhase(cosine, k) {
                     check([cosine, k].every(Number.isFinite) && Math.abs(cosine) <= 1 && Math.abs(k) < 1);
                     return wasm.rays_schlick_phase(cosine, k);
+                },
+                // The start and the unit direction of a sample of the lens `aperture` of `colorCamera` in the sensor frame, for
+                // the unit direction of its pinhole ray and two random numbers of 0 to 1.
+                lensRay({ radius, focalDistance }, direction, [a, b]) {
+                    check([radius, focalDistance, a, b].every(Number.isFinite));
+                    const v = geometryResult(wasm, wasm.rays_aperture_sample(radius, focalDistance, ...vector(direction), a, b));
+                    return { offset: Array.from(v.subarray(0, 3)), direction: Array.from(v.subarray(3)) };
                 },
                 // UpdateDeformableMeshes: new `vertices` [[x, y, z]...] in the local frame of the mesh of a body and of
                 // the bodies that share it, for the images after this call. The body of the world keeps its mesh. The
@@ -7113,14 +7123,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 // encodes the color: 2.2 as in ChCameraSensor; use 1 and `physical: true` for ChPhysCameraSensor. A light has one of the types point, spot, directional,
                 // rectangle, disk and environment. `bins` is the time axis of the timed integrators. `denoise: true`
                 // or `{ passes, sigmaColor, sigmaAlbedo, sigmaNormal }` filters the linear colors with the albedo
-                // and normal (camera::Denoiser, not the OptiX AI denoiser). At most 2^19 pixels.
+                // and normal (camera::Denoiser, not the OptiX AI denoiser). `aperture: { radius, focalDistance }` in metres is
+                // the thin lens of the Metal back-end (SetDepthOfField): surfaces at that distance are sharp. At most
+                // 2^19 pixels.
                 colorCamera(options = {}) {
                     const { gamma = 2.2 } = options;
                     check(Number.isFinite(gamma));
-                    const { args, seed, lighting, axis, denoiser, cpu } = colorArgs(options);
+                    const { args, seed, lighting, axis, denoiser, lens, cpu } = colorArgs(options);
                     return image(options.integrator ?? "legacy", gpu => {
                         place(options);
-                        check(wasm.rays_time_bins(...axis) && wasm.rays_denoiser(...denoiser));
+                        check(wasm.rays_time_bins(...axis) && wasm.rays_denoiser(...denoiser) && wasm.rays_aperture(...lens));
                         writeVectors(wasm, wasm.mesh_values, ...lighting);
                         return wasm.rays_color(...args.slice(0, 8), gamma, args[8], seed, gpu);
                     }, cpu).then(data => colorFrame(data, args[0], args[1]));
@@ -7130,11 +7142,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 // ambient light, the fog and directional lights) last. Seconds for the integrators
                 // transient and timegated, metres for mitransient. At most 2^20 colors.
                 transientCamera(options = {}) {
-                    const { args, seed, lighting, count, axis } = colorArgs({ integrator: "transient", ...options });
+                    const { args, seed, lighting, count, axis, lens } = colorArgs({ integrator: "transient", ...options });
                     const [width, height] = args;
                     return image("transient", () => {
                         place(options);
-                        check(wasm.rays_time_bins(...axis));
+                        check(wasm.rays_time_bins(...axis) && wasm.rays_aperture(...lens));
                         writeVectors(wasm, wasm.mesh_values, ...lighting);
                         return wasm.rays_transient(...args, seed);
                     }, true).then(data => {
@@ -38156,18 +38168,6 @@ export async function createSynMessages(source) {
             if (type < 0) throw new RangeError("not a message");
             return type;
         },
-    };
-}
-
-/**
- * A chrono_ros handler. `description` is JSON: { kind, rate, topic, frame, ... } (see wasm/ros_handlers.rs).
- * `advance({ time, dt, ... }, payload)` returns { publications: [{ topic, type, reliable, latched, depth, bytes }], ... }.
- * Publish each one with node.publish(topic, type, { reliable, latched, depth }, bytes).
- */
-// `[json length u32][json][payload]` in INPUT, then run().
-// core::CdrWriter: write fields [[type, value]] (bool, u8, i8, u16, i16, u32, i32, u64, i64,
-// f32, f64, string, bytes and blob as hexadecimal, align) to a CDR stream. Returns
-// { bytesWritten, bytes } with the stream in hexadecimal; 64-bit integers may be decimal
         // SynMessage with its type field: NONE (0) for a message built locally, or with decoded the type of the factory.
         // setMessageType takes 0 to 7. quit() is what SynChronoManager reads: the flag of a message of the type
         // Simulation_State (7), or null for a message that goes to the agents.
@@ -38192,6 +38192,18 @@ export async function createSynMessages(source) {
                 quit: () => set(type),
             };
         },
+    };
+}
+
+/**
+ * A chrono_ros handler. `description` is JSON: { kind, rate, topic, frame, ... } (see wasm/ros_handlers.rs).
+ * `advance({ time, dt, ... }, payload)` returns { publications: [{ topic, type, reliable, latched, depth, bytes }], ... }.
+ * Publish each one with node.publish(topic, type, { reliable, latched, depth }, bytes).
+ */
+// `[json length u32][json][payload]` in INPUT, then run().
+// core::CdrWriter: write fields [[type, value]] (bool, u8, i8, u16, i16, u32, i32, u64, i64,
+// f32, f64, string, bytes and blob as hexadecimal, align) to a CDR stream. Returns
+// { bytesWritten, bytes } with the stream in hexadecimal; 64-bit integers may be decimal
 // strings. encapsulation (true) writes the 4-byte header. At most 65536 fields.
 export async function rosCdrWrite(source, fields, { encapsulation = true } = {}) {
     check(Array.isArray(fields));
@@ -41413,42 +41425,6 @@ export async function tessellateStep(source, text, index, { deflection = 0.05, r
     return surfaceData(geometryResult(wasm, wasm.tessellate_step(index, deflection, relative, angular)));
 }
 
-const admmPolicies = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"];
-
-function isArchiveRecord(value) {
-    return Object.prototype.toString.call(value) === "[object Object]";
-}
-
-const distanceModes = ["rod", "max", "min"];
-const distanceId = id => Number.isInteger(id) && id > 0 && id <= 0x7fffffff;
-const distanceText = text => typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text);
-
-function distanceArchive(wasm, size) {
-    check(size === 17);
-    const v = Array.from(geometryResult(wasm, size));
-    return {
-        objectId: v[0] || null, bodyIds: v.slice(1, 3), name: matrixText(wasm, v[16]), tag: v[3], time: v[4],
-        disabled: !!v[5], valid: !!v[6], broken: !!v[7], local: [v.slice(8, 11), v.slice(11, 14)],
-        length: v[14], mode: distanceModes[v[15]],
-    };
-}
-
-// Standalone by-value or shared ChLinkDistance with two external ChBody IDs.
-export async function readDistanceArchive(source, text) {
-    check(distanceText(text));
-    const wasm = await geometryInput(source, text);
-    return distanceArchive(wasm, wasm.distance_archive_read());
-}
-
-// ChLinkDistance(): the record of a rod that is not initialized. Give it two body ids and a length to write it.
-export async function blankDistanceArchive(source) {
-    const wasm = await instantiate(source);
-    return distanceArchive(wasm, wasm.distance_archive_blank());
-}
-
-export async function writeDistanceArchive(source, archive) {
-    check(isArchiveRecord(archive));
-    const { objectId, bodyIds, name, tag, time, disabled, valid, broken, local, length, mode, ...extra } = archive;
 function stepSettings(settings) {
     check(settings !== null && typeof settings === "object");
     const { deflection = 0.05, relative = false, angular = 0.5 } = settings;
@@ -41561,6 +41537,42 @@ export async function createProfileBody(source, { compiledQuirks = false } = {})
     };
 }
 
+const admmPolicies = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"];
+
+function isArchiveRecord(value) {
+    return Object.prototype.toString.call(value) === "[object Object]";
+}
+
+const distanceModes = ["rod", "max", "min"];
+const distanceId = id => Number.isInteger(id) && id > 0 && id <= 0x7fffffff;
+const distanceText = text => typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text);
+
+function distanceArchive(wasm, size) {
+    check(size === 17);
+    const v = Array.from(geometryResult(wasm, size));
+    return {
+        objectId: v[0] || null, bodyIds: v.slice(1, 3), name: matrixText(wasm, v[16]), tag: v[3], time: v[4],
+        disabled: !!v[5], valid: !!v[6], broken: !!v[7], local: [v.slice(8, 11), v.slice(11, 14)],
+        length: v[14], mode: distanceModes[v[15]],
+    };
+}
+
+// Standalone by-value or shared ChLinkDistance with two external ChBody IDs.
+export async function readDistanceArchive(source, text) {
+    check(distanceText(text));
+    const wasm = await geometryInput(source, text);
+    return distanceArchive(wasm, wasm.distance_archive_read());
+}
+
+// ChLinkDistance(): the record of a rod that is not initialized. Give it two body ids and a length to write it.
+export async function blankDistanceArchive(source) {
+    const wasm = await instantiate(source);
+    return distanceArchive(wasm, wasm.distance_archive_blank());
+}
+
+export async function writeDistanceArchive(source, archive) {
+    check(isArchiveRecord(archive));
+    const { objectId, bodyIds, name, tag, time, disabled, valid, broken, local, length, mode, ...extra } = archive;
     check(!Object.keys(extra).length && (objectId === null || distanceId(objectId))
         && bodyIds?.length === 2 && distanceId(bodyIds[0]) && distanceId(bodyIds[1])
         && distanceText(name) && local?.length === 2 && distanceModes.includes(mode)
