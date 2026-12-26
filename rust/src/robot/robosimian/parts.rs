@@ -19,7 +19,7 @@ use crate::{
     joints::{Joint as SystemJoint, Solver},
     math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
-    physics::{Body, HertzMaterial, Hit, Material, Smc, System},
+    physics::{Body, HertzMaterial, Hit, Material, MeshContactMode, Smc, System},
     robot::{
         actuation::Phase,
         contact::{self, ContactPair},
@@ -341,14 +341,12 @@ impl Role {
 #[derive(Clone, Debug)]
 pub(super) struct Shapes {
     // Detects the contacts and never steps. Its non-smooth mode reads the envelopes,
-    // which are zero under smooth contacts but for the held cylinders.
+    // which are zero under smooth contacts.
     system: System,
     // The robot has smooth contacts.
     smooth: bool,
     owners: Vec<(usize, Frame)>,
     sled: Option<SledHull>,
-    // Shape index and contact points of each cylinder whose points are held.
-    wheels: Vec<(usize, ContactManifold)>,
 }
 
 // Shape index, hull and contact points with the floor of the sled.
@@ -378,7 +376,6 @@ impl Shapes {
             system: System::new(Vec3::ZERO),
             owners: Vec::new(),
             sled: None,
-            wheels: Vec::new(),
             smooth: false,
         }
     }
@@ -400,11 +397,13 @@ impl Shapes {
             shape.orientation = pose.rotation;
             shape.collide = owner.collide;
         }
-        let found = self.system.contacts().ok()?;
+        let found = match self.system.smc() {
+            Some(_) => self.system.advance_contacts().ok()?,
+            None => self.system.contacts().ok()?,
+        };
         let sled = self.sled.as_ref().map(|s| s.index);
         let mut hits = Vec::new();
         let mut deepest: Option<Hit> = None;
-        let mut lines: Vec<Option<Hit>> = vec![None; self.wheels.len()];
         for hit in found {
             // Bullet gives unit vectors in single precision.
             let mut hit = *hit;
@@ -413,13 +412,6 @@ impl Shapes {
                 // The surface gives a contact for every triangle, the hull one point per pass.
                 if deepest.is_none_or(|d| hit.contact.depth < d.contact.depth) {
                     deepest = Some(hit);
-                }
-                continue;
-            }
-            let of = |(index, _): &(usize, ContactManifold)| *index == hit.a || *index == hit.b;
-            if let Some(wheel) = self.wheels.iter().position(of) {
-                if lines[wheel].is_none_or(|d: Hit| hit.contact.depth < d.contact.depth) {
-                    lines[wheel] = Some(hit);
                 }
                 continue;
             }
@@ -441,30 +433,19 @@ impl Shapes {
                 self.smooth,
             )?);
         }
-        for ((index, manifold), deepest) in self.wheels.iter_mut().zip(lines) {
-            let (system, owners) = (&self.system, &self.owners);
-            let held = held_contacts(*index, manifold, deepest, system, owners, self.smooth)?;
-            hits.extend(held);
-        }
         Some(hits)
     }
 
-    // Holds the contact points of the cylinders of `part` from pass to pass.
-    pub(super) fn hold_contacts(&mut self, part: usize) {
-        let owned = |(index, &(owner, _))| (owner == part).then_some(index);
-        let indices: Vec<_> = self.owners.iter().enumerate().filter_map(owned).collect();
-        for index in indices {
-            if let Some(shape) = self.system.body_mut(index) {
-                // Bullet holds points across a gap up to the breaking threshold.
-                shape.collision_envelope = BREAKING * SMOOTH_MARGIN;
-            }
-            self.wheels.push((index, ContactManifold::default()));
-        }
+    // Takes the contacts of the cylinders from the narrow phase of Bullet, whose
+    // manifolds hold their points from pass to pass.
+    pub(super) fn hold_contacts(&mut self) -> bool {
+        self.system.mesh_contact_mode = MeshContactMode::Scalar;
+        self.system.set_smc(Some(Smc::default()))
     }
 }
 
-// The up to four points that `cbtPersistentManifold` holds of a hull or a cylinder
-// that finds its deepest point in each pass.
+// The up to four points that `cbtPersistentManifold` holds of a hull that
+// finds its deepest point in each pass.
 fn held_contacts(
     shape: usize,
     manifold: &mut ContactManifold,

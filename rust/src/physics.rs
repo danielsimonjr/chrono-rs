@@ -2309,7 +2309,14 @@ impl System {
         ))
     }
 
-    fn refresh_contacts(&mut self, capture: bool) -> Result<(), Error> {
+    /// As [Self::contacts], and keep the contact points and the broadphase for the next pass, as `ChSystem::ComputeCollisions` does.
+    pub(crate) fn advance_contacts(&mut self) -> Result<&[Hit], Error> {
+        self.child_pairs = self.refresh_contacts(false)?;
+        self.sweep.commit_order();
+        Ok(&self.hits)
+    }
+
+    fn refresh_contacts(&mut self, capture: bool) -> Result<contact::ChildPairs, Error> {
         self.sweep.callbacks = capture.then(Vec::new);
         for body in &self.bodies {
             body.validate()?;
@@ -2326,8 +2333,7 @@ impl System {
                 dispatch,
                 &self.child_pairs,
             )
-        })?;
-        Ok(())
+        })
     }
 
     /// Configure future coupled BB solves without changing the active solver.

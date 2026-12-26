@@ -63,13 +63,18 @@ impl Bounds {
     }
 }
 
-// Both Bullet constructors install the default margin, adjust it
-// to the smallest dimension, then accept Chrono's full margin.
-// Preserve each subtraction and restoration in scalar precision.
+// Both Bullet constructors install the default margin, reduce it to a tenth
+// of the smallest dimension when that is less, then accept Chrono's full
+// margin. Preserve each subtraction and restoration in scalar precision.
+// Chrono adds the envelope in double precision (ChCollisionModelBullet.cpp:138).
 fn primitive_core(half: Vec3, envelope: f32, margin: f32) -> V {
-    let outer = [half.x, half.y, half.z].map(|x| x as f32 + envelope);
+    let outer = [half.x, half.y, half.z].map(|x| (x + f64::from(envelope)) as f32);
     let safe = 0.1 * outer.into_iter().fold(f32::INFINITY, f32::min);
-    let [x, y, z] = outer.map(|s| s - 0.04 + 0.04 - safe + safe - margin);
+    let [x, y, z] = outer.map(|s| {
+        let s = s - 0.04 + 0.04;
+        let s = if safe < 0.04 { s - safe + safe } else { s };
+        s - margin
+    });
     V(x, y, z)
 }
 

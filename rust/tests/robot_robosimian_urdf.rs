@@ -268,7 +268,7 @@ fn steps_after_the_checkpoint_match_the_compiled_robot() {
     assert!(robot.add_floor(rows(5.)[0][4] + 1e-4, ground()));
     let expected = rows(7.);
     assert_eq!(expected.len(), 30);
-    let (mut worst, mut late) = ([0.; 3], [0.; 3]);
+    let mut worst = [0.; 3];
     for v in &expected {
         robot.update_actuation(robot.robot().time()).unwrap();
         robot.step(STEP).unwrap();
@@ -287,23 +287,11 @@ fn steps_after_the_checkpoint_match_the_compiled_robot() {
             places.extend(&v[15 + 6 * i..18 + 6 * i]);
             forces.extend(&v[18 + 6 * i..21 + 6 * i]);
         }
-        if v[1] < 18. {
-            compare("pose", &pose, &places, 1e-8, &mut worst[0]);
-            compare("rate", &rate, &v[9..15], 1e-6, &mut worst[1]);
-            compare("force", &force, &forces, 0.01, &mut worst[2]);
-        } else {
-            // The contact line of a wheel is 1.4e-6 m to 4e-6 m out of level, a few units of the
-            // single-precision coordinates of Bullet. The step in which a wheel takes one more contact
-            // point is then not the same: wheel 1 takes it in step 18, in C++ in step 21. Until then the
-            // force of that wheel differs by the share of one point, at most half of it.
-            // The C++ itself moves by more than these bounds when its floor slides sideways, which changes the
-            // rounding only: 2.4e-4 m, 2.8e-2 m/s and 112 N in these steps (SHIFT of robot-robosimian-urdf.sh).
-            compare("late pose", &pose, &places, 1e-4, &mut late[0]);
-            compare("late rate", &rate, &v[9..15], 1e-2, &mut late[1]);
-            compare("late force", &force, &forces, 100., &mut late[2]);
-        }
+        compare("pose", &pose, &places, 5e-13, &mut worst[0]);
+        compare("rate", &rate, &v[9..15], 1e-10, &mut worst[1]);
+        compare("force", &force, &forces, 1e-8, &mut worst[2]);
     }
-    println!("robot-robosimian-urdf floor: 18 samples, largest errors {worst:?}, 12 late samples {late:?}");
+    println!("robot-robosimian-urdf floor: 30 samples, largest errors {worst:?}");
 }
 
 #[test]

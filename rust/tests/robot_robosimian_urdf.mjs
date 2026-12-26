@@ -90,7 +90,7 @@ const compiled = `SYSTEM\n${head[1]}\n${head[2]} ${head[3]}\n${rows(6).map(v => 
 }
 
 {
-    const robot = await create(), worst = [0, 0, 0], late = [0, 0, 0];
+    const robot = await create(), worst = [0, 0, 0];
     robot.loadCheckpoint(compiled);
     robot.fixTorso(false);
     robot.addFloor({ height: head[4] + 1e-4 });
@@ -98,17 +98,15 @@ const compiled = `SYSTEM\n${head[1]}\n${head[2]} ${head[3]}\n${rows(6).map(v => 
         robot.updateActuation(robot.state().time);
         robot.step(STEP);
         const torso = robot.state().bodies[1], wheels = robot.wheels(), at = i => v.slice(15 + 6 * i, 18 + 6 * i);
-        const early = v[1] < 18, [out, bounds] = early ? [worst, [1e-8, 1e-6]] : [late, [1e-4, 1e-2]];
         near("pose", [...torso.com, ...sign(torso.rotation, v.slice(5, 9)), ...wheels.flatMap(w => w.position)],
-            [...v.slice(2, 9), ...[0, 1, 2, 3].flatMap(at)], bounds[0], out, 0);
-        near("rate", [...torso.velocity, ...torso.angularVelocity], v.slice(9, 15), bounds[1], out, 1);
-        // Later a wheel takes one more contact point in another step, see the Rust test.
+            [...v.slice(2, 9), ...[0, 1, 2, 3].flatMap(at)], 5e-13, worst, 0);
+        near("rate", [...torso.velocity, ...torso.angularVelocity], v.slice(9, 15), 1e-10, worst, 1);
         wheels.forEach((w, i) => {
-            near("force", w.contactForce, v.slice(18 + 6 * i, 21 + 6 * i), early ? 0.01 : 100, out, 2);
+            near("force", w.contactForce, v.slice(18 + 6 * i, 21 + 6 * i), 1e-8, worst, 2);
         });
     }
     assert.equal(rows(7).length, 30);
-    console.log(`robot-robosimian-urdf floor: 18 samples, largest errors ${worst}, 12 late samples ${late}`);
+    console.log(`robot-robosimian-urdf floor: 30 samples, largest errors ${worst}`);
 }
 
 {
