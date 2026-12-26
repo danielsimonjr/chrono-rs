@@ -104,9 +104,13 @@ impl<'a> Parser<'a> {
         }
         let (comment, tail) = self
             .rest
-            .split_once("--")
+            .split_once("-->")
             .ok_or("unterminated XML comment")?;
-        self.rest = tail.strip_prefix('>').ok_or("invalid XML comment")?;
+        // XML forbids two hyphens inside; tinyxml2 reads them, and hand-written data files have them.
+        if !self.allow_text && (comment.contains("--") || comment.ends_with('-')) {
+            return Err("invalid XML comment".into());
+        }
+        self.rest = tail;
         self.record(|| Event::Comment(comment.to_owned()))?;
         Ok(true)
     }

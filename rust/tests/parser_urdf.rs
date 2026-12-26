@@ -282,6 +282,18 @@ fn materials_without_a_name_belong_to_their_visuals() {
 }
 
 #[test]
+fn comments_end_as_in_tinyxml2() {
+    let text =
+        "<robot name='r'><!-- ---- arm ---- --><link name='a'/><!--b---></robot><!-- a -- b -->";
+    assert_eq!(Parser::new("", text).unwrap().model().links.len(), 1);
+    assert!(Parser::new(
+        "",
+        "<robot name='r'><link name='a'/><!-- a --></robot><!-- b --"
+    )
+    .is_err());
+}
+
+#[test]
 fn malformed_text_is_refused() {
     let robot = |body: &str| Parser::new("", &format!("<robot name='r'>{body}</robot>"));
     let pair = |joint: &str| {

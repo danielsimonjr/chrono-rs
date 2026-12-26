@@ -240,7 +240,7 @@ impl XmlElement {
         for item in &self.content {
             match item {
                 XmlContent::Text(t) => text(t)?,
-                XmlContent::Comment(t) if t.contains("--") || t.ends_with('-') => return None,
+                XmlContent::Comment(t) if t.contains("-->") => return None,
                 XmlContent::Comment(t) => text(t)?,
                 XmlContent::Element(_) => {}
             }
@@ -429,6 +429,10 @@ mod tests {
             ),
             ("<a><b/>text</a>", "<a>\n    <b/>text</a>\n"),
             (
+                "<!-- -- --><a><!--k---><!-->--></a>",
+                "<!-- -- -->\n<a>\n    <!--k--->\n    <!-->-->\n</a>\n",
+            ),
+            (
                 "<a><b/>text<c><d/></c><e><f/>z</e></a>",
                 "<a>\n    <b/>text<c><d/></c><e><f/>z</e>\n</a>\n",
             ),
@@ -531,7 +535,7 @@ mod tests {
             |e| e.attributes.push(("k".into(), String::new())),
             |e| e.attributes.push(("a b".into(), String::new())),
             |e| e.content.push(XmlContent::Text("\0".into())),
-            |e| e.content.push(XmlContent::Comment("a--b".into())),
+            |e| e.content.push(XmlContent::Comment("a-->b".into())),
             |e| e.content.push(XmlContent::Text("x".repeat(MAX_BYTES))),
         ];
         for change in changes {
