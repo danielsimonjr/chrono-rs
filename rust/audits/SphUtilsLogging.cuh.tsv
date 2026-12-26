@@ -1,18 +1,31 @@
 name	line	rust	js	evidence
+FSI_COUNT_LOGGING_ENABLED	34	rust/src/sph/logging.rs CountLogger::set_enabled	createSphLogger().counts.enable	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — the C++ always defines the macro; a disabled logger records nothing
 CountLogger	38	rust/src/sph/logging.rs CountLogger	createSphLogger().counts	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — 224 rows of the unchanged header
 SizeStats	40	rust/src/sph/logging.rs SizeStats	createSphLogger().counts.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — least, largest, mean, total and number of calls
+min	41	rust/src/sph/logging.rs SizeStats	createSphLogger().counts.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — min, zero for a name without values
+max	42	rust/src/sph/logging.rs SizeStats	createSphLogger().counts.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — max, zero for a name without values
+avg	43	rust/src/sph/logging.rs SizeStats	createSphLogger().counts.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — avg, zero for a name without values
+total	44	rust/src/sph/logging.rs SizeStats	createSphLogger().counts.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — total, zero for a name without values
+call_count	45	rust/src/sph/logging.rs SizeStats	createSphLogger().counts.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — call_count, zero for a name without values
 GetInstance()	48	rust/src/sph/logging.rs CountLogger	createSphLogger	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — one logger in each instance; natively the owner holds it
 AddCount(const std::string& name, int64_t count)	54	rust/src/sph/logging.rs CountLogger::add_count	createSphLogger().counts.add	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — negative counts too; a disabled logger takes nothing
 Increment(const std::string& name, int64_t delta = 1)	62	rust/src/sph/logging.rs CountLogger::increment	createSphLogger().counts.increment	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — a new name starts at the increment
-SetValue(const std::string& name, int64_t value)	74	rust/src/sph/logging.rs CountLogger::set_value	createSphLogger().counts.set	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — overwrites the last count
+SetValue(const std::string& name, int64_t value)	74	rust/src/sph/logging.rs CountLogger::set_value	createSphLogger().counts.set	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — appends the count, as compiled
 GetStats(const std::string& name) const	81	rust/src/sph/logging.rs CountLogger::stats	createSphLogger().counts.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — zeros for an unknown name
 PrintStats() const	104	rust/src/sph/logging.rs CountLogger::stats_text	createSphLogger().counts.statsText	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — byte for byte
 PrintStatsJson(const std::string& path = "") const	120	rust/src/sph/logging.rs CountLogger::stats_json	createSphLogger().counts.statsJson	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — the text of the file; a name is escaped, the compiled quirks keep it
 PrintStatsJson(const std::string& path, const std::string& extra_json) const	124	rust/src/sph/logging.rs CountLogger::stats_json	createSphLogger().counts.statsJson(extra)	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — with extra members
 Clear()	163	rust/src/sph/logging.rs CountLogger::clear	createSphLogger().counts.clear	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — empty statistics after it
 SetEnabled(bool enabled)	168	rust/src/sph/logging.rs CountLogger::set_enabled	createSphLogger().counts.enable	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — is_enabled and enabled read it
+IsEnabled() const	169	rust/src/sph/logging.rs CountLogger::is_enabled	createSphLogger().enabled	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — after each SetEnabled
 QuantityLogger	179	rust/src/sph/logging.rs QuantityLogger	createSphLogger().quantities	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — 224 rows of the unchanged header
 QuantityStats	181	rust/src/sph/logging.rs QuantityStats	createSphLogger().quantities.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — with the last value
+min	182	rust/src/sph/logging.rs QuantityStats	createSphLogger().quantities.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — min, zero for a name without values
+max	183	rust/src/sph/logging.rs QuantityStats	createSphLogger().quantities.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — max, zero for a name without values
+avg	184	rust/src/sph/logging.rs QuantityStats	createSphLogger().quantities.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — avg, zero for a name without values
+total	185	rust/src/sph/logging.rs QuantityStats	createSphLogger().quantities.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — total, zero for a name without values
+call_count	186	rust/src/sph/logging.rs QuantityStats	createSphLogger().quantities.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — call_count, zero for a name without values
+last_value	187	rust/src/sph/logging.rs QuantityStats	createSphLogger().quantities.stats	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — last_value, zero for a name without values
 GetInstance()	190	rust/src/sph/logging.rs QuantityLogger	createSphLogger	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — one logger in each instance; natively the owner holds it
 AddValue(const std::string& name, double value)	196	rust/src/sph/logging.rs QuantityLogger::add_value	createSphLogger().quantities.add	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — the numbers bit for bit
 Increment(const std::string& name, double delta = 1.0)	204	rust/src/sph/logging.rs QuantityLogger::increment	createSphLogger().quantities.increment	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — by 1 without a number
@@ -23,5 +36,8 @@ PrintStatsJson(const std::string& path = "") const	258	rust/src/sph/logging.rs Q
 PrintStatsJson(const std::string& path, const std::string& extra_json) const	261	rust/src/sph/logging.rs QuantityLogger::stats_json	createSphLogger().quantities.statsJson(extra)	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — with extra members
 Clear()	301	rust/src/sph/logging.rs QuantityLogger::clear	createSphLogger().quantities.clear	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — empty statistics after it
 SetEnabled(bool enabled)	306	rust/src/sph/logging.rs QuantityLogger::set_enabled	createSphLogger().quantities.enable	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — is_enabled and enabled read it
+IsEnabled() const	307	rust/src/sph/logging.rs QuantityLogger::is_enabled	createSphLogger().enabled	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — after each SetEnabled
 WriteQuantityValuesToFile(const std::string& file_path, const std::vector<std::string>& quantity_names) const	310	rust/src/sph/logging.rs QuantityLogger::values_text	createSphLogger().quantities.valuesText	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — the file, and the message without values or with columns of other lengths
 PrintAllStats()	372	rust/src/sph/logging.rs all_stats_text	createSphLogger().allStatsText	rust/tests/sph_logging.rs + rust/tests/sph_logging.mjs — both loggers byte for byte
+PrintAllStatsJson()	428	missing — n/a: an empty function of the branch that the C++ never compiles, since line 34 defines the macro; no source calls it	missing — n/a: an empty function of the branch that the C++ never compiles, since line 34 defines the macro; no source calls it	missing — n/a: an empty function of the branch that the C++ never compiles, since line 34 defines the macro; no source calls it
+PrintTimeStepStats()	429	missing — n/a: an empty function of the branch that the C++ never compiles, since line 34 defines the macro; no source calls it	missing — n/a: an empty function of the branch that the C++ never compiles, since line 34 defines the macro; no source calls it	missing — n/a: an empty function of the branch that the C++ never compiles, since line 34 defines the macro; no source calls it

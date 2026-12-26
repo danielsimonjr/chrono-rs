@@ -151,9 +151,21 @@ impl ScalarColor {
         (!bimodal || range[0] < 0. && range[1] > 0.).then_some(Self { bimodal, ..color })
     }
 
+    /// `ParticleHeightColorCallback::GetUpVector`: the direction of the
+    /// height, +Z unless [ScalarColor::height] sets it.
+    pub fn up_vector(&self) -> Vec3f {
+        self.up
+    }
+
+    /// `ParticleVelocityColorCallback::GetComponent`, None for a quantity
+    /// other than the velocity.
+    pub fn component(&self) -> Option<Component> {
+        self.mode.component()
+    }
+
     /// The quantity of particle `n`, computed in f32.
     pub fn value(&self, n: usize, m: &Markers) -> f64 {
-        if let Some(component) = self.mode.component() {
+        if let Some(component) = self.component() {
             let range = self.range;
             return VelocityColor { range, component }.value(m.velocities[n]);
         }

@@ -2,6 +2,7 @@
 //! (src/tests/rust/sph-view.sh).
 use chrono_rs::{
     color::{Color, Colormap},
+    dem::view::Component,
     geometry::Aabb,
     math::{Frame, Quat, Vec3, Vec3f},
     mbs_yaml::sph::{ReadOptions, SphDescription, SphVisual},
@@ -397,6 +398,19 @@ fn defaults_are_the_documented_ones_and_bad_input_is_rejected() {
     assert!(view.color_bar().is_none());
 
     let nan = f64::NAN;
+    let height = ScalarColor::height([0., 1.], Vec3::new(1., 2., 0.5)).unwrap();
+    assert_eq!(height.up_vector(), Vec3f([1., 2., 0.5]));
+    assert_eq!(height.component(), None);
+    for (mode, component) in [
+        (ColorMode::VelocityMag, Component::Norm),
+        (ColorMode::VelocityX, Component::X),
+        (ColorMode::VelocityY, Component::Y),
+        (ColorMode::VelocityZ, Component::Z),
+    ] {
+        let color = ScalarColor::new(mode, [0., 1.]).unwrap();
+        assert_eq!(color.component(), Some(component));
+        assert_eq!(color.up_vector(), Vec3f([0., 0., 1.]));
+    }
     assert!(ScalarColor::new(ColorMode::None, [0., 1.]).is_none());
     assert!(ScalarColor::new(ColorMode::Density, [0., nan]).is_none());
     assert!(ScalarColor::height([0., 1.], Vec3::new(1e300, 0., 0.)).is_none());
@@ -470,20 +484,6 @@ fn defaults_are_the_documented_ones_and_bad_input_is_rejected() {
     );
     let fewer = broken(&|s| s.bodies.truncate(1));
     assert!(!view.render(&mut scene, &fewer));
-}
-
-#[test]
-fn the_state_of_a_system_feeds_the_view() {
-    use chrono_rs::sph::{
-        problem::Problem,
-        run::{BodyState, Config, System},
-    };
-    let d = description("");
-    let (mut problem, props) = Problem::from_description(&d).unwrap();
-    let config = Config::from_description(&d, &props).unwrap();
-    let (mut system, _) = System::from_problem(&mut problem, config, &props, &[]).unwrap();
-    let id = system
-        .add_body(
 
     // A scene with room for a part of the view stays as it is.
     let mut full = Scene::default();
@@ -513,6 +513,20 @@ fn the_state_of_a_system_feeds_the_view() {
     let before = shown(&view);
     view.set_active_box_visibility(true, -1);
     assert_ne!(before, shown(&view));
+}
+
+#[test]
+fn the_state_of_a_system_feeds_the_view() {
+    use chrono_rs::sph::{
+        problem::Problem,
+        run::{BodyState, Config, System},
+    };
+    let d = description("");
+    let (mut problem, props) = Problem::from_description(&d).unwrap();
+    let config = Config::from_description(&d, &props).unwrap();
+    let (mut system, _) = System::from_problem(&mut problem, config, &props, &[]).unwrap();
+    let id = system
+        .add_body(
             &[Vec3::ZERO, Vec3::new(0.01, 0., 0.)],
             BodyState {
                 position: Vec3::new(0.05, 0.05, 0.3),
