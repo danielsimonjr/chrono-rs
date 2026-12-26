@@ -366,7 +366,8 @@ fn soil_parameters_reach_the_terrain() {
     };
     let base = force(&|_| {});
     println!("{base:?}");
-    let edits: [(&str, fn(&mut ScmTerrain)); 6] = [
+    type Edit = fn(&mut ScmTerrain);
+    let edits: [(&str, Edit); 6] = [
         ("Bekker_Kphi", |s| s.bekker_kphi *= 1.2),
         ("Bekker_Kc", |s| s.bekker_kc += 1e5),
         ("Bekker_n", |s| s.bekker_n *= 1.1),
