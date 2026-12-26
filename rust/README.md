@@ -589,7 +589,7 @@ singular. A solve after a failed set-up is refused; C++ writes its undefined
 result into the system. In Wasm the host clock drives the timers.
 
 `solver::ComplexDirectLs` (`createComplexDirectSolver`) is the complex LU or
-QR of ChDirectSolverLScomplex. `solver::SolverType` (`solverTypes`) answers
+QR of ChDirectSolverLScomplex, and takes the place of ChSolverComplexPardisoMKL. `solver::SolverType` (`solverTypes`) answers
 IsIterative, IsDirect and SolveRequiresMatrix for each ChSolver type.
 `solver::check_solution` and `write_matrices` (`checkSolution`,
 `writeMatrices`) are the debugging checks of ChIterativeSolver.
