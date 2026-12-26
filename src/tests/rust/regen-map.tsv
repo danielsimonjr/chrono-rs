@@ -73,6 +73,7 @@ blender-scene.csv	blender-scene		blender-scene.csv
 blender-names.csv	blender-names		blender-names.csv
 body-applied.csv	body-applied		cpp.csv
 body-easy-archive.csv	body-easy-archive		body-easy-archive.csv
+body-easy-cylinder.csv	body-easy-cylinder		body-easy-cylinder.csv
 body-easy-mesh.csv	body-easy-mesh		body-easy-mesh.csv
 body-mesh-load.csv	body-mesh-load		cpp.csv
 bullet-compound.csv	bullet-compound		bullet-compound.csv

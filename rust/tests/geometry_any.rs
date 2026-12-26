@@ -91,7 +91,7 @@ fn geometry_calls_match_cpp() {
         assert_eq!(g.class_name(), class);
         let kind = GeometryKind::ALL[r[3] as usize];
         assert_eq!((g.kind(), kind.code()), (kind, r[3] as u32), "{class}");
-        let g = match g {
+        let mut g = match g {
             // C++ had SetComplexity(45), which only a cam keeps.
             AnyGeometry::Cam(mut cam) => {
                 assert_eq!(cam.complexity(), 10);
@@ -100,6 +100,9 @@ fn geometry_calls_match_cpp() {
             }
             g => g,
         };
+        let archive = g.to_archive();
+        g.update();
+        assert_eq!(g.to_archive(), archive, "{class}");
         let flag = |b: Option<bool>| b.map_or(-1., |b| f64::from(u8::from(b)));
         let b = g.bounding_box();
         let mut got = vec![f64::from(g.manifold_dimension()), flag(g.is_closed())];

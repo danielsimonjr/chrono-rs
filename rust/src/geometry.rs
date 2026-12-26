@@ -1,7 +1,7 @@
 //! Geometry from `src/chrono/geometry/Ch{AABB,Sphere,Box,Capsule,Cylinder}.cpp` and contact
 //! queries from `src/chrono/collision/multicore/ChNarrowphasePRIMS.cpp`.
 
-use crate::math::{Frame, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use std::f64::consts::PI;
 
 mod any;
@@ -33,6 +33,35 @@ pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
     let u = (d11 * d20 - d01 * d21) / denom;
     let v = (d00 * d21 - d01 * d20) / denom;
     [u, v]
+}
+
+/// `ChAxis` (ChGeometry.h): the body axis along which a shape with an axis of its own, its local Z, points.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShapeAxis {
+    X,
+    Y,
+    #[default]
+    Z,
+}
+
+impl ShapeAxis {
+    /// The frame rotation of the shape in the body, as `ChBodyEasyCylinder::SetupBody` chooses it: a quarter turn about Y
+    /// for X, about X for Y (which points the shape along -Y) and none for Z.
+    pub fn rotation(self) -> Quat {
+        let half = std::f64::consts::FRAC_PI_4;
+        let (s, c) = half.sin_cos();
+        match self {
+            Self::X => Quat::from_scalar_vector(c, Vec3::Y * s),
+            Self::Y => Quat::from_scalar_vector(c, Vec3::X * s),
+            Self::Z => Quat::IDENTITY,
+        }
+    }
+
+    /// Principal moments about the body axes from the moment `axial` about this axis and `transverse` about the others.
+    pub fn moments(self, axial: f64, transverse: f64) -> Vec3 {
+        let at = |axis| if axis == self { axial } else { transverse };
+        Vec3::new(at(Self::X), at(Self::Y), at(Self::Z))
+    }
 }
 
 type CompoundSlots = Vec<((usize, usize), ContactManifold)>;

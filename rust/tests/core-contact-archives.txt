@@ -28,3 +28,7 @@ nodes	{ "value": {"_version_N6chrono14ChIndexedNodesE": 0,"_version_ChPhysicsIte
 nodes-reread	{ "value": {"_version_N6chrono14ChIndexedNodesE": 0,"_version_ChPhysicsItem": 0,"_version_N6chrono5ChObjE": 0,"m_name": "mesh","m_tag": 11,"ChTime": 0,"visual_model": { "_reference_ID": 0},"cameras": [ ]}}
 particles	{ "value": {"_version_N6chrono18ChIndexedParticlesE": 0,"_version_ChPhysicsItem": 0,"_version_N6chrono5ChObjE": 0,"m_name": "_obj_20","m_tag": -1,"ChTime": 0,"visual_model": { "_reference_ID": 0},"cameras": [ ]}}
 particles-reread	{ "value": {"_version_N6chrono18ChIndexedParticlesE": 0,"_version_ChPhysicsItem": 0,"_version_N6chrono5ChObjE": 0,"m_name": "_obj_20","m_tag": -1,"ChTime": 0,"visual_model": { "_reference_ID": 0},"cameras": [ ]}}
+item	{ "value": {"_version_ChPhysicsItem": 0,"_version_N6chrono5ChObjE": 0,"m_name": "_obj_22","m_tag": -1,"ChTime": 0,"visual_model": { "_reference_ID": 0},"cameras": [ ]}}
+item-reread	{ "value": {"_version_ChPhysicsItem": 0,"_version_N6chrono5ChObjE": 0,"m_name": "_obj_22","m_tag": -1,"ChTime": 0,"visual_model": { "_reference_ID": 0},"cameras": [ ]}}
+proximity	{ "value": {"_version": 1,"_version_ChPhysicsItem": 0,"_version_N6chrono5ChObjE": 0,"m_name": "near","m_tag": 5,"ChTime": 0,"visual_model": { "_reference_ID": 0},"cameras": [ ]}}
+proximity-reread	{ "value": {"_version": 1,"_version_ChPhysicsItem": 0,"_version_N6chrono5ChObjE": 0,"m_name": "near","m_tag": 5,"ChTime": 0,"visual_model": { "_reference_ID": 0},"cameras": [ ]}}

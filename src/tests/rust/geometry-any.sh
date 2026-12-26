@@ -10,7 +10,8 @@
 #     geometry-archive.txt, GetType, GetManifoldDimension, IsClosed,
 #     IsClosedU, IsClosedV, IsClosedW, GetComplexity (-1 without the call),
 #     GetBoundingBox min and max, GetBoundingSphereRadius (-1 if infinite),
-#     1 and Evaluate(0.2, 0.4, 0.9), or 0,0,0,0 where C++ cannot evaluate.
+#     1 and Evaluate(0.2, 0.4, 0.9), or 0,0,0,0 where C++ cannot evaluate. All
+#     after Update, which changes nothing.
 #     The lines had SetComplexity(45) and SetClosed(false) before, the Bezier
 #     line SetClosed(true).
 #   1 a cam: follower type, base radius, origin, phase, negative, internal,
@@ -74,6 +75,7 @@ template <class T> void save(std::ofstream& file, const std::string& name, T& it
 }
 void put(const ChVector3d& v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
 void geometry(int index, int variant, ChGeometry& g, bool evaluate) {
+    g.Update();
     std::cout << 0 << ',' << index << ',' << variant << ',' << int(g.GetType()) << ',' << g.GetManifoldDimension() << ',';
     int closed[4] = {-1, -1, -1, -1}, complexity = -1;
     ChVector3d p = VNULL;

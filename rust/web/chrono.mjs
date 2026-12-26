@@ -4023,6 +4023,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies++;
             return i;
         },
+        // ChBodyEasyCylinder: a solid cylinder along the body axis "x", "y" or "z" (ChAxis) with its center of mass at
+        // position (m) and rotation (WXYZ); radius and height in m, density in kg/m^3. With collide the cylinder is the
+        // collision shape, and referenceFrame() has its axes: state() gives the pose of the body.
+        addEasyCylinder({ axis = "z", radius, height, density = 1000, collide = false, position = [0, 0, 0],
+            rotation = [1, 0, 0, 0], fixed = false, ...unknown }) {
+            const direction = ["x", "y", "z"].indexOf(axis);
+            check(direction >= 0 && !Object.keys(unknown).length && typeof wasm.add_easy_cylinder_body === "function");
+            check([collide, fixed].every(flag => typeof flag === "boolean") && [radius, height, density].every(Number.isFinite));
+            const i = wasm.add_easy_cylinder_body(direction, radius, height, density, collide, fixed, ...vector(position),
+                ...vehicleRotation(rotation));
+            check(i >= 0);
+            counts.bodies++;
+            return i;
+        },
         state(i) {
             id(i);
             const read = (start, n = 3) => Array.from({ length: n }, (_, j) => wasm.state(i, start + j));
@@ -5129,13 +5143,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         feederFromArchive: (handle, text) => itemArchive.read(1, index(handle, 1024), text),
         feederSupportsCheckpoint: handle => itemArchive.supportsCheckpoint(1, index(handle, 1024)),
         // ArchiveOut and ArchiveIn of ChLoadContainer (an empty object; the loads of the world stay), and of the base classes
-        // ChIndexedNodes and ChIndexedParticles ({ name, tag, time }).
+        // ChIndexedNodes, ChIndexedParticles, ChPhysicsItem and ChProximityContainer ({ name, tag, time }; none is that of a
+        // new object, but C++ makes its name from an identifier).
         loadContainerArchive: () => itemArchive.write(2, 0),
         loadContainerFromArchive(text) { itemArchive.read(2, 0, text); },
         indexedNodesArchive: item => itemArchive.write(3, 0, item),
         indexedNodesFromArchive: text => itemArchive.read(3, 0, text),
         indexedParticlesArchive: item => itemArchive.write(4, 0, item),
         indexedParticlesFromArchive: text => itemArchive.read(4, 0, text),
+        physicsItemArchive: item => itemArchive.write(5, 0, item),
+        physicsItemFromArchive: text => itemArchive.read(5, 0, text),
+        proximityContainerArchive: item => itemArchive.write(6, 0, item),
+        proximityContainerFromArchive: text => itemArchive.read(6, 0, text),
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
         // analytic (Jacobian of the model, else finite differences). Returns the item index.
@@ -27551,6 +27570,13 @@ export async function compositeInertia(source, components) {
         axes: matrix(16), orientation: result.slice(25, 29), referenceInertia: matrix(29) };
 }
 
+// ChMassProperties(): no mass (kg), the center (m) at the origin and a zero inertia (kg m^2), which C++ leaves uninitialized.
+export async function defaultMassProperties(source) {
+    const wasm = await instantiate(source);
+    const out = geometryResult(wasm, wasm.mass_properties_default());
+    return { mass: out[0], center: Array.from(out.slice(1, 4)), inertia: tensorRows(out.slice(4)) };
+}
+
 // 3×3 arrays of rows for the ChInertiaUtils helpers.
 const tensorValues = m => {
     check(Array.isArray(m) && m.length === 3 && m.every(r => Array.isArray(r) && r.length === 3));
@@ -33008,6 +33034,8 @@ export async function createGeometry(source, options) {
             const n = wasm.any_geometry_evaluate(u, v, w);
             return n === 0 ? null : Array.from(geometryResult(wasm, n));
         },
+        // Update, which no C++ class overrides: the geometry keeps no cached state.
+        update() { check(wasm.any_geometry_update()); },
         archive: () => readText(wasm, wasm.any_geometry_archive()),
         // Clone: an independent copy, for classes with an archive here or their default constructor.
         clone: () => createGeometry(source, className !== undefined ? {className, compiledQuirks}

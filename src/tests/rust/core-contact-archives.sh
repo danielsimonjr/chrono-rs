@@ -15,6 +15,7 @@
 #   feeder           name "shaker", tag -3, vibration frame at (0.5, -0.25, 0.125) m turned 0.3 rad about Z,
 #                    v (1, 2, 3) m/s, w (-4, 5, -6) rad/s.
 #   nodes, particles ChIndexedNodes::ArchiveOut and ChIndexedParticles::ArchiveOut of items without own data.
+#   item, proximity  ChPhysicsItem() as constructed, and ChProximityContainer::ArchiveOut with name "near" and tag 5.
 # SI units. ChTime is 0.125 s where a step ran.
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
@@ -41,6 +42,7 @@ cat > "$tmp/archives.cpp" <<'CPP'
 #include "chrono/physics/ChIndexedParticles.h"
 #include "chrono/physics/ChLoadContainer.h"
 #include "chrono/physics/ChLoadsBody.h"
+#include "chrono/physics/ChProximityContainer.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/serialization/ChArchiveJSON.h"
@@ -89,6 +91,15 @@ struct Particles : ChIndexedParticles {
     const ChParticleBase& Particle(unsigned int) const override { throw 0; }
     void ResizeNparticles(int) override {}
     void AddParticle(ChCoordsys<double>) override {}
+};
+
+struct Proximities : ChProximityContainer {
+    int GetNproximities() const override { return 0; }
+    void RemoveAllProximities() override {}
+    void BeginAddProximities() override {}
+    void AddProximity(ChCollisionModel*, ChCollisionModel*) override {}
+    void EndAddProximities() override {}
+    void ReportAllProximities(ReportProximityCallback*) override {}
 };
 
 int main() {
@@ -194,6 +205,12 @@ int main() {
     row("nodes", nodes, nodes_in);
     Particles particles, particles_in;
     row("particles", particles, particles_in);
+    ChPhysicsItem item, item_in;
+    row("item", item, item_in);
+    Proximities proximities, proximities_in;
+    proximities.SetName("near");
+    proximities.SetTag(5);
+    row("proximity", proximities, proximities_in);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" \

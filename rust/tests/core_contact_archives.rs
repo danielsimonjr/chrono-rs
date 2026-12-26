@@ -63,7 +63,7 @@ fn edit(name: &str, from: &str, to: &str) -> String {
 fn cpp_reads_back_what_it_wrote() {
     let rows = include_str!("core-contact-archives.txt").lines();
     let names: Vec<_> = rows.map(|l| l.split_once('\t').unwrap().0).collect();
-    assert_eq!(names.len(), 30);
+    assert_eq!(names.len(), 34);
     for name in names.iter().filter(|n| !n.ends_with("-reread")) {
         assert_eq!(archive(name), archive(&format!("{name}-reread")), "{name}");
     }
@@ -275,6 +275,24 @@ fn item_archives_match_cpp() {
         ItemRecord::from_indexed_particles_archive(archive("nodes")),
         None
     );
+
+    // ChPhysicsItem(): tag -1 and time 0; C++ names an object by its identifier.
+    let item = ItemRecord::from_item_archive(archive("item")).unwrap();
+    assert!(item.name.starts_with("_obj_"));
+    let new = ItemRecord {
+        name: item.name.clone(),
+        ..ItemRecord::default()
+    };
+    assert_eq!(item, new);
+    same("item", item.to_item_archive());
+    assert_eq!(ItemRecord::from_item_archive(archive("nodes")), None);
+    let near = ItemRecord::from_proximity_container_archive(archive("proximity")).unwrap();
+    assert_eq!((near.name.as_str(), near.tag, near.time), ("near", 5, 0.));
+    same("proximity", near.to_proximity_container_archive());
+    let other = edit("proximity", "\"_version\": 1", "\"_version\": 2");
+    for text in [&other, archive("item")] {
+        assert_eq!(ItemRecord::from_proximity_container_archive(text), None);
+    }
 
     // C++ writes a name without escapes, so a name that would need one is refused.
     for name in ["a\"b", "a\\b", "a\nb", &"a".repeat(4097)] {

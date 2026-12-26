@@ -190,7 +190,8 @@ pub extern "C" fn cluster_from_archive(kind: u32, handle: usize) -> usize {
 
 /// ArchiveOut of an item whose name is the text input and whose tag and time are the values buffer: the length of the
 /// text, or 0. `kind`: 0 the contact container `handle`, 1 the feeder `handle`, 2 the load container of the world, 3
-/// ChIndexedNodes, 4 ChIndexedParticles. The last three take no handle, and the load container no item.
+/// ChIndexedNodes, 4 ChIndexedParticles, 5 ChPhysicsItem, 6 ChProximityContainer. The kinds from 2 take no handle, and the
+/// load container no item.
 #[no_mangle]
 pub extern "C" fn item_archive(kind: u32, handle: usize) -> usize {
     let write = || match kind {
@@ -207,6 +208,8 @@ pub extern "C" fn item_archive(kind: u32, handle: usize) -> usize {
         2 => WORLD.with_borrow(System::loads_to_archive),
         3 => item()?.to_indexed_nodes_archive(),
         4 => item()?.to_indexed_particles_archive(),
+        5 => item()?.to_item_archive(),
+        6 => item()?.to_proximity_container_archive(),
         _ => None,
     };
     output(write())
@@ -229,6 +232,8 @@ pub extern "C" fn item_from_archive(kind: u32, handle: usize) -> usize {
                 .then(ItemRecord::default),
             3 => ItemRecord::from_indexed_nodes_archive(text),
             4 => ItemRecord::from_indexed_particles_archive(text),
+            5 => ItemRecord::from_item_archive(text),
+            6 => ItemRecord::from_proximity_container_archive(text),
             _ => None,
         }
     });

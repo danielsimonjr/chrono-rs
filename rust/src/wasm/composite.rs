@@ -3,7 +3,7 @@ use super::geometry::DATA;
 use crate::{
     composite::{
         from_components, inertia_from_cluster as cluster, inertia_shift_matrix, rotate_inertia,
-        translate_inertia, Component, Tensor, MAX_CLUSTER,
+        translate_inertia, Component, MassProperties, Tensor, MAX_CLUSTER,
     },
     math::{Frame, Quat, Vec3},
 };
@@ -94,6 +94,15 @@ pub extern "C" fn inertia_translate() -> i32 {
             })
             .flatten();
         out.map_or(-1, |t| write_tensor(data, &[], &t))
+    })
+}
+
+/// Write the mass, the center of mass and the row-major tensor of `ChMassProperties()`: 13 values.
+#[no_mangle]
+pub extern "C" fn mass_properties_default() -> i32 {
+    let p = MassProperties::default();
+    DATA.with_borrow_mut(|data| {
+        write_tensor(data, &[p.mass, p.com.x, p.com.y, p.com.z], &p.inertia)
     })
 }
 

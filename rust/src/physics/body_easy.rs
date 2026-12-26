@@ -1,15 +1,49 @@
 //! `ChBodyEasyClusterOfSpheres` (ChBodyEasy.h): the mass properties of a cluster of spheres of one density and the
 //! sphere centers relative to the barycenter, which becomes the body origin. Overlapping spheres count twice, as in
 //! the C++. Lengths in m, density in kg/m³, mass in kg, inertia in kg m².
-//! [Body::easy_mesh] is `ChBodyEasyMesh`.
+//! [Body::easy_mesh] is `ChBodyEasyMesh` and [Body::easy_cylinder] `ChBodyEasyCylinder`.
 use super::{Body, CollisionMesh, Error};
 use crate::{
+    geometry::{Cylinder, ShapeAxis},
     math::{Frame, Vec3},
     robot::part::mesh_body,
     surface::TriangleMesh,
 };
 
 impl Body {
+    /// `ChBodyEasyCylinder`: a solid cylinder of `density` (kg/m³) along the body axis `axis`, with the radius and the
+    /// height in m and its center of mass at the origin of `pose`. The mass is the density times π r² h, and the inertia is
+    /// diagonal in the body axes for each axis. With `collide` the cylinder is the collision shape of the body, turned
+    /// into the axis ([ShapeAxis::rotation]): the reference frame of the body is then that of the shape, and the frame of
+    /// the C++ body is [Body::moving_frame]. An error for a density, a radius, a height or a mass that is not positive
+    /// and finite, or an invalid pose.
+    pub fn easy_cylinder(
+        axis: ShapeAxis,
+        radius: f64,
+        height: f64,
+        density: f64,
+        collide: bool,
+        pose: Frame,
+    ) -> Result<Self, Error> {
+        let shape = Cylinder::new(radius, height).ok_or(Error::InvalidBody)?;
+        let mass = density * (std::f64::consts::PI * radius * radius * height);
+        let mut body = Self::cylinder(mass, pose.position, radius, height)?;
+        let gyration = shape.gyration() * mass;
+        body.inertia = axis.moments(gyration.z, gyration.x);
+        // The body has no frame but that of its mass center before the shape gets one.
+        body.set_reference_to_world(pose)?;
+        if !collide {
+            body.cylinder = None;
+            body.mesh_cylinder_margin = 0.;
+        } else if axis != ShapeAxis::Z {
+            // Bullet holds a turned shape in a compound at the mass center.
+            body.reference_to_com = Frame::new(Vec3::ZERO, axis.rotation());
+            body.compound = Some(Frame::IDENTITY);
+        }
+        body.validate()?;
+        Ok(body)
+    }
+
     /// The default `sphere_swept` of `ChBodyEasyMesh`, in m.
     pub const EASY_MESH_SWEEP: f64 = 0.001;
 
