@@ -842,6 +842,24 @@ fn a_joint_reads_only_the_limits_that_it_uses() {
     }
 }
 
+#[test]
+fn a_ball_beside_the_centre_of_mass_rests_on_its_link_frame() {
+    let ball = pair(BALL, "", true);
+    let (p, mut system) = populated(&ball, false);
+    let id = p.body("base", &system).unwrap();
+    let mut floor = Body::cuboid(1., Vec3::new(0., 0., -1.), Vec3::new(9., 9., 1.)).unwrap();
+    floor.fixed = true;
+    system.add_body(floor);
+    system.body_mut(id).unwrap().collide = true;
+    system.gravity = Vec3::new(0., 0., -9.81);
+    system.step(1e-3).unwrap();
+    let contacts = system.contact_reports();
+    assert_eq!(contacts.len(), 1);
+    // The ball of 0.5 m around the link frame overlaps the floor by 0.5 m below that frame.
+    let point = contacts[0].hit.contact.point_b;
+    assert!(point.x.abs() < 1e-9 && point.y.abs() < 1e-9, "{point:?}");
+}
+
 /// A flat strip of `n` triangles with `n + 2` vertices.
 fn strip(n: usize) -> String {
     let mut out = String::new();
