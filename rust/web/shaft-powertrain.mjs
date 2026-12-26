@@ -57,7 +57,8 @@ for (let i = 1; i <= 2750; i++) {
     near(1.6 * (a - motor), dt * (engineTorque + pump));
     near(0.3 * (b - input), dt * (turbine - box.ratio * box.outputTorque));
     near(30.5 * (out - shaft), dt * (box.outputTorque - 0.2 * shaft));
-    near(dt * mount, dt * (engineTorque - stator + (1 - box.ratio) * box.outputTorque));
+    // The gearbox reacts on the chassis (ChAutomaticTransmissionShafts.cpp:107), not on the block.
+    near(dt * mount, dt * (engineTorque - stator));
 
     if (i === 500) {
         const checkpoint = system.checkpoint();

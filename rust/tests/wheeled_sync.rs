@@ -951,7 +951,9 @@ fn restoring_a_state_writes_it_and_a_rejected_state_changes_nothing() {
 /// the row at step 2500 agrees to 9.3e-11 m in z instead of 1.4e-9 m.
 /// The compiled vehicle whose steering link starts a window 1e-12 to 1e-8 m off
 /// leaves its own table by up to 2.8e-9 m, 2.7e-6 rad/s at the rear wheels and
-/// 6e-7 rad/s at the motorshafts (28 runs).
+/// 6e-7 rad/s at the motorshafts (28 runs). The largest error of the port is
+/// 4.1e-9 m, the height of the chassis reference frame at step 2520 under
+/// braking; the cause of the difference to 2.8e-9 m is not known.
 const CONVERGED: [Option<f64>; 19] = [
     None,
     None,
