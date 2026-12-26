@@ -3,14 +3,14 @@
 use super::{
     parts::{Fitted, FittedBrake},
     Axle, Balancer, MultiAxleAssembly, MultiAxleSpec, SimpleAxlesSpec, SimpleDrive, Steering,
-    TorsionTruckSpec, Vehicle, WalkingBeamSpec, WheelBrake, WheeledVehicle, NO_PART,
+    TorsionTruckSpec, TrailerSpec, Vehicle, WalkingBeamSpec, WheelBrake, WheeledVehicle, NO_PART,
 };
 use crate::{
     chassis::Chassis,
     coupled::Couplings,
     driveline::{ShaftDriveline, SimpleLine},
     joints::Joint,
-    math::Frame,
+    math::{Frame, Vec3},
     physics::System,
     powertrain::ShaftPowertrainSpec,
     shaft::{checkpoint::Train, SetpointState},
@@ -28,6 +28,19 @@ pub(super) struct Further {
     brakes: Vec<(usize, FittedBrake)>,
     /// The walking beams under the springs of a tandem.
     balancer: Option<Balancer>,
+    trailer: Option<Trailer>,
+}
+
+/// A trailer behind a [WheeledVehicle]: its chassis and the first of its axles and bodies among those of the vehicle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trailer {
+    pub chassis: Chassis,
+    /// The joint of its connector with the chassis of the vehicle.
+    pub joint: usize,
+    /// The number of axles of the pulling vehicle (`GetNumberAxles`), which come first.
+    pub first_axle: usize,
+    /// The ID of the first body of the trailer, behind those of the pulling vehicle.
+    pub first_body: usize,
 }
 
 /// The assembly in the parts of a [WheeledVehicle], with the rear chassis of a jointed frame.
@@ -51,6 +64,7 @@ fn split((car, rear_chassis): InstalledAxles) -> Option<(Vehicle, Fitted, Furthe
         outer_wheels: outer.split_off(2).into_iter().flatten().collect(),
         steering: Vec::new(),
         balancer: None,
+        trailer: None,
     };
     let [front, rear]: [Axle; 2] = axles.try_into().ok()?;
     let (line, analytical) = car.line;
@@ -211,6 +225,59 @@ impl WheeledVehicle {
     /// The walking beams of a vehicle of [Self::install_walking_beam] (`ChWheeledVehicle::GetSubchassis`).
     pub fn balancer(&self) -> Option<&Balancer> {
         self.further.balancer.as_ref()
+    }
+
+    /// The trailer of [Self::attach_trailer].
+    pub fn trailer(&self) -> Option<&Trailer> {
+        self.further.trailer.as_ref()
+    }
+
+    /// `ChWheeledTrailer::Initialize` of the class `spec` behind this vehicle, whose bodies are the last of the world.
+    /// The axles, wheels and brakes of the trailer follow those of the vehicle: [Self::synchronize] gives its brakes
+    /// the braking input and [Self::advance] steps it, as `ChWheeledTrailer::Synchronize` and `Advance` do, and
+    /// [Self::axles], [Self::wheels] and [Self::brake_torques] hold it. The trailer moves with the speed of the
+    /// chassis and its wheels turn at `spin` (rad/s, left and right of every axle); under `compiled_quirks` its bodies
+    /// start at rest behind a moving vehicle (ChChassis.cpp:294-330 sets no velocity). None, with everything unchanged,
+    /// for a second trailer, a trailer with twin wheels, a chassis without the connector point or a vehicle whose
+    /// bodies are not the last.
+    pub fn attach_trailer(
+        &mut self,
+        spec: &TrailerSpec,
+        (world, train, links): (&mut System, &mut Train, &mut Couplings),
+        spin: [f64; 2],
+        compiled_quirks: bool,
+    ) -> Option<()> {
+        let first_body = world.bodies().len();
+        if self.trailer().is_some() || first_body != self.body_range().end {
+            return None;
+        }
+        let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
+        let car = spec.install(&mut w, &mut t, &mut l, &self.car.chassis, spin)?;
+        if compiled_quirks {
+            for id in first_body..w.bodies().len() {
+                w.body_mut(id)?.velocity = Vec3::ZERO;
+            }
+        }
+        self.take_bodies(first_body, w.bodies().len())?;
+        let first_axle = self.axle_count();
+        let further = &mut self.further;
+        further.axles.extend(car.axles);
+        further.wheels.extend(car.wheels.into_iter().flatten());
+        let brake = |id: Option<usize>| match id {
+            Some(id) => (id, FittedBrake::Hub),
+            None => (NO_PART, FittedBrake::Absent),
+        };
+        further
+            .brakes
+            .extend(car.brakes.into_iter().flatten().map(brake));
+        further.trailer = Some(Trailer {
+            chassis: car.chassis,
+            joint: car.joint,
+            first_axle,
+            first_body,
+        });
+        (*world, *train, *links) = (w, t, l);
+        Some(())
     }
 
     /// The IDs of the single or inside wheels, left then right of every axle from the front.

@@ -27,6 +27,11 @@ impl VehicleModel {
             let shapes = contact::chassis_contact(class, collision, self.compiled_quirks);
             out.extend(shapes.ok_or(ModelError::Invalid)?.file);
         }
+        if let Some(class) = self.trailer_chassis() {
+            let collision = self.options.chassis_collision;
+            let shapes = contact::chassis_contact(class, collision, self.compiled_quirks);
+            out.extend(shapes.ok_or(ModelError::Invalid)?.file);
+        }
         if self.options.tire == TireKind::RigidMesh {
             let rear = crate::vehicle_models::car_wrappers::rear_tire(parts.tire);
             let meshes = [parts.tire, rear].map(contact::tire_contact_mesh);
@@ -38,7 +43,7 @@ impl VehicleModel {
 
     /// The collision models of `SetChassisCollisionType` after `Initialize` in a system of `method`, in the reference
     /// frame of their chassis: the front chassis, then the rear chassis of the LMTV, which the vehicle class
-    /// constructs without a collision type (LMTV_Vehicle.cpp:65). None for a chassis without contact shapes. `files`
+    /// constructs without a collision type (LMTV_Vehicle.cpp:65), or the trailer chassis of the Kraz. None for a chassis without contact shapes. `files`
     /// returns the text of a Wavefront file by its path in `data/vehicle`; errors as in
     /// [contact::chassis_collision_model].
     ///
@@ -59,7 +64,19 @@ impl VehicleModel {
             let model = contact::chassis_collision_model(class, collision, method, files, quirks)?;
             out.push(model);
         }
+        if let Some(class) = self.trailer_chassis() {
+            let collision = self.options.chassis_collision;
+            let model = contact::chassis_collision_model(class, collision, method, files, quirks)?;
+            out.push(model);
+        }
         Ok(out)
+    }
+
+    /// The chassis class of the trailer, which takes the collision type of the wrapper (Kraz.cpp:101).
+    fn trailer_chassis(&self) -> Option<&'static str> {
+        let (class, _) = crate::vehicle_models::trucks::trailer(self.name())?;
+        let mut chassis = crate::vehicle_models::chassis_classes(class);
+        Some(chassis.next()?.1)
     }
 
     /// The collision models of the spindles after `Initialize` in a system of `method`, in body axes, left and right
@@ -125,6 +142,13 @@ impl VehicleModel {
                 }
             }
             out.push(pair);
+        }
+        // The rims and TMeasy tires of a trailer have no contact shapes.
+        if let Some((class, _)) = crate::vehicle_models::trucks::trailer(self.name()) {
+            let text = crate::vehicle_models::json(class).ok_or(bad)?;
+            let object = Object::parse_vehicle(&text).ok_or(bad)?;
+            let axles = object.objects("Axles").ok_or(bad)?.len();
+            out.extend(std::iter::repeat_with(|| [None, None]).take(axles));
         }
         Ok(out)
     }

@@ -19,7 +19,7 @@ for (const [kind, name, ...row] of await lines("models-wrapper-shapes.csv")) {
 const rows = (kind, name) => table.get(`${kind},${name}`) ?? [];
 const models = await createVehicleModels(module);
 
-// Positions, lengths (m) and quaternion components of the visual shapes; the largest measured difference is 3.6e-15.
+// Positions, lengths (m) and quaternion components of the visual shapes; the largest measured difference is 5.4e-15.
 const TOLERANCE = 2e-14;
 // Frames, lengths (m) and, relative above 1, sums over the points of the contact shapes; largest difference 0.
 const CONTACT = 0;
@@ -27,11 +27,12 @@ const CONTACT = 0;
 const RIGID = 4e-15;
 const MODELS = ["HMMWV_Full", "HMMWV_Reduced", "Sedan", "BMW_E90", "ARTcar", "G500", "Gator", "CityBus", "Cherokee",
     "U401", "UAZBUS", "UAZBUS_SAE", "Duro", "LMTV", "MTV", "MTV walking beam", "mrole_Reduced", "mrole_Full", "MAN_5t", "MAN_7t",
-    "MAN_10t"];
+    "MAN_10t", "Kraz"];
 // The wrapper of a name of MODELS.
 const wrapper = name => name.replace(" walking beam", "");
 const CLASSES = ["FEDA_Chassis", "Generic_Chassis", "Kraz_tractor_Chassis", "Kraz_trailer_Chassis"];
-const PARTS = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar", "subchassis"];
+const PARTS = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar", "subchassis",
+    "trailerSuspension", "trailerWheel", "trailerTire"];
 const TYPES = ["none", "primitives", "mesh", "collision"];
 const COLLISION = ["none", "primitives", "hulls", "mesh"];
 
@@ -149,7 +150,7 @@ for (const name of MODELS) {
     for (const types of [{ chassis: "box" }, { wheels: "mesh" }, { antirollBar: "mesh" }, { tire: 2 }, null, "mesh"])
         assert.throws(() => car.visualShapes(types), RangeError, JSON.stringify(types));
 }
-assert.deepEqual(count, [2490, 744, 461]);
+assert.deepEqual(count, [2673, 816, 498]);
 
 // The contact shapes of the chassis (kinds 4 and 5).
 const sums = shape => {
@@ -217,7 +218,7 @@ for (const name of CLASSES) for (const [kind, collision] of COLLISION.entries())
     if (model) contact(model, list, `${name} ${collision}`);
     shapes += list.length;
 }
-assert.equal(shapes, 104);
+assert.equal(shapes, 117);
 
 // The documented type "none" has no contact shapes; "collision" shows the hulls, or the mesh file without shapes.
 for (const name of ["Duro", "mrole_Full", "HMMWV_Full"])
@@ -247,7 +248,7 @@ const close = (a, b, label) => {
 };
 let wheels = 0;
 for (const name of MODELS) for (const [kind, tire] of ["rigid", "rigidMesh", "tmeasy"].entries()) {
-    if (name === "BMW_E90" || name === "Sedan" && kind === 1) continue;
+    if (name === "BMW_E90" || name === "Sedan" && kind === 1 || name === "Kraz" && kind < 2) continue;
     const options = await withFiles(name, { ...base(name), tire });
     const own = models.vehicleModelContact(wrapper(name), options).spindles;
     const { world, ...system } = await createShaftCoupledSystem(module, [0, 0, -9.81]);

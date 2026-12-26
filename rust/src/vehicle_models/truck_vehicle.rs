@@ -83,7 +83,7 @@ pub struct DebugLog {
 }
 
 // Reads the description `name` with the reader `read` and the files it names.
-fn spec<T>(name: &str, read: fn(&str, &BTreeMap<&str, &str>) -> Option<T>) -> Option<T> {
+pub(super) fn spec<T>(name: &str, read: fn(&str, &BTreeMap<&str, &str>) -> Option<T>) -> Option<T> {
     let files = super::input_files(name)?;
     let parts = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
     read(&super::json(name)?, &parts)

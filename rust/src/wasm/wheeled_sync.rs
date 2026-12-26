@@ -343,6 +343,25 @@ pub(super) fn install(
     })
 }
 
+/// [crate::wheeled::Trailer] of the vehicle. DATA receives the number of axles of the pulling vehicle, which come
+/// first, the body of the trailer chassis, the joint of the connector and the first body of the trailer. Returns 4, or 0
+/// without a trailer.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_trailer() -> usize {
+    let values = with_vehicle(|car| {
+        let t = car.trailer()?;
+        Some([t.first_axle, t.chassis.body, t.joint, t.first_body].map(|v| v as f64))
+    });
+    let Some(values) = values.flatten() else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(values);
+        data.len()
+    })
+}
+
 /// `Synchronize` with steering in [-1, 1] and throttle, braking and clutch
 /// in [0, 1], clamped as ChDriver clamps them. False for a NaN input, no
 /// vehicle in the world or IDs that no longer match the system, with the

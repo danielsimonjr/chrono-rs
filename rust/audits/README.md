@@ -66,7 +66,7 @@ item or a test that never names the item.
 | src/chrono_models/robot/robosimian | 2 | 120 | 0 | 0 | 120 | 100.0% |
 | src/chrono_models/robot/turtlebot | 1 | 77 | 0 | 9 | 68 | 100.0% |
 | src/chrono_models/robot/viper | 1 | 109 | 0 | 12 | 97 | 100.0% |
-| src/chrono_models/vehicle/artcar | 13 | 175 | 3 | 15 | 157 | 98.1% |
+| src/chrono_models/vehicle/artcar | 13 | 175 | 0 | 15 | 160 | 100.0% |
 | src/chrono_models/vehicle/bmw | 18 | 181 | 0 | 17 | 164 | 100.0% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 0 | 17 | 202 | 100.0% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 0 | 15 | 174 | 100.0% |
@@ -88,7 +88,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/hmmwv/suspension | 2 | 86 | 0 | 4 | 82 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 4 | 9 | 68 | 94.4% |
 | src/chrono_models/vehicle/jeep | 15 | 133 | 0 | 15 | 118 | 100.0% |
-| src/chrono_models/vehicle/kraz | 18 | 184 | 27 | 18 | 139 | 83.7% |
+| src/chrono_models/vehicle/kraz | 18 | 184 | 1 | 18 | 165 | 99.4% |
 | src/chrono_models/vehicle/m113 | 9 | 128 | 0 | 14 | 114 | 100.0% |
 | src/chrono_models/vehicle/m113/driveline | 2 | 9 | 0 | 2 | 7 | 100.0% |
 | src/chrono_models/vehicle/m113/powertrain | 6 | 33 | 0 | 5 | 28 | 100.0% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1535 | 31161 | 430 | 4604 | 26127 | 98.4% |
+| **All folders** | 1535 | 31161 | 401 | 4604 | 26156 | 98.5% |
 
 ## Entries by header
 
@@ -794,7 +794,7 @@ item or a test that never names the item.
 | [RoboSimianURDF.h](RoboSimianURDF.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 0 | 9 | 68 | 0 / 9 / 68 | 0 / 9 / 68 | 0 / 9 / 68 | 100.0% | 100.0% | 100.0% |
 | [Viper.h](Viper.h.tsv) | 109 | 0 | 12 | 97 | 0 / 12 / 97 | 0 / 13 / 96 | 0 / 12 / 97 | 100.0% | 100.0% | 100.0% |
-| [ARTcar.h](ARTcar.h.tsv) | 33 | 3 | 2 | 28 | 0 / 2 / 31 | 0 / 2 / 31 | 3 / 2 / 28 | 100.0% | 100.0% | 90.3% |
+| [ARTcar.h](ARTcar.h.tsv) | 33 | 0 | 2 | 31 | 0 / 2 / 31 | 0 / 2 / 31 | 0 / 2 / 31 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_AutomaticTransmissionSimpleMap.h](ARTcar_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_BrakeShafts.h](ARTcar_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_BrakeSimple.h](ARTcar_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -981,8 +981,8 @@ item or a test that never names the item.
 | [Cherokee_TMeasyTire.h](Cherokee_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_Vehicle.h](Cherokee_Vehicle.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_Wheel.h](Cherokee_Wheel.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
-| [Kraz.h](Kraz.h.tsv) | 25 | 23 | 2 | 0 | 23 / 2 / 0 | 23 / 2 / 0 | 23 / 2 / 0 | 0.0% | 0.0% | 0.0% |
-| [Kraz_tractor.h](Kraz_tractor.h.tsv) | 17 | 3 | 1 | 13 | 3 / 1 / 13 | 3 / 1 / 13 | 3 / 1 / 13 | 81.3% | 81.3% | 81.3% |
+| [Kraz.h](Kraz.h.tsv) | 25 | 0 | 2 | 23 | 0 / 2 / 23 | 0 / 2 / 23 | 0 / 2 / 23 | 100.0% | 100.0% | 100.0% |
+| [Kraz_tractor.h](Kraz_tractor.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
 | [Kraz_tractor_AutomaticTransmissionSimpleMap.h](Kraz_tractor_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [Kraz_tractor_Brake.h](Kraz_tractor_Brake.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [Kraz_tractor_Chassis.h](Kraz_tractor_Chassis.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
@@ -993,7 +993,7 @@ item or a test that never names the item.
 | [Kraz_tractor_Steering.h](Kraz_tractor_Steering.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Kraz_tractor_Tire.h](Kraz_tractor_Tire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Kraz_tractor_Wheel.h](Kraz_tractor_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [Kraz_trailer.h](Kraz_trailer.h.tsv) | 10 | 1 | 1 | 8 | 1 / 1 / 8 | 1 / 1 / 8 | 1 / 1 / 8 | 88.9% | 88.9% | 88.9% |
+| [Kraz_trailer.h](Kraz_trailer.h.tsv) | 10 | 1 | 1 | 8 | 0 / 1 / 9 | 0 / 1 / 9 | 1 / 1 / 8 | 100.0% | 100.0% | 88.9% |
 | [Kraz_trailer_Brake.h](Kraz_trailer_Brake.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [Kraz_trailer_Chassis.h](Kraz_trailer_Chassis.h.tsv) | 8 | 0 | 2 | 6 | 0 / 2 / 6 | 0 / 2 / 6 | 0 / 2 / 6 | 100.0% | 100.0% | 100.0% |
 | [Kraz_trailer_Suspension.h](Kraz_trailer_Suspension.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
@@ -1737,7 +1737,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31161 | 430 | 4604 | 26127 | 368 / 4609 / 26184 | 390 / 4640 / 26131 | 417 / 4636 / 26108 | 98.6% | 98.5% | 98.4% |
+| **All reviewed declarations** | 31161 | 401 | 4604 | 26156 | 341 / 4609 / 26211 | 363 / 4640 / 26158 | 388 / 4636 / 26137 | 98.7% | 98.6% | 98.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

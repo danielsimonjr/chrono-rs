@@ -14878,6 +14878,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train; null for a driveline without
             // shafts (ChSimpleDriveline and its kin).
             driveshaft: data[12] < 0 ? null : data[12],
+            // The trailer (of the Kraz): { firstAxle, chassis, joint, firstBody }, its axles after those of the pulling
+            // vehicle in every list, the body of its chassis, the joint of its connector and its first body. null
+            // without a trailer.
+            trailer() {
+                if (wasm.wheeled_sync_trailer() !== 4) return null;
+                const [firstAxle, chassis, joint, firstBody] = geometryResult(wasm, 4);
+                return { firstAxle, chassis, joint, firstBody };
+            },
             // GetSpringLength, GetSpringDeformation, GetSpringForce, GetShockLength, GetShockVelocity and GetShockForce
             // of the model vehicle classes, axle from 0 (front), side 0 (left) or 1 (right): { spring, shock }, each { length
             // (m), deformation (m), velocity (m/s), force (N, positive in compression) } or null for a suspension
@@ -15965,7 +15973,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "Cherokee", "Sedan",
         // "BMW_E90", "ARTcar", "G500", "Gator", "CityBus", "U401", "UAZBUS", "mrole_Reduced", "MAN_5t", "MAN_7t",
-        // "MAN_10t", "Duro", "UAZBUS_SAE", "LMTV", "MTV", "mrole_Full") with the options of its
+        // "MAN_10t", "Duro", "UAZBUS_SAE", "LMTV", "MTV", "mrole_Full", "Kraz" with its trailer) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -15978,7 +15986,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking, tierodBodies
         // (HMMWV_Full alone, UseTierodBodies: tie rods as bodies with joints in place of distance constraints),
         // walkingBeam (MTV alone, UseWalkingBeamRearSuspension: rear axles with three links in place of leaf springs),
-        // operation ("road", "soil", "sand": the tire inflation of mrole) and compiledQuirks
+        // operation ("road", "soil", "sand": the tire inflation of mrole), voltageRatio, stallTorque (N m) and
+        // rollingResistance (ARTcar alone: SetMaxMotorVoltageRatio, SetStallTorque, SetTireRollingResistance) and compiledQuirks
         // (start, lock the brakes and, without a tireStepSize, step the tires by 1 ms as the compiled classes do, with the
         // switches setBrakeLag, setPowertrainLag, setSteeringLag and setLoadLag on). drive "awd6" is
         // SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of MAN_10t; mrole_Full takes every drive. The tires are fitted.
@@ -15994,10 +16003,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const car = syncedVehicle(wasm.vehicle_model_add());
             // SetChassisVisualizationType, SetSuspensionVisualizationType, SetSteeringVisualizationType,
             // SetWheelVisualizationType, SetTireVisualizationType, SetChassisRearVisualizationType (chassisRear, of the LMTV
-            // and the MTV) and SetSubchassisVisualizationType (subchassis, the walking beams of the MTV) with "none" (the default), "primitives", "mesh" or
+            // and the MTV, and the trailer of the Kraz), SetSubchassisVisualizationType (subchassis, the walking beams of
+            // the MTV) and trailerSuspension, trailerWheel and trailerTire (of the Kraz) with "none" (the default), "primitives", "mesh" or
             // "collision", as the shapes that the vehicle then shows: { bodies: [{ part, body, type, position, rotation,
             // radius | size | height | file }], links: [{ part, type: "tsda" or "distance", id, coil }] }. part is
-            // "chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "subchassis" or "antirollBar", whose
+            // "chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "subchassis", "trailerSuspension",
+            // "trailerWheel", "trailerTire" or "antirollBar", whose
             // arms show for every type; type is "sphere", "box" (size in m), "cylinder"
             // (along Z, radius and height in m) or "mesh" (file in the vehicle data folder); a pose is in body axes from
             // the center of mass, for the chassis in its reference frame; coil is { radius, resolution, turns } or null
@@ -16006,7 +16017,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             car.visualShapes = (types = {}) => {
                 check(types && typeof types === "object");
                 const parts = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar",
-                    "subchassis"];
+                    "subchassis", "trailerSuspension", "trailerWheel", "trailerTire"];
                 const settable = parts.filter(p => p !== "antirollBar");
                 const names = ["none", "primitives", "mesh", "collision"];
                 check(Object.entries(types).every(([k, v]) => settable.includes(k) && names.includes(v)));
@@ -43666,7 +43677,8 @@ function wrapperFields(name, { files: _files, ...options }) {
     check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
     const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
         rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
-        aerodynamicDrag: ["drag", 3] };
+        aerodynamicDrag: ["drag", 3], voltageRatio: ["voltageRatio", 1], stallTorque: ["stallTorque", 1],
+        rollingResistance: ["rollingResistance", 1] };
     const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies",
         walkingBeam: "walkingBeam", compiledQuirks: "quirks" };
     const fields = [name];

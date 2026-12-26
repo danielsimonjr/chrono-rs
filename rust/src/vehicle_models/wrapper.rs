@@ -45,12 +45,13 @@ use crate::{
     vehicle_core::DriverCommands,
     wheeled::{
         AxleSpec, BalancerSpec, ModelVehicleSpec, MultiAxleSpec, SimpleAxlesSpec, SteeringSpec,
-        SuspensionSpec, TorsionTruckSpec, VehicleSpec, WalkingBeamSpec, WheeledVehicle,
+        SuspensionSpec, TorsionTruckSpec, TrailerSpec, VehicleSpec, WalkingBeamSpec,
+        WheeledVehicle,
     },
 };
 use std::collections::BTreeMap;
 
-pub use super::{trucks::TireOperation, BrakeType};
+pub use super::{car_wrappers::ArtcarOptions, trucks::TireOperation, BrakeType};
 
 mod contact;
 mod visual;
@@ -387,6 +388,7 @@ pub struct VehicleModel {
     compiled_quirks: bool,
     tierod_bodies: bool,
     walking_beam: bool,
+    artcar: ArtcarOptions,
 }
 
 // ChTire::m_stepsize of a new tire in s (ChTire.cpp:40).
@@ -405,6 +407,7 @@ impl VehicleModel {
             compiled_quirks: false,
             tierod_bodies: false,
             walking_beam: false,
+            artcar: ArtcarOptions::default(),
         })
     }
 
@@ -591,6 +594,16 @@ impl VehicleModel {
         ok
     }
 
+    /// `ARTcar::SetMaxMotorVoltageRatio`, `SetStallTorque` and `SetTireRollingResistance`. False, unchanged, for the
+    /// other wrappers and for values that [ArtcarOptions::json] refuses.
+    pub fn set_artcar_options(&mut self, options: ArtcarOptions) -> bool {
+        let ok = self.name() == "ARTcar" && options.json("ARTcar_EngineSimpleMap").is_some();
+        if ok {
+            self.artcar = options;
+        }
+        ok
+    }
+
     /// `MTV::UseWalkingBeamRearSuspension`: rear axles with three links in place of leaf springs (the default); their
     /// springs stand on the walking beams either way. False, unchanged, for the other wrappers, which have no such
     /// option.
@@ -764,7 +777,7 @@ impl VehicleModel {
         }
         let twins = car.car.outer_wheels[0].iter().flatten().copied();
         let front: Vec<usize> = car.wheels().take(2).chain(twins).collect();
-        let wheels: Vec<usize> = car.wheels().chain(car.outer_wheels()).collect();
+        let mut wheels: Vec<usize> = car.wheels().chain(car.outer_wheels()).collect();
         let others: Vec<usize> = wheels
             .iter()
             .copied()
@@ -775,6 +788,22 @@ impl VehicleModel {
         }
         for (wheels, tire) in [&front, &others].into_iter().zip(&tires) {
             super::cars::fit_tires(&mut w, wheels, tire, files).ok_or(ModelError::Invalid)?;
+        }
+        if let Some((class, tire)) = super::trucks::trailer(self.name()) {
+            let spec = super::truck_vehicle::spec(class, TrailerSpec::from_json);
+            let spec = spec.ok_or(ModelError::Invalid)?;
+            let omega = self
+                .start_omegas(car.axle_count())
+                .ok_or(ModelError::Invalid)?;
+            let spin = [omega[omega.len() - 2], omega[omega.len() - 1]];
+            let systems = (&mut w, &mut t, &mut l);
+            car.attach_trailer(&spec, systems, spin, self.compiled_quirks)
+                .ok_or(ModelError::Invalid)?;
+            let own = car.trailer().map_or(0, |t| 2 * t.first_axle);
+            let behind: Vec<usize> = car.wheels().skip(own).collect();
+            let tire = self.class_json(tire).ok_or(ModelError::Invalid)?;
+            super::cars::fit_tires(&mut w, &behind, &tire, files).ok_or(ModelError::Invalid)?;
+            wheels.extend(behind);
         }
         for wheel in wheels {
             let step = match o.tire_step_size {
@@ -795,7 +824,8 @@ impl VehicleModel {
         car.set_steering_lag(&mut w, lag)
             .ok_or(ModelError::Invalid)?;
         car.set_load_lag(lag);
-        if o.chassis_fixed {
+        // Kraz_tractor_Chassis.cpp:39-40 drops the argument `fixed` of its constructor.
+        if o.chassis_fixed && !(self.compiled_quirks && self.name() == "Kraz") {
             w.body_mut(car.car.chassis.body)
                 .ok_or(ModelError::Invalid)?
                 .fixed = true;
@@ -837,6 +867,10 @@ impl VehicleModel {
 
     /// The initial speeds of the wheels of a vehicle with `axles` axles.
     fn start_omegas(&self, axles: usize) -> Option<Vec<f64>> {
+        if self.compiled_quirks && self.name() == "Kraz" {
+            // Kraz.cpp:93 does not hand m_initOmega to the tractor.
+            return Some(vec![0.; 2 * axles]);
+        }
         if self.compiled_quirks && self.name() == "mrole_Full" {
             // mrole_VehicleFull.cpp:168-175 gives the first two speeds to both steered axles and the next two to
             // both rear axles, and reads no other.
@@ -901,7 +935,7 @@ impl VehicleModel {
         if class == "FEDA_Pac02Tire" {
             super::feda::pac02_json(self.options.tire_pressure)
         } else if self.name() == "ARTcar" {
-            super::car_wrappers::ArtcarOptions::default().json(class)
+            self.artcar.json(class)
         } else {
             super::compiled_json(class, self.compiled_quirks)
         }

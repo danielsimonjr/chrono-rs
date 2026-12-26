@@ -285,7 +285,8 @@ pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
 /// single point, 1 four points, 2 envelope), `position` (x, y,
 /// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (rad/s,
 /// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0
-/// or 1), `tierodBodies` (0 or 1), `walkingBeam` (0 or 1, MTV alone) and
+/// or 1), `tierodBodies` (0 or 1), `walkingBeam` (0 or 1, MTV alone),
+/// `voltageRatio`, `stallTorque` (N·m) and `rollingResistance` (ARTcar alone) and
 /// `quirks` (0 or 1:
 /// [VehicleModel::set_compiled_quirks]). Lists are
 /// comma-separated. After the options, U+0001 before each path and each text: the
@@ -321,9 +322,10 @@ pub extern "C" fn vehicle_model_add() -> usize {
 /// [VehicleModel::visual_shapes] of the vehicle that [vehicle_model_add]
 /// built with the same INPUT, for a visualization type (0 none, 1 primitives,
 /// 2 mesh, 3 collision) of the chassis, suspensions, steering mechanisms,
-/// wheels, tires and rear chassis. Replaces INPUT with JSON and returns its length in bytes:
+/// wheels, tires, rear chassis, subchassis and the suspensions, wheels and tires of a trailer. Replaces INPUT with JSON and returns its length in bytes:
 /// `{"bodies":[...],"links":[...]}`. A shape of a body has `part` (0 chassis,
-/// 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bar, 7 subchassis), `body`, `type` ("sphere",
+/// 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bar, 7 subchassis, 8 to 10 the
+/// suspension, wheel and tire of a trailer), `body`, `type` ("sphere",
 /// "box", "cylinder" or "mesh"), `position` and `rotation` in the body, and
 /// `radius`, `height`, `size` or `file`; a link has `part`, `type` ("tsda" or
 /// "distance"), `id` and `coil` (radius, resolution and turns, or null for a
@@ -339,6 +341,9 @@ pub extern "C" fn vehicle_model_visuals(
     tire: u32,
     chassis_rear: u32,
     subchassis: u32,
+    trailer_suspension: u32,
+    trailer_wheel: u32,
+    trailer_tire: u32,
 ) -> i32 {
     let types = (|| {
         Some(crate::vehicle_models::wrapper::VehicleVisualization {
@@ -349,6 +354,9 @@ pub extern "C" fn vehicle_model_visuals(
             tire: visualization_type(tire)?,
             chassis_rear: visualization_type(chassis_rear)?,
             subchassis: visualization_type(subchassis)?,
+            trailer_suspension: visualization_type(trailer_suspension)?,
+            trailer_wheel: visualization_type(trailer_wheel)?,
+            trailer_tire: visualization_type(trailer_tire)?,
         })
     })();
     let Some(types) = types else {
@@ -678,6 +686,7 @@ fn read_fields(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleMode
     let (name, fields) = read_options(text)?;
     let mut model = VehicleModel::new(name)?;
     let mut frame = model.options().init_position;
+    let mut artcar = ArtcarOptions::default();
     for (key, numbers) in fields {
         let pick = |n: usize| pick(&numbers, n);
         let ok = match key {
@@ -793,6 +802,17 @@ fn read_fields(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleMode
                 true
             }
             "tierodBodies" => model.use_tierod_bodies(pick(2)? == 1),
+            "voltageRatio" | "stallTorque" | "rollingResistance" => {
+                let &[x] = numbers.as_slice() else {
+                    return None;
+                };
+                *match key {
+                    "voltageRatio" => &mut artcar.voltage_ratio,
+                    "stallTorque" => &mut artcar.stall_torque,
+                    _ => &mut artcar.rolling_resistance,
+                } = x;
+                model.set_artcar_options(artcar)
+            }
             "walkingBeam" => model.use_walking_beam_rear_suspension(pick(2)? == 1),
             "operation" => {
                 use TireOperation as O;

@@ -1,4 +1,4 @@
-//! The two-axle wrapper classes of chrono_models/vehicle and `mrole::mrole_Full` stepped by `Synchronize` and `Advance`
+//! The wrapper classes of chrono_models/vehicle but for the HMMWV, the MAN and the FEDA, stepped by `Synchronize` and `Advance`
 //! against the compiled wrappers (src/tests/rust/models-fleet-wrappers.sh, models-fleet-wrappers.csv: the format and
 //! the inputs stand there): each with its constructor defaults and TMeasy tires, and with every option that it has.
 //!
@@ -21,7 +21,8 @@ use chrono_rs::{
     terrain::{DiscMethod, Terrain},
     vehicle_core::DriverCommands,
     vehicle_models::wrapper::{
-        BrakeType, DriveKind, EngineKind, ModelVehicle, TireKind, TransmissionKind, VehicleModel,
+        ArtcarOptions, BrakeType, DriveKind, EngineKind, ModelError, ModelVehicle, TireKind,
+        TransmissionKind, VehicleModel,
     },
     wheeled::{BodyMotion, ChassisLoad, TireHistory, VehicleState},
 };
@@ -45,7 +46,7 @@ const NAMES: [&str; 14] = [
 ];
 /// A variant after those of [NAMES]: the wrapper, whether it has the options of the odd variants, and its setting.
 type Setting = (&'static str, bool, fn(&mut VehicleModel));
-const SETTINGS: [Setting; 13] = [
+const SETTINGS: [Setting; 16] = [
     ("mrole_Reduced", true, |m| {
         m.set_drive_type(DriveKind::Fwd);
         m.set_brake_type(BrakeType::Shafts);
@@ -70,7 +71,15 @@ const SETTINGS: [Setting; 13] = [
     ("MTV", true, |m| {
         assert!(m.use_walking_beam_rear_suspension(true))
     }),
+    ("ARTcar", true, |m| assert!(m.set_artcar_options(ARTCAR))),
+    ("Kraz", false, |_| ()),
+    ("Kraz", true, |_| ()),
 ];
+const ARTCAR: ArtcarOptions = ArtcarOptions {
+    voltage_ratio: 0.6,
+    stall_torque: 0.8,
+    rolling_resistance: 0.02,
+};
 const VARIANTS: usize = 2 * NAMES.len() + SETTINGS.len();
 const WINDOWS: usize = 4;
 const ROW_STEPS: usize = 20;
@@ -129,6 +138,7 @@ enum Choice {
     SimpleMap,
     AxleLock,
     CentralLock,
+    Motor,
 }
 
 /// The wrapper with the options that the generator sets except `without`, at the start height `z`.
@@ -155,15 +165,16 @@ fn model(variant: usize, z: f64, without: Option<Choice>) -> VehicleModel {
         m.set_contact_method(ContactMethod::Smc);
         assert!(m.set_init_fwd_vel(4.));
         let omega = [6., 6.5, 7., 7.5, 8., 8.5];
-        let count = if name == "MTV" { 6 } else { 4 };
+        let count = if matches!(name, "MTV" | "Kraz") { 6 } else { 4 };
         assert!(m.set_init_wheel_ang_vels(&omega[..count]));
-        if has(Choice::Drag) {
+        if name != "Kraz" && has(Choice::Drag) {
             assert!(m.set_aerodynamic_drag(0.5, 50., 1.2));
         }
         if name != "Sedan" && has(Choice::Envelope) {
             m.set_tire_collision_type(DiscMethod::Envelope);
         }
-        if !matches!(name, "ARTcar" | "UAZBUS_SAE" | "mrole_Reduced") && has(Choice::Brake) {
+        if !matches!(name, "ARTcar" | "UAZBUS_SAE" | "mrole_Reduced" | "Kraz") && has(Choice::Brake)
+        {
             m.set_brake_type(match m.options().brake {
                 BrakeType::Simple => BrakeType::Shafts,
                 BrakeType::Shafts => BrakeType::Simple,
@@ -175,10 +186,13 @@ fn model(variant: usize, z: f64, without: Option<Choice>) -> VehicleModel {
         }
     }
     if let Some(i) = variant.checked_sub(2 * NAMES.len()) {
-        SETTINGS[i].2(&mut m);
+        if has(Choice::Motor) {
+            SETTINGS[i].2(&mut m);
+        }
     }
-    // The shaft brakes ignore the flag; ARTcar and UAZBUS_SAE do not have it.
-    let locks = m.options().brake == BrakeType::Simple && !matches!(name, "ARTcar" | "UAZBUS_SAE");
+    // The shaft brakes ignore the flag; ARTcar, UAZBUS_SAE and Kraz do not have it.
+    let locks =
+        m.options().brake == BrakeType::Simple && !matches!(name, "ARTcar" | "UAZBUS_SAE" | "Kraz");
     m.enable_brake_locking(locks && has(Choice::BrakeLocking));
     m.set_compiled_quirks(true);
     m
@@ -205,8 +219,8 @@ fn scene(variant: usize, z: f64, without: Option<Choice>) -> ModelVehicle {
     });
     *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     let locks = |c| with_options(variant) && without != Some(c);
-    // CityBus has no LockAxleDifferential; the simple driveline of the Gator has no clutch.
-    if locks(Choice::AxleLock) && name(variant) != "CityBus" {
+    // CityBus and Kraz have no LockAxleDifferential; the simple driveline of the Gator has no clutch.
+    if locks(Choice::AxleLock) && !matches!(name(variant), "CityBus" | "Kraz") {
         let clutches = !m.vehicle.car.line.locks.is_empty();
         assert_eq!(
             m.lock_axle_differential(None, true).is_some(),
@@ -215,9 +229,9 @@ fn scene(variant: usize, z: f64, without: Option<Choice>) -> ModelVehicle {
             name(variant)
         );
     }
-    // ARTcar and Cherokee have no LockCentralDifferential.
+    // ARTcar, Cherokee and Kraz have no LockCentralDifferential.
     if locks(Choice::CentralLock)
-        && !matches!(name(variant), "ARTcar" | "Cherokee")
+        && !matches!(name(variant), "ARTcar" | "Cherokee" | "Kraz")
         && m.vehicle.car.line.locks.len() > 2
     {
         m.lock_central_differential(Some(0), true).unwrap();
@@ -398,12 +412,17 @@ impl Maps {
         let mut rest = rest.into_iter();
         let mut shafts = Vec::new();
         let brakes = car.brake_torques(&m.world, &m.train).unwrap();
-        for (pair, brakes) in axle_shafts.chunks(2).zip(brakes.chunks(2)) {
+        // The axles of a trailer come after the driveline of the vehicle.
+        let own = car
+            .trailer()
+            .map_or(axle_shafts.len(), |t| 2 * t.first_axle);
+        for (pair, brakes) in axle_shafts[..own].chunks(2).zip(brakes.chunks(2)) {
             shafts.extend(pair);
             shafts.extend(rest.by_ref().take(brakes.iter().flatten().count()));
         }
         assert_eq!(rest.next(), None);
         shafts.extend(driveline);
+        shafts.extend(&axle_shafts[own..]);
         shafts.extend(power);
         assert_eq!(shafts.len(), r.inertias.len());
         for (&id, inertia) in shafts.iter().zip(&r.inertias) {
@@ -437,7 +456,16 @@ fn restart(m: &mut ModelVehicle, maps: &Maps, r: &Row) {
         };
         (id, motion)
     });
-    let tires = r.tires.iter().map(|t| TireHistory {
+    // The outside wheels of the Kraz come after all inside ones; the compiled order goes from axle to axle.
+    let order: Vec<usize> = if m.vehicle.trailer().is_some() {
+        [0..4, 6..8, 10..16, 4..6, 8..10]
+            .into_iter()
+            .flatten()
+            .collect()
+    } else {
+        (0..r.tires.len()).collect()
+    };
+    let tires = order.iter().map(|&i| r.tires[i]).map(|t| TireHistory {
         bristles: [t[0], t[1]],
         lagged: Some([vec3(&t[2..]), vec3(&t[5..])]),
     });
@@ -609,6 +637,9 @@ fn each_option_is_needed() {
         let left = (0..WINDOWS).any(|k| exceeds(k, variant, &missed[k]));
         assert!(left, "{} without {option:?}", name(variant));
     };
+    needed(41, Motor);
+    needed(42, TireStep);
+    needed(43, Envelope);
     for (i, name) in NAMES.iter().enumerate() {
         let (defaults, options) = (2 * i, 2 * i + 1);
         needed(defaults, TireStep);
@@ -680,8 +711,9 @@ fn each_setting_changes_the_vehicle() {
         m.set_tire_type(TireKind::TMeasy);
         let before = size(&m);
         set(&mut m);
-        // Two of the MTV settings are the defaults.
-        assert_eq!(before != size(&m), !matches!(i, 9 | 10), "{name} {i}");
+        // The MTV and the Kraz with their defaults, and the values of the ARTcar.
+        let same = matches!(i, 9 | 10 | 13..=15);
+        assert_eq!(before != size(&m), !same, "{name} {i}");
     }
     let mut m = VehicleModel::new("LMTV").unwrap();
     assert!(!m.use_walking_beam_rear_suspension(true));
@@ -719,6 +751,9 @@ replays! {
     mtv_with_options_follows_the_compiled_wrapper = 38
     mtv_walking_beam_follows_the_compiled_wrapper = 39
     mtv_walking_beam_with_options_follows_the_compiled_wrapper = 40
+    artcar_with_motor_and_tire_options_follows_the_compiled_wrapper = 41
+    kraz_follows_the_compiled_wrapper = 42
+    kraz_with_options_follows_the_compiled_wrapper = 43
 }
 replays! {
     sedan_follows_the_compiled_wrapper sedan_with_options_follows_the_compiled_wrapper 0
@@ -765,6 +800,63 @@ fn a_wrapper_in_a_given_system_has_the_compiled_bodies() {
     }
 }
 
+/// The compiled Kraz starts its trailer at rest (ChChassis.cpp:294-330) and ignores the wheel speeds of
+/// `SetInitWheelAngVel` (Kraz.cpp:93), which the variant 43 shows. As documented the whole road train moves with
+/// `SetInitFwdVel` and every wheel has its speed, those of the trailer that of the last axle of the tractor.
+#[test]
+fn the_kraz_starts_as_one_road_train() {
+    let mut m = VehicleModel::new("Kraz").unwrap();
+    assert!(m.set_init_fwd_vel(4.));
+    assert!(m.set_init_wheel_ang_vels(&[6., 6.5, 7., 7.5, 8., 8.5]));
+    for quirks in [false, true] {
+        m.set_compiled_quirks(quirks);
+        let v = m.initialize().unwrap();
+        assert!(v.vehicle.trailer().is_some());
+        for (id, body) in v.world.bodies().iter().enumerate() {
+            let moving = !quirks || id == v.chassis_body();
+            let expected = if moving { 4. * Vec3::X } else { Vec3::ZERO };
+            assert!((body.velocity - expected).norm() < 1e-12, "{quirks} {id}");
+        }
+        let speeds = v.vehicle.wheel_omegas(&v.train).unwrap();
+        let expected = [6., 6.5, 7., 7.5, 8., 8.5, 8., 8.5, 8., 8.5, 8., 8.5];
+        let factor = if quirks { 0. } else { -1. };
+        assert_eq!(speeds, expected.map(|x| factor * x));
+    }
+    // Four speeds are not those of three axles; the trailer has no other tire, brake or engine class.
+    m.set_compiled_quirks(false);
+    assert!(m.set_init_wheel_ang_vels(&[6.; 4]));
+    assert_eq!(m.initialize().err(), Some(ModelError::Invalid));
+    let mut m = VehicleModel::new("Kraz").unwrap();
+    m.set_tire_type(TireKind::Rigid);
+    assert_eq!(m.initialize().err(), Some(ModelError::NoTireClass));
+}
+
+/// `SetMaxMotorVoltageRatio`, `SetStallTorque` and `SetTireRollingResistance` belong to the ARTcar; values that are not
+/// positive and finite are refused and leave the options.
+#[test]
+fn other_wrappers_and_values_refuse_the_artcar_options() {
+    assert!(!VehicleModel::new("Sedan")
+        .unwrap()
+        .set_artcar_options(ARTCAR));
+    let mut m = VehicleModel::new("ARTcar").unwrap();
+    assert!(m.set_artcar_options(ARTCAR));
+    let own = m;
+    for bad in [0., -1., f64::NAN, f64::INFINITY] {
+        for i in 0..3 {
+            let mut o = ARTCAR;
+            *[
+                &mut o.voltage_ratio,
+                &mut o.stall_torque,
+                &mut o.rolling_resistance,
+            ][i] = bad;
+            // No rolling resistance is a value.
+            assert_eq!(m.set_artcar_options(o), i == 2 && bad == 0.);
+        }
+    }
+    assert!(m.set_artcar_options(ARTCAR));
+    assert_eq!(m, own);
+}
+
 /// The state after Initialize against the first state row, before any restart: masses, axle and steering counts, and
 /// the speeds of all bodies and shafts, which hold `SetInitFwdVel` and `SetInitWheelAngVel`. The positions are compared
 /// by [Maps::new].
@@ -782,7 +874,9 @@ fn the_initial_state_matches_the_compiled_wrapper() {
         } else {
             r.axles
         };
-        assert_eq!(m.vehicle.axle_count(), axles);
+        let trailer = m.vehicle.trailer();
+        let trailing = if trailer.is_some() { 3 } else { 0 };
+        assert_eq!(m.vehicle.axle_count(), axles + trailing);
         // GetChassis()->GetBody()->GetFrameRefToAbs is the frame of SetInitPosition here, turned about Z by the start
         // angle, with the speed of SetInitFwdVel along its X axis.
         let frame = m.ref_frame().unwrap();
@@ -793,7 +887,8 @@ fn the_initial_state_matches_the_compiled_wrapper() {
         let speed = o.init_position.rotation.rotate(Vec3::X * o.init_fwd_vel) - frame.velocity;
         assert!(gap <= 1e-12 && turn.vector().norm() <= 1e-12 && speed.norm() <= 1e-11);
         assert_eq!(m.vehicle.steerings().count(), r.starts[0].steering.len());
-        let mut sum: f64 = r.masses.iter().sum();
+        let own = trailer.map_or(r.masses.len(), |t| t.first_body);
+        let mut sum: f64 = r.masses[..own].iter().sum();
         assert!((m.mass().unwrap() - sum).abs() <= 1e-12 * sum);
         if name(variant) == "Duro" {
             // Duro_Vehicle adds the two rockers and the four rods of its roll stabilizer to the system only.

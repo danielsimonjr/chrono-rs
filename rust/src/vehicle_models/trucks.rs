@@ -567,7 +567,7 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 /// differentials turn the rear axle; the port drives both axles unless
 /// [super::wrapper::VehicleModel::set_compiled_quirks] is on. The bodies of the roll stabilizer of the Duro come after
 /// those of its subsystems ([add_stabilizer]). `mrole` builds a driveline for each `SetDriveType`.
-pub const WRAPPERS: [ModelClasses; 8] = [
+pub const WRAPPERS: [ModelClasses; 9] = [
     ModelClasses {
         name: "Duro",
         vehicles: &DURO_VEHICLES,
@@ -666,4 +666,27 @@ pub const WRAPPERS: [ModelClasses; 8] = [
         tires: MROLE_TIRES,
         defaults: SHAFT_DEFAULTS,
     },
+    // kraz::Kraz has no setter for its engine, transmission, tires, brakes, steering and driveline.
+    ModelClasses {
+        name: "Kraz",
+        vehicles: &[(
+            (DriveKind::Awd, BrakeType::Simple, SteeringKind::PitmanArm),
+            "Kraz_tractor",
+        )],
+        engines: &[(EngineKind::SimpleMap, "Kraz_tractor_EngineSimpleMap")],
+        transmissions: &[(
+            TransmissionKind::AutomaticSimpleMap,
+            "Kraz_tractor_AutomaticTransmissionSimpleMap",
+        )],
+        tires: &[(TireKind::TMeasy, "Kraz_tractor_Tire")],
+        defaults: ModelOptions {
+            tire: TireKind::TMeasy,
+            ..TRUCK_DEFAULTS
+        },
+    },
 ];
+
+/// The classes of the trailer that the wrapper named `wrapper` puts behind its vehicle, and of the tires of the trailer.
+pub(super) fn trailer(wrapper: &str) -> Option<(&'static str, &'static str)> {
+    (wrapper == "Kraz").then_some(("Kraz_trailer", "Kraz_trailer_Tire"))
+}

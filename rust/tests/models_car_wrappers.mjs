@@ -53,17 +53,30 @@ for (const drive of ["awd6", "awd8", "simpleXwd"])
     assert.equal(models.vehicleModelParts("Gator", { drive }).vehicle, "Gator_Vehicle");
 
 const fixed = await words("models-car-wrappers-fixed.csv");
-assert.equal(fixed.length, 13);
+assert.equal(fixed.length, 15);
+// The bound in m of the compiled Kraz after the step; measured: 1.1e-9 m native, 1.4e-9 m in Wasm.
+const KRAZ_STEP = 1e-8;
+const step = async (name, options) => {
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    system.world.setJointSolver("chrono-bb");
+    system.world.resetWheelTerrain(0, 0.8);
+    const car = system.addVehicleModel(name, { tire: "tmeasy", position: [1, 2, 0.6], ...options });
+    car.synchronize({ throttle: 1, steering: 0, braking: 0 });
+    car.advance(1e-3);
+    return car.state().position;
+};
 for (const r of fixed) {
-    const expected = r.slice(1, 4).map(Number);
+    let expected = r.slice(1, 4).map(Number);
+    if (r[0] === "Kraz") {
+        // Kraz_tractor_Chassis.cpp:39-40 drops the argument: the compiled chassis moves, as under the switch.
+        const moved = await step(r[0], { chassisFixed: true, compiledQuirks: true });
+        const gap = Math.hypot(...moved.map((x, k) => x - expected[k]));
+        console.log(`compiled Kraz with a fixed chassis: ${gap.toExponential(1)} m`);
+        expected = [1, 2, 0.6];
+        assert.ok(gap <= KRAZ_STEP && Math.hypot(...moved.map((x, k) => x - expected[k])) > 1e-6);
+    }
     for (const chassisFixed of [true, false]) {
-        const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-        system.world.setJointSolver("chrono-bb");
-        system.world.resetWheelTerrain(0, 0.8);
-        const car = system.addVehicleModel(r[0], { tire: "tmeasy", position: [1, 2, 0.6], chassisFixed });
-        car.synchronize({ throttle: 1, steering: 0, braking: 0 });
-        car.advance(1e-3);
-        const { position } = car.state();
+        const position = await step(r[0], { chassisFixed });
         assert.equal(position.every((x, k) => Math.abs(x - expected[k]) <= 1e-15), chassisFixed, `${r[0]} ${position}`);
     }
 }

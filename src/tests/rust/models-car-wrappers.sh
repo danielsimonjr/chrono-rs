@@ -12,8 +12,8 @@
 #    the transmission ("-" without a powertrain), the tire, the brake ("-" for an axle without one) of every axle and the
 #    steering mechanisms, the tire mass of every axle [kg] and the driveline. The Gator leaves its wheels without tires
 #    for the other tire types, and its Initialize then calls a null tire (Gator.cpp:162-168): no rows for them.
-#  - car-wrappers-fixed.csv: one row per wrapper, those of the U401, the UAZBUS and UAZBUS_SAE, the Duro, the LMTV and
-#    mrole_Full too, with SetChassisFixed(true) and TMeasy tires after one step of 1 ms from (1, 2, 0.6) m: chassis reference
+#  - car-wrappers-fixed.csv: one row per wrapper, those of the U401, the UAZBUS and UAZBUS_SAE, the Duro, the LMTV,
+#    mrole_Full, the MTV and the tractor of the Kraz too, with SetChassisFixed(true) and TMeasy tires after one step of 1 ms from (1, 2, 0.6) m: chassis reference
 #    position, GetSpeed [m/s].
 # Without ChronoModels_vehicle in the build, the model sources are compiled here. The program reads private members, so
 # it is built with -fno-access-control.
@@ -48,8 +48,10 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/gator/Gator.h"
 #include "chrono_models/vehicle/gclass/G500.h"
 #include "chrono_models/vehicle/jeep/Cherokee.h"
+#include "chrono_models/vehicle/kraz/Kraz.h"
 #include "chrono_models/vehicle/mrole/mrole.h"
 #include "chrono_models/vehicle/mtv/LMTV.h"
+#include "chrono_models/vehicle/mtv/MTV.h"
 #include "chrono_models/vehicle/sedan/Sedan.h"
 #include "chrono_models/vehicle/uaz/UAZBUS.h"
 #include "chrono_models/vehicle/uaz/UAZBUS_SAE.h"
@@ -223,7 +225,9 @@ static void choices(FILE* f, const char* wrapper) {
 template <class W>
 static void fixed(FILE* f, const char* wrapper) {
     W m;
-    m.SetTireType(TireModelType::TMEASY);
+    constexpr bool kraz = std::is_same_v<W, kraz::Kraz>;
+    if constexpr (!kraz)
+        m.SetTireType(TireModelType::TMEASY);
     m.SetChassisFixed(true);
     m.SetInitPosition(ChCoordsys<>(ChVector3d(1, 2, 0.6), QUNIT));
     m.Initialize();
@@ -232,9 +236,14 @@ static void fixed(FILE* f, const char* wrapper) {
     terrain.Initialize();
     m.Synchronize(0, {0, 1, 0, 0}, terrain);
     m.Advance(1e-3);
-    const auto& q = m.GetChassis()->GetPos();
+    ChWheeledVehicle* vehicle;
+    if constexpr (kraz)
+        vehicle = &m.GetTractor();
+    else
+        vehicle = &m.GetVehicle();
+    const auto& q = vehicle->GetChassis()->GetPos();
     std::fprintf(f, "%s", wrapper);
-    for (double v : {q.x(), q.y(), q.z(), m.GetVehicle().GetSpeed()})
+    for (double v : {q.x(), q.y(), q.z(), vehicle->GetSpeed()})
         p(f, v);
     std::fprintf(f, "\n");
 }
@@ -267,6 +276,8 @@ int main(int, char** argv) {
     fixed<duro::Duro>(x, "Duro");
     fixed<fmtv::LMTV>(x, "LMTV");
     fixed<mrole::mrole_Full>(x, "mrole_Full");
+    fixed<fmtv::MTV>(x, "MTV");
+    fixed<kraz::Kraz>(x, "Kraz");
     for (FILE* f : {d, c, x})
         std::fclose(f);
 }
@@ -281,7 +292,7 @@ if [ -e "$build/lib/libChronoModels_vehicle.so" ]; then
 else
     flags+=(-DCH_API_COMPILE_MODELS)
     while IFS= read -r file; do sources+=("$file"); done < <(
-        find "$models"/{sedan,bmw,artcar,gclass,gator,citybus,jeep,unimog,uaz,duro,mtv,mrole} -name '*.cpp' \
+        find "$models"/{sedan,bmw,artcar,gclass,gator,citybus,jeep,unimog,uaz,duro,mtv,mrole,kraz} -name '*.cpp' \
             ! -name '*AIDriver*' | sort)
 fi
 printf '%s\n' "${sources[@]}" |

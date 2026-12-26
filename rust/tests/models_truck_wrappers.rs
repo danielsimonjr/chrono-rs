@@ -32,13 +32,14 @@ use chrono_rs::{
     wheeled::{BodyMotion, TireHistory, VehicleState},
 };
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "UAZBUS",
     "UAZBUS_SAE",
     "LMTV",
     "MTV",
     "mrole_Full",
     "mrole_Reduced",
+    "Kraz",
 ];
 
 fn words(text: &str) -> Vec<Vec<&str>> {
@@ -243,7 +244,7 @@ fn options_choose_the_compiled_classes() {
         assert_eq!(m.parts(), Err(ModelError::NoTireClass));
         m.set_tire_type(TireKind::TMeasy);
         m.set_drive_type(DriveKind::Awd8);
-        let one_driveline = name.ends_with("MTV");
+        let one_driveline = name.ends_with("MTV") || *name == "Kraz";
         assert_eq!(m.parts() == Err(ModelError::NoVehicleClass), one_driveline);
     }
     // mrole_Reduced takes the classes of mrole_Full, with simple and with shaft brakes.
@@ -269,7 +270,7 @@ fn options_choose_the_compiled_classes() {
 }
 
 /// Rows of models-truck-wrappers-choices.csv.
-const ROWS: usize = 88;
+const ROWS: usize = 89;
 
 #[test]
 fn a_shaft_and_a_simple_part_are_refused() {

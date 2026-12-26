@@ -1042,10 +1042,12 @@ impl WheeledVehicle {
     /// The sums of `UpdateInertiaProperties` over the vehicle bodies: mass
     /// in kg, mass-weighted center of mass in kg·m and inertia in kg·m²
     /// about the world origin in world axes. Each body enters with its
-    /// principal frame.
+    /// principal frame. The trailer of [Self::attach_trailer] is not part of
+    /// the vehicle.
     pub fn inertia(&self, world: &System) -> Option<InertiaSum> {
         let mut sum = InertiaSum::default();
-        for id in self.bodies.clone() {
+        let end = self.trailer().map_or(self.bodies.end, |t| t.first_body);
+        for id in self.bodies.start..end {
             let body = world.body(id)?;
             sum.add(&PartInertia {
                 mass: body.mass(),
@@ -1239,7 +1241,7 @@ impl WheeledVehicle {
         set_masks(world, spindles, if state { u16::MAX } else { 0 })
     }
 
-    /// `GetNumberAxles`.
+    /// `GetNumberAxles`, with the axles of a trailer of [Self::attach_trailer].
     pub fn axle_count(&self) -> usize {
         self.axles().count()
     }

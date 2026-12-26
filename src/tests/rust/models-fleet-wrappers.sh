@@ -12,6 +12,9 @@
 # Initialize, and the simple-map powertrain where the default is the shaft one.
 # Further runs with one of the two option sets give mrole every other SetDriveType, with shaft brakes for mrole_Reduced
 # and SetRigidSteeringColumn(true) for mrole_Full, which changes nothing, and the MTV UseWalkingBeamRearSuspension(true).
+# ARTcar runs again with SetMaxMotorVoltageRatio(0.6), SetStallTorque(0.8) and SetTireRollingResistance(0.02), and the
+# Kraz with its trailer, whose axles, tires and brakes follow those of the tractor in every list; the mass and the number
+# of axles of the row 0 are those of the tractor. It has no drag, brake type, locks or tire type to set.
 # The Duro runs with the shaft powertrain, the only one that it has; its default leaves it without one.
 # mrole_Reduced goes through models-initialize.h, since its Initialize crashes.
 # The arms of the Gator front suspension and the universal joints of the Sedan rear suspension get unit axes at a right
@@ -80,6 +83,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/gator/Gator.h"
 #include "chrono_models/vehicle/gclass/G500.h"
 #include "chrono_models/vehicle/jeep/Cherokee.h"
+#include "chrono_models/vehicle/kraz/Kraz.h"
 #include "chrono_models/vehicle/mtv/LMTV.h"
 #include "chrono_models/vehicle/mtv/MTV.h"
 #include "chrono_models/vehicle/sedan/Sedan.h"
@@ -107,11 +111,32 @@ template <class M>
 using More = std::function<void(M&)>;
 
 template <class M>
+static ChWheeledVehicle& wheeled(M& m) {
+    if constexpr (std::is_same_v<M, kraz::Kraz>)
+        return m.GetTractor();
+    else
+        return m.GetVehicle();
+}
+
+// The axles of the vehicle, for the Kraz then those of its trailer, each with its chassis.
+template <class M>
+static std::vector<std::pair<std::shared_ptr<ChAxle>, ChChassis*>> all_axles(M& m) {
+    std::vector<std::pair<std::shared_ptr<ChAxle>, ChChassis*>> out;
+    for (auto& axle : wheeled(m).GetAxles())
+        out.push_back({axle, wheeled(m).GetChassis().get()});
+    if constexpr (std::is_same_v<M, kraz::Kraz>)
+        for (auto& axle : m.GetTrailer().GetAxles())
+            out.push_back({axle, m.GetTrailer().GetChassis().get()});
+    return out;
+}
+
+template <class M>
 static std::unique_ptr<M> build(bool options, const More<M>& more, double z) {
     // The unit axes of suspension-unit-axes.h are given in world axes.
     constexpr bool straight = std::is_same_v<M, sedan::Sedan> || std::is_same_v<M, gator::Gator>;
     auto m = std::make_unique<M>();
-    m->SetTireType(TireModelType::TMEASY);
+    if constexpr (requires { m->SetTireType(TireModelType::TMEASY); })
+        m->SetTireType(TireModelType::TMEASY);
     m->SetInitPosition(ChCoordsys<>(ChVector3d(1, 2, z), QuatFromAngleZ(straight ? 0 : 0.3)));
     if constexpr (std::is_same_v<M, duro::Duro>) {
         m->SetEngineType(EngineModelType::SHAFTS);
@@ -126,7 +151,8 @@ static std::unique_ptr<M> build(bool options, const More<M>& more, double z) {
         // MTV_Vehicle::Initialize reads six values.
         if constexpr (std::is_same_v<M, fmtv::MTV>)
             m->SetInitWheelAngVel({6, 6.5, 7, 7.5, 8, 8.5});
-        m->SetAerodynamicDrag(0.5, 50, 1.2);
+        if constexpr (requires { m->SetAerodynamicDrag(0.5, 50, 1.2); })
+            m->SetAerodynamicDrag(0.5, 50, 1.2);
         if constexpr (requires { m->SetTireCollisionType(ChTire::CollisionType::ENVELOPE); })
             m->SetTireCollisionType(ChTire::CollisionType::ENVELOPE);
         if constexpr (requires { m->SetBrakeType(BrakeType::SIMPLE); })
@@ -160,18 +186,19 @@ static void run(Output o, int variant, bool options, const More<M>& more) {
     {
         auto m = build<M>(options, more, 1);
         double low = std::numeric_limits<double>::infinity();
-        for (auto& axle : m->GetVehicle().GetAxles())
+        for (auto& [axle, chassis] : all_axles(*m))
             for (auto& wheel : axle->GetWheels())
                 low = std::min(low, wheel->GetSpindle()->GetPos().z() - wheel->GetTire()->GetRadius());
         z = std::round((1 - low) * 1000) / 1000;
     }
     auto m = build<M>(options, more, z);
-    auto& v = m->GetVehicle();
+    auto& v = wheeled(*m);
+    const auto axles = all_axles(*m);
     auto* sys = v.GetSystem();
-    for (auto& axle : v.GetAxles()) {
+    for (auto& [axle, chassis] : axles) {
         const auto frame = ChVector3d(1, 2, z) + axle->m_suspension->GetRelPosition();
-        unit_arms(*axle->m_suspension, *v.GetChassis(), frame);
-        unit_universals(*axle->m_suspension, *v.GetChassis(), frame);
+        unit_arms(*axle->m_suspension, *chassis, frame);
+        unit_universals(*axle->m_suspension, *chassis, frame);
     }
     if (std::is_same<M, jeep::Cherokee>::value) {
         auto solver = chrono_types::make_shared<ChSolverPSOR>();
@@ -200,7 +227,7 @@ static void run(Output o, int variant, bool options, const More<M>& more) {
         if (auto motor = std::dynamic_pointer_cast<ChShaftsMotorPosition>(item))
             steering.push_back(motor->GetPositionFunction());
     std::vector<std::shared_ptr<ChTMeasyTire>> tires;
-    for (auto& axle : v.GetAxles())
+    for (auto& [axle, chassis] : axles)
         for (auto& wheel : axle->GetWheels())
             tires.push_back(std::dynamic_pointer_cast<ChTMeasyTire>(wheel->GetTire()));
     const auto& shafts = sys->GetShafts();
@@ -265,7 +292,7 @@ static void run(Output o, int variant, bool options, const More<M>& more) {
             put3(f.force);
             put3(f.moment);
         }
-        for (auto& axle : v.GetAxles())
+        for (auto& [axle, chassis] : axles)
             for (auto& b : {axle->m_brake_left, axle->m_brake_right})
                 put(b ? b->GetBrakeTorque() / max_torque(*b) : 0);
         std::fprintf(o.csv, "\n");
@@ -334,6 +361,10 @@ int main(int, char** argv) {
     add(mtv);
     for (bool options : {false, true})
         add_with(mtv, options, [](auto& m) { m.UseWalkingBeamRearSuspension(true); });
+    add_with(std::type_identity<artcar::ARTcar>(), true, [](auto& m) {
+        m.SetMaxMotorVoltageRatio(0.6), m.SetStallTorque(0.8), m.SetTireRollingResistance(0.02);
+    });
+    add(std::type_identity<kraz::Kraz>());
     if (!argv[2]) {
         std::printf("%zu\n", runs.size());
         return 0;
@@ -357,7 +388,7 @@ if [ -e "$build/lib/libChronoModels_vehicle.so" ]; then
 else
     flags+=(-DCH_API_COMPILE_MODELS)
     while IFS= read -r file; do sources+=("$file"); done < <(
-        find "$models"/{sedan,bmw,artcar,gclass,gator,citybus,jeep,unimog,uaz,duro,mtv,mrole} -name '*.cpp' \
+        find "$models"/{sedan,bmw,artcar,gclass,gator,citybus,jeep,unimog,uaz,duro,mtv,mrole,kraz} -name '*.cpp' \
             ! -name '*AIDriver*' | sort)
 fi
 mkdir "$tmp/runs"

@@ -12,7 +12,8 @@
 #    at SetInitPosition((1, 2, 0.65), 0.3 rad about Z; 0 for the Sedan and the Gator, suspension-unit-axes.h) after
 #    Initialize and, for the kinds 0 to 3, one Set...VisualizationType call:
 #      0: body index (free bodies in sys->GetBodies() order), COM position xyz, rotation e0..e3, mass;
-#      1: part (0 chassis, 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bars, which no call changes, 7 subchassis), type (0 NONE, 1 PRIMITIVES, 2 MESH, 3
+#      1: part (0 chassis, 1 suspension, 2 steering, 3 wheel, 4 tire, 5 rear chassis, 6 anti-roll bars, which no call changes, 7 subchassis,
+#         and of the trailer of the Kraz, whose chassis is part 5: 8 suspension, 9 wheel, 10 tire), type (0 NONE, 1 PRIMITIVES, 2 MESH, 3
 #         COLLISION), number of shapes on the free bodies and on the links, the number after a second call with NONE,
 #         and the first type of this part with the same rows 2 and 3 (they stand once, under that type);
 #      2: part, type, body index, shape (0 cylinder, 1 box, 2 triangle mesh, 3 sphere), its frame in body axes from the center of
@@ -22,7 +23,7 @@
 #      3: part, type, shape of a link (0 segment, 1 spring), radius, resolution and turns of a spring (0 for a segment),
 #         the two end points of the link in world axes;
 #      4: SetChassisCollisionType (0 NONE, 1 PRIMITIVES, 2 HULLS, 3 MESH; an SMC system for 1 and 3, else NSC), chassis (0 front, 1
-#         rear), number of contact shapes, collision enabled, family, family group and mask of its body,
+#         rear or trailer), number of contact shapes, collision enabled, family, family group and mask of its body,
 #         and number of its visual shapes for VisualizationType::COLLISION;
 #      5: the first two columns of kind 4, shape (0 box, 1 convex hull, 2 triangle mesh), its frame in the reference frame (xyz,
 #         e0..e3), lengths of a box, sliding friction and restitution, then Young modulus, Poisson ratio, kn, gn, kt and gt
@@ -116,6 +117,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/jeep/Cherokee_Chassis.h"
 #include "chrono_models/vehicle/jeep/Cherokee_RigidTire.h"
 #include "chrono_models/vehicle/jeep/Cherokee_Wheel.h"
+#include "chrono_models/vehicle/kraz/Kraz.h"
 #include "chrono_models/vehicle/kraz/Kraz_tractor_Chassis.h"
 #include "chrono_models/vehicle/kraz/Kraz_tractor_Wheel.h"
 #include "chrono_models/vehicle/kraz/Kraz_trailer_Chassis.h"
@@ -170,6 +172,8 @@ static size_t shapes(const ChPhysicsItem& item) {
 }
 
 template <class M>
+static constexpr bool KRAZ = std::is_same_v<M, kraz::Kraz>;
+template <class M>
 static constexpr bool TWO_CHASSIS = std::is_same_v<M, fmtv::LMTV> || std::is_same_v<M, fmtv::MTV>;
 // The rear suspension of the MTV.
 static bool walking_beam = false;
@@ -180,13 +184,14 @@ static std::unique_ptr<M> build(TireModelType tire, CollisionType collision, ChC
     constexpr bool straight = std::is_same_v<M, sedan::Sedan> || std::is_same_v<M, gator::Gator>;
     auto m = std::make_unique<M>();
     m->SetContactMethod(method);
-    m->SetTireType(tire);
+    if constexpr (!KRAZ<M>)
+        m->SetTireType(tire);
     m->SetChassisCollisionType(collision);
     if constexpr (std::is_same_v<M, fmtv::MTV>)
         m->UseWalkingBeamRearSuspension(walking_beam);
     m->SetInitPosition(ChCoordsys<>(ChVector3d(1, 2, 0.65), QuatFromAngleZ(straight ? 0 : 0.3)));
     initialize(*m);
-    if (straight)
+    if constexpr (straight)
         for (auto& axle : m->GetVehicle().GetAxles()) {
             auto& s = *axle->m_suspension;
             const auto at = m->GetChassisBody()->GetFrameRefToAbs().TransformPointLocalToParent(s.GetRelPosition());
@@ -270,12 +275,34 @@ static void visual(const std::string& name) {
         parts.push_back(5);
     if (std::is_same_v<M, fmtv::MTV>)
         parts.push_back(7);
+    if (KRAZ<M>)
+        parts.insert(parts.end(), {5, 8, 9, 10});
     for (int part : parts) {
         std::vector<std::string> seen;
         for (int type = 0; type < 4; type++) {
             auto m = build<M>(TireModelType::TMEASY, CollisionType::NONE, ChContactMethod::NSC);
+            std::map<int, VisualizationType> now;
+            for (int k = 0; k <= 10; k++)
+                now[k] = VisualizationType::NONE;
             auto choose = [&](int part, VisualizationType vis) {
-                switch (part) {
+                now[part] = vis;
+                if constexpr (KRAZ<M>) {
+                    switch (part) {
+                        case 0:
+                        case 5:
+                            return m->SetChassisVisualizationType(now[0], now[5]);
+                        case 1:
+                        case 8:
+                            return m->SetSuspensionVisualizationType(now[1], now[8]);
+                        case 2:
+                            return m->SetSteeringVisualizationType(vis);
+                        case 3:
+                        case 9:
+                            return m->SetWheelVisualizationType(now[3], now[9]);
+                        default:
+                            return m->SetTireVisualizationType(now[4], now[10]);
+                    }
+                } else switch (part) {
                     case 0:
                         return m->SetChassisVisualizationType(vis);
                     case 1:
@@ -414,16 +441,23 @@ static void collide(const std::string& name) {
     const CollisionType types[] = {CollisionType::NONE, CollisionType::PRIMITIVES, CollisionType::HULLS, CollisionType::MESH};
     for (int type = 0; type < 4; type++) {
         auto m = build<M>(TireModelType::TMEASY, types[type], type % 2 ? ChContactMethod::SMC : ChContactMethod::NSC);
-        std::vector<std::shared_ptr<ChBodyAuxRef>> list = {m->GetChassisBody()};
-        for (auto& c : m->GetVehicle().m_chassis_rear)
-            list.push_back(c->GetBody());
+        std::vector<std::shared_ptr<ChBodyAuxRef>> list;
+        if constexpr (KRAZ<M>) {
+            list = {m->GetTractorChassisBody(), m->GetTrailer().GetChassis()->GetBody()};
+        } else {
+            list = {m->GetChassisBody()};
+            for (auto& c : m->GetVehicle().m_chassis_rear)
+                list.push_back(c->GetBody());
+        }
         for (size_t i = 0; i < list.size(); i++) {
             const std::string start = name + ',' + std::to_string(type) + ',' + std::to_string(i);
             auto model = list[i]->GetCollisionModel();
             csv << 4 << ',' << start << ',' << (model ? model->GetNumShapes() : 0) << ',' << list[i]->IsCollisionEnabled() << ','
                 << (model ? model->GetFamily() : -1) << ',' << (model ? model->GetFamilyGroup() : 0) << ','
                 << (model ? model->GetFamilyMask() : 0) << ',';
-            if (i == 0)
+            if constexpr (KRAZ<M>)
+                m->SetChassisVisualizationType(VisualizationType::COLLISION, VisualizationType::COLLISION);
+            else if (i == 0)
                 m->SetChassisVisualizationType(VisualizationType::COLLISION);
             else if constexpr (TWO_CHASSIS<M>)
                 m->SetChassisRearVisualizationType(VisualizationType::COLLISION);
@@ -493,7 +527,9 @@ static void wrapper(const std::string& name) {
     std::cerr << name << std::endl;
     visual<M>(name);
     collide<M>(name);
-    rigid<M>(name);
+    // The Kraz has TMeasy tires only.
+    if constexpr (!KRAZ<M>)
+        rigid<M>(name);
 }
 
 static std::string relative(const std::string& file) {
@@ -726,6 +762,7 @@ int main(int, char** argv) {
     wrapper<man::MAN_5t>("MAN_5t");
     wrapper<man::MAN_7t>("MAN_7t");
     wrapper<man::MAN_10t>("MAN_10t");
+    wrapper<kraz::Kraz>("Kraz");
     if (!csv || !table || !wheels || !contacts)
         throw std::runtime_error("failed to write the outputs");
 }

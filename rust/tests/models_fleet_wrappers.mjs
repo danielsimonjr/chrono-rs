@@ -1,4 +1,4 @@
-// The two-axle wrapper classes and mrole_Full through Wasm (addVehicleModel) against the compiled wrappers: the replay of
+// The wrapper classes of chrono_models/vehicle but for the HMMWV, the MAN and the FEDA through Wasm (addVehicleModel) against the compiled wrappers: the replay of
 // rust/tests/models_fleet_wrappers.rs with the same table (models-fleet-wrappers.csv, whose format stands in
 // src/tests/rust/models-fleet-wrappers.sh), the same start rows, 20 steps of 1 ms with 4096 Barzilai-Borwein iterations and
 // the same bounds, MARGIN times the errors of models-fleet-wrappers-measured.tsv.
@@ -24,7 +24,9 @@ const SETTINGS = [["mrole_Reduced", true, { drive: "fwd", brake: "shafts" }], ["
     ["mrole_Full", false, { drive: "rwd" }], ["mrole_Full", true, { drive: "awd6" }],
     ["mrole_Full", true, { drive: "awd8" }], ["mrole_Full", true, { drive: "simple" }],
     ["mrole_Full", false, { drive: "simpleXwd" }], ["MTV", false, {}], ["MTV", true, {}],
-    ["MTV", false, { walkingBeam: true }], ["MTV", true, { walkingBeam: true }]];
+    ["MTV", false, { walkingBeam: true }], ["MTV", true, { walkingBeam: true }],
+    ["ARTcar", true, { voltageRatio: 0.6, stallTorque: 0.8, rollingResistance: 0.02 }],
+    ["Kraz", false, {}], ["Kraz", true, {}]];
 const VARIANTS = [...NAMES.flatMap(([name, brake]) => [[name, brake, false, {}], [name, brake, true, {}]]),
     ...SETTINGS.map(([name, odd, setting]) => [name, "simple", odd, setting])];
 const MARGIN = 4;
@@ -46,11 +48,13 @@ function choices(name, brake, odd, z) {
         compiledQuirks: true };
     if (name === "Duro") Object.assign(o, { engine: "shafts", transmission: "automaticShafts" });
     const simple = (brake === "simple") !== (odd && name !== "mrole_Reduced");
-    if (simple && brake !== null && name !== "ARTcar") o.brakeLocking = true;
+    const kraz = name === "Kraz";
+    if (simple && brake !== null && name !== "ARTcar" && !kraz) o.brakeLocking = true;
     if (!odd) return { ...o, tireStepSize: 2e-4 };
-    Object.assign(o, { contactMethod: "smc", speed: 4, wheelSpeeds: name === "MTV" ? [6, 6.5, 7, 7.5, 8, 8.5] : [6, 6.5, 7, 7.5], aerodynamicDrag: [0.5, 50, 1.2] });
+    Object.assign(o, { contactMethod: "smc", speed: 4, wheelSpeeds: name === "MTV" || kraz ? [6, 6.5, 7, 7.5, 8, 8.5] : [6, 6.5, 7, 7.5] });
+    if (!kraz) o.aerodynamicDrag = [0.5, 50, 1.2];
     if (name !== "Sedan") o.tireCollision = "envelope";
-    if (!["ARTcar", "UAZBUS_SAE", "mrole_Reduced"].includes(name)) o.brake = simple ? "simple" : "shafts";
+    if (!["ARTcar", "UAZBUS_SAE", "mrole_Reduced", "Kraz"].includes(name)) o.brake = simple ? "simple" : "shafts";
     if (name.startsWith("mrole") || name.endsWith("MTV"))
         Object.assign(o, { engine: "simpleMap", transmission: "automaticSimpleMap" });
     return o;
@@ -67,6 +71,9 @@ function chooseSolver(world, name) {
 // The places of the driveline shafts of the port in the compiled order, by their number: none, 2WD, 4WD, 6WD and 8WD.
 const LINES = { 0: [], 2: [0, 1], 5: [0, 1, 2, 4, 3], 7: [0, 1, 2, 3, 4, 6, 5],
     11: [0, 1, 5, 2, 6, 3, 7, 4, 8, 9, 10] };
+// The outside wheels of the Kraz come after all inside ones; the compiled order goes from axle to axle.
+const wheelOrder = (tires, trailer) => trailer === null ? tires
+    : [0, 1, 2, 3, 6, 7, 10, 11, 12, 13, 14, 15, 4, 5, 8, 9].map(i => tires[i]);
 const largest = Array(6).fill(0);
 let compared = 0;
 for (let variant = 0; variant < VARIANTS.length; variant++) {
@@ -84,12 +91,12 @@ for (let variant = 0; variant < VARIANTS.length; variant++) {
     if (odd) world.setSmc();
     const car = system.addVehicleModel(name, { ...choices(name, brake, odd, z), ...setting });
     if (odd) {
-        // The Gator and SetDriveType(SIMPLE) have the simple driveline without a clutch, CityBus has no
+        // The Gator and SetDriveType(SIMPLE) have the simple driveline without a clutch, CityBus and Kraz have no
         // LockAxleDifferential, and a 2WD driveline has no central clutch.
         const simple = name === "Gator" || setting.drive === "simple";
         if (simple) assert.throws(() => car.lockAxleDifferential(-1, true), RangeError);
-        else if (name !== "CityBus") car.lockAxleDifferential(-1, true);
-        if (!["Sedan", "BMW_E90", "ARTcar", "Gator", "CityBus", "Cherokee"].includes(name) && !simple &&
+        else if (!["CityBus", "Kraz"].includes(name)) car.lockAxleDifferential(-1, true);
+        if (!["Sedan", "BMW_E90", "ARTcar", "Gator", "CityBus", "Cherokee", "Kraz"].includes(name) && !simple &&
             !["fwd", "rwd"].includes(setting.drive))
             car.lockCentralDifferential(true);
     }
@@ -116,11 +123,15 @@ for (let variant = 0; variant < VARIANTS.length; variant++) {
     });
     // The shafts of the port: the axle shafts, the driveline, the shaft brakes and the powertrain. The compiled order has
     // the brake shafts of an axle after its axle shafts and other places of the differential boxes and group shafts.
-    const { axles } = car, hub = car.brakes, torques = car.brakeTorques();
+    // The axles of a trailer come after the driveline, in the port and in the compiled order.
+    const trailer = car.trailer(), axles = trailer?.firstAxle ?? car.axles;
+    assert.deepEqual([axles, car.axles], name === "Kraz" ? [3, 6] : [axles, axles]);
+    const behind = 2 * (car.axles - axles);
+    const hub = car.brakes, torques = car.brakeTorques();
     const shaftBrakes = i => hub[i] === null && torques[i] !== null;
     const brakeCount = torques.filter((_, i) => shaftBrakes(i)).length;
     const powerCount = car.powertrain && car.simplePowertrain() === null ? 6 : 0;
-    const lineCount = ns - 2 * axles - brakeCount - powerCount;
+    const lineCount = ns - 2 * axles - behind - brakeCount - powerCount;
     const line = LINES[lineCount].map(i => 2 * axles + i);
     let next = 2 * axles + lineCount;
     const shafts = Array.from({ length: axles }, (_, a) => [2 * a, 2 * a + 1,
@@ -143,7 +154,7 @@ for (let variant = 0; variant < VARIANTS.length; variant++) {
                 rotation: product(b.slice(3, 7), bodies[i].turn), velocity: b.slice(7, 10),
                 angularVelocity: b.slice(10) })),
             shafts: s.shafts.map(([angle, speed], i) => ({ id: shafts[i], angle, speed })),
-            tires: s.tires.map(t => ({ bristles: t.slice(0, 2), lagged: { force: t.slice(2, 5), moment: t.slice(5) } })),
+            tires: wheelOrder(s.tires, trailer).map(t => ({ bristles: t.slice(0, 2), lagged: { force: t.slice(2, 5), moment: t.slice(5) } })),
             brakes: s.brakes, gear: simple ? 0 : s.gear, shiftElapsed: simple ? 0 : s.shiftElapsed,
             outputTorque: simple ? 0 : s.outputTorque, throttle: simple ? 0 : s.throttle,
             steering: setpoint(s.steering[0]),
@@ -189,4 +200,30 @@ for (let variant = 0; variant < VARIANTS.length; variant++) {
         });
     }
 }
+if (!only || only === "Kraz") {
+    // The compiled Kraz starts its trailer and all wheels at rest; as documented the road train moves as one.
+    for (const compiledQuirks of [false, true]) {
+        const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        const car = system.addVehicleModel("Kraz", { speed: 4, wheelSpeeds: [6, 6.5, 7, 7.5, 8, 8.5], compiledQuirks });
+        const { chassis, firstBody } = car.trailer();
+        assert.ok(chassis >= firstBody && car.chassis < firstBody);
+        for (const id of [car.chassis, chassis, ...car.wheels]) {
+            const speed = !compiledQuirks || id === car.chassis ? 4 : 0;
+            assert.ok(Math.hypot(...system.world.state(id).velocity.map((x, i) => x - (i ? 0 : speed))) < 1e-12);
+        }
+        const speeds = Array.from({ length: 6 }, (_, i) => system.train.state(i).speed);
+        assert.ok(speeds.every((v, i) => v === (compiledQuirks ? 0 : -[6, 6.5, 7, 7.5, 8, 8.5][i])));
+    }
+    for (const options of [{ wheelSpeeds: [6, 6, 6, 6] }, { tire: "rigid" }, { voltageRatio: 0.6 }]) {
+        const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        assert.throws(() => system.addVehicleModel("Kraz", options), RangeError);
+    }
+}
+if (!only || only === "ARTcar")
+    for (const [key, values] of [["voltageRatio", [0, -1, NaN]], ["stallTorque", [0, -1, Infinity]],
+        ["rollingResistance", [-1, NaN]]])
+        for (const value of values) {
+            const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+            assert.throws(() => system.addVehicleModel("ARTcar", { tire: "tmeasy", [key]: value }), RangeError);
+        }
 console.log(`models fleet wrappers: ${compared} values, largest errors`, largest.map(e => e.toExponential(1)).join(" "));

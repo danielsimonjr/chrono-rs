@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash models-truck-wrappers.sh BUILD OUT [crash] (shared Chrono_core and Chrono_vehicle)
-# The truck wrapper classes uaz::UAZBUS, uaz::UAZBUS_SAE, fmtv::LMTV, fmtv::MTV, mrole::mrole_Full and mrole::mrole_Reduced of
-# chrono_models/vehicle, compiled here. Writes into OUT (headerless CSV, 17 significant digits):
+# The truck wrapper classes uaz::UAZBUS, uaz::UAZBUS_SAE, fmtv::LMTV, fmtv::MTV, mrole::mrole_Full, mrole::mrole_Reduced and
+# kraz::Kraz of chrono_models/vehicle, compiled here. Writes into OUT (headerless CSV, 17 significant digits):
 #  - defaults.csv: the members of a wrapper as its constructor sets them: wrapper, contact method, chassis collision
 #    type, chassis fixed, engine type, transmission type, tire type, brake type, steering type, brake locking, tire
 #    step size [s], initial position xyz [m], rotation e0..e3, forward speed [m/s], the first four wheel speeds
@@ -9,7 +9,8 @@
 #  - choices.csv: one row per option set after Initialize: wrapper, the options tire, engine, transmission, brake,
 #    steering, operation ("-" where the wrapper has no setter), then the class names (typeid) of the vehicle, the
 #    engine and the transmission ("-" without a powertrain), the tire of every wheel, the brake of every axle and the
-#    steering mechanisms, the tire mass [kg] and GetMaxTireSpeed [m/s] (0 where the wrapper has none). A type that
+#    steering mechanisms, the tire mass [kg] and GetMaxTireSpeed [m/s] (0 where the wrapper has none).
+#    The Kraz has no setter for a type; its row names the classes of the tractor. A type that
 #    leaves the wheels of a wrapper without tires is left out: Initialize then calls a null tire. mrole_Reduced has no rows: mrole::Initialize
 #    puts tires on the axles 2 and 3 (mrole.cpp:158, 202, 228, 254), which mrole_VehicleReduced does not have, and
 #    crashes for every tire type (mrole_VehicleReduced.cpp:75 makes two axles). With the argument crash the program
@@ -65,6 +66,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_vehicle/chassis/ChRigidChassis.h"
 #include "chrono_vehicle/terrain/RigidTerrain.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChTMeasyTire.h"
+#include "chrono_models/vehicle/kraz/Kraz.h"
 #include "chrono_models/vehicle/mrole/mrole.h"
 #include "chrono_models/vehicle/mrole/mrole_TMeasyTire.h"
 #include "chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionShafts.h"
@@ -136,6 +138,12 @@ template <class W>
 static void defaults(FILE* f, const char* wrapper) {
     W m;
     std::string brake = "-", steering = "-";
+    TireModelType tire = TireModelType::TMEASY;
+    bool drag = false;
+    if constexpr (requires { m.m_tireType; })
+        tire = m.m_tireType;
+    if constexpr (requires { m.m_apply_drag; })
+        drag = m.m_apply_drag;
     int locking = -1;
     if constexpr (requires { m.m_brake_type; })
         brake = name_of(BRAKES, m.m_brake_type);
@@ -146,7 +154,7 @@ static void defaults(FILE* f, const char* wrapper) {
     std::fprintf(f, "%s,%s,%s,%d,%s,%s,%s,%s,%s,%s", wrapper, m.m_contactMethod == ChContactMethod::NSC ? "nsc" : "smc",
                  m.m_chassisCollisionType == CollisionType::NONE ? "none" : "other", (int)m.m_fixed,
                  name_of(ENGINES, m.m_engineType), name_of(TRANSMISSIONS, m.m_transmissionType),
-                 name_of(TIRES, m.m_tireType), brake.c_str(), steering.c_str(),
+                 name_of(TIRES, tire), brake.c_str(), steering.c_str(),
                  locking < 0 ? "-" : (locking ? "1" : "0"));
     p(f, m.m_tire_step_size);
     const auto& c = m.m_initPos;
@@ -154,7 +162,7 @@ static void defaults(FILE* f, const char* wrapper) {
         p(f, v);
     for (int i = 0; i < 4; i++)
         p(f, m.m_initOmega[i]);
-    p(f, m.m_apply_drag);
+    p(f, drag);
     std::fprintf(f, "\n");
 }
 
@@ -162,7 +170,9 @@ template <class W>
 static void choice(FILE* f, const char* wrapper, TireModelType tire, EngineModelType engine,
                    TransmissionModelType transmission, BrakeType brake, SteeringTypeWV steering, int operation) {
     W m;
-    m.SetTireType(tire);
+    constexpr bool kraz = std::is_same_v<W, kraz::Kraz>;
+    if constexpr (!kraz)
+        m.SetTireType(tire);
     if constexpr (has_powertrain<W>) {
         m.SetEngineType(engine);
         m.SetTransmissionType(transmission);
@@ -183,7 +193,12 @@ static void choice(FILE* f, const char* wrapper, TireModelType tire, EngineModel
         speed = m.GetMaxTireSpeed();
     }
     m.Initialize();
-    auto& v = m.GetVehicle();
+    ChWheeledVehicle* vehicle;
+    if constexpr (kraz)
+        vehicle = &m.GetTractor();
+    else
+        vehicle = &m.GetVehicle();
+    auto& v = *vehicle;
     auto power = v.GetPowertrainAssembly();
     std::string tire_class, brake_class, steering_class;
     for (auto& mechanism : v.m_steerings)
@@ -380,6 +395,7 @@ int main(int argc, char** argv) {
     defaults<fmtv::MTV>(f, "MTV");
     defaults<mrole::mrole_Full>(f, "mrole_Full");
     defaults<mrole::mrole_Reduced>(f, "mrole_Reduced");
+    defaults<kraz::Kraz>(f, "Kraz");
     std::fclose(f);
     f = open("choices.csv");
     choices<uaz::UAZBUS>(f, "UAZBUS", true);
@@ -387,6 +403,8 @@ int main(int argc, char** argv) {
     choices<fmtv::LMTV>(f, "LMTV", false);
     choices<fmtv::MTV>(f, "MTV", false);
     choices<mrole::mrole_Full>(f, "mrole_Full", false);
+    choice<kraz::Kraz>(f, "Kraz", TireModelType::TMEASY, EngineModelType::SIMPLE_MAP,
+                       TransmissionModelType::AUTOMATIC_SIMPLE_MAP, BrakeType::SIMPLE, SteeringTypeWV::PITMAN_ARM, 0);
     std::fclose(f);
     f = open("run.csv");
     FILE* g = open("states.csv");
@@ -401,7 +419,7 @@ models="$root/src/chrono_models/vehicle"
 flags=(-std=c++20 -O1 -DNDEBUG -fno-access-control -DCH_API_COMPILE_MODELS -I"$root/src"
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen")
 # One object per source, compiled at the same time.
-find "$models/uaz" "$models/mtv" "$models/mrole" "$tmp/main.cpp" -name '*.cpp' -print0 |
+find "$models/kraz" "$models/uaz" "$models/mtv" "$models/mrole" "$tmp/main.cpp" -name '*.cpp' -print0 |
     xargs -0 -P "$(nproc)" -I{} sh -c 'source=$1; objects=$2; shift 2
         exec "$@" -c "$source" -o "$objects/$(basename "$source" .cpp).o"' sh {} "$tmp" "${CXX:-$compiler}" "${flags[@]}"
 "${CXX:-$compiler}" "$tmp"/*.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"

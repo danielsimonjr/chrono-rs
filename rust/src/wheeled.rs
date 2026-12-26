@@ -36,6 +36,7 @@ mod torsion;
 mod trailer;
 mod walking;
 mod xwd;
+pub use axles::Trailer;
 pub use balancer::{Balancer, BalancerSpec};
 pub use json::ManifestFiles;
 pub use parts::{LinePart, ModelVehicleSpec, NO_PART};

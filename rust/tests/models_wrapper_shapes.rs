@@ -26,7 +26,7 @@ use chrono_rs::{
 };
 use std::collections::BTreeMap;
 
-// Positions, lengths (m) and quaternion components of the visual shapes; the largest measured difference is 3.6e-15.
+// Positions, lengths (m) and quaternion components of the visual shapes; the largest measured difference is 5.4e-15.
 const TOLERANCE: f64 = 2e-14;
 // Frames and lengths (m) of the contact shapes and, relative above 1, the sums over their points; the largest measured
 // difference is 0.
@@ -35,7 +35,7 @@ const CONTACT: f64 = 0.;
 // is 6.4e-16.
 const RIGID: f64 = 4e-15;
 
-const MODELS: [&str; 21] = [
+const MODELS: [&str; 22] = [
     "HMMWV_Full",
     "HMMWV_Reduced",
     "Sedan",
@@ -57,6 +57,7 @@ const MODELS: [&str; 21] = [
     "MAN_5t",
     "MAN_7t",
     "MAN_10t",
+    "Kraz",
 ];
 /// The chassis classes of kind 5 that no wrapper of the port builds.
 const CLASSES: [&str; 4] = [
@@ -65,7 +66,7 @@ const CLASSES: [&str; 4] = [
     "Kraz_tractor_Chassis",
     "Kraz_trailer_Chassis",
 ];
-const PARTS: [VehiclePart; 8] = [
+const PARTS: [VehiclePart; 11] = [
     VehiclePart::Chassis,
     VehiclePart::Suspension,
     VehiclePart::Steering,
@@ -74,6 +75,9 @@ const PARTS: [VehiclePart; 8] = [
     VehiclePart::ChassisRear,
     VehiclePart::AntirollBar,
     VehiclePart::Subchassis,
+    VehiclePart::TrailerSuspension,
+    VehiclePart::TrailerWheel,
+    VehiclePart::TrailerTire,
 ];
 const TYPES: [VisualizationType; 4] = [
     VisualizationType::None,
@@ -164,6 +168,9 @@ fn only(part: usize, vis: VisualizationType) -> VehicleVisualization {
         &mut types.chassis_rear,
         &mut none,
         &mut types.subchassis,
+        &mut types.trailer_suspension,
+        &mut types.trailer_wheel,
+        &mut types.trailer_tire,
     ][part] = vis;
     types
 }
@@ -387,7 +394,7 @@ fn the_visual_shapes_match_the_compiled_wrappers() {
         }
     }
     println!("{count:?} shapes, links and calls, largest difference {worst:.1e}");
-    assert_eq!(count, [2490, 744, 461]);
+    assert_eq!(count, [2673, 816, 498]);
 }
 
 #[test]
@@ -401,6 +408,7 @@ fn every_group_takes_its_own_type() {
         wheel: VisualizationType::Mesh,
         tire: VisualizationType::Primitives,
         subchassis: VisualizationType::Primitives,
+        ..VehicleVisualization::default()
     };
     let shapes = m.visual_shapes(&v.world, &v.vehicle, all).unwrap();
     let count = |part| shapes.bodies.iter().filter(|s| s.part == part).count();
@@ -601,7 +609,7 @@ fn the_chassis_contact_shapes_match_the_compiled_wrappers() {
         }
     }
     println!("{count:?} chassis and shapes, largest difference {worst:.1e}");
-    assert_eq!(count, [96, shapes.values().map(Vec::len).sum()]);
+    assert_eq!(count, [104, shapes.values().map(Vec::len).sum()]);
 }
 
 /// The documented type NONE has no contact shapes, and the visualization type COLLISION shows the hulls, or the mesh
@@ -735,6 +743,9 @@ fn the_spindles_match_the_compiled_wrappers() {
             if (name, tire) == ("Sedan", TireKind::RigidMesh) || name == "BMW_E90" {
                 continue;
             }
+            if name == "Kraz" && tire != TireKind::TMeasy {
+                continue;
+            }
             let mut m = model(name);
             m.set_tire_type(tire);
             let own = m
@@ -751,7 +762,7 @@ fn the_spindles_match_the_compiled_wrappers() {
             for (axle, pair) in own.iter().enumerate() {
                 for (side, own) in pair.iter().enumerate() {
                     let label = format!("{name} {tire:?} axle {axle} side {side}");
-                    let rows = table[name].get(&(kind, axle, side));
+                    let rows = table.get(name).and_then(|t| t.get(&(kind, axle, side)));
                     assert_eq!(own.is_some(), rows.is_some(), "{label}");
                     let (Some(own), Some(rows)) = (own, rows) else {
                         continue;

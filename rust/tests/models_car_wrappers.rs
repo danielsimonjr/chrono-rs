@@ -12,8 +12,8 @@ use chrono_rs::{
         self,
         car_wrappers::rear_tire,
         wrapper::{
-            BrakeType, ChassisCollision, DriveKind, EngineKind, ModelError, SteeringKind, TireKind,
-            TransmissionKind, VehicleModel,
+            BrakeType, ChassisCollision, DriveKind, EngineKind, ModelError, ModelVehicle,
+            SteeringKind, TireKind, TransmissionKind, VehicleModel,
         },
     },
 };
@@ -174,24 +174,42 @@ fn options_choose_the_compiled_classes() {
     assert_eq!(gator.parts(), Err(ModelError::NoVehicleClass));
 }
 
+/// A wrapper with TMeasy tires after one step of 1 ms from (1, 2, 0.6) m.
+fn step(name: &str, fixed: bool, quirks: bool) -> ModelVehicle {
+    let mut m = VehicleModel::new(name).unwrap();
+    m.set_tire_type(TireKind::TMeasy);
+    m.set_chassis_fixed(fixed);
+    m.set_compiled_quirks(quirks);
+    assert!(m.set_init_position(Frame::new(Vec3::new(1., 2., 0.6), Quat::IDENTITY)));
+    let mut m = m.initialize().unwrap();
+    *m.world.wheel_terrain_mut() = Terrain::flat(0., 0.8).unwrap();
+    let mut d = DriverCommands::default();
+    assert!(d.set_throttle(1.));
+    m.synchronize(&d).unwrap();
+    m.advance(1e-3).unwrap();
+    m
+}
+
+/// The bound in m of the compiled Kraz after the step; measured: 1.1e-9 m native, 1.4e-9 m in Wasm.
+const KRAZ_STEP: f64 = 1e-8;
+
 /// `SetChassisFixed`: the pose and the speed of the chassis after a step, to the rounding of the pose.
 #[test]
 fn a_fixed_chassis_stays_as_compiled() {
     let rows = words(include_str!("models-car-wrappers-fixed.csv"));
-    assert_eq!(rows.len(), 13);
+    assert_eq!(rows.len(), 15);
     for r in &rows {
-        let v: Vec<f64> = r[1..].iter().map(|v| v.parse().unwrap()).collect();
+        let mut v: Vec<f64> = r[1..].iter().map(|v| v.parse().unwrap()).collect();
+        if r[0] == "Kraz" {
+            // Kraz_tractor_Chassis.cpp:39-40 drops the argument: the compiled chassis moves, as under the switch.
+            let moved = step(r[0], true, true).ref_frame().unwrap().frame.position;
+            let gap = (moved - Vec3::new(v[0], v[1], v[2])).norm();
+            println!("compiled Kraz with a fixed chassis: {gap:.1e} m");
+            assert!(gap <= KRAZ_STEP && (moved - Vec3::new(1., 2., 0.6)).norm() > 1e-6);
+            v = vec![1., 2., 0.6, 0.];
+        }
         for fixed in [true, false] {
-            let mut m = VehicleModel::new(r[0]).unwrap();
-            m.set_tire_type(TireKind::TMeasy);
-            m.set_chassis_fixed(fixed);
-            assert!(m.set_init_position(Frame::new(Vec3::new(1., 2., 0.6), Quat::IDENTITY)));
-            let mut m = m.initialize().unwrap();
-            *m.world.wheel_terrain_mut() = Terrain::flat(0., 0.8).unwrap();
-            let mut d = DriverCommands::default();
-            assert!(d.set_throttle(1.));
-            m.synchronize(&d).unwrap();
-            m.advance(1e-3).unwrap();
+            let m = step(r[0], fixed, false);
             let p = m.ref_frame().unwrap().frame.position;
             let same = [p.x - v[0], p.y - v[1], p.z - v[2]]
                 .iter()

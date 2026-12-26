@@ -6,7 +6,7 @@ use super::{ChassisCollision, Manifest, ModelError, VehicleModel};
 use crate::{
     axle::{VisualBox, VisualCylinder, VisualLink},
     chassis::ChassisShapes,
-    math::{Frame, Quat},
+    math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
     physics::System,
     steering::Subsystem,
@@ -19,7 +19,7 @@ use crate::{
     wheel::{
         segment_cylinder, Side, SpindlePart, SpindleShape, SpindleVisual, TireVisual, WheelVisual,
     },
-    wheeled::{Steering, SteeringSpec, SuspensionSpec, WheeledVehicle},
+    wheeled::{Axle, Steering, SteeringSpec, SuspensionSpec, Trailer, TrailerSpec, WheeledVehicle},
 };
 use std::collections::BTreeMap;
 
@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VehicleVisualization {
     pub chassis: VisualizationType,
-    /// `SetChassisRearVisualizationType` of the LMTV and the MTV; no effect on a vehicle with one chassis.
+    /// `SetChassisRearVisualizationType` of the LMTV and the MTV and the trailer chassis of the Kraz; no effect on a vehicle with one chassis.
     pub chassis_rear: VisualizationType,
     /// `SetSubchassisVisualizationType` of the MTV: the walking beams, with the same shapes for every type but `NONE`;
     /// no effect on a vehicle without them.
@@ -37,6 +37,12 @@ pub struct VehicleVisualization {
     pub steering: VisualizationType,
     pub wheel: VisualizationType,
     pub tire: VisualizationType,
+    /// The second argument of `Kraz::SetSuspensionVisualizationType`, `SetWheelVisualizationType` and
+    /// `SetTireVisualizationType`: the parts of the trailer, whose chassis takes [Self::chassis_rear]. No effect on a
+    /// vehicle without a trailer.
+    pub trailer_suspension: VisualizationType,
+    pub trailer_wheel: VisualizationType,
+    pub trailer_tire: VisualizationType,
 }
 
 impl Default for VehicleVisualization {
@@ -50,6 +56,9 @@ impl Default for VehicleVisualization {
             steering: none,
             wheel: none,
             tire: none,
+            trailer_suspension: none,
+            trailer_wheel: none,
+            trailer_tire: none,
         }
     }
 }
@@ -67,6 +76,9 @@ pub enum VehiclePart {
     AntirollBar,
     /// The walking beams of the MTV.
     Subchassis,
+    TrailerSuspension,
+    TrailerWheel,
+    TrailerTire,
 }
 
 /// A shape on a body of the [System]: a sphere, box, cylinder or triangle mesh. Its frame is in body axes from the
@@ -254,32 +266,13 @@ impl VehicleModel {
             out.boxes(VehiclePart::Subchassis, &shapes.boxes);
         }
 
-        let suspensions = manifest.suspensions();
-        if suspensions.len() != car.axle_count() {
-            return Err(bad);
-        }
-        for ((spec, location), axle) in suspensions.into_iter().zip(car.axles()) {
-            let part = VehiclePart::Suspension;
-            let frame = origin * Frame::new(location, Quat::IDENTITY);
-            let draw = types.suspension != V::None;
-            // The lost stabilizer point is one of the class DeDionAxle that reads a file; the axles of the Duro have it.
-            let quirks = self.compiled_quirks && matches!(spec, SuspensionSpec::Rigid(_));
-            let shapes = spec
-                .visual_shapes(world, axle, frame, draw, quirks)
-                .ok_or(bad)?;
-            out.cylinders(part, &shapes.cylinders).ok_or(bad)?;
-            for s in shapes.spheres {
-                let item = ShapeItem {
-                    frame: Frame::new(s.center, Quat::IDENTITY),
-                    radius: s.radius,
-                    ..ShapeItem::default()
-                };
-                out.push(part, s.body, item);
-            }
-            out.boxes(part, &shapes.boxes);
-            out.links
-                .extend(shapes.links.into_iter().map(|link| (part, link)));
-        }
+        let own = car.trailer().map_or(car.axle_count(), |t| t.first_axle);
+        let mut axles = car.axles();
+        let parts_of = (VehiclePart::Suspension, types.suspension);
+        let list = manifest.suspensions();
+        let these = axles.by_ref().take(own);
+        self.suspension_shapes(&mut out, parts_of, world, origin, (list, these.collect()))
+            .ok_or(bad)?;
 
         let steering = manifest.steering();
         if steering.len() != car.steerings().count() {
@@ -319,48 +312,155 @@ impl VehicleModel {
                 .ok_or(bad)?;
         }
 
-        let tire = |class: &str| match types.tire {
-            V::None => Ok(None),
-            _ => {
-                let text = self.class_json(class).ok_or(bad)?;
-                let text = super::contact::with_contact_mesh(class, self.options.tire, text);
-                let text = text.ok_or(bad)?;
-                let tir = |file: &str| super::super::tir(file).map(str::to_owned);
-                TireVisual::from_json_with(&text, tir).ok_or(bad).map(Some)
-            }
-        };
         // The front axle and the others, as in [Self::initialize_in].
         let rear = super::super::car_wrappers::rear_tire(parts.tire);
-        let tires = [tire(parts.tire)?, tire(rear)?];
-        let wheel_type = match types.wheel {
+        let unit = AxleShapes {
+            parts: [VehiclePart::Wheel, VehiclePart::Tire],
+            types: [types.wheel, types.tire],
+            tires: [parts.tire, rear],
+            object: &object,
+            catalog: &catalog,
+        };
+        let these = car.axles().take(own).collect();
+        self.wheel_shapes(&mut out, world, unit, these).ok_or(bad)?;
+
+        if let Some(trailer) = car.trailer() {
+            self.trailer_shapes(&mut out, world, trailer, axles.collect(), types)
+                .ok_or(bad)?;
+        }
+        Ok(out)
+    }
+
+    /// The shapes of the suspensions `list`, each at its location in the chassis frame `origin`, of the installed axles.
+    fn suspension_shapes(
+        &self,
+        out: &mut VehicleShapes,
+        (part, vis): (VehiclePart, VisualizationType),
+        world: &System,
+        origin: Frame,
+        (list, axles): (Vec<(&SuspensionSpec, Vec3)>, Vec<&Axle>),
+    ) -> Option<()> {
+        (list.len() == axles.len()).then_some(())?;
+        for ((spec, location), axle) in list.into_iter().zip(axles) {
+            let frame = origin * Frame::new(location, Quat::IDENTITY);
+            let draw = vis != VisualizationType::None;
+            // The lost stabilizer point is one of the class DeDionAxle that reads a file; the axles of the Duro have it.
+            let quirks = self.compiled_quirks && matches!(spec, SuspensionSpec::Rigid(_));
+            let shapes = spec.visual_shapes(world, axle, frame, draw, quirks)?;
+            out.cylinders(part, &shapes.cylinders)?;
+            for s in shapes.spheres {
+                let item = ShapeItem {
+                    frame: Frame::new(s.center, Quat::IDENTITY),
+                    radius: s.radius,
+                    ..ShapeItem::default()
+                };
+                out.push(part, s.body, item);
+            }
+            out.boxes(part, &shapes.boxes);
+            out.links
+                .extend(shapes.links.into_iter().map(|link| (part, link)));
+        }
+        Some(())
+    }
+
+    /// The shapes of the wheels and tires of the axles of a description.
+    fn wheel_shapes(
+        &self,
+        out: &mut VehicleShapes,
+        world: &System,
+        unit: AxleShapes,
+        axles: Vec<&Axle>,
+    ) -> Option<()> {
+        use VisualizationType as V;
+        let [wheel_part, tire_part] = unit.parts;
+        let [wheel_type, tire_type] = unit.types;
+        let tire = |class: &str| match tire_type {
+            V::None => Some(None),
+            _ => {
+                let text = self.class_json(class)?;
+                let text = super::contact::with_contact_mesh(class, self.options.tire, text)?;
+                let tir = |file: &str| super::super::tir(file).map(str::to_owned);
+                TireVisual::from_json_with(&text, tir).map(Some)
+            }
+        };
+        let tires = [tire(unit.tires[0])?, tire(unit.tires[1])?];
+        let wheel_type = match wheel_type {
             V::Mesh if self.name() == "Gator" => V::None,
             other => other,
         };
-        let entries = object.objects("Axles").ok_or(bad)?;
-        for (index, (entry, axle)) in entries.iter().zip(car.axles()).enumerate() {
-            for (file, side, offset) in rims(entry).ok_or(bad)? {
+        let entries = unit.object.objects("Axles")?;
+        (entries.len() == axles.len()).then_some(())?;
+        for (index, (entry, axle)) in entries.iter().zip(axles).enumerate() {
+            for (file, side, offset) in rims(entry)? {
                 let body = axle.spindles()[usize::from(side == Side::Right)];
-                world.body(body).ok_or(bad)?;
-                let mut spindle = SpindleVisual::new(side, offset).ok_or(bad)?;
+                world.body(body)?;
+                let mut spindle = SpindleVisual::new(side, offset)?;
                 if wheel_type != V::None {
-                    let text = catalog.get(file).ok_or(bad)?;
-                    let wheel = WheelVisual::from_json(text).ok_or(bad)?;
-                    spindle.add_wheel(&wheel, wheel_type).ok_or(bad)?;
+                    let wheel = WheelVisual::from_json(unit.catalog.get(file)?)?;
+                    spindle.add_wheel(&wheel, wheel_type)?;
                 }
                 if let Some(tire) = &tires[index.min(1)] {
-                    spindle.add_tire(tire, types.tire).ok_or(bad)?;
+                    spindle.add_tire(tire, tire_type)?;
                 }
                 for (owner, shape) in spindle.shapes() {
                     let part = match owner {
-                        SpindlePart::Wheel => VehiclePart::Wheel,
-                        SpindlePart::Tire => VehiclePart::Tire,
+                        SpindlePart::Wheel => wheel_part,
+                        SpindlePart::Tire => tire_part,
                     };
                     out.push(part, body, spindle_item(shape.clone()));
                 }
             }
         }
-        Ok(out)
+        Some(())
     }
+
+    /// The shapes of the trailer of the wrapper on its installed `axles`.
+    fn trailer_shapes(
+        &self,
+        out: &mut VehicleShapes,
+        world: &System,
+        trailer: &Trailer,
+        axles: Vec<&Axle>,
+        types: VehicleVisualization,
+    ) -> Option<()> {
+        let (class, tire) = super::super::trucks::trailer(self.name())?;
+        let text = super::super::json(class)?;
+        let files = super::super::input_files(class)?;
+        let catalog: BTreeMap<_, _> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let spec = TrailerSpec::from_json(&text, &catalog)?;
+        let object = Object::parse_vehicle(&text)?;
+        let origin = trailer.chassis.reference_moving_frame(world)?.frame;
+        if types.chassis_rear != VisualizationType::None {
+            let (_, chassis) = super::super::chassis_classes(class).next()?;
+            let collision = self.options.chassis_collision;
+            let contact = chassis_contact(chassis, collision, self.compiled_quirks)?;
+            let text = catalog.get(chassis)?;
+            for item in chassis_items(text, types.chassis_rear, &contact, self.compiled_quirks)? {
+                out.push(VehiclePart::ChassisRear, trailer.chassis.body, item);
+            }
+        }
+        let list = spec.axles.iter().map(|a| (&a.suspension, a.location));
+        let part = (VehiclePart::TrailerSuspension, types.trailer_suspension);
+        self.suspension_shapes(out, part, world, origin, (list.collect(), axles.clone()))?;
+        let unit = AxleShapes {
+            parts: [VehiclePart::TrailerWheel, VehiclePart::TrailerTire],
+            types: [types.trailer_wheel, types.trailer_tire],
+            tires: [tire, tire],
+            object: &object,
+            catalog: &catalog,
+        };
+        self.wheel_shapes(out, world, unit, axles)
+    }
+}
+
+/// The wheels and tires that [VehicleModel::wheel_shapes] draws: the parts and types of the wheels and the tires, the
+/// tire classes of the first and the other axles and the description with its input files.
+struct AxleShapes<'a> {
+    parts: [VehiclePart; 2],
+    types: [VisualizationType; 2],
+    tires: [&'a str; 2],
+    object: &'a Object,
+    catalog: &'a BTreeMap<&'static str, &'a str>,
 }
 
 #[cfg(test)]

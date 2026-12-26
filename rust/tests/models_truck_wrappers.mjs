@@ -50,7 +50,7 @@ for (const r of choices) {
     assert.equal(JSON.parse(models.json(parts.vehicle))["Steering Subsystems"].map(x => x["Input File"]).join("|"),
         r[12], r.join());
 }
-assert.equal(choices.length, 88);
+assert.equal(choices.length, 89);
 {
     // The compiled mrole_Reduced::Initialize crashes; the port gives it the classes of mrole_Full.
     const { vehicle, engine, transmission, tire } = models.vehicleModelParts("mrole_Reduced", { tire: "tmeasy" });
