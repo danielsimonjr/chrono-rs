@@ -24,7 +24,9 @@ Step 7 returned 2 the first time, at its last command: `cmp ../target/wasm.bin .
 
 `wheeled_sync` and `vehicle_cosim_wheeled`, known as failing on Linux, pass at this commit.
 
-Not run: the other steps of rust.yml (Python and C# bindings, the browser and WebGPU jobs, the tests of the source package).
+Not run: the other steps of rust.yml (Python and C# bindings, the browser and WebGPU jobs, the whole suite from the source package).
+
+Beyond the list: ten test files of the lane (54 tests) pass from the unpacked archive of rust/package-source.sh, so the data files that they read are packaged.
 
 ## Open rows
 
@@ -63,7 +65,7 @@ In wheel run 2 the tire is a cylinder that would lie flat on a flat patch. There
 
 ## Open, and what each item needs
 
-- OutputVisualizationData of the Rigid (80), GranularOMP (140) and GranularDEM (125) nodes: nothing blocks them. `write_visualization_assets` came into main during this lane. They need a call of it over the tagged bodies, an export, and a text row in the three generators.
+- OutputVisualizationData of the Rigid (80), GranularOMP (140) and GranularDEM (125) nodes. This departs from LEAD.md, which says to use `write_visualization_assets` if it is in main at the last gate. It is in main and it is not used: the lane had stopped new ports for its last gate. Nothing else blocks the rows. They need a call of it over the tagged bodies, an export, and a text row in the three generators.
 - ChVehicleCosimTireNode.h:81 EnableTirePressure and 17 rows of ChVehicleCosimTireNodeFlexible: the joined step of system and FEA mesh (rust-system-mesh).
 - ChVehicleCosimTerrainNodeGranularSPH, 20 rows: a terrain node over crm_terrain, its specification reader, SPH boundary markers on a triangle mesh.
 - ChSolidFEATire, 7 rows: a tetrahedral tire mesh (SolidFEATire.h has no audit and no port).
@@ -111,9 +113,18 @@ Paths below are in src/chrono_vehicle unless noted.
 
 ## Names
 
-- Reused: Mesh, crm_terrain, the SCM terrain, the granular system, the tire models, axle, driveline and `write` helpers of the parts.
+- Reused: `scm::Mesh::rounded` (wheel rig on SCM soil; the lane has no copy of it), crm_terrain, the SCM terrain, the granular system, the tire models, axle, driveline and `write` helpers of the parts.
 - New, last header: `WheelRigModel`, `loaded_travel`, `steering_map`, `SteeringActuator`, `Joint::set_imposed_angles`, `project_positions`; exports `wheel_rig_*`, `steering_actuator_*`; `createWheelRigModel`, `addSteeringActuator`, `wheelTestRigTerrainForce`, `wheelTestRigTerrainDefaults`.
+- Removed: none.
 - No bit of `CompiledQuirks` was added.
+
+## Changes in shared files
+
+- rust/src/joints/motion_imposed.rs: `angle` takes the start of the step, so a `Setpoint` law keeps its rate. After the merge this is inside `motion()` of main and applies to every caller. `Joint::set_imposed_angles` is new. Both went in with the wheel rig (3d2fff3cb1), not in a commit of their own. The replay of the wheel rig holds the rate; no test covers it alone.
+- rust/src/joints.rs: `project_positions`, new and crate-private.
+- rust/src/wheel.rs: `tmeasy_lagged_loads` now calls the new `tire_lagged_loads`, which also serves handling tires. Its results are the same.
+- rust/src/wasm/terrain.rs, rust/src/terrain/road_ground.rs: the merged `ShapeLine` of main is used.
+- rust/tests/boundary_fuzz.mjs: the lane added `cosim_terrain_settle` and `sph_fsi_synchronize` to the set COUNT.
 
 ## To know
 
