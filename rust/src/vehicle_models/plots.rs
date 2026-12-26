@@ -1,6 +1,6 @@
 //! `GenerateCharacteristicPlots` of the TMeasy and TMsimple tire classes of chrono_models: the file that the class
 //! writes for Gnuplot. The title and the file name are the port keys `Characteristic Plots|Title` and `File Name` of
-//! `tire-visual.tsv`; the text is `plot_script` of the tire model.
+//! `tire-visual.tsv` and `cars3-visual.tsv`; the text is `plot_script` of the tire model.
 use crate::{
     vehicle_json::Object,
     wheel::{TMeasyModel, TMsimpleTire},
@@ -16,8 +16,9 @@ pub struct PlotFile {
 /// `GenerateCharacteristicPlots(directory)` of the tire class `class` whose part is named `part`: the file
 /// `directory/37x12.5x16.5_part.gpl` for the Generic tires and `directory/365_65_R20_60psipart.gpl` for the FEDA tires.
 ///
-/// Three compiled classes leave out the separator after the directory name and write beside the directory
-/// (Generic_TMsimpleTire.cpp:70, FEDA_TMeasyTire.cpp:93, FEDA_TMsimpleTire.cpp:81), and the compiled scripts are not
+/// Seven compiled classes leave out the separator after the directory name and write beside the directory
+/// (Generic_TMsimpleTire.cpp:70, FEDA_TMeasyTire.cpp:93, FEDA_TMsimpleTire.cpp:81, HMMWV_TMsimpleTire.cpp:70,
+/// BMW_E90_TMsimpleTireFront.cpp:84, BMW_E90_TMsimpleTireRear.cpp:84, MAN_TMsimpleTire.cpp:69), and the compiled scripts are not
 /// usable (see [TMeasyModel::plot_script] and [TMsimpleTire::plot_script]): `compiled_quirks` returns those.
 ///
 /// `None` for a class without the method and for a directory or part name above 1024 bytes or with a NUL.
