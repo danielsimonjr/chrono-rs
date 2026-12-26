@@ -1,5 +1,6 @@
 // createSynManager over NetRunner against the compiled SynChronoManager of three ranks (synchrono-exchange.csv, see
-// rust/tests/synchrono_exchange.rs for the rows): keys, zombies, heartbeats and every message of every agent, exact.
+// rust/tests/synchrono_exchange.rs for the rows): keys, zombies, heartbeats, every message of every agent and the record
+// of the MPI calls with the bytes and lengths of each packet, exact.
 // Also updateFromVehicle of createSynAgent (1e-12 relative to the largest number of the row), printStepStatistics and
 // the SynChrono data path. The nodes run in one process over MessagePorts.
 // Usage: node rust/tests/synchrono_exchange.mjs path/to/chrono_rs.wasm
@@ -15,23 +16,22 @@ const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8").trim
 const rows = read("synchrono-exchange.csv").map(line => line.split(",").map(Number)).map(([rank, kind, ...v]) => [rank, kind, v]);
 const text = (kind) => read("synchrono-exchange.txt").map(line => line.split("\t")).filter(v => v[0] === kind).map(v => v.slice(1));
 
-const pose = (s) => {
-    const a = (0.4 + 0.3 * s) / 2, k = Math.sin(a) / 3;
-    return { pos: [3 * s - 1, 0.5 * s * s, 1.25 + 0.1 * s], rot: [Math.cos(a), 2 * k, -k, 2 * k] };
-};
+const pose = (s) => ({ pos: [3 * s - 1, 0.5 * s * s, 1.25 + 0.1 * s], rot: [0.5, 0.5, -0.5, 0.5] });
 const messages = await createSynMessages(wasm);
-const empty = {
-    wheeled: { json: "", chassis_vis_file: "", wheel_vis_file: "", tire_vis_file: "" },
+const files = {
+    wheeled: { json: "", chassis_vis_file: "hmmwv/hmmwv_chassis.obj", wheel_vis_file: "hmmwv/hmmwv_rim.obj", tire_vis_file: "hmmwv/hmmwv_tire_left.obj" },
     tracked: {
-        json: "", chassis_vis_file: "", track_shoe_vis_file: "", left_sprocket_vis_file: "", right_sprocket_vis_file: "",
-        left_idler_vis_file: "", right_idler_vis_file: "", left_road_wheel_vis_file: "", right_road_wheel_vis_file: "",
+        json: "", chassis_vis_file: "M113/meshes/Chassis.obj", track_shoe_vis_file: "M113/meshes/TrackShoeBand.obj",
+        left_sprocket_vis_file: "M113/meshes/SprocketBand_L.obj", right_sprocket_vis_file: "M113/meshes/SprocketBand_R.obj",
+        left_idler_vis_file: "M113/meshes/Idler_L.obj", right_idler_vis_file: "M113/meshes/Idler_R.obj",
+        left_road_wheel_vis_file: "M113/meshes/Roller_L.obj", right_road_wheel_vis_file: "M113/meshes/Roller_R.obj",
     },
-    copter: { chassis_vis_file: "", propeller_vis_file: "" },
+    copter: { chassis_vis_file: "robot/copters/hexi_body.obj", propeller_vis_file: "robot/copters/prop.obj" },
 };
 const description = (kind, source, parts) => [
-    { source, type: "wheeled_description", ...empty.wheeled, num_wheels: parts },
-    { source, type: "tracked_description", ...empty.tracked, num_track_shoes: 4, num_sprockets: 2, num_idlers: 2, num_road_wheels: 4 },
-    { source, type: "copter_description", ...empty.copter, num_props: parts },
+    { source, type: "wheeled_description", ...files.wheeled, num_wheels: parts },
+    { source, type: "tracked_description", ...files.tracked, num_track_shoes: 4, num_sprockets: 2, num_idlers: 2, num_road_wheels: 4 },
+    { source, type: "copter_description", ...files.copter, num_props: parts },
 ][kind];
 const zero = { pos_dt: [0, 0, 0], rot_dt: [0, 0, 0, 0], pos_dt2: [0, 0, 0], rot_dt2: [0, 0, 0, 0] };
 const full = (s) => ({ ...pose(s), ...zero });
@@ -47,6 +47,24 @@ async function group(count) {
     const founders = ports.map((_, rank) => rank);
     return Promise.all(founders.map(async rank => new NetRunner(await createNetNode(wasm, { rank, founders }), createPortLink(rank, ports[rank]))));
 }
+
+// The MPI calls that SynMPICommunicator makes for the packets of a runner. The constructor of SynFlatBuffersManager
+// finishes an empty buffer (SynFlatBuffersManager.cpp:31), which stays behind the first packet of a node.
+const nothing = messages.encode([]);
+const recorded = (runner, rank, calls) => ({
+    node: runner.node,
+    async allGather(bytes, options) {
+        const behind = calls.length === 6 ? nothing : [];
+        const sent = Uint8Array.from([...bytes, ...behind]);
+        new DataView(sent.buffer).setUint32(0, sent.length - 4, true);
+        const hash = sent.reduce((h, b) => Math.imul(h ^ b, 16777619) >>> 0, 2166136261);
+        const own = sent.length;
+        const result = await runner.allGather(bytes, options);
+        const lengths = [0, 1, 2].map(r => r === rank ? own : result.packets.find(p => p.rank === r).bytes.length + behind.length);
+        calls.push([4, own, 1, 1, 1, 1, 0], [5, hash, own, 2, ...lengths, 0, lengths[0], lengths[0] + lengths[1], 2, 0]);
+        return result;
+    },
+});
 
 let arrivals = 0;
 async function node(runner, rank, compiledQuirks) {
@@ -77,7 +95,9 @@ async function node(runner, rank, compiledQuirks) {
     }
     const count = () => manager.zombies.length;
     if (rank === 2) out.push([rank, 11, [Number(manager.addZombie(description(0, [0, 1], 6)))]]);
-    assert.equal(manager.setCommunicator(runner), true);
+    // The constructor of SynMPICommunicator, its barrier, and the two barriers above.
+    const calls = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 0], [3, 0]];
+    assert.equal(manager.setCommunicator(recorded(runner, rank, calls)), true);
     const before = manager.info.communicatorInitialized;
     const result = await manager.initialize();
     out.push([rank, 12, [Number(before), Number(manager.info.communicatorInitialized)]]);
@@ -95,7 +115,12 @@ async function node(runner, rank, compiledQuirks) {
         const due = t >= manager.info.nextSync;
         if (due) {
             updates++;
-            for (const { agent, kind } of logs) agent.setState(state(kind, [-1, -1], 0.5 * updates));
+            for (const { agent, kind } of logs) {
+                const sent = state(kind, [-1, -1], 0.5 * updates);
+                // SynTrackedVehicleStateMessage::SetState assigns `time = time`.
+                if (compiledQuirks && kind === 1) sent.time = 0;
+                agent.setState(sent);
+            }
         }
         assert.equal(await manager.synchronize(t), due);
         for (const { log } of logs) out.push(...log.rows.splice(0));
@@ -117,6 +142,8 @@ async function node(runner, rank, compiledQuirks) {
     const info = manager.info;
     assert.equal(info.skipped, rank === 1 ? 2 : 0);
     assert.ok(info.last[2] > 0 && info.total[2] >= info.last[2] && info.initialized);
+    // Without the quirks the tracked state holds its time, which makes the packet of node 1 longer.
+    if (compiledQuirks) out.push(...[...calls, [6]].map(c => [rank, 13, c]));
     assert.match(manager.printStepStatistics(), /^ Timers \(ms \[s\]\):\n {3}Agent update: {4}.*\n.*\n.*\n {3}Msg\. processing: .*\]\n$/);
     return out;
 }
@@ -127,7 +154,7 @@ function expected(rank, compiledQuirks) {
     const out = [];
     let removed = 0;
     for (const [r, kind, values] of rows) {
-        if (r !== rank || kind >= 20 || kind === 6) continue;
+        if (r !== rank || kind >= 20 || kind === 6 || (kind === 13 && !compiledQuirks)) continue;
         const v = kind === 2 ? values.slice(0, 3) : [...values];
         if (!compiledQuirks && kind === 5 && v[5] === 2 && out.some(([, k, w]) => k === 5 && w.join() === v.join())) {
             if (v[1] === 1) removed++;
@@ -137,7 +164,7 @@ function expected(rank, compiledQuirks) {
         out.push([r, kind, v]);
     }
     for (const [, kind, v] of out) {
-        if (kind === 5 && v[5] === 1 && v[2] === 1 && v[3] === 1) {
+        if (!compiledQuirks && kind === 5 && v[5] === 1 && v[2] === 1 && v[3] === 1) {
             assert.equal(v[4], 0);
             v[4] = out.find(([, k, w]) => k === 5 && w[0] === v[0] && w[1] === v[1] && w[2] === 1 && w[3] === 2 && w[5] === 1)[2][4];
         }

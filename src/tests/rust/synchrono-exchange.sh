@@ -3,8 +3,8 @@
 # SynChronoManager.cpp, SynMPICommunicator.cpp and SynAgentFactory.cpp of three
 # ranks on threads, SynWheeledVehicleAgent::Update of a real ChWheeledVehicle
 # object, SynDataPath.cpp and the functions of SynFlatBuffers_generated.h.
-# mpi.h is a stand-in: five MPI calls over shared memory and a barrier of the
-# threads. Every other source is the original. Build requirements as in
+# mpi.h is a stand-in over shared memory and a barrier of the threads, which
+# records every call with its arguments. Every other source is the original. Build requirements as in
 # synchrono-zombies.sh.
 # synchrono-exchange.csv, headerless, "rank,row,values": 1 AddAgent (result,
 #   key); 2 Initialize (result, zombies, agents, communicator initialized);
@@ -15,7 +15,13 @@
 #   (which, result); 8 Initialize without a communicator (result, ok); 9
 #   MPI rank and count; 10 Barrier (the ranks that have arrived when it ends);
 #   11 AddZombie; 12 m_initialized of a SynCommunicator before and after its
-#   Initialize (SynMPICommunicator overrides it, so row 2 has 0).
+#   Initialize (SynMPICommunicator overrides it, so row 2 has 0); 13 an MPI
+#   call of the rank, in order: 0 MPI_Init (argc), 1 MPI_Comm_rank, 2
+#   MPI_Comm_size, 3 MPI_Barrier (communicator each), 4 MPI_Allgather (the int
+#   sent, count, type, count, type, communicator), 5 MPI_Allgatherv (32-bit
+#   FNV-1a of the bytes sent, count, type, lengths, displacements, type,
+#   communicator), 6 MPI_Finalize; the values of the stand-in are
+#   MPI_COMM_WORLD 0, MPI_INT 1, MPI_BYTE 2.
 #   Row 20 of rank 0 is Update: vehicle, time, wheel count, chassis motion
 #   (pos, rot, v, omega, a, alpha), chassis pose (pos, rot and their first and
 #   second derivatives); row 21 one wheel: vehicle, index, offset, motion, pose.
@@ -45,9 +51,10 @@ mkdir -p "$tmp/chrono_vehicle" "$tmp/chrono_synchrono"
 sed '/#cmakedefine/d;/^@.*@$/d' "$root/src/chrono_synchrono/SynConfig.h.in" > "$tmp/chrono_synchrono/SynConfig.h"
 sed '/^@.*@$/d' "$root/src/chrono_vehicle/ChConfigVehicle.h.in" > "$tmp/chrono_vehicle/ChConfigVehicle.h"
 cat > "$tmp/mpi.h" <<'CPP'
-// Stand-in: the MPI calls of SynMPICommunicator for ranks on threads.
+// Stand-in: the MPI calls of SynMPICommunicator for ranks on threads, each recorded with its arguments.
 #pragma once
 #include <barrier>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 enum { MPI_COMM_WORLD, MPI_INT, MPI_BYTE };
@@ -56,27 +63,43 @@ constexpr int COUNT = 3;
 inline thread_local int rank = 0;
 inline const void* sent[COUNT];
 inline std::barrier<> gate(COUNT);
+inline thread_local std::vector<std::vector<double>> calls;
+inline void exchange(const void* in, char* out, const int* lengths, const int* starts) {
+    sent[rank] = in;
+    gate.arrive_and_wait();
+    for (int i = 0; i < COUNT; ++i)
+        std::memcpy(out + starts[i], sent[i], lengths[i]);
+    gate.arrive_and_wait();
 }
-inline int MPI_Init(int*, char***) { return 0; }
-inline int MPI_Finalize() { return 0; }
-inline int MPI_Comm_rank(int, int* r) { *r = ranks::rank; return 0; }
-inline int MPI_Comm_size(int, int* n) { *n = ranks::COUNT; return 0; }
-inline int MPI_Barrier(int) { ranks::gate.arrive_and_wait(); return 0; }
-inline int MPI_Allgatherv(const void* in, int, int, void* out, const int* lengths, const int* starts, int, int) {
-    ranks::sent[ranks::rank] = in;
-    ranks::gate.arrive_and_wait();
-    for (int i = 0; i < ranks::COUNT; ++i)
-        std::memcpy(static_cast<char*>(out) + starts[i], ranks::sent[i], lengths[i]);
-    ranks::gate.arrive_and_wait();
+}
+inline int MPI_Init(int* argc, char***) { ranks::calls.push_back({0, double(*argc)}); return 0; }
+inline int MPI_Finalize() { ranks::calls.push_back({6}); return 0; }
+inline int MPI_Comm_rank(int comm, int* r) { ranks::calls.push_back({1, double(comm)}); *r = ranks::rank; return 0; }
+inline int MPI_Comm_size(int comm, int* n) { ranks::calls.push_back({2, double(comm)}); *n = ranks::COUNT; return 0; }
+inline int MPI_Barrier(int comm) { ranks::calls.push_back({3, double(comm)}); ranks::gate.arrive_and_wait(); return 0; }
+inline int MPI_Allgatherv(const void* in, int count, int type, void* out, const int* lengths, const int* starts,
+                          int out_type, int comm) {
+    std::uint32_t hash = 2166136261u;
+    for (int i = 0; i < count; ++i)
+        hash = (hash ^ static_cast<const std::uint8_t*>(in)[i]) * 16777619u;
+    std::vector<double> call{5, double(hash), double(count), double(type)};
+    call.insert(call.end(), lengths, lengths + ranks::COUNT);
+    call.insert(call.end(), starts, starts + ranks::COUNT);
+    call.insert(call.end(), {double(out_type), double(comm)});
+    ranks::calls.push_back(call);
+    ranks::exchange(in, static_cast<char*>(out), lengths, starts);
     return 0;
 }
-inline int MPI_Allgather(const void* in, int, int, void* out, int, int, int) {
+inline int MPI_Allgather(const void* in, int count, int type, void* out, int out_count, int out_type, int comm) {
+    ranks::calls.push_back({4, double(*static_cast<const int*>(in)), double(count), double(type), double(out_count),
+                            double(out_type), double(comm)});
     int lengths[ranks::COUNT], starts[ranks::COUNT];
     for (int i = 0; i < ranks::COUNT; ++i) {
         lengths[i] = sizeof(int);
         starts[i] = i * static_cast<int>(sizeof(int));
     }
-    return MPI_Allgatherv(in, 0, 0, out, lengths, starts, 0, 0);
+    ranks::exchange(in, static_cast<char*>(out), lengths, starts);
+    return 0;
 }
 CPP
 cat > "$tmp/reference.cpp" <<'CPP'
@@ -143,10 +166,9 @@ static std::string row_of(std::initializer_list<double> v) {
     return s.str();
 }
 
+// The same doubles in each language: no sine.
 static SynPose pose(double s) {
-    ChQuaternion<> q;
-    q.SetFromAngleAxis(0.4 + 0.3 * s, ChVector3d(2, -1, 2) / 3.0);
-    return SynPose(ChVector3d(3 * s - 1, 0.5 * s * s, 1.25 + 0.1 * s), q);
+    return SynPose(ChVector3d(3 * s - 1, 0.5 * s * s, 1.25 + 0.1 * s), ChQuaternion<>(0.5, 0.5, -0.5, 0.5));
 }
 
 // The messages of a kind: 0 wheeled, 1 tracked, 2 copter.
@@ -613,7 +635,16 @@ int main() {
 
     std::vector<std::thread> threads;
     for (int r = 0; r < ranks::COUNT; ++r)
-        threads.emplace_back(node, r);
+        threads.emplace_back([r] {
+            node(r);
+            // After the communicator is gone, so that MPI_Finalize is there.
+            for (auto& call : ranks::calls) {
+                rows[r] << r << ",13";
+                for (double x : call)
+                    rows[r] << row_of({x});
+                rows[r] << '\n';
+            }
+        });
     for (auto& t : threads)
         t.join();
     update(0, {2, 2});

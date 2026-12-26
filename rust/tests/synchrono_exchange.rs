@@ -1,19 +1,20 @@
 //! SynChronoManager of three nodes against the compiled one
 //! (synchrono-exchange.csv of src/tests/rust/synchrono-exchange.sh, where the
-//! ranks are threads over a stand-in mpi.h): the keys, zombies, heartbeats and
-//! every message that every agent processes, exact. Also
+//! ranks are threads over a stand-in mpi.h): the keys, zombies, heartbeats,
+//! every message that every agent processes and the record of the MPI calls with
+//! the bytes and lengths of each packet, exact. Also
 //! SynWheeledVehicleAgent::Update of a compiled vehicle (1e-12 relative to the
 //! largest number of its row), PrintStepStatistics, SynDataPath and the
 //! enumerations of the schema (synchrono-exchange.txt), exact.
 use chrono_rs::data_path::DataPaths;
 use chrono_rs::kinematics::MovingFrame;
 use chrono_rs::math::{Frame, Quat, Vec3};
-use chrono_rs::net::{Config, LocalHub, Runner};
+use chrono_rs::net::{Config, LocalHub, LocalLink, Runner};
 use chrono_rs::synchrono::manager::{
     Agent, Communicator, ManagerError, NodeCommunicator, StepStatistics, SynChronoManager, Zombie,
 };
 use chrono_rs::synchrono::messages::{
-    AgentKey, CopterDescription, CopterState, Envelope, NodeLevel, Payload, Pose,
+    encode_buffer, AgentKey, CopterDescription, CopterState, Envelope, NodeLevel, Payload, Pose,
     TrackedDescription, TrackedState, WheelMotion, WheeledDescription, WheeledState,
 };
 use chrono_rs::synchrono::schema::SchemaEnum;
@@ -44,10 +45,9 @@ fn text(kind: &str) -> Vec<Vec<&'static str>> {
 }
 
 fn pose(s: f64) -> Pose {
-    let q = Quat::from_axis_angle(Vec3::new(2., -1., 2.) / 3., 0.4 + 0.3 * s);
     Pose {
         pos: [3. * s - 1., 0.5 * s * s, 1.25 + 0.1 * s],
-        rot: [q.w, q.x, q.y, q.z],
+        rot: [0.5, 0.5, -0.5, 0.5],
         ..Default::default()
     }
 }
@@ -64,10 +64,21 @@ fn message(source: AgentKey, payload: Payload) -> Envelope {
 fn description(kind: u8, key: AgentKey, parts: i32) -> Envelope {
     let payload = match kind {
         0 => Payload::WheeledDescription(WheeledDescription {
+            chassis_vis_file: "hmmwv/hmmwv_chassis.obj".into(),
+            wheel_vis_file: "hmmwv/hmmwv_rim.obj".into(),
+            tire_vis_file: "hmmwv/hmmwv_tire_left.obj".into(),
             num_wheels: parts,
             ..Default::default()
         }),
         1 => Payload::TrackedDescription(TrackedDescription {
+            chassis_vis_file: "M113/meshes/Chassis.obj".into(),
+            track_shoe_vis_file: "M113/meshes/TrackShoeBand.obj".into(),
+            left_sprocket_vis_file: "M113/meshes/SprocketBand_L.obj".into(),
+            right_sprocket_vis_file: "M113/meshes/SprocketBand_R.obj".into(),
+            left_idler_vis_file: "M113/meshes/Idler_L.obj".into(),
+            right_idler_vis_file: "M113/meshes/Idler_R.obj".into(),
+            left_road_wheel_vis_file: "M113/meshes/Roller_L.obj".into(),
+            right_road_wheel_vis_file: "M113/meshes/Roller_R.obj".into(),
             num_track_shoes: 4,
             num_sprockets: 2,
             num_idlers: 2,
@@ -75,8 +86,9 @@ fn description(kind: u8, key: AgentKey, parts: i32) -> Envelope {
             ..Default::default()
         }),
         _ => Payload::CopterDescription(CopterDescription {
+            chassis_vis_file: "robot/copters/hexi_body.obj".into(),
+            propeller_vis_file: "robot/copters/prop.obj".into(),
             num_props: parts,
-            ..Default::default()
         }),
     };
     message(key, payload)
@@ -121,6 +133,7 @@ struct Probe {
     rank: usize,
     kind: u8,
     key: AgentKey,
+    quirks: bool,
     log: Arc<Mutex<Log>>,
 }
 
@@ -136,7 +149,12 @@ impl Agent for Probe {
     }
     fn gather_messages(&mut self, out: &mut Vec<Envelope>) {
         let time = 0.5 * self.log.lock().unwrap().updates as f64;
-        out.push(state(self.kind, self.key, time));
+        let mut message = state(self.kind, self.key, time);
+        if let (true, Payload::TrackedState(s)) = (self.quirks, &mut message.payload) {
+            // SynTrackedVehicleStateMessage::SetState assigns `time = time`.
+            s.time = 0.;
+        }
+        out.push(message);
     }
     fn gather_description_messages(&mut self, out: &mut Vec<Envelope>) {
         out.push(description(self.kind, self.key, 4));
@@ -170,6 +188,44 @@ fn number(b: bool) -> f64 {
     f64::from(u8::from(b))
 }
 
+/// The MPI calls that SynMPICommunicator makes for the packets of the port. The
+/// constructor of SynFlatBuffersManager finishes an empty buffer
+/// (SynFlatBuffersManager.cpp:31), which stays behind the first packet of a node.
+struct Recorded {
+    inner: NodeCommunicator<LocalLink>,
+    rank: usize,
+    calls: Arc<Mutex<Vec<Vec<f64>>>>,
+}
+
+impl Communicator for Recorded {
+    fn initialize(&mut self) -> Result<(), ManagerError> {
+        self.inner.initialize()
+    }
+    fn synchronize(&mut self, packet: &[u8]) -> Result<Vec<Vec<u8>>, ManagerError> {
+        let others = self.inner.synchronize(packet)?;
+        let mut calls = self.calls.lock().unwrap();
+        let mut sent = packet.to_vec();
+        let mut lengths: Vec<_> = others.iter().map(|p| p.len() as f64).collect();
+        if calls.len() == 6 {
+            let empty = encode_buffer(&[]).unwrap();
+            sent.extend(&empty);
+            let size = sent.len() as u32 - 4;
+            sent[..4].copy_from_slice(&size.to_le_bytes());
+            lengths.iter_mut().for_each(|n| *n += empty.len() as f64);
+        }
+        let own = sent.len() as f64;
+        lengths.insert(self.rank, own);
+        let hash = sent.iter().fold(2166136261u32, |h, b| {
+            (h ^ u32::from(*b)).wrapping_mul(16777619)
+        });
+        let mut call = vec![5., hash.into(), own, 2.];
+        call.extend(&lengths);
+        call.extend([0., lengths[0], lengths[0] + lengths[1], 2., 0.]);
+        calls.extend([vec![4., own, 1., 1., 1., 1., 0.], call]);
+        Ok(others)
+    }
+}
+
 /// The scenario of the reference for one node. Row 2 and the rows 10 and 12
 /// differ in form: see the test.
 fn node(hub: &LocalHub, rank: usize, arrivals: &AtomicU32, quirks: bool) -> Rows {
@@ -188,7 +244,14 @@ fn node(hub: &LocalHub, rank: usize, arrivals: &AtomicU32, quirks: bool) -> Rows
     let arrived = f64::from(arrivals.load(Ordering::SeqCst));
     out.push((rank, 10, vec![arrived]));
     runner.barrier(LIMIT).unwrap();
-    let communicator = NodeCommunicator::new(runner, rank as u32, LIMIT);
+    // The constructor of SynMPICommunicator, its barrier, and the two barriers above.
+    let calls = Arc::new(Mutex::new(vec![vec![0., 0.], vec![1., 0.], vec![2., 0.]]));
+    calls.lock().unwrap().resize(6, vec![3., 0.]);
+    let communicator = Recorded {
+        inner: NodeCommunicator::new(runner, rank as u32, LIMIT),
+        rank,
+        calls: calls.clone(),
+    };
 
     let mut manager = SynChronoManager::new(rank as i32, 3, None);
     manager.set_compiled_quirks(quirks);
@@ -203,6 +266,7 @@ fn node(hub: &LocalHub, rank: usize, arrivals: &AtomicU32, quirks: bool) -> Rows
             rank,
             kind,
             key: AgentKey::default(),
+            quirks,
             log: log.clone(),
         })
     };
@@ -251,7 +315,11 @@ fn node(hub: &LocalHub, rank: usize, arrivals: &AtomicU32, quirks: bool) -> Rows
     out.push((rank, 7, vec![1., number(manager.add_zombie(z))]));
     let spare = LocalHub::new(4);
     let other = Runner::new(spare.join(0).unwrap(), Config::new(0, vec![0])).unwrap();
-    let refused = manager.set_communicator(NodeCommunicator::new(other, 0, LIMIT));
+    let refused = manager.set_communicator(Recorded {
+        inner: NodeCommunicator::new(other, 0, LIMIT),
+        rank: 0,
+        calls: Arc::default(),
+    });
     out.push((rank, 7, vec![2., number(refused)]));
 
     let mut step = 0;
@@ -314,6 +382,11 @@ fn node(hub: &LocalHub, rank: usize, arrivals: &AtomicU32, quirks: bool) -> Rows
     assert_eq!(manager.skipped(), if rank == 1 { 2 } else { 0 });
     let times = manager.statistics();
     assert!(times.last[2] > 0. && times.total[2] >= times.last[2]);
+    if quirks {
+        // Without them the tracked state holds its time, which makes the packet of node 1 longer.
+        calls.lock().unwrap().push(vec![6.]);
+        out.extend(calls.lock().unwrap().iter().map(|c| (rank, 13, c.clone())));
+    }
     out
 }
 
@@ -321,13 +394,14 @@ fn node(hub: &LocalHub, rank: usize, arrivals: &AtomicU32, quirks: bool) -> Rows
 /// each description once, so the second copy goes, with its count in row 4.
 /// The tracked vehicle is agent (1, 1): its compiled state loses the time
 /// (SetState assigns `time = time` and the decoder does not read it), so the
-/// reference writes 0. The port gives the time that the agent sent, which is
-/// that of agent (1, 2) of the same node.
+/// reference writes 0. By default the port gives the time that the agent sent,
+/// which is that of agent (1, 2) of the same node. With the quirks the agent
+/// sends 0 as the C++ class does, and the record of the MPI calls (row 13) holds.
 fn expected(rank: usize, quirks: bool) -> Rows {
     let mut out: Rows = Vec::new();
     let mut removed = [0.; 3];
     for (r, kind, mut v) in rows() {
-        if r != rank || kind >= 20 {
+        if r != rank || kind >= 20 || (kind == 13 && !quirks) {
             continue;
         }
         match kind {
@@ -351,7 +425,7 @@ fn expected(rank: usize, quirks: bool) -> Rows {
         if *kind == 5 && v[5] == 1. && v[2..4] == [1., 1.] {
             assert_eq!(v[4], 0.);
             let twin = states.iter().find(|(_, _, w)| w[..2] == v[..2]).unwrap();
-            v[4] = twin.2[4];
+            v[4] = if quirks { 0. } else { twin.2[4] };
         }
     }
     out.sort_by_key(|(_, kind, _)| *kind);
