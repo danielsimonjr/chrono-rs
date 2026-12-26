@@ -375,3 +375,11 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Checkpoints and applied loads: in C++ the states of a ChLinkTSDA with an ODE are states of the system. Find out whether ChCheckpointASCII writes them (build the compiled case). If it does, write and read them; if it does not, refuse such a system with an error. Do not drop the states without an error in either case.
 - Reference: a compiled ChLinkTSDA with a functor and an ODE in ChSystemNSC, 400 steps (fixture `spring-ode.csv`), replayed from the compiled state, native and Wasm. A System without such a spring keeps its bits.
 - Push this item early, after `Body::set_collision_model`, and name its commit in REPORT.md.
+
+### cosim-rest: the bound of the converged wheeled_sync run (2026-12-26 15:50)
+
+- The port departs by up to 4.1e-9 m where the compiled vehicle spreads by 2.8e-9 m, and no cause is found. Keep the test and the raised bound, with three conditions:
+  1. The bound is at most 2 times the measured 4.1e-9 m, and the test comment and the README give both measured numbers.
+  2. REPORT.md lists it under "Unexplained differences" with the step and the body where the largest error occurs, and what you ruled out.
+  3. Do not spend the lane on the cause. The review of the lane gets it as a point.
+- The three rows that wait for `TrackedDrive::install_parts`, `InstalledTracked::install` (lane parsers-yaml) and `Body::set_collision_model` (lane core-system-rest) stay open by name, as decided. Do not merge those branches into yours.
