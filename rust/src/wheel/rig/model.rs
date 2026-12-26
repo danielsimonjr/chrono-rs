@@ -17,7 +17,7 @@ use crate::{
     scm::{ActiveDomain, Grid},
     shaft::{checkpoint::Train, MotorFunction, MotorMode, SetpointState, Shaft},
     soil::Soil,
-    terrain::Terrain,
+    terrain::{DiscMethod, Terrain},
     vehicle_cosim::TerrainForce,
     wheel::{HandlingModel, RigidTire, Side, TMeasyModel, WheelSpec},
     wheeled::SuspensionSpec,
@@ -61,6 +61,44 @@ pub struct WheelAssembly {
 }
 
 impl WheelAssembly {
+    /// `ReadWheelJSON`, `ReadTireJSON` and `ReadSuspensionJSON` of the texts of the vehicle files. `mesh` gives the text
+    /// of the OBJ file that a rigid tire names, relative to the vehicle data folder. None for a file that is not valid or not
+    /// of a supported type.
+    pub fn from_json(
+        wheel: &str,
+        tire: &str,
+        suspension: Option<&str>,
+        mesh: impl FnOnce(&str) -> Option<String>,
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let tire = if let Some(model) = TMeasyModel::from_json(tire) {
+            WheelRigTire::TMeasy(model)
+        } else if let Some(model) = HandlingModel::from_json(tire) {
+            WheelRigTire::Handling(model)
+        } else {
+            let (mut tire, mesh) = RigidTire::from_json(tire, mesh)?;
+            tire.compiled_quirks = compiled_quirks;
+            WheelRigTire::Rigid(tire, mesh)
+        };
+        let suspension = match suspension {
+            None => None,
+            Some(text) => {
+                let spec = SuspensionSpec::from_json(text)?;
+                Some(if compiled_quirks {
+                    spec.with_compiled_quirks()
+                } else {
+                    spec
+                })
+            }
+        };
+        Some(Self {
+            wheel: WheelSpec::from_json(wheel)?,
+            tire,
+            suspension,
+            compiled_quirks,
+        })
+    }
+
     /// `HasSuspension`.
     pub fn has_suspension(&self) -> bool {
         self.suspension.is_some()
@@ -777,6 +815,13 @@ impl WheelRigModel {
         let mount = world.body(self.parts.slip.unwrap_or(self.parts.chassis))?;
         let hub = world.body(self.parts.hub)?;
         Some(hub_yaw(mount.orientation, hub.orientation))
+    }
+
+    /// `ChTire::SetCollisionType` of a force element tire: how the tire samples the road from the next substep on. False,
+    /// with the model unchanged, for a rigid tire, which has collision geometry of its own.
+    pub fn set_tire_collision_type(&mut self, collision: DiscMethod) -> bool {
+        self.world
+            .set_wheel_disc_method(self.parts.wheel, collision)
     }
 
     /// The settings, phases and measured quantities of the rig.

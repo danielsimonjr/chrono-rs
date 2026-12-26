@@ -9,6 +9,7 @@ pub mod fsi;
 pub mod instances;
 pub(crate) mod output;
 pub mod parser;
+pub mod rig;
 pub mod sph;
 pub(crate) mod syntax;
 pub mod tdpf;

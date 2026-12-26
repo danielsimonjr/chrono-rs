@@ -39959,19 +39959,7 @@ export async function createWheelRigModel(source, files, options = {}) {
         // GetPos, GetWheelPos, the hub state, ReportWheelForce (zero before the measurements) and the other
         // measurements of the rig. `loadedTravel` is null without a suspension under load.
         state() {
-            const d = data(wasm.wheel_rig_model_state());
-            const [travel, force, designForce] = d.slice(44, 47);
-            return {
-                time: d[0], mass: d[1], terrainHeight: d[2], terrainOffset: d[3], output: d[4] === 1,
-                dropActive: d[5] === 1, timeDelay: d[6], normalLoad: d[7], pos: d.slice(8, 11),
-                wheelPos: d.slice(11, 14), chassisPos: d.slice(14, 17),
-                hub: {rot: d.slice(17, 21), linVel: d.slice(21, 24), angVelLocal: d.slice(24, 27)},
-                steeringActuator: d[27], steeringAngle: d[28], steeringCorrection: d[29],
-                linMotorForce: d[30], rotMotorLoad: d[31], tireForce: d.slice(32, 35), tireMoment: d.slice(35, 38),
-                wheelForce: d.slice(38, 41), wheelMoment: d.slice(41, 44),
-                loadedTravel: Number.isNaN(travel) ? null : {travel, force, designForce},
-                steered: d[47] === 1, channels: d.slice(48),
-            };
+            return wheelRigState(data(wasm.wheel_rig_model_state()));
         },
         // GetSteeringMap: [coordinate, angle] pairs, empty without a steering angle input.
         steeringMap() {
@@ -39980,6 +39968,22 @@ export async function createWheelRigModel(source, files, options = {}) {
             return Array.from({length: n / 2}, (_, i) => d.slice(2 * i, 2 * i + 2));
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The state of a multibody wheel test rig from its numbers.
+function wheelRigState(d) {
+    const [travel, force, designForce] = d.slice(44, 47);
+    return {
+        time: d[0], mass: d[1], terrainHeight: d[2], terrainOffset: d[3], output: d[4] === 1,
+        dropActive: d[5] === 1, timeDelay: d[6], normalLoad: d[7], pos: d.slice(8, 11),
+        wheelPos: d.slice(11, 14), chassisPos: d.slice(14, 17),
+        hub: {rot: d.slice(17, 21), linVel: d.slice(21, 24), angVelLocal: d.slice(24, 27)},
+        steeringActuator: d[27], steeringAngle: d[28], steeringCorrection: d[29],
+        linMotorForce: d[30], rotMotorLoad: d[31], tireForce: d.slice(32, 35), tireMoment: d.slice(35, 38),
+        wheelForce: d.slice(38, 41), wheelMoment: d.slice(41, 44),
+        loadedTravel: Number.isNaN(travel) ? null : {travel, force, designForce},
+        steered: d[47] === 1, channels: d.slice(48),
     };
 }
 
@@ -42940,6 +42944,88 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
         // GetMotorActuationTypeString of MotorActuation (0 position, 1 speed, 2 force, 3 none).
         motorActuationTypeString: type => readText(wasm, wasm.mbs_parser_actuation_name(type)),
     });
+}
+
+// ChParserWheelRigYAML: the test rig of a WHEEL_RIG file. `wrapper` is the text of that file and `files` maps the name of
+// every other file to its text: the YAML files by the names that the documents hold, the vehicle JSON files by their
+// resolved names, and the mesh of a rigid tire by the name in the tire file. `reference` is the folder of the wrapper.
+// options.compiledQuirks repeats the compiled results where these differ from the documentation. Granular terrain is
+// refused by createRig, and an SPH terrain file when the parser is made. No file is written and no program runs.
+export async function createWheelRigYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
+    const quirks = options?.compiledQuirks ?? false;
+    const field = value => typeof value === "string" && !value.includes("\0");
+    check(field(wrapper) && field(reference) && files && typeof files === "object" && typeof quirks === "boolean");
+    const parts = Object.entries(files);
+    const fits = texts => texts.every(field) && texts.reduce((sum, text) => sum + text.length + 1, 0) <= 8 * 1024 * 1024;
+    check(parts.length <= 256 && fits([reference, wrapper, ...parts.flat()]));
+    const wasm = await instantiate(source);
+    check(typeof wasm.rig_parser_load === "function");
+    const put = texts => writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
+    const answer = value => {
+        if (value < 0) throw new RangeError(readText(wasm, -value));
+        return value;
+    };
+    const numbers = count => Array.from(geometryResult(wasm, count));
+    put([reference, wrapper, ...parts.flat()]);
+    answer(wasm.rig_parser_load(quirks));
+    const factories = new Map();
+    const info = () => {
+        const size = answer(wasm.rig_parser_info());
+        const [output, plots, custom, rig, rigStep, time, end] = numbers(7);
+        const [assembly, ...rest] = size > 0 ? readText(wasm, size).split("\0") : [""];
+        const parameters = {};
+        for (let i = 0; i < rest.length; i += 2) parameters[rest[i]] = rest[i + 1];
+        return { outputEnabled: !!output, plotsEnabled: !!plots, custom: !!custom, hasRig: !!rig, rigStep, time,
+            patchEndReached: !!end, assembly, parameters };
+    };
+    return {
+        ...yamlParserMethods(wasm),
+        // OutputEnabled, PlotsEnabled, IsCustomAssembly, GetAssemblyName with the parameters, GetRigStep (s), whether GetRig
+        // gives a rig, its time (s) and PatchEndReached.
+        info,
+        // RegisterWheelAssembly: `factory(parameters)` gives { wheel, tire, suspension?, mesh? }, the texts of the JSON files
+        // and of the OBJ mesh of a rigid tire. A second factory of a name replaces the first.
+        registerWheelAssembly(name, factory) {
+            check(field(name) && typeof factory === "function" && (factories.has(name) || factories.size < 256));
+            factories.set(name, factory);
+        },
+        // CreateRig: build and initialize the rig. A new call replaces it; a refusal throws and keeps it.
+        createRig() {
+            const { custom, assembly, parameters } = info();
+            if (custom && factories.has(assembly)) {
+                const { wheel, tire, suspension = "", mesh = "" } = factories.get(assembly)(parameters) ?? {};
+                check(fits([assembly, wheel, tire, suspension, mesh]));
+                put([assembly, wheel, tire, suspension, mesh]);
+                answer(wasm.rig_parser_register());
+            }
+            answer(wasm.rig_parser_create());
+        },
+        // ChWheelTestRig::Advance(step) in s: { dropDone, outputEnabled }.
+        advance(step = info().rigStep) {
+            check(Number.isFinite(step) && step > 0);
+            const e = answer(wasm.rig_parser_advance(step));
+            return { dropDone: (e & 1) !== 0, outputEnabled: (e & 2) !== 0 };
+        },
+        // The state of the rig, as createWheelRigModel gives it.
+        state: () => wheelRigState(numbers(answer(wasm.rig_parser_state()))),
+        // WriteOutput: write the output channels as a frame and record them for the plots. False without a rig.
+        // outputFile() gives the database.
+        writeOutput(frame, time) {
+            check(Number.isInteger(frame) && Math.abs(frame) < 2 ** 31 && Number.isFinite(time));
+            return !!answer(wasm.rig_parser_write_output(frame, time));
+        },
+        // GeneratePlots: { plots: [{ file, command, windowsCommand, script }], warnings }, the Gnuplot script of each figure.
+        generatePlots() {
+            const [count, ...rest] = readText(wasm, answer(wasm.rig_parser_plots())).split("\0");
+            const warnings = rest.splice(0, Number(count));
+            const plots = Array.from({ length: rest.length / 4 }, (_, i) => {
+                const [file, command, windowsCommand, script] = rest.slice(4 * i, 4 * i + 4);
+                return { file, command, windowsCommand, script };
+            });
+            return { plots, warnings };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
 }
 
 // The ChParserYAML part of a YAML parser: the settings that all parsers share, the output database

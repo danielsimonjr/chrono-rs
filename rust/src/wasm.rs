@@ -601,6 +601,7 @@ mod rays;
 mod readers;
 mod reissner;
 mod render;
+mod rig_parser;
 mod robosimian;
 mod robosimian_urdf;
 mod robot_actuation;
