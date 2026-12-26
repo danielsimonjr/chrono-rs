@@ -61,6 +61,7 @@ beam-inertia.csv	beam-spin		beam-inertia.csv
 beam-sections.csv	beam-sections		beam-sections.csv
 beam-spin.csv	beam-spin		beam-spin.csv
 beam-transient.csv	beam-transient		beam-transient.csv
+binding-callback.csv	binding-callback		binding-callback.csv
 binding-pendulum.csv	binding-pendulum		binding-pendulum.csv
 blender-commands.csv	blender-commands		blender-commands.csv
 blender-contacts.csv	blender-contacts		blender-contacts.csv

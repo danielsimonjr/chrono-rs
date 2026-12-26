@@ -12034,6 +12034,18 @@ normal force. The smaller length on the two bodies applies for each
 component. A zero disables that component. The net contact moment
 already includes direct couples.
 
+`set_timestepper(name)` or `SetTimestepper` selects the timestepper as
+`ChSystem::SetTimestepper`, with the settings of `EULER_IMPLICIT`,
+`EULER_IMPLICIT_PROJECTED`, `TRAPEZOIDAL`, `TRAPEZOIDAL_LINEARIZED`,
+`NEWMARK` and `HHT`. These six types step free bodies and rods
+(`add_rod`, `AddRod`) without contacts and lock joints. `set_solver` or
+`SetSolver` selects PSOR, Jacobi, BB or APGD, or the sparse direct solve
+of the six types. Subclass `CustomCollisionCallback` and register it with
+`register_custom_collision_callback` or `RegisterCustomCollisionCallback`
+to add contacts before each step. It can read the world. An exception in
+it fails the step, which leaves the state. The
+[replays](bindings/test_stepper.py) agree with the C++ system to 6.5e-12.
+
 NSC contacts start at the collision envelope of the two bodies, 0.03 m
 for each body by default. Call `set_collision_envelope(body, envelope)` or
 `SetCollisionEnvelope(id, envelope)` to change it. A zero gives contacts
@@ -12043,6 +12055,9 @@ at overlap only.
 python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests
 mcs rust/bindings/ChronoWorld.cs rust/bindings/TestMesh.cs -out:target/TestMesh.exe
 LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestMesh.exe rust/tests
+python3 -B rust/bindings/test_stepper.py "$PWD/target/debug/libchrono_rs.so" rust/tests
+mcs rust/bindings/ChronoWorld.cs rust/bindings/TestStepper.cs -out:target/TestStepper.exe
+LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestStepper.exe rust/tests
 ```
 
 #### Checkpoint exchange across bindings

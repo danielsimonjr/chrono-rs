@@ -5,7 +5,7 @@
 use crate::{
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{Body, Nsc, System},
+    physics::{Body, Hit, Nsc, System},
     solver::ChronoPsor,
 };
 use std::{
@@ -15,14 +15,19 @@ use std::{
 
 mod checkpoint;
 mod mesh;
+mod stepper;
 pub use checkpoint::*;
 pub use mesh::*;
+pub use stepper::*;
 
 struct Registry {
     last: u32,
     drafts: BTreeMap<u32, mesh::Draft>,
     transfers: BTreeMap<u32, checkpoint::Transfer>,
     worlds: BTreeMap<u32, Arc<Mutex<System>>>,
+    /// The function of a world and whether it runs now.
+    callbacks: BTreeMap<u32, (CollisionCallback, bool)>,
+    contacts: BTreeMap<u32, Vec<Hit>>,
 }
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
@@ -30,6 +35,8 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     drafts: BTreeMap::new(),
     transfers: BTreeMap::new(),
     worlds: BTreeMap::new(),
+    callbacks: BTreeMap::new(),
+    contacts: BTreeMap::new(),
 });
 
 fn with_world<T>(handle: u32, op: impl FnOnce(&mut System) -> Option<T>) -> Option<T> {
@@ -85,7 +92,10 @@ pub extern "C" fn chrono_rs_destroy(handle: u32) -> i32 {
         REGISTRY
             .lock()
             .ok()
-            .and_then(|mut r| r.worlds.remove(&handle))
+            .and_then(|mut r| {
+                r.callbacks.remove(&handle);
+                r.worlds.remove(&handle)
+            })
             .is_some(),
     )
 }
@@ -161,10 +171,23 @@ pub extern "C" fn chrono_rs_revolute(
     .unwrap_or(-1)
 }
 
-/// Advance one step. Returns one for success, zero on failure.
+/// Advance one step. Returns one for success, zero on failure. The function of
+/// [chrono_rs_collision_callback] runs first.
 #[no_mangle]
 pub extern "C" fn chrono_rs_step(handle: u32, dt: f64) -> i32 {
-    i32::from(with_world(handle, |system| system.step(dt).ok()).is_some())
+    let step = || {
+        let hits = stepper::callback_contacts(handle)?;
+        with_world(handle, |system| {
+            if !system.set_custom_contacts(&hits) {
+                return None;
+            }
+            let done = system.step(dt).ok();
+            // A failed step keeps its contacts, which belong to this call only.
+            system.set_custom_contacts(&[]);
+            done
+        })
+    };
+    i32::from(step().is_some())
 }
 
 /// A single atomic read of the center of mass motion in world coordinates.

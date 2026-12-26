@@ -1,6 +1,7 @@
 """Standard-library adapter to the chrono_rs rigid-body C ABI."""
-from ctypes import CDLL, Structure, c_double, c_int32, c_uint32, c_uint64
+from ctypes import CDLL, CFUNCTYPE, Structure, c_double, c_int32, c_uint32, c_uint64
 from math import isfinite
+from weakref import ref
 
 
 class Motion(Structure):
@@ -81,6 +82,26 @@ class ContactReport(Structure):
         return (self.tx, self.ty, self.tz)
 
 
+SOLVERS = ("psor", "pjacobi", "bb", "apgd", "sparse_lu", "sparse_qr")
+# ChTimestepper::Type in the order of its values.
+TIMESTEPPERS = ("EULER_EXPLICIT_I", "EULER_EXPLICIT_II", "EULER_SEMI_IMPLICIT", "RUNGE_KUTTA", "HEUN", "LEAPFROG",
+                "EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED", "TRAPEZOIDAL",
+                "TRAPEZOIDAL_LINEARIZED", "NEWMARK", "HHT")
+_Callback = CFUNCTYPE(c_int32, c_uint32, c_uint32)
+
+
+class CustomCollisionCallback:
+    """Base class of ChSystem::CustomCollisionCallback: override on_custom_collision.
+
+    It runs before each step and returns the contacts to add, each
+    (a, b, distance, normal, point_a, point_b) in world axes with the unit
+    normal from a to b and a negative distance for penetration.
+    """
+
+    def on_custom_collision(self, world):
+        return ()
+
+
 def _vector(values, n=3):
     v = tuple(values)
     if len(v) != n or not all(map(isfinite, v)):
@@ -98,6 +119,7 @@ class World:
     """Use as a context manager, or call close() after use."""
 
     _id = 0
+    _callbacks = ()
 
     def __copy__(self):
         raise TypeError("World handles cannot be copied")
@@ -151,6 +173,19 @@ class World:
         if hasattr(lib, "chrono_rs_collision_envelope"):
             lib.chrono_rs_collision_envelope.restype = i
             lib.chrono_rs_collision_envelope.argtypes = [u, u, f]
+        self._has_steppers = hasattr(lib, "chrono_rs_collision_callback")
+        if self._has_steppers:
+            for name, args in [
+                ("rod", [u, u, u] + [f] * 6),
+                ("solver", [u, u]),
+                ("timestepper", [u, u]),
+                ("timestepper_type", [u]),
+                ("implicit_timestepper", [u, u, f, f, i, f, f, f]),
+                ("collision_callback", [u, _Callback]),
+                ("custom_contact", [u, u, u] + [f] * 10),
+            ]:
+                func = getattr(lib, "chrono_rs_" + name)
+                func.restype, func.argtypes = i, args
         self._has_checkpoint = hasattr(lib, "chrono_rs_checkpoint_save")
         if self._has_checkpoint:
             for name, result, args in [
@@ -217,6 +252,7 @@ class World:
         if self._id:
             self._lib.chrono_rs_destroy(self._id)
             self._id = 0
+            self._callbacks, self._director = (), None
 
     def __enter__(self):
         if not self._id:
@@ -333,8 +369,91 @@ class World:
             raise ValueError("Revolute joint creation failed")
         return joint
 
+    def _stepper(self, name, *args):
+        if not self._has_steppers:
+            raise RuntimeError("Native library lacks timestepper selection")
+        return getattr(self._lib, "chrono_rs_" + name)(self._id, *args)
+
+    def add_rod(self, a, b, point_a, point_b):
+        """Keep the current distance between local points of two bodies (ChLinkDistance)."""
+        joint = self._stepper("rod", _index(a), _index(b), *_vector(point_a), *_vector(point_b))
+        if joint < 0:
+            raise ValueError("Rod creation failed")
+        return joint
+
+    def set_solver(self, solver):
+        """ChSystem::SetSolver by a name of SOLVERS. The sparse solvers need an implicit timestepper."""
+        if solver not in SOLVERS or not self._stepper("solver", SOLVERS.index(solver)):
+            raise ValueError("Solver not available")
+
+    def set_timestepper(self, name, *, alpha=-.2, gamma=.6, beta=.3, max_iterations=None,
+                        relative_tolerance=1e-4, state_tolerance=1e-10, multiplier_tolerance=1e-10):
+        """ChSystem::SetTimestepper with a new object of a type of TIMESTEPPERS.
+
+        The settings are those of the implicit types except EULER_IMPLICIT_LINEARIZED: alpha for HHT, gamma and beta
+        for NEWMARK. The defaults are the C++ ones, None for the iteration limit of SetTimestepperType.
+        """
+        if name not in TIMESTEPPERS:
+            raise ValueError("Unknown timestepper")
+        kind = TIMESTEPPERS.index(name)
+        if kind < 6 or name == "EULER_IMPLICIT_LINEARIZED":
+            done = self._stepper("timestepper", kind)
+        else:
+            count = -1 if max_iterations is None else max_iterations
+            if type(count) is not int or not -1 <= count <= 1000 or count == max_iterations == -1:
+                raise ValueError("Invalid iteration count")
+            first, second = {"HHT": (alpha, 0.), "NEWMARK": (gamma, beta)}.get(name, (0., 0.))
+            done = self._stepper("implicit_timestepper", kind, first, second, count, relative_tolerance,
+                                 state_tolerance, multiplier_tolerance)
+        if not done:
+            raise ValueError("Timestepper or settings not available")
+
+    @property
+    def timestepper(self):
+        return TIMESTEPPERS[self._stepper("timestepper_type")]
+
+    def register_custom_collision_callback(self, callback):
+        """Call a CustomCollisionCallback before each step. The world keeps the object alive."""
+        if not isinstance(callback, CustomCollisionCallback):
+            raise TypeError("Expected a CustomCollisionCallback")
+        if not self._callbacks:
+            # A weak reference: the function of the library must not keep the world alive.
+            owner = ref(self)
+
+            def run(_, contacts):
+                world = owner()
+                try:
+                    for item in world._callbacks:
+                        for a, b, distance, normal, point_a, point_b in item.on_custom_collision(world):
+                            values = (*_vector(normal), *_vector(point_a), *_vector(point_b))
+                            if not world._lib.chrono_rs_custom_contact(contacts, _index(a), _index(b), distance, *values):
+                                raise ValueError("Too many contacts")
+                    return 1
+                except BaseException as error:
+                    world._error = error
+                    return 0
+
+            director = _Callback(run)
+            if not self._stepper("collision_callback", director):
+                raise RuntimeError("Closed world")
+            self._director = director
+        self._callbacks = (*self._callbacks, callback)
+
+    def unregister_custom_collision_callback(self, callback):
+        rest = tuple(c for c in self._callbacks if c is not callback)
+        if len(rest) == len(self._callbacks):
+            raise ValueError("Unknown callback")
+        self._callbacks = rest
+        if not rest:
+            self._stepper("collision_callback", _Callback())
+
     def step(self, dt):
+        """Advance one step. An exception of a collision callback fails the step and continues here."""
+        self._error = None
         if not self._lib.chrono_rs_step(self._id, dt):
+            error, self._error = self._error, None
+            if error is not None:
+                raise error
             raise ValueError("Invalid time step or simulation failure")
 
     def motion(self, body):
