@@ -79,7 +79,9 @@ const describe = async label => {
     const catalog = ["wrapper", "vehicle", "wheelrig", "fsi"].includes(kind) ? await catalogOf(label) : {};
     // The fluid files of an FSI wrapper are read as the compiled ChParserSphYAML reads them.
     return describeMbsYaml(source, kind, label, texts.get(label), catalog,
-        ["vehicle", "wheelrig", "fsi"].includes(kind) ? folder(label) : "<ref>", { compiledQuirks: kind === "fsi" });
+        ["vehicle", "wheelrig", "fsi"].includes(kind) ? folder(label) : "<ref>", 
+        // The reference build has no CRM terrain; rig_crm_yaml.mjs replays the parser built with it.
+        { compiledQuirks: kind === "fsi", crm: kind !== "wheelrig" });
 };
 
 let compared = 0;
@@ -142,6 +144,12 @@ assert.ok(model.notes.some(note => note.includes("repeated body name")), String(
 await assert.rejects(describeMbsYaml(source, "model", "m.yaml", "chrono-version: 11.0\nmodel: [\n"));
 await assert.rejects(describeMbsYaml(source, "solver", "s.yaml", "chrono-version: 11.0\n"), /contact_method/);
 await assert.rejects(describeMbsYaml(source, "unknown", "s.yaml", "chrono-version: 11.0\n"));
-await assert.rejects(describeMbsYaml(source, "fsi", "f.yaml", "chrono-version: 11.0\ntype: MBS\n"), /FSI/);
+// ReadYamlFileType: each kind of wrapper takes the files of its own type only.
+const types = { wrapper: "MBS", vehicle: "VEHICLE", wheelrig: "WHEEL_RIG", fsi: "FSI" };
+for (const [kind, own] of Object.entries(types)) for (const type of Object.values(types)) {
+    const refused = new RegExp(`the file is not of type ${own}`);
+    const call = () => describeMbsYaml(source, kind, "f.yaml", `chrono-version: 11.0\ntype: ${type}\n`);
+    await assert.rejects(call, e => refused.test(e.message) === (type !== own));
+}
 
 console.log(`parser_mbs_yaml: ${reference.size} files, ${compared} values`);

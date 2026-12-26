@@ -1,0 +1,269 @@
+=== solver_nsc.yaml
+chrono-version: 11.0
+contact_method: NSC
+integrator:
+  type: EULER_IMPLICIT_LINEARIZED
+  time_step: 1e-3
+solver:
+  type: SPARSE_QR
+=== solver_smc.yaml
+chrono-version: 11.0
+contact_method: SMC
+integrator:
+  type: EULER_IMPLICIT_LINEARIZED
+  time_step: 1e-3
+solver:
+  type: SPARSE_QR
+=== terrain_rigid.yaml
+chrono-version: 11.0
+type: RIGID
+patch:
+  length: 6
+  width: 4
+rigid:
+  friction: 0.7
+=== terrain_scm.yaml
+chrono-version: 11.0
+type: SCM
+patch:
+  length: 6
+  width: 1
+scm:
+  Bekker_Kphi: 1.5e6
+  Mohr_cohesion: 1300
+  Mohr_friction: 31.1
+  grid_spacing: 0.04
+=== terrain_granular.yaml
+chrono-version: 11.0
+type: GRANULAR
+patch:
+  length: 1
+  width: 0.5
+  depth: 0.2
+=== terrain_crm.yaml
+chrono-version: 11.0
+type: CRM
+patch:
+  length: 1
+  width: 0.5
+=== rig_wheel.yaml
+chrono-version: 11.0
+model:
+  name: wheel
+  wheel_json: "vehicle/hmmwv/wheel/HMMWV_Wheel.json"
+  tire_json: "vehicle/hmmwv/tire/HMMWV_TMeasyTire.json"
+  tire:
+    collision_type: FOUR_POINTS
+rig:
+  normal_load: 3500
+  camber_angle: 3
+solver: solver_nsc.yaml
+=== rig_suspension.yaml
+chrono-version: 11.0
+model:
+  type: VEHICLE
+  name: suspension
+  angle_degrees: false
+  wheel_json: "vehicle/hmmwv/wheel/HMMWV_Wheel.json"
+  tire_json: "vehicle/hmmwv/tire/HMMWV_TMeasyTire.json"
+  suspension_json: "vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront.json"
+rig:
+  normal_load: 9000
+solver: solver_smc.yaml
+=== rig_mesh.yaml
+chrono-version: 11.0
+model:
+  name: mesh
+  wheel_json: "vehicle/hmmwv/wheel/HMMWV_Wheel.json"
+  tire_json: "vehicle/hmmwv/tire/HMMWV_RigidMeshTire_Coarse.json"
+rig:
+  normal_load: 3500
+solver: solver_smc.yaml
+=== rig_custom.yaml
+chrono-version: 11.0
+model:
+  type: CUSTOM
+  name: custom
+  assembly: json_files
+  parameters:
+    wheel: "hmmwv/wheel/HMMWV_Wheel.json"
+    tire: "hmmwv/tire/HMMWV_TMeasyTire.json"
+    suspension: "generic/suspension/MultiLink.json"
+rig:
+  normal_load: 9000
+  camber_angle: 0
+solver: solver_smc.yaml
+=== rig_unknown.yaml
+chrono-version: 11.0
+model:
+  type: CUSTOM
+  assembly: nobody
+solver: solver_smc.yaml
+=== 0.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_wheel.yaml
+terrain: terrain_rigid.yaml
+simulation:
+  time_step: 2e-3
+  gravity: [0, 0, -9.81]
+test:
+  mode: TEST
+  drop_speed: 0.47
+  time_delay: 0.02
+  settling_time: 0.01
+  longitudinal_speed:
+    type: CONSTANT
+    value: 2
+  angular_speed:
+    type: CONSTANT
+    value: 4.4
+  slip_angle:
+    type: SINE
+    amplitude: 5
+    frequency: 2
+output:
+  format: ASCII
+  mode: SERIES
+  fps: 100
+plots:
+  output: PNG
+  measuring_only: true
+  figures:
+    - y: [wheel_force_x, wheel_force_y, wheel_force_z]
+      title: Wheel forces
+    - x: slip_angle
+      y: wheel_force_y
+      title: Lateral force
+    - y: [nothing, sinkage, long_slip]
+      y_range: [-0.5, 1.25]
+    - x: nothing
+      y: sinkage
+    - y: [suspension_travel]
+    - drive_torque
+=== 1.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_suspension.yaml
+terrain: terrain_rigid.yaml
+simulation:
+  time_step: 2e-3
+  gravity: [0, 0, -9.8]
+test:
+  mode: TEST
+  drop_speed: 0.47
+  normal_load: 8000
+  longitudinal_speed:
+    type: CONSTANT
+    value: 2
+  angular_speed:
+    type: CONSTANT
+    value: 4.4
+  steering:
+    input: ANGLE
+    function:
+      type: SINE
+      amplitude: 8
+      frequency: 2
+    feedback:
+      enabled: true
+      time_constant: 0.04
+plots:
+  output: PDF
+  measuring_only: false
+  figures:
+    - suspension_travel
+    - y: [suspension_travel]
+      title: Travel
+    - x: steering_actuator
+      y: [steering_angle]
+=== 2.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_mesh.yaml
+terrain: terrain_scm.yaml
+simulation:
+  gravity: [0, 0, -9.8]
+test:
+  mode: TEST
+  drop_speed: 0.47
+  longitudinal_slip:
+    value: 0.3
+    base_speed: 1.5
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 100
+=== 3.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_custom.yaml
+terrain: terrain_rigid.yaml
+simulation:
+  time_step: 2e-3
+  gravity: [0, 0, -9.8]
+test:
+  angle_degrees: false
+  mode: TEST
+  drop_speed: 0.47
+  longitudinal_speed:
+    type: RAMP
+    intercept: 0
+    slope: 2
+  angular_speed:
+    type: RAMP
+    intercept: 0
+    slope: 5
+  steering:
+    input: ACTUATOR
+    function:
+      type: RAMP
+      intercept: 0
+      slope: 0.06
+plots:
+  output: WINDOW
+  measuring_only: false
+  figures:
+    - steering_actuator
+=== 4.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_wheel.yaml
+terrain: terrain_rigid.yaml
+simulation:
+  time_step: 2e-3
+  gravity: [0, 0, -9.8]
+test:
+  mode: SUSPEND
+plots:
+  output: PNG
+  measuring_only: true
+  figures:
+    - sinkage
+=== 5.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_unknown.yaml
+terrain: terrain_rigid.yaml
+simulation:
+  gravity: [0, 0, -9.8]
+test:
+  mode: SUSPEND
+=== 6.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_wheel.yaml
+terrain: terrain_scm.yaml
+simulation:
+  gravity: [0, 0, -9.8]
+test:
+  mode: SUSPEND
+=== 7.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: rig_wheel.yaml
+terrain: terrain_granular.yaml
+simulation:
+  gravity: [0, 0, -9.8]
+test:
+  mode: SUSPEND

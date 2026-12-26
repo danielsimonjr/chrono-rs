@@ -119,7 +119,7 @@ item or a test that never names the item.
 | src/chrono_pardisomkl | 2 | 14 | 3 | 8 | 3 | 50.0% |
 | src/chrono_parsers | 5 | 508 | 0 | 467 | 41 | 100.0% |
 | src/chrono_parsers/urdf | 2 | 45 | 0 | 10 | 35 | 100.0% |
-| src/chrono_parsers/yaml | 8 | 207 | 85 | 1 | 121 | 58.7% |
+| src/chrono_parsers/yaml | 8 | 207 | 9 | 8 | 190 | 95.5% |
 | src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
 | src/chrono_precice | 5 | 288 | 1 | 16 | 271 | 99.6% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1535 | 31161 | 849 | 4603 | 25709 | 96.8% |
+| **All folders** | 1535 | 31161 | 773 | 4610 | 25778 | 97.1% |
 
 ## Entries by header
 
@@ -1221,14 +1221,14 @@ item or a test that never names the item.
 | [ChSwigutils.h](ChSwigutils.h.tsv) | 442 | 0 | 442 | 0 | 0 / 442 / 0 | 0 / 442 / 0 | 0 / 442 / 0 | — | — | — |
 | [ChParserURDF.h](ChParserURDF.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |
 | [ChParserURDFVisualizationVSG.h](ChParserURDFVisualizationVSG.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
-| [ChParserCfdYAML.h](ChParserCfdYAML.h.tsv) | 9 | 8 | 1 | 0 | 6 / 1 / 2 | 8 / 1 / 0 | 8 / 1 / 0 | 25.0% | 0.0% | 0.0% |
-| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 5 | 0 | 12 | 5 / 0 / 12 | 5 / 0 / 12 | 5 / 0 / 12 | 70.6% | 70.6% | 70.6% |
-| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 32 | 0 | 52 | 29 / 0 / 55 | 29 / 0 / 55 | 32 / 0 / 52 | 65.5% | 65.5% | 61.9% |
-| [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 4 | 0 | 13 | 3 / 0 / 14 | 3 / 0 / 14 | 4 / 0 / 13 | 82.4% | 82.4% | 76.5% |
-| [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 5 | 0 | 8 | 4 / 0 / 9 | 4 / 0 / 9 | 5 / 0 / 8 | 69.2% | 69.2% | 61.5% |
-| [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 0 | 9 | 6 / 0 / 9 | 6 / 0 / 9 | 6 / 0 / 9 | 60.0% | 60.0% | 60.0% |
-| [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 0 | 20 | 9 / 0 / 20 | 9 / 0 / 20 | 9 / 0 / 20 | 69.0% | 69.0% | 69.0% |
-| [ChParserYAML.h](ChParserYAML.h.tsv) | 23 | 16 | 0 | 7 | 7 / 0 / 16 | 7 / 0 / 16 | 16 / 0 / 7 | 69.6% | 69.6% | 30.4% |
+| [ChParserCfdYAML.h](ChParserCfdYAML.h.tsv) | 9 | 0 | 2 | 7 | 0 / 2 / 7 | 0 / 2 / 7 | 0 / 2 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 2 | 0 | 15 | 0 / 0 / 17 | 0 / 0 / 17 | 2 / 0 / 15 | 100.0% | 100.0% | 88.2% |
+| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 5 | 3 | 76 | 0 / 3 / 81 | 0 / 3 / 81 | 5 / 3 / 76 | 100.0% | 100.0% | 93.8% |
+| [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 0 | 0 | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 1 | 1 | 13 | 0 / 1 / 14 | 0 / 1 / 14 | 1 / 1 / 13 | 100.0% | 100.0% | 92.9% |
+| [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 1 | 2 | 26 | 0 / 2 / 27 | 0 / 2 / 27 | 1 / 2 / 26 | 100.0% | 100.0% | 96.3% |
+| [ChParserYAML.h](ChParserYAML.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChApiPeridynamics.h](ChApiPeridynamics.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChMatterPeriBB.h](ChMatterPeriBB.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChMatterPeriBBimplicit.h](ChMatterPeriBBimplicit.h.tsv) | 32 | 0 | 2 | 30 | 0 / 2 / 30 | 0 / 2 / 30 | 0 / 2 / 30 | 100.0% | 100.0% | 100.0% |
@@ -1737,7 +1737,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31161 | 849 | 4603 | 25709 | 778 / 4608 / 25775 | 800 / 4639 / 25722 | 836 / 4635 / 25690 | 97.1% | 97.0% | 96.8% |
+| **All reviewed declarations** | 31161 | 773 | 4610 | 25778 | 709 / 4615 / 25837 | 729 / 4646 / 25786 | 760 / 4642 / 25759 | 97.3% | 97.3% | 97.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

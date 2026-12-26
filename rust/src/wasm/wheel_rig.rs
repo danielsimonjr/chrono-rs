@@ -10,11 +10,9 @@ use crate::{
     math::Vec3,
     physics::{Smc, System},
     wheel::{
-        HandlingModel, RigidTire, SteeringActuator, TMeasyModel, TerrainParamsGranular,
-        TerrainParamsRigid, TerrainParamsScm, WheelAssembly, WheelRigMode, WheelRigModel,
-        WheelRigSoil, WheelRigTire, WheelSpec,
+        SteeringActuator, TerrainParamsGranular, TerrainParamsRigid, TerrainParamsScm,
+        WheelAssembly, WheelRigMode, WheelRigModel, WheelRigSoil,
     },
-    wheeled::SuspensionSpec,
 };
 use std::cell::RefCell;
 
@@ -84,33 +82,9 @@ fn build([wheel, tire, mesh, suspension]: [&str; 4], numbers: &[f64]) -> Option<
     };
     let rig = take_test_rig()?;
     let quirks = quirks != 0.;
-    let tire = if let Some(model) = TMeasyModel::from_json(tire) {
-        WheelRigTire::TMeasy(model)
-    } else if let Some(model) = HandlingModel::from_json(tire) {
-        WheelRigTire::Handling(model)
-    } else {
-        let file = |_: &str| (!mesh.is_empty()).then(|| mesh.to_owned());
-        let (mut tire, mesh) = RigidTire::from_json(tire, file)?;
-        tire.compiled_quirks = quirks;
-        WheelRigTire::Rigid(tire, mesh)
-    };
-    let suspension = match suspension {
-        "" => None,
-        text => {
-            let spec = SuspensionSpec::from_json(text)?;
-            Some(if quirks {
-                spec.with_compiled_quirks()
-            } else {
-                spec
-            })
-        }
-    };
-    let assembly = WheelAssembly {
-        wheel: WheelSpec::from_json(wheel)?,
-        tire,
-        suspension,
-        compiled_quirks: quirks,
-    };
+    let suspension = (!suspension.is_empty()).then_some(suspension);
+    let file = |_: &str| (!mesh.is_empty()).then(|| mesh.to_owned());
+    let assembly = WheelAssembly::from_json(wheel, tire, suspension, file, quirks)?;
     let mut world = System::new(Vec3::ZERO);
     world.joint_solver = Solver::BarzilaiBorwein;
     world.set_smc(Some(Smc::default())).then_some(())?;
@@ -142,7 +116,7 @@ pub extern "C" fn wheel_rig_model_state() -> usize {
         .map_or(0, |v| set_data(&v))
 }
 
-fn state(m: &WheelRigModel) -> Option<Vec<f64>> {
+pub(super) fn state(m: &WheelRigModel) -> Option<Vec<f64>> {
     let (rig, hub, out) = (m.rig(), m.hub()?, m.outputs()?);
     let (height, offset) = rig.terrain_location();
     let q = hub.rot;

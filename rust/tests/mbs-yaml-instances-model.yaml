@@ -1,0 +1,134 @@
+# The model of the mbs-yaml-instances reference: one pair of bodies for each output list, two controllers. The lines after
+# '# with drives' hold the loads and motors, which Depopulate leaves in the compiled system.
+chrono-version: 11.0
+model:
+  name: machine
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: b1
+      location: [0.2, 0.1, 0.3]
+      orientation: [10, 20, 30]
+      initial_linear_velocity: [0.1, -0.2, 0.05]
+      mass: 2.0
+      com:
+        location: [0.1, 0, -0.05]
+      inertia:
+        moments: [0.1, 0.2, 0.15]
+    - name: b2
+      location: [0.6, 0.15, 0.35]
+      initial_angular_velocity: [-0.4, 0.5, 1.2]
+      mass: 0.5
+      inertia:
+        moments: [0.01, 0.02, 0.015]
+    - name: b3
+      location: [0.9, 0.1, 0.3]
+      mass: 0.8
+      inertia:
+        moments: [0.02, 0.02, 0.015]
+    - name: b4
+      location: [0, 1, 0]
+      mass: 1.5
+      inertia:
+        moments: [0.03, 0.02, 0.025]
+    - name: b5
+      location: [0, 1.5, 0.2]
+      initial_linear_velocity: [0.3, 0, 0]
+      mass: 1
+      inertia:
+        moments: [0.02, 0.02, 0.015]
+    - name: b6
+      location: [0, 2, 0]
+      mass: 1
+      inertia:
+        moments: [0.02, 0.03, 0.015]
+    - name: b7
+      location: [0, 3, 0]
+      mass: 1
+      inertia:
+        moments: [0.02, 0.03, 0.015]
+  joints:
+    - name: pin
+      type: REVOLUTE
+      body1: b1
+      body2: b2
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+    - name: mount
+      type: SPHERICAL
+      body1: b2
+      body2: b3
+      location: [0.75, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: b4
+      body2: b5
+      point1: [0, 1, 0.1]
+      point2: [0.1, 1.5, 0.2]
+  tsdas:
+    - name: spring
+      type: TSDA
+      body1: ground
+      body2: b4
+      point1: [0, 0.4, 0]
+      point2: [0, 0.9, 0]
+      free_length: 0.4
+      spring_coefficient: 300
+      damping_coefficient: 15
+  rsdas:
+    - name: twist
+      type: RSDA
+      body1: b1
+      body2: b2
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      free_angle: 0.1
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+# with drives
+  body_loads:
+    - name: pull
+      type: FORCE
+      body: b5
+      load: [1, 2, 3]
+      local_load: true
+      point: [0.1, 0, 0]
+      local_point: true
+  load_controllers:
+    - name: push
+      type: FORCE
+      body: b4
+      local_load: false
+      point: [0, 0.1, 0]
+      local_point: true
+  motors:
+    - name: spin
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: b6
+      body2: ground
+      location: [0, 2, 0]
+      axis: [0, 0, 1]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONTROLLER
+    - name: slide
+      type: LINEAR
+      guide: PRISMATIC
+      body1: b7
+      body2: ground
+      location: [0, 3, 0]
+      axis: [0, 1, 0]
+      actuation_type: FORCE
+      actuation_function:
+        type: RAMP
+        intercept: 1
+        slope: 2

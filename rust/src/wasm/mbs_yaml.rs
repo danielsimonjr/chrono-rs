@@ -44,7 +44,7 @@ fn load(compiled_quirks: bool) -> Result<usize, String> {
         0.,
         model.timestep(),
         model.end_time(),
-        model.max_iterations() as f64,
+        model.max_iterations().unwrap_or(0) as f64,
     ];
     out.extend(xyz(model.system().gravity));
     for (name, b) in model.body_names.iter().zip(model.system().bodies()) {
@@ -388,7 +388,7 @@ fn describe() -> Option<String> {
     use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
     use crate::mbs_yaml::tdpf::TdpfDescription;
     use crate::mbs_yaml::utils::Rows;
-    use crate::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
+    use crate::mbs_yaml::vehicle::{RigOptions, VehicleDescription, WheelRigDescription};
     INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
             return None;
@@ -419,8 +419,15 @@ fn describe() -> Option<String> {
             }
             "vehicle" => VehicleDescription::load(text, &read, reference, &exists)
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
-            "wheelrig" => WheelRigDescription::load(text, &read, reference, &exists)
-                .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
+            // `wheelrig-crm` reads as a parser that is built without CRM terrain.
+            "wheelrig" | "wheelrig+quirks" | "wheelrig-crm" => {
+                let options = RigOptions {
+                    crm: kind != "wheelrig-crm",
+                    compiled_quirks: kind == "wheelrig+quirks",
+                };
+                WheelRigDescription::load_with(text, &read, reference, &exists, options)
+                    .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored))
+            }
             // The settings of the heave model that a TDPF wrapper builds, and its step (s).
             "heave" => FsiDescription::load(text, &read, reference, &exists)
                 .map_err(|e| e.to_string())

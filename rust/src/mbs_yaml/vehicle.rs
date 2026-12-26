@@ -4,7 +4,11 @@
 //! reads files: `read` answers a name that a file mentions and `exists` answers for the
 //! data files. A description builds no world.
 use super::description::{string_key, MbsDescription};
-use super::syntax::{At, YamlError};
+use super::sph::{
+    self, box_side, Domain, GeometryType, Problem, ReadOptions, SoilProperties, SphDescription,
+    SphParameters, SphVisual,
+};
+use super::syntax::{tree, At, Context, YamlError};
 use super::utils::{read_function, read_vec3, FileHandler, FunctionSpec, Res, Rows};
 use crate::json::Value;
 use crate::math::Vec3;
@@ -251,6 +255,7 @@ pub enum TerrainType {
     Scm,
     Rigid,
     Granular,
+    Crm,
 }
 
 impl TerrainType {
@@ -259,6 +264,7 @@ impl TerrainType {
             Self::Scm => "SCM",
             Self::Rigid => "RIGID",
             Self::Granular => "GRANULAR",
+            Self::Crm => "CRM",
         }
     }
 }
@@ -296,6 +302,44 @@ pub struct GranularTerrain {
     pub friction: f64,
     pub cohesion: f64,
     pub young_modulus: f64,
+}
+
+/// `ChWheelTestRig::TerrainParamsCRM` as `LoadTerrainSPH` fills it from an SPH simulation file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrmPatch {
+    pub sph: SphParameters,
+    pub soil: SoilProperties,
+    /// Step of the SPH solver (s).
+    pub step: f64,
+    /// [`box_side`] bits of the walls; `BoxSide::ALL` without the top for a file without walls.
+    pub sides: i32,
+    /// Hydrostatic initial pressure, zero at the surface of the patch.
+    pub depth_based_pressure: bool,
+    /// The settings of the VSG plugin.
+    pub visual: SphVisual,
+    /// What the parser prints for the keys of the SPH file that a rig does not use.
+    pub notes: Vec<&'static str>,
+}
+
+/// `BoxSide::ALL & ~BoxSide::Z_POS`, the default walls of a CRM patch.
+const CRM_SIDES: i32 = 0xffff & !box_side::Z_POS;
+
+/// Reading options of a wheel rig file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RigOptions {
+    /// Whether a CRM terrain is read, as by the C++ built with `CHRONO_CRM`. Without it an SPH terrain file is an error.
+    pub crm: bool,
+    /// [`ReadOptions::compiled_quirks`] of the SPH files of a CRM terrain.
+    pub compiled_quirks: bool,
+}
+
+impl Default for RigOptions {
+    fn default() -> Self {
+        Self {
+            crm: true,
+            compiled_quirks: false,
+        }
+    }
 }
 
 /// `vehicle::ChWheelTestRig::Mode`.
@@ -387,8 +431,7 @@ pub struct RigTest {
     pub long_slip: Option<(f64, f64)>,
 }
 
-/// `ChParserWheelRigYAML` after `LoadFile`. The files of a CRM terrain (`type: SPH`)
-/// need the SPH description and are refused.
+/// `ChParserWheelRigYAML` after `LoadFile`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WheelRigDescription {
     pub mbs: MbsDescription,
@@ -410,6 +453,8 @@ pub struct WheelRigDescription {
     pub rigid: RigidTerrain,
     pub scm: ScmTerrain,
     pub granular: GranularTerrain,
+    /// Present for [`TerrainType::Crm`].
+    pub crm: Option<Box<CrmPatch>>,
     pub test: RigTest,
     pub active_domain: ActiveDomain,
     pub active_domain_size: Vec3,
@@ -481,6 +526,7 @@ impl WheelRigDescription {
                 cohesion: 0.,
                 young_modulus: 1e7,
             },
+            crm: None,
             test: RigTest {
                 degrees: true,
                 mode: RigMode::Test,
@@ -517,6 +563,18 @@ impl WheelRigDescription {
         read: &dyn Fn(&str) -> Option<String>,
         reference: &str,
         exists: &dyn Fn(&str) -> bool,
+    ) -> Res<Self> {
+        Self::load_with(wrapper, read, reference, exists, RigOptions::default())
+    }
+
+    /// [`WheelRigDescription::load`] with options. The model and solver files of a CRM terrain are named relative to the
+    /// SPH simulation file.
+    pub fn load_with(
+        wrapper: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        reference: &str,
+        exists: &dyn Fn(&str) -> bool,
+        options: RigOptions,
     ) -> Res<Self> {
         let mut d = Self::defaults();
         let mut mbs = MbsDescription::default();
@@ -559,7 +617,21 @@ impl WheelRigDescription {
         let rig = read(&rig_name).ok_or_else(|| missing(&rig_name, "file"))?;
         d.read_rig(&mut mbs, &rig_name, &rig, reference, read, exists)?;
         let terrain = read(&terrain_name).ok_or_else(|| missing(&terrain_name, "file"))?;
-        mbs.document(&terrain_name, &terrain, |_, a| d.read_terrain(a))?;
+        // The keys of an SPH simulation file are checked by its own reader.
+        let is_sph = tree(&terrain)
+            .and_then(|root| {
+                let ctx = Context::new();
+                let kind = At::root(&root, &terrain_name, &ctx).opt("type")?;
+                kind.upper().ok()
+            })
+            .is_some_and(|kind| kind == "SPH");
+        if is_sph {
+            let (ignored, notes) = d.read_crm(&terrain_name, &terrain, read, options)?;
+            mbs.ignored.extend(ignored);
+            mbs.notes.extend(notes);
+        } else {
+            mbs.document(&terrain_name, &terrain, |_, a| d.read_terrain(a))?;
+        }
         // The normal load of the test overrides the one of the rig model file.
         if let Some(load) = test_normal_load {
             d.normal_load = load;
@@ -632,22 +704,98 @@ impl WheelRigDescription {
         })
     }
 
+    /// `LoadTerrainSPH`: a CRM terrain from an SPH simulation file with its model and solver files. The fluid domain gives
+    /// the size of the patch. Returns the ignored keys and the notes of the SPH reader.
+    fn read_crm(
+        &mut self,
+        name: &str,
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        options: RigOptions,
+    ) -> Res<(Vec<String>, Vec<String>)> {
+        let error = |message: &str| YamlError {
+            path: name.into(),
+            message: message.into(),
+        };
+        if !options.crm {
+            return Err(error("CRM terrain not supported"));
+        }
+        let read = |file: &str| read(&sph::sibling(name, file));
+        let quirks = ReadOptions {
+            compiled_quirks: options.compiled_quirks,
+        };
+        let d = SphDescription::load(name, text, &read, quirks)?;
+        if d.physics_problem != Problem::Crm {
+            return Err(error("Invalid CRM terrain specification: the SPH model of a wheel test rig terrain must use CRM physics"));
+        }
+        let domain = match d.fluid_domain {
+            Some(Domain::Box(b))
+                if d.geometry_type == GeometryType::Cartesian && d.wave_tank.is_none() =>
+            {
+                b
+            }
+            _ => return Err(error("Invalid CRM terrain specification: the SPH model of a wheel test rig terrain must specify a CARTESIAN box fluid domain (no wave tank)")),
+        };
+        let size = domain.dimensions;
+        if ![size.x, size.y, size.z]
+            .iter()
+            .all(|v| *v > 0. && v.is_finite())
+        {
+            return Err(error("the size of the CRM patch is not positive"));
+        }
+        self.terrain = TerrainType::Crm;
+        self.patch = PatchSize {
+            length: size.x,
+            width: size.y,
+            depth: size.z,
+        };
+        let notes = [
+            (
+                domain.origin != Vec3::ZERO,
+                "the fluid domain 'box_origin' is ignored; the test rig places the terrain patch.",
+            ),
+            (
+                d.container.is_some(),
+                "the SPH 'container' is ignored for a wheel test rig terrain.",
+            ),
+            (
+                d.computational_domain.is_some(),
+                "the SPH 'computational_domain' is ignored for a wheel test rig terrain.",
+            ),
+            (
+                d.initial_velocity.is_some(),
+                "the SPH 'initial_velocity' is ignored for a wheel test rig terrain.",
+            ),
+        ];
+        self.crm = Some(Box::new(CrmPatch {
+            sph: d.sph,
+            soil: d.soil_props,
+            step: d.time_step,
+            sides: match domain.wall_code {
+                0 => CRM_SIDES,
+                code => code,
+            },
+            depth_based_pressure: d.depth_based_pressure,
+            visual: d.sph_visual,
+            notes: notes
+                .into_iter()
+                .filter_map(|(on, n)| on.then_some(n))
+                .collect(),
+        }));
+        Ok((d.ignored, d.notes))
+    }
+
     /// `LoadTerrainFile` for a terrain that is not an SPH simulation.
     fn read_terrain(&mut self, a: &At) -> Res<()> {
         let kind = a.must("type")?;
         let name = kind.upper()?;
-        if name == "SPH" {
-            return Err(kind.error(
-                "a CRM terrain is an SPH simulation file; reading it needs the SPH description",
-            ));
-        }
         self.terrain = match name.as_str() {
             "RIGID" => TerrainType::Rigid,
             "SCM" => TerrainType::Scm,
             "GRANULAR" => TerrainType::Granular,
             "CRM" => {
                 return Err(kind.error(
-                    "CRM terrain must be specified through an SPH simulation file (type: SPH)",
+                    "Invalid CRM terrain specification: CRM terrain must be specified through an SPH simulation file (type: SPH)",
                 ))
             }
             _ => return Err(kind.error("unknown terrain type")),
@@ -711,6 +859,7 @@ impl WheelRigDescription {
                     }
                 }
             }
+            TerrainType::Crm => {}
         }
         Ok(())
     }
@@ -909,6 +1058,17 @@ impl WheelRigDescription {
             ("young_modulus", g.young_modulus),
         ] {
             out.num(&format!("rig.granular.{key}"), v);
+        }
+        if let Some(c) = &self.crm {
+            c.sph.rows("rig.crm.sph", &mut out);
+            c.soil.rows("rig.crm.soil", &mut out);
+            out.num("rig.crm.step", c.step);
+            out.num("rig.crm.sides", f64::from(c.sides));
+            out.flag("rig.crm.depth_based_pressure", c.depth_based_pressure);
+            c.visual.rows("rig.crm.sph_visual", &mut out);
+            for (i, note) in c.notes.iter().enumerate() {
+                out.text(&format!("rig.crm.note.{i}"), note);
+            }
         }
         let t = &self.test;
         out.flag("rig.test.degrees", t.degrees);

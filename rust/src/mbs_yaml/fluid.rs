@@ -1,0 +1,651 @@
+//! The parsers of the fluid files and of the FSI wrappers as objects: `ChParserCfdYAML` with its two derived classes
+//! `ChParserSphYAML` and `ChParserTdpfYAML` ([`FluidParser`]), and `ChParserFsiYAML` ([`FsiParser`]).
+//!
+//! A parser holds what its files say and the part of ChParserYAML ([`ParserYaml`]: output directory, output database, frames).
+//! The systems that it creates belong to the caller, who gives them back to the calls that read them: a created system has no
+//! state "not created yet", for which the compiled `GetFsiSystem` and `GetFluidSystem` of ChParserSphYAML use a null pointer
+//! (ChParserSphYAML.h:81, :84, :87).
+//!
+//! Units: m, s, kg, N.
+use super::build::{refuse, BuildError, Model, Part};
+use super::description::{IntegratorSettings, JointType, SolverSettings, TsdaForce};
+use super::fsi::{fluid_refusal, FluidModel, FluidType, FsiDescription, SphFsi};
+use super::sph::{ReadOptions, SphDescription};
+use super::tdpf::TdpfDescription;
+use super::utils::{OutputSettings, Res, VisualSettings};
+use super::ParserYaml;
+use crate::math::{Frame, Quat, Vec3};
+use crate::physics::System;
+use crate::sph::problem::Problem;
+use crate::sph::run;
+use crate::tdpf::bemio::BemioData;
+use crate::tdpf::constraints::{FloatingLink, LockKind};
+use crate::tdpf::floating::{FloatingBody, FloatingSystem};
+use crate::tdpf::hydro::{HydroModel, HydroOptions};
+use crate::tdpf::waves::parse_eta;
+
+/// The files that a system reads, by the names in the YAML files: the hydrodynamic coefficients (`h5_file`) and the elevation
+/// record (`eta_file`) of a potential-flow fluid.
+pub type Files<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
+
+/// The fluid system that `CreateFsiProblemSPH` or `CreateFsiSystemTDPF` makes without a multibody system.
+#[derive(Clone, Debug)]
+pub enum FluidSystem {
+    /// `GetFluidSystemSPH`.
+    Sph(Box<run::System>),
+    /// `GetFluidSystemTDPF`.
+    Tdpf(Box<HydroModel>),
+}
+
+impl SphDescription {
+    /// `ChParserSphYAML::CreateFsiProblemSPH(true)`: the fluid and its walls without a multibody system.
+    pub fn fluid_system(&self) -> Result<run::System, BuildError> {
+        if self.depth_based_pressure && self.zero_height.is_none() {
+            return fluid_refusal(&self.name, "Missing zero_height");
+        }
+        let refused = |e: crate::sph::problem::Error| BuildError {
+            part: Part::Fluid,
+            name: self.name.clone(),
+            reason: format!("{e:?}"),
+        };
+        let (mut problem, props) = Problem::from_description(self).map_err(refused)?;
+        let config = run::Config::from_description(self, &props).map_err(refused)?;
+        let system = run::System::from_problem(&mut problem, config, &props, &[]);
+        system.map(|(s, _)| s).map_err(refused)
+    }
+}
+
+impl TdpfDescription {
+    /// `ChParserTdpfYAML::CreateFsiSystemTDPF`: the potential-flow model of the first `bodies` bodies of the hydrodynamic file,
+    /// under the gravity `gravity` (m/s²).
+    pub fn fluid_system(
+        &self,
+        bodies: usize,
+        gravity: Vec3,
+        files: &Files,
+        options: ReadOptions,
+    ) -> Result<HydroModel, BuildError> {
+        let compiled_quirks = options.compiled_quirks;
+        let Some(h5) = files(&self.h5_file) else {
+            return fluid_refusal(&self.h5_file, "file not found");
+        };
+        let data = BemioData::read_with(&h5, bodies, compiled_quirks)
+            .or_else(|e| fluid_refusal(&self.h5_file, format!("{e:?}")))?;
+        let eta = &self.sea_state.eta_file_path;
+        let eta_record = if eta.is_empty() {
+            None
+        } else {
+            let text = files(eta).and_then(|b| String::from_utf8(b).ok());
+            let Some(text) = text else {
+                return fluid_refusal(eta, "file not found");
+            };
+            Some(parse_eta(&text).or_else(|e| fluid_refusal(eta, e))?)
+        };
+        let options = HydroOptions {
+            eta_record,
+            gravity,
+            compiled_quirks,
+            ..HydroOptions::from_description(self)
+        };
+        HydroModel::new(&data, bodies, &options).or_else(|e| fluid_refusal(&self.name, e))
+    }
+}
+
+/// `ChParserCfdYAML`: the parser of an SPH or a potential-flow fluid file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FluidParser {
+    model: FluidModel,
+    options: ReadOptions,
+    base: ParserYaml,
+}
+
+impl FluidParser {
+    /// `ReadFluidSystemType` and the constructor of ChParserSphYAML or ChParserTdpfYAML for a fluid file with the name `label`
+    /// and the contents `text`; `read` gives the model and solver files by the names in the text.
+    pub fn load(
+        label: &str,
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        options: ReadOptions,
+    ) -> Res<Self> {
+        FluidModel::load(label, text, read, options).map(|m| Self::new(m, options))
+    }
+
+    /// The parser that read this description with these options.
+    pub fn new(model: FluidModel, options: ReadOptions) -> Self {
+        let of = |name: &str, output: &OutputSettings, visual: &VisualSettings| {
+            let (output, visual) = (output.clone(), visual.clone());
+            ParserYaml::new(name, output, visual, options.compiled_quirks)
+        };
+        let mut base = match &model {
+            FluidModel::Sph(d) => of(&d.name, &d.output, &d.visual),
+            FluidModel::Tdpf(d) => of(&d.name, &d.output, &d.visual),
+        };
+        if let FluidModel::Sph(d) = &model {
+            base.frame_acceleration = d.frame_acceleration.clone();
+        }
+        Self {
+            model,
+            options,
+            base,
+        }
+    }
+
+    /// `GetType`, see [`FluidModel::kind`].
+    pub fn kind(&self) -> FluidType {
+        self.model.kind()
+    }
+
+    /// What the files say, with `GetSphVisualizationSettings` in [`SphDescription::sph_visual`] and
+    /// `GetTdpfVisualizationSettings` in [`TdpfDescription::tdpf_visual`].
+    pub fn model(&self) -> &FluidModel {
+        &self.model
+    }
+
+    /// The part that the class inherits from ChParserYAML.
+    pub fn parser(&self) -> &ParserYaml {
+        &self.base
+    }
+    pub fn parser_mut(&mut self) -> &mut ParserYaml {
+        &mut self.base
+    }
+
+    /// `CreateFsiProblemSPH` or `CreateFsiSystemTDPF` without a multibody system, initialized: `GetFluidSystem`. A
+    /// potential-flow model has `bodies` bodies and reads the hydrodynamic data from `files`; an SPH fluid has no body here
+    /// and reads no file.
+    pub fn create(&self, bodies: usize, files: &Files) -> Result<FluidSystem, BuildError> {
+        Ok(match &self.model {
+            FluidModel::Sph(d) => {
+                if bodies != 0 {
+                    return fluid_refusal(&d.name, "an SPH fluid takes its bodies from a wrapper");
+                }
+                FluidSystem::Sph(Box::new(d.fluid_system()?))
+            }
+            FluidModel::Tdpf(d) => FluidSystem::Tdpf(Box::new(d.fluid_system(
+                bodies,
+                d.gravity,
+                files,
+                self.options,
+            )?)),
+        })
+    }
+
+    /// `WriteOutput(frame, time)` of ChParserSphYAML and ChParserTdpfYAML, which open the output file and write no fluid data to
+    /// it ("TODO", ChParserSphYAML.cpp:754, ChParserTdpfYAML.cpp:491). False without output.
+    pub fn write_output(&mut self) -> bool {
+        self.base.open_output()
+    }
+}
+
+/// The coupled system of a wrapper with a potential-flow fluid.
+#[derive(Clone, Debug)]
+pub struct TdpfFsi {
+    pub system: FloatingSystem,
+    /// Name and multibody index of each FSI body, in the order of the hydrodynamic file.
+    pub bodies: Vec<(String, usize)>,
+    /// The co-simulation step (s).
+    pub step: f64,
+}
+
+/// The system of `CreateFsiSystem`: `GetFsiSystem`.
+#[derive(Clone, Debug)]
+pub enum CoupledSystem {
+    Sph(Box<SphFsi>),
+    Tdpf(Box<TdpfFsi>),
+}
+
+/// A [`CoupledSystem`] whose parts the caller keeps elsewhere.
+#[derive(Clone, Copy, Debug)]
+pub enum CoupledRef<'a> {
+    Sph(&'a SphFsi),
+    Tdpf(&'a FloatingSystem),
+}
+
+/// `GetFluidSystem` of a coupled system.
+#[derive(Clone, Copy, Debug)]
+pub enum FluidRef<'a> {
+    Sph(&'a run::System),
+    Tdpf(&'a HydroModel),
+}
+
+impl CoupledSystem {
+    /// The argument of [`FsiParser::output`] and [`FsiParser::multibody_system`].
+    pub fn get(&self) -> CoupledRef<'_> {
+        match self {
+            Self::Sph(s) => CoupledRef::Sph(s),
+            Self::Tdpf(s) => CoupledRef::Tdpf(&s.system),
+        }
+    }
+
+    /// `GetFluidSystem`.
+    pub fn fluid_system(&self) -> FluidRef<'_> {
+        match self {
+            Self::Sph(s) => FluidRef::Sph(s.fsi.fluid()),
+            Self::Tdpf(s) => FluidRef::Tdpf(s.system.model()),
+        }
+    }
+
+    /// The simulation time (s).
+    pub fn time(&self) -> f64 {
+        match self {
+            Self::Sph(s) => s.system.time(),
+            Self::Tdpf(s) => s.system.time(),
+        }
+    }
+
+    /// One co-simulation step of `h` seconds. An error leaves the system unchanged.
+    pub fn step(&mut self, h: f64) -> Result<(), BuildError> {
+        match self {
+            Self::Sph(s) => {
+                let stepped = s.fsi.step(&mut s.system, h);
+                stepped.or_else(|e| fluid_refusal("step", format!("{e:?}")))
+            }
+            Self::Tdpf(s) => match s.system.step(h) {
+                Some(_) => Ok(()),
+                None => fluid_refusal("step", "the step is not valid or has no solution"),
+            },
+        }
+    }
+}
+
+/// What [`FsiParser::set_output_dir`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FsiOutputDir {
+    /// The terminal text of the three parsers, empty unless verbose.
+    pub text: String,
+    /// The directories to create, in this order, with their missing parents.
+    pub create: Vec<String>,
+}
+
+/// `ChParserFsiYAML`: the parser of an FSI wrapper, with those of its multibody and fluid files.
+#[derive(Debug)]
+pub struct FsiParser {
+    description: FsiDescription,
+    options: ReadOptions,
+    base: ParserYaml,
+    mbs: ParserYaml,
+    fluid: FluidParser,
+    /// The multibody model of the system that [`FsiParser::create_fsi_system`] made last.
+    model: Option<Model>,
+    /// The FSI bodies of that system, in the order of its fluid.
+    bodies: Vec<(String, usize)>,
+}
+
+impl FsiParser {
+    /// The constructor of ChParserFsiYAML, with the arguments of [`FsiDescription::load_with`].
+    pub fn load(
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        reference: &str,
+        exists: &dyn Fn(&str) -> bool,
+        options: ReadOptions,
+    ) -> Res<Self> {
+        let d = FsiDescription::load_with(text, read, reference, exists, options)?;
+        Ok(Self::new(d, options))
+    }
+
+    /// The parser that read this description with these options.
+    pub fn new(description: FsiDescription, options: ReadOptions) -> Self {
+        let d = &description;
+        let quirks = options.compiled_quirks;
+        let mbs = ParserYaml::of(&d.mbs, quirks);
+        let fluid = FluidParser::new(d.fluid_model.clone(), options);
+        let (output, visual) = (d.output.clone(), d.visual.clone());
+        let mut base = ParserYaml::new(&d.name, output, visual, quirks);
+        base.frame_acceleration = d.frame_acceleration.clone();
+        // The base class asks the overridden VisualizationEnabled.
+        base.visual.render = mbs.visual.render || fluid.base.visual.render;
+        Self {
+            base,
+            mbs,
+            fluid,
+            model: None,
+            bodies: Vec::new(),
+            options,
+            description,
+        }
+    }
+
+    pub fn description(&self) -> &FsiDescription {
+        &self.description
+    }
+
+    /// The part that the class inherits from ChParserYAML.
+    pub fn parser(&self) -> &ParserYaml {
+        &self.base
+    }
+    pub fn parser_mut(&mut self) -> &mut ParserYaml {
+        &mut self.base
+    }
+
+    /// `GetMbsParser`: the settings, the output and the frames of the multibody parser.
+    pub fn mbs_parser(&self) -> &ParserYaml {
+        &self.mbs
+    }
+
+    /// `GetCfdParser`, whose [`FluidParser::kind`] is `GetFluidSystemType`.
+    pub fn cfd_parser(&self) -> &FluidParser {
+        &self.fluid
+    }
+
+    /// The parser that writes the output of a phase: 0 the wrapper, 1 the multibody file, 2 the fluid file.
+    pub fn output_parser(&self, phase: usize) -> Option<&ParserYaml> {
+        [&self.base, &self.mbs, &self.fluid.base]
+            .get(phase)
+            .copied()
+    }
+
+    /// `OutputEnabled`: whether at least one of the two phases has output.
+    pub fn output_enabled(&self) -> bool {
+        self.mbs.output_enabled() || self.fluid.base.output_enabled()
+    }
+
+    /// `VisualizationEnabled`: whether at least one of the two phases is drawn.
+    pub fn visualization_enabled(&self) -> bool {
+        self.base.visual.render
+    }
+
+    /// The argument `verbose` of the constructor, which all three parsers take.
+    pub fn set_verbose(&mut self, verbose: bool) {
+        for parser in [&mut self.base, &mut self.mbs, &mut self.fluid.base] {
+            parser.set_verbose(verbose);
+        }
+    }
+
+    /// `SetOutputDir`: the root directory `dir`, with the subdirectories `mbs` and `fluid` for the phases that have output.
+    /// `is_directory` answers whether `dir` exists, which only the output of the wrapper itself needs. A refusal changes
+    /// nothing.
+    pub fn set_output_dir(
+        &mut self,
+        dir: &str,
+        is_directory: impl FnOnce(&str) -> bool,
+    ) -> Res<FsiOutputDir> {
+        let mut parsers = [self.base.clone(), self.mbs.clone(), self.fluid.base.clone()];
+        let mut done = FsiOutputDir::default();
+        let first = parsers[0].set_output_dir(dir, is_directory)?;
+        done.create.extend(first.create);
+        done.text = first.text;
+        for (parser, name) in parsers[1..].iter_mut().zip(["mbs", "fluid"]) {
+            if parser.output_enabled() {
+                let folder = format!("{dir}/{name}");
+                let set = parser.set_output_dir(&folder, |_| true)?;
+                done.create.push(folder);
+                done.create.extend(set.create);
+                done.text.push_str(&set.text);
+            }
+        }
+        [self.base, self.mbs, self.fluid.base] = parsers;
+        Ok(done)
+    }
+
+    /// `CreateFsiSystem`: the multibody model of the wrapper coupled to its fluid. For an SPH fluid this is
+    /// [`FsiDescription::sph_system`]; for a potential-flow fluid the free bodies and links of the model float in the
+    /// hydrodynamic model of `files` ([`FloatingSystem`]), under the gravity of the wrapper.
+    ///
+    /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++; a free body that is no FSI body, a
+    /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the joints of
+    /// [`LockKind`] and linear springs that have no force at the start. The steps take the linearized implicit Euler
+    /// integrator and a direct solve, whatever the solver file of the multibody model names.
+    pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
+        let mut d = self.description.mbs.clone();
+        let quirks = self.options.compiled_quirks;
+        let (model, system) = match &self.description.fluid_model {
+            FluidModel::Sph(_) => {
+                let model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
+                let system = self.description.sph_system_of(Some(&model))?;
+                (model, CoupledSystem::Sph(Box::new(system)))
+            }
+            FluidModel::Tdpf(t) => {
+                d.sim.integrator = IntegratorSettings {
+                    time_step: d.sim.integrator.time_step,
+                    ..Default::default()
+                };
+                d.sim.solver = SolverSettings::default();
+                let model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
+                let system = self.floating(&model, t, files)?;
+                (model, CoupledSystem::Tdpf(Box::new(system)))
+            }
+        };
+        self.bodies = match &system {
+            CoupledSystem::Sph(s) => s.bodies.clone(),
+            CoupledSystem::Tdpf(s) => s.bodies.clone(),
+        };
+        self.model = Some(model);
+        Ok(system)
+    }
+
+    fn floating(
+        &self,
+        model: &Model,
+        t: &TdpfDescription,
+        files: &Files,
+    ) -> Result<TdpfFsi, BuildError> {
+        let d = &self.description;
+        let f = &d.fluid_file;
+        if !d.meshes.is_empty() {
+            return fluid_refusal(f, "FSI FEA meshes need an SPH fluid");
+        }
+        if d.frame_acceleration.is_some() {
+            return fluid_refusal(f, "a frame acceleration needs an SPH fluid");
+        }
+        if !(d.step.is_finite() && d.step > 0.) {
+            return fluid_refusal(f, "the co-simulation step must be positive");
+        }
+        let m = &d.mbs;
+        if !(m.constraints.is_empty()
+            && m.rsdas.is_empty()
+            && m.body_loads.is_empty()
+            && m.load_controllers.is_empty()
+            && m.motors.is_empty()
+            && m.fea_beams.is_empty())
+        {
+            return fluid_refusal(f, "a floating system has only bodies, joints and springs");
+        }
+        // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
+        let mut bodies = Vec::new();
+        for (name, _) in &d.bodies {
+            for (id, n) in model.body_names.iter().enumerate() {
+                if n == name {
+                    bodies.push((name.clone(), id));
+                }
+            }
+        }
+        let place = |id: usize| bodies.iter().position(|b| b.1 == id);
+        let mut free = Vec::new();
+        for (name, id) in &bodies {
+            let refuse = |reason: &str| refuse(Part::Body, name, reason);
+            let Some(b) = model.system.body(*id) else {
+                return refuse("no such body");
+            };
+            if b.fixed || bodies.iter().filter(|other| other.1 == *id).count() > 1 {
+                return refuse("an FSI body must be free and named once");
+            }
+            let com = b.reference_to_com;
+            if com.position != Vec3::ZERO || com.rotation != Quat::IDENTITY {
+                return refuse("the reference frame must be that of the mass centre");
+            }
+            let i = b.inertia;
+            free.push(FloatingBody {
+                mass: b.mass(),
+                inertia: [[i.x, 0., 0.], [0., i.y, 0.], [0., 0., i.z]],
+                position: b.position,
+                rotation: b.orientation,
+                velocity: b.velocity,
+                angular_velocity: b.orientation.conjugate().rotate(b.angular_velocity),
+            });
+        }
+        // An end on a free body is its index; an end on a fixed body is the ground.
+        let mut ids = Vec::new();
+        for (id, name) in model.body_names.iter().enumerate() {
+            let fixed = model.system.body(id).is_some_and(|b| b.fixed);
+            if !fixed && place(id).is_none() {
+                return refuse(Part::Body, name, "a free body must be an FSI body");
+            }
+            ids.push((name.as_str(), place(id)));
+        }
+        let end = |part: Part, link: &str, body: &str| match ids.iter().find(|b| b.0 == body) {
+            Some(b) => Ok(b.1),
+            None => refuse(part, link, format!("no body named '{body}'")),
+        };
+        let mut links = Vec::new();
+        for (name, j) in &m.joints {
+            let kind = match j.kind {
+                JointType::Lock => LockKind::Lock,
+                JointType::Revolute => LockKind::Revolute,
+                JointType::Prismatic => LockKind::Prismatic,
+                _ => {
+                    let reason = "only LOCK, REVOLUTE and PRISMATIC joints are supported";
+                    return refuse(Part::Joint, name, reason);
+                }
+            };
+            if j.bushing.is_some() {
+                return refuse(Part::Joint, name, "a bushing is not supported");
+            }
+            links.push(FloatingLink::Lock {
+                kind,
+                body1: end(Part::Joint, name, &j.body1)?,
+                body2: end(Part::Joint, name, &j.body2)?,
+                frame1: j.frame,
+                frame2: j.frame,
+            });
+        }
+        for (name, s) in &m.tsdas {
+            let (stiffness, damping, preload) = match s.force {
+                Some(TsdaForce::LinearSpring { k, preload }) => (k, 0., preload),
+                Some(TsdaForce::LinearDamper { c }) => (0., c, 0.),
+                Some(TsdaForce::LinearSpringDamper { k, c, preload }) => (k, c, preload),
+                _ => return refuse(Part::Tsda, name, "only a linear law is supported"),
+            };
+            let rest = s.free_length == (s.point2 - s.point1).norm();
+            if preload != 0. || s.stops.is_some() || (stiffness != 0. && !rest) {
+                let reason = "the spring must be free of force at the start, without end stops";
+                return refuse(Part::Tsda, name, reason);
+            }
+            links.push(FloatingLink::Spring {
+                body1: end(Part::Tsda, name, &s.body1)?,
+                body2: end(Part::Tsda, name, &s.body2)?,
+                point1: s.point1,
+                point2: s.point2,
+                stiffness,
+                damping,
+            });
+        }
+        let fluid = t.fluid_system(free.len(), d.gravity, files, self.options)?;
+        let mut system = FloatingSystem::new(fluid, free, d.gravity, &t.h5_reference_points)
+            .or_else(|e| fluid_refusal(f, e))?;
+        // ChSystem::SetMaxPenetrationRecoverySpeed of a new system (ChSystem.cpp:56), which the parser keeps.
+        system
+            .set_links(&links, 0.6)
+            .or_else(|e| fluid_refusal(f, e))?;
+        Ok(TdpfFsi {
+            system,
+            bodies,
+            step: d.step,
+        })
+    }
+
+    /// `GetMultibodySystem`: the multibody system with the state of `coupled`, a system of the last
+    /// [`FsiParser::create_fsi_system`]. None before that call or for a system of another file.
+    pub fn multibody_system(&mut self, coupled: CoupledRef) -> Option<&System> {
+        self.model_of(coupled).map(|m| &m.system)
+    }
+
+    fn model_of(&mut self, coupled: CoupledRef) -> Option<&mut Model> {
+        let sph = matches!(coupled, CoupledRef::Sph(_));
+        if sph != (self.fluid.kind() == FluidType::Sph) {
+            return None;
+        }
+        let model = self.model.as_mut()?;
+        let time = match coupled {
+            CoupledRef::Sph(s) => {
+                // The coupling adds one body, the ground of the wall markers, after those of the model.
+                if s.ground != model.body_names.len() || s.bodies != self.bodies {
+                    return None;
+                }
+                model.system = s.system.clone();
+                s.system.time()
+            }
+            CoupledRef::Tdpf(s) => {
+                if s.bodies().len() != self.bodies.len() {
+                    return None;
+                }
+                let mut system = model.system.clone();
+                for ((_, id), b) in self.bodies.iter().zip(s.bodies()) {
+                    let body = system.body_mut(*id)?;
+                    body.position = b.position;
+                    body.orientation = b.rotation;
+                    body.velocity = b.velocity;
+                    body.angular_velocity = b.rotation.rotate(b.angular_velocity);
+                }
+                model.system = system;
+                s.time()
+            }
+        };
+        if time > 0. {
+            model.stepped = model.starts.len();
+        }
+        Some(model)
+    }
+
+    /// `Output(time)`: write the frame of each phase that has output and is due, with the state of `coupled`. Returns the
+    /// frames that were written, of the multibody and of the fluid phase; one call writes at most one frame of each, also
+    /// after a jump over several. An error changes nothing. Refused: the output of joints of a potential-flow system after
+    /// the first step, whose reactions the floating system does not keep.
+    ///
+    /// Each parser counts its own frames. The compiled function counts them in two static variables
+    /// (ChParserFsiYAML.cpp:387), so that a second parser of a process waits until its time passes the frames of the first:
+    /// give [`FsiParser::set_frames`] the frames of the last parser to get that result.
+    pub fn output(
+        &mut self,
+        time: f64,
+        coupled: CoupledRef,
+    ) -> Result<[Option<i32>; 2], BuildError> {
+        let due = |p: &ParserYaml| p.output_enabled().then(|| p.output_due(time)).flatten();
+        let frames = [due(&self.mbs), due(&self.fluid.base)];
+        if let Some(frame) = frames[0] {
+            let joints = matches!(coupled, CoupledRef::Tdpf(s) if s.time() > 0.);
+            let Some(model) = self.model_of(coupled) else {
+                return refuse(Part::Input, "output", "not a system of this parser");
+            };
+            if joints && !model.joints.is_empty() {
+                return refuse(
+                    Part::Joint,
+                    "output",
+                    "the joint reactions of a floating system are not kept",
+                );
+            }
+            let Some(components) = model.output_components() else {
+                return refuse(Part::Input, "output", "the state is not finite");
+            };
+            self.mbs
+                .write_output(frame, time, &[&components], &[])
+                .or_else(|e| refuse(Part::Input, "output", format!("{e:?}")))?;
+            self.mbs.output_done();
+        }
+        if frames[1].is_some() {
+            self.fluid.write_output();
+            self.fluid.base.output_done();
+        }
+        Ok(frames)
+    }
+
+    /// The next output frames of the multibody and of the fluid phase.
+    pub fn frames(&self) -> [i32; 2] {
+        [self.mbs.frames()[0], self.fluid.base.frames()[0]]
+    }
+
+    /// Go on from the output frames of another parser, see [`FsiParser::output`]. Negative counts are refused.
+    pub fn set_frames(&mut self, frames: [i32; 2]) -> bool {
+        let valid = frames.iter().all(|f| *f >= 0);
+        if valid {
+            for (parser, frame) in [&mut self.mbs, &mut self.fluid.base]
+                .into_iter()
+                .zip(frames)
+            {
+                let render = parser.frames()[1];
+                parser.set_frames([frame, render]);
+            }
+        }
+        valid
+    }
+}

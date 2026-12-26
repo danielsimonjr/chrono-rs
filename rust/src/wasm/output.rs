@@ -7,8 +7,7 @@
 //! 16000 FEA nodes with 17-digit numbers, or [MAX_VIOLATIONS] violations.
 use super::geometry::{index, DATA, INPUT};
 use crate::chrono_io::output::*;
-use crate::chrono_io::output_ascii::OutputAscii;
-use crate::chrono_io::output_hdf5::OutputHdf5;
+use crate::chrono_io::output_database::OutputDatabase;
 use crate::fea::elements::node::{FeaNode, NodeKind};
 use crate::fea::elements::node_rot::FeaFrameNode;
 use crate::json::Value;
@@ -31,13 +30,8 @@ pub(super) fn value_bound(bytes: &[u8]) -> usize {
         .count()
 }
 
-enum Database {
-    Ascii(OutputAscii),
-    Hdf5(OutputHdf5),
-}
-
 thread_local! {
-    static DB: RefCell<Option<Database>> = const { RefCell::new(None) };
+    static DB: RefCell<Option<OutputDatabase>> = const { RefCell::new(None) };
 }
 
 /// `format` 0 ASCII, 1 HDF5; `mode` 0 FRAMES, 1 SERIES.
@@ -48,12 +42,12 @@ pub extern "C" fn output_init(format: u32, mode: u32, compiled_quirks: bool) -> 
         1 => OutputMode::Series,
         _ => return false,
     };
-    let db = match format {
-        0 => Database::Ascii(OutputAscii::new(mode)),
-        1 => Database::Hdf5(OutputHdf5::new(mode).compiled_quirks(compiled_quirks)),
+    let format = match format {
+        0 => OutputFormat::Ascii,
+        1 => OutputFormat::Hdf5,
         _ => return false,
     };
-    DB.with(|slot| slot.replace(Some(db)));
+    DB.set(OutputDatabase::new(format, mode, compiled_quirks));
     true
 }
 
@@ -266,12 +260,8 @@ pub extern "C" fn output_write() -> i32 {
     };
     let refs: Vec<&Components> = sets.iter().collect();
     DB.with_borrow_mut(|db| {
-        let ok = match db.as_mut() {
-            Some(Database::Ascii(a)) => a.write(frame, time, &refs, &channels).is_ok(),
-            Some(Database::Hdf5(h)) => h.write(frame, time, &refs, &channels).is_ok(),
-            None => false,
-        };
-        i32::from(ok)
+        let written = db.as_mut().map(|d| d.write(frame, time, &refs, &channels));
+        i32::from(matches!(written, Some(Ok(()))))
     })
 }
 
@@ -279,10 +269,7 @@ pub extern "C" fn output_write() -> i32 {
 /// length, or 0.
 #[no_mangle]
 pub extern "C" fn output_finish() -> usize {
-    let out = DB.with_borrow(|db| match db.as_ref()? {
-        Database::Ascii(a) => Some(a.finish().into_bytes()),
-        Database::Hdf5(h) => h.finish().ok(),
-    });
+    let out = DB.with_borrow(|db| db.as_ref()?.finish().ok());
     let Some(out) = out else { return 0 };
     let len = out.len();
     INPUT.with(|slot| slot.replace(out));

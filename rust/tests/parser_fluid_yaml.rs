@@ -9,7 +9,9 @@
 //!
 //! Every file has a mode in rust/tests/parser-fluid-yaml.list: `ok` files give the C++
 //! rows with and without `compiled_quirks`; `quirks` files give them with it and are
-//! rejected or read differently without it; `error` files are rejected by both.
+//! rejected or read differently without it; `error` files are rejected by both. The plugin
+//! settings of an SPH file that names no `bndry_bce_markers` or color `map` have the defaults
+//! of the documentation without `compiled_quirks` in every mode: see [documented].
 use chrono_rs::mbs_yaml::fsi::FsiDescription;
 use chrono_rs::mbs_yaml::sph::{cyl_side, ReadOptions, SphDescription, MAX_PROFILE_POINTS};
 use chrono_rs::mbs_yaml::tdpf::{TdpfDescription, MAX_REFERENCE_POINTS};
@@ -146,6 +148,30 @@ fn compare(rows: &[(String, String)], expected: &[(&str, &str)]) -> Result<f64, 
     Ok(worst)
 }
 
+/// The compiled rows with the defaults of YAML_schema_fsisph_simulation.md for the two settings
+/// that the constructor of the compiled ones sets otherwise (ChSphVisualizationVSG.cpp:998).
+fn documented(label: &str, rows: &[(String, String)]) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(format!("{}/{label}", root())).unwrap();
+    let mut out = rows.to_vec();
+    for (path, key, value) in [
+        (
+            "sph.sph_visual.bndry_bce_markers",
+            "bndry_bce_markers:",
+            "1",
+        ),
+        ("sph.sph_visual.color_map", " map:", "JET"),
+    ] {
+        if text.contains(key) {
+            continue;
+        }
+        if let Some(row) = out.iter_mut().find(|r| r.0 == path) {
+            assert!(row.1 != value, "{label}: no quirk");
+            row.1 = value.into();
+        }
+    }
+    out
+}
+
 #[test]
 fn every_file_matches_the_cpp_parsers() {
     let reference = reference();
@@ -169,7 +195,11 @@ fn every_file_matches_the_cpp_parsers() {
         worst = worst.max(compare(&rows, expected).unwrap_or_else(|e| panic!("{label}: {e}")));
         values += rows.len();
         match (mode.as_str(), strict) {
-            ("ok", Ok(s)) => assert_eq!(s, rows, "{label}: the strict reading differs"),
+            ("ok", Ok(s)) => assert_eq!(
+                s,
+                documented(label, &rows),
+                "{label}: the strict reading differs"
+            ),
             ("ok", Err(e)) => panic!("{label}: rejected without quirks: {e}"),
             (_, Ok(s)) => assert!(compare(&s, expected).is_err(), "{label}: no quirk"),
             (_, Err(_)) => {}
@@ -177,6 +207,21 @@ fn every_file_matches_the_cpp_parsers() {
     }
     println!("{values} values, largest relative error {worst:e}");
     assert!(values > 1500);
+}
+
+/// GetSphVisualizationSettings and GetTdpfVisualizationSettings without a `visualization` block.
+#[test]
+fn plugin_settings_have_the_documented_defaults() {
+    let d = sph(BOX, "", false).unwrap().sph_visual;
+    assert_eq!((d.bndry_bce_markers, d.color_map), (true, "JET"));
+    let d = sph(BOX, "", true).unwrap().sph_visual;
+    assert_eq!((d.bndry_bce_markers, d.color_map), (false, "FAST"));
+    let d = TdpfDescription::default().tdpf_visual;
+    assert_eq!(
+        (d.update_fps, d.color_type, d.color_map),
+        (30., "NONE", "FAST")
+    );
+    assert_eq!(d.range, [-1., 1.]);
 }
 
 fn sph(model: &str, solver: &str, quirks: bool) -> Result<SphDescription, String> {

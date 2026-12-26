@@ -772,6 +772,8 @@ impl VisualizationType {
 /// `ChVisualSystem::Settings`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualSettings {
+    /// Whether the file has a `visualization` block.
+    pub given: bool,
     pub render: bool,
     pub render_fps: f64,
     /// Vertical direction of the camera: `Y` or `Z`.
@@ -786,6 +788,7 @@ pub struct VisualSettings {
 impl Default for VisualSettings {
     fn default() -> Self {
         Self {
+            given: false,
             render: false,
             render_fps: 120.,
             camera_vertical: 'Z',
@@ -801,6 +804,7 @@ impl Default for VisualSettings {
 impl VisualSettings {
     pub fn read(a: &At) -> Res<Self> {
         let mut s = Self {
+            given: true,
             render: true,
             ..Self::default()
         };

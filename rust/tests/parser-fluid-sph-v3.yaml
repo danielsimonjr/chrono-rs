@@ -2,4 +2,16 @@ chrono-version: 11.0
 type: SPH
 model: "parser-fluid-sph-box-model.yaml"
 solver: "parser-fluid-sph-solver-v3.yaml"
-
+visualization:
+  color_map:
+    type: PRESSURE
+    map: REGOLITH
+    min: 0
+    max: 2000
+    bimodal: false
+  visibility:
+    planes:
+      - point: [0, 0, 0]
+        normal: [0, 1, 0]
+    SPH: false
+    BCE: false

@@ -1,0 +1,496 @@
+// The parsers of fluid files and FSI wrappers through Wasm (createFluidYamlParser, createFsiYamlParser) against the calls that the
+// real ChParserSphYAML, ChParserTdpfYAML and ChParserFsiYAML make on stand-in Chrono::FSI headers (parser-fsi-yaml.csv, made by
+// src/tests/rust/parser-fsi-yaml.sh). The cases and tolerances of parser_fsi_yaml.rs.
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import { createFluidYamlParser, createFsiYamlParser, createSphRun, createTdpfHydro, describeMbsYaml } from "../web/chrono.mjs";
+
+const source = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const text = name => readFile(new URL(name, import.meta.url), "utf8");
+const scenes = Object.fromEntries((await text("parser-fsi-scenes.txt")).split(/^=== /m).slice(1).map(s => {
+    const end = s.indexOf("\n");
+    return [s.slice(0, end), s.slice(end + 1)];
+}));
+const native = await text("parser_fsi_yaml.rs");
+const constant = name => Number(new RegExp(`const ${name}: f64 = (\\S+);`).exec(native)[1]);
+const list = name => JSON.parse(`[${new RegExp(`const ${name}: [^=]*= \\[([^]*?)\\];`).exec(native)[1]
+    .replace(/(\d)\.(?=[,\s]|$)/g, "$1.0").trim().replace(/,$/, "")}]`);
+const TOLERANCE = constant("TOLERANCE"), TIMES = list("TIMES"), BALL = list("BALL"), FLOAT = list("FLOAT");
+assert.ok(TOLERANCE > 0 && TIMES.length === 13 && BALL.length === 3 && FLOAT.length === 3);
+
+const reference = new Map();
+for (const line of (await text("parser-fsi-yaml.csv")).trimEnd().split("\n")) {
+    const [label, path, ...value] = line.split(",");
+    if (!reference.has(label)) reference.set(label, []);
+    reference.get(label).push([path, value.join(",")]);
+}
+const dir = label => label.slice(0, label.lastIndexOf("/"));
+// The other YAML files of the folder of a file.
+const folders = new Map([["scenes", scenes]]);
+async function files(label) {
+    const at = dir(label);
+    if (!folders.has(at)) {
+        const names = (await readdir(new URL(`../../${at}/`, import.meta.url))).filter(n => n.endsWith(".yaml"));
+        const wanted = names.filter(n => at !== "rust/tests" || n.startsWith("parser-fluid-"));
+        folders.set(at, Object.fromEntries(await Promise.all(wanted.map(async n => [n, await text(`../../${at}/${n}`)]))));
+    }
+    return folders.get(at);
+}
+const own = async label => (await files(label))[label.slice(dir(label).length + 1)];
+const compiled = { compiledQuirks: true };
+const h5 = new Uint8Array(await readFile(new URL("../../data/fsi-tdpf/sphere_0.12/sphere.h5", import.meta.url)));
+const data = { "sphere.h5": h5 };
+const wrapper = async (label, options = {}) => createFsiYamlParser(source, await own(label), await files(label), dir(label), { data, ...options });
+const fluid = async (label, options = {}) => createFluidYamlParser(source, await own(label), await files(label), dir(label), { data, ...options });
+const describe = async (kind, label) => (await describeMbsYaml(source, kind, label, await own(label), await files(label), dir(label),
+    kind === "wrapper" ? {} : compiled)).rows;
+const key = (body, name) => new RegExp(`^${name}:\\s*"?([^"\\s]+)"?`, "m").exec(body)?.[1];
+
+function record(rows) {
+    const calls = [];
+    for (const [path, value] of rows) {
+        const m = /^calls\.(\d+)\.([^.]+)(?:\.(.+))?$/.exec(path);
+        if (!m) continue;
+        if (m[3] === undefined) {
+            assert.equal(Number(m[1]), calls.length);
+            calls.push([m[2], {}]);
+        } else {
+            assert.equal(calls.at(-1)[0], m[2]);
+            calls.at(-1)[1][m[3]] = value;
+        }
+    }
+    return calls;
+}
+const below = (rows, from, to) => Object.fromEntries([...rows].filter(([p]) => p.startsWith(from)).map(([p, v]) => [to + p.slice(from.length), v]));
+const vec = (name, v) => Object.fromEntries(["x", "y", "z"].map((a, i) => [`${name}.${a}`, v[i]]));
+
+// The functions of the wave makers of the files, at a time in s.
+function evaluate(rows, at, t) {
+    const n = name => Number(rows.get(`${at}.${name}`));
+    switch (rows.get(`${at}.type`)) {
+        case "SINE": return n("amplitude") * Math.sin(n("angular_rate") * t + n("phase")) + n("shift");
+        case "RAMP": return n("intercept") + n("slope") * t;
+        case "REPEAT": return evaluate(rows, `${at}.base`, n("start") + (((t + n("shift")) % n("width")) + n("width")) % n("width"));
+        default: throw new Error("a function without a formula");
+    }
+}
+
+function sphCalls(rows) {
+    const get = (from, to) => below(rows, `sph.${from}`, to);
+    const is = name => rows.get(`sph.${name}`) === "1";
+    const box = rows.get("sph.geometry_type") === "CARTESIAN", tank = is("has_wavetank");
+    const calls = [
+        [tank ? "ChFsiProblemWavetank" : box ? "ChFsiProblemCartesian" : "ChFsiProblemCylindrical",
+            { initial_spacing: rows.get("sph.sph.initial_spacing") }],
+        ["SetVerbose", { verbose: "0" }],
+        ["SetGravitationalAcceleration", get("sim.gravity", "gravity")],
+        ["SetStepSizeCFD", { step: rows.get("sph.sim.time_step") }],
+        ["SetSPHParameters", get("sph.", "sph.")],
+        rows.get("sph.physics_problem") === "CFD" ? ["SetCfdSPH", get("fluid.", "fluid.")] : ["SetCrmSPH", get("soil.", "soil.")],
+    ];
+    const depth = is("depth_based_pressure");
+    if (depth && !Number.isFinite(Number(rows.get("sph.zero_height")))) return calls;
+    if (depth || is("initial_velocity")) calls.push(["RegisterParticlePropertiesCallback", {}]);
+    if (tank) {
+        if (is("wavetank.has_profile")) {
+            const points = Array.from({ length: Number(rows.get("sph.wavetank.profile.n")) },
+                (_, i) => ["x", "y"].map(a => Number(rows.get(`sph.wavetank.profile.${i}.${a}`))));
+            const height = x => {
+                if (x <= points[0][0]) return points[0][1];
+                const i = points.findIndex(p => p[0] >= x);
+                if (i < 0) return points.at(-1)[1];
+                const [[x0, y0], [x1, y1]] = [points[i - 1], points[i]];
+                return y0 + (x - x0) * (y1 - y0) / (x1 - x0);
+            };
+            calls.push(["SetProfile", { ...get("wavetank.end_wall", "wavetank.end_wall"),
+                ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`height.${i}`, height(-1 + 1.7 * i)])) }]);
+        }
+        const delay = Number(rows.get("sph.wavetank.actuation_delay"));
+        // ChFunction::GetDer: the second-order forward difference over 4e-6 s.
+        const rate = t => {
+            const h = t + 4e-6 - t, y = law(t);
+            return (4 * (law(t + h) - y) - (law(t + 2 * h) - y)) / (2 * h);
+        };
+        const law = t => t >= delay ? evaluate(rows, "sph.wavetank.actuation", t - delay) : 0;
+        calls.push(["ConstructWaveTank", {
+            ...Object.assign({}, ...["type", "origin", "dimensions", "depth"].map(k => get(`wavetank.${k}`, `wavetank.${k}`))),
+            ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [
+                [`actuation.${i}`, law(0.35 * i)], [`actuation_rate.${i}`, rate(0.35 * i)]]).flat()) }]);
+        return calls;
+    }
+    if (is("has_fluid_domain")) calls.push(["Construct", get("fluid_domain.", "domain.")]);
+    if (is("has_container")) calls.push([box ? "AddBoxContainer" : "AddCylindricalContainer", get("container.", "domain.")]);
+    if (is("has_computational_domain")) calls.push(["SetComputationalDomain", get("computational_domain.", "domain.")]);
+    return calls;
+}
+
+// The state that SPHPropertiesCallback or the default callback gives three particles (ChFsiFluidSystemSPH.h:446 and :871).
+function initialize(rows, gravity) {
+    const n = name => Number(rows.get(`sph.${name}`));
+    const cfd = rows.get("sph.physics_problem") === "CFD", mcc = !cfd && rows.get("sph.soil.rheology_model") === "MCC";
+    const density = n(cfd ? "fluid.density" : "soil.density"), viscosity = cfd ? n("fluid.viscosity") : 0.001;
+    const sound = cfd ? 10 * n("sph.max_velocity") : Math.sqrt(n("soil.Young_modulus") / (3 * (1 - 2 * n("soil.Poisson_ratio"))) / density);
+    const velocity = rows.get("sph.initial_velocity") === "1" ? ["x", "y", "z"].map(a => n(`velocity.${a}`)) : [0, 0, 0];
+    const args = {};
+    [-0.5, 0.25, 30].forEach((z, i) => {
+        let p = mcc ? 1e3 : 0, rho = density, pc = mcc ? 1.01 * p : 0;
+        if (rows.get("sph.depth_based_pressure") === "1") {
+            const gz = Math.abs(gravity[2]);
+            p = density * gz * (n("zero_height") - z);
+            rho = density + p / (sound * sound);
+            if (mcc) {
+                p = Math.max(p, density * gz * n("sph.initial_spacing") / 4);
+                pc = 1.01 * p;
+            }
+        }
+        Object.assign(args, { [`particle.${i}.p0`]: p, [`particle.${i}.rho0`]: rho, [`particle.${i}.mu0`]: viscosity,
+            ...vec(`particle.${i}.v0`, velocity), ...vec(`particle.${i}.tau_diag`, [-p, -p, -p]),
+            ...vec(`particle.${i}.tau_offdiag`, [0, 0, 0]), [`particle.${i}.consolidation_pressure`]: pc });
+    });
+    return ["Initialize", args];
+}
+
+function tdpfCalls(rows) {
+    const get = name => below(rows, `tdpf.${name}`, name);
+    const kernel = get("radiation."), space = {};
+    delete kernel["radiation.method"];
+    delete kernel["radiation.truncation_time"];
+    for (const name of ["max_order", "r2_threshold", "max_hankel_size", "r2_num_samples"]) {
+        space[`radiation.${name}`] = kernel[`radiation.${name}`];
+        delete kernel[`radiation.${name}`];
+    }
+    const positive = name => Number(rows.get(`tdpf.${name}`)) > 0;
+    return [
+        ["SetHydroFilename", get("h5_file")],
+        ["SetHydroReferencePoints", get("h5_reference_points.")],
+        ["ChFsiFluidSystem::SetGravitationalAcceleration", get("gravity.")],
+        ["SetSeaState", get("sea_state.")],
+        ...positive("ramp_duration") ? [["SetRampDuration", get("ramp_duration")]] : [],
+        ["SetRadiationMethod", get("radiation.method")],
+        ["SetRadiationKernelProcessing", kernel],
+        ["SetStateSpaceOptions", space],
+        ["SetExcitationMethod", get("excitation.method")],
+        ["SetExcitationInterpolation", get("excitation.interpolation")],
+        ...positive("radiation.truncation_time") ? [["SetRadiationTruncationTime", get("radiation.truncation_time")]] : [],
+        ...positive("excitation.truncation_time") ? [["SetExcitationTruncationTime", get("excitation.truncation_time")]] : [],
+        ...rows.get("tdpf.diagnostics_output_dir") ? [["SetDiagnosticsOutputDir", get("diagnostics_output_dir")]] : [],
+        ["ChFsiSystemTDPF", { has_multibody_system: "0", has_fluid_system: "1" }],
+        ["ChFsiSystem::SetVerbose", { verbose: "0" }],
+        ["ChFsiSystem::SetStepSizeCFD", { step: "1" }],
+    ];
+}
+
+const gravityOf = (rows, at) => ["x", "y", "z"].map(a => Number(rows.get(`${at}.${a}`)));
+async function portCalls(label) {
+    const body = await own(label);
+    if (/^type:\s*FSI/m.test(body)) return wrapperCalls(label, body);
+    if (/^type:\s*TDPF/mi.test(body)) return [...tdpfCalls(await describe("tdpf", label)), ["ChFsiSystem::Initialize", {}]];
+    const rows = await describe("sph", label), calls = sphCalls(rows);
+    return calls.length === 6 && rows.get("sph.depth_based_pressure") === "1" ? calls : [...calls, initialize(rows, gravityOf(rows, "sph.sim.gravity"))];
+}
+
+async function wrapperCalls(label, body) {
+    const rows = await describe("fsi", label);
+    const fluidLabel = `${dir(label)}/${key(body, "fluid")}`;
+    const sph = rows.get("fsi.fluid_type") === "SPH";
+    const mbs = await describe("wrapper", `${dir(label)}/${key(body, "mbs")}`);
+    const fluidRows = await describe(sph ? "sph" : "tdpf", fluidLabel);
+    const calls = sph ? sphCalls(fluidRows) : tdpfCalls(fluidRows);
+    const meshes = [...rows.keys()].filter(p => /^fsi\.meshes\[\d+\]\.name$/.test(p)).map(p => p.slice(0, -5));
+    const frame = rows.get("fsi.sim.has_frame_acceleration") === "1";
+    if (!sph && (meshes.length || frame) || sph && calls.length === 6 && !/ChFsiProblemCyl/.test(calls[0][0]) && fluidRows.get("sph.zero_height") === "NaN"
+        && fluidRows.get("sph.depth_based_pressure") === "1") return calls;
+    const on = name => sph ? name : `ChFsiSystem::${name}`;
+    const gravity = below(rows, "fsi.sim.gravity", "gravity");
+    const bodies = [...mbs.keys()].filter(p => /^body\.[^.]+\.pos\.x$/.test(p));
+    calls.push(["ChFsiFluidSystem::SetGravitationalAcceleration", gravity]);
+    calls.push([on("AttachMultibodySystem"), { ...gravity, bodies: bodies.length }]);
+    for (let i = 0; rows.has(`fsi.bodies[${i}].name`); i++) {
+        const name = rows.get(`fsi.bodies[${i}].name`);
+        if (!mbs.has(`body.${name}.pos.x`)) continue;
+        calls.push([on("AddRigidBody"), { name, check_embedded: "1", ...below(mbs, `body.${name}.pos.`, "pos."),
+            ...below(rows, `fsi.bodies[${i}].geometry`, "geometry") }]);
+    }
+    if (meshes.length) calls.push(["UseNodeDirections", { mode: rows.get("fsi.node_directions") }]);
+    for (const m of meshes) {
+        const remove_center = rows.get(`${m}.remove_center`), name = rows.get(`${m}.name`);
+        calls.push(["SetBcePattern1D", { pattern: rows.get(`${m}.bce_pattern_1D`), remove_center }]);
+        calls.push(["SetBcePattern2D", { pattern: rows.get(`${m}.bce_pattern_2D`), remove_center }]);
+        if (mbs.has(`beam.${name}.num_elements`))
+            calls.push(["AddFeaMesh", { name, nodes: Number(mbs.get(`beam.${name}.num_elements`)) + 1, check_embedded: rows.get(`${m}.check_embedded`) }]);
+    }
+    calls.push(sph ? initialize(fluidRows, gravityOf(rows, "fsi.sim.gravity")) : ["ChFsiSystem::Initialize", {}]);
+    if (frame) calls.push(["ChFsiSystem::SetFrameAcceleration", below(rows, "fsi.sim.frame_acceleration.", "")]);
+    return calls;
+}
+
+function compare(label, port, cpp) {
+    const names = c => c.map(x => x[0]);
+    if (names(port).join() !== names(cpp).join()) return { message: `${label}: ${names(port)}, expected ${names(cpp)}` };
+    const worst = [0, 0];
+    for (let i = 0; i < port.length; i++) {
+        const [name, p] = port[i], c = cpp[i][1];
+        const keys = Object.keys(c).sort();
+        if (Object.keys(p).sort().join() !== keys.join()) return { message: `${label} ${name}: ${Object.keys(p).sort()}, expected ${keys}` };
+        for (const k of keys) {
+            const a = String(p[k]), b = c[k], x = Number(a), y = Number(b);
+            // The compiled parser gives the name below the folder of its file handler.
+            const same = a === b || a !== "" && b !== "" && x === y || k === "h5_file" && a !== "" && b.endsWith(a);
+            const e = same ? 0 : a === "" || b === "" || Number.isNaN(x) || Number.isNaN(y) ? Infinity
+                : Math.abs(x - y) / Math.max(Math.abs(x), Math.abs(y), 1);
+            const rate = Number(k.startsWith("actuation_rate"));
+            // The laws and the pressure are formulas of this test: two roundings more than those of the port.
+            if (!(e <= [4 * TOLERANCE, 1e-9][rate])) return { message: `${label} ${name}.${k} = ${a}, expected ${b}` };
+            worst[rate] = Math.max(worst[rate], e);
+        }
+    }
+    return { worst };
+}
+
+// Every recorded call with all its arguments, and the type of each fluid file.
+const worst = [0, 0];
+let count = 0, values = 0;
+for (const [label, rows] of reference) {
+    const cpp = record(rows);
+    const type = rows.find(r => r[0] === "type")?.[1];
+    if (type === "refused") await assert.rejects(async () => fluid(label), `${label} is refused`);
+    if (cpp.length === 0) continue;
+    const { worst: e, message } = compare(label, await portCalls(label), cpp);
+    assert.ok(e, message);
+    e.forEach((x, i) => { worst[i] = Math.max(worst[i], x); });
+    count++;
+    values += cpp.reduce((n, c) => n + Object.keys(c[1]).length, 0);
+    assert.ok(rows.filter(r => r[0].startsWith("get.")).every(r => r[1] === "1"));
+    if (type !== undefined) assert.equal((await fluid(label, compiled)).type, ["SPH", "TDPF"][type]);
+}
+assert.equal(count, 45);
+assert.ok(values > 2500);
+{
+    const port = await portCalls("scenes/both.yaml"), cpp = record(reference.get("scenes/both.yaml"));
+    const other = structuredClone(port);
+    other[7][1]["domain.dimensions.z"] = "0.40000000000001";
+    assert.ok(compare("", other, cpp).message);
+    [other[2], other[3]] = [port[3], port[2]];
+    assert.ok(compare("", other, cpp).message);
+    assert.ok(compare("", port.slice(1), cpp).message);
+}
+
+// The particles of a new fluid have the state of the recorded callback.
+function particlesMatch(state, label) {
+    const set = record(reference.get(label)).find(c => c[0] === "Initialize")[1];
+    const at = (i, name) => Number(set[`particle.${i}.${name}`]);
+    const line = (name, z) => at(0, name) + (at(1, name) - at(0, name)) * (z + 0.5) / 0.75;
+    const particles = state.markers.filter(m => m.code === -1);
+    for (const m of particles) {
+        const z = m.position[2];
+        for (const [value, expected, scale] of [[m.rho, line("rho0", z), at(0, "rho0")], [m.pressure, line("p0", z), at(0, "p0")],
+            [m.viscosity, at(0, "mu0"), 1], [m.velocity[2], at(0, "v0.z"), 1]])
+            assert.ok(Math.abs(value - expected) / scale < 1e-12, `${label}: ${value}, expected ${expected}`);
+    }
+    return particles.length;
+}
+const near = (p, expected) => assert.ok(Math.hypot(...p.map((x, i) => x - expected[i])) < 1e-13, `${p}, expected ${expected}`);
+
+// create: the fluid of a file takes the steps of createSphRun with numbers in place of the file.
+{
+    const run = (await fluid("scenes/sph.yaml")).create();
+    assert.ok(particlesMatch(run.state(), "scenes/sph.yaml") > 300);
+    const hand = viscosity => createSphRun(source, { spacing: 0.05, h: 1.1 * 0.05, density: 1000, viscosity, soundSpeed: 30,
+        viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03, densityDelta: 0.1, gravity: [0, 0, -5],
+        shifting: { method: "xsph" }, densityReinitSteps: 200000000, zeroHeight: 0.4,
+        box: { size: [0.4, 0.4, 0.4], pos: [0, 0, 0], sides: 47 } });
+    const same = await hand(1), other = await hand(1.000001);
+    for (let i = 0; i < 5; i++) for (const r of [run, same, other]) r.step(1e-4);
+    assert.deepEqual(run.state(), same.state());
+    assert.notDeepEqual(run.state(), other.state());
+}
+// createFsiSystem with an SPH fluid.
+{
+    const p = await wrapper("scenes/both.yaml");
+    assert.equal(p.info().type, "SPH");
+    const s = p.createFsiSystem();
+    assert.ok(particlesMatch(s.state(), "scenes/both.yaml") > 300);
+    for (let i = 0; i < 5; i++) s.step(1e-3);
+    near(p.multibodySystem().bodies[0].position, BALL);
+    assert.deepEqual(p.multibodySystem().bodies[0].position, s.state().bodies[0].position);
+}
+// createFsiSystem with a potential-flow fluid takes the steps of createTdpfHydro(...).float(...) with numbers in place of the files.
+{
+    const p = await wrapper("scenes/fluid_only.yaml");
+    assert.equal(p.info().type, "TDPF");
+    const s = p.createFsiSystem();
+    const half = Math.PI / 12, [c, d] = [Math.cos(half), Math.sin(half)];
+    const hand = async mass => (await createTdpfHydro(source, h5, 1, { gravity: [0, 0, -9.8], rampDuration: 0.5,
+        seaState: { type: "regular", amplitude: 0.025, omega: 2 * Math.PI / 1.5 }, radiation: { truncationTime: 2 } }))
+        .float([{ mass, inertia: [[0.02, 0, 0], [0, 0.03, 0], [0, 0, 0.04]], position: [0.05, 0, 0.3], rotation: [c, d, 0, 0],
+            velocity: [0.1, 0, -0.2], angularVelocity: s.state().bodies[0].angularVelocity }], [0, 0, -9.8], [[0, 0, 0.25]]);
+    // The (0, 0, 1) rad/s of the file, after one turn to absolute axes and back.
+    near(s.state().bodies[0].angularVelocity, [0, 0, 1]);
+    const same = await hand(3.5), other = await hand(3.5000000035);
+    for (let i = 0; i < 50; i++) for (const r of [s, same, other]) r.step(2e-3);
+    assert.deepEqual(s.state(), same.state());
+    assert.notDeepEqual(s.state(), other.state());
+    near(p.multibodySystem().bodies[0].position, FLOAT);
+    assert.ok(p.memoryBytes() < 96 * 1024 * 1024);
+}
+
+// The blocks of an output file, see `blocks` of the native test.
+function blocks(all) {
+    const frames = [];
+    for (const line of all.split("\n").filter(l => l !== "")) {
+        if (line.startsWith("====")) frames.push([]);
+        else if (line.startsWith("Body ")) frames.at(-1).push(line.replace(/^Body \d+ /, "Body "));
+        else if (line.startsWith("  ")) frames.at(-1)[frames.at(-1).length - 1] += `\n${line}`;
+        else {
+            if (frames.length === 0) frames.push([]);
+            frames.at(-1).push(line);
+        }
+    }
+    return frames.map(f => f.sort());
+}
+
+// outputEnabled, visualizationEnabled, setOutputDir and output.
+for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
+    const label = `scenes/${name}.yaml`, rows = reference.get(label);
+    const get = path => rows.find(r => r[0] === `output.${path}`)[1];
+    const p = await wrapper(label, compiled);
+    const s = p.createFsiSystem();
+    assert.equal(p.info().outputEnabled, get("enabled") === "1");
+    assert.equal(p.info().visualizationEnabled, get("visualization") === "1");
+    if (get("missing") === "") p.setOutputDir("missing", false);
+    else {
+        const before = p.settings();
+        assert.throws(() => p.setOutputDir("missing", false), new RegExp(get("missing")));
+        assert.deepEqual(p.settings(), before);
+    }
+    p.setVerbose(true);
+    const set = p.setOutputDir("run");
+    assert.equal(set.text.replaceAll("\n", "|"), get("text"));
+    const all = rows.filter(r => r[0].startsWith("output.files.")).map(r => r[0].slice(13));
+    assert.deepEqual(set.create.map(c => `${c}/`).sort(), all.filter(f => f.endsWith("/")));
+    const last = [];
+    TIMES.forEach((t, k) => {
+        s.step(p.info().step);
+        const frames = p.output(t);
+        for (const phase of ["mbs", "fluid"]) assert.equal(String(frames[phase] ?? -1), get(`${k}.${phase}`), `${name} ${k}`);
+        last.push(frames);
+    });
+    const written = [];
+    for (const file of Object.values(p.outputFiles())) {
+        if (file === null) continue;
+        const prefix = `output.lines.${file.name}.`;
+        const cpp = blocks(rows.filter(r => r[0].startsWith(prefix)).map(r => r[1]).join("\n"));
+        const port = blocks(new TextDecoder().decode(file.bytes));
+        assert.equal(port.length, cpp.length);
+        port.forEach((frame, i) => {
+            assert.equal(frame.length, cpp[i].length);
+            frame.forEach((block, k) => {
+                // The reference moves the bodies without a fluid load.
+                if (name === "both" && cpp[i][k].startsWith("Body 'ball'")) assert.ok(block.startsWith("Body 'ball'") && block !== cpp[i][k]);
+                else assert.equal(block, cpp[i][k]);
+            });
+        });
+        written.push(file.name);
+    }
+    assert.deepEqual(written.sort(), all.filter(f => !f.endsWith("/")));
+    // A second parser counts its own frames, or goes on as the compiled one.
+    for (const again of [true, false]) {
+        const second = await wrapper(label, compiled);
+        second.createFsiSystem();
+        second.setOutputDir("run");
+        if (again) {
+            assert.throws(() => second.setFrames({ mbs: -1, fluid: 0 }));
+            second.setFrames(p.info().frames);
+        }
+        TIMES.forEach((t, k) => {
+            const frames = second.output(t);
+            for (const phase of ["mbs", "fluid"])
+                assert.equal(String(frames[phase] ?? -1), get(`${again ? "second." : ""}${k}.${phase}`), `${name} ${k}`);
+        });
+    }
+}
+
+// writeOutput of a fluid file opens the file and writes nothing.
+{
+    const p = await fluid("scenes/tdpf.yaml");
+    p.setOutputDir("out");
+    assert.equal(p.outputFile(), null);
+    assert.equal(p.writeOutput(), true);
+    assert.equal(p.outputFile().name, "out/Small sphere.FRAMES.txt");
+    assert.equal(p.outputFile().bytes.length, 0);
+    const quiet = await fluid("scenes/sph_quiet.yaml");
+    assert.equal(quiet.writeOutput(), false);
+    assert.equal(quiet.outputFile(), null);
+}
+
+// Refusals: the reasons of the native test, and the state of before.
+{
+    const changed = (name, edits) => {
+        const all = { ...scenes };
+        for (const [file, from, to] of edits) {
+            assert.ok(all[file].includes(from));
+            all[file] = all[file].replace(from, to);
+        }
+        return createFsiYamlParser(source, all[name], all, "scenes", { data });
+    };
+    const mass = "      mass: 3.5\n";
+    const joint = kind => `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ball\n      body2: floor\n` +
+        "      location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n";
+    for (const [name, edits, reason] of [
+        ["meshes.yaml", [], /FSI FEA meshes need an SPH fluid/],
+        ["shaken.yaml", [], /a frame acceleration needs an SPH fluid/],
+        ["unset.yaml", [], /Unsupported/],
+        ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      fixed: true\n`]], /must be free/],
+        ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      com:\n        location: [0.1, 0, 0]\n`]], /mass centre/],
+        ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n", ""]], /must be an FSI body/],
+        ["fluid_only.yaml", [["fluid_only.yaml", "time_step: 2e-3", "time_step: 0"]], /step must be positive/],
+        ["fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", joint("SPHERICAL")]], /only LOCK, REVOLUTE and PRISMATIC/],
+    ]) {
+        const p = await changed(name, edits);
+        assert.throws(() => p.createFsiSystem(), reason, name);
+        assert.throws(() => p.multibodySystem(), /not created/);
+        assert.throws(() => p.output(0), /not created/);
+    }
+    const unset = await fluid("scenes/sph_unset.yaml");
+    assert.throws(() => unset.create(), /Missing zero_height/);
+    const p = await changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", joint("PRISMATIC")],
+        ["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"]]);
+    p.setOutputDir("run");
+    const s = p.createFsiSystem();
+    assert.deepEqual(p.output(0), { mbs: 0, fluid: 0 });
+    for (let i = 0; i < 20; i++) s.step(2e-3);
+    assert.throws(() => p.output(1), /joint reactions/);
+    assert.deepEqual(p.info().frames, { mbs: 1, fluid: 1 });
+    const [x, y] = p.multibodySystem().bodies[0].position;
+    assert.ok(Math.abs(x - 0.05) < 1e-3 && Math.abs(y) < 1e-3);
+    const state = s.state();
+    for (const h of [0, -1, NaN, 1e300]) assert.throws(() => s.step(h), `${h}`);
+    assert.deepEqual(s.state(), state);
+    const missing = await wrapper("scenes/fluid_only.yaml", { data: {} });
+    assert.throws(() => missing.createFsiSystem(), /file not found/);
+    await assert.rejects(async () => wrapper("scenes/absent.yaml"));
+
+    const sph = await fluid("scenes/sph.yaml"), tdpf = await fluid("scenes/tdpf.yaml");
+    assert.throws(() => sph.create(1), /from a wrapper/);
+    assert.equal(tdpf.create().bodies, 1);
+    assert.throws(() => tdpf.create(0));
+    assert.throws(() => tdpf.create(65));
+    // 8 MiB of data are kept, and one byte more is refused.
+    const big = await fluid("scenes/tdpf.yaml", { data: { ...data, "other.bin": new Uint8Array(8 * 1024 * 1024 - h5.length) } });
+    big.create();
+    assert.ok(big.memoryBytes() < 96 * 1024 * 1024, `${big.memoryBytes()}`);
+    console.log(`largest data: ${(big.memoryBytes() / 2 ** 20).toFixed(1)} MiB of memory`);
+    await assert.rejects(async () => fluid("scenes/tdpf.yaml", { data: { ...data, "other.bin": new Uint8Array(8 * 1024 * 1024 - h5.length + 1) } }),
+        /8 MiB/);
+    const both = await wrapper("scenes/both.yaml");
+    assert.throws(() => both.setOutputDir("d".repeat(4096)));
+    assert.equal(both.settings().outputDir, (await wrapper("scenes/both.yaml")).settings().outputDir);
+    both.setOutputDir("d".repeat(4090));
+    // A phase with visualization is drawn, and the images of the wrapper go to a folder of their own.
+    const shown = await changed("both.yaml", [["mbs.yaml", "simulation:\n  end_time: 1\n",
+        "simulation:\n  end_time: 1\nvisualization:\n  type: PRIMITIVES\n  render_fps: 50\n"]]);
+    assert.equal(shown.info().visualizationEnabled, true);
+    assert.deepEqual(shown.setOutputDir("run").create, ["run/images", "run/mbs", "run/fluid"]);
+}
+console.log(`${count} files, ${values} arguments, largest error ${worst}`);

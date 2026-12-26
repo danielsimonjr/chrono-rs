@@ -121,6 +121,15 @@ function fnv48(files) {
     assert.equal(checkPatches(10, t), 4);
     const [n, worst] = checkQueries(10, t);
     assert.equal(n, 102);
+    // The envelope moves the height on a slope, and its default gives the compiled values again.
+    const slope = rows.find(r => r[0] === 3 && r[1] === 10 && r[6] === 1 && Math.abs(r[13]) < 0.999).slice(3, 6);
+    const height = t.height(slope);
+    for (const bad of [-1e-9, 1 + 1e-9, NaN, Infinity]) assert.throws(() => t.setMeshEnvelope(bad), RangeError);
+    assert.equal(t.height(slope), height);
+    t.setMeshEnvelope(0);
+    assert.ok(Math.abs(t.height(slope) - height) > 1e-5);
+    t.setMeshEnvelope(0.03);
+    assert.equal(checkQueries(10, t)[0], 102);
     for (const [kind, files] of [[0, t.exportMeshWavefront()], [1, t.exportMeshPovray(false)]]) {
         const r = rows.find(r => r[0] === 7 && r[2] === kind);
         assert.deepEqual(Object.keys(files), kind === 0 ? ["halfround_100mm.obj", "slope.obj"]

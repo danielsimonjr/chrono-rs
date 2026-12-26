@@ -72,8 +72,17 @@ for (const invalid of [null, [], {}, { [model]: parts[model] }, { ...parts, [sol
 // A refused part is named in the message.
 await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("SMC", "NSC") }),
     { name: "RangeError", message: "contact 'slider': collision shapes need the SMC contact method" });
-await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "MINRES") }),
-    { message: "solver 'MINRES': only BARZILAI_BORWEIN is supported" });
+await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "MUMPS") }),
+    { message: "solver 'MUMPS': the sparse direct solvers of external libraries are not supported" });
+// ChSolverBB reads neither factor.
+for (const key of ["sharpness_factor", "overrelaxation_factor"]) {
+    const other = parts[solver].replace(`${key}: 1.0`, `${key}: 0.8`);
+    assert.notEqual(other, parts[solver]);
+    const a = await parseMbsYaml(source, scene, parts), b = await parseMbsYaml(source, scene, { ...parts, [solver]: other });
+    a.step();
+    b.step();
+    assert.deepEqual(b.state(), a.state());
+}
 for (const invalid of [null, "", " ".repeat(1024 * 1024 + 1), scene.replace("type: MBS", "type: FEA"),
     scene.replace(model, "../" + model)]) {
     await assert.rejects(parseMbsYaml(source, invalid, parts), RangeError);

@@ -1,0 +1,165 @@
+=== lu_smc.yaml
+chrono-version: 11.0
+contact_method: SMC
+integrator:
+  type: EULER_IMPLICIT_LINEARIZED
+  time_step: 5e-4
+solver:
+  type: SPARSE_LU
+=== lu_nsc.yaml
+chrono-version: 11.0
+contact_method: NSC
+integrator:
+  type: EULER_IMPLICIT_LINEARIZED
+  time_step: 1e-3
+solver:
+  type: SPARSE_LU
+=== bb.yaml
+chrono-version: 11.0
+contact_method: SMC
+integrator:
+  type: Euler_implicit_linearized
+  time_step: 5e-4
+solver:
+  type: Barzilai_Borwein
+  max_iterations: 4000
+  overrelaxation_factor: 0.8
+  sharpness_factor: 1.0
+=== polaris.yaml
+chrono-version: 11.0
+model:
+  name: Polaris
+  angle_degrees: true
+  data_path:
+    type: ABSOLUTE
+  vehicle_json: "vehicle/Polaris/Polaris.json"
+  engine_json: "vehicle/Polaris/Polaris_EngineSimpleMap.json"
+  transmission_json: "vehicle/Polaris/Polaris_AutomaticTransmissionSimpleMap.json"
+  tire_json: "vehicle/Polaris/Polaris_TMeasyTire.json"
+terrain_json: "vehicle/terrain/RigidPlane.json"
+initial_position: [0, 0, 0.5]
+initial_yaw: 0
+=== hmmwv.yaml
+chrono-version: 11.0
+model:
+  name: HMMWV
+  data_path:
+    type: ABSOLUTE
+  vehicle_json: "vehicle/hmmwv/vehicle/HMMWV_Vehicle_4WD.json"
+  engine_json: "vehicle/hmmwv/powertrain/HMMWV_EngineShafts.json"
+  transmission_json: "vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionShafts.json"
+  tire_json: "vehicle/hmmwv/tire/HMMWV_TMeasyTire.json"
+terrain_json: "vehicle/terrain/RigidObstacle1.json"
+initial_position: [100.5, 0, 0.6]
+initial_yaw: 20
+chase_camera:
+  chassis_point: [0, 0.5, 1.75]
+  chase_distance: 7.5
+  chase_height: 0.25
+=== marder.yaml
+chrono-version: 11.0
+model:
+  name: Marder
+  angle_degrees: true
+  data_path:
+    type: ABSOLUTE
+  vehicle_json: "vehicle/Marder/vehicle/marder_sp_joints_shafts.json"
+  engine_json: "vehicle/Marder/powertrain/Marder_EngineSimple.json"
+  transmission_json: "vehicle/Marder/powertrain/Marder_AutomaticTransmissionSimpleMap.json"
+terrain_json: "vehicle/terrain/RigidPlane.json"
+initial_position: [0, 0, 0.9]
+initial_yaw: 0
+=== m113.yaml
+chrono-version: 11.0
+model:
+  data_path:
+    type: ABSOLUTE
+  vehicle_json: "vehicle/M113/vehicle/M113_Vehicle_SinglePin_BDS.json"
+  engine_json: "vehicle/M113/powertrain/M113_EngineShafts.json"
+  transmission_json: "vehicle/M113/powertrain/M113_AutomaticTransmissionShafts.json"
+initial_position: [3, -2, 1.5]
+initial_yaw: -35
+=== axles.yaml
+chrono-version: 11.0
+model:
+  name: three axles
+  data_path:
+    type: ABSOLUTE
+  vehicle_json: "vehicle/generic/vehicle/Vehicle_ThreeAxles.json"
+  engine_json: "vehicle/generic/powertrain/EngineSimple.json"
+  transmission_json: "vehicle/generic/powertrain/AutomaticTransmissionSimpleMap.json"
+  tire_json: "vehicle/generic/tire/FialaTire.json"
+terrain_json: "vehicle/terrain/RigidMesh.json"
+initial_position: [0, 0, 1.0]
+=== hills.yaml
+chrono-version: 11.0
+model:
+  name: Polaris
+  angle_degrees: true
+  data_path:
+    type: ABSOLUTE
+  vehicle_json: "vehicle/Polaris/Polaris.json"
+  engine_json: "vehicle/Polaris/Polaris_EngineSimpleMap.json"
+  transmission_json: "vehicle/Polaris/Polaris_AutomaticTransmissionSimpleMap.json"
+  tire_json: "vehicle/Polaris/Polaris_TMeasyTire.json"
+terrain_json: "vehicle/terrain/RigidHeightMap.json"
+initial_position: [-12, 5, 3.7]
+initial_yaw: 30
+=== 0.yaml
+chrono-version: 11.0
+type: VEHICLE
+model: polaris.yaml
+solver: lu_smc.yaml
+simulation:
+  end_time: 10
+  gravity: [0, 0, -9.8]
+output:
+  format: ASCII
+  mode: SERIES
+  fps: 10
+=== 1.yaml
+chrono-version: 11.0
+type: VEHICLE
+model: hmmwv.yaml
+solver: lu_nsc.yaml
+simulation:
+  gravity: [0, 0, -9.81]
+=== 2.yaml
+chrono-version: 11.0
+type: VEHICLE
+model: marder.yaml
+solver: lu_smc.yaml
+simulation:
+  gravity: [0, 0, -9.8]
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 10
+=== 3.yaml
+chrono-version: 11.0
+type: VEHICLE
+model: m113.yaml
+solver: lu_nsc.yaml
+simulation:
+  gravity: [0, 0, -9.81]
+=== 4.yaml
+chrono-version: 11.0
+type: VEHICLE
+model: axles.yaml
+solver: lu_smc.yaml
+simulation:
+  gravity: [0, 0, -9.81]
+=== 5.yaml
+chrono-version: 11.0
+type: VEHICLE
+model: polaris.yaml
+solver: bb.yaml
+simulation:
+  gravity: [0, 0, -9.8]
+=== 7.yaml
+chrono-version: 11.0
+type: VEHICLE
+model: hills.yaml
+solver: lu_smc.yaml
+simulation:
+  gravity: [0, 0, -9.8]

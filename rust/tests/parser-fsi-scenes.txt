@@ -1,0 +1,314 @@
+=== mbs_model.yaml
+chrono-version: 11.0
+model:
+  name: Falling ball
+  angle_degrees: true
+  data_path:
+    type: RELATIVE
+    root: "."
+  bodies:
+    - name: ball
+      location: [0.05, 0, 0.3]
+      orientation: [0, 0, 30]
+      initial_linear_velocity: [0.1, 0, -0.2]
+      initial_angular_velocity: [0, 0, 1]
+      mass: 3.5
+      inertia:
+        moments: [0.02, 0.03, 0.04]
+        products: [0, 0, 0]
+    - name: floor
+      location: [0, 0, -5]
+      mass: 1
+      fixed: true
+      inertia:
+        moments: [1, 1, 1]
+        products: [0, 0, 0]
+=== solver.yaml
+chrono-version: 11.0
+contact_method: NSC
+integrator:
+  type: EULER_IMPLICIT_LINEARIZED
+  time_step: 1e-3
+solver:
+  type: BARZILAI_BORWEIN
+  max_iterations: 100
+=== mbs.yaml
+chrono-version: 11.0
+type: MBS
+model: "mbs_model.yaml"
+solver: "solver.yaml"
+simulation:
+  end_time: 1
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 25
+=== still_model.yaml
+chrono-version: 11.0
+model:
+  name: Still ball
+  angle_degrees: true
+  data_path:
+    type: RELATIVE
+    root: "."
+  bodies:
+    - name: ball
+      location: [0.05, 0, 0.3]
+      orientation: [0, 0, 30]
+      initial_linear_velocity: [0.1, 0, -0.2]
+      mass: 3.5
+      inertia:
+        moments: [0.02, 0.03, 0.04]
+        products: [0, 0, 0]
+    - name: floor
+      location: [0, 0, -5]
+      mass: 1
+      fixed: true
+      inertia:
+        moments: [1, 1, 1]
+        products: [0, 0, 0]
+=== still.yaml
+chrono-version: 11.0
+type: MBS
+model: "still_model.yaml"
+solver: "solver.yaml"
+simulation:
+  end_time: 1
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 25
+=== mbs_quiet.yaml
+chrono-version: 11.0
+type: MBS
+model: "mbs_model.yaml"
+solver: "solver.yaml"
+simulation:
+  end_time: 1
+=== sph_model.yaml
+chrono-version: 11.0
+model:
+  name: Small tank
+  physics_problem: CFD
+  geometry_type: CARTESIAN
+  fluid_properties:
+    density: 1000
+    viscosity: 1
+    characteristic_length: 0.4
+  initial_states:
+    depth_based_pressure: true
+    zero_height: 0.4
+  fluid_domain:
+    dimensions: [0.4, 0.4, 0.4]
+    box_origin: [0, 0, 0]
+    box_walls:
+      x: [true, true]
+      y: [true, true]
+      z: [true, false]
+=== sph_unset_model.yaml
+chrono-version: 11.0
+model:
+  name: No reference height
+  physics_problem: CFD
+  geometry_type: CARTESIAN
+  fluid_properties:
+    density: 1000
+    viscosity: 1
+    characteristic_length: 0.4
+  initial_states:
+    depth_based_pressure: true
+  fluid_domain:
+    dimensions: [0.4, 0.4, 0.4]
+    box_origin: [0, 0, 0]
+    box_walls:
+      x: [true, true]
+      y: [true, true]
+      z: [true, false]
+=== sph_solver.yaml
+chrono-version: 11.0
+sph:
+  eos_type: TAIT
+  max_velocity: 3
+kernel:
+  kernel_type: CUBIC_SPLINE
+  initial_spacing: 0.05
+  d0_multiplier: 1.1
+boundary_conditions:
+  boundary_method: ADAMI
+  num_bce_layers: 3
+integration:
+  integration_scheme: RK2
+  time_step: 1e-4
+viscosity:
+  viscosity_method: ARTIFICIAL_UNILATERAL
+  artificial_viscosity: 0.03
+=== sph.yaml
+chrono-version: 11.0
+type: SPH
+model: "sph_model.yaml"
+solver: "sph_solver.yaml"
+simulation:
+  gravity: [0, 0, -5]
+output:
+  format: ASCII
+  mode: SERIES
+  fps: 10
+=== sph_quiet.yaml
+chrono-version: 11.0
+type: SPH
+model: "sph_model.yaml"
+solver: "sph_solver.yaml"
+simulation:
+  gravity: [0, 0, -5]
+=== sph_unset.yaml
+chrono-version: 11.0
+type: SPH
+model: "sph_unset_model.yaml"
+solver: "sph_solver.yaml"
+=== tdpf_model.yaml
+chrono-version: 11.0
+model:
+  name: Small sphere
+  data_path:
+    type: RELATIVE
+    root: "."
+  h5_file: sphere.h5
+  h5_reference_points:
+    - [0, 0, 0.25]
+  waves:
+    type: regular
+    height: 0.05
+    period: 1.5
+    ramp_duration: 0.5
+=== tdpf_solver.yaml
+chrono-version: 11.0
+radiation:
+  method: RIRF_CONVOLUTION
+  truncation_time: 2
+=== tdpf.yaml
+chrono-version: 11.0
+type: TDPF
+model: "tdpf_model.yaml"
+solver: "tdpf_solver.yaml"
+simulation:
+  gravity: [0, 0, -5]
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 50
+=== other_fluid.yaml
+chrono-version: 11.0
+type: FEM
+model: "sph_model.yaml"
+solver: "sph_solver.yaml"
+=== no_type.yaml
+chrono-version: 11.0
+model: "sph_model.yaml"
+=== lower_case.yaml
+type: tdpf
+=== both.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs.yaml"
+fluid: "sph.yaml"
+fsi:
+  name: Both phases
+  angle_degrees: true
+  data_path:
+    type: RELATIVE
+    root: "."
+  fsi_bodies:
+    - name: nobody
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0]
+          radius: 0.3
+    - name: ball
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0.01]
+          radius: 0.1
+        - type: BOX
+          dimensions: [0.2, 0.1, 0.1]
+          location: [0.02, 0, 0]
+          orientation: [0, 0, 20]
+simulation:
+  time_step: 1e-3
+  gravity: [0, 0, -9]
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 5
+visualization:
+  render_fps: 100
+  output:
+    save_images: true
+    image_type: "png"
+=== mbs_only.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "still.yaml"
+fluid: "sph_quiet.yaml"
+fsi:
+  name: Bodies alone
+simulation:
+  time_step: 1e-3
+=== fluid_only.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs_quiet.yaml"
+fluid: "tdpf.yaml"
+fsi:
+  name: Fluid alone
+  fsi_bodies:
+    - name: ball
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0]
+          radius: 0.12
+simulation:
+  time_step: 2e-3
+  gravity: [0, 0, -9.8]
+=== neither.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs_quiet.yaml"
+fluid: "sph_quiet.yaml"
+fsi:
+  name: No output
+simulation:
+  time_step: 1e-3
+=== meshes.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs_quiet.yaml"
+fluid: "tdpf.yaml"
+fsi:
+  name: Meshes in potential flow
+  fsi_meshes:
+    - name: cable
+simulation:
+  time_step: 1e-3
+=== shaken.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs_quiet.yaml"
+fluid: "tdpf.yaml"
+fsi:
+  name: Shaken potential flow
+simulation:
+  time_step: 1e-3
+  frame_acceleration:
+    direction: [0, 1, 0]
+    function:
+      type: CONSTANT
+      value: 2
+=== unset.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs_quiet.yaml"
+fluid: "sph_unset.yaml"
+fsi:
+  name: No reference height
+simulation:
+  time_step: 1e-3

@@ -11,10 +11,14 @@ use chrono_rs::mbs_yaml::description::MbsDescription;
 use chrono_rs::mbs_yaml::fsi::{FluidModel, FsiDescription};
 use chrono_rs::mbs_yaml::sph::ReadOptions;
 
+const NO_CRM: RigOptions = RigOptions {
+    crm: false,
+    compiled_quirks: false,
+};
 const QUIRKS: ReadOptions = ReadOptions {
     compiled_quirks: true,
 };
-use chrono_rs::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
+use chrono_rs::mbs_yaml::vehicle::{RigOptions, VehicleDescription, WheelRigDescription};
 use std::collections::{BTreeMap, BTreeSet};
 
 const CSV: &str = include_str!("parser-mbs-yaml.csv");
@@ -183,7 +187,8 @@ fn rows_of(kind: &str, label: &str) -> Result<Vec<(String, String)>, String> {
         "vehicle" => VehicleDescription::load(text(label), &read, folder, &exists)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
-        "wheelrig" => WheelRigDescription::load(text(label), &read, folder, &exists)
+        // The reference build has no CRM terrain; rig_crm_yaml.rs replays the parser built with it.
+        "wheelrig" => WheelRigDescription::load_with(text(label), &read, folder, &exists, NO_CRM)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
         // The fluid files are read as the compiled ChParserSphYAML reads them: the solver
@@ -315,6 +320,56 @@ fn files_that_the_cpp_rejects_are_rejected_here() {
     }
     let error = describe("model", "rust/tests/parser-mbs-model-bad.yaml").unwrap_err();
     assert!(error.contains("mass"), "{error}");
+}
+
+/// ReadYamlFileType: the loader of each kind of wrapper takes the files of its own type only.
+#[test]
+fn a_wrapper_of_another_type_is_refused() {
+    let wrapper = |kind: &str| format!("chrono-version: 11.0\ntype: {kind}\n");
+    let (none, missing) = (|_: &str| None, |_: &str| false);
+    type Load<'a> = Box<dyn Fn(&str) -> String + 'a>;
+    let loaders: [(&str, Load); 4] = [
+        (
+            "MBS",
+            Box::new(|t| {
+                MbsDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+        (
+            "VEHICLE",
+            Box::new(|t| {
+                VehicleDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+        (
+            "WHEEL_RIG",
+            Box::new(|t| {
+                WheelRigDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+        (
+            "FSI",
+            Box::new(|t| {
+                FsiDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+    ];
+    for (own, load) in &loaders {
+        for (kind, _) in &loaders {
+            let error = load(&wrapper(kind));
+            let refused = error.contains(&format!("the file is not of type {own}"));
+            assert_eq!(refused, kind != own, "{own} loads {kind}: {error}");
+        }
+        assert!(load("chrono-version: 11.0\n").contains("type"));
+    }
 }
 
 #[test]

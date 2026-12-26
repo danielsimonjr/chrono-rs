@@ -2,4 +2,19 @@ chrono-version: 11.0
 type: SPH
 model: "parser-fluid-sph-box-model.yaml"
 solver: "parser-fluid-sph-solver-v1.yaml"
-
+visualization:
+  active_boxes: true
+  color_map:
+    type: HEIGHT
+    map: VIRIDIS
+    min: -0.25
+    max: 0.5
+    up: [0, 0.6, 0.8]
+  visibility:
+    planes:
+      - point: [0.1, 0.2, 0.3]
+        normal: [0, 0, 1]
+      - point: [0, -0.5, 0]
+        normal: [1, 0, 0]
+    mode: ALL
+    SPH: false
