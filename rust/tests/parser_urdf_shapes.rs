@@ -801,6 +801,47 @@ fn motor_functions_are_checked() {
     }
 }
 
+#[test]
+fn a_joint_reads_only_the_limits_that_it_uses() {
+    // Exporters keep the limit element when they lock a joint; urdfdom and ChParserURDF take it as it is.
+    let model = |kind: &str| {
+        let text = MODEL.replace("lower=\"-1\" upper=\"2\"", "lower='2' upper='-1'");
+        text.replacen("type=\"revolute\"", &format!("type=\"{kind}\""), 1)
+    };
+    for kind in ["fixed", "floating", "planar", "continuous"] {
+        for quirks in [false, true] {
+            populated(&model(kind), quirks);
+        }
+    }
+    // A motor has no stops.
+    for kind in ["revolute", "prismatic"] {
+        let mut p = parser(&model(kind), false);
+        assert!(refused(&mut p).contains("reversed"));
+        p.set_joint_actuation_type("hinge", ActuationType::Speed)
+            .unwrap();
+        p.populate(&mut nsc()).unwrap();
+    }
+    // Omitted limits are zero and hold the joint in place.
+    let omitted = MODEL.replace("lower=\"-1\" upper=\"2\"", "");
+    for kind in ["revolute", "prismatic"] {
+        let text = omitted.replacen("type=\"revolute\"", &format!("type=\"{kind}\""), 1);
+        let (p, mut system) = populated(&text, false);
+        system.gravity = Vec3::new(0., 3., -9.);
+        let made = p.link("hinge").unwrap().bodies;
+        let relative = |s: &System| {
+            let [a, b] = made.map(|i| s.bodies()[i].reference_moving_frame().frame);
+            a.inverse() * b
+        };
+        let before = relative(&system);
+        system.body_mut(made[1]).unwrap().velocity = Vec3::new(0.3, 0.2, 0.1);
+        (0..20).for_each(|_| system.step(1e-3).unwrap());
+        let after = relative(&system);
+        let turn = (before.rotation.conjugate() * after.rotation).w.abs();
+        assert!((after.position - before.position).norm() < 1e-4, "{kind}");
+        assert!(turn > 1. - 1e-8, "{kind}: {turn}");
+    }
+}
+
 /// A flat strip of `n` triangles with `n + 2` vertices.
 fn strip(n: usize) -> String {
     let mut out = String::new();

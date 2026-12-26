@@ -591,7 +591,9 @@ impl<'a> Builder<'a> {
             frame.rotation = (frame.rotation * axes).normalized();
         }
         let [lower, upper] = joint.limits.map_or([0.; 2], |limits| limits.range());
-        if joint.kind != JointType::Continuous && lower > upper {
+        // Only the stops of a passive joint read the limits.
+        let stopped = matches!(joint.kind, JointType::Revolute | JointType::Prismatic);
+        if stopped && actuation.is_none() && lower > upper {
             return Err(format!("the limits of joint {} are reversed", joint.name));
         }
         let (point, axis) = (frame.position, frame.rotation.rotate(Vec3::Z));
