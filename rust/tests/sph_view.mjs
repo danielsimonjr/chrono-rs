@@ -94,6 +94,27 @@ const full = await sphView(module, { ...first.state, markers: { sph: many } });
 assert.equal(full.clouds[0].particles.length, 2 ** 15);
 assert.ok(full.memoryBytes < 96 * 2 ** 20, `${full.memoryBytes}`);
 await assert.rejects(sphView(module, { ...first.state, markers: { sph: [...many, many[0]] } }));
+// The counts of planes and box settings against the values that are there: 6 n and 2 n would wrap to a small number.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const call = (planes, settings, more = []) => {
+        const values = new Float64Array([...Array(41).fill(0), ...more, 1, ...Array(13).fill(0)]);
+        values.set([1], 22);
+        values.set([1], 25);
+        values.set([1], 32);
+        values.set([planes, settings], 39);
+        const at = w.mesh_values(values.length) >>> 0;
+        new Float64Array(w.memory.buffer, at, values.length).set(values);
+        return w.sph_view(false);
+    };
+    assert.equal(call(0, 0), 9 + 15);
+    assert.equal(call(0, 1, [3, 1]), 9 + 15);
+    for (const [planes, settings] of [[0, 2 ** 31], [2 ** 32, 0], [715827883, 0], [0, 2 ** 31 + 1], [2 ** 31, 0], [0, 1], [1, 0]]) {
+        assert.equal(call(planes, settings, planes === 715827883 || settings === 2 ** 31 + 1 ? [0, 0] : []), 0, `${planes} ${settings}`);
+    }
+    const settings = Array.from({ length: 2 ** 18 }, (_, i) => [i, i % 2]).flat();
+    assert.equal(call(0, 2 ** 18, settings), 9 + 15);
+}
 
 // Settings of a simulation file against Settings and PrintInfo of the C++.
 const model = "chrono-version: 11.0\nmodel:\n  physics_problem: CFD\n  geometry_type: CARTESIAN\n  fluid_domain:\n    dimensions: [1, 1, 1]\n";

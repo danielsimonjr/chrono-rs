@@ -56,7 +56,7 @@ fn view(data: &[f64]) -> Option<(SphView, &[f64])> {
     view.set_sph_color(color, *Colormap::ALL.get(v[27] as usize)?);
     let frame = Frame::new(xyz(&v[29..]), Quat::new(v[32], v[33], v[34], v[35]));
     view.set_markers_frame((v[28] != 0.).then_some(frame));
-    let (planes, rest) = rest.split_at_checked(6 * v[39] as usize)?;
+    let (planes, rest) = rest.split_at_checked((v[39] as usize).checked_mul(6)?)?;
     let list: Vec<_> = (planes.as_chunks::<6>().0.iter())
         .map(|p| (xyz(p), xyz(&p[3..])))
         .collect();
@@ -64,7 +64,7 @@ fn view(data: &[f64]) -> Option<(SphView, &[f64])> {
     let of = |on: f64| (on != 0.).then(|| MarkerVisibility::Planes(planes.clone()));
     view.set_sph_visibility(of(v[37]));
     view.set_bce_visibility(of(v[38]));
-    let (boxes, rest) = rest.split_at_checked(2 * v[40] as usize)?;
+    let (boxes, rest) = rest.split_at_checked((v[40] as usize).checked_mul(2)?)?;
     for b in boxes.as_chunks::<2>().0 {
         view.set_active_box_visibility(b[1] != 0., b[0] as i32);
     }
