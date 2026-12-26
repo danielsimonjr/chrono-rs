@@ -277,7 +277,7 @@ function rawTracked(text) {
     return raw.vehicle_model_tracked();
 }
 const accepted = rawTracked("M113\0rotation=1,0,0,0");
-assert.ok(accepted > 16);
+assert.ok(accepted > 21);
 const before = new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, accepted).slice();
 assert.equal(rawTracked("M113\0rotation=1,0,0,0,0"), 0);
 assert.equal(rawTracked(`M113\0position=${Array(1 << 20).fill(1).join(",")}`), 0);

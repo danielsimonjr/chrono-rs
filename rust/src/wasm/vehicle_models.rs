@@ -431,12 +431,15 @@ fn pick(numbers: &[f64], n: usize) -> Option<usize> {
 /// `trackStiffness`, `gyration`, `track` (`CreateTrack`) and `quirks`
 /// (`compiled_quirks`) (0, 1), `position` (x, y, z m), `rotation` (unit
 /// quaternion), `speed` (m/s) and `drag` (cd, area m², air density kg/m³).
-/// DATA receives 16 numbers: the shoe counts left and right, the chassis
+/// DATA receives 21 numbers: the shoe counts left and right, the chassis
 /// fixed flag, the chassis velocity xyz in m/s, the driveline (0 simple, 1
 /// BDS), the gyration mode, the brakes left and right (0 simple, 1 shafts),
 /// the engine and the transmission (0 shafts, 1 simple map, 2 simple, -1
 /// none), the track bushings and RSDA flags, the double-pin connectors per
-/// shoe (0 for other shoes) and the drag force along x in N; then 13
+/// shoe (0 for other shoes), the drag force along x in N and of the system the
+/// contact method (0 NSC, 1 SMC), the joint solver as the code of
+/// `system_joint_solver`, its largest number of iterations, gravity along z in
+/// m/s² and the contact recovery speed in m/s (-1 without a limit); then 13
 /// numbers per body: side (-1 chassis, 0 left, 1 right), kind (0 chassis, 1
 /// sprocket, 2 idler carrier, 3 idler wheel, 4 arm, 5 road wheel, 6 roller,
 /// 7 shoe, 8 and 9 the first and second double-pin connector, 10 band web
@@ -912,6 +915,11 @@ fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> 
         f64::from(shoes.rsda.is_some()),
         connectors,
         v.drag_force().map_or(0., |f| f.x),
+        f64::from(w.smc().is_some()),
+        f64::from(super::joint_solver_code(w.joint_solver)),
+        w.bb_contact_settings().max_iterations as f64,
+        w.gravity.z,
+        w.max_penetration_recovery_speed().unwrap_or(-1.),
     ];
     for (side, kind, index, id) in tracked_bodies(v) {
         let b = w.body(id)?;

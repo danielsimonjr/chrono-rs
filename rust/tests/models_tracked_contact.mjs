@@ -42,7 +42,8 @@ for (const [c, options] of cases.entries()) {
     const name = c < 5 ? "M113" : "Marder";
     const got = models.trackedModelContact(name, options);
     // The wrapper initializes with the same options, and COLLISION shows the shapes of the compiled class.
-    const chassisMaterial = models.trackedModel(name, options).bodies[0].material;
+    const { system, bodies } = models.trackedModel(name, options);
+    const chassisMaterial = bodies[0].material;
     const drawn = models.trackedModelVisuals(name, { ...options, compiledQuirks: true }, { chassis: "collision" });
     for (const r of rows.filter(row => row[1] === c)) {
         const at = `case ${c} row ${r.slice(0, 6)}`;
@@ -52,6 +53,9 @@ for (const [c, options] of cases.entries()) {
             assert.equal(got.chassis !== null, r[3] === 1, at);
             const m = got.chassis;
             assert.deepEqual(m ? [m.shapes.length, m.family, m.familyGroup, m.familyMask] : [0, -1, 0, 0], r.slice(4, 8), at);
+            assert.equal(system.contactMethod, got.contactMethod, at);
+            assert.deepEqual([Number(system.jointSolver === "chrono-bb"), system.maxIterations, system.gravity,
+                system.maxPenetrationRecoverySpeed], r.slice(8), at);
         } else if (r[0] === 1) {
             const t = got.tracks[r[2]];
             const material = { 1: t.sprocket, 3: t.idlerWheel, 5: t.roadWheels[r[4]], 6: t.rollers[r[4]], 7: t.shoe[r[5]],

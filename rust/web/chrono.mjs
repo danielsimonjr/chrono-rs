@@ -794,6 +794,8 @@ function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQ
 }
 // The Wasm instances whose generator chooses points.
 const creating = new WeakSet();
+// The names of setJointSolver by the code of system_joint_solver.
+const JOINT_SOLVERS = ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb"];
 const MIXTURE_TYPES = ["sphere", "ellipsoid", "box", "cylinder", "cone", "capsule"];
 const geometryCount = n => (check(n > 0), n);
 
@@ -4131,7 +4133,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // ChSystem::GetSolver: the name that setJointSolver takes; "bb" also stands for "minres". A new system
         // reports "chrono-psor", the ChSolverPSOR of a ChSystemNSC.
-        jointSolver: () => ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb"][wasm.system_joint_solver()],
+        jointSolver: () => JOINT_SOLVERS[wasm.system_joint_solver()],
         // Configure projected solvers without switching the active solver.
         setApgdSettings(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
@@ -40885,6 +40887,8 @@ export async function createVehicleModels(source) {
         // compiled assemblies), position, rotation, speed (m/s) and aerodynamicDrag [cd, area m^2, air density
         // kg/m^3]. Returns { shoes [left, right], fixed, velocity, bds, gyration, brakes ["simple"|"shafts" per
         // side], engine, transmission (null when none), trackBushings, trackRsda, connectors, dragForce (N along x),
+        // system: { contactMethod, jointSolver (the name that setJointSolver takes), maxIterations, gravity (m/s^2 along
+        // z), maxPenetrationRecoverySpeed (m/s) },
         // bodies: [{ side (-1 chassis, 0 left, 1 right), kind, index, mass, position, rotation, material { friction,
         // restitution } or null without contacts }] } with kind
         // "chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe", "connector0",
@@ -40899,7 +40903,7 @@ export async function createVehicleModels(source) {
                 "connector0", "connector1", "web"];
             const parts = ["shafts", "simpleMap", "simple"];
             const bodies = [];
-            for (let i = 16; i + 13 <= n; i += 13) {
+            for (let i = 21; i + 13 <= n; i += 13) {
                 bodies.push({ side: d[i], kind: kinds[d[i + 1]], index: d[i + 2], mass: d[i + 3],
                     position: [d[i + 4], d[i + 5], d[i + 6]], rotation: [d[i + 7], d[i + 8], d[i + 9], d[i + 10]],
                     material: d[i + 11] < 0 ? null : { friction: d[i + 11], restitution: d[i + 12] } });
@@ -40907,7 +40911,9 @@ export async function createVehicleModels(source) {
             return { shoes: [d[0], d[1]], fixed: d[2] === 1, velocity: [d[3], d[4], d[5]], bds: d[6] === 1,
                 gyration: d[7] === 1, brakes: [d[8], d[9]].map(b => (b === 1 ? "shafts" : "simple")),
                 engine: parts[d[10]] ?? null, transmission: parts[d[11]] ?? null, trackBushings: d[12] === 1,
-                trackRsda: d[13] === 1, connectors: d[14], dragForce: d[15], bodies };
+                trackRsda: d[13] === 1, connectors: d[14], dragForce: d[15],
+                system: { contactMethod: d[16] === 1 ? "smc" : "nsc", jointSolver: JOINT_SOLVERS[d[17]], maxIterations: d[18],
+                    gravity: d[19], maxPenetrationRecoverySpeed: d[20] < 0 ? null : d[20] }, bodies };
         },
         // TrackedModel::ancf_belt: the belt of side ("left" or "right") that Initialize builds for the trackShoe
         // "bandAncf" with the options of trackedModel and those of the SetANCFTrackShoe* methods: ancfElement ("ancf4",
