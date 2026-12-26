@@ -589,6 +589,11 @@ fn a_sole_centred_shape_reaches_the_contacts() {
     );
     // The wedge is not at the frame of its link.
     assert!(system.bodies()[wedge].mesh.is_none());
+    // At that frame it takes part with the sweep radius of ChParserURDF.cpp:467.
+    let centred = "<collision><geometry><mesh filename='wedge.obj'/></geometry></collision>";
+    let (_, system) = populated(&pair(BALL, centred, true), false);
+    assert!(system.bodies()[wedge].mesh.is_some());
+    assert_eq!(system.bodies()[wedge].mesh_sweep_radius, 0.002);
     // Every value of the material reaches the body.
     let mut p = parser(&pair(BALL, "", true), false);
     p.set_body_contact_material("base", ICE).unwrap();
@@ -858,6 +863,100 @@ fn a_ball_beside_the_centre_of_mass_rests_on_its_link_frame() {
     // The ball of 0.5 m around the link frame overlaps the floor by 0.5 m below that frame.
     let point = contacts[0].hit.contact.point_b;
     assert!(point.x.abs() < 1e-9 && point.y.abs() < 1e-9, "{point:?}");
+}
+
+#[test]
+fn a_file_name_follows_the_folder_of_the_model() {
+    let text = "<robot name='r'><link name='a'/></robot>";
+    let p = Parser::new("robots/arm/arm.urdf", text).unwrap();
+    for (name, resolved) in [
+        ("meshes/a.obj", "robots/arm/meshes/a.obj"),
+        ("file://meshes/a.obj", "robots/arm/meshes/a.obj"),
+        ("/data/a.obj", "/data/a.obj"),
+        ("file:///data/a.obj", "/data/a.obj"),
+        ("package://arm/a.obj", "package://arm/a.obj"),
+    ] {
+        assert_eq!(p.resolve_filename(name), resolved);
+    }
+    let p = Parser::new("arm.urdf", text).unwrap();
+    assert_eq!(p.resolve_filename("file://a.obj"), "a.obj");
+}
+
+#[test]
+fn the_root_pose_takes_a_rotation_of_any_length() {
+    let made = |length: f64| {
+        let mut p = parser(&pair("", "", true), false);
+        let pose = pose(1.);
+        let q = pose.rotation;
+        let rotation = Quat::new(q.w * length, q.x * length, q.y * length, q.z * length);
+        p.set_root_init_pose(Frame {
+            position: pose.position,
+            rotation,
+        })
+        .unwrap();
+        let mut system = nsc();
+        p.populate(&mut system).unwrap();
+        let frames = system.bodies().iter().map(|b| b.reference_moving_frame());
+        frames.map(|f| f.frame).collect::<Vec<_>>()
+    };
+    let unit = made(1.);
+    for (a, b) in unit.iter().zip(made(3.)) {
+        assert!(near(a.position, b.position));
+        assert!(near(a.rotation.rotate(Vec3::X), b.rotation.rotate(Vec3::X)));
+        assert!(near(a.rotation.rotate(Vec3::Y), b.rotation.rotate(Vec3::Y)));
+    }
+}
+
+#[test]
+fn a_link_at_the_inertia_threshold_has_a_body() {
+    let model = |mass: &str, moment: &str| {
+        format!(
+            "<robot name='r'><link name='a'/><link name='b'><inertial><mass value='{mass}'/><inertia ixx='1e-6' ixy='0' \
+             ixz='0' iyy='{moment}' iyz='0' izz='1e-6'/></inertial></link><joint name='j' type='fixed'><parent link='a'/>\
+             <child link='b'/></joint></robot>"
+        )
+    };
+    for (mass, moment, bodies) in [
+        ("1e-6", "1e-6", 2),
+        ("9.9e-7", "1e-6", 1),
+        ("1e-6", "9.9e-7", 1),
+    ] {
+        let (_, system) = populated(&model(mass, moment), false);
+        assert_eq!(system.bodies().len(), bodies, "{mass} {moment}");
+    }
+}
+
+#[test]
+fn every_kind_of_motor_is_printed_as_actuated() {
+    for kind in ["revolute", "prismatic"] {
+        for actuation in [
+            ActuationType::Position,
+            ActuationType::Speed,
+            ActuationType::Force,
+        ] {
+            let text = MODEL.replacen("type=\"revolute\"", &format!("type=\"{kind}\""), 1);
+            let mut p = parser(&text, false);
+            p.set_joint_actuation_type("hinge", actuation).unwrap();
+            p.populate(&mut nsc()).unwrap();
+            let print = p.print_chrono_joints();
+            let mut lines = print.lines().filter(|l| l.contains("hinge"));
+            assert!(lines.next().unwrap().ends_with("Actuated? Y"), "{kind}");
+        }
+    }
+}
+
+#[test]
+fn a_custom_change_that_is_not_xml_is_refused() {
+    let text = "<robot name='r'><link name='a'/><gazebo/></robot>";
+    let (p, mut system) = populated(text, false);
+    for bad in ["a-->b", "\u{1}"] {
+        let mut change = |element: &mut XmlElement, _: &mut System| {
+            element.content.push(XmlContent::Comment(bad.into()));
+        };
+        assert!(p
+            .custom_process("gazebo", &mut change, &mut system)
+            .is_err());
+    }
 }
 
 /// A flat strip of `n` triangles with `n + 2` vertices.
