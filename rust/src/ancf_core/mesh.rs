@@ -546,12 +546,15 @@ struct ImplicitSystem {
     pending: Pending,
 }
 
-/// One row of a link: the value of the constraint and its Jacobian as (node, velocity coordinate, value).
+/// Entries of a Jacobian row as (node, velocity coordinate, value).
+type Entries = Vec<(usize, usize, f64)>;
+
+/// One row of a link: the value of the constraint and its Jacobian.
 #[derive(Clone)]
 struct Row {
     link: usize,
     value: f64,
-    jacobian: Vec<(usize, usize, f64)>,
+    jacobian: Entries,
 }
 
 /// A mesh of finite elements, nodes and rigid bodies, advanced like Chrono's `ChMesh` in a `ChSystemSMC` with
@@ -1586,7 +1589,7 @@ impl<E: Element> Mesh<E> {
 
     /// The gap (m) and the Jacobian rows of a [`Link::NodeFace`]. None for another link and for a triangle without
     /// area.
-    fn face_rows(&self, link: &Link) -> Option<([f64; 3], [Vec<(usize, usize, f64)>; 3])> {
+    fn face_rows(&self, link: &Link) -> Option<([f64; 3], [Entries; 3])> {
         let Link::NodeFace {
             node,
             face,

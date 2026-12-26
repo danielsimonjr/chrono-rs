@@ -143,7 +143,8 @@ fn mesh_forces_on_unknown_vertices_are_left_out() {
     tire.apply_mesh_forces(&MeshContact {
         vidx: vec![-1, 0, 306, 305],
         vforce: vec![up; 4],
-    });
+    })
+    .unwrap();
     assert_eq!(tire.load_spindle_force().force, up * 2.);
 }
 
@@ -225,6 +226,7 @@ fn replay(name: &str, text: &str, make_tire: fn() -> ReplayTire) {
             let g = &setup.geometry[0];
             assert!(g.meshes.is_empty() && g.cylinders.len() == 1);
         }
+        ReplayTire::Flexible(_) => panic!("no recorded run has a flexible tire"),
     }
     assert_eq!(t.physics.chassis.len(), 300);
     assert_eq!(m.physics.forces.len(), 300);

@@ -72,8 +72,8 @@ impl Skin {
         // ChContactTriangleXYZ::GetContactableMass is 1 kg.
         let side = self.material.surface(1.);
         for ([a, b], mut hit) in hits {
-            hit.point_a = hit.point_a - hit.normal * self.envelope;
-            hit.point_b = hit.point_b + hit.normal * self.envelope;
+            hit.point_a -= hit.normal * self.envelope;
+            hit.point_b += hit.normal * self.envelope;
             hit.depth += self.envelope + self.envelope;
             // ChContactContainerSMC::AddContact drops separated pairs.
             if hit.depth >= 0. {
