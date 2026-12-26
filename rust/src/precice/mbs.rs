@@ -26,9 +26,7 @@
 //! implicit window is refused. `FEA_MESH_POINTS` is not implemented in the
 //! C++ either.
 use super::fea::FeaPart;
-use super::{
-    hydro_load, mbs_yaml, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver,
-};
+use super::{hydro_load, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver};
 use crate::chrono_io::output::{BodyState, Components, FrameState};
 use crate::chrono_io::utils_hdf5::{read_double, read_matrix, Quirks};
 use crate::math::{Frame, Quat, Vec3};
@@ -150,7 +148,7 @@ pub struct Mbs {
     /// the compiled output.
     stale: Vec<Accelerations>,
     /// The solver settings and motors of a YAML model.
-    pub(super) model: Option<mbs_yaml::ModelStep>,
+    pub(super) model: Option<Box<crate::mbs_yaml::Model>>,
     pub(super) fea: Option<FeaPart>,
 }
 
@@ -883,7 +881,7 @@ impl<P: Participant> Solver<P> for Mbs {
         }
         let model = self.model.as_ref();
         let advance = |s: &mut System, dt: f64| match model {
-            Some(model) => model.advance(s, dt),
+            Some(model) => super::mbs_yaml::advance(model, s, dt),
             None => s.step(dt).map_err(|_| Error::Solver),
         };
         let before = self.fea.is_some().then(|| self.system.clone());

@@ -16,15 +16,16 @@ use super::description::{
 };
 use super::utils::FunctionSpec;
 use super::YamlError;
-use crate::coupled::Spindle;
-use crate::drive::Drive;
+use crate::coupled::{Guide, Spindle};
+use crate::force_functors::ForceFunctor;
 use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
 use crate::geometry::Cuboid;
-use crate::joints::{wrapper::bushing_matrices, Joint, Mode, Solver};
-use crate::loads::{Bushing, Modulation};
+use crate::joints::{wrapper::bushing_matrices, Joint, Mode, MotorKind, Solver};
+use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{Body, System};
+use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
 use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
@@ -178,38 +179,6 @@ fn modulation(spec: &FunctionSpec) -> Option<Modulation> {
     })
 }
 
-fn motor_function(spec: &FunctionSpec) -> Option<MotorFunction> {
-    Some(match *spec {
-        FunctionSpec::Constant(v) => MotorFunction::Constant(v),
-        FunctionSpec::Ramp { intercept, slope } => MotorFunction::Ramp { intercept, slope },
-        FunctionSpec::Sine {
-            amplitude,
-            frequency,
-            phase,
-            shift,
-        } => MotorFunction::Sine {
-            amplitude,
-            frequency_hz: frequency,
-            phase,
-            shift,
-        },
-        _ => return None,
-    })
-}
-
-/// How a built motor is driven at each step.
-#[derive(Clone, Debug, PartialEq)]
-enum Drives {
-    /// Index of a speed drive in the joint list, set from the function at each step.
-    Speed(usize),
-    /// Index of a position drive in the joint list; its law is fixed when built.
-    Position(usize),
-    /// Index of a ChLinkMotorRotationSpeed in the joint list, set from the function at each step.
-    RotationSpeed(usize),
-    /// Index of a link load in the link-load list, set at each step.
-    Force(usize),
-}
-
 /// A built motor (`ChLinkMotor`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltMotor {
@@ -221,12 +190,34 @@ pub struct BuiltMotor {
     /// Axis in the frame of body 2, which carries the motor frame.
     pub axis: Vec3,
     pub function: FunctionSpec,
-    drive: Drives,
+    /// The class of the motor.
+    pub kind: MotorKind,
+    /// Index of the rows of the guide or spindle and of the motor in the joint list; none for a FORCE motor that is FREE.
+    joint: Option<usize>,
+    /// Index of the force or torque of a FORCE motor in the link-load list.
+    load: Option<usize>,
     /// Motor frame origin in the frames of body 1 and body 2, and the axis in
     /// the frame of body 1 (frame 1 of ChLinkMotor).
     frame: [Vec3; 3],
     /// The last external actuation, for a motor driven by a controller.
     setpoint: f64,
+    /// The ChFunctionSetpoint of a controlled motor after the last step.
+    history: Setpoint,
+    /// The actuation of the previous step (see [`Model::compiled_quirks`]).
+    previous: Option<f64>,
+}
+
+impl BuiltMotor {
+    /// The value and the derivative that the motor takes in the step that starts at `t`.
+    fn sample(&self, t: f64) -> Option<[f64; 2]> {
+        if self.function != FunctionSpec::Controller {
+            return sample_function(&self.function, t);
+        }
+        let mut history = self.history;
+        history.set(self.setpoint, t).then_some(())?;
+        let [value, rate, _] = history.held();
+        Some([value, rate])
+    }
 }
 
 /// Speed of a ChLinkMotor from body 1 relative to body 2: for a linear motor the
@@ -315,17 +306,16 @@ pub struct Model {
     /// system is out of date before its first step, so the first value acts in the first
     /// two steps.
     /// By default the value acts in the step that it was set for, as the parser
-    /// documents ("applied ... in ChParserMbsYAML::DoStepDynamics").
+    /// documents ("applied ... in ChParserMbsYAML::DoStepDynamics"). For the same reason a POSITION
+    /// motor with a controller solves a step with the constraint error of the actuation of the step before.
     pub compiled_quirks: bool,
+    /// The torsion index, free angle (rad) and table law of each nonlinear RSDA.
+    curves: Vec<(usize, f64, ForceFunctor)>,
     system: System,
     timestep: f64,
     end_time: f64,
-    iterations: usize,
+    iterations: Option<usize>,
 }
-
-/// `ChSystem::max_penetration_recovery_speed` (m/s), which the linearized implicit Euler
-/// step uses to clamp constraint corrections.
-const RECOVERY_SPEED: f64 = 0.6;
 
 /// Names of built elements with their indexes in the lists of the system.
 type Named = Vec<(String, usize)>;
@@ -348,6 +338,7 @@ struct Builder<'a> {
     frame: Frame,
     prefix: &'a str,
     ids: BTreeMap<String, usize>,
+    curves: Vec<(usize, f64, ForceFunctor)>,
     system: System,
 }
 
@@ -378,7 +369,9 @@ impl Builder<'_> {
         self.frame.rotation.rotate(v)
     }
 
-    fn simulation(&mut self) -> Result<(f64, usize), BuildError> {
+    /// The step size and the iterations of BARZILAI_BORWEIN. The linear solvers have no iterations: one linear system
+    /// without inequalities has one solution, which the port solves directly.
+    fn simulation(&mut self) -> Result<(f64, Option<usize>), BuildError> {
         let s = &self.d.sim;
         if s.frame_acceleration.is_some() {
             return refuse(
@@ -402,12 +395,27 @@ impl Builder<'_> {
             return refuse(Part::Integrator, "time_step", "the step must be positive");
         }
         let v = &s.solver;
-        if v.kind != SolverType::BarzilaiBorwein {
-            return refuse(
-                Part::Solver,
-                v.kind.name(),
-                "only BARZILAI_BORWEIN is supported",
-            );
+        self.system.gravity = s.gravity;
+        if s.contact_method == "SMC" && !self.system.set_smc(Some(Default::default())) {
+            return refuse(Part::Simulation, "contact_method", "SMC settings rejected");
+        }
+        match v.kind {
+            SolverType::SparseLu
+            | SolverType::SparseQr
+            | SolverType::Minres
+            | SolverType::Gmres
+            | SolverType::Bicgstab => {
+                self.system.joint_solver = Solver::Psor;
+                return Ok((i.time_step, None));
+            }
+            SolverType::BarzilaiBorwein => {}
+            _ => {
+                return refuse(
+                    Part::Solver,
+                    v.kind.name(),
+                    "only BARZILAI_BORWEIN, SPARSE_LU, SPARSE_QR, MINRES, GMRES and BICGSTAB are supported",
+                )
+            }
         }
         if v.max_iterations < 1 {
             return refuse(
@@ -429,12 +437,8 @@ impl Builder<'_> {
                 return refuse(Part::Solver, key, "only the default value is supported");
             }
         }
-        self.system.gravity = s.gravity;
         self.system.joint_solver = Solver::BarzilaiBorwein;
-        if s.contact_method == "SMC" && !self.system.set_smc(Some(Default::default())) {
-            return refuse(Part::Simulation, "contact_method", "SMC settings rejected");
-        }
-        Ok((i.time_step, v.max_iterations as usize))
+        Ok((i.time_step, Some(v.max_iterations as usize)))
     }
 
     fn contact(
@@ -593,9 +597,10 @@ impl Builder<'_> {
                         format!("a bushing of type {} is not supported", j.kind.name()),
                     );
                 };
-                let Some(mount) = Bushing::new(a, b, f, k, c, self.system.bodies()) else {
+                let Some(mut mount) = Bushing::new(a, b, f, k, c, self.system.bodies()) else {
                     return refuse(Part::Joint, name, "invalid bushing frame or coefficients");
                 };
+                mount.compiled_quirks = self.quirks;
                 let Some(id) = self.system.add_bushing(mount) else {
                     return refuse(Part::Joint, name, "the bushing was rejected");
                 };
@@ -609,7 +614,10 @@ impl Builder<'_> {
                 JointType::Spherical => Joint::lock_spherical(a, b, p, bodies),
                 JointType::Revolute => Joint::lock_revolute(a, b, f, bodies),
                 JointType::Prismatic => Joint::prismatic(a, b, p, z, bodies),
-                JointType::Cylindrical => Joint::cylindrical(a, b, p, z, bodies),
+                // The rows of ChLinkLockCylindrical in the axes of marker 2; Joint::cylindrical takes those of body 1.
+                JointType::Cylindrical => {
+                    Joint::mate(a, b, f, f, [true, true, false, true, true, false], bodies)
+                }
                 JointType::Universal => Joint::universal(a, b, p, x, y, bodies),
                 // ChLinkLockPointLine and ChLinkLockPointPlane keep the point of marker 1
                 // (body 1) on the X line or on the XY plane of marker 2 (body 2).
@@ -721,12 +729,26 @@ impl Builder<'_> {
         let mut out = Vec::new();
         for (name, r) in &self.d.rsdas {
             let (a, b) = self.pair(Part::Rsda, name, &r.body1, &r.body2)?;
-            let (k, c, preload) = match r.torque {
-                Some(RsdaTorque::LinearSpring { k, preload }) => (k, 0., preload),
-                Some(RsdaTorque::LinearDamper { c }) => (0., c, 0.),
-                Some(RsdaTorque::LinearSpringDamper { k, c, preload }) => (k, c, preload),
-                Some(_) => {
-                    return refuse(Part::Rsda, name, "only linear torque laws are supported")
+            let (mut spring, mut damper): (&[[f64; 2]], &[[f64; 2]]) = (&[], &[]);
+            let (k, c, preload) = match &r.torque {
+                Some(RsdaTorque::LinearSpring { k, preload }) => (*k, 0., *preload),
+                Some(RsdaTorque::LinearDamper { c }) => (0., *c, 0.),
+                Some(RsdaTorque::LinearSpringDamper { k, c, preload }) => (*k, *c, *preload),
+                Some(RsdaTorque::NonlinearSpring { preload, spring: k }) => {
+                    spring = k;
+                    (0., 0., *preload)
+                }
+                Some(RsdaTorque::NonlinearDamper { damper: c }) => {
+                    damper = c;
+                    (0., 0., 0.)
+                }
+                Some(RsdaTorque::NonlinearSpringDamper {
+                    preload,
+                    spring: k,
+                    damper: c,
+                }) => {
+                    (spring, damper) = (k, c);
+                    (0., 0., *preload)
                 }
                 None => return refuse(Part::Rsda, name, "the keys select no torque law"),
             };
@@ -739,6 +761,14 @@ impl Builder<'_> {
                 .is_err()
             {
                 return refuse(Part::Rsda, name, "invalid torque law or axis");
+            }
+            if !(spring.is_empty() && damper.is_empty()) {
+                // The table laws of ChForceFunctors have one evaluation for a TSDA and an RSDA.
+                let Some(law) = ForceFunctor::nonlinear_spring_damper(spring, damper, preload)
+                else {
+                    return refuse(Part::Rsda, name, "invalid torque curve");
+                };
+                self.curves.push((id, r.free_angle, law));
             }
             out.push((format!("{}{name}", self.prefix), id));
         }
@@ -775,20 +805,28 @@ impl Builder<'_> {
 
     fn loads(&mut self) -> Result<Vec<BuiltController>, BuildError> {
         for (name, l) in &self.d.body_loads {
-            let m = match &l.modulation {
-                None => Modulation::Constant(1.),
-                Some(f) => match modulation(f) {
-                    Some(m) => m,
-                    None => {
-                        return refuse(
-                            Part::BodyLoad,
-                            name,
-                            "only CONSTANT, RAMP and SINE modulations are supported",
-                        )
-                    }
-                },
-            };
-            self.load(Part::BodyLoad, name, l, m)?;
+            let known = l.modulation.as_ref().map(modulation);
+            let law = known.unwrap_or(Some(Modulation::Constant(1.)));
+            let id = self.load(
+                Part::BodyLoad,
+                name,
+                l,
+                law.unwrap_or(Modulation::Constant(0.)),
+            )?;
+            if let (None, Some(spec)) = (law, &l.modulation) {
+                if *spec == FunctionSpec::Controller {
+                    return refuse(Part::BodyLoad, name, "a modulation has no controller");
+                }
+                let spec = spec.clone();
+                let value = move |t: f64| sample_function(&spec, t).map_or(f64::NAN, |s| s[0]);
+                if self
+                    .system
+                    .set_body_load_function(id, LoadFunction::new(value))
+                    .is_none()
+                {
+                    return refuse(Part::BodyLoad, name, "the modulation cannot be evaluated");
+                }
+            }
         }
         let mut out = Vec::new();
         for (name, l) in &self.d.load_controllers {
@@ -815,131 +853,86 @@ impl Builder<'_> {
                 self.point(m.pos),
                 self.direction(super::description::unit_or_x(m.axis)),
             );
-            let fail = |reason: &str| refuse::<()>(Part::Motor, name, reason);
             let controlled = m.function == FunctionSpec::Controller;
             if !controlled && sample_function(&m.function, 0.).is_none() {
-                fail("the actuation function cannot be evaluated")?;
+                return refuse(
+                    Part::Motor,
+                    name,
+                    "the actuation function cannot be evaluated",
+                );
             }
-            // The guide or spindle constraint, then the motor row; body 2 carries the motor frame.
-            // A SPEED rotation motor is one ChLinkMotorRotationSpeed with its spindle rows (below).
-            let speed_rotation = !m.linear && m.actuation == MotorActuation::Speed;
+            // ChParserMbsYAML: the frame is SetFromAxisX(axis) * QuatFromAngleY(pi/2), whose Z is the axis. Body 2 carries it.
+            let Ok(turn) = super::utils::quat_from_axis_x(super::description::unit_or_x(m.axis))
+            else {
+                return refuse(Part::Motor, name, "invalid axis");
+            };
+            let turn = turn * Quat::from_axis_angle(Vec3::Y, FRAC_PI_2);
+            let frame = Frame::new(p, self.frame.rotation * turn);
+            let kind = match (m.linear, m.actuation) {
+                (_, MotorActuation::None) => {
+                    return refuse(Part::Motor, name, "no actuation type");
+                }
+                (true, MotorActuation::Position) => MotorKind::LinearPosition,
+                (true, MotorActuation::Speed) => MotorKind::LinearSpeed,
+                (true, MotorActuation::Force) => MotorKind::LinearForce,
+                (false, MotorActuation::Position) => MotorKind::RotationAngle,
+                (false, MotorActuation::Speed) => MotorKind::RotationSpeed,
+                (false, MotorActuation::Force) => MotorKind::RotationTorque,
+            };
+            let guide = Guide::ALL.get(usize::from(m.guide)).copied();
+            let spindle = Spindle::ALL.get(usize::from(m.spindle)).copied();
+            let (guide, spindle) = (guide.unwrap_or_default(), spindle.unwrap_or_default());
+            let mut mask = if m.linear {
+                guide.mask()
+            } else {
+                spindle.mask()
+            };
+            mask[2] |= matches!(kind, MotorKind::LinearPosition | MotorKind::LinearSpeed);
             let bodies = self.system.bodies();
-            let constraint = match (m.linear, m.guide) {
-                _ if !m.linear => None,
-                (_, 0) => None,
-                (true, 1) => Some(Joint::prismatic(b2, b1, p, axis, bodies)),
-                (true, 2) => Some(Joint::spherical(b2, b1, p, bodies)),
+            let axis2 = bodies[b2].direction_to_local(axis);
+            let mount = motor_frame(bodies, [b1, b2], p, axis);
+            let joint = match kind {
+                MotorKind::RotationAngle | MotorKind::RotationSpeed => Some(
+                    Joint::rotation_speed_spindle(b1, b2, frame, 0., 0., spindle, bodies),
+                ),
+                _ if mask == [false; 6] => None,
+                _ => Some(Joint::mate(b1, b2, frame, frame, mask, bodies)),
+            };
+            let joint = match joint {
+                Some(Some(joint)) => {
+                    self.system.joints.push(joint);
+                    Some(self.system.joints.len() - 1)
+                }
+                Some(None) => return refuse(Part::Motor, name, "invalid motor geometry"),
+                None => None,
+            };
+            let rest = Modulation::Constant(0.);
+            let load = match kind {
+                MotorKind::LinearForce => {
+                    Some(self.system.add_linear_motor_force(b2, b1, p, axis, rest))
+                }
+                MotorKind::RotationTorque => {
+                    Some(self.system.add_rotation_motor_torque(b1, b2, axis, rest))
+                }
                 _ => None,
             };
-            if let Some(c) = constraint {
-                let Some(c) = c else {
-                    fail("invalid guide geometry")?;
-                    unreachable!()
-                };
-                self.system.joints.push(c);
+            if load == Some(None) {
+                return refuse(Part::Motor, name, "invalid motor geometry");
             }
-            let bodies = self.system.bodies();
-            let drive = match (m.linear, m.actuation) {
-                (_, MotorActuation::None) => {
-                    fail("no actuation type")?;
-                    unreachable!()
-                }
-                (false, MotorActuation::Speed) => {
-                    // ChParserMbsYAML: the frame is SetFromAxisX(axis) * QuatFromAngleY(pi/2), whose Z is the axis.
-                    let spindle = match m.spindle {
-                        0 => Spindle::Free,
-                        2 => Spindle::Cylindrical,
-                        _ => Spindle::Revolute,
-                    };
-                    let rotation =
-                        super::utils::quat_from_axis_x(super::description::unit_or_x(m.axis))
-                            .ok()
-                            .map(|q| {
-                                self.frame.rotation * q * Quat::from_axis_angle(Vec3::Y, FRAC_PI_2)
-                            });
-                    rotation
-                        .and_then(|q| {
-                            Joint::rotation_speed_spindle(
-                                b1,
-                                b2,
-                                Frame::new(p, q),
-                                0.,
-                                0.,
-                                spindle,
-                                bodies,
-                            )
-                        })
-                        .map(|j| (j, false))
-                }
-                (false, _) => {
-                    fail("only SPEED rotation motors are supported")?;
-                    unreachable!()
-                }
-                (true, MotorActuation::Position) => {
-                    let Some(law) = motor_function(&m.function) else {
-                        fail("a POSITION motor needs a CONSTANT, RAMP or SINE function")?;
-                        unreachable!()
-                    };
-                    Drive::linear_position(b2, b1, p, axis, law, RECOVERY_SPEED, bodies)
-                        .map(|d| (Joint::Drive(d), true))
-                }
-                (true, MotorActuation::Speed) => {
-                    Drive::linear_tracked(b2, b1, p, axis, 0., RECOVERY_SPEED, bodies)
-                        .map(|d| (Joint::Drive(d), false))
-                }
-                (true, MotorActuation::Force) => {
-                    let m0 = if controlled {
-                        Some(Modulation::Constant(0.))
-                    } else {
-                        modulation(&m.function)
-                    };
-                    let Some(m0) = m0 else {
-                        fail("a FORCE motor needs a CONSTANT, RAMP, SINE or CONTROLLER function")?;
-                        unreachable!()
-                    };
-                    let Some(id) = self.system.add_linear_motor_force(b2, b1, p, axis, m0) else {
-                        fail("invalid motor geometry")?;
-                        unreachable!()
-                    };
-                    out.push(BuiltMotor {
-                        name: format!("{}{name}", self.prefix),
-                        linear: true,
-                        body1: b1,
-                        body2: b2,
-                        axis: self.system.bodies()[b2].direction_to_local(axis),
-                        frame: motor_frame(self.system.bodies(), [b1, b2], p, axis),
-                        function: m.function.clone(),
-                        drive: Drives::Force(id),
-                        setpoint: 0.,
-                    });
-                    continue;
-                }
-            };
-            let Some((joint, position)) = drive else {
-                fail("invalid motor geometry")?;
-                unreachable!()
-            };
-            if position && controlled {
-                fail("a POSITION motor cannot follow a controller")?;
-            }
-            let index = self.system.joints.len();
-            self.system.joints.push(joint);
             out.push(BuiltMotor {
                 name: format!("{}{name}", self.prefix),
                 linear: m.linear,
                 body1: b1,
                 body2: b2,
-                axis: self.system.bodies()[b2].direction_to_local(axis),
-                frame: motor_frame(self.system.bodies(), [b1, b2], p, axis),
+                axis: axis2,
+                frame: mount,
                 function: m.function.clone(),
-                drive: if position {
-                    Drives::Position(index)
-                } else if speed_rotation {
-                    Drives::RotationSpeed(index)
-                } else {
-                    Drives::Speed(index)
-                },
+                kind,
+                joint,
+                load: load.flatten(),
                 setpoint: 0.,
+                history: Setpoint::default(),
+                previous: None,
             });
         }
         Ok(out)
@@ -1020,6 +1013,7 @@ impl Model {
             frame: model_frame,
             prefix,
             ids: BTreeMap::new(),
+            curves: Vec::new(),
             system: System::new(Vec3::ZERO),
         };
         let (timestep, iterations) = b.simulation()?;
@@ -1030,7 +1024,7 @@ impl Model {
         let rsdas = b.rsdas()?;
         let controllers = b.loads()?;
         let motors = b.motors()?;
-        let system = b.system;
+        let (system, curves) = (b.system, b.curves);
         Ok(Self {
             name: d.name.clone(),
             body_names,
@@ -1046,6 +1040,7 @@ impl Model {
             end_time: d.sim.end_time,
             iterations,
             description: d,
+            curves,
             system,
         })
     }
@@ -1061,7 +1056,8 @@ impl Model {
     pub fn end_time(&self) -> f64 {
         self.end_time
     }
-    pub fn max_iterations(&self) -> usize {
+    /// Iterations of BARZILAI_BORWEIN, or None for a linear solver, which is solved directly.
+    pub fn max_iterations(&self) -> Option<usize> {
         self.iterations
     }
     pub fn motor(&self, name: &str) -> Option<&BuiltMotor> {
@@ -1081,20 +1077,24 @@ impl Model {
         let pair = [&bodies[motor.body1], &bodies[motor.body2]];
         frame_speed(pair, motor.linear, motor.axis, motor.frame)
     }
-    /// Reaction of a drive row: torque in N·m or force in N on body 1; zero before the first step.
+    /// `GetMotorForce` in N or `GetMotorTorque` in N·m on body 1: the reaction of the motor row, zero before the first
+    /// step, or the actuation of a FORCE motor at the present time.
     pub fn motor_reaction(&self, motor: &BuiltMotor) -> f64 {
-        match motor.drive {
-            Drives::Speed(i) | Drives::Position(i) => {
-                self.system.drive_reaction(i).unwrap_or_default()
-            }
-            // GetMotorTorque: the torque on body 1 about Z of frame 2.
-            Drives::RotationSpeed(i) => self
-                .system
-                .link_reaction(i)
-                .and_then(|r| self.system.joints[i].rotation_speed_torque(&r, self.system.bodies()))
-                .unwrap_or_default(),
-            Drives::Force(_) => f64::NAN,
-        }
+        let Some(joint) = motor.joint.filter(|_| motor.load.is_none()) else {
+            return self.command(motor, self.system.time()).unwrap_or(f64::NAN);
+        };
+        let bodies = self.system.bodies();
+        self.system
+            .link_reaction(joint)
+            .and_then(|r| {
+                if motor.linear {
+                    let axis = bodies[motor.body2].direction_to_world(motor.axis);
+                    Some(r.loads[0].force.dot(axis))
+                } else {
+                    self.system.joints[joint].rotation_speed_torque(&r, bodies)
+                }
+            })
+            .unwrap_or_default()
     }
 
     /// Set the actuation of a motor driven by a controller (`ChMotorController::GetActuation`).
@@ -1136,33 +1136,8 @@ impl Model {
             load.vector = value;
             load.modulation = Modulation::Constant(1.);
         }
-        for m in &self.motors {
-            let value = self.command(m, t)?;
-            match m.drive {
-                Drives::Speed(i) => {
-                    let Joint::Drive(drive) = trial.joints.get_mut(i)? else {
-                        return None;
-                    };
-                    if !drive.set_speed(value) {
-                        return None;
-                    }
-                }
-                Drives::RotationSpeed(i) => {
-                    if !trial.joints.get_mut(i)?.set_rotation_speed(value) {
-                        return None;
-                    }
-                }
-                Drives::Position(_) => {}
-                Drives::Force(id) => {
-                    if m.function == FunctionSpec::Controller
-                        && !trial.set_linear_motor_force(id, Modulation::Constant(value))
-                    {
-                        return None;
-                    }
-                }
-            }
-        }
-        trial.step_bb(self.timestep, self.iterations).ok()?;
+        self.drive(&mut trial)?;
+        self.solve(&mut trial, self.timestep)?;
         for id in 0..trial.spring_count() {
             trial.spring_state(id)?;
         }
@@ -1170,7 +1145,63 @@ impl Model {
         for c in &mut self.controllers {
             c.previous = Some(c.value);
         }
+        for m in &mut self.motors {
+            m.previous = Some(m.setpoint);
+            m.history.set(m.setpoint, t);
+        }
         Some(())
+    }
+
+    /// Give the motors and the nonlinear RSDAs in `system`, a copy of the system of the model, their commands and
+    /// torques for the step that starts now. None if a function has no value.
+    pub(crate) fn drive(&self, system: &mut System) -> Option<()> {
+        let t = system.time();
+        for m in &self.motors {
+            let [mut value, rate] = m.sample(t)?;
+            let mut joint = m.joint.map(|i| system.joints.get_mut(i));
+            let joint = joint.as_mut().and_then(Option::as_deref_mut);
+            let ok = match m.kind {
+                MotorKind::LinearPosition | MotorKind::RotationAngle => {
+                    if self.compiled_quirks {
+                        value = m
+                            .previous
+                            .filter(|_| m.function == FunctionSpec::Controller)
+                            .unwrap_or(value);
+                    }
+                    if m.linear {
+                        joint?.set_z_position(MotorFunction::Ramp {
+                            intercept: value - rate * t,
+                            slope: rate,
+                        })
+                    } else {
+                        joint?.set_rotation_angle(value, rate)
+                    }
+                }
+                MotorKind::LinearSpeed => joint?.set_z_speed(value, t),
+                MotorKind::RotationSpeed => joint?.set_rotation_speed(value),
+                MotorKind::LinearForce => {
+                    system.set_linear_motor_force(m.load?, Modulation::Constant(value))
+                }
+                MotorKind::RotationTorque => {
+                    system.set_motor_load(m.load?, Modulation::Constant(value))
+                }
+            };
+            ok.then_some(())?;
+        }
+        for (id, free, law) in &self.curves {
+            let [_, angle, rate] = system.torsion(*id)?.state(system.bodies())?;
+            let torque = law.evaluate(t, *free, angle, rate)?;
+            system.set_torsion_law(*id, 0., 0., torque).then_some(())?;
+        }
+        Some(())
+    }
+
+    /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
+    pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
+        match self.iterations {
+            Some(iterations) => system.step_bb(dt, iterations).ok(),
+            None => system.step(dt).ok(),
+        }
     }
 }
 

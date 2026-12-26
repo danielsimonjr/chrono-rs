@@ -72,8 +72,8 @@ for (const invalid of [null, [], {}, { [model]: parts[model] }, { ...parts, [sol
 // A refused part is named in the message.
 await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("SMC", "NSC") }),
     { name: "RangeError", message: "contact 'slider': collision shapes need the SMC contact method" });
-await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "MINRES") }),
-    { message: "solver 'MINRES': only BARZILAI_BORWEIN is supported" });
+await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "APGD") }),
+    { message: "solver 'APGD': only BARZILAI_BORWEIN, SPARSE_LU, SPARSE_QR, MINRES, GMRES and BICGSTAB are supported" });
 for (const invalid of [null, "", " ".repeat(1024 * 1024 + 1), scene.replace("type: MBS", "type: FEA"),
     scene.replace(model, "../" + model)]) {
     await assert.rejects(parseMbsYaml(source, invalid, parts), RangeError);

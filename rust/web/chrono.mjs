@@ -42709,7 +42709,8 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     const read = () => data[offset++];
     const xyz = () => [read(), read(), read()];
     const gravity = xyz();
-    const settings = { maxIterations, timeStep, endTime };
+    // No iterations for a linear solver, whose system is solved directly.
+    const settings = { maxIterations: maxIterations || null, timeStep, endTime };
     const bodies = Array.from({ length: nb }, (_, i) => {
         const fixed = !!read(), mass = read(), inertia = xyz(), position = xyz();
         const radius = read(), dimensions = xyz(), friction = read(), restitution = read();

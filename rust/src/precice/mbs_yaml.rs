@@ -7,12 +7,12 @@
 //! bodies on their ends; its `meshes` can be coupled (`LoadMeshesYAML`), its
 //! bodies cannot. Not ported: points of STL files. The settings that [Model]
 //! or [Motion] refuse (integrators other than Euler implicit linearized,
-//! solvers other than Barzilai-Borwein, or MINRES for cables) are refused.
+//! solvers without a port) are refused.
 use super::{read_points, Adapter, AddedMassFrame, Error, Mbs, Participant};
 use crate::math::Vec3;
 use crate::mbs_yaml::build::{sample_function, Model};
 use crate::mbs_yaml::cable::Motion;
-use crate::mbs_yaml::description::{MbsDescription, MotorActuation};
+use crate::mbs_yaml::description::MbsDescription;
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use crate::mbs_yaml::utils::{read_vec3, FunctionSpec};
 use crate::physics::System;
@@ -21,21 +21,16 @@ use std::collections::BTreeMap;
 /// Files by the name that the YAML files give them.
 pub type YamlFiles<'a> = BTreeMap<&'a str, &'a [u8]>;
 
-/// What the YAML model adds to the step of a plain system.
-#[derive(Clone, Debug)]
-pub(super) struct ModelStep {
-    iterations: usize,
-    /// Joint index and actuation function (rad/s or m/s) of each speed motor.
-    motors: Vec<(usize, FunctionSpec)>,
-}
-
-fn set_speed(system: &mut System, joint: usize, value: f64) -> bool {
-    use crate::joints::Joint;
-    match system.joints.get_mut(joint) {
-        Some(Joint::Drive(drive)) => drive.set_speed(value),
-        Some(joint) => joint.set_rotation_speed(value),
-        None => false,
-    }
+/// `ChSystem::DoStepDynamics` of `system` with the solver, the motor functions and the torque laws of the model. No load
+/// controller acts and a controlled motor keeps its initial 0, since the adapter runs no controllers.
+pub(super) fn advance(model: &Model, system: &mut System, dt: f64) -> Result<(), Error> {
+    let mut trial = system.clone();
+    model
+        .drive(&mut trial)
+        .and_then(|()| model.solve(&mut trial, dt))
+        .ok_or(Error::Solver)?;
+    *system = trial;
+    Ok(())
 }
 
 /// The value of a motor function at time `t`; a function set by an external
@@ -44,52 +39,6 @@ fn command(function: &FunctionSpec, t: f64) -> Option<f64> {
     match function {
         FunctionSpec::Controller => Some(0.),
         _ => sample_function(function, t).map(|s| s[0]),
-    }
-}
-
-impl ModelStep {
-    fn new(model: &Model) -> Result<Self, Error> {
-        // Each SPEED motor is one joint that takes a speed, in file order.
-        let mut probe = model.system().clone();
-        let mut joints = (0..probe.joints.len())
-            .filter(|&j| set_speed(&mut probe, j, 0.))
-            .collect::<Vec<_>>()
-            .into_iter();
-        let mut motors = Vec::new();
-        for (_, m) in &model.description.motors {
-            if m.actuation == MotorActuation::Speed {
-                motors.push((joints.next().ok_or(Error::Model)?, m.function.clone()));
-            }
-        }
-        if joints.next().is_some() {
-            return Err(Error::Model);
-        }
-        Ok(Self {
-            iterations: model.max_iterations(),
-            motors,
-        })
-    }
-
-    /// `ChSystem::DoStepDynamics` with the solver of the YAML file: the motor
-    /// functions are taken at the start of the step.
-    pub fn advance(&self, system: &mut System, dt: f64) -> Result<(), Error> {
-        if self.motors.is_empty() {
-            return system
-                .step_bb(dt, self.iterations)
-                .map_err(|_| Error::Solver);
-        }
-        let mut trial = system.clone();
-        for (joint, function) in &self.motors {
-            let value = command(function, trial.time()).ok_or(Error::Solver)?;
-            if !set_speed(&mut trial, *joint, value) {
-                return Err(Error::Solver);
-            }
-        }
-        trial
-            .step_bb(dt, self.iterations)
-            .map_err(|_| Error::Solver)?;
-        *system = trial;
-        Ok(())
     }
 }
 
@@ -206,7 +155,6 @@ impl Mbs {
         let mut mbs = Self::new(system, model.timestep())?;
         mbs.set_compiled_quirks(compiled_quirks);
         mbs.enforce_realtime(d.sim.enforce_realtime);
-        mbs.model = Some(ModelStep::new(&model)?);
 
         let root = tree(input).ok_or(Error::Yaml)?;
         let ctx = Context::new();
@@ -249,6 +197,7 @@ impl Mbs {
                 None => return Err(Error::Yaml),
             }
         }
+        mbs.model = Some(Box::new(model));
         Ok((adapter, mbs))
     }
 

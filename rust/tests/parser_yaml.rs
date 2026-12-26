@@ -113,7 +113,7 @@ fn slider_crank_solver_and_motion() {
                     model.end_time(),
                     model.body_names.len() as f64,
                     (model.joints.len() + 2) as f64,
-                    model.max_iterations() as f64,
+                    model.max_iterations().unwrap_or(0) as f64,
                     1.,
                     1.
                 ]
@@ -222,11 +222,6 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
             "actuation_type: TORQUE",
             Part::Motor,
         ),
-        (
-            "actuation_type: SPEED",
-            "actuation_type: POSITION",
-            Part::Motor,
-        ),
         ("width: 16", "width: 0", Part::Motor),
         ("[1.0, 3.14]", "[0, 3.14]", Part::Input),
         ("name: crank", "name: &body crank", Part::Input),
@@ -251,6 +246,7 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     // frame, items after the second of a data row and unknown keys are ignored, and
     // yaml-cpp keeps the first of two equal keys.
     for (key, replacement) in [
+        ("actuation_type: SPEED", "actuation_type: POSITION"),
         ("products: [0, 0, 0]", "products: [0, 0, 1e-500]"),
         ("[1.0, 3.14]", "[1, 2, 3]"),
         ("mass: 0.5", "mass: 0.5\n      mass: 1.5"),
@@ -283,7 +279,7 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     for (key, replacement, part) in [
         ("SMC", "NSC", Part::Contact),
         ("Barzilai_Borwein", "APGD", Part::Solver),
-        ("Barzilai_Borwein", "MINRES", Part::Solver),
+        ("Barzilai_Borwein", "PSOR", Part::Solver),
         ("Euler_implicit_linearized", "HHT", Part::Integrator),
         ("1e-4", "0", Part::Integrator),
         ("max_iterations: 100", "max_iterations: 1.5", Part::Input),
@@ -340,7 +336,7 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
         (rod_slider.body1.as_str(), rod_slider.body2.as_str()),
         ("1", "01")
     );
-    assert_eq!(model.max_iterations(), 100);
+    assert_eq!(model.max_iterations(), Some(100));
     let mut base = parse(SCENE, MODEL, SOLVER).unwrap();
     for _ in 0..3 {
         model.step().unwrap();

@@ -44,7 +44,7 @@ fn load(compiled_quirks: bool) -> Result<usize, String> {
         0.,
         model.timestep(),
         model.end_time(),
-        model.max_iterations() as f64,
+        model.max_iterations().unwrap_or(0) as f64,
     ];
     out.extend(xyz(model.system().gravity));
     for (name, b) in model.body_names.iter().zip(model.system().bodies()) {
