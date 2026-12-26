@@ -730,6 +730,16 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             Some(h) if case == 18. => h.max(1e-6),
             _ => head[9],
         };
+        // Rows 29: GetAccelerations of the markers on solids, the last ones of every group.
+        for r in (mine.iter()).filter(|r| r[0] == 29. && r[2] == step as f64) {
+            let what = format!("case {case} step {step} acceleration {}", r[3]);
+            let i = r[3] as usize;
+            let all = sys.accelerations(MarkerGroup::All);
+            close3(all[i], &r[4..7], &what);
+            assert_eq!(sys.accelerations(MarkerGroup::Solid)[i - nf - nw], all[i]);
+            assert_eq!(sys.solid_accelerations()[i - nf - nw], all[i]);
+            checked += 1;
+        }
         let rec = sys.step_recorded(dt).unwrap();
         let at = |tag: f64| {
             mine.iter()

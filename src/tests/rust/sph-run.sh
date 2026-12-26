@@ -43,6 +43,8 @@
 #   16 c, shape (0 sphere, 1 cylinder along the body Z axis), shape center in the body frame(3), radius, length
 #   17 c, step, wall shift(3), source box min(3), max(3), destination grid box min(3), max(3), domain min(3), max(3)
 #      a move of the patch before the step
+#   29 c, step, i, acceleration(3)   every fifth marker on a solid during the second step, by the kernels of
+#      GetSolidMarkerAccelerations in the original order
 #   20 c, step, least Courant-viscous time step, least acceleration time step, computeTimeStep   after each step of
 #      cases 0, 3, 4 and 18 (the step size of the next step with use_variable_time_step)
 # Cases 24 to 27, written to sph-fea-run.csv with the same rows, hold two cables and two shells of five and seven nodes:
@@ -1275,6 +1277,17 @@ cat <<'CPP'
             if (nm > 0) {
                 launch((uint)n1, [&] { CalcFeaMesh1DBceAcceleration_D(bceAcc.data(), nacc[0].data(), segs.data(), msolids[0].data(), mcoords[0].data(), toSorted.data(), 0); });
                 launch((uint)n2, [&] { CalcFeaMesh2DBceAcceleration_D(bceAcc.data(), nacc[1].data(), tris.data(), msolids[1].data(), mcoords[1].data(), toSorted.data(), 0); });
+            }
+            // GetSolidMarkerAccelerations: the same kernels in the original order, from the first marker on a solid.
+            if (step == 1 && nb + nm > 0) {
+                std::vector<Real3> acc(nb + nm, mR3(0));
+                const uint first = uint(countersD.startRigidMarkers);
+                if (nb > 0) launch((uint)nb, [&] { CalcRigidBceAcceleration_D(acc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, nullptr, first); });
+                if (nm > 0) {
+                    launch((uint)n1, [&] { CalcFeaMesh1DBceAcceleration_D(acc.data(), nacc[0].data(), segs.data(), msolids[0].data(), mcoords[0].data(), nullptr, first); });
+                    launch((uint)n2, [&] { CalcFeaMesh2DBceAcceleration_D(acc.data(), nacc[1].data(), tris.data(), msolids[1].data(), mcoords[1].data(), nullptr, first); });
+                }
+                for (size_t i = 0; i < acc.size(); i += 5) row(29, {double(k.id), double(step), double(first + i), acc[i].x, acc[i].y, acc[i].z});
             }
             if (paramsD.integration_scheme == IntegrationScheme::IMPLICIT_SPH) {
                 isph_force(step, stages);

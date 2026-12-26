@@ -238,6 +238,12 @@ async function replayCase(id) {
         const b = motion.find(r => r[2] === step);
         if (step > 0 && b) run.setBody(0, bodyState(b.slice(3)));
         if (step > 0 && fea) run.setMeshStates(fea.states(step));
+        // GetAccelerations of the markers on solids, the last ones of every group.
+        const solids = mine.filter(r => r[0] === 29 && r[2] === step), all = solids.length ? run.group("ALL").accelerations : [];
+        for (const r of solids) {
+            close3(all[r[3]], r.slice(4, 7), `case ${id} step ${step} acceleration ${r[3]}`);
+            checked++;
+        }
         if (moves.length > 0) {
             const m = moves.find(m => m[2] === step);
             assert.equal(run.synchronize(b[3]), m !== undefined, `case ${id} step ${step} patch move`);

@@ -1159,6 +1159,27 @@ impl System {
         ok
     }
 
+    /// `ChFsiFluidSystemSPH::GetParams().free_flow_duration` (s).
+    pub fn free_flow_duration(&self) -> f64 {
+        self.free_flow_duration
+    }
+
+    /// The boxes of [System::set_active_domain_body], or of [System::set_active_domain] for a body
+    /// without one, about the position of each body; its index is the tag. Bodies without a box
+    /// are left out.
+    pub fn active_boxes(&self) -> Vec<super::view::ActiveBox> {
+        let default = self.default_box.map(|d| (d * -0.5, d * 0.5));
+        let of = |(id, b): (usize, &Body)| {
+            let (min, max) = b.active_box.or(default)?;
+            Some(super::view::ActiveBox {
+                body: b.state.position,
+                bounds: crate::geometry::Aabb { min, max },
+                tag: id as i32,
+            })
+        };
+        self.bodies.iter().enumerate().filter_map(of).collect()
+    }
+
     /// The active domains in absolute axes (`UpdateActiveDomains` with `TransformAABB`), one per
     /// body, then one per node of the 1-D and of the 2-D meshes, the extended box grown by
     /// 2 h_multiplier h; None without any active box.
@@ -1299,18 +1320,45 @@ impl System {
         }
     }
 
+    /// `SphBceManager::GetSolidMarkerAccelerations`: the accelerations (m/s²) of the markers on
+    /// bodies, cables and shells, in this order, from the present states of the solids.
+    pub fn solid_accelerations(&self) -> Vec<Vec3> {
+        let mut acc = Vec::with_capacity(self.solids().len());
+        // CalcRigidBceAcceleration_D: the centripetal term first, then the tangential one.
+        for body in &self.bodies {
+            let b = &body.state;
+            let (turn, w) = (turn_by(b.orientation), b.angular_velocity);
+            acc.extend(body.local.iter().map(|&local| {
+                b.acceleration
+                    + turn(w.cross(w.cross(local)))
+                    + turn(b.angular_acceleration.cross(local))
+            }));
+        }
+        acc.extend(self.meshes_1d.iter().flat_map(Mesh::accelerations));
+        acc.extend(self.meshes_2d.iter().flat_map(Mesh::accelerations));
+        acc
+    }
+
     /// `ChFsiFluidSystemSPH::GetParticleAccelerations`: the accelerations (m/s²) of the markers of
-    /// `group` in the last force evaluation, zero for boundary markers and before the first step.
+    /// `group`: of the SPH particles in the last force evaluation (zero before the first step), zero
+    /// on the fixed walls, and [System::solid_accelerations] for the others.
     pub fn accelerations(&self, group: MarkerGroup) -> Vec<Vec3> {
         let implicit = matches!(self.config.integrator, Integrator::Implicit(_));
-        output::accelerations(
+        let mut acc = output::accelerations(
             &self.derivatives,
             group,
             self.counts(),
             self.marker_mass,
             implicit,
         )
-        .unwrap_or_default()
+        .unwrap_or_default();
+        // The markers on solids are the last ones of both groups that hold them.
+        let on_solids = self.solids().len();
+        if group != MarkerGroup::Fluid && acc.len() >= on_solids {
+            let at = acc.len() - on_solids;
+            acc[at..].copy_from_slice(&self.solid_accelerations());
+        }
+        acc
     }
 
     /// `ChFsiFluidSystemSPH::GetParticleForces`: the forces (N) on the markers of `group` in the last
@@ -1455,27 +1503,12 @@ impl System {
             .map(|(k, &i)| k < listed && activity[i as usize].0 == 1)
             .collect();
         let mut y = base.gather(order);
-        // updateBCEAcc (CalcRigidBceAcceleration_D): the acceleration of each body marker, zero
-        // for the others; the centripetal term first, then the tangential one.
+        // updateBCEAcc: the accelerations of the markers on solids, zero for the others.
         let mut acc = vec![Vec3::ZERO; n];
-        for id in 0..self.bodies.len() {
-            let b = &self.bodies[id].state;
-            let turn = turn_by(b.orientation);
-            for (k, &local) in self.body_range(id).zip(&self.bodies[id].local) {
-                let w = b.angular_velocity;
-                let a = b.acceleration
-                    + turn(w.cross(w.cross(local)))
-                    + turn(b.angular_acceleration.cross(local));
-                acc[sorted_of[k]] = a;
-            }
-        }
         let (at_1d, at_2d) = self.mesh_starts();
-        let one = self.meshes_1d.iter().map(Mesh::accelerations).zip(&at_1d);
-        let two = self.meshes_2d.iter().map(Mesh::accelerations).zip(&at_2d);
-        for (values, at) in one.chain(two) {
-            for (i, a) in values.into_iter().enumerate() {
-                acc[sorted_of[at + i]] = a;
-            }
+        let at = n - self.solids().len();
+        for (i, a) in self.solid_accelerations().into_iter().enumerate() {
+            acc[sorted_of[at + i]] = a;
         }
         let mut record = StepRecord::default();
         // The time steps of the last force evaluation (none for the implicit step).
