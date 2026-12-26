@@ -15,9 +15,8 @@
 #    by the rotation vector 1e-2 (cos a, cos(2a + 1), cos(3a + 2)) in world axes, a = 37 x + 11 y + 5 z + mass of its center
 #    and mass: side, label, then the printed components (of the ChSolidAxle point-plane joint the one component of its
 #    vector: the log reads five more values past its end)
-#  1 LogHardpointLocations(ref = (0.1, 0.2, 0.3), inches), inches, name, x, y, z of ChDoubleWishbone,
-#    ChLeafspringAxle, ChMultiLink, ChSemiTrailingArm, ChSingleWishbone and ChThreeLinkIRS (of the last one the formula of
-#    the method over its PointId names). The other templates that declare it are left out
+#  1 LogHardpointLocations(ref = (0.1, 0.2, 0.3), inches), of the templates that declare it: inches, name, x, y, z (the
+#    formula of the method over the PointId names where the name table of the class does not match its PointId)
 #  2 GetAntirollBody(side) of the templates that declare it: side, center xyz of the body
 #  3 cylinder of AddVisualizationAssets(PRIMITIVES): body center xyz, both end points xyz in the world, radius
 #  4 shape of a spring-damper or distance link: 0 = ChVisualShapeSpring or 1 = ChVisualShapeSegment, both end points xyz in
@@ -209,6 +208,25 @@ static void hardpoints(ChSuspension* s, int id, std::ostream& csv) {
                 csv << id << ",1," << inches << ',' << fields(l) << '\n';
 }
 
+// The formula of LogHardpointLocations over the points of T under the names of its PointId.
+template <class T>
+static void named(ChSuspension* s, int id, std::ostream& csv, const std::string& names) {
+    if (auto p = dynamic_cast<T*>(s))
+        for (bool inches : {false, true}) {
+            std::istringstream in(names);
+            std::string name;
+            for (int i = 0; i < T::NUM_POINTS; i++) {
+                if (!(in >> name))
+                    throw std::runtime_error("too few point names");
+                csv << id << ",1," << inches << ',' << name;
+                xyz(csv, ChVector3d(0.1, 0.2, 0.3) + (inches ? 1 / 0.0254 : 1.0) * p->getLocation(typename T::PointId(i)));
+                csv << '\n';
+            }
+            if (in >> name)
+                throw std::runtime_error("too many point names");
+        }
+}
+
 static size_t shapes(const std::shared_ptr<ChVisualModel>& m) { return m ? m->GetNumShapes() : 0; }
 
 static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
@@ -217,17 +235,21 @@ static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
     hardpoints<ChMultiLink>(s, id, csv);
     hardpoints<ChSemiTrailingArm>(s, id, csv);
     hardpoints<ChSingleWishbone>(s, id, csv);
-    // ChThreeLinkIRS::LogHardpointLocations reads past the end of its nine names: print its fourteen points here.
-    if (auto p = dynamic_cast<ChThreeLinkIRS*>(s)) {
-        const char* names[] = {"SPINDLE", "TA_CM", "UL_CM", "LL_CM", "TA_C", "TA_S", "UL_C",
-                               "UL_A", "LL_C", "LL_A", "SHOCK_C", "SHOCK_A", "SPRING_C", "SPRING_A"};
-        for (bool inches : {false, true})
-            for (int i = 0; i < ChThreeLinkIRS::NUM_POINTS; i++) {
-                csv << id << ",1," << inches << ',' << names[i];
-                xyz(csv, ChVector3d(0.1, 0.2, 0.3) + (inches ? 1 / 0.0254 : 1.0) * p->getLocation(ChThreeLinkIRS::PointId(i)));
-                csv << '\n';
-            }
-    }
+    // The name tables of these classes do not match their PointId: ChThreeLinkIRS has nine names for fourteen points,
+    // ChSolidAxle eighteen for twenty-one (both read past the end), and the two axles with a toe bar have a name
+    // TIEROD_C without a point. ChRigidPanhardAxle, ChDoubleWishbone and ChMacPhersonStrut print their own names, the
+    // last one SHOCK_A and SPRING_A for its points SHOCK_U and SPRING_U.
+    named<ChThreeLinkIRS>(s, id, csv, "SPINDLE TA_CM UL_CM LL_CM TA_C TA_S UL_C UL_A LL_C LL_A SHOCK_C SHOCK_A SPRING_C SPRING_A");
+    named<ChSolidAxle>(s, id, csv,
+                       "SHOCK_A SHOCK_C KNUCKLE_L KNUCKLE_U LL_A LL_C UL_A UL_C SPRING_A SPRING_C TIEROD_K SPINDLE KNUCKLE_CM LL_CM UL_CM "
+                       "BELLCRANK_TIEROD BELLCRANK_AXLE BELLCRANK_DRAGLINK DRAGLINK_C TRACKBAR_A TRACKBAR_C");
+    named<ChToeBarLeafspringAxle>(s, id, csv,
+                                  "SHOCK_A SHOCK_C KNUCKLE_L KNUCKLE_U KNUCKLE_DRL SPRING_A SPRING_C TIEROD_K SPINDLE KNUCKLE_CM DRAGLINK_C");
+    named<ChToeBarRigidPanhardAxle>(s, id, csv,
+                                    "SHOCK_A SHOCK_C KNUCKLE_L KNUCKLE_U KNUCKLE_DRL SPRING_A SPRING_C TIEROD_K SPINDLE KNUCKLE_CM DRAGLINK_C "
+                                    "PANHARD_A PANHARD_C ANTIROLL_A ANTIROLL_C");
+    named<ChMacPhersonStrut>(s, id, csv, "SPINDLE UPRIGHT LCA_F LCA_B LCA_U LCA_CM SHOCK_C SHOCK_U SPRING_C SPRING_U TIEROD_C TIEROD_U");
+    hardpoints<ChRigidPanhardAxle>(s, id, csv);
     for (int side = 0; side < 2; side++)
         if (auto body = s->GetAntirollBody(static_cast<VehicleSide>(side))) {
             csv << id << ",2," << side;

@@ -2,6 +2,7 @@
 //! so arbitrary link names require no JS or JSON escaping.
 mod assets;
 mod dynamics;
+mod parser;
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::{Frame, Quat, Vec3},

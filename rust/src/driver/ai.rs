@@ -22,7 +22,16 @@ pub struct AiDriver {
     throttle: f64,
     brake: f64,
     throttle_threshold: f64,
-    steering_map: Option<Interpolator>,
+    steering_map: Option<SteeringMap>,
+}
+
+/// `CalculateSteering` of the drivers that the port has: the steering input for a front wheel angle in radians.
+#[derive(Clone, Debug)]
+enum SteeringMap {
+    /// `AIDriver`: the table of its file.
+    Table(Interpolator),
+    /// `Sedan_AIDriver`: the angle over this one, without a limit.
+    Linear(f64),
 }
 
 impl AiDriver {
@@ -39,6 +48,22 @@ impl AiDriver {
             throttle_threshold: 0.2,
             steering_map: None,
         })
+    }
+
+    /// `sedan::Sedan_AIDriver`: a proportional speed gain of 0.8, a throttle threshold of 0.2 and a steering input of
+    /// the front wheel angle over 0.63 rad; the rear angle is not used and the input can exceed 1.
+    pub fn sedan() -> Self {
+        Self {
+            pid: SpeedController::new([0.8, 0., 0.]).expect("finite gains"),
+            target_speed: 0.,
+            last_time: 0.,
+            last_speed: 0.,
+            steering: 0.,
+            throttle: 0.,
+            brake: 0.,
+            throttle_threshold: 0.2,
+            steering_map: Some(SteeringMap::Linear(0.63)),
+        }
     }
 
     /// Read the file of `AIDriver`: `Speed Controller` (`Kp`, `Ki`, `Kd`,
@@ -68,14 +93,17 @@ impl AiDriver {
                 })
                 .collect::<Option<_>>()?,
         };
-        driver.steering_map = Some(Interpolator::new(points, false)?);
+        driver.steering_map = Some(SteeringMap::Table(Interpolator::new(points, false)?));
         Some(driver)
     }
 
     /// Steering input that the steering map gives for a front wheel angle, or
     /// `None` for a driver that has no map.
     pub fn steering_for(&self, front_axle_angle: f64) -> Option<f64> {
-        let value = self.steering_map.as_ref()?.value_slope(front_axle_angle).0;
+        let value = match self.steering_map.as_ref()? {
+            SteeringMap::Table(map) => map.value_slope(front_axle_angle).0,
+            SteeringMap::Linear(largest) => front_axle_angle / largest,
+        };
         value.is_finite().then_some(value)
     }
 

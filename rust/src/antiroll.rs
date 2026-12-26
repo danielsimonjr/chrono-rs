@@ -3,7 +3,7 @@
 
 use crate::{
     joints::{Joint, Mode},
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::{Body, System},
     vehicle_json::Object,
 };
@@ -114,6 +114,20 @@ impl AntirollBarSpec {
         supports: [usize; 2],
         location: Vec3,
     ) -> Option<AntirollBar> {
+        self.install_mounted(world, chassis, supports, location, Quat::IDENTITY)
+    }
+
+    /// [Self::install] on a chassis whose principal axes are turned: `axes`
+    /// is the rotation of the vehicle axes in the body frame, `location` stays
+    /// in body coordinates.
+    pub(crate) fn install_mounted(
+        &self,
+        world: &mut System,
+        chassis: usize,
+        supports: [usize; 2],
+        location: Vec3,
+        axes: Quat,
+    ) -> Option<AntirollBar> {
         if !self.valid()
             || !location.is_finite()
             || supports[0] == supports[1]
@@ -126,9 +140,16 @@ impl AntirollBarSpec {
         for id in supports {
             world.body(id)?.validate().ok()?;
         }
-        let point = |x, y, z| base.point_to_world(location + Vec3::new(x, y, z));
+        let turned = |v: Vec3| {
+            if axes == Quat::IDENTITY {
+                v
+            } else {
+                axes.rotate(v)
+            }
+        };
+        let point = |x, y, z| base.point_to_world(location + turned(Vec3::new(x, y, z)));
         let center = point(0., 0., 0.);
-        let axis = base.direction_to_world(-Vec3::Y);
+        let axis = base.direction_to_world(turned(-Vec3::Y));
         let mut trial = world.clone();
         let mut arms = [0; 2];
         for (i, side) in [1., -1.].into_iter().enumerate() {
@@ -138,6 +159,9 @@ impl AntirollBarSpec {
             }
             let mut body = Body::new(self.mass, position).ok()?;
             body.orientation = base.frame().rotation;
+            if axes != Quat::IDENTITY {
+                body.orientation = body.orientation * axes;
+            }
             body.inertia = self.inertia;
             if !base.fixed {
                 body.velocity = base.velocity_at(position);

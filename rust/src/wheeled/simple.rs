@@ -1,5 +1,7 @@
 //! Apply ChSimpleDriveline loads directly to the suspension axle shafts.
+use super::NO_PART;
 use crate::{
+    driveline::ShaftDriveline,
     powertrain::Driveline,
     shaft::{checkpoint::Train, Shaft},
 };
@@ -13,6 +15,18 @@ pub struct SimpleDrive {
 }
 
 impl SimpleDrive {
+    /// The shafts of a driveline that has none.
+    pub(super) const NO_SHAFTS: ShaftDriveline = ShaftDriveline {
+        drive: NO_PART,
+        branches: Vec::new(),
+        carriers: Vec::new(),
+        groups: Vec::new(),
+        differentials: Vec::new(),
+        locks: Vec::new(),
+        gears: Vec::new(),
+        hang_on: None,
+    };
+
     fn shafts<'a>(&self, train: &'a mut Train) -> Option<[&'a mut Shaft; 4]> {
         let shafts = train.shafts.get_disjoint_mut(self.axles).ok()?;
         shafts.iter().all(|s| s.valid()).then_some(shafts)

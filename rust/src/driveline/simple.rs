@@ -8,7 +8,7 @@ use crate::{
 /// The zero torque band of a new ChSimpleDriveline, in N·m.
 pub const ZERO_TORQUE_BAND: f64 = 20.;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SimpleDriveline {
     /// Two driven axles with front/rear weighting and conical gear ratios.
     Simple(Driveline),
@@ -98,7 +98,7 @@ impl SimpleDriveline {
 /// ChSimpleDriveline or ChSimpleDrivelineXWD attached to the axle shafts of a train, with the state that the C++
 /// classes hold between calls: the driveshaft speed of the last [Self::synchronize], the zero torque band and the
 /// connection. Calls that fail leave the line and the train unchanged.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SimpleLine {
     model: SimpleDriveline,
     axles: Vec<usize>,
@@ -188,6 +188,15 @@ impl SimpleLine {
     /// GetOutputDriveshaftSpeed in rad/s: the speed at the last call of [Self::synchronize] past the band.
     pub fn output_driveshaft_speed(&self) -> f64 {
         self.speed
+    }
+
+    /// Set the driveshaft speed (rad/s) and the connection that a recorded state holds between two calls of
+    /// [Self::synchronize]. None, with the line unchanged, for a speed that is not finite.
+    pub fn resume(&mut self, speed: f64, connected: bool) -> Option<()> {
+        speed.is_finite().then_some(())?;
+        self.speed = speed;
+        self.connected = connected;
+        Some(())
     }
 
     /// GetSpindleTorque in N·m, left then right per driven axle; zero once disconnected.

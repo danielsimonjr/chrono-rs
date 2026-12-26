@@ -74,6 +74,14 @@ enum Kind {
         pressure: f64,
         helix: f64,
     },
+    /// One side of `ChLinkLock::LimitRz`.
+    AngularStop {
+        marker_a: Quat,
+        marker_b: Quat,
+        /// Sine of half the angle of the stop.
+        bound: f64,
+        upper: bool,
+    },
 }
 
 /// Commanded state of a brake on a revolute joint.
@@ -133,6 +141,25 @@ fn frames(a: usize, b: usize, bodies: &[Body]) -> Option<(Frame, Frame)> {
 fn local_axis(frame: Frame, axis: Vec3) -> Option<Vec3> {
     (axis.is_finite() && axis.norm() >= f64::MIN_POSITIVE)
         .then(|| frame.rotation.conjugate().rotate(axis.normalized()))
+}
+
+/// A unilateral row in the angular velocities of two bodies: `world . (w_A - w_B) + bias >= 0`.
+fn jac_stop(
+    a: usize,
+    first: Frame,
+    b: usize,
+    second: Frame,
+    world: Vec3,
+    bias: f64,
+    constraints: &mut Vec<Constraint>,
+) {
+    let mut jac = Vec::with_capacity(6);
+    jac.extend(components(a + 3, first.rotation.conjugate().rotate(world)));
+    jac.extend(components(
+        b + 3,
+        -second.rotation.conjugate().rotate(world),
+    ));
+    constraints.push(Constraint::unilateral(jac, bias));
 }
 
 fn components(base: usize, v: Vec3) -> [(usize, f64); 3] {
@@ -220,6 +247,34 @@ impl Drive {
             local_b,
             target: 0.,
             recovery_speed,
+        };
+        Some(drive)
+    }
+
+    /// The lower or, with `upper`, the upper stop of `ChLinkLock::LimitRz` as a unilateral row beside a revolute joint.
+    /// The markers of A and B start at the world rotation `frame`; `angle` in rad bounds the turn of the marker of A
+    /// about Z in the axes of the marker of B. As in ChLinkLock.cpp:1109 the row holds the quaternion component
+    /// `sin(turn / 2)` at `sin(angle / 2)`, so a stop beyond half a turn acts at `2 pi - angle` (`-2 pi - angle` for a
+    /// negative one). The gap is recovered at most at 0.6 1/s or at the speed of the system.
+    pub fn angular_stop(
+        a: usize,
+        b: usize,
+        frame: Quat,
+        angle: f64,
+        upper: bool,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        if !angle.is_finite() || !frame.norm().is_normal() {
+            return None;
+        }
+        let frame = frame.normalized();
+        let mut drive = Self::rotation(a, b, frame.rotate(Vec3::Z), 0., None, bodies)?;
+        let local = |i: usize| (bodies[i].frame().rotation.conjugate() * frame).normalized();
+        drive.kind = Kind::AngularStop {
+            marker_a: local(a),
+            marker_b: local(b),
+            bound: (0.5 * angle).sin(),
+            upper,
         };
         Some(drive)
     }
@@ -335,13 +390,28 @@ impl Drive {
     /// Replace the whole state of the ChFunctionSetpoint (`Y`, `Y_dx`, the time of the function, `last_x` and the value
     /// of the last Update), as a restart from a recorded state needs: the angle of [Self::angular_steering] (radians)
     /// or the position of [Self::linear_position] with a [MotorFunction::Setpoint] (metres). The input of an angular
-    /// steering drive becomes the angle over the travel. Returns false, with the drive unchanged, for another drive, a
-    /// state that is not [SetpointState::valid] or an angle that exceeds the travel in size.
+    /// steering drive becomes the angle over the travel. The rack of [Self::steering] has a ChFunctionConst: it takes the
+    /// value alone (the displacement in metres, travel times input) as its input and as that of its last step. Returns
+    /// false, with the drive unchanged, for another drive, a state that is not [SetpointState::valid] or an angle or a
+    /// displacement that exceeds the travel in size.
     pub fn set_setpoint(&mut self, state: SetpointState) -> bool {
         if !state.valid() {
             return false;
         }
+        let stale = self.stale;
         match &mut self.kind {
+            Kind::Steering {
+                travel,
+                input,
+                updated,
+                ..
+            } => {
+                let command = state.value / *travel;
+                if !(-1.0..=1.).contains(&command) {
+                    return false;
+                }
+                (*input, *updated) = (command, stale.then_some(command));
+            }
             Kind::AngularSteering {
                 setpoint: Some(setpoint),
                 travel,
@@ -859,6 +929,26 @@ impl Drive {
     ) -> Result<(), ()> {
         let (first, second) = frames(self.a, self.b, previous).ok_or(())?;
         let (a, b) = (6 * self.a, 6 * self.b);
+        if let Kind::AngularStop {
+            marker_a,
+            marker_b,
+            bound,
+            upper,
+        } = self.kind
+        {
+            let q = (second.rotation * marker_b).conjugate() * (first.rotation * marker_a);
+            let side = if upper { -1. } else { 1. };
+            // The rate of the Z component of q for a relative angular velocity in the axes of marker A.
+            let gradient = Vec3::new(-q.y, q.x, q.w) * (0.5 * side);
+            let world = first.rotation.rotate(marker_a.rotate(gradient));
+            let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
+            let bias = (side * (q.z - bound) / dt).max(-limit);
+            if !bias.is_finite() || !world.is_finite() {
+                return Err(());
+            }
+            jac_stop(a, first, b, second, world, bias, constraints);
+            return Ok(());
+        }
         let n = first.rotation.rotate(self.axis_a);
         let mut jac = Vec::with_capacity(12);
         // Axis of the angular row in the axes of B.
@@ -979,7 +1069,7 @@ impl Drive {
                 let world = second.rotation.rotate(twist);
                 (-first.rotation.conjugate().rotate(world), twist)
             }
-            Kind::Rotation | Kind::Brake { .. } => (-self.axis_a, twist),
+            Kind::Rotation | Kind::Brake { .. } | Kind::AngularStop { .. } => (-self.axis_a, twist),
             Kind::Linear { .. }
             | Kind::TrackedLinear { .. }
             | Kind::PositionLinear { .. }
@@ -1062,6 +1152,32 @@ pub use work::MotorWork;
 mod tests {
     use super::*;
     use crate::{joints::Joint, math::Quat, physics::System};
+
+    #[test]
+    fn a_rack_restarts_from_a_displacement_within_its_travel() {
+        let system = setup();
+        let mut rack = Drive::steering(0, 1, Vec3::Y, 0.08, system.bodies()).unwrap();
+        let state = |value| SetpointState {
+            value,
+            rate: 0.,
+            clock: 0.,
+            last_x: 0.,
+            updated: None,
+        };
+        let command = |d: &Drive| match d.kind {
+            Kind::Steering { input, updated, .. } => (input, updated),
+            _ => panic!("no rack"),
+        };
+        assert!(rack.set_setpoint(state(0.02)));
+        assert_eq!(command(&rack), (0.25, None));
+        // With the lagged residual the value is also that of the last step.
+        assert!(rack.set_stale_residual(true) && rack.set_setpoint(state(-0.04)));
+        assert_eq!(command(&rack), (-0.5, Some(-0.5)));
+        for bad in [0.081, -0.081, f64::NAN, f64::INFINITY] {
+            assert!(!rack.set_setpoint(state(bad)));
+            assert_eq!(command(&rack), (-0.5, Some(-0.5)));
+        }
+    }
 
     fn setup() -> System {
         let mut system = System::new(Vec3::ZERO);

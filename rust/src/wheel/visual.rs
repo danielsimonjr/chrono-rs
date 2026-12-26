@@ -82,6 +82,12 @@ pub struct WheelVisual {
     pub width: f64,
     /// `ChWheel::GetMeshFilename`: the "Mesh Filename" entry, if any.
     pub mesh: Option<String>,
+    /// The name that a model class gives the mesh shape (`ARTcar_Wheel::GetMeshName`): the port
+    /// entry "Mesh Name" of [crate::vehicle_models], if any.
+    pub mesh_name: Option<String>,
+    /// The mesh lies in the spindle axes, without the wheel offset and the half turn of a right
+    /// wheel (`ARTcar_Wheel::AddVisualizationAssets`): the port entry "Mesh In Spindle Axes", 0 or 1.
+    pub mesh_in_spindle_axes: bool,
 }
 
 impl WheelVisual {
@@ -90,21 +96,30 @@ impl WheelVisual {
     pub fn from_json(text: &str) -> Option<Self> {
         let spec = WheelSpec::from_json(text)?;
         let part = Object::parse_tabulated(text)?;
-        let mesh = match part.contains("Visualization") {
-            true => {
-                let vis = part.object("Visualization")?;
-                match vis.contains("Mesh Filename") {
-                    true => Some(mesh_name(vis, "Mesh Filename")?),
-                    false => None,
-                }
-            }
-            false => None,
-        };
-        Some(Self {
+        let mut visual = Self {
             radius: spec.radius,
             width: spec.width,
-            mesh,
-        })
+            mesh: None,
+            mesh_name: None,
+            mesh_in_spindle_axes: false,
+        };
+        if part.contains("Visualization") {
+            let vis = part.object("Visualization")?;
+            if vis.contains("Mesh Filename") {
+                visual.mesh = Some(mesh_name(vis, "Mesh Filename")?);
+            }
+            if vis.contains("Mesh Name") {
+                visual.mesh_name = Some(mesh_name(vis, "Mesh Name")?);
+            }
+            if vis.contains("Mesh In Spindle Axes") {
+                visual.mesh_in_spindle_axes = match vis.number("Mesh In Spindle Axes")? {
+                    0. => false,
+                    1. => true,
+                    _ => return None,
+                };
+            }
+        }
+        Some(visual)
     }
 }
 
@@ -290,7 +305,11 @@ impl SpindleVisual {
         let shape = match (vis, &wheel.mesh) {
             (VisualizationType::None, _) => return Some(()),
             (VisualizationType::Mesh, Some(file)) => SpindleShape::Mesh {
-                frame: mesh_frame(self.side, self.offset)?,
+                frame: if wheel.mesh_in_spindle_axes {
+                    Frame::IDENTITY
+                } else {
+                    mesh_frame(self.side, self.offset)?
+                },
                 file: file.clone(),
             },
             _ if wheel.radius == 0. || wheel.width == 0. => return Some(()),

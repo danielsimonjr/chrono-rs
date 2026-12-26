@@ -1,0 +1,96 @@
+hmmwv	HMMWV_TMeasyTire	Visualization|Mesh Filename Left	s	hmmwv/hmmwv_tire_left.obj
+hmmwv	HMMWV_TMeasyTire	Visualization|Mesh Filename Right	s	hmmwv/hmmwv_tire_right.obj
+hmmwv	HMMWV_TMeasyTire	Characteristic Plots|Title	s	37x12.5x16.5
+hmmwv	HMMWV_TMeasyTire	Characteristic Plots|File Name	s	/37x12.5x16.5_
+hmmwv	HMMWV_TMsimpleTire	Visualization|Mesh Filename Left	s	hmmwv/hmmwv_tire_left.obj
+hmmwv	HMMWV_TMsimpleTire	Visualization|Mesh Filename Right	s	hmmwv/hmmwv_tire_right.obj
+hmmwv	HMMWV_TMsimpleTire	Characteristic Plots|Title	s	37x12.5x16.5
+hmmwv	HMMWV_TMsimpleTire	Characteristic Plots|File Name	s	/37x12.5x16.5_
+hmmwv	HMMWV_TMsimpleTire	Characteristic Plots|File Name	S	37x12.5x16.5_
+hmmwv	HMMWV_FialaTire	Visualization|Mesh Filename Left	s	hmmwv/hmmwv_tire_left.obj
+hmmwv	HMMWV_FialaTire	Visualization|Mesh Filename Right	s	hmmwv/hmmwv_tire_right.obj
+hmmwv	HMMWV_FialaTire	Visualization|Width	n	0.25
+hmmwv	HMMWV_Pac89Tire	Visualization|Mesh Filename Left	s	hmmwv/hmmwv_tire_left.obj
+hmmwv	HMMWV_Pac89Tire	Visualization|Mesh Filename Right	s	hmmwv/hmmwv_tire_right.obj
+hmmwv	HMMWV_Pac02Tire	Visualization|Mesh Filename Left	s	hmmwv/hmmwv_tire_left.obj
+hmmwv	HMMWV_Pac02Tire	Visualization|Mesh Filename Right	s	hmmwv/hmmwv_tire_right.obj
+sedan	Sedan_TMeasyTire	Visualization|Mesh Filename Left	s	sedan/sedan_tire.obj
+sedan	Sedan_TMeasyTire	Visualization|Mesh Filename Right	s	sedan/sedan_tire.obj
+sedan	Sedan_TMeasyTire	Characteristic Plots|Title	s	245.40R18
+sedan	Sedan_TMeasyTire	Characteristic Plots|File Name	s	/245.40R18_
+sedan	Sedan_TMsimpleTire	Visualization|Mesh Filename Left	s	sedan/sedan_tire.obj
+sedan	Sedan_TMsimpleTire	Visualization|Mesh Filename Right	s	sedan/sedan_tire.obj
+sedan	Sedan_TMsimpleTire	Characteristic Plots|Title	s	245.40R18
+sedan	Sedan_TMsimpleTire	Characteristic Plots|File Name	s	/245.40R18_
+sedan	Sedan_Pac02Tire	Visualization|Mesh Filename Left	s	sedan/sedan_tire.obj
+sedan	Sedan_Pac02Tire	Visualization|Mesh Filename Right	s	sedan/sedan_tire.obj
+bmw	BMW_E90_TMeasyTireFront	Visualization|Mesh Filename Left	s	bmw/tire/bmw_e90_front_Tire.obj
+bmw	BMW_E90_TMeasyTireFront	Visualization|Mesh Filename Right	s	bmw/tire/bmw_e90_front_Tire.obj
+bmw	BMW_E90_TMeasyTireFront	Characteristic Plots|Title	s	37x12.5x16.5
+bmw	BMW_E90_TMeasyTireFront	Characteristic Plots|File Name	s	/37x12.5x16.5_
+bmw	BMW_E90_TMeasyTireRear	Visualization|Mesh Filename Left	s	bmw/tire/bmw_e90_rear_Tire.obj
+bmw	BMW_E90_TMeasyTireRear	Visualization|Mesh Filename Right	s	bmw/tire/bmw_e90_rear_Tire.obj
+bmw	BMW_E90_TMeasyTireRear	Characteristic Plots|Title	s	37x12.5x16.5
+bmw	BMW_E90_TMeasyTireRear	Characteristic Plots|File Name	s	/37x12.5x16.5_
+bmw	BMW_E90_TMsimpleTireFront	Visualization|Mesh Filename Left	s	bmw/tire/bmw_e90_front_Tire.obj
+bmw	BMW_E90_TMsimpleTireFront	Visualization|Mesh Filename Right	s	bmw/tire/bmw_e90_front_Tire.obj
+bmw	BMW_E90_TMsimpleTireFront	Characteristic Plots|Title	s	365_65_R20_60psi
+bmw	BMW_E90_TMsimpleTireFront	Characteristic Plots|File Name	s	/365_65_R20_60psi
+bmw	BMW_E90_TMsimpleTireFront	Characteristic Plots|File Name	S	365_65_R20_60psi
+bmw	BMW_E90_TMsimpleTireRear	Visualization|Mesh Filename Left	s	bmw/tire/bmw_e90_rear_Tire.obj
+bmw	BMW_E90_TMsimpleTireRear	Visualization|Mesh Filename Right	s	bmw/tire/bmw_e90_rear_Tire.obj
+bmw	BMW_E90_TMsimpleTireRear	Characteristic Plots|Title	s	365_65_R20_60psi
+bmw	BMW_E90_TMsimpleTireRear	Characteristic Plots|File Name	s	/365_65_R20_60psi
+bmw	BMW_E90_TMsimpleTireRear	Characteristic Plots|File Name	S	365_65_R20_60psi
+artcar	ARTcar_TMeasyTire	Visualization|Mesh Filename Left	s	artcar/tire_left.obj
+artcar	ARTcar_TMeasyTire	Visualization|Mesh Filename Right	s	artcar/tire_right.obj
+artcar	ARTcar_TMeasyTire	Characteristic Plots|Title	s	tire
+artcar	ARTcar_TMeasyTire	Characteristic Plots|File Name	s	/tire_
+artcar	ARTcar_RigidTire	Visualization|Mesh Filename Left	s	artcar/tire_left.obj
+artcar	ARTcar_RigidTire	Visualization|Mesh Filename Right	s	artcar/tire_right.obj
+gclass	G500_TMeasyTireFront	Visualization|Mesh Filename Left	s	gclass/gd250_tire.obj
+gclass	G500_TMeasyTireFront	Visualization|Mesh Filename Right	s	gclass/gd250_tire.obj
+gclass	G500_TMeasyTireFront	Characteristic Plots|Title	s	225/75R20
+gclass	G500_TMeasyTireFront	Characteristic Plots|File Name	s	/225_75R16_
+gclass	G500_TMeasyTireRear	Visualization|Mesh Filename Left	s	gclass/gd250_tire.obj
+gclass	G500_TMeasyTireRear	Visualization|Mesh Filename Right	s	gclass/gd250_tire.obj
+gclass	G500_TMeasyTireRear	Characteristic Plots|Title	s	225/75R20
+gclass	G500_TMeasyTireRear	Characteristic Plots|File Name	s	/225_75R16_
+gator	Gator_TMeasyTire_Front	Visualization|Mesh Filename Left	s	gator/gator_wheel_FL.obj
+gator	Gator_TMeasyTire_Front	Visualization|Mesh Filename Right	s	gator/gator_wheel_FR.obj
+gator	Gator_TMeasyTire_Front	Characteristic Plots|Title	s	22.5x10x8
+gator	Gator_TMeasyTire_Front	Characteristic Plots|File Name	s	/22.5x10x8
+gator	Gator_TMeasyTire_Rear	Visualization|Mesh Filename Left	s	gator/gator_wheel_RL.obj
+gator	Gator_TMeasyTire_Rear	Visualization|Mesh Filename Right	s	gator/gator_wheel_RR.obj
+gator	Gator_TMeasyTire_Rear	Characteristic Plots|Title	s	25x12x9
+gator	Gator_TMeasyTire_Rear	Characteristic Plots|File Name	s	/25x12x9
+jeep	Cherokee_TMeasyTire	Visualization|Mesh Filename Left	s	jeep/Cherokee_Tire.obj
+jeep	Cherokee_TMeasyTire	Visualization|Mesh Filename Right	s	jeep/Cherokee_Tire.obj
+jeep	Cherokee_TMeasyTire	Characteristic Plots|Title	s	275/80 R20 128K
+jeep	Cherokee_TMeasyTire	Characteristic Plots|File Name	s	/275_80_R20
+citybus	CityBus_TMeasyTire	Visualization|Mesh Filename Left	s	citybus/CityBusTire.obj
+citybus	CityBus_TMeasyTire	Visualization|Mesh Filename Right	s	citybus/CityBusTire.obj
+citybus	CityBus_TMeasyTire	Characteristic Plots|Title	s	37x12.5x16.5
+citybus	CityBus_TMeasyTire	Characteristic Plots|File Name	s	/37x12.5x16.5_
+citybus	CityBus_Pac02Tire	Visualization|Mesh Filename Left	s	citybus/CityBusTire.obj
+citybus	CityBus_Pac02Tire	Visualization|Mesh Filename Right	s	citybus/CityBusTire.obj
+artcar	ARTcar_WheelLeft	Name	s	ARTcar_WheelLeft
+artcar	ARTcar_WheelLeft	Type	s	Wheel
+artcar	ARTcar_WheelLeft	Template	s	Wheel
+artcar	ARTcar_WheelLeft	Mass	n	0.070000000000000007
+artcar	ARTcar_WheelLeft	Inertia	v	6.9999999999999994e-05,0.000136,6.9999999999999994e-05
+artcar	ARTcar_WheelLeft	Visualization|Radius	n	0.051499999999999997
+artcar	ARTcar_WheelLeft	Visualization|Width	n	0.085500000000000007
+artcar	ARTcar_WheelLeft	Visualization|Mesh Filename	s	artcar/wheel_L.obj
+artcar	ARTcar_WheelLeft	Visualization|Mesh Name	s	wheel_L_POV_geom
+artcar	ARTcar_WheelLeft	Visualization|Mesh In Spindle Axes	n	1
+artcar	ARTcar_WheelRight	Name	s	ARTcar_WheelRight
+artcar	ARTcar_WheelRight	Type	s	Wheel
+artcar	ARTcar_WheelRight	Template	s	Wheel
+artcar	ARTcar_WheelRight	Mass	n	0.070000000000000007
+artcar	ARTcar_WheelRight	Inertia	v	6.9999999999999994e-05,0.000136,6.9999999999999994e-05
+artcar	ARTcar_WheelRight	Visualization|Radius	n	0.051499999999999997
+artcar	ARTcar_WheelRight	Visualization|Width	n	0.085500000000000007
+artcar	ARTcar_WheelRight	Visualization|Mesh Filename	s	artcar/wheel_R.obj
+artcar	ARTcar_WheelRight	Visualization|Mesh Name	s	wheel_R_POV_geom
+artcar	ARTcar_WheelRight	Visualization|Mesh In Spindle Axes	n	1

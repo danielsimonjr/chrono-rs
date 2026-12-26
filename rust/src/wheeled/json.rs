@@ -1,8 +1,8 @@
 //! WheeledVehicle manifests with steering links or articulated chassis.
 use super::{
     AxleSpec, BalancerSpec, BrakePart, DualWheels, MultiAxleDefinition, MultiAxleSpec,
-    ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition,
-    VehicleSpec, WalkingBeamSpec, XwdVehicleSpec,
+    ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, TorsionTruckSpec,
+    VehicleDefinition, VehicleSpec, WalkingBeamSpec, XwdVehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
@@ -97,7 +97,7 @@ fn hub_brake(text: &str) -> Option<SimpleBrakeSpec> {
     (!spec.tracked).then_some(spec)
 }
 
-fn brake_part(text: &str) -> Option<BrakePart> {
+pub(super) fn brake_part(text: &str) -> Option<BrakePart> {
     if let Some(hub) = hub_brake(text) {
         return Some(BrakePart::Hub(hub));
     }
@@ -170,6 +170,8 @@ pub(super) enum Mount {
     ArticulatedFront,
     ArticulatedRear,
     WalkingRear(Option<Vec3>),
+    /// A leaf-spring axle on a rear chassis with a torsion connector.
+    TorsionRear,
 }
 
 /// Parse one axle entry. `absent` gives the brake of an axle without brake files, for a trailer without brakes.
@@ -183,7 +185,7 @@ pub(super) fn axle<B>(
     let (steering_index, chassis_index) = match mount {
         Mount::Main(link) => (link.map_or(-1., |i| i as f64), -1.),
         Mount::ArticulatedFront => (-1., -1.),
-        Mount::ArticulatedRear | Mount::WalkingRear(_) => (-1., 0.),
+        Mount::ArticulatedRear | Mount::WalkingRear(_) | Mount::TorsionRear => (-1., 0.),
     };
     let subchassis_index = if matches!(mount, Mount::WalkingRear(_)) {
         0.
@@ -704,26 +706,83 @@ impl WalkingBeamSpec {
     }
 }
 
-enum LineKind {
+impl TorsionTruckSpec {
+    /// Load the manifest of a two-axle truck whose rear axle lies on a rear
+    /// chassis with a torsion connector. `Wheelbase` defaults to the distance
+    /// of the axles.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        let (root, main) = vehicle(text, parts, false)?;
+        let [back] = root.objects("Rear Chassis")? else {
+            return None;
+        };
+        let [front, last] = root.objects("Axles")? else {
+            return None;
+        };
+        let [mount] = root.objects("Steering Subsystems")? else {
+            return None;
+        };
+        if !back.only_keys(&["Input File", "Connector Input File", "Chassis Index"])
+            || back.number("Chassis Index")? != -1.
+        {
+            return None;
+        }
+        let rear = chassis(back, parts, false)?;
+        let connector = ConnectorSpec::from_json(resolve(back, "Connector Input File", parts)?)?;
+        let drive = root.object("Driveline")?;
+        let (line, wheels) = shaft_line(resolve(drive, "Input File", parts)?)?;
+        let axles = vec![
+            axle(front, parts, Mount::Main(Some(0)), brake_part, None)?,
+            axle(last, parts, Mount::TorsionRear, brake_part, None)?,
+        ];
+        let spacing = axles[0].location.x - (main.rear.x - rear.front?.x + axles[1].location.x);
+        let (turning_radius, steering_angle) = steering_limits(&root)?;
+        let result = Self {
+            vehicle: MultiAxleSpec {
+                chassis: main,
+                steering: vec![steering(mount, parts)?],
+                steering_indices: vec![Some(0), None],
+                axles,
+                line,
+                driven: driven_axles(drive, wheels, 2)?,
+                tire: None,
+                wheelbase: root.number_or("Wheelbase", spacing)?,
+                turning_radius,
+                steering_angle,
+            },
+            rear,
+            connector,
+        };
+        result.valid_layout().then_some(result)
+    }
+}
+
+pub(super) enum LineKind<B> {
     Shaft,
     Simple,
+    /// Any driveline and the brake of an axle without brake files, see [super::ModelVehicleSpec].
+    Model(fn() -> B),
 }
 
 impl<D, B> VehicleDefinition<D, B> {
-    fn manifest(
+    pub(super) fn manifest(
         text: &str,
         parts: &BTreeMap<&str, &str>,
         omit_contact: bool,
         brake: fn(&str) -> Option<B>,
         driveline: fn(&str) -> Option<(D, usize)>,
-        kind: LineKind,
+        kind: LineKind<B>,
     ) -> Option<Self> {
         let (root, chassis) = vehicle(text, parts, omit_contact)?;
         let drive = root.object("Driveline")?;
         let articulated = root.contains("Rear Chassis");
-        let simple = matches!(kind, LineKind::Simple);
+        let (simple, absent) = match kind {
+            LineKind::Shaft => (false, None),
+            LineKind::Simple => (true, None),
+            LineKind::Model(none) => (false, Some(none)),
+        };
+        let model = absent.is_some();
         let (steering, mount) = if articulated {
-            if simple {
+            if simple || model {
                 return None;
             }
             (articulation(&root, parts, omit_contact)?, Frame::IDENTITY)
@@ -742,8 +801,8 @@ impl<D, B> VehicleDefinition<D, B> {
             (Mount::Main(Some(0)), Mount::Main(None))
         };
         let axles = [
-            axle(front, parts, front_mount, brake, None)?,
-            axle(rear, parts, rear_mount, brake, None)?,
+            axle(front, parts, front_mount, brake, absent)?,
+            axle(rear, parts, rear_mount, brake, absent)?,
         ];
         // Compare suspension mounts in the main chassis frame at zero yaw.
         let rear_origin = match &steering {
@@ -751,7 +810,10 @@ impl<D, B> VehicleDefinition<D, B> {
             _ => 0.,
         };
         let spacing = axles[0].location.x - (rear_origin + axles[1].location.x);
-        if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !simple) {
+        // The suspension points of a model class can hold the distance between its axles
+        // (artcar::ARTcar_Vehicle): its suspensions share one location and it declares the wheelbase.
+        let together = simple || (model && root.contains("Wheelbase"));
+        if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !together) {
             return None;
         }
         // Chrono's fallback compares local suspension coordinates even when
@@ -771,7 +833,9 @@ impl<D, B> VehicleDefinition<D, B> {
             local
         };
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
-        let driven = driven_axles(drive, Some(wheels), axles.len())?;
+        // A driveline that takes any number of axles gives 0 wheels.
+        let wheels = (wheels > 0).then_some(wheels);
+        let driven = driven_axles(drive, wheels, axles.len())?;
         let (turning_radius, steering_angle) = steering_limits(&root)?;
         Some(Self {
             chassis,

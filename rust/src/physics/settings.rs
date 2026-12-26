@@ -39,11 +39,12 @@ impl System {
     }
 
     /// `ChSystem::SetChTime`, in s: sets the clock without moving any body; the next step starts from it. A
-    /// non-finite time is rejected and the clock kept.
+    /// non-finite time is rejected and the clock kept. A speed motor goes on from its position.
     pub fn set_time(&mut self, time: f64) -> bool {
         if !time.is_finite() {
             return false;
         }
+        crate::loads::link::move_clock(&self.link_loads, &mut self.joints, [self.time, time]);
         self.time = time;
         true
     }

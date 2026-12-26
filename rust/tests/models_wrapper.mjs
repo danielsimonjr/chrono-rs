@@ -119,6 +119,19 @@ await replay("HMMWV_Reduced", 2);
     fixed.advance(1e-3);
     assert.deepEqual(fixed.state().position, [0, 0, 1]);
 }
+// tierodBodies: four tie rod bodies of 6 kg in place of four distance constraints, for HMMWV_Full alone.
+{
+    const options = { tire: "tmeasy", position: [0, 0, 0.6] };
+    const build = async extra => (await createShaftCoupledSystem(module, [0, 0, -9.81]))
+        .addVehicleModel("HMMWV_Full", { ...options, ...extra }).state();
+    const [plain, off, rods] = [await build({}), await build({ tierodBodies: false }), await build({ tierodBodies: true })];
+    assert.deepEqual(off, plain);
+    assert.ok(Math.abs(rods.mass - plain.mass - 24) < 1e-9);
+    const s = await createShaftCoupledSystem(module, [0, 0, -9.81]), before = s.checkpoint();
+    assert.throws(() => s.addVehicleModel("HMMWV_Reduced", { ...options, tierodBodies: true }), RangeError);
+    assert.throws(() => s.addVehicleModel("HMMWV_Full", { ...options, tierodBodies: 1 }));
+    assert.deepEqual(s.checkpoint(), before);
+}
 // The raw export refuses malformed option text without growing the memory.
 {
     const raw = (await WebAssembly.instantiate(module, {})).exports;

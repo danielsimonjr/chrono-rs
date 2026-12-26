@@ -5,5 +5,5 @@ GetRadius()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/mo
 GetWidth()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireInertia()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	50	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	49	rust/src/wheel/visual.rs add_tire	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — Count, kind, frame, size and mesh file of the spindle shape for two offsets, both sides and every VisualizationType (record 1).
+RemoveVisualizationAssets()	50	rust/src/wheel/visual.rs remove_tire	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The number of shapes that the class leaves on the spindle.

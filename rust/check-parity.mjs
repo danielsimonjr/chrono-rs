@@ -225,6 +225,20 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 i === label ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension log row");
             continue;
         }
+        if (/^models-truck-(hardpoints|placement|queries|violations)$/.test(name)) {
+            // The vehicle class, then the point name (column 3) or joint label (column 4) among numbers.
+            const label = { "models-truck-hardpoints": 2, "models-truck-violations": 3 }[name] ?? 0;
+            assert.ok(/^[A-Za-z0-9_]+$/.test(fields[0]) && fields.every((x, i) => i === 0 ||
+                (i === label ? /^[A-Za-z_ ]+$/.test(x) : x.trim() && Number.isFinite(Number(x)))), "Invalid truck log row");
+            continue;
+        }
+        if (/^models-truck-wrappers-(choices|defaults)$/.test(name)) {
+            // Wrapper, option and class names, "-" for a member that the wrapper lacks, then numbers.
+            const words = name.endsWith("choices") ? 13 : 10;
+            assert.ok(fields.every((x, i) => i < words ? /^[A-Za-z0-9_|-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
+                "Invalid truck wrapper row");
+            continue;
+        }
         if (name === "suspension-getters") {
             // Case, C++ getter name, then numbers or "none" for an empty functor or bushing pointer.
             const [index, getter, ...values] = fields;
@@ -389,6 +403,28 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid OpenSim shape row");
             continue;
         }
+        if (name === "parser-urdf-step") {
+            // Row kind, case, then numbers with the names of a body, a link or its two ends.
+            const names = { case: [], body: [2], link: [2, 4, 5], step: [3], motor: [] }[fields[0]];
+            assert.ok(names?.every(i => /^[a-z]+$/.test(fields[i])) && fields.slice(1).every((x, i) => names.includes(i + 1) ||
+                (x.trim() && Number.isFinite(Number(x)))), "Invalid URDF step row");
+            continue;
+        }
+        if (name === "parser-urdf-shapes") {
+            // Row kind, case, then printed text, or the name of a link or joint and numbers; a visual ends in file names.
+            assert.ok(/^\d$/.test(fields[1]) && ((fields[0] === "text" && /^\d$/.test(fields[2]) && fields.length > 3) || /^(case|aabb)$/.test(fields[0]) ||
+                (/^(visual|collision|point|bounds|geometry|gbox|gpoint|query|ends)$/.test(fields[0]) && /^\w+$/.test(fields[2]))) &&
+                (/^(text|visual)$/.test(fields[0]) || fields.slice(1).every((x, i) => (i === 1 && !/^(case|aabb)$/.test(fields[0])) ||
+                    (x.trim() && Number.isFinite(Number(x))))), "Invalid URDF shape row");
+            continue;
+        }
+        if (name === "parser-urdf") {
+            // Case, row kind, then printed text or the names and numbers of a record; a missing name is a dash.
+            assert.ok(/^\d$/.test(fields[0]) && (/^(xml|names|tree|bodies|joints|joints1)$/.test(fields[1]) ||
+                (/^(material|link|visual|collision|joint)$/.test(fields[1]) && fields.slice(2).every(x => x.trim()) &&
+                    fields.slice(-3).some(x => Number.isFinite(Number(x))))), "Invalid URDF model row");
+            continue;
+        }
         if (name === "gnuplot-run") {
             // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
             assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),
@@ -503,6 +539,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const [kind, ...values] = fields;
             assert.ok(["file", "path", "norm", "header"].includes(kind) || (["empty", "size", "data"].includes(kind) &&
                 values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid validation state row");
+            continue;
+        }
+        if (name === "models-cars3-vehicles") {
+            // Rows of kind 3 and 4 name a hardpoint and a joint in their fourth field.
+            const text = ["3", "4"].includes(fields[1]) ? 3 : -1;
+            assert.ok(fields.every((x, i) => i === text ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
+                "Invalid vehicle row");
             continue;
         }
         if (name === "sensor-graph") {

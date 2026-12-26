@@ -2089,7 +2089,8 @@ function loadParams(kind, p) {
 const removedBodies = (wasm, count) => new Set(
     Array.from({ length: wasm.body_present ? count : 0 }, (_, i) => i).filter(i => !wasm.body_present(i)));
 function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies } = {}) {
-    const counts = coupled ?? { bodies: 0 };
+    // An importer that adds bodies later passes the counts that it keeps.
+    const counts = coupled ?? (typeof importedBodies === "object" ? importedBodies : { bodies: 0 });
     counts.removed ??= new Set();
     const id = (i) => {
         check(Number.isInteger(i) && i >= 0 && i < counts.bodies && !counts.removed.has(i));
@@ -2703,7 +2704,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         counts.scanGeneration = {};
     };
     if (importedBodies === undefined) reset(gravity);
-    else counts.bodies = importedBodies;
+    else if (typeof importedBodies === "number") counts.bodies = importedBodies;
     return {
         ...(coupled ? {} : {
             reset,
@@ -14424,11 +14425,51 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return {
             chassis: data[1],
             wheels: data.slice(2, 6),
-            brakes: data.slice(6, 10),
+            // Hub brakes; null for a shaft brake and for a wheel without a brake.
+            brakes: data.slice(6, 10).map(id => id < 0 ? null : id),
             actuator: data[10],
             powertrain: data[11] === 1,
-            // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train.
-            driveshaft: data[12],
+            // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train; null for a driveline without
+            // shafts (ChSimpleDriveline and its kin).
+            driveshaft: data[12] < 0 ? null : data[12],
+            // GetSpringLength, GetSpringDeformation, GetSpringForce, GetShockLength, GetShockVelocity and GetShockForce
+            // of the model vehicle classes, axle 0 or 1, side 0 (left) or 1 (right): { spring, shock }, each { length
+            // (m), deformation (m), velocity (m/s), force (N, positive in compression) } or null for a suspension
+            // without one.
+            suspension(axle, side) {
+                check([axle, side].every(v => v === 0 || v === 1) && wasm.wheeled_sync_suspension(axle, side) === 8);
+                const d = geometryResult(wasm, 8);
+                const part = k => Number.isNaN(d[k]) ? null :
+                    { length: d[k], deformation: d[k + 1], velocity: d[k + 2], force: d[k + 3] };
+                return { spring: part(0), shock: part(4) };
+            },
+            // GetBrakeTorque of the four brakes (N m), front left to rear right: the largest torque at the braking input of
+            // the last synchronize; null for a wheel without a brake.
+            brakeTorques() {
+                check(wasm.wheeled_sync_brake_torques() === 4);
+                return Array.from(geometryResult(wasm, 4), t => Number.isNaN(t) ? null : t);
+            },
+            // DebugLog of the model vehicle classes as data: springs and shocks ([front, rear][left, right], as
+            // suspension()) and constraints, the blocks of LogConstraintViolations [{ axle, side, joints }, ...,
+            // { steering, joints }] with joints [{ name, joint, position, rotation }] as suspensionViolations.
+            debugLog({ springs = true, shocks = true, constraints = true } = {}) {
+                check([springs, shocks, constraints].every(v => typeof v === "boolean"));
+                const read = key => [0, 1].map(axle => [0, 1].map(side => this.suspension(axle, side)[key]));
+                const log = { ...(springs ? { springs: read("spring") } : {}), ...(shocks ? { shocks: read("shock") } : {}) };
+                if (!constraints) return log;
+                const size = wasm.wheeled_sync_violations();
+                check(size > 0);
+                const names = new TextDecoder().decode(readBytes(wasm, size)).split("\n");
+                const d = geometryResult(wasm, 5 * names.length), blocks = [];
+                names.forEach((name, i) => {
+                    const [part, side, joint, position, rotation] = d.subarray(5 * i, 5 * i + 5);
+                    const last = blocks.at(-1);
+                    const same = last && (side < 0 ? last.steering === part : last.axle === part && last.side === side);
+                    if (!same) blocks.push(side < 0 ? { steering: part, joints: [] } : { axle: part, side, joints: [] });
+                    blocks.at(-1).joints.push({ name, joint, position, rotation });
+                });
+                return { ...log, constraints: blocks };
+            },
             // Driver inputs as ChDriver clamps them; NaN is rejected.
             synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
                 check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
@@ -14597,6 +14638,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check(Number.isInteger(gear));
                 check(wasm.wheeled_sync_simple_powertrain_state(gear, motorSpeed, motorTorque, motorshaftSpeed,
                     driveshaftTorque, gearRatio));
+            },
+            // Set the driveshaft speed (rad/s) that an analytical driveline (ChSimpleDriveline and its kin) holds between
+            // two synchronize calls, for a restart from a recorded state; throws for a shaft driveline, whose state
+            // restartFrom takes.
+            setDriveshaftSpeed(speed) {
+                check(Number.isFinite(speed) && wasm.wheeled_sync_driveshaft_speed(speed));
             },
         };
     }
@@ -15218,28 +15265,61 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
-        // The truck vehicle classes of vehicle_models::trucks from their descriptions: model "Duro_Vehicle" (with
-        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer)
-        // or "MTV_Vehicle", options position, rotation, speed (m/s) and spin (front left, front right, then the
-        // speed of every rear left and rear right wheel, rad/s). Returns the chassis body, the stabilizer bodies
-        // (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer chassis of Kraz,
-        // the rear chassis of MTV, and suspension(axle, side), the spring and shock getters of the vehicle classes
-        // (m, m/s, N) of this vehicle; the axles of Kraz are the three of the tractor then the three of the trailer.
+        // The truck vehicle classes of vehicle_models::truck_vehicle from their descriptions: model "Duro_Vehicle" (with
+        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer),
+        // "Kraz_tractor", "MTV_Vehicle", "LMTV_Vehicle", "UAZBUS_Vehicle", "UAZBUS_SAEVehicle" or "mrole_VehicleFull"
+        // (AWD), the four last but "UAZBUS_SAEVehicle", and "MTV_Vehicle", also with "_Shafts" for shaft brakes; options
+        // position, rotation, speed (m/s) and spin (front left, front right, then the speed of every rear left and rear
+        // right wheel, rad/s; both steered axles of the mrole take the front speeds). Returns the chassis body, the
+        // stabilizer bodies (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer
+        // chassis of Kraz, the rear chassis of MTV and LMTV, and of this vehicle: axle(axle), its { spindles, shafts }
+        // IDs left then right; suspension(axle, side), the spring and shock getters of the vehicle classes (m, m/s, N);
+        // debugLog({ springs, shocks, constraints }), DebugLog as data: the springs and shocks per axle as [left, right]
+        // and per axle and side, then per steering (side null), the joints [{ name, joint, position, rotation }] of
+        // suspensionViolations. The axles of Kraz are the three of the tractor then the three of the trailer.
         addTruckVehicle(model, options = {}) {
             check(typeof wasm.truck_vehicle_add === "function");
-            const code = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle"].indexOf(model);
+            const names = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle", "Kraz_tractor", "MTV_Vehicle_Shafts",
+                "LMTV_Vehicle", "LMTV_Vehicle_Shafts", "UAZBUS_Vehicle", "UAZBUS_Vehicle_Shafts", "UAZBUS_SAEVehicle",
+                "mrole_VehicleFull", "mrole_VehicleFull_Shafts"];
+            const code = names.indexOf(model);
             check(code >= 0);
             const size = wasm.truck_vehicle_add(code, ...vehicleMotion(options));
-            check(size === [19, 3, 4, 4][code]);
+            const duro = code === 0, kraz = code === 2, rear = /^L?MTV/.test(model);
+            check(size === (duro ? 19 : kraz || rear ? 4 : 3));
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies = data[0];
             refreshTrain();
-            const truck = data[size - 1], axles = [2, 2, 6, 3][code];
+            const truck = data[size - 1];
+            const axles = kraz ? 6 : model.startsWith("mrole") ? 4 : /^(MTV|Kraz)/.test(model) ? 3 : 2;
+            const spring = d => ({ length: d[0], deformation: d[1], force: d[2] });
+            const shock = d => ({ length: d[0], velocity: d[1], force: d[2] });
             return {
                 chassis: data[1],
-                stabilizer: code === 0 ? { bodies: data.slice(2, 8), joints: data.slice(8, 18) } : null,
-                trailerChassis: code === 2 ? data[2] : null,
-                rearChassis: code === 3 ? data[2] : null,
+                stabilizer: duro ? {
+                    bodies: data.slice(2, 8),
+                    joints: data.slice(8, 18),
+                    // The cylinders of Duro_Vehicle::AddVisualizationLink: { body, ends: [p, q], radius, color } in body
+                    // axes (m), arm and pin of the left and right rocker, then the front and rear rods.
+                    links() {
+                        const n = wasm.truck_stabilizer_links(truck);
+                        check(n === 88);
+                        const d = Array.from(geometryResult(wasm, n));
+                        return Array.from({ length: 8 }, (_, i) => {
+                            const [body, ...v] = d.slice(11 * i, 11 * i + 11);
+                            return { body, ends: [v.slice(0, 3), v.slice(3, 6)], radius: v[6], color: v.slice(7) };
+                        });
+                    },
+                } : null,
+                trailerChassis: kraz ? data[2] : null,
+                rearChassis: rear ? data[2] : null,
+                axle(axle) {
+                    check(Number.isInteger(axle) && axle >= 0 && axle < axles);
+                    const n = wasm.truck_axle(truck, axle);
+                    check(n === 4);
+                    const d = Array.from(geometryResult(wasm, n));
+                    return { spindles: d.slice(0, 2), shafts: d.slice(2) };
+                },
                 suspension(axle, side) {
                     check(Number.isInteger(axle) && axle >= 0 && axle < axles && (side === 0 || side === 1));
                     const n = wasm.truck_suspension_query(truck, axle, side);
@@ -15248,6 +15328,27 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     return {
                         springLength: d[0], springDeformation: d[1], springForce: d[2],
                         shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
+                    };
+                },
+                debugLog({ springs = true, shocks = true, constraints = true } = {}) {
+                    check([springs, shocks, constraints].every(b => typeof b === "boolean"));
+                    const n = wasm.truck_debug_log(truck, (springs ? 1 : 0) + (shocks ? 2 : 0) + (constraints ? 4 : 0));
+                    check(n >= 0);
+                    const labels = n > 0 ? pathString(wasm, n).split("\n") : [];
+                    const d = Array.from(geometryResult(wasm, geometryResult(wasm, 1)[0]));
+                    let at = 4, name = 0;
+                    const take = count => d.slice(at, at += count);
+                    const pairs = (count, read) => Array.from({ length: count }, () => [read(take(3)), read(take(3))]);
+                    return {
+                        springs: pairs(d[1], spring),
+                        shocks: pairs(d[2], shock),
+                        constraints: Array.from({ length: d[3] }, () => {
+                            const [index, side, count] = take(3);
+                            return { index, side: side === 2 ? null : side, joints: Array.from({ length: count }, () => {
+                                const [joint, position, rotation] = take(3);
+                                return { name: labels[name++], joint, position, rotation };
+                            }) };
+                        }),
                     };
                 },
             };
@@ -15300,10 +15401,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 },
             };
         },
-        // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
-        // driveline and hub brakes, and optionally the texts of an engine and a transmission file for a
-        // ChPowertrainAssembly: EngineShafts with a shafts transmission, or EngineSimple or EngineSimpleMap with
-        // AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
+        // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with a 2WD or 4WD shaft
+        // driveline or an analytical one, and hub brakes, shaft brakes or axles without brakes, and optionally the texts of
+        // an engine and a transmission file for a ChPowertrainAssembly: EngineShafts with a shafts transmission, or
+        // EngineSimple or EngineSimpleMap with AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT
+        // (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
         // restore of a checkpoint without the vehicle removes the first. Options spin (wheel angular velocities in rad/s,
         // front left to rear right; SetInitWheelAngVel) and compiledQuirks (start in the state of the C++ Initialize: only the
         // chassis moves and the driveline shafts start at rest) set the start. Options createPowertrain and
@@ -15335,8 +15437,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return syncedVehicle(wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0,
                 (createPowertrain ? 1 : 0) + (createTires ? 2 : 0)));
         },
-        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
-        // refused until the wheeled vehicle builds shaft brakes) with the options of its
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "mrole_Reduced"; "Duro",
+        // "U401", "UAZBUS", "UAZBUS_SAE", "LMTV" and "mrole_Full" are refused until the wheeled vehicle builds their
+        // brakes, chassis and axles, and vehicleModelParts gives their classes) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -15344,41 +15447,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
         // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
         // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, FL FR RL RR), aerodynamicDrag [cd, area m^2, air
-        // density kg/m^3] and brakeLocking. The tires are fitted; options that the port does not build yet throw.
+        // density kg/m^3], brakeLocking, tierodBodies (HMMWV_Full alone, UseTierodBodies: tie rods as bodies with joints
+        // in place of distance constraints) and operation ("road", "soil", "sand": the tire inflation of mrole). The tires
+        // are fitted; options that the port does not build yet throw.
         addVehicleModel(name, options = {}) {
-            check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);
-            check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
-            const choices = {
-                contactMethod: ["contact", ["nsc", "smc"]],
-                chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
-                brake: ["brake", ["simple", "shafts"]],
-                drive: ["drive", ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]],
-                steering: ["steering", ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]],
-                engine: ["engine", ["shafts", "simpleMap", "simple"]],
-                transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
-                    "manualShafts"]],
-                tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf",
-                    "ancfLumped", "reissner"]],
-            };
-            const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
-                rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
-                aerodynamicDrag: ["drag", 3] };
-            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
-            const fields = [name];
-            for (const [key, value] of Object.entries(options)) {
-                if (Object.hasOwn(choices, key)) {
-                    const code = choices[key][1].indexOf(value);
-                    check(code >= 0);
-                    fields.push(`${choices[key][0]}=${code}`);
-                } else if (Object.hasOwn(numbers, key)) {
-                    const list = numbers[key][1] === 1 ? [value] : value;
-                    check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
-                    fields.push(`${numbers[key][0]}=${list.join(",")}`);
-                } else {
-                    check(Object.hasOwn(flags, key) && typeof value === "boolean");
-                    fields.push(`${flags[key]}=${value ? 1 : 0}`);
-                }
-            }
+            check(typeof wasm.vehicle_model_add === "function");
+            const fields = wrapperFields(name, options);
             writeText(wasm, fields.join("\0"));
             return syncedVehicle(wasm.vehicle_model_add());
         },
@@ -19922,6 +19996,310 @@ export async function parseMesh(source, format, text, elements) {
             return message(size);
         },
     };
+}
+
+// ActuationType of ChParserURDF.
+export const URDF_ACTUATION_TYPES = Object.freeze(["position", "speed", "force"]);
+// MeshCollisionType of ChParserURDF: the triangles, the convex hull or a sphere of radius 2 mm at every vertex.
+export const URDF_MESH_COLLISION_TYPES = Object.freeze(["triangleMesh", "convexHull", "nodeCloud"]);
+
+const urdfFrame = v => ({ position: Array.from(v.slice(0, 3)), rotation: Array.from(v.slice(3, 7)) });
+// [kind, pose, dimensions, file] of the JSON records. A kind that Chrono does not read has no fields.
+const urdfShape = ([kind, , d, filename]) => [
+    { kind: "sphere", radius: d[0] }, { kind: "box", size: d }, { kind: "cylinder", radius: d[0], length: d[1] },
+    { kind: "mesh", filename, scale: d }][kind];
+
+// The fields of the JSON records that urdf_parser_new writes.
+function urdfModelTree(text) {
+    const raw = JSON.parse(text);
+    const frame = urdfFrame;
+    const record = (names, values) => values && Object.fromEntries(names.map((name, i) => [name, values[i]]));
+    const shape = record => ({ origin: frame(record[1]), ...urdfShape(record) });
+    const materials = raw.materials.map(([name, color, texture]) => ({ name, color, texture }));
+    const links = raw.links.map(([name, inertial, visuals, collisions, discarded]) => ({
+        name, parent: null, children: [],
+        inertial: inertial && { mass: inertial[0], origin: frame(inertial.slice(1, 8)),
+            inertia: [inertial.slice(8, 11), inertial.slice(11, 14), inertial.slice(14, 17)] },
+        visuals: visuals.map(([v, material]) => ({ ...shape(v), material: materials[material] ?? null })),
+        collisions: collisions.map(shape), discarded: discarded === 1,
+    }));
+    const byName = new Map(links.map(link => [link.name, link]));
+    const joints = raw.joints.map(([name, type, parent, child, origin, axis, limits, safety, calibration, dynamics, mimic]) => {
+        byName.get(child).parent = parent;
+        byName.get(parent).children.push(child);
+        return { name, type, parent, child, origin: frame(origin), axis,
+            limits: record(["lower", "upper", "effort", "velocity"], limits),
+            safety: record(["softLowerLimit", "softUpperLimit", "kPosition", "kVelocity"], safety),
+            calibration: record(["rising", "falling"], calibration), dynamics: record(["damping", "friction"], dynamics),
+            mimic: record(["joint", "multiplier", "offset"], mimic) };
+    });
+    return { name: raw.name, root: raw.root, links, joints, materials };
+}
+
+// The record of an XML element, { name, attributes, content }, from the list that urdf_parser_custom_element writes, and
+// back. An item of content is a text, a comment { comment } or an element.
+function xmlElement(list) {
+    const open = [{ content: [] }];
+    for (let i = 0; i < list.length; i++) {
+        const code = list[i], top = open.at(-1);
+        if (code === "x") open.pop();
+        else if (code === "o") {
+            const element = { name: list[++i], attributes: {}, content: [] };
+            top.content.push(element);
+            open.push(element);
+        } else if (code === "a") {
+            // An own property also for the name __proto__.
+            Object.defineProperty(top.attributes, list[++i],
+                { value: list[++i], writable: true, enumerable: true, configurable: true });
+        } else top.content.push(code === "t" ? list[++i] : { comment: list[++i] });
+    }
+    return open[0].content[0];
+}
+
+function xmlElementList(element, list = [], depth = 0) {
+    check(depth < 64 && element && typeof element === "object" && typeof element.name === "string");
+    const { name, attributes = {}, content = [], ...unknown } = element;
+    check(Object.keys(unknown).length === 0 && attributes && typeof attributes === "object" && Array.isArray(content));
+    list.push("o", name);
+    for (const [key, value] of Object.entries(attributes)) {
+        check(typeof value === "string");
+        list.push("a", key, value);
+    }
+    for (const item of content) {
+        if (typeof item === "string") list.push("t", item);
+        else if (typeof item?.comment === "string") list.push("c", item.comment);
+        else xmlElementList(item, list, depth + 1);
+    }
+    list.push("x");
+    return list;
+}
+
+// The values of urdf_parser_shapes for GetCollisionGeometry.
+function urdfGeometry(d) {
+    let at = 5;
+    const take = n => Array.from(d.subarray(at, at += n));
+    const each = (n, read) => Array.from({ length: n }, read);
+    const [materials, boxes, cylinders, spheres, meshes] = d;
+    return {
+        materials: each(materials, () => contactMaterialObject(CONTACT_MATERIAL_FIELDS.data, take(8))),
+        boxes: each(boxes, () => ({ ...urdfFrame(take(7)), dimensions: take(3) })),
+        cylinders: each(cylinders, () => ({ ...urdfFrame(take(7)), radius: take(1)[0], length: take(1)[0] })),
+        spheres: each(spheres, () => ({ position: take(3), radius: take(1)[0] })),
+        meshes: each(meshes, () => {
+            const [radius, vertices, faces] = take(3);
+            const positions = d.slice(at, at += 3 * vertices);
+            return { radius, positions, indices: Uint32Array.from(d.subarray(at, at += 3 * faces)) };
+        }),
+    };
+}
+
+// The values of urdf_parser_shapes for the collision model.
+function urdfCollision(d) {
+    const model = { ...collisionModelState(d), shapes: [] };
+    for (let at = 19; at < d.length;) {
+        const frame = urdfFrame(d.subarray(at, at + 7)), m = d.subarray(at + 7, at + 15), size = d[at + 15];
+        const shape = collisionShapeState(d.slice(at + 16, at + 16 + size));
+        const fields = CONTACT_MATERIAL_FIELDS.data.slice(0, shape.contactMethod === "smc" ? 8 : 2);
+        model.shapes.push({ ...frame, ...shape, material: contactMaterialObject(fields, m) });
+        at += 16 + size;
+    }
+    return model;
+}
+
+// ChParserURDF: the model of a URDF text, the settings of the Chrono system that it builds, and the system. `filename`
+// is the name of the file that the text comes from and `meshes` a Map from the mesh file names in the text to the OBJ
+// text or OBJ or STL bytes, at most 8 MiB in all; a collision mesh without its file makes no shape and gives a warning.
+// The print functions return the text that C++ writes to the standard output. `model` is the model tree with links and
+// joints in the order of their names: { name, root, links, joints, materials }.
+//
+// populate({ gravity = [0, 0, 0] in m/s^2, contactMethod = "nsc" or "smc" }) is PopulateSystem: it makes `world`, the
+// ChSystem, and ends the settings. addRobot(text, options) gives the parser of one more robot, whose populate() adds to
+// the same world. The bodies do not collide until world.setCollisionEnabled turns them on, and only a sole shape that lies at
+// the frame of its link takes part then: a body has one shape in the contacts. collisionShapes(body) lists all.
+//
+// compiledQuirks: true builds what the compiled class builds where it differs from its documentation: a collision mesh
+// is placed twice and not scaled, the shapes of links without inertia replace those of the body in
+// collisionGeometry, the bounding boxes are moved by the centers of mass, a linear motor pushes along the wrong axis, the
+// limits of a joint are turned or act on a wrong coordinate, a planar joint keeps only a point in its plane, a second
+// robot is joined to the bodies of the first, and an ASCII STL file gives no shape.
+//
+// A refused text, setting or model throws a RangeError with its cause and changes nothing.
+export async function createUrdfParser(source, text, options = {}) {
+    const wasm = await instantiate(source);
+    const counts = { bodies: 0 };
+    let parsers = 0, world = null;
+    const result = size => {
+        if (size < 0) throw new RangeError(readText(wasm, -size));
+        return size ? readText(wasm, size) : "";
+    };
+    const encode = s => new TextEncoder().encode(s);
+    const named = (name, run) => {
+        check(typeof name === "string" && name.length <= 1 << 23);
+        writeBytes(wasm, encode(name));
+        return result(run());
+    };
+    const code = (names, name) => {
+        check(names.includes(name));
+        return names.indexOf(name);
+    };
+    const material = data => {
+        const { mu, cr, Y, nu, kn, gn, kt, gt } = bodyFields(data, URDF_MATERIAL);
+        const values = [mu, cr, Y, nu, kn, gn, kt, gt];
+        check(values.every(Number.isFinite));
+        return values;
+    };
+    function robot(text, { filename = "", meshes = new Map(), compiledQuirks = false, ...unknown } = {}) {
+        check(typeof text === "string" && text.length <= 1 << 23 && typeof filename === "string" && filename.length <= 4096);
+        check(Object.keys(unknown).length === 0 && meshes instanceof Map && typeof compiledQuirks === "boolean");
+        const files = Array.from(meshes, ([name, asset]) => {
+            const bytes = typeof asset === "string" ? encode(asset) : asset instanceof ArrayBuffer ? new Uint8Array(asset) : asset;
+            check(typeof name === "string" && name.length <= 4096 && bytes instanceof Uint8Array && bytes.length <= 1 << 23);
+            return [encode(name), bytes];
+        });
+        const encoded = [filename, text].map(encode);
+        writeBytes(wasm, ...encoded);
+        const model = urdfModelTree(result(wasm.urdf_parser_new(encoded[0].length)));
+        const id = parsers++;
+        try {
+            for (const [name, bytes] of files) {
+                writeBytes(wasm, name, bytes);
+                result(wasm.urdf_parser_mesh(id, name.length));
+            }
+            result(wasm.urdf_parser_set(id, 5, +compiledQuirks));
+        } catch (e) {
+            wasm.urdf_parser_drop();
+            parsers--;
+            throw e;
+        }
+        let made = null;
+        const print = kind => result(wasm.urdf_parser_print(id, kind));
+        const find = (kind, name) => {
+            check(typeof name === "string" && name.length <= 1 << 23);
+            writeBytes(wasm, encode(name));
+            const found = wasm.urdf_parser_find(id, kind);
+            return found < 0 ? null : found;
+        };
+        const shapes = (name, kind, read) => {
+            check(typeof name === "string" && name.length <= 1 << 23);
+            writeBytes(wasm, encode(name));
+            const n = wasm.urdf_parser_shapes(id, kind);
+            return n === 0 ? null : read(geometryResult(wasm, n));
+        };
+        const copy = joint => joint && structuredClone(joint);
+        return {
+            name: model.name, filename, model,
+            // GetXMLstring: the text with one more newline.
+            xmlString: () => print(0),
+            printModelBodyTree: () => print(1),
+            printModelBodies: () => print(2),
+            printModelJoints: () => print(3),
+            // SetRootInitPose: the frame of the root link in the world, in m and as a quaternion w, x, y, z.
+            setRootInitPose({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
+                check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+                result(wasm.urdf_parser_root_pose(id, ...vector(position), ...rotation));
+            },
+            // SetJointActuationType: "position", "speed" or "force" for a revolute, continuous or prismatic joint.
+            setJointActuationType(joint, type) {
+                named(joint, () => wasm.urdf_parser_set(id, 0, code(URDF_ACTUATION_TYPES, type)));
+            },
+            setAllJointsActuationType(type) { result(wasm.urdf_parser_set(id, 1, code(URDF_ACTUATION_TYPES, type))); },
+            // SetBodyMeshCollisionType: "triangleMesh", "convexHull" or "nodeCloud".
+            setBodyMeshCollisionType(body, type) {
+                named(body, () => wasm.urdf_parser_set(id, 2, code(URDF_MESH_COLLISION_TYPES, type)));
+            },
+            setAllBodiesMeshCollisionType(type) {
+                result(wasm.urdf_parser_set(id, 3, code(URDF_MESH_COLLISION_TYPES, type)));
+            },
+            // ChContactMaterialData { mu, cr, Y, nu, kn, gn, kt, gt } in SI units; omitted fields keep the C++ defaults.
+            setDefaultContactMaterial(data) { result(wasm.urdf_parser_material(id, true, ...material(data))); },
+            setBodyContactMaterial(body, data) {
+                const values = material(data);
+                named(body, () => wasm.urdf_parser_material(id, false, ...values));
+            },
+            // The collision shapes in place of the visual ones, without color.
+            enableCollisionVisualization() { result(wasm.urdf_parser_set(id, 4, 0)); },
+            // PopulateSystem. Returns { bodies, joints, warnings, merged }: for each body { name, id, visuals } with its index in
+            // the world, for each joint { name, bodies, position, rotation, actuation, constraints } with the indices of
+            // the parent and child bodies, the world frame whose Z is the axis, null for a passive joint, and the first
+            // and one past the last index of its joints in the world. `merged` lists, like bodies, the shapes that a
+            // second robot with compiledQuirks adds to the bodies of the first one.
+            populate({ gravity, contactMethod, ...unknown } = {}) {
+                check(Object.keys(unknown).length === 0);
+                check(world === null || (gravity === undefined && contactMethod === undefined));
+                const g = vector(gravity ?? [0, 0, 0]), smc = contactMethodCode(contactMethod ?? "nsc") === 1;
+                const raw = JSON.parse(result(wasm.urdf_parser_populate(id, world === null, smc, ...g)));
+                counts.bodies = wasm.body_count();
+                world ??= rigidApi(wasm, g, { standalone: true, importedBodies: counts });
+                const box = v => ({ min: v.slice(0, 3), max: v.slice(3) });
+                const bodyList = list => list.map(([body, name, visuals]) => ({ name, id: body,
+                    visuals: visuals.map(([shape, color, texture]) =>
+                        ({ ...urdfFrame(shape[1]), ...urdfShape(shape), color, texture })) }));
+                made = {
+                    bodies: bodyList(raw.bodies), merged: bodyList(raw.merged),
+                    joints: raw.joints.map(([name, bodies, frame, kind, constraints]) => ({ name, bodies, ...urdfFrame(frame),
+                        actuation: URDF_ACTUATION_TYPES[kind] ?? null, constraints })),
+                    warnings: raw.warnings, boxes: raw.boxes.map(box),
+                };
+                const { bodies, joints, warnings, merged } = made;
+                return structuredClone({ bodies, joints, warnings, merged });
+            },
+            // GetChSystem: the world of populate, null before.
+            get world() { return made && world; },
+            // GetRootChBody and GetChBody: the index of a body in the world, null for none.
+            rootBody: () => find(0, ""),
+            body: name => find(1, name),
+            // GetChLink and GetChMotor: the record of populate, null for none.
+            link: name => copy(made?.joints[find(2, name)] ?? null),
+            motor: name => copy(made?.joints[find(3, name)] ?? null),
+            // GetCollisionGeometry of a body: { materials, boxes, cylinders, spheres, meshes } in its link frame.
+            collisionGeometry: name => shapes(name, 1, urdfGeometry),
+            // The collision model of a body with its shapes in its link frame, null without one. With merged: true the
+            // shapes that this robot has added to a body in `merged` of populate.
+            collisionShapes(name, { merged = false } = {}) {
+                check(typeof merged === "boolean");
+                return shapes(name, merged ? 2 : 0, urdfCollision);
+            },
+            // GetVisualizationBoundingBox and GetCollisionBoundingBox in world axes at the time of populate.
+            visualizationBoundingBox: () => copy(made?.boxes[0] ?? null),
+            collisionBoundingBox: () => copy(made?.boxes[1] ?? null),
+            // SetMotorFunction with a law { kind: "constant", value }, { kind: "ramp", intercept, slope }, { kind: "sine",
+            // amplitude, frequencyHz, phase, shift } or, not for a position, { kind: "sineStep", start, end, from, to } in
+            // m, rad, m/s, rad/s, N or N m. A positive value moves the child against the axis of the joint.
+            setMotorFunction(joint, law) {
+                const values = modulationArguments(law);
+                named(joint, () => wasm.urdf_parser_motor(id, ...values));
+            },
+            printChronoBodies: () => print(4),
+            printChronoJoints: () => print(5),
+            // CustomProcess: call process(element, world) for every child element of the robot with the name `key`, in
+            // the order of the text, and return the text of the document with the changes. An element is { name,
+            // attributes, content }; an item of content is a text, { comment } or an element. The parser keeps its own
+            // text. When `process` throws, what it did to the world stays.
+            customProcess(key, process) {
+                check(typeof key === "string" && key.length <= 1 << 23 && typeof process === "function");
+                writeBytes(wasm, encode(key));
+                const n = wasm.urdf_parser_custom_begin(id);
+                if (n < 0) result(n);
+                let done = false;
+                try {
+                    for (let i = 0; i < n; i++) {
+                        const element = xmlElement(JSON.parse(result(wasm.urdf_parser_custom_element(id, i, false))));
+                        process(element, world);
+                        const json = encode(JSON.stringify(xmlElementList(element)));
+                        check(json.length <= 1 << 24);
+                        writeBytes(wasm, json);
+                        result(wasm.urdf_parser_custom_element(id, i, true));
+                    }
+                    done = true;
+                } finally {
+                    if (!done) wasm.urdf_parser_custom_end(id, false);
+                }
+                return result(wasm.urdf_parser_custom_end(id, true));
+            },
+            addRobot: (text, options) => robot(text, options),
+        };
+    }
+    return robot(text, options);
 }
 
 // After setup the model is immutable. Each JS evaluation retains its own
@@ -31924,6 +32302,7 @@ const VISUAL_SHAPES = [["sphere", "radius"], ["box", "lengths"], ["cylinder", "r
 const COLLISION_SIZES = { sphere: ["radius"], ellipsoid: ["lengths"], box: ["lengths"], roundedBox: ["lengths", "sphereRadius"],
     cylinder: ["radius", "height"], roundedCylinder: ["radius", "height", "sphereRadius"], capsule: ["radius", "height"],
     cone: ["radius", "height"], convexHull: ["points"], triangleMesh: ["radius", "mesh"] };
+const URDF_MATERIAL = { mu: 0.8, cr: 0.01, Y: 2e7, nu: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
 const MATERIAL_DATA = { mu: 0.8, cr: 0.01, young: 2e7, poisson: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
 const GEOMETRY_COLORS = ["colorBoxes", "colorSpheres", "colorCylinders", "colorCones", "colorMeshes"];
 const GEOMETRY_LISTS = [["materials", "material"], ["collBoxes", "box"], ["collSpheres", "sphere"],
@@ -37919,8 +38298,8 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
     check(n > 0);
     const v = geometryResult(wasm, n);
     const size = v[n - 1];
-    const [wheelMesh, left, right, contact] = size > 0
-        ? new TextDecoder().decode(readBytes(wasm, size)).split("\0") : ["", "", "", ""];
+    const [wheelMesh, left, right, contact, wheelMeshName] = size > 0
+        ? new TextDecoder().decode(readBytes(wasm, size)).split("\0") : ["", "", "", "", ""];
     const shapes = [];
     for (let k = 0; k < v[7]; k++) {
         const s = v.subarray(8 + 11 * k, 19 + 11 * k);
@@ -37935,7 +38314,8 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
     return {
         visualizationWidth: v[0], radius: v[1], wheelRadius: v[2], wheelWidth: v[3], offset: v[4],
         side: v[5] === 0 ? "left" : "right", tireMeshFile: v[6] < 0 ? null : v[6] === 0 ? left : right,
-        wheelMeshFile: wheelMesh === "" ? null : wheelMesh, shapes,
+        wheelMeshFile: wheelMesh === "" ? null : wheelMesh,
+        wheelMeshName: wheelMeshName === "" ? null : wheelMeshName, shapes,
     };
 }
 
@@ -41793,6 +42173,46 @@ function trackedFields(wasm, name, options) {
     return fields;
 }
 
+// The codes of the options of addVehicleModel and vehicleModelParts, in the order of rust/src/wasm/vehicle_models.rs.
+const WRAPPER_CHOICES = {
+    contactMethod: ["contact", ["nsc", "smc"]],
+    chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
+    brake: ["brake", ["simple", "shafts"]],
+    drive: ["drive", ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]],
+    steering: ["steering", ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]],
+    engine: ["engine", ["shafts", "simpleMap", "simple"]],
+    transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt", "manualShafts"]],
+    tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped",
+        "reissner"]],
+    operation: ["operation", ["road", "soil", "sand"]],
+};
+// The NUL-separated INPUT of vehicle_model_add and vehicle_model_parts: the wrapper name and the options of
+// addVehicleModel.
+function wrapperFields(name, options) {
+    check(typeof name === "string" && name.length > 0);
+    check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
+    const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
+        rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
+        aerodynamicDrag: ["drag", 3] };
+    const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies" };
+    const fields = [name];
+    for (const [key, value] of Object.entries(options)) {
+        if (Object.hasOwn(WRAPPER_CHOICES, key)) {
+            const code = WRAPPER_CHOICES[key][1].indexOf(value);
+            check(code >= 0);
+            fields.push(`${WRAPPER_CHOICES[key][0]}=${code}`);
+        } else if (Object.hasOwn(numbers, key)) {
+            const list = numbers[key][1] === 1 ? [value] : value;
+            check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+            fields.push(`${numbers[key][0]}=${list.join(",")}`);
+        } else {
+            check(Object.hasOwn(flags, key) && typeof value === "boolean");
+            fields.push(`${flags[key]}=${value ? 1 : 0}`);
+        }
+    }
+    return fields;
+}
+
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
 // tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
 // Marder track parts, track assemblies and vehicles, whose "Input File" keys
@@ -41840,6 +42260,31 @@ export async function createVehicleModels(source) {
         compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
+        },
+        // The description of a class as artcar::ARTcar builds it: SetMaxMotorVoltageRatio and SetStallTorque (N m) change
+        // ARTcar_EngineSimpleMap, SetTireRollingResistance changes ARTcar_TMeasyTire; the defaults are those of the
+        // wrapper, not of the two classes. Other classes are returned as json() gives them.
+        artcarJson(name, { voltageRatio = 1, stallTorque = 1, rollingResistance = 0.05 } = {}) {
+            check(typeof name === "string" && name.length > 0 && name.length <= 1024);
+            writeBytes(wasm, encoder.encode(name));
+            check([voltageRatio, stallTorque, rollingResistance].every(Number.isFinite));
+            const n = wasm.vehicle_model_artcar(voltageRatio, stallTorque, rollingResistance);
+            check(n >= 0);
+            return pathString(wasm, n);
+        },
+        // LogHardpointLocations of a two-axle vehicle class ("Sedan_Vehicle"): [front, rear], each { NAME: [x, y, z] } of
+        // the left side in the suspension frame (m; HMMWV_VehicleFull: inches from the points of its class), or null for
+        // a suspension class without the method.
+        hardpoints(className) {
+            check(typeof className === "string" && className.length > 0);
+            writeText(wasm, className);
+            const n = wasm.vehicle_model_hardpoints();
+            check(n > 0);
+            const axles = pathString(wasm, n).split("\0").map(names => names === "" ? [] : names.split("\n"));
+            const d = geometryResult(wasm, 3 * (axles[0].length + axles[1].length));
+            let k = 0;
+            return axles.map(names => names.length === 0 ? null :
+                Object.fromEntries(names.map(name => [name, Array.from(d.subarray(3 * k, 3 * ++k))])));
         },
         // The data of a tracked part class of the M113 and Marder models besides its template numbers:
         // { side (GetVehicleSide: "LEFT", "RIGHT"), mesh (GetMeshFile, relative to data/vehicle), guidePin (GetType:
@@ -41985,8 +42430,66 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
-        // GenerateCharacteristicPlots(directory) of the TMeasy and TMsimple tire classes of the Generic vehicle and the
-        // FEDA, for a part named `part`: the path of the Gnuplot file and its text { path, script }. compiledQuirks
+        // The classes that the wrapper `name` of addVehicleModel builds with its options, without an installation:
+        // vehicle, engine and transmission (null without the type), tire, maxTireSpeed (m/s, mrole::GetMaxTireSpeed;
+        // null for the other wrappers) and the options in force, those of the wrapper's constructor where none is
+        // given. The description of a vehicle class whose name ends in "_Shafts" is that class with shaft brakes.
+        // Throws for options that no class of the wrapper serves.
+        vehicleModelParts(name, options = {}) {
+            check(typeof wasm.vehicle_model_parts === "function");
+            writeText(wasm, wrapperFields(name, options).join("\0"));
+            const n = wasm.vehicle_model_parts();
+            check(n > 0);
+            const [vehicle, engine, transmission, tire, speed, text] = pathString(wasm, n).split("\0");
+            const v = text.split(",").map(Number);
+            const chosen = (key, code) => WRAPPER_CHOICES[key][1][code];
+            return {
+                vehicle, engine: engine || null, transmission: transmission || null, tire,
+                maxTireSpeed: speed === "" ? null : Number(speed),
+                options: {
+                    contactMethod: chosen("contactMethod", v[0]), chassisFixed: v[1] === 1,
+                    chassisCollision: chosen("chassisCollision", v[2]), brake: chosen("brake", v[3]),
+                    drive: chosen("drive", v[4]), steering: chosen("steering", v[5]), engine: chosen("engine", v[6]),
+                    transmission: chosen("transmission", v[7]), tire: chosen("tire", v[8]),
+                    operation: chosen("operation", v[9]), tireStepSize: v[10], position: v.slice(11, 14),
+                    rotation: v.slice(14, 18), speed: v[18], wheelSpeeds: v.slice(19, 23), brakeLocking: v[23] === 1,
+                    aerodynamicDrag: v[24] === 1,
+                },
+            };
+        },
+        // The description of a rigid tire class constructed with use_mesh: its "Contact Mesh" names the mesh. With
+        // json(name) it feeds tireVisualization, which gives GetVisualizationWidth and the shapes of
+        // AddVisualizationAssets and RemoveVisualizationAssets.
+        meshTireJson(name) {
+            check(typeof wasm.vehicle_model_mesh_tire === "function");
+            check(typeof name === "string" && name.length > 0 && name.length <= 1024);
+            writeBytes(wasm, encoder.encode(name));
+            const n = wasm.vehicle_model_mesh_tire();
+            if (n < 0) throw new RangeError(`no contact mesh: ${name}`);
+            return pathString(wasm, n);
+        },
+        // LogHardpointLocations of a truck vehicle class of addTruckVehicle (not "Kraz"): per logged axle its index and
+        // points { SPINDLE: [x, y, z], ... } of the left side in m (inches for mrole_VehicleFull and Kraz_tractor, as the
+        // C++ calls ask for). The compiled toe-bar templates print the tie rod and draglink points under the names of
+        // their neighbours; compiledQuirks returns those names.
+        truckHardpoints(name, { compiledQuirks = false } = {}) {
+            check(typeof wasm.truck_hardpoints === "function" && typeof compiledQuirks === "boolean");
+            check(typeof name === "string" && name.length > 0 && name.length <= 64);
+            writeBytes(wasm, encoder.encode(name));
+            const n = wasm.truck_hardpoints(compiledQuirks);
+            if (n < 0) throw new RangeError(`no hardpoint log: ${name}`);
+            const names = pathString(wasm, n).split("\n");
+            const d = Array.from(geometryResult(wasm, 1 + 4 * names.length));
+            const axles = [];
+            names.forEach((point, i) => {
+                const axle = d[1 + 4 * i];
+                if (axles.at(-1)?.axle !== axle) axles.push({ axle, points: {} });
+                axles.at(-1).points[point] = d.slice(2 + 4 * i, 5 + 4 * i);
+            });
+            return axles;
+        },
+        // GenerateCharacteristicPlots(directory) of the TMeasy and TMsimple tire classes, for a part
+        // named `part`: the path of the Gnuplot file and its text { path, script }. compiledQuirks
         // gives the path without the separator and the unusable text that the compiled classes write.
         tirePlots(name, { directory = ".", part = "", compiledQuirks = false } = {}) {
             const fields = [name, directory, part];
@@ -44203,12 +44706,16 @@ export async function driverPathLine(source, name, path, { closed = false, color
 // supplies the steering that CalculateSteering would return.
 // `gains` are [Kp, Ki, Kd]. `{ json }` reads the text of an AIDriver file instead (gains,
 // throttle threshold and steering map); `synchronize` then takes the steering from the map when
-// its last argument is left out.
+// its last argument is left out. `{ model: "Sedan_AIDriver" }` makes the driver of the Sedan model, whose steering is the
+// front angle over 0.63 rad.
 export async function createAiDriver(source, gains = [0, 0, 0]) {
-    const json = gains?.json;
+    const json = gains?.json, model = gains?.model;
+    check(model === undefined || (model === "Sedan_AIDriver" && json === undefined));
     check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
     const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
-    if (json === undefined) {
+    if (model !== undefined) {
+        wasm.ai_driver_init_sedan();
+    } else if (json === undefined) {
         check(wasm.ai_driver_init && wasm.ai_driver_init(...vector(gains)));
     } else {
         check(wasm.ai_driver_init_json && wasm.ai_driver_init_json());
@@ -44216,7 +44723,7 @@ export async function createAiDriver(source, gains = [0, 0, 0]) {
     return {
         synchronize(time, longAcc, frontAngle, rearAngle, steering) {
             if (steering === undefined) {
-                check(json !== undefined && [time, longAcc, frontAngle, rearAngle].every(Number.isFinite));
+                check((json ?? model) !== undefined && [time, longAcc, frontAngle, rearAngle].every(Number.isFinite));
                 check(wasm.ai_driver_synchronize_mapped(time, longAcc, frontAngle, rearAngle));
                 return;
             }

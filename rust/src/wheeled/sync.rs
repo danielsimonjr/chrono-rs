@@ -11,10 +11,13 @@
 //! the steering actuator and the braking input to the four hub brakes. The
 //! tires of the [System] evaluate their forces on the spindles inside the
 //! step. Advance takes one coupled step of the bodies and the shafts.
-use super::{Axle, ManifestFiles, Vehicle, VehicleSpec};
+use super::{
+    parts::{Fitted, FittedBrake},
+    Axle, ManifestFiles, ModelVehicleSpec, Vehicle, VehicleSpec,
+};
 use crate::{
     archive::{Reader, Writer},
-    brake::{set_brake_lag, set_brake_locking_with, set_braking},
+    brake::{brake_state, set_brake_lag, set_brake_locking_with, set_braking},
     coupled::Couplings,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
@@ -78,6 +81,8 @@ pub(crate) struct ExternalLoad {
 pub struct WheeledVehicle {
     /// Component IDs of the installed assembly.
     pub car: Vehicle,
+    /// The kind of each brake and the analytical driveline, if one takes the place of the shafts.
+    pub(super) fitted: Fitted,
     /// The shaft powertrain, if one was installed.
     pub power: Option<ShaftPowertrainAssembly>,
     /// The powertrain of the simple engine and transmission classes, if one
@@ -111,6 +116,15 @@ pub struct WheeledVehicle {
     /// `ChSystem::Update` leaves them at the end of a step; None before the first step and without a shaft
     /// powertrain.
     pub(super) last_update: Option<ShaftTorques>,
+}
+
+/// What the vehicle file declares apart from its parts: the turning radius (m), the steering angle (rad) if it has
+/// one, and whether the front and the rear suspension are steerable.
+#[derive(Clone, Copy)]
+struct Declared {
+    turning_radius: f64,
+    steering_angle: Option<f64>,
+    steerable: [bool; 2],
 }
 
 /// Set the collision mask of bodies that keep their family. None, with the
@@ -338,27 +352,70 @@ impl WheeledVehicle {
         omega: [f64; 4],
         compiled_quirks: bool,
     ) -> Option<Self> {
-        let first = world.bodies().len();
-        let first_shaft = train.shafts.len();
+        let first = (world.bodies().len(), train.shafts.len());
         let car =
             Self::install_assembly(spec, power, (world, train, couplings), frame, speed, omega)?;
         if compiled_quirks {
-            let chassis: Vec<usize> = std::iter::once(&car.car.chassis)
-                .chain(&car.car.rear_chassis)
-                .map(|c| c.body)
-                .collect();
-            for id in (first..world.bodies().len()).filter(|id| !chassis.contains(id)) {
-                world.body_mut(id)?.velocity = Vec3::ZERO;
-            }
-            let axles: Vec<usize> = [&car.car.front, &car.car.rear]
-                .into_iter()
-                .flat_map(|a| a.shafts())
-                .collect();
-            for id in (first_shaft..train.shafts.len()).filter(|id| !axles.contains(id)) {
-                train.shafts[id].speed = 0.;
-            }
+            car.start_as_compiled(world, train, first)?;
         }
         Some(car)
+    }
+
+    /// [Self::install_spinning] for a vehicle of [ModelVehicleSpec]: shaft brakes, axles without brakes and an
+    /// analytical driveline are driven by [Self::synchronize] as well.
+    pub fn install_model(
+        spec: &ModelVehicleSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: [f64; 4],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let first = (world.bodies().len(), train.shafts.len());
+        let declared = Declared {
+            turning_radius: spec.turning_radius,
+            steering_angle: spec.steering_angle,
+            steerable: [0, 1].map(|i| spec.axles[i].suspension.steerable()),
+        };
+        let car = spec.install_with(
+            (world, train, couplings),
+            frame,
+            speed,
+            omega,
+            |(car, fitted), world, train, links| {
+                Self::assembled(car, fitted, declared, power, first.0, (world, train, links))
+            },
+        )?;
+        if compiled_quirks {
+            car.start_as_compiled(world, train, first)?;
+        }
+        Some(car)
+    }
+
+    /// The state of the C++ Initialize described in [Self::install_spinning], for a vehicle whose bodies and shafts
+    /// start at the IDs `first`.
+    fn start_as_compiled(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        first: (usize, usize),
+    ) -> Option<()> {
+        let chassis: Vec<usize> = std::iter::once(&self.car.chassis)
+            .chain(&self.car.rear_chassis)
+            .map(|c| c.body)
+            .collect();
+        for id in (first.0..world.bodies().len()).filter(|id| !chassis.contains(id)) {
+            world.body_mut(id)?.velocity = Vec3::ZERO;
+        }
+        let axles: Vec<usize> = [&self.car.front, &self.car.rear]
+            .into_iter()
+            .flat_map(|a| a.shafts())
+            .collect();
+        for id in (first.1..train.shafts.len()).filter(|id| !axles.contains(id)) {
+            train.shafts[id].speed = 0.;
+        }
+        Some(())
     }
 
     fn install_assembly(
@@ -370,56 +427,81 @@ impl WheeledVehicle {
         omega: [f64; 4],
     ) -> Option<Self> {
         let first = world.bodies().len();
+        let declared = Declared {
+            turning_radius: spec.turning_radius,
+            steering_angle: spec.steering_angle,
+            steerable: [0, 1].map(|i| spec.axles[i].suspension.steerable()),
+        };
         spec.install_with(
             (world, train, couplings),
             frame,
             speed,
             omega,
             |car, world, train, links| {
-                let steering_angle = match spec.steering_angle {
-                    Some(angle) => Some(angle),
-                    None => super::estimate_steering_angle(
-                        world,
-                        &car.chassis,
-                        car.front.spindles(),
-                        car.wheelbase,
-                        spec.turning_radius,
-                    )?,
-                };
-                let mut parking = Vec::new();
-                for (axle, part) in [&car.front, &car.rear].into_iter().zip(&spec.axles) {
-                    if !part.suspension.steerable() {
-                        for id in axle.hubs() {
-                            let Joint::Anchored { rotation, .. } = world.joints.get(id)? else {
-                                return None;
-                            };
-                            parking.push((id, *rotation));
-                        }
-                    }
-                }
-                let power = match power {
-                    Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
-                    None => None,
-                };
-                Some(Self {
+                Self::assembled(
                     car,
+                    Fitted::HUBS,
+                    declared,
                     power,
-                    simple: None,
-                    bodies: first..world.bodies().len(),
-                    disconnected: false,
-                    turning_radius: spec.turning_radius,
-                    steering_angle,
-                    drive_mode: DriveMode::Forward,
-                    parking,
-                    parked: false,
-                    loads: Vec::new(),
-                    chassis_collide: true,
-                    vehicle_collide: true,
-                    powertrain_lag: false,
-                    last_update: None,
-                })
+                    first,
+                    (world, train, links),
+                )
             },
         )
+    }
+
+    /// The vehicle of an installed assembly whose bodies start at the ID `first`, with its shaft powertrain.
+    fn assembled(
+        car: Vehicle,
+        fitted: Fitted,
+        declared: Declared,
+        power: Option<&ShaftPowertrainSpec>,
+        first: usize,
+        (world, train, links): (&System, &mut Train, &mut Couplings),
+    ) -> Option<Self> {
+        let steering_angle = match declared.steering_angle {
+            Some(angle) => Some(angle),
+            None => super::estimate_steering_angle(
+                world,
+                &car.chassis,
+                car.front.spindles(),
+                car.wheelbase,
+                declared.turning_radius,
+            )?,
+        };
+        let mut parking = Vec::new();
+        for (axle, steerable) in [&car.front, &car.rear].into_iter().zip(declared.steerable) {
+            if !steerable {
+                for id in axle.hubs() {
+                    let Joint::Anchored { rotation, .. } = world.joints.get(id)? else {
+                        return None;
+                    };
+                    parking.push((id, *rotation));
+                }
+            }
+        }
+        let power = match power {
+            Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
+            None => None,
+        };
+        Some(Self {
+            car,
+            fitted,
+            power,
+            simple: None,
+            bodies: first..world.bodies().len(),
+            disconnected: false,
+            turning_radius: declared.turning_radius,
+            steering_angle,
+            drive_mode: DriveMode::Forward,
+            parking,
+            parked: false,
+            loads: Vec::new(),
+            chassis_collide: true,
+            vehicle_collide: true,
+            powertrain_lag: false,
+            last_update: None,
+        })
     }
 
     /// `ChWheeledVehicle::Synchronize(time, driver_inputs)` with the clamped
@@ -438,8 +520,7 @@ impl WheeledVehicle {
         driver: &DriverCommands,
     ) -> Option<()> {
         let inputs = driver.inputs();
-        let drive = self.car.line.drive;
-        let speed = train.shafts.get(drive)?.speed;
+        let speed = self.driveshaft_speed(train)?;
         let torque = match (&self.power, &self.simple) {
             (Some(p), _) => p.output_torque(train)?,
             (None, Some(p)) => p.queries().driveshaft_torque,
@@ -453,22 +534,85 @@ impl WheeledVehicle {
         if let Some(p) = &mut simple {
             p.synchronize(speed, inputs.throttle, self.drive_mode)?;
         }
-        shafts.shafts[drive].torque = torque;
+        let mut line = self.fitted.line.clone();
+        match &mut line {
+            Some(line) => line.synchronize(&mut shafts, torque)?,
+            None => shafts.shafts.get_mut(self.car.line.drive)?.torque = torque,
+        }
         let mut scene = world.clone();
         self.update_loads(&mut scene)?;
-        if !set_steering(&mut scene, self.car.steering.actuator(), inputs.steering)
-            || !self
-                .car
-                .brakes
-                .iter()
-                .all(|&id| set_braking(&mut scene, id, inputs.brake))
-        {
+        if !set_steering(&mut scene, self.car.steering.actuator(), inputs.steering) {
             return None;
         }
+        self.command_brakes(&mut scene, &mut shafts, [inputs.brake; 4])?;
         *world = scene;
         *train = shafts;
         self.simple = simple;
+        self.fitted.line = line;
         Some(())
+    }
+
+    /// Set the braking input of each brake (`ChBrake::Synchronize`); a wheel without a brake takes none.
+    pub(super) fn command_brakes(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        commands: [f64; 4],
+    ) -> Option<()> {
+        let parts = self.car.brakes.iter().zip(&self.fitted.brakes);
+        for ((&id, kind), command) in parts.zip(commands) {
+            let set = match kind {
+                FittedBrake::Hub => set_braking(world, id, command),
+                FittedBrake::Shaft(brake) => brake.set(train, command),
+                FittedBrake::Absent => true,
+            };
+            set.then_some(())?;
+        }
+        Some(())
+    }
+
+    /// The IDs of the hub brakes, each with the value of its wheel in `values`.
+    pub(super) fn hub_brakes<T: Copy>(&self, values: [T; 4]) -> Vec<(usize, T)> {
+        let parts = self.car.brakes.iter().zip(&self.fitted.brakes).zip(values);
+        parts
+            .filter(|((_, kind), _)| **kind == FittedBrake::Hub)
+            .map(|((&id, _), value)| (id, value))
+            .collect()
+    }
+
+    /// `GetBrakeTorque` of the brakes, front left to rear right, in N·m: the largest torque at the last braking
+    /// input, or None for a wheel without a brake. None for IDs that do not match the systems.
+    pub fn brake_torques(&self, world: &System, train: &Train) -> Option<[Option<f64>; 4]> {
+        let mut torques = [None; 4];
+        for (i, kind) in self.fitted.brakes.iter().enumerate() {
+            torques[i] = match kind {
+                FittedBrake::Hub => {
+                    let state = brake_state(world, self.car.brakes[i])?;
+                    Some(state.capacity)
+                }
+                FittedBrake::Shaft(brake) => Some(brake.limit(train)?),
+                FittedBrake::Absent => None,
+            };
+        }
+        Some(torques)
+    }
+
+    /// `ChDriveline::GetOutputDriveshaftSpeed` in rad/s: the speed of the input shaft of the driveline, or for an
+    /// analytical driveline the speed that its last synchronization computed. None for IDs that do not match the
+    /// train.
+    pub fn driveshaft_speed(&self, train: &Train) -> Option<f64> {
+        match &self.fitted.line {
+            Some(line) => Some(line.output_driveshaft_speed()),
+            None => Some(train.shafts.get(self.car.line.drive)?.speed),
+        }
+    }
+
+    /// Set the driveshaft speed (rad/s) that an analytical driveline holds between two synchronizations, as a
+    /// restart from a recorded state needs. None, with the vehicle unchanged, for a value that is not finite or a
+    /// vehicle with a shaft driveline, whose state the train holds.
+    pub fn set_driveshaft_speed(&mut self, speed: f64) -> Option<()> {
+        let connected = !self.disconnected;
+        self.fitted.line.as_mut()?.resume(speed, connected)
     }
 
     /// `ChVehicle::InitializePowertrain` with a ChPowertrainAssembly of a
@@ -687,7 +831,12 @@ impl WheeledVehicle {
         if self.disconnected {
             return Some(());
         }
-        self.car.line.disconnect(train)?;
+        match &mut self.fitted.line {
+            Some(line) => line.disconnect(train, false)?,
+            None => {
+                self.car.line.disconnect(train)?;
+            }
+        }
         self.disconnected = true;
         Some(())
     }
@@ -702,13 +851,17 @@ impl WheeledVehicle {
     /// warning and changes nothing. After [Self::disconnect_driveline] the
     /// axle clutches are disabled: the modulation is stored but transmits
     /// nothing, as in C++. None, with the train
-    /// unchanged, for such an axle or IDs that do not match the train.
+    /// unchanged, for such an axle, an analytical driveline, for which
+    /// ChDrivelineWV prints a warning and changes nothing, or IDs that do not match the train.
     pub fn lock_axle_differential(
         &self,
         train: &mut Train,
         axle: Option<usize>,
         lock: bool,
     ) -> Option<()> {
+        if self.fitted.line.is_some() {
+            return None;
+        }
         // ChShaftsDriveline*WD compares the vehicle axle with m_driven_axles; the
         // driveline takes the index among the driven axles. 2WD ignores it.
         let axle = match axle {
@@ -902,7 +1055,8 @@ impl WheeledVehicle {
     /// `ChWheeledVehicle::EnableBrakeLocking`: with `lock`, a braking input
     /// above 0.99 locks the hub of every wheel and one of at most 0.99
     /// releases it. A brake that is locked when locking is disabled releases
-    /// its hub at once. None, with the world unchanged, when a brake no
+    /// its hub at once. The shaft brakes do not lock, as ChBrakeShafts
+    /// ignores the switch. None, with the world unchanged, when a brake no
     /// longer matches the world.
     pub fn enable_brake_locking(&self, world: &mut System, lock: bool) -> Option<()> {
         self.enable_brake_locking_with(world, lock, false)
@@ -919,10 +1073,9 @@ impl WheeledVehicle {
         compiled_quirks: bool,
     ) -> Option<()> {
         let mut scene = world.clone();
-        self.car
-            .brakes
-            .iter()
-            .all(|&id| set_brake_locking_with(&mut scene, id, lock, compiled_quirks))
+        self.hub_brakes([(); 4])
+            .into_iter()
+            .all(|(id, ())| set_brake_locking_with(&mut scene, id, lock, compiled_quirks))
             .then(|| *world = scene)
     }
 
@@ -931,10 +1084,9 @@ impl WheeledVehicle {
     /// longer matches the world.
     pub fn set_brake_lag(&self, world: &mut System, lag: bool) -> Option<()> {
         let mut scene = world.clone();
-        self.car
-            .brakes
-            .iter()
-            .all(|&id| set_brake_lag(&mut scene, id, lag))
+        self.hub_brakes([(); 4])
+            .into_iter()
+            .all(|(id, ())| set_brake_lag(&mut scene, id, lag))
             .then(|| *world = scene)
     }
 
@@ -1053,6 +1205,10 @@ impl WheeledVehicle {
             .into_iter()
             .try_for_each(|v| w.f64(v))?;
         }
+        // The driveshaft speed that an analytical driveline passes to the powertrain at the next synchronization.
+        if let Some(line) = &self.fitted.line {
+            w.f64(line.output_driveshaft_speed())?;
+        }
         // The powertrain lag and the torques of the last update that the next step applies with it.
         w.bool(self.powertrain_lag)?;
         w.bool(self.last_update.is_some())?;
@@ -1127,6 +1283,10 @@ impl WheeledVehicle {
             }
             None => None,
         };
+        let mut line = self.fitted.line.clone();
+        if let Some(line) = &mut line {
+            line.resume(r.f64()?, !disconnected)?;
+        }
         let powertrain_lag = r.bool()?;
         let last_update = if r.bool()? {
             let t = ShaftTorques {
@@ -1156,9 +1316,12 @@ impl WheeledVehicle {
             matches!(world.joints.get(id), Some(Joint::Anchored { rotation, .. })
                 if if parked { matches!(rotation, Rotation::LockFixed { .. }) } else { *rotation == free })
         });
-        let line = &self.car.line;
-        let first = line.differentials.len().checked_sub(line.carriers.len())?;
-        let clutches_match = line.locks.get(first..)?.iter().all(|&id| {
+        let shafts = &self.car.line;
+        let first = shafts
+            .differentials
+            .len()
+            .checked_sub(shafts.carriers.len())?;
+        let clutches_match = shafts.locks.get(first..)?.iter().all(|&id| {
             train
                 .clutch_state(id)
                 .is_some_and(|c| c.disabled == disconnected)
@@ -1176,6 +1339,7 @@ impl WheeledVehicle {
         }
         self.drive_mode = drive_mode;
         self.simple = simple;
+        self.fitted.line = line;
         self.parked = parked;
         self.disconnected = disconnected;
         self.chassis_collide = chassis_collide;
