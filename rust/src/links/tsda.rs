@@ -16,7 +16,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
     tsda::ForceLaw,
 };
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// What a force functor or an ODE sees of the link: the arguments of `ForceFunctor::evaluate` and the values that C++
 /// reads through `link`.
@@ -37,7 +37,7 @@ pub struct TsdaSample {
 }
 
 /// `ChLinkTSDA::ForceFunctor`.
-pub trait TsdaForce {
+pub trait TsdaForce: Send + Sync {
     /// The spring-damper force in N at `sample`.
     fn evaluate(&self, sample: &TsdaSample) -> f64;
     /// `exportJSON`: None, the JSON null of the C++ base class, unless the functor describes itself.
@@ -54,7 +54,7 @@ impl TsdaForce for ForceLaw {
 }
 
 /// `ChLinkTSDA::ODE`: `y' = f(t, y)`, `y(0) = y0`.
-pub trait TsdaOde {
+pub trait TsdaOde: Send + Sync {
     /// `GetNumStates` and `SetInitialConditions`: `y0`, whose length is the number of states.
     fn initial_conditions(&self, link: &LinkTsda) -> Vec<f64>;
     /// `CalculateRHS`: `f(t, y)`, one value for each state.
@@ -62,6 +62,75 @@ pub trait TsdaOde {
     /// `CalculateJac`: the rows of `df/dy`, or None to keep the forward differences. `rhs` is `f` at `sample`.
     fn jacobian(&self, _sample: &TsdaSample, _rhs: &[f64]) -> Option<Vec<Vec<f64>>> {
         None
+    }
+}
+
+/// A force and an ODE that are linear in the states `y` and in `u = (1, time in s, length less rest length in m, velocity
+/// in m/s)`: `y' = matrix y + input u` and the force `output y + direct u` in N.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinearOde {
+    initial: Vec<f64>,
+    matrix: Vec<Vec<f64>>,
+    input: Vec<[f64; 4]>,
+    output: Vec<f64>,
+    direct: [f64; 4],
+}
+
+impl LinearOde {
+    /// None unless there are 1 to [LinkTsda::MAX_STATES] states, a square matrix with one row, one row of `input` and one
+    /// factor of `output` for each, and finite numbers.
+    pub fn new(
+        initial: Vec<f64>,
+        matrix: Vec<Vec<f64>>,
+        input: Vec<[f64; 4]>,
+        output: Vec<f64>,
+        direct: [f64; 4],
+    ) -> Option<Self> {
+        let n = initial.len();
+        let sizes = (1..=LinkTsda::MAX_STATES).contains(&n)
+            && [matrix.len(), input.len(), output.len()] == [n; 3]
+            && matrix.iter().all(|row| row.len() == n);
+        let finite = (initial.iter().chain(&output).chain(&direct))
+            .chain(matrix.iter().flatten())
+            .chain(input.iter().flatten())
+            .all(|v| v.is_finite());
+        (sizes && finite).then_some(Self {
+            initial,
+            matrix,
+            input,
+            output,
+            direct,
+        })
+    }
+
+    fn sum(s: &TsdaSample, of_input: &[f64; 4], of_states: &[f64]) -> f64 {
+        let u = [1., s.time, s.length - s.rest_length, s.velocity];
+        let terms = of_input
+            .iter()
+            .zip(&u)
+            .chain(of_states.iter().zip(&s.states));
+        terms.fold(0., |sum, (a, b)| sum + a * b)
+    }
+}
+
+impl TsdaForce for LinearOde {
+    fn evaluate(&self, s: &TsdaSample) -> f64 {
+        Self::sum(s, &self.direct, &self.output)
+    }
+}
+
+impl TsdaOde for LinearOde {
+    fn initial_conditions(&self, _link: &LinkTsda) -> Vec<f64> {
+        self.initial.clone()
+    }
+
+    fn rhs(&self, s: &TsdaSample) -> Vec<f64> {
+        let rows = self.input.iter().zip(&self.matrix);
+        rows.map(|(input, row)| Self::sum(s, input, row)).collect()
+    }
+
+    fn jacobian(&self, _sample: &TsdaSample, _rhs: &[f64]) -> Option<Vec<Vec<f64>>> {
+        Some(self.matrix.clone())
     }
 }
 
@@ -103,10 +172,10 @@ pub struct LinkTsda {
     disabled: bool,
     broken: bool,
     compiled: bool,
-    functor: Option<Rc<dyn TsdaForce>>,
+    functor: Option<Arc<dyn TsdaForce>>,
     force: f64,
     reaction: Vec3,
-    ode: Option<Rc<dyn TsdaOde>>,
+    ode: Option<Arc<dyn TsdaOde>>,
     states: Vec<f64>,
     q: Vec<f64>,
     jacobians: Option<Jacobians>,
@@ -272,18 +341,18 @@ impl LinkTsda {
     }
 
     /// `RegisterForceFunctor`; None restores the linear law.
-    pub fn register_force_functor(&mut self, functor: Option<Rc<dyn TsdaForce>>) {
+    pub fn register_force_functor(&mut self, functor: Option<Arc<dyn TsdaForce>>) {
         self.functor = functor;
     }
 
     /// `GetForceFunctor`.
-    pub fn force_functor(&self) -> Option<&Rc<dyn TsdaForce>> {
+    pub fn force_functor(&self) -> Option<&Arc<dyn TsdaForce>> {
         self.functor.as_ref()
     }
 
     /// `RegisterODE`: takes the initial conditions as states. False, unchanged, for no state or more than
     /// [Self::MAX_STATES], or a value that is not finite.
-    pub fn register_ode(&mut self, ode: Rc<dyn TsdaOde>) -> bool {
+    pub fn register_ode(&mut self, ode: Arc<dyn TsdaOde>) -> bool {
         let initial = ode.initial_conditions(self);
         self.register_states(initial) && {
             self.ode = Some(ode);

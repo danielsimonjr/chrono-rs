@@ -334,6 +334,12 @@ impl System {
                 kept.push(index);
             }
         }
+        // ChLinkTSDA::IntStateGather: the states of an ODE are speeds, with zero positions.
+        for (states, rates) in self.spring_ode_states().ok_or(Error::Value)? {
+            state.x.resize(state.x.len() + states.len(), 0.);
+            state.v.extend(states);
+            acceleration.extend(rates);
+        }
         let links = self.checkpoint_links();
         let mut items = CheckpointWriter::default();
         items
@@ -417,10 +423,16 @@ impl System {
         let active: Vec<usize> = ids.iter().copied().filter(|&i| !bodies[i].fixed).collect();
         let mut file = Checkpoint::new(Type::System, false);
         file.read_file(text)?;
-        let state = file.load_state(7 * active.len(), 6 * active.len())?;
+        let (nx, nv) = (7 * active.len(), 6 * active.len());
+        let count: usize = self.springs.iter().map(super::SpringLink::num_states).sum();
+        let mut state = file.load_state(nx + count, nv + count)?;
         if !super::nonnegative(file.time()) {
             return Err(Error::Value);
         }
+        // The states of the ODEs follow the bodies.
+        state.x.truncate(nx);
+        let states = state.v.split_off(nv.min(state.v.len()));
+        self.set_all_spring_states(&states).ok_or(Error::Value)?;
         if let Some(internal) = state.internal {
             self.time = file.time();
             let (x, v) = (state.x.as_chunks::<7>().0, state.v.as_chunks::<6>().0);

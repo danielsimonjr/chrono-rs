@@ -4994,6 +4994,25 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(handle >= 0);
             return handle;
         },
+        // The force functor and the ODE of a ChLinkTSDA, linear in the states y and in u = (1, time, length - rest length,
+        // velocity): y' = matrix y + input u and the force output y + direct u in N, in place of the law of the spring.
+        // Up to 64 states, which the steps advance.
+        setSpringOde(handle, { initial, matrix, input, output, direct }) {
+            const n = initial?.length, rows = (m, size) => Array.isArray(m) && m.length === n && m.every(r => r?.length === size);
+            check(n >= 1 && n <= 64 && rows(matrix, n) && rows(input, 4) && output?.length === n && direct?.length === 4);
+            writeVectors(wasm, wasm.mesh_values, [...initial, ...matrix.flatMap(r => [...r]), ...input.flatMap(r => [...r]), ...output, ...direct]);
+            check(wasm.spring_set_ode(index(handle, wasm.spring_count()), n));
+        },
+        // The states of setSpringOde, empty for another spring.
+        springStates(handle) {
+            const size = wasm.spring_states(index(handle, wasm.spring_count()));
+            return size ? Array.from(geometryResult(wasm, size)) : [];
+        },
+        setSpringStates(handle, states) {
+            check((Array.isArray(states) || ArrayBuffer.isView(states)) && states.length >= 1 && states.length <= 64);
+            writeVectors(wasm, wasm.mesh_values, states);
+            check(wasm.spring_set_states(index(handle, wasm.spring_count())));
+        },
         springState(handle) {
             const size = wasm.spring_state(index(handle, wasm.spring_count()));
             check(size === 3);

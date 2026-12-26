@@ -140,7 +140,7 @@ impl System {
             return false;
         }
         let link = &mut self.springs[id];
-        link.law = None;
+        (link.law, link.ode) = (None, None);
         (link.geometry.stiffness, link.geometry.damping) = (0., 0.);
         self.force_update();
         true

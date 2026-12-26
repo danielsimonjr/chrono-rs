@@ -658,6 +658,8 @@ shaft-couplings.csv	shaft-couplings		cpp.csv
 hydraulic-cylinder.csv	hydraulic-cylinder		cpp.csv
 link-rsda.csv	link-rsda		cpp.csv
 link-tsda.csv	link-tsda		cpp.csv
+spring-ode.csv	spring-ode		cpp.csv
+spring-ode.txt	spring-ode		cpp.txt
 lumped-history.csv	lumped		lumped-history.csv
 lumped-psor.csv	lumped		lumped-psor.csv
 lumped-scalar.csv	lumped		lumped-scalar.csv

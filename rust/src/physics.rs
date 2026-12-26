@@ -64,6 +64,7 @@ pub use sleep::Sleep;
 use crate::broadphase::Sweep;
 use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
 use crate::hydraulic::{Actuator, Mount, Response, State};
+use crate::links::LinkTsda;
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 use crate::solver::{Apgd, ChronoPsor, PJacobi};
@@ -827,6 +828,8 @@ pub struct Spring {
 struct SpringLink {
     geometry: Spring,
     law: Option<ForceLaw>,
+    /// The force and the states of [System::set_spring_ode], in place of `law` and the linear terms.
+    ode: Option<LinkTsda>,
 }
 
 /// Instantaneous state of a translational spring and damper at its two anchors.
@@ -849,7 +852,11 @@ impl SpringLink {
         bodies: &[Body],
         stored: &[Body],
         [qa, qb]: [Quat; 2],
+        time: f64,
     ) -> (SpringState, [Vec3; 2], Vec3) {
+        if self.ode.is_some() {
+            return spring_ode::evaluate(self, bodies, stored, [qa, qb], time);
+        }
         let a = &bodies[self.geometry.a];
         let b = &bodies[self.geometry.b];
         let ra = qa.rotate(self.geometry.local_a);
@@ -889,18 +896,24 @@ impl SpringLink {
         )
     }
 
-    fn apply(&self, bodies: &mut [Body], stored: &[Body]) {
+    /// Put the force on the bodies. A link with an ODE returns itself as updated at `time`, None when it fails.
+    fn apply(&self, bodies: &mut [Body], stored: &[Body], time: f64) -> Option<Option<LinkTsda>> {
         let rotations = [
             bodies[self.geometry.a].orientation,
             bodies[self.geometry.b].orientation,
         ];
-        let (state, [pa, pb], axis) = self.evaluate(bodies, stored, rotations);
+        let (state, [pa, pb], axis) = if self.ode.is_some() {
+            return spring_ode::apply(self, bodies, stored, rotations, time).map(Some);
+        } else {
+            self.evaluate(bodies, stored, rotations, time)
+        };
         if state.length == 0.0 {
-            return;
+            return Some(None);
         }
         let force = axis * state.force;
         bodies[self.geometry.a].apply_force_at(-force, pa);
         bodies[self.geometry.b].apply_force_at(force, pb);
+        Some(None)
     }
 }
 
@@ -1270,6 +1283,8 @@ pub struct System {
     pub(crate) feeders: Vec<Feeder>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
+    /// The springs with an ODE after the step, committed like the plastic history.
+    trial_springs: Vec<(usize, LinkTsda)>,
     scm: Option<crate::scm::Grid>,
     pub(crate) wheels: Vec<crate::wheel::Wheel>,
     pub(crate) wheel_terrain: crate::terrain::Terrain,
@@ -1375,6 +1390,7 @@ impl System {
             custom_loads: Vec::new(),
             feeders: Vec::new(),
             trial_plastic: Vec::new(),
+            trial_springs: Vec::new(),
             scm: None,
             wheels: Vec::new(),
             wheel_terrain: crate::terrain::Terrain::default(),
@@ -2112,7 +2128,7 @@ impl System {
         a.validate().ok()?;
         b.validate().ok()?;
         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
-        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations);
+        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations, self.time);
         (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
             .then_some(state)
     }
@@ -2197,6 +2213,7 @@ impl System {
         self.springs.push(SpringLink {
             geometry: link,
             law,
+            ode: None,
         });
         self.mark_link(LinkKind::Spring);
         Ok(id)
@@ -2994,8 +3011,13 @@ impl System {
             crate::loads::apply_custom_loads(&self.custom_loads, &mut self.next)
                 .ok_or(Error::InvalidBody)?;
         }
-        for spring in &self.springs {
-            spring.apply(&mut self.next, &self.bodies);
+        self.trial_springs.clear();
+        for (id, spring) in self.springs.iter().enumerate() {
+            let link = spring.apply(&mut self.next, &self.bodies, self.time);
+            if let Some(link) = link.ok_or(Error::InvalidSpring)? {
+                let link = spring_ode::advanced(link, dt).ok_or(Error::InvalidSpring)?;
+                self.trial_springs.push((id, link));
+            }
         }
         for link in &self.torsion {
             let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
@@ -3421,6 +3443,9 @@ impl System {
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }
+        for (id, link) in self.trial_springs.drain(..) {
+            self.springs[id].ode = Some(link);
+        }
         for link in &mut self.torsion {
             link.track(&self.next);
         }
@@ -3462,6 +3487,7 @@ pub use force::{
 };
 mod body_easy;
 mod body_shapes;
+mod spring_ode;
 pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
 pub(crate) use marker::{initial_acceleration, stale_acceleration, stale_world};

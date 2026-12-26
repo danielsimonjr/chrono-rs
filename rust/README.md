@@ -1151,6 +1151,17 @@ const force = world.meshLinkReaction(link), { x, v } = world.mesh(rope).node(1, 
 
 `ModalAnalysis::solve_system` (`world.modalAnalysis(spans, options)`, and `createModalEigen(...).solve` for given matrices) is `Solve(assembly)`: it has the three timers of ChModalAnalysis, the natural frequencies and, when verbose, the text that the compiled eigensolver prints ([modal-analysis-verbose.txt](tests/modal-analysis-verbose.txt), character for character). The crate has no clock. A native caller gives one with `set_clock`; `timed_solve` gives a `TimedStep` that stops at each reading, which JavaScript resumes with its `clock` option (`performance.now` by default). `reduceCms` reads the timers of ChCmsAssembly in the same way (`times`).
 
+### Springs with internal states
+
+`System::set_spring_ode(id, link)` gives a spring of the system the force functor and the ODE of a `links::LinkTsda`, as
+`RegisterForceFunctor` and `RegisterODE` of ChLinkTSDA. Each step reads the force at its start and moves the states by
+`dt` times the rates there. `spring_states` and `set_spring_states` are `GetStates` and `SetStates`. In JavaScript
+`world.setSpringOde(spring, { initial, matrix, input, output, direct })` takes a law that is linear in the states and in
+the time, the deformation and its rate (`LinearOde`), next to `springStates` and `setSpringStates`. The
+[replay](tests/spring_ode.rs) agrees with 400 compiled steps to 3.5e-13. The text of `save_checkpoint` holds the states, as
+ChCheckpointASCII does. The binary `checkpoint`, `state_gather`, every timestepper other than EULER_IMPLICIT_LINEARIZED
+and a stiff link are refused.
+
 ### Timers, matrix files, redundant constraints and material laws of a system
 
 These are the calls of `ChSystem` about a step as a whole.

@@ -12,7 +12,7 @@ use chrono_rs::{
     math::{Frame, Quat, Vec3},
     tsda::{ForceLaw, Response},
 };
-use std::rc::Rc;
+use std::sync::Arc;
 
 const TOL: f64 = 4e-13;
 const JACOBIAN_TOL: f64 = 4e-5;
@@ -102,12 +102,12 @@ fn link(v: &[f64], compiled: bool) -> (LinkTsda, f64, [LockBodyState; 2]) {
     assert!(link.set_actuator_force(v[8]));
     link.set_stiff(v[2] == 1.);
     match v[0] as u32 {
-        1 => link.register_force_functor(Some(Rc::new(Cubic))),
-        2 => link.register_force_functor(Some(Rc::new(OfStates))),
+        1 => link.register_force_functor(Some(Arc::new(Cubic))),
+        2 => link.register_force_functor(Some(Arc::new(OfStates))),
         _ => assert!(link.force_functor().is_none()),
     }
     if v[1] > 0. {
-        assert!(link.register_ode(Rc::new(Coupled(v[1] == 2.))));
+        assert!(link.register_ode(Arc::new(Coupled(v[1] == 2.))));
     }
     let start = [body(&v[19..]), body(&v[32..])];
     assert!(link.initialize(&start, v[3] == 1., [vec3(&v[13..]), vec3(&v[16..])]));
@@ -299,12 +299,12 @@ fn a_chrono_force_law_takes_the_rest_length_of_the_link() {
     };
     let rows = cases();
     let (mut l, time, bodies) = link(&rows[3][0], false);
-    l.register_force_functor(Some(Rc::new(law)));
+    l.register_force_functor(Some(Arc::new(law)));
     l.update(time, &bodies).unwrap();
     let want = 4. - 100. * l.deformation() - 10. * l.velocity();
     assert!((l.force() - want).abs() < 1e-13);
     assert!(l.force_functor().unwrap().export_json().is_none());
-    l.register_force_functor(Some(Rc::new(Cubic)));
+    l.register_force_functor(Some(Arc::new(Cubic)));
     assert_eq!(
         l.force_functor().unwrap().export_json(),
         Some(Value::Str("cubic".to_owned()))
@@ -436,7 +436,7 @@ fn write_archive_and_read_archive_restore_the_link() {
         assert!(restored.force_functor().is_none() && restored.num_states() == 0);
         restored.register_force_functor(l.force_functor().cloned());
         if v[1] > 0. {
-            assert!(restored.register_ode(Rc::new(Coupled(v[1] == 2.))));
+            assert!(restored.register_ode(Arc::new(Coupled(v[1] == 2.))));
         }
         restored
             .update(v[12], &[body(&v[45..]), body(&v[58..])])

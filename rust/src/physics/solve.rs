@@ -24,6 +24,7 @@ impl System {
     /// Refuse what is neither a rigid body nor a joint and adds unknowns, stiffness or contacts.
     pub(super) fn check_rigid_items(&self) -> Result<(), Error> {
         if self.stiff_custom_loads()
+            || self.has_spring_ode()
             || !self.hydraulics.is_empty()
             || !self.wheels.is_empty()
             || self.scm.is_some()

@@ -109,6 +109,7 @@ impl System {
     }
 
     pub fn state_gather(&self) -> Result<RigidState, Error> {
+        self.refuse_spring_ode()?;
         let count = self.active_count();
         let mut x = Vec::with_capacity(7 * count);
         let mut v = Vec::with_capacity(6 * count);
@@ -135,6 +136,7 @@ impl System {
     /// Validate on trial bodies first. Existing loads and solver history stay
     /// associated with the same bodies and no dynamics step is taken.
     pub fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64) -> Result<(), Error> {
+        self.refuse_spring_ode()?;
         let n = self.active_count();
         if x.len() != 7 * n || v.len() != 6 * n || !nonnegative(time) {
             return Err(Error::InvalidBody);
