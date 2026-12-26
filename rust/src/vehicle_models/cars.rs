@@ -359,7 +359,9 @@ pub fn fit_tires(
     mesh: impl FnOnce(&str) -> Option<String>,
 ) -> Option<()> {
     let mut scene = world.clone();
-    let template = Value::parse(tire)?;
+    // ReadFileJSON (ChUtilsJSON.cpp:43) skips comments.
+    let template = Value::parse_with_comments(tire)?;
+    let tire = &template.to_text();
     match template.get("Template")?.as_str()? {
         "RigidTire" => {
             let (model, shape): (RigidTire, Option<CollisionMesh>) =

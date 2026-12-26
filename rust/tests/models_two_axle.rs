@@ -682,6 +682,17 @@ fn tires_by_type_match_cpp() {
         assert!(fit_tires(&mut world, &car.wheels, &text, mesh).is_none());
         assert_eq!(world.body(car.axles[0].spindles()[0]).unwrap().mass(), mass);
         assert!(fit_tires(&mut world, &[99; 4], &text, mesh).is_none());
+        // ReadFileJSON (ChUtilsJSON.cpp:43) skips comments.
+        let commented = format!("// a tire\n{}", text.replacen('{', "{ /* its data */", 1));
+        let mut other = install(&spec, [0.; 4]).world;
+        fit_tires(&mut other, &car.wheels, &commented, mesh).unwrap_or_else(|| panic!("{kind:?}"));
+        for &id in &car.wheels {
+            assert_eq!(other.handling_model(id), world.handling_model(id));
+            assert_eq!(other.tire_template(id), world.tire_template(id));
+        }
+        for cut in ["/* open", "{ // no end"] {
+            assert!(fit_tires(&mut other, &car.wheels, cut, mesh).is_none());
+        }
     }
     eprintln!("tires: largest error {largest:.1e}");
 }

@@ -17,7 +17,6 @@ use crate::driveline::track::{TrackAssemblyDescription, TrackedVehicleDescriptio
 use crate::driveline::SimpleDriveline;
 use crate::geometry::CollisionMesh;
 use crate::joints::Solver;
-use crate::json::Value;
 use crate::kinematics::MovingFrame;
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{BbContactSettings, CompiledQuirks, System};
@@ -363,12 +362,10 @@ impl VehicleParser {
                     }
                 };
                 let name = m.tire_json.as_deref().unwrap_or_default();
-                let Some(tire) = Value::parse_with_comments(text(files, name)?) else {
-                    return refuse(Part::Input, name, "not a JSON file");
-                };
+                let tire = text(files, name)?;
                 let wheels: Vec<usize> = car.wheels().chain(car.outer_wheels()).collect();
                 let mesh = |file: &str| files.get(file).map(|t| (*t).to_owned());
-                if fit_tires(&mut world, &wheels, &tire.to_text(), mesh).is_none() {
+                if fit_tires(&mut world, &wheels, tire, mesh).is_none() {
                     return refuse(Part::Input, name, "the tire does not fit the wheels");
                 }
                 for wheel in wheels {
