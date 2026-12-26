@@ -291,13 +291,28 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
         assert_eq!(e.part, part, "{replacement}: {e}");
     }
     // ChSolverBB reads neither factor.
-    let kept = format!("{:?}", model_or_error(SCENE, MODEL, SOLVER).unwrap());
+    let motion = |solver: &str| {
+        let mut model = model_or_error(SCENE, MODEL, solver).unwrap();
+        for _ in 0..20 {
+            model.step().unwrap();
+        }
+        let state =
+            |b: &chrono_rs::physics::Body| (b.position, b.orientation, b.velocity, b.angular_velocity);
+        model
+            .system()
+            .bodies()
+            .iter()
+            .map(state)
+            .collect::<Vec<_>>()
+    };
+    let kept = motion(SOLVER);
     for key in ["sharpness_factor", "overrelaxation_factor"] {
         let other = SOLVER.replace(&format!("{key}: 1.0"), &format!("{key}: 0.8"));
         assert_ne!(other, SOLVER);
-        let model = model_or_error(SCENE, MODEL, &other).unwrap();
-        assert_eq!(format!("{model:?}"), kept, "{key}");
+        assert!(motion(&other) == kept, "{key}");
     }
+    // The comparison sees a setting that the solver reads.
+    assert!(motion(&SOLVER.replace("max_iterations: 100", "max_iterations: 2")) != kept);
     let e = model_or_error(
         &SCENE.replace("end_time: 100", "end_time: 100\n  frame_acceleration:\n    direction: [1, 0, 0]\n    function:\n      type: CONSTANT\n      value: 1"),
         MODEL,
