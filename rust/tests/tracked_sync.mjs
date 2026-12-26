@@ -22,8 +22,7 @@ const CASES = [
     ["M113", { trackStiffness: true, trackBushings: true, trackShoe: "doublePin", doublePinShoe: "twoConnectors" }],
 ];
 // The limits of tracked_sync.rs.
-const LIMITS = [5e-8, 1.5e-9, 1e-10, 5e-11, 5e-11, 5e-11, 4e-6, 3e-10, 5e-10, 1e-5];
-const FORCE_LIMITS = [5e-6, ...LIMITS.slice(1)];
+const LIMITS = [1e-9, 1.5e-9, 1e-10, 5e-11, 5e-11, 5e-11, 4e-6, 3e-10, 5e-10, 1e-5];
 const GRAVITY = [0, 0, -9.81];
 
 const inputs = n => {
@@ -107,7 +106,7 @@ async function replay(k) {
     assert.equal(q.driveMode, k === 3 ? "reverse" : "forward");
     assert.equal(q.disconnected, k === 1 || k === 2);
     console.log(`tracked sync case ${k}: largest error ${worst.toExponential(1)}, forces ${force.toExponential(1)}`);
-    assert.ok(worst <= LIMITS[k] && force <= FORCE_LIMITS[k], `case ${k}: ${worst} ${force}`);
+    assert.ok(worst <= LIMITS[k] && force <= LIMITS[k], `case ${k}: ${worst} ${force}`);
 }
 const only = process.argv[3];
 for (let k = 0; k < CASES.length; k++) if (only === undefined || Number(only) === k) await replay(k);

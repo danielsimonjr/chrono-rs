@@ -303,8 +303,8 @@ fn within(case: usize, limits: Errors) {
 
 #[test]
 fn m113_on_its_tracks_with_shoe_forces_and_drag() {
-    // Largest error 9.5e-9; 8.4e-7 N in the shock forces, that of the velocities times 100 N·s/m.
-    within(0, [5e-8, 5e-8, 5e-8, 5e-8, 5e-8, 5e-8, 5e-6]);
+    // The compiled vehicle moved by 1e-15 m along x differs by 1.6e-14 m, 1.2e-11 m/s and 4.1e-11 rad/s.
+    within(0, [1e-9; 7]);
 }
 
 #[test]

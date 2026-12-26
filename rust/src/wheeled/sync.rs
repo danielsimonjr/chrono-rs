@@ -164,7 +164,7 @@ pub(crate) fn world_load(body: usize, point: Option<Vec3>) -> BodyLoad {
 }
 
 /// `ChChassis::Synchronize`: evaluate each external load with the present motion of the chassis and set the force
-/// and torque loads that carry it, in world axes.
+/// and torque loads that carry it, in the axes of the chassis body: a load that a later step keeps turns with it.
 pub(crate) fn update_chassis_loads(
     loads: &[ExternalLoad],
     chassis: &crate::chassis::Chassis,
@@ -174,7 +174,6 @@ pub(crate) fn update_chassis_loads(
         return Some(());
     }
     let kinematics = chassis.kinematics(world)?;
-    let com = kinematics.com.frame;
     for entry in loads {
         let load = match entry.kind {
             Ok([cd, area, density]) => ChassisLoad {
@@ -188,9 +187,11 @@ pub(crate) fn update_chassis_loads(
         if f.body != chassis.body || t.body != f.body || f.point.is_none() || t.point.is_some() {
             return None;
         }
-        world.loads[force].vector = com.rotation.rotate(load.force);
-        world.loads[force].point = Some(com.position + com.rotation.rotate(load.point));
-        world.loads[torque].vector = com.rotation.rotate(load.torque);
+        let f = &mut world.loads[force];
+        (f.vector, f.local) = (load.force, true);
+        (f.point, f.point_local) = (Some(load.point), true);
+        let t = &mut world.loads[torque];
+        (t.vector, t.local) = (load.torque, true);
     }
     Some(())
 }
