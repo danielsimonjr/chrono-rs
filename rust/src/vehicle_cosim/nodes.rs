@@ -661,19 +661,23 @@ pub trait Tire {
     /// The contact geometry sent to the terrain.
     fn geometry(&self) -> CosimGeometry;
     /// The spindle mass received from the MBS node, in kg (`SetMass`).
-    fn set_spindle_mass(&mut self, _mass: f64) {}
-    fn apply_spindle_state(&mut self, state: &BodyState);
+    fn set_spindle_mass(&mut self, _mass: f64) -> Result<(), CosimError> {
+        Ok(())
+    }
+    fn apply_spindle_state(&mut self, state: &BodyState) -> Result<(), CosimError>;
     /// BODY interface: the terrain force on the tire.
     fn apply_spindle_force(&mut self, _force: &TerrainForce) {}
     /// MESH interface.
     fn load_mesh_state(&self) -> MeshState {
         MeshState::default()
     }
-    fn apply_mesh_forces(&mut self, _contact: &MeshContact) {}
+    fn apply_mesh_forces(&mut self, _contact: &MeshContact) -> Result<(), CosimError> {
+        Ok(())
+    }
     fn load_spindle_force(&self) -> TerrainForce {
         TerrainForce::default()
     }
-    fn advance(&mut self, step_size: f64);
+    fn advance(&mut self, step_size: f64) -> Result<(), CosimError>;
 }
 
 /// `ChVehicleCosimTireNodeBypass`: a massless conduit with a cylinder that
@@ -738,11 +742,15 @@ impl Tire for BypassTire {
             ..CosimGeometry::default()
         }
     }
-    fn apply_spindle_state(&mut self, _state: &BodyState) {}
+    fn apply_spindle_state(&mut self, _state: &BodyState) -> Result<(), CosimError> {
+        Ok(())
+    }
     fn apply_spindle_force(&mut self, force: &TerrainForce) {
         self.force = *force;
     }
-    fn advance(&mut self, _step_size: f64) {}
+    fn advance(&mut self, _step_size: f64) -> Result<(), CosimError> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -829,8 +837,7 @@ impl<P: Tire> Participant for TireNode<P> {
         if !self.script.idle() {
             return Err(CosimError::Phase("advance during an exchange"));
         }
-        self.physics.advance(step_size);
-        Ok(())
+        self.physics.advance(step_size)
     }
 
     fn poll(&mut self) -> Option<Op> {
@@ -871,7 +878,7 @@ impl<P: Tire> TireNode<P> {
             }
             TireKey::Load => {
                 self.load = doubles(&m)[0];
-                self.physics.set_spindle_mass(self.load);
+                self.physics.set_spindle_mass(self.load)?;
                 if self.index == 0 {
                     let c = u8::from(self.physics.interface() == InterfaceType::Mesh);
                     self.script.send(Message::chars(me, terrain, 0, &[c]));
@@ -885,7 +892,7 @@ impl<P: Tire> TireNode<P> {
             TireKey::State => {
                 let d = doubles(&m);
                 let state = BodyState::from_slice(&d).unwrap_or_default();
-                self.physics.apply_spindle_state(&state);
+                self.physics.apply_spindle_state(&state)?;
                 match self.physics.interface() {
                     InterfaceType::Body => {
                         // A conduit: the received bytes go on unchanged.
@@ -936,7 +943,7 @@ impl<P: Tire> TireNode<P> {
                     vidx,
                     vforce: vec3s(&doubles(&m)),
                 };
-                self.physics.apply_mesh_forces(&contact);
+                self.physics.apply_mesh_forces(&contact)?;
                 let f = self.physics.load_spindle_force().to_array();
                 self.script.send(Message::doubles(me, mbs, tag, &f));
             }

@@ -1233,6 +1233,7 @@ vehicle-cosim-granular-nodes.csv	vehicle-cosim-granular-nodes		vehicle-cosim-gra
 vehicle-cosim-terrain-nodes.csv	vehicle-cosim-terrain-nodes		vehicle-cosim-terrain-nodes.csv
 vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
 vehicle-cosim-granular-dem.csv	vehicle-cosim-granular-dem		vehicle-cosim-granular-dem.csv
+vehicle-cosim-flexible-tire.csv	vehicle-cosim-flexible-tire		vehicle-cosim-flexible-tire.csv
 vehicle-cosim-granular-sph.csv	vehicle-cosim-granular-sph		vehicle-cosim-granular-sph.csv
 vehicle-cosim-granular-mesh.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-mesh.csv
 vehicle-cosim-granular-nsc.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-nsc.csv

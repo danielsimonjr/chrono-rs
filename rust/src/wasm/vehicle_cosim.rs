@@ -13,9 +13,9 @@ use crate::vehicle_cosim::replay::{
 };
 use crate::vehicle_cosim::{
     spec_size, spec_type, straight_path, BypassTire, ChronoTerrainType, CosimError, DbpRig,
-    DbpRigKind, GranularDemTerrain, GranularOmpTerrain, ImposedSlipActuation, Input, InterfaceType,
-    Message, Op, Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig,
-    WheeledMbsNode,
+    DbpRigKind, FlexibleTire, GranularDemTerrain, GranularOmpTerrain, ImposedSlipActuation, Input,
+    InterfaceType, Message, Op, Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode,
+    TestRig, WheeledMbsNode,
 };
 use std::cell::RefCell;
 
@@ -204,6 +204,38 @@ pub extern "C" fn cosim_use_mesh_interface() -> bool {
         }
         fresh
     })
+}
+
+/// Give rank 2, before `cosim_initialize`, the physics of
+/// `ChVehicleCosimTireNodeFlexible` from the text of an ANCFTire or
+/// ReissnerTire file in INPUT (at most 64 KiB), with steps of at most
+/// `step_size` s (`SetStepSize`), with or without its default `pressure`
+/// (`EnableTirePressure`). `compiled_quirks` as in [FlexibleTire::from_json].
+/// False on another rank, after initialization or for an invalid file; the
+/// node is then unchanged.
+#[no_mangle]
+pub extern "C" fn cosim_use_flexible_tire(
+    step_size: f64,
+    pressure: bool,
+    compiled_quirks: bool,
+) -> bool {
+    let tire = INPUT.with_borrow(|b| {
+        let json = std::str::from_utf8(b).ok().filter(|t| t.len() <= 1 << 16)?;
+        let mut tire = FlexibleTire::from_json(json, step_size, compiled_quirks).ok()?;
+        tire.enable_pressure(pressure).ok()?;
+        Some(tire)
+    });
+    with_node_mut(|node| {
+        let RigReplayNode::Tire(old) = node else {
+            return None;
+        };
+        if !old.traffic.is_empty() {
+            return None;
+        }
+        old.node.physics = ReplayTire::Flexible(Box::new(tire?));
+        Some(())
+    })
+    .is_some()
 }
 
 /// Give rank 1, before `cosim_initialize`, the physics of
@@ -856,27 +888,35 @@ pub extern "C" fn dbp_rig_advance(lin_vel: f64, dbp: f64) -> bool {
     rig(|r| r.advance(lin_vel, dbp), false)
 }
 
-/// `OutputData` of the rigid tire node of this instance into INPUT, at its
-/// present state: `kind` 0 the lines of `results.dat`, 1 `mesh_info.dat`, 2
-/// the mesh state file, 3 the terrain force file. Returns the length plus
+/// `OutputData` of the rigid or flexible tire node of this instance into INPUT,
+/// at its present state: `kind` 0 the lines of `results.dat`, 1
+/// `mesh_info.dat`, 2 the mesh state file, 3 the terrain force file; of a
+/// flexible tire also 4 the text of `PrintLowestNode` and 5 that of
+/// `PrintContactData` for the last terrain forces. Returns the length plus
 /// one, or 0 on another rank, for a bypass tire, a non-finite state or
 /// another kind.
 #[no_mangle]
 pub extern "C" fn cosim_tire_output(kind: u32) -> usize {
     let text = with_node(|node| match node {
-        RigReplayNode::Tire(r) => match &r.node.physics {
-            ReplayTire::Rigid(tire) => {
-                let files = tire.output()?;
-                match kind {
-                    0 => Some(files.results),
-                    1 => Some(files.mesh_info),
-                    2 => Some(files.mesh_state),
-                    3 => Some(files.terrain_force),
-                    _ => None,
-                }
+        RigReplayNode::Tire(r) => {
+            match (&r.node.physics, kind) {
+                (ReplayTire::Flexible(tire), 4) => return tire.lowest_node_text(),
+                (ReplayTire::Flexible(tire), 5) => return Some(tire.contact_text()),
+                _ => {}
             }
-            ReplayTire::Bypass(_) => None,
-        },
+            let files = match &r.node.physics {
+                ReplayTire::Rigid(tire) => tire.output()?,
+                ReplayTire::Flexible(tire) => tire.output()?,
+                ReplayTire::Bypass(_) => return None,
+            };
+            match kind {
+                0 => Some(files.results),
+                1 => Some(files.mesh_info),
+                2 => Some(files.mesh_state),
+                3 => Some(files.terrain_force),
+                _ => None,
+            }
+        }
         _ => None,
     });
     let Some(text) = text else {

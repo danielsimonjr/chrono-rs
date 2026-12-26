@@ -204,11 +204,13 @@ impl Tire for RigidMeshTire {
             ..CosimGeometry::default()
         }
     }
-    fn set_spindle_mass(&mut self, mass: f64) {
+    fn set_spindle_mass(&mut self, mass: f64) -> Result<(), CosimError> {
         self.spindle_mass = mass;
+        Ok(())
     }
-    fn apply_spindle_state(&mut self, state: &BodyState) {
+    fn apply_spindle_state(&mut self, state: &BodyState) -> Result<(), CosimError> {
         self.spindle = *state;
+        Ok(())
     }
     fn apply_spindle_force(&mut self, force: &TerrainForce) {
         self.force = *force;
@@ -225,7 +227,7 @@ impl Tire for RigidMeshTire {
         }
     }
     /// A force on a vertex that the mesh does not have is left out.
-    fn apply_mesh_forces(&mut self, contact: &MeshContact) {
+    fn apply_mesh_forces(&mut self, contact: &MeshContact) -> Result<(), CosimError> {
         let frame = Frame::new(self.spindle.pos, self.spindle.rot);
         let mut sum = TerrainForce {
             point: self.spindle.pos,
@@ -241,11 +243,13 @@ impl Tire for RigidMeshTire {
             }
         }
         self.force = sum;
+        Ok(())
     }
     fn load_spindle_force(&self) -> TerrainForce {
         self.force
     }
-    fn advance(&mut self, step_size: f64) {
+    fn advance(&mut self, step_size: f64) -> Result<(), CosimError> {
         self.time += step_size;
+        Ok(())
     }
 }

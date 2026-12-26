@@ -38979,21 +38979,33 @@ export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, 
 // stepSize }` that of ChVehicleCosimTerrainNodeSCM, `granularTerrain: { spec, stepSize,
 // settlingTime, compiledQuirks }` that of ChVehicleCosimTerrainNodeGranularOMP (SMC, settled
 // before the exchange) and `granularDemTerrain` (same keys) that of
-// ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM; errors() then measures them against the
-// recording.
-export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, meshInterface = false, rig, rigidTerrain, scmTerrain, granularTerrain, granularDemTerrain, ...options } = {}) {
+// ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM; `flexibleTire: { spec, stepSize, pressure,
+// compiledQuirks }` gives rank 2 that of ChVehicleCosimTireNodeFlexible (spec: the text of an
+// ANCFTire or ReissnerTire file; pressure: EnableTirePressure, true by default) and needs no
+// tireJSON; errors() then measures them against the recording.
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, flexibleTire, meshInterface = false, rig, rigidTerrain, scmTerrain, granularTerrain, granularDemTerrain, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
         height = 0, length = 6, width = 2, pathLength = 4, stepSize = 1e-3,
     } = options;
     const put = bytes => cosimInput(wasm, bytes);
+    if (flexibleTire !== undefined) {
+        check(tireJSON === undefined && bypassTire === undefined);
+        bypassTire = [0, 0.5, 0.25];
+    }
     const bypass = Array.isArray(bypassTire) && bypassTire.length === 3 && bypassTire.every(Number.isFinite);
     check(bypass ? tireJSON === undefined : typeof tireJSON === "string" && typeof tireOBJ === "string" && tireJSON !== "");
     put(new TextEncoder().encode(bypass ? `${trace}\0\0${bypassTire.join(",")}` : `${trace}\0${tireJSON}\0${tireOBJ}`));
     check(wasm.cosim_replay_open(rank, actuation, baseVel, slip, dbpWindow, slipWindow, delay, ramp, height, length, width, pathLength, stepSize));
     check(typeof meshInterface === "boolean");
     if (meshInterface) check(wasm.cosim_use_mesh_interface());
+    if (flexibleTire !== undefined) {
+        const { spec, stepSize: h = stepSize, pressure = true, compiledQuirks = false } = flexibleTire;
+        check(rank === 2 && typeof spec === "string" && typeof h === "number" && typeof pressure === "boolean" && typeof compiledQuirks === "boolean");
+        put(new TextEncoder().encode(spec));
+        check(wasm.cosim_use_flexible_tire(h, pressure, compiledQuirks));
+    }
     if (rig !== undefined) {
         const [x, y, z] = rig.location;
         check(wasm.cosim_use_rig(x, y, z, rig.mass));
@@ -39085,7 +39097,16 @@ function cosimRank(wasm, rank) {
             const n = wasm.cosim_dbp_output(time);
             return n === 0 ? null : pathString(wasm, n - 1);
         },
-        // OutputData of a rigid tire rank at its present state: the lines of results.dat, mesh_info.dat (frame 0 only
+        // PrintLowestNode and PrintContactData (the last terrain forces) of a flexible tire rank.
+        tireText() {
+            const [lowestNode, contactData] = [4, 5].map(kind => {
+                const n = wasm.cosim_tire_output(kind);
+                check(n !== 0);
+                return pathString(wasm, n - 1);
+            });
+            return { lowestNode, contactData };
+        },
+        // OutputData of a mesh tire rank at its present state: the lines of results.dat, mesh_info.dat (frame 0 only
         // in Chrono), and the mesh state and terrain force files of the frame.
         tireOutput() {
             const [results, meshInfo, meshState, terrainForce] = [0, 1, 2, 3].map(kind => {
