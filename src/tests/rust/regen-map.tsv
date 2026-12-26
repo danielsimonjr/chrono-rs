@@ -116,6 +116,7 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
+ray-cylinder.csv	ray-cylinder		ray-cylinder.csv
 optix-epsilon.csv	optix-camera		optix-epsilon.csv (LD_LIBRARY_PATH=BUILD/lib)
 optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
 optix-phase.csv	optix-camera		optix-phase.csv (LD_LIBRARY_PATH=BUILD/lib)

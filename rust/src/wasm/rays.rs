@@ -13,7 +13,7 @@ use crate::{
     rays::{
         device::{self, Error, Job, Setup, Words},
         schlick_phase, Aperture, Background, ColorCamera, ColorPixel, Hapke, Integrator, Light,
-        Lighting, Material, Reflectance, Scene, Shot, Texture, Textures, TimeBins,
+        Lighting, Material, Ray, Reflectance, Scene, Shot, Texture, Textures, TimeBins,
     },
     sensor::Formulas,
 };
@@ -317,6 +317,46 @@ pub extern "C" fn rays_pose(
         Some(())
     };
     RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(place).is_some().into())
+}
+
+/// The nearest surface along a ray from `x`, `y`, `z` (m) with the unit direction `dx`, `dy`, `dz` at the start of the
+/// exposure: range (m), unit normal, texture coordinates, tangent and material index in the shared output. 10, or 0 for a
+/// miss, an invalid ray or no ray sensors.
+#[no_mangle]
+pub extern "C" fn rays_surface(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64) -> i32 {
+    let (origin, direction) = (Vec3::new(x, y, z), Vec3::new(dx, dy, dz));
+    let unit = (direction.norm() - 1.).abs() <= 1e-6;
+    if !(origin.is_finite() && unit) {
+        return 0;
+    }
+    let row = RAYS.with_borrow(|slot| {
+        let scene = &slot.as_ref()?.scene;
+        let ray = Ray {
+            origin,
+            direction,
+            time: 0.,
+            near: 0.,
+            far: f64::MAX,
+            ignore: None,
+        };
+        let hit = scene.nearest(&ray)?;
+        let s = scene.surface(&ray, &hit)?;
+        let (n, t) = (s.normal, s.tangent);
+        let [u, v] = s.uv;
+        Some([
+            hit.range,
+            n.x,
+            n.y,
+            n.z,
+            u,
+            v,
+            t.x,
+            t.y,
+            t.z,
+            s.material as f64,
+        ])
+    });
+    row.map_or(0, |row| write(vec![row], |row| row))
 }
 
 /// [schlick_phase]: the part of the light per steradian that a medium scatters.

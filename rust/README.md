@@ -13237,6 +13237,7 @@ Run `node radar.mjs > radar.csv` to track an approaching box, a receding sphere 
 
 ```js
 const scene = await createSystem(source, [0, 0, 0]);
+- `sensors.surface(origin, direction)`, in Rust `Scene::nearest` and `Scene::surface`, gives the range, normal, texture coordinates, tangent and material where a ray meets the scene. The image of a cylinder covers its height as in `cylinder.cu`, also for a cylinder lower than its radius. The end disks have their own normals, where the shader gives both (0, 1, 0).
 scene.addBody({ fixed: true, position: [10, 0, 0], radius: 1 });
 const scan = scene.radar({ velocity: [3, 0, 0], backscatter: [0.8] });
 const echo = scan.hit(0);

@@ -7055,6 +7055,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     check(wasm.rays_advance(exposure));
                 },
                 fogScattering,
+                // The nearest surface along a ray (m, unit direction) at the start of the exposure, or null: range (m), unit
+                // normal, texture coordinates uv, the direction tangent in which u grows (in the coordinates of the unit
+                // shape) and the index of the material.
+                surface(origin, direction) {
+                    const values = [...vector(origin), ...vector(direction)];
+                    check(values.every(Number.isFinite) && Math.abs(Math.hypot(...values.slice(3)) - 1) <= 1e-6);
+                    const count = wasm.rays_surface(...values);
+                    if (count === 0) return null;
+                    const v = Array.from(geometryResult(wasm, count));
+                    return { range: v[0], normal: v.slice(1, 4), uv: v.slice(4, 6), tangent: v.slice(6, 9), material: v[9] };
+                },
                 // SchlickPhase: the part of the light per steradian that a medium scatters by an angle with this
                 // cosine. `k` above -1 and below 1 gives backward to forward scattering.
                 schlickPhase(cosine, k) {
@@ -17498,6 +17509,9 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
     const kind = ["camera", "lidar", "radar"][d[0]];
     const none = v => Number.isNaN(v) ? null : v;
     const count = { camera: 5, lidar: 11, radar: 6 }[kind];
+// The wavelengths of the red, green and blue channel of the physics-based camera (nm).
+export const physicalCameraWavelengths = Object.freeze([700, 546.1, 435.8]);
+
     const v = d.slice(4, 4 + count);
     const settings = kind === "camera" ? { width: v[0], height: v[1], fov: v[2], supersample: v[3],
         lens: ["pinhole", "fov"][v[4]] }

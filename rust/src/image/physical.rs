@@ -8,6 +8,10 @@
 use super::pixels;
 use crate::noise::Generator;
 
+/// The wavelengths of the red, green and blue channel (nm), `WAVELENGTH_RED`,
+/// `WAVELENGTH_GREEN` and `WAVELENGTH_BLUE` of `phys_cam_ops.cu`.
+pub const WAVELENGTHS: [f64; 3] = [700., 546.1, 435.8];
+
 /// Gaussian blur of each pixel with the diameter of its circle of confusion.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Defocus {

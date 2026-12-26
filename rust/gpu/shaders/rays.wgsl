@@ -435,7 +435,8 @@ fn chart(kind: u32, size: vec3f, point: vec3f, normal: vec3f) -> Chart {
         if (normal.y != 0.0) { return Chart(2.0 * size, vec2f(p.x, -p.z * normal.y), vec3f(1.0, 0.0, 0.0)); }
         return Chart(2.0 * size, vec2f(p.x, p.y * normal.z), vec3f(1.0, 0.0, 0.0));
     }
-    let full = vec3f(size.xx, 2.0 * max(size.y, 0.5 * size.x));
+    // A capsule can have an axis without length.
+    let full = vec3f(size.xx, 2.0 * select(max(size.y, 0.5 * size.x), size.y, kind == 2u));
     let p = point / full;
     if (kind == 2u && normal.z != 0.0) {
         return Chart(full, -normal.z * p.xy * 0.5 + 0.5, vec3f(-normal.z, 0.0, 0.0));
