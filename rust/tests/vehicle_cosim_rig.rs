@@ -418,8 +418,35 @@ fn invalid_rigs_and_specifications_are_refused() {
         RigidTerrain::from_json(&hooke, true).unwrap().model,
         SmcModel::Hooke
     );
+    // ChSystemSMC computes MultiStep as OneStep.
+    let step = |spec: &str| {
+        let mut t = RigidTerrain::from_json(spec, false).unwrap();
+        t.fixed_proxies = false;
+        let g = BypassTire::new(10., 0.5, 0.2).unwrap().geometry();
+        let setup = TerrainSetup {
+            wheeled: true,
+            interface: Some(InterfaceType::Body),
+            locations: vec![Vec3::ZERO],
+            geometry: vec![g],
+            object_map: vec![0],
+            load_mass: vec![100.],
+        };
+        t.on_initialize(&setup).unwrap();
+        for k in 0..20 {
+            let state = BodyState {
+                pos: Vec3::new(1. + 1e-7 * f64::from(k), 0., 0.499),
+                lin_vel: Vec3::X * 1e-3,
+                ..BodyState::default()
+            };
+            t.update_rigid_proxy(0, &state);
+            t.advance(1e-4).unwrap();
+        }
+        t.rigid_force(0).force
+    };
+    let multi = step(&swap("\"OneStep\"", "\"MultiStep\""));
+    assert_eq!(multi, step(spec));
+    assert_ne!(multi, step(&swap("\"OneStep\"", "\"None\"")));
     for bad in [
-        swap("\"OneStep\"", "\"MultiStep\""),
         swap("\"RIGID\"", "\"SCM\""),
         swap("\"Length\": 4", "\"Length\": -4"),
         swap("\"Poisson ratio\": 0.3", "\"Poisson ratio\": 0.5"),

@@ -160,9 +160,8 @@ impl RigidTerrain {
     /// `ChVehicleCosimTerrainNodeRigid(specfile, SMC)`: the text of a RIGID
     /// terrain specification such as `data/vehicle/cosim/terrain/rigid.json`.
     /// Rejects texts above [super::MAX_SPEC_BYTES], missing or nonpositive
-    /// dimensions, invalid materials and the MultiStep tangential model, which
-    /// [System] does not provide. Unknown model names keep the defaults, as
-    /// in the C++.
+    /// dimensions and invalid materials. Unknown model names keep the
+    /// defaults, as in the C++.
     pub fn from_json(text: &str, compiled_quirks: bool) -> Result<Self, CosimError> {
         Self::from_json_with(text, ContactMethod::Smc, compiled_quirks)
     }
@@ -243,11 +242,6 @@ impl RigidTerrain {
         if self.method == ContactMethod::Nsc && self.fixed_proxies {
             return Err(CosimError::Invalid(
                 "NSC contact does not support fixed proxies",
-            ));
-        }
-        if self.method == ContactMethod::Smc && self.tangential == TangentialModel::MultiStep {
-            return Err(CosimError::Invalid(
-                "the MultiStep tangential displacement model is not available",
             ));
         }
         Ok(())
@@ -537,7 +531,8 @@ impl Terrain for RigidTerrain {
         let model = Smc {
             model: self.model,
             use_material_properties: self.use_material_properties,
-            one_step: self.tangential == TangentialModel::OneStep,
+            // ChContactSMC has no history of its contacts and computes MultiStep as OneStep.
+            one_step: self.tangential != TangentialModel::None,
             ..Smc::default()
         };
         let set = if smc {
