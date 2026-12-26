@@ -62,9 +62,14 @@ pub(crate) struct TMeasyState {
 
 impl TMeasyState {
     fn unloaded(tire: &TMeasyTire) -> Self {
+        Self::fresh(tire.radius)
+    }
+
+    /// The history of a new tire of this unloaded radius. A Fiala tire uses only the lagged loads.
+    fn fresh(radius: f64) -> Self {
         Self {
             bristles: [0.; 2],
-            radius: tire.radius,
+            radius,
             forward: Vec3::X,
             dpi: 0.,
             lagged: None,
@@ -157,17 +162,22 @@ pub(crate) struct Wheel {
 
 #[derive(Clone, Debug)]
 enum Tire {
-    Fiala(FialaTire),
+    Fiala(FialaTire, TMeasyState),
     TMeasy(TMeasyModel, TMeasyState),
     Handling(HandlingModel, TMeasyState),
     Rigid(RigidTire),
 }
 
 impl Tire {
+    fn fiala(tire: FialaTire) -> Self {
+        let state = TMeasyState::fresh(tire.radius);
+        Self::Fiala(tire, state)
+    }
+
     // Mass in kg and principal moments in kg.m2 that the tire adds to its spindle.
     fn mass_properties(&self) -> (f64, Vec3) {
         match self {
-            Self::Fiala(t) => (t.mass, t.inertia),
+            Self::Fiala(t, _) => (t.mass, t.inertia),
             Self::TMeasy(t, _) => (t.design.mass, t.design.inertia),
             Self::Handling(t, _) => t.mass_properties(),
             Self::Rigid(t) => (t.mass, t.inertia),
@@ -217,7 +227,7 @@ impl Wheel {
             return Some((state, None));
         };
         let (radius, width) = match tire {
-            Tire::Fiala(t) => (t.radius, t.patch.width),
+            Tire::Fiala(t, _) => (t.radius, t.patch.width),
             Tire::TMeasy(t, _) => (t.design.radius, t.design.width),
             Tire::Handling(t, _) => (t.radius(), t.width()),
             // The contact solver produces the load. No disc is sampled.
@@ -246,7 +256,7 @@ impl Wheel {
         // A query has a zero step and keeps the bristles.
         let dt = if dt > 0. { self.step.unwrap_or(dt) } else { dt };
         let next = match (tire, patch) {
-            (Tire::Fiala(tire), Some(patch)) => {
+            (Tire::Fiala(tire, old), Some(patch)) => {
                 let (force, moment) = tire.patch_wrench(
                     patch,
                     contact_axes(axle, patch, self.method),
@@ -257,9 +267,9 @@ impl Wheel {
                 state.force = force;
                 state.moment = moment + (patch.point - state.position).cross(force);
                 state.moment.is_finite().then_some(())?;
-                None
+                old.lagged.map(|_| *old)
             }
-            (Tire::Fiala(_), None) => None,
+            (Tire::Fiala(_, old), None) => old.lagged.map(|_| *old),
             (Tire::TMeasy(tire, old), Some(patch)) => Some(tire.contact(
                 &mut state,
                 patch,
@@ -282,16 +292,18 @@ impl Wheel {
             (Tire::Rigid(_), _) => None,
         };
         let lag = match tire {
-            Tire::TMeasy(_, old) | Tire::Handling(_, old) => old.lagged,
-            _ => None,
+            Tire::Fiala(_, old) | Tire::TMeasy(_, old) | Tire::Handling(_, old) => old.lagged,
+            Tire::Rigid(_) => None,
         };
         let mut next = next;
         if let (Some(previous), Some(n)) = (lag, next.as_mut()) {
             // A disc that leaves the terrain so fast that the damping turns the normal force negative has no contact:
             // the compiled Synchronize clears `in_contact` (ChTMeasyTire.cpp:144, ChPac02Tire.cpp:1788,
             // ChPac89Tire.cpp:94, ChTMsimpleTire.cpp:126), and GetTireForce then returns zero in place of the force of
-            // the last Advance (ChForceElementTire.cpp:51).
-            let (now, applied) = match patch.filter(|_| state.force != Vec3::ZERO) {
+            // the last Advance (ChForceElementTire.cpp:51). ChFialaTire::Synchronize keeps `in_contact` with a normal
+            // force of zero, so that a Fiala tire still applies the force of the last Advance.
+            let touches = matches!(tire, Tire::Fiala(..)) || state.force != Vec3::ZERO;
+            let (now, applied) = match patch.filter(|_| touches) {
                 Some(patch) => lag_loads(
                     contact_axes(axle, patch, self.method),
                     patch.point - state.position,
@@ -324,7 +336,9 @@ impl Wheel {
     }
 
     pub(crate) fn commit_bristles(&mut self, next: TMeasyState) {
-        if let Some(Tire::TMeasy(_, old) | Tire::Handling(_, old)) = &mut self.tire {
+        if let Some(Tire::Fiala(_, old) | Tire::TMeasy(_, old) | Tire::Handling(_, old)) =
+            &mut self.tire
+        {
             *old = next
         }
     }
@@ -475,7 +489,7 @@ impl System {
         if !spec.valid() || !offset.is_finite() || tire.as_ref().is_some_and(|t| !t.valid()) {
             return None;
         }
-        self.mount(spindle, spec, offset, tire.map(Tire::Fiala), None)
+        self.mount(spindle, spec, offset, tire.map(Tire::fiala), None)
     }
 
     /// Mount an estimated or fully parameterized TMeasy tire with initially unstressed tread.
@@ -512,7 +526,7 @@ impl System {
         if !tire.valid() {
             return None;
         }
-        self.fit(id, Tire::Fiala(tire), None)
+        self.fit(id, Tire::fiala(tire), None)
     }
 
     /// Fit a bare rim with a rigid tire, which gives the spindle its contact shape as [Self::add_rigid_wheel] does.
@@ -551,9 +565,9 @@ impl System {
     /// the force of the previous ChForceElementTire::Advance, expressed in
     /// the present contact frame (`lag` true); or apply the loads of the step
     /// itself (false, the default). Switching on starts with zero loads.
-    /// False for a wheel without a TMeasy or handling tire.
+    /// False for a bare rim and a rigid tire, whose contact force the solver finds.
     pub fn set_tire_force_lag(&mut self, id: usize, lag: bool) -> bool {
-        let Some(Tire::TMeasy(_, state) | Tire::Handling(_, state)) =
+        let Some(Tire::Fiala(_, state) | Tire::TMeasy(_, state) | Tire::Handling(_, state)) =
             self.wheels.get_mut(id).and_then(|w| w.tire.as_mut())
         else {
             return false;
@@ -567,8 +581,10 @@ impl System {
     /// Whether the wheel applies its tire loads one step late.
     pub fn tire_force_lag(&self, id: usize) -> Option<bool> {
         match self.wheels.get(id)?.tire.as_ref()? {
-            Tire::TMeasy(_, state) | Tire::Handling(_, state) => Some(state.lagged.is_some()),
-            _ => None,
+            Tire::Fiala(_, state) | Tire::TMeasy(_, state) | Tire::Handling(_, state) => {
+                Some(state.lagged.is_some())
+            }
+            Tire::Rigid(_) => None,
         }
     }
 
@@ -576,7 +592,7 @@ impl System {
     pub fn tmeasy_model(&self, id: usize) -> Option<&TMeasyModel> {
         match self.wheels.get(id)?.tire.as_ref()? {
             Tire::TMeasy(tire, _) => Some(tire),
-            Tire::Fiala(_) | Tire::Handling(..) | Tire::Rigid(_) => None,
+            Tire::Fiala(..) | Tire::Handling(..) | Tire::Rigid(_) => None,
         }
     }
 
@@ -596,18 +612,19 @@ impl System {
         self.tire_lagged_loads(id)
     }
 
-    /// [Self::tmeasy_lagged_loads] of a TMeasy or a handling tire.
+    /// [Self::tmeasy_lagged_loads] of a Fiala, a TMeasy or a handling tire.
     pub fn tire_lagged_loads(&self, id: usize) -> Option<[Vec3; 2]> {
         match self.wheels.get(id)?.tire.as_ref()? {
-            Tire::TMeasy(_, old) | Tire::Handling(_, old) => old.lagged,
-            _ => None,
+            Tire::Fiala(_, old) | Tire::TMeasy(_, old) | Tire::Handling(_, old) => old.lagged,
+            Tire::Rigid(_) => None,
         }
     }
 
-    /// Replace the history of a TMeasy tire, as a restart from a recorded state needs: the Dahl tread deflections
+    /// Replace the history of a TMeasy or a Fiala tire, as a restart from a recorded state needs: the Dahl tread deflections
     /// `bristles` (`brx`, `bry` of ChTMeasyTire::SetInternalStates, m) and, for a wheel with the force lag of
     /// [Self::set_tire_force_lag], the `lagged` force and moment of the last Advance in contact axes (N, N·m), which
-    /// must be None without the lag. Returns false, with the system unchanged, for a wheel without a TMeasy tire, a
+    /// must be None without the lag. A Fiala tire has no bristles: both must be 0 (ChForceElementTire::GetInternalStates).
+    /// Returns false, with the system unchanged, for a wheel with another tire or none, a
     /// value that is not finite or a `lagged` that does not match the lag switch.
     pub fn set_tmeasy_history(
         &mut self,
@@ -615,9 +632,10 @@ impl System {
         bristles: [f64; 2],
         lagged: Option<[Vec3; 2]>,
     ) -> bool {
-        let Some(Tire::TMeasy(_, state)) = self.wheels.get_mut(id).and_then(|w| w.tire.as_mut())
-        else {
-            return false;
+        let state = match self.wheels.get_mut(id).and_then(|w| w.tire.as_mut()) {
+            Some(Tire::TMeasy(_, state)) => state,
+            Some(Tire::Fiala(_, state)) if bristles == [0.; 2] => state,
+            _ => return false,
         };
         if !bristles.iter().all(|b| b.is_finite())
             || lagged.is_some() != state.lagged.is_some()
@@ -919,7 +937,7 @@ impl System {
     /// the system. Invalid handles, bare rims and other tire models return None.
     pub fn fiala_kinematics(&self, id: usize) -> Option<FialaKinematics> {
         let wheel = self.wheels.get(id)?;
-        let Tire::Fiala(tire) = wheel.tire.as_ref()? else {
+        let Tire::Fiala(tire, _) = wheel.tire.as_ref()? else {
             return None;
         };
         let (s, patch) = wheel.probe(self.bodies(), &self.wheel_terrain)?;

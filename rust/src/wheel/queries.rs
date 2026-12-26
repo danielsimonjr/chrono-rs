@@ -42,7 +42,7 @@ impl System {
     /// rim, None for an invalid handle.
     pub fn tire_template(&self, id: usize) -> Option<Option<&'static str>> {
         Some(self.wheels.get(id)?.tire.as_ref().map(|t| match t {
-            Tire::Fiala(_) => "FialaTire",
+            Tire::Fiala(..) => "FialaTire",
             Tire::TMeasy(..) => "TMeasyTire",
             Tire::Handling(model, _) => model.template(),
             Tire::Rigid(_) => "RigidTire",
@@ -54,7 +54,7 @@ impl System {
     /// for a bare rim and an invalid handle.
     pub fn tire_radius(&self, id: usize) -> Option<f64> {
         Some(match self.wheels.get(id)?.tire.as_ref()? {
-            Tire::Fiala(tire) => tire.radius,
+            Tire::Fiala(tire, _) => tire.radius,
             Tire::Rigid(tire) => tire.radius,
             Tire::TMeasy(_, state) | Tire::Handling(_, state) => state.radius,
         })
@@ -123,7 +123,9 @@ impl System {
         let axle = state.orientation.rotate(Vec3::Y);
         let axes = super::contact_axes(axle, patch, wheel.method);
         let mut plain = wheel.clone();
-        if let Some(Tire::TMeasy(_, old) | Tire::Handling(_, old)) = &mut plain.tire {
+        if let Some(Tire::Fiala(_, old) | Tire::TMeasy(_, old) | Tire::Handling(_, old)) =
+            &mut plain.tire
+        {
             old.lagged = None;
         }
         let (load, _) = plain.sample(self.bodies(), &self.wheel_terrain, 0.)?;
@@ -155,7 +157,7 @@ impl System {
     /// for a bare rim, a rigid tire and an invalid handle.
     pub fn tire_states(&self, id: usize) -> Option<[f64; 2]> {
         match self.wheels.get(id)?.tire.as_ref()? {
-            Tire::Fiala(_) => Some([0.; 2]),
+            Tire::Fiala(..) => Some([0.; 2]),
             Tire::TMeasy(_, old) | Tire::Handling(_, old) => Some(old.bristles),
             Tire::Rigid(_) => None,
         }
@@ -169,7 +171,7 @@ impl System {
             return None;
         }
         match self.wheels.get_mut(id)?.tire.as_mut()? {
-            Tire::Fiala(_) => {}
+            Tire::Fiala(..) => {}
             Tire::TMeasy(_, old) | Tire::Handling(_, old) => old.bristles = states,
             Tire::Rigid(_) => return None,
         }

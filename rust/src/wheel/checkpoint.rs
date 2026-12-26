@@ -28,9 +28,10 @@ const HANDLING: u8 = 0x80;
 
 // The one-step force lag (System::set_tire_force_lag) appends the six lagged
 // load components after the record: kind 3 instead of 2 for a TMeasy tire,
-// bit 4 for a handling tire. Records without the lag are unchanged.
+// bit 4 for a Fiala or a handling tire. Records without the lag are unchanged.
 const LAGGED_TMEASY: u8 = 3;
 const LAGGED_HANDLING: u8 = 0x10;
+const LAGGED_FIALA: u8 = 0x10;
 
 // A record of a tire with its own step size (System::set_tire_step) starts
 // with this tag, a bare rim with the unused sampler 3, and the step in s. The
@@ -106,7 +107,8 @@ impl Wheel {
         // Legacy single-point records keep tags 0, 1 and 2 byte for byte.
         let kind = match &self.tire {
             None => 0,
-            Some(Tire::Fiala(_)) => 1,
+            Some(Tire::Fiala(_, old)) if old.lagged.is_some() => LAGGED_FIALA | 1,
+            Some(Tire::Fiala(..)) => 1,
             Some(Tire::Handling(model, old)) => {
                 let lagged = if old.lagged.is_some() {
                     LAGGED_HANDLING
@@ -143,14 +145,14 @@ impl Wheel {
             if let Some(road) = &self.road {
                 road.write(w)?;
             }
-            let t = match tire {
+            let (t, lagged) = match tire {
                 Tire::Rigid(t) => return t.write(w),
                 Tire::Handling(model, old) => {
                     model.write(w)?;
                     write_state(w, old)?;
                     return write_lagged(w, old.lagged);
                 }
-                Tire::Fiala(t) => t,
+                Tire::Fiala(t, old) => (t, old.lagged),
                 Tire::TMeasy(model, old) => {
                     let t = &model.design;
                     w.f64(t.mass)?;
@@ -200,6 +202,7 @@ impl Wheel {
                 w.f64(depth)?;
                 w.f64(force)?;
             }
+            write_lagged(w, lagged)?;
         }
         Some(())
     }
@@ -228,7 +231,8 @@ impl Wheel {
         }
         let saved_radius = tag & RADIUS != 0;
         let tmeasy = matches!(tag & 3, 2 | LAGGED_TMEASY);
-        if tag & (FULL | RADIUS | HEADING) != 0 && !tmeasy {
+        let lagged_fiala = tag & 3 == 1 && tag & (FULL | RADIUS | HEADING) == LAGGED_FIALA;
+        if tag & (FULL | RADIUS | HEADING) != 0 && !tmeasy && !lagged_fiala {
             return None;
         }
         let full = tag & FULL != 0;
@@ -325,7 +329,9 @@ impl Wheel {
             if !tire.valid() {
                 return None;
             }
-            wheel.tire = Some(Tire::Fiala(tire));
+            let mut state = TMeasyState::fresh(tire.radius);
+            state.lagged = read_lagged(r, lagged_fiala)?;
+            wheel.tire = Some(Tire::Fiala(tire, state));
         }
         Some(wheel)
     }
@@ -357,7 +363,7 @@ mod tests {
         copy.wheels[0].spindle = id + 1;
         assert!(copy.checkpoint().is_none());
         copy.wheels[0].spindle = id;
-        let Some(Tire::Fiala(tire)) = &mut copy.wheels[0].tire else {
+        let Some(Tire::Fiala(tire, _)) = &mut copy.wheels[0].tire else {
             panic!()
         };
         tire.curve[1][0] = 0.;
@@ -424,5 +430,52 @@ mod tests {
         // At 1 m/s the tire still pushes with the force of the last step; at 50 m/s only gravity acts.
         assert!(fall(world.clone(), 1.) > 0.);
         assert!((fall(world, 50.) + 9.81e-3).abs() < 1e-13);
+    }
+
+    /// ChFialaTire::Synchronize keeps `in_contact` while the damping outweighs the spring (ChFialaTire.cpp:96), so
+    /// that ChForceElementTire::GetTireForce applies the force of the last Advance one more time, and zero after it.
+    #[test]
+    fn a_fiala_tire_applies_its_force_one_step_late() {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let id = world.add_body(Body::new(80., 0.45 * Vec3::Z).unwrap());
+        let spec = WheelSpec::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json"
+        ))
+        .unwrap();
+        let tire = FialaTire::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/tire/HMMWV_FialaTire.json"
+        ))
+        .unwrap();
+        let wheel = world.add_wheel(id, spec, 0., Some(tire)).unwrap();
+        assert_eq!(world.tire_force_lag(wheel), Some(false));
+        assert!(world.set_tire_force_lag(wheel, true));
+        assert_eq!(world.tire_force_lag(wheel), Some(true));
+        // The first step applies no tire force, the second one that of the first state.
+        let load = world.tire_report(wheel).unwrap().force;
+        assert!(load.z > 1000.);
+        world.step(1e-3).unwrap();
+        assert!((world.body(id).unwrap().velocity.z + 9.81e-3).abs() < 1e-15);
+        assert_eq!(world.tire_lagged_loads(wheel).unwrap()[0], load);
+        let saved = world.checkpoint().unwrap();
+        let mut plain = world.clone();
+        assert!(plain.set_tire_force_lag(wheel, false));
+        assert_eq!(plain.checkpoint().unwrap().len() + 48, saved.len());
+        let mut copy = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), saved);
+        let speed = 50. * Vec3::Z;
+        let mass = copy.body(id).unwrap().mass();
+        for push in [load.z, 0.] {
+            copy.body_mut(id).unwrap().velocity = speed;
+            copy.step(1e-3).unwrap();
+            let change = copy.body(id).unwrap().velocity.z - speed.z;
+            assert!((change - (push / mass - 9.81) * 1e-3).abs() < 1e-13);
+        }
+        // A Fiala tire has no bristles to restore.
+        let loads = Some([Vec3::X, Vec3::Y]);
+        assert!(!world.set_tmeasy_history(wheel, [1e-3, 0.], loads));
+        assert!(!world.set_tmeasy_history(wheel, [0.; 2], None));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+        assert!(world.set_tmeasy_history(wheel, [0.; 2], loads));
+        assert_eq!(world.tire_lagged_loads(wheel), loads);
     }
 }

@@ -31,7 +31,8 @@
 //!
 //! A vehicle has two to four axles. The wrapper has no
 //! `SetRigidSteeringColumn` of `HMMWV_Full`. The tires apply their force one step late, as
-//! `ChWheel::Synchronize` does ([System::set_tire_force_lag]).
+//! `ChWheel::Synchronize` does ([System::set_tire_force_lag]); a rigid tire has contacts, whose forces the solver
+//! finds in the step itself.
 use crate::{
     antiroll::AntirollBarSpec,
     coupled::Couplings,

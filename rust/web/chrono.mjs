@@ -4045,8 +4045,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeText(wasm, tireJSON);
             check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
         },
-        // Apply the loads of a TMeasy or handling tire one step late, as ChWheel::Synchronize does (true), or in the
-        // step itself (false).
+        // Apply the loads of a Fiala, TMeasy or handling tire one step late, as ChWheel::Synchronize does (true), or in
+        // the step itself (false).
         setTireForceLag(handle, lag) {
             check(typeof lag === "boolean");
             check(wasm.wheel_set_tire_force_lag(index(handle, 2 ** 31), Number(lag)));
