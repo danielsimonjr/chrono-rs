@@ -38072,13 +38072,13 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
         /**
          * AddRigidObstacle: { mesh (the text of an OBJ file, at most 256 KiB for all obstacles), density (kg/m3),
          * position, rotation, box: { center, dimensions } (the active domain on SCM terrain), material: [mu, cr, Y, nu,
-         * kn, gn, kt, gt] }. At most 256 obstacles.
+         * kn, gn, kt, gt], name (of the mesh in visualizationFile(), at most 256 bytes) }. At most 256 obstacles.
          */
-        addObstacle({ mesh, density, position, rotation = [1, 0, 0, 0], box, material }) {
-            check(typeof mesh === "string");
+        addObstacle({ mesh, name = "", density, position, rotation = [1, 0, 0, 0], box, material }) {
+            check(typeof mesh === "string" && typeof name === "string" && !name.includes("\0"));
             const v = flat([[density], position, rotation, box.center, box.dimensions, material]);
             check(v.length === 22 && position.length === 3 && rotation.length === 4 && box.center.length === 3 && box.dimensions.length === 3);
-            const obj = new TextEncoder().encode(mesh);
+            const obj = new TextEncoder().encode(`${name}\0${mesh}`);
             const bytes = new Uint8Array(22 * 8 + obj.length);
             bytes.set(new Uint8Array(new Float64Array(v).buffer));
             bytes.set(obj, 22 * 8);
@@ -38121,7 +38121,7 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
         },
         /**
          * OnInitialize with the interface "BODY" or "MESH" for the objects [{ loadMass (kg), geometry }], the geometry as
-         * for createCosimNodeTools sendGeometry; at most 8192 vertices together.
+         * for createCosimNodeTools sendGeometry; at most 256 objects and 8192 vertices together.
          */
         initialize(meshInterface, objects) {
             check(meshInterface === "BODY" || meshInterface === "MESH");
@@ -38209,6 +38209,16 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
         },
         /** The particles of OutputVisualizationData of a DEM bed (visualization/vis_N.csv). */
         visualizationParticles: () => text(5),
+        /**
+         * The file visualization/vis_N.dat of OutputVisualizationData: the container and the obstacles of a rigid node, the
+         * particles of an OMP bed or the obstacles of a DEM bed. `id` is the GetIdentifier of the first of these bodies.
+         */
+        visualizationFile(id = 0) {
+            index(id);
+            const n = wasm.cosim_terrain_text(6, id, 0);
+            check(n !== 0);
+            return pathString(wasm, n - 1);
+        },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }

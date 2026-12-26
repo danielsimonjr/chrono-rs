@@ -15,7 +15,7 @@ use crate::solver::Apgd;
 use crate::surface::TriangleMesh;
 use crate::vehicle_cosim::{
     BodyState, CosimError, CosimGeometry, GranularDemTerrain, GranularOmpTerrain, InterfaceType,
-    MeshState, RigidObstacle, RigidTerrain, ScmTerrain, Terrain, TerrainSetup,
+    MeshState, RigidObstacle, RigidTerrain, ScmTerrain, Terrain, TerrainSetup, MAX_OBSTACLE_NAME,
 };
 use std::cell::RefCell;
 
@@ -23,6 +23,8 @@ use std::cell::RefCell;
 /// terrain and most bytes of the OBJ texts of all obstacles together, for less
 /// than 96 MiB of memory.
 const MAX_VERTICES: usize = 8192;
+/// Most objects of a node.
+const MAX_OBJECTS: usize = 256;
 const MAX_GRID_NODES: usize = 1 << 17;
 const MAX_OBJ_BYTES: usize = 256 << 10;
 /// Most APGD iterations of a step.
@@ -194,7 +196,8 @@ pub extern "C" fn cosim_terrain_open(kind: u32, step_size: f64, compiled_quirks:
 /// `AddRigidObstacle` before [cosim_terrain_initialize]: 22 doubles in INPUT
 /// (density in kg/m3, position, rotation, center and dimensions of the box in
 /// m, then friction, restitution, Young modulus, Poisson ratio, kn, gn, kt,
-/// gt), then the text of the OBJ file (at most 256 KiB for all obstacles).
+/// gt), then the name of the mesh, a NUL byte and the text of the OBJ file (at
+/// most 256 KiB for all obstacles).
 /// False, with the node unchanged, for an invalid obstacle.
 #[no_mangle]
 pub extern "C" fn cosim_terrain_add_obstacle() -> bool {
@@ -204,12 +207,15 @@ pub extern "C" fn cosim_terrain_add_obstacle() -> bool {
         for (v, b) in v.iter_mut().zip(head.as_chunks::<8>().0) {
             *v = f64::from_le_bytes(*b);
         }
-        if obj.len() > MAX_OBJ_BYTES {
+        let end = obj.iter().position(|&b| b == 0)?;
+        let (name, obj) = (&obj[..end], &obj[end + 1..]);
+        if name.len() > MAX_OBSTACLE_NAME || obj.len() > MAX_OBJ_BYTES {
             return None;
         }
         let f = |k: usize| v[14 + k] as f32;
         let obstacle = RigidObstacle {
             mesh: TriangleMesh::from_obj(std::str::from_utf8(obj).ok()?).ok()?,
+            name: std::str::from_utf8(name).ok()?.into(),
             density: v[0],
             position: vec3(&v[1..]),
             rotation: Quat::new(v[4], v[5], v[6], v[7]),
@@ -385,6 +391,9 @@ fn setup(v: &[f64], mesh: bool) -> Option<TerrainSetup> {
     };
     let mut rest = v;
     while let [mass, tail @ ..] = rest {
+        if setup.load_mass.len() == MAX_OBJECTS {
+            return None;
+        }
         let (geometry, tail) = CosimGeometry::from_numbers(tail).ok()?;
         setup.object_map.push(setup.load_mass.len());
         setup.load_mass.push(*mass);
@@ -399,7 +408,7 @@ fn setup(v: &[f64], mesh: bool) -> Option<TerrainSetup> {
 
 /// `OnInitialize` with the MESH (`mesh`) or the BODY interface: doubles in
 /// INPUT, for each object its load mass (kg) and its geometry list (see
-/// `CosimGeometry::to_numbers`), at most 8192 vertices together. False, with
+/// `CosimGeometry::to_numbers`), at most 256 objects and 8192 vertices together. False, with
 /// the node unchanged, for invalid objects and an initialized node.
 #[no_mangle]
 pub extern "C" fn cosim_terrain_initialize(mesh: bool) -> bool {
@@ -525,11 +534,17 @@ pub extern "C" fn cosim_terrain_set_obstacle(k: usize) -> bool {
 /// checkpoint of a built SCM or granular node; of a granular one also 2 the
 /// file of `OnOutputData`, 3 `settling_stats.info` with the wall-clock time
 /// `time` (s), 4 the settling file `k` (from 0) and 5 the particles of
-/// `OutputVisualizationData` (DEM). Returns the length plus one, or 0 for no
+/// `OutputVisualizationData` (DEM); 6 the bodies of `OutputVisualizationData`
+/// (rigid and granular nodes; the obstacles of DEM) with the identifier `k` for
+/// the first one. Returns the length plus one, or 0 for no
 /// such text.
 #[no_mangle]
 pub extern "C" fn cosim_terrain_text(kind: u32, k: usize, time: f64) -> usize {
+    let id = i32::try_from(k).ok();
     put_text(with(None, |t| match (&mut t.node, kind) {
+        (Node::Rigid(r), 6) => r.visualization_file(id?),
+        (Node::Omp(s), 6) => s.visualization_file(id?),
+        (Node::Dem(s), 6) => s.obstacle_file(id?),
         (Node::Rigid(r), 0) => Some(r.settings_info()),
         (Node::Scm(s), 0) => Some(s.settings_info()),
         (Node::Scm(s), 1) => s.write_checkpoint(),

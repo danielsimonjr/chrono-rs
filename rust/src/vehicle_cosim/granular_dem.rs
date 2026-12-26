@@ -47,6 +47,7 @@ use super::granular::{
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
 use crate::chrono_io::csv::CsvWriter;
+use crate::chrono_io::utils::write_visualization_assets;
 use crate::cxx_text::general;
 use crate::dem::output::{ANG_VEL_COMPONENTS, FORCE_COMPONENTS, VEL_COMPONENTS};
 use crate::dem::{Dem, Friction, Integrator, Mesh, Surface, SurfaceCoefficients};
@@ -239,8 +240,8 @@ impl GranularDemTerrain {
             && positive(self.init_depth)
             && positive(self.separation_factor)
             && positive(self.step_size)
-            && self.settling_time.is_finite()
             && positive(self.settling_fps)
+            && self.settling_time.is_finite()
             && self.settling_time >= 0.
             && self
                 .settling_energy
@@ -462,6 +463,32 @@ impl GranularDemTerrain {
     /// construction.
     pub fn visualization_file(&self) -> Option<String> {
         String::from_utf8(self.dem.as_ref()?.particle_file()?).ok()
+    }
+
+    /// The file `visualization/vis_N.dat` that `OutputVisualizationData`
+    /// writes for the obstacles beside [Self::visualization_file]: the pose
+    /// and the mesh name of each one. `id` is the `GetIdentifier` of the
+    /// first obstacle; the others follow. In the compiled node the bodies of
+    /// this file are not those that the DEM moves
+    /// (ChVehicleCosimTerrainNodeGranularDEM.cpp:790), so with
+    /// [Self::compiled_quirks] the obstacles stay where `Construct` placed
+    /// them. None without an obstacle, before construction and for
+    /// identifiers above the largest i32.
+    pub fn obstacle_file(&self, id: i32) -> Option<String> {
+        self.dem.as_ref().filter(|_| !self.obstacles.is_empty())?;
+        let mut bodies = Vec::with_capacity(self.obstacles.len());
+        for (k, o) in self.obstacles.iter().enumerate() {
+            let state = match self.compiled_quirks {
+                true => BodyState {
+                    pos: o.position,
+                    rot: o.rotation,
+                    ..BodyState::default()
+                },
+                false => self.obstacle(k)?,
+            };
+            bodies.push(o.asset(id.checked_add(i32::try_from(k).ok()?)?, &state));
+        }
+        write_visualization_assets(&bodies, &[], |_| true, true, ",")
     }
 
     /// The files `settling/settling_N.csv` of the last [Self::settle], from

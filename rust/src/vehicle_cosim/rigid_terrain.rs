@@ -22,6 +22,9 @@ use super::chrono_terrain::{
 };
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, InterfaceType, MeshContact, MeshState, TerrainForce, GRAVITY};
+use crate::chrono_io::utils::{
+    write_visualization_assets, AssetBody, AssetGeometry, AssetShape, CollisionShape,
+};
 use crate::cxx_text::general;
 use crate::geometry::CollisionMesh;
 use crate::joints::{Joint, Solver};
@@ -35,6 +38,8 @@ use crate::surface::TriangleMesh;
 
 /// Collision margin of Bullet boxes in Chrono (`ChCollisionModel` default), in m.
 const BOX_MARGIN: f64 = 0.01;
+/// Height of the box of the container, below z = 0, in m.
+const CONTAINER_HEIGHT: f64 = 0.2;
 /// Most vertices of all mesh objects together, one proxy body each. A step
 /// fails for thousands of vertices closer to each other than the proxy radius:
 /// their overlaps exceed the visits that the broadphase allows.
@@ -340,6 +345,34 @@ impl RigidTerrain {
         )
     }
 
+    /// The file `visualization/vis_N.dat` of `OutputVisualizationData`: the
+    /// pose and the box of the container, then the pose and the mesh name of
+    /// each obstacle. `id` is the `GetIdentifier` of the container; the other
+    /// bodies follow in the order of their construction. None before the
+    /// initialization and for identifiers above the largest i32.
+    pub fn visualization_file(&self, id: i32) -> Option<String> {
+        let sys = self.system.as_ref()?;
+        let container = self.proxies.len();
+        let b = sys.body(container)?;
+        let mut bodies = vec![AssetBody {
+            id,
+            active: !b.fixed,
+            frame: Frame::IDENTITY,
+            shapes: vec![AssetShape {
+                frame: Frame::new(b.position, b.orientation),
+                color: None,
+                geometry: AssetGeometry::Solid(CollisionShape::Box {
+                    half_lengths: Vec3::new(self.length, self.width, CONTAINER_HEIGHT) * 0.5,
+                }),
+            }],
+        }];
+        for (o, &body) in self.obstacles.iter().zip(&self.obstacle_bodies) {
+            let id = id.checked_add(i32::try_from(body - container).ok()?)?;
+            bodies.push(o.asset(id, &RigidObstacle::state(sys, body)?));
+        }
+        write_visualization_assets(&bodies, &[], |_| true, true, ",")
+    }
+
     fn terrain_surface(&self, body: &mut Body) {
         let f = |x: f64| x as f32;
         let m = &self.material;
@@ -492,6 +525,7 @@ pub(super) fn proxy_body(setup: &TerrainSetup, i: usize, radius: f64) -> Result<
         body.cylinder =
             Some(crate::geometry::Cylinder::new(c.radius, c.length).ok_or(bad.clone())?);
         body.reference_to_com = Frame::new(c.pos, c.rot);
+        body.compound = (body.reference_to_com != Frame::IDENTITY).then_some(Frame::IDENTITY);
         c.material
     } else if let Some(s) = g.spheres.first() {
         if s.pos != Vec3::ZERO {
@@ -525,7 +559,6 @@ impl Terrain for RigidTerrain {
 
     fn on_initialize(&mut self, setup: &TerrainSetup) -> Result<(), CosimError> {
         self.validate()?;
-        body.compound = (body.reference_to_com != Frame::IDENTITY).then_some(Frame::IDENTITY);
         let mut sys = System::new(Vec3::new(0., 0., GRAVITY));
         sys.mesh_contact_mode = MeshContactMode::Scalar;
         let smc = self.method == ContactMethod::Smc;
@@ -567,11 +600,13 @@ impl Terrain for RigidTerrain {
             first.push(proxies.len());
         }
         // The container: mass 1 kg, unit inertia, box below z = 0.
-        let lengths = Vec3::new(self.length, self.width, 0.2);
+        let lengths = Vec3::new(self.length, self.width, CONTAINER_HEIGHT);
         let mut container = Body::cuboid(1., Vec3::new(self.length / 2., 0., -0.1), lengths)
             .map_err(|_| spec_error())?;
         container.inertia = Vec3::new(1., 1., 1.);
         container.mesh_box_margin = BOX_MARGIN;
+        // The compiled container sits at the origin with the box off its center.
+        container.compound = Some(Frame::new(-container.position, Quat::IDENTITY));
         self.terrain_surface(&mut container);
         container.set_tag(TAG_OBSTACLES);
         container.set_name("container");
@@ -605,8 +640,6 @@ impl Terrain for RigidTerrain {
         self.first = first;
         self.mesh = mesh;
         self.obstacle_bodies = obstacle_bodies;
-        // The compiled container sits at the origin with the box off its center.
-        container.compound = Some(Frame::new(-container.position, Quat::IDENTITY));
         self.system = Some(sys);
         Ok(())
     }

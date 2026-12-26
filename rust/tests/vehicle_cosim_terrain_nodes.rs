@@ -3,8 +3,6 @@
 //! src/tests/rust/vehicle-cosim-terrain-nodes.sh
 //! (vehicle-cosim-terrain-nodes.csv). Every exchange writes the reference
 //! state of each proxy; an obstacle starts each exchange from the reference.
-//! The K rows of the table (`OutputVisualizationData`) are not compared: the
-//! crate has no `WriteVisualizationAssets` yet.
 use chrono_rs::joints::Solver;
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::mbs_yaml::utils::{ContactMaterial, CylinderShape, SphereShape};
@@ -183,6 +181,7 @@ fn wheels(rolling: bool, cr: Option<f32>) -> TerrainSetup {
 fn obstacle(x: f64, z: f64) -> RigidObstacle {
     RigidObstacle {
         mesh: TriangleMesh::from_obj(CUBE).unwrap(),
+        name: "cube".into(),
         density: 300.,
         position: Vec3::new(x, 0.2, z),
         rotation: Quat::from_axis_angle(Vec3::Z, 0.3) * Quat::from_axis_angle(Vec3::X, 0.05),
@@ -206,6 +205,10 @@ struct Errors {
 
 /// The parts of the nodes that are not in [Terrain].
 trait Node: Terrain {
+    /// The file of `OutputVisualizationData` from the identifier `id`.
+    fn visualization(&self, _id: i32) -> Option<String> {
+        None
+    }
     fn info(&self) -> String;
     fn body(&self, k: usize) -> Option<BodyState>;
     fn set_body(&mut self, k: usize, s: &BodyState) -> bool;
@@ -217,6 +220,9 @@ trait Node: Terrain {
 }
 
 impl Node for RigidTerrain {
+    fn visualization(&self, id: i32) -> Option<String> {
+        self.visualization_file(id)
+    }
     fn info(&self) -> String {
         self.settings_info()
     }
@@ -361,7 +367,32 @@ fn replay<T: Node>(scene: usize, node: &mut T, setup: &TerrainSetup, contacts: b
             }
         }
     }
+    if let Some(row) = rows("K", scene).first() {
+        assert!(!row.is_empty());
+        let want = text("K", scene);
+        let id = want.lines().nth(2).unwrap().split(',').next().unwrap();
+        let id: i32 = id.parse().unwrap();
+        same_file(&node.visualization(id).unwrap(), &want);
+        assert_eq!(node.visualization(i32::MAX).is_some(), obstacles.is_empty());
+    }
     e
+}
+
+/// Compare two files of `WriteVisualizationAssets`: words equal, numbers
+/// within one unit of the last of their six digits.
+fn same_file(got: &str, want: &str) {
+    assert_eq!(got.lines().count(), want.lines().count());
+    for (g, w) in got.lines().zip(want.lines()) {
+        assert_eq!(g.split(',').count(), w.split(',').count());
+        for (g, w) in g.split(',').zip(w.split(',')) {
+            match (g.parse::<f64>(), w.parse::<f64>()) {
+                (Ok(a), Ok(b)) => {
+                    assert!((a - b).abs() <= 1.01e-5 * b.abs().max(1e-9), "{g} {w}")
+                }
+                _ => assert_eq!(g, w),
+            }
+        }
+    }
 }
 
 fn rigid(method: ContactMethod) -> RigidTerrain {
@@ -626,6 +657,14 @@ fn invalid_input_is_refused() {
         },
         RigidObstacle {
             box_dimensions: Vec3::new(1., -1., 1.),
+            ..good.clone()
+        },
+        RigidObstacle {
+            name: "a\"b".into(),
+            ..good.clone()
+        },
+        RigidObstacle {
+            name: "a".repeat(MAX_OBSTACLE_NAME + 1),
             ..good.clone()
         },
         RigidObstacle {

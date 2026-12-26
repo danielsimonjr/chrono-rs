@@ -6,8 +6,8 @@
 # against Chrono_core of BUILD (any shared Chrono build), so that a change of the
 # C++ changes the table:
 #   ChVehicleCosimTerrainNodeChrono::ReadSpecfile, the specfile constructor,
-#   SetFromSpecfile, Construct, CalculatePackingDensity, SetMatPropertiesInternal
-#   and SetMatPropertiesExternal of ChVehicleCosimTerrainNodeGranularDEM.cpp.
+#   SetFromSpecfile, Construct, CalculatePackingDensity, SetMatPropertiesInternal,
+#   SetMatPropertiesExternal and OutputVisualizationData of ChVehicleCosimTerrainNodeGranularDEM.cpp.
 # The enumerations come from chrono_dem/ChDemDefines.h. A stand-in class with the
 # members of the node replaces the base class, and a stand-in ChSystemDemMesh
 # records the calls of the node: the coefficient setters, SetFrictionMode and
@@ -22,6 +22,9 @@
 #     Kn,Gn,Kt,Gt,mu,Kn_mesh,Gn_mesh,Kt_mesh,Gt_mesh,mu_mesh
 #     friction_mode: 0 FRICTIONLESS, 1 SINGLE_STEP, 2 MULTI_STEP (CHDEM_FRICTION_MODE)
 #   P,case,index,x,y,z   the particle positions passed to SetParticles
+#   V,identifier of the first obstacle,hex   the file vis_N.dat of OutputVisualizationData for the bed of case 0 with two
+#     tetrahedra as obstacles: "rock" at (-0.1, 0.02, 0.3), turned by the quaternion (0.6, 0, 0, 0.8), and "peak"
+#     unturned at (0.05, -0.03, 0.4)
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_core}")
 mkdir -p "${2:?Provide output directory}"
@@ -49,6 +52,7 @@ cat <<'CPP'
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -63,6 +67,7 @@ cat <<'CPP'
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/utils/ChConstants.h"
 #include "chrono/utils/ChUtilsSamplers.h"
+#include "chrono/input_output/ChUtilsInputOutput.h"
 #include "chrono_thirdparty/rapidjson/document.h"
 #include "chrono_thirdparty/rapidjson/istreamwrapper.h"
 using std::cout;
@@ -84,6 +89,7 @@ struct ChSystemDemMesh {
     void SetTimeIntegrator(CHDEM_TIME_INTEGRATOR) {}
     void SetFrictionMode(CHDEM_FRICTION_MODE m) { friction = m; }
     void SetParticleOutputMode(CHDEM_OUTPUT_MODE) {}
+    void WriteParticleFile(const std::string&) {}
     void SetVerbosity(CHDEM_VERBOSITY) {}
     void SetMeshVerbosity(CHDEM_MESH_VERBOSITY) {}
     void SetFixedStepSize(float) {}
@@ -127,7 +133,10 @@ namespace vehicle {
 struct Geometry {
     std::vector<ChContactMaterialData> materials;
 };
-class ChVehicleCosimTerrainNodeChrono {
+struct ChVehicleCosimBaseNode {
+    static std::string OutputFilename(const std::string& dir, const std::string& root, const std::string& ext, int frame, int num_digits);
+};
+class ChVehicleCosimTerrainNodeChrono : public ChVehicleCosimBaseNode {
   public:
     enum class Type { RIGID, SCM, GRANULAR_OMP, GRANULAR_DEM, GRANULAR_MPI, GRANULAR_SPH, UNKNOWN };
     struct RigidObstacle {
@@ -164,6 +173,7 @@ class ChVehicleCosimTerrainNodeGranularDEM : public ChVehicleCosimTerrainNodeChr
     double CalculatePackingDensity(double& depth);
     void SetMatPropertiesInternal();
     void SetMatPropertiesExternal(unsigned int i_shape);
+    void OutputVisualizationData(int frame);
     ChSystemSMC* m_system;
     dem::ChSystemDemMesh* m_systemDEM;
     bool m_constructed;
@@ -183,8 +193,9 @@ class ChVehicleCosimTerrainNodeGranularDEM : public ChVehicleCosimTerrainNodeChr
 };
 CPP
 extract "$src_dir/ChVehicleCosimTerrainNodeChrono.cpp" '^bool ChVehicleCosimTerrainNodeChrono::ReadSpecfile[(]'
+extract "$root/src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.cpp" '^std::string ChVehicleCosimBaseNode::OutputFilename[(]'
 extract "$dem_cpp" "^$cls::$cls[(]const std::string& specfile[)]"
-for m in SetFromSpecfile Construct CalculatePackingDensity SetMatPropertiesInternal SetMatPropertiesExternal; do
+for m in SetFromSpecfile Construct CalculatePackingDensity SetMatPropertiesInternal SetMatPropertiesExternal OutputVisualizationData; do
     extract "$dem_cpp" "^[a-z].* $cls::$m[(]"
 done
 cat <<'CPP'
@@ -226,6 +237,19 @@ int main(int argc, char** argv) {
         for (unsigned int i = 0; i < s->pos.size(); i++)
             std::printf("P,%d,%u,%.17g,%.17g,%.17g\n", k, i, (double)s->pos[i].x(), (double)s->pos[i].y(), (double)s->pos[i].z());
     }
+    std::string out = argv[1];
+    SetChronoDataPath(out + "/");
+    ChVehicleCosimTerrainNodeGranularDEM node(argv[3]);
+    node.m_node_out_dir = out;
+    node.m_obstacles.push_back({"rock.obj", 1500, ChVector3d(-0.1, 0.02, 0.3), ChQuaterniond(0.6, 0, 0, 0.8), tire});
+    node.m_obstacles.push_back({"peak.obj", 1500, ChVector3d(0.05, -0.03, 0.4), QUNIT, tire});
+    node.Construct();
+    node.OutputVisualizationData(3);
+    std::printf("V,%d,", node.m_system->GetBodies()[0]->GetIdentifier());
+    std::ifstream file(out + "/visualization/vis_00003.dat", std::ios::binary);
+    for (std::istreambuf_iterator<char> i(file), end; i != end; ++i)
+        std::printf("%02x", (unsigned char)*i);
+    std::printf("\n");
     return 0;
 }
 CPP
@@ -256,7 +280,8 @@ g++ -std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cp
     "$tmp/construct.cpp" -lChrono_core -o "$tmp/construct"
 {
     for c in 0 1 2 3 4; do echo "J,$c,$(od -An -v -tx1 "$tmp/c$c.json" | tr -d ' \n')"; done
-    mkdir -p "$tmp/out"
+    mkdir -p "$tmp/out/visualization"
+    printf 'v 0 0 0\nv 0.06 0 0\nv 0 0.06 0\nv 0 0 0.06\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 1 4 3\n' | tee "$tmp/out/rock.obj" >"$tmp/out/peak.obj"
     "$tmp/construct" "$tmp/out" "$root/data/vehicle/cosim/tire/RigidTire_mesh_coarse.json" \
         "$tmp/c0.json" "$tmp/c1.json" "$tmp/c2.json" "$tmp/c3.json" "$tmp/c4.json"
 } >"$out/vehicle-cosim-granular-dem.csv"

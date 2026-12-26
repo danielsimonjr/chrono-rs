@@ -188,6 +188,7 @@ const TETRAHEDRON: &str =
 fn obstacle() -> RigidObstacle {
     RigidObstacle {
         mesh: TriangleMesh::from_obj(TETRAHEDRON).unwrap(),
+        name: "rock".into(),
         density: 1500.,
         position: Vec3::new(-0.1, 0.02, 0.3),
         rotation: Quat::new(0.6, 0., 0., 0.8),
@@ -281,6 +282,45 @@ fn obstacles_and_the_meshes_of_the_objects() {
     assert!(t.move_body(0, &state));
     assert_eq!(t.obstacle(0).unwrap().pos, state.pos);
     assert_eq!(t.dem().unwrap().meshes()[1].frame.position, Vec3::ZERO);
+}
+
+/// The file of the obstacles in `OutputVisualizationData`, against the
+/// compiled statements of the class.
+#[test]
+fn obstacle_file_matches_the_compiled_text() {
+    let line = |kind: &str| TABLE.lines().find_map(|l| l.strip_prefix(kind)).unwrap();
+    let (id, hex) = line("V,").split_once(',').unwrap();
+    let (id, want): (i32, _) = (id.parse().unwrap(), unhex(hex));
+    let peak = RigidObstacle {
+        name: "peak".into(),
+        position: Vec3::new(0.05, -0.03, 0.4),
+        rotation: Quat::IDENTITY,
+        ..obstacle()
+    };
+    let moved = BodyState {
+        pos: Vec3::new(0.1, 0.05, 0.5),
+        rot: Quat::IDENTITY,
+        lin_vel: Vec3::ZERO,
+        ang_vel: Vec3::ZERO,
+    };
+    for quirks in [true, false] {
+        let mut t = GranularDemTerrain::from_json(&unhex(line("J,0,")), quirks).unwrap();
+        t.compiled_quirks = quirks;
+        t.add_obstacle(obstacle()).unwrap();
+        t.add_obstacle(peak.clone()).unwrap();
+        assert!(t.obstacle_file(id).is_none());
+        t.construct().unwrap();
+        assert_eq!(t.obstacle_file(id).unwrap(), want);
+        assert!(t.obstacle_file(i32::MAX).is_none());
+        // The compiled file never moves an obstacle.
+        assert!(t.set_obstacle(0, &moved));
+        let file = t.obstacle_file(id).unwrap();
+        assert_eq!(file == want, quirks);
+        assert_eq!(file.contains("0.1,0.05,0.5,1,0,0,0,"), !quirks);
+    }
+    let mut bare = layer(false);
+    bare.construct().unwrap();
+    assert!(bare.obstacle_file(0).is_none());
 }
 
 #[test]

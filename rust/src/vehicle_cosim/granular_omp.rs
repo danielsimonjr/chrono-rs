@@ -47,9 +47,12 @@ use super::granular_system::GranularSystem;
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, InterfaceType, MeshContact, MeshState, TerrainForce};
 use crate::chrono_io::csv::CsvWriter;
+use crate::chrono_io::utils::{
+    write_visualization_assets, AssetBody, AssetGeometry, AssetShape, CollisionShape,
+};
 use crate::collision::system::{CollisionSystem, ModelShape, Narrowphase, ShapeInstance};
 use crate::cxx_text::general;
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::multicore_contact::constraints::MAX_BODIES;
 use crate::multicore_contact::smc::{Displacement, ForceModel, Settings as SmcSettings};
 use crate::multicore_contact::system::RigidBody;
@@ -822,6 +825,31 @@ impl GranularOmpTerrain {
     /// particle. None before construction.
     pub fn particle_file(&self) -> Option<String> {
         particle_file(self.system.as_ref()?, &self.tags)
+    }
+
+    /// The file `visualization/vis_N.dat` of `OutputVisualizationData`: the
+    /// pose of each particle, then its pose and its sphere. `id` is the
+    /// `GetIdentifier` of the first particle; the others follow. None before
+    /// construction and for identifiers above the largest i32.
+    pub fn visualization_file(&self, id: i32) -> Option<String> {
+        let sphere = AssetShape {
+            frame: Frame::IDENTITY,
+            color: None,
+            geometry: AssetGeometry::Solid(CollisionShape::Sphere {
+                radius: self.radius,
+            }),
+        };
+        let particles = particles(self.system.as_ref()?, &self.tags);
+        let bodies = particles.map(|(b, tag)| {
+            Some(AssetBody {
+                id: id.checked_add(tag - TAG_PARTICLES)?,
+                active: true,
+                frame: Frame::new(b.position(), b.rotation()),
+                shapes: vec![sphere.clone()],
+            })
+        });
+        let bodies: Vec<_> = bodies.collect::<Option<_>>()?;
+        write_visualization_assets(&bodies, &[], |_| true, true, ",")
     }
 
     /// The files `settling/settling_N.dat` of the last [Self::settle], from

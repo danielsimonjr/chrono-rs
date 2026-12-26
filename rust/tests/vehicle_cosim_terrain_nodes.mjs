@@ -53,7 +53,7 @@ const plate = f => ["BODY", [{ loadMass: 150, geometry: sheet(0.16, f(SOFT), fal
 
 const product = ([a, b, c, d], [e, f, g, h]) => [a * e - b * f - c * g - d * h, a * f + b * e + c * h - d * g, a * g - b * h + c * e + d * f, a * h + b * g - c * f + d * e];
 const obstacle = (x, z) => ({
-    mesh: CUBE, density: 300, position: [x, 0.2, z], rotation: product(turn([0, 0, 1], 0.3), turn([1, 0, 0], 0.05)),
+    mesh: CUBE, name: "cube", density: 300, position: [x, 0.2, z], rotation: product(turn([0, 0, 1], 0.3), turn([1, 0, 0], 0.05)),
     box: { center: [0, 0, 0], dimensions: [2.1, 2.1, 2.1] }, material: HARD,
 });
 
@@ -127,6 +127,12 @@ function replay(scene, node, [kind, objects], solver) {
         }
     }
     assert.ok(Math.abs(node.summary().time - time - counts.length * DT) < 1e-12);
+    if (scene < 9) {
+        const want = text("K", scene).split(/[,\n]/), id = Number(want[5]);
+        const got = node.visualizationFile(id).split(/[,\n]/);
+        assert.equal(got.length, want.length);
+        got.forEach((x, i) => assert.ok(x === want[i] || Math.abs(x - want[i]) <= 1.01e-5 * Math.max(Math.abs(want[i]), 1e-9), `${x} ${want[i]}`));
+    }
     return e;
 }
 
@@ -204,7 +210,7 @@ refused(() => t.advance(DT));
 refused(() => t.obstacle(0));
 const good = obstacle(3, 1.056);
 for (const bad of [{ density: 0 }, { rotation: [2, 0, 0, 0] }, { position: [NaN, 0, 0] }, { box: { center: [0, 0, 0], dimensions: [1, -1, 1] } },
-    { mesh: "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n" }, { mesh: "" }, { mesh: `${CUBE}#${" ".repeat(256 << 10)}` }, { material: [-1, ...HARD.slice(1)] }]) {
+    { mesh: "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n" }, { mesh: "" }, { name: "a\"b" }, { name: "a".repeat(257) }, { name: "a\0b" }, { mesh: `${CUBE}#${" ".repeat(256 << 10)}` }, { material: [-1, ...HARD.slice(1)] }]) {
     refused(() => t.addObstacle({ ...good, ...bad }));
 }
 t.addObstacle(good);
@@ -264,6 +270,15 @@ for (let k = 0; k < 3; k++) {
 }
 assert.ok(fine.bodyForce(0).force[2] > 0);
 memory.grid = fine.memoryBytes() / MIB;
+const crowd = n => Array.from({ length: n }, () => ball(HARD));
+for (const open of [rigid, scm]) {
+    const full = await open();
+    refused(() => full.initialize("BODY", crowd(257)));
+    full.initialize("BODY", crowd(256));
+    for (let k = 0; k < 256; k++) full.moveBody(k, { position: [1 + 0.5 * (k % 16), 0.5 * (k >> 4), 1], rotation: [1, 0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+    full.advance(DT);
+    memory[`${open.name} objects`] = full.memoryBytes() / MIB;
+}
 const many = await rigid();
 for (let k = 0; k < 256; k++) many.addObstacle({ ...good, position: [3 * k, 100, 5] });
 refused(() => many.addObstacle(good));

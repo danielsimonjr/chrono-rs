@@ -4,7 +4,9 @@
 //! back in the buffer of [super::vehicle_cosim::cosim_bytes], numbers in DATA.
 use super::geometry::{DATA, INPUT};
 use super::vehicle_cosim::put_bytes;
-use crate::vehicle_cosim::base_node::{progress_bar, NodeFolders, RenderClock, TerrainGroup};
+use crate::vehicle_cosim::base_node::{
+    progress_bar, NodeFolders, RenderClock, TerrainGroup, MAX_RANKS,
+};
 use crate::vehicle_cosim::{
     output_filename, BypassTire, Census, CosimGeometry, GeometryReader, InterfaceType, Message,
     NodeType, Rank, Tire, TireNode, TireType,
@@ -61,12 +63,17 @@ pub extern "C" fn cosim_node_type_name(code: i32) -> usize {
 }
 
 /// `IsCosimNode` of `rank` in a run with the node type codes (i32 per rank)
-/// in INPUT: 1 or 0, or -2 for a run that `Initialize` aborts or a rank
-/// outside it.
+/// in INPUT: 1 or 0, or -2 for a run that `Initialize` aborts, a rank
+/// outside it and more than 65,536 ranks.
 #[no_mangle]
 pub extern "C" fn cosim_is_cosim_node(rank: u32) -> i32 {
     let types: Vec<i32> = INPUT.with_borrow(|b| {
         let words = b.as_chunks::<4>().0;
+        let words = if words.len() > MAX_RANKS as usize {
+            &[]
+        } else {
+            words
+        };
         words.iter().map(|w| i32::from_le_bytes(*w)).collect()
     });
     let kind = match types.get(rank as usize) {

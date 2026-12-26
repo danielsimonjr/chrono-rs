@@ -41,8 +41,8 @@ pub mod wheeled_vehicle;
 
 pub use base_node::{progress_bar, NodeFolders, RenderClock, TerrainGroup};
 pub use chrono_terrain::{
-    spec_size, spec_type, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES, MAX_SPEC_BYTES,
-    TAG_OBSTACLES,
+    spec_size, spec_type, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES, MAX_OBSTACLE_NAME,
+    MAX_SPEC_BYTES, TAG_OBSTACLES,
 };
 pub use dbp::{
     dbp_output_line, imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind,

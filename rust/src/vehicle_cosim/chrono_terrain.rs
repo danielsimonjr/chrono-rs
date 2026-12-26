@@ -11,6 +11,7 @@
 //! Units are SI.
 
 use super::{BodyState, CosimError};
+use crate::chrono_io::utils::{AssetBody, AssetGeometry, AssetShape};
 use crate::composite::MassProperties;
 use crate::geometry::CollisionMesh;
 use crate::math::{Frame, Quat, Vec3};
@@ -151,6 +152,8 @@ pub(crate) fn typed_spec(
 
 /// Most obstacles of a terrain node.
 pub const MAX_OBSTACLES: usize = 256;
+/// Most bytes of the name of an obstacle.
+pub const MAX_OBSTACLE_NAME: usize = 256;
 /// `tag_obstacles`: the tag of the container and of every obstacle.
 pub const TAG_OBSTACLES: i32 = 100;
 
@@ -160,6 +163,10 @@ pub const TAG_OBSTACLES: i32 = 100;
 pub struct RigidObstacle {
     /// The surface of the OBJ file, in the axes of the body.
     pub mesh: TriangleMesh,
+    /// Name of the visual mesh, which the C++ takes from the name of the OBJ
+    /// file without its folder and extension: at most [MAX_OBSTACLE_NAME]
+    /// bytes without quotes and control characters.
+    pub name: String,
     /// Density in kg/m³.
     pub density: f64,
     /// Initial position (m) and orientation (unit quaternion).
@@ -207,6 +214,8 @@ impl RigidObstacle {
             || !self.box_center.is_finite()
             || !self.box_dimensions.is_finite()
             || !Vec3::ZERO.all_le(self.box_dimensions)
+            || self.name.len() > MAX_OBSTACLE_NAME
+            || self.name.contains(|c: char| c == '"' || c.is_control())
         {
             return Err(bad());
         }
@@ -227,6 +236,22 @@ impl RigidObstacle {
             com: Vec3::ZERO,
             inertia: *t,
         })
+    }
+
+    /// The rows of the obstacle in state `s` in a file of
+    /// `OutputVisualizationData`, with the identifier `id`: its visual mesh in
+    /// the default color.
+    pub(super) fn asset(&self, id: i32, s: &BodyState) -> AssetBody {
+        AssetBody {
+            id,
+            active: true,
+            frame: Frame::new(s.pos, s.rot),
+            shapes: vec![AssetShape {
+                frame: Frame::IDENTITY,
+                color: None,
+                geometry: AssetGeometry::TriangleMesh(self.name.clone()),
+            }],
+        }
     }
 
     /// Pose of the mesh axes and velocities of obstacle body `id`.
