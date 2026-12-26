@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT
+# BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
+# ChVehicleCosimTrackedVehicleNode (ChSystemSMC, ChSolverBB with 100 iterations) with the class M113_Vehicle_SinglePin and
+# the shafts powertrain of the M113, no driver (throttle 0.5), and ChVehicleCosimTerrainNodeRigid of
+# data/vehicle/cosim/terrain/rigid.json with SMC. The class and not M113_Vehicle_SinglePin.json, whose right idler is 5 cm
+# further back (M113_TrackAssemblySinglePin_Right.json:20). The first shoe touches a sprocket in step 23. The vehicle starts at (5, 0, Z): the patch covers x from 0 to
+# its length of 20 m, and at Z the first shoes touch it. 0.5 ms, the step of demo_VEH_Cosim_TrackedVehicle, and STEPS (36)
+# steps: with 1 ms the compiled vehicle diverges.
+# Environment: Z (0.59) is the height of the start. MOVE=u moves each body by u units
+# in the last place along each axis before step MOVE_AT (0), after its state was recorded, forward or back by a fixed
+# pattern: the joints see relative positions only, so that a common move would cancel. The difference of state MOVE_AT + 1
+# to the committed table, which has MOVE=0, is the sensitivity of that compiled step to rounding.
+# OUT/vehicle-cosim-tracked-steps.csv, headerless, 17 significant digits, rows by kind:
+#   B, state n (before step n), body (sys->GetBodies() order), COM position xyz, rotation e0..e3, velocity xyz, angular
+#     velocity in world axes xyz
+#   C, step n, body A, body B, point on A xyz, point on B xyz, normal from A to B xyz, distance,
+#     force xyz: the contacts of the step, detected and from the sprocket callbacks, in the order of the contact container
+#   F, step n, track, shoe, force xyz, moment xyz: the wrench that the node received in step n, where it is not zero
+#   S, state n, the speed of each shaft (sys->GetShafts() order)
+#   D, state n, time, GetSprocketTorque left and right, GetOutputDriveshaftSpeed, powertrain GetOutputTorque, engine
+#     GetMotorSpeed, transmission GetCurrentGear
+set -euo pipefail
+build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim}")
+mkdir -p "${2:?Provide output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/vehicle-cosim-tracked-steps.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+
+cat >"$tmp/tracked.cpp" <<'CPP'
+#include <mpi.h>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <string>
+#include "chrono_vehicle/ChVehicleDataPath.h"
+#include "chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h"
+#include "chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h"
+#include "chrono_models/vehicle/m113/M113_Vehicle.h"
+#include "chrono_models/vehicle/m113/powertrain/M113_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/m113/powertrain/M113_EngineShafts.h"
+using namespace chrono;
+using namespace chrono::vehicle;
+
+// The node takes a vehicle without system, but ChVehicle::ChVehicle(name, system) reads the name of the system
+// (ChVehicle.cpp:87): build the vehicle in another one, then take it away.
+struct Vehicle : m113::M113_Vehicle_SinglePin {
+    Vehicle() : M113_Vehicle_SinglePin(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, new ChSystemSMC) {
+        SetSystem(nullptr);
+    }
+};
+
+static FILE* csv = nullptr;
+
+static void put(const ChVector3d& v) {
+    std::fprintf(csv, ",%.17g,%.17g,%.17g", v.x(), v.y(), v.z());
+}
+
+// The wrenches as the node receives them: 6 values for each shoe, the left track first.
+static int receiving = -1;
+static size_t shoes[2] = {0, 0};
+extern "C" int MPI_Recv(void* data, int count, MPI_Datatype type, int source, int tag, MPI_Comm comm, MPI_Status* status) {
+    int code = PMPI_Recv(data, count, type, source, tag, comm, status);
+    if (receiving >= 0 && count == (int)(6 * (shoes[0] + shoes[1]))) {
+        auto f = static_cast<const double*>(data);
+        for (size_t i = 0; i < shoes[0] + shoes[1]; i++, f += 6) {
+            ChVector3d force(f[0], f[1], f[2]), moment(f[3], f[4], f[5]);
+            if (force.Length() + moment.Length() == 0)
+                continue;
+            int track = i >= shoes[0];
+            std::fprintf(csv, "F,%d,%d,%zu", receiving, track, track ? i - shoes[0] : i);
+            put(force), put(moment);
+            std::fprintf(csv, "\n");
+        }
+    }
+    return code;
+}
+
+struct Contacts : ChContactContainer::ReportContactCallback {
+    std::map<ChContactable*, int> ids;
+    int step = 0;
+    virtual bool OnReportContact(const ChVector3d& pA, const ChVector3d& pB, const ChMatrix33<>& plane, double distance, double,
+                                 const ChVector3d& force, const ChVector3d&, ChContactable* a, ChContactable* b, int) override {
+        std::fprintf(csv, "C,%d,%d,%d", step, ids.at(a), ids.at(b));
+        put(pA), put(pB), put(plane.GetAxisX());
+        std::fprintf(csv, ",%.17g", distance);
+        put(plane * force);
+        std::fprintf(csv, "\n");
+        return true;
+    }
+};
+
+static void state(ChTrackedVehicle& v, int n) {
+    auto sys = v.GetSystem();
+    int i = 0;
+    for (auto& b : sys->GetBodies()) {
+        const auto& q = b->GetRot();
+        std::fprintf(csv, "B,%d,%d", n, i++);
+        put(b->GetPos());
+        std::fprintf(csv, ",%.17g,%.17g,%.17g,%.17g", q.e0(), q.e1(), q.e2(), q.e3());
+        put(b->GetPosDt()), put(b->GetAngVelParent());
+        std::fprintf(csv, "\n");
+    }
+    std::fprintf(csv, "S,%d", n);
+    for (auto& s : sys->GetShafts())
+        std::fprintf(csv, ",%.17g", s->GetPosDt());
+    auto line = v.GetDriveline();
+    std::fprintf(csv, "\nD,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%d\n", n, v.GetChTime(), line->GetSprocketTorque(LEFT),
+                 line->GetSprocketTorque(RIGHT), line->GetOutputDriveshaftSpeed(), v.GetPowertrainAssembly()->GetOutputTorque(),
+                 v.GetEngine()->GetMotorSpeed(), v.GetTransmission()->GetCurrentGear());
+}
+
+int main(int argc, char** argv) {
+    MPI_Init(&argc, &argv);
+    int rank;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    int steps = std::stoi(argv[1]), move = std::stoi(argv[5]), move_at = std::stoi(argv[7]);
+    std::string out = argv[2];
+    SetChronoDataPath(std::string(argv[3]) + "/");
+    SetVehicleDataPath(std::string(argv[4]) + "/");
+    cosim::InitializeFramework(0);
+    const double step = 5e-4;
+    ChVehicleCosimBaseNode* node = nullptr;
+    ChVehicleCosimTrackedVehicleNode* car = nullptr;
+    if (rank == MBS_NODE_RANK) {
+        csv = std::fopen((out + ".csv").c_str(), "w");
+        car = new ChVehicleCosimTrackedVehicleNode(
+            chrono_types::make_shared<Vehicle>(), chrono_types::make_shared<ChPowertrainAssembly>(
+                         chrono_types::make_shared<m113::M113_EngineShafts>("Engine"),
+                         chrono_types::make_shared<m113::M113_AutomaticTransmissionShafts>("Transmission")));
+        car->SetInitialLocation(ChVector3d(5, 0, std::stod(argv[6])));
+        car->SetInitialYaw(0);
+        node = car;
+    } else {
+        auto terrain = new ChVehicleCosimTerrainNodeRigid(GetVehicleDataFile("cosim/terrain/rigid.json"), ChContactMethod::SMC);
+        terrain->SetDimensions(20, 5);
+        node = terrain;
+    }
+    node->SetVerbose(false);
+    node->SetStepSize(step);
+    node->SetOutDir(out + "_dir", "");
+    node->Initialize();
+    auto contacts = chrono_types::make_shared<Contacts>();
+    if (car) {
+        auto sys = car->GetVehicle()->GetSystem();
+        for (auto& b : sys->GetBodies())
+            contacts->ids.insert({b.get(), (int)contacts->ids.size()});
+        shoes[0] = car->GetVehicle()->GetNumTrackShoes(LEFT);
+        shoes[1] = car->GetVehicle()->GetNumTrackShoes(RIGHT);
+        state(*car->GetVehicle(), 0);
+    }
+    for (int is = 0; is < steps; is++) {
+        if (car)
+            receiving = is;
+        if (car && move && is == move_at) {
+            unsigned int pattern = 1;
+            for (auto& b : car->GetVehicle()->GetSystem()->GetBodies()) {
+                ChVector3d p = b->GetPos();
+                for (int k = 0; k < 3; k++) {
+                    pattern = pattern * 1103515245u + 12345u;
+                    double to = (pattern >> 16) % 2 ? 1e9 : -1e9;
+                    for (int i = 0; i < move; i++)
+                        p[k] = std::nextafter(p[k], to);
+                }
+                b->SetPos(p);
+            }
+        }
+        node->Synchronize(is, is * step);
+        node->Advance(step);
+        if (car) {
+            contacts->step = is;
+            car->GetVehicle()->GetSystem()->GetContactContainer()->ReportAllContacts(contacts);
+            state(*car->GetVehicle(), is + 1);
+        }
+    }
+    if (csv)
+        std::fclose(csv);
+    MPI_Finalize();
+    return 0;
+}
+CPP
+mkdir "$tmp/vdata"
+for e in "$root/data/vehicle"/*; do ln -s "$e" "$tmp/vdata/"; done
+ln -s "$root/data/vehicle" "$tmp/vdata/vehicle"
+flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen"
+       -L"$build/lib" -Wl,-rpath,"$build/lib")
+# The sources of the vehicle are compiled here, four at a time.
+flags+=(-DCH_API_COMPILE_MODELS)
+find "$root/src/chrono_models/vehicle/m113" -name '*.cpp' ! -name 'M113.cpp' > "$tmp/list"
+# OBJ (a folder) keeps the objects for the next run.
+obj=${OBJ:-$tmp/obj}
+if [ ! -d "$obj" ]; then
+    mkdir "$obj"
+    xargs -a "$tmp/list" -P 4 -I{} sh -c 'o=$1; f=$2; shift 2; exec mpicxx "$@" -c "$f" -o "$o/$(basename "$f").o"' _ "$obj" {} "${flags[@]}"
+fi
+mpicxx "${flags[@]}" "$tmp/tracked.cpp" "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+mpi=(mpirun --oversubscribe)
+[ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
+(cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "${STEPS:-36}" "$tmp/run" "$root/data" "$tmp/vdata" "${MOVE:-0}" "${Z:-0.59}" "${MOVE_AT:-0}" > "$tmp/run.log")
+cp "$tmp/run.csv" "$out/vehicle-cosim-tracked-steps.csv"

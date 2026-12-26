@@ -1,0 +1,322 @@
+//! `ChVehicleCosimTrackedVehicleNode` with an M113 in its own system: each step of the port starts from the compiled state,
+//! takes the contacts of the shoes with the wheels and the terrain forces of the table, and is compared with the next
+//! compiled state (`src/tests/rust/vehicle-cosim-tracked-steps.sh`).
+use chrono_rs::driveline::track::{TrackShoe, TrackedVehicleDescription};
+use chrono_rs::geometry::Contact;
+use chrono_rs::math::{Frame, Quat, Vec3};
+use chrono_rs::physics::Hit;
+use chrono_rs::vehicle_cosim::stepped_tracked::{
+    SteppedTrackedVehicle, TrackedState, MAX_WHEEL_CONTACTS,
+};
+use chrono_rs::vehicle_cosim::tracked_vehicle::{TrackedVehicleModel, TrackedVehicleNode};
+use chrono_rs::vehicle_cosim::{BodyState, TerrainForce, TrackedMbs};
+use chrono_rs::vehicle_models::tracked_model::TrackedModel;
+use chrono_rs::vehicle_models::wrapper::EngineKind;
+
+const TABLE: &str = include_str!("vehicle-cosim-tracked-steps.csv");
+const STEPS: usize = 36;
+const STEP: f64 = 5e-4;
+const SHOES: [usize; 2] = [63, 64];
+/// The sprocket gears of the left and of the right track.
+const GEARS: [usize; 2] = [1, 77];
+
+// Position (m), vector part of the relative rotation, velocity (m/s), angular velocity (rad/s) and shaft speed (rad/s) after
+// one step. Measured: 3.0e-9, 3.5e-8, 6.1e-6, 1.4e-4 and 1.4e-8, all in the steps 10 and 29. Moving the compiled bodies by
+// one or three units in the last place changes one compiled step by up to 1.2e-10, 6.3e-10, 2.4e-7, 2.5e-6 and 6.2e-9:
+// ChSolverBB stops after 100 iterations without convergence and amplifies rounding.
+const STATE: [f64; 5] = [2e-8, 2e-7, 4e-5, 1e-3, 1e-7];
+/// Contact force (N) relative to 1 N plus the force. Measured: 2.9e-11.
+const FORCE: f64 = 2e-10;
+/// Point (m) and depth (m) of the sprocket contacts. Measured: 1.4e-15.
+const POINT: f64 = 1e-14;
+
+fn v3(r: &[f64]) -> Vec3 {
+    Vec3::new(r[0], r[1], r[2])
+}
+
+type Row = (char, Vec<f64>);
+
+fn rows() -> Vec<Row> {
+    let row = |l: &str| {
+        let values = l.split(',').skip(1).map(|x| x.parse().unwrap());
+        (l.chars().next().unwrap(), values.collect())
+    };
+    TABLE.lines().map(row).collect()
+}
+
+fn of(all: &[Row], kind: char, step: usize) -> impl Iterator<Item = &Vec<f64>> {
+    all.iter()
+        .filter(move |(k, r)| *k == kind && r[0] == step as f64)
+        .map(|(_, r)| r)
+}
+
+fn state(all: &[Row], step: usize) -> TrackedState {
+    let body = |r: &Vec<f64>| BodyState::from_slice(&r[2..]).unwrap();
+    TrackedState {
+        bodies: of(all, 'B', step).map(body).collect(),
+        shaft_speeds: of(all, 'S', step).next().unwrap()[1..].to_vec(),
+    }
+}
+
+fn hit(r: &[f64]) -> Hit {
+    Hit {
+        a: r[1] as usize,
+        b: r[2] as usize,
+        contact: Contact {
+            point_a: v3(&r[3..]),
+            point_b: v3(&r[6..]),
+            normal: v3(&r[9..]),
+            depth: r[12],
+            effective_radius: 0.1,
+        },
+    }
+}
+
+fn on_gear(h: &Hit) -> bool {
+    GEARS.contains(&h.a) || GEARS.contains(&h.b)
+}
+
+fn vehicle() -> SteppedTrackedVehicle {
+    SteppedTrackedVehicle::new(TrackedModel::new("M113").unwrap()).unwrap()
+}
+
+fn node() -> TrackedVehicleNode<SteppedTrackedVehicle> {
+    let mut node = TrackedVehicleNode::new(vehicle());
+    node.init_loc = Vec3::new(5., 0., 0.59);
+    node.initialize_mbs([20., 5.], 0.05, &[]).unwrap();
+    node
+}
+
+fn differences(got: &TrackedState, want: &TrackedState) -> [f64; 5] {
+    let mut e = [0_f64; 5];
+    assert_eq!(got.bodies.len(), want.bodies.len());
+    assert_eq!(got.shaft_speeds.len(), want.shaft_speeds.len());
+    for (a, b) in got.bodies.iter().zip(&want.bodies) {
+        let d = [
+            (a.pos - b.pos).norm(),
+            (a.rot.conjugate() * b.rot).vector().norm(),
+            (a.lin_vel - b.lin_vel).norm(),
+            (a.ang_vel - b.ang_vel).norm(),
+        ];
+        for (e, d) in e.iter_mut().zip(d) {
+            *e = e.max(d);
+        }
+    }
+    for (a, b) in got.shaft_speeds.iter().zip(&want.shaft_speeds) {
+        e[4] = e[4].max((a - b).abs());
+    }
+    e
+}
+
+#[test]
+fn each_step_matches_the_compiled_node() {
+    let all = rows();
+    let mut node = node();
+    let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
+    assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
+    let (mut worst, mut force, mut point) = ([0_f64; 5], 0_f64, 0_f64);
+    let mut on_gears = 0;
+    for step in 0..STEPS {
+        assert!(node.vehicle.set_state(&state(&all, step)));
+        let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
+        let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
+        assert!(node.vehicle.set_wheel_contacts(&given));
+        for (side, count) in SHOES.into_iter().enumerate() {
+            for shoe in 0..count {
+                let load = of(&all, 'F', step).find(|r| r[1..3] == [side as f64, shoe as f64]);
+                let load = load.map_or([Vec3::ZERO; 2], |r| [v3(&r[3..]), v3(&r[6..])]);
+                let force = TerrainForce {
+                    point: node.shoe_position(side, shoe),
+                    force: load[0],
+                    moment: load[1],
+                };
+                node.apply_shoe_force(side, shoe, &force);
+            }
+        }
+        node.advance(STEP).unwrap();
+        let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
+        for (w, e) in worst.iter_mut().zip(e) {
+            *w = w.max(e);
+        }
+        // The port detects the contacts of the sprockets, and their number and all forces are those of the table.
+        let reports = node.vehicle.contacts();
+        assert_eq!(reports.len(), hits.len(), "step {step}");
+        for (r, want) in of(&all, 'C', step).zip(&hits) {
+            let distance = |h: &Hit| (h.contact.point_a - want.contact.point_a).norm();
+            let near = reports
+                .iter()
+                .filter(|c| (c.hit.a, c.hit.b) == (want.a, want.b));
+            let c = near
+                .min_by(|x, y| distance(&x.hit).total_cmp(&distance(&y.hit)))
+                .unwrap();
+            if on_gear(want) {
+                on_gears += 1;
+                let depth = (c.hit.contact.depth - want.contact.depth).abs();
+                point = point.max(distance(&c.hit)).max(depth);
+            }
+            let f = v3(&r[13..]);
+            force = force.max((c.force - f).norm() / (1. + f.norm()));
+        }
+    }
+    println!(
+        "state {:?} force {force:.1e} sprocket contacts {on_gears}, {point:.1e}",
+        worst.map(|e| format!("{e:.1e}"))
+    );
+    assert!(worst.iter().zip(STATE).all(|(e, bound)| *e <= bound));
+    assert!(force <= FORCE);
+    assert!(point <= POINT);
+    assert!(on_gears > 10);
+}
+
+/// The JSON constructor of the node reads `data/vehicle/M113/vehicle/M113_Vehicle_SinglePin.json`; the vehicle of the steps
+/// is the class `M113_Vehicle_SinglePin`. Two things differ: the class has its friction coefficients in single precision, and
+/// the file places the right idler 5 cm behind the left one.
+#[test]
+fn the_file_and_the_class_describe_one_vehicle() {
+    let read = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
+        std::fs::read_to_string(format!("{root}{name}")).ok()
+    };
+    let text = read("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    let mut file = TrackedVehicleDescription::from_json(&text)
+        .and_then(|d| d.load(read))
+        .unwrap();
+    let class = TrackedModel::new("M113").unwrap().vehicle_parts().unwrap();
+    assert_eq!(file.driveline, class.driveline);
+    assert_eq!(file.chassis, class.chassis);
+    assert_eq!(file.description.offsets, class.description.offsets);
+    let idler = [0, 1].map(|i| file.tracks[i].description.idler.location.x);
+    assert_eq!(idler, [-3.95, -4.]);
+    for (track, class) in file.tracks.iter_mut().zip(&class.tracks) {
+        assert_eq!(class.description.idler.location.x, -3.95);
+        track.description.idler.location.x = -3.95;
+        assert_eq!(
+            track.description.sprocket.location,
+            class.description.sprocket.location
+        );
+        assert_eq!(
+            track.description.idler.location,
+            class.description.idler.location
+        );
+        assert_eq!(track.description.shoes.count, class.description.shoes.count);
+        assert_eq!(track.brake, class.brake);
+        assert_eq!(track.idler, class.idler);
+        assert_eq!(track.shoe.mass(), class.shoe.mass());
+        assert_eq!(track.suspensions.len(), class.suspensions.len());
+        for (a, b) in track.suspensions.iter().zip(&class.suspensions) {
+            assert_eq!(a.suspension, b.suspension);
+            assert_eq!(
+                (a.wheel.mass, a.wheel.inertia),
+                (b.wheel.mass, b.wheel.inertia)
+            );
+        }
+        let friction = [&track.shoe, &class.shoe].map(|s| match s {
+            TrackShoe::SinglePin(s) => s.contact.materials[0].friction,
+            _ => panic!("another shoe"),
+        });
+        assert_eq!(friction, [Some(0.8), Some(f64::from(0.8_f32))]);
+    }
+}
+
+#[test]
+fn rejected_input_leaves_the_vehicle_unchanged() {
+    let all = rows();
+    let mut unplaced = vehicle();
+    assert!(unplaced.state().is_none() && !unplaced.set_wheel_contacts(&[]));
+    assert!(!unplaced.set_state(&state(&all, 0)));
+    assert!(unplaced.step(STEP).is_err());
+    let nowhere = Frame {
+        position: Vec3::new(f64::NAN, 0., 0.),
+        rotation: Quat::IDENTITY,
+    };
+    assert!(unplaced.initialize(nowhere).is_err() && unplaced.state().is_none());
+
+    // A vehicle without a powertrain, and one without a track.
+    let mut model = TrackedModel::new("M113").unwrap();
+    model.create_track(false);
+    assert!(SteppedTrackedVehicle::new(model).is_err());
+    assert!(SteppedTrackedVehicle::new(TrackedModel::new("Marder").unwrap()).is_ok());
+    let mut simple = TrackedModel::new("M113").unwrap();
+    simple.set_engine_type(EngineKind::SimpleMap);
+    assert!(SteppedTrackedVehicle::new(simple).is_ok());
+
+    let mut node = node();
+    // The synchronization of a step sets shaft speeds of a vehicle in motion.
+    assert!(node.vehicle.set_state(&state(&all, 30)));
+    let before = node.vehicle.state().unwrap();
+    // A step needs its contacts, and takes them once.
+    assert!(node.advance(STEP).is_err());
+    assert_eq!(node.vehicle.state().unwrap(), before);
+
+    let given: Vec<Hit> = of(&all, 'C', 0).map(|r| hit(r)).collect();
+    let good = given[0];
+    let bad = |edit: &dyn Fn(&mut Hit)| {
+        let mut h = good;
+        edit(&mut h);
+        h
+    };
+    for h in [
+        bad(&|h| h.a = GEARS[0]),
+        bad(&|h| h.b = GEARS[1]),
+        bad(&|h| h.a = 154),
+        bad(&|h| h.b = h.a),
+        bad(&|h| h.contact.depth = f64::NAN),
+        bad(&|h| h.contact.point_b.x = f64::INFINITY),
+        bad(&|h| h.contact.normal = Vec3::ZERO),
+        bad(&|h| h.contact.effective_radius = 0.),
+        bad(&|h| h.contact.effective_radius = -0.1),
+    ] {
+        assert!(!node.vehicle.set_wheel_contacts(&[good, h]), "{h:?}");
+    }
+    let many = vec![good; MAX_WHEEL_CONTACTS + 1];
+    assert!(!node.vehicle.set_wheel_contacts(&many));
+    // None of them became the contacts of the step.
+    assert!(node.advance(STEP).is_err());
+
+    let edit = |f: &dyn Fn(&mut TrackedState)| {
+        let mut s = state(&all, 3);
+        f(&mut s);
+        s
+    };
+    for s in [
+        edit(&|s| s.bodies.truncate(153)),
+        edit(&|s| s.shaft_speeds.push(0.)),
+        edit(&|s| s.shaft_speeds[7] = f64::NAN),
+        edit(&|s| s.bodies[153].lin_vel.z = f64::INFINITY),
+        edit(&|s| s.bodies[0].rot = Quat::new(2., 0., 0., 0.)),
+    ] {
+        assert!(!node.vehicle.set_state(&s));
+    }
+    assert_eq!(node.vehicle.state().unwrap(), before);
+
+    assert!(node.vehicle.set_wheel_contacts(&many[1..]));
+    assert!(node.vehicle.set_wheel_contacts(&given));
+    for h in [0., -STEP, f64::NAN] {
+        assert!(node.advance(h).is_err());
+        assert_eq!(node.vehicle.state().unwrap(), before);
+    }
+    // The contacts of the refused steps are still those of the next one.
+    node.advance(STEP).unwrap();
+    assert!(node.advance(STEP).is_err());
+}
+
+#[test]
+fn the_node_drives_the_stepped_vehicle() {
+    let mut node = node();
+    let before = node.vehicle.state().unwrap();
+    // DisconnectDriveline and SetSprocketSpeed act on the shafts of the sprockets.
+    node.vehicle.disconnect_driveline();
+    node.vehicle.set_sprocket_speed(3.);
+    let after = node.vehicle.state().unwrap();
+    assert_eq!(after.bodies, before.bodies);
+    let set = after.shaft_speeds.iter().filter(|&&s| s == 3.).count();
+    assert_eq!(set, 2);
+    // A chassis fixed to the ground stays in place in a step, and the shoes fall.
+    node.vehicle.set_chassis_fixed(true);
+    assert!(node.vehicle.set_wheel_contacts(&[]));
+    node.vehicle.step(STEP).unwrap();
+    let moved = node.vehicle.state().unwrap();
+    assert_eq!(moved.bodies[0], before.bodies[0]);
+    assert!(moved.bodies[14].lin_vel.z < 0.);
+    assert_eq!(node.vehicle.time(), STEP);
+}

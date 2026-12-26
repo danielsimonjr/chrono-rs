@@ -6,6 +6,7 @@ use crate::{coupled::Couplings, math::Vec3, physics::System, shaft::checkpoint::
 mod ancf;
 mod assembly;
 mod band;
+mod collision;
 mod components;
 mod contact;
 mod damper;
@@ -35,6 +36,7 @@ pub use band::{
     BandBox, BandContacts, BandFeature, BandHit, BandLayout, BandShoe, BandSpec, BandWeb,
     BandWheel, BendingSpring, ToothArc, ToothArcs,
 };
+pub use collision::connect_sprockets;
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
@@ -67,8 +69,8 @@ pub use rig_dynamics::{RigDynamics, VEHICLE_BB_ITERATIONS};
 pub use shoe::{DoublePinShoeSpec, ShapeKind, ShoeContact, ShoeShape, SinglePinShoe, TrackShoe};
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{
-    m113_sprocket_contacts, m113_sprocket_profile, SinglePinLayout, SinglePinSpec, SprocketHit,
-    SprocketTooth,
+    m113_sprocket_contacts, m113_sprocket_profile, SinglePinContacts, SinglePinLayout,
+    SinglePinSpec, SprocketHit, SprocketTooth,
 };
 pub use sprocket::{SprocketProfile, TrackSprocket};
 pub use sprocket_mesh::MAX_GEAR_POINTS;

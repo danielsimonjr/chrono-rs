@@ -7,17 +7,26 @@
 //! exchange of step 0. [cosim_tracked_open] makes either rank the node of
 //! this instance instead, for a Web Worker that drives it through the
 //! exports of [super::vehicle_cosim] (`cosim_poll`, `cosim_deliver`, ...).
+//! [cosim_tracked_vehicle_open] opens the node over the stepped M113, whose
+//! terrain forces and wheel contacts the caller gives.
 //!
 //! [TrackedVehicleNode]: crate::vehicle_cosim::tracked_vehicle::TrackedVehicleNode
 use super::chassis::read_parts;
 use super::geometry::{DATA, INPUT};
 use super::vehicle_cosim_wheeled::{drawbar_rig, table_driver};
+use crate::geometry::Contact;
 use crate::math::Vec3;
+use crate::physics::{ContactReport, Hit};
 use crate::vehicle_cosim::replay::{Recorder, RigReplayNode, Trace};
+use crate::vehicle_cosim::stepped_tracked::{
+    SteppedTrackedVehicle, TrackedState, MAX_WHEEL_CONTACTS,
+};
 use crate::vehicle_cosim::tracked_vehicle::{
     InitialTrackedVehicle, TrackedReplay, TrackedVehicleModel, TrackedVehicleNode,
 };
-use crate::vehicle_cosim::TrackedMbsNode;
+use crate::vehicle_cosim::{BodyState, TerrainForce, TrackedMbs, TrackedMbsNode};
+use crate::vehicle_models::tracked_model::TrackedModel;
+use std::cell::RefCell;
 
 /// Largest INPUT of [cosim_tracked_replay], bytes: a trace of a few hundred
 /// steps with the files of a vehicle.
@@ -262,4 +271,169 @@ pub extern "C" fn cosim_tracked_output(kind: u32, t0: f64, t1: f64, t2: f64, t3:
     let n = text.len();
     INPUT.with(|p| p.replace(text.into_bytes()));
     n + 1
+}
+
+thread_local! {
+    // The stepped vehicle of cosim_tracked_vehicle_open.
+    static STEPPED: RefCell<Option<TrackedVehicleNode<SteppedTrackedVehicle>>> = const { RefCell::new(None) };
+}
+
+fn with_stepped<T>(
+    f: impl FnOnce(&mut TrackedVehicleNode<SteppedTrackedVehicle>) -> Option<T>,
+) -> Option<T> {
+    STEPPED.with_borrow_mut(|node| f(node.as_mut()?))
+}
+
+/// The node over the stepped M113 with single-pin tracks ([SteppedTrackedVehicle]), initialized at
+/// (x, y, z) m over a terrain of height `terrain_height` (m) with yaw `yaw` (rad). `compiled_quirks` is
+/// that of the vehicle models. False, with the previous vehicle kept, for a pose that the vehicle refuses.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_open(
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f64,
+    terrain_height: f64,
+    compiled_quirks: bool,
+) -> bool {
+    let build = || {
+        let mut model = TrackedModel::new("M113")?;
+        model.set_compiled_quirks(compiled_quirks);
+        let mut node = TrackedVehicleNode::new(SteppedTrackedVehicle::new(model).ok()?);
+        node.init_loc = Vec3::new(x, y, z);
+        node.init_yaw = yaw;
+        node.initialize_mbs([0., 0.], terrain_height, &[]).ok()?;
+        Some(node)
+    };
+    let Some(node) = build() else {
+        return false;
+    };
+    STEPPED.set(Some(node));
+    true
+}
+
+/// DATA receives the motion of the vehicle ([TrackedState]): 13 values for each body (position m, rotation
+/// w x y z, velocity m/s, angular velocity rad/s in world axes), then the shaft speeds (rad/s), of which
+/// there are 8. Returns the number of values, or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_state() -> usize {
+    with_stepped(|node| {
+        let state = node.vehicle.state()?;
+        let bodies = state.bodies.iter().flat_map(BodyState::to_array);
+        Some(bodies.chain(state.shaft_speeds).collect::<Vec<_>>())
+    })
+    .map_or(0, |v| publish(&v))
+}
+
+/// Set the motion of the vehicle from DATA, laid out as by [cosim_tracked_vehicle_state]. False, with no change,
+/// for another number of values and for those that [SteppedTrackedVehicle::set_state] refuses.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_set_state() -> bool {
+    with_stepped(|node| {
+        let bodies = node.vehicle.state()?.bodies.len();
+        let state = DATA.with_borrow(|d| {
+            let (body, shafts) = d.split_at_checked(13 * bodies)?;
+            let bodies = body.as_chunks::<13>().0;
+            let bodies = bodies.iter().map(|b| BodyState::from_slice(b));
+            Some(TrackedState {
+                bodies: bodies.collect::<Option<_>>()?,
+                shaft_speeds: shafts.to_vec(),
+            })
+        })?;
+        node.vehicle.set_state(&state).then_some(())
+    })
+    .is_some()
+}
+
+/// `ApplyTrackShoeForce`: the terrain force (N) and moment (N·m) on shoe `shoe` of `side` (0 left, 1 right) at the shoe
+/// center of this moment, kept until it is replaced. False, with no change, for no such shoe or a value that is not finite.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cosim_tracked_vehicle_shoe_force(
+    side: u32,
+    shoe: u32,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    mx: f64,
+    my: f64,
+    mz: f64,
+) -> bool {
+    let (side, shoe) = (side as usize, shoe as usize);
+    with_stepped(|node| {
+        let force = TerrainForce {
+            point: node.shoe_position(side, shoe),
+            force: Vec3::new(fx, fy, fz),
+            moment: Vec3::new(mx, my, mz),
+        };
+        let known = side < 2 && shoe < node.vehicle.num_shoes(side);
+        let valid = known && force.force.is_finite() && force.moment.is_finite();
+        valid.then(|| node.apply_shoe_force(side, shoe, &force))
+    })
+    .is_some()
+}
+
+/// [SteppedTrackedVehicle::set_wheel_contacts] from DATA, 13 values for each contact: the bodies A and B, the
+/// points on A and on B (m), the unit normal from A to B, the distance (m, negative in contact) and the effective
+/// radius (m). The points of a persistent Bullet contact are not exactly the distance along the normal apart. False, with no change, for a list that the vehicle refuses.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_wheel_contacts() -> bool {
+    let hits = DATA.with_borrow(|d| {
+        let (rows, rest) = d.as_chunks::<13>();
+        if !rest.is_empty() || rows.len() > MAX_WHEEL_CONTACTS {
+            return None;
+        }
+        let index = |x: f64| (x.fract() == 0. && (0. ..65536.).contains(&x)).then_some(x as usize);
+        let hit = |r: &[f64; 13]| {
+            let vector = |i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);
+            Some(Hit {
+                a: index(r[0])?,
+                b: index(r[1])?,
+                contact: Contact {
+                    point_a: vector(2),
+                    point_b: vector(5),
+                    normal: vector(8),
+                    depth: r[11],
+                    effective_radius: r[12],
+                },
+            })
+        };
+        rows.iter().map(hit).collect::<Option<Vec<_>>>()
+    });
+    let Some(hits) = hits else {
+        return false;
+    };
+    with_stepped(|node| node.vehicle.set_wheel_contacts(&hits).then_some(())).is_some()
+}
+
+/// `Advance`: the synchronization with the shoe forces and the inputs without a driver (throttle 0.5), then one
+/// step of `step_size` s. False, with the vehicle as it was before the step, without wheel contacts for this step or when
+/// the step fails.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_advance(step_size: f64) -> bool {
+    with_stepped(|node| node.advance(step_size).ok()).is_some()
+}
+
+/// DATA receives the contacts of the last step, 12 values for each: the bodies A and B, the point on A (m), the
+/// normal from A to B, the distance (m) and the force (N) of the report. Returns the number of values plus one,
+/// or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_contacts() -> usize {
+    with_stepped(|node| {
+        let row = |c: &ContactReport| {
+            let (h, k, f) = (&c.hit, &c.hit.contact, c.force);
+            let (p, n) = (k.point_a, k.normal);
+            [
+                h.a as f64, h.b as f64, p.x, p.y, p.z, n.x, n.y, n.z, k.depth, f.x, f.y, f.z,
+            ]
+        };
+        Some(
+            node.vehicle
+                .contacts()
+                .iter()
+                .flat_map(row)
+                .collect::<Vec<_>>(),
+        )
+    })
+    .map_or(0, |v| publish(&v) + 1)
 }

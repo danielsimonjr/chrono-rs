@@ -1,0 +1,113 @@
+// The stepped M113 of ChVehicleCosimTrackedVehicleNode through Wasm (createSteppedTrackedVehicle): every step from the
+// compiled state against the next one (src/tests/rust/vehicle-cosim-tracked-steps.sh), with the bounds of
+// vehicle_cosim_tracked_steps.rs, then the rejections and the memory of the largest input.
+// Usage: node rust/tests/vehicle_cosim_tracked_steps.mjs WASM
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createSteppedTrackedVehicle } from "../web/chrono.mjs";
+
+const wasm = readFileSync(process.argv[2]);
+const table = readFileSync(new URL("vehicle-cosim-tracked-steps.csv", import.meta.url), "utf8")
+    .trim().split("\n").map(l => l.split(",").map((x, i) => i ? Number(x) : x));
+const STEPS = 36, STEP = 5e-4, SHOES = [63, 64], GEARS = [1, 77];
+// See vehicle_cosim_tracked_steps.rs for the compiled sensitivity to rounding.
+const STATE = [2e-8, 2e-7, 4e-5, 1e-3, 1e-7], FORCE = 2e-10, POINT = 1e-14;
+
+const by = new Map();
+for (const r of table) {
+    const key = `${r[0]},${r[1]}`;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(r);
+}
+const of = (kind, step) => by.get(`${kind},${step}`) ?? [];
+const state = step => ({
+    bodies: of("B", step).map(r => ({ position: r.slice(3, 6), rotation: r.slice(6, 10), velocity: r.slice(10, 13), angularVelocity: r.slice(13, 16) })),
+    shaftSpeeds: of("S", step)[0].slice(2),
+});
+const contact = r => ({ a: r[2], b: r[3], point: r.slice(4, 7), pointB: r.slice(7, 10), normal: r.slice(10, 13), distance: r[13] });
+const norm = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
+const gap = (a, b) => norm(a.map((x, i) => x - b[i]));
+// The vector part of conj(a) b.
+const turn = ([w, x, y, z], [W, X, Y, Z]) => norm([w * X - x * W - y * Z + z * Y, w * Y - y * W - z * X + x * Z, w * Z - z * W - x * Y + y * X]);
+const onGear = c => GEARS.includes(c.a) || GEARS.includes(c.b);
+const differences = (got, want) => {
+    assert.equal(got.bodies.length, 154);
+    assert.equal(got.shaftSpeeds.length, 8);
+    const e = [0, 0, 0, 0, Math.max(...got.shaftSpeeds.map((s, i) => Math.abs(s - want.shaftSpeeds[i])))];
+    got.bodies.forEach((a, i) => {
+        const b = want.bodies[i];
+        [gap(a.position, b.position), turn(a.rotation, b.rotation), gap(a.velocity, b.velocity), gap(a.angularVelocity, b.angularVelocity)]
+            .forEach((d, k) => { e[k] = Math.max(e[k], d); });
+    });
+    return e;
+};
+
+const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
+const vehicle = await createSteppedTrackedVehicle(wasm, place);
+assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
+const worst = [0, 0, 0, 0, 0];
+let force = 0, point = 0, onGears = 0;
+for (let step = 0; step < STEPS; step++) {
+    vehicle.setState(state(step));
+    const contacts = of("C", step).map(contact);
+    vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
+    SHOES.forEach((count, side) => {
+        for (let shoe = 0; shoe < count; shoe++) {
+            const load = of("F", step).find(r => r[2] === side && r[3] === shoe);
+            vehicle.shoeForce(side, shoe, load ? load.slice(4, 7) : [0, 0, 0], load ? load.slice(7, 10) : [0, 0, 0]);
+        }
+    });
+    vehicle.advance(STEP);
+    differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
+    const reports = vehicle.contacts();
+    assert.equal(reports.length, contacts.length);
+    contacts.forEach((want, i) => {
+        const near = reports.filter(c => c.a === want.a && c.b === want.b)
+            .reduce((x, y) => gap(x.point, want.point) <= gap(y.point, want.point) ? x : y);
+        if (onGear(want)) {
+            onGears++;
+            point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
+        }
+        const f = of("C", step)[i].slice(14, 17);
+        force = Math.max(force, gap(near.force, f) / (1 + norm(f)));
+    });
+}
+console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
+assert(worst.every((e, k) => e <= STATE[k]));
+assert(force <= FORCE && point <= POINT && onGears > 10);
+
+// Rejections keep the vehicle.
+const before = vehicle.state();
+const good = of("C", 0).map(contact), edit = (c, change) => ({ ...c, ...change });
+const same = () => assert.deepEqual(vehicle.state(), before);
+assert.throws(() => vehicle.advance(STEP));
+for (const change of [
+    { a: 1 }, { b: 77 }, { a: 154 }, { a: -1 }, { a: 13.5 }, { a: good[0].b }, { distance: NaN }, { pointB: [Infinity, 0, 0] },
+    { normal: [0, 0, 0] }, { point: [0, 0] }, { effectiveRadius: 0 }, { effectiveRadius: -0.1 },
+]) assert.throws(() => vehicle.wheelContacts([good[0], edit(good[0], change)]), JSON.stringify(change));
+assert.throws(() => vehicle.wheelContacts(Array(4097).fill(good[0])));
+assert.throws(() => vehicle.advance(STEP));
+const s = state(3);
+for (const bad of [
+    { ...s, bodies: s.bodies.slice(1) }, { ...s, shaftSpeeds: [...s.shaftSpeeds, 0] }, { ...s, shaftSpeeds: s.shaftSpeeds.map(() => NaN) },
+    { ...s, bodies: s.bodies.map((b, i) => i === 153 ? { ...b, velocity: [0, Infinity, 0] } : b) },
+    { ...s, bodies: s.bodies.map((b, i) => i === 0 ? { ...b, rotation: [2, 0, 0, 0] } : b) },
+]) assert.throws(() => vehicle.setState(bad));
+for (const [side, shoe] of [[2, 0], [0, 63], [1, 64], [0, -1], [0, 0.5]]) assert.throws(() => vehicle.shoeForce(side, shoe, [0, 0, 1]));
+assert.throws(() => vehicle.shoeForce(0, 0, [NaN, 0, 0]));
+assert.throws(() => vehicle.shoeForce(0, 0, [0, 0, 0], [0, 0, Infinity]));
+same();
+vehicle.wheelContacts(good);
+for (const h of [0, -STEP, NaN]) assert.throws(() => vehicle.advance(h));
+same();
+await assert.rejects(createSteppedTrackedVehicle(wasm, { location: [NaN, 0, 0] }));
+await assert.rejects(createSteppedTrackedVehicle(wasm, { yaw: Infinity }));
+await assert.rejects(createSteppedTrackedVehicle(wasm, { compiledQuirks: 1 }));
+
+// The largest contact list, stepped, and one above it.
+vehicle.setState(state(0));
+vehicle.wheelContacts(Array(4096).fill(edit(good[0], { distance: -1e-9, pointB: undefined })));
+vehicle.advance(STEP);
+assert.equal(vehicle.contacts().length, 4096);
+console.log(`memory ${(vehicle.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
+assert(vehicle.memoryBytes() < 96 * 2 ** 20);

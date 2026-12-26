@@ -39534,6 +39534,68 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
     };
 }
 
+// The stepped vehicle of ChVehicleCosimTrackedVehicleNode: the M113 with single-pin tracks, its shafts powertrain and
+// throttle 0.5 without a driver, in the smooth-contact system of the node. It starts at `location` (m) over a terrain of
+// height `terrainHeight` (m) with `yaw` (rad). For each step the caller gives the terrain forces, shoeForce(side, shoe,
+// force, moment) at the shoe center of that moment (N, N·m; side 0 left, 1 right; kept until replaced), and the contacts
+// of the shoes with the road wheels, the idlers and the rollers, wheelContacts([{ a, b, point, pointB, normal, distance,
+// effectiveRadius }]) with the bodies as in state() (the points on a and on b, unit normal from a to b, m; pointB is by
+// default at `distance` along the normal), at most 4096 and none that names a sprocket. The vehicle finds the contacts of the shoes with the sprockets. advance(stepSize) refuses a step without a call of wheelContacts.
+// state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
+// setState() takes the same, and contacts() the contacts of the last step with their forces, those of the sprockets first.
+export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false } = {}) {
+    check(Array.isArray(location) && location.length === 3 && [...location, yaw, terrainHeight].every(Number.isFinite) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(wasm.cosim_tracked_vehicle_open(...location, yaw, terrainHeight, compiledQuirks));
+    const vector = v => Array.isArray(v) && v.length === 3;
+    return {
+        state() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_state()));
+            const count = Math.floor(v.length / 13);
+            const bodies = Array.from({ length: count }, (_, i) => {
+                const b = v.slice(13 * i, 13 * i + 13);
+                return { position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10), angularVelocity: b.slice(10) };
+            });
+            return { bodies, shaftSpeeds: v.slice(13 * count) };
+        },
+        setState({ bodies, shaftSpeeds }) {
+            check(Array.isArray(bodies) && bodies.length <= 1024 && Array.isArray(shaftSpeeds) && shaftSpeeds.length <= 1024);
+            const rows = bodies.map(({ position: p, rotation: q, velocity: v, angularVelocity: w }) => {
+                check(vector(p) && Array.isArray(q) && q.length === 4 && vector(v) && vector(w));
+                return [...p, ...q, ...v, ...w];
+            });
+            writeVectors(wasm, wasm.mesh_values, ...rows, shaftSpeeds);
+            check(wasm.cosim_tracked_vehicle_set_state());
+        },
+        shoeForce(side, shoe, force, moment = [0, 0, 0]) {
+            check((side === 0 || side === 1) && Number.isInteger(shoe) && shoe >= 0 && shoe < 2 ** 31 && vector(force) && vector(moment));
+            check(wasm.cosim_tracked_vehicle_shoe_force(side, shoe, ...force, ...moment));
+        },
+        wheelContacts(contacts) {
+            check(Array.isArray(contacts) && contacts.length <= 4096);
+            const rows = contacts.map(({ a, b, point, normal, distance, pointB = point.map((x, i) => x + distance * normal[i]), effectiveRadius = 0.1 }) => {
+                check(vector(point) && vector(pointB) && vector(normal));
+                return [a, b, ...point, ...pointB, ...normal, distance, effectiveRadius];
+            });
+            writeVectors(wasm, wasm.mesh_values, ...rows);
+            check(wasm.cosim_tracked_vehicle_wheel_contacts());
+        },
+        advance(stepSize) {
+            check(Number.isFinite(stepSize) && wasm.cosim_tracked_vehicle_advance(stepSize));
+        },
+        contacts() {
+            const n = wasm.cosim_tracked_vehicle_contacts();
+            check(n > 0);
+            const v = n === 1 ? [] : Array.from(geometryResult(wasm, n - 1));
+            return Array.from({ length: v.length / 12 }, (_, i) => {
+                const r = v.slice(12 * i, 12 * i + 12);
+                return { a: r[0], b: r[1], point: r.slice(2, 5), normal: r.slice(5, 8), distance: r[8], force: r.slice(9) };
+            });
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM: a granular bed from the text of a
 // GRANULAR_DEM specification, constructed at once (at most 16,000 particles), with the DEM
 // step `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;

@@ -37,6 +37,7 @@ pub mod rover;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod scm_terrain;
+pub mod stepped_tracked;
 pub mod tire_output;
 pub mod tracked_vehicle;
 pub mod wheeled_vehicle;
