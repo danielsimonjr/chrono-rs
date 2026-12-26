@@ -222,13 +222,24 @@ pub struct SprocketTooth {
 
 /// The M113 ten-tooth sprocket drawing, starting at the bottom pocket.
 pub fn m113_sprocket_profile() -> [SprocketTooth; TEETH] {
-    let (outer, centers, radius) = (OUTER, CENTERS, ARC);
-    let beta = TAU / TEETH as f64;
+    let tooth = sprocket_tooth(TEETH, OUTER, CENTERS, ARC);
+    std::array::from_fn(tooth)
+}
+
+/// The sectors of `ChSprocketSinglePin::GetProfile` by index, for a gear with `teeth` arcs of `radius` centred on the
+/// circle `centers` and the addendum circle `outer`, in m.
+pub(super) fn sprocket_tooth(
+    teeth: usize,
+    outer: f64,
+    centers: f64,
+    radius: f64,
+) -> impl Fn(usize) -> SprocketTooth {
+    let beta = TAU / teeth as f64;
     let y = (outer * outer + centers * centers - radius * radius) / (2. * centers);
     let x = (outer * outer - y * y).sqrt();
     let gamma = (x / radius).asin();
     let (a, b) = (outer * (beta / 2.).sin(), outer * (beta / 2.).cos());
-    std::array::from_fn(|j| {
+    move |j| {
         let angle = PI - j as f64 * beta;
         let (s, c) = angle.sin_cos();
         let rotate = |[u, v]: [f64; 2]| [c * u - s * v, s * u + c * v];
@@ -238,7 +249,7 @@ pub fn m113_sprocket_profile() -> [SprocketTooth; TEETH] {
             radius,
             angles: [angle + 1.5 * PI - gamma, angle + 1.5 * PI + gamma],
         }
-    })
+    }
 }
 
 /// A geometric candidate before NSC or SMC filtering. The sprocket is A,

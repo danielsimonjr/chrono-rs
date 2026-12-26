@@ -17,6 +17,7 @@ thread_local! {
 
 /// Install a new world from `reset` or an importer and return its number. A checkpoint restore keeps the number.
 pub(crate) fn install_world(world: System) -> u64 {
+    wheeled_sync::leave_world();
     WORLD.with(|w| w.replace(world));
     WORLD_SOURCE.with(|n| {
         n.set(n.get() + 1);
@@ -991,8 +992,10 @@ mod suspension;
 mod suspension_rig;
 mod timer;
 mod tire_fea;
+mod track_ancf;
 mod track_contact;
 mod track_parts;
+mod tracked_sync;
 mod trucks;
 mod urdf;
 mod validation;
@@ -1103,8 +1106,13 @@ pub extern "C" fn set_chrono_bb_solver() {
 /// 3 PJacobi, 4 ChronoPsor (ChSolverPSOR, the default of a ChSystemNSC), 5 Apgd, 6 ChronoBb.
 #[no_mangle]
 pub extern "C" fn system_joint_solver() -> u32 {
+    WORLD.with_borrow(|world| joint_solver_code(world.joint_solver))
+}
+
+// The code of [system_joint_solver].
+fn joint_solver_code(solver: crate::joints::Solver) -> u32 {
     use crate::joints::Solver;
-    WORLD.with_borrow(|world| match world.joint_solver {
+    match solver {
         Solver::Psor => 0,
         Solver::BarzilaiBorwein => 1,
         Solver::BarzilaiBorweinContact => 2,
@@ -1112,7 +1120,7 @@ pub extern "C" fn system_joint_solver() -> u32 {
         Solver::ChronoPsor => 4,
         Solver::Apgd => 5,
         Solver::ChronoBb => 6,
-    })
+    }
 }
 
 #[no_mangle]

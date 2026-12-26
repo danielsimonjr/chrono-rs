@@ -1366,6 +1366,22 @@ pub extern "C" fn body_material(
     })
 }
 
+// The coefficients that body_material sets, NaN for one that follows the global
+// setting; 0 for a body that does not exist.
+#[no_mangle]
+pub extern "C" fn body_material_state(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.material;
+        let values = [m.friction, m.restitution, m.stiffness, m.damping];
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(values.map(|v| v.unwrap_or(f64::NAN)));
+            out.len()
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn collision_filter(id: usize, family: u32, mask: u32) -> bool {
     if family >= 16 || mask > u16::MAX as u32 {

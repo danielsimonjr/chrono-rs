@@ -177,7 +177,71 @@ impl AxleRecord {
     }
 }
 
-fn list(parts: &[PartRecord], compiled_quirks: bool) -> Value {
+/// The tag line of a part in the LogSubsystemTypes texts.
+pub(super) fn tag_line(part: &PartRecord, vehicle: u16) -> String {
+    let tag = part.body_tag(vehicle);
+    format!(
+        "         vehicle tag: {vehicle}         body tag:    {tag} [ {} + {} ]\n",
+        extract_vehicle_tag(tag),
+        extract_part_tag(tag)
+    )
+}
+
+impl OutputSettings {
+    /// `ChVehicle::SetOutput`. The frame count and the next output time are
+    /// kept, as in C++. A negative or nonfinite step or a name above
+    /// [MAX_NAME] bytes is rejected.
+    pub fn set(
+        &mut self,
+        format: OutputFormat,
+        mode: OutputMode,
+        dir: &str,
+        name: &str,
+        step: f64,
+    ) -> Option<()> {
+        if !(step >= 0. && step.is_finite()) || dir.len().max(name.len()) > MAX_NAME {
+            return None;
+        }
+        *self = Self {
+            format,
+            mode,
+            dir: dir.to_owned(),
+            name: name.to_owned(),
+            step,
+            ..self.clone()
+        };
+        Some(())
+    }
+
+    /// The output test of `ChVehicle::Advance` at system time `time` in s:
+    /// the frame to write now, or None. A due output moves the next time by
+    /// one step from its previous value, not from `time`.
+    pub fn due(&mut self, time: f64) -> Option<i64> {
+        if self.format == OutputFormat::None || time.is_nan() || time < self.next {
+            return None;
+        }
+        let frame = self.frame;
+        self.next += self.step;
+        self.frame += 1;
+        Some(frame)
+    }
+
+    /// The database `<name>_<stem>` for `parts`; None without a format.
+    pub(super) fn target<'a>(
+        &self,
+        stem: &str,
+        parts: Vec<&'a PartRecord>,
+    ) -> Option<OutputTarget<'a>> {
+        let file = file_name(&format!("{}_{stem}", self.name), self.mode, self.format)?;
+        Some(OutputTarget { file, parts })
+    }
+
+    pub(super) fn valid(&self) -> bool {
+        self.step >= 0. && self.frame >= 0
+    }
+}
+
+pub(super) fn list(parts: &[PartRecord], compiled_quirks: bool) -> Value {
     Value::Array(
         parts
             .iter()
@@ -200,11 +264,8 @@ impl VehicleRecord {
         ];
         let valid = counts.iter().all(|&n| n <= MAX_AXLES)
             && car.axles.iter().all(AxleRecord::valid)
-            && car.output.step >= 0.
-            && car.output.frame >= 0
-            && car
-                .parts()
-                .all(|p| PartRecord::from_value(&p.to_value()).is_some());
+            && car.output.valid()
+            && car.parts().all(PartRecord::valid);
         valid.then_some(car)
     }
 
@@ -425,9 +486,7 @@ impl VehicleRecord {
         }
     }
 
-    /// `ChVehicle::SetOutput`. The frame count and the next output time are
-    /// kept, as in C++. A negative or nonfinite step or a name above
-    /// [MAX_NAME] bytes is rejected.
+    /// `ChVehicle::SetOutput` ([OutputSettings::set]).
     pub fn set_output(
         &mut self,
         format: OutputFormat,
@@ -436,32 +495,12 @@ impl VehicleRecord {
         name: &str,
         step: f64,
     ) -> Option<()> {
-        if !(step >= 0. && step.is_finite()) || dir.len().max(name.len()) > MAX_NAME {
-            return None;
-        }
-        self.output = OutputSettings {
-            format,
-            mode,
-            dir: dir.to_owned(),
-            name: name.to_owned(),
-            step,
-            ..self.output.clone()
-        };
-        Some(())
+        self.output.set(format, mode, dir, name, step)
     }
 
-    /// The output test of `ChVehicle::Advance` at system time `time` in s:
-    /// the frame to write now, or None. A due output moves the next time by
-    /// one step from its previous value, not from `time`.
+    /// The frame to write at system time `time` in s ([OutputSettings::due]).
     pub fn output_due(&mut self, time: f64) -> Option<i64> {
-        let out = &mut self.output;
-        if out.format == OutputFormat::None || time.is_nan() || time < out.next {
-            return None;
-        }
-        let frame = out.frame;
-        out.next += out.step;
-        out.frame += 1;
-        Some(frame)
+        self.output.due(time)
     }
 
     /// `ChWheeledVehicle::InitializeOutput` and `WriteOutput`: the databases
@@ -471,10 +510,8 @@ impl VehicleRecord {
     /// output and fails on a flag that is set later; here they follow the
     /// flags.
     pub fn output_targets(&self) -> Vec<OutputTarget<'_>> {
-        let out = &self.output;
         let target = |stem: String, enabled: bool, parts| {
-            let file = file_name(&format!("{}_{stem}", out.name), out.mode, out.format)?;
-            enabled.then_some(OutputTarget { file, parts })
+            enabled.then(|| self.output.target(&stem, parts)).flatten()
         };
         let single = |stem: &str, part| {
             target(
@@ -563,15 +600,7 @@ impl VehicleRecord {
     /// its line. `compiled_quirks` keeps the C++ line of the brake.
     pub fn subsystem_types(&self, compiled_quirks: bool) -> String {
         let mut text = String::from("\nSubsystem types\n");
-        let tags = |p: &PartRecord| {
-            let tag = p.body_tag(self.tag);
-            format!(
-                "         vehicle tag: {}         body tag:    {tag} [ {} + {} ]\n",
-                self.tag,
-                extract_vehicle_tag(tag),
-                extract_part_tag(tag)
-            )
-        };
+        let tags = |p: &PartRecord| tag_line(p, self.tag);
         let mut line = |s: String| text.write_str(&s).expect("a String accepts all text");
         line(format!("Chassis:        {}\n", self.chassis.template));
         line(tags(&self.chassis));

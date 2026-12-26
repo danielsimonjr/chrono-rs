@@ -1,6 +1,6 @@
 use super::{
-    assembly::{PinLink, TrackAssembly},
-    RigCommand, ShoeContact, TrackAssemblyParts, TrackBrake, TrackShoe, TrackTestRig,
+    assembly::{float, PinLink, TrackAssembly},
+    RigCommand, TrackAssemblyParts, TrackBrake, TrackShoe, TrackTestRig,
 };
 use crate::{
     brake::ShaftBrake,
@@ -71,17 +71,6 @@ pub struct RigDynamics {
     reference: Vec<Body>,
 }
 
-/// Round a material to the `float` values of Chrono.
-fn float(m: Material) -> Material {
-    let f = |v: Option<f64>| v.map(|v| f64::from(v as f32));
-    Material {
-        friction: f(m.friction),
-        restitution: f(m.restitution),
-        stiffness: m.stiffness,
-        damping: m.damping,
-    }
-}
-
 impl RigDynamics {
     /// Build the rig of a single-pin, double-pin or band assembly with the settings of `rig` (made by
     /// [TrackTestRig::new] with the same `create_track`). `None` for an assembly that
@@ -128,31 +117,7 @@ impl RigDynamics {
             }
             TrackBrake::Simple(_) => None,
         };
-        // Materials.
-        let first = |c: &ShoeContact| c.materials.get(c.shapes.first()?.material).copied();
-        let (shoe_material, link_material) = match &parts.shoe {
-            TrackShoe::SinglePin(shoe) => (first(&shoe.contact)?, None),
-            TrackShoe::DoublePin(shoe) => (first(&shoe.contact)?, Some(shoe.connector_material)),
-            TrackShoe::Band(shoe) => (shoe.body_material, Some(shoe.body_material)),
-        };
-        let set = |world: &mut System, id: usize, m: Material| -> Option<()> {
-            world.body_mut(id)?.material = float(m);
-            Some(())
-        };
-        set(&mut world, assembly.sprocket, parts.sprocket.material)?;
-        for (&w, s) in assembly.road_wheels.iter().zip(&parts.suspensions) {
-            set(&mut world, w, s.wheel.material)?;
-        }
-        set(&mut world, assembly.idler_wheel, parts.idler_wheel.material)?;
-        for (&r, p) in assembly.rollers.iter().zip(&parts.rollers) {
-            set(&mut world, r, p.material)?;
-        }
-        for &s in &assembly.shoes {
-            set(&mut world, s, shoe_material)?;
-        }
-        for &c in assembly.connectors.iter().flatten() {
-            set(&mut world, c, link_material?)?;
-        }
+        assembly.set_materials(&mut world, parts)?;
         if let (TrackShoe::DoublePin(shoe), true) = (&parts.shoe, rig.compiled_quirks) {
             for &c in assembly.connectors.iter().flatten() {
                 world.body_mut(c)?.inertia = shoe.connector_body(true).1;

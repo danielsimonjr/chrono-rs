@@ -16,13 +16,14 @@ use crate::{
     math::{Frame, Quat, Vec3},
     wheeled::{Axle, SuspensionSpec},
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Largest number of suspensions that the table keeps.
 pub const MAX_SUSPENSIONS: usize = 64;
 
 thread_local! {
     static SUSPENSIONS: RefCell<Vec<(u64, Axle, SuspensionSpec)>> = const { RefCell::new(Vec::new()) };
+    static KEPT: Cell<i32> = const { Cell::new(-1) };
 }
 
 fn with_entry<T>(index: usize, f: impl FnOnce(&Axle, &SuspensionSpec) -> Option<T>) -> Option<T> {
@@ -163,6 +164,29 @@ fn add(
         table.push((source, axle, spec));
         table.len() as i32 - 1
     })
+}
+
+/// Keep the suspensions of a vehicle that was just installed in the table, in axle order, for [suspension_kept]. A
+/// table without room for all of them keeps none; the vehicle stays installed.
+pub(super) fn keep(axles: &[Axle], specs: impl ExactSizeIterator<Item = SuspensionSpec>) {
+    let source = world_source();
+    let first = SUSPENSIONS.with_borrow_mut(|table| {
+        table.retain(|(s, ..)| *s == source);
+        if specs.len() != axles.len() || table.len() + axles.len() > MAX_SUSPENSIONS {
+            return -1;
+        }
+        let first = table.len() as i32;
+        table.extend(axles.iter().zip(specs).map(|(a, s)| (source, a.clone(), s)));
+        first
+    });
+    KEPT.set(first);
+}
+
+/// The table index of the first axle of the last vehicle that multi_axle_vehicle_add, xwd_vehicle_add or
+/// walking_beam_vehicle_add installed; the other axles follow in vehicle order. -1 when the table had no room.
+#[no_mangle]
+pub extern "C" fn suspension_kept() -> i32 {
+    KEPT.get()
 }
 
 /// Template code (crate::axle::Template::ALL), IsSteerable, IsIndependent,

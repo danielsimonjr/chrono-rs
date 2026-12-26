@@ -65,6 +65,27 @@ pub struct MultiAxleAssembly<L> {
     pub steering_angle: Option<f64>,
 }
 
+impl<L> MultiAxleAssembly<L> {
+    /// The same assembly with its driveline replaced by `f` of it.
+    pub(super) fn with_line<M>(self, f: impl FnOnce(L) -> M) -> MultiAxleAssembly<M> {
+        MultiAxleAssembly {
+            chassis: self.chassis,
+            steering: self.steering,
+            steering_indices: self.steering_indices,
+            axles: self.axles,
+            wheels: self.wheels,
+            outer_wheels: self.outer_wheels,
+            brakes: self.brakes,
+            bars: self.bars,
+            line: f(self.line),
+            driven: self.driven,
+            wheelbase: self.wheelbase,
+            turning_radius: self.turning_radius,
+            steering_angle: self.steering_angle,
+        }
+    }
+}
+
 impl MultiAxleSpec {
     /// Set forward speed in m/s and supply left and right spindle speeds in
     /// rad/s for every axle. An invalid part leaves all three systems intact.

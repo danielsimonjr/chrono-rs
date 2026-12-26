@@ -61,7 +61,7 @@ impl Piece {
         }
     }
 
-    fn point(self, t: f64) -> Vec3 {
+    pub(crate) fn point(self, t: f64) -> Vec3 {
         match self {
             Self::Segment { start, end } => start * (1. - t) + end * t,
             Self::Arc {

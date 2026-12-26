@@ -34,6 +34,13 @@ pub enum Response {
         midstroke: [f64; 2],
         bump: [f64; 2],
     },
+    /// The springs of the MAN axles (MAN_5t_SpringForceFront and its
+    /// siblings in chrono_models): `linear x + quadratic x |x|` with the
+    /// coefficients in N/m and N/m². An element accepts it as its spring only.
+    Quadratic {
+        linear: f64,
+        quadratic: f64,
+    },
     /// AirCoilSpringBistopForce in FEDA_DoubleWishbone.cpp: a coil spring of `rate` N/m beside an air spring. The
     /// piston of `radius` m closes a column of gas that is `height` m high at the rest length, with `pressure` Pa there,
     /// and the gas follows `p h^exponent = constant`. The gas pushes without limit as the column closes: the force is
@@ -108,6 +115,9 @@ impl Response {
                         .all(|c| c.is_finite() && *c >= 0.)
             }
             Self::Linear(c) => c.is_finite() && *c >= 0.,
+            Self::Quadratic { linear, quadratic } => [linear, quadratic]
+                .iter()
+                .all(|c| c.is_finite() && **c >= 0.),
             Self::AirCoil {
                 rate,
                 pressure,
@@ -172,6 +182,7 @@ impl Response {
                 }
             }
             Self::Linear(c) => c * x,
+            Self::Quadratic { linear, quadratic } => linear * x + quadratic * x * x.abs(),
             Self::AirCoil {
                 rate,
                 pressure,
@@ -286,9 +297,15 @@ impl ForceLaw {
             && self.preload.is_finite()
             && matches!(
                 self.spring,
-                Response::Linear(_) | Response::Curve(_) | Response::AirCoil { .. }
+                Response::Linear(_)
+                    | Response::Curve(_)
+                    | Response::Quadratic { .. }
+                    | Response::AirCoil { .. }
             )
-            && !matches!(self.damper, Response::AirCoil { .. })
+            && !matches!(
+                self.damper,
+                Response::Quadratic { .. } | Response::AirCoil { .. }
+            )
             && (!matches!(self.damper, Response::Map { .. })
                 || (self.spring == Response::Linear(0.) && self.stops.is_none()))
             && !matches!(self.damper, Response::Banded { .. } if self.spring != Response::Linear(0.) || self.stops.is_some())
@@ -342,6 +359,8 @@ impl ForceLaw {
     /// and CityBus leaf spring definitions. Do not sort the two lengths.
     pub(crate) fn from_object_allowing_overlap(part: &Object) -> Option<Self> {
         const K: &str = "Spring Coefficient";
+        // Port key of the springs of the MAN axles, in N/m². It adds to K.
+        const QUADRATIC: &str = "Quadratic Spring Coefficient";
         const C: &str = "Damping Coefficient";
         const SPRING: &str = "Spring Curve Data";
         const DAMPER: &str = "Damping Curve Data";
@@ -383,6 +402,7 @@ impl ForceLaw {
                 AIR[2],
                 AIR[3],
                 K,
+                QUADRATIC,
                 C,
                 SPRING,
                 DAMPER,
@@ -422,6 +442,11 @@ impl ForceLaw {
         }
         let split = SPLIT.iter().any(|k| part.contains(k));
         if (split && part.contains(C)) || (air && !part.contains(K)) {
+            return None;
+        }
+        // The quadratic term completes a linear one, so it cannot stand alone,
+        // and no class adds it to an air spring.
+        if part.contains(QUADRATIC) && (air || !part.contains(K)) {
             return None;
         }
         let linear = part.contains(K) || part.contains(C) || split;
@@ -495,7 +520,12 @@ impl ForceLaw {
         };
         let law = Self {
             rest_length,
-            spring: if air {
+            spring: if part.contains(QUADRATIC) {
+                Response::Quadratic {
+                    linear: part.number(K)?,
+                    quadratic: part.number(QUADRATIC)?,
+                }
+            } else if air {
                 Response::AirCoil {
                     rate: part.number(K)?,
                     pressure: part.number(AIR[0])?,
@@ -757,6 +787,50 @@ mod tests {
         let mut spring = law.clone();
         spring.spring = Response::Linear(1.);
         assert!(!spring.valid());
+    }
+
+    #[test]
+    fn quadratic_spring_is_odd_and_adds_to_the_linear_term() {
+        // MAN_5t_SpringForceRear: k1 d + k2 d |d| with d = rest - length.
+        let law = ForceLaw::from_json(
+            r#"{
+            "Free Length": 1, "Spring Coefficient": 100, "Quadratic Spring Coefficient": 16,
+            "Minimum Length": 0.25, "Maximum Length": 1.75,
+            "Bump Stop Curve Data": [[0, 0], [0.125, 40]],
+            "Rebound Stop Curve Data": [[0, 0], [0.125, 40]]
+        }"#,
+        )
+        .unwrap();
+        // Binary fractions: each value is exact.
+        assert_eq!(law.force(1., 3.), 0.);
+        assert_eq!(law.force(0.5, 0.), 54.);
+        assert_eq!(law.force(1.5, 0.), -54.);
+        assert_eq!(law.force(0.25, 0.), 84.);
+        assert_eq!(law.force(0., 0.), 156.);
+        assert_eq!(law.force(2., 0.), -156.);
+        for text in [
+            r#"{"Free Length":1,"Quadratic Spring Coefficient":2}"#,
+            r#"{"Damping Coefficient":1,"Quadratic Spring Coefficient":2}"#,
+            r#"{"Free Length":1,"Spring Coefficient":1,"Quadratic Spring Coefficient":-2}"#,
+            r#"{"Free Length":1,"Spring Coefficient":1,"Quadratic Spring Coefficient":"2"}"#,
+            r#"{"Free Length":1,"Spring Curve Data":[[0,0],[1,1]],"Quadratic Spring Coefficient":2}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Quadratic Spring Coefficient":2}"#,
+        ] {
+            assert!(ForceLaw::from_json(text).is_none(), "{text}");
+        }
+        let mut damper = law.clone();
+        damper.damper = law.spring.clone();
+        assert!(!damper.valid());
+        for bad in [f64::NAN, f64::INFINITY, -1.] {
+            for pair in [[bad, 1.], [1., bad]] {
+                let mut law = law.clone();
+                law.spring = Response::Quadratic {
+                    linear: pair[0],
+                    quadratic: pair[1],
+                };
+                assert!(!law.valid());
+            }
+        }
     }
 
     #[test]

@@ -25,6 +25,7 @@ use super::TrackAssemblyParts;
 use crate::cubic_spline::CubicSpline;
 use crate::cxx_text::stream;
 use crate::math::{Frame, Vec3};
+use crate::wheeled::PlotClock;
 
 /// The most numbers of the table of a data or road driver: 2^18 (2 MiB), with the splines that interpolate them.
 pub const MAX_TABLE_NUMBERS: usize = 1 << 18;
@@ -272,6 +273,60 @@ impl TestRigRoadDriver {
 
     pub fn delay(&self) -> f64 {
         self.delay
+    }
+
+    /// The result of `GetInfoMessage`, which does not depend on the inputs.
+    pub const INFO_MESSAGE: &'static str = "Road driver inputs";
+}
+
+/// `SetPlotOutput` and `PlotOutput` of `ChTrackTestRig`: the positions of the sprocket, the idler wheel and the road
+/// wheels at the output times, as the text of the plot file. The gnuplot script of a build with Chrono::Postprocess is
+/// not written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackRigPlot {
+    clock: PlotClock,
+    text: String,
+}
+
+impl TrackRigPlot {
+    /// Largest length of the text in bytes: a row that would pass it is dropped. The C++ rig keeps every row.
+    pub const MAX_BYTES: usize = 16 << 20;
+
+    /// `SetPlotOutput(step)`. `None` for a step in s that is negative or not finite.
+    pub fn new(step: f64) -> Option<Self> {
+        Some(Self {
+            clock: PlotClock::new(step)?,
+            text: String::new(),
+        })
+    }
+
+    /// The test of `Advance` at the time after the step in s: whether a row is due now. `started` is the result of
+    /// [RigInputs::started] of the driver; until then the next output time follows the clock.
+    pub fn due(&mut self, time: f64, started: bool) -> bool {
+        self.clock.due(time, started)
+    }
+
+    /// `CollectPlotData`: append the time in s and the positions in m of the sprocket, the idler wheel and each road
+    /// wheel, with six digits and a space after each value.
+    pub fn collect(&mut self, time: f64, sprocket: Vec3, idler: Vec3, road_wheels: &[Vec3]) {
+        let points = [sprocket, idler];
+        let numbers = points
+            .iter()
+            .chain(road_wheels)
+            .flat_map(|p| [p.x, p.y, p.z]);
+        let mut row: String = std::iter::once(time)
+            .chain(numbers)
+            .map(|v| stream(v) + " ")
+            .collect();
+        row.push('\n');
+        if self.text.len() + row.len() <= Self::MAX_BYTES {
+            self.text.push_str(&row);
+        }
+    }
+
+    /// The text of the file that `PlotOutput` writes (`name.txt`).
+    pub fn text(&self) -> &str {
+        &self.text
     }
 }
 

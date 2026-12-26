@@ -150,13 +150,18 @@ for (const [variant, element, length, velocity, force] of forces) {
 }
 assert.equal(forces.length, 287);
 
-// jeep::Cherokee builds the simple-map engine and transmission and shaft brakes, which the wheeled vehicle does not
-// install yet: the wrapper refuses it and leaves the world empty.
+// jeep::Cherokee builds the simple-map engine and transmission and shaft brakes for every option; the contact
+// mesh of a rigid tire is refused and leaves the world empty.
 {
     const s = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-    assert.throws(() => s.addVehicleModel("Cherokee", { position: [0, 0, 0.5] }), RangeError);
-    assert.throws(() => s.addVehicleModel("Cherokee", { brake: "simple", tire: "pac02" }), RangeError);
-    assert.equal(s.world.addBody(), 0);
+    assert.throws(() => s.addVehicleModel("Cherokee", { tire: "rigidMesh" }), RangeError);
+    const car = s.addVehicleModel("Cherokee", { brake: "simple", tire: "pac02", position: [0, 0, 0.5] });
+    assert.deepEqual(car.brakes, [null, null, null, null]);
+    assert.equal(car.simplePowertrain().gear, 1);
+    car.synchronize({ braking: 0.25 });
+    const quarter = car.brakeTorques();
+    car.synchronize({ braking: 1 });
+    car.brakeTorques().forEach((t, i) => assert.ok(t > 0 && Math.abs(quarter[i] - 0.25 * t) <= 1e-12 * t));
 }
 
 // Cherokee_Vehicle of jeep.tsv against the compiled vehicle after Initialize (models-cars2-vehicle.csv).

@@ -29,12 +29,13 @@
 //!   2.5e-3 m/s, spindle omegas 0.03 rad/s, engine speed 0.012 rad/s (measured:
 //!   7.5e-4, 1.2e-5, 1.6e-4, 1.2e-3, 0.013, 5.7e-3).
 use chrono_rs::{
+    brake::brake_state,
     coupled::Couplings,
     json::Value,
     math::{Frame, Quat, Vec3},
     physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
-    terrain::Terrain,
+    terrain::{DiscMethod, Terrain},
     vehicle_core::DriverCommands,
     vehicle_models::{
         self,
@@ -217,6 +218,66 @@ fn hmmwv_reduced_matches_the_compiled_wrapper() {
     eprintln!("largest errors {:?}", &worst[2..]);
 }
 
+/// The contact method, the tire step and the tire collision type reach the system and every tire. A given system keeps
+/// its contact law, since HMMWV.cpp passes `m_contactMethod` only to the vehicle that makes its own system.
+#[test]
+fn the_contact_and_tire_options_reach_the_system() {
+    for name in [
+        "HMMWV_Full",
+        "HMMWV_Reduced",
+        "Cherokee",
+        "U401",
+        "MAN_7t",
+        "MAN_10t",
+    ] {
+        contact_and_tire_options(name);
+    }
+}
+
+fn contact_and_tire_options(name: &str) {
+    let mut model = VehicleModel::new(name).unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let plain = model.initialize().unwrap();
+    let wheels = 2 * plain.vehicle.axle_count();
+    model.set_contact_method(ContactMethod::Smc);
+    assert!(model.set_tire_step_size(1e-4) && !model.set_tire_step_size(f64::NAN));
+    for method in [
+        DiscMethod::Single,
+        DiscMethod::FourPoints,
+        DiscMethod::Envelope,
+    ] {
+        model.set_tire_collision_type(method);
+        let own = model.initialize().unwrap();
+        assert_eq!(own.world.contact_method(), Some(ContactMethod::Smc));
+        assert_eq!(own.vehicle.wheels().count(), wheels, "{name}");
+        for wheel in own.vehicle.wheels() {
+            assert_eq!(own.world.tire_step(wheel), Some(Some(1e-4)));
+            assert_eq!(own.world.wheel_disc_method(wheel), Some(method));
+        }
+    }
+    // Without a step the tires follow the system; ChTire keeps its 1 ms at any system step (ChTire.cpp:40).
+    model.set_compiled_quirks(true);
+    for (step, expected) in [(-1., 1e-3), (0., 1e-3), (5e-4, 5e-4)] {
+        assert!(model.set_tire_step_size(step));
+        let own = model.initialize().unwrap();
+        for wheel in own.vehicle.wheels() {
+            assert_eq!(own.world.tire_step(wheel), Some(Some(expected)));
+        }
+    }
+    for wheel in plain.vehicle.wheels() {
+        assert_eq!(plain.world.tire_step(wheel), Some(None));
+        let method = plain.world.wheel_disc_method(wheel);
+        assert_eq!(method, Some(DiscMethod::Single));
+    }
+    assert_eq!(plain.world.contact_method(), Some(ContactMethod::Nsc));
+    let mut given = System::new(-9.81 * Vec3::Z);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    model
+        .initialize_in(&mut given, &mut train, &mut links)
+        .unwrap();
+    assert_eq!(given.contact_method(), Some(ContactMethod::Nsc));
+}
+
 #[test]
 fn refused_options_leave_the_system_unchanged() {
     let mut model = VehicleModel::new("HMMWV_Full").unwrap();
@@ -226,7 +287,8 @@ fn refused_options_leave_the_system_unchanged() {
         Couplings::default(),
     );
     let before = format!("{world:?}{train:?}{links:?}");
-    // The constructor default, a rigid tire, has no tire model on these wheels.
+    // No table names the contact mesh of a rigid tire.
+    model.set_tire_type(TireKind::RigidMesh);
     assert!(matches!(
         model.initialize_in(&mut world, &mut train, &mut links),
         Err(ModelError::Unsupported(_))
@@ -238,27 +300,16 @@ fn refused_options_leave_the_system_unchanged() {
         Err(ModelError::Unsupported(_))
     ));
     model.set_chassis_collision_type(ChassisCollision::None);
-    assert!(model.set_init_wheel_ang_vel([1., 1., 1., 1.]));
-    assert!(matches!(
-        model.initialize_in(&mut world, &mut train, &mut links),
-        Err(ModelError::Unsupported(_))
-    ));
-    assert!(model.set_init_wheel_ang_vel([0.; 4]));
     let refused = |m: &VehicleModel, w: &mut System, t: &mut Train, l: &mut Couplings| {
         m.initialize_in(w, t, l).err()
     };
-    model.set_contact_method(ContactMethod::Smc);
-    let error = refused(&model, &mut world, &mut train, &mut links);
-    assert_eq!(error, Some(ModelError::Unsupported("SMC contact")));
-    model.set_contact_method(ContactMethod::Nsc);
-    assert!(model.set_tire_step_size(1e-4));
-    assert!(refused(&model, &mut world, &mut train, &mut links).is_some());
-    assert!(model.set_tire_step_size(-1.));
-    model.enable_brake_locking(true);
-    assert!(refused(&model, &mut world, &mut train, &mut links).is_some());
-    model.enable_brake_locking(false);
+    // A shaft and a simple part do not make a powertrain of the port.
     model.set_engine_type(EngineKind::SimpleMap);
-    assert!(refused(&model, &mut world, &mut train, &mut links).is_some());
+    let error = refused(&model, &mut world, &mut train, &mut links);
+    assert_eq!(
+        error,
+        Some(ModelError::Unsupported("a shaft and a simple part"))
+    );
     model.set_engine_type(EngineKind::Shafts);
     model.set_transmission_type(TransmissionKind::ManualShafts);
     // HMMWV has no manual transmission: no powertrain, as in the C++ wrapper.
@@ -276,6 +327,36 @@ fn refused_options_leave_the_system_unchanged() {
         .unwrap();
     assert_eq!(car.car.wheels.len(), 4);
     assert!(car.power.is_some());
+}
+
+/// The simple-map powertrain, the initial wheel speeds and the brake locking,
+/// which tests/models_man_wrapper.rs replays against compiled wrappers, on the
+/// HMMWV.
+#[test]
+fn powertrain_wheel_speed_and_locking_options_reach_the_vehicle() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    model.set_engine_type(EngineKind::SimpleMap);
+    model.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
+    assert!(model.set_init_wheel_ang_vel([1., 2., 3., 4.]));
+    let mut full = DriverCommands::default();
+    assert!(full.set_braking(1.));
+    let locked = |model: &VehicleModel| {
+        let mut m = model.initialize().unwrap();
+        assert!(m.vehicle.power.is_none() && m.vehicle.simple_powertrain().is_some());
+        let omegas = m.vehicle.spindle_omegas(&m.train).unwrap();
+        assert_eq!(omegas, [-1., -2., -3., -4.]);
+        for _ in 0..2 {
+            m.synchronize(&full).unwrap();
+        }
+        let ids: Vec<usize> = m.vehicle.hub_brake_ids().map(Option::unwrap).collect();
+        ids.iter()
+            .filter(|&&id| brake_state(&m.world, id).unwrap().locked)
+            .count()
+    };
+    assert_eq!(locked(&model), 0);
+    model.enable_brake_locking(true);
+    assert_eq!(locked(&model), 4);
 }
 
 #[test]
@@ -394,4 +475,34 @@ fn differential_locks_reach_the_clutches() {
     assert!(modulation(&m, &rear).iter().all(|&x| x == 1.));
     m.lock_axle_differential(None, false).unwrap();
     assert!(modulation(&m, &rear).iter().all(|&x| x == 0.));
+}
+
+/// UseTierodBodies changes the vehicle class of HMMWV_Full (models_cars3_vehicles.rs compares both with the compiled
+/// ones): four tie rod bodies with a spherical and a universal joint each in place of four distance constraints.
+#[test]
+fn tierod_bodies_replace_the_distance_constraints() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let plain = model.initialize().unwrap();
+    assert!(model.use_tierod_bodies(true));
+    assert_eq!(model.parts().unwrap().vehicle, "HMMWV_VehicleFull_Tierods");
+    let rods = model.initialize().unwrap();
+    assert_eq!(rods.world.bodies().len(), plain.world.bodies().len() + 4);
+    // 6 kg each (HMMWV_DoubleWishbone.cpp:44,51).
+    let mass =
+        |m: &chrono_rs::vehicle_models::wrapper::ModelVehicle| m.vehicle.mass(&m.world).unwrap();
+    assert!((mass(&rods) - mass(&plain) - 24.).abs() < 1e-9);
+    model.set_drive_type(DriveKind::Rwd);
+    model.set_brake_type(BrakeType::Shafts);
+    model.set_steering_type(SteeringKind::RackPinion);
+    let class = model.parts().unwrap().vehicle;
+    assert_eq!(class, "HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods");
+    assert!(model.use_tierod_bodies(false));
+    let class = model.parts().unwrap().vehicle;
+    assert_eq!(class, "HMMWV_VehicleFull_RWD_Shafts_RackPinion");
+    for name in ["HMMWV_Reduced", "Sedan"] {
+        let mut other = VehicleModel::new(name).unwrap();
+        let before = other;
+        assert!(!other.use_tierod_bodies(true) && other == before, "{name}");
+    }
 }

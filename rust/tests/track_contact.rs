@@ -80,6 +80,7 @@ fn contact_manager_matches_the_real_class() {
     let mut manager = TrackContactManager::new();
     let mut contacts = Vec::new();
     let (mut worst, mut steps, mut written, mut stored) = (0f64, 0, 0, 0);
+    let (mut drawn, mut lines_read) = (0, 0);
     for r in &rows {
         match r[0] as u8 {
             2 => {
@@ -89,6 +90,9 @@ fn contact_manager_matches_the_real_class() {
                 manager.set_track_shoe_index(0, r[2] as usize).unwrap();
                 manager.set_track_shoe_index(1, r[3] as usize).unwrap();
                 manager.set_contact_collection(r[4] != 0.);
+                manager.set_render_normals(r[1] != 3.);
+                let scale = if r[1] == 3. { 1e-3 } else { 2e-3 };
+                manager.set_render_forces(r[1] != 2., scale).unwrap();
             }
             3 => manager.monitor_contacts(r[3] as u32),
             4 => contacts.push(ReportedContact {
@@ -148,12 +152,47 @@ fn contact_manager_matches_the_real_class() {
                     }
                     written += 1;
                 }
+                let segments = manager.render_segments(&frames).unwrap();
+                let expected: Vec<_> = rows
+                    .iter()
+                    .filter(|q| q[0] == 15. && q[1..3] == r[1..3])
+                    .collect();
+                assert_eq!(segments.len(), expected.len(), "{what} segments");
+                for (s, e) in segments.iter().zip(expected) {
+                    let [a, b] = s.ends;
+                    for (got, want) in [a.x, a.y, a.z, b.x, b.y, b.z].iter().zip(&e[4..]) {
+                        compare(&mut worst, *got, *want, &what);
+                    }
+                    assert_eq!(s.color.map(f64::from)[..], e[10..], "{what} color");
+                    drawn += 1;
+                }
                 steps += 1;
+                if r[2] == 5. {
+                    // WriteContacts: the numbers of the compiled file, in the same six digits.
+                    let lines: Vec<_> = rows
+                        .iter()
+                        .filter(|q| q[0] == 16. && q[1] == r[1])
+                        .collect();
+                    let text = manager.write_contacts();
+                    assert_eq!(text.is_some(), r[1] != 2., "{what} text");
+                    let text = text.unwrap_or_default();
+                    assert_eq!(text.lines().count(), lines.len(), "{what} lines");
+                    for (line, e) in text.lines().zip(lines) {
+                        let got: Vec<f64> = line
+                            .strip_suffix(',')
+                            .unwrap()
+                            .split(',')
+                            .map(|n| n.parse().unwrap())
+                            .collect();
+                        assert_eq!(got[..], e[3..], "{what} text");
+                        lines_read += 1;
+                    }
+                }
             }
             _ => {}
         }
     }
-    assert_eq!(steps, 24);
+    assert_eq!((steps, drawn, lines_read), (24, 131, 14));
     assert!(
         written >= 10 && stored >= 40,
         "{written} rows, {stored} stored contacts"
@@ -506,7 +545,10 @@ fn rig_manager_matches_the_real_class() {
             .unwrap();
         manager.set_contact_collection(head[6] != 0.);
         let mut contacts = Vec::new();
-        for r in rows.iter().filter(|r| r[1] == case && r[0] >= 12.) {
+        for r in rows
+            .iter()
+            .filter(|r| r[1] == case && (12. ..=14.).contains(&r[0]))
+        {
             match r[0] as u8 {
                 12 => manager.monitor_contacts(r[3] as u32),
                 13 => contacts.push(ReportedContact {
@@ -827,4 +869,70 @@ fn custom_contact_loads_act_at_the_collision_points() {
     let lists: [&[Collision]; 3] = [&[], &[collision], &[]];
     let loads = custom_contact_forces(lists, &mut Shear, &states).unwrap();
     assert_eq!(loads.iter().map(|l| l.body).collect::<Vec<_>>(), [0, 1]);
+}
+
+/// The documented drawing: the outer gear follows the pose of the sprocket, and the force
+/// is that on the part in world axes. The compiled drawing differs in both.
+#[test]
+fn contact_segments_follow_the_vehicle_and_the_force_on_the_part() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    // The vehicle looks along +Y: its left side is at -X.
+    let turned = |x: f64| Frame {
+        position: Vec3::new(x, 0., 0.),
+        rotation: Quat::new(half, 0., 0., half),
+    };
+    let frames = [turned(0.), turned(-1.), turned(1.), turned(5.)];
+    let parts = TrackParts {
+        chassis: 0,
+        sprocket: [Some(1), Some(2)],
+        idler: [None, None],
+        shoes: [vec![], vec![]],
+    };
+    let contact = |gear: usize, x: f64| ReportedContact {
+        body_a: gear,
+        body_b: 3,
+        point_a: Vec3::new(x, -0.1, 0.),
+        point_b: Vec3::new(x, -0.1, 0.),
+        plane: [Vec3::Z, Vec3::X, Vec3::Y],
+        distance: -0.001,
+        force: Vec3::new(100., 0., 0.),
+        torque: Vec3::ZERO,
+    };
+    // Outer and inner gear of the left sprocket, then of the right one.
+    let contacts = [
+        contact(1, -1.2),
+        contact(1, -0.8),
+        contact(2, 1.2),
+        contact(2, 0.8),
+    ];
+    let mut manager = TrackContactManager::new();
+    assert!(!manager.compiled_quirks);
+    manager.monitor_contacts(flag::SPROCKET_LEFT | flag::SPROCKET_RIGHT);
+    manager.set_render_normals(true);
+    manager.set_render_forces(true, 0.01).unwrap();
+    manager
+        .process_vehicle(0., &parts, &frames, &contacts)
+        .unwrap();
+    let ends = |m: &TrackContactManager| -> Vec<(f64, Vec3)> {
+        let segments = m.render_segments(&frames).unwrap();
+        segments
+            .iter()
+            .map(|s| (s.ends[0].x, s.ends[1] - s.ends[0]))
+            .collect()
+    };
+    let normal = Vec3::new(0., 0., 0.4);
+    // The container reports the force on body B; the gear is body A.
+    let force = Vec3::new(0., 0., -1.);
+    assert_eq!(
+        ends(&manager),
+        [(-1.2, normal), (-1.2, force), (1.2, normal), (1.2, force)]
+    );
+    // The compiled code tests the world Y axis: no contact of the left gear is drawn, and only
+    // the normals of the right one.
+    manager.compiled_quirks = true;
+    assert_eq!(ends(&manager), [(1.2, normal), (0.8, normal)]);
+    // A gear without a frame is rejected.
+    assert!(manager.render_segments(&frames[..2]).is_none());
+    // The custom contact has no checkpoint of its own.
+    assert!(!Custom([true; 3]).supports_checkpoint());
 }

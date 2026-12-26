@@ -30,7 +30,7 @@ const frames = rows.filter(r => r[0] === 0).map(r => ({ position: r.slice(2, 5),
 const [, nl, nr] = rows.find(r => r[0] === 1);
 const range = (a, n) => Array.from({ length: n }, (_, i) => a + i);
 const parts = { chassis: 0, sprocket: [1, 2], idler: [3, 4], shoes: [range(5, nl), range(5 + nl, nr)] };
-let steps = 0, written = 0;
+let steps = 0, written = 0, drawn = 0;
 for (const c of rows.filter(r => r[0] === 2)) {
     const k = c[1];
     const script = rows.filter(r => r[0] === 3 && r[1] === k).map(r => ({
@@ -40,8 +40,14 @@ for (const c of rows.filter(r => r[0] === 2)) {
             plane: [q.slice(12, 15), q.slice(15, 18), q.slice(18, 21)], distance: q[21],
             force: q.slice(22, 25), torque: q.slice(25, 28) })) }));
     const expected = rows.filter(r => r[0] === 5 && r[1] === k);
-    const result = world.trackContactManager(
-        { compiledQuirks: true, shoeIndex: [c[2], c[3]], collect: c[4] === 1, frames, parts }, script);
+    const setup = { compiledQuirks: true, shoeIndex: [c[2], c[3]], collect: c[4] === 1, frames, parts,
+        renderNormals: k !== 3, renderForces: k === 2 ? null : k === 3 ? 1e-3 : 2e-3 };
+    const result = world.trackContactManager(setup, script);
+    // WriteContacts: the numbers of the compiled file, in the same six digits.
+    const text = world.trackContactsText(setup, script), lines = rows.filter(r => r[0] === 16 && r[1] === k);
+    assert.equal(text === null, k === 2);
+    assert.deepEqual((text ?? "").split("\n").slice(0, -1).map(l => l.slice(0, -1).split(",").map(Number)),
+        lines.map(r => r.slice(3)));
     assert.equal(result.length, expected.length);
     result.forEach((got, i) => {
         const e = expected[i], what = `case ${k} step ${i}`;
@@ -55,10 +61,18 @@ for (const c of rows.filter(r => r[0] === 2)) {
             got.row.forEach((v, n) => close(v, e[31 + n], what));
             written++;
         }
+        const segments = rows.filter(r => r[0] === 15 && r[1] === k && r[2] === i);
+        assert.equal(got.segments.length, segments.length, what);
+        got.segments.forEach((s, n) => {
+            s.ends.flat().forEach((v, m) => close(v, segments[n][4 + m], what));
+            assert.deepEqual(s.color, segments[n].slice(10), what);
+            drawn++;
+        });
         steps++;
     });
 }
 assert.equal(steps, 24);
+assert.equal(drawn, 131);
 console.log(`track contact manager: ${steps} steps, ${written} rows, largest relative error ${worst.toExponential(3)}`);
 
 // Process(ChTrackTestRig*) on real rigs. Chrono builds every assembly of a JSON file on the left side.
@@ -113,6 +127,7 @@ for (const m of rows.filter(r => r[0] === 6)) {
     result.forEach((round, n) => {
         const keep = list.filter(r => Math.floor(r[2] / 40) === n).map(r => r[15] === 1);
         assert.deepEqual(round.keep, keep, `manager ${k} round ${n}`);
+        assert.equal(round.supportsCheckpoint, false);
         collisions += keep.length;
         const expected = rows.filter(r => r[0] === 8 && r[1] === k && Math.floor(r[2] / 1000) === n);
         assert.equal(round.loads.length, expected.length, `manager ${k} round ${n}`);
@@ -133,6 +148,8 @@ assert.throws(() => world.trackCollisionManager({ idler: true }, bodies,
 assert.throws(() => world.trackCollisionManager({ idler: true }, bodies,
     [[{ a: 2, b: 0, pointA: [0, 0, 0], pointB: [0, 0, 0], normal: [0, 0, 1], distance: -1e-3 }]], () => []));
 assert.throws(() => world.trackContactManager({ frames, parts }, [{ time: NaN, contacts: [] }]));
+for (const bad of [{ renderForces: NaN }, { renderForces: Infinity }, { renderNormals: 1 }])
+    assert.throws(() => world.trackContactManager({ frames, parts, ...bad }, [{ time: 0, contacts: [] }]));
 assert.throws(() => world.trackContactManager({ frames: frames.slice(0, 3), parts }, [{ time: 0, contacts: [] }]));
 console.log("track contact rejections: ok");
 
@@ -169,7 +186,7 @@ console.log("track contact rejections: ok");
     };
     const MiB = 2 ** 20;
     const frame = [0, 0, 0, 1, 0, 0, 0];
-    let r = raw("track_contact_manager", [0, 0, 0, 0, 0, 1, ...frame, 0, -1, -1, -1, -1, 0, 0, 0, 0, 2 ** 20]);
+    let r = raw("track_contact_manager", [0, 0, 0, 0, 0, 0, 0, 1, 1, ...frame, 0, -1, -1, -1, -1, 0, 0, 0, 0, 2 ** 20]);
     assert.ok(r.n === 0 && r.grown < 8 * MiB, `contact count: ${r.n} numbers, ${r.grown / MiB} MiB`);
     r = raw("track_collision_manager", [1, 0, 0, 2 ** 20]);
     assert.ok(r.n === 0 && r.grown < 8 * MiB, `body count: ${r.n} numbers, ${r.grown / MiB} MiB`);
@@ -179,14 +196,15 @@ console.log("track contact rejections: ok");
     assert.ok(r.n === 0 && r.grown < 8 * MiB, `kept count: ${r.n} numbers, ${r.grown / MiB} MiB`);
     // One body for every part.
     const contact = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, -1e-3, 1, 0, 0, 0, 0, 0];
-    r = raw("track_contact_manager", [0, 0, 0, 0, 1, 1, ...frame, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0xFFFF, 0, 1, ...contact]);
+    r = raw("track_contact_manager", [0, 0, 0, 0, 1, 0, 0, 1, 1, ...frame, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0xFFFF, 0, 1, ...contact]);
     assert.equal(r.n, 0, "parts that share a body");
-    // One call writes at most 2^20 numbers. A contact manager step of three numbers writes 28 and a collision round of
+    // One call writes at most 2^20 numbers. A contact manager step of three numbers writes 29, with one
+    // number at the end, and a collision round of
     // one number writes three: the largest scripts are run, one step or round more is refused and leaves the input.
-    const header = [0, 0, 0, 0, 0, 1, ...frame, 0, -1, -1, -1, -1, 0, 0];
+    const header = [0, 0, 0, 0, 0, 0, 0, 1, 1, ...frame, 0, -1, -1, -1, -1, 0, 0];
     const steps = n => [...header, ...Array.from({ length: n }, (_, i) => [0, 1e-3 * i, 0]).flat()];
-    const most = Math.floor(2 ** 20 / 28);
-    assert.equal(raw("track_contact_manager", steps(most)).n, 28 * most);
+    const most = Math.floor((2 ** 20 - 1) / 29);
+    assert.equal(raw("track_contact_manager", steps(most)).n, 29 * most + 1);
     const refused = steps(most + 1);
     assert.equal(raw("track_contact_manager", refused).n, 0);
     assert.deepEqual(Array.from(new Float64Array(ex.memory.buffer, ex.output_buffer() >>> 0, refused.length)), refused);

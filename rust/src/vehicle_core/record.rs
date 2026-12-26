@@ -3,7 +3,8 @@
 //! visualization type and the lists of physics items that a subsystem owns
 //! (`ChAssembly::Components`), with their JSON export
 //! (`ChPart::ExportComponentList`). [VehicleRecord] collects the part records
-//! of a wheeled vehicle as `ChVehicle` and `ChWheeledVehicle` do.
+//! of a wheeled vehicle as `ChVehicle` and `ChWheeledVehicle` do, and
+//! [TrackedVehicleRecord] those of a tracked vehicle as `ChTrackedVehicle`.
 //!
 //! A record holds data only: the simulation state stays in
 //! [crate::physics::System]. Lengths are in m, masses in kg, inertias in
@@ -12,8 +13,13 @@
 
 mod checkpoint;
 mod field;
+mod tracked;
 mod vehicle;
 pub use checkpoint::{PartState, VehicleCheckpoint};
+pub use tracked::{
+    IdlerRecord, TrackGroup, TrackNames, TrackPart, TrackRecord, TrackShoeRecord,
+    TrackSuspensionRecord, TrackWheelRecord, TrackedVehicleRecord,
+};
 pub use vehicle::{
     any_output, AxleRecord, OutputSettings, OutputTarget, PowertrainRecord, VehicleRecord,
     ViolationGroup, WheelLocation, WheelRecord, MAX_AXLES,
@@ -139,7 +145,8 @@ record! {
         point1: Vec3 = "point1",
         point2: Vec3 = "point2",
         frame: Frame = "frame",
-        /// `exportJSON` of the force or torque functor.
+        /// `exportJSON` of the force or torque functor; an empty object for a
+        /// functor that exports nothing (null in C++).
         functor: Option<Value> = "functor",
         stiffness: f64 = "stiffness",
         damping: f64 = "damping",
@@ -366,7 +373,11 @@ impl SpringItem {
             Value::Bool(self.functor.is_some()),
         )];
         match &self.functor {
-            Some(f) => out.push((format!("{kind} functor"), f.clone())),
+            Some(f) => {
+                let empty = matches!(f, Value::Object(fields) if fields.is_empty());
+                let f = if empty { Value::Null } else { f.clone() };
+                out.push((format!("{kind} functor"), f));
+            }
             None => out.extend(keyed(vec![
                 ("spring coefficient", Value::Float(self.stiffness)),
                 ("damping coefficient", Value::Float(self.damping)),
@@ -395,12 +406,15 @@ impl PartRecord {
     /// default of its type; an unknown key, a wrong type, a nonfinite number
     /// or a list above [MAX_PART_ITEMS] is rejected.
     pub fn from_value(value: &Value) -> Option<Self> {
-        let part = Self::read(Some(value))?;
+        Self::read(Some(value)).filter(Self::valid)
+    }
+
+    /// Both matrices of every bushing are 6x6 or absent.
+    fn valid(&self) -> bool {
         let sized = |m: &[f64]| m.is_empty() || m.len() == 36;
-        let valid = part.components.bushings.iter().all(|b| {
+        self.components.bushings.iter().all(|b| {
             sized(&b.stiffness) && sized(&b.damping) && b.stiffness.len() == b.damping.len()
-        });
-        valid.then_some(part)
+        })
     }
 
     pub fn to_value(&self) -> Value {

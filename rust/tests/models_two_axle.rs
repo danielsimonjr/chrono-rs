@@ -643,10 +643,10 @@ fn tires_by_type_match_cpp() {
         let text = tire_json(kind).unwrap();
         let Stand { mut world, car, .. } = install(&spec, [0.; 4]);
         if kind == TireKind::RigidMesh {
-            assert!(fit_tires(&mut world, car.wheels, &text, |_| None).is_none());
+            assert!(fit_tires(&mut world, &car.wheels, &text, |_| None).is_none());
             assert_eq!(world.tire_template(car.wheels[0]), Some(None));
         }
-        fit_tires(&mut world, car.wheels, &text, mesh).unwrap_or_else(|| panic!("{kind:?}"));
+        fit_tires(&mut world, &car.wheels, &text, mesh).unwrap_or_else(|| panic!("{kind:?}"));
         if kind == TireKind::RigidMesh {
             // Generic_RigidTire.cpp:45.
             let contact = Value::parse(&text)
@@ -679,9 +679,9 @@ fn tires_by_type_match_cpp() {
         }
         // A wheel takes one tire, and a failure leaves the world as it was.
         let mass = world.body(car.axles[0].spindles()[0]).unwrap().mass();
-        assert!(fit_tires(&mut world, car.wheels, &text, mesh).is_none());
+        assert!(fit_tires(&mut world, &car.wheels, &text, mesh).is_none());
         assert_eq!(world.body(car.axles[0].spindles()[0]).unwrap().mass(), mass);
-        assert!(fit_tires(&mut world, [99; 4], &text, mesh).is_none());
+        assert!(fit_tires(&mut world, &[99; 4], &text, mesh).is_none());
     }
     eprintln!("tires: largest error {largest:.1e}");
 }
@@ -757,12 +757,12 @@ fn a_vehicle_with_a_powertrain_starts_as_the_bare_vehicle() {
         for &id in &ids {
             assert_eq!(train.shafts[id].speed, bare.train.shafts[id].speed);
         }
-        // The compiled driveline of a vehicle with a powertrain starts at rest here.
+        // The driveline too: installed_vehicles_match_cpp compares the bare one with C++.
         for (id, shaft) in train.shafts[..bare.train.shafts.len()].iter().enumerate() {
+            assert!(shaft.speed != 0., "shaft {id}");
             assert_eq!(
-                shaft.speed != 0.,
-                !quirks || ids.contains(&id),
-                "shaft {id}"
+                shaft.speed, bare.train.shafts[id].speed,
+                "shaft {id}, {quirks}"
             );
         }
     }

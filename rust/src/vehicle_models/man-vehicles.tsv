@@ -1,0 +1,338 @@
+man	MAN_5t_Vehicle	Name	s	MAN_5t_Vehicle
+man	MAN_5t_Vehicle	Type	s	Vehicle
+man	MAN_5t_Vehicle	Template	s	WheeledVehicle
+man	MAN_5t_Vehicle	Chassis|Input File	s	MAN_5t_Chassis
+man	MAN_5t_Vehicle	Axles[0]|Suspension Input File	s	MAN_5t_BellcrankSolid3LinkAxle
+man	MAN_5t_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_5t_Vehicle	Axles[0]|Steering Index	n	0
+man	MAN_5t_Vehicle	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_5t_Vehicle	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_5t_Vehicle	Axles[1]|Suspension Input File	s	MAN_5t_Solid3LinkAxle
+man	MAN_5t_Vehicle	Axles[1]|Suspension Location	v	-4.5,0,0
+man	MAN_5t_Vehicle	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_5t_Vehicle	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_5t_Vehicle	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_5t_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_5t_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_5t_Vehicle	Wheelbase	n	4.5
+man	MAN_5t_Vehicle	Minimum Turning Radius	n	13.1
+man	MAN_5t_Vehicle	Maximum Steering Angle (deg)	n	39
+man	MAN_5t_Vehicle	Driveline|Input File	s	MAN_5t_Driveline4WD
+man	MAN_5t_Vehicle	Driveline|Suspension Indexes	v	0,1
+man	MAN_5t_Vehicle_Shafts	Name	s	MAN_5t_Vehicle_Shafts
+man	MAN_5t_Vehicle_Shafts	Type	s	Vehicle
+man	MAN_5t_Vehicle_Shafts	Template	s	WheeledVehicle
+man	MAN_5t_Vehicle_Shafts	Chassis|Input File	s	MAN_5t_Chassis
+man	MAN_5t_Vehicle_Shafts	Axles[0]|Suspension Input File	s	MAN_5t_BellcrankSolid3LinkAxle
+man	MAN_5t_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_5t_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+man	MAN_5t_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_5t_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_5t_Vehicle_Shafts	Axles[1]|Suspension Input File	s	MAN_5t_Solid3LinkAxle
+man	MAN_5t_Vehicle_Shafts	Axles[1]|Suspension Location	v	-4.5,0,0
+man	MAN_5t_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_5t_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_5t_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_5t_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_5t_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_5t_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_5t_Vehicle_Shafts	Wheelbase	n	4.5
+man	MAN_5t_Vehicle_Shafts	Minimum Turning Radius	n	13.1
+man	MAN_5t_Vehicle_Shafts	Maximum Steering Angle (deg)	n	39
+man	MAN_5t_Vehicle_Shafts	Driveline|Input File	s	MAN_5t_Driveline4WD
+man	MAN_5t_Vehicle_Shafts	Driveline|Suspension Indexes	v	0,1
+man	MAN_7t_Vehicle	Name	s	MAN_7t_Vehicle
+man	MAN_7t_Vehicle	Type	s	Vehicle
+man	MAN_7t_Vehicle	Template	s	WheeledVehicle
+man	MAN_7t_Vehicle	Chassis|Input File	s	MAN_7t_Chassis
+man	MAN_7t_Vehicle	Axles[0]|Suspension Input File	s	MAN_5t_BellcrankSolid3LinkAxle
+man	MAN_7t_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_7t_Vehicle	Axles[0]|Steering Index	n	0
+man	MAN_7t_Vehicle	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle	Axles[1]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle	Axles[1]|Suspension Location	v	-3.7999999999999998,0,0
+man	MAN_7t_Vehicle	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle	Axles[2]|Suspension Location	v	-5.1999999999999993,0,0
+man	MAN_7t_Vehicle	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_7t_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_7t_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_7t_Vehicle	Wheelbase	n	4.5
+man	MAN_7t_Vehicle	Minimum Turning Radius	n	13.1
+man	MAN_7t_Vehicle	Maximum Steering Angle (deg)	n	39
+man	MAN_7t_Vehicle	Driveline|Input File	s	MAN_5t_Driveline4WD
+man	MAN_7t_Vehicle	Driveline|Suspension Indexes	v	0,1
+man	MAN_7t_Vehicle_Shafts	Name	s	MAN_7t_Vehicle_Shafts
+man	MAN_7t_Vehicle_Shafts	Type	s	Vehicle
+man	MAN_7t_Vehicle_Shafts	Template	s	WheeledVehicle
+man	MAN_7t_Vehicle_Shafts	Chassis|Input File	s	MAN_7t_Chassis
+man	MAN_7t_Vehicle_Shafts	Axles[0]|Suspension Input File	s	MAN_5t_BellcrankSolid3LinkAxle
+man	MAN_7t_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_7t_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+man	MAN_7t_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_Shafts	Axles[1]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle_Shafts	Axles[1]|Suspension Location	v	-3.7999999999999998,0,0
+man	MAN_7t_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_Shafts	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle_Shafts	Axles[2]|Suspension Location	v	-5.1999999999999993,0,0
+man	MAN_7t_Vehicle_Shafts	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_Shafts	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_Shafts	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_Shafts	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_7t_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_7t_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_7t_Vehicle_Shafts	Wheelbase	n	4.5
+man	MAN_7t_Vehicle_Shafts	Minimum Turning Radius	n	13.1
+man	MAN_7t_Vehicle_Shafts	Maximum Steering Angle (deg)	n	39
+man	MAN_7t_Vehicle_Shafts	Driveline|Input File	s	MAN_5t_Driveline4WD
+man	MAN_7t_Vehicle_Shafts	Driveline|Suspension Indexes	v	0,1
+man	MAN_7t_Vehicle_6WD	Name	s	MAN_7t_Vehicle_6WD
+man	MAN_7t_Vehicle_6WD	Type	s	Vehicle
+man	MAN_7t_Vehicle_6WD	Template	s	WheeledVehicle
+man	MAN_7t_Vehicle_6WD	Chassis|Input File	s	MAN_7t_Chassis
+man	MAN_7t_Vehicle_6WD	Axles[0]|Suspension Input File	s	MAN_5t_BellcrankSolid3LinkAxle
+man	MAN_7t_Vehicle_6WD	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_7t_Vehicle_6WD	Axles[0]|Steering Index	n	0
+man	MAN_7t_Vehicle_6WD	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle_6WD	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle_6WD	Axles[1]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle_6WD	Axles[1]|Suspension Location	v	-3.7999999999999998,0,0
+man	MAN_7t_Vehicle_6WD	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle_6WD	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle_6WD	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle_6WD	Axles[2]|Suspension Location	v	-5.1999999999999993,0,0
+man	MAN_7t_Vehicle_6WD	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle_6WD	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_7t_Vehicle_6WD	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_7t_Vehicle_6WD	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_7t_Vehicle_6WD	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_7t_Vehicle_6WD	Wheelbase	n	4.5
+man	MAN_7t_Vehicle_6WD	Minimum Turning Radius	n	13.1
+man	MAN_7t_Vehicle_6WD	Maximum Steering Angle (deg)	n	39
+man	MAN_7t_Vehicle_6WD	Driveline|Input File	s	MAN_5t_SimpleDrivelineXWD
+man	MAN_7t_Vehicle_6WD	Driveline|Suspension Indexes	v	0,1,2
+man	MAN_7t_Vehicle_6WD_Shafts	Name	s	MAN_7t_Vehicle_6WD_Shafts
+man	MAN_7t_Vehicle_6WD_Shafts	Type	s	Vehicle
+man	MAN_7t_Vehicle_6WD_Shafts	Template	s	WheeledVehicle
+man	MAN_7t_Vehicle_6WD_Shafts	Chassis|Input File	s	MAN_7t_Chassis
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[0]|Suspension Input File	s	MAN_5t_BellcrankSolid3LinkAxle
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[0]|Steering Index	n	0
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[1]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[1]|Suspension Location	v	-3.7999999999999998,0,0
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[2]|Suspension Location	v	-5.1999999999999993,0,0
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_6WD_Shafts	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_7t_Vehicle_6WD_Shafts	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_7t_Vehicle_6WD_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_7t_Vehicle_6WD_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_7t_Vehicle_6WD_Shafts	Wheelbase	n	4.5
+man	MAN_7t_Vehicle_6WD_Shafts	Minimum Turning Radius	n	13.1
+man	MAN_7t_Vehicle_6WD_Shafts	Maximum Steering Angle (deg)	n	39
+man	MAN_7t_Vehicle_6WD_Shafts	Driveline|Input File	s	MAN_5t_SimpleDrivelineXWD
+man	MAN_7t_Vehicle_6WD_Shafts	Driveline|Suspension Indexes	v	0,1,2
+man	MAN_10t_Vehicle	Name	s	MAN_10t_Vehicle
+man	MAN_10t_Vehicle	Type	s	Vehicle
+man	MAN_10t_Vehicle	Template	s	WheeledVehicle
+man	MAN_10t_Vehicle	Chassis|Input File	s	MAN_10t_Chassis
+man	MAN_10t_Vehicle	Axles[0]|Suspension Input File	s	MAN_10t_Front1Axle
+man	MAN_10t_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_10t_Vehicle	Axles[0]|Steering Index	n	0
+man	MAN_10t_Vehicle	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Axles[1]|Suspension Input File	s	MAN_10t_Front2Axle
+man	MAN_10t_Vehicle	Axles[1]|Suspension Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle	Axles[1]|Steering Index	n	1
+man	MAN_10t_Vehicle	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle	Axles[2]|Suspension Location	v	-5.5999999999999996,0,0
+man	MAN_10t_Vehicle	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Axles[3]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle	Axles[3]|Suspension Location	v	-7,0,0
+man	MAN_10t_Vehicle	Axles[3]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[3]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle	Axles[3]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Axles[3]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_10t_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_10t_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle	Steering Subsystems[1]|Input File	s	MAN_10t_RotaryArm2
+man	MAN_10t_Vehicle	Steering Subsystems[1]|Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle	Steering Subsystems[1]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle	Wheelbase	n	6.2999999999999998
+man	MAN_10t_Vehicle	Minimum Turning Radius	n	13.1
+man	MAN_10t_Vehicle	Maximum Steering Angle (deg)	n	39
+man	MAN_10t_Vehicle	Driveline|Input File	s	MAN_5t_Driveline4WD
+man	MAN_10t_Vehicle	Driveline|Suspension Indexes	v	2,3
+man	MAN_10t_Vehicle_Shafts	Name	s	MAN_10t_Vehicle_Shafts
+man	MAN_10t_Vehicle_Shafts	Type	s	Vehicle
+man	MAN_10t_Vehicle_Shafts	Template	s	WheeledVehicle
+man	MAN_10t_Vehicle_Shafts	Chassis|Input File	s	MAN_10t_Chassis
+man	MAN_10t_Vehicle_Shafts	Axles[0]|Suspension Input File	s	MAN_10t_Front1Axle
+man	MAN_10t_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_10t_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+man	MAN_10t_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Axles[1]|Suspension Input File	s	MAN_10t_Front2Axle
+man	MAN_10t_Vehicle_Shafts	Axles[1]|Suspension Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle_Shafts	Axles[1]|Steering Index	n	1
+man	MAN_10t_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle_Shafts	Axles[2]|Suspension Location	v	-5.5999999999999996,0,0
+man	MAN_10t_Vehicle_Shafts	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Axles[3]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle_Shafts	Axles[3]|Suspension Location	v	-7,0,0
+man	MAN_10t_Vehicle_Shafts	Axles[3]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[3]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_Shafts	Axles[3]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Axles[3]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_10t_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_10t_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle_Shafts	Steering Subsystems[1]|Input File	s	MAN_10t_RotaryArm2
+man	MAN_10t_Vehicle_Shafts	Steering Subsystems[1]|Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle_Shafts	Steering Subsystems[1]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle_Shafts	Wheelbase	n	6.2999999999999998
+man	MAN_10t_Vehicle_Shafts	Minimum Turning Radius	n	13.1
+man	MAN_10t_Vehicle_Shafts	Maximum Steering Angle (deg)	n	39
+man	MAN_10t_Vehicle_Shafts	Driveline|Input File	s	MAN_5t_Driveline4WD
+man	MAN_10t_Vehicle_Shafts	Driveline|Suspension Indexes	v	2,3
+man	MAN_10t_Vehicle_8WD	Name	s	MAN_10t_Vehicle_8WD
+man	MAN_10t_Vehicle_8WD	Type	s	Vehicle
+man	MAN_10t_Vehicle_8WD	Template	s	WheeledVehicle
+man	MAN_10t_Vehicle_8WD	Chassis|Input File	s	MAN_10t_Chassis
+man	MAN_10t_Vehicle_8WD	Axles[0]|Suspension Input File	s	MAN_10t_Front1Axle
+man	MAN_10t_Vehicle_8WD	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_10t_Vehicle_8WD	Axles[0]|Steering Index	n	0
+man	MAN_10t_Vehicle_8WD	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Axles[1]|Suspension Input File	s	MAN_10t_Front2Axle
+man	MAN_10t_Vehicle_8WD	Axles[1]|Suspension Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle_8WD	Axles[1]|Steering Index	n	1
+man	MAN_10t_Vehicle_8WD	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle_8WD	Axles[2]|Suspension Location	v	-5.5999999999999996,0,0
+man	MAN_10t_Vehicle_8WD	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Axles[3]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle_8WD	Axles[3]|Suspension Location	v	-7,0,0
+man	MAN_10t_Vehicle_8WD	Axles[3]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[3]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD	Axles[3]|Left Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Axles[3]|Right Brake Input File	s	MAN_5t_BrakeSimple
+man	MAN_10t_Vehicle_8WD	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_10t_Vehicle_8WD	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_10t_Vehicle_8WD	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle_8WD	Steering Subsystems[1]|Input File	s	MAN_10t_RotaryArm2
+man	MAN_10t_Vehicle_8WD	Steering Subsystems[1]|Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle_8WD	Steering Subsystems[1]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle_8WD	Wheelbase	n	6.2999999999999998
+man	MAN_10t_Vehicle_8WD	Minimum Turning Radius	n	13.1
+man	MAN_10t_Vehicle_8WD	Maximum Steering Angle (deg)	n	39
+man	MAN_10t_Vehicle_8WD	Driveline|Input File	s	MAN_5t_SimpleDrivelineXWD
+man	MAN_10t_Vehicle_8WD	Driveline|Suspension Indexes	v	0,1,2,3
+man	MAN_10t_Vehicle_8WD_Shafts	Name	s	MAN_10t_Vehicle_8WD_Shafts
+man	MAN_10t_Vehicle_8WD_Shafts	Type	s	Vehicle
+man	MAN_10t_Vehicle_8WD_Shafts	Template	s	WheeledVehicle
+man	MAN_10t_Vehicle_8WD_Shafts	Chassis|Input File	s	MAN_10t_Chassis
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[0]|Suspension Input File	s	MAN_10t_Front1Axle
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[0]|Suspension Location	v	0,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[0]|Steering Index	n	0
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[0]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[0]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[0]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[0]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[1]|Suspension Input File	s	MAN_10t_Front2Axle
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[1]|Suspension Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[1]|Steering Index	n	1
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[1]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[1]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[1]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[1]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[2]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[2]|Suspension Location	v	-5.5999999999999996,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[2]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[2]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[2]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[2]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[3]|Suspension Input File	s	MAN_7t_Solid3LinkAxle
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[3]|Suspension Location	v	-7,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[3]|Left Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[3]|Right Wheel Input File	s	MAN_5t_Wheel
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[3]|Left Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Axles[3]|Right Brake Input File	s	MAN_5t_BrakeShafts
+man	MAN_10t_Vehicle_8WD_Shafts	Steering Subsystems[0]|Input File	s	MAN_5t_RotaryArm
+man	MAN_10t_Vehicle_8WD_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Steering Subsystems[1]|Input File	s	MAN_10t_RotaryArm2
+man	MAN_10t_Vehicle_8WD_Shafts	Steering Subsystems[1]|Location	v	-1.9299999999999999,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Steering Subsystems[1]|Orientation	v	1,0,0,0
+man	MAN_10t_Vehicle_8WD_Shafts	Wheelbase	n	6.2999999999999998
+man	MAN_10t_Vehicle_8WD_Shafts	Minimum Turning Radius	n	13.1
+man	MAN_10t_Vehicle_8WD_Shafts	Maximum Steering Angle (deg)	n	39
+man	MAN_10t_Vehicle_8WD_Shafts	Driveline|Input File	s	MAN_5t_SimpleDrivelineXWD
+man	MAN_10t_Vehicle_8WD_Shafts	Driveline|Suspension Indexes	v	0,1,2,3

@@ -124,7 +124,7 @@ pub extern "C" fn wheel_rim_collision(side: u32, offset: f64, compiled_quirks: b
 /// 0 left, 1 right), the shape count, then per shape the owner (0 wheel, 1 tire), the kind
 /// (0 cylinder, 1 mesh), position, quaternion (e0..e3), radius and height, and last the byte
 /// count of the names that replace INPUT: wheel mesh, NUL, left tire mesh, NUL, right tire mesh,
-/// NUL, contact mesh of a rigid tire (empty when absent). Returns the DATA length, or 0 for invalid input (DATA and INPUT kept).
+/// NUL, contact mesh of a rigid tire, NUL, name of the wheel mesh shape (empty when absent). Returns the DATA length, or 0 for invalid input (DATA and INPUT kept).
 #[no_mangle]
 pub extern "C" fn tire_visual(
     side: u32,
@@ -181,8 +181,9 @@ pub extern "C" fn tire_visual(
     };
     let contact = tire.contact_mesh.as_deref().unwrap_or("");
     let names = format!(
-        "{}\0{left}\0{right}\0{contact}",
-        wheel.mesh.as_deref().unwrap_or("")
+        "{}\0{left}\0{right}\0{contact}\0{}",
+        wheel.mesh.as_deref().unwrap_or(""),
+        wheel.mesh_name.as_deref().unwrap_or("")
     );
     let mut out = vec![
         tire.width,

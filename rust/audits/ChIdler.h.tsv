@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
 ~ChIdler()	42	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetType()	45	missing	missing	missing — C++ never assigns ChIdler::m_type, so the getter returns an uninitialized value. The guide-pin kind lives on the wheel (TrackWheel::double).
+GetType()	45	rust/src/vehicle_core/record/tracked.rs IdlerRecord::guide_pin	createTrackedVehicleRecord car.guidePins	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The type of the idler wheel, M113 central pins. C++ never assigns m_type, so its getter returns an indeterminate value.
 GetIdlerWheel()	48	rust/src/driveline/track/description.rs TrackAssemblyParts::idler_wheel	trackAssembly().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The idler wheel loaded from the assembly file list; its radius is compared with GetIdler()->GetWheelRadius().
 GetWheelBody()	51	rust/src/driveline/track/wheel.rs WheelPose::wheel	trackWheel().wheel	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The wheel frame placed on the chassis. No body object.
 GetCarrierBody()	54	rust/src/driveline/track/idler.rs CarrierPose::carrier	trackIdler().carrier	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The carrier frame at the carrier centre of mass. No body object.
 GetWheelRadius()	57	rust/src/driveline/track/description.rs TrackAssemblyParts::to_numbers	trackAssembly().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Idler wheel radius compared with GetIdler()->GetWheelRadius() for all sixteen assemblies.
 Initialize(	64	rust/src/driveline/track/idler.rs Idler::carrier_pose	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Carrier, wheel, joint and tensioner points placed in the chassis frame. No bodies, collision families or object tags.
-SetOutput(	71	missing	missing	missing — not needed: Chrono output database plumbing.
-LogConstraintViolations()	74	missing	missing	missing — No constraint report without a solved joint.
-ChIdler(	78	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
+SetOutput(	71	rust/src/vehicle_core/record/tracked.rs IdlerRecord::set_output	createTrackedVehicleRecord car.setTrackAssemblyOutput	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The idler and its wheel; the database of the idler holds the items of both, as in the compiled files.
+LogConstraintViolations()	74	rust/src/vehicle_core/record/tracked.rs IdlerRecord::constraint_violations	createTrackedVehicleRecord car.constraintViolations	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — Carrier joint and wheel revolute against the numbers of the compiled log.
+ChIdler(	78	rust/src/driveline/track/record.rs TrackAssembly::record	createVehicleModels models.trackedModelRecord	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The name given to the constructor is the name of the part and starts those of its bodies and joints.
 Construct(	85	rust/src/driveline/track/assembly.rs TrackAssembly::install	trackRigStep()	rust/tests/track_rig_distance.rs + rust/tests/track_rig_distance.mjs — The carrier, its joint and the tensioner of ChDistanceIdler::Construct (revolute and linear actuator) and ChTranslationalIdler::Construct (prismatic and spring) built and solved against the compiled rig.
-ExportComponentList(	90	missing	missing	missing — not needed: component-list JSON output.
-SaveCheckpoint(	91	missing	missing	missing — not needed: checkpoint database plumbing.
-LoadCheckpoint(	92	missing	missing	missing — not needed: checkpoint database plumbing.
-m_type	94	missing	missing	missing — Never assigned in C++; no Rust counterpart.
-friend class ChTrackAssembly	99	missing	missing	missing — not needed: C++ friend declaration.
+ExportComponentList(	90	rust/src/vehicle_core/record/tracked.rs IdlerRecord::component_list	createTrackedVehicleRecord car.componentList	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — Every leaf of the compiled JSON export, with the idler wheel.
+SaveCheckpoint(	91	rust/src/vehicle_core/record/tracked.rs IdlerRecord::checkpoint_parts	createTrackedVehicleRecord car.checkpointParts	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The idler, then its wheel: the sections of the compiled checkpoint file.
+LoadCheckpoint(	92	rust/src/vehicle_core/record/tracked.rs IdlerRecord::checkpoint_parts	createTrackedVehicleRecord car.checkpointParts	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The idler, then its wheel: the sections of the compiled checkpoint file.
+m_type	94	rust/src/vehicle_core/record/tracked.rs IdlerRecord::guide_pin	createTrackedVehicleRecord car.guidePins	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — Read from the wheel; the C++ member is never assigned.
+friend class ChTrackAssembly	99	rust/src/driveline/track/record.rs TrackAssembly::record	createVehicleModels models.trackedModelRecord	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — Friend access has no Rust counterpart; the assembly builds the part and its record.

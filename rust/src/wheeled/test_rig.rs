@@ -21,6 +21,7 @@
 //!   rejected with the state unchanged.
 
 mod output;
+pub(crate) use output::PlotClock;
 pub use output::{RigCylinder, RigPlot, RigPlotSample, RigVisualization};
 
 use crate::cubic_spline::CubicSpline;

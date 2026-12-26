@@ -28,9 +28,9 @@ use crate::{
     shaft::checkpoint::Train,
     wheel::FialaTire,
     wheeled::{
-        Axle, Balancer, BalancerSpec, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec,
-        SimpleDrive, SimpleVehicleSpec, Steering, TrailerSpec, VehicleAssembly, VehicleSpec,
-        WalkingBeamSpec, WheelBrake, XwdDrive, XwdVehicleSpec,
+        Axle, AxleSpec, Balancer, BalancerSpec, BrakePart, MultiAxleAssembly, MultiAxleSpec,
+        ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec, Steering, TrailerSpec, VehicleAssembly,
+        VehicleSpec, WalkingBeamSpec, WheelBrake, XwdDrive, XwdVehicleSpec,
     },
 };
 use std::collections::BTreeMap;
@@ -383,9 +383,14 @@ fn install_multi<V>(
 
 fn write_multi_vehicle<L>(
     data: &mut Vec<f64>,
+    specs: &[AxleSpec<BrakePart>],
     vehicle: MultiAxleAssembly<L>,
     write_line: impl FnOnce(&mut Vec<f64>, L),
 ) {
+    super::suspension::keep(
+        &vehicle.axles,
+        specs.iter().map(|part| part.suspension.clone()),
+    );
     data.push(vehicle.wheelbase);
     write_chassis(data, vehicle.chassis);
     data.extend([vehicle.axles.len() as f64, vehicle.steering.len() as f64]);
@@ -451,7 +456,7 @@ pub extern "C" fn multi_axle_vehicle_add(
         spec.axles.len(),
         0,
         |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
-        |data, vehicle| write_multi_vehicle(data, vehicle, save_driveline),
+        |data, vehicle| write_multi_vehicle(data, &spec.axles, vehicle, save_driveline),
     )
 }
 
@@ -710,7 +715,7 @@ pub extern "C" fn walking_beam_vehicle_add(
         23 + 2 + 3 * 2,
         |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
         |data, assembly| {
-            write_multi_vehicle(data, assembly.vehicle, |data, line| {
+            write_multi_vehicle(data, &spec.vehicle.axles, assembly.vehicle, |data, line| {
                 save_driveline(data, line);
                 write_chassis(data, assembly.rear.chassis);
                 data.extend([assembly.rear.joint as f64, assembly.torsion as f64]);
@@ -756,7 +761,7 @@ pub extern "C" fn xwd_vehicle_add(
         2 + 2 * n,
         |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
         |data, vehicle| {
-            write_multi_vehicle(data, vehicle, |data, line| {
+            write_multi_vehicle(data, &spec.axles, vehicle, |data, line| {
                 data.push(line.bias);
                 write_ids(data, &line.axles);
             });

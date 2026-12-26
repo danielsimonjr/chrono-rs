@@ -350,7 +350,7 @@ pub extern "C" fn model_car_fit_tires(car: usize, tire: i32) -> bool {
                     .then(|| std::str::from_utf8(bytes).ok().map(str::to_owned))?
             })
         };
-        WORLD.with_borrow_mut(|world| fit_tires(world, car.wheels, &text, mesh))
+        WORLD.with_borrow_mut(|world| fit_tires(world, &car.wheels, &text, mesh))
     })
     .is_some()
 }
