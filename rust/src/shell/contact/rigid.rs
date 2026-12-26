@@ -196,6 +196,10 @@ impl Mesh {
             }) {
                 continue;
             }
+            // The queries of this module take one shape.
+            if body.shapes.is_some() {
+                return Err(Error::Rigid(crate::physics::Error::InvalidBody));
+            }
             let hits = if let Some(other) = &body.mesh {
                 if !matches!(shape, Shapes::Meshes | Shapes::AllSupported) {
                     continue;

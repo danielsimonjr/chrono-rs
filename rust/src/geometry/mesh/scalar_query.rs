@@ -3,11 +3,11 @@ use super::{mesh_pair, Aabb, CollisionMesh};
 use crate::geometry::scalar::{Core, Transform, V};
 use crate::geometry::{
     CachedContact, ChildHistory, Contact, ContactManifold, ManifoldPoint, MeshContactOptions,
-    Primitive,
+    Primitive, ScalarContact,
 };
 use crate::math::{Frame, Vec3};
 
-struct Bounds {
+pub(in crate::geometry) struct Bounds {
     min: V,
     max: V,
 }
@@ -44,7 +44,7 @@ impl Bounds {
             && self.max.2 >= other.min.2
     }
 
-    fn aabb(&self) -> Aabb {
+    pub(in crate::geometry) fn aabb(&self) -> Aabb {
         Aabb {
             min: self.min.widened(),
             max: self.max.widened(),
@@ -78,8 +78,8 @@ fn primitive_core(half: Vec3, envelope: f32, margin: f32) -> V {
     V(x, y, z)
 }
 
-impl Core {
-    fn bounds(self, frame: &Transform, margin: f32) -> Option<Bounds> {
+impl Core<'_> {
+    pub(in crate::geometry) fn bounds(self, frame: &Transform, margin: f32) -> Option<Bounds> {
         let half = match self {
             // Sphere bounds are rotation-independent. Bullet rotates a
             // containing box for capsules as well as boxes and cylinders.
@@ -96,6 +96,22 @@ impl Core {
                 radius,
                 half_height,
             } => V(radius, radius, half_height),
+            Self::Hull(points) => {
+                // The cached box of cbtPolyhedralConvexAabbCachingShape
+                // has the margin, and getAabb adds it a second time.
+                let (mut min, mut max) = (*points.first()?, *points.first()?);
+                for p in points {
+                    min = V(min.0.min(p.0), min.1.min(p.1), min.2.min(p.2));
+                    max = V(max.0.max(p.0), max.1.max(p.1), max.2.max(p.2));
+                }
+                let m = V(margin, margin, margin);
+                let (min, max) = (min - m, max + m);
+                let center = Transform {
+                    origin: frame.apply((max + min) * 0.5),
+                    ..*frame
+                };
+                return Some(Bounds::primitive(&center, (max - min) * 0.5 + m));
+            }
             Self::Triangle(_) => return None,
         };
         Some(Bounds::primitive(frame, half + V(margin, margin, margin)))
@@ -107,7 +123,7 @@ impl Primitive {
         self,
         envelope: f32,
         rounding: f32,
-    ) -> Option<(Core, f32)> {
+    ) -> Option<(Core<'static>, f32)> {
         let margin = rounding + envelope;
         let half = match self {
             Self::Cuboid(shape) => shape.lengths() * 0.5,
@@ -152,7 +168,7 @@ impl Primitive {
     // cylinder radius and half-height) that ChCollisionSystemBullet
     // compares with the distance (ChCollisionModelBullet.cpp:137 and :147,
     // ChCollisionSystemBullet.cpp:252).
-    fn report_margin(self, rounding: f32) -> f64 {
+    pub(super) fn report_margin(self, rounding: f32) -> f64 {
         let clamp = |limit: f64| f64::from(rounding).min(limit) as f32;
         f64::from(match self {
             Self::Capsule(c) => (0.2 * c.radius().min(c.height() * 0.5)).min(0.01) as f32,
@@ -251,39 +267,10 @@ impl Primitive {
             detect = leaf(first)?.overlaps(&other);
         }
         // Insert against stored depths before refreshing the old slots.
-        let candidates = match cores {
-            _ if !detect => Vec::new(),
-            [Core::Box(ha), Core::Box(hb)] => {
-                crate::geometry::box_detector::detect(transforms, [ha, hb], full)?
-            }
-            // The dedicated sphere-box algorithm and Chrono's
-            // sphere-cylinder override are disabled in the vendored build.
-            [Core::Cylinder { .. }, _]
-            | [_, Core::Cylinder { .. }]
-            | [Core::Box(_), Core::Sphere]
-            | [Core::Sphere, Core::Box(_)] => crate::geometry::separated::detect_pair(
-                cores, transforms, full, true, threshold, true,
-            )
-            .into_iter()
-            .collect(),
-            [Core::Sphere, Core::Sphere] => {
-                // CLEAR_MANIFOLD is enabled for Bullet sphere pairs.
-                next.clear();
-                super::rounded::spheres(&transforms, full)
-                    .into_iter()
-                    .collect()
-            }
-            [Core::Capsule { .. }, Core::Capsule { .. } | Core::Sphere]
-            | [Core::Sphere, Core::Capsule { .. }] => {
-                super::rounded::capsules(cores, &transforms, full, threshold)
-                    .into_iter()
-                    .collect()
-            }
-            // Chrono registers both insertion orders with capsule first.
-            [Core::Capsule { half_height }, Core::Box(half)] => {
-                super::capsule_box::detect(transforms, half_height, half, full)?
-            }
-            _ => return None,
+        let candidates = if detect {
+            convex_witnesses(cores, transforms, full, threshold, &mut next)?
+        } else {
+            Vec::new()
         };
         for hit in candidates {
             if hit.distance > f64::from(threshold) {
@@ -326,6 +313,49 @@ impl Primitive {
         let bounds = core.bounds(&Transform::new(frame)?, margin)?.aabb();
         (bounds.min.is_finite() && bounds.max.is_finite()).then_some(bounds)
     }
+}
+
+/// The narrow phase that Chrono registers for a pair of convex shapes in world poses. None for a box before a capsule:
+/// Chrono registers both insertion orders of that pair with the capsule first.
+pub(super) fn convex_witnesses(
+    cores: [Core; 2],
+    transforms: [Transform; 2],
+    full: [f32; 2],
+    threshold: f32,
+    manifold: &mut ContactManifold,
+) -> Option<Vec<ScalarContact>> {
+    Some(match cores {
+        [Core::Box(ha), Core::Box(hb)] => {
+            crate::geometry::box_detector::detect(transforms, [ha, hb], full)?
+        }
+        // The dedicated sphere-box algorithm and Chrono's
+        // sphere-cylinder override are disabled in the vendored build.
+        [Core::Cylinder { .. } | Core::Hull(_) | Core::Triangle(_), _]
+        | [_, Core::Cylinder { .. } | Core::Hull(_) | Core::Triangle(_)]
+        | [Core::Box(_), Core::Sphere]
+        | [Core::Sphere, Core::Box(_)] => {
+            crate::geometry::separated::detect_pair(cores, transforms, full, true, threshold, true)
+                .into_iter()
+                .collect()
+        }
+        [Core::Sphere, Core::Sphere] => {
+            // CLEAR_MANIFOLD is enabled for Bullet sphere pairs.
+            manifold.clear();
+            super::rounded::spheres(&transforms, full)
+                .into_iter()
+                .collect()
+        }
+        [Core::Capsule { .. }, Core::Capsule { .. } | Core::Sphere]
+        | [Core::Sphere, Core::Capsule { .. }] => {
+            super::rounded::capsules(cores, &transforms, full, threshold)
+                .into_iter()
+                .collect()
+        }
+        [Core::Capsule { half_height }, Core::Box(half)] => {
+            super::capsule_box::detect(transforms, half_height, half, full)?
+        }
+        [Core::Box(_), Core::Capsule { .. }] => return None,
+    })
 }
 
 // Shell triangles are independent world-space proxies. Their vertices move
@@ -481,8 +511,7 @@ impl CollisionMesh {
                     .collect()
             } else {
                 mesh_pair::query_bounds(
-                    self,
-                    [em, sweep],
+                    &mesh_pair::Faces(self, [em, sweep]),
                     mesh,
                     local.aabb(),
                     world.aabb(),
@@ -493,8 +522,7 @@ impl CollisionMesh {
                 ids.into_iter().map(|id| (id, None)).collect()
             } else {
                 mesh_pair::slots_for_bounds(
-                    self,
-                    [em, sweep],
+                    &mesh_pair::Faces(self, [em, sweep]),
                     mesh,
                     world.aabb(),
                     ids,

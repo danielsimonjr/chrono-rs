@@ -65,7 +65,11 @@ impl System {
             }
             // The models of a ChSystemSMC have no envelope.
             let envelope = body.active_envelope(self.nsc().is_some());
-            let hit = if let Some(mesh) = &body.mesh {
+            let hit = if let Some(shapes) = &body.shapes {
+                shapes
+                    .ray(&ray, body.collision_frame(), envelope)
+                    .ok_or(Error::InvalidBody)?
+            } else if let Some(mesh) = &body.mesh {
                 ray.cast(
                     mesh,
                     body.collision_frame(),

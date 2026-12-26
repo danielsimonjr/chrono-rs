@@ -19,6 +19,7 @@ mod mesh_pair;
 mod patch;
 mod rounded;
 mod scalar_query;
+pub(crate) mod shape_list;
 mod sphere;
 
 pub(crate) enum TriangleProjection {

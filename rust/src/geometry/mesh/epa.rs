@@ -43,9 +43,9 @@ struct Sample {
     a: V,
     b: V,
 }
-struct Pair {
-    left: Core,
-    core: Core,
+struct Pair<'a> {
+    left: Core<'a>,
+    core: Core<'a>,
     shift: V,
     r: [V; 3],
     primitive_first: bool,
@@ -53,7 +53,7 @@ struct Pair {
     primitive_margin: f32,
 }
 
-impl Pair {
+impl Pair<'_> {
     fn rot(&self, v: V) -> V {
         let [x, y, z] = self.r;
         V(x.dot(v), y.dot(v), z.dot(v))
@@ -401,7 +401,7 @@ fn core_witness(
     let wide = |p: V| Vec3::new(p.0.into(), p.1.into(), p.2.into());
     let center = V::narrow(frame.position);
     let half = match core {
-        Core::Triangle(_) | Core::Sphere | Core::Capsule { .. } => return None,
+        Core::Triangle(_) | Core::Sphere | Core::Capsule { .. } | Core::Hull(_) => return None,
         Core::Box(half) => half,
         Core::Cylinder {
             radius,

@@ -5599,6 +5599,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const data = Array.from(geometryResult(wasm, count));
             return {body: data[0], fraction: data[1], point: data.slice(2, 5), normal: data.slice(5)};
         },
+        // The collision models of this system, as createCollisionModels returns them for an instance of their own.
+        collisionModels: () => collisionModels(wasm),
+        // Replace the contact shapes of a body by a copy of those of a model of collisionModels(). The frames of the
+        // shapes are poses in the reference frame of the body. The body takes the envelope, the family and the mask of the
+        // model and keeps its material and its mass. Spheres, boxes, cylinders, capsules, convex hulls and triangle meshes
+        // with a sweep radius are accepted. Throws, with the body unchanged, for another kind, for shapes with different
+        // materials and for a safe margin that fills a shape. A body with several shapes, a
+        // shape with a frame or a hull has no binary checkpoint.
+        setCollisionModel(body, model) {
+            check(collisionModelOwners.get(model) === wasm);
+            check(wasm.body_set_collision_model(id(body), model.index));
+        },
         // ChContactable of a rigid body, as ChBody implements it: the queries that a contact asks of the body. The view
         // reads the body at each call. A position state x is the position and the rotation [w, x, y, z], a speed state w
         // the velocity in world axes and the angular velocity in body axes; forces, torques and points are in world axes
@@ -5632,12 +5644,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     const d = info();
                     return { position: d.slice(6, 9), rotation: d.slice(9, 13) };
                 },
-                // GetCollisionModel: the state of a ChCollisionModel with the shape of the body, or null without one.
+                // GetCollisionModel: the state of a ChCollisionModel with the first shape of the body, or null without one.
                 collisionModel() {
                     const n = wasm.body_collision_model(id(b));
                     if (n === 0) return null;
                     const d = geometryResult(wasm, n);
                     return { ...collisionModelState(d), shape: collisionShapeState(d.slice(19)) };
+                },
+                // Shape k of the collision model with its frame, or null past the last one.
+                collisionShapeInstance(k) {
+                    check(Number.isInteger(k) && k >= 0 && k <= 0xffffffff);
+                    const n = wasm.body_collision_shape(id(b), k);
+                    return n === 0 ? null : collisionShapeInstance(geometryResult(wasm, n));
                 },
                 stateBlockPos: () => info().slice(13, 20),
                 stateBlockVel: () => info().slice(20, 26),
@@ -33192,6 +33210,9 @@ const collisionModelState = d => ({
     numShapes: d[0], family: d[1], familyGroup: d[2], familyMask: d[3], envelope: d[4], safeMargin: d[5],
     contactable: d[6] === -1 ? null : d[6], localBoundingBox: collisionBox(d.slice(7, 13)), boundingBox: collisionBox(d.slice(13, 19)),
 });
+const collisionShapeInstance = d => ({
+    frame: { position: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7)) }, shape: collisionShapeState(d.slice(7)),
+});
 const collisionShapeState = d => {
     const value = x => Number.isNaN(x) ? null : x;
     return {
@@ -33536,9 +33557,15 @@ export async function createBodyShapes(source) {
 // ChCollisionModel: up to 64 models in one instance. create() returns a
 // model; its shapes take the options of createCollisionShape, placed by a
 // frame {position = [0, 0, 0], rotation = [1, 0, 0, 0]} (unit quaternion
-// w, x, y, z). Lengths in meters.
+// w, x, y, z). Lengths in meters. The models of a system are in its own instance: world.collisionModels().
 export async function createCollisionModels(source) {
-    const wasm = await instantiate(source);
+    return collisionModels(await instantiate(source));
+}
+
+// The instance that holds each model.
+const collisionModelOwners = new WeakMap();
+
+function collisionModels(wasm) {
     const frameArgs = ({position = [0, 0, 0], rotation = [1, 0, 0, 0]} = {}) => {
         check(Array.isArray(rotation) && rotation.length === 4 && rotation.every(Number.isFinite));
         return [...vector(position), ...rotation];
@@ -33546,7 +33573,7 @@ export async function createCollisionModels(source) {
     const methodCode = m => { const c = [null, "nsc", "smc"].indexOf(m) - 1; check(c >= -1); return c; };
     const wrap = index => {
         check(index >= 0);
-        return {
+        const model = {
             index,
             copy: () => wrap(wasm.collision_model_copy(index)),
             // ChArchiveJSON text; compiledQuirks writes the family group and mask as {}, which C++ needs to read it.
@@ -33599,9 +33626,11 @@ export async function createCollisionModels(source) {
                 const n = wasm.collision_model_shape(index, k);
                 if (n === 0) return null;
                 const d = geometryResult(wasm, n);
-                return {frame: {position: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7))}, shape: collisionShapeState(d.slice(7))};
+                return collisionShapeInstance(d);
             },
         };
+        collisionModelOwners.set(model, wasm);
+        return model;
     };
     return {
         create: () => wrap(wasm.collision_model_new()),

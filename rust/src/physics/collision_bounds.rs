@@ -22,7 +22,15 @@ impl System {
             return Ok(None);
         }
         let env = body.active_envelope(self.nsc().is_some()) as f32;
-        let bounds = if let Some(mesh) = &body.mesh {
+        let bounds = if let Some(shapes) = &body.shapes {
+            if local {
+                shapes.model().bounding_box(true)
+            } else {
+                shapes
+                    .bounds(body.collision_frame(), f64::from(env))
+                    .ok_or(Error::InvalidBody)?
+            }
+        } else if let Some(mesh) = &body.mesh {
             if local {
                 let mut b = Aabb::default();
                 for &point in mesh.vertices() {
@@ -66,7 +74,7 @@ impl System {
         let mut world = Aabb::default();
         let mut remaining = 1usize << 24;
         for (id, b) in self.bodies().iter().enumerate() {
-            let cost = b.mesh.as_ref().map_or(1, |m| m.faces().len());
+            let cost = crate::broadphase::MeshTree::order_faces(b).max(1);
             remaining = remaining.checked_sub(cost).ok_or(Error::InvalidBody)?;
             if let Some(bounds) = self.model_bounds(id, false)? {
                 world = world.union(bounds);

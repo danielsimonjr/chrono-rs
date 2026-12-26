@@ -157,6 +157,8 @@ pub(crate) struct ChildHistory {
     /// Two two-leaf trees use twice the first face ID plus the second.
     pub(crate) order: Vec<u8>,
     pub(crate) manifolds: [ContactManifold; 4],
+    /// The shape lists of the lower and the higher body, 0 for a body without one.
+    pub(crate) lists: [u64; 2],
 }
 impl ChildHistory {
     /// Reverse a compound pair while keeping each dispatcher slot in place.
@@ -188,6 +190,7 @@ impl ChildHistory {
     }
 }
 mod mesh;
+pub(crate) use mesh::shape_list;
 mod pair;
 mod primitive_ray;
 pub(crate) mod ray;

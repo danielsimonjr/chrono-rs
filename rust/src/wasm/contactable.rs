@@ -107,7 +107,7 @@ pub extern "C" fn body_contactable(body: usize, operation: u32, flag: u32, offse
 }
 
 /// GetCollisionModel of body `body`: the 19 values of `collision_model_state`, then the values of
-/// `collision_shape_state` of its one shape. Returns the length, 0 for a body without a collision model.
+/// `collision_shape_state` of its first shape; `body_collision_shape` gives any of them. Returns the length, 0 for a body without a collision model.
 #[no_mangle]
 pub extern "C" fn body_collision_model(body: usize) -> usize {
     let model = WORLD.with_borrow(|w| w.contactable(body)?.collision_model());
@@ -117,7 +117,7 @@ pub extern "C" fn body_collision_model(body: usize) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         write_model(&model, out);
-        for si in model.shape_instances() {
+        if let Some(si) = model.shape_instances().first() {
             write_state(&si.shape, out);
         }
         out.len()

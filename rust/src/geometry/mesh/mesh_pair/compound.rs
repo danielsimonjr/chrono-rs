@@ -19,6 +19,24 @@ struct Node {
     kind: Kind,
 }
 
+/// The children of a compound with their bounds, which include the margin, for the compound in the pose `object`.
+pub(in crate::geometry) trait Leaves {
+    fn count(&self) -> usize;
+    fn leaf(&self, id: usize, object: &Transform) -> Option<Aabb>;
+}
+
+/// The faces of a mesh with the envelope and the sweep radius.
+pub(in crate::geometry::mesh) struct Faces<'a>(pub &'a CollisionMesh, pub [f32; 2]);
+
+impl Leaves for Faces<'_> {
+    fn count(&self) -> usize {
+        self.0.faces().len()
+    }
+    fn leaf(&self, id: usize, object: &Transform) -> Option<Aabb> {
+        face_bounds(self.0, id, object, self.1)
+    }
+}
+
 fn proximity(a: Aabb, b: Aabb) -> f32 {
     let center = |x: Aabb| V::narrow(x.min) + V::narrow(x.max);
     let V(x, y, z) = center(a) - center(b);
@@ -49,11 +67,11 @@ fn insert(tree: &mut Vec<Node>, leaf: Node, remaining: &mut usize) -> Option<()>
     Some(())
 }
 
-fn build(mesh: &CollisionMesh, ma: [f32; 2], remaining: &mut usize) -> Option<Vec<Node>> {
+fn build(leaves: &impl Leaves, remaining: &mut usize) -> Option<Vec<Node>> {
     let identity = Transform::new(Frame::IDENTITY)?;
-    let mut tree = Vec::with_capacity(2 * mesh.faces().len());
-    for id in 0..mesh.faces().len() {
-        let bounds = face_bounds(mesh, id, &identity, ma)?;
+    let mut tree = Vec::with_capacity(2 * leaves.count());
+    for id in 0..leaves.count() {
+        let bounds = leaves.leaf(id, &identity)?;
         insert(
             &mut tree,
             Node {
@@ -105,13 +123,13 @@ impl CollisionMesh {
         let mut remaining = 1 << 24;
         let index = self.0.ray_index.get_or_init(|| RayIndex {
             margins,
-            nodes: build(self, margins, &mut remaining),
+            nodes: build(&Faces(self, margins), &mut remaining),
         });
         let temporary;
         let tree = if index.margins == margins {
             index.nodes.as_ref()?
         } else {
-            temporary = build(self, margins, &mut remaining)?;
+            temporary = build(&Faces(self, margins), &mut remaining)?;
             &temporary
         };
         let mut stack = vec![0];
@@ -136,7 +154,7 @@ pub(super) fn proxy_ranks(
     margins: [f32; 2],
     remaining: &mut usize,
 ) -> Option<Vec<usize>> {
-    let tree = build(mesh, margins, remaining)?;
+    let tree = build(&Faces(mesh, margins), remaining)?;
     let mut ranks = vec![0; mesh.faces().len()];
     let mut stack = vec![0];
     let mut next = 0;
@@ -157,18 +175,17 @@ pub(super) fn proxy_ranks(
 // child pairs in world space. Recompute the tight world bounds from the
 // triangle vertices, not the rotated local boxes used for traversal.
 pub(super) fn pairs(
-    mesh: &CollisionMesh,
-    other: &CollisionMesh,
+    mesh: &impl Leaves,
+    other: &impl Leaves,
     frames: [Frame; 2],
-    [ma, mb]: [[f32; 2]; 2],
     remaining: &mut usize,
 ) -> Option<Vec<(usize, usize)>> {
     let a = Transform::new(frames[0])?;
     let b = Transform::new(frames[1])?;
     let relative = a.inverse_product(&b);
-    charge(remaining, mesh.faces().len() + other.faces().len())?;
-    let first = build(mesh, ma, remaining)?;
-    let second = build(other, mb, remaining)?;
+    charge(remaining, mesh.count() + other.count())?;
+    let first = build(mesh, remaining)?;
+    let second = build(other, remaining)?;
     let mut stack = vec![(0, 0)];
     let mut ids = Vec::new();
     while let Some((i, j)) = stack.pop() {
@@ -186,10 +203,7 @@ pub(super) fn pairs(
             (Kind::Branch(u), Kind::Face(_)) => stack.extend([(u, j), (u + 1, j)]),
             (Kind::Face(_), Kind::Branch(v)) => stack.extend([(i, v), (i, v + 1)]),
             (Kind::Face(u), Kind::Face(v)) => {
-                if intersects(
-                    face_bounds(mesh, u, &a, ma)?,
-                    face_bounds(other, v, &b, mb)?,
-                ) {
+                if intersects(mesh.leaf(u, &a)?, other.leaf(v, &b)?) {
                     if ids.len() == CollisionMesh::MAX_ELEMENTS {
                         *remaining = 0;
                         return None;
@@ -213,21 +227,20 @@ pub(super) fn candidates(
     let b = Transform::new(frames[1])?;
     let local = face_bounds(other, 0, &a.inverse_product(&b), mb)?;
     let world = face_bounds(other, 0, &b, mb)?;
-    query_bounds(mesh, ma, &a, local, world, remaining)
+    query_bounds(&Faces(mesh, ma), &a, local, world, remaining)
 }
 
 // Both convex primitives and a single triangle query the same local
 // child tree, then check the tight world-space bounds of each leaf.
-pub(in crate::geometry::mesh) fn query_bounds(
-    mesh: &CollisionMesh,
-    ma: [f32; 2],
+pub(in crate::geometry) fn query_bounds(
+    leaves: &impl Leaves,
     a: &Transform,
     local: Aabb,
     world: Aabb,
     remaining: &mut usize,
 ) -> Option<Vec<usize>> {
-    let tree = build(mesh, ma, remaining)?;
-    query_tree(&tree, mesh, ma, a, local, world, remaining)
+    let tree = build(leaves, remaining)?;
+    query_tree(&tree, leaves, a, local, world, remaining)
 }
 
 // Build each compound's local tree once, then query it for all
@@ -247,7 +260,7 @@ impl<'a> XyzTree<'a> {
         remaining: &mut usize,
     ) -> Option<Self> {
         let frame = Transform::new(pose)?;
-        let tree = build(mesh, margins, remaining)?;
+        let tree = build(&Faces(mesh, margins), remaining)?;
         Some(Self {
             mesh,
             tree,
@@ -282,8 +295,7 @@ impl<'a> XyzTree<'a> {
         let local = face_bounds(other, j, &relative, other_margins)?;
         let ids = query_tree(
             &self.tree,
-            self.mesh,
-            ma,
+            &Faces(self.mesh, ma),
             &self.frame,
             local,
             world,
@@ -298,8 +310,7 @@ impl<'a> XyzTree<'a> {
             return Some(ids.into_iter().map(|id| (id, None)).collect());
         }
         slots_for_bounds(
-            self.mesh,
-            ma,
+            &Faces(self.mesh, ma),
             &self.frame,
             world,
             ids,
@@ -316,8 +327,7 @@ impl<'a> XyzTree<'a> {
 
 fn query_tree(
     tree: &[Node],
-    mesh: &CollisionMesh,
-    ma: [f32; 2],
+    leaves: &impl Leaves,
     a: &Transform,
     local: Aabb,
     world: Aabb,
@@ -334,7 +344,7 @@ fn query_tree(
         match node.kind {
             Kind::Branch(left) => stack.extend([left, left + 1]),
             Kind::Face(id) => {
-                if intersects(world, face_bounds(mesh, id, a, ma)?) {
+                if intersects(world, leaves.leaf(id, a)?) {
                     ids.push(id);
                 }
             }
@@ -360,8 +370,7 @@ pub(super) fn slots(
     let b = Transform::new(frames[1])?;
     let world = face_bounds(other, 0, &b, margins[1])?;
     slots_for_bounds(
-        mesh,
-        margins[0],
+        &Faces(mesh, margins[0]),
         &a,
         world,
         ids,
@@ -371,10 +380,8 @@ pub(super) fn slots(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::geometry::mesh) fn slots_for_bounds(
-    mesh: &CollisionMesh,
-    margins: [f32; 2],
+pub(in crate::geometry) fn slots_for_bounds(
+    leaves: &impl Leaves,
     frame: &Transform,
     world: Aabb,
     ids: Vec<usize>,
@@ -382,7 +389,7 @@ pub(in crate::geometry::mesh) fn slots_for_bounds(
     remaining: &mut usize,
     mut release: impl FnMut(usize),
 ) -> Option<Vec<(usize, Option<usize>)>> {
-    let count = mesh.faces().len();
+    let count = leaves.count();
     charge(remaining, count)?;
     let mut positions = vec![usize::MAX; count];
     let mut slots = Vec::new();
@@ -407,7 +414,7 @@ pub(in crate::geometry::mesh) fn slots_for_bounds(
         if index == usize::MAX || slots[index].1.is_none() {
             continue;
         }
-        if !intersects(world, face_bounds(mesh, id, frame, margins)?) {
+        if !intersects(world, leaves.leaf(id, frame)?) {
             release(id);
             slots.swap_remove(index);
             if let Some(&(moved, _)) = slots.get(index) {
@@ -531,7 +538,13 @@ mod tests {
         // Every child touches the fan center. The two trees branch
         // together at the root and again in the lower subtree.
         assert_eq!(
-            pairs(&floor, &floor, [Frame::IDENTITY; 2], [[0.; 2]; 2], &mut 100).unwrap(),
+            pairs(
+                &Faces(&floor, [0.; 2]),
+                &Faces(&floor, [0.; 2]),
+                [Frame::IDENTITY; 2],
+                &mut 100
+            )
+            .unwrap(),
             [
                 (1, 1),
                 (3, 1),
@@ -567,10 +580,9 @@ mod tests {
         let frame = Frame::new(Vec3::ZERO, rotation);
         let query = |offset| {
             pairs(
-                &mesh,
-                &mesh,
+                &Faces(&mesh, [0.; 2]),
+                &Faces(&mesh, [0.; 2]),
                 [frame, Frame::new(rotation.rotate(offset), rotation)],
-                [[0.; 2]; 2],
                 &mut 100,
             )
             .unwrap()
@@ -591,10 +603,9 @@ mod tests {
         .unwrap();
         for mut budget in [100, 1 << 24] {
             assert!(pairs(
-                &mesh,
-                &mesh,
+                &Faces(&mesh, [0.; 2]),
+                &Faces(&mesh, [0.; 2]),
                 [Frame::IDENTITY; 2],
-                [[0.; 2]; 2],
                 &mut budget
             )
             .is_none());

@@ -196,6 +196,8 @@ pub struct Body {
     /// The pose in mass-center axes of the Bullet collision object that holds the primitive shape as the child of a
     /// compound, as ChCollisionModelBullet does for a shape with a frame of its own. None for a centered shape.
     pub(crate) compound: Option<Frame>,
+    /// The shapes of [Self::set_collision_model] when they are more than one shape at REF. Exclusive with other shapes.
+    pub(crate) shapes: Option<std::sync::Arc<crate::geometry::shape_list::ShapeList>>,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
     /// ChBody::EnableCollision: a disabled body keeps its shape and its filter, but it has no contacts and no ray
@@ -252,6 +254,7 @@ impl Body {
             hertz_material,
             smc_material,
             compound,
+            shapes,
             family,
             mask,
             collide,
@@ -297,6 +300,7 @@ impl Body {
             hertz_material: *hertz_material,
             smc_material: *smc_material,
             compound: *compound,
+            shapes: shapes.clone(),
             family: *family,
             mask: *mask,
             collide: *collide,
@@ -481,6 +485,7 @@ impl Body {
             hertz_material: HertzMaterial::default(),
             smc_material: SmcMaterial::default(),
             compound: None,
+            shapes: None,
             family: 0,
             mask: u16::MAX,
             collide: true,
@@ -748,6 +753,7 @@ impl Body {
                 + u8::from(self.capsule.is_some())
                 + u8::from(self.cylinder.is_some())
                 + u8::from(self.mesh.is_some())
+                + u8::from(self.shapes.is_some())
                 <= 1
         {
             Ok(())
@@ -3455,6 +3461,7 @@ pub use force::{
     AlignmentFrame, Force, ForceSetup, ForceState, ForceType, ReferenceFrame, MAX_FORCES,
 };
 mod body_easy;
+mod body_shapes;
 pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
 pub(crate) use marker::{initial_acceleration, stale_acceleration, stale_world};

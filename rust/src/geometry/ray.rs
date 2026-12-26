@@ -59,6 +59,10 @@ pub(super) fn slab_test(a: V, delta: V) -> Result<impl Fn(Aabb) -> bool, ()> {
 }
 
 impl Segment {
+    pub(super) fn ends(&self) -> [V; 2] {
+        [self.from, self.to]
+    }
+
     pub(crate) fn new(from: Vec3, to: Vec3) -> Option<Self> {
         let (from, to) = (V::narrow(from), V::narrow(to));
         ((to - from).sq().is_normal()).then_some(Self { from, to })

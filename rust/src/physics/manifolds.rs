@@ -43,7 +43,7 @@ pub(super) fn collect(
 ) -> Vec<ContactManifold> {
     let mut slots = Vec::new();
     let mut lookup = BTreeMap::new();
-    let compound = |i: usize| bodies[i].mesh.as_ref().is_some_and(|m| m.faces().len() > 1);
+    let compound = |i: usize| bodies[i].has_child_slots();
     let mut slot = |a: usize, b: usize, child: u64, slots: &mut Vec<ContactManifold>| {
         let p = MeshTree::pair_key(bodies, a, b);
         *lookup.entry((p, child)).or_insert_with(|| {

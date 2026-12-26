@@ -2,7 +2,8 @@
 
 use super::{Body, Error};
 use crate::broadphase::Sweep;
-use crate::geometry::{Contact, MeshContactOptions, Primitive, Sphere};
+use crate::geometry::shape_list::{self, Collider};
+use crate::geometry::{ChildHistory, Contact, MeshContactOptions, Primitive, Sphere};
 use crate::math::{Frame, Vec3};
 
 /// Contact generation for rigid meshes and their shared scalar dispatcher.
@@ -128,6 +129,32 @@ impl Body {
         }
     }
 
+    /// Whether the dispatcher keeps a slot for each child of the shape.
+    pub(crate) fn has_child_slots(&self) -> bool {
+        let faces = |mesh: &crate::geometry::CollisionMesh| mesh.faces().len() > 1;
+        self.mesh.as_ref().is_some_and(faces)
+            || self.shapes.as_ref().is_some_and(|s| s.is_compound())
+    }
+
+    // The collision object of the body for a pair with a list of shapes.
+    fn collider(&self, nsc: bool) -> Option<Collider<'_>> {
+        let envelope = self.active_envelope(nsc);
+        let frame = self.collision_frame();
+        if let Some(shapes) = &self.shapes {
+            shapes.collider(frame, envelope)
+        } else if let Some(mesh) = &self.mesh {
+            Collider::mesh(mesh, frame, envelope, self.mesh_sweep_radius)
+        } else {
+            Collider::primitive(
+                self.primitive_shape()?,
+                self.object_frame(),
+                self.compound_child(),
+                envelope,
+                self.scalar_margin(),
+            )
+        }
+    }
+
     pub(crate) fn scalar_margin(&self) -> f64 {
         if self.mesh.is_some() {
             self.mesh_sweep_radius
@@ -199,7 +226,12 @@ fn dispatch_second_first(sweep: &Sweep, a: usize, b: usize, compounds: (bool, bo
 // A capsule leads a box (ChCollisionAlgorithmsBullet.cpp:43); a sphere has no such rule, because Bullet compiles its
 // sphere-box algorithm out and the general convex algorithm keeps the proxy order.
 pub(super) fn dispatched_swapped(sweep: &Sweep, bodies: &[Body], hit: &Hit) -> bool {
-    let compound = |i: usize| bodies[i].mesh.as_ref().is_some_and(|m| m.faces().len() > 1);
+    let listed = |i: usize| bodies[i].shapes.is_some();
+    // A pair with a list of shapes has its hits in the order of its manifolds.
+    if listed(hit.a) || listed(hit.b) {
+        return false;
+    }
+    let compound = |i: usize| bodies[i].has_child_slots();
     let capsule_box =
         |a: usize, b: usize| bodies[a].capsule.is_some() && bodies[b].cuboid.is_some();
     let (a, b) = (hit.a, hit.b);
@@ -214,6 +246,9 @@ pub(super) fn dispatched_swapped(sweep: &Sweep, bodies: &[Body], hit: &Hit) -> b
 // mesh pair orientation on the step scratch buffer after manifold sorting.
 pub(super) fn orient_apgd_mesh_hits(sweep: &Sweep, bodies: &[Body], hits: &mut [Hit]) {
     for hit in hits {
+        if bodies[hit.a].shapes.is_some() || bodies[hit.b].shapes.is_some() {
+            continue;
+        }
         // Mesh queries put the mesh first against a primitive, even if
         // the primitive was inserted earlier. Direct pairs are already
         // oriented by their narrow phase and have no mesh on either side.
@@ -322,6 +357,74 @@ pub(super) fn detect(
         if !total.is_finite() {
             return Err(Error::InvalidBody);
         }
+        let lists = [i.min(j), i.max(j)].map(|k| bodies[k].shapes.as_ref().map_or(0, |s| s.id()));
+        let offset_box_capsule = |a: usize, b: usize| {
+            bodies[a].cuboid.is_some()
+                && bodies[a].compound.is_some()
+                && bodies[b].capsule.is_some()
+                && bodies[b].compound.is_none()
+        };
+        // Bullet puts a compound before any other shape, but Chrono puts a capsule before a box.
+        let mixed = candidates.uses_mesh_tree()
+            && (nsc || scalar_smc)
+            && (offset_box_capsule(i, j) || offset_box_capsule(j, i));
+        if lists != [0; 2] || mixed {
+            let first = bodies[i].collider(nsc).ok_or(Error::InvalidBody)?;
+            let second = bodies[j].collider(nsc).ok_or(Error::InvalidBody)?;
+            let compounds = (first.is_compound(), second.is_compound());
+            let swap = dispatch_second_first(candidates, i, j, compounds);
+            let (a, b, first, second) = if swap {
+                (j, i, second, first)
+            } else {
+                (i, j, first, second)
+            };
+            let key = (a.min(b), a.max(b));
+            // The children of two compounds are kept for the lower body first.
+            let transposed = compounds == (true, true) && a > b;
+            let mut state = previous
+                .get(&key)
+                .filter(|state| state.lists == lists && !rebound(a) && !rebound(b))
+                .cloned()
+                .unwrap_or_default();
+            if transposed {
+                state.transpose_compounds();
+            }
+            let found = shape_list::contacts(&first, &second, &mut state, &mut remaining)
+                .ok_or(Error::InvalidBody)?;
+            if transposed {
+                state.transpose_compounds();
+            }
+            state.lists = lists;
+            let fixed_pair = bodies[a].fixed && bodies[b].fixed;
+            let single = !(compounds.0 || compounds.1);
+            if bodies.len() >= 3 && bullet && !fixed_pair && !single {
+                child_hits.resize(hits.len(), 0);
+                for (id, &count) in state.child_ids().zip(&found.counts) {
+                    child_hits.extend(std::iter::repeat_n(id, count));
+                }
+            }
+            if !single || !state.direct.points().is_empty() {
+                active.insert(key, state);
+            }
+            if !fixed_pair {
+                hits.extend(
+                    found
+                        .contacts
+                        .into_iter()
+                        .filter(|c| nsc || scalar_smc || c.contact.depth < 0.)
+                        .map(|c| {
+                            let (a, b) = if c.reversed { (b, a) } else { (a, b) };
+                            Hit {
+                                a,
+                                b,
+                                contact: c.contact,
+                            }
+                        }),
+                );
+            }
+            continue;
+        }
+        let known = |state: &&ChildHistory| state.lists == [0; 2];
         if bodies[i].mesh.is_some() || bodies[j].mesh.is_some() {
             let (a, b) = if bodies[i].mesh.is_some() {
                 (i, j)
@@ -357,6 +460,7 @@ pub(super) fn detect(
                 let mut history = (scalar && persistent).then(|| {
                     previous
                         .get(&(b, a))
+                        .filter(known)
                         .filter(|state| !state.primitive && !rebound(a) && !rebound(b))
                         .cloned()
                         .unwrap_or_default()
@@ -437,6 +541,7 @@ pub(super) fn detect(
                 .then(|| {
                     previous
                         .get(&key)
+                        .filter(known)
                         .filter(|state| state.primitive && !rebound(a) && !rebound(b))
                         .cloned()
                         .unwrap_or_default()
@@ -538,6 +643,7 @@ pub(super) fn detect(
             let key = (a.min(b), a.max(b));
             let mut direct = previous
                 .get(&key)
+                .filter(known)
                 .filter(|_| !rebound(a) && !rebound(b))
                 .map(|state| state.direct.clone())
                 .unwrap_or_default();
@@ -710,6 +816,62 @@ mod tests {
         assert_eq!([order(0, 1), order(1, 0)], [true, false]);
         assert_eq!([order(0, 2), order(2, 0)], [false, true]);
         assert_eq!([order(1, 2), order(2, 1)], [false, true]);
+    }
+
+    /// A box with a shape frame leads the pair as a compound, but Chrono runs the capsule first. The same box as a list
+    /// of [Body::set_collision_model] has the contacts of the compiled class (body-shape-list.csv, scene 13).
+    #[test]
+    fn a_framed_box_meets_a_plain_capsule() {
+        use crate::collision::{CollisionShape, ModelDefaults};
+        use crate::joints::Solver;
+        use crate::math::Quat;
+        use crate::physics::{contact_material::ContactMethod, Body, System};
+        let scene = |list: bool| {
+            let mut world = System::new(-9.81 * Vec3::Z);
+            world.joint_solver = Solver::ChronoPsor;
+            assert!(world.set_nsc(Some(Default::default())));
+            let sides = Vec3::new(4., 4., 1.);
+            let mut floor = Body::cuboid(1., Vec3::Z * -0.5, sides).unwrap();
+            floor.fixed = true;
+            if list {
+                let mut model = ModelDefaults::for_system(ContactMethod::Nsc).model();
+                let shape = CollisionShape::cuboid(None, sides).unwrap();
+                let frame = Frame::new(Vec3::Z * -0.5, Quat::IDENTITY);
+                assert!(model.add_shape(shape, frame));
+                floor.position = Vec3::ZERO;
+                assert!(floor.set_collision_model(&model));
+            } else {
+                floor.compound = Some(Frame::IDENTITY);
+            }
+            world.add_body(floor);
+            let mut bar = Body::capsule(2., Vec3::Z * 0.13, 0.1, 0.5).unwrap();
+            bar.orientation = Quat::from_axis_angle(Vec3::Y, 1.45);
+            bar.velocity = Vec3::new(0.3, 0.1, -0.5);
+            world.add_body(bar);
+            world
+        };
+        let state = |world: &System| {
+            let b = world.body(1).unwrap();
+            (b.position, b.orientation, b.velocity, b.angular_velocity)
+        };
+        let (mut framed, mut list) = (scene(false), scene(true));
+        let mut resumed = None;
+        let mut contacts = 0;
+        for step in 0..150 {
+            if step == 75 {
+                resumed = System::from_checkpoint(&framed.checkpoint().unwrap());
+                assert!(resumed.is_some());
+            }
+            framed.step(0.002).unwrap();
+            list.step(0.002).unwrap();
+            assert_eq!(state(&framed), state(&list), "step {step}");
+            if let Some(world) = &mut resumed {
+                world.step(0.002).unwrap();
+                assert_eq!(state(&framed), state(world), "resumed step {step}");
+            }
+            contacts += framed.contact_reports().len();
+        }
+        assert!(contacts > 100, "{contacts}");
     }
 
     fn fixed_squares(count: usize, fan: Option<usize>) -> crate::physics::System {

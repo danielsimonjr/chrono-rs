@@ -883,6 +883,7 @@ impl RawHistory {
                 read_manifold(r)?,
             ];
             let history = ChildHistory {
+                lists: [0; 2],
                 direct,
                 primitive,
                 single,
@@ -2126,7 +2127,7 @@ impl System {
     /// from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
-        // with compiled quirks, nor the markers and forces.
+        // with compiled quirks, nor the markers and forces, nor the shape list of a body.
         if self.compiled_quirks != super::CompiledQuirks::default()
             || self.markers.iter().any(Option::is_some)
             || self.forces.iter().any(Option::is_some)
@@ -2134,6 +2135,7 @@ impl System {
             || !self.load_functions.is_empty()
             || self.mesh_count() != 0
             || self.sleeping
+            || self.bodies.iter().any(|b| b.shapes.is_some())
             || self
                 .bodies
                 .iter()

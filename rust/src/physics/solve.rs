@@ -38,6 +38,7 @@ impl System {
                         || b.capsule.is_some()
                         || b.cylinder.is_some()
                         || b.mesh.is_some()
+                        || b.shapes.is_some()
                 })
                 .nth(1)
                 .is_some()
