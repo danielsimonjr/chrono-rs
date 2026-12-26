@@ -288,7 +288,12 @@ fn files_of_the_node() {
     let mut t = layer(false);
     assert!(t.settings_info().is_none() && t.particle_file().is_none());
     t.settling_time = 9.5e-4;
-    (t.settling_output, t.settling_fps) = (true, 3000.);
+    t.settling_output = true;
+    for fps in [0., -1., f64::NAN, f64::INFINITY] {
+        t.settling_fps = fps;
+        assert!(t.settle().is_err() && t.dem().is_none(), "{fps}");
+    }
+    t.settling_fps = 3000.;
     assert!(t.settling_info(0.).is_none() && t.visualization_file().is_none());
     let steps = t.settle().unwrap().steps;
     assert_eq!(steps, 10);

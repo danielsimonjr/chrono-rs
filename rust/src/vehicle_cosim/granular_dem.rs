@@ -240,6 +240,7 @@ impl GranularDemTerrain {
             && positive(self.separation_factor)
             && positive(self.step_size)
             && self.settling_time.is_finite()
+            && positive(self.settling_fps)
             && self.settling_time >= 0.
             && self
                 .settling_energy
