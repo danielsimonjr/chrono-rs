@@ -322,6 +322,56 @@ fn files_that_the_cpp_rejects_are_rejected_here() {
     assert!(error.contains("mass"), "{error}");
 }
 
+/// ReadYamlFileType: the loader of each kind of wrapper takes the files of its own type only.
+#[test]
+fn a_wrapper_of_another_type_is_refused() {
+    let wrapper = |kind: &str| format!("chrono-version: 11.0\ntype: {kind}\n");
+    let (none, missing) = (|_: &str| None, |_: &str| false);
+    type Load<'a> = Box<dyn Fn(&str) -> String + 'a>;
+    let loaders: [(&str, Load); 4] = [
+        (
+            "MBS",
+            Box::new(|t| {
+                MbsDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+        (
+            "VEHICLE",
+            Box::new(|t| {
+                VehicleDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+        (
+            "WHEEL_RIG",
+            Box::new(|t| {
+                WheelRigDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+        (
+            "FSI",
+            Box::new(|t| {
+                FsiDescription::load(t, &none, "", &missing)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ),
+    ];
+    for (own, load) in &loaders {
+        for (kind, _) in &loaders {
+            let error = load(&wrapper(kind));
+            let refused = error.contains(&format!("the file is not of type {own}"));
+            assert_eq!(refused, kind != own, "{own} loads {kind}: {error}");
+        }
+        assert!(load("chrono-version: 11.0\n").contains("type"));
+    }
+}
+
 #[test]
 fn keys_that_the_cpp_never_reads_are_reported_not_rejected() {
     let beams = describe("model", "data/yaml/fea/model_beams.yaml").unwrap();
