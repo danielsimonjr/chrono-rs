@@ -13,6 +13,7 @@
 
 use crate::fmi3::{Causality, Exporter, Value, Variability, Version};
 use crate::math::{Frame, Quat, Vec3};
+use std::collections::BTreeSet;
 
 /// Deepest nesting of objects and arrays that [write_members] accepts.
 pub const MAX_DEPTH: usize = 64;
@@ -44,6 +45,9 @@ pub enum Member {
     Array(Vec<Member>),
     /// A class with `ArchiveOut`: its members, in the order written.
     Object(Vec<Entry>),
+    /// A pointer to the object with this number (`out_ref`): the first pointer of an archive writes the
+    /// members, a later one to the same object writes no variable. A null pointer has no members.
+    Shared(u32, Vec<Entry>),
 }
 
 /// A name-value pair (`ChNameValue`) with its causality and variability.
@@ -80,6 +84,8 @@ impl Entry {
 struct Levels {
     parents: Vec<String>,
     is_array: Vec<bool>,
+    /// The numbers of the shared objects written so far.
+    inserted: BTreeSet<u32>,
 }
 
 impl Levels {
@@ -128,7 +134,8 @@ impl Levels {
                     Ok(())
                 });
             }
-            Member::Object(members) => {
+            Member::Shared(id, _) if !self.inserted.insert(*id) => return Ok(()),
+            Member::Object(members) | Member::Shared(_, members) => {
                 return self.nest(&entry.name, false, |levels| {
                     for member in members {
                         levels.write(exporter, member, added)?;
@@ -182,6 +189,7 @@ pub fn write_members(exporter: &mut Exporter, entries: &[Entry]) -> Result<Vec<S
     let mut levels = Levels {
         parents: Vec::new(),
         is_array: vec![false],
+        inserted: BTreeSet::new(),
     };
     let mut added = Vec::new();
     for entry in entries {
@@ -511,6 +519,7 @@ impl VisualShapes {
                     let mut levels = Levels {
                         parents: vec![format!("{base}.shape")],
                         is_array: vec![false, false],
+                        inserted: BTreeSet::new(),
                     };
                     let mut names = Vec::new();
                     for member in archive.members() {

@@ -62,6 +62,14 @@ fn member(j: &Json) -> Result<Member, String> {
                 .collect::<Result<_, _>>()?,
         ),
         "object" => Member::Object(entries(value)?),
+        "shared" => {
+            let id = j.get("id").and_then(Json::as_f64);
+            let id = id.filter(|x| x.fract() == 0. && (0.0..=f64::from(u32::MAX)).contains(x));
+            Member::Shared(
+                id.ok_or("shared id is not an integer")? as u32,
+                entries(value)?,
+            )
+        }
         _ => return Err("unknown member type".into()),
     })
 }

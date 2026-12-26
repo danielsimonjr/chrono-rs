@@ -459,6 +459,8 @@ pub struct Scene {
     changed: Option<Range<usize>>,
     /// Meshes of the primitive shapes, which all their objects share.
     pub(super) shared: HashMap<[u64; 6], usize>,
+    /// Divisions of the primitive shapes, None for the default.
+    pub(super) divisions: Option<usize>,
 }
 
 fn point([x, y, z]: [f32; 3]) -> Vec3 {
@@ -591,6 +593,12 @@ impl Scene {
         };
         let triangles = self.indices[m.indices.clone()].as_chunks::<3>().0;
         Some(triangles.iter().map(|t| t.map(corner)).collect())
+    }
+
+    /// The vertices and the indices of a mesh in [Scene::vertices] and [Scene::indices].
+    pub fn mesh_ranges(&self, mesh: usize) -> Option<[Range<usize>; 2]> {
+        let m = self.meshes.get(mesh)?;
+        Some([m.vertices.clone(), m.indices.clone()])
     }
 
     /// Number of vertices of a mesh.

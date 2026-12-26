@@ -14,6 +14,7 @@ use super::{
 use crate::fmi2::units::{Component, Model};
 use crate::functions::ScalarFunction;
 use std::collections::BTreeSet;
+use std::fmt::Write;
 
 /// `ChFmuWrapper`: the importer calls of one model-exchange FMU, by variable name.
 pub trait ModelExchange {
@@ -29,6 +30,11 @@ pub trait ModelExchange {
     fn set_continuous_states(&mut self, x: &[f64]) -> Option<()>;
     /// `GetDerivatives`, with the pre- and post-step callbacks of the unit.
     fn derivatives(&mut self) -> Option<Vec<f64>>;
+    /// `SetDebugLogging`: the unit writes its messages of `categories`. A unit without messages has
+    /// nothing to change.
+    fn set_debug_logging(&mut self, _on: bool, _categories: &[String]) -> Option<()> {
+        Some(())
+    }
 }
 
 impl<M: Model> ModelExchange for Component<M> {
@@ -104,9 +110,12 @@ pub struct ExternalFmu {
     states: Vec<f64>,
     rhs: Option<Vec<f64>>,
     time: f64,
+    log: String,
+    debug: Option<Vec<String>>,
     /// Accept every name for `SetStringParameterValue` of an FMI 3 unit, as the compiled
     /// `ChFmu3Wrapper::checkParamString` does (a TODO that returns true). By default FMI 3
-    /// string parameters get the check of FMI 2.
+    /// string parameters get the check of FMI 2. Also ignore `SetDebugLogging(false, ...)`, as the
+    /// compiled wrappers do (ChExternalFmu.cpp:453 and :749); by default it stops the messages.
     pub compiled_quirks: bool,
 }
 
@@ -120,10 +129,28 @@ impl ExternalFmu {
     /// `Load`: wrap a model-exchange FMU (FMI 2.0 or 3.0). Refuses a unit without model
     /// exchange, as `FmuUnit::Load` with `fmi2ModelExchange` or `MODEL_EXCHANGE` throws.
     pub fn load(fmu: Box<dyn ModelExchange>) -> Result<Self, String> {
+        Self::load_from("", false, fmu)
+    }
+
+    /// `Load` after `SetVerbose(verbose)`, with the name of the FMU `file`, which [Self::log] then shows.
+    pub fn load_from(
+        file: &str,
+        verbose: bool,
+        fmu: Box<dyn ModelExchange>,
+    ) -> Result<Self, String> {
         let d = fmu.description();
         if !d.model_exchange {
             return Err("the FMU does not provide model exchange".into());
         }
+        let version = match d.version {
+            Version::Fmi2 => "2.0",
+            Version::Fmi3 => "3.0",
+        };
+        let log = if verbose {
+            format!("\nLoading FMI {version} FMU: {file}\n\n")
+        } else {
+            String::new()
+        };
         let num_states = d
             .variables
             .iter()
@@ -141,6 +168,8 @@ impl ExternalFmu {
             states: Vec::new(),
             rhs: None,
             time: 0.,
+            log,
+            debug: None,
             compiled_quirks: false,
         })
     }
@@ -152,6 +181,56 @@ impl ExternalFmu {
 
     pub fn description(&self) -> &Description {
         self.fmu.description()
+    }
+
+    /// What `Load` prints with `SetVerbose(true)`.
+    pub fn log(&self) -> &str {
+        &self.log
+    }
+
+    /// `SetDebugLogging`: whether the unit writes its messages, of these categories. None, unchanged, if the
+    /// unit refuses.
+    pub fn set_debug_logging(&mut self, on: bool, categories: &[String]) -> Option<()> {
+        if on || !self.compiled_quirks {
+            self.fmu.set_debug_logging(on, categories)?;
+            self.debug = on.then(|| categories.to_vec());
+        }
+        Some(())
+    }
+
+    /// The categories of the messages that the unit was asked for, None while they are off.
+    pub fn debug_logging(&self) -> Option<&[String]> {
+        self.debug.as_deref()
+    }
+
+    /// `PrintFmuVariables`: the text of the variables with their types, sorted by name with their number in the
+    /// description (FMI 2.0) or by value reference (FMI 3.0).
+    pub fn variables_text(&self) -> String {
+        let d = self.fmu.description();
+        let fmi2 = d.version == Version::Fmi2;
+        let mut variables: Vec<_> = d.variables.iter().zip(1usize..).collect();
+        if fmi2 {
+            variables.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        } else {
+            variables.sort_by_key(|v| v.0.value_reference);
+        }
+        let mut out = String::from("FMU variables\n");
+        for (v, index) in variables {
+            let ty = v.ty.name(d.version).unwrap_or("Unknown");
+            let id = if fmi2 {
+                format!("index: {index}")
+            } else {
+                format!("val ref: {}", v.value_reference)
+            };
+            let state = u8::from(is_state(d, &v.name));
+            let derivative = u8::from(v.derivative.is_some());
+            let _ = writeln!(
+                out,
+                "{}\ttype: {ty}  {id}\tstate? {state}  deriv? {derivative}\t",
+                v.name
+            );
+        }
+        out
     }
 
     pub fn is_initialized(&self) -> bool {
@@ -443,7 +522,8 @@ impl ExternalFmu {
 
     /// `SetIntVariable`, whose C++ argument is a `double` converted to `int` (toward zero).
     pub fn set_int_variable(&mut self, name: &str, value: f64) -> Option<()> {
-        (value.is_finite() && value.abs() < 2_147_483_648.).then_some(())?;
+        let int = i32::MIN as f64..=i32::MAX as f64;
+        int.contains(&value.trunc()).then_some(())?;
         self.fmu.set(name, Value::Integer(value.trunc() as i64))
     }
 
@@ -458,7 +538,7 @@ impl ExternalFmu {
         Family::from_values(kind, &values?)
     }
 
-    /// The setters of the families. All members are checked before any is set.
+    /// The setters of the families. A refused member leaves the FMU as it was.
     pub fn set_family(&mut self, name: &str, value: &Family) -> Option<()> {
         let kind = value.kind();
         let names = kind.components(name);
@@ -473,8 +553,14 @@ impl ExternalFmu {
         {
             return None;
         }
-        for (n, v) in names.iter().zip(values) {
-            self.fmu.set(n, Value::Real(v))?;
+        let before = self.get_family(kind, name)?.values();
+        for (i, (n, v)) in names.iter().zip(values).enumerate() {
+            if self.fmu.set(n, Value::Real(v)).is_none() {
+                for (n, v) in names[..i].iter().zip(before) {
+                    self.fmu.set(n, Value::Real(v));
+                }
+                return None;
+            }
         }
         Some(())
     }

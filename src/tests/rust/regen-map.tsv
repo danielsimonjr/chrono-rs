@@ -578,6 +578,7 @@ fmi-vehicle.csv	fmi-drive	?	-
 fmi-description.csv	fmi-description	-	fmi-description.csv
 fmi-units.csv	fmi-units	-	fmi-units.csv
 fmi-external.csv	fmi-external		fmi-external.csv
+fmi-winch.csv	fmi-winch		fmi-winch.csv
 fmi2-visual-shapes.csv	fmi2-visual-shapes		fmi2-visual-shapes.csv
 fmu-tire-plane.csv	fmu-tire-plane		fmu-tire-plane.csv
 fmu-powertrain.csv	fmu-powertrain		fmu-powertrain.csv

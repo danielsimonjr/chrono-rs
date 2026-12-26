@@ -258,6 +258,19 @@ pub extern "C" fn line_irrlicht(count: usize, r: f32, g: f32, b: f32) -> usize {
     })
 }
 
+/// The points of the strip that Chrono::VSG draws for the curve, 0 above a limit.
+#[no_mangle]
+pub extern "C" fn line_strip(count: usize) -> usize {
+    let Some(points) = with_line(|line| line.strip(count)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(points.into_iter().flat_map(|p| [p.x, p.y, p.z]));
+        data.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn line_distance_samples(samples: usize) -> usize {
     let Some(points) = with_line(|line| distance_samples(line, samples)) else {

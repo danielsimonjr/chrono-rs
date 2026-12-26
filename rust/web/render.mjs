@@ -252,7 +252,8 @@ export async function createRenderScene(source) {
          * The surface and the beams of a reduced flexible body, after ChFfrfVisualizationVSG.
          * positions, rows (3 or 6 for each node), psi (row by row), triangles, solids { nodes,
          * stress (72) } and beams { nodes, rotation, stiffness (144), section }. show returns the
-         * mesh and the range of the colors. Pass the mesh to update it.
+         * mesh and the range of the colors. Pass the mesh to update it. color is the plain color of the
+         * parts without the quantity (SetColor), by default the gray of the C++.
          */
         flexibleBody({ positions, rows, psi, coordinates, triangles = [], solids = [], beams = [] }, sections = 8) {
             write([positions.length, coordinates, triangles.length, solids.length, beams.length],
@@ -261,10 +262,10 @@ export async function createRenderScene(source) {
                 beams.flatMap(({ nodes, rotation, stiffness, section }) => [...nodes, ...rotation, ...stiffness, ...sectionRow(section)]));
             const body = id(wasm.render_flexible(sections));
             return {
-                show({ pose, q, quantity = "none", scale = 1, colormap = "Jet", range = [NaN, NaN] }, mesh = NONE) {
+                show({ pose, q, quantity = "none", scale = 1, colormap = "Jet", range = [NaN, NaN], color = [.6, .6, .65] }, mesh = NONE) {
                     const kind = QUANTITIES.indexOf(quantity), map = layout.colormaps.indexOf(colormap);
-                    check(kind >= 0 && map >= 0);
-                    write(flat(pose), q, range);
+                    check(kind >= 0 && map >= 0 && vector(color).every(x => x >= 0 && x <= 1));
+                    write(flat(pose), q, range, color);
                     mesh = id(wasm.render_flexible_show(body, mesh, kind, scale, map));
                     return { mesh, range: Array.from(read(2)) };
                 },
@@ -333,6 +334,10 @@ export async function createRenderScene(source) {
             check(pointer);
             new Uint8Array(wasm.memory.buffer, pointer, data.length).set(data);
             return id(wasm.render_texture(width, height, srgb));
+        },
+        /** The divisions of the round shapes that are added from now on: 4 to 256, 24 by default. */
+        setDivisions(divisions) {
+            check(Number.isInteger(divisions) && wasm.render_divisions(divisions));
         },
         /**
          * Add a primitive shape. Sizes: box, die and ellipsoid [x, y, z]; sphere [radius]; cylinder,

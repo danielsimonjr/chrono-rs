@@ -196,7 +196,7 @@ fn flexible(data: &[f64]) -> Option<FlexibleData> {
 }
 
 /// Build or update the mesh of a flexible body. Input: body frame, elastic coordinates, then the
-/// value range, or two NaN for the automatic range. The output has the range.
+/// value range, or two NaN for the automatic range, and the plain color. The output has the range.
 #[no_mangle]
 pub extern "C" fn render_flexible_show(
     body: usize,
@@ -207,12 +207,18 @@ pub extern "C" fn render_flexible_show(
 ) -> usize {
     with(|state, data| {
         let shown = state.plugins.bodies.get(body).and_then(|body| {
-            let (q, range) = data.get(7..)?.split_last_chunk::<2>()?;
+            let (rest, color) = data.get(7..)?.split_last_chunk::<3>()?;
+            let (q, range) = rest.split_last_chunk::<2>()?;
+            let [r, g, b] = color.map(|x| x as f32);
+            let plain = Color::new(r, g, b);
+            if ![r, g, b].iter().all(|x| (0.0..=1.).contains(x)) {
+                return None;
+            }
             let quantity = *Quantity::ALL.get(quantity)?;
             let shown = body.show(frame(data)?, q, quantity, scale)?;
             let range = Some(*range).filter(|r| r[0] < r[1]);
             let map = *Colormap::ALL.get(colormap)?;
-            Some(body.surface(shown, range, map, Color::new(0.6, 0.6, 0.65)))
+            Some(body.surface(shown, range, map, plain))
         });
         let Some((surface, range)) = shown else {
             return NONE;

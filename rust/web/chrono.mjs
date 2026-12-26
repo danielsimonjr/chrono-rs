@@ -21650,6 +21650,12 @@ function registerCurve(wasm, line) {
     line.curveDistance = (other, samples = 32) => measure(other, samples, false);
     // As in ChLine::CurveSegmentDist, sample only the argument.
     line.segmentDistance = (other, samples = 32) => measure(other, samples, true);
+    // The points [x, y, z, ...] of the line strip that ShapeBuilder::CreateLineShape and CreatePathShape draw: `points`
+    // (2 to 65536) at equal parameter steps from the start to the end.
+    line.vsgStrip = (points = 200) => {
+        check(Number.isInteger(points) && points >= 2 && points <= 65536);
+        return geometryResult(wasm, wasm.line_strip(points)).slice();
+    };
     // Local wireframe geometry. Chrono uses constant +X normals and zero UVs.
     line.irrlichtLine = ({ points = 200, color = [1,1,1] } = {}) => {
         check(Number.isInteger(points) && points >= 1 && points <= 65536 && points !== 2);
@@ -28049,6 +28055,16 @@ function surfaceApi(wasm, module, degreeU, degreeV, nu, nv) {
                 positions: Float32Array.from(data.subarray(8, 8 + 3*n)),
                 normals: Float32Array.from(data.subarray(8 + 3*n, 8 + 6*n)),
                 indices: Uint32Array.from(data.subarray(8 + 6*n)),
+            };
+        },
+        // The buffers of vsg3d::ShapeBuilder::CreatePbrSurfaceShape, as mesh() of createRenderScene takes them.
+        vsgSurface({ resolution = [5, 5] } = {}) {
+            check(Array.isArray(resolution) && resolution.length === 2 && resolution.every(n => Number.isInteger(n) && n >= 1 && n <= 65536));
+            const data = geometryResult(wasm, wasm.nurbs_surface_vsg(...resolution));
+            const n = data[0];
+            return {
+                positions: Float32Array.from(data.subarray(1, 1 + 3 * n)), normals: Float32Array.from(data.subarray(1 + 3 * n, 1 + 6 * n)),
+                uv: Float32Array.from(data.subarray(1 + 6 * n, 1 + 8 * n)), indices: Uint32Array.from(data.subarray(1 + 8 * n)),
             };
         },
         async elevateDegree(axis) {
@@ -40969,7 +40985,8 @@ function fmi2Output(wasm, kind, input, quirks) {
 // ChOutputFMU: entries are archived name-value pairs { name, type, value,
 // causality, variability } with type bool, int, char, unsigned, unsigned_long
 // (at most 2^53), real, float, string, enum (no variable), array (value: a
-// list of { type, value }, named by index) or object (value: entries). The
+// list of { type, value }, named by index), object (value: entries) or shared
+// (a pointer: value: the entries of the object with the number id, written for its first pointer only). The
 // defaults are local and continuous, so an int, bool or string member needs
 // another variability. A member at the root is named with a leading dot.
 export async function fmi2ArchiveVariables(source, entries) {
@@ -41183,13 +41200,17 @@ function fmiUnit(wasm, kind, compiledQuirks) {
 // units FMU2me_vdp and FMU3me_vdp of the Chrono::FMI demos. Inputs are sines { amplitude,
 // rate (rad/s), phase, shift } given as a std::function (`function`) or a ChFunctionSine
 // (`chFunction`). A name set twice keeps its first value, as in the C++. With compiledQuirks FMI 3
-// string parameters pass every name, as compiled.
-export async function createExternalFmu(source, model = "vdp2", { compiledQuirks = false } = {}) {
-    const index = ["vdp2", "vdp3"].indexOf(model);
-    check(index >= 0 && typeof compiledQuirks === "boolean");
+// string parameters pass every name and setDebugLogging(false) does nothing, as compiled. "winch2" and
+// "winch3" are a unit with an integer `gear`, a text `label` and a vector `offset`. `verbose` keeps what
+// Load prints about `file` in `log`; printFmuVariables() returns the text of PrintFmuVariables.
+export async function createExternalFmu(source, model = "vdp2", { compiledQuirks = false, verbose = false, file = model } = {}) {
+    const index = ["vdp2", "vdp3", "winch2", "winch3"].indexOf(model);
+    check(index >= 0 && typeof compiledQuirks === "boolean" && typeof verbose === "boolean");
+    check(typeof file === "string" && file.length <= 4096);
     const wasm = await instantiate(source);
     check(typeof wasm.fmi_external_load === "function");
-    const numStates = wasm.fmi_external_load(index, compiledQuirks);
+    if (verbose) writeText(wasm, file);
+    const numStates = wasm.fmi_external_load(index, compiledQuirks, verbose);
     check(numStates >= 0);
     const named = name => { check(typeof name === "string" && name.length <= 4096); writeText(wasm, name); };
     const kinds = ["state", "input", "real", "int", "string"];
@@ -41205,8 +41226,22 @@ export async function createExternalFmu(source, model = "vdp2", { compiledQuirks
         check(!Number.isNaN(y));
         return y;
     });
+    const text = what => fmiText(wasm, wasm.fmi_external_text(what));
     return {
         numStates,
+        log: text(0),
+        printFmuVariables: () => text(1),
+        // Whether the unit writes its messages of these categories after the call.
+        setDebugLogging(on, categories = []) {
+            check(typeof on === "boolean" && Array.isArray(categories) && categories.every(c => typeof c === "string" && c && !/[\r\n]/.test(c)));
+            const lines = categories.join("\n");
+            check(lines.length <= 4096);
+            writeBytes(wasm, new TextEncoder().encode(lines));
+            const state = wasm.fmi_external_debug_logging(on);
+            check(state >= 0);
+            return state === 1;
+        },
+        debugCategories() { const lines = text(2); return lines ? lines.split("\n") : []; },
         // "state", "input", "real", "int" or "string": the names that the setter accepts, sorted.
         list(k) {
             const size = wasm.fmi_external_list(kind(k));
@@ -41235,6 +41270,25 @@ export async function createExternalFmu(source, model = "vdp2", { compiledQuirks
             return value;
         },
         setRealVariable(name, value) { finite(value); named(name); check(wasm.fmi_external_set_real(value)); },
+        getIntVariable(name) {
+            named(name);
+            const value = wasm.fmi_external_get_int();
+            check(!Number.isNaN(value));
+            return value;
+        },
+        // The number is truncated toward zero, as the C++ conversion of the double argument.
+        setIntVariable(name, value) { finite(value); named(name); check(wasm.fmi_external_set_int(value)); },
+        getVecVariable(name) {
+            named(name);
+            check(wasm.fmi_external_get_vec() === 3);
+            return Array.from(geometryResult(wasm, 3));
+        },
+        setVecVariable(name, v) {
+            check(Array.isArray(v) && v.length === 3);
+            finite(...v);
+            named(name);
+            check(wasm.fmi_external_set_vec(...v));
+        },
     };
 }
 
@@ -48241,6 +48295,45 @@ export async function createIrrlichtMesh(source) {
         update(asset, modified) {
             check((Array.isArray(modified) || ArrayBuffer.isView(modified)) && modified.length <= 65536);
             return render(asset,modified,true,false,false,true);
+        },
+    };
+}
+
+// The buffers of vsg3d::ShapeBuilder that depend on a mesh or on colors, as mesh() and lines() of
+// createRenderScene take them: { positions, normals, uv, colors (RGBA), indices }. `asset` is a mesh with the
+// optional channels of createIrrlichtMesh; meshes have at most 65,536 vertices and faces.
+export async function createVsgMeshes(source) {
+    const wasm = await instantiate(source);
+    function build(kind, asset, extra) {
+        const { blocks } = connectedBlocks([asset]);
+        writeVectors(wasm, wasm.mesh_values, ...blocks, extra);
+        const out = geometryResult(wasm, wasm.surface_vsg(kind));
+        let cursor = 1;
+        const take = n => out.subarray(cursor, cursor += n);
+        return Array.from({ length: out[0] }, () => {
+            const [n, count] = take(2);
+            return {
+                positions: Float32Array.from(take(3 * n)), normals: Float32Array.from(take(3 * n)), uv: Float32Array.from(take(2 * n)),
+                colors: Float32Array.from(take(4 * n)), indices: Uint32Array.from(take(count)),
+            };
+        });
+    }
+    return {
+        // CreateTrimeshColShape: three vertices for each face, flat without normal indices.
+        colorSoup: (asset, { color = [1, 1, 1] } = {}) => build(0, asset, vector(color))[0],
+        // CreateTrimeshColAvgShape: each vertex once, with averaged face normals where the mesh has none.
+        colorSmooth: (asset, { color = [1, 1, 1] } = {}) => build(1, asset, vector(color))[0],
+        // CreateTrimeshPbrMatShape: one mesh for each material, with its texture scale [u, v].
+        materials(asset, textureScales = [[1, 1]]) {
+            check(Array.isArray(textureScales) && textureScales.length >= 1 && textureScales.length <= 256 && textureScales.every(s => s?.length === 2));
+            return build(2, asset, textureScales.flat());
+        },
+        // createFrameSymbol: the segments of the unit axes, [two points, two colors] each, for lines(). darkness
+        // scales the value of each color in HSV.
+        frameSymbol({ darkness = 1, colors = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } = {}) {
+            check(Number.isFinite(darkness) && Array.isArray(colors) && colors.length === 3);
+            writeVectors(wasm, wasm.mesh_values, [darkness], ...colors.map(vector));
+            return Array.from(geometryResult(wasm, wasm.vsg_frame_symbol()));
         },
     };
 }
