@@ -7,7 +7,7 @@ use chrono_rs::{
     physics::{Body, CompiledQuirks, Error, Item, RedundantConstraints, System},
 };
 
-const TOLERANCE: f64 = 8e-12; // 1.1e-12 measured
+const TOLERANCE: f64 = 8e-12; // 1.03e-12 measured
 const REVOLUTE: [bool; 6] = [true, true, true, true, true, false];
 
 fn body(position: Vec3) -> Body {

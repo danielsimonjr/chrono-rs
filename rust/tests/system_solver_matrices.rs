@@ -9,7 +9,7 @@ use chrono_rs::{
 };
 use std::collections::BTreeMap;
 
-const TOLERANCE: f64 = 1e-11; // 1.1e-12 measured
+const TOLERANCE: f64 = 1e-11; // 1.00e-12 measured
 /// Largest entry of a matrix that only one of the two files has: a product that is zero but for rounding.
 const ROUNDING: f64 = 1e-15;
 

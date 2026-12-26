@@ -13,7 +13,7 @@ use chrono_rs::{
 };
 use std::sync::Arc;
 
-const TOLERANCE: f64 = 3e-12; // 3.2e-13 measured
+const TOLERANCE: f64 = 3e-12; // 3.14e-13 measured
 
 fn surface(body: &mut Body, second: bool) {
     // C++ holds the coefficients in single precision.
