@@ -234,7 +234,7 @@ const rest = { rotation: [1, 0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0,
 }
 for (const compiledQuirks of [true, false]) {
     const node = await dem(demSpec, { compiledQuirks });
-    const rock = { ...obstacle(0, HARD), position: [-0.1, 0.02, 0.3] };
+    const rock = { ...obstacle(0, HARD), name: "rock", position: [-0.1, 0.02, 0.3] };
     node.addObstacle(rock);
     assert.equal(node.settle({ time: 9.5e-4, outputFps: 3000 }), 10);
     const files = node.settlingFiles(), n = node.bed().particles;
@@ -249,6 +249,10 @@ for (const compiledQuirks of [true, false]) {
     assert.ok(node.summary().supportsMesh === false && node.summary().type === "GRANULAR_DEM");
     refused(() => node.initialize(...plate));
     node.initialize(...flat(1e5));
+    const rows6 = node.visualizationFile(7).split("\n");
+    assert.deepEqual([rows6[0], rows6.length], ["1,1,0,0,", 5]);
+    assert.ok(rows6[2].startsWith("7,1,3,-0.1,0.02,0.3,") && rows6[3].endsWith(',1,1,1,5,"rock",'));
+    refused(() => node.visualizationFile(-1));
     // The compiled node leaves the obstacle at the origin and moves it in place of the body.
     assert.deepEqual(node.obstacle(0).position, compiledQuirks ? [0, 0, 0] : rock.position);
     node.moveBody(0, { ...rest, position: [0, 0, 0.5] });
@@ -287,6 +291,8 @@ for (const [name, options, l, w, r, h, step] of [
     node.advance(2 * step);
     const last = node.checkpoint();
     assert.ok(last.length > 40 * n);
+    if (name === "DEM") refused(() => node.visualizationFile());
+    else assert.equal(node.visualizationFile().split("\n").length, 2 * n + 3);
     memory[name] = node.memoryBytes() / MIB;
     assert.ok(memory[name] < 96, `${name}: ${memory[name]} MiB`);
     memory[`${name} particles`] = n;

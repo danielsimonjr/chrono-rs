@@ -49,7 +49,10 @@ fn numbers(kind: &str, scene: usize) -> Vec<Vec<f64>> {
 
 /// The text of the `k`-th hex row of a kind.
 fn text(kind: &str, scene: usize, k: usize) -> String {
-    let hex = rows(kind, scene)[k][0];
+    unhex(rows(kind, scene)[k][0])
+}
+
+fn unhex(hex: &str) -> String {
     let byte = |i: usize| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
     String::from_utf8((0..hex.len() / 2).map(byte).collect()).unwrap()
 }
@@ -146,6 +149,7 @@ fn obstacle(scene: usize, material: ContactMaterial) -> RigidObstacle {
         mesh: ConnectedAsset::from_obj(&text("K", scene, 0), false, false)
             .unwrap()
             .mesh,
+        name: "wedge".into(),
         density: 900.,
         position: Vec3::new(if scene == 0 { 0.29 } else { 0.315 }, 0.02, 0.1355),
         rotation: Quat::new(half.cos(), 0., 0., half.sin()),
@@ -304,6 +308,11 @@ fn replay(
         assert_eq!(report, text("K", scene, first + 2));
     }
     same_text(&t.write_checkpoint().unwrap(), &text("L", scene, 0));
+    let id: i32 = rows("W", scene)[0][0].parse().unwrap();
+    let file = t.visualization_file(id).unwrap();
+    let want = unhex(rows("W", scene)[0][1]);
+    same_text(&file.replace(',', " "), &want.replace(',', " "));
+    assert!(t.visualization_file(i32::MAX).is_none());
     println!(
         "scene {scene}, quirks {quirks}: load {:.1e}, obstacle {:.1e}, bed {:.1e}",
         worst[0], worst[1], worst[2]

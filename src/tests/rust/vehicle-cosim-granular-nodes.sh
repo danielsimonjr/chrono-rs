@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash vehicle-cosim-granular-nodes.sh BUILD OUT
 # BUILD is a shared, double precision Chrono build with CH_ENABLE_MODULE_VEHICLE=ON, CH_ENABLE_MODULE_VEHICLE_COSIM=ON,
-# CH_ENABLE_MODULE_MULTICORE=ON (Thrust, OpenMP) and MPI found. Needs mpicxx (Open MPI).
+# CH_ENABLE_MODULE_MULTICORE=ON (Thrust, OpenMP), CH_USE_SIMD=OFF (-march=native fuses products and changes the last
+# bits, and with them the later contacts) and MPI found. Needs mpicxx (Open MPI).
 # Drives the protected interface of the real ChVehicleCosimTerrainNodeGranularOMP in one process and on one OpenMP
 # thread: AddRigidObstacle, Settle, OnInitialize with given object shapes, then for each exchange of 1 ms the update of
 # every proxy, the query of its force and OnAdvance.
@@ -18,6 +19,7 @@
 #   N,scene,exchange,object,vertex index,force,...                         its loaded vertices by index
 #   C,scene,exchange,GetNumContacts after OnAdvance
 #   O,scene,exchange,obstacle,position,rotation,velocity,angular velocity  after OnAdvance, exchange -1 after Settle
+#   W,scene,identifier of the first particle,hex   the file of OutputVisualizationData after the last exchange
 #   L,scene,hex   the file of WriteCheckpoint after the last exchange
 #   B,0,v1,v2,v3,p,coordinates   CalcBarycentricCoords
 # Scenes: 0 SMC with an obstacle (a wedge whose inertia has products) that meets the mesh body, a sphere and a mesh body, walls of 0.05 m;
@@ -188,6 +190,11 @@ void run(Case c, const std::string& dir, Interface type) {
         bed(c, k), loose(c, k);
     }
     if (type == Interface::MESH) hex('K', c.scene, report);
+    // Body 0 is the container; the particles follow it.
+    t.OutputVisualizationData(3);
+    std::printf("W,%d,%d,", c.scene, t.GetSystem()->GetBodies()[1]->GetIdentifier());
+    for (unsigned char b : read(t.GetOutDirName() + "/visualization/vis_00003.dat")) std::printf("%02x", b);
+    std::printf("\n");
     t.WriteCheckpoint("checkpoint.dat");
     hex('L', c.scene, read(t.GetOutDirName() + "/checkpoint.dat"));
 }
