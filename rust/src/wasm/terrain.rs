@@ -560,6 +560,12 @@ pub extern "C" fn rigid_terrain_set_connected(i: usize, connected: bool) -> bool
     with_rigid(|t| t.set_connected_mesh(i, connected).then_some(()))
 }
 
+/// `ChCollisionModel::SetDefaultSuggestedEnvelope` for all mesh and height-map patches, in m.
+#[no_mangle]
+pub extern "C" fn rigid_terrain_set_envelope(envelope: f64) -> bool {
+    with_rigid(|t| t.set_mesh_envelope(envelope).then_some(()))
+}
+
 /// `RemovePatch`: a bound ground body leaves collision detection.
 #[no_mangle]
 pub extern "C" fn rigid_terrain_remove(i: usize) -> bool {

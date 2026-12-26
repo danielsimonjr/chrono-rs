@@ -4,6 +4,7 @@
 //! `ChTerrain` height, point, normal and friction functors
 //! (`src/chrono_vehicle/ChTerrain.h`) and the mesh exports. Lengths are
 //! metres.
+use super::rigid::ENVELOPE;
 use super::{valid_size, Sample, Surface, Terrain};
 use crate::archive::{Reader, Writer};
 use crate::assets::Texture;
@@ -343,6 +344,10 @@ impl RigidPatch {
     }
 }
 
+fn valid_envelope(envelope: f64) -> bool {
+    (0. ..=1.).contains(&envelope)
+}
+
 /// Family mask of a ground body: the 15 families of a new
 /// `ChCollisionModel` (`0x7FFF`) without its own family.
 fn ground_mask(family: u8) -> u16 {
@@ -376,6 +381,8 @@ pub(super) struct Record {
     tiles: Option<[usize; 2]>,
     mesh_name: String,
     connected: bool,
+    /// The collision envelope of a mesh patch, unless it is the default.
+    envelope: Option<f64>,
 }
 
 impl Record {
@@ -390,6 +397,10 @@ impl Record {
             tiles: patch.tiles,
             mesh_name: patch.mesh_name.clone(),
             connected: !matches!(&patch.surface, Surface::Mesh(m) if m.soup()),
+            envelope: match &patch.surface {
+                Surface::Mesh(m) if m.envelope() != ENVELOPE => Some(m.envelope()),
+                _ => None,
+            },
         }
     }
 
@@ -415,8 +426,13 @@ impl Record {
             None
         };
         let mesh_name = String::from_utf8(r.bytes()?.to_vec()).ok()?;
-        let connected = r.bool()?;
-        let valid = thickness.is_finite()
+        // Bit 0: connected mesh. Bit 1: an envelope follows.
+        let flags = r.u8()?;
+        let connected = flags & 1 != 0;
+        let envelope = if flags & 2 != 0 { Some(r.f64()?) } else { None };
+        let valid = flags < 4
+            && envelope.is_none_or(valid_envelope)
+            && thickness.is_finite()
             && thickness > 0.
             && [color.r, color.g, color.b].iter().all(|c| c.is_finite())
             && texture
@@ -435,6 +451,7 @@ impl Record {
             tiles,
             mesh_name,
             connected,
+            envelope,
         })
     }
 }
@@ -453,6 +470,7 @@ impl RigidPatch {
             tiles: None,
             mesh_name: String::new(),
             connected: true,
+            envelope: None,
         };
         if record == plain {
             return Some(());
@@ -477,7 +495,8 @@ impl RigidPatch {
             w.usize(y)?;
         }
         w.bytes(record.mesh_name.as_bytes())?;
-        w.bool(record.connected)
+        w.u8(u8::from(record.connected) | u8::from(record.envelope.is_some()) << 1)?;
+        record.envelope.map_or(Some(()), |e| w.f64(e))
     }
 }
 
@@ -523,8 +542,11 @@ impl Terrain {
         patch.tiles = record.tiles;
         patch.mesh_name = record.mesh_name;
         match &mut patch.surface {
-            Surface::Mesh(mesh) => mesh.set_soup(!record.connected),
-            _ if !record.connected => return None,
+            Surface::Mesh(mesh) => {
+                mesh.set_soup(!record.connected);
+                mesh.set_envelope(record.envelope.unwrap_or(ENVELOPE));
+            }
+            _ if !record.connected || record.envelope.is_some() => return None,
             _ => {}
         }
         Some(())
@@ -647,6 +669,23 @@ impl Terrain {
             }
             _ => false,
         }
+    }
+
+    /// `ChCollisionModel::SetDefaultSuggestedEnvelope` before the terrain is built: the collision envelope in m of
+    /// every mesh and height-map patch. The ray of `RayHit` meets the mesh one envelope above its faces and the hit
+    /// goes back along the normal, so an envelope moves the height on a slope. A system with NSC contacts sets 0.03
+    /// (ChSystemNSC.cpp:41), the default here, and one with SMC contacts 0 (ChSystemSMC.cpp:50). False, with the
+    /// terrain unchanged, for a value that is negative or more than 1 m.
+    pub fn set_mesh_envelope(&mut self, envelope: f64) -> bool {
+        if !valid_envelope(envelope) {
+            return false;
+        }
+        for patch in &mut self.patches {
+            if let Surface::Mesh(mesh) = &mut patch.surface {
+                mesh.set_envelope(envelope);
+            }
+        }
+        true
     }
 
     /// True unless the patch `i` is a triangle soup.

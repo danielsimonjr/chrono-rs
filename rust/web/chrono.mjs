@@ -18557,6 +18557,9 @@ export async function createRigidTerrain(source, options = {}) {
             check(wasm.rigid_terrain_set_mesh_name(patchIndex(i)));
         },
         setConnectedMesh(i, on) { check(wasm.rigid_terrain_set_connected(patchIndex(i), !!on)); },
+        // SetDefaultSuggestedEnvelope before the terrain is made: the collision envelope (0 to 1 m) of all mesh and height-map
+        // patches, 0.03 in a system with NSC contacts (the default here) and 0 with SMC contacts. It moves the height on a slope.
+        setMeshEnvelope(envelope) { check(Number.isFinite(envelope) && wasm.rigid_terrain_set_envelope(envelope)); },
         // RemovePatch: a bound ground body stays in the world without collisions.
         removePatch(i) { check(wasm.rigid_terrain_remove(patchIndex(i))); },
         setCollisionFamily(family) { check(Number.isInteger(family) && wasm.rigid_terrain_collision_family(family)); },
