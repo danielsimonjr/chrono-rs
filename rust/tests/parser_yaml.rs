@@ -77,7 +77,7 @@ fn slider_crank_solver_and_motion() {
         })
         .chain(std::iter::once((d.motors[0].1.pos, d.motors[0].1.axis)))
         .collect();
-    assert_eq!(model.system().joint_solver, Solver::BarzilaiBorwein);
+    assert_eq!(model.system().joint_solver, Solver::ChronoBb);
     assert!(model.system().smc().is_some());
     let bodies = model.system().bodies();
     assert_eq!(
@@ -278,8 +278,8 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     }
     for (key, replacement, part) in [
         ("SMC", "NSC", Part::Contact),
-        ("Barzilai_Borwein", "APGD", Part::Solver),
-        ("Barzilai_Borwein", "PSOR", Part::Solver),
+        ("Barzilai_Borwein", "PARDISO", Part::Solver),
+        ("Barzilai_Borwein", "MUMPS", Part::Solver),
         ("Euler_implicit_linearized", "HHT", Part::Integrator),
         ("1e-4", "0", Part::Integrator),
         ("max_iterations: 100", "max_iterations: 1.5", Part::Input),
@@ -402,7 +402,7 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
 }
 
 #[test]
-fn one_step_budget_stays_local_to_yaml() {
+fn the_iterations_of_the_file_belong_to_the_system() {
     let mut limited = parse(
         SCENE,
         MODEL,

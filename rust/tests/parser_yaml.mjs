@@ -72,8 +72,8 @@ for (const invalid of [null, [], {}, { [model]: parts[model] }, { ...parts, [sol
 // A refused part is named in the message.
 await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("SMC", "NSC") }),
     { name: "RangeError", message: "contact 'slider': collision shapes need the SMC contact method" });
-await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "APGD") }),
-    { message: "solver 'APGD': only BARZILAI_BORWEIN, SPARSE_LU, SPARSE_QR, MINRES, GMRES and BICGSTAB are supported" });
+await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "MUMPS") }),
+    { message: "solver 'MUMPS': the sparse direct solvers of external libraries are not supported" });
 // ChSolverBB reads neither factor.
 for (const key of ["sharpness_factor", "overrelaxation_factor"]) {
     const other = parts[solver].replace(`${key}: 1.0`, `${key}: 0.8`);

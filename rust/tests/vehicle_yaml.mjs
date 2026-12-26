@@ -187,10 +187,12 @@ const files = await filesOf(0), tire = "vehicle/Polaris/Polaris_TMeasyTire.json"
         await assert.rejects(open(0, files, { [vehicle]: body }), RangeError);
     await assert.rejects(open(0, {}), RangeError);
     await assert.rejects(createVehicleYamlParser(source, "", { ...yamls, ...files }), RangeError);
-    for (const [iterations, ok] of [[4096, true], [4097, false]]) {
-        const q = await open(5, files, { "bb.yaml": scenes["bb.yaml"].replace("4000", iterations) });
-        if (ok) q.createVehicle();
-        else assert.throws(() => q.createVehicle(), RangeError);
+    const solver = text => open(5, files, { "bb.yaml": text(scenes["bb.yaml"]) });
+    (await solver(t => t.replace("4000", "4096"))).createVehicle();
+    await assert.rejects(solver(t => t.replace("4000", "4097")), RangeError);
+    for (const kind of ["PSOR", "APGD"]) {
+        const q = await solver(t => t.replace("Barzilai_Borwein", kind));
+        assert.throws(() => q.createVehicle(), RangeError);
     }
 }
 

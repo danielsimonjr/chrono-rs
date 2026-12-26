@@ -34,10 +34,11 @@ use crate::joints::{
 };
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
-use crate::physics::{Body, System};
+use crate::physics::{BbContactSettings, Body, System};
 use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
+use crate::solver::{Apgd, ChronoPsor};
 use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
@@ -428,7 +429,7 @@ impl Builder<'_> {
         self.frame.rotation.rotate(v)
     }
 
-    /// The step size and the iterations of BARZILAI_BORWEIN. The linear solvers have no iterations: one linear system
+    /// The step size and the iterations of BARZILAI_BORWEIN, PSOR or APGD. The linear solvers have no iterations: one linear system
     /// without inequalities has one solution, which the port solves directly.
     fn simulation(&mut self) -> Result<(f64, Option<usize>), BuildError> {
         let s = &self.d.sim;
@@ -467,12 +468,12 @@ impl Builder<'_> {
                 self.system.joint_solver = Solver::Psor;
                 return Ok((i.time_step, None));
             }
-            SolverType::BarzilaiBorwein => {}
+            SolverType::BarzilaiBorwein | SolverType::Psor | SolverType::Apgd => {}
             _ => {
                 return refuse(
                     Part::Solver,
                     v.kind.name(),
-                    "only BARZILAI_BORWEIN, SPARSE_LU, SPARSE_QR, MINRES, GMRES and BICGSTAB are supported",
+                    "the sparse direct solvers of external libraries are not supported",
                 )
             }
         }
@@ -483,20 +484,61 @@ impl Builder<'_> {
                 "at least one iteration is needed",
             );
         }
-        // ChSolverBB reads neither overrelaxation_factor nor sharpness_factor (ChIterativeSolverVI.h:61).
-        for (key, ok) in [
-            (
-                "enable_diagonal_preconditioner",
-                v.enable_diagonal_preconditioner,
-            ),
-            ("warm_start", !v.warm_start),
-        ] {
-            if !ok {
-                return refuse(Part::Solver, key, "only the default value is supported");
-            }
+        if v.warm_start {
+            return refuse(
+                Part::Solver,
+                "warm_start",
+                "the system does not keep the reactions for the next step",
+            );
         }
-        self.system.joint_solver = Solver::BarzilaiBorwein;
-        Ok((i.time_step, Some(v.max_iterations as usize)))
+        let max_iterations = v.max_iterations as usize;
+        // The system bounds the iterations: 100,000 for PSOR and APGD and 4,096 for BARZILAI_BORWEIN.
+        // ChSolverPSOR alone reads overrelaxation_factor and sharpness_factor (ChIterativeSolverVI.h:61), and ChSolverBB
+        // alone enable_diagonal_preconditioner. SetSolver sets no tolerance, so all iterations run.
+        let accepted = match v.kind {
+            SolverType::Psor => {
+                self.system.joint_solver = Solver::ChronoPsor;
+                self.system.set_chrono_psor_settings(ChronoPsor {
+                    max_iterations,
+                    omega: v.overrelaxation_factor,
+                    sharpness: v.sharpness_factor,
+                    ..ChronoPsor::default()
+                })
+            }
+            SolverType::Apgd => {
+                self.system.joint_solver = Solver::Apgd;
+                self.system.set_apgd_settings(Apgd {
+                    max_iterations,
+                    ..Apgd::default()
+                })
+            }
+            _ => {
+                self.system.joint_solver = Solver::ChronoBb;
+                self.system.set_bb_contact_settings(BbContactSettings {
+                    max_iterations,
+                    ..BbContactSettings::default()
+                })
+            }
+        };
+        if !accepted {
+            return refuse(
+                Part::Solver,
+                v.kind.name(),
+                "the iterations, the relaxation or the sharpness are outside the range of the solver",
+            );
+        }
+        Ok((i.time_step, Some(max_iterations)))
+    }
+
+    /// The name of a solver for complementarity problems, which takes no stiffness or damping block.
+    fn projected(&self) -> Option<&'static str> {
+        let kind = self.d.sim.solver.kind;
+        let solvers = [
+            SolverType::BarzilaiBorwein,
+            SolverType::Psor,
+            SolverType::Apgd,
+        ];
+        solvers.contains(&kind).then(|| kind.name())
     }
 
     fn contact(
@@ -647,9 +689,9 @@ impl Builder<'_> {
             );
             let full = format!("{}{name}", self.prefix);
             if let Some(bd) = &j.bushing {
-                // ChSolverBB throws for a system with stiffness or damping blocks.
-                if self.d.sim.solver.kind == SolverType::BarzilaiBorwein {
-                    return refuse(Part::Joint, name, "a bushing has stiffness and damping blocks, which BARZILAI_BORWEIN cannot solve");
+                // ChSolverBB, ChSolverPSOR and ChSolverAPGD throw for a system with stiffness or damping blocks.
+                if let Some(solver) = self.projected() {
+                    return refuse(Part::Joint, name, format!("a bushing has stiffness and damping blocks, which {solver} cannot solve"));
                 }
                 let Some([k, c]) = bushing_matrices(j.kind, bd) else {
                     return refuse(
@@ -1022,8 +1064,12 @@ impl Builder<'_> {
         let mut out = Vec::new();
         for (name, beam) in &self.d.fea_beams {
             let no = |reason: &str| refuse(Part::FeaBeam, name, reason);
-            if self.d.sim.solver.kind == SolverType::BarzilaiBorwein {
-                return no("a mesh has a stiffness matrix, which BARZILAI_BORWEIN cannot solve");
+            if let Some(solver) = self.projected() {
+                return refuse(
+                    Part::FeaBeam,
+                    name,
+                    format!("a mesh has a stiffness matrix, which {solver} cannot solve"),
+                );
             }
             // The reader refuses the sections and materials of the other types, as the compiled parser does.
             let sections = &self.d.fea_sections;
@@ -1355,7 +1401,7 @@ impl Model {
     pub fn end_time(&self) -> f64 {
         self.end_time
     }
-    /// Iterations of BARZILAI_BORWEIN, or None for a linear solver, which is solved directly.
+    /// Iterations of BARZILAI_BORWEIN, PSOR or APGD, or None for a linear solver, which is solved directly.
     pub fn max_iterations(&self) -> Option<usize> {
         self.iterations
     }
@@ -1512,10 +1558,8 @@ impl Model {
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
-        match self.iterations {
-            Some(iterations) => system.step_bb(dt, iterations).ok(),
-            None => system.step(dt).ok(),
-        }
+        let scaled = self.description.sim.solver.enable_diagonal_preconditioner;
+        system.step_bb(dt, scaled).ok()
     }
 }
 

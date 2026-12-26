@@ -2,6 +2,7 @@
 //! CreateVehicle, GetVehicle, GetTerrain, HasModelData and PrintOutputFileInfo in eight cases.
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::mbs_yaml::car::{ParsedVehicle, VehicleParser};
+use chrono_rs::mbs_yaml::description::{SolverSettings, SolverType};
 use chrono_rs::mbs_yaml::utils::VisualizationType;
 use chrono_rs::mbs_yaml::vehicle::VehicleDescription;
 use chrono_rs::vehicle_core::DriverCommands;
@@ -511,9 +512,29 @@ fn the_loader_refuses_open_comments_and_too_many_iterations() {
     ] {
         assert!(load(&bad, 1).is_err());
     }
-    for (iterations, ok) in [(4096, true), (4097, false)] {
-        let mut p = VehicleParser::new(load(vehicle, iterations).unwrap(), true).unwrap();
-        assert_eq!(p.create_vehicle(&view(&files)).is_ok(), ok, "{iterations}");
-        assert_eq!(p.vehicle().is_some(), ok);
+    let mut p = VehicleParser::new(load(vehicle, 4096).unwrap(), true).unwrap();
+    assert!(p.create_vehicle(&view(&files)).is_ok());
+    assert!(p.vehicle().is_some());
+    let e = VehicleParser::new(load(vehicle, 4097).unwrap(), true)
+        .err()
+        .unwrap();
+    assert_eq!(e.name, "BARZILAI_BORWEIN");
+    // The solvers that the step of the shafts does not have.
+    let refused = |edit: &dyn Fn(&mut SolverSettings)| {
+        let mut d = load(vehicle, 10).unwrap();
+        edit(&mut d.mbs.sim.solver);
+        let mut p = VehicleParser::new(d, true).unwrap();
+        let e = p.create_vehicle(&view(&files)).err().unwrap();
+        assert!(p.vehicle().is_none());
+        e.reason
+    };
+    for kind in [SolverType::Psor, SolverType::Apgd] {
+        let reason = refused(&|s| s.kind = kind);
+        assert_eq!(
+            reason,
+            "a vehicle needs a linear solver or BARZILAI_BORWEIN"
+        );
     }
+    let reason = refused(&|s| s.enable_diagonal_preconditioner = false);
+    assert_eq!(reason, "a vehicle needs the diagonal preconditioner");
 }

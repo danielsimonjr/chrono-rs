@@ -853,6 +853,7 @@ mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
 mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
+mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
 parser-fsi-yaml.csv	parser-fsi-yaml		parser-fsi-yaml.csv
 rig-crm-yaml.csv	rig-crm-yaml		rig-crm-yaml.csv

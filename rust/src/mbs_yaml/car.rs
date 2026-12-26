@@ -269,8 +269,27 @@ impl VehicleParser {
     fn system(&self) -> Result<System, BuildError> {
         let mut world = self.base.system().clone();
         let iterations = self.base.max_iterations();
-        if iterations.is_some() {
-            world.joint_solver = Solver::ChronoBb;
+        if matches!(world.joint_solver, Solver::ChronoPsor | Solver::Apgd) {
+            // The step of the shafts knows the linear solvers and ChSolverBB.
+            return refuse(
+                Part::Solver,
+                "",
+                "a vehicle needs a linear solver or BARZILAI_BORWEIN",
+            );
+        }
+        if iterations.is_some()
+            && !self
+                .description
+                .mbs
+                .sim
+                .solver
+                .enable_diagonal_preconditioner
+        {
+            return refuse(
+                Part::Solver,
+                "enable_diagonal_preconditioner",
+                "a vehicle needs the diagonal preconditioner",
+            );
         }
         let settings = BbContactSettings {
             max_iterations: iterations.unwrap_or(FALLBACK_ITERATIONS),
