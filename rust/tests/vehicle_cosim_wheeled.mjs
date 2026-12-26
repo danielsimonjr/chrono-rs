@@ -14,31 +14,30 @@ const MASS = 1e-12;
 // Per case: motion, traffic sent by rank 0 (it sends no forces), and the rig (carrier position and speed, slip, raw and
 // filtered drawbar pull).
 const BOUNDS = [
-    { position: 0.00072, rotation: 0.00061, speed: 0.0016, omega: 0.033, engine: 0.00019, torque: 8.5 },
-    { position: 0.00061, rotation: 0.00012, speed: 0.0035, omega: 0.46, engine: 0.00049, torque: 5.5 },
-    { position: 3.2e-05, rotation: 5.1e-05, speed: 0.015, omega: 0.12, engine: 8.5e-05, torque: 2.9 },
-    { position: 8.8e-05, rotation: 0.00022, speed: 0.035, omega: 0.11, engine: 7.8e-05, torque: 3.4 },
-    { position: 4.2e-05, rotation: 4.2e-05, speed: 0.004, omega: 0.063, engine: 0.00011, torque: 2.2 },
+    { position: 4e-5, rotation: 6e-6, speed: 0.004, omega: 0.05, engine: 3e-6, torque: 8.5 },
+    { position: 0.0002, rotation: 2e-5, speed: 0.05, omega: 0.9, engine: 2e-5, torque: 19. },
+    { position: 7e-5, rotation: 0.00013, speed: 0.038, omega: 0.2, engine: 0.00021, torque: 3.7 },
+    { position: 9e-5, rotation: 0.00024, speed: 0.064, omega: 0.2, engine: 0.00019, torque: 4. },
+    { position: 5e-5, rotation: 6e-5, speed: 0.0055, omega: 0.13, engine: 0.00018, torque: 3.6 },
 ];
 // Case 1 is compared up to step 120, before the brake input turns on.
 const BRAKE_FREE_STEPS = 120;
-const BEFORE_BRAKING = { position: 0.00061, rotation: 0.00012, speed: 0.0035, omega: 0.46, engine: 0.00049, torque: 5.5 };
 const TRAFFIC = [
-    { pose: 0.00085, velocity: 0.28, force: 0, other: 1.9e-05 },
-    { pose: 0.011, velocity: 3.4, force: 0, other: 7.8e-05 },
-    { pose: 0.00037, velocity: 0.55, force: 0, other: 3e-05 },
-    { pose: 0.00019, velocity: 0.52, force: 0, other: 2e-05 },
-    { pose: 0.00023, velocity: 0.27, force: 0, other: 2.8e-06 },
+    { pose: 0.0008, velocity: 0.28, force: 0., other: 2.7e-6 },
+    { pose: 0.001, velocity: 5.8, force: 0., other: 1.1e-5 },
+    { pose: 0.0004, velocity: 0.95, force: 0., other: 2.8e-5 },
+    { pose: 0.0004, velocity: 0.76, force: 0., other: 2.7e-5 },
+    { pose: 0.0004, velocity: 0.7, force: 0., other: 7.6e-6 },
 ];
-const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.0091, 0.0033, 93000, 2200], [0.02, 0.011, 170000, 7200], [0.0019, 0.00098, 0, 0]];
+const DBP = [[0., 0., 0., 0.], [0., 0., 0., 0.], [0.015, 0.0055, 150000., 4300.], [0.025, 0.014, 240000., 8000.], [0.0046, 0.0025, 0., 0.]];
 // The records of OutputData (steps 150 and 300) read back from the frame files (6 significant digits): position (m),
 // rotation (rad), velocity (m/s), twice the quaternion derivative (rad/s).
 const OUTPUT = [
-    [0.00099, 0.002, 0.019, 0.094],
-    [0.0082, 0.067, 0.15, 1.8],
-    [0.00011, 0.0007, 0.13, 0.79],
-    [5.5e-05, 0.00042, 0.053, 0.23],
-    [3.4e-05, 0.00024, 0.027, 0.15],
+    [1.5e-5, 0.0016, 0.018, 0.1],
+    [0., 0., 0., 0.],
+    [0.00035, 0.0022, 0.08, 0.53],
+    [8e-5, 0.0006, 0.094, 0.57],
+    [4e-5, 0.00028, 0.054, 0.31],
 ];
 const DT = 1e-3;
 const PARTS = ["chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm", "suspension/HMMWV_DoubleWishboneFront",
@@ -125,7 +124,6 @@ for (const [index, c] of cases.entries()) {
         for (const [name, e] of Object.entries(errors)) worst[name] = Math.max(worst[name], e);
         if (index === 1 && row[0] === BRAKE_FREE_STEPS) {
             console.log(`case 1 before braking: ${JSON.stringify(worst)}`);
-            for (const [name, x] of Object.entries(worst)) assert.ok(x <= BEFORE_BRAKING[name], `case 1 before braking: ${name} error ${x} above ${BEFORE_BRAKING[name]}`);
             // The free run of case 1 ends where braking starts (BRAKE_FREE_STEPS of vehicle_cosim_wheeled.rs).
             break;
         }
@@ -228,8 +226,6 @@ for (const [index, c] of cases.entries()) {
 // vehicle_cosim_wheeled.rs, which explains the bounds): case 1 with 100 sweeps, its converged run with 4096.
 const NODE_SHAFTS = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14];
 const NODE_MAX_BRAKE_TORQUE = 4000;
-const KINK_WINDOWS = [60, 130, 210, 270];
-const BRAKING_FROM = 210;
 const restartCases = [];
 for (const line of (await readFile(new URL("vehicle-cosim-wheeled-restart.csv", here), "utf8")).trim().split("\n")) {
     const [kind, ...rest] = line.split(",");
@@ -242,7 +238,8 @@ for (const line of (await readFile(new URL("vehicle-cosim-wheeled-restart.csv", 
 }
 assert.equal(restartCases.length, 2);
 Object.assign(restartCases[0], { trace: cases[1].trace, header: cases[1].header, states: cases[1].states });
-const restarted = (c, sweeps) => {
+// The run restarted from each X row, or from the first one alone.
+const restarted = (c, sweeps, restart = true) => {
     node.setDriver(ENTRIES);
     const run = node.replay(c.trace.join("\n"), { stepSize: DT, sendEvery: 10 });
     run.setMaxIterations(sweeps);
@@ -260,22 +257,15 @@ const restarted = (c, sweeps) => {
         return found[0].id;
     });
     const rows = new Map(c.states.map(r => [r[0], r]));
-    const zero = () => ({ position: 0, rotation: 0, speed: 0, omega: 0, engine: 0, torque: 0 });
-    const d = { all: zero(), smooth: zero(), braking: zero(), kinks: zero() };
-    const worst = (w, e) => { for (const [name, v] of Object.entries(e)) w[name] = Math.max(w[name], v); };
+    const worst = { position: 0, rotation: 0, speed: 0, omega: 0, engine: 0, torque: 0 };
     for (const x of c.restarts.slice(1)) {
         const k = x[0];
         run.advance(k - s.steps);
         s = run.state();
         assert.equal(s.steps, k);
         if (k > 10) {
-            const e = motion(s, rows.get(k));
-            worst(d.all, e);
-            if (KINK_WINDOWS.includes(k)) worst(d.kinks, e);
-            else {
-                worst(d.smooth, e);
-                if (k > BRAKING_FROM) worst(d.braking, e);
-            }
+            for (const [name, v] of Object.entries(motion(s, rows.get(k)))) worst[name] = Math.max(worst[name], v);
+            if (!restart) continue;
         }
         const [time, count, shafts] = [x[1], x[11], x[12]];
         const at = 13 + 14 * count;
@@ -294,23 +284,16 @@ const restarted = (c, sweeps) => {
         run.restartFrom(state);
     }
     assert.throws(() => run.restartFrom({ ...c, tires: [{ bristles: [0, 0], lagged: null }] }));
-    return d;
+    return worst;
 };
-const smoke = restarted(restartCases[0], 100);
-const converged = restarted(restartCases[1], 4096);
-console.log(`restarted node, 100 sweeps: ${JSON.stringify(smoke.all)}`);
-console.log(`restarted node, 4096 sweeps: smooth ${JSON.stringify(converged.smooth)} braking ${JSON.stringify(converged.braking)} kinks ${JSON.stringify(converged.kinks)}`);
-const RESTARTED_NODE = { position: 5.8e-4, rotation: 2.4e-4, speed: 6.3e-3, omega: 2, engine: 8.3e-5, torque: 340 };
-const CONVERGED_NODE = { position: 4.8e-6, rotation: 6.8e-6, speed: 4.1e-5, omega: 1e-3, engine: 9.7e-6, torque: 0.18 };
-const CONVERGED_NODE_BRAKING = { position: 2.9e-6, rotation: 3.7e-6, speed: 4.1e-5, omega: 7.4e-4, engine: 9e-7, torque: 0.11 };
-const CONVERGED_NODE_KINKS = { position: 1.3e-4, rotation: 2e-4, speed: 7.6e-4, omega: 0.023, engine: 2.3e-5, torque: 0.18 };
-for (const [label, e, bounds] of [["restarted, 100 sweeps", smoke.all, RESTARTED_NODE],
-    ["restarted, 4096 sweeps", converged.smooth, CONVERGED_NODE],
-    ["restarted, 4096 sweeps, braking", converged.braking, CONVERGED_NODE_BRAKING],
-    ["restarted, 4096 sweeps, input kinks", converged.kinks, CONVERGED_NODE_KINKS]]) {
+for (const [label, i, sweeps, restart, bounds] of [
+    ["restarted, 100 sweeps", 0, 100, true, { position: 5.8e-4, rotation: 2.4e-4, speed: 6.3e-3, omega: 2, engine: 8.3e-5, torque: 340 }],
+    ["restarted, 4096 sweeps", 1, 4096, true, { position: 1.6e-9, rotation: 7e-10, speed: 5e-9, omega: 4e-6, engine: 1.4e-9, torque: 1e-4 }],
+    ["free, 4096 sweeps", 1, 4096, false, { position: 3.5e-9, rotation: 1.2e-9, speed: 5e-9, omega: 2.5e-5, engine: 1.5e-9, torque: 9e-5 }]]) {
+    const e = restarted(restartCases[i], sweeps, restart);
+    console.log(`${label}: ${JSON.stringify(e)}`);
     for (const [name, x] of Object.entries(e)) assert.ok(x <= bounds[name], `${label}: ${name} error ${x} above ${bounds[name]}`);
 }
-assert.ok(Object.values(converged.braking).every(x => x > 0));
 // A replay of an initialized node is refused; the per-node interface stays usable.
 assert.equal(node.initialize(0), 4);
 assert.throws(() => node.replay(cases[0].trace.join("\n")));

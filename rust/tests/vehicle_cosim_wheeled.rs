@@ -35,14 +35,13 @@ const PARTS: [&str; 8] = [
 ];
 
 /// Tolerances, declared before the comparison. Masses, inertias and loads come from the same sums (1e-12 relative).
-/// The motion departs from the compiled run as the solver noise of the 100-sweep Barzilai-Borwein solver grows: rank 0
-/// runs open loop on the recorded tire forces, so no contact stiffness pulls the port back to the compiled state.
-/// Each bound is at most 1.25 times the largest departure measured in its case (native or Wasm). The compiled node
-/// departs from itself by more when only the sweeps of rank 0 change from 100 to 99, 101 or 4096 (the closed loop,
-/// every case): 0.006 to 0.02 m, 1 to 4.8 rad/s at the spindles, 0.07 to 0.25 m/s, 2 to 110 N·m (30 to 70 N·m in case
-/// 0), 0.39 to 3.5 rad/s in the output rates, and 1e-4 to 7e-3 rad/s at the engine motorshaft (`ChEngineShafts::GetMotorSpeed`, the
-/// motorshaft speed itself, not relative to the engine block as the thermal engine sees it). Case 1 is
-/// compared until it brakes at 0.12 s (see [BRAKE_FREE_STEPS]). The raw drawbar pull is the reaction of
+/// The free runs of 300 steps depart from the compiled ones by the noise of the 100-sweep Barzilai-Borwein solver,
+/// which stops unconverged: each bound is two to three times the largest departure measured (native or Wasm). The compiled
+/// node moves by more when its steering link starts 1e-13 to 1e-8 m off (32 runs of each case, the median and the
+/// largest departure of the five cases): 1e-2 and 2.2e-2 m, 2.6e-3 and 5e-3 rad, 1.7e-2 and 3.7e-2 m/s, 2.5 and 6.7 rad/s at
+/// the spindles, 9e-4 and 1.3e-2 rad/s at the engine motorshaft (`ChEngineShafts::GetMotorSpeed`, the motorshaft
+/// speed itself, not relative to the engine block as the thermal engine sees it), 73 and 500 N·m. With 4096 sweeps the
+/// two runs agree (see [CONVERGED_NODE] and [FREE_NODE]). The raw drawbar pull is the reaction of
 /// the carrier motor in one step and jumps by up to 1e5 N between samples in the compiled run itself; its filtered
 /// value is the rig's output.
 struct Bounds {
@@ -56,90 +55,74 @@ struct Bounds {
 const MASS: f64 = 1e-12;
 const BOUNDS: [Bounds; 5] = [
     Bounds {
-        position: 0.00072,
-        rotation: 0.00061,
-        speed: 0.0016,
-        omega: 0.033,
-        engine: 0.00019,
+        position: 4e-5,
+        rotation: 6e-6,
+        speed: 0.004,
+        omega: 0.05,
+        engine: 3e-6,
         torque: 8.5,
     },
     Bounds {
-        position: 0.00061,
-        rotation: 0.00012,
-        speed: 0.0035,
-        omega: 0.46,
-        engine: 0.00049,
-        torque: 5.5,
+        position: 0.0002,
+        rotation: 2e-5,
+        speed: 0.05,
+        omega: 0.9,
+        engine: 2e-5,
+        torque: 19.,
     },
     Bounds {
-        position: 3.2e-05,
-        rotation: 5.1e-05,
-        speed: 0.015,
-        omega: 0.12,
-        engine: 8.5e-05,
-        torque: 2.9,
+        position: 7e-5,
+        rotation: 0.00013,
+        speed: 0.038,
+        omega: 0.2,
+        engine: 0.00021,
+        torque: 3.7,
     },
     Bounds {
-        position: 8.8e-05,
-        rotation: 0.00022,
-        speed: 0.035,
-        omega: 0.11,
-        engine: 7.8e-05,
-        torque: 3.4,
+        position: 9e-5,
+        rotation: 0.00024,
+        speed: 0.064,
+        omega: 0.2,
+        engine: 0.00019,
+        torque: 4.,
     },
     Bounds {
-        position: 4.2e-05,
-        rotation: 4.2e-05,
-        speed: 0.004,
-        omega: 0.063,
-        engine: 0.00011,
-        torque: 2.2,
+        position: 5e-5,
+        rotation: 6e-5,
+        speed: 0.0055,
+        omega: 0.13,
+        engine: 0.00018,
+        torque: 3.6,
     },
 ];
-/// Case 1 up to step 120 (0.12 s), before the brake input turns on: the same
-/// motion values within 1.25 times the largest departure measured there
-/// (native or Wasm). The free run of case 1 ends there; the bounds of case 1
-/// above hold up to that step. Under braking the spindle speeds cross zero,
-/// where the sign of the ChLinkLockBrake torque follows the speed before the
-/// step, so the open loop follows the solver noise: with the brake lag of the
-/// compiled node (the torque of the last Update) the traffic of the whole
-/// case departs by 3.7 and the output velocities by 0.18 m/s, without it by
-/// 7.2 and 0.11 m/s. The brake lag is checked from restarted compiled states
-/// in wheeled_sync.rs (the_braking_window_needs_the_brake_lag).
+/// Case 1 is compared up to step 120 (0.12 s), before the brake input turns on. Under braking the spindle speeds
+/// cross zero, where the sign of the ChLinkLockBrake torque follows the speed before the step, so a run of 100 sweeps
+/// follows the solver noise there. The restarted and the converged runs below go through braking.
 const BRAKE_FREE_STEPS: i32 = 120;
-const BEFORE_BRAKING: Bounds = Bounds {
-    position: 0.00061,
-    rotation: 0.00012,
-    speed: 0.0035,
-    omega: 0.46,
-    engine: 0.00049,
-    torque: 5.5,
-};
 /// Spindle poses and velocities and the other values (chassis positions) sent by rank 0; it sends no forces.
 const TRAFFIC: [[f64; 4]; 5] = [
-    [0.00085, 0.28, 0., 1.9e-05],
-    [0.011, 3.4, 0., 7.8e-05],
-    [0.00037, 0.55, 0., 3e-05],
-    [0.00019, 0.52, 0., 2e-05],
-    [0.00023, 0.27, 0., 2.8e-06],
+    [0.0008, 0.28, 0., 2.7e-6],
+    [0.001, 5.8, 0., 1.1e-5],
+    [0.0004, 0.95, 0., 2.8e-5],
+    [0.0004, 0.76, 0., 2.7e-5],
+    [0.0004, 0.7, 0., 7.6e-6],
 ];
 /// Carrier position and speed (m, m/s), slip, raw and filtered drawbar pull (N).
 const DBP: [[f64; 4]; 5] = [
     [0., 0., 0., 0.],
     [0., 0., 0., 0.],
-    [0.0091, 0.0033, 93000.0, 2200.0],
-    [0.02, 0.011, 170000.0, 7200.0],
-    [0.0019, 0.00098, 0., 0.],
+    [0.015, 0.0055, 150000., 4300.],
+    [0.025, 0.014, 240000., 8000.],
+    [0.0046, 0.0025, 0., 0.],
 ];
 /// The records of OutputData at steps 150 and 300 against the B rows: position (m), rotation (rad) and velocity
-/// (m/s) of the chassis and the spindles, and twice the quaternion derivative (rad/s). The spindle angles drift
-/// with the spindle speeds of the open loop.
+/// (m/s) of the chassis and the spindles, and twice the quaternion derivative (rad/s). Case 1 ends before the first.
 const OUTPUT: [[f64; 4]; 5] = [
-    [0.00099, 0.002, 0.019, 0.094],
-    [0.0082, 0.067, 0.15, 1.8],
-    [0.00011, 0.0007, 0.13, 0.79],
-    [5.5e-05, 0.00042, 0.053, 0.23],
-    [3.4e-05, 0.00024, 0.027, 0.15],
+    [1.5e-5, 0.0016, 0.018, 0.1],
+    [0., 0., 0., 0.],
+    [0.00035, 0.0022, 0.08, 0.53],
+    [8e-5, 0.0006, 0.094, 0.57],
+    [4e-5, 0.00028, 0.054, 0.31],
 ];
 
 fn data(path: &str) -> String {
@@ -419,15 +402,6 @@ fn run_case(
             *w = w.max(e);
         }
         if case == 1 && k == BRAKE_FREE_STEPS {
-            println!("case 1 before braking: {worst:?}");
-            let b = &BEFORE_BRAKING;
-            let bounds = [b.position, b.rotation, b.speed, b.omega, b.engine, b.torque];
-            for (e, bound) in worst.iter().zip(bounds) {
-                assert!(
-                    *e <= bound,
-                    "case 1 before braking: error {e:e} above {bound:e}"
-                );
-            }
             // The free run of case 1 ends where braking starts: see BRAKE_FREE_STEPS.
             break;
         }
@@ -946,27 +920,14 @@ fn node_motion(node: &WheeledVehicleNode, row: &[f64]) -> [f64; 6] {
     ]
 }
 
-/// The windows of 10 steps that end at these steps hold a change of slope of the ChDataDriver inputs (ENTRIES at
-/// 0.05, 0.12, 0.2 and 0.26 s, which the vehicle takes one step later): the port departs there by 10 to 100 times
-/// more than in the other windows, also from converged states. The cause is open; the same signature is the open
-/// window of the steering step in wheeled_sync.rs.
-const KINK_WINDOWS: [i32; 4] = [60, 130, 210, 270];
 /// The brake input turns on at 0.2 s: the windows that end after this step brake.
 const BRAKING_FROM: i32 = 210;
-
-/// Largest departures (as [BOUNDS]) of a restarted replay: every window, the windows without a change of slope of
-/// the inputs, the braking windows without one, and the windows with one.
-struct Departures {
-    all: [f64; 6],
-    smooth: [f64; 6],
-    braking: [f64; 6],
-    kinks: [f64; 6],
-}
 
 /// The node through its recorded messages, restarted from the compiled state of rank 0 every tenth step (from the
 /// tenth): the departure of each window of 10 steps from the next compiled state, and the traffic error. The sends
 /// of rank 0 happen every tenth step, right after a restart, so they match to round-off.
-fn restarted_node(case: &RestartCase, sweeps: usize) -> (Departures, [f64; 4]) {
+/// With `restart` false the node keeps its own state after the first restart, at step 10.
+fn restarted_node(case: &RestartCase, sweeps: usize, restart: bool) -> ([f64; 6], [f64; 4]) {
     let mut run = replay(1, &case.trace, vehicle());
     let node = &mut run.node.node.physics;
     let settings = BbContactSettings {
@@ -980,79 +941,60 @@ fn restarted_node(case: &RestartCase, sweeps: usize) -> (Departures, [f64; 4]) {
     }
     let bodies = node_bodies(node, &case.restarts[0]);
     let rows: BTreeMap<i32, &Vec<f64>> = case.states.iter().map(|r| (r[0] as i32, r)).collect();
-    let mut d = Departures {
-        all: [0.; 6],
-        smooth: [0.; 6],
-        braking: [0.; 6],
-        kinks: [0.; 6],
-    };
-    let worst =
-        |w: &mut [f64; 6], e: [f64; 6]| w.iter_mut().zip(e).for_each(|(w, e)| *w = w.max(e));
+    let mut worst = [0f64; 6];
+    let mut braked = false;
     for x in &case.restarts[1..] {
         let k = x[0] as i32;
         run.advance(k - run.steps, DT).unwrap();
         let node = &mut run.node.node.physics;
         assert!((node.vehicle().unwrap().0.time() - x[1]).abs() < 1e-12);
         if k > 10 {
-            let e = node_motion(node, rows[&k]);
-            worst(&mut d.all, e);
-            if KINK_WINDOWS.contains(&k) {
-                worst(&mut d.kinks, e);
-            } else {
-                worst(&mut d.smooth, e);
-                if k > BRAKING_FROM {
-                    worst(&mut d.braking, e);
-                }
+            for (w, e) in worst.iter_mut().zip(node_motion(node, rows[&k])) {
+                *w = w.max(e);
             }
+            braked |= k > BRAKING_FROM && x[13 + 14 * x[11] as usize + 2 * x[12] as usize] > 0.;
         }
-        let state = node_state(node, &bodies, x);
-        node.restart_from(&state).unwrap();
+        if restart || k == 10 {
+            let state = node_state(node, &bodies, x);
+            node.restart_from(&state).unwrap();
+        }
     }
+    assert!(braked);
     let traffic = run.error().unwrap_or_else(|k| panic!("call {k} differs"));
-    (d, traffic)
+    (worst, traffic)
 }
 
-/// Bounds of the restarted replays (motion values as [BOUNDS]), each 1.25 times the largest departure measured
-/// natively or in Wasm. With 100 sweeps on both sides (case 1), a smoke test of the node's own solver settings:
-/// every window. Beside each 100-sweep bound stands the converged departure of the smooth windows: 70 to 2000
-/// times smaller, the engine motorshaft only 4.8 times, whose cause is open: the node departs from converged
-/// compiled states by 1e-6 m and 1e-5 rad/s in 10 steps, where the restarts of wheeled_sync.rs stay within 1e-9 m;
-/// a compiled run with the solver tolerance 0 in place of the node's 1e-10 gives the same departures. The largest
-/// 100-sweep departures lie in the windows that end at step 60 (4.6e-4 m) and at step 210 (270 N·m). There the compiled
-/// run of 100 sweeps itself moves by 2.7e-3 m and by 290 N·m when it takes 4096 sweeps from the start of the window.
+/// Bounds of the restarted replays (motion values as [BOUNDS]) with the largest departure measured natively or in Wasm
+/// beside each. With 100 sweeps on both sides (case 1) the solver stops unconverged: a compiled run whose steering
+/// link starts one of these windows 1e-12 to 1e-8 m off leaves its own table by up to 3.2e-3 m, 1e-4 rad, 6.8e-3 m/s,
+/// 2.2 rad/s, 5.1e-4 rad/s and 160 N·m.
 const RESTARTED_NODE: Bounds = Bounds {
-    position: 5.8e-4, // converged 3.8e-6
-    rotation: 2.4e-4, // converged 5.4e-6
-    speed: 6.3e-3,    // converged 3.2e-5
-    omega: 2.,        // converged 7.9e-4
-    engine: 8.3e-5,   // converged 7.7e-6
-    torque: 340.,     // converged 0.14
+    position: 5.8e-4,
+    rotation: 2.4e-4,
+    speed: 6.3e-3,
+    omega: 2.,
+    engine: 8.3e-5,
+    torque: 340.,
 };
-/// With 4096 sweeps on both sides (the converged run of case 1): the windows without a change of slope of the
-/// driver inputs, the braking ones among them, and the windows with one ([KINK_WINDOWS], open).
+/// With 4096 sweeps on both sides (the converged run of case 1), over every window, through the changes of slope of
+/// the driver inputs and through braking. What remains is the steering quaternion of HMMWV_Vehicle_4WD.json, whose
+/// length is 1 + 2.5e-9: the port normalizes it.
 const CONVERGED_NODE: Bounds = Bounds {
-    position: 4.8e-6,
-    rotation: 6.8e-6,
-    speed: 4.1e-5,
-    omega: 1e-3,
-    engine: 9.7e-6,
-    torque: 0.18,
+    position: 1.6e-9, // 3.2e-10
+    rotation: 7e-10,  // 1.4e-10
+    speed: 5e-9,      // 9.1e-10
+    omega: 4e-6,      // 7.0e-7
+    engine: 1.4e-9,   // 2.8e-10
+    torque: 1e-4,     // 1.8e-5
 };
-const CONVERGED_NODE_BRAKING: Bounds = Bounds {
-    position: 2.9e-6,
-    rotation: 3.7e-6,
-    speed: 4.1e-5,
-    omega: 7.4e-4,
-    engine: 9e-7,
-    torque: 0.11,
-};
-const CONVERGED_NODE_KINKS: Bounds = Bounds {
-    position: 1.3e-4,
-    rotation: 2e-4,
-    speed: 7.6e-4,
-    omega: 0.023,
-    engine: 2.3e-5,
-    torque: 0.18,
+/// The same run from step 10 to step 300 without a restart.
+const FREE_NODE: Bounds = Bounds {
+    position: 3.5e-9, // 7.5e-10
+    rotation: 1.2e-9, // 2.5e-10
+    speed: 5e-9,      // 9.9e-10
+    omega: 2.5e-5,    // 5.0e-6
+    engine: 1.5e-9,   // 3.1e-10
+    torque: 9e-5,     // 1.8e-5
 };
 
 fn check(label: &str, e: [f64; 6], b: &Bounds) {
@@ -1066,32 +1008,23 @@ fn check(label: &str, e: [f64; 6], b: &Bounds) {
 #[test]
 fn restarts_of_the_node_through_braking_match_the_compiled_node() {
     let cases = restart_cases();
-    let (smoke, smoke_traffic) = restarted_node(&cases[0], 100);
-    let (converged, converged_traffic) = restarted_node(&cases[1], 4096);
-    println!(
-        "restarted, 100 sweeps: all {:?} braking {:?} traffic {smoke_traffic:?}",
-        smoke.all, smoke.braking
-    );
-    println!(
-        "restarted, 4096 sweeps: smooth {:?} braking {:?} kinks {:?} traffic {converged_traffic:?}",
-        converged.smooth, converged.braking, converged.kinks
-    );
-    check("restarted, 100 sweeps", smoke.all, &RESTARTED_NODE);
-    check("restarted, 4096 sweeps", converged.smooth, &CONVERGED_NODE);
-    check(
-        "restarted, 4096 sweeps, braking",
-        converged.braking,
-        &CONVERGED_NODE_BRAKING,
-    );
-    check(
-        "restarted, 4096 sweeps, input kinks",
-        converged.kinks,
-        &CONVERGED_NODE_KINKS,
-    );
-    // The sends of rank 0 come right after a restart: the compiled state, to round-off.
-    for e in smoke_traffic.iter().chain(&converged_traffic) {
-        assert!(*e <= 1e-12, "restarted traffic {e:e}");
+    for (case, sweeps, bounds) in [
+        (&cases[0], 100, &RESTARTED_NODE),
+        (&cases[1], 4096, &CONVERGED_NODE),
+    ] {
+        let (motion, traffic) = restarted_node(case, sweeps, true);
+        println!("restarted, {sweeps} sweeps: {motion:?} traffic {traffic:?}");
+        check(&format!("restarted, {sweeps} sweeps"), motion, bounds);
+        // The sends of rank 0 come right after a restart: the compiled state, to round-off.
+        for e in traffic {
+            assert!(e <= 1e-12, "restarted traffic {e:e}");
+        }
     }
-    // The braking windows were reached.
-    assert!(converged.braking.iter().all(|&e| e > 0.));
+}
+
+#[test]
+fn the_converged_node_runs_through_braking_without_restarts() {
+    let (motion, traffic) = restarted_node(&restart_cases()[1], 4096, false);
+    println!("free, 4096 sweeps: {motion:?} traffic {traffic:?}");
+    check("free, 4096 sweeps", motion, &FREE_NODE);
 }

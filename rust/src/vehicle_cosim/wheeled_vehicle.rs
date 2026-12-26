@@ -41,7 +41,7 @@ use crate::{
     driver::DriverInputs,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, Body, System},
+    physics::{BbContactSettings, Body, CompiledQuirks, System},
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
@@ -215,7 +215,9 @@ pub struct WheeledVehicleNode {
     /// wheel speed, as the drawbar-pull rig documents. It also gives the
     /// brakes, the engine and the torque converter the torques of the last
     /// Update ([WheeledVehicle::set_brake_lag],
-    /// [WheeledVehicle::set_powertrain_lag]).
+    /// [WheeledVehicle::set_powertrain_lag]), and the steering link the
+    /// compiled row of its revolute-spherical joint
+    /// ([CompiledQuirks::revolute_spherical_jacobian]).
     pub compiled_quirks: bool,
     driver: NodeDriver,
     /// The inputs of the last `PreAdvance`.
@@ -370,6 +372,11 @@ impl WheeledMbs for WheeledVehicleNode {
         )
         .ok_or(CosimError::Invalid("the vehicle does not install"))?;
         if self.compiled_quirks {
+            // The revolute-spherical joint of the Pitman arm (ChLinkRevoluteSpherical.cpp:225).
+            world.set_compiled_quirks(CompiledQuirks {
+                revolute_spherical_jacobian: true,
+                ..Default::default()
+            });
             car.set_brake_lag(&mut world, true)
                 .ok_or(CosimError::Invalid("the brakes of the vehicle"))?;
             // The node system is a ChSystemSMC (ChVehicleCosimWheeledMBSNode.cpp:40), which never updates before a
