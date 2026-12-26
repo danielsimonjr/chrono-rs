@@ -157,15 +157,21 @@ impl Couplings {
                 .map_err(Error::World)
                 .and_then(|()| train.step(dt))
         } else {
-            train.step_with(
-                dt,
-                Some(Driver {
-                    world: &mut trial,
+            // The callbacks of the system see the coupled step as one of its own.
+            let mut failure = None;
+            let stepped = trial.with_step_hooks(|world| {
+                let driver = Driver {
+                    world,
                     links: &self.links,
                     reactions: &mut reactions,
                     previous: warm.then(|| (train.reactions.clone(), self.reactions.as_slice())),
-                }),
-            )
+                };
+                train.step_with(dt, Some(driver)).map_err(|error| {
+                    failure = Some(error);
+                    crate::physics::Error::InvalidStep
+                })
+            });
+            stepped.map_err(|error| failure.unwrap_or(Error::World(error)))
         };
         // The failed copy goes away. Its cause stays with the caller.
         world.step_failure = trial.step_failure;
