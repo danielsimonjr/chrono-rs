@@ -43093,8 +43093,8 @@ async function yamlScene(source, load, wrapper, files, reference, options) {
 // ChParserWheelRigYAML: the test rig of a WHEEL_RIG file. `wrapper` is the text of that file and `files` maps the name of
 // every other file to its text: the YAML files by the names that the documents hold, the vehicle JSON files by their
 // resolved names, and the mesh of a rigid tire by the name in the tire file. `reference` is the folder of the wrapper.
-// options.compiledQuirks repeats the compiled results where these differ from the documentation. Granular terrain is
-// refused by createRig, and an SPH terrain file when the parser is made. No file is written and no program runs.
+// options.compiledQuirks repeats the compiled results where these differ from the documentation. Granular and CRM terrain
+// are read (describeMbsYaml gives their settings) and refused by createRig. No file is written and no program runs.
 export async function createWheelRigYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
     const { wasm, field, fits, put, answer, numbers } = await yamlScene(source, "rig_parser_load", wrapper, files, reference, options);
     const factories = new Map();
@@ -43334,8 +43334,9 @@ function yamlParserMethods(wasm) {
 
 // Read one multibody, vehicle, wheel rig, FSI, SPH or TDPF YAML document into its typed description.
 // `kind` is "wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph" or "tdpf"; with
-// options.compiledQuirks the SPH and TDPF readers (also those of an FSI wrapper) keep the values of the compiled C++ parsers
-// (unknown keys ignored, unknown names replaced) instead of rejecting them. `catalog` maps the name of every other file the document
+// options.compiledQuirks the SPH and TDPF readers (also those of an FSI wrapper and of the CRM terrain of a wheel rig) keep the values of the compiled C++ parsers
+// (unknown keys ignored, unknown names replaced) instead of rejecting them. options.crm false refuses a CRM terrain, as a
+// parser built without it does. `catalog` maps the name of every other file the document
 // names to its text; a name in it is a file that exists. `reference` is the folder
 // of the document. Returns { rows, notes, ignored }: `rows` maps each member path to
 // its value as text, `notes` lists the silent fallbacks of the original parser and
@@ -43343,10 +43344,11 @@ function yamlParserMethods(wasm) {
 // parser rejects the document.
 export async function describeMbsYaml(source, kind, label, text, catalog = {}, reference = ".", options = {}) {
     const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
-    const quirks = options?.compiledQuirks ?? false;
+    const quirks = options?.compiledQuirks ?? false, crm = options?.crm ?? true;
     check(["wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph", "tdpf", "heave"].includes(kind) && field(label) &&
         field(text) && field(reference) && catalog && typeof catalog === "object" && !Array.isArray(catalog) &&
-        typeof quirks === "boolean" && (!quirks || ["sph", "tdpf", "fsi"].includes(kind)));
+        typeof quirks === "boolean" && (!quirks || ["sph", "tdpf", "fsi", "wheelrig"].includes(kind)) &&
+        typeof crm === "boolean" && (crm || (kind === "wheelrig" && !quirks)));
     const parts = Object.entries(catalog);
     // The Wasm reader takes at most 4 MiB of input in all.
     check(text.length <= 1024 * 1024 && parts.length <= 256 &&
@@ -43354,7 +43356,7 @@ export async function describeMbsYaml(source, kind, label, text, catalog = {}, r
         parts.reduce((sum, [name, body]) => sum + name.length + body.length, text.length) <= 4 * 1024 * 1024 - 4096);
     const wasm = await instantiate(source);
     check(typeof wasm.parse_mbs_description === "function");
-    writeText(wasm, [quirks ? `${kind}+quirks` : kind, reference, label, text, ...parts.flat()].join("\0"));
+    writeText(wasm, [quirks ? `${kind}+quirks` : crm ? kind : `${kind}-crm`, reference, label, text, ...parts.flat()].join("\0"));
     const length = wasm.parse_mbs_description();
     check(length > 0);
     const lines = new TextDecoder().decode(

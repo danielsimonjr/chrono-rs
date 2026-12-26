@@ -196,6 +196,7 @@ impl WheelRigParser {
             TerrainType::Rigid => WheelRigTerrain::Rigid,
             TerrainType::Scm => WheelRigTerrain::Scm,
             TerrainType::Granular => WheelRigTerrain::Granular,
+            TerrainType::Crm => WheelRigTerrain::Crm,
         };
         rig.set_terrain(terrain, size).then_some(())?;
         if let Some(f) = &test.long_speed {
@@ -228,8 +229,8 @@ impl WheelRigParser {
     /// `CreateRig`: build the test rig in a copy of the system of the file and initialize it. `read` gives the text of a
     /// file by the name that the description holds, and of the mesh of a rigid tire by the name in the tire file. A
     /// new call replaces the rig. Refused, with the parser unchanged: a custom assembly without a factory, a handling
-    /// tire on a terrain that is not rigid, a file or a number that is not valid, and granular terrain, which
-    /// [WheelRigModel] does not hold.
+    /// tire on a terrain that is not rigid, a file or a number that is not valid, and granular or CRM
+    /// terrain, which [WheelRigModel] does not hold.
     pub fn create_rig(
         &mut self,
         read: &dyn Fn(&str) -> Option<String>,
@@ -255,6 +256,7 @@ impl WheelRigParser {
             TerrainType::Granular => {
                 return refuse(Part::Input, "", "granular terrain is not supported")
             }
+            TerrainType::Crm => return refuse(Part::Input, "", "CRM terrain is not supported"),
         };
         let mode = match d.test.mode {
             RigMode::Suspend => WheelRigMode::Suspend,

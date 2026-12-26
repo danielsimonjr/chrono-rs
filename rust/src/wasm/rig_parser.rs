@@ -5,7 +5,7 @@ use super::chassis::read_parts;
 use super::geometry::{DATA, INPUT};
 use super::yaml_parser::{give, texts};
 use crate::mbs_yaml::rig::WheelRigParser;
-use crate::mbs_yaml::vehicle::WheelRigDescription;
+use crate::mbs_yaml::vehicle::{RigOptions, WheelRigDescription};
 use crate::wheel::WheelAssembly;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -73,7 +73,16 @@ pub(super) fn read_scene<T>(
 #[no_mangle]
 pub extern "C" fn rig_parser_load(compiled_quirks: bool) -> isize {
     let made = read_scene(|wrapper, read, reference, exists| {
-        let d = WheelRigDescription::load(wrapper, read, reference, exists);
+        let d = WheelRigDescription::load_with(
+            wrapper,
+            read,
+            reference,
+            exists,
+            RigOptions {
+                compiled_quirks,
+                ..RigOptions::default()
+            },
+        );
         let d = d.map_err(|e| e.to_string())?;
         WheelRigParser::new(d, compiled_quirks).map_err(|e| e.to_string())
     });

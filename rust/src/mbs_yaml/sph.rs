@@ -18,7 +18,8 @@ use super::utils::{
     OutputSettings, Res, Rows, VisualSettings, COLORMAPS,
 };
 use crate::math::Vec3;
-use crate::sph::boundary::{Method as BoundaryMethod, Problem};
+use crate::sph::boundary::Method as BoundaryMethod;
+pub use crate::sph::boundary::Problem;
 use crate::sph::crm::{Rheology, Viscosity};
 use crate::sph::shifting::Method as Shifting;
 use crate::sph::{Eos, Kernel};
@@ -341,7 +342,7 @@ impl SoilProperties {
         Ok(())
     }
 
-    fn rows(&self, path: &str, out: &mut Rows) {
+    pub(super) fn rows(&self, path: &str, out: &mut Rows) {
         let p = self;
         for (key, v) in [
             ("density", p.density),

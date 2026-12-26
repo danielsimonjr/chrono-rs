@@ -11,10 +11,14 @@ use chrono_rs::mbs_yaml::description::MbsDescription;
 use chrono_rs::mbs_yaml::fsi::{FluidModel, FsiDescription};
 use chrono_rs::mbs_yaml::sph::ReadOptions;
 
+const NO_CRM: RigOptions = RigOptions {
+    crm: false,
+    compiled_quirks: false,
+};
 const QUIRKS: ReadOptions = ReadOptions {
     compiled_quirks: true,
 };
-use chrono_rs::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
+use chrono_rs::mbs_yaml::vehicle::{RigOptions, VehicleDescription, WheelRigDescription};
 use std::collections::{BTreeMap, BTreeSet};
 
 const CSV: &str = include_str!("parser-mbs-yaml.csv");
@@ -183,7 +187,8 @@ fn rows_of(kind: &str, label: &str) -> Result<Vec<(String, String)>, String> {
         "vehicle" => VehicleDescription::load(text(label), &read, folder, &exists)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
-        "wheelrig" => WheelRigDescription::load(text(label), &read, folder, &exists)
+        // The reference build has no CRM terrain; rig_crm_yaml.rs replays the parser built with it.
+        "wheelrig" => WheelRigDescription::load_with(text(label), &read, folder, &exists, NO_CRM)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
         // The fluid files are read as the compiled ChParserSphYAML reads them: the solver

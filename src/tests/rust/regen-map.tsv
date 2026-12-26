@@ -855,6 +855,7 @@ vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
 mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
 parser-fsi-yaml.csv	parser-fsi-yaml		parser-fsi-yaml.csv
+rig-crm-yaml.csv	rig-crm-yaml		rig-crm-yaml.csv
 peri-fill.csv	peri-fill		peri-fill.csv
 peri-fill-layers.csv	peri-fill-layers		peri-fill-layers.csv
 peri-fracture.csv	peri-fracture		peri-fracture.csv

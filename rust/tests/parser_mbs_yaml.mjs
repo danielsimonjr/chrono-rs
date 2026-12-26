@@ -79,7 +79,9 @@ const describe = async label => {
     const catalog = ["wrapper", "vehicle", "wheelrig", "fsi"].includes(kind) ? await catalogOf(label) : {};
     // The fluid files of an FSI wrapper are read as the compiled ChParserSphYAML reads them.
     return describeMbsYaml(source, kind, label, texts.get(label), catalog,
-        ["vehicle", "wheelrig", "fsi"].includes(kind) ? folder(label) : "<ref>", { compiledQuirks: kind === "fsi" });
+        ["vehicle", "wheelrig", "fsi"].includes(kind) ? folder(label) : "<ref>", 
+        // The reference build has no CRM terrain; rig_crm_yaml.mjs replays the parser built with it.
+        { compiledQuirks: kind === "fsi", crm: kind !== "wheelrig" });
 };
 
 let compared = 0;
