@@ -267,16 +267,16 @@ impl WheeledVehicle {
     ///
     /// With `compiled_quirks` false the vehicle starts consistent with its
     /// joints, as documented for a vehicle that starts in motion: every body
-    /// takes the chassis motion at its center and the driveline and
-    /// powertrain shafts take the speeds that the axle shafts impose. With
-    /// `true` it starts in the state of the C++ Initialize: only the chassis
-    /// moves at `speed`, the other bodies start at rest apart from the
-    /// spindle spin, the powertrain and brake shafts start at rest and the
-    /// driveline shafts at the speeds of [crate::driveline::ShaftDriveline::compiled_quirks]:
+    /// takes the chassis motion at its center and the driveline shafts take
+    /// the speeds that the axle shafts impose. With `true` it starts in the
+    /// state of the C++ Initialize: only the chassis moves at `speed`, the
+    /// other bodies start at rest apart from the spindle spin, and the
+    /// driveline shafts start at the speeds of [crate::driveline::ShaftDriveline::compiled_quirks]:
     /// those of two or more driven axles follow the axle shafts, those of one
     /// driven axle start at rest, so that the first step takes up the axle
     /// speeds in the driveline (a rear wheel set to 8 rad/s on the Sedan at
-    /// rest turns at 1.1 rad/s after it).
+    /// rest turns at 1.1 rad/s after it). The powertrain and brake shafts
+    /// start at rest in both cases.
     /// Invalid input, such as a value that is not finite, leaves the three
     /// systems unchanged.
     pub fn install_spinning(
