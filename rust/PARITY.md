@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 1779 | 4566 | 24816 | 93.3% |
+| Entries | 1777 | 4566 | 24818 | 93.3% |
 | Rust items | 1679 | 4571 | 24911 | 93.7% |
 | JavaScript items | 1729 | 4600 | 24832 | 93.5% |
-| Tests | 1753 | 4598 | 24810 | 93.4% |
+| Tests | 1751 | 4598 | 24812 | 93.4% |
 
 The audits of 1535 headers have 31161 entries.
 <!-- audits:end -->

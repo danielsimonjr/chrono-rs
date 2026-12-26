@@ -24,7 +24,10 @@ for (let k = 0; k < census.length; k += 5) {
 }
 refused(() => tools.isCosimNode([0, 2, 3], 3));
 refused(() => tools.isCosimNode([0, 3, 2], 0));
-refused(() => tools.isCosimNode(new Array(65537).fill(2), 0));
+// The largest list that is accepted, one rank above it, and the same through the raw export.
+const crowd = n => [0, 2, ...new Array(n - 2).fill(3)];
+assert.equal(tools.isCosimNode(crowd(65536), 0), true);
+refused(() => tools.isCosimNode(crowd(65537), 0));
 
 for (const r of rows("R")) {
     const [, world, tires, rank, ok, initialized, place, size] = r.map(Number);

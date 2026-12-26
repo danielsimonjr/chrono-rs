@@ -128,7 +128,7 @@ function replay(scene, node, [kind, objects], solver) {
     }
     assert.ok(Math.abs(node.summary().time - time - counts.length * DT) < 1e-12);
     if (scene < 9) {
-        const want = text("K", scene).split(/[,\n]/), id = Number(want[5]);
+        const want = text("K", scene).split(/[,\n]/), id = Number(want[6]);
         const got = node.visualizationFile(id).split(/[,\n]/);
         assert.equal(got.length, want.length);
         got.forEach((x, i) => assert.ok(x === want[i] || Math.abs(x - want[i]) <= 1.01e-5 * Math.max(Math.abs(want[i]), 1e-9), `${x} ${want[i]}`));
