@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # bash vsg-builder.sh BUILD OUT   (shared Chrono_core build)
 # Buffers of vsg3d::ShapeBuilder. The REAL ChShapeBuilderVSG.cpp, ChShapeBuilderVSG.h, ChDataUtilsVSG.cpp and
-# ChDataUtilsVSG.h are compiled unchanged, without a Vulkan installation: stand-ins for the containers and nodes of
-# vulkanSceneGraph keep the arrays that each draw command gets. The shader functions only keep their settings.
+# ChDataUtilsVSG.h are compiled without a Vulkan installation: stand-ins for the containers and nodes of
+# vulkanSceneGraph keep the arrays that each draw command gets. The shader functions only keep their settings, and
+# translate, rotate and the matrix product compute nothing: no row holds a transform. One word of ChShapeBuilderVSG.cpp
+# differs: std::stable_sort in place of std::sort, which leaves the order of equal texture rectangles open.
 # Rows of vsg-builder.csv, C the case and D the draw of the case:
 #   0 C, draws                              the draws under the transform
 #   1 C, D, x y z, nx ny nz, u v, r g b a   a vertex of a triangle draw (before the shader multiplies the diffuse color)
