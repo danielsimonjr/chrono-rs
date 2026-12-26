@@ -322,3 +322,21 @@ pub(super) fn detect(
         distance,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::on_arc;
+
+    #[test]
+    fn an_arc_covers_its_angles_also_across_zero() {
+        let inside = |ends, concave| [0.1, 1., 3., 6.].map(|a| on_arc(a, ends, concave));
+        // A concave arc runs counterclockwise from its first to its last angle, a convex one clockwise.
+        assert_eq!(inside([0.5, 2.], true), [false, true, false, false]);
+        assert_eq!(inside([5., 0.5], true), [true, false, false, true]);
+        assert_eq!(inside([2., 0.5], false), [false, true, false, false]);
+        assert_eq!(inside([0.5, 5.], false), [true, false, false, true]);
+        // Angles below zero and above a turn.
+        assert_eq!(inside([-1., 0.5], true), [true, false, false, true]);
+        assert_eq!(inside([5., 7.], true), [true, false, false, true]);
+    }
+}
