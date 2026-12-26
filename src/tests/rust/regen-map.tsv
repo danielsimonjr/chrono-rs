@@ -138,6 +138,7 @@ vehicle-part.csv	vehicle-part		cpp.csv
 vehicle-record.csv	vehicle-record		vehicle-record.csv
 tracked-record.csv	tracked-record		tracked-record.csv
 tracked-sync.csv	tracked-sync		tracked-sync.csv
+tracked-terrain.csv	tracked-terrain		tracked-terrain.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
 powertrain-queries.csv	powertrain-queries		queries.csv
 wheeled-sync.csv	wheeled-sync		sync.csv
