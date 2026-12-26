@@ -254,8 +254,8 @@ fn rejects_invalid_definitions_and_keeps_the_state() {
     // A failed step leaves the last reaction untouched.
     let mut world = build(p);
     world.step(DT).unwrap();
-    let last = world.link_reaction(0).cloned();
+    let last = world.link_reaction(0);
     world.body_mut(0).unwrap().position = v(f64::NAN, 0., 0.);
     assert!(world.step(DT).is_err());
-    assert_eq!(world.link_reaction(0).cloned(), last);
+    assert_eq!(world.link_reaction(0), last);
 }

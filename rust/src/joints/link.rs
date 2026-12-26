@@ -57,15 +57,13 @@ pub(super) fn reaction(
     bodies: &[Body],
     constraints: &[Constraint],
     dt: f64,
-) -> Result<LinkReaction, ()> {
+) -> Result<[AnchorReaction; 2], ()> {
     let ([a, b], local) = joint.link_mounts().ok_or(())?;
     pair(a, b, previous).ok_or(())?;
     let mut force = [Vec3::ZERO; 2];
     let mut torque = [Vec3::ZERO; 2];
-    let mut multipliers = Vec::with_capacity(rows.count);
     for row in &constraints[rows.start..rows.start + rows.count] {
         let multiplier = row.lambda / dt;
-        multipliers.push(multiplier);
         for &(slot, value) in row.jacobian() {
             let Some(side) = [a, b].iter().position(|&id| id == slot / 6) else {
                 continue;
@@ -88,10 +86,7 @@ pub(super) fn reaction(
         let about_anchor = about_center - (anchor - center).cross(force[side]);
         AnchorReaction::new(anchor, center, force[side], about_anchor)
     };
-    Ok(LinkReaction {
-        multipliers,
-        loads: [load(0, a)?, load(1, b)?],
-    })
+    Ok([load(0, a)?, load(1, b)?])
 }
 
 #[cfg(test)]

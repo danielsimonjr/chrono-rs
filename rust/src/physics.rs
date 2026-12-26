@@ -1221,7 +1221,8 @@ pub struct System {
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
-    link_reactions: Vec<(usize, crate::joints::LinkReaction)>,
+    /// The loads of each [`crate::joints::LinkReaction`]; its multipliers are in `multipliers`.
+    link_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     /// Normal Hooke penalty coefficients in N/m and N s/m. A new world uses
     /// 10,000 N/m and 10 N s/m. Neither value is a Chrono system default.
     pub contact_stiffness: f64,
@@ -1642,12 +1643,15 @@ impl System {
     /// rows (ChLinkRevoluteTranslational and the classes that follow it) or of a lock joint with markers
     /// (ChLinkLockLock, ChLinkLockSpherical, ChLinkLockRevolute, in the order of their constraints).
     /// Available after a successful step, cleared on checkpoint restore.
-    pub fn link_reaction(&self, id: usize) -> Option<&crate::joints::LinkReaction> {
+    pub fn link_reaction(&self, id: usize) -> Option<crate::joints::LinkReaction> {
         let slot = self
             .link_reactions
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
-        Some(&self.link_reactions[slot].1)
+        Some(crate::joints::LinkReaction {
+            multipliers: self.multipliers.get(id)?.clone(),
+            loads: self.link_reactions[slot].1,
+        })
     }
 
     /// Signed force (N) in a distance constraint after stepping or scattering reactions.
@@ -3237,10 +3241,9 @@ impl System {
         for (index, joint) in self.joints.iter().enumerate() {
             if let crate::joints::Joint::Marker(_) = joint {
                 let multiplier = projection
-                    .links
-                    .iter()
-                    .find(|(i, _)| *i == index)
-                    .and_then(|(_, r)| r.multipliers.first().copied());
+                    .multipliers
+                    .get(index)
+                    .and_then(|l| l.first().copied());
                 let mut updated = *joint;
                 updated
                     .advance_gear(&self.next, multiplier)

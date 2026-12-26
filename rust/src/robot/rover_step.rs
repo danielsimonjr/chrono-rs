@@ -416,7 +416,7 @@ impl RoverSystem {
         let joint = self.system.joints.get(drive.joint);
         joint
             .zip(self.system.link_reaction(drive.joint))
-            .and_then(|(j, r)| j.rotation_speed_torque(r, self.system.bodies()))
+            .and_then(|(j, r)| j.rotation_speed_torque(&r, self.system.bodies()))
             .unwrap_or(0.)
     }
 

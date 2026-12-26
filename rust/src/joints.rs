@@ -729,7 +729,7 @@ pub(crate) struct Projection {
     pub sliders: Vec<(usize, [AnchorReaction; 2])>,
     pub universals: Vec<(usize, [UniversalReaction; 2])>,
     pub distances: Vec<(usize, DistanceSample)>,
-    pub links: Vec<(usize, LinkReaction)>,
+    pub links: Vec<(usize, [AnchorReaction; 2])>,
     pub stats: Option<SolveStats>,
     pub bb_trace: Option<crate::solver::BbContactTrace>,
     /// The part of the finite element meshes in the solution.
@@ -1700,14 +1700,14 @@ pub(crate) fn rows(
     Ok(full.into_iter().zip(rates).map(joint).collect())
 }
 
-/// The [LinkReaction] of a joint at the pose of `bodies` for given multipliers of its [rows]. None for a joint that reports
+/// The loads of the [LinkReaction] of a joint at the pose of `bodies` for given multipliers of its [rows]. None for a joint that reports
 /// none.
 pub(crate) fn link_reaction(
     joint: Joint,
     rows: &mut [Constraint],
     multipliers: &[f64],
     bodies: &[Body],
-) -> Option<LinkReaction> {
+) -> Option<[AnchorReaction; 2]> {
     joint.link_mounts()?;
     for (row, l) in rows.iter_mut().zip(multipliers) {
         row.lambda = *l;

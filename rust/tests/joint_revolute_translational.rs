@@ -160,10 +160,10 @@ fn rejects_invalid_definitions_and_keeps_the_state() {
     // A failed step leaves the bodies and the last reaction untouched.
     let mut world = build(s);
     world.step(DT).unwrap();
-    let last = world.link_reaction(0).cloned();
+    let last = world.link_reaction(0);
     world.body_mut(1).unwrap().position = Vec3::new(f64::NAN, 0., 0.);
     assert!(world.step(DT).is_err());
-    assert_eq!(world.link_reaction(0).cloned(), last);
+    assert_eq!(world.link_reaction(0), last);
     assert!(world.body(1).unwrap().position.x.is_nan());
 }
 
