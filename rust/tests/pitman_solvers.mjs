@@ -31,7 +31,8 @@ async function step(solver) {
     return out;
 }
 
-for (const [solver, row] of [["minres", 0], ["minres", 1], ["chrono-psor", 4]]) {
+for (const [solver, row] of [["minres", 0], ["minres", 1], ["chrono-minres", 1],
+    ["gmres", 1], ["bicgstab", 1], ["chrono-psor", 4]]) {
     const got = await step(solver), reference = rows[row].slice(1);
     assert.equal(got.length, reference.length);
     let position = 0, velocity = 0;
@@ -47,6 +48,19 @@ for (const [solver, row] of [["minres", 0], ["minres", 1], ["chrono-psor", 4]]) 
 const [bb, minres, psor] = [await step("bb"), await step("minres"), await step("psor")];
 assert.deepEqual(minres, bb);
 assert.notDeepEqual(psor, bb);
-const world = await createSystem(module);
-assert.throws(() => world.setJointSolver("gmres"), RangeError);
+for (const name of ["gmres", "bicgstab", "chrono-minres"]) {
+    const sys = await createSystem(module, [0, 0, 0]);
+    sys.setJointSolver(name);
+    assert.equal(sys.jointSolver(), name);
+    const a = sys.addBody({ mass: 2 }), b = sys.addBody({ mass: 3, position: [1, 0, 0] });
+    sys.setVelocity(a, [2, 0, 0]);
+    sys.setVelocity(b, [-1, 0, 0]);
+    sys.addDistance(a, b, 1);
+    sys.step(0.01);
+    for (const id of [a, b]) assert.ok(Math.abs(sys.state(id).velocity[0] - 0.2) < 1e-12);
+    sys.addDistance(a, b, 1, "max");
+    const before = sys.checkpoint();
+    assert.throws(() => sys.step(0.01), /Krylov joint solvers require bilateral rigid rows/);
+    assert.deepEqual(sys.checkpoint(), before);
+}
 console.log("pitman_solvers.mjs: all checks passed");

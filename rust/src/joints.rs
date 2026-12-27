@@ -473,6 +473,10 @@ pub enum Solver {
     /// [crate::physics::BbContactSettings], the best iterate at exhaustion, sliding
     /// friction only.
     ChronoBb,
+    /// GMRES, BiCGSTAB or MINRES on the bilateral rigid Schur complement.
+    /// Requires linearized implicit Euler, no shaft or stiffness blocks, and
+    /// no unilateral, boxed or nonsmooth contact rows.
+    Krylov(crate::linear::IterativeLsMethod),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1270,6 +1274,14 @@ pub(crate) async fn project_phases(
             friction.push(coefficients);
         }
     }
+    if matches!(solver, Solver::Krylov(_))
+        && (shafts.is_some()
+            || stiffness.is_some()
+            || contact_start != constraints.len()
+            || constraints.iter().any(|row| !row.is_bilateral()))
+    {
+        return Err(StepFailure::UnsupportedKrylov);
+    }
     if constraints.is_empty() && stiffness.is_none() {
         for phase in [Phase::Jacobian, Phase::LsSetup, Phase::LsSolve] {
             laps.lap(phase).await?;
@@ -1316,6 +1328,8 @@ pub(crate) async fn project_phases(
     laps.lap(Phase::LsSetup).await?;
     let (mut velocity, stats) = if rows.is_empty() {
         (free, None)
+    } else if let Solver::Krylov(method) = solver {
+        (krylov::solve(method, &inv, &free, rows)?, None)
     } else if solver == Solver::Apgd {
         let result = settings
             .apgd
@@ -1642,6 +1656,7 @@ mod direct;
 mod distance_tests;
 mod gear;
 pub(crate) mod implicit;
+mod krylov;
 mod link;
 pub(crate) mod lock;
 mod marker;

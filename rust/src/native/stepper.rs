@@ -58,8 +58,9 @@ pub extern "C" fn chrono_rs_rod(
 }
 
 /// The solver of a `ChSystem::SetSolver` overload: 0 ChSolverPSOR, 1 ChSolverPJacobi, 2 ChSolverBB, 3 ChSolverAPGD,
-/// 4 ChSolverSparseLU, 5 ChSolverSparseQR. The last two name one direct solve, the sparse LU of the implicit types,
-/// and are refused for the other types. Returns 1, or 0 with the solver unchanged.
+/// 4 ChSolverSparseLU, 5 ChSolverSparseQR, 6 ChSolverGMRES, 7 ChSolverBiCGSTAB, 8 ChSolverMINRES.
+/// 4 and 5 use the direct implicit solve. 6 to 8 require linearized implicit Euler and bilateral rigid rows.
+/// Returns 1, or 0 with the solver unchanged.
 #[no_mangle]
 pub extern "C" fn chrono_rs_solver(handle: u32, solver: u32) -> i32 {
     with_world(handle, |system| {
@@ -70,6 +71,14 @@ pub extern "C" fn chrono_rs_solver(handle: u32, solver: u32) -> i32 {
             3 => Solver::Apgd,
             // An implicit type solves directly with each of them; ChronoPsor stands apart by its HHT quirk.
             4 | 5 if system.implicit_stepper().is_some() => Solver::Psor,
+            6..=8 if system.timestepper_type() == Type::EulerImplicitLinearized => {
+                use crate::linear::IterativeLsMethod;
+                Solver::Krylov(match solver {
+                    6 => IterativeLsMethod::Gmres,
+                    7 => IterativeLsMethod::Bicgstab,
+                    _ => IterativeLsMethod::Minres,
+                })
+            }
             _ => return None,
         };
         Some(1)

@@ -156,9 +156,9 @@ def validation(library):
     with World(library) as world:
         a, b = world.add_body(fixed=True), world.add_body(position=(1, 0, 0))
         assert world.timestepper == "EULER_IMPLICIT_LINEARIZED"
-        for solver in ("sparse_lu", "sparse_qr", "gmres"):
+        for solver in ("sparse_lu", "sparse_qr", "unknown"):
             refused(ValueError, world.set_solver, solver)
-        for solver in ("pjacobi", "bb", "apgd", "psor"):
+        for solver in ("pjacobi", "bb", "apgd", "gmres", "bicgstab", "minres", "psor"):
             world.set_solver(solver)
         for name in ("CUSTOM", "EULER_EXPLICIT_I"):
             refused(ValueError, world.set_timestepper, name)

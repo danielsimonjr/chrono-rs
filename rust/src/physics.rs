@@ -2794,6 +2794,10 @@ impl System {
             // step_selected applies the forces and updates the markers.
             return self.step_items(dt);
         }
+        if matches!(self.joint_solver, crate::joints::Solver::Krylov(_)) {
+            self.step_failure = Some(StepFailure::UnsupportedKrylov);
+            return Err(Error::ConstraintFailure);
+        }
         if self.forces.iter().any(Option::is_some) {
             self.step_failure = None;
             return Err(Error::InvalidEnvironment);
