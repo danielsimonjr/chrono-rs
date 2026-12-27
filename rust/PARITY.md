@@ -20,8 +20,8 @@ measure inventory status and cannot be converted to a completion percentage.
 | --- | ---: | ---: | ---: |
 | P0 | 2 | 0 | 5 |
 | P1 | 4 | 0 | 12 |
-| P2 | 4 | 0 | 12 |
-| All | 10 | 0 | 29 |
+| P2 | 3 | 0 | 13 |
+| All | 9 | 0 | 30 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 88 | 5265 | 27785 | 99.7% |
-| Rust items | 75 | 5270 | 27793 | 99.7% |
-| JavaScript items | 78 | 5301 | 27759 | 99.7% |
-| Tests | 86 | 5297 | 27755 | 99.7% |
+| Entries | 85 | 5265 | 27788 | 99.7% |
+| Rust items | 72 | 5270 | 27796 | 99.7% |
+| JavaScript items | 75 | 5301 | 27762 | 99.7% |
+| Tests | 83 | 5297 | 27758 | 99.7% |
 
 The audits of 1588 headers have 33138 entries.
 <!-- audits:end -->
@@ -1345,7 +1345,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | chrono_vehicle/cosim | Partial P2 | Dynamics | `vehicle_cosim` runs the base, wheeled and tracked MBS, tire, terrain and other nodes and the DBP rig in one loop and over threads; Web Workers run the replay nodes of a recorded rig run, the rig and rigid terrain physics, and both ranks of the tracked vehicle run (`createCosimTrackedRank`). One tire on the rig over rigid terrain runs without a recording (`TestRig`, `RigidMeshTire`, `RigidTerrain`) and gives the [forces and motions](tests/vehicle_cosim_rig.rs) of the C++ run; over SCM terrain (`ScmTerrain`) it [follows the C++ run](tests/vehicle_cosim_scm.rs) within 1e-6 m. The messages of [real MPI traces](tests/vehicle_cosim.rs) on rigid and SCM terrain, through the bypass tire node and with an other node on rank 3 are reproduced byte for byte, with the rig motion and terrain forces taken from the trace and the rigid tire node computed from its files. `wheel::SlipRig` and `wheel_rig.rs` compare fixed-height imposed slip in process. | `OnOutputData` of the SCM node (empty in the C++); the contacts of the track shoes with the road wheels, the idlers and the rollers of the stepped tracked vehicle, which `SteppedTrackedVehicle` takes from its caller because a `Body` has one collision shape; the JSON constructor of the tracked vehicle node, which needs the engine and transmission files. The [flexible tire node](tests/vehicle_cosim_flexible_tire.rs) follows the compiled one on the ANCF and Reissner tires (`FlexibleTire`); it is not run in a closed loop with a terrain node yet. The granular OMP node runs with SMC and NSC contact, rigid and mesh proxies (`GranularOmpTerrain`), the granular DEM node on the CPU DEM with mesh proxies (`GranularDemTerrain`, checked against its host statements and the OMP node), and the tracked vehicle node through initialization and step 0 (`TrackedVehicleNode`). `SteppedTrackedVehicle` follows [37 steps of the compiled node](tests/vehicle_cosim_tracked_steps.rs), each from the compiled state. The [JSON wheeled vehicle node](tests/vehicle_cosim_wheeled.rs) with a converged solver follows the compiled one for 290 steps, through braking, within 7.6e-10 m. The Viper and Curiosity nodes [step](tests/vehicle_cosim_rover.rs) against scripted ranks. The granular SPH (CRM) node is `GranularSphTerrain`. |
 | chrono_ros | Partial P2 | Exchange | [Every handler](tests/ros_handlers.rs) builds its ROS 2 message as CDR bytes equal to the chrono_ros core codec, publishes by topic through `net::Node` with the ChROSQoS presets, and `ros::VehicleBridge` schedules driver commands locally. Every schema matches its public `.msg` file (`common_interfaces`, `rcl_interfaces`, `geometry2`, `chrono_ros_interfaces`). | Check the message types against a ROS 2 installation and a WebRTC peer on a robot. `ros::RosManager` has no SetChannelCapacity: the group transport bounds its queues. |
 | chrono_synchrono | Complete P2 | Exchange | [Every SynMessage class](tests/synchrono_messages.rs) as FlatBuffers bytes equal to the C++ builder, [wheeled broadcast packets](tests/synchrono_mpi.rs), local heartbeat, remote pose interpolation and shutdown, the manager (agents, zombies from descriptions, heartbeat, quit) over any communicator against [three compiled ranks](tests/synchrono_exchange.rs), in a page [over a NetRunner](tests/synchrono_exchange.mjs), the [checks of the generated schema](tests/synchrono_schema.rs), [zombie bodies](tests/synchrono_zombies.rs) of every agent kind, [two- and three-node runs](tests/synchrono_run.rs) on threads and [Web Workers](tests/synchrono_run.mjs), the [environment agent](tests/synchrono_environment.rs), [top-level approach messages](tests/synchrono_approach.rs), [agent keys](tests/synchrono_agent_keys.rs), the [controller functions](tests/synchrono_controller.rs), [SynGPSTools](tests/synchrono_gps.rs), the [multi-path steering controller and ACC driver](tests/synchrono_multipath.rs), the [agents](tests/synchrono_agents.rs) and the FlatBuffers manager. | Check the group transport ([relay](tests/net_relay.rs), [threads](tests/net_group.rs), [Web Workers](tests/net_workers.mjs)) against live MPI and DDS ranks. Compare ChMultiPathFollowerACCDriver with a compiled driver once the C++ reset no longer dereferences a null path; driver::acc has no compiled distance scaling to give its C++ results. |
-| chrono_swig | Partial P2 | Exchange | `native`, [Python](bindings/chrono_native.py), [C#](bindings/ChronoWorld.cs), `binding_pendulum.rs` and `binding_mesh.rs` cover direct rigid-body calls. | [Timesteppers, solvers and collision callbacks](bindings/test_stepper.py) in Python and C#. Give the step of a system the GMRES, BiCGSTAB and MINRES solvers. Compare additional constraint and archive bindings. Extend managed replay beyond rigid contacts. |
+| chrono_swig | Complete P2 | Exchange | `native`, [Python](bindings/chrono_native.py), [C#](bindings/ChronoWorld.cs), `binding_pendulum.rs` and `binding_mesh.rs` cover direct rigid-body calls. | [Timesteppers, solvers and collision callbacks](bindings/test_stepper.py) in Python and C#. GMRES, BiCGSTAB and MINRES solve bilateral rigid rows in linearized implicit Euler. Compare their iteration histories on larger systems. Compare additional constraint and archive bindings. Extend managed replay beyond rigid contacts. |
 | chrono_thirdparty | External | Exchange | No third-party Cargo dependencies. See the [distribution notices](LICENSES.md) for libccd, SEA-Stack, Eigen and COLAMD. | Track each vendored library through its consuming module. Verify the standalone archive builds offline without submodules. Recheck redistribution terms before bundling external assets or adapters. |
 
 ## Maintaining the inventory
