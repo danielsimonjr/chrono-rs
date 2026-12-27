@@ -15,6 +15,21 @@ The standalone build requires neither CUDA nor C++ libraries. Full C++
 feature parity is still open. Rows vary in scope, so the counts below
 measure inventory status and cannot be converted to a completion percentage.
 
+### Verification record for the expanded source audit
+
+The following results refer to the linked changes. The generated tables below
+describe the files in this checkout. Run `node rust/check-parity.mjs --open`
+to list remaining declarations and `node rust/check-parity.mjs --rows` to check
+the cited Rust items, browser bindings and tests.
+
+| Area | Evidence | Remaining work |
+| --- | --- | --- |
+| Source coverage | [#408](https://github.com/danielsimonjr/chrono-rs/pull/408) added 596 entries from 19 previously omitted files. The expanded review found 201 open entries across 33,734 declarations. | Review numerical behavior even for entries with named tests. |
+| Multicore math | [#417](https://github.com/danielsimonjr/chrono-rs/pull/417) reduced that count to 104. Focused Rust and Wasm tests replay 20 vector, 28 helper and 12 compact-operation samples. | Keep scalar and SIMD differences explicit. The C++ AVX padding defect in [#422](https://github.com/danielsimonjr/chrono-rs/issues/422) has no stable numerical result to reproduce. |
+| Shell tires | [#411](https://github.com/danielsimonjr/chrono-rs/pull/411) passed seven native tests and the Wasm tire suite. The five small C++ tire fixtures cover eight material coefficients. | Five of 400 lug connections choose the other triangle at a distance tie. See also [#406](https://github.com/danielsimonjr/chrono-rs/issues/406) for wheel offset behavior. |
+| Checkpoints | [#415](https://github.com/danielsimonjr/chrono-rs/pull/415) passed five focused Wasm component round trips, including rejected reads. | Verify ASCII exchange with the compiled C++ tire. The vehicle restores its spindle separately. |
+| FEDA | [#421](https://github.com/danielsimonjr/chrono-rs/pull/421) adds the wrapper and a 25-sample C++ shock reference. | Compare whole-vehicle initialization, transmission, synchronization and advance. Track collision selection in [#419](https://github.com/danielsimonjr/chrono-rs/issues/419) and ride height in [#420](https://github.com/danielsimonjr/chrono-rs/issues/420). |
+
 <!-- inventory:start -->
 | Priority | Partial | Missing | Complete |
 | --- | ---: | ---: | ---: |
