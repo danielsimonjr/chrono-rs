@@ -34,7 +34,7 @@ coverage of untested C++ behavior.
 | CI revision | Fixture tables | Native Rust | Wasm | Both |
 | --- | ---: | ---: | ---: | ---: |
 | [#407](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766) · `a35697ea80` | 1,157 | [1,157 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766/job/161259187238) | [1,157 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766/job/161262328150) | **1,157 (100.00%)** |
-| [#439](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144) · `e3952b0bdd` | 1,161 | Pending | [1,161 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161298521217) | Pending |
+| [#439](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144) · `e3952b0bdd` | 1,161 | [1,161 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161290851277) | [1,161 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161298521217) | **1,161 (100.00%)** |
 
 The 1,161 tables contain 939,571 recorded rows. At the #439 revision they
 map to 921 native and 921 Wasm test files. Suite counts include additional
@@ -87,7 +87,7 @@ C++ reference tests. The generated inventory is the current count.
 | [DEM](https://github.com/danielsimonjr/chrono-rs/pull/428) | CPU probes matched extracted C++ speed calculations. The Wasm system test passed. | GPU contact and raycast kernels require hardware comparisons. |
 | [System output](https://github.com/danielsimonjr/chrono-rs/pull/431) | Wasm output checks passed. | Compact joint markers and unavailable shaft acceleration still limit output fidelity. |
 | [HMMWV geometry](https://github.com/danielsimonjr/chrono-rs/pull/432) | Focused native tests cover custom collision models. | Live installation supports one material per body. Compare mixed-material contacts with C++. |
-| [Joint solvers](https://github.com/danielsimonjr/chrono-rs/pull/436) | Focused Rust and Wasm probes cover bilateral constraints and rejected systems. | Validate the integrated Pitman arm replay. |
+| [Joint solvers](https://github.com/danielsimonjr/chrono-rs/pull/436) | Focused Rust and Wasm probes cover bilateral constraints and rejected systems. | The integrated Pitman tests passed using the C++ MINRES reference. Separate GMRES and BiCGSTAB traces are still needed. |
 | [Wheel rig](https://github.com/danielsimonjr/chrono-rs/pull/438) | Isolated tests check local shapes and the two rack placements in [#437](https://github.com/danielsimonjr/chrono-rs/issues/437). | Compare complete suspension and tire visual assets. |
 
 ### Follow-up comparisons
