@@ -27,7 +27,6 @@ use crate::fea::{
 use crate::force_functors::ForceFunctor;
 use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
-use crate::geometry::Cuboid;
 use crate::joints::{
     wrapper::{bushing_matrices, WrapperJoint},
     Joint, Mode, MotorKind, Solver,
@@ -556,43 +555,38 @@ impl Builder<'_> {
                 "collision shapes need the SMC contact method",
             );
         }
-        if count > 1
-            || !(g.coll_cylinders.is_empty() && g.coll_meshes.is_empty() && g.coll_hulls.is_empty())
-        {
-            return refuse(
-                Part::Contact,
-                name,
-                "only one centered sphere or box shape is supported",
-            );
+        use crate::collision::ModelDefaults;
+        use crate::physics::contact_material::ContactMethod;
+        use crate::utils::body_geometry::BodyGeometry;
+        if !g.coll_meshes.is_empty() || !g.coll_hulls.is_empty() {
+            return refuse(Part::Contact, name, "mesh and hull files are unavailable");
         }
-        let material = if let Some(s) = g.coll_spheres.first() {
-            if s.pos != Vec3::ZERO || !s.radius.is_finite() || s.radius <= 0. {
-                return refuse(
-                    Part::Contact,
-                    name,
-                    "the sphere must be centered on the body frame",
-                );
-            }
-            body.radius = s.radius;
-            s.material
-        } else {
-            let s = &g.coll_boxes[0];
-            if s.pos != Vec3::ZERO || s.rot != Quat::IDENTITY {
-                return refuse(
-                    Part::Contact,
-                    name,
-                    "the box must be centered and aligned with the body frame",
-                );
-            }
-            body.cuboid = Some(Cuboid::new(s.dims).ok_or_else(|| BuildError {
-                part: Part::Contact,
-                name: name.into(),
-                reason: "invalid box dimensions".into(),
-            })?);
-            // The default safe margin of ChCollisionModel (ChCollisionModel.cpp:26), as Body::cuboid sets it.
-            body.set_safe_margin(Body::SAFE_MARGIN);
-            s.material
+        // Body::set_collision_model takes shape frames in REF coordinates. Only
+        // collision primitives are needed here, even when visual assets exist.
+        let geometry = BodyGeometry {
+            materials: g.materials.clone(),
+            coll_spheres: g.coll_spheres.clone(),
+            coll_boxes: g.coll_boxes.clone(),
+            coll_cylinders: g.coll_cylinders.clone(),
+            ..BodyGeometry::default()
         };
+        let method = ContactMethod::Smc;
+        let mut model = ModelDefaults::for_system(method).model();
+        if geometry
+            .create_collision_shapes(&mut model, Frame::IDENTITY, 0, method)
+            .is_none()
+            || !body.set_collision_model(&model)
+        {
+            return refuse(Part::Contact, name, "invalid shapes or mixed materials");
+        }
+        // The collision model rejects a list with differing materials.
+        let material = g
+            .coll_spheres
+            .first()
+            .map(|s| s.material)
+            .or_else(|| g.coll_boxes.first().map(|s| s.material))
+            .or_else(|| g.coll_cylinders.first().map(|s| s.material))
+            .unwrap_or(-1);
         let Some(m) = usize::try_from(material)
             .ok()
             .and_then(|i| g.materials.get(i))
