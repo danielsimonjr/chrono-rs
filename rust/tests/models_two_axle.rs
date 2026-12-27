@@ -869,3 +869,28 @@ fn a_joint_of_the_steering_is_a_drive() {
         Joint::Drive(_)
     ));
 }
+
+#[test]
+fn feda_reports_each_frequency_selective_shock() {
+    for compiled in [false, true] {
+        let mut vehicle = FedaVehicle::new(BrakeType::Simple, 1, 1);
+        vehicle.compiled_quirks = compiled;
+        let mut stand = install(&vehicle.spec().unwrap(), spin(0));
+        for axle in 0..2 {
+            for side in 0..2 {
+                let id = stand.car.axles[axle].shock(side).unwrap();
+                assert_eq!(stand.world.spring_states(id).unwrap(), &[0., 0.]);
+                stand
+                    .world
+                    .set_spring_states(id, &[0.1, 100. + (2 * axle + side) as f64])
+                    .unwrap();
+            }
+        }
+        for axle in 0..2 {
+            for side in 0..2 {
+                let query = stand.car.shock_query(&stand.world, axle, side).unwrap();
+                assert_eq!(query.force, -100. - (2 * axle + side) as f64);
+            }
+        }
+    }
+}

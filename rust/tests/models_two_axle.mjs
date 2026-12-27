@@ -283,3 +283,16 @@ assert.equal(raw.model_car_suspension(0, 0, 0), 0);
 assert.equal(raw.model_car_log(0), -1);
 assert.equal(raw.model_car_fit_tires(0, 3), 0);
 console.log(`${JSON.stringify(counts)}, largest errors ${Object.entries(worst).map(([k, v]) => `${k} ${v.toExponential(1)}`).join(", ")}, ${bytes} bytes`);
+
+// FEDA_Vehicle reports each independent FEDA_ShockODE state with either initialization.
+for (const compiledQuirks of [false, true]) {
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const car = system.addTwoAxleModel("FEDA_Vehicle", { damperMode: 1, compiledQuirks, speed: 3, spin: [5, 6, 7, 8] });
+    for (let i = 0; i < 4; ++i) {
+        // Each shock precedes the spring of its corner in DoubleSpec::install.
+        assert.deepEqual(system.world.springStates(2 * i), [0, 0]);
+        system.world.setSpringStates(2 * i, [0.1, 100 + i]);
+    }
+    for (let i = 0; i < 4; ++i)
+        assert.equal(car.suspension(Math.floor(i / 2), i % 2).shockForce, -100 - i);
+}
