@@ -403,6 +403,9 @@ fn timers_take_the_readings_of_the_clock() {
     assert!(step.resume(0).is_none() && step.resume(1).is_none());
     let cancelled = step.cancel().unwrap();
     assert_eq!(cancelled.state(), start.state());
+    // The timers and the counts are part of the mesh.
+    assert_eq!(times(&cancelled), times(&start));
+    assert_eq!(cancelled.call_counts(), start.call_counts());
     let forces = |m: &Mesh| m.residual_forces().unwrap();
     assert_eq!(forces(&cancelled), forces(&start));
     let (_, refused) = start.timed_step(0.).resume(0).unwrap();

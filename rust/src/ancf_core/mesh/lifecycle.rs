@@ -136,10 +136,13 @@ impl<E: Element> Mesh<E> {
     {
         let result = match self.check_steppable() {
             Ok((offsets, size)) if dt.is_finite() && dt > 0. => {
-                let saved = self.elements.clone();
+                let saved = (self.elements.clone(), self.calls.clone());
                 let result = self.implicit_step(&offsets, size, dt, &mut clock).await;
                 if result.is_err() {
-                    self.elements = saved;
+                    self.elements = saved.0;
+                }
+                if clock.cancelled() {
+                    self.calls = saved.1;
                 }
                 result
             }
