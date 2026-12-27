@@ -29,6 +29,8 @@ pub struct DataPaths {
     vehicle: String,
     /// `validation_data_path` of `ChValidation.cpp`.
     validation: String,
+    /// `synchrono_data_path` of `SynDataPath.cpp`.
+    synchrono: String,
 }
 
 impl Default for DataPaths {
@@ -39,6 +41,7 @@ impl Default for DataPaths {
             test_output: "TEST_OUTPUT/".into(),
             vehicle: "../data/vehicle/".into(),
             validation: "../data/".into(),
+            synchrono: "../data/synchrono/".into(),
         }
     }
 }
@@ -114,6 +117,23 @@ impl DataPaths {
     /// no separator inserted.
     pub fn validation_data_file(&self, name: &str) -> Option<String> {
         valid(name).then(|| format!("{}{name}", self.validation))
+    }
+
+    /// `SetSynchronoDataPath` of `SynDataPath.h`: the SynChrono data
+    /// directory, independent of [Self::data_path].
+    pub fn set_synchrono_data_path(&mut self, path: &str) -> bool {
+        set(&mut self.synchrono, path)
+    }
+
+    /// `GetSynchronoDataPath`. The default is "../data/synchrono/".
+    pub fn synchrono_data_path(&self) -> &str {
+        &self.synchrono
+    }
+
+    /// `GetSynchronoDataFile`: the SynChrono prefix followed by `name`, with
+    /// no separator inserted.
+    pub fn synchrono_data_file(&self, name: &str) -> Option<String> {
+        valid(name).then(|| format!("{}{name}", self.synchrono))
     }
 
     pub fn set_output_path(&mut self, path: &str) -> bool {

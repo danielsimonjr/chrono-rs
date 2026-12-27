@@ -100,7 +100,16 @@ for (const [id, c] of cases) {
         });
     }
     for (const [body, count] of of(c, 17)) assert.equal(r.bodies[body].numBce, count, `case ${id} body ${body}`);
-    assert.equal(r.log, text(of(c, 22)[0]), `case ${id} log`);
+    let log = r.log;
+    // The generator puts its surface into the fluid itself, so its text lacks the line of AddFeaSurface,
+    // which fsi_interface.mjs replays (rows 12).
+    const [surface] = of(c, 11);
+    if (surface) {
+        const line = `Add FEA surface with ${surface[6]} ${surface[0] === 1 ? "segments" : "faces"}\n`;
+        assert.equal(log.split(line).length, 2, `case ${id} surface line`);
+        log = log.replace(line, "");
+    }
+    assert.equal(log, text(of(c, 22)[0]), `case ${id} log`);
     const files = Object.values(r.files);
     for (const [which, ...codes] of of(c, 23)) assert.deepEqual(clean(files[which]), clean(text(codes)), `case ${id} file ${which}`);
     const [w] = of(c, 4);
@@ -223,6 +232,21 @@ run.state().markers.slice(0, low).forEach((m, k) => {
     all(m.position, [(6 + k % 5) * 0.1, Math.floor(k / 5) * 0.1, 0.7], "grid point");
     assert.deepEqual([state(m), m.velocity], [[1000, 0, 1e-3, -1], [0, 0, 0]]);
 });
+// The lowest walls move alone, before the other walls.
+{
+    const before = run.state(), box = { min: [-9, -9, -9], max: [9, 9, Math.min(...before.markers.map(m => m.position[2])) + 0.01] };
+    const walls = m => m.slice(before.fluid, before.fluid + before.wall), low = walls(before.markers).filter(m => m.position[2] < box.max[2]).length;
+    assert.throws(() => run.moveParticles(box, { min: [0, 0, 9], max: [9, 9, 9] }, 0.1, { walls: 1 }));
+    assert.equal(run.moveParticles(box, { min: [0, 0, 9], max: [9, 9, 9] }, 0.1, { walls: true }), low);
+    const after = run.state();
+    assert.ok(low > 0 && low < before.wall);
+    walls(after.markers).slice(0, low).forEach((m, k) => {
+        all(m.position, [k % 10 * 0.1, Math.floor(k / 10) % 10 * 0.1, 0.9 + Math.floor(k / 100) * 0.1], "grid point");
+        assert.deepEqual(state(m), [1000, 0, 1e-3, 0]);
+    });
+    assert.deepEqual(walls(after.markers).slice(low), walls(before.markers).filter(m => m.position[2] >= box.max[2]));
+    assert.deepEqual(after.markers.slice(0, before.fluid), before.markers.slice(0, before.fluid));
+}
 const surface = run.reconstructedSurface("out", "surf", { smoothingLength: 2, cubeSize: 0.75, surfaceThreshold: 0.5, quiet: true });
 assert.equal(surface.file.name, "out/surf.json");
 assert.equal(JSON.parse(surface.file.text).length, first.fluid);

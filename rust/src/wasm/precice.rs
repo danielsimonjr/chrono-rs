@@ -1,5 +1,7 @@
 //! ChPreciceAdapter with the in-memory partner and the recording probe of
 //! src/tests/rust/precice-adapter.sh.
+mod system_mesh;
+
 use super::geometry::{DATA, INPUT};
 use crate::math::Vec3;
 use crate::precice::{
@@ -549,9 +551,17 @@ fn mbs_loads(text: &str, bodies: usize) -> Option<MbsLoads> {
     })
 }
 
+/// Writes the row 18 of a step.
+type BeamRow = Box<dyn Fn(&crate::physics::System, f64, &Trace)>;
+
 /// The before-step (2) and after-step (5) rows of the generators for the
-/// bodies `ids`.
-fn record_steps(mbs: &mut crate::precice::Mbs, trace: &Trace, ids: Vec<usize>) {
+/// bodies `ids`, after the row that `beams` writes.
+fn record_steps(
+    mbs: &mut crate::precice::Mbs,
+    trace: &Trace,
+    ids: Vec<usize>,
+    beams: Option<BeamRow>,
+) {
     use crate::physics::System;
     let push = |v: &mut Vec<f64>, a: Vec3| v.extend([a.x, a.y, a.z]);
     let (t, before) = (trace.clone(), ids.clone());
@@ -566,6 +576,9 @@ fn record_steps(mbs: &mut crate::precice::Mbs, trace: &Trace, ids: Vec<usize>) {
     })));
     let t = trace.clone();
     mbs.set_after_step(Some(Box::new(move |s: &mut System, time, step| {
+        if let Some(beams) = &beams {
+            beams(s, time, &t);
+        }
         let mut v = vec![5., time, step];
         for b in ids.iter().filter_map(|&i| s.body(i)) {
             let r = b.reference_moving_frame().frame;
@@ -715,7 +728,7 @@ pub extern "C" fn precice_mbs_yaml_trace(
                 names.push_str(&b.name());
                 names.push('\n');
             }
-            record_steps(&mut mbs, &trace, ids);
+            record_steps(&mut mbs, &trace, ids, None);
             adapter.enable_output(flags & 1 != 0);
             (|| {
                 adapter.initialize(partner, &mut mbs)?;
@@ -744,7 +757,8 @@ pub extern "C" fn precice_mbs_yaml_trace(
 /// text: preCICE XML, NUL, adapter YAML, NUL, then whitespace-separated
 /// numbers: the body count and each body as [mbs_body] reads it, with the
 /// point count before the points; optionally NUL and the numbers of
-/// [MbsLoads]. Flags: 1 frame acceleration y0 + slope t
+/// [MbsLoads], which can be empty, and NUL and the numbers of
+/// [system_mesh::Meshes]. Flags: 1 frame acceleration y0 + slope t
 /// along (dx, dy, dz), 2 compiled quirks, 4 initial data. Gravity in m/s²,
 /// times in s. Rows as in [precice_trace], with the before-step (2) and
 /// after-step (5) rows of the generator. Returns the number of values, 0
@@ -777,8 +791,15 @@ pub extern "C" fn precice_mbs_trace(
     let parts: Vec<&str> = text.split('\0').collect();
     let (xml, yaml, numbers, loads) = match parts[..] {
         [xml, yaml, numbers] => (xml, yaml, numbers, None),
-        [xml, yaml, numbers, loads] => (xml, yaml, numbers, Some(loads)),
+        [xml, yaml, numbers, loads] | [xml, yaml, numbers, loads, _] => {
+            (xml, yaml, numbers, Some(loads).filter(|l| !l.is_empty()))
+        }
         _ => return 0,
+    };
+    let meshes = match parts.get(4).map(|t| system_mesh::Meshes::parse(t)) {
+        Some(None) => return 0,
+        Some(meshes) => meshes,
+        None => None,
     };
     let passes = (end / window).ceil() * iterations as f64 * (window / step.min(window)).ceil();
     let gravity = Vec3::new(gx, gy, gz);
@@ -825,7 +846,15 @@ pub extern "C" fn precice_mbs_trace(
         };
         system.joints.push(joint);
     }
-    let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let mut script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let (mut nodes, mut turns) = (0, 0);
+    if let Some(m) = &meshes {
+        (nodes, turns) = m.node_counts();
+        m.configure(&mut script);
+        if m.add_to(&mut system).is_none() {
+            return 0;
+        }
+    }
     let trace: Trace = Rc::new(RefCell::new(Vec::new()));
     let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
         return 0;
@@ -839,13 +868,19 @@ pub extern "C" fn precice_mbs_trace(
     if adapter.read_configuration_yaml(yaml).is_err() {
         return 0;
     }
-    if !mbs_budget(&adapter, passes, points.len(), total) {
+    // A row 18 has as many values as the row of a body for two of its nodes.
+    let rows = points.len() + turns.div_ceil(2);
+    if !mbs_budget(&adapter, passes, rows, total.max(nodes)) {
         return 0;
     }
     mbs.set_compiled_quirks(flags & 2 != 0);
     let ids: Vec<usize> = (0..points.len()).collect();
-    record_steps(&mut mbs, &trace, ids.clone());
+    let beams = meshes.as_ref().map(|m| Box::new(m.beam_row()) as BeamRow);
+    record_steps(&mut mbs, &trace, ids.clone(), beams);
     let result = (|| {
+        if let Some(m) = &meshes {
+            m.couple(&mut mbs)?;
+        }
         adapter.set_compiled_quirks(flags & 2 != 0);
         for (body, p) in ids.iter().zip(&points) {
             mbs.add_coupling_body(*body, p)?;

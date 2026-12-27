@@ -567,21 +567,12 @@ impl LinePath {
 }
 
 impl Line for LinePath {
-    fn irrlicht_line(
-        &self,
-        count: usize,
-        color: crate::color::Color,
-    ) -> Option<crate::line_spline::DisplayLine> {
-        use crate::line_spline::DisplayLine;
-        let degree = self
-            .pieces
-            .iter()
-            .map(|(element, _)| match element {
-                Element::Primitive(_) => 1,
-                Element::Spline(curve) => curve.basis().degree(),
-            })
-            .max()?;
-        DisplayLine::sample(self, count, color, self.duration(), degree)
+    fn sampling(&self) -> (f64, usize) {
+        let degrees = self.pieces.iter().map(|(element, _)| match element {
+            Element::Primitive(_) => 1,
+            Element::Spline(curve) => curve.basis().degree(),
+        });
+        (self.duration(), degrees.max().unwrap_or(1))
     }
     fn evaluate(&self, t: f64) -> Option<Vec3> {
         self.evaluate(t)

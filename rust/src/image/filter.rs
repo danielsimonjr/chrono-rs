@@ -24,26 +24,40 @@ fn sampled_len(
 /// Like image_alias_kernel, even factor 1 smooths a 3x3 neighborhood. The
 /// floating-point means truncate to bytes and output alpha is always opaque.
 pub fn downsample_rgba(rgba: &[u8], width: usize, height: usize, factor: usize) -> Option<Vec<u8>> {
+    smoothed::<4>(rgba, width, height, factor)
+}
+
+/// [downsample_rgba] for a gray image of one byte per pixel (the R8 buffer of ChFilterImageResize).
+pub fn downsample_gray(gray: &[u8], width: usize, height: usize, factor: usize) -> Option<Vec<u8>> {
+    smoothed::<1>(gray, width, height, factor)
+}
+
+fn smoothed<const C: usize>(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    factor: usize,
+) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    out.try_reserve_exact(sampled_len(rgba.len(), width, height, 4, factor)?)
+    out.try_reserve_exact(sampled_len(pixels.len(), width, height, C, factor)?)
         .ok()?;
     let side = factor + 2;
     for y in (0..height).step_by(factor) {
         for x in (0..width).step_by(factor) {
-            let mut sum = [0f32; 3];
+            let mut sum = [0f32; C];
             // The halo reaches at most one pixel beyond each edge. Reflection
             // repeats the edge pixel on both sides, including singletons.
             for i in y..y + side {
                 let row = i.saturating_sub(1).min(height - 1) * width;
                 for j in x..x + side {
-                    let base = 4 * (row + j.saturating_sub(1).min(width - 1));
+                    let base = C * (row + j.saturating_sub(1).min(width - 1));
                     for (c, value) in sum.iter_mut().enumerate() {
-                        *value += f32::from(rgba[base + c]);
+                        *value += f32::from(pixels[base + c]);
                     }
                 }
             }
-            out.extend(sum.map(|s| (s / (side * side) as f32) as u8));
-            out.push(255);
+            let mean = sum.iter().map(|s| (s / (side * side) as f32) as u8);
+            out.extend(mean.enumerate().map(|(c, v)| if c == 3 { 255 } else { v }));
         }
     }
     Some(out)

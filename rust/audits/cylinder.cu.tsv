@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+check_ends()	27	rust/src/rays/scene.rs Scene::surface	world.raySensors().surface	rust/tests/ray_cylinder.rs + rust/tests/ray_cylinder.mjs — ray-cylinder.csv: surface of both end disks; the shader gives them the normal (0, 1, 0)
+__intersection__cylinder_intersect()	67	rust/src/rays/scene.rs Scene::surface	world.raySensors().surface	rust/tests/ray_cylinder.rs + rust/tests/ray_cylinder.mjs — ray-cylinder.csv: surface of the wall from outside and inside, for cylinders higher and lower than their radius

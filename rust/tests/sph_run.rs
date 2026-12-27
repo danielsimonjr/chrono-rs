@@ -50,6 +50,7 @@
 //! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
 use chrono_rs::{
     bce::{CablePattern, CableSegment, ShellPattern, ShellTriangle},
+    cxx_text::stream,
     fsi::FsiMeshState,
     geometry::Aabb,
     math::{Frame, Quat, Vec3},
@@ -58,6 +59,7 @@ use chrono_rs::{
         boundary::{Method as Boundary, Problem as Physics},
         crm::{Rheology, Viscosity},
         dynamics,
+        logging::TIME_STEPS,
         problem::{
             box_side, BcType, FeaSurface, Grid, ParticleProperties, Problem, Shape, ALL_SIDES,
         },
@@ -724,10 +726,20 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             }
         }
         // GetCurrentStepSize of case 18: the fixed step first, then computeTimeStep.
-        let dt = match sys.current_step_size() {
+        let dt = match sys.next_step_size() {
             Some(h) if case == 18. => h.max(1e-6),
             _ => head[9],
         };
+        // Rows 29: GetAccelerations of the markers on solids, the last ones of every group.
+        for r in (mine.iter()).filter(|r| r[0] == 29. && r[2] == step as f64) {
+            let what = format!("case {case} step {step} acceleration {}", r[3]);
+            let i = r[3] as usize;
+            let all = sys.accelerations(MarkerGroup::All);
+            close3(all[i], &r[4..7], &what);
+            assert_eq!(sys.accelerations(MarkerGroup::Solid)[i - nf - nw], all[i]);
+            assert_eq!(sys.solid_accelerations()[i - nf - nw], all[i]);
+            checked += 1;
+        }
         let rec = sys.step_recorded(dt).unwrap();
         let at = |tag: f64| {
             mine.iter()
@@ -826,6 +838,35 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             }
             checked += 1;
         }
+        // Rows 30: the means of the pressure system, the last of them zero but for rounding; the
+        // iterates of the pressure carry the bound of the pressures.
+        for r in at(30.) {
+            let (m, krylov) = rec.means.unwrap();
+            let what = format!("case {case} step {step} means");
+            assert!(!krylov);
+            close(m.max_velocity, r[3], &what);
+            close(m.rhs, r[4], &what);
+            assert!(m.rhs_after.abs().max(r[5].abs()) <= 1e-12 * r[4].abs().max(1.));
+            close(m.pressure, r[6], &what);
+            let text = sys.step_text(&rec, 1., [0.; 3]).unwrap();
+            assert_eq!(text.lines().count(), 5);
+            checked += 1;
+        }
+        // Rows 31: the compiled strain state, whose strain rate the port computes by default.
+        for r in at(31.) {
+            let all = sys.strain_state().unwrap();
+            let quirks = mine.iter().any(|q| q[0] == 18. && q[6] == 1.);
+            let from = usize::from(!quirks);
+            for k in from..4 {
+                let of = all.iter().map(|s| s[k]);
+                let (lo, hi) = (
+                    of.clone().fold(f64::MAX, f64::min),
+                    of.fold(f64::MIN, f64::max),
+                );
+                assert_eq!((lo, hi), (r[3 + k], r[7 + k]));
+            }
+            checked += 1;
+        }
         // Rows 25: the forces on the nodes of the 1-D and of the 2-D meshes.
         let (one, two) = sys.mesh_forces();
         for r in at(25.) {
@@ -840,6 +881,9 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             let what = format!("case {case} step {step} load stage {}", r[3]);
             close3(f, &r[4..7], &what);
             close3(t, &r[7..10], &what);
+            if r[3] as usize + 1 == rec.loads.len() {
+                assert_eq!(sys.body_load(0), Some((f, t)));
+            }
             checked += 1;
         }
     }
@@ -856,6 +900,22 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     }
     if steps <= max_steps {
         assert_eq!(checked, mine.len(), "case {case}: rows left unchecked");
+    }
+    if case == 18. {
+        // PrintTimeSteps: the computed step sizes of every step after the first, from the rows 20.
+        let mut lines = vec!["index,".to_string() + &TIME_STEPS.join(",")];
+        for (i, r) in (mine.iter().filter(|r| r[0] == 20.))
+            .take(steps - 1)
+            .enumerate()
+        {
+            let [c, a, h] = [r[3], r[4], r[5]].map(stream);
+            lines.push(format!("{i},{h},{c},{a}"));
+        }
+        assert_eq!(
+            sys.step_log().time_steps_text().unwrap().trim_end(),
+            lines.join("\n")
+        );
+        assert_eq!(sys.step_log().stats("time_step").call_count, steps - 1);
     }
     checked
 }
@@ -1108,6 +1168,77 @@ fn active_domains_put_particles_to_sleep_and_leave_them_out() {
             "extended box, h {h}"
         );
         assert!((p - at(d[0].extended_min) - (0.1 + env) * row).abs() < 1e-12);
+    }
+    // numActiveParticles and numExtendedParticles: the markers inside the two boxes.
+    let inside = |min: Vec3, max: Vec3| {
+        let within = |p: &&Vec3| {
+            let (a, b) = (**p - min, max - **p);
+            [a.x, a.y, a.z, b.x, b.y, b.z].iter().all(|&x| x >= 0.)
+        };
+        sys.state().position.iter().filter(within).count()
+    };
+    let active = inside(d[0].active_min, d[0].active_max);
+    let extended = inside(d[0].extended_min, d[0].extended_max);
+    assert_eq!(sys.active_counts(), (0, 0));
+    let mut stepped = sys.clone();
+    assert!(stepped.set_free_flow_duration(0.));
+    stepped.step(1e-5).unwrap();
+    assert!(0 < active && active < extended && extended < sys.state().position.len());
+    assert_eq!(stepped.active_counts(), (active, extended));
+}
+
+/// The strain rate of the implicit step in a simple shear `v = (g z, 0, 0)`: `g / 2` by the formula
+/// of `Strain_Rate`, inside the block to the error of the kernel sum, and proportional to `g`.
+#[test]
+fn implicit_step_gives_the_strain_rate_of_a_simple_shear() {
+    let all = rows();
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 9.).unwrap();
+    let c = Config {
+        domain_min: Vec3::splat(-10. * head[5]),
+        domain_max: Vec3::splat(10. * head[5]),
+        ..config(head)
+    };
+    let block = |g: f64| {
+        let grid = (0..729).map(|k| [k % 9, k / 9 % 9, k / 81].map(|i| (i as f64 - 4.) * c.d0));
+        let particles: Vec<_> = grid
+            .map(|[x, y, z]| chrono_rs::sph::run::Particle {
+                position: Vec3::new(x, y, z),
+                velocity: Vec3::new(g * z, 0., 0.),
+                density: 1000.,
+                pressure: 0.,
+                viscosity: 1.,
+                tau_diag: Vec3::ZERO,
+                tau_off: Vec3::ZERO,
+                consolidation_pressure: 0.,
+            })
+            .collect();
+        let mut sys = System::new(c, &particles, &[]).unwrap();
+        assert_eq!(sys.strain_state().unwrap(), vec![[0.; 4]; 729]);
+        let compiled = {
+            let mut sys = sys.clone();
+            sys.set_compiled_quirks(true);
+            sys.step(1e-6).unwrap();
+            sys.strain_state().unwrap()
+        };
+        assert_eq!(compiled, vec![[0.; 4]; 729]);
+        let explicit = Config {
+            integrator: Integrator::Euler,
+            ..c
+        };
+        let explicit = System::new(explicit, &particles, &[]).unwrap();
+        assert_eq!(explicit.strain_state(), None);
+        let record = sys.step_recorded(1e-6).unwrap();
+        for bad in [-1., f64::NAN, f64::INFINITY] {
+            assert_eq!(sys.step_text(&record, bad, [0.; 3]), None);
+            assert_eq!(sys.step_text(&record, 1., [0., bad, 0.]), None);
+        }
+        sys.strain_state().unwrap()
+    };
+    let (one, two) = (block(2.), block(4.));
+    // The middle particle, 4 spacings from each side, with a support of 2 h.
+    assert!((one[364][0] - 1.).abs() < 0.05, "{}", one[364][0]);
+    for (a, b) in one.iter().zip(&two) {
+        assert!(a[0] > 0. && (b[0] - 2. * a[0]).abs() < 1e-12);
     }
 }
 
@@ -1365,6 +1496,9 @@ fn the_coupled_fluid_follows_its_variable_time_step() {
     let mut fsi = FsiSystem::new(fluid, &mut mbs, &[0], fixed).unwrap();
     fsi.step(&mut mbs, h).unwrap();
     assert_eq!(fsi.fluid().time(), probe.time());
+    // The first sub-step is the fixed one; every later one asks computeTimeStep.
+    let log = fsi.fluid().step_log().stats("time_step");
+    assert!(log.call_count >= steps.len() - 1 && log.last_value > 0.);
     let n = probe.num_fluid();
     assert_eq!(
         fsi.fluid().state().position[..n],

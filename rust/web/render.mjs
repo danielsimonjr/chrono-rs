@@ -223,22 +223,32 @@ export async function createRenderScene(source) {
             };
         },
         /**
-         * Motion of bodies in a vibration mode, after ChModalVisualizationVSG. modes: { frequency
-         * in Hz, real, imaginary } with 6 numbers for each body. show selects a mode from 1 and
-         * returns its number in the range. poses moves the start poses to a time.
+         * Motion of bodies in a vibration mode, after ChModalVisualizationVSG and
+         * ChModalVisualSystemIrrlicht. modes: { frequency in Hz, real, imaginary, damping } with 6
+         * numbers for each body and an optional damping ratio, for all modes or none. show selects a
+         * mode from 1 and returns its number in the range. panel gives the texts of the Irrlicht
+         * panel; the compiled one never shows the damping ratio (compiledQuirks). poses moves the start poses to a time.
          */
         modes(modes) {
             const size = modes[0]?.real.length ?? 0;
-            write(modes.flatMap(({ frequency, real, imaginary = real.map(() => 0) }) => {
+            const damped = modes[0]?.damping !== undefined;
+            write(modes.flatMap(({ frequency, real, imaginary = real.map(() => 0), damping }) => {
+                check((damping !== undefined) === damped);
                 check(real.length === size && imaginary.length === size);
-                return [frequency, ...real, ...imaginary];
+                return [frequency, damping ?? 0, ...real, ...imaginary];
             }));
-            check(wasm.render_modes(size));
+            check(wasm.render_modes(size, damped));
             return {
                 show({ mode = 1, amplitude = 1, speed = 1, fixedFrequency = false } = {}) {
+                    check(Number.isInteger(mode) && Math.abs(mode) < 2 ** 31);
                     const shown = wasm.render_mode(mode, amplitude, speed, fixedFrequency);
                     check(shown);
                     return shown;
+                },
+                panel({ compiledQuirks = false } = {}) {
+                    check(typeof compiledQuirks === "boolean");
+                    const [mode, amplitude, speed] = string(wasm.render_mode_panel(compiledQuirks)).split("\0");
+                    return { mode, amplitude, speed };
                 },
                 poses(start, time) {
                     write(start.flatMap(flat));
@@ -252,7 +262,8 @@ export async function createRenderScene(source) {
          * The surface and the beams of a reduced flexible body, after ChFfrfVisualizationVSG.
          * positions, rows (3 or 6 for each node), psi (row by row), triangles, solids { nodes,
          * stress (72) } and beams { nodes, rotation, stiffness (144), section }. show returns the
-         * mesh and the range of the colors. Pass the mesh to update it.
+         * mesh and the range of the colors. Pass the mesh to update it. color is the plain color of the
+         * parts without the quantity (SetColor), by default the gray of the C++.
          */
         flexibleBody({ positions, rows, psi, coordinates, triangles = [], solids = [], beams = [] }, sections = 8) {
             write([positions.length, coordinates, triangles.length, solids.length, beams.length],
@@ -261,10 +272,10 @@ export async function createRenderScene(source) {
                 beams.flatMap(({ nodes, rotation, stiffness, section }) => [...nodes, ...rotation, ...stiffness, ...sectionRow(section)]));
             const body = id(wasm.render_flexible(sections));
             return {
-                show({ pose, q, quantity = "none", scale = 1, colormap = "Jet", range = [NaN, NaN] }, mesh = NONE) {
+                show({ pose, q, quantity = "none", scale = 1, colormap = "Jet", range = [NaN, NaN], color = [.6, .6, .65] }, mesh = NONE) {
                     const kind = QUANTITIES.indexOf(quantity), map = layout.colormaps.indexOf(colormap);
-                    check(kind >= 0 && map >= 0);
-                    write(flat(pose), q, range);
+                    check(kind >= 0 && map >= 0 && vector(color).every(x => x >= 0 && x <= 1));
+                    write(flat(pose), q, range, color);
                     mesh = id(wasm.render_flexible_show(body, mesh, kind, scale, map));
                     return { mesh, range: Array.from(read(2)) };
                 },
@@ -333,6 +344,10 @@ export async function createRenderScene(source) {
             check(pointer);
             new Uint8Array(wasm.memory.buffer, pointer, data.length).set(data);
             return id(wasm.render_texture(width, height, srgb));
+        },
+        /** The divisions of the round shapes that are added from now on: 4 to 256, 24 by default. */
+        setDivisions(divisions) {
+            check(Number.isInteger(divisions) && wasm.render_divisions(divisions));
         },
         /**
          * Add a primitive shape. Sizes: box, die and ellipsoid [x, y, z]; sphere [radius]; cylinder,
