@@ -533,7 +533,7 @@ console.log(worst);
         assert.equal(e.contact_object(...call), -1);
     assert.equal(e.contact_set_stiff(2), 0);
     assert.equal(e.contact_is_stiff(), 1);
-    // The ten bits of CompiledQuirks, and one more.
+    // The twelve bits of CompiledQuirks, and one more.
     assert.equal(e.system_set_compiled_quirks(4095), 1);
     assert.equal(e.system_set_compiled_quirks(4096), 0);
 }

@@ -307,7 +307,7 @@ void run(int scene, bool smc, int steps, const std::vector<Item>& items, ChVecto
                 {p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3(), v.x(), v.y(), v.z(), w.x(), w.y(), w.z()});
         }
     }
-    // Bullet takes the pieces of a 2D path for a mesh when it casts a ray (cbtCollisionWorld.cpp:373).
+    // Bullet takes the pieces of a 2D path for a mesh when it casts a ray (cbtCollisionWorld.cpp:378).
     if (gravity.y() != 0)
         return;
     // The collision objects take the final poses.

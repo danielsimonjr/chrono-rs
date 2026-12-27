@@ -690,7 +690,7 @@ fn touching(shapes: [CollisionShape; 2], offset: Vec3, turn: Quat) -> Vec<f64> {
 }
 
 /// The box of cbt2DsegmentShape takes the height of the first end and widens along the axes X and Y of the world, so that
-/// the compiled path loses this contact in the XZ plane (cbt2DShape.cpp:189-196). The port has it in every plane.
+/// the compiled path loses this contact in the XZ plane (cbt2DShape.cpp:171-181). The port has it in every plane.
 #[test]
 fn a_path_collides_in_every_plane() {
     let slope = path_shape(vec![line(-1., -0.4, 1., 0.4)], 0.001);

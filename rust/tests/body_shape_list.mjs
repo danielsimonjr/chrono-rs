@@ -230,7 +230,7 @@ const touching = async (shapes, offset, turn = [1, 0, 0, 0]) => {
 };
 const only = depths => assert.ok(depths.length === 1 && Math.abs(depths[0] + 0.01) < 1e-7, `${depths}`);
 const disc = pathShape(paths[3]);
-// The compiled segment loses this contact in the XZ plane (cbt2DShape.cpp:189-196).
+// The compiled segment loses this contact in the XZ plane (cbt2DShape.cpp:171-181).
 const slope = pathShape([line(-1, -0.4, 1, 0.4)]), normal = [-0.4, 1, 0].map(x => x / Math.sqrt(1.16));
 for (const turn of [[1, 0, 0, 0], [Math.sqrt(0.5), Math.sqrt(0.5), 0, 0], [Math.sqrt(0.5), 0, Math.sqrt(0.5), 0], [0.5, 0.5, 0.5, 0.5]]) {
     only(await touching([slope, disc], [0.6, 0.24, 0].map((x, k) => x + 0.19 * normal[k]), turn));

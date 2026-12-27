@@ -1192,7 +1192,7 @@ pub struct CompiledQuirks {
     /// default returns all of them. No step reads this switch.
     pub gathered_multipliers: bool,
     /// Correct the phase of a ChLinkLockGear ([crate::joints::GearSpec]) as the compiled update does: it takes a
-    /// turn off an error above pi only (ChLinkLockGear.cpp:267), so an error below -pi is corrected the long way round.
+    /// turn off an error above pi only (ChLinkLockGear.cpp:323), so an error below -pi is corrected the long way round.
     /// The default corrects the short way.
     pub gear_phase: bool,
     /// Choose the rows of [System::remove_redundant_constraints] as compiled: the last QR pivots, as many as are at most
