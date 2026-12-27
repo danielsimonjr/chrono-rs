@@ -2,7 +2,7 @@
 use super::{sphere_sphere, Aabb, Capsule, Contact, Cuboid, Cylinder, Sphere};
 use crate::math::Frame;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Primitive {
     Sphere(Sphere),
     Cuboid(Cuboid),

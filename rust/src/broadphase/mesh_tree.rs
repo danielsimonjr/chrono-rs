@@ -97,6 +97,9 @@ impl MeshTree {
     }
 
     pub(crate) fn order_faces(body: &Body) -> usize {
+        if let Some(shapes) = &body.shapes {
+            return shapes.len();
+        }
         body.mesh.as_ref().map_or_else(
             || {
                 usize::from(
@@ -108,6 +111,11 @@ impl MeshTree {
             },
             |mesh| mesh.faces().len(),
         )
+    }
+
+    /// The narrow phase of a list of shapes follows the retained proxies.
+    pub(super) fn listed(body: &Body) -> bool {
+        body.shapes.is_some()
     }
 
     pub(super) fn rounded(body: &Body) -> bool {
@@ -193,6 +201,9 @@ impl MeshTree {
     }
 
     pub(super) fn bounds(b: &Body, nsc: bool) -> Option<Aabb> {
+        if let Some(shapes) = &b.shapes {
+            return shapes.bounds(b.collision_frame(), b.active_envelope(nsc));
+        }
         let envelope = b.active_envelope(nsc) as f32;
         if let Some(mesh) = &b.mesh {
             return mesh.scalar_proxy_bounds(

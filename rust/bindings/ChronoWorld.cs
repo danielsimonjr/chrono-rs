@@ -1,6 +1,7 @@
 // P/Invoke adapter to the chrono_rs rigid-body C ABI. Use a using block
 // to release each system deterministically.
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace ChronoRs {
@@ -29,6 +30,27 @@ namespace ChronoRs {
         public uint A, B;
         public double Depth, Nx, Ny, Nz, Ax, Ay, Az, Bx, By, Bz, Radius;
         public double Fx, Fy, Fz, Tx, Ty, Tz;
+    }
+
+    // The solvers of the SetSolver overloads. The sparse ones need an implicit timestepper.
+    public enum Solver { Psor, PJacobi, Bb, Apgd, SparseLu, SparseQr }
+
+    // ChTimestepper::Type.
+    public enum Timestepper {
+        EulerExplicitI, EulerExplicitII, EulerSemiImplicit, RungeKutta, Heun, Leapfrog, EulerImplicit,
+        EulerImplicitLinearized, EulerImplicitProjected, Trapezoidal, TrapezoidalLinearized, Newmark, Hht
+    }
+
+    // A contact that a callback adds, in world axes: unit normal from A to B, negative distance for penetration.
+    public struct CustomContact {
+        public int A, B;
+        public double Distance;
+        public double[] Normal, PointA, PointB;
+    }
+
+    // Subclass this as ChSystem::CustomCollisionCallback. It runs before each step.
+    public abstract class CustomCollisionCallback {
+        public abstract CustomContact[] OnCustomCollision(World world);
     }
 
     public sealed class World : IDisposable {
@@ -76,6 +98,31 @@ namespace ChronoRs {
         static extern int chrono_rs_force(uint world, uint body, double x, double y, double z);
         [DllImport(Lib, CallingConvention = C)]
         static extern Wrench chrono_rs_contact_load(uint world, uint body);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate int Callback(uint world, uint contacts);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_rod(uint world, uint a, uint b, double ax, double ay, double az,
+            double bx, double by, double bz);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_solver(uint world, uint solver);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_timestepper(uint world, uint type);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_timestepper_type(uint world);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_implicit_timestepper(uint world, uint type, double first, double second, int maxIterations,
+            double relative, double state, double multiplier);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_collision_callback(uint world, Callback callback);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_custom_contact(uint contacts, uint a, uint b, double distance, double nx, double ny,
+            double nz, double ax, double ay, double az, double bx, double by, double bz);
+
+        // The delegate and the callbacks stay here, so that the collector keeps them while the library holds them.
+        Callback director;
+        readonly List<CustomCollisionCallback> callbacks = new List<CustomCollisionCallback>();
+        Exception callbackError;
 
         [StructLayout(LayoutKind.Sequential)]
         struct ContactCount {
@@ -266,9 +313,90 @@ namespace ChronoRs {
         }
 
         public void Step(double dt) {
+            callbackError = null;
             int ok = chrono_rs_step(handle, dt);
             GC.KeepAlive(this);
-            if (ok == 0) throw new InvalidOperationException("Simulation step failed");
+            // The exception of a collision callback is the inner one.
+            if (ok == 0) throw new InvalidOperationException("Simulation step failed", callbackError);
+        }
+
+        // Keep the current distance between local points of two bodies (ChLinkDistance).
+        public int AddRod(int a, int b, double[] pointA, double[] pointB) {
+            Check(pointA, 3);
+            Check(pointB, 3);
+            if (a < 0 || b < 0) throw new ArgumentOutOfRangeException();
+            int id = chrono_rs_rod(handle, (uint)a, (uint)b, pointA[0], pointA[1], pointA[2],
+                pointB[0], pointB[1], pointB[2]);
+            GC.KeepAlive(this);
+            if (id < 0) throw new ArgumentException("Rod creation failed");
+            return id;
+        }
+
+        // ChSystem::SetSolver.
+        public void SetSolver(Solver solver) {
+            int ok = chrono_rs_solver(handle, (uint)solver);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Solver not available");
+        }
+
+        // ChSystem::SetTimestepper with a new object of the type and its C++ defaults.
+        public void SetTimestepper(Timestepper type) {
+            int ok = chrono_rs_timestepper(handle, (uint)type);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Timestepper not available");
+        }
+
+        public Timestepper GetTimestepper() {
+            int type = chrono_rs_timestepper_type(handle);
+            GC.KeepAlive(this);
+            if (type < 0) throw new ObjectDisposedException("World");
+            return (Timestepper)type;
+        }
+
+        // SetTimestepper for an implicit type with its settings: first is alpha of HHT or gamma of Newmark, second beta
+        // of Newmark, zero for the others. A negative iteration count keeps the default of the type.
+        public void SetTimestepper(Timestepper type, double first, double second = 0, int maxIterations = -1,
+                                   double relativeTolerance = 1e-4, double stateTolerance = 1e-10,
+                                   double multiplierTolerance = 1e-10) {
+            int ok = chrono_rs_implicit_timestepper(handle, (uint)type, first, second, maxIterations, relativeTolerance,
+                stateTolerance, multiplierTolerance);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Timestepper or settings not available");
+        }
+
+        // Call the callback before each step. The world keeps the object alive.
+        public void RegisterCustomCollisionCallback(CustomCollisionCallback callback) {
+            if (callback == null) throw new ArgumentNullException("callback");
+            if (director == null) {
+                Callback run = Run;
+                if (chrono_rs_collision_callback(handle, run) == 0) throw new ObjectDisposedException("World");
+                director = run;
+            }
+            callbacks.Add(callback);
+            GC.KeepAlive(this);
+        }
+
+        public void UnregisterCustomCollisionCallback(CustomCollisionCallback callback) {
+            if (!callbacks.Remove(callback)) throw new ArgumentException("Unknown callback");
+        }
+
+        int Run(uint world, uint contacts) {
+            try {
+                foreach (var callback in callbacks.ToArray())
+                    foreach (var c in callback.OnCustomCollision(this)) {
+                        Check(c.Normal, 3);
+                        Check(c.PointA, 3);
+                        Check(c.PointB, 3);
+                        if (c.A < 0 || c.B < 0 || chrono_rs_custom_contact(contacts, (uint)c.A, (uint)c.B, c.Distance,
+                                c.Normal[0], c.Normal[1], c.Normal[2], c.PointA[0], c.PointA[1], c.PointA[2],
+                                c.PointB[0], c.PointB[1], c.PointB[2]) == 0)
+                            throw new ArgumentException("Invalid contact");
+                    }
+                return 1;
+            } catch (Exception error) {
+                callbackError = error;
+                return 0;
+            }
         }
 
         // NSC rolling and spinning lengths in metres. Each pair uses the smaller values.

@@ -579,7 +579,7 @@ impl DemView {
         if self.objects.is_some() {
             return false;
         }
-        self.objects = self.add_objects(scene, dem);
+        self.objects = scene.all_or_none(|scene| self.add_objects(scene, dem));
         self.objects.is_some()
     }
 

@@ -53,6 +53,12 @@ pub extern "C" fn any_geometry_new_archive() -> bool {
     set(INPUT.with_borrow(|b| AnyGeometry::from_archive(std::str::from_utf8(b).ok()?)))
 }
 
+/// `ChGeometry::Update`. False without a geometry.
+#[no_mangle]
+pub extern "C" fn any_geometry_update() -> bool {
+    VALUE.with_borrow_mut(|value| value.as_mut().map(AnyGeometry::update).is_some())
+}
+
 /// 15 values, or 0 without a geometry: class index, type code, manifold
 /// dimension, IsClosed of a line, IsClosedU, V, W, complexity (each -1 where
 /// the class has no such call), bounding box min and max, and the bounding

@@ -116,6 +116,15 @@ impl Canvas<'_> {
         }
     }
 
+    /// Arms from a common point to each other one, without those of zero length.
+    fn rays(&mut self, body: usize, center: Vec3, points: &[Vec3], radius: f64) {
+        for &p in points {
+            if (p - center).dot(p - center) > SHORT {
+                self.cylinder(body, center, p, radius);
+            }
+        }
+    }
+
     /// Arms from each point to the center of mass of the body.
     fn hub(&mut self, body: usize, points: &[Vec3], radius: f64) {
         for &p in points {
@@ -385,8 +394,8 @@ impl SuspensionSpec {
                     s.bell_draglink,
                     s.draglink.radius,
                 );
-                for end in [s.bell_draglink, s.bell_tierod] {
-                    c.cylinder(a.bell_crank, end, s.bell_axle, s.bell_crank.radius);
+                for ends in [[s.bell_draglink, s.bell_axle], [s.bell_axle, s.bell_tierod]] {
+                    c.cylinder(a.bell_crank, ends[0], ends[1], s.bell_crank.radius);
                 }
                 c.cylinder(
                     a.trackbar,
@@ -560,7 +569,7 @@ impl SuspensionSpec {
                     let arm = &s.arm;
                     c.cylinder(a.arms[i], m(arm.chassis), m(arm.com), arm.radius);
                     c.cylinder(a.arms[i], m(arm.spindle), m(arm.com), arm.radius);
-                    c.star(
+                    c.rays(
                         a.arms[i],
                         m(arm.spindle),
                         &[s.upper.arm, s.lower.arm].map(m),
@@ -580,7 +589,7 @@ impl SuspensionSpec {
                     for end in [arm.outer, arm.inner] {
                         c.cylinder(body, m(end), m(arm.spindle), arm.radius);
                     }
-                    c.star(body, m(arm.spindle), &[m(s.spindle.com)], arm.radius);
+                    c.rays(body, m(arm.spindle), &[m(s.spindle.com)], arm.radius);
                 }
                 elements(a.springs, a.shocks, COIL);
             }
@@ -588,7 +597,7 @@ impl SuspensionSpec {
                 for (i, side) in SIDES.into_iter().enumerate() {
                     let m = |p| mirror(p, side);
                     let ends = [s.spindle.com, s.arm.upright, s.tierod[1]].map(m);
-                    c.star(a.uprights[i], m(s.upright.com), &ends, s.upright.radius);
+                    c.rays(a.uprights[i], m(s.upright.com), &ends, s.upright.radius);
                     let (body, r) = (a.arms[i], s.arm.radius);
                     c.cylinder(body, m(s.arm.chassis), m(s.arm.upright), r);
                     // The inner pivot along the X axis of the arm.

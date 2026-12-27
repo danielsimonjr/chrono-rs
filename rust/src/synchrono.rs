@@ -6,6 +6,7 @@
 pub mod agents;
 pub mod environment;
 mod fb;
+mod gauge;
 pub mod gps;
 pub mod lanes;
 pub mod log;
@@ -13,6 +14,7 @@ pub mod manager;
 pub mod messages;
 mod messages_json;
 pub mod multipath;
+pub mod schema;
 mod wire;
 pub mod zombie;
 use crate::{

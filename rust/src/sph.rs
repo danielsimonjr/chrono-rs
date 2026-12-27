@@ -11,6 +11,7 @@ use crate::math::Vec3;
 
 pub mod boundary;
 pub mod cfd;
+pub mod check;
 pub mod crm;
 pub mod cubic;
 pub mod device;
@@ -18,6 +19,8 @@ pub mod dynamics;
 pub mod fea;
 pub mod grid;
 pub mod isph;
+pub mod logging;
+pub mod markers;
 pub mod output;
 pub mod problem;
 pub mod relocator;
@@ -25,6 +28,7 @@ pub mod run;
 pub mod shifting;
 pub mod splashsurf;
 pub mod types;
+pub mod view;
 
 /// `INVPI` of SphGeneral.cuh: 1/pi cut at 14 digits. It differs from the exact
 /// value by 2.1e-15 in relative terms.

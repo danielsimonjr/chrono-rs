@@ -20,25 +20,21 @@
 //! go on).
 //!
 //! What the port does not build yet, [VehicleModel::initialize] refuses with
-//! [ModelError] and leaves the system unchanged: chassis contact shapes
-//! (`SetChassisCollisionType` other than NONE: the descriptions hold no
-//! shapes), the contact mesh of a rigid tire (`RIGID_MESH`: the descriptions
-//! do not name it), deformable tires, a powertrain of a shaft and a simple part, `Duro_Vehicle`, whose roll stabilizer
-//! ([super::trucks::install_duro]) the wheeled vehicle does not hold, and the vehicles and options that no test
-//! compares with the compiled wrapper: `UAZBUS` with shaft brakes, `UAZBUS_SAE`, `LMTV` and `mrole_Full`, and for `UAZBUS`,
-//! `mrole_Reduced`, `G500` and `CityBus` a simple powertrain, SMC contact, a tire step size, initial wheel
-//! speeds, brake locking and rigid or Fiala tires. The
-//! templates of the classes that the options select, not the options, decide
+//! [ModelError] and leaves the system unchanged: two rigid tires on one
+//! spindle (the twin wheels of `CityBus`: a body of [System] has one contact
+//! shape), deformable tires and a powertrain of a shaft and a simple part.
+//! A [System] does not detect the contacts of the chassis shapes of
+//! `SetChassisCollisionType` ([VehicleModel::chassis_collision_models]): the
+//! caller gives them. The templates of the classes that the options select, not the options, decide
 //! the powertrain and the tire model, since a wrapper may build one class for
 //! several types.
 //!
-//! A vehicle has two to four axles. Limits of this version that a model family
-//! meets when it adds its data: one vehicle class
-//! per driveline, brake and steering choice, and no options beyond the ones
-//! shared by the wrappers (no `SetRigidSteeringColumn` or `UseTierodBodies`
-//! of `HMMWV_Full`). The tires apply their force one step late, as
-//! `ChWheel::Synchronize` does ([System::set_tire_force_lag]).
+//! A vehicle has two to four axles. The wrapper has no
+//! `SetRigidSteeringColumn` of `HMMWV_Full`. The tires apply their force one step late, as
+//! `ChWheel::Synchronize` does ([System::set_tire_force_lag]); a rigid tire has contacts, whose forces the solver
+//! finds in the step itself.
 use crate::{
+    antiroll::AntirollBarSpec,
     coupled::Couplings,
     joints::Solver,
     kinematics::MovingFrame,
@@ -49,15 +45,16 @@ use crate::{
     terrain::DiscMethod,
     vehicle_core::DriverCommands,
     wheeled::{
-        AxleSpec, ModelVehicleSpec, MultiAxleSpec, ShaftVehicleSpec, SteeringSpec, SuspensionSpec,
-        VehicleSpec, WheeledVehicle, XwdVehicleSpec,
+        AxleSpec, BalancerSpec, ModelVehicleSpec, MultiAxleSpec, SimpleAxlesSpec, SteeringSpec,
+        SuspensionSpec, TorsionTruckSpec, TrailerSpec, VehicleSpec, WalkingBeamSpec,
+        WheeledVehicle,
     },
 };
 use std::collections::BTreeMap;
 
-use super::truck_vehicle::TRUCK_VEHICLES;
-pub use super::{trucks::TireOperation, BrakeType};
+pub use super::{car_wrappers::ArtcarOptions, trucks::TireOperation, BrakeType};
 
+mod contact;
 mod visual;
 pub use visual::{VehiclePart, VehicleShape, VehicleShapes, VehicleVisualization};
 
@@ -373,6 +370,8 @@ pub enum ModelError {
     NoTireClass,
     /// The port does not build this option yet (see the module documentation).
     Unsupported(&'static str),
+    /// The caller did not give the text of this Wavefront file, named by its path in `data/vehicle`.
+    MissingFile(&'static str),
     /// A description or a part was refused by its reader or installer.
     Invalid,
 }
@@ -389,6 +388,8 @@ pub struct VehicleModel {
     omegas_set: usize,
     compiled_quirks: bool,
     tierod_bodies: bool,
+    walking_beam: bool,
+    artcar: ArtcarOptions,
 }
 
 // ChTire::m_stepsize of a new tire in s (ChTire.cpp:40).
@@ -406,6 +407,8 @@ impl VehicleModel {
             omegas_set: 0,
             compiled_quirks: false,
             tierod_bodies: false,
+            walking_beam: false,
+            artcar: ArtcarOptions::default(),
         })
     }
 
@@ -524,7 +527,9 @@ impl VehicleModel {
     /// front. False, unchanged, for a value that is not finite or a number of
     /// values other than 4, 6 and 8; [Self::initialize_in] refuses
     /// ([ModelError::Invalid]) a number other than that of the wheels, which
-    /// `ChWheeledVehicle::Initialize` reads past its end.
+    /// `ChWheeledVehicle::Initialize` reads past its end. The compiled `mrole_Full` uses the first four values only,
+    /// 1 and 2 for the wheels of the axles 0 and 1, 3 and 4 for those of the axles 2 and 3
+    /// (mrole_VehicleFull.cpp:168-175); [Self::set_compiled_quirks] does the same.
     pub fn set_init_wheel_ang_vels(&mut self, omega: &[f64]) -> bool {
         let ok = matches!(omega.len(), 4 | 6 | 8) && omega.iter().all(|x| x.is_finite());
         if ok {
@@ -590,6 +595,27 @@ impl VehicleModel {
         ok
     }
 
+    /// `ARTcar::SetMaxMotorVoltageRatio`, `SetStallTorque` and `SetTireRollingResistance`. False, unchanged, for the
+    /// other wrappers and for values that [ArtcarOptions::json] refuses.
+    pub fn set_artcar_options(&mut self, options: ArtcarOptions) -> bool {
+        let ok = self.name() == "ARTcar" && options.json("ARTcar_EngineSimpleMap").is_some();
+        if ok {
+            self.artcar = options;
+        }
+        ok
+    }
+
+    /// `MTV::UseWalkingBeamRearSuspension`: rear axles with three links in place of leaf springs (the default); their
+    /// springs stand on the walking beams either way. False, unchanged, for the other wrappers, which have no such
+    /// option.
+    pub fn use_walking_beam_rear_suspension(&mut self, walking_beam: bool) -> bool {
+        let ok = self.name() == "MTV";
+        if ok {
+            self.walking_beam = walking_beam;
+        }
+        ok
+    }
+
     /// `mrole::SelectRoadOperation`, `SelectOffroadSoilOperation` and
     /// `SelectOffroadSandOperation`.
     pub fn select_operation(&mut self, operation: TireOperation) {
@@ -650,6 +676,16 @@ impl VehicleModel {
     /// `ChVehicle` sets them; the vehicle on a flat terrain at height 0 with
     /// friction 0.8 until the caller sets [System::wheel_terrain_mut].
     pub fn initialize(&self) -> Result<ModelVehicle, ModelError> {
+        self.initialize_with(&|_| None)
+    }
+
+    /// [Self::initialize] with the Wavefront files that the chassis types `HULLS` and `MESH` and the tire type
+    /// `RIGID_MESH` read: `files` returns the text of a file by its path in `data/vehicle`.
+    /// [ModelError::MissingFile] for a file that it does not know.
+    pub fn initialize_with(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<ModelVehicle, ModelError> {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.joint_solver = Solver::ChronoBb;
         let settings = BbContactSettings {
@@ -667,7 +703,8 @@ impl VehicleModel {
         }
         let mut train = Train::default();
         let mut links = Couplings::default();
-        let vehicle = self.initialize_in(&mut world, &mut train, &mut links)?;
+        let systems = (&mut world, &mut train, &mut links);
+        let vehicle = self.initialize_in_with(systems, files)?;
         Ok(ModelVehicle {
             world,
             train,
@@ -686,14 +723,18 @@ impl VehicleModel {
         train: &mut Train,
         links: &mut Couplings,
     ) -> Result<WheeledVehicle, ModelError> {
+        self.initialize_in_with((world, train, links), &|_| None)
+    }
+
+    /// [Self::initialize_in] with the files of [Self::initialize_with].
+    pub fn initialize_in_with(
+        &self,
+        (world, train, links): (&mut System, &mut Train, &mut Couplings),
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<WheeledVehicle, ModelError> {
         let o = &self.options;
         let parts = self.parts()?;
-        if o.chassis_collision != ChassisCollision::None {
-            return Err(ModelError::Unsupported("chassis contact shapes"));
-        }
-        if parts.vehicle == "Duro_Vehicle" {
-            return Err(ModelError::Unsupported("roll stabilizer of Duro_Vehicle"));
-        }
+        self.chassis_collision_models(o.contact_method, files)?;
         let mut simple = None;
         let power = match (parts.engine, parts.transmission) {
             (Some(e), Some(t)) => {
@@ -714,9 +755,6 @@ impl VehicleModel {
                         simple = Some(p.ok_or(ModelError::Invalid)?);
                         None
                     }
-                    _ if self.compared_in_part() => {
-                        return Err(ModelError::Unsupported("simple-map powertrain"))
-                    }
                     _ => return Err(ModelError::Unsupported("a shaft and a simple part")),
                 }
             }
@@ -724,27 +762,15 @@ impl VehicleModel {
         };
         // The front axle and the others: a wrapper may put another class on the rear axle.
         let tires = [parts.tire, super::car_wrappers::rear_tire(parts.tire)];
-        let tires = [self.fitted_tire(tires[0])?, self.fitted_tire(tires[1])?];
-        if let Some(what) = self.unverified(simple.is_some(), &template(&tires[0])?) {
-            return Err(ModelError::Unsupported(what));
-        }
-        let text = super::json(parts.vehicle).ok_or(ModelError::Invalid)?;
-        let files = super::input_files(parts.vehicle).ok_or(ModelError::Invalid)?;
-        let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        // The trucks keep their refusals until a replay of the compiled wrapper covers them.
-        if TRUCK_VEHICLES.contains(&parts.vehicle)
-            && parts.vehicle != "U401_Vehicle"
-            && VehicleSpec::from_json(&text, &catalog).is_none()
-        {
-            return Err(match ShaftVehicleSpec::from_json(&text, &catalog) {
-                Some(_) => ModelError::Unsupported("shaft brakes on the wheels of a vehicle"),
-                None => ModelError::Unsupported("more than two axles or a jointed chassis"),
-            });
-        }
+        let tires = [
+            self.fitted_tire(tires[0], files)?,
+            self.fitted_tire(tires[1], files)?,
+        ];
+        let manifest = self.manifest(parts.vehicle).ok_or(ModelError::Invalid)?;
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let systems = (&mut w, &mut t, &mut l);
         let mut car = self
-            .install(&text, &catalog, power.as_ref(), systems)
+            .install(&manifest, power.as_ref(), systems)
             .ok_or(ModelError::Invalid)?;
         if let Some(p) = simple {
             car.initialize_simple_powertrain(p)
@@ -752,14 +778,33 @@ impl VehicleModel {
         }
         let twins = car.car.outer_wheels[0].iter().flatten().copied();
         let front: Vec<usize> = car.wheels().take(2).chain(twins).collect();
-        let wheels: Vec<usize> = car.wheels().chain(car.outer_wheels()).collect();
+        let mut wheels: Vec<usize> = car.wheels().chain(car.outer_wheels()).collect();
         let others: Vec<usize> = wheels
             .iter()
             .copied()
             .filter(|id| !front.contains(id))
             .collect();
+        if car.outer_wheels().next().is_some() && template(&tires[1])? == "RigidTire" {
+            return Err(ModelError::Unsupported("two rigid tires on one spindle"));
+        }
         for (wheels, tire) in [&front, &others].into_iter().zip(&tires) {
-            super::cars::fit_tires(&mut w, wheels, tire, |_| None).ok_or(ModelError::Invalid)?;
+            super::cars::fit_tires(&mut w, wheels, tire, files).ok_or(ModelError::Invalid)?;
+        }
+        if let Some((class, tire)) = super::trucks::trailer(self.name()) {
+            let spec = super::truck_vehicle::spec(class, TrailerSpec::from_json);
+            let spec = spec.ok_or(ModelError::Invalid)?;
+            let omega = self
+                .start_omegas(car.axle_count())
+                .ok_or(ModelError::Invalid)?;
+            let spin = [omega[omega.len() - 2], omega[omega.len() - 1]];
+            let systems = (&mut w, &mut t, &mut l);
+            car.attach_trailer(&spec, systems, spin, self.compiled_quirks)
+                .ok_or(ModelError::Invalid)?;
+            let own = car.trailer().map_or(0, |t| 2 * t.first_axle);
+            let behind: Vec<usize> = car.wheels().skip(own).collect();
+            let tire = self.class_json(tire).ok_or(ModelError::Invalid)?;
+            super::cars::fit_tires(&mut w, &behind, &tire, files).ok_or(ModelError::Invalid)?;
+            wheels.extend(behind);
         }
         for wheel in wheels {
             let step = match o.tire_step_size {
@@ -780,7 +825,8 @@ impl VehicleModel {
         car.set_steering_lag(&mut w, lag)
             .ok_or(ModelError::Invalid)?;
         car.set_load_lag(lag);
-        if o.chassis_fixed {
+        // Kraz_tractor_Chassis.cpp:39-40 drops the argument `fixed` of its constructor.
+        if o.chassis_fixed && !(self.compiled_quirks && self.name() == "Kraz") {
             w.body_mut(car.car.chassis.body)
                 .ok_or(ModelError::Invalid)?
                 .fixed = true;
@@ -795,67 +841,91 @@ impl VehicleModel {
         Ok(car)
     }
 
-    /// Whether tests compare the vehicle of this wrapper with the compiled one for fewer options than those of the
-    /// others ([Self::unverified]). The CityBus replay does not converge within the solver limit of the port
-    /// (tests/models_cars3_wrappers.rs).
-    fn compared_in_part(&self) -> bool {
-        let trucks = &super::trucks::WRAPPERS;
-        let truck = self.name() != "U401" && trucks.iter().any(|w| w.name == self.name());
-        truck || matches!(self.name(), "G500" | "CityBus")
-    }
-
-    /// The first option in use that no test compares with the compiled wrapper of [Self::compared_in_part]: `simple`
-    /// says that the powertrain is one of the simple classes, `tire` is the template of the tire class.
-    fn unverified(&self, simple: bool, tire: &str) -> Option<&'static str> {
-        if !self.compared_in_part() {
-            return None;
+    /// The description of the vehicle class `class`, with the values of the compiled class under
+    /// [Self::set_compiled_quirks].
+    fn manifest(&self, class: &str) -> Option<Manifest> {
+        let edits = self.edits(class);
+        let (text, driven) = super::compiled_vehicle(class, self.compiled_quirks, &edits)?;
+        let files = super::compiled_input_files(class, self.compiled_quirks, &edits)?;
+        let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let mut manifest = Manifest::read(&text, &catalog)?;
+        if let Some(driven) = driven {
+            manifest.set_driven(driven);
         }
-        let o = &self.options;
-        [
-            (simple, "simple-map powertrain"),
-            (o.contact_method != ContactMethod::Nsc, "SMC contact"),
-            (o.tire_step_size > 0., "tire step size"),
-            (
-                o.init_wheel_ang_vel != [0.; 4] || self.further_omegas != [0.; 4],
-                "initial wheel speeds",
-            ),
-            (o.brake_locking, "brake locking"),
-            (
-                matches!(tire, "RigidTire" | "FialaTire"),
-                "rigid and Fiala tires on this vehicle",
-            ),
-        ]
-        .into_iter()
-        .find_map(|(chosen, what)| chosen.then_some(what))
+        Some(manifest)
     }
 
-    /// The vehicle of a manifest ([Manifest::read]).
+    /// The parts of the vehicle class that follow the options beyond its description.
+    fn edits(&self, class: &str) -> Vec<super::Edit> {
+        match self.name() {
+            "mrole_Full" | "mrole_Reduced" => {
+                super::trucks::mrole_edits(class, self.options.drive, self.options.brake)
+            }
+            "MTV" if !self.walking_beam => super::trucks::MTV_LEAF_SPRINGS.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The initial speeds of the wheels of a vehicle with `axles` axles.
+    fn start_omegas(&self, axles: usize) -> Option<Vec<f64>> {
+        if self.compiled_quirks && self.name() == "Kraz" {
+            // Kraz.cpp:93 does not hand m_initOmega to the tractor.
+            return Some(vec![0.; 2 * axles]);
+        }
+        if self.compiled_quirks && self.name() == "mrole_Full" {
+            // mrole_VehicleFull.cpp:168-175 gives the first two speeds to both steered axles and the next two to
+            // both rear axles, and reads no other.
+            let o = self.options.init_wheel_ang_vel;
+            return Some(vec![o[0], o[1], o[0], o[1], o[2], o[3], o[2], o[3]]);
+        }
+        self.init_wheel_ang_vels(axles)
+    }
+
+    /// The vehicle of a manifest.
     fn install(
         &self,
-        text: &str,
-        files: &BTreeMap<&str, &str>,
+        manifest: &Manifest,
         power: Option<&ShaftPowertrainSpec>,
         systems: (&mut System, &mut Train, &mut Couplings),
     ) -> Option<WheeledVehicle> {
         type Car = WheeledVehicle;
-        let manifest = Manifest::read(text, files)?;
         let (frame, speed) = (self.options.init_position, self.options.init_fwd_vel);
         let quirks = self.compiled_quirks;
         let four = || self.init_wheel_ang_vels(2)?.try_into().ok();
-        match &manifest {
+        match manifest {
             Manifest::Two(spec) => {
                 Car::install_spinning(spec, power, systems, frame, speed, four()?, quirks)
             }
             Manifest::Model(spec) => {
-                Car::install_model(spec, power, systems, frame, speed, four()?, quirks)
+                let (world, train, links) = systems;
+                let at = (&mut *world, train, links);
+                let mut car = Car::install_model(spec, power, at, frame, speed, four()?, quirks)?;
+                if self.name() == "Duro" {
+                    super::trucks::add_stabilizer(&mut car, world, &spec.axles)?;
+                    if !quirks {
+                        let velocity = frame.rotation.rotate(speed * Vec3::X);
+                        for id in car.body_range() {
+                            world.body_mut(id)?.velocity = velocity;
+                        }
+                    }
+                }
+                Some(car)
             }
             Manifest::Multi(spec) => {
-                let omega = self.init_wheel_ang_vels(spec.axles.len())?;
+                let omega = self.start_omegas(spec.axles.len())?;
                 Car::install_multi_axle(spec, power, systems, frame, speed, &omega, quirks)
             }
-            Manifest::Xwd(spec) => {
-                let omega = self.init_wheel_ang_vels(spec.axles.len())?;
-                Car::install_xwd(spec, power, systems, frame, speed, &omega, quirks)
+            Manifest::Torsion(spec) => {
+                let omega = self.start_omegas(spec.vehicle.axles.len())?;
+                Car::install_torsion(spec, power, systems, frame, speed, &omega, quirks)
+            }
+            Manifest::Walking(spec) => {
+                let omega = self.start_omegas(spec.vehicle.axles.len())?;
+                Car::install_walking_beam(spec, power, systems, frame, speed, &omega, quirks)
+            }
+            Manifest::Simple(spec) => {
+                let omega = self.start_omegas(spec.axles.len())?;
+                Car::install_simple_axles(spec, power, systems, frame, speed, &omega, quirks)
             }
         }
     }
@@ -866,25 +936,33 @@ impl VehicleModel {
         if class == "FEDA_Pac02Tire" {
             super::feda::pac02_json(self.options.tire_pressure)
         } else if self.name() == "ARTcar" {
-            super::car_wrappers::ArtcarOptions::default().json(class)
+            self.artcar.json(class)
         } else {
-            super::json(class)
+            super::compiled_json(class, self.compiled_quirks)
         }
     }
 
-    fn fitted_tire(&self, class: &str) -> Result<String, ModelError> {
+    fn fitted_tire(
+        &self,
+        class: &str,
+        files: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<String, ModelError> {
         let text = self.class_json(class).ok_or(ModelError::Invalid)?;
         // The template of the class, not the option, picks the model: a
         // wrapper that falls back to another tire class for an option (as
         // `jeep::Cherokee` builds TMeasy tires for every non-rigid type) is
         // built as C++ builds it.
         match template(&text)?.as_str() {
-            // The mesh of the class is not in the tables.
-            "RigidTire" if self.options.tire == TireKind::RigidMesh => {
-                Err(ModelError::Unsupported("the contact mesh of a rigid tire"))
+            "RigidTire" => {
+                let kind = self.options.tire;
+                if let (TireKind::RigidMesh, Some((file, _))) =
+                    (kind, super::contact::tire_contact_mesh(class))
+                {
+                    super::contact::read_file(files, file)?;
+                }
+                contact::with_contact_mesh(class, kind, text).ok_or(ModelError::Invalid)
             }
-            "RigidTire" | "FialaTire" | "TMeasyTire" | "TMsimpleTire" | "Pac89Tire"
-            | "Pac02Tire" => Ok(text),
+            "FialaTire" | "TMeasyTire" | "TMsimpleTire" | "Pac89Tire" | "Pac02Tire" => Ok(text),
             _ => Err(ModelError::Unsupported("deformable tires on a vehicle")),
         }
     }
@@ -895,7 +973,9 @@ enum Manifest {
     Two(VehicleSpec),
     Model(ModelVehicleSpec),
     Multi(MultiAxleSpec),
-    Xwd(XwdVehicleSpec),
+    Torsion(TorsionTruckSpec),
+    Walking(WalkingBeamSpec),
+    Simple(SimpleAxlesSpec),
 }
 
 impl Manifest {
@@ -906,8 +986,23 @@ impl Manifest {
         let two = || VehicleSpec::from_json(text, files).map(Self::Two);
         let model = || ModelVehicleSpec::from_json(text, files).map(Self::Model);
         let multi = || MultiAxleSpec::from_json(text, files).map(Self::Multi);
-        let xwd = || XwdVehicleSpec::from_json(text, files).map(Self::Xwd);
-        two().or_else(model).or_else(multi).or_else(xwd)
+        let simple = || SimpleAxlesSpec::from_json(text, files).map(Self::Simple);
+        let walking = || WalkingBeamSpec::from_json(text, files).map(Self::Walking);
+        let torsion = || TorsionTruckSpec::from_json(text, files).map(Self::Torsion);
+        let shafts = || two().or_else(model).or_else(multi);
+        shafts().or_else(torsion).or_else(walking).or_else(simple)
+    }
+
+    /// The axles that the differentials turn, in the order of the driveline.
+    fn set_driven(&mut self, axles: Vec<usize>) {
+        *match self {
+            Self::Two(s) => &mut s.driven,
+            Self::Model(s) => &mut s.driven,
+            Self::Multi(s) => &mut s.driven,
+            Self::Torsion(s) => &mut s.vehicle.driven,
+            Self::Walking(s) => &mut s.vehicle.driven,
+            Self::Simple(s) => &mut s.driven,
+        } = axles;
     }
 
     /// The suspension of every axle with its location in the chassis frame.
@@ -919,7 +1014,32 @@ impl Manifest {
             Self::Two(s) => list(&s.axles),
             Self::Model(s) => list(&s.axles),
             Self::Multi(s) => list(&s.axles),
-            Self::Xwd(s) => list(&s.axles),
+            Self::Torsion(s) => list(&s.vehicle.axles),
+            Self::Walking(s) => list(&s.vehicle.axles),
+            Self::Simple(s) => list(&s.axles),
+        }
+    }
+
+    /// The balancer of the walking beams, with its place in the frame of the rear chassis.
+    fn balancer(&self) -> Option<(&BalancerSpec, Vec3)> {
+        match self {
+            Self::Walking(s) => Some((&s.balancer, s.location)),
+            _ => None,
+        }
+    }
+
+    /// The anti-roll bar of every axle.
+    fn bars(&self) -> Vec<Option<&AntirollBarSpec>> {
+        fn list<B>(axles: &[AxleSpec<B>]) -> Vec<Option<&AntirollBarSpec>> {
+            axles.iter().map(|a| a.bar.as_ref().map(|b| &b.0)).collect()
+        }
+        match self {
+            Self::Two(s) => list(&s.axles),
+            Self::Model(s) => list(&s.axles),
+            Self::Multi(s) => list(&s.axles),
+            Self::Torsion(s) => list(&s.vehicle.axles),
+            Self::Walking(s) => list(&s.vehicle.axles),
+            Self::Simple(s) => list(&s.axles),
         }
     }
 
@@ -929,7 +1049,15 @@ impl Manifest {
             Self::Two(s) => vec![(&s.steering, s.mount)],
             Self::Model(s) => vec![(&s.steering, s.mount)],
             Self::Multi(MultiAxleSpec { steering, .. })
-            | Self::Xwd(XwdVehicleSpec { steering, .. }) => {
+            | Self::Torsion(TorsionTruckSpec {
+                vehicle: MultiAxleSpec { steering, .. },
+                ..
+            })
+            | Self::Walking(WalkingBeamSpec {
+                vehicle: MultiAxleSpec { steering, .. },
+                ..
+            })
+            | Self::Simple(SimpleAxlesSpec { steering, .. }) => {
                 steering.iter().map(|(s, mount)| (s, *mount)).collect()
             }
         }
@@ -997,11 +1125,11 @@ impl ModelVehicle {
             .lock_axle_differential(&mut self.train, axle, lock)
     }
 
-    /// `LockCentralDifferential(0, lock)`, see
-    /// [WheeledVehicle::lock_central_differential].
-    pub fn lock_central_differential(&mut self, lock: bool) -> Option<()> {
+    /// `LockCentralDifferential(which, lock)`, every clutch for None (`which =
+    /// -1`), see [WheeledVehicle::lock_central_differential].
+    pub fn lock_central_differential(&mut self, which: Option<usize>, lock: bool) -> Option<()> {
         self.vehicle
-            .lock_central_differential(&mut self.train, lock)
+            .lock_central_differential(&mut self.train, which, lock)
     }
 
     /// `GetVehicle().GetMass()` in kg.
@@ -1027,7 +1155,8 @@ mod tests {
         assert_eq!(*m.options(), HMMWV_DEFAULTS);
         assert_eq!(m.parts().unwrap().tire, "HMMWV_RigidTire");
         m.set_tire_type(TireKind::RigidMesh);
-        assert!(matches!(m.initialize(), Err(ModelError::Unsupported(_))));
+        let mesh = ModelError::MissingFile("hmmwv/hmmwv_tire_coarse.obj");
+        assert!(matches!(m.initialize(), Err(e) if e == mesh));
         m.set_tire_type(TireKind::TMeasy);
         let before = m;
         assert!(!m.set_init_position(Frame {
@@ -1061,5 +1190,17 @@ mod tests {
                 assert!(super::super::json(name).is_some(), "{name}");
             }
         }
+    }
+
+    /// ChVehicle.cpp:62-66, and the recovery speed of a new ChSystem.
+    #[test]
+    fn a_new_system_has_the_gravity_and_solver_of_the_vehicle() {
+        let mut m = VehicleModel::new("HMMWV_Full").unwrap();
+        m.set_tire_type(TireKind::TMeasy);
+        let world = m.initialize().unwrap().world;
+        assert_eq!(world.gravity, Vec3::new(0., 0., -9.81));
+        assert_eq!(world.joint_solver, Solver::ChronoBb);
+        assert_eq!(world.bb_contact_settings().max_iterations, 150);
+        assert_eq!(world.max_penetration_recovery_speed(), Some(0.6));
     }
 }

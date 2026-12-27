@@ -71,6 +71,8 @@ impl Sweep {
                 || MeshTree::rounded(a)
                 || MeshTree::rounded(b)
                 || MeshTree::face_pair(a, b)
+                || MeshTree::listed(a)
+                || MeshTree::listed(b)
         };
         let mut bounds = Aabb::default();
         let mut vertices_left = 1usize << 24;
@@ -82,7 +84,13 @@ impl Sweep {
                 continue;
             }
             let envelope = body.active_envelope(nsc);
-            let (aabb, center) = if let Some(mesh) = &body.mesh {
+            let (aabb, center) = if let Some(shapes) = &body.shapes {
+                vertices_left = vertices_left.checked_sub(shapes.len())?;
+                (
+                    MeshTree::bounds(body, nsc)?,
+                    body.collision_frame().position,
+                )
+            } else if let Some(mesh) = &body.mesh {
                 vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
                 // The tree still computes this proxy's bounds. Charge it
                 // without adding an interval that cannot produce hits.
@@ -216,7 +224,10 @@ impl Sweep {
                 let x = first.bounds;
                 let y = second.bounds;
                 let scalar_pair = scalar && (a.mesh.is_some() || b.mesh.is_some());
-                let overlaps = if scalar_pair && MeshTree::face_pair(a, b) {
+                let overlaps = if scalar_pair && MeshTree::face_pair(a, b)
+                    || MeshTree::listed(a)
+                    || MeshTree::listed(b)
+                {
                     // Without the tree, a one-face mesh pair is created as on
                     // Bullet's first pass, from the exact proxy bounds.
                     mesh_tree::intersects(MeshTree::bounds(a, nsc)?, MeshTree::bounds(b, nsc)?)
@@ -355,12 +366,7 @@ impl Sweep {
         active: &std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>,
     ) {
         use std::collections::{BTreeMap, BTreeSet};
-        let compound = |id: usize| {
-            bodies[id]
-                .mesh
-                .as_ref()
-                .is_some_and(|m| m.faces().len() > 1)
-        };
+        let compound = |id: usize| bodies[id].has_child_slots();
         let Some(tree) = &self.trial_tree else {
             return;
         };

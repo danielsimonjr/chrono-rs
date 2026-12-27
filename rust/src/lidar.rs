@@ -241,7 +241,8 @@ impl Lidar {
     /// Trace the closest visible surface for each pixel at a world-space
     /// sensor pose. Optionally skip the mounting body. Output is indexed by
     /// `row * width + column`, starting at minimum elevation and azimuth.
-    /// Returns None for invalid geometry or failed buffer allocation.
+    /// Returns None for invalid geometry, a visible body with several shapes ([crate::physics::Body::set_collision_model])
+    /// or failed buffer allocation.
     pub fn scan(&self, system: &System, pose: Frame, ignore: Option<usize>) -> Option<Vec<Return>> {
         let scene = Scene::new(system, pose, ignore)?;
         let mut points = Vec::new();
@@ -275,7 +276,14 @@ impl Scene {
                 || body.capsule.is_some()
                 || body.cylinder.is_some()
                 || body.mesh.is_some();
-            if Some(id) == ignore || body.is_removed() || (body.radius == 0. && !oriented) {
+            if Some(id) == ignore || body.is_removed() {
+                continue;
+            }
+            // A list of shapes has no traced form here.
+            if body.shapes.is_some() {
+                return None;
+            }
+            if body.radius == 0. && !oriented {
                 continue;
             }
             if !body.position.is_finite() || !body.radius.is_finite() || body.radius < 0. {

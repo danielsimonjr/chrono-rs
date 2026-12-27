@@ -50,13 +50,13 @@ for (const r of choices) {
     assert.equal(JSON.parse(models.json(parts.vehicle))["Steering Subsystems"].map(x => x["Input File"]).join("|"),
         r[12], r.join());
 }
-assert.equal(choices.length, 72);
+assert.equal(choices.length, 89);
 {
-    // The compiled mrole_Reduced::Initialize crashes; the port gives it the classes of mrole_Full with simple brakes.
+    // The compiled mrole_Reduced::Initialize crashes; the port gives it the classes of mrole_Full.
     const { vehicle, engine, transmission, tire } = models.vehicleModelParts("mrole_Reduced", { tire: "tmeasy" });
     assert.deepEqual([vehicle, engine, transmission, tire], ["mrole_VehicleReduced", "mrole_EngineShafts",
         "mrole_AutomaticTransmissionShafts", "mrole_TMeasyTire"]);
-    assert.throws(() => models.vehicleModelParts("mrole_Reduced", { tire: "tmeasy", brake: "shafts" }), RangeError);
+    assert.equal(models.vehicleModelParts("mrole_Reduced", { tire: "tmeasy", brake: "shafts" }).vehicle, vehicle);
 }
 
 // Duro and U401: the templates of the classes by the codes of models-trucks.sh.
@@ -97,7 +97,8 @@ assert.equal(choices.length, 72);
 }
 
 // Refused names and options.
-for (const [name, options] of [["mrole", {}], ["LMTV", { tire: "pac02" }], ["mrole_Full", { drive: "awd8" }],
+for (const [name, options] of [["mrole", {}], ["LMTV", { tire: "pac02" }], ["MTV", { drive: "awd8" }],
+    ["LMTV", { walkingBeam: true }],
     ["LMTV", { operation: "mud" }], ["", {}], ["LMTV", { speed: NaN }], ["LMTV", { rotation: [2, 0, 0, 0] }]]) {
     assert.throws(() => models.vehicleModelParts(name, options), RangeError, name);
 }
@@ -122,9 +123,8 @@ for (const [index, [options, nb, windows, locked]] of cases.entries()) {
     world.setBbContactSettings({ maxIterations: 4096 });
     world.setMaxPenetrationRecoverySpeed(0.6);
     world.resetWheelTerrain(0, Math.fround(0.9));
-    for (const name of ["UAZBUS", "UAZBUS_SAE", "LMTV", "mrole_Full", "Duro"]) {
-        assert.throws(() => system.addVehicleModel(name, { tire: "tmeasy" }), RangeError, name);
-    }
+    assert.throws(() => system.addVehicleModel("LMTV", { tire: "tmeasy", engine: "shafts",
+        transmission: "automaticSimpleMap" }), RangeError);
     const car = system.addVehicleModel("mrole_Reduced", { tire: "tmeasy", position: [0, 0, 0.64], ...options });
     if (locked) {
         car.lockAxleDifferential(0, true);

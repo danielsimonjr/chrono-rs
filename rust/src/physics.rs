@@ -64,6 +64,7 @@ pub use sleep::Sleep;
 use crate::broadphase::Sweep;
 use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
 use crate::hydraulic::{Actuator, Mount, Response, State};
+use crate::links::LinkTsda;
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 use crate::solver::{Apgd, ChronoPsor, PJacobi};
@@ -196,6 +197,8 @@ pub struct Body {
     /// The pose in mass-center axes of the Bullet collision object that holds the primitive shape as the child of a
     /// compound, as ChCollisionModelBullet does for a shape with a frame of its own. None for a centered shape.
     pub(crate) compound: Option<Frame>,
+    /// The shapes of [Self::set_collision_model] when they are more than one shape at REF. Exclusive with other shapes.
+    pub(crate) shapes: Option<std::sync::Arc<crate::geometry::shape_list::ShapeList>>,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
     /// ChBody::EnableCollision: a disabled body keeps its shape and its filter, but it has no contacts and no ray
@@ -252,6 +255,7 @@ impl Body {
             hertz_material,
             smc_material,
             compound,
+            shapes,
             family,
             mask,
             collide,
@@ -297,6 +301,7 @@ impl Body {
             hertz_material: *hertz_material,
             smc_material: *smc_material,
             compound: *compound,
+            shapes: shapes.clone(),
             family: *family,
             mask: *mask,
             collide: *collide,
@@ -481,6 +486,7 @@ impl Body {
             hertz_material: HertzMaterial::default(),
             smc_material: SmcMaterial::default(),
             compound: None,
+            shapes: None,
             family: 0,
             mask: u16::MAX,
             collide: true,
@@ -748,6 +754,7 @@ impl Body {
                 + u8::from(self.capsule.is_some())
                 + u8::from(self.cylinder.is_some())
                 + u8::from(self.mesh.is_some())
+                + u8::from(self.shapes.is_some())
                 <= 1
         {
             Ok(())
@@ -821,6 +828,8 @@ pub struct Spring {
 struct SpringLink {
     geometry: Spring,
     law: Option<ForceLaw>,
+    /// The force and the states of [System::set_spring_ode], in place of `law` and the linear terms.
+    ode: Option<LinkTsda>,
 }
 
 /// Instantaneous state of a translational spring and damper at its two anchors.
@@ -843,7 +852,11 @@ impl SpringLink {
         bodies: &[Body],
         stored: &[Body],
         [qa, qb]: [Quat; 2],
+        time: f64,
     ) -> (SpringState, [Vec3; 2], Vec3) {
+        if self.ode.is_some() {
+            return spring_ode::evaluate(self, bodies, stored, [qa, qb], time);
+        }
         let a = &bodies[self.geometry.a];
         let b = &bodies[self.geometry.b];
         let ra = qa.rotate(self.geometry.local_a);
@@ -883,18 +896,24 @@ impl SpringLink {
         )
     }
 
-    fn apply(&self, bodies: &mut [Body], stored: &[Body]) {
+    /// Put the force on the bodies. A link with an ODE returns itself as updated at `time`, None when it fails.
+    fn apply(&self, bodies: &mut [Body], stored: &[Body], time: f64) -> Option<Option<LinkTsda>> {
         let rotations = [
             bodies[self.geometry.a].orientation,
             bodies[self.geometry.b].orientation,
         ];
-        let (state, [pa, pb], axis) = self.evaluate(bodies, stored, rotations);
+        let (state, [pa, pb], axis) = if self.ode.is_some() {
+            return spring_ode::apply(self, bodies, stored, rotations, time).map(Some);
+        } else {
+            self.evaluate(bodies, stored, rotations, time)
+        };
         if state.length == 0.0 {
-            return;
+            return Some(None);
         }
         let force = axis * state.force;
         bodies[self.geometry.a].apply_force_at(-force, pa);
         bodies[self.geometry.b].apply_force_at(force, pb);
+        Some(None)
     }
 }
 
@@ -1172,6 +1191,17 @@ pub struct CompiledQuirks {
     /// ChPhysicsItem.h documents that the item gathers its reactions and fetches them from the constraints, so the
     /// default returns all of them. No step reads this switch.
     pub gathered_multipliers: bool,
+    /// Correct the phase of a ChLinkLockGear ([crate::joints::GearSpec]) as the compiled update does: it takes a
+    /// turn off an error above pi only (ChLinkLockGear.cpp:323), so an error below -pi is corrected the long way round.
+    /// The default corrects the short way.
+    pub gear_phase: bool,
+    /// Choose the rows of [System::remove_redundant_constraints] as compiled: the last QR pivots, as many as are at most
+    /// as large as the tolerance (ChSystem.cpp:1525-1532). The factorization does not know that tolerance, so a small
+    /// pivot before a large one removes an independent row and keeps the dependent one. With `remove_links` every link
+    /// without rows leaves (ChSystem.cpp:1622-1630), and so do the springs of ChLinkTSDA and ChLinkRSDA, which never have
+    /// one. ChSystem.h documents that redundant links get removed, so the default takes the dependent rows and the mates
+    /// without a row.
+    pub redundant_constraints: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1222,7 +1252,7 @@ pub struct System {
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
     /// The multipliers of the rows of each joint, except those of the distance joints.
-    multipliers: Vec<Vec<f64>>,
+    multipliers: Vec<crate::joints::RowMultipliers>,
     distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
@@ -1253,6 +1283,8 @@ pub struct System {
     pub(crate) feeders: Vec<Feeder>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
+    /// The springs with an ODE after the step, committed like the plastic history.
+    trial_springs: Vec<(usize, LinkTsda)>,
     scm: Option<crate::scm::Grid>,
     pub(crate) wheels: Vec<crate::wheel::Wheel>,
     pub(crate) wheel_terrain: crate::terrain::Terrain,
@@ -1296,7 +1328,8 @@ pub struct System {
     // The callback, the materials and the stiffness of the contacts of the next steps.
     contact_hooks: contact_hooks::ContactHooks,
     collision_engine: collision_system::Engine,
-    loaded_multipliers: Option<system_checkpoint::LoadedMultipliers>,
+    timing: step_timers::StepTiming,
+    matrix_write: matrix_write::MatrixWrite,
 }
 
 impl Default for System {
@@ -1357,6 +1390,7 @@ impl System {
             custom_loads: Vec::new(),
             feeders: Vec::new(),
             trial_plastic: Vec::new(),
+            trial_springs: Vec::new(),
             scm: None,
             wheels: Vec::new(),
             wheel_terrain: crate::terrain::Terrain::default(),
@@ -1390,7 +1424,8 @@ impl System {
             step_qddot: Vec::new(),
             contact_hooks: Default::default(),
             collision_engine: collision_system::Engine::default(),
-            loaded_multipliers: None,
+            timing: Default::default(),
+            matrix_write: Default::default(),
         }
     }
 
@@ -1648,14 +1683,15 @@ impl System {
     /// Row multipliers and body loads of a joint that appends its own
     /// rows (ChLinkRevoluteTranslational and the classes that follow it) or of a lock joint with markers
     /// (ChLinkLockLock, ChLinkLockSpherical, ChLinkLockRevolute, in the order of their constraints).
-    /// Available after a successful step, cleared on checkpoint restore.
+    /// Available after a successful step and, for the lock joints, after [Self::load_checkpoint]; cleared by a
+    /// binary checkpoint.
     pub fn link_reaction(&self, id: usize) -> Option<crate::joints::LinkReaction> {
         let slot = self
             .link_reactions
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
         Some(crate::joints::LinkReaction {
-            multipliers: self.multipliers.get(id)?.clone(),
+            multipliers: self.multipliers.get(id)?.of_step()?.to_vec(),
             loads: self.link_reactions[slot].1,
         })
     }
@@ -2092,7 +2128,7 @@ impl System {
         a.validate().ok()?;
         b.validate().ok()?;
         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
-        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations);
+        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations, self.time);
         (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
             .then_some(state)
     }
@@ -2177,6 +2213,7 @@ impl System {
         self.springs.push(SpringLink {
             geometry: link,
             law,
+            ode: None,
         });
         self.mark_link(LinkKind::Spring);
         Ok(id)
@@ -2295,7 +2332,14 @@ impl System {
         ))
     }
 
-    fn refresh_contacts(&mut self, capture: bool) -> Result<(), Error> {
+    /// As [Self::contacts], and keep the contact points and the broadphase for the next pass, as `ChSystem::ComputeCollisions` does.
+    pub(crate) fn advance_contacts(&mut self) -> Result<&[Hit], Error> {
+        self.child_pairs = self.refresh_contacts(false)?;
+        self.sweep.commit_order();
+        Ok(&self.hits)
+    }
+
+    fn refresh_contacts(&mut self, capture: bool) -> Result<contact::ChildPairs, Error> {
         self.sweep.callbacks = capture.then(Vec::new);
         for body in &self.bodies {
             body.validate()?;
@@ -2312,8 +2356,7 @@ impl System {
                 dispatch,
                 &self.child_pairs,
             )
-        })?;
-        Ok(())
+        })
     }
 
     /// Configure future coupled BB solves without changing the active solver.
@@ -2503,7 +2546,11 @@ impl System {
             let force = if let Some(settings) = self.smc {
                 let composite = match self.contact_hooks.smc(index) {
                     Some(composite) => *composite,
-                    None => smc::composite(&(&*a).into(), &(&*b).into()),
+                    None => smc::composite(
+                        &contact_material::DefaultComposition,
+                        &(&*a).into(),
+                        &(&*b).into(),
+                    ),
                 };
                 let masses = [a.mass(), b.mass()];
                 smc::law_force(
@@ -2616,6 +2663,34 @@ impl System {
             }
         }
         self.held_loads = None;
+        // Gears that cannot be placed fail the next step.
+        let _ = self.place_gears();
+    }
+
+    /// Give the lock gears the phase correction of [CompiledQuirks::gear_phase]. Returns the joints that changed, as they
+    /// were; fails with nothing changed.
+    fn place_gears(&mut self) -> Result<Vec<(usize, crate::joints::Joint)>, Error> {
+        let mut placed = Vec::new();
+        for (index, joint) in self.joints.iter().enumerate() {
+            if let crate::joints::Joint::Marker(_) = joint {
+                let mut next = *joint;
+                next.place_gear(&self.bodies, self.compiled_quirks.gear_phase)
+                    .ok_or(Error::InvalidBody)?;
+                if next != *joint {
+                    placed.push((index, next));
+                }
+            }
+        }
+        for (index, joint) in &mut placed {
+            std::mem::swap(&mut self.joints[*index], joint);
+        }
+        Ok(placed)
+    }
+
+    fn restore_joints(&mut self, joints: Vec<(usize, crate::joints::Joint)>) {
+        for (index, joint) in joints {
+            self.joints[index] = joint;
+        }
     }
 
     pub fn compiled_quirks(&self) -> CompiledQuirks {
@@ -2711,7 +2786,7 @@ impl System {
     /// not finite at the end of the step fails it with [Error::InvalidBody]. The other types refuse a system with
     /// forces or shafts with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        self.with_step_hooks(|system| system.step_updated(dt))
+        self.step_now(dt)
     }
 
     fn step_updated(&mut self, dt: f64) -> Result<(), Error> {
@@ -2832,6 +2907,22 @@ impl System {
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
         select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        let mut laps = self.native_laps();
+        crate::timer::run_now(async {
+            Some(self.step_phases(dt, apply, shafts, select, &mut laps).await)
+        })
+        // A native clock is always ready.
+        .unwrap_or(Err(Error::InvalidStep))
+    }
+
+    async fn step_phases(
+        &mut self,
+        dt: f64,
+        apply: impl FnOnce(&mut [Body]),
+        shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
+        laps: &mut Laps,
+    ) -> Result<(), Error> {
         self.step_failure = None;
         // The filtered, coupled and loaded steps are EULER_IMPLICIT_LINEARIZED steps: refuse them for another type.
         if self.timestepper != crate::timestepper::Type::EulerImplicitLinearized {
@@ -2869,6 +2960,7 @@ impl System {
                 body.limit_velocities();
             }
         }
+        laps.lap(Phase::Setup).await?;
         apply(&mut self.next);
         force::apply_sums(&mut self.next, forces);
         let mut applied = applied::Applied::start(&self.next, self.gravity, self.nsc.is_none());
@@ -2918,8 +3010,13 @@ impl System {
             crate::loads::apply_custom_loads(&self.custom_loads, &mut self.next)
                 .ok_or(Error::InvalidBody)?;
         }
-        for spring in &self.springs {
-            spring.apply(&mut self.next, &self.bodies);
+        self.trial_springs.clear();
+        for (id, spring) in self.springs.iter().enumerate() {
+            let link = spring.apply(&mut self.next, &self.bodies, self.time);
+            if let Some(link) = link.ok_or(Error::InvalidSpring)? {
+                let link = spring_ode::advanced(link, dt).ok_or(Error::InvalidSpring)?;
+                self.trial_springs.push((id, link));
+            }
         }
         for link in &self.torsion {
             let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
@@ -2933,6 +3030,7 @@ impl System {
             .as_ref()
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
+        laps.lap(Phase::Loads).await?;
         self.sweep.callbacks = self.callbacks.active().then(Vec::new);
         let normalized: Vec<Quat> = self.next.iter().map(|b| b.orientation).collect();
         for (body, &q) in self.next.iter_mut().zip(&set_orientations) {
@@ -3025,6 +3123,7 @@ impl System {
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
         }
+        laps.lap(Phase::Collision).await?;
         // ChAssembly leaves inactive bodies out of the state: the solver sees
         // them at rest, and they keep their stored velocities after the step.
         let mut inactive = Vec::new();
@@ -3106,7 +3205,7 @@ impl System {
             } else {
                 (&joints[..], &previous[..])
             };
-            let mut reactions = crate::joints::project_stiff(
+            let mut reactions = crate::joints::project_phases(
                 (
                     self.joint_solver,
                     crate::joints::SolverSettings {
@@ -3120,7 +3219,9 @@ impl System {
                 &self.bodies,
                 &mut self.next,
                 dt,
+                laps,
             )
+            .await
             .map_err(|cause| {
                 self.step_failure = Some(match cause {
                     StepFailure::Joint(i) if !all => {
@@ -3139,7 +3240,7 @@ impl System {
                 }
                 reactions.drives = drives;
                 let mut multipliers = self.multipliers.clone();
-                multipliers.resize(self.joints.len(), Vec::new());
+                multipliers.resize(self.joints.len(), Default::default());
                 for (&i, l) in kept.iter().zip(std::mem::take(&mut reactions.multipliers)) {
                     multipliers[i] = l;
                 }
@@ -3155,6 +3256,7 @@ impl System {
             }
             reactions
         } else {
+            laps.lap(Phase::Jacobian).await?;
             // A separating body can spend many unconstrained steps in
             // flight before the next impact. Preserve qdot on that path.
             let coupled = self.joint_solver.coupled_contacts() && self.nsc.is_some();
@@ -3208,6 +3310,9 @@ impl System {
                     relative_residuals: vec![0.],
                     delta_lambda: vec![0.],
                 });
+            // The empty solve has these parts too.
+            laps.lap(Phase::LsSetup).await?;
+            laps.lap(Phase::LsSolve).await?;
             crate::joints::Projection {
                 stats,
                 bb_trace,
@@ -3262,10 +3367,10 @@ impl System {
                 let multiplier = projection
                     .multipliers
                     .get(index)
-                    .and_then(|l| l.first().copied());
+                    .and_then(|l| l.of_step()?.first().copied());
                 let mut updated = *joint;
                 updated
-                    .advance_gear(&self.next, multiplier)
+                    .advance_gear(&self.next, multiplier, self.compiled_quirks.gear_phase)
                     .ok_or(Error::InvalidBody)?;
                 if updated != *joint {
                     gears.push((index, updated));
@@ -3277,6 +3382,8 @@ impl System {
             Some(step) => Some(self.finish_mesh_step(step, projection.block.as_ref(), dt)?),
             None => None,
         };
+        // The last reading comes before the first change, so that a cancelled step leaves the system as it was.
+        laps.lap(Phase::Scatter).await?;
         crate::drive::work::commit_motor_work(&mut self.joints, &self.next, &projection.drives, dt)
             .inspect_err(|_| self.step_failure = Some(StepFailure::NotFinite))?;
         if meshes.is_some() {
@@ -3335,6 +3442,9 @@ impl System {
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }
+        for (id, link) in self.trial_springs.drain(..) {
+            self.springs[id].ode = Some(link);
+        }
         for link in &mut self.torsion {
             link.track(&self.next);
         }
@@ -3358,6 +3468,7 @@ impl System {
         if self.compiled_quirks.cached_loads {
             self.held_loads = self.hold_loads(&self.next, self.item_counts());
         }
+        self.store_laps(laps, dt);
         Ok(())
     }
 }
@@ -3374,6 +3485,8 @@ pub use force::{
     AlignmentFrame, Force, ForceSetup, ForceState, ForceType, ReferenceFrame, MAX_FORCES,
 };
 mod body_easy;
+mod body_shapes;
+mod spring_ode;
 pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
 pub(crate) use marker::{initial_acceleration, stale_acceleration, stale_world};
@@ -3414,6 +3527,13 @@ pub use contact_hooks::Composite;
 pub use contact_nsc::NscContact;
 pub use contact_smc::{SmcContact, SmcJacobian};
 mod collision_system;
+mod matrix_write;
+mod redundant;
+pub use matrix_write::MatrixFiles;
+pub use redundant::{RedundantConstraints, RedundantRow};
+mod step_timers;
+pub use step_timers::StepTimers;
+pub(crate) use step_timers::{Laps, Phase};
 
 #[cfg(test)]
 mod tests {

@@ -243,3 +243,77 @@ fn a_restart_takes_the_present_inputs() {
     }
     assert_eq!(row(&late), row(&now));
 }
+
+/// [WheeledVehicle::set_held_load] gives a restart the drag of the synchronization before, so that it goes on as the
+/// motion without a restart; without it the first step takes the present drag. At 20 m/s the drag of 7200 N slows the
+/// 2.5 t vehicle by a = 3 m/s², so that the drag of one step h later changes the speed by 2 a² h² / v = 9e-7 m/s
+/// (measured: 0 with the held load and 9.8e-7 without).
+#[test]
+fn a_restart_with_the_held_load_continues_the_motion() {
+    use chrono_rs::wheeled::{BodyMotion, VehicleState};
+    let mut s = scene(true);
+    for i in 0..13 {
+        step(&mut s, i);
+    }
+    let motion = s.car.car.chassis.kinematics(&s.world).unwrap();
+    let force = motion.drag_force(0.6, 50., 1.2).unwrap();
+    step(&mut s, 13);
+    let body = |(id, b): (usize, &chrono_rs::physics::Body)| {
+        let motion = BodyMotion {
+            position: b.position,
+            rotation: b.orientation,
+            velocity: b.velocity,
+            angular_velocity: b.angular_velocity,
+        };
+        (id, motion)
+    };
+    let state = VehicleState {
+        bodies: s.world.bodies().iter().enumerate().map(body).collect(),
+        shafts: Vec::new(),
+        tires: Vec::new(),
+        brakes: Vec::new(),
+        gear: 0,
+        shift_elapsed: 0.,
+        output_torque: 0.,
+        throttle: 0.,
+        steering: None,
+    };
+    let drag = ChassisLoad {
+        force,
+        ..Default::default()
+    };
+    let end = |held: Option<ChassisLoad>, restart: bool| {
+        let mut s = s.clone();
+        if restart {
+            s.car
+                .restart_from(&mut s.world, &mut s.train, &state)
+                .unwrap();
+        }
+        if let Some(load) = held {
+            s.car.set_held_load(0, load).unwrap();
+        }
+        step(&mut s, 14);
+        row(&s)
+    };
+    let largest = |a: Vec<f64>| {
+        let b = end(None, false);
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0., f64::max)
+    };
+    let (kept, lost) = (largest(end(Some(drag), true)), largest(end(None, true)));
+    println!("with the held load {kept:e}, without {lost:e}");
+    assert!(kept <= 1e-12 && lost > 5e-7);
+    // Refused without a change: another index, a value that is not finite, a vehicle without the lag.
+    let mut car = s.car.clone();
+    let nan = ChassisLoad {
+        torque: Vec3::new(0., f64::NAN, 0.),
+        ..drag
+    };
+    assert_eq!(car.set_held_load(1, drag), None);
+    assert_eq!(car.set_held_load(0, nan), None);
+    assert_eq!(car, s.car);
+    car.set_load_lag(false);
+    assert_eq!(car.set_held_load(0, drag), None);
+}

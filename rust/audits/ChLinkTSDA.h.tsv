@@ -8,7 +8,7 @@ SetSpringCoefficient()	54	rust/src/links/tsda.rs LinkTsda::set_spring_coefficien
 SetDampingCoefficient()	58	rust/src/links/tsda.rs LinkTsda::set_damping_coefficient	createLinkTSDA setDampingCoefficient	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Linear law without a functor.
 SetActuatorForce()	62	rust/src/links/tsda.rs LinkTsda::set_actuator_force	createLinkTSDA setActuatorForce	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Linear law without a functor.
 IsStiff()	66	rust/src/links/tsda.rs LinkTsda::set_stiff	createLinkTSDA setStiff	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Jacobians at each update; the compiled class keeps them after IsStiff(false), here under set_compiled_quirks.
-GetStates()	69	rust/src/links/tsda.rs LinkTsda::states	createLinkTSDA getStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Internal states of the ODE.
+GetStates()	69	rust/src/links/tsda.rs LinkTsda::states	createLinkTSDA getStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Internal states of the ODE. In the steps of a system: System::spring_states, world.springStates and rust/tests/spring_ode.rs.
 SetStates()	72	rust/src/links/tsda.rs LinkTsda::set_states	createLinkTSDA setStates	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Another count is refused.
 GetRestLength()	75	rust/src/links/tsda.rs LinkTsda::rest_length	createLinkTSDA getRestLength	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Given or automatic.
 GetLength()	78	rust/src/links/tsda.rs LinkTsda::length	createLinkTSDA getLength	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Current length; the compiled getter of a stiff link gives the last perturbed state (set_compiled_quirks).
@@ -34,7 +34,7 @@ GetNumStates()	151	rust/src/links/tsda.rs LinkTsda::num_states	createLinkTSDA ge
 SetInitialConditions()	155	rust/src/links/tsda.rs TsdaOde	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — `initial_conditions`, called at registration.
 CalculateRHS()	161	rust/src/links/tsda.rs TsdaOde	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — `rhs`: two coupled states that read the length and its rate.
 CalculateJac()	170	rust/src/links/tsda.rs TsdaOde	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — `jacobian`: gets the current states; the compiled class gives those of the last perturbation (set_compiled_quirks).
-RegisterODE()	181	rust/src/links/tsda.rs LinkTsda::register_ode	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The initial conditions become the states.
+RegisterODE()	181	rust/src/links/tsda.rs LinkTsda::register_ode	createLinkTSDA registerODE	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The initial conditions become the states. In the steps of a system: System::set_spring_ode, world.setSpringOde and rust/tests/spring_ode.rs.
 Initialize()	185	rust/src/links/tsda.rs LinkTsda::initialize	createLinkTSDA initialize	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — Points in body or world axes, and points that coincide.
 ArchiveOut()	194	rust/src/links/tsda.rs LinkTsda::write_archive	createLinkTSDA checkpoint	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — As in C++ without the functor and the ODE.
 ArchiveIn()	197	rust/src/links/tsda.rs LinkTsda::read_archive	createLinkTSDA restore	rust/tests/link_tsda.rs + rust/tests/link_tsda.mjs — The restored link evaluates alike; a damaged archive is refused.

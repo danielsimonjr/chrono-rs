@@ -106,6 +106,12 @@ pub extern "C" fn render_layout() -> usize {
 
 /// Add an object for a primitive shape with the sizes in the input. Returns its ID or the
 /// largest index on failure, as all functions here that return an ID.
+/// Set the divisions of the round shapes that are added from now on. 0 for a refused number.
+#[no_mangle]
+pub extern "C" fn render_divisions(divisions: usize) -> bool {
+    with(|state, _| state.scene.set_divisions(divisions))
+}
+
 #[no_mangle]
 pub extern "C" fn render_shape(kind: usize, material: usize) -> usize {
     with(|state, data| {

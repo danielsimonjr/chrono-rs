@@ -1,7 +1,7 @@
 //! The FEA meshes and the extra fixed boundaries of a [System]: `AddFeaMesh1DBce`,
 //! `AddFeaMesh2DBce`, `AddBCEBoundary` and the mesh part of the exchanges of
 //! `ChFsiFluidSystemSPH`.
-use super::{Arrays, BodyState, System, MAX_MARKERS};
+use super::{Arrays, BodyState, Particle, System, MAX_MARKERS};
 use crate::{
     fsi::{FsiMesh1D, FsiMesh2D, FsiMeshForce, FsiMeshState},
     math::{Frame, Vec3},
@@ -11,7 +11,7 @@ use crate::{
         crm::Rheology,
         fea::{self, ForceMap, MeshMarker, NodeStates},
         isph::Prescribed,
-        problem::FeaSurface,
+        problem::{FeaSurface, ParticleProperties},
     },
 };
 use std::ops::Range;
@@ -188,6 +188,49 @@ impl System {
             .splice(at..at, std::iter::repeat_n(false, n));
         self.neighbors = None;
         true
+    }
+
+    /// `ChFsiFluidSystemSPH::AddBoxSPH`: fluid particles at the points of `ChGridSampler` (`sampling::grid`)
+    /// in the box with `center` and `half_dim` (m) at the initial spacing, with the state that `props` gives.
+    /// They follow the particles of the system. Returns their number; None, unchanged, after the first
+    /// step, for refused input or for too many markers.
+    pub fn add_box_sph(
+        &mut self,
+        center: Vec3,
+        half_dim: Vec3,
+        props: &ParticleProperties,
+    ) -> Option<usize> {
+        // The sampler rejects a box that is not finite; its lattice has a limit before it allocates.
+        let sites = |half: f64| (2. * half / self.config.d0).round() + 1.;
+        let lattice = sites(half_dim.x) * sites(half_dim.y) * sites(half_dim.z);
+        if self.frame != 0 || lattice.is_nan() || lattice > MAX_MARKERS as f64 {
+            return None;
+        }
+        let points = crate::sampling::grid(
+            center,
+            crate::sampling::Volume::Box(half_dim),
+            Vec3::splat(self.config.d0),
+        )?;
+        let rows = (points.iter())
+            .map(|&p| self.config.particle_row(&Particle::at(p, props.state(p)?)))
+            .collect::<Option<Vec<_>>>()?;
+        let at = self.num_fluid;
+        if !self.insert_bce(at, points.len(), -1.) {
+            return None;
+        }
+        for (k, (r, &p)) in rows.iter().zip(&points).enumerate() {
+            let k = at + k;
+            self.state.position[k] = p;
+            self.state.velocity[k] = r.velocity;
+            self.state.rho_pres_mu[k] = r.rho_pres_mu;
+            [
+                self.state.tau_diag[k],
+                self.state.tau_off[k],
+                self.state.pc_ev_sv[k],
+            ] = r.tau;
+        }
+        self.num_fluid += points.len();
+        Some(points.len())
     }
 
     /// `ChFsiSystemSPH::AddFsiBoundary` (`ChFsiFluidSystemSPH::AddBCEBoundary`): fixed boundary

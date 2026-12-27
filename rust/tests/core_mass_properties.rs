@@ -42,8 +42,8 @@ fn flat(t: &Tensor) -> Vec<f64> {
 #[test]
 fn inertia_utilities_match_cpp() {
     let rows = rows();
-    assert_eq!(rows.len(), 79);
-    let mut counts = [0; 6];
+    assert_eq!(rows.len(), 80);
+    let mut counts = [0; 7];
     for (n, row) in rows.iter().enumerate() {
         let label = format!("row {n}");
         let tag = row[0] as usize;
@@ -105,10 +105,15 @@ fn inertia_utilities_match_cpp() {
                 assert_eq!(p.com, Vec3::new(0.5, 0., 0.));
                 assert!(from_components(&[part(1., false), part(1., true)]).is_none());
             }
+            6 => {
+                let p = MassProperties::default();
+                assert_eq!([p.mass, p.com.x, p.com.y, p.com.z], row[1..]);
+                assert_eq!(p.inertia, [[0.; 3]; 3]);
+            }
             _ => panic!("tag {tag}"),
         }
     }
-    assert_eq!(counts, [20, 48, 4, 4, 2, 1]);
+    assert_eq!(counts, [20, 48, 4, 4, 2, 1, 1]);
 }
 
 #[test]

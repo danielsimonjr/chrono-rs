@@ -30,8 +30,8 @@ use crate::vehicle_models::tracked_model::{TrackedParts, TrackedPlacement};
 use crate::vehicle_models::tracked_sync::TrackedDrive;
 use crate::wheel::Side;
 use crate::wheeled::{
-    AxleSpec, LinePart, ModelVehicleSpec, MultiAxleSpec, SimpleVehicleSpec, VehicleSpec,
-    WheeledVehicle, XwdVehicleSpec,
+    AxleSpec, LinePart, ModelVehicleSpec, MultiAxleSpec, SimpleAxlesSpec, SimpleVehicleSpec,
+    VehicleSpec, WheeledVehicle,
 };
 use std::collections::BTreeMap;
 
@@ -218,9 +218,9 @@ fn wheeled(
         let still = vec![0.; 2 * spec.axles.len()];
         return Car::install_multi_axle(&spec, power, systems, frame, 0., &still, quirks);
     }
-    let spec = XwdVehicleSpec::from_json(manifest, files)?;
+    let spec = SimpleAxlesSpec::from_json(manifest, files)?;
     let still = vec![0.; 2 * spec.axles.len()];
-    Car::install_xwd(&spec, power, systems, frame, 0., &still, quirks)
+    Car::install_simple_axles(&spec, power, systems, frame, 0., &still, quirks)
 }
 
 impl VehicleParser {

@@ -116,6 +116,12 @@ pub extern "C" fn system_update(time: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.update(time))
 }
 
+/// `ChBody::Update` of body `body`, see [crate::physics::System::update_body].
+#[no_mangle]
+pub extern "C" fn body_update(body: usize, time: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.update_body(body, time))
+}
+
 /// `ChSystem::IsUpdated`.
 #[no_mangle]
 pub extern "C" fn system_is_updated() -> bool {

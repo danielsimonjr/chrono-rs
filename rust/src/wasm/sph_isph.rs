@@ -11,7 +11,7 @@ use crate::math::{Quat, Vec3};
 use crate::sph::{
     boundary, cfd, crm, cubic, grid,
     isph::{
-        kernels::{self, HerschelBulkley, Scene},
+        kernels::{self, HerschelBulkley, OperatorForm, Scene},
         Params, Prescribed,
     },
     length,
@@ -57,7 +57,27 @@ pub extern "C" fn sph_isph_kernels(count: usize, compiled_quirks: bool) -> usize
         .map_or(0, publish)
 }
 
-fn isph_kernels(v: &[f64], n: usize, quirks: bool) -> Option<Vec<f64>> {
+// The parsed input block of [sph_isph_kernels].
+struct Input<'a> {
+    params: Params,
+    position: Vec<Vec3>,
+    velocity: Vec<Vec3>,
+    predicted: Vec<Vec3>,
+    b3: Vec<Vec3>,
+    b1: Vec<f64>,
+    rpm: Vec<[f64; 4]>,
+    tau: Vec<(Vec3, Vec3)>,
+    start: Vec<u32>,
+    list: Vec<u32>,
+    matrix: &'a [f64],
+    dt: f64,
+    omega: f64,
+    sweeps: usize,
+    num_fluid: usize,
+    law: Option<HerschelBulkley>,
+}
+
+fn input(v: &[f64], n: usize) -> Option<Input<'_>> {
     if n == 0 || n > MAX_MARKERS || !v.iter().all(|x| x.is_finite()) {
         return None;
     }
@@ -71,36 +91,135 @@ fn isph_kernels(v: &[f64], n: usize, quirks: bool) -> Option<Vec<f64>> {
     let (list, matrix) = rest.split_at(entries);
     let indices =
         |v: &[f64]| -> Option<Vec<u32>> { v.iter().map(|&x| index(x).map(|i| i as u32)).collect() };
-    let (start, list) = (indices(offsets)?, indices(list)?);
     let at = |k: usize| -> Vec<Vec3> { (0..n).map(|i| vec3(&body[MARKER * i + k..])).collect() };
-    let (position, velocity, predicted, b3) = (at(0), at(3), at(16), at(19));
-    let mut rpm: Vec<[f64; 4]> = (0..n)
-        .map(|i| {
-            let r = &body[MARKER * i + 6..];
-            [r[0], r[1], r[2], r[3]]
-        })
-        .collect();
-    let mut b1: Vec<f64> = (0..n).map(|i| body[MARKER * i + 22]).collect();
-    let tau: Vec<(Vec3, Vec3)> = at(10).into_iter().zip(at(13)).collect();
-    let sweeps = index(head[11]).filter(|s| *s <= 1000)?;
-    let num_fluid = index(head[12]).filter(|m| *m <= n)?;
-    let p = Params {
-        kernel: *KERNELS.get(index(head[0])?)?,
-        h: head[1],
-        h_multiplier: head[2],
-        d0_multiplier: head[3],
-        rho0: head[4],
-        eps_min_dis: head[5],
-        periods: vec3(&head[6..]),
-        ..Params::default()
+    Some(Input {
+        params: Params {
+            kernel: *KERNELS.get(index(head[0])?)?,
+            h: head[1],
+            h_multiplier: head[2],
+            d0_multiplier: head[3],
+            rho0: head[4],
+            eps_min_dis: head[5],
+            periods: vec3(&head[6..]),
+            ..Params::default()
+        },
+        position: at(0),
+        velocity: at(3),
+        predicted: at(16),
+        b3: at(19),
+        b1: (0..n).map(|i| body[MARKER * i + 22]).collect(),
+        rpm: (0..n)
+            .map(|i| {
+                let r = &body[MARKER * i + 6..];
+                [r[0], r[1], r[2], r[3]]
+            })
+            .collect(),
+        tau: at(10).into_iter().zip(at(13)).collect(),
+        start: indices(offsets)?,
+        list: indices(list)?,
+        matrix,
+        dt: head[9],
+        omega: head[10],
+        sweeps: index(head[11]).filter(|s| *s <= 1000)?,
+        num_fluid: index(head[12]).filter(|m| *m <= n)?,
+        law: (index(head[13]).filter(|f| *f <= 1)? == 1).then(|| HerschelBulkley {
+            k: head[14],
+            n: head[15],
+            tau0: head[16],
+            mu_max: head[17],
+        }),
+    })
+}
+
+/// `Function_Gradient_Laplacian_Operator` in another form, for the input block of
+/// [sph_isph_kernels]: conservative with `gradient_type` 0 to 3 and `laplacian_type` 0 to 2, or
+/// with the correction tensors for the gradient type -1. The densities are those of
+/// `calcRho_kernel`. For each list entry whether its values are finite, `A_G` (3) and `A_L`, zeros
+/// where they are not.
+#[no_mangle]
+pub extern "C" fn sph_isph_operators(count: usize, gradient: i32, laplacian: i32) -> usize {
+    DATA.with_borrow(|v| isph_operators(v, count, gradient, laplacian))
+        .map_or(0, publish)
+}
+
+fn isph_operators(v: &[f64], n: usize, gradient: i32, laplacian: i32) -> Option<Vec<f64>> {
+    use kernels::{GradientType, LaplacianType};
+    let i = input(v, n)?;
+    let scene = |rpm| Scene::new(&i.params, &i.position, &i.velocity, rpm, &i.start, &i.list).ok();
+    let first = scene(&i.rpm)?;
+    let mut rpm = i.rpm.clone();
+    let mut volume = vec![1e-3; n];
+    for (k, d) in first.density().into_iter().enumerate() {
+        if let Some((rho, v)) = d {
+            (rpm[k][0], volume[k]) = (rho, v);
+        }
+    }
+    let laplacian = match laplacian {
+        0 => LaplacianType::Gradient,
+        1 => LaplacianType::Mass,
+        2 => LaplacianType::Volume,
+        _ => return None,
     };
-    let (dt, omega) = (head[9], head[10]);
-    let law = (index(head[13]).filter(|f| *f <= 1)? == 1).then(|| HerschelBulkley {
-        k: head[14],
-        n: head[15],
-        tau0: head[16],
-        mu_max: head[17],
-    });
+    let (mut g, mut l) = (Vec::new(), Vec::new());
+    let gradient = match gradient {
+        -1 => None,
+        0 => Some(GradientType::Difference),
+        1 => Some(GradientType::Sum),
+        2 => Some(GradientType::DensitySymmetric),
+        3 => Some(GradientType::VolumeSymmetric),
+        _ => return None,
+    };
+    let form = match gradient {
+        Some(gradient) => OperatorForm::Conservative {
+            gradient,
+            laplacian,
+        },
+        None => {
+            let tensors = first.correction_tensors(&volume)?;
+            g.extend(tensors.iter().map(|t| t.map_or([0.; 9], |t| t.0)));
+            let a = first.a_tensors(&volume, &g)?;
+            // The kernel leaves zeros for a boundary marker and NaN for a singular system.
+            let solved = first.l_tensors(&volume, &a)?;
+            l.extend(
+                (solved.iter().zip(&rpm))
+                    .map(|(l, r)| l.unwrap_or([if r[3] == -1. { f64::NAN } else { 0. }; 6])),
+            );
+            OperatorForm::Corrected { g: &g, l: &l }
+        }
+    };
+    let op = scene(&rpm)?.operators_of(form, &volume)?;
+    let mut out = Vec::with_capacity(5 * i.list.len());
+    for (a, l) in op.gradient.iter().zip(&op.laplacian) {
+        let row = [1., a.x, a.y, a.z, *l];
+        out.extend(if row.iter().all(|v| v.is_finite()) {
+            row
+        } else {
+            [0.; 5]
+        });
+    }
+    Some(out)
+}
+
+fn isph_kernels(v: &[f64], n: usize, quirks: bool) -> Option<Vec<f64>> {
+    let Input {
+        params: p,
+        position,
+        velocity,
+        predicted,
+        b3,
+        mut b1,
+        mut rpm,
+        tau,
+        start,
+        list,
+        matrix,
+        dt,
+        omega,
+        sweeps,
+        num_fluid,
+        law,
+    } = input(v, n)?;
+    let entries = list.len();
     let scene = Scene::new(&p, &position, &velocity, &rpm, &start, &list).ok()?;
     let density = scene.density();
     let volume: Vec<f64> = density.iter().map(|d| d.map_or(1e-3, |d| d.1)).collect();

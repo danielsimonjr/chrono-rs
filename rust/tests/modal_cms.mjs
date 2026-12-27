@@ -109,6 +109,17 @@ for (let first = 0; first < lines.length; first += 4) {
     compare(tag("Krylov-Schur frequencies"), krylov.frequencies, frequencies, 1e-8);
     for (const tolerance of [0, 1, NaN])
         await assert.rejects(reduceCms(module, fullModel, { ...settings, modes: undefined, numModes, tolerance, states: [] }), RangeError);
+    // GetTimeMatrixAssembly, GetTimeModalSolver and GetTimeSetup: with a clock that goes on by 1 s, one interval each
+    // but for the two that Chrono never starts. Given modes read no clock; ResetTimers gives zero.
+    let seconds = 0;
+    const timed = await reduceCms(module, fullModel,
+        { ...settings, modes: undefined, numModes, states: [], clock: () => 1000 * ++seconds });
+    assert.deepEqual(timed.times, { matrixAssembly: 0, modalSolver: 1, setup: 0, afterReset: 0 });
+    assert.equal(seconds, 6);
+    const documented = await reduceCms(module, fullModel,
+        { ...settings, compiledQuirks: false, modes: undefined, numModes, states: [], clock: () => 1000 * ++seconds });
+    assert.deepEqual(documented.times, { matrixAssembly: 1, modalSolver: 1, setup: 1, afterReset: 0 });
+    assert.deepEqual(result.times, { matrixAssembly: 0, modalSolver: 0, setup: 0, afterReset: 0 });
     assert.equal(result.constraintScale, r.next());
     for (const [name, value] of [["Psi", result.psi], ["M_red", result.mass], ["K_red", result.stiffness],
         ["R_red", result.damping], ["Q_0", result.q0], ["P_perp", result.pPerp],

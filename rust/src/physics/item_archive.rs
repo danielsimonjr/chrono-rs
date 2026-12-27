@@ -28,6 +28,8 @@ const CONTAINER_NSC: &str = "ChContactContainerNSC";
 const CONTAINER_SMC: &str = "ChContactContainerSMC";
 const FEEDER: &str = "ChFeeder";
 const NODES: &str = "N6chrono14ChIndexedNodesE";
+/// The key of `VersionWrite(int)`.
+const PLAIN_VERSION: &str = "_version";
 pub(super) const PARTICLES: &str = "N6chrono18ChIndexedParticlesE";
 
 const SURFACE: [&str; 5] = [
@@ -380,6 +382,34 @@ impl ItemRecord {
     /// `ChIndexedParticles::ArchiveIn`.
     pub fn from_indexed_particles_archive(text: &str) -> Option<Self> {
         Self::from_document(text, &[PARTICLES])
+    }
+
+    /// `ChPhysicsItem::ArchiveOut` of an item without a class of its own, as `{"item": {...}}`. [Self::default] is what
+    /// `ChPhysicsItem()` writes, but for the name that C++ makes from its identifier.
+    pub fn to_item_archive(&self) -> Option<String> {
+        self.document("item", &[])
+    }
+
+    /// `ChPhysicsItem::ArchiveIn`.
+    pub fn from_item_archive(text: &str) -> Option<Self> {
+        Self::from_document(text, &[])
+    }
+
+    /// `ChProximityContainer::ArchiveOut`, as `{"proximities": {...}}`: a version number without the class, 1, and the
+    /// item. C++ writes no proximity, for the next collision detection reports them.
+    pub fn to_proximity_container_archive(&self) -> Option<String> {
+        Writer::document("proximities", |w| {
+            w.raw(PLAIN_VERSION, 1);
+            self.write(w)
+        })
+    }
+
+    /// `ChProximityContainer::ArchiveIn`. C++ reads the version number and does not look at it; another one is refused.
+    pub fn from_proximity_container_archive(text: &str) -> Option<Self> {
+        Reader::document(text, |r, n| {
+            (n.signed(PLAIN_VERSION)? == 1).then_some(())?;
+            Self::read(r, n)
+        })
     }
 
     fn document(&self, root: &str, classes: &[&'static str]) -> Option<String> {

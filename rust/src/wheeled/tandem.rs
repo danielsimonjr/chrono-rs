@@ -4,6 +4,7 @@ use super::{
     MountedWheels, Quat, ShaftDriveline, ShaftSpec, Steering, SteeringSpec, System, Train,
     WheelBrake, XwdDrive,
 };
+use crate::driveline::{SimpleDriveline, SimpleLine};
 
 /// Two to four axles and a 2WD or 4WD shaft driveline.
 pub type MultiAxleSpec = MultiAxleDefinition<ShaftSpec>;
@@ -26,7 +27,8 @@ pub struct MultiAxleDefinition<D> {
     pub steering_indices: Vec<Option<usize>>,
     pub axles: Vec<AxleSpec<BrakePart>>,
     pub line: D,
-    /// Driven axle indices in increasing order.
+    /// Driven axle indices from front to back. An index twice puts two differentials on one axle, as the vehicle
+    /// classes that pass [1, 1] to `ChShaftsDriveline4WD::Initialize` do; the reader of a file refuses it.
     pub driven: Vec<usize>,
     /// A single tire model applied to all rims. None means bare rims.
     pub tire: Option<FialaTire>,
@@ -40,6 +42,9 @@ pub struct MultiAxleDefinition<D> {
     /// `ChWheeledVehicle::GetMaxSteeringAngle`.
     pub steering_angle: Option<f64>,
 }
+
+/// Two to four axles with the analytical ChSimpleDriveline or ChSimpleDrivelineXWD, as [super::WheeledVehicle] steps it.
+pub type SimpleAxlesSpec = MultiAxleDefinition<SimpleDriveline>;
 
 /// Installed component IDs for a [MultiAxleDefinition]. The wheels and brakes
 /// contain one left/right pair per axle. Retain the IDs with a checkpoint.
@@ -105,6 +110,7 @@ impl MultiAxleSpec {
             spin,
             |scene, shafts, links, chassis, inputs| {
                 self.line
+                    .in_chassis_frame(chassis.reference.rotation)
                     .install(scene, shafts, links, chassis.body, &inputs)
             },
         )
@@ -133,6 +139,21 @@ impl XwdVehicleSpec {
     }
 }
 
+impl SimpleAxlesSpec {
+    /// [XwdVehicleSpec::install] with the driveline in the form that a [super::WheeledVehicle] steps.
+    pub(super) fn install_line(
+        &self,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        spin: &[f64],
+    ) -> Option<MultiAxleAssembly<SimpleLine>> {
+        self.assemble(systems, frame, speed, spin, |_, train, _, _, inputs| {
+            SimpleLine::new(self.line, train, &inputs)
+        })
+    }
+}
+
 impl<D> MultiAxleDefinition<D> {
     pub(super) fn valid_layout(&self) -> bool {
         let n = self.axles.len();
@@ -151,7 +172,7 @@ impl<D> MultiAxleDefinition<D> {
             && (0..m).all(|i| self.steering_indices.contains(&Some(i)))
             && !self.driven.is_empty()
             && self.driven.iter().all(|&i| i < n)
-            && self.driven.windows(2).all(|p| p[0] < p[1])
+            && self.driven.windows(2).all(|p| p[0] <= p[1])
     }
 
     fn assemble<L>(

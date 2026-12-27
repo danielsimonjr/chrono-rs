@@ -153,7 +153,8 @@ impl ParticleCloud {
     /// each particle, the sample collision model with the surface of `record`, and the flags. C++ leaves out the mass and
     /// inertia of the particles (ChParticleCloud.cpp:770), the fixed flag and the family of the collision model; the
     /// default adds them, the family in a form that the C++ reader refuses, and `compiled_quirks` gives the C++ text.
-    /// None for an invalid record, for bodies that are no longer those of the cloud and above 2 MiB.
+    /// None for an invalid record, for bodies that are no longer those of the cloud, for a template with several shapes
+    /// ([Body::set_collision_model]) and above 2 MiB.
     pub fn to_archive(
         &self,
         world: &System,
@@ -161,6 +162,9 @@ impl ParticleCloud {
         compiled_quirks: bool,
     ) -> Option<String> {
         self.check(world).ok()?;
+        if self.template.shapes.is_some() {
+            return None;
+        }
         let sample = sample_model(&self.template, record.material);
         if sample.is_none() && record.material.is_some() {
             return None;
@@ -254,6 +258,9 @@ impl ParticleCloud {
         limit: usize,
     ) -> Option<CloudRecord> {
         self.check(world).ok()?;
+        if self.template.shapes.is_some() {
+            return None;
+        }
         let own = self.template.collision_model();
         let mut next = self.clone();
         let (record, particles) = Reader::document(text, |r, n| {

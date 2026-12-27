@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash fea-mesh-contact.sh BUILD OUT [--mesh | --free] (FEA-enabled shared Chrono_core)
 # An ANCF shell falling on a fixed box in a ChSystemSMC with Bullet collision, ChTimestepperEulerImplicitLinearized
-# and ChSolverSparseLU, gravity (0, 0, -9.81), 100 steps of 1 ms. The collision envelope is 0.002 m and the safe
-# margin 0.001 m (ChCollisionModel::SetDefaultSuggestedEnvelope and SetDefaultSuggestedMargin, set before any shape),
+# and ChSolverSparseLU, gravity (0, 0, -9.81), 100 steps of 1 ms. The collision envelope is 0 and the safe margin
+# 0.01 m, which the constructor of ChSystemSMC gives to ChCollisionModel (ChSystem.cpp:95-96, ChSystemSMC.cpp:50),
 # the SMC settings are the defaults of ChSystemSMC (Hertz, OneStep, material properties, slip threshold 1e-4).
 #   mesh   one ChMesh of 2 x 2 ChElementShellANCF_3423 (0.1 x 0.1 each, one layer 0.01 of ChMaterialShellANCF density
 #          500, E 2e6, nu 0.3, alpha damping 0.01) on nine ChNodeFEAxyzD nodes, node (i, j) at
@@ -107,8 +107,6 @@ int main(int argc, char** argv) {
     int faces = std::stoi(argv[1]);
     int free_box = std::stoi(argv[2]);
     std::cout << std::setprecision(17);
-    ChCollisionModel::SetDefaultSuggestedEnvelope(0.002);
-    ChCollisionModel::SetDefaultSuggestedMargin(0.001);
     ChSystemSMC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));

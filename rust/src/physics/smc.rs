@@ -2,7 +2,7 @@
 //! See ChContactMaterialSMC.cpp and ChContactSMC.cpp in src/chrono/physics.
 
 use super::contact_material::{
-    CompositeSmc, ContactMaterialSmc, DefaultComposition, SurfaceFriction,
+    CompositeSmc, CompositionStrategy, ContactMaterialSmc, DefaultComposition, SurfaceFriction,
 };
 use super::Body;
 use crate::{geometry::Contact, math::Vec3};
@@ -192,9 +192,9 @@ impl Surface {
     }
 }
 
-/// ChContactMaterialCompositeSMC of two surfaces under the default composition strategy.
-pub(crate) fn composite(a: &Surface, b: &Surface) -> CompositeSmc {
-    CompositeSmc::combine(&DefaultComposition, &a.material(), &b.material())
+/// ChContactMaterialCompositeSMC of two surfaces.
+pub(crate) fn composite(laws: &dyn CompositionStrategy, a: &Surface, b: &Surface) -> CompositeSmc {
+    CompositeSmc::combine(laws, &a.material(), &b.material())
 }
 
 fn coefficients(
@@ -311,10 +311,24 @@ pub(crate) fn surface_force(
     relative: Vec3,
     dt: f64,
 ) -> Option<Vec3> {
-    composite_force(
+    surface_law_force(settings, None, [a, b], contact, relative, dt)
+}
+
+/// [surface_force] with the contact law of a system.
+pub(crate) fn surface_law_force(
+    settings: Smc,
+    law: Option<super::PhysicalSmcLaw>,
+    [a, b]: [&Surface; 2],
+    contact: Contact,
+    relative: Vec3,
+    dt: f64,
+) -> Option<Vec3> {
+    let pair = composite(&DefaultComposition, a, b);
+    law_force(
         settings,
+        law,
         [a.mass, b.mass],
-        &composite(a, b),
+        &pair,
         contact,
         relative,
         dt,
@@ -435,7 +449,7 @@ mod tests {
         for i in 1..400 {
             b.material.restitution = Some(f64::from(i) / 400.);
             let (sa, sb): (Surface, Surface) = ((&a).into(), (&b).into());
-            let pair = composite(&sa, &sb);
+            let pair = composite(&DefaultComposition, &sa, &sb);
             let (radius, overlap) = (0.25, 0.01);
             let got =
                 coefficients(Smc::default(), [sa.mass, sb.mass], &pair, radius, overlap).unwrap();

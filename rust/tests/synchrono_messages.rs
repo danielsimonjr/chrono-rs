@@ -458,6 +458,36 @@ fn message_types_equal_the_factory_types() {
 }
 
 #[test]
+fn a_message_keeps_the_type_that_is_set() {
+    // The constructor and SetMessageType of a SynSimulationMessage with the quit flag (synchrono-message-type.sh).
+    let mut message = TypedMessage::new(Envelope {
+        source: AgentKey { node: 1, agent: 2 },
+        destination: AgentKey { node: 3, agent: 4 },
+        payload: Payload::Simulation { quit: true },
+    });
+    let rows = include_str!("synchrono-message-type.csv");
+    assert_eq!(rows.lines().count(), 9);
+    for line in rows.lines() {
+        let (set, get) = line.split_once(',').unwrap();
+        if let Ok(value) = set.parse() {
+            assert!(message.set_message_type(value));
+        }
+        assert_eq!(message.message_type().to_string(), get);
+        assert_eq!(message.quit(), (get == "7").then_some(true));
+    }
+    assert!(!message.set_message_type(8));
+    assert_eq!(message.message_type(), 7);
+    let decoded = TypedMessage::decoded(message.envelope.clone());
+    assert_eq!((decoded.message_type(), decoded.quit()), (7, Some(true)));
+    let mut other = TypedMessage::decoded(Envelope {
+        payload: Payload::EnvironmentDescription,
+        ..message.envelope
+    });
+    assert!(other.message_type() == 2 && other.set_message_type(7));
+    assert_eq!(other.quit(), None);
+}
+
+#[test]
 fn message_map_keeps_the_last_message_of_each_source() {
     // SynMessageMap: node, then agent.
     let cases = cases();

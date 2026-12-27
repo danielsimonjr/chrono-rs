@@ -13,7 +13,7 @@ thread_local! {
     static HISTORY: RefCell<Option<HistoryWriter>> = const { RefCell::new(None) };
 }
 
-fn refused(e: BodyError) -> bool {
+pub(super) fn refused(e: BodyError) -> bool {
     ERROR.set(e.0);
     false
 }
@@ -22,11 +22,13 @@ fn missing() -> BodyError {
     BodyError("FFRF body is missing".into())
 }
 
-fn with_body<T>(f: impl FnOnce(&mut Body) -> Result<T, BodyError>) -> Result<T, BodyError> {
+pub(super) fn with_body<T>(
+    f: impl FnOnce(&mut Body) -> Result<T, BodyError>,
+) -> Result<T, BodyError> {
     BODY.with_borrow_mut(|b| b.as_mut().map_or_else(|| Err(missing()), f))
 }
 
-fn publish(values: Vec<f64>) -> usize {
+pub(super) fn publish(values: Vec<f64>) -> usize {
     let count = values.len();
     super::DATA.set(values);
     count
@@ -281,7 +283,7 @@ pub extern "C" fn ffrf_body_residual(applied: bool, c: f64) -> usize {
 /// Mz, mass, jac, stiffness; then 13 GetLocalSpeed, 14 the statistics (requests, evaluations, tangents
 /// and the seconds of lookup, mapping, invariants, projection, tangent), 15 GetFrame
 /// (position, wxyz), 16 the counts (modal, nq, positions, velocities, constraints), 17 the boundary nodes (position,
-/// orientation wxyz, velocity, angular velocity in node axes, 13 values each).
+/// orientation wxyz, velocity, angular velocity in node axes, 13 values each), and those of [super::contact::get].
 #[no_mangle]
 pub extern "C" fn ffrf_body_get(field: usize) -> usize {
     let values = with_body(|b| {
@@ -338,7 +340,7 @@ pub extern "C" fn ffrf_body_get(field: usize) -> usize {
                     ]
                 })
                 .collect(),
-            _ => return Err(BodyError("FFRF body field is unknown".into())),
+            _ => super::contact::get(b, field)?,
         })
     });
     match values {
@@ -356,7 +358,7 @@ pub extern "C" fn ffrf_body_get(field: usize) -> usize {
 }
 
 /// `ResetEvaluationStatistics` (`kind` 0, or 6 to time the evaluations), `ForceToRest` (1); the refused `Clone` (2), `ArchiveOut` (3), `ArchiveIn`
-/// (4) and `IntLoadLumpedMass_Md` (5) keep their message. True when done.
+/// (4) and `IntLoadLumpedMass_Md` (5) keep their message; 7 removes the contact surfaces. True when done.
 #[no_mangle]
 pub extern "C" fn ffrf_body_action(kind: u32) -> bool {
     let done = with_body(|b| match kind {
@@ -372,6 +374,10 @@ pub extern "C" fn ffrf_body_action(kind: u32) -> bool {
         3 => b.archive_out(),
         4 => b.archive_in(),
         5 => b.load_lumped_mass(),
+        7 => {
+            b.clear_contact_surfaces();
+            Ok(())
+        }
         _ => Err(BodyError("FFRF body action is unknown".into())),
     });
     done.map_or_else(refused, |()| true)

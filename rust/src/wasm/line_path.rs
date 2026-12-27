@@ -14,7 +14,7 @@ thread_local! {
 // Retain the original fixed-width segment and arc encoding. Spline
 // headers give degree, control count, custom knots and closed flags.
 // XYZ controls and any knots immediately follow the header.
-fn element(input: &mut &[f64]) -> Option<(Element, f64)> {
+pub(super) fn element(input: &mut &[f64]) -> Option<(Element, f64)> {
     let (&[kind, duration, x, y, z, a, b, c, d, radius, angle1, angle2, ccw], rest) =
         input.split_first_chunk::<13>()?;
     *input = rest;

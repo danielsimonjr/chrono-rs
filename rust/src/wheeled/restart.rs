@@ -212,11 +212,11 @@ impl WheeledVehicle {
                 }
             }
         }
-        // The inputs that a rack and the chassis loads hold belong to the motion before the restart. The
-        // setpoint of a rack gives the input of its last step.
+        // The inputs that a steering drive and the chassis loads hold belong to the motion before the restart. The
+        // setpoint gives the input of its last step.
         for steering in self.steerings() {
             if let Some(Joint::Drive(drive)) = scene.joints.get_mut(steering.actuator()) {
-                drive.forget_rack_input();
+                drive.forget_last_input();
             }
         }
         match (

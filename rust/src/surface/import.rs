@@ -124,6 +124,28 @@ impl ObjReport {
         Self::read(text, load_normals, load_uv, usize::MAX, false)
     }
 
+    /// The vertices of each section of [Self::groups], in the order in which its triangles first use them, as
+    /// `utils::LoadConvexHulls` gives them to a hull. Triangles without area count too.
+    pub fn convex_hulls(&self) -> Vec<Vec<Vec3>> {
+        // The last group that used each vertex.
+        let mut seen = vec![usize::MAX; self.vertices.len()];
+        let ends = self.groups.iter().skip(1).copied();
+        let ends = ends.chain([self.indices.len()]);
+        let sections = self.groups.iter().zip(ends).enumerate();
+        sections
+            .map(|(g, (&start, end))| {
+                let mut hull = Vec::new();
+                for &id in self.indices[start..end].iter().flatten() {
+                    if seen[id] != g {
+                        seen[id] = g;
+                        hull.push(self.vertices[id]);
+                    }
+                }
+                hull
+            })
+            .collect()
+    }
+
     pub(crate) fn read(
         text: &str,
         load_normals: bool,

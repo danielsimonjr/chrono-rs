@@ -7,8 +7,8 @@
 use super::{
     contact, contact_material as material,
     contact_material::{
-        CompositeNsc, CompositeSmc, ContactMaterial, ContactMaterialNsc, ContactMethod,
-        DefaultComposition, SurfaceFriction,
+        CompositeNsc, CompositeSmc, CompositionStrategy, ContactMaterial, ContactMaterialNsc,
+        ContactMethod, DefaultComposition, SurfaceFriction,
     },
     smc, Body, Error, Hit, Nsc, SmcContact, System,
 };
@@ -17,6 +17,7 @@ use crate::{
     loads::ImplicitTerms,
     multicore_contact::contacts::{AddContactCallback, Surface},
 };
+use std::sync::Arc;
 
 /// Largest number of custom contacts of a step.
 pub(super) const MAX_CUSTOM_CONTACTS: usize = 16_384;
@@ -62,6 +63,17 @@ pub(super) struct ContactHooks {
     /// The rows of each contact of the last accepted step.
     rows: Vec<usize>,
     stiff: bool,
+    laws: Option<Laws>,
+}
+
+/// A strategy of [System::set_material_composition_strategy].
+#[derive(Clone)]
+struct Laws(Arc<dyn CompositionStrategy + Send + Sync>);
+
+impl std::fmt::Debug for Laws {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CompositionStrategy")
+    }
 }
 
 impl ContactHooks {
@@ -80,6 +92,7 @@ impl ContactHooks {
     pub(super) fn keep_settings(&mut self, old: Self) {
         self.callback = old.callback;
         self.stiff = old.stiff;
+        self.laws = old.laws;
     }
 }
 
@@ -120,6 +133,25 @@ impl System {
     /// `ChContactContainer::GetAddContactCallback`.
     pub fn add_contact_callback(&self) -> Option<&AddContactCallback<Composite, Hit>> {
         self.contact_hooks.callback.as_ref()
+    }
+
+    /// `ChSystem::SetMaterialCompositionStrategy`: the laws that combine the coefficients of two surfaces, for every contact
+    /// of the next steps, in single precision; None for those of [DefaultComposition]. A step whose laws give a negative or
+    /// non-finite value fails with [Error::InvalidBody] and the system unchanged. The linear penalty law has no composite
+    /// material and reads no strategy. Clones share it, and a checkpoint does not hold it.
+    pub fn set_material_composition_strategy(
+        &mut self,
+        strategy: Option<Arc<dyn CompositionStrategy + Send + Sync>>,
+    ) {
+        self.contact_hooks.laws = strategy.map(Laws);
+    }
+
+    /// `ChSystem::GetMaterialCompositionStrategy`.
+    pub fn material_composition_strategy(&self) -> &dyn CompositionStrategy {
+        match &self.contact_hooks.laws {
+            Some(laws) => &*laws.0,
+            None => &DefaultComposition,
+        }
     }
 
     /// `ChSystemSMC::SetContactStiff`: whether the steps put the Jacobians of the Hertz, Hooke, Flores or physical
@@ -193,23 +225,27 @@ impl System {
         hit: &Hit,
         materials: Option<[ContactMaterial; 2]>,
     ) -> Option<Composite> {
-        let laws = &DefaultComposition;
+        let laws = self.material_composition_strategy();
         let method = self.contact_method()?;
+        let checked = |composite: Composite| {
+            let own = self.contact_hooks.laws.is_some();
+            (!own || composite.valid()).then_some(composite)
+        };
         match materials {
             None => {}
             Some([ContactMaterial::Nsc(a), ContactMaterial::Nsc(b)])
                 if method == ContactMethod::Nsc =>
             {
-                return Some(Composite::Nsc(CompositeNsc::new(laws, &a, &b)?));
+                return checked(Composite::Nsc(CompositeNsc::new(laws, &a, &b)?));
             }
             Some([ContactMaterial::Smc(a), ContactMaterial::Smc(b)])
                 if method == ContactMethod::Smc =>
             {
-                return Some(Composite::Smc(CompositeSmc::new(laws, &a, &b)?));
+                return checked(Composite::Smc(CompositeSmc::new(laws, &a, &b)?));
             }
             Some(_) => return None,
         }
-        let mut composite = self.body_composite(hit)?;
+        let mut composite = checked(self.body_composite(hit)?)?;
         if let Some(callback) = &self.contact_hooks.callback {
             callback.call(hit, &mut composite);
             if composite.method() != method || !composite.valid() {
@@ -221,14 +257,15 @@ impl System {
 
     /// The composite of the materials of the two bodies.
     fn body_composite(&self, hit: &Hit) -> Option<Composite> {
+        let laws = self.material_composition_strategy();
         let [a, b] = [self.bodies.get(hit.a)?, self.bodies.get(hit.b)?];
         Some(match self.contact_method()? {
             ContactMethod::Nsc => {
                 let nsc = self.nsc?;
                 let [a, b] = [a, b].map(|body| nsc_material(body, nsc));
-                Composite::Nsc(CompositeNsc::new(&DefaultComposition, &a, &b)?)
+                Composite::Nsc(CompositeNsc::new(laws, &a, &b)?)
             }
-            ContactMethod::Smc => Composite::Smc(smc::composite(&a.into(), &b.into())),
+            ContactMethod::Smc => Composite::Smc(smc::composite(laws, &a.into(), &b.into())),
         })
     }
 
@@ -242,7 +279,9 @@ impl System {
         }
         let hooks = &self.contact_hooks;
         let own = hooks.materials.iter().any(Option::is_some);
-        if (hooks.callback.is_none() && !own) || self.contact_method().is_none() {
+        if (hooks.callback.is_none() && hooks.laws.is_none() && !own)
+            || self.contact_method().is_none()
+        {
             if self.nsc.is_some() && !self.custom_hits.is_empty() {
                 // Detection has sorted its own contacts; the custom ones follow them.
                 let bodies = &self.next;
@@ -312,9 +351,11 @@ impl System {
             }
             let composite = match self.contact_hooks.smc(index) {
                 Some(composite) => *composite,
-                None => {
-                    smc::composite(&(&self.bodies[hit.a]).into(), &(&self.bodies[hit.b]).into())
-                }
+                None => smc::composite(
+                    &DefaultComposition,
+                    &(&self.bodies[hit.a]).into(),
+                    &(&self.bodies[hit.b]).into(),
+                ),
             };
             let mut contact = SmcContact::new(self, dt, *hit, &composite).ok()?;
             contact.load_krm(dt * dt, dt).ok()?;

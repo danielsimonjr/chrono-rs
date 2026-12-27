@@ -47,6 +47,14 @@ impl Body {
     /// reference frame, with the envelope, margin and family of the body and no material (the surfaces belong to the
     /// body). None for a body without a shape, and for family 15 or a rounding that `ChCollisionModel` refuses.
     pub fn collision_model(&self) -> Option<CollisionModel> {
+        if let Some(shapes) = &self.shapes {
+            // The filter and the envelope of the body may have changed since.
+            let mut model = shapes.model().clone();
+            let set = model.set_envelope(self.collision_envelope as f32)
+                && model.set_family(i32::from(self.family))
+                && model.set_family_mask((self.mask & 0x7fff) as i16);
+            return set.then_some(model);
+        }
         let shape = if let Some(mesh) = &self.mesh {
             let surface =
                 crate::surface::TriangleMesh::new(mesh.vertices().to_vec(), mesh.faces().to_vec())

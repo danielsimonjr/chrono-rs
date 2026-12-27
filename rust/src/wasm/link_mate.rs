@@ -44,6 +44,24 @@ fn laws(v: &[f64]) -> Option<MotionLaws> {
     })
 }
 
+/// The values of [placed]: the bits of [link_mate_create], 1 for an imposed motion, the frames 1 and 2 in the axes of
+/// their bodies (7 each) and the laws (zero without motion).
+pub(super) const PLACED_VALUES: usize = 2 + 2 * FRAME_VALUES + LAW_VALUES;
+
+/// A mate with its two frames on bodies at the origin, from [PLACED_VALUES] values.
+pub(super) fn placed(v: &[f64]) -> Option<MateLink> {
+    let (head, laws_at) = v.split_at_checked(2 + 2 * FRAME_VALUES)?;
+    let mask = mask(head[0])?;
+    let mut link = match head[1] {
+        0. => MateLink::new(mask),
+        1. => MateLink::motion_imposed(laws(laws_at.get(..LAW_VALUES)?)?)?,
+        _ => return None,
+    };
+    link.set_constrained_coords(mask);
+    let placed = link.initialize_frames([Frame::IDENTITY; 2], true, frames(&head[2..])?);
+    placed.then_some(link)
+}
+
 /// Make the joint with the constrained coordinates in the bits of `coords` (x, y, z, rx, ry, rz from the lowest bit), or
 /// a ChLinkMotionImposed with the laws of the shared buffer when `imposed`: the angle sequence (0 ZXZ, 1 ZXY, 2 ZYX, 3
 /// XYZ), then the kind (0 constant, 1 ramp, 2 sine) and four parameters of x, y, z and the three angles. False,

@@ -7,17 +7,18 @@ use crate::{
     math::{Quat, Vec3},
     rotation_spline::rot_vec,
 };
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 /// The calls of the internal forces and of the matrices of all elements. The force query of a shared mesh counts too, so
-/// the counts are atomic.
+/// the counts are atomic. The second array holds the times of the forces and of the matrices in the steps, in ns.
 #[derive(Debug, Default)]
-pub(super) struct Calls([AtomicUsize; 2]);
+pub(super) struct Calls([AtomicUsize; 2], [AtomicU64; 2]);
 
 impl Clone for Calls {
     fn clone(&self) -> Self {
         let (forces, matrices) = self.get();
-        Self([forces.into(), matrices.into()])
+        let times = self.1.each_ref().map(|t| t.load(Relaxed).into());
+        Self([forces.into(), matrices.into()], times)
     }
 }
 
@@ -33,6 +34,18 @@ impl Calls {
 
     pub(super) fn count_matrices(&self) {
         self.0[1].fetch_add(1, Relaxed);
+    }
+
+    pub(super) fn add_time(&self, timer: usize, ns: u64) {
+        self.1[timer].fetch_add(ns, Relaxed);
+    }
+
+    pub(super) fn seconds(&self) -> [f64; 2] {
+        self.1.each_ref().map(|t| t.load(Relaxed) as f64 * 1e-9)
+    }
+
+    pub(super) fn reset_times(&mut self) {
+        self.1 = Default::default();
     }
 }
 
@@ -72,7 +85,7 @@ impl<E: Element> Mesh<E> {
 
     /// Set the counts of [`Mesh::call_counts`] to zero (`ResetCounters`).
     pub fn reset_call_counts(&mut self) {
-        self.calls = Calls::default();
+        self.calls.0 = Default::default();
     }
 
     /// The number of contact surfaces, which are node clouds (`GetNumContactSurfaces`).
@@ -91,6 +104,7 @@ impl<E: Element> Mesh<E> {
     /// stay. Chrono keeps the mesh surfaces, whose faces hold the removed elements.
     pub fn clear_elements(&mut self) {
         self.elements.clear();
+        self.builders.clear();
         self.pressures.clear();
         self.face_pressures.clear();
         self.surfaces.clear();

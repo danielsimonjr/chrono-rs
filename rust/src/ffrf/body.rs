@@ -20,6 +20,9 @@ use crate::timer::Timer;
 use crate::timestepper::{Correction, Integrable};
 use std::fmt;
 
+mod contact;
+pub use contact::{ContactMaterial, ContactSettings, MeshContact};
+
 /// An error of the body, with the message of the C++ exception.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyError(pub String);
@@ -233,6 +236,7 @@ pub struct Body {
     part: Part,
     cache: Option<(Vec<f64>, Evaluation)>,
     tangent_valid: bool,
+    contact: contact::BoundaryContact,
 }
 
 fn outside_limits() -> BodyError {
@@ -424,6 +428,7 @@ impl Body {
             part: Part::None,
             cache: None,
             tangent_valid: false,
+            contact: contact::BoundaryContact::default(),
         })
     }
 
@@ -1165,6 +1170,7 @@ impl Integrable for Body {
             *out += c * f;
         }
         self.load_residual_f_applied(r, c);
+        self.load_contact_forces(r, c);
     }
 
     fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {

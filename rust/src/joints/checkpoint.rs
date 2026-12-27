@@ -594,6 +594,7 @@ impl Joint {
                             radii: [r.f64()?, r.f64()?],
                             axis_b: r.vec3()?,
                             reaction: r.f64()?,
+                            compiled: false,
                         })
                     }
                     _ => return None,

@@ -1,4 +1,5 @@
 //! The truck wrapper classes of `vehicle_models::trucks::WRAPPERS` (`uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`,
+//! `fmtv::MTV`,
 //! `mrole::mrole_Full`, `mrole::mrole_Reduced`) against the compiled wrappers
 //! (src/tests/rust/models-truck-wrappers.sh): the constructor defaults, the classes that `Initialize` builds for each
 //! option value, and `mrole_Reduced` stepped by `Synchronize` and `Advance`. The compiled `mrole_Reduced::Initialize`
@@ -31,12 +32,14 @@ use chrono_rs::{
     wheeled::{BodyMotion, TireHistory, VehicleState},
 };
 
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 7] = [
     "UAZBUS",
     "UAZBUS_SAE",
     "LMTV",
+    "MTV",
     "mrole_Full",
     "mrole_Reduced",
+    "Kraz",
 ];
 
 fn words(text: &str) -> Vec<Vec<&str>> {
@@ -241,9 +244,10 @@ fn options_choose_the_compiled_classes() {
         assert_eq!(m.parts(), Err(ModelError::NoTireClass));
         m.set_tire_type(TireKind::TMeasy);
         m.set_drive_type(DriveKind::Awd8);
-        assert_eq!(m.parts(), Err(ModelError::NoVehicleClass));
+        let one_driveline = name.ends_with("MTV") || *name == "Kraz";
+        assert_eq!(m.parts() == Err(ModelError::NoVehicleClass), one_driveline);
     }
-    // mrole_Reduced takes the classes of mrole_Full; the descriptions hold it with simple brakes only.
+    // mrole_Reduced takes the classes of mrole_Full, with simple and with shaft brakes.
     let mut m = VehicleModel::new("mrole_Reduced").unwrap();
     m.set_tire_type(TireKind::TMeasy);
     let parts = m.parts().unwrap();
@@ -256,7 +260,7 @@ fn options_choose_the_compiled_classes() {
     );
     assert_eq!(parts.tire, "mrole_TMeasyTire");
     m.set_brake_type(BrakeType::Shafts);
-    assert_eq!(m.parts(), Err(ModelError::NoVehicleClass));
+    assert_eq!(m.parts(), Ok(parts));
     // The operation modes are options of mrole only.
     let mut lmtv = VehicleModel::new("LMTV").unwrap();
     lmtv.set_tire_type(TireKind::TMeasy);
@@ -266,32 +270,18 @@ fn options_choose_the_compiled_classes() {
 }
 
 /// Rows of models-truck-wrappers-choices.csv.
-const ROWS: usize = 72;
+const ROWS: usize = 89;
 
 #[test]
-fn vehicles_that_the_wheeled_vehicle_does_not_build_are_refused() {
-    let refusal = |name: &str, edit: &dyn Fn(&mut VehicleModel)| {
-        let mut m = VehicleModel::new(name).unwrap();
-        m.set_tire_type(TireKind::TMeasy);
-        m.set_engine_type(EngineKind::Shafts);
-        edit(&mut m);
-        m.initialize().err()
-    };
-    let layout = Some(ModelError::Unsupported(
-        "more than two axles or a jointed chassis",
-    ));
-    let shafts = Some(ModelError::Unsupported(
-        "shaft brakes on the wheels of a vehicle",
-    ));
-    assert_eq!(refusal("LMTV", &|_| {}), layout);
-    assert_eq!(refusal("mrole_Full", &|_| {}), layout);
-    assert_eq!(refusal("UAZBUS", &|_| {}), shafts);
-    assert_eq!(refusal("UAZBUS_SAE", &|_| {}), shafts);
-    let map = refusal("mrole_Reduced", &|m| {
-        m.set_engine_type(EngineKind::SimpleMap)
-    });
-    assert_eq!(map, Some(ModelError::Unsupported("simple-map powertrain")));
-    assert_eq!(refusal("mrole_Reduced", &|_| {}), None);
+fn a_shaft_and_a_simple_part_are_refused() {
+    let mut m = VehicleModel::new("LMTV").unwrap();
+    m.set_tire_type(TireKind::TMeasy);
+    m.set_engine_type(EngineKind::Shafts);
+    m.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
+    let mixed = ModelError::Unsupported("a shaft and a simple part");
+    assert_eq!(m.initialize().err(), Some(mixed));
+    m.set_transmission_type(TransmissionKind::AutomaticShafts);
+    assert!(m.initialize().is_ok());
 }
 
 const TIME_STEP: f64 = 1e-3;
@@ -332,7 +322,7 @@ fn mrole(case: usize) -> ModelVehicle {
     let mut m = model.initialize().unwrap();
     if case == 1 {
         m.lock_axle_differential(Some(0), true).unwrap();
-        m.lock_central_differential(true).unwrap();
+        m.lock_central_differential(Some(0), true).unwrap();
     }
     *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     assert!(m.world.set_bb_contact_settings(BbContactSettings {
@@ -574,10 +564,10 @@ fn mrole_reduced_forwards_the_options_and_the_locks() {
     let line = m.vehicle.car.line.clone();
     let modulation = |m: &ModelVehicle, c: usize| m.train.clutch_state(c).unwrap().modulation;
     m.lock_axle_differential(Some(1), true).unwrap();
-    m.lock_central_differential(true).unwrap();
+    m.lock_central_differential(Some(0), true).unwrap();
     let locked: Vec<f64> = line.locks.iter().map(|&c| modulation(&m, c)).collect();
     assert_eq!(locked, [1., 0., 1.]);
     m.lock_axle_differential(None, false).unwrap();
-    m.lock_central_differential(false).unwrap();
+    m.lock_central_differential(Some(0), false).unwrap();
     assert!(line.locks.iter().all(|&c| modulation(&m, c) == 0.));
 }

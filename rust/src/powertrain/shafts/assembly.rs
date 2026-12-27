@@ -5,7 +5,6 @@
 use super::{shaft_controls, Connection, ShaftPowertrainSpec};
 use crate::{
     coupled::{Coupling, Couplings},
-    math::Vec3,
     physics::System,
     powertrain::{ConverterQueries, DriveMode, PowertrainQueries},
     shaft::{
@@ -97,7 +96,7 @@ impl ShaftPowertrainSpec {
             links.push(Coupling::Rotation {
                 shaft,
                 body: chassis,
-                axis: Vec3::X,
+                axis: self.block_axis,
             });
         }
         let engine = train.engines.len();

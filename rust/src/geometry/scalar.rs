@@ -20,6 +20,7 @@ misrepresented as being the original software.
 */
 
 //! Altered Rust scalar vector arithmetic shared by Bullet-compatible collision routines.
+use super::{path_shapes::PathShape, smooth_shapes::Smooth};
 use crate::math::{Frame, Vec3};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,15 +79,27 @@ impl V {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Core {
+pub(super) enum Core<'a> {
     Triangle([V; 3]),
     Sphere,
-    Capsule { half_height: f32 },
+    Capsule {
+        half_height: f32,
+    },
     Box(V),
-    Cylinder { radius: f32, half_height: f32 },
+    Cylinder {
+        radius: f32,
+        half_height: f32,
+    },
+    /// The points of a cbtConvexHullShape.
+    Hull(&'a [V]),
+    /// The corners of the faces of a cbtConvexTriangleMeshShape.
+    Faces(&'a [V]),
+    Smooth(Smooth),
+    /// A piece of a 2D path, which collides only with other pieces.
+    Path(PathShape),
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn support(self, d: V) -> V {
         let sign = |x: f32, y: f32| if x >= 0. { y } else { -y };
         match self {
@@ -100,6 +113,31 @@ impl Core {
                 p
             }
             Self::Sphere => V::default(),
+            Self::Hull(points) => {
+                // cbtVector3::maxDot keeps the first of equal products.
+                let mut best = f32::NEG_INFINITY;
+                let mut p = V::default();
+                for &q in points {
+                    let value = q.dot(d);
+                    if value > best {
+                        (best, p) = (value, q);
+                    }
+                }
+                p
+            }
+            Self::Faces(points) => {
+                // The compiled class normalizes the direction first.
+                let square = d.sq();
+                let n = if square < 1e-4 {
+                    V(1., 0., 0.)
+                } else {
+                    d * (1. / square.sqrt())
+                };
+                Core::Hull(points).support(n)
+            }
+            Self::Smooth(shape) => shape.support(d),
+            // No algorithm asks for it.
+            Self::Path(_) => V::default(),
             Self::Capsule { half_height } => {
                 // Nonvirtual Bullet support normalizes before comparing
                 // endpoints. Tiny directions become +X, and ties choose +Z.

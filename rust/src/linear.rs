@@ -23,7 +23,10 @@ pub use lu::{
     minimum_degree_order, DirectSolution, DirectSolver, FactorReport, SparseLu, DEFERRED_DOMINANCE,
     ORDERED_PIVOT_THRESHOLD,
 };
-pub use ordered::{solve_ordered_qr, OrderedSolution, ORDERED_QR_LIMIT};
+pub use ordered::{
+    rank_revealing_qr, solve_ordered_qr, OrderedSolution, RankRevealingQr, ORDERED_QR_LIMIT,
+    RANK_QR_COLUMNS,
+};
 pub use qr::{LeastSquares, SparseQr};
 
 fn norm(values: &[f64]) -> f64 {

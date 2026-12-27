@@ -1,0 +1,155 @@
+artcar	ARTcar_Chassis	Visualization|Mesh	s	artcar/chassis.obj
+artcar	ARTcar_Chassis	Visualization|Primitives[0]|Type	s	BOX
+artcar	ARTcar_Chassis	Visualization|Primitives[0]|Location	v	-0.13,0,-0.036799999999999999
+artcar	ARTcar_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+artcar	ARTcar_Chassis	Visualization|Primitives[0]|Dimensions	v	0.38,0.14999999999999999,0.01
+bmw	BMW_E90_Chassis	Visualization|Mesh	s	bmw/chassis/bmw_e90_chassis.obj
+bmw	BMW_E90_Chassis	Visualization|Primitives[0]|Type	s	BOX
+bmw	BMW_E90_Chassis	Visualization|Primitives[0]|Location	v	-1,0,0.10000000000000001
+bmw	BMW_E90_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+bmw	BMW_E90_Chassis	Visualization|Primitives[0]|Dimensions	v	1,1,0.20000000000000001
+citybus	CityBus_Chassis	Visualization|Mesh	s	citybus/CityBus_Vis.obj
+citybus	CityBus_Chassis	Visualization|Primitives[0]|Type	s	BOX
+citybus	CityBus_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+citybus	CityBus_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+citybus	CityBus_Chassis	Visualization|Primitives[0]|Dimensions	v	1,0.5,0.20000000000000001
+duro	Duro_Chassis	Visualization|Primitives[0]|Type	s	BOX
+duro	Duro_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+duro	Duro_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+duro	Duro_Chassis	Visualization|Primitives[0]|Dimensions	v	2,1,0.20000000000000001
+duro	Duro_Chassis	Visualization|Primitives[1]|Type	s	BOX
+duro	Duro_Chassis	Visualization|Primitives[1]|Location	v	0,0,0.29999999999999999
+duro	Duro_Chassis	Visualization|Primitives[1]|Orientation	v	1,0,0,0
+duro	Duro_Chassis	Visualization|Primitives[1]|Dimensions	v	1,0.5,0.20000000000000001
+feda	FEDA_Chassis	Visualization|Mesh	s	feda/meshes/feda_chassis.obj
+feda	FEDA_Chassis	Visualization|Primitives[0]|Type	s	BOX
+feda	FEDA_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+feda	FEDA_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+feda	FEDA_Chassis	Visualization|Primitives[0]|Dimensions	v	1,0.5,0.20000000000000001
+gator	Gator_Chassis	Visualization|Mesh	s	gator/gator_chassis.obj
+gator	Gator_Chassis	Visualization|Primitives[0]|Type	s	BOX
+gator	Gator_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+gator	Gator_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+gator	Gator_Chassis	Visualization|Primitives[0]|Dimensions	v	1,0.5,0.20000000000000001
+gclass	G500_Chassis	Visualization|Mesh	s	gclass/G500long.obj
+gclass	G500_Chassis	Visualization|Primitives[0]|Type	s	BOX
+gclass	G500_Chassis	Visualization|Primitives[0]|Location	v	-1,0,0.10000000000000001
+gclass	G500_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+gclass	G500_Chassis	Visualization|Primitives[0]|Dimensions	v	1.6000000000000001,1,0.20000000000000001
+generic	Generic_Chassis	Visualization|Primitives[0]|Type	s	BOX
+generic	Generic_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+generic	Generic_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+generic	Generic_Chassis	Visualization|Primitives[0]|Dimensions	v	2,1,0.20000000000000001
+generic	Generic_Chassis	Visualization|Primitives[1]|Type	s	BOX
+generic	Generic_Chassis	Visualization|Primitives[1]|Location	v	0,0,0.29999999999999999
+generic	Generic_Chassis	Visualization|Primitives[1]|Orientation	v	1,0,0,0
+generic	Generic_Chassis	Visualization|Primitives[1]|Dimensions	v	1,0.5,0.20000000000000001
+hmmwv	HMMWV_Chassis	Visualization|Mesh	s	hmmwv/hmmwv_chassis.obj
+hmmwv	HMMWV_Chassis	Visualization|Primitives[0]|Type	s	BOX
+hmmwv	HMMWV_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+hmmwv	HMMWV_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+hmmwv	HMMWV_Chassis	Visualization|Primitives[0]|Dimensions	v	2,1,0.20000000000000001
+hmmwv	HMMWV_Chassis	Visualization|Primitives[1]|Type	s	BOX
+hmmwv	HMMWV_Chassis	Visualization|Primitives[1]|Location	v	0,0,0.29999999999999999
+hmmwv	HMMWV_Chassis	Visualization|Primitives[1]|Orientation	v	1,0,0,0
+hmmwv	HMMWV_Chassis	Visualization|Primitives[1]|Dimensions	v	1,0.5,0.20000000000000001
+jeep	Cherokee_Chassis	Visualization|Mesh	s	jeep/JeepCherokee.obj
+jeep	Cherokee_Chassis	Visualization|Primitives[0]|Type	s	BOX
+jeep	Cherokee_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+jeep	Cherokee_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+jeep	Cherokee_Chassis	Visualization|Primitives[0]|Dimensions	v	2,1,0.20000000000000001
+jeep	Cherokee_Chassis	Visualization|Primitives[1]|Type	s	BOX
+jeep	Cherokee_Chassis	Visualization|Primitives[1]|Location	v	0,0,0.29999999999999999
+jeep	Cherokee_Chassis	Visualization|Primitives[1]|Orientation	v	1,0,0,0
+jeep	Cherokee_Chassis	Visualization|Primitives[1]|Dimensions	v	1,0.5,0.20000000000000001
+kraz	Kraz_tractor_Chassis	Visualization|Mesh	s	longhaul/meshes/SemiTractorBody.obj
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[0]|Type	s	BOX
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[0]|Dimensions	v	2,1,0.20000000000000001
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[1]|Type	s	BOX
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[1]|Location	v	0,0,0.29999999999999999
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[1]|Orientation	v	1,0,0,0
+kraz	Kraz_tractor_Chassis	Visualization|Primitives[1]|Dimensions	v	1,0.5,0.20000000000000001
+man	MAN_5t_Chassis	Visualization|Mesh	s	MAN/meshes/MAN_5t_chassis.obj
+man	MAN_5t_Chassis	Visualization|Primitives[0]|Type	s	BOX
+man	MAN_5t_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+man	MAN_5t_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+man	MAN_5t_Chassis	Visualization|Primitives[0]|Dimensions	v	1,0.5,0.20000000000000001
+man	MAN_7t_Chassis	Visualization|Mesh	s	MAN/meshes/MAN_7t_chassis.obj
+man	MAN_7t_Chassis	Visualization|Primitives[0]|Type	s	BOX
+man	MAN_7t_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+man	MAN_7t_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+man	MAN_7t_Chassis	Visualization|Primitives[0]|Dimensions	v	1,0.5,0.20000000000000001
+man	MAN_10t_Chassis	Visualization|Mesh	s	MAN/meshes/MAN_10t_chassis.obj
+man	MAN_10t_Chassis	Visualization|Primitives[0]|Type	s	BOX
+man	MAN_10t_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+man	MAN_10t_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+man	MAN_10t_Chassis	Visualization|Primitives[0]|Dimensions	v	1,0.5,0.20000000000000001
+mrole	mrole_Chassis	Visualization|Primitives[0]|Type	s	BOX
+mrole	mrole_Chassis	Visualization|Primitives[0]|Location	v	-2.5645000000000002,0,-0.042999999999999983
+mrole	mrole_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+mrole	mrole_Chassis	Visualization|Primitives[0]|Dimensions	v	6.6109999999999998,1.7,0.20000000000000001
+mrole	mrole_Chassis	Visualization|Primitives[1]|Type	s	BOX
+mrole	mrole_Chassis	Visualization|Primitives[1]|Location	v	1.1292944124206707,0,0.27946591493620643
+mrole	mrole_Chassis	Visualization|Primitives[1]|Orientation	v	0.94727481476128783,-0,-0.32042226096038945,-0
+mrole	mrole_Chassis	Visualization|Primitives[1]|Dimensions	v	1.1300442469213319,1.7,0.20000000000000001
+mtv	FMTV_ChassisFront	Visualization|Mesh	s	mtv/meshes/m1078_front.obj
+mtv	FMTV_ChassisFront	Visualization|Primitives[0]|Type	s	BOX
+mtv	FMTV_ChassisFront	Visualization|Primitives[0]|Location	v	-1.09595,0,0.84040000000000004
+mtv	FMTV_ChassisFront	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+mtv	FMTV_ChassisFront	Visualization|Primitives[0]|Dimensions	v	4.1919000000000004,0.90500000000000003,0.20000000000000001
+sedan	Sedan_Chassis	Visualization|Mesh	s	sedan/sedan_chassis_vis.obj
+sedan	Sedan_Chassis	Visualization|Primitives[0]|Type	s	BOX
+sedan	Sedan_Chassis	Visualization|Primitives[0]|Location	v	0,0,0.10000000000000001
+sedan	Sedan_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+sedan	Sedan_Chassis	Visualization|Primitives[0]|Dimensions	v	1,0.5,0.20000000000000001
+uaz	UAZBUS_Chassis	Visualization|Mesh	s	uaz/uazbus_chassis.obj
+uaz	UAZBUS_Chassis	Visualization|Primitives[0]|Type	s	BOX
+uaz	UAZBUS_Chassis	Visualization|Primitives[0]|Location	v	-1,0,0.10000000000000001
+uaz	UAZBUS_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+uaz	UAZBUS_Chassis	Visualization|Primitives[0]|Dimensions	v	1.6000000000000001,1,0.20000000000000001
+unimog	U401_Chassis	Visualization|Mesh	s	unimog/U401_Frame.obj
+unimog	U401_Chassis	Visualization|Primitives[0]|Type	s	BOX
+unimog	U401_Chassis	Visualization|Primitives[0]|Location	v	-1,0,0.10000000000000001
+unimog	U401_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+unimog	U401_Chassis	Visualization|Primitives[0]|Dimensions	v	1.6000000000000001,1,0.20000000000000001
+mtv	LMTV_ChassisRear	Visualization|Mesh	s	mtv/meshes/m1078_rear.obj
+mtv	LMTV_ChassisRear	Visualization|Primitives[0]|Type	s	BOX
+mtv	LMTV_ChassisRear	Visualization|Primitives[0]|Location	v	-3.375,0,0.45000000000000001
+mtv	LMTV_ChassisRear	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+mtv	LMTV_ChassisRear	Visualization|Primitives[0]|Dimensions	v	2.8500000000000001,0.90500000000000003,0.20000000000000001
+mtv	LMTV_ChassisRear	Visualization|Primitives[1]|Type	s	CYLINDER
+mtv	LMTV_ChassisRear	Visualization|Primitives[1]|Location	v	-1.8500000000000001,0,0.45000000000000001
+mtv	LMTV_ChassisRear	Visualization|Primitives[1]|Axis	v	1,0,2.2204460492503131e-16
+mtv	LMTV_ChassisRear	Visualization|Primitives[1]|Radius	n	0.10000000000000001
+mtv	LMTV_ChassisRear	Visualization|Primitives[1]|Length	n	0.20000000000000001
+mtv	MTV_ChassisRear	Visualization|Mesh	s	mtv/meshes/m1083_rear.obj
+mtv	MTV_ChassisRear	Visualization|Primitives[0]|Type	s	BOX
+mtv	MTV_ChassisRear	Visualization|Primitives[0]|Location	v	-3.6749999999999998,0,0.45000000000000001
+mtv	MTV_ChassisRear	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+mtv	MTV_ChassisRear	Visualization|Primitives[0]|Dimensions	v	3.6499999999999999,0.90500000000000003,0.20000000000000001
+mtv	MTV_ChassisRear	Visualization|Primitives[1]|Type	s	CYLINDER
+mtv	MTV_ChassisRear	Visualization|Primitives[1]|Location	v	-1.8500000000000001,0,0.45000000000000001
+mtv	MTV_ChassisRear	Visualization|Primitives[1]|Axis	v	1,0,2.2204460492503131e-16
+mtv	MTV_ChassisRear	Visualization|Primitives[1]|Radius	n	0.10000000000000001
+mtv	MTV_ChassisRear	Visualization|Primitives[1]|Length	n	0.20000000000000001
+kraz	Kraz_trailer_Chassis	Visualization|Primitives[0]|Type	s	BOX
+kraz	Kraz_trailer_Chassis	Visualization|Primitives[0]|Location	v	-5,0,2.0999999999999996
+kraz	Kraz_trailer_Chassis	Visualization|Primitives[0]|Orientation	v	1,0,0,0
+kraz	Kraz_trailer_Chassis	Visualization|Primitives[0]|Dimensions	v	13.619999999999999,2.5499999999999998,2.7999999999999998
+bmw	BMW_E90_FrontWheel	Visualization|Mesh Filename	s	bmw/wheel/bmw_e90_front_Wheel.obj
+bmw	BMW_E90_RearWheel	Visualization|Mesh Filename	s	bmw/wheel/bmw_e90_rear_Wheel.obj
+citybus	CityBus_Wheel	Visualization|Mesh Filename	s	citybus/CityBusRim.obj
+duro	Duro_Wheel	Visualization|Mesh Filename	s	duro/Duro_Wheel.obj
+gclass	G500_Wheel	Visualization|Mesh Filename	s	gclass/gd250_rim.obj
+hmmwv	HMMWV_Wheel	Visualization|Mesh Filename	s	hmmwv/hmmwv_rim.obj
+jeep	Cherokee_Wheel	Visualization|Mesh Filename	s	jeep/Cherokee_Wheel.obj
+kraz	Kraz_tractor_Wheel	Visualization|Mesh Filename	s	longhaul/meshes/SemiTractor_rim.obj
+kraz	Kraz_trailer_Wheel	Visualization|Mesh Filename	s	longhaul/meshes/SemiTrailer_rim.obj
+man	MAN_5t_Wheel	Visualization|Mesh Filename	s	MAN/meshes/MAN_rim.obj
+mrole	mrole_Wheel	Visualization|Mesh Filename	s	mrole/meshes/mrole_rim.obj
+mtv	FMTV_Wheel	Visualization|Mesh Filename	s	mtv/meshes/MTV_rim.obj
+sedan	Sedan_Wheel	Visualization|Mesh Filename	s	sedan/sedan_rim.obj
+uaz	UAZBUS_Wheel	Visualization|Mesh Filename	s	uaz/uaz_rim.obj
+unimog	U401_Wheel	Visualization|Mesh Filename	s	unimog/U401_Wheel.obj

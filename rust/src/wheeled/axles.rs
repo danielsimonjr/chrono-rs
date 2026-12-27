@@ -2,14 +2,15 @@
 //! over every axle that the methods of the vehicle use.
 use super::{
     parts::{Fitted, FittedBrake},
-    Axle, MultiAxleAssembly, MultiAxleSpec, SimpleDrive, Steering, Vehicle, WheelBrake,
-    WheeledVehicle, XwdVehicleSpec, NO_PART,
+    Axle, Balancer, MultiAxleAssembly, MultiAxleSpec, SimpleAxlesSpec, SimpleDrive, Steering,
+    TorsionTruckSpec, TrailerSpec, Vehicle, WalkingBeamSpec, WheelBrake, WheeledVehicle, NO_PART,
 };
 use crate::{
+    chassis::Chassis,
     coupled::Couplings,
-    driveline::{ShaftDriveline, SimpleDriveline, SimpleLine},
+    driveline::{ShaftDriveline, SimpleLine},
     joints::Joint,
-    math::Frame,
+    math::{Frame, Vec3},
     physics::System,
     powertrain::ShaftPowertrainSpec,
     shaft::{checkpoint::Train, SetpointState},
@@ -25,12 +26,25 @@ pub(super) struct Further {
     outer_wheels: Vec<[usize; 2]>,
     /// The hub brake ID, [NO_PART] for a shaft brake, and the kind of each brake.
     brakes: Vec<(usize, FittedBrake)>,
+    /// The walking beams under the springs of a tandem.
+    balancer: Option<Balancer>,
+    trailer: Option<Trailer>,
 }
 
-/// The assembly in the parts of a [WheeledVehicle].
-fn split(
-    car: MultiAxleAssembly<(ShaftDriveline, Option<SimpleLine>)>,
-) -> Option<(Vehicle, Fitted, Further)> {
+/// A trailer behind a [WheeledVehicle]: its chassis and the first of its axles and bodies among those of the vehicle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trailer {
+    pub chassis: Chassis,
+    /// The joint of its connector with the chassis of the vehicle.
+    pub joint: usize,
+    /// The number of axles of the pulling vehicle (`GetNumberAxles`), which come first.
+    pub first_axle: usize,
+    /// The ID of the first body of the trailer, behind those of the pulling vehicle.
+    pub first_body: usize,
+}
+
+/// The assembly in the parts of a [WheeledVehicle], with the rear chassis of a jointed frame.
+fn split((car, rear_chassis): InstalledAxles) -> Option<(Vehicle, Fitted, Further)> {
     let brakes = car.brakes.into_iter().map(|brake| match brake {
         WheelBrake::Hub(id) => (id, FittedBrake::Hub),
         WheelBrake::Shaft(brake) => (NO_PART, FittedBrake::Shaft(brake)),
@@ -49,12 +63,14 @@ fn split(
         wheels: wheels.split_off(4),
         outer_wheels: outer.split_off(2).into_iter().flatten().collect(),
         steering: Vec::new(),
+        balancer: None,
+        trailer: None,
     };
     let [front, rear]: [Axle; 2] = axles.try_into().ok()?;
     let (line, analytical) = car.line;
     let vehicle = Vehicle {
         chassis: car.chassis,
-        rear_chassis: None,
+        rear_chassis,
         steering: steering.next()?,
         front,
         rear,
@@ -81,6 +97,12 @@ fn split(
     ))
 }
 
+/// An assembly of [Self::install_axles] and its rear chassis.
+type InstalledAxles = (
+    MultiAxleAssembly<(ShaftDriveline, Option<SimpleLine>)>,
+    Option<Chassis>,
+);
+
 impl WheeledVehicle {
     /// [Self::install_spinning] for a vehicle with two to four axles and a shaft driveline: `omega` holds the wheel
     /// angular velocities in rad/s, left and right of every axle from the front. Invalid input, such as another number
@@ -96,13 +118,53 @@ impl WheeledVehicle {
     ) -> Option<Self> {
         Self::install_axles(spec, power, systems, compiled_quirks, |w, t, l| {
             let car = spec.install(w, t, l, frame, speed, omega)?;
-            Some(car.with_line(|line| (line, None)))
+            Some((car.with_line(|line| (line, None)), None))
         })
     }
 
-    /// [Self::install_multi_axle] for a vehicle with ChSimpleDrivelineXWD, which drives any of its axles.
-    pub fn install_xwd(
-        spec: &XwdVehicleSpec,
+    /// [Self::install_multi_axle] for a truck whose rear axle hangs on a second chassis behind a torsion connector.
+    pub fn install_torsion(
+        spec: &TorsionTruckSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: &[f64],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        Self::install_axles(&spec.vehicle, power, systems, compiled_quirks, |w, t, l| {
+            let car = spec.install(w, t, l, frame, speed, omega)?;
+            let line = car.vehicle.with_line(|line| (line, None));
+            Some((line, Some(car.rear.chassis)))
+        })
+    }
+
+    /// [Self::install_torsion] for a truck with a tandem of rear axles whose springs stand on two walking beams.
+    pub fn install_walking_beam(
+        spec: &WalkingBeamSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: &[f64],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let mut balancer = None;
+        let install = |w: &mut System, t: &mut Train, l: &mut Couplings| {
+            let car = spec.install_with((w, t, l), frame, speed, omega, compiled_quirks)?;
+            balancer = Some(car.balancer);
+            let line = car.vehicle.with_line(|line| (line, None));
+            Some((line, Some(car.rear.chassis)))
+        };
+        let mut car = Self::install_axles(&spec.vehicle, power, systems, compiled_quirks, install)?;
+        car.further.balancer = balancer;
+        Some(car)
+    }
+
+    /// [Self::install_multi_axle] for a vehicle with ChSimpleDriveline, which drives two of its axles, or
+    /// ChSimpleDrivelineXWD, which drives any of them.
+    pub fn install_simple_axles(
+        spec: &SimpleAxlesSpec,
         power: Option<&ShaftPowertrainSpec>,
         systems: (&mut System, &mut Train, &mut Couplings),
         frame: Frame,
@@ -111,12 +173,11 @@ impl WheeledVehicle {
         compiled_quirks: bool,
     ) -> Option<Self> {
         Self::install_axles(spec, power, systems, compiled_quirks, |w, t, l| {
-            let car = spec.install(w, t, l, frame, speed, omega)?;
-            let model = SimpleDriveline::Xwd {
-                bias: car.line.bias,
-            };
-            let line = SimpleLine::new(model, t, &car.line.axles)?;
-            Some(car.with_line(|_| (SimpleDrive::NO_SHAFTS, Some(line))))
+            let car = spec.install_line((w, t, l), frame, speed, omega)?;
+            Some((
+                car.with_line(|line| (SimpleDrive::NO_SHAFTS, Some(line))),
+                None,
+            ))
         })
     }
 
@@ -125,11 +186,7 @@ impl WheeledVehicle {
         power: Option<&ShaftPowertrainSpec>,
         (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
         compiled_quirks: bool,
-        install: impl FnOnce(
-            &mut System,
-            &mut Train,
-            &mut Couplings,
-        ) -> Option<MultiAxleAssembly<(ShaftDriveline, Option<SimpleLine>)>>,
+        install: impl FnOnce(&mut System, &mut Train, &mut Couplings) -> Option<InstalledAxles>,
     ) -> Option<Self> {
         let first = (world.bodies().len(), train.shafts.len());
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), couplings.clone());
@@ -163,6 +220,64 @@ impl WheeledVehicle {
     /// The steering mechanisms in the order of the vehicle file.
     pub fn steerings(&self) -> impl Iterator<Item = &Steering> {
         std::iter::once(&self.car.steering).chain(&self.further.steering)
+    }
+
+    /// The walking beams of a vehicle of [Self::install_walking_beam] (`ChWheeledVehicle::GetSubchassis`).
+    pub fn balancer(&self) -> Option<&Balancer> {
+        self.further.balancer.as_ref()
+    }
+
+    /// The trailer of [Self::attach_trailer].
+    pub fn trailer(&self) -> Option<&Trailer> {
+        self.further.trailer.as_ref()
+    }
+
+    /// `ChWheeledTrailer::Initialize` of the class `spec` behind this vehicle, whose bodies are the last of the world.
+    /// The axles, wheels and brakes of the trailer follow those of the vehicle: [Self::synchronize] gives its brakes
+    /// the braking input and [Self::advance] steps it, as `ChWheeledTrailer::Synchronize` and `Advance` do, and
+    /// [Self::axles], [Self::wheels] and [Self::brake_torques] hold it. The trailer moves with the speed of the
+    /// chassis and its wheels turn at `spin` (rad/s, left and right of every axle); under `compiled_quirks` its bodies
+    /// start at rest behind a moving vehicle (ChChassis.cpp:294-330 sets no velocity). None, with everything unchanged,
+    /// for a second trailer, a trailer with twin wheels, a chassis without the connector point or a vehicle whose
+    /// bodies are not the last.
+    pub fn attach_trailer(
+        &mut self,
+        spec: &TrailerSpec,
+        (world, train, links): (&mut System, &mut Train, &mut Couplings),
+        spin: [f64; 2],
+        compiled_quirks: bool,
+    ) -> Option<()> {
+        let first_body = world.bodies().len();
+        if self.trailer().is_some() || first_body != self.body_range().end {
+            return None;
+        }
+        let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
+        let car = spec.install(&mut w, &mut t, &mut l, &self.car.chassis, spin)?;
+        if compiled_quirks {
+            for id in first_body..w.bodies().len() {
+                w.body_mut(id)?.velocity = Vec3::ZERO;
+            }
+        }
+        self.take_bodies(first_body, w.bodies().len())?;
+        let first_axle = self.axle_count();
+        let further = &mut self.further;
+        further.axles.extend(car.axles);
+        further.wheels.extend(car.wheels.into_iter().flatten());
+        let brake = |id: Option<usize>| match id {
+            Some(id) => (id, FittedBrake::Hub),
+            None => (NO_PART, FittedBrake::Absent),
+        };
+        further
+            .brakes
+            .extend(car.brakes.into_iter().flatten().map(brake));
+        further.trailer = Some(Trailer {
+            chassis: car.chassis,
+            joint: car.joint,
+            first_axle,
+            first_body,
+        });
+        (*world, *train, *links) = (w, t, l);
+        Some(())
     }
 
     /// The IDs of the single or inside wheels, left then right of every axle from the front.

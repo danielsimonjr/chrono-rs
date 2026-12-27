@@ -12,8 +12,8 @@ use crate::{
     radar::{mount_velocity, Radar},
     rays::{
         device::{self, Error, Job, Setup, Words},
-        schlick_phase, Background, ColorCamera, ColorPixel, Hapke, Integrator, Light, Lighting,
-        Material, Reflectance, Scene, Shot, Texture, Textures, TimeBins,
+        schlick_phase, Aperture, Background, ColorCamera, ColorPixel, Hapke, Integrator, Light,
+        Lighting, Material, Ray, Reflectance, Scene, Shot, Texture, Textures, TimeBins,
     },
     sensor::Formulas,
 };
@@ -50,6 +50,8 @@ thread_local! {
     static BINS: Cell<TimeBins> = Cell::new(TimeBins::default());
     // The denoiser of rays_color.
     static DENOISER: Cell<Option<Denoiser>> = const { Cell::new(None) };
+    // The thin lens of rays_color and rays_transient.
+    static APERTURE: Cell<Option<Aperture>> = const { Cell::new(None) };
 }
 
 // Values in a material row and in a light row.
@@ -315,6 +317,46 @@ pub extern "C" fn rays_pose(
         Some(())
     };
     RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(place).is_some().into())
+}
+
+/// The nearest surface along a ray from `x`, `y`, `z` (m) with the unit direction `dx`, `dy`, `dz` at the start of the
+/// exposure: range (m), unit normal, texture coordinates, tangent and material index in the shared output. 10, or 0 for a
+/// miss, an invalid ray or no ray sensors.
+#[no_mangle]
+pub extern "C" fn rays_surface(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64) -> i32 {
+    let (origin, direction) = (Vec3::new(x, y, z), Vec3::new(dx, dy, dz));
+    let unit = (direction.norm() - 1.).abs() <= 1e-6;
+    if !(origin.is_finite() && unit) {
+        return 0;
+    }
+    let row = RAYS.with_borrow(|slot| {
+        let scene = &slot.as_ref()?.scene;
+        let ray = Ray {
+            origin,
+            direction,
+            time: 0.,
+            near: 0.,
+            far: f64::MAX,
+            ignore: None,
+        };
+        let hit = scene.nearest(&ray)?;
+        let s = scene.surface(&ray, &hit)?;
+        let (n, t) = (s.normal, s.tangent);
+        let [u, v] = s.uv;
+        Some([
+            hit.range,
+            n.x,
+            n.y,
+            n.z,
+            u,
+            v,
+            t.x,
+            t.y,
+            t.z,
+            s.material as f64,
+        ])
+    });
+    row.map_or(0, |row| write(vec![row], |row| row))
 }
 
 /// [schlick_phase]: the part of the light per steradian that a medium scatters.
@@ -607,6 +649,48 @@ pub extern "C" fn rays_denoiser(
     1
 }
 
+/// Set the thin lens of rays_color and rays_transient, [Aperture]: a zero radius is the pinhole. 1, or 0 with the lens
+/// unchanged for invalid values.
+#[no_mangle]
+pub extern "C" fn rays_aperture(radius: f64, focal_distance: f64) -> i32 {
+    let lens = Aperture {
+        radius,
+        focal_distance,
+    };
+    if radius != 0. && !lens.valid() {
+        return 0;
+    }
+    APERTURE.set((radius != 0.).then_some(lens));
+    1
+}
+
+/// [Aperture::sample]: the offset and the direction of one ray in the shared output, for the unit direction `x`, `y`, `z`
+/// of its pinhole ray and two random numbers. 6, or 0 for invalid values.
+#[no_mangle]
+pub extern "C" fn rays_aperture_sample(
+    radius: f64,
+    focal_distance: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    a: f64,
+    b: f64,
+) -> i32 {
+    let lens = Aperture {
+        radius,
+        focal_distance,
+    };
+    let direction = Vec3::new(x, y, z);
+    let unit = (direction.norm() - 1.).abs() <= 1e-6;
+    if !(lens.valid() && unit && [a, b].iter().all(|v| (0.0..=1.).contains(v))) {
+        return 0;
+    }
+    let ray = lens.sample(direction, [a, b]);
+    ray.map_or(0, |(p, d)| {
+        write(vec![[p.x, p.y, p.z, d.x, d.y, d.z]], |row| row)
+    })
+}
+
 /// The most pixels of rays_color and rays_camera: 160 bytes a pixel for a
 /// color image and its copy in the shared output, 80 MiB.
 const COLOR_PIXELS: usize = 1 << 19;
@@ -645,6 +729,7 @@ fn color_camera(
     camera.physical = flags & 16 != 0;
     camera.bins = BINS.get();
     camera.denoiser = DENOISER.get();
+    camera.aperture = APERTURE.get();
     Some(camera)
 }
 

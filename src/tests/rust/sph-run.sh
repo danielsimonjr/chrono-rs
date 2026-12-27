@@ -8,8 +8,9 @@
 #   2. ChFsiProblemCartesian::Construct, ChFsiProblemSPH::ProcessBody (InsidePoint with its one-spacing envelope) and
 #      Initialize (cut out of ChFsiProblemSPH.cpp, see sph-problem-prelude.sh) write the particles, the wall markers and
 #      the computational domain; the hash-set order of the C++ is replaced by the grid order of the port;
-#   3. the host driver runs the REAL kernels, cut out of the .cu files with sed and compiled unchanged with the 64-bit
-#      Real (see sph-host.sh): fillActiveListD, calcHashD, findCellStartEndD, OriginalToSortedD, reorderDataD,
+#   3. the host driver runs the REAL kernels, cut out of the .cu files with sed and compiled with the 64-bit Real (see
+#      sph-host.sh), unchanged but for the inner sum of Shifting (SphForceISPH.cu), which leaves out the marker itself
+#      except in cases 11 and 25 (its Distance is never zero, so the compiled guard d > 0 keeps the self term): fillActiveListD, calcHashD, findCellStartEndD, OriginalToSortedD, reorderDataD,
 #      neighborSearchNum, neighborSearchID (SphCollisionSystem.cu); CfdAdamiBC_D, CrmAdamiBC_D, CfdCalcRHS_D with
 #      CfdCalcDvDt_D and the consistent operators, CrmCalcRHS_D with CrmCalcDvDt_D, Calc_Shifting_D (SphForceWCSPH.cu);
 #      EulerStep_D with the position, velocity, density and stress steps, CopySortedToOriginalWCSPH_D
@@ -43,6 +44,8 @@
 #   16 c, shape (0 sphere, 1 cylinder along the body Z axis), shape center in the body frame(3), radius, length
 #   17 c, step, wall shift(3), source box min(3), max(3), destination grid box min(3), max(3), domain min(3), max(3)
 #      a move of the patch before the step
+#   29 c, step, i, acceleration(3)   every fifth marker on a solid during the second step, by the kernels of
+#      GetSolidMarkerAccelerations in the original order
 #   20 c, step, least Courant-viscous time step, least acceleration time step, computeTimeStep   after each step of
 #      cases 0, 3, 4 and 18 (the step size of the next step with use_variable_time_step)
 # Cases 24 to 27, written to sph-fea-run.csv with the same rows, hold two cables and two shells of five and seven nodes:
@@ -69,6 +72,9 @@
 #   26 c, i, position(3), velocity(3)   mesh marker after the last exchange
 #   27 c, point(3) in the frame of the plate, position(3) in the absolute frame
 #   28 c, frame position(3), quaternion(4)
+#   30 c, step, MaxVel, Ave_RHS, Ave_after, Ave_pressure   after the pressure solve of an implicit step (the sums of
+#     SphForceISPH.cu:972, :1110 and :1185, transcribed)
+#   31 c, step, least (4) and largest (4) component of sr_tau_I_mu_i_Original over the markers after an implicit step
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -1111,6 +1117,14 @@ cat <<'CPP'
                 resP = *std::max_element(res.begin(), res.end());
             }
             row(19, {double(k.id), double(step), double(itV), resV, double(itP), resP});
+            {
+                Real rhs = 0, after = 0, q = 0;
+                for (Real x : b1) rhs += x;
+                rhs /= n;
+                for (Real x : b1) after += x - rhs;
+                for (Real x : qNew) q += x;
+                row(30, {double(k.id), double(step), maxVel, rhs, after / n, q / n / (paramsD.use_density_based_projection ? k.dt * k.dt : k.dt)});
+            }
             Markers old = y;
             std::fill(visVel.begin(), visVel.end(), mR3(0));
             launch(na, [&] {
@@ -1276,6 +1290,17 @@ cat <<'CPP'
                 launch((uint)n1, [&] { CalcFeaMesh1DBceAcceleration_D(bceAcc.data(), nacc[0].data(), segs.data(), msolids[0].data(), mcoords[0].data(), toSorted.data(), 0); });
                 launch((uint)n2, [&] { CalcFeaMesh2DBceAcceleration_D(bceAcc.data(), nacc[1].data(), tris.data(), msolids[1].data(), mcoords[1].data(), toSorted.data(), 0); });
             }
+            // GetSolidMarkerAccelerations: the same kernels in the original order, from the first marker on a solid.
+            if (step == 1 && nb + nm > 0) {
+                std::vector<Real3> acc(nb + nm, mR3(0));
+                const uint first = uint(countersD.startRigidMarkers);
+                if (nb > 0) launch((uint)nb, [&] { CalcRigidBceAcceleration_D(acc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, nullptr, first); });
+                if (nm > 0) {
+                    launch((uint)n1, [&] { CalcFeaMesh1DBceAcceleration_D(acc.data(), nacc[0].data(), segs.data(), msolids[0].data(), mcoords[0].data(), nullptr, first); });
+                    launch((uint)n2, [&] { CalcFeaMesh2DBceAcceleration_D(acc.data(), nacc[1].data(), tris.data(), msolids[1].data(), mcoords[1].data(), nullptr, first); });
+                }
+                for (size_t i = 0; i < acc.size(); i += 5) row(29, {double(k.id), double(step), double(first + i), acc[i].x, acc[i].y, acc[i].z});
+            }
             if (paramsD.integration_scheme == IntegrationScheme::IMPLICIT_SPH) {
                 isph_force(step, stages);
                 apply_bc(y);
@@ -1361,6 +1386,11 @@ cat <<'CPP'
                         CopySortedToOriginalWCSPH_D(MarkerGroupImpl::SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
                                                     orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
                     });
+            }
+            if (isph) {
+                Real4 lo = srTauOrig[0], hi = lo;
+                for (const Real4& s : srTauOrig) { lo = rminr(lo, s); hi = rmaxr(hi, s); }
+                row(31, {double(k.id), double(step), lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w});
             }
             const bool state = (k.detail == 1 && step == 0) || (k.detail == 3 && step == 1) || (k.detail != 0 && step == k.steps - 1);
             if (state)

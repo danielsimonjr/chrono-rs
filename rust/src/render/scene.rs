@@ -459,6 +459,8 @@ pub struct Scene {
     changed: Option<Range<usize>>,
     /// Meshes of the primitive shapes, which all their objects share.
     pub(super) shared: HashMap<[u64; 6], usize>,
+    /// Divisions of the primitive shapes, None for the default.
+    pub(super) divisions: Option<usize>,
 }
 
 fn point([x, y, z]: [f32; 3]) -> Vec3 {
@@ -593,6 +595,12 @@ impl Scene {
         Some(triangles.iter().map(|t| t.map(corner)).collect())
     }
 
+    /// The vertices and the indices of a mesh in [Scene::vertices] and [Scene::indices].
+    pub fn mesh_ranges(&self, mesh: usize) -> Option<[Range<usize>; 2]> {
+        let m = self.meshes.get(mesh)?;
+        Some([m.vertices.clone(), m.indices.clone()])
+    }
+
     /// Number of vertices of a mesh.
     pub fn mesh_vertices(&self, mesh: usize) -> Option<usize> {
         Some(self.meshes.get(mesh)?.vertices.len())
@@ -695,6 +703,33 @@ impl Scene {
         }
         self.materials.push(material);
         Some(self.materials.len() - 1)
+    }
+
+    /// Run `add`, which only adds to the scene, and take back what it added when it returns None.
+    pub(crate) fn all_or_none<T>(&mut self, add: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let sizes = [
+            self.vertices.len(),
+            self.indices.len(),
+            self.meshes.len(),
+            self.textures.len(),
+            self.materials.len(),
+            self.objects.len(),
+        ];
+        let (changed, clouds) = (self.changed.clone(), self.clouds.len());
+        let added = add(self);
+        if added.is_none() {
+            let [vertices, indices, meshes, textures, materials, objects] = sizes;
+            self.vertices.truncate(vertices);
+            self.indices.truncate(indices);
+            self.meshes.truncate(meshes);
+            self.textures.truncate(textures);
+            self.materials.truncate(materials);
+            self.objects.truncate(objects);
+            self.clouds.truncate(clouds);
+            self.shared.retain(|_, mesh| *mesh < meshes);
+            self.changed = changed;
+        }
+        added
     }
 
     pub fn set_material(&mut self, id: usize, material: Material) -> bool {

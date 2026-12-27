@@ -279,6 +279,9 @@ fn compare_shafts(engine: &str, transmission: &str, e: &[f64], t: &[f64], label:
     expected.extend([down * rpm, up * rpm, latency]);
     let text = format!("{spec:?}");
     assert!(text.contains("Automatic"), "{text}");
+    // The axis of the motor block is no number of these classes: ChPowertrainAssembly takes it from the driveline.
+    let (text, axis) = text.split_once(", block_axis: ").unwrap();
+    assert_eq!(axis, "Vec3 { x: 1.0, y: 0.0, z: 0.0 } }");
     let actual: Vec<f64> = text
         .split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')))
         .filter_map(|t| t.parse().ok())
@@ -361,6 +364,8 @@ fn model_shaft_powertrains_match_cpp() {
     expected.push(t[6 + forward.len()]);
     let text = format!("{manual:?}");
     assert!(text.contains("Manual"), "{text}");
+    let (text, axis) = text.split_once(", block_axis: ").unwrap();
+    assert_eq!(axis, "Vec3 { x: 1.0, y: 0.0, z: 0.0 } }");
     let actual: Vec<f64> = text
         .split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')))
         .filter_map(|t| t.parse().ok())

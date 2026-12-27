@@ -81,13 +81,14 @@ impl Column {
 
 // Approximate minimum degree in the column intersection graph. Merge
 // incident rows into one fill row, absorb redundant rows and combine
-// structurally identical columns. The dense cutoff is half the order.
-fn permutation(pattern: &[Vec<usize>]) -> Vec<usize> {
+// structurally identical columns. The dense cutoff is half the rows for a
+// column and half the columns for a row. `height` is the number of rows.
+fn permutation(height: usize, pattern: &[Vec<usize>]) -> Vec<usize> {
     let n = pattern.len();
-    let mut rows = vec![Vec::new(); n];
+    let mut rows = vec![Vec::new(); height];
     let mut dense = Vec::new();
     for (j, indices) in pattern.iter().enumerate() {
-        if indices.len() > n / 2 {
+        if indices.len() > height / 2 {
             dense.push(j);
         } else {
             for &i in indices {
@@ -103,11 +104,14 @@ fn permutation(pattern: &[Vec<usize>]) -> Vec<usize> {
             }
         }
     }
-    let mut empty = Vec::new();
+    // Columns with dense rows only, and those without a row.
+    let (mut uncovered, mut empty) = (Vec::new(), Vec::new());
     for (j, col) in cols.iter_mut().enumerate() {
-        if col.rows.is_empty() {
-            if pattern[j].len() <= n / 2 {
-                empty.push(j);
+        if pattern[j].is_empty() {
+            empty.push(j);
+        } else if col.rows.is_empty() {
+            if pattern[j].len() <= height / 2 {
+                uncovered.push(j);
             }
         } else {
             let degree: usize = col.rows.iter().map(|&i| rows[i].len() - 1).sum();
@@ -184,8 +188,9 @@ fn permutation(pattern: &[Vec<usize>]) -> Vec<usize> {
             rows[fill].push(j);
         }
     }
-    order.extend(empty);
+    order.extend(uncovered);
     order.extend(dense);
+    order.extend(empty);
     order
 }
 
@@ -324,7 +329,7 @@ pub fn solve_ordered_qr(
     for p in &mut pattern {
         p.sort_unstable();
     }
-    let columns = permutation(&pattern);
+    let columns = permutation(n, &pattern);
     let mut b = rhs.to_vec();
     let largest = matrix
         .iter()
@@ -352,4 +357,100 @@ pub fn solve_ordered_qr(
         }
     }
     Ok(OrderedSolution { x, columns })
+}
+
+/// Most columns of [rank_revealing_qr].
+pub const RANK_QR_COLUMNS: usize = 4096;
+/// Most entries of the reflectors of [rank_revealing_qr].
+const RANK_QR_ENTRIES: usize = 1 << 21;
+
+/// Pivots of a QR factorization of a sparse matrix of any shape and rank.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RankRevealingQr {
+    /// The original column of each pivot. The columns that depend on those before them come last, in the order in
+    /// which they were met.
+    pub columns: Vec<usize>,
+    /// The diagonal of R in this order, one entry for each independent column.
+    pub diagonal: Vec<f64>,
+}
+
+/// The rank-revealing factorization of Eigen's `SparseQR` with `COLAMDOrdering`: a column whose pivot is below
+/// `20 (rows + columns) max|column| epsilon` moves to the end. `matrix` holds the `(row, value)` entries of each column,
+/// at most one for each row; a stored zero counts in the ordering. A column whose pivot is at most `tolerance` moves to
+/// the end too; Eigen's threshold alone holds for zero. At most [RANK_QR_COLUMNS] columns.
+pub fn rank_revealing_qr(
+    rows: usize,
+    matrix: &[Vec<(usize, f64)>],
+    tolerance: f64,
+) -> Result<RankRevealingQr, LinearError> {
+    let n = matrix.len();
+    if n > RANK_QR_COLUMNS || rows > 6 * RANK_QR_ENTRIES || !tolerance.is_finite() || tolerance < 0.
+    {
+        return Err(LinearError::InvalidInput);
+    }
+    let mut pattern = Vec::with_capacity(n);
+    let mut largest = 0_f64;
+    for column in matrix {
+        let mut indices: Vec<usize> = column.iter().map(|&(i, _)| i).collect();
+        indices.sort_unstable();
+        let norm = column.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
+        if indices.last().is_some_and(|&i| i >= rows)
+            || indices.windows(2).any(|w| w[0] == w[1])
+            || !norm.is_finite()
+        {
+            return Err(LinearError::InvalidEntry);
+        }
+        largest = largest.max(norm);
+        pattern.push(indices);
+    }
+    if largest == 0. {
+        largest = 1.;
+    }
+    let threshold = 20. * (rows + n) as f64 * largest * f64::EPSILON;
+    let (mut columns, mut dependent) = (Vec::with_capacity(n), Vec::new());
+    let mut diagonal = Vec::new();
+    let mut reflectors: Vec<Reflector> = Vec::new();
+    let mut entries = 0;
+    let mut column = vec![0.; rows];
+    for j in permutation(rows, &pattern) {
+        column.fill(0.);
+        for &(i, v) in &matrix[j] {
+            column[i] = v;
+        }
+        for h in &reflectors {
+            h.apply(&mut column);
+        }
+        let k = diagonal.len();
+        let first = column.get(k).copied().unwrap_or(0.);
+        let below: Vec<(usize, f64)> = (k + 1..rows)
+            .map(|i| (i, column[i]))
+            .filter(|&(_, v)| v != 0.)
+            .collect();
+        let tail: f64 = below.iter().map(|&(_, v)| v * v).sum();
+        let mut pivot = first;
+        if tail != 0. {
+            let size = (first * first + tail).sqrt();
+            pivot = if first >= 0. { -size } else { size };
+        }
+        if !pivot.is_finite() {
+            return Err(LinearError::NumericalBreakdown);
+        }
+        if pivot.abs() < threshold || pivot.abs() <= tolerance || k == rows {
+            dependent.push(j);
+            continue;
+        }
+        entries += below.len() + 1;
+        if entries > RANK_QR_ENTRIES {
+            return Err(LinearError::StorageLimit);
+        }
+        let scaled = below.into_iter().map(|(i, v)| (i, v / (first - pivot)));
+        reflectors.push(Reflector {
+            values: [(k, 1.)].into_iter().chain(scaled).collect(),
+            scale: (pivot - first) / pivot,
+        });
+        columns.push(j);
+        diagonal.push(pivot);
+    }
+    columns.extend(dependent);
+    Ok(RankRevealingQr { columns, diagonal })
 }

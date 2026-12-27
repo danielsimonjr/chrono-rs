@@ -508,6 +508,18 @@ impl System {
         true
     }
 
+    /// Update the forces of body `body` to the time for its state `state`. False, with no force changed, when one is not
+    /// finite.
+    pub(super) fn update_body_forces(&mut self, state: &Body, body: usize, time: f64) -> bool {
+        let mut next = self.forces.clone();
+        let mut own = next.iter_mut().flatten().filter(|f| f.body == body);
+        let ok = own.all(|f| f.update(state, time));
+        if ok {
+            self.forces = next;
+        }
+        ok
+    }
+
     /// The forces at the time for the body states `bodies`. None when a state is not finite.
     pub(super) fn next_forces(&self, bodies: &[Body], time: f64) -> Option<Vec<Option<Force>>> {
         let mut next = self.forces.clone();

@@ -69,8 +69,8 @@ impl Triangulate {
     }
 }
 
-/// Vertices in file units and triangles of one shell.
-pub(super) type Local = (Vec<Vec3>, Vec<[usize; 3]>);
+/// Vertices in file units and triangles of one shell, and the number of triangles up to the end of each face.
+pub(super) type Local = (Vec<Vec3>, Vec<[usize; 3]>, Vec<usize>);
 
 /// Canonical samples of an edge: curve parameters from its first to its
 /// second EDGE_CURVE vertex.
@@ -88,6 +88,8 @@ pub(super) struct Mesher<'a, 'b> {
     tolerance: f64,
     pub vertices: Vec<Vec3>,
     pub faces: Vec<[usize; 3]>,
+    /// The number of triangles up to the end of each face of the shell.
+    pub ends: Vec<usize>,
     points: BTreeMap<u32, usize>,
     /// Vertices merged into another across an edge shorter than the
     /// tolerance: VERTEX_POINT id to its representative.
@@ -171,6 +173,7 @@ impl<'a, 'b> Mesher<'a, 'b> {
             tolerance,
             vertices: vec![],
             faces: vec![],
+            ends: vec![],
             points: BTreeMap::new(),
             alias: BTreeMap::new(),
             edges: BTreeMap::new(),
@@ -211,9 +214,11 @@ impl<'a, 'b> Mesher<'a, 'b> {
             self.faces.truncate(start_faces);
             self.points.clear();
             self.placed.clear();
+            self.ends.clear();
             let mut splits = BTreeSet::new();
             for face in faces {
                 self.face(face, &mut splits)?;
+                self.ends.push(self.faces.len());
             }
             let pinned = std::mem::take(&mut self.pinned);
             if splits.is_empty() && pinned.is_empty() {

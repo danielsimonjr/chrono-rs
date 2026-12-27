@@ -90,8 +90,8 @@
 //! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
 //! rods, 90 kg) has no key. `UAZBUS_SAEVehicle`, `LMTV_Vehicle`, `MTV_Vehicle`
 //! with shaft brakes and `mrole_VehicleFull` come from `models-truck-logs.sh`.
-//! `MTV_Vehicle` with leaf springs is not in the table: its rear springs stand
-//! on the beams of the balancer, which [crate::axle::LeafSpec] does not take.
+//! `MTV_Vehicle` has the walking beam suspension in the table; [wrapper]
+//! gives it the leaf spring axles, whose descriptions the table also holds.
 //! `HMMWV_PitmanArmShafts` has no JSON template: its description is the
 //! `PitmanArm` of its arm and link, with the arm limit (the steering wheel limit
 //! over the column gear ratio); the column is [crate::hmmwv::pitman_arm_shafts],
@@ -109,6 +109,7 @@
 
 pub mod car_vehicles;
 pub mod car_wrappers;
+pub mod contact;
 pub mod man;
 pub mod tracked;
 pub mod tracked_model;
@@ -153,7 +154,7 @@ const TABLES: [&str; 37] = [
     include_str!("vehicle_models/citybus.tsv"),
     include_str!("vehicle_models/man.tsv"),
     include_str!("vehicle_models/man-vehicles.tsv"),
-    include_str!("vehicle_models/man-visual.tsv"),
+    include_str!("vehicle_models/wrapper-visual.tsv"),
     include_str!("vehicle_models/cars3-visual.tsv"),
     include_str!("vehicle_models/cars3-vehicles.tsv"),
     include_str!("vehicle_models/trucks-visual.tsv"),
@@ -436,6 +437,16 @@ fn render_adding(
     object(&rows, 0)
 }
 
+/// The chassis classes of a vehicle class, the front one first, with the keys that name them.
+fn chassis_classes(vehicle: &str) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    let chassis = |path: &str| {
+        path == "Chassis|Input File"
+            || (path.starts_with("Rear Chassis[") && path.ends_with("]|Input File"))
+    };
+    let rows = rows().filter(move |r| r.class == vehicle && r.kind == b's' && chassis(r.path));
+    rows.map(|r| (r.path, r.value))
+}
+
 /// The part catalog of a description: the description of each class that
 /// its `Input File` keys name, by class name, as the readers of
 /// [crate::wheeled] take it (for example
@@ -443,15 +454,72 @@ fn render_adding(
 /// `UAZBUS_Vehicle`). `None` for an unknown class or a named class without a
 /// description.
 pub fn input_files(class: &str) -> Option<std::collections::BTreeMap<&'static str, String>> {
+    compiled_input_files(class, false, &[])
+}
+
+/// A value of a description in place of the one in the table: the path, the kind and the text of a row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Edit(pub &'static str, pub u8, pub &'static str);
+
+impl Edit {
+    /// The part `class` at the key `path`.
+    pub(crate) const fn part(path: &'static str, class: &'static str) -> Self {
+        Self(path, b's', class)
+    }
+}
+
+fn edited<'a>(row: &Row<'a>, edits: &[Edit]) -> Option<Row<'a>> {
+    let &Edit(_, kind, value) = edits.iter().find(|e| e.0 == row.path)?;
+    Some(Row {
+        kind,
+        value,
+        ..*row
+    })
+}
+
+/// [input_files] of the description with `edits` and with the part descriptions of [compiled_json].
+pub(crate) fn compiled_input_files(
+    class: &str,
+    compiled_quirks: bool,
+    edits: &[Edit],
+) -> Option<std::collections::BTreeMap<&'static str, String>> {
     let mut files = std::collections::BTreeMap::new();
     let mut found = false;
     for r in rows().filter(|r| r.class == class) {
         found = true;
-        if r.kind == b's' && r.path.ends_with("Input File") && !files.contains_key(r.value) {
-            files.insert(r.value, json(r.value)?);
+        let r = edited(&r, edits).unwrap_or(r);
+        let named = r.kind == b's' || (compiled_quirks && r.kind == b'S');
+        if named && r.path.ends_with("Input File") && !files.contains_key(r.value) {
+            files.insert(r.value, compiled_json(r.value, compiled_quirks)?);
         }
     }
     found.then_some(files)
+}
+
+/// The path of the driven axles in the description of a vehicle.
+pub(crate) const DRIVEN_AXLES: &str = "Driveline|Suspension Indexes";
+
+/// The description of the vehicle class `class` with `edits` and, with `compiled_quirks`, the values of the compiled
+/// class ([compiled_json]) except its driven axles, and the axles that the compiled class drives where they differ:
+/// `[1, 1]`, which the readers of [crate::wheeled] refuse in a file. None for an unknown class.
+pub(crate) fn compiled_vehicle(
+    class: &str,
+    compiled_quirks: bool,
+    edits: &[Edit],
+) -> Option<(String, Option<Vec<usize>>)> {
+    let text = render(class, compiled_quirks, |r| match edited(r, edits) {
+        Some(row) => value(&row),
+        None => (r.path == DRIVEN_AXLES).then(|| value(r)).flatten(),
+    })?;
+    let chosen = edits.iter().any(|e| e.0 == DRIVEN_AXLES);
+    let driven = rows()
+        .filter(|_| compiled_quirks && !chosen)
+        .find(|r| r.class == class && r.path == DRIVEN_AXLES && r.kind == b'V');
+    let driven = match driven {
+        Some(r) => Some(numbers(r.value)?.iter().map(|&x| x as usize).collect()),
+        None => None,
+    };
+    Some((text, driven))
 }
 
 // [input_files] with owned names, for a description whose parts are chosen.

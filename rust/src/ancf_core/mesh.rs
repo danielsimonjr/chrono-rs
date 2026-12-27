@@ -23,12 +23,14 @@ use crate::linear::CsrMatrix;
 use crate::math::{Frame, Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
+use crate::timer::{run_now, Clock};
 
 mod accumulators;
 mod checkpoint;
 mod contact;
 mod integrable;
 mod joined;
+mod lifecycle;
 mod skin;
 mod state;
 mod surfaces;
@@ -38,6 +40,7 @@ pub(crate) use joined::{BodyPose, JoinedStep};
 pub use state::MeshMassProperties;
 pub use surfaces::MAX_MESH_SURFACES;
 mod loads;
+pub(crate) use contact::Contacts;
 pub use contact::{
     ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
 };
@@ -304,6 +307,12 @@ pub trait Element {
     /// Internal forces `Fi` (the negative of the elastic and damping force) for the element coordinates `x` and
     /// velocities `v`, in velocity coordinates; caches what `krm` needs.
     fn internal_forces(&mut self, x: &[f64], v: &[f64]) -> Result<Vec<f64>, Error>;
+    /// The compiled [`Mesh::reset_initialization`] of an element whose `SetupInitial` does not read the current state: keep the
+    /// reference, at the coordinates `x` and velocities `v` of the nodes. False, the default, for an element that takes the
+    /// current state.
+    fn keep_reference(&mut self, _x: &[f64], _v: &[f64]) -> Result<bool, Error> {
+        Ok(false)
+    }
     /// Whether the matrices depend on the accelerations of the nodes, which the mesh then gives before the forces.
     fn uses_accelerations(&self) -> bool {
         false
@@ -430,6 +439,19 @@ pub enum Link {
         area: [f64; 2],
         offset: f64,
     },
+    /// `ChLinkMotorLinearSpeed` between a rotation node (body 1), whose own frame it moves, and a body (body 2): the rows
+    /// of [`Link::MateFix`] with the frame (`position`, `rotation`) of the body, in body coordinates, and the place of
+    /// the node along its Z axis held at `offset + travel` (m). `travel` is the hidden variable of the motor, which
+    /// every step moves by `speed` (m/s) times its length.
+    SpeedMotor {
+        node: usize,
+        body: usize,
+        position: [f64; 3],
+        rotation: [f64; 4],
+        speed: f64,
+        offset: f64,
+        travel: f64,
+    },
 }
 
 impl Link {
@@ -438,7 +460,8 @@ impl Link {
         match *self {
             Self::NodeFrame { node, body, .. }
             | Self::NodeSlopeFrame { node, body, .. }
-            | Self::MateFix { node, body, .. } => (node, body),
+            | Self::MateFix { node, body, .. }
+            | Self::SpeedMotor { node, body, .. } => (node, body),
             Self::NodeFace { node, face, .. } => (node, face[0]),
         }
     }
@@ -448,7 +471,8 @@ impl Link {
         match &mut self {
             Self::NodeFrame { node, body, .. }
             | Self::NodeSlopeFrame { node, body, .. }
-            | Self::MateFix { node, body, .. } => (*node, *body) = (new_node, new_body),
+            | Self::MateFix { node, body, .. }
+            | Self::SpeedMotor { node, body, .. } => (*node, *body) = (new_node, new_body),
             Self::NodeFace { node, face, .. } => (*node, face[0]) = (new_node, new_body),
         }
         self
@@ -456,7 +480,7 @@ impl Link {
 }
 
 #[derive(Clone, Debug)]
-struct MeshNode {
+pub(crate) struct MeshNode {
     x: Vec<f64>,
     v: Vec<f64>,
     /// Acceleration of the velocity coordinates in the last step (`GetPosDt2`, `GetAngAccLocal`), empty before it.
@@ -472,6 +496,57 @@ struct MeshNode {
 }
 
 impl MeshNode {
+    /// A massless node without rotation, from its position, velocity and acceleration.
+    pub(crate) fn moving(x: Vec<f64>, v: Vec<f64>, a: Vec<f64>) -> Self {
+        Self {
+            x,
+            v,
+            a,
+            rotates: false,
+            fixed: false,
+            force: [0.; 3],
+            torque: [0.; 3],
+            mass: 0.,
+            inertia: [[0.; 3]; 3],
+            accumulators: Vec::new(),
+        }
+    }
+
+    /// The node with a rotation, and its angular velocity and acceleration in its axes.
+    pub(crate) fn rotating(mut self, q: Quat, w: Vec3, b: Vec3) -> Self {
+        self.x.extend([q.w, q.x, q.y, q.z]);
+        self.v.extend([w.x, w.y, w.z]);
+        self.a.extend([b.x, b.y, b.z]);
+        self.rotates = true;
+        self
+    }
+
+    /// A rigid body of `mass` at rest at `frame`; None for a mass that is not positive and a frame without a unit rotation.
+    pub(crate) fn carrier(frame: &crate::math::Frame, mass: f64) -> Option<Self> {
+        let (p, q) = (frame.position, frame.rotation);
+        let unit = (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
+        let valid = p.is_finite() && (unit - 1.).abs() <= 1e-10 && mass.is_finite() && mass > 0.;
+        valid.then(|| {
+            let node = Self::moving(vec![p.x, p.y, p.z], vec![0.; 3], vec![0.; 3]);
+            let mut node = node.rotating(q, Vec3::ZERO, Vec3::ZERO);
+            node.mass = mass;
+            node
+        })
+    }
+
+    pub(crate) fn mass(&self) -> f64 {
+        self.mass
+    }
+
+    pub(crate) fn set_velocity(&mut self, v: Vec3, w: Vec3) {
+        self.v = vec![v.x, v.y, v.z, w.x, w.y, w.z];
+    }
+
+    /// The angular velocity and acceleration of a rotation node with an acceleration.
+    pub(crate) fn angular_rates(&self) -> [Vec3; 2] {
+        [&self.v, &self.a].map(|r| Vec3::new(r[3], r[4], r[5]))
+    }
+
     /// The applied force and torque with all accumulators.
     fn applied(&self) -> [f64; 6] {
         let ([a, b, c], [d, e, f]) = (self.force, self.torque);
@@ -554,6 +629,8 @@ type Entries = Vec<(usize, usize, f64)>;
 struct Row {
     link: usize,
     value: f64,
+    /// The partial time derivative of the value (`IntLoadConstraint_Ct`).
+    rate: f64,
     jacobian: Entries,
 }
 
@@ -565,6 +642,8 @@ pub struct Mesh<E: Element> {
     node_dofs: usize,
     nodes: Vec<MeshNode>,
     elements: Vec<(Vec<usize>, E)>,
+    /// How each element was built, None for one that was added ready-made.
+    builders: Vec<Option<lifecycle::Builder<E>>>,
     links: Vec<Link>,
     reactions: Vec<Vec<f64>>,
     pressures: Vec<ShellLoad>,
@@ -577,6 +656,7 @@ pub struct Mesh<E: Element> {
     face_pressures: Vec<loads::FacePressure>,
     /// Calls of the internal forces and of the matrices of the elements by the implicit steps.
     calls: state::Calls,
+    clock: Option<fn() -> u64>,
     /// The faces of each `ChMeshSurface`.
     surfaces: Vec<Vec<MeshFace>>,
 }
@@ -642,6 +722,7 @@ impl<E: Element> Mesh<E> {
             node_dofs,
             nodes: Vec::new(),
             elements: Vec::new(),
+            builders: Vec::new(),
             links: Vec::new(),
             reactions: Vec::new(),
             pressures: Vec::new(),
@@ -653,6 +734,7 @@ impl<E: Element> Mesh<E> {
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
             calls: state::Calls::default(),
+            clock: None,
             surfaces: Vec::new(),
         })
     }
@@ -1051,6 +1133,12 @@ impl<E: Element> Mesh<E> {
         self.nodes.get(id).map(|n| n.fixed)
     }
 
+    /// `SetFixed` of a node: a fixed node keeps its state in the steps. False, with nothing changed, for a missing node.
+    pub fn set_node_fixed(&mut self, id: usize, fixed: bool) -> bool {
+        let node = self.nodes.get_mut(id);
+        node.map(|n| n.fixed = fixed).is_some()
+    }
+
     /// The external force on node `id` (N), as `set_force` gave it.
     pub fn force(&self, id: usize) -> Option<[f64; 3]> {
         self.nodes.get(id).map(|n| n.force)
@@ -1248,6 +1336,7 @@ impl<E: Element> Mesh<E> {
             return Err(Error::InvalidInput);
         }
         self.elements.push((ids.to_vec(), element));
+        self.builders.push(None);
         Ok(self.elements.len() - 1)
     }
 
@@ -1339,8 +1428,19 @@ impl<E: Element> Mesh<E> {
     /// both fixed, or a second link of the same kind between the same node and body, is refused: its rows would make
     /// every step singular.
     pub fn add_link(&mut self, link: Link) -> Result<usize, Error> {
+        if self.refuses_link(&link, None) {
+            return Err(Error::InvalidInput);
+        }
+        self.check_capacity(Self::link_rows(&link))?;
+        self.links.push(link);
+        self.reactions.push(vec![0.; Self::link_rows(&link)]);
+        Ok(self.links.len() - 1)
+    }
+
+    /// Whether `link` does not fit the nodes, or repeats rows of a link other than `replaced`.
+    fn refuses_link(&self, link: &Link, replaced: Option<usize>) -> bool {
         let rotates = |id: usize| self.nodes.get(id).map(|n| n.rotates);
-        let ok = match link {
+        let ok = match *link {
             Link::NodeFrame {
                 node,
                 body,
@@ -1377,6 +1477,24 @@ impl<E: Element> Mesh<E> {
                     && unit_quaternion(rotation1).is_some()
                     && unit_quaternion(rotation2).is_some()
             }
+            Link::SpeedMotor {
+                node,
+                body,
+                position,
+                rotation,
+                speed,
+                offset,
+                travel,
+            } => {
+                node != body
+                    && rotates(node) == Some(true)
+                    && rotates(body) == Some(true)
+                    && position
+                        .iter()
+                        .chain(&[speed, offset, travel, offset + travel])
+                        .all(|a| a.is_finite())
+                    && unit_quaternion(rotation).is_some()
+            }
             Link::NodeFace {
                 node, face, offset, ..
             } => {
@@ -1384,19 +1502,20 @@ impl<E: Element> Mesh<E> {
                     .iter()
                     .all(|&n| n < self.nodes.len())
                     && offset.is_finite()
-                    && self.face_rows(&link).is_some()
+                    && self.face_rows(link).is_some()
             }
         };
         let kind = |l: &Link| match l {
             Link::NodeFrame { .. } => 0,
             Link::NodeSlopeFrame { .. } => 1,
-            Link::MateFix { .. } => 2,
+            // Both hold all six rows.
+            Link::MateFix { .. } | Link::SpeedMotor { .. } => 2,
             Link::NodeFace { .. } => 3,
         };
         let (node, body) = link.ends();
         // A node keeps its place on one face.
         let same = |l: &Link| {
-            kind(l) == kind(&link)
+            kind(l) == kind(link)
                 && (l.ends() == (node, body) || (kind(l) == 3 && l.ends().0 == node))
         };
         let fixed = |n: usize| self.nodes[n].fixed;
@@ -1404,16 +1523,41 @@ impl<E: Element> Mesh<E> {
             Link::NodeFace { face, .. } => face.into_iter().all(fixed),
             _ => fixed(body),
         };
+        let mut others = (0..self.links.len())
+            .filter(|&i| Some(i) != replaced)
+            .map(|i| &self.links[i]);
         // A link between two fixed nodes keeps an all-zero row (`ChSystemDescriptor` counts it), and a second link of
         // the same kind between the same node and body repeats rows: either makes every later step singular.
-        let singular = ok && ((fixed(node) && held(&link)) || self.links.iter().any(same));
-        if !ok || singular {
+        let singular = ok && ((fixed(node) && held(link)) || others.any(same));
+        !ok || singular
+    }
+
+    /// Put `link` in the place of the link `id`, as `Initialize` of a link that the system already holds; both have the
+    /// same number of rows. Refused links are those of [`Mesh::add_link`].
+    pub fn set_link(&mut self, id: usize, link: Link) -> Result<(), Error> {
+        let old = self.links.get(id).ok_or(Error::InvalidInput)?;
+        if Self::link_rows(old) != Self::link_rows(&link) || self.refuses_link(&link, Some(id)) {
             return Err(Error::InvalidInput);
         }
-        self.check_capacity(Self::link_rows(&link))?;
-        self.links.push(link);
-        self.reactions.push(vec![0.; Self::link_rows(&link)]);
-        Ok(self.links.len() - 1)
+        self.links[id] = link;
+        Ok(())
+    }
+
+    /// Put `element` in the place of the element `id`, on the same nodes, as another `SetupInitial` after a change of
+    /// its section or knots.
+    pub fn set_element(&mut self, id: usize, element: E) -> Result<(), Error> {
+        let (ids, old) = self.elements.get(id).ok_or(Error::InvalidInput)?;
+        let same = element.node_count() == old.node_count()
+            && (0..ids.len()).all(|s| {
+                element.slot_dofs(s) == old.slot_dofs(s)
+                    && element.slot_rotates(s) == old.slot_rotates(s)
+            });
+        if !same {
+            return Err(Error::InvalidInput);
+        }
+        self.elements[id].1 = element;
+        self.builders[id] = None;
+        Ok(())
     }
 
     /// A `ChLinkNodeFrame` as `Initialize(node, body, pos)` builds it from the current state: the attachment point is
@@ -1537,7 +1681,7 @@ impl<E: Element> Mesh<E> {
         let l = self.reactions.get(link)?;
         match *self.links.get(link)? {
             Link::NodeFrame { .. } | Link::NodeFace { .. } => Some([l[0], l[1], l[2]]),
-            Link::MateFix { .. } => None,
+            Link::MateFix { .. } | Link::SpeedMotor { .. } => None,
             Link::NodeSlopeFrame {
                 node,
                 body,
@@ -1562,7 +1706,7 @@ impl<E: Element> Mesh<E> {
         match link {
             Link::NodeFrame { .. } | Link::NodeFace { .. } => 3,
             Link::NodeSlopeFrame { .. } => 2,
-            Link::MateFix { .. } => 6,
+            Link::MateFix { .. } | Link::SpeedMotor { .. } => 6,
         }
     }
 
@@ -1661,6 +1805,7 @@ impl<E: Element> Mesh<E> {
                     rows.push(Row {
                         link: id,
                         value,
+                        rate: 0.,
                         jacobian,
                     });
                 }
@@ -1680,6 +1825,27 @@ impl<E: Element> Mesh<E> {
                 [position1, position2],
                 [rotation1, rotation2],
             )),
+            Link::SpeedMotor {
+                node,
+                body,
+                position,
+                rotation,
+                speed,
+                offset,
+                travel,
+            } => {
+                let at_node = ([0.; 3], [1., 0., 0., 0.]);
+                let mut held = Self::mate_rows(
+                    id,
+                    (node, n),
+                    (body, b),
+                    [at_node.0, position],
+                    [at_node.1, rotation],
+                );
+                held[2].value -= offset + travel;
+                held[2].rate = -speed;
+                rows.extend(held);
+            }
             Link::NodeSlopeFrame {
                 node,
                 body,
@@ -1705,6 +1871,7 @@ impl<E: Element> Mesh<E> {
                     rows.push(Row {
                         link: id,
                         value,
+                        rate: 0.,
                         jacobian,
                     });
                 }
@@ -1764,6 +1931,7 @@ impl<E: Element> Mesh<E> {
             rows.push(Row {
                 link: id,
                 value,
+                rate: 0.,
                 jacobian,
             });
         }
@@ -2043,7 +2211,7 @@ impl<E: Element> Mesh<E> {
                     system.add(o + j, size + r, value);
                 }
             }
-            rhs[size + r] = -constant(row.value);
+            rhs[size + r] = -constant(row.value) - row.rate;
         }
     }
 
@@ -2092,7 +2260,8 @@ impl<E: Element + Clone> Mesh<E> {
 
     fn check_steppable(&self) -> Result<(Vec<Option<usize>>, usize), Error> {
         let (offsets, size) = self.offsets();
-        if size == 0 || (self.elements.is_empty() && self.nodes.iter().all(|n| n.mass == 0.)) {
+        let massless = self.nodes.iter().all(|n| n.mass == 0.);
+        if size == 0 || (self.elements.is_empty() && self.links.is_empty() && massless) {
             return Err(Error::InvalidInput);
         }
         Ok((offsets, size))
@@ -2113,15 +2282,22 @@ impl<E: Element + Clone> Mesh<E> {
             return Err(Error::InvalidInput);
         }
         let (offsets, size) = self.check_steppable()?;
-        self.keep_on_failure(|m| m.implicit_step(&offsets, size, dt))
+        self.keep_on_failure(|m| {
+            let mut clock = Clock::native(m.clock);
+            run_now(async { Some(m.implicit_step(&offsets, size, dt, &mut clock).await) })
+                .unwrap_or(Err(Error::NumericalFailure))
+        })
     }
 }
 
 impl<E: Element> Mesh<E> {
     fn static_step(&mut self, offsets: &[Option<usize>], size: usize) -> Result<(), Error> {
-        let rows = self.rows();
+        let mut rows = self.rows();
         let stride = size + rows.len();
         let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
+        for row in &mut rows {
+            row.rate = 0.;
+        }
         let mut f = self.forces(offsets, size)?;
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(offsets, &evaluations, &mut f);
@@ -2167,16 +2343,19 @@ impl<E: Element> Mesh<E> {
         Ok(())
     }
 
-    fn implicit_step(
+    async fn implicit_step(
         &mut self,
         offsets: &[Option<usize>],
         size: usize,
         dt: f64,
+        clock: &mut Clock,
     ) -> Result<(), Error> {
         let sparse = self
             .sparse(size + self.link_row_count())
             .ok_or(Error::InvalidInput)?;
-        let step = self.prepare_implicit(offsets, size, dt, sparse, RECOVERY_CLAMP)?;
+        let step = self
+            .prepare_implicit(offsets, size, dt, sparse, RECOVERY_CLAMP, clock)
+            .await?;
         let v = step.h.solve(step.rhs)?;
         self.commit_implicit(offsets, size, dt, step.pending, &v)
     }
@@ -2188,18 +2367,23 @@ impl<E: Element> Mesh<E> {
 
     /// The linear system of one step of `ChTimestepperEulerImplicitLinearized` at the current state: the matrix
     /// `[M + dt R + dt² K, Cqᵀ; Cq, 0]` of the free coordinates and the links of the mesh, and its right-hand side. A
-    /// row corrects its position error by at most `recovery` (m/s).
-    fn prepare_implicit(
+    /// row corrects its position error by at most `recovery` (m/s). The timers take the forces of the nodes and elements and
+    /// the matrix of the step from `clock`.
+    async fn prepare_implicit(
         &mut self,
         offsets: &[Option<usize>],
         size: usize,
         dt: f64,
         sparse: bool,
         recovery: f64,
+        clock: &mut Clock,
     ) -> Result<ImplicitSystem, Error> {
         let rows = self.rows();
         let stride = size + rows.len();
+        let start = clock.now().await.ok_or(Error::NumericalFailure)?;
         let mut f = self.forces(offsets, size)?;
+        let end = clock.now().await.ok_or(Error::NumericalFailure)?;
+        self.calls.add_time(0, end - start);
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(offsets, &evaluations, &mut f);
         let faces = self.face_pressure_terms()?;
@@ -2241,7 +2425,10 @@ impl<E: Element> Mesh<E> {
         }
         rhs.resize(stride, 0.);
         let mut h = self.system(offsets, size, &rows, sparse)?;
+        let start = clock.now().await.ok_or(Error::NumericalFailure)?;
         self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;
+        let end = clock.now().await.ok_or(Error::NumericalFailure)?;
+        self.calls.add_time(1, end - start);
         self.add_load_jacobians(offsets, &evaluations, [dt * dt, dt, 1.], &mut h);
         self.add_face_pressures(offsets, &faces, [dt * dt, dt, 1.], None, Some(&mut h));
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
@@ -2291,6 +2478,11 @@ impl<E: Element> Mesh<E> {
             c.commit(e);
         }
         self.commit_load_outputs(pending.evaluations);
+        for link in &mut self.links {
+            if let Link::SpeedMotor { speed, travel, .. } = link {
+                *travel += dt * *speed;
+            }
+        }
         self.time += dt;
         Ok(())
     }

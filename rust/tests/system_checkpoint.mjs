@@ -116,6 +116,21 @@ for (const [name, [make, steps, h, bodies]] of Object.entries(scenes)) {
 }
 assert.ok(worst > 0 && worst <= 6e-13, `end ${worst}`);
 
+// Load scatters the multipliers of the file, so the reaction of a lock joint is there without a step.
+{
+    const sys = await springs();
+    sys.loadSystemCheckpoint(cases["system-springs"]);
+    // Adding zero makes a zero of the minus signs of the file.
+    assert.deepEqual(sys.linkMultipliers(0).map(l => l + 0), [0, 9.8, 0, 0, 0]);
+    const own = await springs();
+    run(own, 60, 1e-3);
+    const [a, b] = [sys, own].map(s => s.linkReactions(0));
+    a.forEach((side, i) => side.force.forEach((f, k) => {
+        assert.ok(Math.abs(f - b[i].force[k]) <= 2e-15, `${f} ${b[i].force[k]}`);
+        assert.ok(Math.abs(side.centerTorque[k] - b[i].centerTorque[k]) <= 2e-15);
+    }));
+}
+
 // Refused files leave the system.
 {
     const sys = await springs();

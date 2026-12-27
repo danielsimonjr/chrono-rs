@@ -3,7 +3,8 @@
 //! sphere r; ellipsoid axes xyz; box lengths xyz; rounded box lengths xyz,
 //! sphere radius; cylinder, capsule and cone r, h; rounded cylinder r, h,
 //! sphere radius; convex hull n points; triangle mesh is_static, is_convex,
-//! radius, vertex count, face count, vertices, faces; barrel Y_low, Y_high,
+//! radius, vertex count, face count, vertices, faces (is_static plus 2 for
+//! faces without connectivity, a triangle soup); barrel Y_low, Y_high,
 //! axis_vert, axis_hor, R_offset; point xyz, radius; segment P1, P2, ownsP1,
 //! ownsP2, radius; triangle three vertices; connected triangle V1..V3,
 //! three neighbor flags, eP1..eP3 (zeros when absent), ownsV1..3, ownsE1..3,
@@ -23,7 +24,7 @@ use crate::collision::{CollisionShape, CollisionShapeType, ShapeGeometry, Unsupp
 use crate::line_path::{Element, LinePath, Piece};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::contact_material::{ContactMaterial, ContactMethod};
-use crate::surface::{Triangle, TriangleMesh};
+use crate::surface::{Triangle, TriangleMesh, TriangleSoup};
 use std::cell::RefCell;
 
 thread_local! {
@@ -86,11 +87,23 @@ fn geometry(kind: CollisionShapeType, d: &[f64]) -> Option<ShapeGeometry> {
                     Some([i(f[0])?, i(f[1])?, i(f[2])?])
                 })
                 .collect::<Option<Vec<_>>>()?;
-            G::TriangleMesh {
-                mesh: Some(TriangleMesh::new(vertices, faces).ok()?),
-                is_static: flag(d[0])?,
-                is_convex: flag(d[1])?,
-                radius: d[2],
+            let mesh = TriangleMesh::new(vertices, faces).ok()?;
+            let (is_convex, radius) = (flag(d[1])?, d[2]);
+            if d[0] >= 2. {
+                let corners = |f: &[usize; 3]| Triangle(f.map(|i| mesh.vertices()[i]));
+                G::TriangleSoup {
+                    soup: TriangleSoup::new(mesh.faces().iter().map(corners).collect())?,
+                    is_static: flag(d[0] - 2.)?,
+                    is_convex,
+                    radius,
+                }
+            } else {
+                G::TriangleMesh {
+                    mesh: Some(mesh),
+                    is_static: flag(d[0])?,
+                    is_convex,
+                    radius,
+                }
             }
         }
         CollisionShapeType::Barrel => {
@@ -322,6 +335,24 @@ fn parameters(shape: &CollisionShape, out: &mut Vec<f64>) {
             shape.sweep_radius().unwrap_or(0.),
         ]),
         G::ConvexHull(points) => points.iter().for_each(|&p| xyz(out, p)),
+        G::TriangleSoup {
+            soup,
+            is_static,
+            is_convex,
+            radius,
+        } => {
+            let faces = soup.triangles();
+            let corners = 3 * faces.len();
+            out.extend([
+                2. + bit(*is_static),
+                bit(*is_convex),
+                *radius,
+                corners as f64,
+                faces.len() as f64,
+            ]);
+            faces.iter().flat_map(|t| t.0).for_each(|p| xyz(out, p));
+            out.extend((0..corners).map(|i| i as f64));
+        }
         G::TriangleMesh {
             mesh,
             is_static,

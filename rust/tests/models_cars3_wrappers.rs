@@ -37,6 +37,9 @@ const NAMES: [&str; 7] = [
 ///   CityBus  7.6e-7 2.0e-6 6.2e-4 1.3e-3 5.1e-4
 ///   Cherokee 1.4e-4 4.0e-4 3.6e-2 6.3e-2 1.7e-2
 /// (G500 and CityBus: the largest of ten runs whose steering body starts 1e-13 to 1e-8 m off).
+/// tests/models_fleet_wrappers.rs also replays the CityBus wrapper.
+/// The solver is slow because a hub brake that slides holds a row with equal bounds, beside the joint rows of the axle, where
+/// ChLinkLockBrake adds a torque and no constraint (ChLinkLockBrake.cpp:59). Both reach the same solution.
 const BOUNDS: [Errors; 7] = [
     // Sedan: 4.3e-13 1.6e-12 2.4e-11 1.8e-10 5.2e-11 3.1e-14
     [2e-12, 7e-12, 1e-10, 8e-10, 2e-10, 2e-13],
@@ -464,7 +467,8 @@ fn the_g500_wrapper_builds_the_replayed_vehicle() {
         let line = &mut s.car;
         line.lock_axle_differential(&mut s.train, Some(1), true)
             .unwrap();
-        line.lock_central_differential(&mut s.train, true).unwrap();
+        line.lock_central_differential(&mut s.train, Some(0), true)
+            .unwrap();
         for t in [0.09, 0.091, 0.092] {
             line.synchronize(&mut s.world, &mut s.train, &inputs(t))
                 .unwrap();
@@ -491,7 +495,7 @@ fn the_g500_wrapper_builds_the_replayed_vehicle() {
 /// with the compiled logs.
 #[test]
 fn wrappers_give_the_logs_of_their_vehicle() {
-    for (name, count) in [("HMMWV_Full", 16), ("G500", 15)] {
+    for name in NAMES.into_iter().chain(["HMMWV_Full"]) {
         let model = model(name, 0.6);
         let built = model.initialize().unwrap();
         let class = model.parts().unwrap().vehicle;
@@ -508,21 +512,20 @@ fn wrappers_give_the_logs_of_their_vehicle() {
         )
         .unwrap();
         for (axle, side) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            // The front axle of the Gator has one spring damper on each side, reported as the shock
+            // (ChSingleWishbone.cpp), and its rigid rear suspension has none.
+            let sprung = name != "Gator";
+            let damped = sprung || axle == 0;
             let spring = built.vehicle.spring_query(&built.world, axle, side);
-            assert!(spring.is_some());
+            assert_eq!(spring.is_some(), sprung, "{name}");
             assert_eq!(spring, car.spring_query(&world, axle, side));
             let shock = built.vehicle.shock_query(&built.world, axle, side);
-            assert!(shock.is_some());
+            assert_eq!(shock.is_some(), damped, "{name}");
             assert_eq!(shock, car.shock_query(&world, axle, side));
         }
         let joints = built.vehicle.constraint_violations(&built.world).unwrap();
         assert_eq!(joints, car.constraint_violations(&world).unwrap());
-        let points = hardpoint_locations(class).unwrap();
-        assert_eq!(points[0].as_ref().unwrap().len(), count, "{name}");
-    }
-    // The other wrappers name the vehicle class whose hardpoints they log; the rear axle of the Gator has none.
-    for name in NAMES {
-        let class = VehicleModel::new(name).unwrap().parts().unwrap().vehicle;
+        // The rear axle of the Gator has no hardpoints.
         let [front, rear] = hardpoint_locations(class).unwrap();
         assert!(
             front.is_some() && rear.is_none() == (name == "Gator"),

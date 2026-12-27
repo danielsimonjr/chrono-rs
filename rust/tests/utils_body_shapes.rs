@@ -724,6 +724,10 @@ fn shape_constructors() {
     let sizes: Vec<_> = hulls.hulls.iter().map(Vec::len).collect();
     assert_eq!((hulls.material, sizes), (3, vec![12, 8, 4]));
     assert!(ConvexHullsShape::from_wavefront("f 1 2 3\n", 0).is_none());
+    // A triangle without area (the chassis files of the HMMWV, Gator and U401 have some) keeps its points.
+    let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 2 0 0\nf 1 2 3\nf 1 2 4\n";
+    let hulls = ConvexHullsShape::from_wavefront(text, 0).unwrap().hulls;
+    assert_eq!(hulls, [[Vec3::ZERO, Vec3::X, Vec3::Y, 2. * Vec3::X]]);
     let empty = BodyGeometry::default();
     assert_eq!(empty.colors, DefaultColors::default());
     assert!(!empty.has_collision() && !empty.has_visualization_primitives(false));

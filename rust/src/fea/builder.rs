@@ -10,7 +10,8 @@
 //! `i` lies at `A + (B - A) i / N`.
 mod extruder;
 pub use extruder::{
-    BeamExtruder, ExtrudedElement, ExtrudedNode, ExtruderMotor, Extrusion, MAX_NODES, MAX_ORDER,
+    BeamExtruder, ExtrudedElement, ExtrudedNode, ExtrudedSection, ExtruderMotor, Extrusion,
+    MeshExtruder, MAX_NODES, MAX_ORDER,
 };
 
 use crate::{

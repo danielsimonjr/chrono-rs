@@ -310,20 +310,20 @@ impl Shape {
     }
 
     /// The buffer that all shapes with the same key share.
-    fn build(&self) -> Option<Geometry> {
+    fn build(&self, divisions: usize) -> Option<Geometry> {
         Some(match *self {
             Self::Box(_) => shapes::unit_box(),
             Self::Die(_) => shapes::unit_die(),
-            Self::Sphere(_) | Self::Ellipsoid(_) => shapes::unit_sphere(DIVISIONS),
-            Self::Cylinder { .. } => shapes::unit_cylinder(DIVISIONS),
-            Self::Cone { .. } => shapes::unit_cone(DIVISIONS),
-            Self::Capsule { radius, height } => shapes::capsule(radius, height, DIVISIONS),
-            Self::RoundedBox { lengths, radius } => shapes::rounded_box(lengths, radius, DIVISIONS),
+            Self::Sphere(_) | Self::Ellipsoid(_) => shapes::unit_sphere(divisions),
+            Self::Cylinder { .. } => shapes::unit_cylinder(divisions),
+            Self::Cone { .. } => shapes::unit_cone(divisions),
+            Self::Capsule { radius, height } => shapes::capsule(radius, height, divisions),
+            Self::RoundedBox { lengths, radius } => shapes::rounded_box(lengths, radius, divisions),
             Self::RoundedCylinder {
                 radius,
                 height,
                 rim,
-            } => shapes::rounded_cylinder(radius, height, rim, DIVISIONS),
+            } => shapes::rounded_cylinder(radius, height, rim, divisions),
             Self::Barrel(b) => shapes::barrel(b)?,
         })
     }
@@ -375,6 +375,16 @@ fn argb(c: u32) -> [f32; 4] {
 }
 
 impl Scene {
+    /// `ShapeBuilder(options, num_divs)`: the divisions of the round shapes that are added from now
+    /// on, 4 to 256. The default is [DIVISIONS]. False, unchanged, for another number.
+    pub fn set_divisions(&mut self, divisions: usize) -> bool {
+        let ok = (4..=256).contains(&divisions);
+        if ok && self.divisions.replace(divisions) != Some(divisions) {
+            self.shared.clear();
+        }
+        ok
+    }
+
     /// Prepare an object for a primitive shape. Add it with [Scene::add_object].
     pub fn shape(&mut self, shape: Shape, material: usize) -> Option<Object> {
         if !shape.valid() {
@@ -384,7 +394,8 @@ impl Scene {
         let mesh = match self.shared.get(&key) {
             Some(&mesh) => mesh,
             None => {
-                let mesh = self.add_geometry(&shape.build()?, &[])?;
+                let mesh =
+                    self.add_geometry(&shape.build(self.divisions.unwrap_or(DIVISIONS))?, &[])?;
                 self.shared.insert(key, mesh);
                 mesh
             }
@@ -458,22 +469,14 @@ impl Scene {
         self.add_lines(&segments, &colors)
     }
 
-    /// `ChVisualShapeLine`: a strip through COUNT points.
+    /// `ChVisualShapeLine`: a strip through COUNT points at equal parameter steps.
     pub fn add_line(&mut self, line: &impl Line, count: usize, color: Color) -> Option<usize> {
-        let sample = line.irrlicht_line(count, color)?;
-        let points: Vec<Vec3> = sample.positions.into_iter().map(point).collect();
-        self.add_strip(&points, color)
+        self.add_strip(&line.strip(count)?, color)
     }
 
     /// `ChVisualShapePath`: a strip through COUNT points at equal time steps.
     pub fn add_path(&mut self, path: &LinePath, count: usize, color: Color) -> Option<usize> {
-        if !(2..=1 << 16).contains(&count) {
-            return None;
-        }
-        let step = path.duration() / (count - 1) as f64;
-        let points: Option<Vec<Vec3>> =
-            (0..count).map(|i| path.evaluate(i as f64 * step)).collect();
-        self.add_strip(&points?, color)
+        self.add_line(path, count, color)
     }
 
     /// `ChGlyphs`. A buffer in wireframe mode becomes lines, any other buffer becomes triangles.

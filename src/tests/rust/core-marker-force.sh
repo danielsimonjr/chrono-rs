@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/core-marker-force.sh BUILD OUT (shared Chrono_core)
+# Usage: bash src/tests/rust/core-marker-force.sh BUILD OUT [--update] (shared Chrono_core)
 # Headerless OUT/core-marker-force.csv from a compiled ChSystemNSC (SPARSE_QR, EULER_IMPLICIT_LINEARIZED, gravity
 # (0, 0, -1)) with one free body (mass 3, inertia (2, 3, 4)) that carries two ChMarker and three ChForce:
 #   m1: FUNCTIONS, axis (0, 0.6, 0.8), X ramp(0.1, 0.5), Y sine(0.2, 1.5 Hz, 0.3), Z const 0.05, angle
@@ -24,6 +24,10 @@
 # m3 is the marker of a second system of the same kind with one free body (mass 2, inertia (1, 2, 4)): FUNCTIONS, axis
 # (0.3, -1.2, 0.9) of length 1.53, X ramp(0.1, 0.2), angle ramp(0.4, 1.5), placed by
 # ImposeRelativeTransform((0.2, 0.3, -0.1), QuatFromAngleX(0.5)).
+# With --update OUT/core-body-update.csv: four calls of ChBody::Update(time, flags) of the first scene without a step, at
+# 0.3 s with UPDATE_ALL, at 0.5 s with NONE, at 0.9 s with DYNAMICS after SetPosDt(3, -4, 1) and SetAngVelLocal(2, 1, -2)
+# under SetLimitSpeed (2.5 m/s, 1.5 rad/s), and at 0.2 s with VISUAL_ASSETS. Rows: the call, the time, then the columns
+# of the step rows from GetMarkers().size() to f3.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -85,7 +89,7 @@ static void force(const std::shared_ptr<ChForce>& f) {
         std::cout << ',' << f->GetQf()(i);
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
     const double dt = 1. / 128;
     ChSystemNSC sys;
@@ -148,6 +152,33 @@ int main() {
     f3->SetApplicationPointModulationX(chrono_types::make_shared<ChFunctionSine>(0.1, 1));
     f3->SetForceModulationZ(chrono_types::make_shared<ChFunctionConst>(-0.5));
 
+    if (argc > 1) {
+        const UpdateFlags flags[] = {UpdateFlags::UPDATE_ALL, UpdateFlags::NONE, UpdateFlags::DYNAMICS, UpdateFlags::VISUAL_ASSETS};
+        const double times[] = {0.3, 0.5, 0.9, 0.2};
+        for (int n = 0; n < 4; n++) {
+            if (n == 2) {
+                body->SetLimitSpeed(true);
+                body->SetMaxLinVel(2.5f);
+                body->SetMaxAngVel(1.5f);
+                body->SetPosDt({3, -4, 1});
+                body->SetAngVelLocal({2, 1, -2});
+            }
+            body->Update(times[n], flags[n]);
+            std::cout << n << ',' << times[n] << ',' << body->GetMarkers().size() << ',' << body->GetForces().size() << ",1,1";
+            put(body->GetPos());
+            put(body->GetRot());
+            put(body->GetPosDt());
+            put(body->GetAngVelLocal());
+            marker(m1);
+            marker(m2);
+            force(f1);
+            force(f2);
+            force(f3);
+            std::cout << '\n';
+        }
+        return 0;
+    }
+
     ChSystemNSC sys3;
     sys3.SetSolverType(ChSolver::Type::SPARSE_QR);
     sys3.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
@@ -202,5 +233,10 @@ int main() {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" \
     -isystem "$eigen" "$tmp/probe.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" > "$tmp/out.csv"
-mv "$tmp/out.csv" "$out/core-marker-force.csv"
+if [ "${3:-}" = "--update" ]; then
+    "$tmp/probe" update > "$tmp/out.csv"
+    mv "$tmp/out.csv" "$out/core-body-update.csv"
+else
+    "$tmp/probe" > "$tmp/out.csv"
+    mv "$tmp/out.csv" "$out/core-marker-force.csv"
+fi

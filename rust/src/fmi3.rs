@@ -16,6 +16,7 @@
 pub mod external;
 mod family;
 pub mod vdp;
+pub mod winch;
 mod write;
 
 pub use family::{Family, FamilyKind};

@@ -10,10 +10,16 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lookup;
 pub use lookup::{dump, find_named, local_frame, root, wildcard_match, MAX_PATTERN};
 pub use reader::MAX_TEXT;
+mod body;
 mod flux;
 mod geometry;
+pub use body::{reference_body, StepBody};
+mod faces;
+pub use faces::{FaceMesh, FaceMeshes, MAX_WAVEFRONT};
 mod mesh;
 pub use mesh::{Triangulate, MAX_TRIANGLES};
+mod profile;
+pub use profile::{PathShape, Profile, ProfileBody, ProfileError, MAX_PROFILES};
 mod moments;
 use moments::{Solid, Sym};
 mod reader;
@@ -322,6 +328,12 @@ pub fn parse_tree(text: &str) -> Option<Vec<Shape>> {
 /// input, and when the mesh would exceed [MAX_TRIANGLES] vertices or
 /// triangles or the work bound.
 pub fn tessellate(text: &str, index: usize, settings: &Triangulate) -> Option<TriangleMesh> {
+    tessellate_faces(text, index, settings).map(|f| f.mesh)
+}
+
+/// [tessellate], and the triangles of each face of the shape in the order of the file, for
+/// [FaceMeshes::face] and [FaceMeshes::wavefront].
+pub fn tessellate_faces(text: &str, index: usize, settings: &Triangulate) -> Option<FaceMeshes> {
     let doc = reader::read(text)?;
     let rep = parse_document(&doc, false)?.0.get(index)?.representation;
     let mut shells = vec![];
@@ -348,7 +360,7 @@ pub fn tessellate(text: &str, index: usize, settings: &Triangulate) -> Option<Tr
     }
     // A shell that several solids or instances use is meshed once.
     let mut cache: BTreeMap<(u32, bool), mesh::Local> = BTreeMap::new();
-    let (mut vertices, mut faces) = (Vec::new(), Vec::new());
+    let (mut vertices, mut faces, mut parts) = (Vec::new(), Vec::new(), Vec::new());
     let mut budget = 1_000_000usize;
     for (shell, frame, scale, cavity) in shells {
         if let std::collections::btree_map::Entry::Vacant(e) = cache.entry((shell, cavity)) {
@@ -359,17 +371,22 @@ pub fn tessellate(text: &str, index: usize, settings: &Triangulate) -> Option<Tr
                 solid::VERTEX / scale,
             );
             m.shell(&doc.shell(shell, &mut budget)?, cavity)?;
-            e.insert((m.vertices, m.faces));
+            e.insert((m.vertices, m.faces, m.ends));
         }
-        let (v, f) = cache.get(&(shell, cavity))?;
+        let (v, f, ends) = cache.get(&(shell, cavity))?;
         if vertices.len() + v.len() > MAX_TRIANGLES || faces.len() + f.len() > MAX_TRIANGLES {
             return None;
         }
-        let offset = vertices.len();
+        let (offset, mut first) = (vertices.len(), faces.len());
+        for end in ends.iter().map(|end| faces.len() + end) {
+            parts.push((first..end, frame.rotation));
+            first = end;
+        }
         vertices.extend(v.iter().map(|&p| frame.transform_point(p * scale)));
         faces.extend(f.iter().map(|t| t.map(|i| i + offset)));
     }
-    TriangleMesh::new(vertices, faces).ok()
+    let mesh = TriangleMesh::new(vertices, faces).ok()?;
+    Some(FaceMeshes { mesh, parts })
 }
 
 // Closed shells of a representation and its mapped components, with the

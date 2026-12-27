@@ -238,6 +238,12 @@ async function replayCase(id) {
         const b = motion.find(r => r[2] === step);
         if (step > 0 && b) run.setBody(0, bodyState(b.slice(3)));
         if (step > 0 && fea) run.setMeshStates(fea.states(step));
+        // GetAccelerations of the markers on solids, the last ones of every group.
+        const solids = mine.filter(r => r[0] === 29 && r[2] === step), all = solids.length ? run.group("ALL").accelerations : [];
+        for (const r of solids) {
+            close3(all[r[3]], r.slice(4, 7), `case ${id} step ${step} acceleration ${r[3]}`);
+            checked++;
+        }
         if (moves.length > 0) {
             const m = moves.find(m => m[2] === step);
             assert.equal(run.synchronize(b[3]), m !== undefined, `case ${id} step ${step} patch move`);
@@ -250,6 +256,10 @@ async function replayCase(id) {
         }
         // GetCurrentStepSize of case 18, as the file sets it: the fixed step first, then computeTimeStep.
         run.step(id === 18 ? Math.max(run.timeStep().current ?? dt, 1e-6) : dt, { record: true });
+        if (id === 17 && step === steps - 1) {
+            const { active, extended } = run.activeCounts();
+            assert.ok(0 < active && active < extended && extended < run.markers, `${active} ${extended}`);
+        }
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
         // Rows 20 (cases 0, 3, 4 and 18): computeTimeStep after the step, the next step size with the variable time step.
@@ -267,6 +277,22 @@ async function replayCase(id) {
             const { velocity: v, pressure: p } = run.record("solves"), what = `case ${id} step ${step} solves`;
             assert.deepEqual([v.iterations, p.iterations], [r[3], r[5]], what);
             for (const [x, e] of [[v.residual, r[4]], [p.residual, r[6]]]) assert.ok(Math.abs(x - e) <= 1e-6 * Math.abs(e) + 0.5 * Number.EPSILON * speed, `${what}: ${x} ${e}`);
+            checked++;
+        }
+        // The means of the pressure system in the verbose text, to its four digits, and the strain state.
+        const sent = (text, digits) => Number(Number(text).toExponential(digits));
+        for (const r of at(30)) {
+            const lines = run.stepText({ characteristicLength: 1, seconds: [1, 2, 3] }).trimEnd().split("\n"), last = l => l.split("=").at(-1);
+            assert.equal(lines.length, 5);
+            assert.equal(Number(lines[2].match(/RHS =([^,]*)/)[1]), sent(r[4], 3));
+            assert.equal(Number(last(lines[3])), sent(r[6], 3));
+            assert.equal(last(lines[4]), (1000 * r[3] / head[17]).toFixed(1));
+            checked++;
+        }
+        for (const r of at(31)) {
+            const strain = run.strainState(), quirks = options(head).compiledQuirks;
+            for (let k = quirks ? 0 : 1; k < 4; k++) assert.deepEqual([Math.min, Math.max].map(f => f(...strain.map(s => s[k]))), [r[3 + k], r[7 + k]]);
+            if (!quirks) assert.ok(strain.every(s => s[0] >= 0) && (step === 0) === strain.every(s => s[0] === 0));
             checked++;
         }
         if (rows10.length) {
@@ -323,6 +349,14 @@ async function replayCase(id) {
             close3(l.torque, r.slice(7, 10), what);
             checked++;
         }
+    }
+    if (id === 18) {
+        // PrintTimeSteps: each call of timeStep after a step logs the values of its row 20, here two calls for each step but the last.
+        const lines = run.printTimeSteps().trimEnd().split("\n");
+        const expected = mine.filter(r => r[0] === 20).flatMap(r => [r, r].map(r => [r[5], r[3], r[4]].map(x => Number(x.toPrecision(6))))).slice(0, -1);
+        assert.equal(lines[0], "index,time_step,min_courant_viscous_time_step,min_acceleration_time_step");
+        assert.deepEqual(lines.slice(1).map(l => l.split(",").map(Number)), expected.map((x, i) => [i, ...x]));
+        assert.match(run.printStats(), new RegExp(`Quantity: time_step\n  Calls: ${expected.length}\n`));
     }
     if (fea) {
         run.setMeshStates(fea.states(steps));
@@ -457,6 +491,8 @@ let coupledPeak = 0;
     const run = await createSphRun(module, caseOptions(17));
     const t = run.timeStep(true);
     assert.deepEqual(t, { courant: Number.MAX_VALUE, acceleration: Number.MAX_VALUE, current: null });
+    assert.equal(run.printStats(), "\n=== Quantity Statistics ===\n");
+    assert.throws(() => run.printTimeSteps(), /'time_step' not found/);
     assert.throws(() => run.timeStep(1));
 }
 await assert.rejects(createSphRun(module, caseOptions(2)));

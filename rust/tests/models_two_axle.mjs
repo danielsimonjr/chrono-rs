@@ -33,6 +33,7 @@ function check(kind, context, ours, expected, unit = 1, tolerance = TOLERANCE) {
     });
 }
 
+// The options for the values of SuspensionTypeWV, by the code that the compiled reference wrote.
 const SUSPENSIONS = { 1: "doubleWishbone", 2: "doubleWishboneReduced", 3: "hendricksonPrimaxx", 6: "macPhersonStrut",
     7: "multiLink", 8: "rigidPinned", 9: "rigidSuspension", 11: "solidAxle" };
 const BRAKES = ["shafts", "simple"];
