@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run ChExtruderBeamEuler and ChExtruderBeamIGA (ChBuilderBeam.cpp) in a stepped ChSystemSMC and log each Update.
-# Usage: fea-extruder.sh BUILD OUT   (BUILD: a Chrono build with the core library; writes OUT/cpp.csv)
+# Usage: fea-extruder.sh BUILD OUT   (BUILD: a Chrono build with the core library; writes OUT/cpp.csv and
+# OUT/motion.csv)
 #
 # Rows (each starts with its kind and the run):
 #  0, run, order (0: Euler), element length h, speed, outlet position (3), outlet rotation (4), contact radius,
@@ -10,6 +11,9 @@
 #  2, run, Update, node, position, rotation, velocity, X0 position, X0 rotation: the new node after the Update
 #  3, run, Update, node, position: the nodes of the first IGA element, which the Update puts in a row
 #  4, run, Update, element, nodes of the element, knots of the element: the last p + 2 elements after the Update
+#
+# OUT/motion.csv holds the steps between the Updates: run, Update, time after its step, number of nodes, then for the
+# first node and the newest three nodes (all nodes of an Euler beam and of order 3) position, rotation, velocity and local angular velocity.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 build=$(cd "$1" && pwd)
@@ -30,7 +34,7 @@ cat > "$out/extruder.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-std::ofstream csv;
+std::ofstream csv, motion;
 void N(double x) { csv << ',' << x; }
 void N(const ChVector3d& v) {
     for (int i = 0; i < 3; ++i) N(v[i]);
@@ -108,6 +112,16 @@ void run(int id, ChSystemSMC& sys, std::shared_ptr<ChMesh> mesh, Extruder& ex, i
             }
         }
         sys.DoStepDynamics(0.01);
+        motion << id << ',' << u << ',' << sys.GetChTime() << ',' << nodes.size();
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if ((order == 1 || order == 2) && i > 0 && i + 3 < nodes.size()) continue;
+            auto& n = *nodes[i];
+            for (double x : {n.GetPos().x(), n.GetPos().y(), n.GetPos().z(), n.GetRot().e0(), n.GetRot().e1(), n.GetRot().e2(), n.GetRot().e3(),
+                             n.GetPosDt().x(), n.GetPosDt().y(), n.GetPosDt().z(), n.GetAngVelLocal().x(), n.GetAngVelLocal().y(),
+                             n.GetAngVelLocal().z()})
+                motion << ',' << x;
+        }
+        motion << '\n';
     }
 }
 
@@ -145,6 +159,8 @@ void scene(int id, int order, double h, double speed, const ChCoordsys<>& outlet
 int main(int argc, char** argv) {
     csv.open(std::string(argv[1]) + "/cpp.csv");
     csv << std::setprecision(17);
+    motion.open(std::string(argv[1]) + "/motion.csv");
+    motion << std::setprecision(17);
     ChCoordsys<> along(VNULL, Q_ROTATE_Z_TO_X);
     ChCoordsys<> tilted(VNULL, QuatFromAngleAxis(0.7, ChVector3d(1, 2, 2).GetNormalized()));
     ChCoordsys<> away(ChVector3d(0.004, -0.002, 0.003), tilted.rot);

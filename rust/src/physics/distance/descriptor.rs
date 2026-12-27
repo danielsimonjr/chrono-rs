@@ -198,25 +198,26 @@ impl System {
         for value in &mut lambda {
             *value *= factor;
         }
-        let kept: Vec<(usize, Vec<f64>)> = if self.compiled_quirks.gathered_multipliers {
-            let stale = |joint: &Joint| {
-                matches!(
-                    joint,
-                    Joint::RevoluteSpherical { .. }
-                        | Joint::RevoluteTranslational { .. }
-                        | Joint::Anchored {
-                            rotation: Rotation::Universal { .. }
-                                | Rotation::UniversalMarkers { .. },
-                            ..
-                        }
-                )
+        let kept: Vec<(usize, crate::joints::RowMultipliers)> =
+            if self.compiled_quirks.gathered_multipliers {
+                let stale = |joint: &Joint| {
+                    matches!(
+                        joint,
+                        Joint::RevoluteSpherical { .. }
+                            | Joint::RevoluteTranslational { .. }
+                            | Joint::Anchored {
+                                rotation: Rotation::Universal { .. }
+                                    | Rotation::UniversalMarkers { .. },
+                                ..
+                            }
+                    )
+                };
+                let ids = (0..self.joints.len()).filter(|&i| stale(&self.joints[i]));
+                ids.map(|i| (i, self.multipliers.get(i).cloned().unwrap_or_default()))
+                    .collect()
+            } else {
+                Vec::new()
             };
-            let ids = (0..self.joints.len()).filter(|&i| stale(&self.joints[i]));
-            ids.map(|i| (i, self.multipliers.get(i).cloned().unwrap_or_default()))
-                .collect()
-        } else {
-            Vec::new()
-        };
         self.state_scatter_reactions(&lambda)?;
         for (id, multipliers) in kept {
             self.multipliers[id] = multipliers;

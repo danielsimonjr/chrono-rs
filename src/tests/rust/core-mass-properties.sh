@@ -12,6 +12,7 @@
 #   tag 5: CompositeInertia::AddComponent for a solid of 1 kg, a void of
 #          1 kg and a solid of 2 kg: mass and whether the COM is NaN after
 #          each call.
+#   tag 6: ChMassProperties(): mass and com. The tensor is uninitialized.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -135,6 +136,9 @@ int main() {
         composite.AddComponent(ChFramed(ChVector3d(0.5, 0, 0)), mass, ChMatrix33d(0.1), is_void);
         put(composite.GetMass()), put(std::isnan(composite.GetCOM().x()) ? 1 : 0);
     }
+    flush();
+    ChMassProperties empty;
+    put(6), put(empty.mass), put(empty.com);
     flush();
 }
 CPP

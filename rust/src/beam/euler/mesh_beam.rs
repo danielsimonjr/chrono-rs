@@ -55,6 +55,16 @@ impl EulerBeam {
         self
     }
 
+    /// `SetNodeAreferenceRot` and `SetNodeBreferenceRot`: the rotation of each node relative to the element axes.
+    /// [`EulerBeam::new`] sets those of the reference frames of the nodes. None for a rotation that is not a unit
+    /// quaternion (to 1e-9).
+    pub fn with_node_rotations(mut self, ends: [Quat; 2]) -> Option<Self> {
+        let unit = |q: &Quat| q.is_finite() && (q.norm() - 1.).abs() <= 1e-9;
+        ends.iter().all(unit).then_some(())?;
+        self.element.ends = ends;
+        Some(self)
+    }
+
     /// Rest length in m (`GetRestLength`).
     pub fn rest_length(&self) -> f64 {
         self.element.length

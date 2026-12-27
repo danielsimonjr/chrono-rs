@@ -9,7 +9,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("joint-lock-gear.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
-assert.equal(rows.length, 800);
+assert.equal(rows.length, 880);
 const id = [1, 0, 0, 0], yTurn = a => [Math.cos(a / 2), 0, Math.sin(a / 2), 0];
 const scenes = [
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0.05], w1: 1,
@@ -26,6 +26,9 @@ const scenes = [
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0], w1: 0, gear: { ratio: 1, pressureAngle: 0.25, enforcePhase: true, phase: -1.2 } },
     { x2: [0.5, 0, -0.1], rot2: yTurn(0.32), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
     { x2: [0.5, 0, 0], rot2: yTurn(0.24), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
+    // The error starts below -pi, where the compiled update turns the long way.
+    { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0], w1: 0,
+      gear: { ratio: 1, pressureAngle: 0.25, enforcePhase: true, phase: 2 * Math.PI - 0.5 }, quirks: { gearPhase: true } },
 ];
 const rotate = (q, v) => {
     const [w, x, y, z] = q, [a, b, c] = v;
@@ -56,6 +59,7 @@ for (const [k, s] of scenes.entries()) {
     assert.throws(() => world.addLockGear(b1, b2, { ...definition, ratio: 1, epicyclic: true }), RangeError);
     const gear = world.addLockGear(b1, b2, definition);
     assert.equal(gear, 2);
+    world.setCompiledQuirks(s.quirks ?? {});
     assert.throws(() => world.gearReport(0), RangeError);
     for (const v of rows.filter(r => r[0] === k)) {
         world.applyTorque(b1, [0, 0, v[1] <= 40 ? 2 : -3]);
@@ -78,4 +82,16 @@ for (const [k, s] of scenes.entries()) {
         });
     }
 }
+// Without the switch the phase 2 pi - 0.5 is that of -0.5.
+const marker = [];
+for (const phase of [2 * Math.PI - 0.5, -0.5]) for (const gearPhase of [false, true]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    const [a, b] = [[0, 0, 0], [0.6, 0, 0]].map(position => world.addBody({ mass: 1, position }));
+    const pose = position => ({ position, rotation: id });
+    const gear = world.addLockGear(a, b, { shaftA: pose([0, 0, 0]), shaftB: pose([0.6, 0, 0]), ratio: 1, enforcePhase: true, phase });
+    world.setCompiledQuirks({ gearPhase });
+    marker.push(world.gearReport(gear).markers[0]);
+}
+const apart = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+assert.ok(apart(marker[0], marker[2]) < 1e-12 && apart(marker[1], marker[3]) > 0.1 && apart(marker[2], marker[3]) === 0);
 console.log(`joint-lock-gear: ${rows.length} samples, largest error ${worst[0]} (multiplier ${worst[1]})`);

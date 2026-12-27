@@ -197,6 +197,7 @@ impl System {
                 || b.cuboid.is_some()
                 || b.capsule.is_some()
                 || b.cylinder.is_some()
+                || b.shapes.is_some()
             {
                 return Err(Error::InvalidEnvironment);
             }

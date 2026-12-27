@@ -459,6 +459,15 @@ impl CableElement {
         true
     }
 
+    /// Subtract the forces of the state `q`, `v` from the internal forces from now on, as a second `SetupInitial` does; the
+    /// lengths, the mass and the gravity stay. False, with the element unchanged, for a state without a finite force.
+    pub(crate) fn set_neutral_state(&mut self, q: [Vec3; 4], v: [Vec3; 4]) -> bool {
+        let old = std::mem::replace(&mut self.element.reference, [Vec3::ZERO; 4]);
+        let force = self.element.force(q, v, &self.rules);
+        self.element.reference = force.unwrap_or(old);
+        force.is_some()
+    }
+
     /// Whether strain-rate damping is active.
     pub fn uses_damping(&self) -> bool {
         self.element.damping != 0.

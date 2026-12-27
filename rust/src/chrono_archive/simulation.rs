@@ -268,6 +268,7 @@ impl Simulation {
                 || body.capsule.is_some()
                 || body.cylinder.is_some()
                 || body.mesh.is_some()
+                || body.shapes.is_some()
                 || body.accumulator_count() != 0
             {
                 return None;

@@ -35,7 +35,10 @@ let full = 0, count = 0;
 for (const r of rows.filter(r => r[0] === 0)) {
     const className = classes[r[1]];
     const g = await createGeometry(module, r[2] === 0 ? {className} : {archive: archives[full++][1]});
+    const before = g.state();
+    g.update();
     const s = g.state();
+    assert.deepEqual(s, before);
     assert.equal(s.className, className);
     assert.equal(s.type, types[r[3]]);
     // C++ had SetComplexity(45), which only a cam keeps.

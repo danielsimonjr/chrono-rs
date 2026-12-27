@@ -8,6 +8,7 @@ use super::{
     krylov_schur::{ConstrainedShiftInvertOperator, KrylovSchur, Operator},
     uniform_signed, ModalError, ModalProblem, RigidBodyModes, SparseMatrix,
 };
+use crate::cxx_text::stream;
 use crate::dense::Cholesky;
 use crate::distribution::Random;
 use std::f64::consts::TAU;
@@ -67,7 +68,32 @@ pub(super) struct Mode {
     pub mu: Vec<C64>,
 }
 
+/// `ChModeSearch::Status`: how the iteration of one request ended, for the diagnostic text.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Status {
+    pub converged: bool,
+    pub shift: C64,
+    pub num_iterations: usize,
+    pub num_missed: usize,
+}
+
+impl Default for Status {
+    /// Without an iteration, as for a request that the rigid-body modes meet.
+    fn default() -> Self {
+        Self {
+            converged: true,
+            shift: C64::ZERO,
+            num_iterations: 0,
+            num_missed: 0,
+        }
+    }
+}
+
 pub(super) trait ModeSearch {
+    /// The status of the last iteration, which starts anew.
+    fn take_status(&mut self) -> Status;
+    /// The number of rigid-body modes and the first elastic angular frequency, rad/s, after the setup.
+    fn rigid_summary(&self) -> (usize, f64);
     fn setup(&mut self) -> Result<(), ModalError>;
     fn find_closest_modes(&mut self, num_modes: usize, w: f64) -> Result<Vec<Mode>, ModalError>;
     fn multipliers(&mut self, mode: &Mode) -> Result<Vec<C64>, ModalError>;
@@ -158,6 +184,7 @@ fn find_modes(
     search: &mut dyn ModeSearch,
     requests: &[ModeRequest],
     with_multipliers: bool,
+    log: &mut Option<String>,
 ) -> Result<Vec<Mode>, ModalError> {
     let mut sorted: Vec<ModeRequest> = requests.to_vec();
     sorted.sort_by(|a, b| (a.angular_frequency().abs()).total_cmp(&b.angular_frequency().abs()));
@@ -170,21 +197,46 @@ fn find_modes(
                 mode.mu = search.multipliers(mode)?;
             }
         }
+        let status = search.take_status();
+        if let Some(log) = log {
+            let end = if status.converged {
+                "successful."
+            } else {
+                "FAILED (not converged)."
+            };
+            *log += &format!(
+                "Search for modes around the frequency {}: {end}\n nmodes  = {} of {}\n shift   = {}\n niter   = {}\n \
+                 missed  = {} (found by the check for repeated eigenvalues)\n",
+                stream(shift / TAU),
+                modes.len(),
+                request.count,
+                printed(status.shift),
+                status.num_iterations,
+                status.num_missed,
+            );
+        }
         found.push(modes);
     }
     Ok(merge_modes(search, &found))
 }
 
+/// `ostream << std::complex<double>`.
+fn printed(z: C64) -> String {
+    format!("({},{})", stream(z.re), stream(z.im))
+}
+
+/// `SolveModes`, with the text that the verbose C++ prints added to `log`.
 pub(super) fn solve_modes(
     search: &mut dyn ModeSearch,
     requests: &[ModeRequest],
     positions_only: bool,
+    log: &mut Option<String>,
 ) -> Result<ModalSolution, ModalError> {
     if requests.iter().any(|r| !r.angular_frequency().is_finite()) {
         return Err(ModalError::InvalidInput);
     }
     search.setup()?;
-    let modes = find_modes(search, requests, !positions_only)?;
+    let modes = find_modes(search, requests, !positions_only, log)?;
     let mut solution = ModalSolution {
         eigenvalues: modes.iter().map(|m| m.lambda).collect(),
         eigenvectors: modes
@@ -193,6 +245,17 @@ pub(super) fn solve_modes(
             .collect(),
     };
     solution.sort_by_magnitude();
+    if let Some(log) = log {
+        let (rigid, first) = search.rigid_summary();
+        *log += &format!(
+            "{} modes found. The system has {rigid} rigid-body modes; its first elastic frequency is about {}.\n",
+            solution.eigenvalues.len(),
+            stream(first / TAU)
+        );
+        for (i, lambda) in solution.eigenvalues.iter().enumerate() {
+            *log += &format!("   Eig {i}= {}\n", printed(*lambda));
+        }
+    }
     Ok(solution)
 }
 
@@ -213,6 +276,8 @@ pub(super) struct KrylovCore {
     pub known_subspace: Vec<Vec<C64>>,
     pub random_vector: Vec<C64>,
     pub start_vector: Vec<C64>,
+    /// How the last iteration ended.
+    pub status: Status,
 }
 
 impl KrylovCore {
@@ -223,6 +288,7 @@ impl KrylovCore {
             known_subspace: Vec::new(),
             random_vector: Vec::new(),
             start_vector: Vec::new(),
+            status: Status::default(),
         }
     }
 
@@ -260,7 +326,7 @@ impl KrylovCore {
     /// be as close to the target as the last mode wanted, which may be farther from the shift.
     #[allow(clippy::too_many_arguments)]
     pub fn add_closest_modes(
-        &self,
+        &mut self,
         op: &mut dyn Operator,
         is_mode: &dyn Fn(C64) -> bool,
         sigma: C64,
@@ -306,6 +372,12 @@ impl KrylovCore {
         if !result.converged && size <= 400 {
             result = ks.solve_wanted(op, &self.start_vector, size, size, &wanted)?;
         }
+        self.status = Status {
+            converged: result.converged,
+            shift: sigma,
+            num_iterations: ks.num_iterations(),
+            num_missed: ks.num_missed(),
+        };
         for (theta, vector) in result.eigenvalues.iter().zip(&result.eigenvectors) {
             let lambda = sigma + C64::ONE / *theta;
             if is_mode(lambda) {
@@ -643,6 +715,15 @@ impl UndampedSearch {
 }
 
 impl ModeSearch for UndampedSearch {
+    fn take_status(&mut self) -> Status {
+        std::mem::take(&mut self.core.status)
+    }
+
+    fn rigid_summary(&self) -> (usize, f64) {
+        let rigid = self.rigid();
+        (rigid.num_modes(), rigid.first_elastic_frequency())
+    }
+
     fn setup(&mut self) -> Result<(), ModalError> {
         let rigid = RigidBodyModes::find(&mut self.problem)?;
         let mut modes = rigid.scaled_modes().to_vec();
@@ -804,6 +885,22 @@ impl KrylovSchurSolver {
         scale_constraints: bool,
         positions_only: bool,
     ) -> Result<ModalSolution, ModalError> {
+        self.undamped_with_log(
+            [m, k, cq],
+            requests,
+            [scale_constraints, positions_only],
+            &mut None,
+        )
+    }
+
+    /// [Self::solve_undamped] of `[m, k, cq]` with `[scale_constraints, positions_only]` and the text of a verbose solver.
+    pub(super) fn undamped_with_log(
+        &self,
+        [m, k, cq]: [&SparseMatrix; 3],
+        requests: &[ModeRequest],
+        [scale_constraints, positions_only]: [bool; 2],
+        log: &mut Option<String>,
+    ) -> Result<ModalSolution, ModalError> {
         let mut search = UndampedSearch::new(
             m,
             k,
@@ -813,7 +910,7 @@ impl KrylovSchurSolver {
             self.max_iterations,
             Method::KrylovSchur,
         )?;
-        solve_modes(&mut search, requests, positions_only)
+        solve_modes(&mut search, requests, positions_only, log)
     }
 
     /// Modes of `(λ² M + λ R + K) u + Cqᵀ μ = 0`, `Cq u = 0` closest to each request (Hz). The eigenvalue of
@@ -831,6 +928,22 @@ impl KrylovSchurSolver {
         scale_constraints: bool,
         positions_only: bool,
     ) -> Result<ModalSolution, ModalError> {
+        self.quadratic_with_log(
+            [m, r, k, cq],
+            requests,
+            [scale_constraints, positions_only],
+            &mut None,
+        )
+    }
+
+    /// [Self::solve_quadratic] of `[m, r, k, cq]`, as [Self::undamped_with_log].
+    pub(super) fn quadratic_with_log(
+        &self,
+        [m, r, k, cq]: [&SparseMatrix; 4],
+        requests: &[ModeRequest],
+        [scale_constraints, positions_only]: [bool; 2],
+        log: &mut Option<String>,
+    ) -> Result<ModalSolution, ModalError> {
         let mut search = DampedKrylovSearch::new(
             m,
             r,
@@ -840,7 +953,7 @@ impl KrylovSchurSolver {
             self.tolerance,
             self.max_iterations,
         )?;
-        solve_modes(&mut search, requests, positions_only)
+        solve_modes(&mut search, requests, positions_only, log)
     }
 
     /// Natural frequencies `|λ| / 2π` (Hz) of eigenvalues (`ChGeneralizedEigenSolver::GetNaturalFrequencies`).
@@ -914,7 +1027,7 @@ impl LanczosSolver {
             self.max_iterations,
             Method::Lanczos { low_shift: 0. },
         )?;
-        solve_modes(&mut search, requests, positions_only)
+        solve_modes(&mut search, requests, positions_only, &mut None)
     }
 }
 

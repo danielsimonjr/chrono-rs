@@ -4,8 +4,8 @@
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::{
-        ApgdSolveStats, Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Nsc,
-        SolveStats, StepFailure,
+        ApgdSolveStats, Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Laps, Nsc,
+        Phase, SolveStats, StepFailure,
     },
     solver::{Bb, Constraint, Psor},
 };
@@ -736,7 +736,7 @@ pub(crate) struct Projection {
     /// The part of the finite element meshes in the solution.
     pub block: Option<implicit::BlockSolution>,
     /// The multipliers of the rows of each joint, per second of the step (`StateGatherReactions`).
-    pub multipliers: Vec<Vec<f64>>,
+    pub multipliers: Vec<RowMultipliers>,
     /// The rows of each joint, for [rows].
     pub rows: Vec<Vec<Constraint>>,
 }
@@ -859,6 +859,25 @@ pub(crate) fn project_positions(
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift. The linearised implicit terms of stiff loads, when
 // given, are part of the system matrix of the step.
 pub(crate) fn project_stiff(
+    solver: (Solver, SolverSettings),
+    links: (&[Joint], &[f64], Option<&implicit::Stiffness>),
+    shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    contacts: Option<ContactStep<'_>>,
+    previous: &[Body],
+    bodies: &mut [Body],
+    dt: f64,
+) -> Result<Projection, StepFailure> {
+    let laps = &mut Laps::off();
+    crate::timer::run_now(async {
+        Some(project_phases(solver, links, shafts, contacts, previous, bodies, dt, laps).await)
+    })
+    // Without a clock no reading waits.
+    .unwrap_or(Err(StepFailure::NotFinite))
+}
+
+/// [project_stiff] with the timers of the step.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn project_phases(
     (solver, mut settings): (Solver, SolverSettings),
     (joints, previous_reactions, stiffness): (&[Joint], &[f64], Option<&implicit::Stiffness>),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
@@ -866,6 +885,7 @@ pub(crate) fn project_stiff(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
+    laps: &mut Laps,
 ) -> Result<Projection, StepFailure> {
     let mut result = Projection {
         drives: vec![0.; joints.len()],
@@ -1251,6 +1271,9 @@ pub(crate) fn project_stiff(
         }
     }
     if constraints.is_empty() && stiffness.is_none() {
+        for phase in [Phase::Jacobian, Phase::LsSetup, Phase::LsSolve] {
+            laps.lap(phase).await?;
+        }
         result.distances.extend(
             distances
                 .into_iter()
@@ -1258,6 +1281,7 @@ pub(crate) fn project_stiff(
         );
         return Ok(result);
     }
+    laps.lap(Phase::Jacobian).await?;
     // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. The solver of the world then
     // finds the impulses of the limits and contacts only.
     let mut joined = match (stiffness, block) {
@@ -1289,6 +1313,7 @@ pub(crate) fn project_stiff(
         // takes a load with mass alone.
         return Err(StepFailure::UnsupportedSolver);
     }
+    laps.lap(Phase::LsSetup).await?;
     let (mut velocity, stats) = if rows.is_empty() {
         (free, None)
     } else if solver == Solver::Apgd {
@@ -1436,6 +1461,7 @@ pub(crate) fn project_stiff(
             impulses: impulses.map(|c| c.lambda).collect(),
         });
     }
+    laps.lap(Phase::LsSolve).await?;
     if let Some(extra) = shafts {
         extra.finish(
             &velocity[6 * bodies.len()..shaft_end.0],
@@ -1597,7 +1623,8 @@ pub(crate) fn project_stiff(
         .map_err(|()| StepFailure::NotFinite)?;
     }
     let ends = starts.iter().skip(1).chain([&start]);
-    let multipliers = |rows: &[Constraint]| rows.iter().map(|c| c.lambda / dt).collect();
+    let multipliers =
+        |rows: &[Constraint]| RowMultipliers::Step(rows.iter().map(|c| c.lambda / dt).collect());
     result.multipliers = starts
         .iter()
         .zip(ends)
@@ -1635,6 +1662,7 @@ pub use bushing::{BushingType, LinkBushing};
 pub use direct::{DirectLink, DirectPoints, DirectType};
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
+pub(crate) use link::RowMultipliers;
 pub use lock::{
     BrakeMode, LinkLock, LinkLockBrake, LinkLockClearance, LinkLockGear, LinkLockPulley,
     LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState, LockType,

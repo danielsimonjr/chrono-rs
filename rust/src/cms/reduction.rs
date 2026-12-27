@@ -18,7 +18,7 @@ use crate::{
     modal_eigen::{KrylovSchurSolver, ModalError, ModeRequest, SparseMatrix},
     rotation::raw_quat_matrix,
     rotation_spline::from_rot_vec,
-    timer::Timer,
+    timer::{run_now, Timer},
     timestepper::StateLayout,
 };
 use std::f64::consts::TAU;
@@ -442,27 +442,69 @@ impl CmsAssembly {
         solver: &KrylovSchurSolver,
         clock: &mut dyn FnMut() -> u64,
     ) -> Result<Self, CmsError> {
-        let mut timers = CmsTimers::default();
-        let quirks = settings.quirks.compiled_quirks;
-        let lap = |timer: &mut Timer, at: u64, start: bool| -> Result<(), CmsError> {
-            if start {
-                timer.start_at(at, false);
-                Ok(())
-            } else {
-                timer.stop_at(at).ok_or(CmsError::InvalidInput)
-            }
+        let clock = async || Some(clock());
+        run_now(Self::reduce_timed(
+            model, settings, damping, num_modes, solver, clock,
+        ))
+        .unwrap_or(Err(CmsError::InvalidInput))
+    }
+
+    /// [Self::reduce_with_clock] with a clock that may wait for its caller, or end the reduction with None.
+    pub(crate) async fn reduce_timed(
+        model: &FullModel,
+        settings: CmsSettings,
+        damping: &CmsDamping,
+        num_modes: usize,
+        solver: &KrylovSchurSolver,
+        mut clock: impl AsyncFnMut() -> Option<u64>,
+    ) -> Option<Result<Self, CmsError>> {
+        let mut times = [0; 6];
+        times[0] = clock().await?;
+        let parts = match Parts::new(model) {
+            Ok(parts) => parts,
+            Err(e) => return Some(Err(e)),
         };
-        let t0 = clock();
-        let parts = Parts::new(model)?;
-        let t1 = clock();
-        if !quirks {
-            lap(&mut timers.matrix_assembly, t0, true)?;
-            lap(&mut timers.matrix_assembly, t1, false)?;
+        times[1] = clock().await?;
+        times[2] = clock().await?;
+        let modes = match Self::lowest_modes(&parts, settings.reduction, num_modes, solver) {
+            Ok(modes) => modes,
+            Err(e) => return Some(Err(e)),
+        };
+        times[3] = clock().await?;
+        times[4] = clock().await?;
+        let mut assembly = match Self::from_parts(model, parts, settings, damping, modes) {
+            Ok(assembly) => assembly,
+            Err(e) => return Some(Err(e)),
+        };
+        times[5] = clock().await?;
+        let timers = &mut assembly.timers;
+        let phases = [
+            &mut timers.matrix_assembly,
+            &mut timers.modal_solver,
+            &mut timers.setup,
+        ];
+        for (i, timer) in phases.into_iter().enumerate() {
+            if i == 1 || !settings.quirks.compiled_quirks {
+                timer.start_at(times[2 * i], false);
+                if timer.stop_at(times[2 * i + 1]).is_none() {
+                    return Some(Err(CmsError::InvalidInput));
+                }
+            }
         }
-        if settings.reduction == ReductionType::Herting && num_modes < 6 {
+        Some(Ok(assembly))
+    }
+
+    // The modal analysis of the reduction.
+    fn lowest_modes(
+        parts: &Parts,
+        reduction: ReductionType,
+        num_modes: usize,
+        solver: &KrylovSchurSolver,
+    ) -> Result<Modes, CmsError> {
+        if reduction == ReductionType::Herting && num_modes < 6 {
             return Err(CmsError::TooFewModes);
         }
-        let (m, k, cq) = match settings.reduction {
+        let (m, k, cq) = match reduction {
             ReductionType::Herting => (&parts.m_loc, &parts.k_loc, &parts.cq_loc),
             ReductionType::CraigBampton => (&parts.m_ii, &parts.k_ii, &parts.cq_ii),
         };
@@ -478,30 +520,17 @@ impl CmsAssembly {
             count: num_modes,
             frequency: 0.,
         }];
-        let t2 = clock();
         let solution = solver
             .solve_undamped(&sparse(m)?, &sparse(k)?, &sparse(cq)?, &request, true, true)
             .map_err(CmsError::Modes)?;
-        let t3 = clock();
-        lap(&mut timers.modal_solver, t2, true)?;
-        lap(&mut timers.modal_solver, t3, false)?;
-        let modes = Modes {
+        Ok(Modes {
             eigenvalues: solution.eigenvalues.iter().map(|z| z.re).collect(),
             vectors: solution
                 .eigenvectors
                 .iter()
                 .map(|v| v.iter().map(|z| z.re).collect())
                 .collect(),
-        };
-        let t4 = clock();
-        let mut assembly = Self::from_parts(model, parts, settings, damping, modes)?;
-        let t5 = clock();
-        if !quirks {
-            lap(&mut timers.setup, t4, true)?;
-            lap(&mut timers.setup, t5, false)?;
-        }
-        assembly.timers = timers;
-        Ok(assembly)
+        })
     }
 
     /// Reduce the full model with given modes, as `DoModalReduction` does after its modal analysis.

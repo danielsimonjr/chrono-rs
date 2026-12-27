@@ -2,6 +2,7 @@
 //! dimensions are bounded before calculating any matrix entry counts.
 use super::geometry::DATA;
 mod body;
+mod contact;
 mod reduction;
 use crate::{
     ffrf::{Evaluation, Model},

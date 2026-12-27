@@ -5,7 +5,7 @@ use super::{
     complex::{dotc, norm, C64},
     dense::jacobi_svd,
     krylov_schur::{Operator, QuadraticShiftInvertOperator},
-    search::{keep_closest, scaled_eigenvector, KrylovCore, Mode, ModeSearch},
+    search::{keep_closest, scaled_eigenvector, KrylovCore, Mode, ModeSearch, Status},
     ModalError, ModalProblem, RigidBodyModes, SparseMatrix,
 };
 
@@ -141,6 +141,15 @@ fn is_damped_mode(
 }
 
 impl ModeSearch for DampedKrylovSearch {
+    fn take_status(&mut self) -> Status {
+        std::mem::take(&mut self.core.status)
+    }
+
+    fn rigid_summary(&self) -> (usize, f64) {
+        let rigid = self.rigid();
+        (rigid.num_modes(), rigid.first_elastic_frequency())
+    }
+
     fn setup(&mut self) -> Result<(), ModalError> {
         let rigid = RigidBodyModes::find(&mut self.problem)?;
         // The factorization of the rigid-body modes.

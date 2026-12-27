@@ -227,7 +227,7 @@ mod winding;
 pub use force::LinkForce;
 pub use limit::LinkLimit;
 pub use rsda::{LinkRsda, RsdaSample, RsdaTorque};
-pub use tsda::{LinkTsda, TsdaForce, TsdaOde, TsdaResponse, TsdaSample};
+pub use tsda::{LinearOde, LinkTsda, TsdaForce, TsdaOde, TsdaResponse, TsdaSample};
 
 #[cfg(test)]
 mod tests {

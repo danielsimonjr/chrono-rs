@@ -641,10 +641,40 @@ impl System {
     /// `ChBody::UpdateMarkers`: update the markers of every body to the time `time` and their absolute frames to the
     /// body motion. False, with no marker changed, when a law is not finite at that time.
     pub fn update_markers(&mut self, time: f64) -> bool {
-        let Some(next) = self.next_markers(&self.bodies, time, None) else {
+        let Some(next) = self.next_markers(&self.bodies, time, None, None) else {
             return false;
         };
         self.markers = next;
+        true
+    }
+
+    /// `ChBody::Update`: limit the speeds of body `body` when its limits are on, then update its markers and its forces to
+    /// the time `time` and the body motion. The gyroscopic torque is computed when it is read, and the update flags of
+    /// the C++ select nothing here. The time of the system stays. With [super::CompiledQuirks::marker_updates] the
+    /// accelerations of the markers follow the q̈ that the body holds as a ChBody. False, with nothing changed, for a
+    /// missing body or a speed, law, marker or force that is not finite.
+    pub fn update_body(&mut self, body: usize, time: f64) -> bool {
+        let mut next = match self.bodies.get(body) {
+            Some(b) if time.is_finite() => b.clone(),
+            _ => return false,
+        };
+        if !next.clamp_speed() {
+            return false;
+        }
+        let mut bodies = self.bodies.clone();
+        bodies[body] = next.clone();
+        let quirk = self.compiled_quirks.marker_updates;
+        let old = quirk.then(|| self.held_accelerations());
+        let Some(markers) = self.next_markers(&bodies, time, old.as_deref(), Some(body)) else {
+            return false;
+        };
+        if !self.update_body_forces(&next, body, time) {
+            return false;
+        }
+        self.markers = markers;
+        if let Some(b) = self.body_mut(body) {
+            *b = next;
+        }
         true
     }
 
@@ -668,15 +698,17 @@ impl System {
     /// The markers at the time for the body states `bodies`. With `old`, the accelerations that the bodies held at the
     /// start of the step (see [Self::held_accelerations]): the absolute accelerations follow [stale_world], as the C++ updates
     /// the markers before it scatters the new accelerations. With None they follow the motion
-    /// of `bodies`. None when a marker is not finite.
+    /// of `bodies`. With `only`, the markers of the other bodies stay. None when a marker is not finite.
     fn next_markers(
         &self,
         bodies: &[Body],
         time: f64,
         old: Option<&[(Vec3, Quat)]>,
+        only: Option<usize>,
     ) -> Option<Vec<Option<Marker>>> {
         let mut next = self.markers.clone();
-        for marker in next.iter_mut().flatten() {
+        let own = |m: &&mut Marker| only.is_none_or(|b| b == m.body);
+        for marker in next.iter_mut().flatten().filter(own) {
             let body = bodies.get(marker.body)?;
             marker.update_time(time).then_some(())?;
             match old.and_then(|o| o.get(marker.body)) {
@@ -719,7 +751,7 @@ impl System {
             .marker_updates
             .then(|| self.held_accelerations());
         Some(StepItems {
-            markers: Some(self.next_markers(&bodies, time, old.as_deref())?),
+            markers: Some(self.next_markers(&bodies, time, old.as_deref(), None)?),
             forces: Some(self.next_forces(&bodies, time)?),
         })
     }

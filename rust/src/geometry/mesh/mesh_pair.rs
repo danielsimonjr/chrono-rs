@@ -12,7 +12,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 mod compound;
 pub(super) use compound::RayIndex;
-pub(super) use compound::{query_bounds, slots_for_bounds};
+pub(super) use compound::{query_bounds, slots_for_bounds, Faces, Leaves};
 mod dispatcher;
 mod local;
 mod rotation;
@@ -22,6 +22,8 @@ mod xyz_order;
 const EDGE_TOL: f64 = 1e-3;
 
 type BodyHits = Vec<([usize; 3], Contact)>;
+/// Two children and the index of their contacts in the history, None for a new narrow phase.
+pub(super) type PairSlot = ((usize, usize), Option<usize>);
 type IndexedHits = Vec<([usize; 2], Contact)>;
 
 fn edge(a: usize, b: usize) -> [usize; 2] {
@@ -157,6 +159,60 @@ fn world_faces(mesh: &CollisionMesh, frame: Frame) -> Option<Vec<Face>> {
         .map(|&v| transform.origin.widened() + Vec3::new(x.dot(v), y.dot(v), z.dot(v)))
         .collect();
     prepare(mesh, &vertices)
+}
+
+/// The children of two compounds that `cbtCompoundCompoundCollisionAlgorithm` keeps, in the order of its pair cache.
+/// None asks for a new narrow phase, an index refers to a pair of `previous` that the trees skipped.
+pub(super) fn pair_slots(
+    a: &impl Leaves,
+    b: &impl Leaves,
+    frames: [Frame; 2],
+    previous: &[((usize, usize), ContactManifold)],
+    remaining: &mut usize,
+) -> Option<Vec<PairSlot>> {
+    dispatcher::slots(a, b, frames, previous, remaining, None)
+}
+
+/// `cbtCompoundShape::getAabb` for the box `local` of its children.
+pub(super) fn compound_bounds(local: Aabb, object: &Transform, margin: f32) -> Option<Aabb> {
+    local::transformed_with_margin(local, object, margin)
+}
+
+/// The world faces of a mesh, prepared for [face_pair].
+pub(super) struct WorldFaces(Vec<Face>);
+
+impl WorldFaces {
+    pub(super) fn new(mesh: &CollisionMesh, frame: Frame) -> Option<Self> {
+        world_faces(mesh, frame).map(Self)
+    }
+}
+
+/// `cbtCEtriangleShapeCollisionAlgorithm::processCollision` for one face of each surface: fill `manifold` again. The radii
+/// include the envelopes, and `threshold` is the breaking distance of the manifold.
+pub(super) fn face_pair(
+    [(first, i), (second, j)]: [(&WorldFaces, usize); 2],
+    frames: [Frame; 2],
+    radii: [f64; 2],
+    threshold: f32,
+    remaining: &mut usize,
+    manifold: &mut ContactManifold,
+) -> Option<()> {
+    let mut pair = Contacts::new(radii[0], radii[1]);
+    pair.scalar = Some(ScalarPair {
+        frames,
+        threshold,
+        margin: radii[0] + radii[1],
+        manifold: ContactManifold::default(),
+    });
+    pair.process(
+        first.0.get(i)?,
+        second.0.get(j)?,
+        frames[0],
+        remaining,
+        &mut Vec::new(),
+    )?;
+    *manifold = pair.scalar?.manifold;
+    Some(())
 }
 
 fn valid_margin(margin: &[f64; 2]) -> bool {
@@ -1004,10 +1060,9 @@ impl CollisionMesh {
                 .map_or(&[][..], Vec::as_slice);
             let children = if paired {
                 dispatcher::slots(
-                    &rigid[first].0,
-                    other,
+                    &Faces(&rigid[first].0, margins[first]),
+                    &Faces(other, margins[side]),
                     [frame, pose],
-                    [margins[first], margins[side]],
                     previous_pairs,
                     &mut remaining,
                     Some((dispatch.as_mut()?, (a, b))),
@@ -1438,7 +1493,13 @@ impl CollisionMesh {
                     .collect()
             } else {
                 let old = history.as_ref().map_or(&[][..], |h| h.multiple.as_slice());
-                dispatcher::slots(self, other, frames, offsets, old, remaining, None)?
+                pair_slots(
+                    &Faces(self, offsets[0]),
+                    &Faces(other, offsets[1]),
+                    frames,
+                    old,
+                    remaining,
+                )?
             };
             for ((a, b), old) in slots {
                 let start = hits.len();

@@ -91,13 +91,26 @@ pub fn primitive_ray(
     // Chrono adds the envelope before casting each dimension to f32.
     let shape = shape.expanded(env).ok_or(InvalidQuery)?;
     let (core, rounding) = shape.scalar_core(0., margin).ok_or(InvalidQuery)?;
-    let bounds = shape
-        .scalar_proxy_bounds(frame, 0., margin)
-        .ok_or(InvalidQuery)?;
-    if !super::ray::slab_test(a, r).map_err(|_| InvalidQuery)?(bounds) {
+    let tr = Transform::new(frame).ok_or(InvalidQuery)?;
+    core_ray([a, b], tr, core, rounding, env)
+}
+
+/// Cast from `a` to `b` against a convex core with the support margin `rounding`, which includes the envelope `env`.
+pub(super) fn core_ray(
+    [a, b]: [V; 2],
+    mut tr: Transform,
+    core: Core,
+    rounding: f32,
+    env: f64,
+) -> Result<Option<PrimitiveHit>, InvalidQuery> {
+    let r = b - a;
+    let bounds = core.bounds(&tr, rounding).ok_or(InvalidQuery)?.aabb();
+    if !bounds.min.is_finite()
+        || !bounds.max.is_finite()
+        || !super::ray::slab_test(a, r).map_err(|_| InvalidQuery)?(bounds)
+    {
         return Ok(None);
     }
-    let mut tr = Transform::new(frame).ok_or(InvalidQuery)?;
     let center = tr.origin;
     let vertex = |tr: &Transform, d| tr.apply(support(core, rounding, tr.inverse_rotate(d)));
     let lerp = |t: f32| a * (1. - t) + b * t;

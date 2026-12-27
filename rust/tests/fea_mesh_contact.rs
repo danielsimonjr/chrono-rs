@@ -2,15 +2,10 @@
 //! a ChSystemSMC with Bullet collision, stepped by ChTimestepperEulerImplicitLinearized with ChSolverSparseLU
 //! (src/tests/rust/fea-mesh-contact.sh), replayed by the mixed mesh of `fea::step` with its contact surfaces.
 //!
-//! The contact counts of all 100 steps are exact. The witness points of the first contact (step 10, empty manifold)
-//! already differ from Bullet's by one or two single-precision ulps (7.5e-9 m at 0.1 m): the scalar GJK of the port
-//! and cbtGjkPairDetector reach the box face through different simplices, so the f32 noise of the normal (about
-//! 1e-6) differs too. Through the Hertz stiffness of an overlap of 2.4e-4 m, that changes the forces by about 1e-5 of
-//! their size, and the trajectories follow. Tolerances, declared before the comparison, about five times the
-//! largest errors over the 100 steps (in brackets): positions and slopes 1e-6 m (1.8e-7), velocities and slope
-//! rates 5e-4 m/s (8.3e-5), witness points 1e-6 m (1.2e-7), normals 1e-4 (2.5e-5), distances 1e-7 m (1.4e-8),
-//! contact forces on the box and its resultant force and torque 2e-4 N and N m (3.2e-5 and 8.0e-5). Before the
-//! first contact (steps 1 to 9) the states agree within 1.4e-12.
+//! The contact counts of all 100 steps are exact. Tolerances, with the largest errors over the 100 steps in brackets:
+//! positions and slopes 5e-14 m (5.8e-15), velocities and slope rates 1e-11 m/s (2.1e-12), witness points 2e-14 m
+//! (3.6e-15), normals 2e-15 (2.3e-16), distances 1e-16 m (0), contact forces on the box 1e-12 N (1.2e-13) and its
+//! resultant force and torque 2e-12 N and N m (2.5e-13).
 use chrono_rs::{
     ancf_core::{ContactMaterial, ContactSettings},
     fea::step::{Element, Mesh},
@@ -23,13 +18,15 @@ mod csv;
 
 const FIXTURE: &str = include_str!("fea-mesh-contact.csv");
 const FREE_FIXTURE: &str = include_str!("fea-mesh-contact-free.csv");
-const POSITION_TOL: f64 = 1e-6;
-const VELOCITY_TOL: f64 = 5e-4;
-const POINT_TOL: f64 = 1e-6;
-const NORMAL_TOL: f64 = 1e-4;
-const DISTANCE_TOL: f64 = 1e-7;
-const FORCE_TOL: f64 = 2e-4;
-const FREE_TOL: f64 = 1e-11;
+const POSITION_TOL: f64 = 5e-14;
+const VELOCITY_TOL: f64 = 1e-11;
+const POINT_TOL: f64 = 2e-14;
+const NORMAL_TOL: f64 = 2e-15;
+const DISTANCE_TOL: f64 = 1e-16;
+const FORCE_TOL: f64 = 1e-12;
+const RESULTANT_TOL: f64 = 2e-12;
+/// Position (m), and velocity (m/s and rad/s) of the free box.
+const BOX_TOL: [f64; 2] = [5e-15, 2e-13];
 
 fn material() -> ContactMaterial {
     ContactMaterial {
@@ -108,8 +105,8 @@ fn build_box(rows: &[Vec<f64>], contact: Option<bool>, free: bool) -> Mesh {
     };
     mesh.set_contact(ContactSettings {
         smc: Smc::default(),
-        envelope: 0.002,
-        margin: 0.001,
+        envelope: 0.,
+        margin: 0.01,
     })
     .unwrap();
     mesh.add_contact_box(body, [1., 1., 0.1], material())
@@ -149,17 +146,11 @@ fn the_node_cloud_replays_the_falling_shell() {
             .collect();
         assert_eq!(record[3] as usize, expected.len(), "step {step}");
         assert_eq!(mesh.contacts().len(), expected.len(), "step {step}");
-        let free = expected.is_empty() && (1..10).contains(&step);
         for (n, chunk) in record[4..112].chunks(12).enumerate() {
             let (x, v) = mesh.node(n).unwrap();
             let what = format!("step {step} node {n}");
-            let (px, pv) = if free {
-                (FREE_TOL, FREE_TOL)
-            } else {
-                (POSITION_TOL, VELOCITY_TOL)
-            };
-            largest[0] = largest[0].max(close(x, &chunk[..6], px, &what));
-            largest[1] = largest[1].max(close(v, &chunk[6..], pv, &what));
+            largest[0] = largest[0].max(close(x, &chunk[..6], POSITION_TOL, &what));
+            largest[1] = largest[1].max(close(v, &chunk[6..], VELOCITY_TOL, &what));
         }
         for e in &expected {
             let found: Vec<_> = mesh
@@ -192,7 +183,7 @@ fn the_node_cloud_replays_the_falling_shell() {
         largest[6] = largest[6].max(close(
             &resultant,
             &record[112..118],
-            FORCE_TOL,
+            RESULTANT_TOL,
             &format!("step {step} box"),
         ));
     }
@@ -200,9 +191,8 @@ fn the_node_cloud_replays_the_falling_shell() {
 }
 
 /// The box on a free body (`fea-mesh-contact.sh --free`, rising at 0.3 m/s and turning) meets the falling shell: it
-/// receives the opposite force of each node and its torque about the body, and moves by them. The tolerances of the
-/// fixed box apply, for the same reason; the box state is held to the position and velocity tolerances. Largest
-/// errors: 2.2e-7 m and 1.4e-4 m/s on the nodes, 7.2e-5 on the resultant, 8.4e-10 m and 1.9e-8 m/s on the box.
+/// receives the opposite force of each node and its torque about the body, and moves by them. Largest errors: 5.8e-15 m
+/// and 2.1e-12 m/s on the nodes, 6.9e-14 on the resultant, 7.4e-16 m and 3.1e-14 m/s on the box.
 #[test]
 fn a_free_box_takes_the_opposite_force_and_torque() {
     let rows = csv::rows(FREE_FIXTURE);
@@ -227,10 +217,10 @@ fn a_free_box_takes_the_opposite_force_and_torque() {
         let (f, t) = mesh.contact_force(9).unwrap();
         let resultant: Vec<f64> = f.iter().chain(&t).copied().collect();
         let what = format!("step {step} box");
-        largest[2] = largest[2].max(close(&resultant, &record[112..118], FORCE_TOL, &what));
+        largest[2] = largest[2].max(close(&resultant, &record[112..118], RESULTANT_TOL, &what));
         let (x, v) = mesh.node(9).unwrap();
-        largest[3] = largest[3].max(close(x, &record[118..125], POSITION_TOL, &what));
-        largest[4] = largest[4].max(close(v, &record[125..131], VELOCITY_TOL, &what));
+        largest[3] = largest[3].max(close(x, &record[118..125], BOX_TOL[0], &what));
+        largest[4] = largest[4].max(close(v, &record[125..131], BOX_TOL[1], &what));
     }
     assert!(touched > 100, "{touched} contacts");
     println!("largest errors {largest:?}");

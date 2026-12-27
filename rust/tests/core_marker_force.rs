@@ -229,6 +229,66 @@ fn observe(s: &Scene, live: bool) -> Vec<f64> {
     out
 }
 
+/// core-body-update.csv: `ChBody::Update` at four times without a step, within the same tolerance.
+#[test]
+fn body_update_matches_the_compiled_class() {
+    let mut s = scene();
+    let other = s.world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let apart = s.world.add_marker(other, Marker::new()).unwrap();
+    assert!(s
+        .world
+        .edit_marker(apart, |m| assert!(m.set_motion_law(0, ramp(0., 1.)))));
+    let still = format!("{:?}", (s.world.marker(apart), s.world.body(other)));
+    let mut worst = 0_f64;
+    let rows: Vec<Vec<f64>> = include_str!("core-body-update.csv")
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 4);
+    for r in &rows {
+        if r[0] == 2. {
+            let b = s.world.body_mut(0).unwrap();
+            b.limit_speed = true;
+            (b.max_linear_speed, b.max_angular_speed) = (2.5, 1.5);
+            b.velocity = Vec3::new(3., -4., 1.);
+            b.angular_velocity = b.orientation.rotate(Vec3::new(2., 1., -2.));
+        }
+        assert!(s.world.update_body(0, r[1]));
+        assert_eq!(s.world.time(), 0.);
+        let actual = observe(&s, true);
+        assert_eq!(actual.len() + 2, r.len());
+        for (k, (a, e)) in actual.iter().zip(&r[2..]).enumerate() {
+            let error = (a - e).abs() / e.abs().max(1.);
+            worst = worst.max(error);
+            assert!(
+                error <= TOLERANCE,
+                "call {} value {}: {a} vs {e}",
+                r[0],
+                k + 2
+            );
+        }
+    }
+    println!("largest error of an update {worst:e}");
+    assert_eq!(
+        format!("{:?}", (s.world.marker(apart), s.world.body(other))),
+        still
+    );
+    // A law of another body that overflows at the time refuses the update of that body alone.
+    assert!(s
+        .world
+        .edit_marker(apart, |m| assert!(m.set_motion_law(0, ramp(0., f64::MAX)))));
+    assert!(!s.world.update_body(other, 2.) && s.world.update_body(0, 0.2));
+    // Refused updates change nothing.
+    let before = observe(&s, true);
+    s.world.body_mut(0).unwrap().velocity = Vec3::new(f64::NAN, 0., 0.);
+    assert!(!s.world.update_body(0, 1.));
+    s.world.body_mut(0).unwrap().velocity = Vec3::new(before[11], before[12], before[13]);
+    for (body, time) in [(2, 1.), (0, f64::NAN), (0, f64::MAX)] {
+        assert!(!s.world.update_body(body, time));
+    }
+    assert_eq!(observe(&s, true), before);
+}
+
 #[test]
 fn markers_and_forces_match_the_compiled_system() {
     let rows = rows();

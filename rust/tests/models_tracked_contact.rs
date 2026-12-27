@@ -10,11 +10,11 @@ use chrono_rs::{
     driveline::track::{DoublePinTopology, VisualShape},
     geometry::Contact,
     joints::Solver,
-    math::Vec3,
+    math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
     physics::{
         contact_material::{ContactMaterial, ContactMaterialData, ContactMethod},
-        Hit, System,
+        Body, Hit, RayFilter, System,
     },
     vehicle_models::{
         tracked::ModelShape,
@@ -240,6 +240,38 @@ fn contact_setup_matches_the_compiled_wrappers() {
     }
     assert_eq!(seen.iter().sum::<usize>(), rows.len());
     println!("rows {seen:?}, largest error {worst:e}");
+}
+
+// The chassis model of each case is accepted as the shapes of a body, whose bounds are those of the model.
+#[test]
+fn a_body_takes_the_chassis_model() {
+    let mut taken = 0;
+    for case in 0..8 {
+        for method in [ContactMethod::Nsc, ContactMethod::Smc] {
+            let Some(shapes) = model(case).chassis_collision_model(method).unwrap() else {
+                continue;
+            };
+            let pose = Frame::new(Vec3::new(3., -2., 1.), Quat::from_axis_angle(Vec3::Z, 0.4));
+            let mut chassis = Body::new(1000., pose.position).unwrap();
+            chassis.orientation = pose.rotation;
+            assert!(chassis.set_collision_model(&shapes), "case {case}");
+            let held = chassis.collision_model().unwrap();
+            assert_eq!(held.num_shapes(), shapes.num_shapes(), "case {case}");
+            assert_eq!(held.family_mask(), shapes.family_mask());
+            let (own, model) = (held.bounding_box(true), shapes.bounding_box(true));
+            assert!((own.min - model.min).norm() < 1e-6 && (own.max - model.max).norm() < 1e-6);
+            // A ray down through the middle meets the hull.
+            let mut world = System::new(Vec3::ZERO);
+            world.add_body(chassis);
+            let middle = pose.transform_point((model.min + model.max) * 0.5);
+            let up = Vec3::new(0., 0., 5.);
+            let hit = world.ray_hit(middle + up, middle - up, RayFilter::default());
+            assert!(matches!(hit, Ok(Some(_))), "case {case}");
+            taken += 1;
+        }
+    }
+    // Two cases have no shape and the mesh type of case 4 has none in C++ either.
+    assert_eq!(taken, 10);
 }
 
 /// The shapes of the chassis for the type COLLISION.

@@ -7,7 +7,11 @@
 //! then per block its node count k, k pairs (item, node) and the K, R, M matrices (6k x 6k each,
 //! row-major); the row count, then per row (item, node, item, node), the 12 Jacobian entries and
 //! the unilateral flag.
-use super::super::{geometry::DATA, mesh_io::text};
+use super::super::{
+    geometry::DATA,
+    link_mate::{placed, PLACED_VALUES},
+    mesh_io::text,
+};
 use crate::{
     cms::{
         CmsAssembly, CmsBlock, CmsDamping, CmsItem, CmsItems, CmsNode, CmsRow, CmsSettings,
@@ -368,7 +372,9 @@ fn state_output(system: &CmsSystem) -> Vec<f64> {
 /// damping and the internal node update, and start the system with the gravity. DATA receives the
 /// frequencies, Psi, M_red, K_red and R_red (each matrix as rows, columns and entries), then the
 /// state. `sparse_lu` chooses the sparse LU solver of `K_IIc` (`SetModalSolver`) in place of the
-/// default sparse QR. Returns the length, or 0 with the previous system kept.
+/// default sparse QR. After the gravity DATA holds the law of each active boundary link: its
+/// identifier, then the constrained movements, the frames and the motion of a mate (`placed`).
+/// Returns the length, or 0 with the previous system kept.
 #[no_mangle]
 pub extern "C" fn cms_system_start(
     frame: u32,
@@ -384,6 +390,14 @@ pub extern "C" fn cms_system_start(
             let (frame, gravity) = (frame as usize, gravity as usize);
             let f = d.get(frame..frame.checked_add(7)?)?;
             let g = d.get(gravity..gravity.checked_add(3)?)?;
+            let (values, rest) = d[gravity + 3..].as_chunks::<{ 1 + PLACED_VALUES }>();
+            if !rest.is_empty() || values.len() > items.links().len() {
+                return None;
+            }
+            let laws: Vec<_> = values
+                .iter()
+                .map(|v| Some((count(v[0], u32::MAX as usize)? as u32, placed(&v[1..])?)))
+                .collect::<Option<_>>()?;
             let model = items
                 .full_model(
                     Vec3::new(f[0], f[1], f[2]),
@@ -392,11 +406,7 @@ pub extern "C" fn cms_system_start(
                 .ok()?;
             let rows = 6 * model.internal_items;
             let nm = count(*d.first()?, 100usize.min(rows))?;
-            if nm == 0
-                || frame != 1 + nm + nm * rows
-                || gravity != frame + 7
-                || d.len() != gravity + 3
-            {
+            if nm == 0 || frame != 1 + nm + nm * rows || gravity != frame + 7 {
                 return None;
             }
             let modes = Modes {
@@ -421,7 +431,7 @@ pub extern "C" fn cms_system_start(
                 modes,
             )
             .ok()?;
-            CmsSystem::new(assembly, items, Vec3::new(g[0], g[1], g[2])).ok()
+            CmsSystem::with_links(assembly, items, Vec3::new(g[0], g[1], g[2]), &laws).ok()
         })
     });
     let Some(system) = result else {
@@ -534,6 +544,25 @@ pub extern "C" fn cms_system_reactions() -> usize {
             Some(l) => std::iter::once(1.).chain(l).collect(),
             None => vec![0.],
         };
+        output(out)
+    })
+}
+
+/// The rows of the boundary links in the order of the items (`IntStateGatherReactions`,
+/// `GetConstraintViolation`): DATA receives per link its row count, the multipliers of the last
+/// step and the violations. Returns the length, 0 without a system or a boundary link.
+#[no_mangle]
+pub extern "C" fn cms_system_boundary_links() -> usize {
+    SYSTEM.with_borrow(|s| {
+        let Some(system) = s else {
+            return 0;
+        };
+        let mut out = Vec::new();
+        for link in system.boundary_links() {
+            out.push(link.num_constraints() as f64);
+            out.extend(link.int_state_gather_reactions());
+            out.extend(link.constraint_violation());
+        }
         output(out)
     })
 }

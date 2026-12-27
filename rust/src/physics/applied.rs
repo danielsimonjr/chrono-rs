@@ -71,7 +71,7 @@ impl Applied {
         }
         crate::loads::apply_custom_loads(&system.custom_loads, &mut bodies)?;
         for spring in &system.springs {
-            spring.apply(&mut bodies, &system.bodies);
+            spring.apply(&mut bodies, &system.bodies, system.time)?;
         }
         for link in &system.torsion {
             for (id, force, torque) in link.loads(&bodies)? {

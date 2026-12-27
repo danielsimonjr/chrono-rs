@@ -16,7 +16,7 @@ fn rest(block: &mut CheckpointReader) -> Result<Vec<f64>, CheckpointError> {
 
 impl MeshNode {
     /// `GetRotDt` and `GetRotDt2` of a rotation node; the second is zero before the first step.
-    fn rotation_rates(&self) -> [Quat; 2] {
+    pub(crate) fn rotation_rates(&self) -> [Quat; 2] {
         let q = self.rotation();
         let half = |v: &[f64]| q * Quat::new(0., 0.5 * v[3], 0.5 * v[4], 0.5 * v[5]);
         let first = half(&self.v);
@@ -34,7 +34,7 @@ impl MeshNode {
     }
 
     /// `SetRotDt` and `SetRotDt2` as the angular velocity and acceleration in the axes of the node.
-    fn set_rotation_rates(&mut self, [first, second]: [Quat; 2]) {
+    pub(crate) fn set_rotation_rates(&mut self, [first, second]: [Quat; 2]) {
         let q = self.rotation().conjugate();
         let local = |d: Quat| {
             let p = q * d;

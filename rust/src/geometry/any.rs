@@ -256,6 +256,10 @@ impl AnyGeometry {
         }
     }
 
+    /// `Update`: the generic update of internal data, an empty function that no C++ class overrides. A value has no cached
+    /// state to bring up to date either.
+    pub fn update(&mut self) {}
+
     /// `GetManifoldDimension`: 1 for a line, 2 for a surface, a mesh or a
     /// triangle, 3 for a solid.
     pub fn manifold_dimension(&self) -> u32 {

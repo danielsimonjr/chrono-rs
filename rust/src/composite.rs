@@ -17,6 +17,18 @@ pub struct MassProperties {
     pub inertia: Tensor,
 }
 
+impl Default for MassProperties {
+    /// `ChMassProperties()`: no mass and the center of mass at the origin. The compiled constructor leaves the tensor
+    /// uninitialized; here it is zero.
+    fn default() -> Self {
+        Self {
+            mass: 0.,
+            com: Vec3::ZERO,
+            inertia: [[0.; 3]; 3],
+        }
+    }
+}
+
 /// One solid or void in the assembly reference frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Component {
