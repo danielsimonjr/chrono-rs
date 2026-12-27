@@ -67,7 +67,12 @@ for (let k = 0; k < CASES.length; k++) {
             worst[i] = Math.max(worst[i], Math.abs(g - want[j]));
         });
     };
-    const rig = await open(k);
+    const rig = await open(k, { visualization: "none" });
+    const visual = rig.visualization();
+    assert.equal(visual.tire, "none");
+    assert.equal(visual.suspension, CASES[k][1] ? "none" : null);
+    const rack = visual.shapes.find(s => s.body === "rig_rack");
+    assert.equal(rack?.position[2], [3, 5, 6, 8].includes(k) ? -0.4 : undefined);
     const mode = CASES[k][2].mode ?? "TEST";
     const [s] = rows(0, k);
     const s0 = rig.state();
