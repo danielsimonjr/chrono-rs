@@ -140,7 +140,10 @@ fn feda_installed_transmission_matches_cpp() {
                 q.driveshaft_torque,
             ];
             for (a, &b) in actual.into_iter().zip(&row[6..]) {
-                assert!((a - b).abs() < 1e-11 * b.abs().max(1.), "{a} vs {b} in {line}");
+                assert!(
+                    (a - b).abs() < 1e-11 * b.abs().max(1.),
+                    "{a} vs {b} in {line}"
+                );
             }
             seen += 1;
         }
