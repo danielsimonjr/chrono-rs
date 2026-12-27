@@ -14,12 +14,15 @@ use chrono_rs::{
         CollisionModel, CollisionShape, CollisionShapeType, ModelDefaults, ShapeGeometry,
     },
     joints::Solver,
+    lidar::Lidar,
     line_path::{LinePath, Piece},
     math::{Frame, Quat, Vec3},
     physics::{
         contact_material::{ContactMaterial, ContactMaterialNsc, ContactMethod},
         Body, Error, Nsc, RayFilter, Smc, System, VIS_SHAPES,
     },
+    radar::Radar,
+    rays::{Material, Scene},
     solver::ChronoPsor,
     surface::{HullPoints, Triangle, TriangleMesh, TriangleSoup},
 };
@@ -581,6 +584,32 @@ fn a_shape_list_has_no_checkpoint_and_no_wireframe() {
         world.collision_lines(VIS_SHAPES, 1.),
         Err(Error::InvalidBody)
     );
+}
+
+/// The lidar, the radar and the ray scene know one shape for each body. They refuse a list instead of looking through it.
+#[test]
+fn the_sensors_refuse_a_shape_list() {
+    let lidar = Lidar::new(3, 1, 0.1, 0., 0., 0.1, 50.).unwrap();
+    let radar = Radar::new(3, 1, 0.1, 0.1, 0.1, 50.).unwrap();
+    let mut world = System::new(Vec3::ZERO);
+    let mut body = Body::new(1., Vec3::X * 5.).unwrap();
+    assert!(body.set_collision_model(&model(&[(cube(1.), Frame::IDENTITY)])));
+    let id = world.add_body(body);
+    let see = |world: &System, ignore| {
+        (
+            lidar.scan(world, Frame::IDENTITY, ignore).is_some(),
+            radar
+                .scan(world, Frame::IDENTITY, Vec3::ZERO, ignore, &[])
+                .is_some(),
+        )
+    };
+    let rays = |world: &System| Scene::from_system(world, vec![Material::default()]).is_some();
+    assert_eq!((see(&world, None), rays(&world)), ((true, true), true));
+    let list = model(&[(cube(1.), raised(0.5)), (cube(1.), raised(-0.5))]);
+    assert!(world.body_mut(id).unwrap().set_collision_model(&list));
+    assert_eq!((see(&world, None), rays(&world)), ((false, false), false));
+    // The body that carries the sensor is not looked at.
+    assert_eq!(see(&world, Some(id)), (true, true));
 }
 
 /// AddShape documents the frame as the pose of the shape. ChCollisionModelBullet drops it for a triangle mesh, which

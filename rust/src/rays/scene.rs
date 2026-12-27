@@ -401,7 +401,8 @@ impl Scene {
 
     /// One object for each body with a collision shape, in the order of the
     /// bodies. Every body has the material with its own index if there are
-    /// that many materials, otherwise the first one.
+    /// that many materials, otherwise the first one. None for a body with
+    /// several shapes ([crate::physics::Body::set_collision_model]).
     pub fn from_system(system: &System, materials: Vec<Material>) -> Option<Self> {
         let bodies = system.bodies();
         let own = materials.len() == bodies.len();
@@ -411,6 +412,9 @@ impl Scene {
         for (id, body) in bodies.iter().enumerate() {
             if body.is_removed() {
                 continue;
+            }
+            if body.shapes.is_some() {
+                return None;
             }
             let geometry = match (body.cuboid, body.capsule, body.cylinder, &body.mesh) {
                 (None, None, None, None) if body.radius == 0. => continue,

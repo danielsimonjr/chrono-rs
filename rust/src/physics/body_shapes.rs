@@ -18,7 +18,8 @@ impl Body {
     /// at REF is the same body as with [Self::radius], [Self::cuboid], [Self::cylinder], [Self::capsule] or
     /// [Self::mesh]. Several shapes, a shape with a frame and a hull form one collision object of the scalar narrow
     /// phase, with a contact list for each pair of shapes. Such a body has no binary checkpoint, and the
-    /// wireframes, the soil of [crate::scm] and the contact queries of deformable surfaces refuse it. A mesh counts as the
+    /// wireframes, the soil of [crate::scm], the contact queries of deformable surfaces and the rays of [crate::lidar],
+    /// [crate::radar] and [crate::rays::Scene::from_system] refuse it. A mesh counts as the
     /// list of its faces, whatever its static and convex flags, as a connected mesh does in C++.
     ///
     /// False, with the body unchanged, for a model without shapes, another kind of shape, a path with a gap or out of

@@ -5631,7 +5631,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // sets the envelope of the body to 0, so a model holds either paths or other shapes. Throws, with the body
         // unchanged, for another type, for a path with a gap or out of the XY plane, for shapes with different materials
         // and for a safe margin that fills a shape. Only a body with one sphere, box, cylinder, capsule or connected mesh
-        // without a frame has a binary checkpoint.
+        // without a frame has a binary checkpoint and is seen by the lidar, the radar and the ray sensors, which throw for
+        // another one.
         setCollisionModel(body, model) {
             check(collisionModelOwners.get(model) === wasm);
             check(wasm.body_set_collision_model(id(body), model.index));
