@@ -61,3 +61,47 @@ fn feda_wrapper() {
         assert!(car.ref_frame().is_some());
     }
 }
+
+#[test]
+fn feda_options_and_visuals() {
+    use chrono_rs::{
+        math::{Frame, Quat, Vec3},
+        mbs_yaml::utils::VisualizationType::Primitives,
+        physics::contact_material::ContactMethod,
+        terrain::DiscMethod,
+        vehicle_models::wrapper::{
+            ChassisCollision, EngineKind, TransmissionKind, VehicleVisualization,
+        },
+    };
+    let mut model = VehicleModel::new("FEDA").unwrap();
+    model.set_contact_method(ContactMethod::Smc);
+    model.set_chassis_fixed(true);
+    model.set_chassis_collision_type(ChassisCollision::Primitives);
+    model.set_engine_type(EngineKind::SimpleMap);
+    model.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
+    model.set_tire_type(TireKind::TMeasy);
+    model.set_tire_collision_type(DiscMethod::FourPoints);
+    assert!(model.set_tire_pressure(400000.));
+    assert!(model.set_tire_step_size(0.0005));
+    assert!(model.set_init_position(Frame {
+        position: Vec3::new(1., 2., 1.),
+        rotation: Quat::IDENTITY
+    }));
+    assert!(model.set_init_fwd_vel(2.));
+    assert!(model.set_init_wheel_ang_vel([4.; 4]));
+    assert!(model.set_aerodynamic_drag(0.5, 3., 1.2));
+    let mut car = model.initialize().unwrap();
+    assert!(car.world.body(car.chassis_body()).unwrap().fixed);
+    car.lock_axle_differential(None, true).unwrap();
+    let vis = VehicleVisualization {
+        chassis: Primitives,
+        suspension: Primitives,
+        steering: Primitives,
+        wheel: Primitives,
+        tire: Primitives,
+        ..Default::default()
+    };
+    let shapes = model.visual_shapes(&car.world, &car.vehicle, vis).unwrap();
+    assert!(!shapes.bodies.is_empty());
+    assert!(car.vehicle.constraint_violations(&car.world).is_some());
+}
