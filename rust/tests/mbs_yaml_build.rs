@@ -282,3 +282,21 @@ fn a_collision_box_takes_the_default_safe_margin() {
     assert!(b.cuboid.is_some());
     assert_eq!(b.mesh_box_margin, chrono_rs::physics::Body::SAFE_MARGIN);
 }
+
+#[test]
+fn compound_smc_primitives_share_one_material() {
+    let scene = "chrono-version: 11.0\ntype: MBS\nmodel: m.yaml\nsolver: s.yaml\nsimulation:\n  end_time: 1\n  gravity: [0, 0, 0]\n";
+    let solver = "chrono-version: 11.0\ncontact_method: SMC\nintegrator:\n  type: Euler_implicit_linearized\n  time_step: 1e-3\nsolver:\n  type: Barzilai_Borwein\n";
+    let model = include_str!("mbs-build-compound-model.yaml");
+    let catalog = BTreeMap::from([("m.yaml", model), ("s.yaml", solver)]);
+    let mut sim = Model::parse(scene, &catalog).unwrap();
+    let body = &sim.system().bodies()[0];
+    assert_eq!(body.collision_shape_count(), 3);
+    assert_eq!(body.material.friction, Some(0.5));
+    sim.step().unwrap();
+    assert_eq!(sim.system().bodies()[0].position, chrono_rs::math::Vec3::ZERO);
+
+    let mixed = model.replacen("material: steel", "material: rubber", 1);
+    let catalog = BTreeMap::from([("m.yaml", mixed.as_str()), ("s.yaml", solver)]);
+    assert!(Model::parse(scene, &catalog).is_err());
+}
