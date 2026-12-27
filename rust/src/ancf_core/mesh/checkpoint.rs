@@ -203,6 +203,8 @@ impl<E: Element + Clone> Mesh<E> {
         use crate::chrono_io::checkpoint::{Checkpoint, Type};
         let mut file = Checkpoint::new(Type::Component, false);
         file.set_time(self.time()).ok()?;
+        // ChCheckpoint::Save writes the indexed joint block even for a mesh alone.
+        file.save_joints(&[]).ok()?;
         file.save_items(&[self.tire_component(spindle)?.tire_item()?])
             .ok()?;
         Some(file.write_file())
@@ -212,6 +214,7 @@ impl<E: Element + Clone> Mesh<E> {
         use crate::chrono_io::checkpoint::{Checkpoint, Type};
         let mut file = Checkpoint::new(Type::Component, false);
         file.read_file(text).ok()?;
+        file.load_joints(&mut []).ok()?;
         let mut component = self.tire_component(spindle)?;
         let mut item = component.tire_item()?;
         if file.counts() != [item.x.len(), item.v.len()] {
