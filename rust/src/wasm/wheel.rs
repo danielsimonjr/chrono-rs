@@ -1029,6 +1029,86 @@ pub extern "C" fn wheel_test_rig_feedback(enable: bool, time_constant: f64) -> b
     .is_some()
 }
 
+/// The type to forward on Initialize (NONE, PRIMITIVES, MESH or COLLISION).
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_set_visualization(kind: u32) -> bool {
+    with_test_rig(|r| {
+        r.set_visualization_type(visualization_type(kind)?);
+        Some(())
+    })
+    .is_some()
+}
+
+/// A standalone wheel (0), a suspension (1), or a steerable suspension (2).
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_visuals(layout: u32) -> usize {
+    use crate::wheel::WheelRigLayout;
+    let layout = match layout {
+        0 => WheelRigLayout::Wheel,
+        1 => WheelRigLayout::Suspension,
+        2 => WheelRigLayout::Steerable,
+        _ => return 0,
+    };
+    with_test_rig(|r| r.visualization(layout)).map_or(0, write_rig_visuals)
+}
+
+/// Four type codes (-1 for absent), then 16 numbers per shape: body, kind,
+/// position, quaternion, diffuse color, roughness and three size fields.
+pub(super) fn write_rig_visuals(v: crate::wheel::RigVisualization) -> usize {
+    use crate::{render::model::Shape, utils::VisualGeometry};
+    let code = |t: VisualizationType| t as u32 as f64;
+    let mut data = vec![
+        v.chassis.map_or(-1., code),
+        v.suspension.map_or(-1., code),
+        code(v.wheel),
+        code(v.tire),
+    ];
+    for visual in v.shapes {
+        let body = match visual.body {
+            "rig_ground" => 0.,
+            "rig_carrier" => 1.,
+            "rig_chassis" => 2.,
+            "rig_slip" => 3.,
+            "rig_rack" => 4.,
+            _ => return 0,
+        };
+        let (kind, size) = match visual.shape.geometry {
+            VisualGeometry::Primitive(Shape::Box(d)) => (0., d),
+            VisualGeometry::Primitive(Shape::Cylinder { radius, height }) => {
+                (1., Vec3::new(radius, height, 0.))
+            }
+            _ => return 0,
+        };
+        let Some(m) = visual.shape.material else {
+            return 0;
+        };
+        let c = m.diffuse;
+        let Frame {
+            position: p,
+            rotation: q,
+        } = visual.shape.frame;
+        data.extend([
+            body,
+            kind,
+            p.x,
+            p.y,
+            p.z,
+            q.w,
+            q.x,
+            q.y,
+            q.z,
+            c.r as f64,
+            c.g as f64,
+            c.b as f64,
+            visual.roughness as f64,
+            size.x,
+            size.y,
+            size.z,
+        ]);
+    }
+    set_data(&data)
+}
+
 /// `CreateMechanism` sizes for a wheel of `wheel_mass` (kg) and radius (m)
 /// in an assembly of `assembly_mass` (kg): DATA receives the carrier, chassis
 /// and total mass (kg), the inertia (kg m^2), 1 if the load applies, the slip

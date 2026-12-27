@@ -30,9 +30,9 @@ pub use queries::TireReport;
 pub use rig::{
     delayed, hub_yaw, loaded_travel, steering_map, terrain_force_about, test_rig_ramp,
     test_rig_rot_speed, HubState, LoadedTravel, RigEvents, RigFunction, RigMechanism, RigOutputs,
-    SteeringActuator, SteeringMap, TerrainParamsGranular, TerrainParamsRigid, TerrainParamsScm,
-    TerrainPatchSize, WheelAssembly, WheelRigMode, WheelRigModel, WheelRigSoil, WheelRigTerrain,
-    WheelRigTire, WheelTestRig,
+    RigVisual, RigVisualization, SteeringActuator, SteeringMap, TerrainParamsGranular,
+    TerrainParamsRigid, TerrainParamsScm, TerrainPatchSize, WheelAssembly, WheelRigLayout,
+    WheelRigMode, WheelRigModel, WheelRigSoil, WheelRigTerrain, WheelRigTire, WheelTestRig,
 };
 pub use rig::{
     CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,

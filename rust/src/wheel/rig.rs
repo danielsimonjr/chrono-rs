@@ -6,7 +6,7 @@ use super::FialaTire;
 use crate::{
     functions::ScalarFunction,
     math::{Quat, Vec3},
-    mbs_yaml::vehicle::SteeringInput,
+    mbs_yaml::{utils::VisualizationType, vehicle::SteeringInput},
     terrain::{DiscContact, DiscMethod, Terrain},
     vehicle_cosim::{imposed_speeds, rig_slip, ImposedSlipActuation, RampToConstant},
 };
@@ -623,6 +623,9 @@ pub struct RigOutputs {
 /// value is the default here and `compiled_quirks` gives the compiled one.
 #[derive(Clone)]
 pub struct WheelTestRig {
+    visualization: VisualizationType,
+    installed_visualization: Option<VisualizationType>,
+    compiled_quirks: bool,
     /// Gravitational acceleration magnitude, in m/s^2.
     pub gravity: f64,
     /// Normal load, in N.
@@ -683,12 +686,151 @@ impl std::fmt::Debug for WheelTestRig {
     }
 }
 
+/// The assembly variants of ChWheelTestRig::CreateMechanism.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelRigLayout {
+    Wheel,
+    Suspension,
+    Steerable,
+}
+
+/// A mechanism shape in the named body's local coordinates. The default material
+/// subset holds the diffuse color and opacity. Roughness is also retained here.
+#[derive(Clone, Debug)]
+pub struct RigVisual {
+    pub body: &'static str,
+    pub shape: crate::utils::VisualShape,
+    pub roughness: f32,
+}
+
+/// The types passed to the wheel assembly and the rig's own always-present shapes.
+#[derive(Clone, Debug)]
+pub struct RigVisualization {
+    pub chassis: Option<VisualizationType>,
+    pub suspension: Option<VisualizationType>,
+    pub wheel: VisualizationType,
+    pub tire: VisualizationType,
+    pub shapes: Vec<RigVisual>,
+}
+
+impl WheelTestRig {
+    /// ChWheelTestRig::SetVisualizationType. Initialize forwards the chosen
+    /// type once. A subsequent call does not rebuild the installed assets.
+    pub fn set_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization = vis;
+    }
+
+    /// Preview or inspect the mechanism in body axes. The separate tire,
+    /// suspension and chassis models receive the type, the wheel receives NONE.
+    pub fn visualization(&self, layout: WheelRigLayout) -> Option<RigVisualization> {
+        use crate::{
+            assets::Material,
+            color::Color,
+            math::Frame,
+            render::model::Shape,
+            utils::{BodyShapes, VisualGeometry, VisualShape},
+        };
+        let vis = self.installed_visualization.unwrap_or(self.visualization);
+        let suspended = (layout != WheelRigLayout::Wheel).then_some(vis);
+        let mut shapes = Vec::with_capacity(6);
+        let ground = (Color::new(0.42, 0.40, 0.37), 0.55);
+        let carrier = (Color::new(0.56, 0.45, 0.35), 0.45);
+        let chassis = (Color::new(0.63, 0.53, 0.43), 0.45);
+        let slip = (Color::new(0.35, 0.32, 0.29), 0.6);
+        let material = |diffuse| {
+            Some(Material {
+                diffuse,
+                opacity: 1.,
+            })
+        };
+        let cuboid = |body, position, dims, (color, roughness)| RigVisual {
+            body,
+            roughness,
+            shape: VisualShape {
+                geometry: VisualGeometry::Primitive(Shape::Box(dims)),
+                material: material(color),
+                frame: Frame::new(position, Quat::IDENTITY),
+                wireframe: false,
+            },
+        };
+        let cylinder = |body, a, b, r, (color, roughness)| {
+            let mut parts = BodyShapes::default();
+            parts.add_visualization_cylinder(a, b, r, material(color))?;
+            Some(RigVisual {
+                body,
+                shape: parts.visuals.pop()?,
+                roughness,
+            })
+        };
+        let d = 0.1;
+        let thin = d * (1. / 3.);
+        let mount = Vec3::Z * (-4. * d);
+        let block = Vec3::new(4. * d, d, 4. * d);
+        shapes.push(cuboid(
+            "rig_ground",
+            Vec3::ZERO,
+            Vec3::new(100., thin, thin),
+            ground,
+        ));
+        shapes.push(cylinder(
+            "rig_carrier",
+            Vec3::X * (2. * d),
+            Vec3::X * (-2. * d),
+            d / 2.,
+            carrier,
+        )?);
+        shapes.push(cuboid(
+            "rig_carrier",
+            Vec3::Z * (-10. * d),
+            Vec3::new(thin, thin, 20. * d),
+            carrier,
+        ));
+        shapes.push(cylinder(
+            "rig_chassis",
+            Vec3::Z * (-d),
+            Vec3::Z * (-7. * d),
+            d / 2.,
+            chassis,
+        )?);
+        shapes.push(if layout == WheelRigLayout::Wheel {
+            cuboid("rig_slip", Vec3::ZERO, block, slip)
+        } else {
+            cuboid("rig_chassis", mount, block, chassis)
+        });
+        if layout == WheelRigLayout::Steerable {
+            // The C++ endpoints include the rack's own body translation again.
+            let center = if self.compiled_quirks {
+                mount
+            } else {
+                Vec3::ZERO
+            };
+            shapes.push(cylinder(
+                "rig_rack",
+                center - Vec3::Y * 0.2,
+                center + Vec3::Y * 0.2,
+                0.025,
+                slip,
+            )?);
+        }
+        Some(RigVisualization {
+            chassis: suspended,
+            suspension: suspended,
+            wheel: VisualizationType::None,
+            tire: vis,
+            shapes,
+        })
+    }
+}
+
 impl WheelTestRig {
     /// A rig with the C++ defaults: normal load 1000 N, no camber, step 1 ms,
     /// no time delay, default settling time, no terrain, no actuation and a
     /// zero slip angle. Gravity is 9.81 m/s^2, or 9.8 with `compiled_quirks`.
     pub fn new(compiled_quirks: bool) -> Self {
         Self {
+            visualization: VisualizationType::Primitives,
+            installed_visualization: None,
+            compiled_quirks,
             gravity: if compiled_quirks { 9.8 } else { 9.81 },
             normal_load: 1000.,
             camber: 0.,
@@ -989,6 +1131,7 @@ impl WheelTestRig {
         {
             return false;
         }
+        self.installed_visualization = Some(self.visualization);
         self.initialized = true;
         self.mode = mode;
         self.radius = radius;

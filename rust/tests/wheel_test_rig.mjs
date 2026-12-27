@@ -104,3 +104,43 @@ assert.ok(rig.memoryBytes() < 96 * 2 ** 20);
     assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `memory ${w.memory.buffer.byteLength}`);
 }
 console.log(`wheel_test_rig.mjs: ${steps} steps, largest channel error ${worst}`);
+
+// The assembly receives the visualization type at initialization. The rig's
+// own primitive geometry is independent of that setting.
+{
+    const rig = await createWheelTestRig(module);
+    const plain = rig.visualization();
+    assert.deepEqual([plain.chassis, plain.suspension, plain.wheel, plain.tire], [null, null, "none", "primitives"]);
+    assert.deepEqual(plain.shapes.map(s => s.body), ["rig_ground", "rig_carrier", "rig_carrier", "rig_chassis", "rig_slip"]);
+    const [ground, carrier, post, chassis, slip] = plain.shapes;
+    const thin = 0.1 * (1 / 3);
+    assert.deepEqual(ground.size, [100, thin, thin]);
+    assert.deepEqual([carrier.kind, carrier.radius, carrier.height], ["cylinder", 0.05, 0.4]);
+    assert.deepEqual(post.size, [thin, thin, 2]);
+    assert.equal(post.position[2], -1);
+    close(chassis.height, 0.6, TOL, "chassis cylinder");
+    assert.deepEqual(slip.size, [0.4, 0.1, 0.4]);
+    for (const [s, r, g, b, roughness] of [[ground, 0.42, 0.40, 0.37, 0.55], [carrier, 0.56, 0.45, 0.35, 0.45],
+        [post, 0.56, 0.45, 0.35, 0.45], [chassis, 0.63, 0.53, 0.43, 0.45], [slip, 0.35, 0.32, 0.29, 0.6]])
+        assert.deepEqual([...s.diffuse, s.roughness], [r, g, b, roughness].map(Math.fround));
+    for (const type of ["none", "primitives", "mesh", "collision"]) {
+        rig.setVisualizationType(type);
+        const suspension = rig.visualization("suspension");
+        assert.equal(suspension.shapes.length, 5);
+        assert.equal(suspension.shapes[4].body, "rig_chassis");
+        assert.equal(suspension.shapes[4].position[2], -0.4);
+        const v = rig.visualization("steerable");
+        assert.deepEqual([v.chassis, v.suspension, v.wheel, v.tire], [type, type, "none", type]);
+        const rack = v.shapes[5];
+        assert.deepEqual([rack.body, rack.radius, rack.height], ["rig_rack", 0.025, 0.4]);
+        assert.equal(rack.position[2], 0);
+    }
+    assert.throws(() => rig.setVisualizationType("unknown"), RangeError);
+    assert.throws(() => rig.visualization("unknown"), RangeError);
+    const compiled = await createWheelTestRig(module, { compiledQuirks: true, visualization: "mesh" });
+    assert.ok(compiled.initialize("SUSPEND", 0, [0, 0, 0], 0.5));
+    compiled.setVisualizationType("none");
+    const fixed = compiled.visualization("steerable");
+    assert.equal(fixed.tire, "mesh");
+    assert.equal(fixed.shapes[5].position[2], -0.4);
+}
