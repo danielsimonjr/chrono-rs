@@ -43,6 +43,21 @@ triangles in focused native tests. Compiled compatibility retains 951
 additional midside nodes ([#423](https://github.com/danielsimonjr/chrono-rs/issues/423)).
 Rolling dynamics still need an independent comparison.
 
+### Integrated verification
+
+After combining the changes below with the source audit, 26 declarations
+remain open across 14 files. This includes implemented calls still awaiting
+C++ reference tests. The generated inventory is the current count.
+
+| Change | Verified scope | Outstanding comparison |
+| --- | --- | --- |
+| [YAML solver replay](https://github.com/danielsimonjr/chrono-rs/pull/425) | Three native tests cover 2,295 reference rows, including 765 warm-start rows. The six-iteration APGD motor reached 6.37 × 10⁻¹³ position error and 1.91 × 10⁻⁹ velocity error. | Only that warm motor case uses limits of 2 × 10⁻¹² and 6 × 10⁻⁹. Other limits are unchanged. |
+| [DEM](https://github.com/danielsimonjr/chrono-rs/pull/428) | CPU probes matched extracted C++ speed calculations. The Wasm system test passed. | GPU contact and raycast kernels require hardware comparisons. |
+| [System output](https://github.com/danielsimonjr/chrono-rs/pull/431) | Wasm output checks passed. | Compact joint markers and unavailable shaft acceleration still limit output fidelity. |
+| [HMMWV geometry](https://github.com/danielsimonjr/chrono-rs/pull/432) | Focused native tests cover custom collision models. | Live installation supports one material per body. Compare mixed-material contacts with C++. |
+| [Joint solvers](https://github.com/danielsimonjr/chrono-rs/pull/436) | Focused Rust and Wasm probes cover bilateral constraints and rejected systems. | Validate the integrated Pitman arm replay. |
+| [Wheel rig](https://github.com/danielsimonjr/chrono-rs/pull/438) | Isolated tests check local shapes and the two rack placements in [#437](https://github.com/danielsimonjr/chrono-rs/issues/437). | Compare complete suspension and tire visual assets. |
+
 <!-- inventory:start -->
 | Priority | Partial | Missing | Complete |
 | --- | ---: | ---: | ---: |
