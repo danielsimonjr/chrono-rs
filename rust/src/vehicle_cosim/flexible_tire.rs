@@ -35,7 +35,9 @@ const SPINDLE_INERTIA: [[f64; 3]; 3] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]
 /// `ChCollisionModel::GetDefaultSuggestedEnvelope`, m.
 const ENVELOPE: f64 = 0.03;
 
-/// A remainder of the co-simulation step below this length is not stepped, s.
+/// A remainder of the co-simulation step below this length is not stepped, s
+/// (ChVehicleCosimTireNodeFlexible.cpp:83). The C++ node with a shorter step
+/// size never moves its tire and reports nothing; here it is refused.
 const SMALLEST_STEP: f64 = 1e-8;
 
 /// Largest number of layers of all shell elements together (a lug element
@@ -128,8 +130,8 @@ impl FlexibleTire {
         let spec = TireSpec::from_json(json).map_err(|_| invalid("invalid flexible tire"))?;
         let material =
             contact_material(json).ok_or(invalid("invalid contact material of the tire"))?;
-        if !(step_size.is_finite() && step_size > 0.) {
-            return Err(invalid("step size must be positive"));
+        if !(step_size.is_finite() && step_size >= SMALLEST_STEP) {
+            return Err(invalid("step size must be at least 1e-8 s"));
         }
         Ok(Self {
             spec,
@@ -574,6 +576,9 @@ impl Tire for FlexibleTire {
     /// Steps of at most `step_size` until the co-simulation step ends. A step
     /// that fails gives the state before the call back.
     fn advance(&mut self, step_size: f64) -> Result<(), CosimError> {
+        if step_size < SMALLEST_STEP {
+            return Err(invalid("a step below 1e-8 s does not move the tire"));
+        }
         let steps = substeps(step_size, self.step_size)?;
         let r = running(&mut self.running)?;
         let before = r.stepper.integrable().save();

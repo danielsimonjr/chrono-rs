@@ -262,7 +262,7 @@ fn rejections_leave_the_tire_unchanged() {
     let cases = cases();
     let json = &cases[2].json;
     let refused = |json: &str, step| FlexibleTire::from_json(json, step, false).is_err();
-    for step in [0., -1e-3, f64::NAN, f64::INFINITY] {
+    for step in [0., -1e-3, 0.99e-8, f64::NAN, f64::INFINITY] {
         assert!(refused(json, step));
     }
     assert!(refused("{}", 1e-3));
@@ -303,7 +303,7 @@ fn rejections_leave_the_tire_unchanged() {
     let mut state = tire.spindle().unwrap();
     state.lin_vel.x = f64::INFINITY;
     assert!(tire.apply_spindle_state(&state).is_err());
-    for step in [0., -1., f64::NAN, 1e9] {
+    for step in [0., -1., 0.99e-8, f64::NAN, 1e9] {
         assert!(tire.advance(step).is_err());
     }
     assert_eq!((tire.output(), tire.contact_text()), before);
@@ -315,4 +315,31 @@ fn rejections_leave_the_tire_unchanged() {
     assert_eq!(tire.output().unwrap(), before);
     tire.apply_mesh_forces(&push(vec![3, 3, 9], 50.)).unwrap();
     tire.advance(1e-3).unwrap();
+}
+
+/// A tire whose step failed goes on as one that never took the step, bit for bit: nothing of the failed iterations stays in
+/// its elements, its links, its contacts or its integrator.
+#[test]
+fn a_failed_step_leaves_no_trace() {
+    let mut tire = resting(false);
+    let push = |z: f64| MeshContact {
+        vidx: vec![3, 9],
+        vforce: vec![Vec3::new(0.1 * z, 0., z); 2],
+    };
+    tire.apply_mesh_forces(&push(50.)).unwrap();
+    tire.advance(1e-3).unwrap();
+    let bits = |t: &FlexibleTire| {
+        let state = t.load_mesh_state();
+        (state.vpos, state.vvel, t.load_spindle_force(), t.output())
+    };
+    for force in [1e12, 1e300] {
+        let (mut failed, mut never) = (tire.clone(), tire.clone());
+        failed.apply_mesh_forces(&push(force)).unwrap();
+        assert!(failed.advance(1e-3).is_err(), "{force:e}");
+        for t in [&mut failed, &mut never] {
+            t.apply_mesh_forces(&push(60.)).unwrap();
+            t.advance(1e-3).unwrap();
+        }
+        assert!(bits(&failed) == bits(&never), "{force:e}");
+    }
 }

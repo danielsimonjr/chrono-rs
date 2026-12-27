@@ -100,7 +100,7 @@ for (const [k, c] of cases.entries()) {
 const c = cases[2];
 await assert.rejects(open(c, { spec: "{}" }));
 await assert.rejects(open(c, { spec: `${c.spec}${" ".repeat(2 ** 16)}` }));
-for (const stepSize of [0, NaN, -1]) await assert.rejects(open(c, { stepSize }));
+for (const stepSize of [0, NaN, -1, 0.99e-8]) await assert.rejects(open(c, { stepSize }));
 await assert.rejects(open(c, { pressure: 1 }));
 await assert.rejects(createCosimReplay(wasm, c.rows.join("\n"), 1, { flexibleTire: { spec: c.spec } }));
 await assert.rejects(createCosimReplay(wasm, c.rows.join("\n"), 2, { bypassTire: [1, 1, 1], flexibleTire: { spec: c.spec } }));
