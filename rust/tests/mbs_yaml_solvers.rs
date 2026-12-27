@@ -40,7 +40,9 @@ const BOUNDS: [[f64; 2]; 9] = [
     [3e-15, 3e-12],
     [3e-12, 6e-9],
     [3e-15, 3e-12],
-    [4e-13, 6e-10],
+    // Warm APGD, six iterations. The motor case amplifies rounding over 20 steps to
+    // 6.38e-13 in position/quaternion and 1.91e-9 in linear/angular velocity.
+    [2e-12, 6e-9],
     [3e-15, 3e-12],
 ];
 
