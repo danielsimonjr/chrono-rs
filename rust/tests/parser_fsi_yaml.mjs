@@ -424,7 +424,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     assert.equal(quiet.outputFile(), null);
 }
 
-// Refusals: the reasons of the native test, and the state of before.
+// Wrapper overrides and rejections, as in the native test.
 {
     const changed = (name, edits) => {
         const all = { ...scenes };
@@ -434,6 +434,32 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         }
         return createFsiYamlParser(source, all[name], all, "scenes", { data });
     };
+    // Scene 6 of fsi-coupling.csv supplies gravity before each C++ step.
+    // With no coupled bodies the free ball only accelerates under gravity.
+    const frame = `time_step: 1e-3
+  gravity: [0.5, -0.3, -9]
+  frame_acceleration:
+    direction: [1, 1, 0]
+    function:
+      type: SINE
+      amplitude: 2
+      frequency: 3
+      phase: 22.91831180523293
+      shift: 0.5`;
+    const parser = await changed("neither.yaml", [["neither.yaml", "time_step: 1e-3", frame]]);
+    const system = parser.createFsiSystem();
+    const velocity = [0.1, 0, -0.2];
+    let seen = 0;
+    for (const line of (await text("fsi-coupling.csv")).trim().split("\n")) {
+        const row = line.split(",");
+        if (row[0] !== "6" || row[1] === "0" || row[2] !== "0") continue;
+        system.step(1e-3);
+        for (let i = 0; i < 3; i++) velocity[i] += 1e-3 * Number(row[31 + i]);
+        near(parser.multibodySystem().bodies[0].velocity, velocity);
+        seen++;
+    }
+    assert.equal(seen, 20);
+
     const mass = "      mass: 3.5\n";
     const joint = kind => `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ball\n      body2: floor\n` +
         "      location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n";
