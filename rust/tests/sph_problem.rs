@@ -808,9 +808,9 @@ fn sphere_drop_torque_is_about_the_center_of_mass() {
 }
 
 /// `FsiDescription::sph_system` (ChParserFsiYAML::CreateFsiSystem) on the SPH wrappers of
-/// `data/yaml/fsi`: the rigid-body cases build their coupled systems and step; the wrappers with
-/// FSI meshes, a frame acceleration or settings that the explicit step lacks are refused with
-/// the reason. sphere_drop: the sphere starts 0.18 m above the free surface and falls freely in
+/// `data/yaml/fsi`: check particle counts for three rigid-body cases and the reasons for
+/// refusing FSI meshes or unsupported settings. In sphere_drop the sphere starts 0.18 m
+/// above the free surface and falls freely in
 /// the first steps (no load), with the gravity of the wrapper. Exact up to 1e-12 m/s: the
 /// coupled multibody step with no fluid load is the free fall of the step.
 #[test]
@@ -852,10 +852,16 @@ fn fsi_wrappers_build_their_coupled_systems() {
         let (_, r) = outcomes.iter().find(|(n, _)| n == file).unwrap();
         r.clone().err().unwrap_or_default()
     };
-    // The multibody builder accepts only centered contact boxes and one sphere or box shape.
-    assert!(reason("fsi_dam_break.yaml").contains("contact 'ground'"));
-    assert!(reason("fsi_baffle_flow.yaml").contains("contact 'baffle1'"));
-    assert!(reason("fsi_cylinder_drop.yaml").contains("contact 'object'"));
+    // Regression counts for the coupled models with compound or offset
+    // contact shapes. The separate grid tests above use the C++ reference.
+    for (file, count) in [
+        ("fsi_dam_break.yaml", 26_480),
+        ("fsi_baffle_flow.yaml", 102_528),
+        ("fsi_cylinder_drop.yaml", 92_220),
+    ] {
+        let (_, result) = outcomes.iter().find(|(name, _)| name == file).unwrap();
+        assert_eq!(result, &Ok(count), "{file}");
+    }
     // DIFUSSION is no shifting method; the compiled parser takes XSPH without a message.
     // The refusal names the word and the valid words.
     assert!(
