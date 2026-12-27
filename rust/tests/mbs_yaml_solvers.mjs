@@ -17,7 +17,7 @@ const solvers = [
     ["  type: BARZILAI_BORWEIN\n  max_iterations: 9\n", 3e-15, 3e-12],
     ["  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  enable_diagonal_preconditioner: false\n", 3e-12, 6e-9],
     ["  type: PSOR\n  max_iterations: 7\n  warm_start: true\n", 3e-15, 3e-12],
-    ["  type: APGD\n  max_iterations: 6\n  warm_start: true\n", 2e-12, 6e-9],
+    ["  type: APGD\n  max_iterations: 6\n  warm_start: true\n", 4e-13, 6e-10],
     ["  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  warm_start: true\n", 3e-15, 3e-12],
 ];
 const cases = ["joint_lock", "joint_revolute", "joint_spherical", "distance", "motor_rotation_speed_revolute",
@@ -29,8 +29,9 @@ const load = (solver, name) => parseMbsYaml(source, SCENE, { model: text(name), 
     `solver:\n${solver}` }, { compiledQuirks: true });
 const rows = (await read("mbs-yaml-solvers.csv")).trim().split("\n").map(line => line.split(",").map(Number));
 const largest = [0, 0];
-for (const [s, [solver, ...bounds]] of solvers.entries())
+for (const [s, [solver, ...defaults]] of solvers.entries())
     for (const [c, name] of cases.entries()) {
+        const bounds = s === 7 && name === "motor_rotation_speed_revolute" ? [2e-12, 6e-9] : defaults;
         const want = rows.filter(r => r[0] === s && r[1] === c);
         if (want.at(-1)[2] < 0) {
             assert.equal(name, "bushing_lock");
@@ -58,3 +59,12 @@ for (const [solver, reason] of [
     ["  type: MUMPS\n", /MUMPS/],
 ]) await assert.rejects(load(solver, "joint_lock"), reason);
 console.log(`${solvers.length} solvers, largest error of positions ${largest[0]}, of velocities ${largest[1]}`);
+
+for (const [solver] of solvers.slice(6)) {
+    const cold = await load(solver.replace("warm_start: true", "warm_start: false"), "joint_lock");
+    const warm = await load(solver, "joint_lock");
+    const step = sim => sim.step().bodies[2].velocity;
+    assert.deepEqual(step(cold), step(warm));
+    const a = step(cold), b = step(warm);
+    assert.ok(Math.hypot(...a.map((v, i) => v - b[i])) > 1e-8, solver);
+}
