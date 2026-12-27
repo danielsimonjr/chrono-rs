@@ -40805,6 +40805,41 @@ export async function tirePlotScript(source, json, { title = "", name = "", comp
     return size === 1 ? "" : new TextDecoder().decode(readBytes(wasm, size - 1));
 }
 
+// SolidFEATire with caller-supplied Abaqus text. Return the initial mixed mesh, node sets,
+// pressure faces [tetrahedron, local face], contact geometry and rim anchors in wheel axes.
+export async function createSolidFeaTire(source, json, inp, {
+    position = [0, 0, 0], rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0],
+    pressure = 0, contact = "mesh", radius = 0, rim = true, compiledQuirks = false,
+} = {}) {
+    check([json, inp].every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+    const kind = ["none", "cloud", "mesh"].indexOf(contact);
+    check(kind >= 0 && rotation?.length === 4 && (pressure === null || (Number.isFinite(pressure) && pressure >= 0)) &&
+        Number.isFinite(radius) && radius >= 0 && typeof rim === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, json + "\0" + inp);
+    writeVectors(wasm, wasm.mesh_values, vector(position), rotation, vector(velocity), vector(angularVelocity),
+        [pressure ?? -1, kind, radius, Number(rim)]);
+    const v = geometryResult(wasm, wasm.solid_tire_build(compiledQuirks));
+    const [tireRadius, rimRadius, width, defaultPressure, applied, young, poisson, damping, density,
+        friction, restitution, contactYoung, contactPoisson, kn, gn, kt, gt,
+        nodeCount, elementCount, ni, nc, nf, ns] = v;
+    let offset = 23;
+    const take = n => {
+        const row = Array.from(v.subarray(offset, offset + n));
+        offset += n;
+        return row;
+    };
+    const rows = (length, n) => Array.from({ length }, () => take(n));
+    const nodes = Array.from({ length: nodeCount }, () => ({ position: take(3), velocity: take(3) }));
+    const tetrahedra = rows(elementCount, 4);
+    const internal = take(ni), connected = take(nc), pressureFaces = rows(nf, 2);
+    const cloud = kind === 1 ? take(ns) : [], triangles = kind === 2 ? rows(ns, 3) : [];
+    const rimLinks = rim ? Array.from({ length: nc }, () => ({ node: v[offset++], position: take(3) })) : [];
+    check(offset === v.length);
+    return { templateName: "SolidFEATire", tireRadius, rimRadius, width, defaultPressure, pressure: applied < 0 ? null : applied,
+        continuum: { young, poisson, damping, density }, material: { friction, restitution, young: contactYoung, poisson: contactPoisson, kn, gn, kt, gt },
+        nodes, tetrahedra, internal, connected, pressureFaces, cloud, triangles, rimLinks };
+}
+
 // Deformable FEA tire (ANCFTire, ReissnerTire, ANCFToroidalTire,
 // ReissnerToroidalTire, HMMWV_ANCFTire, HMMWV_ANCF4LumpedTire,
 // HMMWV_ReissnerTire). `tire` is a JSON text or one of "ancf-toroidal",

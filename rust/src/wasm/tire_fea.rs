@@ -520,3 +520,136 @@ fn put_vectors(values: impl Iterator<Item = Vec3>) -> usize {
     DATA.set(out);
     size
 }
+
+/// SolidFEATire. INPUT is JSON, a zero byte and the Abaqus text. DATA gives the
+/// moving frame, pressure (negative disables, zero selects default), contact kind
+/// (0 none, 1 cloud, 2 triangles), cloud radius and rim switch. Return the size
+/// of the geometry, node sets and connection records in DATA or zero.
+#[no_mangle]
+pub extern "C" fn solid_tire_build(compiled_quirks: bool) -> usize {
+    use crate::{
+        ancf_core::Link,
+        fea::contact::{mesh_surface::MeshFace, surface::SurfaceKind},
+        physics::contact_material::ContactMethod,
+        tire_fea::{solid::SolidTireSpec, solid_loads},
+    };
+    let input = DATA.take();
+    let Some((frame, &[pressure, surface, radius, rim])) = wheel_frame(&input) else {
+        return 0;
+    };
+    if !pressure.is_finite() || !radius.is_finite() || radius < 0. || !matches!(rim, 0. | 1.) {
+        return 0;
+    }
+    let built = INPUT.with_borrow(|bytes| {
+        let (json, inp) = std::str::from_utf8(bytes).ok()?.split_once('\0')?;
+        let spec = SolidTireSpec::from_json(json).ok()?;
+        let tire = spec.build_with(&frame, inp, compiled_quirks).ok()?;
+        Some((spec, tire))
+    });
+    let Some((spec, tire)) = built else {
+        return 0;
+    };
+    write(|out| {
+        let mut mesh = tire.mesh;
+        let pressure = if pressure == 0. {
+            spec.default_pressure
+        } else {
+            pressure
+        };
+        if pressure >= 0. {
+            mesh = solid_loads::pressure_loads(mesh, &tire.internal, pressure, compiled_quirks)
+                .ok()?;
+        }
+        let material = spec.contact.create_material(ContactMethod::Smc)?;
+        let contact = match surface {
+            0. => None,
+            1. | 2. => {
+                let kind = if surface == 1. {
+                    SurfaceKind::NodeCloud
+                } else {
+                    SurfaceKind::Mesh
+                };
+                Some(
+                    solid_loads::contact_surface(&mesh, kind, radius, material, compiled_quirks)
+                        .ok()?,
+                )
+            }
+            _ => return None,
+        };
+        let faces = mesh.mesh_surface(0).unwrap_or_default();
+        let proxies = contact.as_ref().map_or(&[][..], |s| s.proxies());
+        let m = spec.contact;
+        out.extend([
+            spec.tire_radius,
+            spec.rim_radius,
+            spec.width,
+            spec.default_pressure,
+            pressure,
+            spec.young,
+            spec.poisson,
+            spec.damping,
+            spec.density,
+        ]);
+        out.extend([m.mu, m.cr, m.young, m.poisson, m.kn, m.gn, m.kt, m.gt].map(f64::from));
+        out.extend(
+            [
+                mesh.node_count(),
+                mesh.element_count(),
+                tire.internal.len(),
+                tire.connected.len(),
+                faces.len(),
+                proxies.len(),
+            ]
+            .map(|x| x as f64),
+        );
+        for i in 0..mesh.node_count() {
+            let (x, v) = mesh.node(i)?;
+            out.extend_from_slice(x);
+            out.extend_from_slice(v);
+        }
+        for i in 0..mesh.element_count() {
+            out.extend(mesh.element(i)?.0.iter().map(|&id| id as f64));
+        }
+        out.extend(
+            tire.internal
+                .iter()
+                .chain(&tire.connected)
+                .map(|&id| id as f64),
+        );
+        for face in faces {
+            let MeshFace::Tetrahedron { element, face } = *face else {
+                return None;
+            };
+            out.extend([element as f64, face as f64]);
+        }
+        for proxy in proxies {
+            out.extend(
+                proxy.nodes[..if surface == 1. { 1 } else { 3 }]
+                    .iter()
+                    .map(|&id| id as f64),
+            );
+        }
+        if rim == 1. {
+            let xyz = |p: Vec3| [p.x, p.y, p.z];
+            let q = frame.rotation;
+            let spindle = mesh
+                .add_rotation_node(
+                    xyz(frame.position),
+                    [q.w, q.x, q.y, q.z],
+                    xyz(frame.velocity),
+                    xyz(q.conjugate().rotate(frame.angular_velocity)),
+                    true,
+                )
+                .ok()?;
+            mesh = solid_loads::rim_connections(mesh, spindle, &tire.connected).ok()?;
+            for i in 0..tire.connected.len() {
+                let Link::NodeFrame { node, position, .. } = mesh.link(i)? else {
+                    return None;
+                };
+                out.push(*node as f64);
+                out.extend_from_slice(position);
+            }
+        }
+        Some(())
+    })
+}
