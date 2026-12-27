@@ -661,11 +661,9 @@ fn tires_by_type_match_cpp() {
         for i in 0..4 {
             let id = car.wheels[i];
             let body = world.body(car.axles[i / 2].spindles()[i % 2]).unwrap();
-            let handling = !matches!(
-                kind,
-                TireKind::Rigid | TireKind::RigidMesh | TireKind::Fiala
-            );
-            assert_eq!(world.tire_force_lag(id).unwrap_or(false), handling);
+            // Every ChForceElementTire, ChFialaTire too, applies the force of its last Advance.
+            let rigid = matches!(kind, TireKind::Rigid | TireKind::RigidMesh);
+            assert_eq!(world.tire_force_lag(id), (!rigid).then_some(true));
             // Generic_Pac02Tire.tir was measured on the left, so that the right wheels mirror it.
             if let Some(HandlingModel::Pac02(tire)) = world.handling_model(id) {
                 assert_eq!(tire.mirrored, i % 2 == 1);
