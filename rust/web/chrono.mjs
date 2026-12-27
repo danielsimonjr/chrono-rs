@@ -45607,7 +45607,7 @@ function contactReader(data) {
         const [count, family, familyGroup, familyMask] = take(4);
         const shapes = Array.from({ length: count }, () => {
             const [type] = take(1);
-            const shape = { type: ["box", "hull", "mesh", "cylinder"][type], size: take(3), position: take(3),
+            const shape = { type: ["box", "hull", "mesh", "cylinder", "sphere", "cone"][type], size: take(3), position: take(3),
                 rotation: take(4), material: reader.material() };
             const [sweepRadius, points, triangles] = take(3);
             return { ...shape, sweepRadius, points: vectors(points), triangles: vectors(triangles) };
@@ -45788,6 +45788,11 @@ export async function createVehicleModels(source) {
         // data/vehicle: the chassis file of chassisCollision "hulls" and "mesh" and the contact meshes of tire
         // "rigidMesh". Give their texts as options.files, { path: text }.
         vehicleModelFiles(name, options = {}) {
+            if (options.chassisGeometry !== undefined) {
+                check(name === "HMMWV_Full" || name === "HMMWV_Reduced");
+                const { chassisGeometry: _geometry, ...rest } = options;
+                options = { ...rest, chassisCollision: "none" };
+            }
             check(typeof wasm.vehicle_model_contact_files === "function");
             writeText(wasm, wrapperFields(name, options).join("\0"));
             const n = wasm.vehicle_model_contact_files();
@@ -45801,10 +45806,18 @@ export async function createVehicleModels(source) {
         // radius and height of a cylinder), position and rotation (in the chassis reference frame or the spindle
         // axes), material, sweepRadius, points and triangles. The world does not detect the contacts of the chassis
         // shapes: the caller gives them.
+        // HMMWV_Full and HMMWV_Reduced accept chassisGeometry in the createCollisionShapes format.
+        // It replaces the class collision shapes, independently of the display geometry.
         vehicleModelContact(name, options = {}) {
             check(typeof wasm.vehicle_model_contact === "function");
-            writeText(wasm, wrapperText(name, options));
-            const n = wasm.vehicle_model_contact();
+            const { chassisGeometry, ...rest } = options;
+            const custom = chassisGeometry !== undefined;
+            if (custom) {
+                check(typeof wasm.vehicle_model_custom_contact === "function");
+                writeVectors(wasm, wasm.mesh_values, geometryNumbers(wasm, chassisGeometry));
+            }
+            writeText(wasm, wrapperText(name, rest));
+            const n = custom ? wasm.vehicle_model_custom_contact() : wasm.vehicle_model_contact();
             if (n === 0) throw new RangeError(`vehicle model ${name} refused its options or files`);
             const reader = contactReader(geometryResult(wasm, n));
             const [smc, chassisCount] = reader.take(2);
