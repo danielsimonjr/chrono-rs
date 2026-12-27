@@ -260,3 +260,24 @@ for (let id = 0; id < 5; id++) {
     assert.deepEqual([bare.pressure, bare.contact, bare.rim], [null, null, []]);
 }
 console.log("tire_fea.mjs: ok");
+
+// GetContactMaterial fields recorded by src/tests/rust/tire-fea-links.sh.
+// The presets use the ANCF4 file constants, except for the lumped tire
+// whose constructor creates the same default SMC material as tire 2.
+for (const [id, reference] of [[0,0],[1,1],[2,2],[3,3],[4,4],[5,0],[6,0],[7,2],[8,0]]) {
+    const m = (await tire(id)).contactMaterial();
+    assert.deepEqual([m.slidingFriction, m.restitution, m.youngModulus, m.poissonRatio, m.kn, m.gn, m.kt, m.gt],
+        linkRows(reference, 0)[0].slice(8, 16));
+}
+{
+    const lumped = await createFeaTire(module, "hmmwv-ancf4-lumped");
+    const m = { ...lumped.contactMaterial(), slidingFriction: 0.25, kt: 12345, adhesionMultDMT: 4 };
+    assert.ok(lumped.setContactMaterial(m));
+    assert.ok(lumped.setDivisions(5, 1, 1, 2));
+    assert.ok(lumped.assemble());
+    assert.equal(lumped.setContactMaterial({ ...m, poissonRatio: 0.5 }), false);
+    assert.equal(lumped.setContactMaterial({ ...m, kn: 1e100 }), false);
+    assert.throws(() => lumped.setContactMaterial({ ...m, kn: NaN }));
+    assert.deepEqual(lumped.contactMaterial(), m);
+    assert.ok(lumped.nodes().length);
+}

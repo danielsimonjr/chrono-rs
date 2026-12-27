@@ -540,3 +540,56 @@ fn tire_switches_and_offset() {
         .assemble(&wheel, 0., &TireOptions::default(), false)
         .is_err());
 }
+
+#[test]
+fn hmmwv_contact_material() {
+    use chrono_rs::physics::contact_material::ContactMaterialSmc;
+    // The HMMWV classes use the same constants as the ANCF4 JSON file.
+    // The Reissner JSON tire (id 3) has different stiffnesses from its preset.
+    for (id, reference) in [
+        (0, 0),
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 4),
+        (5, 0),
+        (6, 0),
+        (7, 2),
+        (8, 0),
+    ] {
+        let m = spec(id).contact_material().unwrap();
+        let values = [
+            m.friction.sliding_friction,
+            m.friction.restitution,
+            m.young_modulus,
+            m.poisson_ratio,
+            m.kn,
+            m.gn,
+            m.kt,
+            m.gt,
+        ];
+        assert_eq!(
+            values.map(f64::from),
+            link_rows(reference, 0)[0][8..16],
+            "tire {id}"
+        );
+    }
+    let mut tire = TireSpec::hmmwv_ancf4_lumped(5, 1, 1, 2);
+    assert_eq!(tire.contact_material(), Some(ContactMaterialSmc::default()));
+    let mut m = TireSpec::hmmwv_ancf(false).contact_material().unwrap();
+    assert_eq!(TireSpec::hmmwv_reissner().contact_material(), Some(m));
+    m.friction.sliding_friction = 0.25;
+    m.adhesion_mult_dmt = 4.;
+    assert!(tire.set_contact_material(m));
+    assert!(!tire.set_contact_material(ContactMaterialSmc { gt: f32::NAN, ..m }));
+    let assembly = tire
+        .assemble(&WheelFrame::default(), 0., &TireOptions::default(), false)
+        .unwrap();
+    assert_eq!(assembly.contact_material, Some(m));
+    assert_eq!(tire.contact.unwrap().stiffness, Some(2e6));
+    tire.contact.as_mut().unwrap().friction = Some(0.5);
+    assert_eq!(
+        tire.contact_material().unwrap().friction.sliding_friction,
+        0.5
+    );
+}

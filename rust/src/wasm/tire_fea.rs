@@ -100,6 +100,25 @@ fn with_spec(change: impl FnOnce(&mut TireSpec) -> bool) -> bool {
     changed
 }
 
+/// Return the same fourteen coefficients as contact_material_default(SMC).
+#[no_mangle]
+pub extern "C" fn tire_fea_contact_material() -> usize {
+    use crate::physics::contact_material::ContactMaterial;
+    write(|out| {
+        let m = SPEC.with_borrow(|s| s.as_ref()?.contact_material())?;
+        let values = super::contact_material::material_values(&ContactMaterial::Smc(m));
+        out.extend(values.into_iter().map(f64::from));
+        Some(())
+    })
+}
+
+/// Read the SMC fields from mesh_values. A successful edit invalidates the mesh.
+#[no_mangle]
+pub extern "C" fn tire_fea_set_contact_material() -> bool {
+    let m = DATA.with_borrow(|v| super::contact_material::smc(v));
+    m.is_some_and(|m| with_spec(|s| s.set_contact_material(m)))
+}
+
 /// `set_divisions` of a profile tire. Clears the mesh on success.
 #[no_mangle]
 pub extern "C" fn tire_fea_set_divisions(

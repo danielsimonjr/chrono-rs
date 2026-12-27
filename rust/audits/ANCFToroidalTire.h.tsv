@@ -11,7 +11,7 @@ SetHeight()	42	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToro
 SetThickness()	43	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
 SetDivCircumference()	45	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
 SetDivWidth()	46	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
-SetContactMaterial()	48	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field with the ChContactMaterialSMC defaults; None is rejected when contact is enabled.
+SetContactMaterial()	48	rust/src/tire_fea.rs TireSpec::set_contact_material	createFeaTire setContactMaterial	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — SMC replacement before assembly and invalid updates.
 SetDefaultPressure()	50	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field; a pressure argument overrides it.
 SetAlpha()	51	rust/src/tire_fea.rs TireSpec::alpha	createFeaTire tire.spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field.
 CreateMesh()	52	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.

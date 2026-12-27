@@ -40833,6 +40833,19 @@ export async function createFeaTire(source, tire) {
                 shell: ["ancf4", "ancf8", "reissner"][v[4]], divisionsWidth: v[5],
                 templateName: ["ANCFTire", "ReissnerTire"][v[6]], addedMass: v[7], addedInertia: v.slice(8, 11) };
         },
+        // Same fields as defaultContactMaterial(source, "smc"). A successful edit clears the mesh.
+        contactMaterial() {
+            const values = read(wasm.tire_fea_contact_material());
+            return values && contactMaterialObject(CONTACT_MATERIAL_FIELDS.smc, values);
+        },
+        setContactMaterial(material) {
+            const fields = CONTACT_MATERIAL_FIELDS.smc;
+            check(material && typeof material === "object" && Object.keys(material).every(k => fields.includes(k)));
+            const values = fields.map(k => material[k]);
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            return Boolean(wasm.tire_fea_set_contact_material());
+        },
         setDivisions(circumference, bead, sidewall, tread) {
             check([circumference, bead, sidewall, tread].every(count));
             return Boolean(wasm.tire_fea_set_divisions(circumference, bead, sidewall, tread));

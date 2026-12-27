@@ -88,7 +88,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/hmmwv/powertrain | 6 | 31 | 0 | 5 | 26 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/steering | 3 | 38 | 0 | 3 | 35 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/suspension | 2 | 86 | 0 | 4 | 82 | 100.0% |
-| src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 4 | 9 | 68 | 94.4% |
+| src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 0 | 9 | 72 | 100.0% |
 | src/chrono_models/vehicle/jeep | 15 | 133 | 0 | 15 | 118 | 100.0% |
 | src/chrono_models/vehicle/kraz | 18 | 184 | 0 | 18 | 166 | 100.0% |
 | src/chrono_models/vehicle/m113 | 9 | 128 | 0 | 14 | 114 | 100.0% |
@@ -200,7 +200,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1588 | 33138 | 88 | 5265 | 27785 | 99.7% |
+| **All folders** | 1588 | 33138 | 84 | 5265 | 27789 | 99.7% |
 
 ## Entries by header
 
@@ -982,12 +982,12 @@ item or a test that never names the item.
 | [HMMWV_RackPinion.h](HMMWV_RackPinion.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_DoubleWishbone.h](HMMWV_DoubleWishbone.h.tsv) | 58 | 0 | 2 | 56 | 0 / 2 / 56 | 0 / 2 / 56 | 0 / 2 / 56 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_DoubleWishboneReduced.h](HMMWV_DoubleWishboneReduced.h.tsv) | 28 | 0 | 2 | 26 | 0 / 2 / 26 | 0 / 2 / 26 | 0 / 2 / 26 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_ANCF4LumpedTire.h](HMMWV_ANCF4LumpedTire.h.tsv) | 11 | 2 | 1 | 8 | 1 / 1 / 9 | 2 / 1 / 8 | 2 / 1 / 8 | 90.0% | 80.0% | 80.0% |
-| [HMMWV_ANCFTire.h](HMMWV_ANCFTire.h.tsv) | 9 | 1 | 1 | 7 | 0 / 1 / 8 | 1 / 1 / 7 | 0 / 1 / 8 | 100.0% | 87.5% | 100.0% |
+| [HMMWV_ANCF4LumpedTire.h](HMMWV_ANCF4LumpedTire.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_ANCFTire.h](HMMWV_ANCFTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_Pac02Tire.h](HMMWV_Pac02Tire.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_Pac89Tire.h](HMMWV_Pac89Tire.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_ReissnerTire.h](HMMWV_ReissnerTire.h.tsv) | 9 | 1 | 1 | 7 | 0 / 1 / 8 | 1 / 1 / 7 | 0 / 1 / 8 | 100.0% | 87.5% | 100.0% |
+| [HMMWV_ReissnerTire.h](HMMWV_ReissnerTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_RigidTire.h](HMMWV_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_TMeasyTire.h](HMMWV_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_TMsimpleTire.h](HMMWV_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
@@ -1794,7 +1794,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33138 | 88 | 5265 | 27785 | 75 / 5270 / 27793 | 78 / 5301 / 27759 | 86 / 5297 / 27755 | 99.7% | 99.7% | 99.7% |
+| **All reviewed declarations** | 33138 | 84 | 5265 | 27789 | 74 / 5270 / 27794 | 74 / 5301 / 27763 | 84 / 5297 / 27757 | 99.7% | 99.7% | 99.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

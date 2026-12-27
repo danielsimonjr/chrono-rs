@@ -121,6 +121,8 @@ pub struct TireAssembly {
     /// [super::analysis::pressure_forces].
     pub pressure: Option<f64>,
     pub contact: Option<ContactSurface>,
+    /// Material snapshot of this surface, absent when contact is disabled.
+    pub contact_material: Option<crate::physics::contact_material::ContactMaterialSmc>,
     pub rim: Vec<RimConnection>,
 }
 
@@ -157,11 +159,14 @@ impl TireSpec {
         if !offset.is_finite() {
             return Err(Error::InvalidInput);
         }
-        if let Some(c) = options.contact {
-            if !(c.size >= 0. && c.size.is_finite()) || c.family > 15 || self.contact.is_none() {
+        let contact_material = if let Some(c) = options.contact {
+            if !(c.size >= 0. && c.size.is_finite()) || c.family > 15 {
                 return Err(Error::InvalidInput);
             }
-        }
+            Some(self.contact_material().ok_or(Error::InvalidInput)?)
+        } else {
+            None
+        };
         let shift = if compiled_quirks { 0. } else { offset };
         let arm = Vec3::new(0., shift, 0.);
         let mounted = WheelFrame {
@@ -183,6 +188,7 @@ impl TireSpec {
             mesh,
             pressure,
             contact,
+            contact_material,
             rim,
         })
     }
