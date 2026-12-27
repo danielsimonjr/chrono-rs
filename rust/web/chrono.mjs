@@ -45555,6 +45555,7 @@ function wrapperFields(name, { files: _files, ...options }) {
     const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
         rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
         aerodynamicDrag: ["drag", 3], voltageRatio: ["voltageRatio", 1], stallTorque: ["stallTorque", 1],
+        rideHeight: ["rideHeight", 1], damperMode: ["damperMode", 1],
         rollingResistance: ["rollingResistance", 1] };
     const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies",
         walkingBeam: "walkingBeam", compiledQuirks: "quirks" };
@@ -45891,6 +45892,7 @@ export async function createVehicleModels(source) {
                     operation: chosen("operation", v[9]), tireStepSize: v[10], position: v.slice(11, 14),
                     rotation: v.slice(14, 18), speed: v[18], wheelSpeeds: v.slice(19, 23), brakeLocking: v[23] === 1,
                     aerodynamicDrag: v[24] === 1,
+                    ...(name === "FEDA" ? { rideHeight: v[25], damperMode: v[26], tirePressure: v[27] } : {}),
                 },
             };
         },
@@ -45939,8 +45941,8 @@ export async function createVehicleModels(source) {
             return { path: text.slice(0, end), script: text.slice(end + 1) };
         },
         // FEDA_DoubleWishboneFront or FEDA_DoubleWishboneRear for the constructor arguments: rideHeight (clamped to 0 low,
-        // 1 on road, 2 obstacle crossing) sets the air spring, damperMode the passive shock: 2 low and 3 high damping. Mode
-        // 1, the default of the front class, is refused: its shock has internal states that no spring of a system has yet.
+        // 1 on road, 2 obstacle crossing) sets the air spring. Damper modes are frequency-sensitive (1),
+        // passive low (2) and passive high (3).
         fedaSuspensionJson(axle, { rideHeight = 2, damperMode = 2 } = {}) {
             check((axle === "front" || axle === "rear") && [rideHeight, damperMode].every(v => (v | 0) === v));
             const n = wasm.vehicle_model_feda_suspension_json(axle === "rear", rideHeight, damperMode);
@@ -45949,7 +45951,7 @@ export async function createVehicleModels(source) {
         },
         // FEDA_Vehicle or Generic_Vehicle with chosen parts: { manifest, parts } for addSyncedWheeledVehicle (simple
         // brakes and a shaft driveline), addWheeledVehicle and addSimpleVehicle. FEDA_Vehicle takes the constructor
-        // arguments brake ("simple" or "shafts"), rideHeight (clamped to 0 to 2, default 1), damperMode (2 or 3, default 2)
+        // arguments brake ("simple" or "shafts"), rideHeight (clamped to 0 to 2, default 1), damperMode (1 to 3, default 2)
         // and fixed, and setRideHeight, a later SetRideHeight; with compiledQuirks that call has no effect, as in the
         // compiled class. Generic_Vehicle takes front and rear ("doubleWishbone", "doubleWishboneReduced", "solidAxle",
         // "multiLink", "hendricksonPrimaxx", "macPhersonStrut", and for the rear also "rigidSuspension" and "rigidPinned"),
