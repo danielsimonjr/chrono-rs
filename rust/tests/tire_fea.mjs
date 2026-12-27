@@ -260,3 +260,46 @@ for (let id = 0; id < 5; id++) {
     assert.deepEqual([bare.pressure, bare.contact, bare.rim], [null, null, []]);
 }
 console.log("tire_fea.mjs: ok");
+
+// GetContactMaterial fields recorded by src/tests/rust/tire-fea-links.sh.
+// The presets use the ANCF4 file constants, except for the lumped tire
+// whose constructor creates the same default SMC material as tire 2.
+for (const [id, reference] of [[0,0],[1,1],[2,2],[3,3],[4,4],[5,0],[6,0],[7,2],[8,0]]) {
+    const m = (await tire(id)).contactMaterial();
+    assert.deepEqual([m.slidingFriction, m.restitution, m.youngModulus, m.poissonRatio, m.kn, m.gn, m.kt, m.gt],
+        linkRows(reference, 0)[0].slice(8, 16));
+}
+{
+    const lumped = await createFeaTire(module, "hmmwv-ancf4-lumped");
+    const m = { ...lumped.contactMaterial(), slidingFriction: 0.25, kt: 12345, adhesionMultDMT: 4 };
+    assert.ok(lumped.setContactMaterial(m));
+    assert.ok(lumped.setDivisions(5, 1, 1, 2));
+    assert.ok(lumped.assemble());
+    assert.equal(lumped.setContactMaterial({ ...m, poissonRatio: 0.5 }), false);
+    assert.equal(lumped.setContactMaterial({ ...m, kn: 1e100 }), false);
+    assert.throws(() => lumped.setContactMaterial({ ...m, kn: NaN }));
+    assert.deepEqual(lumped.contactMaterial(), m);
+    assert.ok(lumped.nodes().length);
+}
+
+{
+    const t = await tire(9);
+    assert.throws(() => t.addVisualizationAssets());
+    assert.ok(t.build());
+    assert.equal(t.addVisualizationAssets(false), 0);
+    assert.deepEqual(t.visualShapes(), []);
+    assert.equal(t.addVisualizationAssets(), 1);
+    assert.deepEqual(t.visualShapes(), [{ data: "speed", smooth: true, shrink: 0, undeformed: false,
+        range: [0, 5], colormap: "Jet", color: [1, 1, 1], shellResolution: 3, wireframe: false }]);
+    t.removeVisualizationAssets();
+    assert.deepEqual(t.visualShapes(), []);
+    assert.equal(t.addVisualShapeFea({ data: "speedX", shellResolution: 4, wireframe: true }), 0);
+    assert.equal(t.addVisualShapeFea({ data: "speedY" }), 1);
+    for (let i = 0; i < 2; i++) {
+        assert.equal(t.addVisualizationAssets(), 2);
+        assert.deepEqual(t.visualShapes().map(s => [s.data, s.shellResolution, s.wireframe]),
+            [["speedX", 4, true], ["speedY", 2, false]]);
+        assert.ok(t.assemble());
+        assert.deepEqual(t.visualShapes(), []);
+    }
+}

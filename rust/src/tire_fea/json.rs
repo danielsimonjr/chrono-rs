@@ -57,7 +57,17 @@ fn document(text: &str, template: &str) -> Result<(Value, TireSpec), Error> {
     let contact = crate::vehicle_json::Object::parse_nested(&contact_text)
         .and_then(|o| crate::chassis::json::material(&o))
         .ok_or(Error::InvalidInput)?;
+    use crate::physics::contact_material::{ContactMaterial, ContactMethod};
+    let smc = d
+        .get("Contact Material")
+        .and_then(crate::chrono_io::json_reader::read_material_info)
+        .and_then(|data| data.create_material(ContactMethod::Smc));
+    let Some(ContactMaterial::Smc(smc)) = smc else {
+        return Err(Error::InvalidInput);
+    };
     let spec = TireSpec {
+        visual_requests: Vec::new(),
+        smc,
         name: header[2].unwrap_or_default().to_string(),
         shell: Shell::Ancf4,
         tire_radius: number(&d, "Tire Radius")?,

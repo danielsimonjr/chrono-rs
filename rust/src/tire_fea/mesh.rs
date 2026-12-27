@@ -94,6 +94,8 @@ pub struct TireElement {
 /// A tire mesh as `ChFEATire::Initialize` creates it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TireMesh {
+    /// FEA display shapes attached to this mesh.
+    pub visual_shapes: Vec<std::sync::Arc<crate::assets::record::FeaShape>>,
     pub shell: Shell,
     pub nodes: Vec<TireNode>,
     pub elements: Vec<TireElement>,
@@ -331,6 +333,7 @@ pub(super) fn build(
         }
     }
     let mut mesh = TireMesh {
+        visual_shapes: Vec::new(),
         shell: spec.shell,
         nodes,
         elements,

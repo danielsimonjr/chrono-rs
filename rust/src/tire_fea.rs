@@ -59,11 +59,13 @@ mod json;
 pub mod links;
 mod mesh;
 pub mod stepping;
+mod visual;
 
 pub use mesh::{NodeKind, Region, TireElement, TireMesh, TireNode};
 
 use crate::math::{Quat, Vec3};
 use crate::mbd_matrix::Matrix33;
+use crate::physics::contact_material::ContactMaterialSmc;
 use crate::shell_ancf;
 use crate::shell_reissner::{Elasticity, Material as ReissnerMaterial};
 
@@ -216,6 +218,7 @@ pub enum Geometry {
 /// A deformable tire as the C++ classes describe it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TireSpec {
+    visual_requests: Vec<std::sync::Arc<crate::assets::record::FeaShape>>,
     pub name: String,
     pub shell: Shell,
     /// `GetRadius`, metres.
@@ -231,7 +234,9 @@ pub struct TireSpec {
     pub materials: Vec<LayerMaterial>,
     pub geometry: Geometry,
     pub lugs: Option<Lugs>,
-    /// Contact material of the JSON file (`ReadMaterialInfoJSON`), if any.
+    /// Full SMC coefficients. Use set_contact_material to update the rigid projection too.
+    smc: ContactMaterialSmc,
+    /// Rigid solver projection retained for callers that set the four coefficients directly.
     pub contact: Option<crate::physics::Material>,
 }
 
@@ -541,6 +546,8 @@ impl TireSpec {
                 divisions_width: 12,
             },
             lugs: None,
+            visual_requests: Vec::new(),
+            smc: ContactMaterialSmc::default(),
             contact: Some(Self::default_contact()),
         }
     }
@@ -550,12 +557,39 @@ impl TireSpec {
     /// (`SetContactMaterial`): friction 0.6, restitution 0.4, `kn` 2e5 N/m and
     /// `gn` 40 N·s/m.
     pub fn default_contact() -> crate::physics::Material {
-        crate::physics::Material {
-            friction: Some(f64::from(0.6_f32)),
-            restitution: Some(f64::from(0.4_f32)),
-            stiffness: Some(2e5),
-            damping: Some(40.),
+        projection(ContactMaterialSmc::default())
+    }
+
+    /// Contact material used when building the next surface. Direct edits of
+    /// the legacy friction coefficient set both static and sliding friction.
+    pub fn contact_material(&self) -> Option<ContactMaterialSmc> {
+        let c = self.contact?;
+        let mut m = self.smc;
+        if let Some(mu) = c.friction {
+            if mu as f32 != m.friction.static_friction && !m.friction.set_friction(mu as f32) {
+                return None;
+            }
         }
+        if let Some(cr) = c.restitution {
+            m.friction.restitution = cr as f32;
+        }
+        if let Some(kn) = c.stiffness {
+            m.kn = kn as f32;
+        }
+        if let Some(gn) = c.damping {
+            m.gn = gn as f32;
+        }
+        m.valid().then_some(m)
+    }
+
+    /// `SetContactMaterial`. Reject invalid coefficients without changing the tire.
+    pub fn set_contact_material(&mut self, material: ContactMaterialSmc) -> bool {
+        if !material.valid() {
+            return false;
+        }
+        self.smc = material;
+        self.contact = Some(projection(material));
+        true
     }
 
     /// Change the parameters of a toroidal tire (`SetRimRadius`,
@@ -634,7 +668,9 @@ impl TireSpec {
                 divisions_circumference: 90 / half,
             },
             lugs: None,
-            contact: Some(hmmwv_contact()),
+            visual_requests: Vec::new(),
+            smc: hmmwv_contact(),
+            contact: Some(projection(hmmwv_contact())),
         }
     }
 
@@ -698,6 +734,8 @@ impl TireSpec {
                 divisions_circumference,
             },
             lugs: None,
+            visual_requests: Vec::new(),
+            smc: ContactMaterialSmc::default(),
             contact: Some(Self::default_contact()),
         }
     }
@@ -736,7 +774,9 @@ impl TireSpec {
                 divisions_circumference: 90,
             },
             lugs: None,
-            contact: Some(hmmwv_contact()),
+            visual_requests: Vec::new(),
+            smc: hmmwv_contact(),
+            contact: Some(projection(hmmwv_contact())),
         }
     }
 
@@ -772,12 +812,26 @@ impl TireSpec {
 
 /// The contact material constants of `HMMWV_ANCFTire` and `HMMWV_ReissnerTire`
 /// (single precision in C++).
-fn hmmwv_contact() -> crate::physics::Material {
+fn hmmwv_contact() -> ContactMaterialSmc {
+    let mut m = ContactMaterialSmc {
+        young_modulus: 2e6,
+        kn: 2e6,
+        kt: 1e6,
+        gn: 13.,
+        gt: 0.,
+        ..Default::default()
+    };
+    m.friction.set_friction(0.9);
+    m.friction.restitution = 0.1;
+    m
+}
+
+fn projection(m: ContactMaterialSmc) -> crate::physics::Material {
     crate::physics::Material {
-        friction: Some(0.9f32 as f64),
-        restitution: Some(0.1f32 as f64),
-        stiffness: Some(2.0e6f32 as f64),
-        damping: Some(1.3e1f32 as f64),
+        friction: Some(m.friction.static_friction.into()),
+        restitution: Some(m.friction.restitution.into()),
+        stiffness: Some(m.kn.into()),
+        damping: Some(m.gn.into()),
     }
 }
 
