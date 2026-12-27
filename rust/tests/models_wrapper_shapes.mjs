@@ -454,6 +454,10 @@ for (const tire of ["rigid", "rigidMesh"]) {
 {
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const options = { chassisCollision: "mesh", tire: "tmeasy" };
+    const empty = { materials: [{}], collHulls: [{ material: 0, hulls: [] }] };
+    const invalid = { ...options, chassisGeometry: empty };
+    assert.throws(() => models.vehicleModelContact("HMMWV_Reduced", invalid), RangeError);
+    assert.throws(() => system.addVehicleModel("HMMWV_Reduced", invalid), RangeError);
     assert.throws(() => system.addVehicleModel("HMMWV_Reduced", { ...options, chassisGeometry: {} }), RangeError);
     const chassisGeometry = { materials: [{ mu: 0.625 }],
         collSpheres: [{ position: [0, 0, 1], radius: 0.4, material: 0 }] };
