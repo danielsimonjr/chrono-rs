@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
-# Run from the checkout root. Redirect stdout to rust/tests/models-feda-shock.csv.
+# Run without arguments for stdout, or with BUILD OUT for regen-map.tsv.
+# BUILD is unused because this isolated probe needs only a C++17 compiler.
 # Compile the private FEDA callbacks and their interpolation methods directly from the
 # reference sources. Only the link accessors and vector storage are test doubles.
 set -euo pipefail
+if [ "$#" -eq 2 ]; then
+    mkdir -p "$2"
+    exec > "$2/models-feda-shock.csv"
+elif [ "$#" -ne 0 ]; then
+    echo "Usage: bash models-feda-shock.sh [BUILD OUT]" >&2
+    exit 2
+fi
+cd "$(dirname "$(realpath "$0")")/../../.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 {
