@@ -124,3 +124,29 @@ const early = await open(c);
 assert.throws(() => early.tireOutput());
 assert.throws(() => early.tireText());
 console.log("vehicle_cosim_flexible_tire: ok");
+
+// ChDeformableTire ASCII files hold just the mesh. Restore into the
+// initialized node and verify that a rejected read cannot mutate it.
+for (const c of cases) {
+    const node = await open(c);
+    const calls = c.rows.map(r => r.split(","));
+    node.initialize();
+    feed(node, calls);
+    const initial = node.writeTireCheckpoint();
+    const start = node.tireOutput().meshState;
+    assert.ok(initial.startsWith("COMPONENT\n"));
+    node.synchronize(0, 0);
+    feed(node, calls);
+    node.advance(1e-3);
+    const saved = node.writeTireCheckpoint();
+    const stepped = node.tireOutput().meshState;
+    assert.notEqual(saved, initial);
+    for (const bad of [saved.slice(0, -1), saved + "extra\n", saved.replace("COMPONENT", "SYSTEM")]) {
+        assert.equal(node.readTireCheckpoint(bad), false);
+        assert.equal(node.writeTireCheckpoint(), saved);
+    }
+    assert.ok(node.readTireCheckpoint(initial));
+    assert.equal(node.tireOutput().meshState, start);
+    assert.ok(node.readTireCheckpoint(saved));
+    assert.equal(node.tireOutput().meshState, stepped);
+}

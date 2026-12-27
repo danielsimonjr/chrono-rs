@@ -40145,6 +40145,17 @@ function cosimRank(wasm, rank) {
             const n = wasm.cosim_dbp_output(time);
             return n === 0 ? null : pathString(wasm, n - 1);
         },
+        // ChDeformableTire ASCII component state. The vehicle supplies the spindle separately.
+        writeTireCheckpoint() {
+            const n = wasm.cosim_tire_output(6);
+            check(n !== 0);
+            return pathString(wasm, n - 1);
+        },
+        readTireCheckpoint(text) {
+            check(typeof text === "string");
+            put(new TextEncoder().encode(text));
+            return Boolean(wasm.cosim_tire_read_checkpoint());
+        },
         // PrintLowestNode and PrintContactData (the last terrain forces) of a flexible tire rank.
         tireText() {
             const [lowestNode, contactData] = [4, 5].map(kind => {
