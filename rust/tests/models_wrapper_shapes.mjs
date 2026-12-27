@@ -450,3 +450,15 @@ for (const tire of ["rigid", "rigidMesh"]) {
     }
     assert.throws(() => models.vehicleModelContact("Sedan", { chassisGeometry }), RangeError);
 }
+
+{
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const options = { chassisCollision: "mesh", tire: "tmeasy" };
+    assert.throws(() => system.addVehicleModel("HMMWV_Reduced", { ...options, chassisGeometry: {} }), RangeError);
+    const chassisGeometry = { materials: [{ mu: 0.625 }],
+        collSpheres: [{ position: [0, 0, 1], radius: 0.4, material: 0 }] };
+    const car = system.addVehicleModel("HMMWV_Reduced", { ...options, chassisGeometry });
+    const view = system.world.contactable(car.chassis);
+    assert.deepEqual(view.collisionShapeInstance(0).frame.position, [0, 0, 1]);
+    assert.equal(view.collisionShapeInstance(1), null);
+}
