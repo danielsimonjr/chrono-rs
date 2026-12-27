@@ -3,7 +3,8 @@
 // files and the two texts of the node; then the rejections and the memory of the largest file.
 // Usage: node rust/tests/vehicle_cosim_flexible_tire.mjs WASM
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createCosimReplay } from "../web/chrono.mjs";
 
 const wasm = readFileSync(process.argv[2]);
@@ -123,12 +124,12 @@ assert.throws(() => feed(larger, c.rows.map(r => r.split(","))));
 const early = await open(c);
 assert.throws(() => early.tireOutput());
 assert.throws(() => early.tireText());
-console.log("vehicle_cosim_flexible_tire: ok");
+
 
 // ChDeformableTire ASCII files hold just the mesh. Restore into the
 // initialized node and verify that a rejected read cannot mutate it.
-for (const c of cases) {
-    const node = await open(c);
+for (const [k, c] of cases.entries()) {
+    const node = await open(c, { pressure: k !== 4 });
     const calls = c.rows.map(r => r.split(","));
     node.initialize();
     feed(node, calls);
@@ -147,6 +148,18 @@ for (const c of cases) {
     }
     assert.ok(node.readTireCheckpoint(initial));
     assert.equal(node.tireOutput().meshState, start);
+    // Optional C++ cross-read. Use the original JSON and an independent wheel.
+    if (process.argv[3] === "--exchange") {
+        const [, , , , exchange, root, dir] = process.argv;
+        const base = dir + "/case-" + k;
+        writeFileSync(base + ".json", c.spec);
+        writeFileSync(base + ".wasm", saved);
+        execFileSync(exchange, [root, String(k), base + ".json", base + ".wasm", base + ".cpp"]);
+        assert.ok(node.readTireCheckpoint(readFileSync(base + ".cpp", "utf8")));
+        sameText(node.tireOutput().meshState, stepped, FILES[0]);
+        assert.ok(node.readTireCheckpoint(initial));
+    }
     assert.ok(node.readTireCheckpoint(saved));
     assert.equal(node.tireOutput().meshState, stepped);
 }
+console.log("vehicle_cosim_flexible_tire: ok");
