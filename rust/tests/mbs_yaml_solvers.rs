@@ -7,13 +7,16 @@ const MODELS: &str = include_str!("mbs-yaml-kinds-models.yaml");
 const REFERENCE: &str = include_str!("mbs-yaml-solvers.csv");
 const SCENE: &str = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n\
     simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
-const SOLVERS: [&str; 6] = [
+const SOLVERS: [&str; 9] = [
     "  type: PSOR\n",
     "  type: PSOR\n  max_iterations: 7\n  overrelaxation_factor: 0.8\n  sharpness_factor: 0.9\n",
     "  type: APGD\n",
     "  type: APGD\n  max_iterations: 6\n",
     "  type: BARZILAI_BORWEIN\n  max_iterations: 9\n",
     "  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  enable_diagonal_preconditioner: false\n",
+    "  type: PSOR\n  max_iterations: 7\n  warm_start: true\n",
+    "  type: APGD\n  max_iterations: 6\n  warm_start: true\n",
+    "  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  warm_start: true\n",
 ];
 const CASES: [&str; 7] = [
     "joint_lock",
@@ -29,13 +32,16 @@ const CASES: [&str; 7] = [
 /// The others amplify it once they stall: a change of the mass of the arm by one unit in the last place moves the compiled
 /// states by 5.9e-10 and 1.7e-6 (APGD, 100 iterations), 5.5e-14 and 1.2e-10 (APGD, 6) and 9.7e-14 and 2.4e-10 (ChSolverBB
 /// without preconditioner); the port differs by 1.4e-9 and 3.9e-6, 1.1e-13 and 1.7e-10, 8.2e-13 and 2.0e-9.
-const BOUNDS: [[f64; 2]; 6] = [
+const BOUNDS: [[f64; 2]; 9] = [
     [3e-15, 3e-12],
     [3e-15, 3e-12],
     [5e-9, 1.2e-5],
     [4e-13, 6e-10],
     [3e-15, 3e-12],
     [3e-12, 6e-9],
+    [3e-15, 3e-12],
+    [4e-13, 6e-10],
+    [3e-15, 3e-12],
 ];
 
 fn build(solver: &str, case: &str) -> Result<Model, BuildError> {
@@ -98,12 +104,6 @@ fn each_solver_iterates_as_the_compiled_one() {
 #[test]
 fn a_solver_setting_that_the_system_does_not_take_is_refused() {
     for (solver, name) in [
-        ("  type: PSOR\n  warm_start: true\n", "warm_start"),
-        ("  type: APGD\n  warm_start: true\n", "warm_start"),
-        (
-            "  type: BARZILAI_BORWEIN\n  warm_start: true\n",
-            "warm_start",
-        ),
         ("  type: PSOR\n  max_iterations: 0\n", "max_iterations"),
         ("  type: PSOR\n  max_iterations: 100001\n", "PSOR"),
         ("  type: APGD\n  max_iterations: 100001\n", "APGD"),
