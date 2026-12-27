@@ -230,6 +230,16 @@ fn components(set: &Value) -> Option<Components> {
     })
 }
 
+/// Write one snapshot from this instance's live system to its output database.
+#[no_mangle]
+pub extern "C" fn system_write_output(frame: i32) -> bool {
+    DB.with_borrow_mut(|slot| {
+        slot.as_mut().is_some_and(|db| {
+            super::WORLD.with_borrow(|world| world.write_output(frame, db).is_ok())
+        })
+    })
+}
+
 /// Input: `{ frame, time, sets: [components...], channels: [{ name, units, value }] }`.
 /// Returns 1 when written, 0 when refused (the database is unchanged).
 #[no_mangle]
