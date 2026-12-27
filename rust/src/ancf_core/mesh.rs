@@ -1721,6 +1721,7 @@ impl<E: Element> Mesh<E> {
                 rows.extend((0..3).map(|k| Row {
                     link: id,
                     value: values[k],
+                    rate: 0.,
                     jacobian: blocks[k].clone(),
                 }));
                 continue;
