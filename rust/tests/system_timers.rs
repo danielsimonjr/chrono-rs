@@ -196,6 +196,15 @@ fn a_refused_step_and_factor_change_nothing() {
     assert!(matches!(end, Some(Err(_))));
     assert_eq!((list(world.step_timers()), world.rtf()), before);
     // A copy starts without times, as ChSystem copies none.
-    let copy = world.empty_copy().unwrap();
+    let mut copy = world.empty_copy().unwrap();
     assert_eq!((list(copy.step_timers()), copy.rtf()), ([0.; 8], 0.));
+    // It keeps the clock.
+    copy.step(H).unwrap();
+    assert!(copy.step_timers().step > 0.);
+    // ChSystem::Clear keeps the timers and the factor.
+    let mut world = world;
+    world.clear();
+    assert_eq!((list(world.step_timers()), world.rtf()), before);
+    world.step(H).unwrap();
+    assert!(world.step_timers().step > 0.);
 }

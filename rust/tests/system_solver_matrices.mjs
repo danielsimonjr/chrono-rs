@@ -70,6 +70,16 @@ for (let id = 0; id < 3; id++) {
     world.step(0.01);
     assert.deepEqual(world.solverMatrixFiles(), {});
 }
+// ChSystem::Clear keeps the write and the count of the steps.
+const cleared = await createSystem(module, [0, 0, 1]);
+cleared.enableSolverMatrixWrite("iterative");
+for (const n of [1, 2]) {
+    cleared.addBody({});
+    cleared.step(0.01);
+    assert.ok(`solve_${n}_0_rhs.dat` in cleared.solverMatrixFiles());
+    cleared.clear();
+    assert.equal(cleared.solverMatrixWrite(), "iterative");
+}
 // The problem of a step with contacts is not available.
 const world = await createSystem(module, [0, 0, 0]);
 for (const x of [0, 0.9]) world.addBody({ radius: 0.5, position: [x, 0, 0] });

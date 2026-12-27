@@ -77,6 +77,10 @@ for (let id = 0; id < 5; id++) {
         assert.equal(state(world), state(plain));
         assert.ok(world.stepTimers().step > 0);
     }
+    // ChSystem::Clear keeps the timers and the factor.
+    const kept = [world.stepTimers(), world.rtf()];
+    world.clear();
+    assert.deepEqual([world.stepTimers(), world.rtf()], kept);
     world.setClock(null);
     world.step(h);
     assert.deepEqual(Object.values(world.stepTimers()), Array(8).fill(0));

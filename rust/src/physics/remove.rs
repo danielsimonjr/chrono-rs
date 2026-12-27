@@ -256,8 +256,8 @@ impl System {
     }
 
     /// ChSystem::Clear: remove every body, link, load and terrain. The time, the gravity, the solvers, the timestepper
-    /// with its settings, the name, the thread counts, the settings and timers of the collision system, the contact law and
-    /// the registered callbacks stay
+    /// with its settings, the name, the thread counts, the settings and timers of the collision system, the contact law, the
+    /// registered callbacks, the timers of the step with their clock, the write of the matrices and its step count stay
     /// (ChSystem.cpp:166 empties the assembly only). Indices start again from 0.
     pub fn clear(&mut self) {
         let old = std::mem::replace(self, System::new(Vec3::ZERO));
@@ -284,5 +284,7 @@ impl System {
         self.items.keep_callbacks(old.items);
         self.contact_hooks.keep_settings(old.contact_hooks);
         self.visualization = old.visualization;
+        self.timing = old.timing;
+        self.matrix_write = old.matrix_write;
     }
 }

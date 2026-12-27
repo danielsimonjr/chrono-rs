@@ -199,3 +199,27 @@ fn the_files_stop_at_their_largest_problem() {
     assert_eq!(above.solver_matrix_files(), Err(Error::ConstraintFailure));
     assert_eq!(above.bodies()[0].position, held.bodies()[0].position);
 }
+
+/// ChSystem::Clear keeps the write and the count of the steps, and so does the copy constructor.
+#[test]
+fn a_cleared_system_and_a_copy_go_on_writing() {
+    let mut world = System::new(Vec3::Z);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    world.enable_solver_matrix_write(Some(MatrixFiles::Iterative));
+    world.step(1e-3).unwrap();
+    let mut copy = world.empty_copy().unwrap();
+    assert_eq!(copy.solver_matrix_files(), Ok(&[][..]));
+    world.clear();
+    for system in [&mut world, &mut copy] {
+        assert_eq!(system.solver_matrix_write(), Some(MatrixFiles::Iterative));
+        system.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        system.step(1e-3).unwrap();
+        let files = system.solver_matrix_files().unwrap();
+        assert!(
+            !files.is_empty()
+                && files
+                    .iter()
+                    .all(|(name, _)| name.contains("solve_2_0_") || name.contains("LS_2_0_"))
+        );
+    }
+}
