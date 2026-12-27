@@ -255,13 +255,8 @@ fn refine(
 }
 
 impl crate::line_spline::Line for Nurbs {
-    fn irrlicht_line(
-        &self,
-        count: usize,
-        color: crate::color::Color,
-    ) -> Option<crate::line_spline::DisplayLine> {
-        use crate::line_spline::DisplayLine;
-        DisplayLine::sample(self, count, color, 1., self.basis.degree())
+    fn sampling(&self) -> (f64, usize) {
+        (1., self.basis.degree())
     }
     fn evaluate(&self, t: f64) -> Option<Vec3> {
         self.evaluate(t)

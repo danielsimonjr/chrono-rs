@@ -13,7 +13,8 @@
 #   12 RGBA8 to RGB floats, 13 bytes to tensor, 14 tensor to bytes, 15 and 16 the same in CHW order (4 channels),
 #   17 normalize (a add, b factor)
 #   18 blur in place (a factor), 19 RGBA8 average, 20 float average (a factor, b channels), 21 RGBA16 average (a, b),
-#   22 floats to RGBA8, 23 exposure correction (a, b, c, d = a, a1, b, b1)
+#   22 floats to RGBA8, 23 exposure correction (a, b, c, d = a, a1, b, b1),
+#   24 R8 average (a factor)
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -177,6 +178,10 @@ int main() {
                 Bytes o(4 * N / factor / factor);
                 cuda_image_alias((void*)in.data(), o.data(), w / factor, h / factor, factor, 4, s);
                 row(19, w, h, {float(factor)}, 0, in, o);
+                const Bytes gray(in.begin(), in.begin() + N);  // the R8 buffer of ChFilterImageResize
+                Bytes g(N / factor / factor);
+                cuda_image_alias((void*)gray.data(), g.data(), w / factor, h / factor, factor, 1, s);
+                row(24, w, h, {float(factor)}, 0, gray, g);
             }
         }
         std::vector<curandState_t> rng(N);

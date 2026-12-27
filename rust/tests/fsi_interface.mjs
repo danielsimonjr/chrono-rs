@@ -166,6 +166,21 @@ for (const r of rows(10)) {
     const { log } = await problem({ name: `mesh ${r[0]}`, mesh: meshes[r[0]] });
     assert.ok(log.includes(String.fromCharCode(...r.slice(1))), log);
 }
+// AddFeaSurface and IsFsiSolid: rows 11 ask for the mesh, s1, s2, t1 and an empty set after each step.
+{
+    const nodes = makeNodes().map(n => n.pos), all = n => Array(n).fill(true);
+    const s1 = { op: "feaMesh", nodes, segments: S1.segments.map(nodes => ({ nodes, owns: all(2) })), pattern: "FULL" };
+    const t1 = { op: "feaMesh", nodes, triangles: T1.triangles.map(nodes => ({ nodes, ownsNode: all(3), ownsEdge: all(3) })), pattern: "CENTERED", checkEmbedded: false };
+    const s2 = { ...s1, segments: [] }, empty = { ...s1, segments: [] }, noFaces = { ...t1, triangles: [] };
+    for (const [r, k, ...expected] of rows(11)) {
+        const mesh = meshes[r], steps = [[], [{ op: "feaMesh", mesh }], [s1], [t1], [empty, noFaces]].slice(0, k + 1).flat();
+        const p = await buildSphProblem(module, { spacing: 0.1, verbose: true, ops: [{ op: "box", size: [1, 1, 1], pos: [0, 0, 0] }, ...steps] });
+        assert.equal(p.isFsiSolid.length, steps.length);
+        const solid = x => steps.some((o, i) => (o.mesh ?? o) === x && p.isFsiSolid[i]);
+        assert.deepEqual([mesh, s1, s2, t1, empty].map(x => Number(solid(x))), expected, `mesh ${r} step ${k}`);
+        if (k === 4) assert.ok(p.log.includes(String.fromCharCode(...rows(12)[r].slice(1))), p.log);
+    }
+}
 await assert.rejects(problem({ name: "a".repeat(257), mesh: meshes[2] }));
 await assert.rejects(problem({ mesh: { nodes: at, beams: [[1, 9]], boundary: [[0, 1, 7]] } }));
 {

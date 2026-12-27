@@ -165,15 +165,10 @@ pub struct DisplayLine {
 }
 
 impl DisplayLine {
-    pub(crate) fn sample(
-        line: &(impl Line + ?Sized),
-        count: usize,
-        color: Color,
-        end: f64,
-        degree: usize,
-    ) -> Option<Self> {
+    fn sample(line: &(impl Line + ?Sized), count: usize, color: Color) -> Option<Self> {
+        let (end, degree) = line.sampling();
         let argb = color.irrlicht_argb()?;
-        if count == 0 || count == 2 || count > 65536 || count > 16_777_216 / (degree + 1).pow(2) {
+        if count == 0 || count == 2 || !samples_allowed(count, degree) {
             return None;
         }
         let mut positions = Vec::with_capacity(count);
@@ -212,17 +207,38 @@ impl DisplayLine {
     }
 }
 
+/// The limit of the work to display a curve: 65,536 points and 2^24 products of the basis.
+fn samples_allowed(count: usize, degree: usize) -> bool {
+    count <= 65536 && count <= 16_777_216 / (degree + 1).pow(2)
+}
+
 /// Shared operations for ChLine-compatible curves.
 pub trait Line {
     fn evaluate(&self, t: f64) -> Option<Vec3>;
     fn complexity(&self) -> usize;
     fn is_closed(&self) -> bool;
 
+    /// The last parameter that a display samples (the duration of a path, or 1) and the largest degree.
+    fn sampling(&self) -> (f64, usize) {
+        (1., 1)
+    }
+
+    /// The points of `ShapeBuilder::CreateLineShape` and `CreatePathShape`: COUNT points at equal
+    /// parameter steps from the start to the end. Accept 2..=65536 under the spline work limit.
+    fn strip(&self, count: usize) -> Option<Vec<Vec3>> {
+        let (end, degree) = self.sampling();
+        if count < 2 || !samples_allowed(count, degree) {
+            return None;
+        }
+        let step = end / (count - 1) as f64;
+        (0..count).map(|i| self.evaluate(i as f64 * step)).collect()
+    }
+
     /// Sample an Irrlicht line buffer using full path time or normalized
     /// curve coordinates. Chrono defaults to 200 points. Accept one point
     /// or 3..=65536 under the spline work limit. Two gives a zero divisor.
     fn irrlicht_line(&self, count: usize, color: Color) -> Option<DisplayLine> {
-        DisplayLine::sample(self, count, color, 1., 1)
+        DisplayLine::sample(self, count, color)
     }
 
     /// One-sided finite difference of ChLine::GetTangent. The result is
@@ -367,8 +383,8 @@ impl Default for LineBSpline {
 }
 
 impl Line for LineBSpline {
-    fn irrlicht_line(&self, count: usize, color: Color) -> Option<DisplayLine> {
-        DisplayLine::sample(self, count, color, 1., self.basis.degree())
+    fn sampling(&self) -> (f64, usize) {
+        (1., self.basis.degree())
     }
     fn evaluate(&self, t: f64) -> Option<Vec3> {
         self.evaluate(t)

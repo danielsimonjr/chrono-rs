@@ -14,6 +14,9 @@ sph error parser-fluid-sph-bad-nostep.yaml
 sph error parser-fluid-sph-bad-nodomain.yaml
 sph error parser-fluid-sph-bad-type.yaml
 sph error parser-fluid-sph-bad-profile.yaml
+sph error parser-fluid-sph-bad-bimodal.yaml
+sph error parser-fluid-sph-bad-range.yaml
+sph error parser-fluid-sph-bad-planes.yaml
 tdpf ok parser-fluid-tdpf-irregular.yaml
 tdpf ok parser-fluid-tdpf-regular.yaml
 tdpf quirks parser-fluid-tdpf-window.yaml
@@ -22,3 +25,4 @@ tdpf quirks parser-fluid-tdpf-zeroperiod.yaml
 tdpf error parser-fluid-tdpf-bad-sstaper.yaml
 tdpf error parser-fluid-tdpf-bad-noperiod.yaml
 tdpf error parser-fluid-tdpf-bad-noh5.yaml
+tdpf error parser-fluid-tdpf-bad-color.yaml

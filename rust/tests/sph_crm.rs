@@ -273,6 +273,28 @@ fn replays_every_reference_row() {
     }
 }
 
+/// IsFinite of the error flag: a finite stress and rate whose sum overflows fail the step.
+#[test]
+fn an_overflowing_stress_sets_the_failure_flag() {
+    let all = rows();
+    let p = params(&all.iter().find(|r| r[0] == 19.).unwrap()[2..]);
+    let step = |tau: Vec3, rate: Vec3| {
+        let state = Stress {
+            tau_diag: Vec3::splat(-1.),
+            tau_off: tau,
+            rho_pressure: [1700., 1.],
+            pc_ev_sv: Vec3::new(1000., 0., 1.5),
+        };
+        let out = crm::tau_euler_step(&p, 1., Vec3::ZERO, rate, 0., false, state);
+        out.map(|(_, failed)| failed)
+    };
+    assert_eq!(step(Vec3::ZERO, Vec3::ZERO), Some(false));
+    let large = Vec3::new(0., 1.7e308, 0.);
+    assert_eq!(step(large, large), Some(true));
+    // A state that is not finite is no input.
+    assert_eq!(step(Vec3::new(0., f64::INFINITY, 0.), Vec3::ZERO), None);
+}
+
 #[test]
 fn reference_exercises_both_stress_models_and_both_surface_states() {
     let all = rows();

@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const filters = await createImageFilters(module);
 const csv = await readFile(new URL("sensor-cuda.csv", import.meta.url), "utf8");
-const counts = new Array(24).fill(0);
+const counts = new Array(25).fill(0);
 let worst = 0;
 // The kernel rounds the cosine of the azimuth of a noisy point, see azimuth_error of sensor_cuda.rs.
 function azimuthError([x, y, z]) {
@@ -50,6 +50,7 @@ for (const line of csv.trim().split("\n")) {
         () => filters.downsample16(Uint16Array.from(input), w, h, b, a),
         () => filters.rgba8(floats),
         () => filters.exposureCorrect(bytes, { a0: 0, a1: b, a2: a, b0: 0, b1: d, b2: c, time: 1, compiledQuirks: true }),
+        () => filters.downsampleGray(bytes, w, h, a),
     ][op]();
     assert.equal(result.length, expected.length);
     if (op >= 2 && op <= 9) {
@@ -67,7 +68,7 @@ for (const line of csv.trim().split("\n")) {
     }
     counts[op]++;
 }
-assert.deepEqual(counts, [4, 9, 13, 13, 13, 13, 9, 3, 9, 27, 12, 12, 3, 3, 3, 3, 3, 3, 12, 6, 18, 18, 3, 4]);
+assert.deepEqual(counts, [4, 9, 13, 13, 13, 13, 9, 3, 9, 27, 12, 12, 3, 3, 3, 3, 3, 3, 12, 6, 18, 18, 3, 4, 6]);
 
 // The other back-ends, the points that the filters keep, and the seed that continues the noise.
 const f32 = (...v) => Float32Array.from(v);

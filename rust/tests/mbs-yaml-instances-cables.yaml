@@ -1,0 +1,61 @@
+# The cable model of the mbs-yaml-instances reference: a cable from the ground to a free body.
+chrono-version: 11.0
+model:
+  name: cables
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: weight
+      location: [0.6, 0, 0]
+      mass: 0.3
+      inertia:
+        moments: [0.0001, 0.001, 0.001]
+  FEA:
+    beam_sections:
+    - name: section
+      type: ANCF_CABLE
+      diameter: 0.015
+      Young_modulus: 1e8
+      density: 1000
+      Rayleigh_damping: 0
+    beams:
+    - name: cable
+      type: ANCF_CABLE
+      num_elements: 4
+      start_point: [0, 0, 0]
+      end_point: [0.5, 0, 0]
+      section: section
+      output_nodes: [1, 5]
+      visualization:
+        data:
+          type: NODE_SPEED_NORM
+          range: [0.0, 1.5]
+          colormap: BLUE
+          smooth_faces: true
+          wireframe: false
+        glyphs:
+          type: NODE_DOT_POS
+          size: 0.006
+          color: [1, 0, 0]
+    constraints:
+    - name: start
+      type: NODE_FRAME
+      node:
+        mesh: cable
+        index: 1
+      body: ground
+    - name: end
+      type: NODE_FRAME
+      node:
+        mesh: cable
+        index: 5
+      body: weight
+    - name: slope
+      type: NODESLOPE_FRAME
+      node:
+        mesh: cable
+        index: 5
+      body: weight
+      body_direction: [1, 0, 0]

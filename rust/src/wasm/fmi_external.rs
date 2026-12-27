@@ -2,12 +2,14 @@
 //! Variable names go through the shared input byte buffer; lists come back in it, one name
 //! per line.
 use super::fmi_units::{input_text, put_text};
+use super::geometry::DATA;
 use crate::{
     fmi2::units::Component,
     fmi3::{
-        external::{Check, ExternalFmu, Input},
+        external::{Check, ExternalFmu, Input, ModelExchange},
         vdp::VanDerPol,
-        Version,
+        winch::Winch,
+        Family, FamilyKind, Version,
     },
 };
 use std::cell::RefCell;
@@ -38,25 +40,67 @@ fn kind(code: u32) -> Option<Check> {
     })
 }
 
-/// Load a unit: `model` 0 is FMU2me_vdp, 1 FMU3me_vdp. Returns the number of states, or -1
-/// (the previous unit is kept).
+/// Load a unit: `model` 0 is FMU2me_vdp, 1 FMU3me_vdp, 2 and 3 the winch of `fmi3::winch` in FMI 2.0 and
+/// 3.0. With `verbose` (`SetVerbose`) the input buffer holds the file name that the text of
+/// [fmi_external_text] shows. Returns the number of states, or -1 (the previous unit is kept).
 #[no_mangle]
-pub extern "C" fn fmi_external_load(model: u32, quirks: bool) -> i32 {
-    let version = match model {
-        0 => Version::Fmi2,
-        1 => Version::Fmi3,
+pub extern "C" fn fmi_external_load(model: u32, quirks: bool, verbose: bool) -> i32 {
+    let version = if model.is_multiple_of(2) {
+        Version::Fmi2
+    } else {
+        Version::Fmi3
+    };
+    let unit: Result<Box<dyn ModelExchange>, String> = match model {
+        0 | 1 => Component::new(VanDerPol::new(version)).map(|c| Box::new(c) as _),
+        2 | 3 => Component::new(Winch::new(version)).map(|c| Box::new(c) as _),
         _ => return -1,
     };
-    let Ok(component) = Component::new(VanDerPol::new(version)) else {
+    let file = if verbose {
+        input_text(MAX_NAME)
+    } else {
+        Some(String::new())
+    };
+    let (Ok(unit), Some(file)) = (unit, file) else {
         return -1;
     };
-    let Ok(mut fmu) = ExternalFmu::load(Box::new(component)) else {
+    let Ok(mut fmu) = ExternalFmu::load_from(&file, verbose, unit) else {
         return -1;
     };
     fmu.compiled_quirks = quirks;
     let n = fmu.num_states() as i32;
     FMU.with(|u| u.replace(Some(fmu)));
     n
+}
+
+/// Text `what` in the input buffer: 0 what `Load` printed, 1 `PrintFmuVariables`, 2 the categories of
+/// `SetDebugLogging`, one on a line. Returns the byte count, 0 for none.
+#[no_mangle]
+pub extern "C" fn fmi_external_text(what: u32) -> usize {
+    let text = with(String::new(), |f| match what {
+        0 => f.log().to_owned(),
+        1 => f.variables_text(),
+        2 => f.debug_logging().unwrap_or_default().join("\n"),
+        _ => String::new(),
+    });
+    if text.is_empty() {
+        0
+    } else {
+        put_text(text)
+    }
+}
+
+/// `SetDebugLogging`: `on` with the categories in the input buffer, one on a line (at most 4096 bytes).
+/// Returns whether the messages are on after the call, or -1 when refused.
+#[no_mangle]
+pub extern "C" fn fmi_external_debug_logging(on: bool) -> i32 {
+    let Some(text) = input_text(MAX_NAME) else {
+        return -1;
+    };
+    let categories: Vec<String> = text.lines().map(str::to_owned).collect();
+    with(-1, |f| match f.set_debug_logging(on, &categories) {
+        Some(()) => i32::from(f.debug_logging().is_some()),
+        None => -1,
+    })
 }
 
 /// The names passing check `code` (0 state, 1 input, 2 real, 3 int, 4 string) in the input
@@ -183,4 +227,42 @@ pub extern "C" fn fmi_external_get_real() -> f64 {
 pub extern "C" fn fmi_external_set_real(value: f64) -> bool {
     let Some(n) = name() else { return false };
     with(false, |f| f.set_real_variable(&n, value).is_some())
+}
+
+/// `GetIntVariable` of the name in the buffer; NaN when refused.
+#[no_mangle]
+pub extern "C" fn fmi_external_get_int() -> f64 {
+    let Some(n) = name() else { return f64::NAN };
+    with(f64::NAN, |f| {
+        f.get_int_variable(&n).map_or(f64::NAN, |v| v as f64)
+    })
+}
+
+/// `SetIntVariable` of the name in the buffer: `value` is truncated toward zero.
+#[no_mangle]
+pub extern "C" fn fmi_external_set_int(value: f64) -> bool {
+    let Some(n) = name() else { return false };
+    with(false, |f| f.set_int_variable(&n, value).is_some())
+}
+
+/// `GetVecVariable` of the name in the buffer: 3 values in the output buffer, or 0 when refused.
+#[no_mangle]
+pub extern "C" fn fmi_external_get_vec() -> usize {
+    let Some(n) = name() else { return 0 };
+    match with(None, |f| f.get_family(FamilyKind::Vector, &n)) {
+        Some(v) => {
+            DATA.with(|b| b.replace(v.values()));
+            3
+        }
+        None => 0,
+    }
+}
+
+/// `SetVecVariable` of the name in the buffer. A refused component keeps the unit as it was.
+#[no_mangle]
+pub extern "C" fn fmi_external_set_vec(x: f64, y: f64, z: f64) -> bool {
+    let Some(n) = name() else { return false };
+    with(false, |f| {
+        f.set_family(&n, &Family::Vector([x, y, z])).is_some()
+    })
 }

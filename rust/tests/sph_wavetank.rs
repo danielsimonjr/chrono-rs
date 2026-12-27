@@ -11,10 +11,12 @@ use chrono_rs::{
     mbs_yaml::utils::FunctionSpec,
     physics::{Body, System},
     sph::{
+        dynamics::Marker,
         problem::{
             BcType, Beach, BodyMesh, Error, FeaSurface, Grid, Markers, ParticleProperties, Problem,
             RigidBody, Shape, WaveTank, WavemakerType, MAX_POINTS,
         },
+        relocator::{move_aabb_to_aabb, DefaultProperties},
         run::{Config, Integrator, System as Fluid},
         splashsurf::{particle_file_json, Splashsurf},
     },
@@ -274,7 +276,16 @@ fn clean(text: &str) -> Vec<String> {
 }
 
 fn compare_texts(c: usize, case: &[(i32, Vec<f64>)], p: &Problem) {
-    assert_eq!(p.log(), text(&of(case, 22)[0]), "case {c}");
+    let mut log = p.log().to_owned();
+    // The generator puts its surface into the fluid itself, so its text lacks the line of `AddFeaSurface`,
+    // which fsi_interface.rs replays (rows 12).
+    if let Some(r) = of(case, 11).first() {
+        let kind = if r[0] == 1. { "segments" } else { "faces" };
+        let line = format!("Add FEA surface with {} {kind}\n", r[6]);
+        assert_eq!(log.matches(&line).count(), 1, "case {c}");
+        log = log.replace(&line, "");
+    }
+    assert_eq!(log, text(&of(case, 22)[0]), "case {c}");
     let files = p.initial_marker_files();
     for r in of(case, 23) {
         let which = r[0] as usize;
@@ -509,6 +520,37 @@ fn relocated_markers_lose_their_state() {
     }
     assert!(b.position[25..nf].iter().all(|p| p.z > 0.05));
     assert_eq!(b.position[nf..], a.position[nf..]);
+    // MarkerType::BCE_WALL: the same functors on the walls alone, against the relocator.
+    let mut s = before.clone();
+    let (low, high) = (Vec3::new(-1., -1., -1.), Vec3::new(1., 1., 0.05));
+    assert_eq!(s.move_walls(low, nan, dest, 0.1, false), None);
+    assert_eq!(s.state(), before.state());
+    let walls = nf..nf + before.counts().walls;
+    let mut markers: Vec<Marker> = (walls.clone())
+        .map(|i| Marker {
+            position: a.position[i],
+            velocity: a.velocity[i],
+            rho_pres_mu: a.rho_pres_mu[i],
+        })
+        .collect();
+    let mut tau = vec![[Vec3::ZERO; 2]; markers.len()];
+    let props = DefaultProperties {
+        rho0: 1000.,
+        mu0: 1e-3,
+    };
+    let moved = move_aabb_to_aabb(&mut markers, &mut tau, low, high, dest, 0.1, props).unwrap();
+    assert!(moved > 25 && moved < markers.len());
+    assert_eq!(s.move_walls(low, high, dest, 0.1, false), Some(moved));
+    let b = s.state();
+    for (i, m) in walls.clone().zip(&markers) {
+        assert_eq!(
+            (b.position[i], b.rho_pres_mu[i]),
+            (m.position, m.rho_pres_mu)
+        );
+        assert_eq!(b.velocity[i], m.velocity);
+    }
+    assert_eq!(b.position[..nf], a.position[..nf]);
+    assert_eq!(b.position[walls.end..], a.position[walls.end..]);
 
     // The particle radius is half the spacing; the settings are those of SetSplashsurfParameters.
     let settings = Splashsurf {

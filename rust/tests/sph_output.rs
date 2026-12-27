@@ -170,6 +170,10 @@ fn vector_texts_match_the_stream_operators() {
     assert_eq!(print_struct(&[1; 5]), None);
 }
 
+fn level_has_header(lines: &[&str]) -> bool {
+    lines.first().is_some_and(|l| l.starts_with('x'))
+}
+
 /// The files of SaveAllCFD and SaveAllCRM for every level, with and without solids, at frames 0 and 7.
 #[test]
 fn marker_files_match_the_writers() {
@@ -206,6 +210,30 @@ fn marker_files_match_the_writers() {
         }
         assert_eq!(run(level, true), reference, "{problem:?} {level:?} {v:?}");
         files += reference.len();
+        // The C++ writes the markers of the meshes also to the file of the rigid bodies.
+        let bodies_alone = |mut files: Vec<(String, String)>| {
+            for (name, text) in &mut files {
+                // The CFD_FULL files are empty.
+                if name.starts_with("rigidBCE") && n(7) > 0 && !text.is_empty() {
+                    let lines: Vec<&str> = text.lines().collect();
+                    assert_eq!(
+                        lines.len() - usize::from(level_has_header(&lines)),
+                        n(6) + n(7)
+                    );
+                    *text = lines[..lines.len() - n(7)].join("\n") + "\n";
+                }
+            }
+            files
+        };
+        let run = |level, quirks| {
+            let files = run(level, quirks);
+            if quirks {
+                bodies_alone(files)
+            } else {
+                files
+            }
+        };
+        let reference = bodies_alone(reference);
         // The documented files: as compiled, or for the full levels a header that names each value.
         let documented = run(level, false);
         match (problem, level) {

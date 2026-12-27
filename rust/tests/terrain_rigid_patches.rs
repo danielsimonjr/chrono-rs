@@ -233,6 +233,19 @@ fn replays_patch_records_bodies_and_exports() {
     assert_eq!(check_patches(10., &t, &sys, &rows), 4);
     let (n, worst) = check_queries(10., &t, &rows, TOL);
     assert_eq!(n, 102);
+    // The envelope moves the height on a slope, and its default gives the compiled values again.
+    let slope = |r: &&Vec<f64>| r[0] == 3. && r[1] == 10. && r[6] == 1. && r[13].abs() < 0.999;
+    let r = rows.iter().find(slope).unwrap();
+    let height = |t: &Terrain| t.query(Vec3::new(r[3], r[4], r[5])).unwrap().height;
+    let before = height(&t);
+    for bad in [-1e-9, 1. + 1e-9, f64::NAN, f64::INFINITY] {
+        assert!(!t.set_mesh_envelope(bad));
+    }
+    assert_eq!(height(&t), before);
+    assert!(t.set_mesh_envelope(0.));
+    assert!((height(&t) - before).abs() > 1e-5);
+    assert!(t.set_mesh_envelope(0.03));
+    assert_eq!(check_queries(10., &t, &rows, TOL).0, n);
     // Exports: the height-map stem is the JSON/Wasm file stem.
     let mut named = t.clone();
     set_stem(&mut named, 3, "slope");

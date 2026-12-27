@@ -480,7 +480,8 @@ pub(crate) struct SolverSettings {
     pub recovery_speed: Option<f64>,
     /// Simulation time at the start of the step, in seconds. Set by the system.
     pub time: f64,
-    pub bb_iterations: Option<usize>,
+    /// Solve [Solver::ChronoBb] without the diagonal preconditioner of ChSolverBB.
+    pub bb_unscaled: bool,
     pub bb_contact: crate::physics::BbContactSettings,
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
@@ -1352,7 +1353,7 @@ pub(crate) async fn project_phases(
         // ChSolverBB solves every step of a Chrono vehicle, with or without contacts.
         let solution = if solver == Solver::ChronoBb {
             chrono_bb(
-                settings.bb_contact.max_iterations,
+                (settings.bb_contact.max_iterations, !settings.bb_unscaled),
                 &inv,
                 &free,
                 rows,
@@ -1397,12 +1398,8 @@ pub(crate) async fn project_phases(
             .solve(&inv, &free, rows)
         } else {
             Bb {
-                tolerance: if settings.bb_iterations.is_some() {
-                    0.
-                } else {
-                    VELOCITY_TOLERANCE
-                },
-                max_iterations: settings.bb_iterations.unwrap_or(256),
+                tolerance: VELOCITY_TOLERANCE,
+                max_iterations: 256,
                 ..Bb::default()
             }
             .solve(&inv, &free, rows)
@@ -1418,7 +1415,6 @@ pub(crate) async fn project_phases(
         // faces in the disk solver may stall just above the target of 1e-9.
         let velocity = if coupled
             || chrono_bb_solve
-            || settings.bb_iterations.is_some()
             || solution.converged
             || (contacts.is_some() && solution.max_violation <= 1e-7)
         {
@@ -1685,7 +1681,7 @@ pub use AnchorReaction as UniversalReaction;
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
 // ChSolverBB projects sliding friction cones only.
 fn chrono_bb(
-    max_iterations: usize,
+    (max_iterations, precondition): (usize, bool),
     inv: &[f64],
     free: &[f64],
     rows: &mut [crate::solver::Constraint],
@@ -1701,6 +1697,7 @@ fn chrono_bb(
     let sliding: Vec<f64> = friction.iter().map(|f| f[0]).collect();
     let (solution, _) = Bb {
         max_iterations,
+        precondition,
         ..Bb::chrono_default()
     }
     .solve_chrono(inv, free, rows, &sliding, BbOptions::default())?;

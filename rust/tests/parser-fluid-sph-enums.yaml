@@ -2,4 +2,12 @@ chrono-version: 11.0
 type: SPH
 model: "parser-fluid-sph-enums-model.yaml"
 solver: "parser-fluid-sph-enums-solver.yaml"
-
+visualization:
+  color_map:
+    type: WARMTH
+    map: RAINBOW
+  visibility:
+    planes:
+      - point: [0, 0, 0]
+        normal: [0, 1, 0]
+    mode: SOME
