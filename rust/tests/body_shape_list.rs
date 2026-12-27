@@ -639,6 +639,40 @@ fn the_particles_of_a_cloud_have_the_shapes_of_the_template() {
     assert!(cloud.restore_archive(&mut world, &text).is_none());
 }
 
+/// The bounds of a list in the frame of the body and in the world. The latter have the envelope of the children, and the
+/// envelope and the safe margin of 0.01 m again for the compound (cbtCompoundShape.cpp:172).
+#[test]
+fn the_bounds_follow_the_frame_that_is_asked_for() {
+    let mut body = Body::new(1., Vec3::new(3., 0., 0.)).unwrap();
+    body.orientation = Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
+    let list = model(&[(cube(1.), raised(2.)), (cube(1.), raised(-0.5))]);
+    assert!(body.set_collision_model(&list));
+    let envelope = body.collision_envelope;
+    let mut world = System::new(Vec3::ZERO);
+    let id = world.add_body(body);
+    let near = |local, min: Vec3, max: Vec3, reach: f64| {
+        let bounds = world.model_bounds(id, local).unwrap().unwrap();
+        let r = Vec3::new(reach, reach, reach);
+        let error = (bounds.min - (min - r))
+            .norm()
+            .max((bounds.max - (max + r)).norm());
+        assert!(error < 1e-6, "{bounds:?}");
+    };
+    near(
+        true,
+        Vec3::new(-0.5, -0.5, -1.),
+        Vec3::new(0.5, 0.5, 2.5),
+        0.,
+    );
+    // The axis Z of the body is the axis -Y of the world.
+    near(
+        false,
+        Vec3::new(2.5, -2.5, -0.5),
+        Vec3::new(3.5, 1., 0.5),
+        2. * envelope + 0.01,
+    );
+}
+
 /// AddShape documents the frame as the pose of the shape. ChCollisionModelBullet drops it for a triangle mesh, which
 /// the last scene of the rows shows; the body has the mesh where the frame puts it.
 #[test]

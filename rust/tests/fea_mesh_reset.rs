@@ -399,6 +399,19 @@ fn timers_take_the_readings_of_the_clock() {
     assert_eq!((readings, result), (4, Some(Ok(()))));
     assert_eq!(stepped.state(), plain.state());
     assert_eq!(times(&stepped), [3., 7.]);
+    // Three of them are three plain steps, with the internal state that the elements keep between steps.
+    let (mut mesh, mut plain) = (start.clone(), start.clone());
+    for _ in 0..3 {
+        plain.step_chrono_implicit(1e-3).unwrap();
+        let mut step = mesh.timed_step(1e-3);
+        mesh = loop {
+            if let Some((mesh, result)) = step.resume(0) {
+                assert_eq!(result, Some(Ok(())));
+                break mesh;
+            }
+        };
+    }
+    assert_eq!(mesh.state(), plain.state());
     let mut step = start.clone().timed_step(1e-3);
     assert!(step.resume(0).is_none() && step.resume(1).is_none());
     let cancelled = step.cancel().unwrap();

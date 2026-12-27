@@ -92,6 +92,10 @@ fn compare(own: &[(String, String)], cpp: &[(String, String)]) -> f64 {
     assert_eq!(names(own), names(cpp));
     let mut largest = 0_f64;
     for ((name, own), (_, cpp)) in own.iter().zip(cpp) {
+        // The files of vectors have a line for each entry, the zeros too.
+        if own.lines().all(|line| !line.contains(' ')) {
+            assert_eq!(own.lines().count(), cpp.lines().count(), "{name}");
+        }
         let (own, cpp) = (entries(own), entries(cpp));
         for key in own.keys().chain(cpp.keys()) {
             let [x, y] = [&own, &cpp].map(|m| m.get(key).copied());

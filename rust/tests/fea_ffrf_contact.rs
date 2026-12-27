@@ -419,6 +419,29 @@ fn refusals_match_chrono_and_change_nothing() {
         assert!(body.contacts().is_empty() && body.num_contact_surfaces() == 0);
         assert!(free(&mut body) != loaded);
         assert!(body.compute_contacts(DT).unwrap().is_empty());
+        // Without set_contact the settings are those of ChSystemSMC. A node beside a corner feels the margin of the box.
+        let corner = Frame::new(
+            node + side * 0.5 + Vec3::new(0.03, 0.03, 0.03),
+            Quat::IDENTITY,
+        );
+        let beside = |margin: Option<f64>| {
+            let mut body = self::body(m);
+            if let Some(margin) = margin {
+                let settings = ContactSettings {
+                    smc: Smc::default(),
+                    envelope: 0.,
+                    margin,
+                };
+                body.set_contact(settings, None).unwrap();
+            }
+            body.add_contact_box(&corner, side, 1., soft).unwrap();
+            body.add_contact_node_cloud(soft, 0.1, &[0]).unwrap();
+            let found = body.compute_contacts(DT).unwrap().to_vec();
+            assert_eq!(found.len(), 1);
+            found
+        };
+        assert_eq!(beside(None), beside(Some(0.01)));
+        assert_ne!(beside(None), beside(Some(0.02)));
         let mut settings = settings(0).0;
         settings.envelope = -1.;
         assert!(body.set_contact(settings, None).is_err());
