@@ -136,13 +136,15 @@ for (const [k, c] of cases.entries()) {
     const initial = node.writeTireCheckpoint();
     const start = node.tireOutput().meshState;
     assert.ok(initial.startsWith("COMPONENT\n"));
+    assert.equal(initial.split("\n")[3], "1 0");
     node.synchronize(0, 0);
     feed(node, calls);
     node.advance(1e-3);
     const saved = node.writeTireCheckpoint();
     const stepped = node.tireOutput().meshState;
     assert.notEqual(saved, initial);
-    for (const bad of [saved.slice(0, -1), saved + "extra\n", saved.replace("COMPONENT", "SYSTEM")]) {
+    for (const bad of [saved.slice(0, -1), saved + "extra\n", saved.replace("COMPONENT", "SYSTEM"),
+        saved.replace("\n1 0\n", "\n")]) {
         assert.equal(node.readTireCheckpoint(bad), false);
         assert.equal(node.writeTireCheckpoint(), saved);
     }

@@ -348,13 +348,15 @@ fn a_failed_step_leaves_no_trace() {
 
 #[test]
 fn tire_component_checkpoint() {
-    for case in cases() {
+    for (k, case) in cases().into_iter().enumerate() {
         let mut tire = FlexibleTire::from_json(&case.json, case.step, true).unwrap();
+        tire.enable_pressure(k != 4).unwrap();
         assert!(tire.write_checkpoint().is_none());
         tire.initialize_tire(Vec3::new(0.4, 0.2, 0.4963)).unwrap();
         tire.set_spindle_mass(150.).unwrap();
         let initial = tire.write_checkpoint().unwrap();
         assert!(initial.starts_with("COMPONENT\n"));
+        assert_eq!(initial.lines().nth(3), Some("1 0"));
         let start = tire.output().unwrap().mesh_state;
         tire.advance(1e-3).unwrap();
         let spindle = tire.spindle();
@@ -365,6 +367,7 @@ fn tire_component_checkpoint() {
             &saved[..saved.len() - 1],
             &format!("{saved}extra\n"),
             &saved.replacen("COMPONENT", "SYSTEM", 1),
+            &saved.replacen("\n1 0\n", "\n", 1),
         ] {
             assert!(tire.read_checkpoint(bad).is_err());
             assert_eq!(tire.write_checkpoint().unwrap(), saved);

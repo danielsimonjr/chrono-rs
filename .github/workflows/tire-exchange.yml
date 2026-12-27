@@ -1,0 +1,46 @@
+name: C++ and Wasm tire checkpoint exchange
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tire-exchange.yml'
+      - 'src/tests/rust/tire-checkpoint-exchange.sh'
+      - 'src/chrono_vehicle/wheeled_vehicle/tire/ChDeformableTire.*'
+      - 'rust/tests/vehicle_cosim_flexible_tire.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tire-exchange-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the Wasm runtime
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh rust/package.sh --runtime
+      - name: Configure the C++ reference from the same revision
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev ninja-build
+          git worktree add --detach "$RUNNER_TEMP/reference" HEAD
+          cmake -S "$RUNNER_TEMP/reference" -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_VEHICLE=ON -DCH_ENABLE_MODULE_FEA=ON \
+            -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+      - name: Compile the reference tire implementation
+        run: cmake --build "$RUNNER_TEMP/cpp" --target Chrono_vehicle --parallel 3
+      - name: Pass the five Wasm checkpoints through C++ and back
+        env:
+          EIGEN3_INCLUDE_DIR: /usr/include/eigen3
+        run: bash src/tests/rust/tire-checkpoint-exchange.sh "$RUNNER_TEMP/cpp" dist-runtime/chrono_rs.wasm

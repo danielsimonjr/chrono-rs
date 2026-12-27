@@ -53,6 +53,7 @@ CPP
 march=$(grep -m1 -o -e '-march=[^ ]*' "$build/build.ninja" || true)
 read -r -a arch <<< "${GEN_ARCH_FLAGS-$march -D_ENABLE_EXTENDED_ALIGNED_STORAGE}"
 "${CXX:-$compiler}" -std=c++17 -DNDEBUG -fno-access-control -DEIGEN_DONT_PARALLELIZE "${arch[@]}" \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/main.cpp" -L"$build/lib" \
+    -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" \
+    -I"$build" -isystem "$eigen" "$tmp/main.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/exchange"
 node "$repo/rust/tests/vehicle_cosim_flexible_tire.mjs" "$wasm" --exchange "$tmp/exchange" "$root" "$tmp"
