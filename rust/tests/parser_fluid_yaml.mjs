@@ -86,6 +86,19 @@ const compare = (rows, expected) => {
     return { worst };
 };
 
+// The compiled rows with the documented defaults of two plugin settings, see `documented` of the native test.
+const documented = async (label, rows) => {
+    const text = await readFile(root(label), "utf8");
+    return rows.map(([path, value]) => {
+        for (const [name, key, other] of [["bndry_bce_markers", "bndry_bce_markers:", "1"], ["color_map", " map:", "JET"]])
+            if (path === `sph.sph_visual.${name}` && !text.includes(key)) {
+                assert.notEqual(value, other, `${label}: no quirk`);
+                return [path, other];
+            }
+        return [path, value];
+    });
+};
+
 let worst = 0, values = 0;
 for (const [kind, mode, label] of cases) {
     const expected = reference.get(label);
@@ -101,7 +114,7 @@ for (const [kind, mode, label] of cases) {
     assert.ok(result.worst !== undefined, `${label}: ${result.message}`);
     worst = Math.max(worst, result.worst);
     values += quirks.rows.length;
-    if (mode === "ok") assert.deepEqual(strict.rows, quirks.rows, `${label}: the strict reading differs`);
+    if (mode === "ok") assert.deepEqual(strict.rows, await documented(label, quirks.rows), `${label}: the strict reading differs`);
     else assert.ok(strict.error || compare(strict.rows, expected).message, `${label}: no quirk`);
 }
 assert.ok(values > 1500);
@@ -119,6 +132,12 @@ await assert.rejects(describeMbsYaml(source, "sph", "x/sim.yaml", sim, { "m.yaml
     /more than 10000/);
 await assert.rejects(describeMbsYaml(source, "sph", "x/sim.yaml", sim + "extra: 1\n", { "m.yaml": tank(2), "s.yaml": solver }, "x"),
     /unknown key/);
+// GetSphVisualizationSettings without a visualization block (sph_visual): the documented and the compiled defaults.
+for (const [compiledQuirks, markers, map] of [[false, "1", "JET"], [true, "0", "FAST"]]) {
+    const { rows } = await describeMbsYaml(source, "sph", "x/sim.yaml", sim, { "m.yaml": tank(2), "s.yaml": solver }, "x", { compiledQuirks });
+    assert.equal(rows.get("sph.sph_visual.bndry_bce_markers"), markers);
+    assert.equal(rows.get("sph.sph_visual.color_map"), map);
+}
 const loose = await describeMbsYaml(source, "sph", "x/sim.yaml", sim + "extra: 1\n", { "m.yaml": tank(2), "s.yaml": solver },
     "x", { compiledQuirks: true });
 assert.deepEqual(loose.ignored, ["x/sim.yaml.extra"]);

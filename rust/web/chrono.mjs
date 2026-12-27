@@ -9688,6 +9688,112 @@ export async function createSphRunFromYaml(source, label, text, catalog = {}, { 
     return sphRunHandle(wasm, sphYamlInput(wasm, 0, label, text, catalog, reference, compiledQuirks));
 }
 
+// ChParserCfdYAML with ChParserSphYAML or ChParserTdpfYAML: the parser of a fluid file with the type SPH or TDPF. `text` is that
+// file and `files` maps the names of its model and solver files to their texts; options.data maps the names of the hydrodynamic
+// file (h5_file) and of the elevation record (eta_file) to their bytes (Uint8Array, at most 8 MiB together), and
+// options.compiledQuirks reads the files as the compiled parsers do. GetSphVisualizationSettings and
+// GetTdpfVisualizationSettings are rows of describeMbsYaml.
+export async function createFluidYamlParser(source, text, files = {}, reference = ".", options = {}) {
+    const { wasm, answer, info } = await fluidYamlParser(source, 0, text, files, reference, options);
+    return {
+        ...yamlParserMethods(wasm),
+        // ReadFluidSystemType and GetType: "SPH" or "TDPF".
+        type: info().type,
+        // CreateFsiProblemSPH or CreateFsiSystemTDPF without a multibody system, then GetFluidSystem: the object of createSphRun, or
+        // that of createTdpfHydro for the first `bodies` bodies of the hydrodynamic file. A new call replaces the system.
+        create(bodies = info().type === "TDPF" ? 1 : 0) {
+            check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 64);
+            const count = answer(wasm.fluid_parser_create(bodies));
+            return info().type === "SPH" ? sphRunHandle(wasm, count) : tdpfHydroHandle(wasm, bodies, count);
+        },
+        // WriteOutput: opens the output file, to which the fluid parsers write no data. False without output.
+        writeOutput: () => answer(wasm.fluid_parser_write_output()) === 1,
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChParserFsiYAML: the parser of an FSI wrapper. `wrapper` is the text of that file and `files` maps the names of the multibody and
+// fluid files, and of the files that these name, to their texts; `reference` and `options` as for createFluidYamlParser. A wrapper
+// with a potential-flow fluid takes free FSI bodies, LOCK, REVOLUTE and PRISMATIC joints, and springs without force at the start.
+export async function createFsiYamlParser(source, wrapper, files = {}, reference = ".", options = {}) {
+    const { wasm, field, put, answer, numbers, info } = await fluidYamlParser(source, 1, wrapper, files, reference, options);
+    const file = phase => {
+        const size = wasm.fluid_parser_output_file(phase);
+        check(size >= 0);
+        return size === 0 ? null : yamlOutputFile(wasm, size);
+    };
+    return {
+        ...yamlParserMethods(wasm),
+        // GetFluidSystemType, OutputEnabled, VisualizationEnabled, the next output frames of the two phases and the step (s).
+        info,
+        // SetVerbose of the wrapper and of the parsers of its two files.
+        setVerbose(verbose) {
+            check(typeof verbose === "boolean");
+            answer(wasm.fluid_parser_set_verbose(verbose));
+        },
+        // SetOutputDir: `exists` tells whether the directory exists, which only the output of the wrapper itself needs. Returns the
+        // directories to create, in this order, and the terminal text. A refusal throws and changes nothing.
+        setOutputDir(dir, exists = true) {
+            check(field(dir) && typeof exists === "boolean");
+            put([dir]);
+            const size = answer(wasm.fluid_parser_set_output_dir(exists)) - 1;
+            const [text, ...create] = size > 0 ? readText(wasm, size).split("\0") : [""];
+            return { create, text };
+        },
+        // CreateFsiSystem, then GetFsiSystem: the object of createSphFsiFromYaml, or that of createTdpfHydro(...).float(...). A new
+        // call replaces the system.
+        createFsiSystem() {
+            const count = answer(wasm.fluid_parser_create(0));
+            return info().type === "SPH" ? sphFsiHandle(wasm, count) : tdpfFloatingHandle(wasm, count);
+        },
+        // GetMultibodySystem: time (s) and per body position (m), rotation [w, x, y, z], velocity (m/s) and angular velocity (rad/s) in
+        // absolute axes, in the order of the multibody model.
+        multibodySystem() {
+            const [time, ...v] = numbers(answer(wasm.fluid_parser_multibody()));
+            return { time, bodies: Array.from({ length: Math.floor(v.length / 13) }, (_, i) => {
+                const b = v.slice(13 * i, 13 * i + 13);
+                return { position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10), angularVelocity: b.slice(10) };
+            }) };
+        },
+        // Output(time): writes the frame of each phase that is due, at most one of each. Returns { mbs, fluid }: the frames, or null.
+        output(time) {
+            check(Number.isFinite(time));
+            const [mbs, fluid] = numbers(answer(wasm.fluid_parser_output(time)));
+            return { mbs: mbs < 0 ? null : mbs, fluid: fluid < 0 ? null : fluid };
+        },
+        // Go on from the output frames of another parser, as the compiled class does for the second parser of a process.
+        setFrames({ mbs, fluid }) {
+            check([mbs, fluid].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
+            answer(wasm.fluid_parser_set_frames(mbs, fluid));
+        },
+        // Name and bytes of the output file of each phase after the frames written so far; null before the first.
+        outputFiles: () => ({ mbs: file(1), fluid: file(2) }),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The parser of createFluidYamlParser (kind 0) or createFsiYamlParser (kind 1).
+async function fluidYamlParser(source, kind, text, files, reference, options) {
+    const data = Object.entries(options?.data ?? {});
+    check(data.every(([name, bytes]) => !name.includes("\0") && bytes instanceof Uint8Array));
+    const load = (wasm, quirks) => wasm.fluid_parser_load(kind, quirks);
+    const scene = await yamlScene(source, load, text, files, reference, options);
+    const { wasm, answer, numbers } = scene;
+    for (const [name, bytes] of data) {
+        check(bytes.length <= 8 * 1024 * 1024);
+        const head = new TextEncoder().encode(name + "\0"), all = new Uint8Array(head.length + bytes.length);
+        all.set(head);
+        all.set(bytes, head.length);
+        writeBytes(wasm, all);
+        answer(wasm.fluid_parser_data());
+    }
+    const info = () => {
+        const [type, output, visual, mbs, fluid, step] = numbers(answer(wasm.fluid_parser_info()));
+        return { type: ["SPH", "TDPF"][type], outputEnabled: !!output, visualizationEnabled: !!visual, frames: { mbs, fluid }, step };
+    };
+    return { ...scene, info };
+}
+
 // The arguments of sph_fsi_frame and fsi_spring_frame for SetFrameAcceleration with a ChFunctionSine: the value
 // amplitude sin(2 pi frequency t + phase) + shift (m/s^2) along `direction`; null clears the frame acceleration.
 function sineFrame(frame) {
@@ -18557,6 +18663,9 @@ export async function createRigidTerrain(source, options = {}) {
             check(wasm.rigid_terrain_set_mesh_name(patchIndex(i)));
         },
         setConnectedMesh(i, on) { check(wasm.rigid_terrain_set_connected(patchIndex(i), !!on)); },
+        // SetDefaultSuggestedEnvelope before the terrain is made: the collision envelope (0 to 1 m) of all mesh and height-map
+        // patches, 0.03 in a system with NSC contacts (the default here) and 0 with SMC contacts. It moves the height on a slope.
+        setMeshEnvelope(envelope) { check(Number.isFinite(envelope) && wasm.rigid_terrain_set_envelope(envelope)); },
         // RemovePatch: a bound ground body stays in the world without collisions.
         removePatch(i) { check(wasm.rigid_terrain_remove(patchIndex(i))); },
         setCollisionFamily(family) { check(Number.isInteger(family) && wasm.rigid_terrain_collision_family(family)); },
@@ -39959,19 +40068,7 @@ export async function createWheelRigModel(source, files, options = {}) {
         // GetPos, GetWheelPos, the hub state, ReportWheelForce (zero before the measurements) and the other
         // measurements of the rig. `loadedTravel` is null without a suspension under load.
         state() {
-            const d = data(wasm.wheel_rig_model_state());
-            const [travel, force, designForce] = d.slice(44, 47);
-            return {
-                time: d[0], mass: d[1], terrainHeight: d[2], terrainOffset: d[3], output: d[4] === 1,
-                dropActive: d[5] === 1, timeDelay: d[6], normalLoad: d[7], pos: d.slice(8, 11),
-                wheelPos: d.slice(11, 14), chassisPos: d.slice(14, 17),
-                hub: {rot: d.slice(17, 21), linVel: d.slice(21, 24), angVelLocal: d.slice(24, 27)},
-                steeringActuator: d[27], steeringAngle: d[28], steeringCorrection: d[29],
-                linMotorForce: d[30], rotMotorLoad: d[31], tireForce: d.slice(32, 35), tireMoment: d.slice(35, 38),
-                wheelForce: d.slice(38, 41), wheelMoment: d.slice(41, 44),
-                loadedTravel: Number.isNaN(travel) ? null : {travel, force, designForce},
-                steered: d[47] === 1, channels: d.slice(48),
-            };
+            return wheelRigState(data(wasm.wheel_rig_model_state()));
         },
         // GetSteeringMap: [coordinate, angle] pairs, empty without a steering angle input.
         steeringMap() {
@@ -39980,6 +40077,22 @@ export async function createWheelRigModel(source, files, options = {}) {
             return Array.from({length: n / 2}, (_, i) => d.slice(2 * i, 2 * i + 2));
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The state of a multibody wheel test rig from its numbers.
+function wheelRigState(d) {
+    const [travel, force, designForce] = d.slice(44, 47);
+    return {
+        time: d[0], mass: d[1], terrainHeight: d[2], terrainOffset: d[3], output: d[4] === 1,
+        dropActive: d[5] === 1, timeDelay: d[6], normalLoad: d[7], pos: d.slice(8, 11),
+        wheelPos: d.slice(11, 14), chassisPos: d.slice(14, 17),
+        hub: {rot: d.slice(17, 21), linVel: d.slice(21, 24), angVelLocal: d.slice(24, 27)},
+        steeringActuator: d[27], steeringAngle: d[28], steeringCorrection: d[29],
+        linMotorForce: d[30], rotMotorLoad: d[31], tireForce: d.slice(32, 35), tireMoment: d.slice(35, 38),
+        wheelForce: d.slice(38, 41), wheelMoment: d.slice(41, 44),
+        loadedTravel: Number.isNaN(travel) ? null : {travel, force, designForce},
+        steered: d[47] === 1, channels: d.slice(48),
     };
 }
 
@@ -40608,14 +40721,21 @@ function tdpfHydroInit(wasm, bytes, bodies, options) {
 // Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
 export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
     const wasm = await instantiate(source);
-    const components = tdpfHydroInit(wasm, bytes, bodies, options);
+    return tdpfHydroHandle(wasm, bodies, tdpfHydroInit(wasm, bytes, bodies, options));
+}
+
+const tdpfGroups = (data, n) =>
+    Array.from({ length: data.length / n }, (_, i) => Array.from(data.subarray(i * n, (i + 1) * n)));
+const tdpfLoad = l => ({ force: l.slice(0, 3), torque: l.slice(3) });
+
+// The hydrodynamic model that the Wasm instance holds (see createTdpfHydro).
+function tdpfHydroHandle(wasm, bodies, components) {
+    const groups = tdpfGroups, load = tdpfLoad;
     function query(action, argument = 0, input = []) {
         check(Number.isFinite(argument));
         writeVectors(wasm, wasm.mesh_values, input);
         return geometryResult(wasm, wasm.tdpf_hydro_query(action, argument));
     }
-    const groups = (data, n) => Array.from({ length: data.length / n }, (_, i) => Array.from(data.subarray(i * n, (i + 1) * n)));
-    const load = l => ({ force: l.slice(0, 3), torque: l.slice(3) });
     return {
         bodies, components,
         memoryBytes: () => wasm.memory.buffer.byteLength,
@@ -40651,52 +40771,58 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
             check(input.length === 23 * bodies && floatGravity.length === 3);
             writeVectors(wasm, wasm.mesh_values, input, floatGravity, referencePoints.flat());
             check(wasm.tdpf_floating_init(referencePoints.length));
-            const state = data => ({
-                time: data[0],
-                bodies: groups(data.subarray(1, 1 + 13 * bodies), 13).map(s => ({
-                    position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10),
-                })),
-            });
-            const run = (action, argument = 0) => {
-                check(Number.isFinite(argument));
-                return geometryResult(wasm, wasm.tdpf_floating_query(action, argument));
-            };
-            return {
-                state: () => state(run(0)),
-                reset: () => state(run(1)),
-                step(h) {
-                    const data = run(2, h);
-                    return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
-                },
-                massMatrix: () => groups(run(3), 6 * bodies),
-                // Joints and springs before the first step (tdpf::constraints): { kind: "lock" |
-                // "revolute" | "prismatic", body1, body2 (index, null for the fixed ground), frame1,
-                // frame2: { position, rotation [w, x, y, z] } } as ChLinkLock::Initialize(body1, body2,
-                // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
-                // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
-                // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
-                // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
-                // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
-                setAddedMassBlocks(blocks) {
-                    check(Array.isArray(blocks) && blocks.length === bodies);
-                    const input = blocks.flat(2);
-                    check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
-                    writeVectors(wasm, wasm.mesh_values, input);
-                    check(wasm.tdpf_floating_added_mass());
-                },
-                links(list, recovery = 0.6) {
-                    check(Array.isArray(list) && list.length <= 64 && Number.isFinite(recovery));
-                    const body = b => (b === null ? -1 : b);
-                    const frame = f => [...f.position, ...f.rotation];
-                    const input = list.flatMap(l => l.kind === "spring"
-                        ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
-                        : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
-                            ...frame(l.frame1), ...frame(l.frame2)]);
-                    check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
-                    writeVectors(wasm, wasm.mesh_values, input);
-                    check(wasm.tdpf_floating_links(list.length, recovery));
-                },
-            };
+            return tdpfFloatingHandle(wasm, bodies);
+        },
+    };
+}
+
+// The floating system that the Wasm instance holds (see `float` of createTdpfHydro).
+function tdpfFloatingHandle(wasm, bodies) {
+    const groups = tdpfGroups, load = tdpfLoad;
+    const state = data => ({
+        time: data[0],
+        bodies: groups(data.subarray(1, 1 + 13 * bodies), 13).map(s => ({
+            position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10),
+        })),
+    });
+    const run = (action, argument = 0) => {
+        check(Number.isFinite(argument));
+        return geometryResult(wasm, wasm.tdpf_floating_query(action, argument));
+    };
+    return {
+        state: () => state(run(0)),
+        reset: () => state(run(1)),
+        step(h) {
+            const data = run(2, h);
+            return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
+        },
+        massMatrix: () => groups(run(3), 6 * bodies),
+        // Joints and springs before the first step (tdpf::constraints): { kind: "lock" |
+        // "revolute" | "prismatic", body1, body2 (index, null for the fixed ground), frame1,
+        // frame2: { position, rotation [w, x, y, z] } } as ChLinkLock::Initialize(body1, body2,
+        // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
+        // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
+        // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
+        // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
+        // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
+        setAddedMassBlocks(blocks) {
+            check(Array.isArray(blocks) && blocks.length === bodies);
+            const input = blocks.flat(2);
+            check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
+            writeVectors(wasm, wasm.mesh_values, input);
+            check(wasm.tdpf_floating_added_mass());
+        },
+        links(list, recovery = 0.6) {
+            check(Array.isArray(list) && list.length <= 64 && Number.isFinite(recovery));
+            const body = b => (b === null ? -1 : b);
+            const frame = f => [...f.position, ...f.rotation];
+            const input = list.flatMap(l => l.kind === "spring"
+                ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
+                : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
+                    ...frame(l.frame1), ...frame(l.frame2)]);
+            check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
+            writeVectors(wasm, wasm.mesh_values, input);
+            check(wasm.tdpf_floating_links(list.length, recovery));
         },
     };
 }
@@ -42709,7 +42835,8 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     const read = () => data[offset++];
     const xyz = () => [read(), read(), read()];
     const gravity = xyz();
-    const settings = { maxIterations, timeStep, endTime };
+    // No iterations for a linear solver, whose system is solved directly.
+    const settings = { maxIterations: maxIterations || null, timeStep, endTime };
     const bodies = Array.from({ length: nb }, (_, i) => {
         const fixed = !!read(), mass = read(), inertia = xyz(), position = xyz();
         const radius = read(), dimensions = xyz(), friction = read(), restitution = read();
@@ -42769,10 +42896,447 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     };
 }
 
+// ChParserMbsYAML with any number of instances of its model in one system. `files` holds the texts `simulation` (the
+// blocks simulation, output and visualization), `solver` and `model`; a missing one is not loaded. A name is that of the
+// model file, without a prefix; a null instance is the current one, the last that populate made. A refused call throws a
+// RangeError with the reason and changes nothing. A lookup gives the index of the item: of a body in state().bodies, of a
+// mesh for meshNodes, of a motor among those of all instances. options.compiledQuirks gives the results of the compiled
+// class: a motor controller drives the motors of all instances, a second load controller of a name is ignored,
+// applyMotorControllerActuations swaps the actuation and the time, findNodeXYZ counts through the nodes of all instances,
+// and depopulate leaves motors behind, after which the bodies only drift.
+export async function createMbsYamlParser(source, files = {}, options = {}) {
+    const quirks = options?.compiledQuirks ?? false;
+    check(files && typeof files === "object" && typeof quirks === "boolean");
+    const { simulation = "", solver = "", model = "" } = files;
+    const texts = [simulation, solver, model];
+    check(texts.every(t => typeof t === "string" && t.length <= 1024 * 1024 && !t.includes("\0")));
+    const wasm = await instantiate(source);
+    check(typeof wasm.mbs_parser_load === "function");
+    const put = text => {
+        check(typeof text === "string" && !text.includes("\0") && text.length <= 1024);
+        writeBytes(wasm, new TextEncoder().encode(text));
+    };
+    const answer = value => {
+        if (value < 0) throw new RangeError(readText(wasm, -value));
+        return value;
+    };
+    const numbers = count => count > 0 ? Array.from(geometryResult(wasm, count)) : [];
+    writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
+    answer(wasm.mbs_parser_load(quirks));
+    const info = () => {
+        const [hasModel, hasSolver, count, present, nsc, gx, gy, gz, time, timeStep, ...firstBodies] =
+            numbers(wasm.mbs_parser_info());
+        check(firstBodies.length === present);
+        return { hasModelData: !!hasModel, hasSolverData: !!hasSolver, numInstances: count,
+            contactMethod: nsc ? "NSC" : "SMC", gravity: [gx, gy, gz], time, timeStep, firstBodies };
+    };
+    const at = instance => {
+        check(instance === null || Number.isInteger(instance) && instance >= 0 && instance < 2 ** 31);
+        return instance ?? -1;
+    };
+    const find = (kind, name, instance = null, node = 0) => {
+        check(Number.isInteger(node) && node >= 0 && node < 2 ** 31);
+        const place = at(instance);
+        put(name);
+        return numbers(answer(wasm.mbs_parser_find(kind, node, place)));
+    };
+    const pair = ([mesh, node]) => ({ mesh, node });
+    // The attached controllers of the caller: { controller, slot, motor, name, instance }.
+    let controllers = [];
+    const parser = {};
+    const attach = (motor, controller, name, instance) => {
+        check(typeof controller?.[motor ? "getActuation" : "getLoad"] === "function");
+        const place = at(instance);
+        check(place >= 0);
+        put(name);
+        answer(wasm.mbs_parser_attach(motor, place, false));
+        controller.initialize?.(parser, instance);
+        if (quirks && controllers.some(c => c.motor === motor && c.name === name)) return;
+        put(name);
+        const slot = answer(wasm.mbs_parser_attach(motor, place, true));
+        controllers.push({ controller, slot, motor, name, instance });
+    };
+    const state = () => {
+        const count = wasm.mbs_parser_state();
+        check(count > 0);
+        const a = geometryResult(wasm, count), vec = (start, length = 3) => Array.from(a.subarray(start, start + length));
+        // The place of a body of a removed instance is null.
+        const body = i => Number.isNaN(a[i]) ? null : { position: vec(i), rotation: vec(i + 3, 4),
+            velocity: vec(i + 7), angularVelocity: vec(i + 10) };
+        return { time: a[0], bodies: Array.from({ length: (count - 1) / 13 }, (_, i) => body(1 + 13 * i)) };
+    };
+    const apply = (motor, values) => {
+        check(values && typeof values === "object");
+        const entries = Object.entries(values);
+        const list = entries.flatMap(([, value]) => motor ? [value] : vector(value));
+        check(list.every(Number.isFinite) && entries.every(([name]) => name && !name.includes("\0")));
+        writeBytes(wasm, new TextEncoder().encode(entries.map(([name]) => name).join("\0")));
+        writeVectors(wasm, wasm.mesh_values, list);
+        answer(wasm.mbs_parser_apply(motor));
+    };
+    return Object.assign(parser, {
+        ...yamlParserMethods(wasm),
+        // HasModelData, HasSolverData, GetNumInstances and the system of CreateSystem.
+        info,
+        // Populate at { position (m), rotation } with a prefix for the names; returns the instance.
+        populate({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}, prefix = "") {
+            check(position?.length === 3 && rotation?.length === 4);
+            put(prefix);
+            writeVectors(wasm, wasm.mesh_values, position, rotation);
+            return answer(wasm.mbs_parser_populate());
+        },
+        // Depopulate: the later instances, and their controllers, move down by one index.
+        depopulate(instance) {
+            check(at(instance) >= 0);
+            answer(wasm.mbs_parser_depopulate(instance));
+            controllers = controllers.filter(c => c.instance !== instance);
+            for (const c of controllers) c.instance -= +(c.instance > instance);
+        },
+        findBodyByName: (name, instance = null) => find(0, name, instance)[0],
+        findBodiesByName: name => find(1, name),
+        findMotorByName: (name, instance = null) => find(2, name, instance)[0],
+        findMotorsByName: name => find(3, name),
+        findMeshByName: (name, instance = null) => find(4, name, instance)[0],
+        findMeshesByName: name => find(5, name),
+        // { mesh, node } of a node counted from zero.
+        findNodeXYZ: (mesh, node, instance = null) => pair(find(6, mesh, instance, node)),
+        findNodeXYZrot: (mesh, node, instance = null) => pair(find(7, mesh, instance, node)),
+        // A controller is { initialize?(parser, instance), synchronize?(time), advance?(step), getLoad() } with the load in N
+        // or N m, or getActuation() for a motor. Each step calls the last three in this order.
+        attachLoadController: (controller, name, instance) => attach(false, controller, name, instance),
+        attachMotorController: (controller, name, instance) => attach(true, controller, name, instance),
+        // The loads { name: [x, y, z] } or actuations { name: value } in all instances.
+        applyLoadControllerLoads: loads => apply(false, loads),
+        applyMotorControllerActuations: actuations => apply(true, actuations),
+        // DoStepDynamics; returns the new state. A failed step throws and leaves the system as it was.
+        step() {
+            const { time, timeStep } = info();
+            for (const { controller, slot, motor } of controllers) {
+                controller.synchronize?.(time);
+                controller.advance?.(timeStep);
+                const [x, y, z] = motor ? [controller.getActuation(), 0, 0] : vector(controller.getLoad());
+                check(Number.isFinite(x) && wasm.mbs_parser_set_controller(slot, x, y, z));
+            }
+            check(wasm.mbs_parser_step());
+            return state();
+        },
+        // { time, bodies: [{ position, rotation, velocity, angularVelocity } or null] }, world axes.
+        state,
+        // [{ position, slope, velocity }] of a mesh.
+        meshNodes(mesh) {
+            const a = numbers(wasm.mbs_parser_nodes(index(mesh, 2 ** 31)));
+            check(a.length > 0);
+            return Array.from({ length: a.length / 9 }, (_, i) => ({ position: a.slice(9 * i, 9 * i + 3),
+                slope: a.slice(9 * i + 3, 9 * i + 6), velocity: a.slice(9 * i + 6, 9 * i + 9) }));
+        },
+        // CreateFEAVisualizationAssets: the shapes of a mesh, with the names of createRenderScene and feaGlyphTypes.
+        meshShapes(name, instance = null) {
+            const place = at(instance);
+            put(name);
+            const a = numbers(answer(wasm.mbs_parser_shapes(place)));
+            return Array.from({ length: a.length / 12 }, (_, i) => {
+                const v = a.slice(12 * i, 12 * i + 12);
+                return { data: feaDataTypes[v[0]], glyph: feaGlyphTypes[v[1]], colormap: palettes[v[2]], range: [v[3], v[4]],
+                    smooth: !!v[5], wireframe: !!v[6], symbolsThickness: v[7], symbolsColor: v.slice(8, 11) };
+            });
+        },
+        // GetOutputComponents: a component set that createOutput takes.
+        outputComponents() {
+            const a = numbers(answer(wasm.mbs_parser_output())), size = a.pop();
+            const names = size > 0 ? readText(wasm, size).split("\0") : [];
+            const lists = ["bodies", "joints", "bushings", "tsdas", "rsdas", "linMotors", "rotMotors", "meshNodes"];
+            const set = Object.fromEntries(lists.map(list => [list, []]));
+            for (let i = 0, item = 0; i < a.length; item++) {
+                const [list, id, count] = a.slice(i, i + 3), v = a.slice(i + 3, i += 3 + count), name = names[item];
+                if (list === 0) set.bodies.push({ id, name, com: v.slice(0, 19), ref: v.slice(19) });
+                else if (list === 1) set.joints.push({ id, name, values: v.slice(0, 12), violations: v.slice(12) });
+                else if (list < 7) set[lists[list]].push({ id, name, values: v });
+                else {
+                    if (set.meshNodes.at(-1)?.mesh !== name) set.meshNodes.push({ mesh: name, nodes: [] });
+                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6) });
+                }
+            }
+            return set;
+        },
+        // WriteOutput of a frame; false without output. outputFile() gives the file.
+        writeOutput(frame, time) {
+            check(Number.isInteger(frame) && Math.abs(frame) < 2 ** 31 && Number.isFinite(time));
+            return !!answer(wasm.mbs_parser_write_output(frame, time));
+        },
+        // GetMotorActuationTypeString of MotorActuation (0 position, 1 speed, 2 force, 3 none).
+        motorActuationTypeString: type => readText(wasm, wasm.mbs_parser_actuation_name(type)),
+    });
+}
+
+// The Wasm instance with the parser that the export `load` makes of a wrapper file, the other files by name and the folder of
+// the wrapper, and the calls that the parsers share.
+async function yamlScene(source, load, wrapper, files, reference, options) {
+    const quirks = options?.compiledQuirks ?? false;
+    const field = value => typeof value === "string" && !value.includes("\0");
+    check(field(wrapper) && field(reference) && files && typeof files === "object" && typeof quirks === "boolean");
+    const parts = Object.entries(files);
+    const fits = texts => texts.every(field) && texts.reduce((sum, text) => sum + text.length + 1, 0) <= 8 * 1024 * 1024;
+    check(parts.length <= 256 && fits([reference, wrapper, ...parts.flat()]));
+    const wasm = await instantiate(source);
+    const run = typeof load === "function" ? () => load(wasm, quirks) : () => wasm[load](quirks);
+    const put = texts => writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
+    const answer = value => {
+        if (value < 0) throw new RangeError(readText(wasm, -value));
+        return value;
+    };
+    const numbers = count => Array.from(geometryResult(wasm, count));
+    put([reference, wrapper, ...parts.flat()]);
+    answer(run());
+    return { wasm, field, fits, put, answer, numbers };
+}
+
+// ChParserWheelRigYAML: the test rig of a WHEEL_RIG file. `wrapper` is the text of that file and `files` maps the name of
+// every other file to its text: the YAML files by the names that the documents hold, the vehicle JSON files by their
+// resolved names, and the mesh of a rigid tire by the name in the tire file. `reference` is the folder of the wrapper.
+// options.compiledQuirks repeats the compiled results where these differ from the documentation. Granular and CRM terrain
+// are read (describeMbsYaml gives their settings) and refused by createRig. No file is written and no program runs.
+export async function createWheelRigYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
+    const { wasm, field, fits, put, answer, numbers } = await yamlScene(source, "rig_parser_load", wrapper, files, reference, options);
+    const factories = new Map();
+    const info = () => {
+        const size = answer(wasm.rig_parser_info());
+        const [output, plots, custom, rig, rigStep, time, end] = numbers(7);
+        const [assembly, ...rest] = size > 0 ? readText(wasm, size).split("\0") : [""];
+        const parameters = {};
+        for (let i = 0; i < rest.length; i += 2) parameters[rest[i]] = rest[i + 1];
+        return { outputEnabled: !!output, plotsEnabled: !!plots, custom: !!custom, hasRig: !!rig, rigStep, time,
+            patchEndReached: !!end, assembly, parameters };
+    };
+    return {
+        ...yamlParserMethods(wasm),
+        // OutputEnabled, PlotsEnabled, IsCustomAssembly, GetAssemblyName with the parameters, GetRigStep (s), whether GetRig
+        // gives a rig, its time (s) and PatchEndReached.
+        info,
+        // RegisterWheelAssembly: `factory(parameters)` gives { wheel, tire, suspension?, mesh? }, the texts of the JSON files
+        // and of the OBJ mesh of a rigid tire. A second factory of a name replaces the first.
+        registerWheelAssembly(name, factory) {
+            check(field(name) && typeof factory === "function" && (factories.has(name) || factories.size < 256));
+            factories.set(name, factory);
+        },
+        // CreateRig: build and initialize the rig. A new call replaces it; a refusal throws and keeps it.
+        createRig() {
+            const { custom, assembly, parameters } = info();
+            if (custom && factories.has(assembly)) {
+                const { wheel, tire, suspension = "", mesh = "" } = factories.get(assembly)(parameters) ?? {};
+                check(fits([assembly, wheel, tire, suspension, mesh]));
+                put([assembly, wheel, tire, suspension, mesh]);
+                answer(wasm.rig_parser_register());
+            }
+            answer(wasm.rig_parser_create());
+        },
+        // ChWheelTestRig::Advance(step) in s: { dropDone, outputEnabled }.
+        advance(step = info().rigStep) {
+            check(Number.isFinite(step) && step > 0);
+            const e = answer(wasm.rig_parser_advance(step));
+            return { dropDone: (e & 1) !== 0, outputEnabled: (e & 2) !== 0 };
+        },
+        // The state of the rig, as createWheelRigModel gives it.
+        state: () => wheelRigState(numbers(answer(wasm.rig_parser_state()))),
+        // WriteOutput: write the output channels as a frame and record them for the plots. False without a rig.
+        // outputFile() gives the database.
+        writeOutput(frame, time) {
+            check(Number.isInteger(frame) && Math.abs(frame) < 2 ** 31 && Number.isFinite(time));
+            return !!answer(wasm.rig_parser_write_output(frame, time));
+        },
+        // GeneratePlots: { plots: [{ file, command, windowsCommand, script }], warnings }, the Gnuplot script of each figure.
+        generatePlots() {
+            const [count, ...rest] = readText(wasm, answer(wasm.rig_parser_plots())).split("\0");
+            const warnings = rest.splice(0, Number(count));
+            const plots = Array.from({ length: rest.length / 4 }, (_, i) => {
+                const [file, command, windowsCommand, script] = rest.slice(4 * i, 4 * i + 4);
+                return { file, command, windowsCommand, script };
+            });
+            return { plots, warnings };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChParserVehicleYAML: the vehicle of a VEHICLE file with its powertrain, tires and terrain. `wrapper` is the text of that file
+// and `files` maps the name of every other file to its text: the YAML files by the names in the documents, the vehicle, engine,
+// transmission, tire and terrain files by their resolved names, and the JSON and OBJ files that these name by the names in
+// them, relative to data/vehicle. `reference` is the folder of the wrapper. options.compiledQuirks repeats the
+// compiled results where these differ from the documentation. A height map is given as a gray image in the plain PGM format.
+// A band track of ANCF shells is refused. A tracked vehicle has no contacts here: it moves as with all its collisions off.
+export async function createVehicleYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
+    const { wasm, answer, numbers } = await yamlScene(source, "vehicle_parser_load", wrapper, files, reference, options);
+    const info = () => {
+        const [model, output, tracked, timestep, vehicle, terrain, chassis, axles, steerings, tracks, driveline, ...visuals] =
+            numbers(answer(wasm.vehicle_parser_info()));
+        const names = ["chassis", "trailer", "subchassis", "suspension", "steering", "wheel", "tire", "track"];
+        const types = ["none", "primitives", "mesh", "collision"];
+        return { hasModelData: !!model, outputEnabled: !!output, type: tracked ? "Tracked" : "Wheeled", timestep,
+            hasVehicle: !!vehicle, hasTerrain: !!terrain,
+            outputs: { chassis: !!chassis, axles, steerings, tracks, driveline: !!driveline },
+            visuals: Object.fromEntries(names.map((name, i) => [name, types[visuals[i]] ?? null])) };
+    };
+    const vector = ([x, y, z]) => ({ x, y, z });
+    const rotation = ([w, x, y, z]) => ({ w, x, y, z });
+    return {
+        ...yamlParserMethods(wasm),
+        // HasModelData, OutputEnabled, GetVehicleTypeAsString, GetTimestep (s), whether GetVehicle and GetTerrain give an object, the
+        // subsystems with output (counts of axles, steerings and track assemblies) and the visualization type of each group of parts.
+        info,
+        // PrintOutputFileInfo: the text with the names of the output files, empty without output.
+        printOutputFileInfo() {
+            const size = answer(wasm.vehicle_parser_file_info());
+            return size > 0 ? readText(wasm, size) : "";
+        },
+        // CreateVehicle: a new call replaces the vehicle; a refusal throws and keeps it.
+        createVehicle() {
+            answer(wasm.vehicle_parser_create());
+        },
+        // Synchronize with { throttle, steering, braking, clutch }, which are limited to [0, 1] and the steering to [-1, 1], then
+        // Advance and DoStepDynamics over `step` in s. A refusal throws and keeps the state.
+        advance({ throttle = 0, steering = 0, braking = 0, clutch = 0 } = {}, step = info().timestep) {
+            check([throttle, steering, braking, clutch].every(Number.isFinite) && Number.isFinite(step) && step > 0);
+            answer(wasm.vehicle_parser_advance(throttle, steering, braking, clutch, step));
+        },
+        // GetVehicle: time (s), GetPos (m), GetRot, GetSpeed (m/s), the powertrain output torque (N m), the speeds of engine,
+        // transmission motorshaft and driveshaft (rad/s), the gear, the mass (kg), and `parts` with the world motion of the spindles
+        // (left then right of every axle) or of the bodies of a tracked vehicle.
+        vehicle() {
+            const v = numbers(answer(wasm.vehicle_parser_state()));
+            const parts = [];
+            for (let i = 15; i < v.length; i += 13)
+                parts.push({ position: vector(v.slice(i)), rotation: rotation(v.slice(i + 3)), velocity: vector(v.slice(i + 7)),
+                    angularVelocity: vector(v.slice(i + 10)) });
+            return { time: v[0], position: vector(v.slice(1)), rotation: rotation(v.slice(4)), speed: v[8], outputTorque: v[9],
+                motorSpeed: v[10], motorshaftSpeed: v[11], gear: v[12], driveshaftSpeed: v[13], mass: v[14], parts };
+        },
+        // GetTerrain: height (m), normal and friction coefficient below a point in m. Throws without a terrain.
+        terrain({ x, y, z }) {
+            check([x, y, z].every(Number.isFinite));
+            const [height, nx, ny, nz, friction] = numbers(answer(wasm.vehicle_parser_terrain(x, y, z)));
+            return { height, normal: { x: nx, y: ny, z: nz }, friction };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The ChParserYAML part of a YAML parser: the settings that all parsers share, the output database
+// and the frames that Output and Render choose. `text` is the YAML text of a parser of the caller
+// with the optional blocks output, visualization and simulation.frame_acceleration (any other key
+// is left to the caller) and the optional key name; an empty text gives the defaults of the
+// constructor. Nothing is printed and no file is opened: the methods return the terminal text, and
+// outputFile() gives { name, bytes }, the file that the C++ database writes when it is closed.
+// options.compiledQuirks starts with the image directory "." of the compiled class when the text has a
+// visualization block, instead of the documented "./images".
+export async function createYamlParser(source, text = "", label = "parser", options = {}) {
+    const quirks = options?.compiledQuirks ?? false;
+    const field = value => typeof value === "string" && !value.includes("\0");
+    check(field(text) && field(label) && text.length <= 1024 * 1024 && label.length <= 1024 && typeof quirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.yaml_parser_load === "function");
+    writeBytes(wasm, new TextEncoder().encode(`${label}\0${text}`));
+    const status = wasm.yaml_parser_load(quirks);
+    if (status < 0) throw new RangeError(readText(wasm, -status));
+    return {
+        ...yamlParserMethods(wasm),
+        // ChParserYAML::WriteOutput, which opens the output file. False without output.
+        writeOutput: () => !!wasm.yaml_parser_write_output(),
+        // Output(time): the frame that was written, or null when none is due. A call gives at most one frame.
+        output(time) {
+            check(Number.isFinite(time));
+            const frame = wasm.yaml_parser_output(time);
+            return frame < 0 ? null : frame;
+        },
+    };
+}
+
+// The `name NUL contents` of an output file in the text buffer.
+function yamlOutputFile(wasm, size) {
+    const all = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size);
+    const end = all.indexOf(0);
+    return { name: new TextDecoder().decode(all.subarray(0, end)), bytes: all.slice(end + 1) };
+}
+
+// The methods of ChParserYAML on the parser that the Wasm instance holds.
+function yamlParserMethods(wasm) {
+    const field = (value, limit) => {
+        check(typeof value === "string" && !value.includes("\0"));
+        const bytes = new TextEncoder().encode(value);
+        check(bytes.length <= limit);
+        return bytes;
+    };
+    const maybeText = size => size > 0 ? readText(wasm, size) : "";
+    // GetName, the output settings, the visualization settings and the frame acceleration of the
+    // parser. frames are the next frames of output and render.
+    const settings = () => {
+        const [name, imageType, outputDir, imageDir] = readText(wasm, wasm.yaml_parser_settings()).split("\0");
+        const v = Array.from(geometryResult(wasm, 21));
+        return {
+            name, verbose: !!v[8], outputDir, imageDir,
+            output: { enabled: v[0] !== 2, format: outputFormats[v[0]], mode: outputModes[v[1]], fps: v[2] },
+            visual: { enabled: !!v[3], renderFps: v[4], cameraVertical: v[5] ? "Y" : "Z", cameraLocation: v.slice(12, 15),
+                cameraTarget: v.slice(15, 18), enableShadows: !!v[6], writeImages: !!v[7], imageType },
+            frameAccelerationDirection: v.slice(18, 21), hasFrameAcceleration: !!v[9],
+            frames: { output: v[10], render: v[11] },
+        };
+    };
+    return {
+        settings,
+        // GetFrameAcceleration at a time (s), m/s^2; null without one.
+        frameAcceleration(time) {
+            check(Number.isFinite(time));
+            const value = wasm.yaml_parser_frame_acceleration(time);
+            return Number.isNaN(value) ? null : value;
+        },
+        // SetVerbose: with it setOutputDir returns the terminal text.
+        setVerbose(verbose) {
+            check(typeof verbose === "boolean" && wasm.yaml_parser_set_verbose(verbose));
+        },
+        // SetOutputDir. `exists` tells whether the directory exists; output to one that does not is
+        // refused and changes nothing. `create` is the image directory to create, or null.
+        setOutputDir(dir, exists = true) {
+            check(typeof exists === "boolean");
+            writeBytes(wasm, field(dir, 4096));
+            const size = wasm.yaml_parser_set_output_dir(exists);
+            if (size <= 0) throw new RangeError(maybeText(-size));
+            const [create, text] = readText(wasm, size).split("\0");
+            return { create: create || null, text };
+        },
+        printOutputFileInfo: () => maybeText(wasm.yaml_parser_file_text(true)),
+        printOutputFileName(label, stem) {
+            field(label, 4096);
+            field(stem, 4096);
+            writeBytes(wasm, new TextEncoder().encode(`${label}\0${stem}`));
+            const size = wasm.yaml_parser_file_text(false);
+            check(size >= 0);
+            return maybeText(size);
+        },
+        // Render(vis, time) with the answer of ChVisualSystem::Run: { run, draw, image }. When draw is
+        // set, render one frame and write it to the file image, if there is one.
+        render(time, running = true) {
+            check(Number.isFinite(time) && typeof running === "boolean");
+            const size = wasm.yaml_parser_render(running, time);
+            return { run: size >= 0, draw: size > 0, image: size > 1 ? readText(wasm, size - 1) : null };
+        },
+        // Go on from the frames of another parser, as the static counters of the compiled class do
+        // for the second parser of a process.
+        setFrames({ output, render }) {
+            check([output, render].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
+            check(wasm.yaml_parser_set_frames(output, render));
+        },
+        // Name and bytes of the output file after the frames written so far; null before the first.
+        outputFile() {
+            const size = wasm.yaml_parser_output_file();
+            check(size >= 0);
+            return size === 0 ? null : yamlOutputFile(wasm, size);
+        },
+    };
+}
+
 // Read one multibody, vehicle, wheel rig, FSI, SPH or TDPF YAML document into its typed description.
 // `kind` is "wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph" or "tdpf"; with
-// options.compiledQuirks the SPH and TDPF readers (also those of an FSI wrapper) keep the values of the compiled C++ parsers
-// (unknown keys ignored, unknown names replaced) instead of rejecting them. `catalog` maps the name of every other file the document
+// options.compiledQuirks the SPH and TDPF readers (also those of an FSI wrapper and of the CRM terrain of a wheel rig) keep the values of the compiled C++ parsers
+// (unknown keys ignored, unknown names replaced) instead of rejecting them. options.crm false refuses a CRM terrain, as a
+// parser built without it does. `catalog` maps the name of every other file the document
 // names to its text; a name in it is a file that exists. `reference` is the folder
 // of the document. Returns { rows, notes, ignored }: `rows` maps each member path to
 // its value as text, `notes` lists the silent fallbacks of the original parser and
@@ -42780,10 +43344,11 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
 // parser rejects the document.
 export async function describeMbsYaml(source, kind, label, text, catalog = {}, reference = ".", options = {}) {
     const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
-    const quirks = options?.compiledQuirks ?? false;
+    const quirks = options?.compiledQuirks ?? false, crm = options?.crm ?? true;
     check(["wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph", "tdpf", "heave"].includes(kind) && field(label) &&
         field(text) && field(reference) && catalog && typeof catalog === "object" && !Array.isArray(catalog) &&
-        typeof quirks === "boolean" && (!quirks || ["sph", "tdpf", "fsi"].includes(kind)));
+        typeof quirks === "boolean" && (!quirks || ["sph", "tdpf", "fsi", "wheelrig"].includes(kind)) &&
+        typeof crm === "boolean" && (crm || (kind === "wheelrig" && !quirks)));
     const parts = Object.entries(catalog);
     // The Wasm reader takes at most 4 MiB of input in all.
     check(text.length <= 1024 * 1024 && parts.length <= 256 &&
@@ -42791,7 +43356,7 @@ export async function describeMbsYaml(source, kind, label, text, catalog = {}, r
         parts.reduce((sum, [name, body]) => sum + name.length + body.length, text.length) <= 4 * 1024 * 1024 - 4096);
     const wasm = await instantiate(source);
     check(typeof wasm.parse_mbs_description === "function");
-    writeText(wasm, [quirks ? `${kind}+quirks` : kind, reference, label, text, ...parts.flat()].join("\0"));
+    writeText(wasm, [quirks ? `${kind}+quirks` : crm ? kind : `${kind}-crm`, reference, label, text, ...parts.flat()].join("\0"));
     const length = wasm.parse_mbs_description();
     check(length > 0);
     const lines = new TextDecoder().decode(

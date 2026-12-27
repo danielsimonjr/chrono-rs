@@ -139,6 +139,25 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SynChrono zombie row");
             continue;
         }
+        if (name === "parser-output") {
+            // Case, getter or call, then a number or a text with \n for a line break and \c for a comma.
+            assert.ok(/^[a-z0-9_]+$/.test(fields[0]) && /^[A-Za-z0-9_.()]+$/.test(fields[1]), "Invalid parser row");
+            continue;
+        }
+        if (name === "parser-fsi-yaml") {
+            // File, then a call with its number and argument, a getter or an output name, then a number or a text.
+            const [file, path, ...value] = fields;
+            assert.ok(/^((data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+|scenes\/[a-z_]+)\.yaml$/.test(file) &&
+                /^(type|(calls|get|output)\.[A-Za-z0-9_\/.: \[\]()-]+)$/.test(path) && value.length > 0, "Invalid parser call row");
+            continue;
+        }
+        if (name === "rig-crm-yaml") {
+            // File, then a member of the CRM terrain, or a refusal with its text.
+            const [file, path, ...value] = fields;
+            assert.ok(/^(data\/yaml\/[a-z_\/]+|scenes\/rig_[a-z_]+)\.yaml$/.test(file) &&
+                /^(error|without_crm|rig\.[A-Za-z0-9_.]+)$/.test(path) && value.length > 0, "Invalid CRM terrain row");
+            continue;
+        }
         if (name === "parser-mbs-yaml" || name === "parser-fluid-yaml") {
             const [file, path, ...value] = fields;
             assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&

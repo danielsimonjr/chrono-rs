@@ -40,9 +40,9 @@ fn smoothed_asset(mesh: TriangleMesh, nx: usize, ny: usize) -> ConnectedAsset {
     asset
 }
 
-/// `ChCollisionModel` default envelope, which `RayHit` removes from the
-/// Bullet hit point along the hit normal.
-const ENVELOPE: f64 = 0.03;
+/// `ChCollisionModel` default envelope of a system with NSC contacts, which `RayHit` removes from the
+/// Bullet hit point along the hit normal ([Terrain::set_mesh_envelope]).
+pub(super) const ENVELOPE: f64 = 0.03;
 
 /// Full range of the 16-bit gray levels that `STB::Gray` returns.
 pub const GRAY_RANGE: f64 = 65535.0;
@@ -58,9 +58,11 @@ pub(super) struct MeshPatch {
     soup: bool,
     /// `m_radius`: the ray runs `radius + 1000` m below the query point.
     radius: f64,
-    /// Highest world vertex plus sweep radius and envelope, the top of the
-    /// collision shape; [Terrain::sample] starts its rays 1 m above.
+    /// Highest world vertex plus sweep radius. With the envelope it is the top
+    /// of the collision shape; [Terrain::sample] starts its rays 1 m above.
     top: f64,
+    /// The collision envelope in m.
+    envelope: f64,
 }
 
 impl MeshPatch {
@@ -72,11 +74,11 @@ impl MeshPatch {
             let hit = segment
                 .cast(&self.mesh, self.frame, self.sweep, 0.)
                 .ok()??;
-            let point = hit.point - hit.normal * f64::from(ENVELOPE as f32);
+            let point = hit.point - hit.normal * f64::from(self.envelope as f32);
             return Some((point, hit.normal));
         }
         let hit = segment
-            .cast(&self.mesh, self.frame, self.sweep, ENVELOPE)
+            .cast(&self.mesh, self.frame, self.sweep, self.envelope)
             .ok()??;
         Some((hit.point, hit.normal))
     }
@@ -94,7 +96,15 @@ impl MeshPatch {
     }
 
     pub(super) fn top(&self) -> f64 {
-        self.top
+        self.top + self.envelope
+    }
+
+    pub(super) fn envelope(&self) -> f64 {
+        self.envelope
+    }
+
+    pub(super) fn set_envelope(&mut self, envelope: f64) {
+        self.envelope = envelope;
     }
 
     /// Pose, collision mesh and sweep radius for the ground body.
@@ -198,8 +208,7 @@ impl Terrain {
             .iter()
             .map(|&v| frame.transform_point(v).z)
             .fold(f64::NEG_INFINITY, f64::max)
-            + sweep
-            + ENVELOPE;
+            + sweep;
         let mesh = CollisionMesh::new(surface)?;
         if !top.is_finite() {
             return None;
@@ -211,6 +220,7 @@ impl Terrain {
             soup: false,
             radius,
             top,
+            envelope: ENVELOPE,
         };
         Some(self.push(Surface::Mesh(Box::new(patch)), friction, Some(kind)))
     }
@@ -513,6 +523,27 @@ mod tests {
         let frame = Frame::new(Vec3::new(1., 2., 0.5), Quat::from_axis_angle(axis, angle));
         terrain.add_mesh_patch(frame, mesh, 0.01, 0.45).unwrap();
         terrain
+    }
+
+    #[test]
+    fn the_envelope_of_mesh_patches_survives_a_checkpoint() {
+        let mut terrain = tilted_patch(0.7);
+        let loc = Vec3::new(1.2, 2.1, 9.);
+        let height = |t: &Terrain| t.find_point(loc).unwrap().unwrap().height;
+        let (before, bytes) = (height(&terrain), save(&terrain));
+        for refused in [-1e-9, 1.0 + 1e-9, f64::NAN, f64::INFINITY] {
+            assert!(!terrain.set_mesh_envelope(refused));
+            assert_eq!(save(&terrain), bytes);
+        }
+        assert!(terrain.set_mesh_envelope(1.) && terrain.set_mesh_envelope(0.));
+        assert!((height(&terrain) - before).abs() > 1e-5);
+        let own = save(&terrain);
+        assert_ne!(own, bytes);
+        let copy = Terrain::read(&mut Reader::new(&own, *b"TERR").unwrap()).unwrap();
+        assert_eq!(save(&copy), own);
+        assert_eq!(height(&copy), height(&terrain));
+        assert!(terrain.set_mesh_envelope(ENVELOPE));
+        assert_eq!(save(&terrain), bytes);
     }
 
     #[test]

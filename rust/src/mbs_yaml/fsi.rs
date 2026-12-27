@@ -6,7 +6,7 @@
 //! [`TdpfDescription`]), as `ChParserFsiYAML::LoadFile` constructs a `ChParserSphYAML` or
 //! a `ChParserTdpfYAML`. FSI bodies keep their collision shapes, FSI meshes their BCE
 //! settings. Times are in seconds, gravity in m/s².
-use super::build::{BuildError, Part};
+use super::build::{BuildError, Model, Part};
 use super::description::{read_frame_acceleration, FrameAcceleration, MbsDescription};
 use super::description::{JointType, TsdaForce};
 use super::sph::{ReadOptions, SphDescription};
@@ -41,6 +41,35 @@ impl FluidType {
 pub enum FluidModel {
     Sph(Box<SphDescription>),
     Tdpf(Box<TdpfDescription>),
+}
+
+impl FluidModel {
+    /// `ReadFluidSystemType` of a fluid file, then the constructor of the parser of that type: `read` gives the files that
+    /// the text names.
+    pub fn load(
+        label: &str,
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        options: ReadOptions,
+    ) -> Res<Self> {
+        Ok(match read_fluid_type(label, text)? {
+            FluidType::Sph => {
+                Self::Sph(Box::new(SphDescription::load(label, text, read, options)?))
+            }
+            FluidType::Tdpf => {
+                Self::Tdpf(Box::new(TdpfDescription::load(label, text, read, options)?))
+            }
+        })
+    }
+
+    /// `GetType`: the type that the file names. The compiled member is never set (ChParserCfdYAML.h:63), so the compiled
+    /// function gives an arbitrary value.
+    pub fn kind(&self) -> FluidType {
+        match self {
+            Self::Sph(_) => FluidType::Sph,
+            Self::Tdpf(_) => FluidType::Tdpf,
+        }
+    }
 }
 
 /// `fsi::NodeDirectionsMode`.
@@ -102,7 +131,7 @@ pub struct FsiDescription {
     pub notes: Vec<String>,
 }
 
-fn missing(path: &str) -> YamlError {
+pub(super) fn missing(path: &str) -> YamlError {
     YamlError {
         path: path.into(),
         message: "file not found".into(),
@@ -170,22 +199,9 @@ impl FsiDescription {
                 &|name| exists(name),
             )?;
             let fluid_text = read(&fluid_file).ok_or_else(|| missing(&fluid_file))?;
-            let fluid = read_fluid_type(&fluid_file, &fluid_text)?;
             let fluid_read = |name: &str| read(&sibling(&fluid_file, name));
-            let fluid_model = match fluid {
-                FluidType::Sph => FluidModel::Sph(Box::new(SphDescription::load(
-                    &fluid_file,
-                    &fluid_text,
-                    &fluid_read,
-                    options,
-                )?)),
-                FluidType::Tdpf => FluidModel::Tdpf(Box::new(TdpfDescription::load(
-                    &fluid_file,
-                    &fluid_text,
-                    &fluid_read,
-                    options,
-                )?)),
-            };
+            let fluid_model = FluidModel::load(&fluid_file, &fluid_text, &fluid_read, options)?;
+            let fluid = fluid_model.kind();
             let mut d = Self {
                 name: "model".into(),
                 use_degrees: true,
@@ -378,6 +394,11 @@ impl FsiDescription {
     /// mesh or hull collision shapes of an FSI body, and motors or load controllers of the
     /// multibody model, which the coupled step does not drive.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
+        self.sph_system_of(None)
+    }
+
+    /// [`FsiDescription::sph_system`] on a built multibody model of the wrapper, or on a new one.
+    pub(super) fn sph_system_of(&self, model: Option<&Model>) -> Result<SphFsi, BuildError> {
         use crate::sph::problem::{Problem, RigidBody, Shape};
         use crate::sph::run::Config;
         let f = &self.fluid_file;
@@ -393,7 +414,14 @@ impl FsiDescription {
         if !(self.step.is_finite() && self.step > 0.) {
             return fluid_refusal(f, "the co-simulation step must be positive");
         }
-        let model = super::build::Model::build(self.mbs.clone(), crate::math::Frame::IDENTITY, "")?;
+        let built;
+        let model = match model {
+            Some(model) => model,
+            None => {
+                built = Model::build(self.mbs.clone(), crate::math::Frame::IDENTITY, "")?;
+                &built
+            }
+        };
         if !model.motors.is_empty() || !model.controllers.is_empty() {
             return fluid_refusal(
                 f,
@@ -407,7 +435,10 @@ impl FsiDescription {
             name: f.clone(),
             reason: format!("{e:?}"),
         };
-        let (mut problem, props) = Problem::from_description(d).map_err(problem_error)?;
+        let (mut problem, mut props) = Problem::from_description(d).map_err(problem_error)?;
+        // The fluid has the gravity of the wrapper before its particles get their pressure
+        // (ChParserFsiYAML.cpp:230 comes before Initialize, line 264).
+        props.gravity = self.gravity;
         let mut config = Config::from_description(d, &props).map_err(problem_error)?;
         config.gravity = self.gravity;
         let mut rigid = Vec::new();
@@ -463,7 +494,7 @@ impl FsiDescription {
     }
 }
 
-fn fluid_refusal<T>(name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
+pub(super) fn fluid_refusal<T>(name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
     Err(BuildError {
         part: Part::Fluid,
         name: name.into(),
