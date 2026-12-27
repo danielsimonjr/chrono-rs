@@ -13,13 +13,13 @@
 //! which grows to 5.8e-4 m in x at 1.5 s for every number of sweeps: the compiled
 //! step still applies the tire forces of the step before, and here they turn
 //! with the vehicle (the cause is not proved).
-//! Tolerances, by column after step and time: x, y, z (m), quaternion (1),
-//! speed (m/s), spindle omegas (rad/s), COM velocity (m/s): 1e-3, 1e-3, 2e-4,
-//! 3e-4, 1e-4, 2e-4, 5e-4, 4.5e-3, 0.035, 0.035, 0.06, 0.03, 4e-3 each
-//! (measured natively or in Wasm 5.8e-4, 9.1e-4, 9.8e-5, 1.3e-4, 4e-5, 8e-5,
-//! 2.4e-4, 2.2e-3, 0.015, 0.016, 0.03, 0.014, 2.1e-3). At step -1 the frame
-//! lands exactly on the target and the height, speed, wheel speeds and COM
-//! velocity in the reference axes keep the values of the row before to 1e-9.
+//! TOLERANCE covers position, quaternion, speed, spindle speeds and COM
+//! velocity. With the lags above and lagged tire forces, the compiled
+//! plane row lowers the largest native position error from 3.99 mm to
+//! 0.914 mm. See wheeled-jacobian.md for the paired Rust and Wasm results.
+//! At step -1 the frame lands exactly on the target. The height, speed,
+//! wheel speeds and COM velocity in the reference axes keep the values
+//! of the previous row to 1e-9.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -55,7 +55,8 @@ const PARTS: [&str; 8] = [
 
 /// Tolerance of each CSV column after step and time.
 const TOLERANCE: [f64; 15] = [
-    1e-3, 1e-3, 2e-4, 3e-4, 1e-4, 2e-4, 5e-4, 4.5e-3, 0.035, 0.035, 0.06, 0.03, 4e-3, 4e-3, 4e-3,
+    0.000714, 0.001, 0.000117, 0.000165, 4.49e-05, 9.5e-05, 0.000297, 0.00274, 0.0172, 0.0227,
+    0.0339, 0.0162, 0.00237, 0.00303, 0.00132,
 ];
 
 fn scene() -> (System, Train, Couplings, WheeledVehicle) {

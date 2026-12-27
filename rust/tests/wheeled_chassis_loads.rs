@@ -10,15 +10,17 @@
 //! -500 t) N at (1, 0, 0.3) m and the torque (0, 0, 400 cos πt) N·m; variant 2
 //! has no load.
 //!
-//! Tolerances, declared before the comparison, by column after variant, step
-//! and time: x, y, z (m), speed (m/s), yaw rate (rad/s), spindle omegas FL FR
-//! RL RR (rad/s): 5e-3, 0.01, 5e-4, 0.012, 6e-3, 0.15 each (measured 2.3e-3,
-//! 4.5e-3, 1.8e-4, 5.5e-3, 2.9e-3, 0.074). The gear stays first in both builds.
+//! Only the CSV comparison loads the compiled revolute-spherical plane
+//! row and the brake, powertrain and chassis load lags. Tire forces are
+//! lagged throughout. With these lags the plane row lowers the largest
+//! native position error from 4.74 mm to 0.035 mm. The gear stays first.
+//! TOLERANCE covers x, y, z, speed, yaw rate and spindle speeds FL FR RL RR.
+//! See wheeled-jacobian.md for the paired Rust and Wasm measurements.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{BbContactSettings, CompiledQuirks, System},
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     terrain::Terrain,
@@ -49,7 +51,9 @@ const PARTS: [&str; 8] = [
 ];
 
 /// Tolerance of each CSV column after variant, step and time.
-const TOLERANCE: [f64; 9] = [5e-3, 0.01, 5e-4, 0.012, 6e-3, 0.15, 0.15, 0.15, 0.15];
+const TOLERANCE: [f64; 9] = [
+    3.25e-05, 8.04e-05, 6.43e-06, 0.00254, 0.0016, 0.0387, 0.0431, 0.0264, 0.0224,
+];
 
 fn scene() -> (System, Train, Couplings, WheeledVehicle) {
     let texts: Vec<(String, String)> = PARTS
@@ -102,6 +106,13 @@ fn given(t: f64) -> ChassisLoad {
 
 fn run(variant: usize) -> Vec<Vec<f64>> {
     let (mut world, mut train, mut links, mut car) = scene();
+    world.set_compiled_quirks(CompiledQuirks {
+        revolute_spherical_jacobian: true,
+        ..Default::default()
+    });
+    car.set_powertrain_lag(true);
+    car.set_brake_lag(&mut world, true).unwrap();
+    car.set_load_lag(true);
     let mut external = None;
     if variant < 2 {
         car.set_aerodynamic_drag(&mut world, 60., 5., 1.2).unwrap();

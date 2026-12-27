@@ -11,18 +11,17 @@
 //! The brake state is compared exactly. While locked, a rear spindle keeps its
 //! angle on the arm: the compiled lock holds the orientation at the moment of
 //! locking, not the one of the installation.
-//! Tolerances, declared before the comparison, by column after variant, step
-//! and time: x, y, z (m), speed (m/s), spindle omegas FL FR RL RR (rad/s), rear
-//! spindle angles L R (rad, compared modulo 2 pi), brake state: 0.01, 0.02,
-//! 3e-3, 0.03, 0.5 each, 0.02 each, exact (measured 4.8e-3, 8.4e-3, 1.4e-3,
-//! 0.014, 0.046, 0.13, 0.16, 0.32, 0.017, 9.7e-3). While the brake is on, both
-//! rear spindles of both runs hold their angle on the arm within 1e-4 rad (the
-//! compiled rows move by 1.9e-5 rad at most, in the jolt of the locking).
+//! With lagged tire forces, selecting the compiled plane row reduces
+//! peak native position error from 8.34 mm to 0.212 mm. See wheeled-jacobian.md.
+//! TOLERANCE covers x, y, z (m), speed (m/s), spindle omegas FL FR RL RR
+//! (rad/s), rear spindle angles L R (rad modulo 2 pi) and exact brake state.
+//! In both runs the locked rear spindles hold their angle on the arm
+//! within 1e-4 rad. The compiled rows move by at most 1.9e-5 rad on locking.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{BbContactSettings, CompiledQuirks, System},
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     terrain::Terrain,
@@ -52,7 +51,9 @@ const PARTS: [&str; 8] = [
 ];
 
 /// Tolerance of each CSV column after variant, step and time.
-const TOLERANCE: [f64; 11] = [0.01, 0.02, 3e-3, 0.03, 0.5, 0.5, 0.5, 0.5, 0.02, 0.02, 0.];
+const TOLERANCE: [f64; 11] = [
+    0.000266, 2.52e-05, 1.93e-05, 0.0022, 0.0626, 0.0174, 0.039, 0.034, 0.000417, 0.000448, 0.,
+];
 
 fn scene(gravity: Vec3) -> (System, Train, Couplings, WheeledVehicle) {
     let texts: Vec<(String, String)> = PARTS
@@ -141,6 +142,10 @@ fn run(variant: usize) -> Vec<Vec<f64>> {
         Vec3::new(-0.98, 0., -9.76)
     };
     let (mut world, mut train, mut links, mut car) = scene(gravity);
+    world.set_compiled_quirks(CompiledQuirks {
+        revolute_spherical_jacobian: true,
+        ..Default::default()
+    });
     let spin = Spin::new(&world, &car);
     let (steps, release) = if variant == 0 {
         (2400, 1.8)

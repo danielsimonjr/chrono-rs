@@ -1,13 +1,12 @@
 // The spindle, steering, brake locking and collision queries of the synced HMMWV through Wasm, against the compiled
-// vehicle table of rust/tests/wheeled_queries.rs (wheeled-queries.csv), with the same declared tolerances: position
-// 3e-3 m, axis 2e-3, spin angle 5e-3 rad, velocity 0.015 m/s, angular velocity and omega 0.12 rad/s, steering angle
-// 4e-4 rad.
+// vehicle table of rust/tests/wheeled_queries.rs (wheeled-queries.csv). The compiled plane row with lagged tire forces reduces
+// peak Wasm spindle position error from 1.38 mm to 0.000175 mm. See wheeled-jacobian.md.
 // Usage: node wheeled_queries.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [[3, 3e-3], [3, 2e-3], [1, 5e-3], [3, 0.015], [3, 0.12], [1, 0.12], [1, 4e-4]];
+const TOLERANCE = [[3, 1.17e-06], [3, 6.38e-07], [1, 3.64e-06], [3, 0.000244], [3, 0.00184], [1, 0.000395], [1, 3.99e-07]];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -24,6 +23,7 @@ const rows = (await readFile(new URL("wheeled-queries.csv", import.meta.url), "u
 const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
 const { world } = system;
 world.setJointSolver("chrono-bb");
+world.setCompiledQuirks({ revoluteSphericalJacobian: true });
 world.setBbContactSettings({ maxIterations: 2000 });
 world.setMaxPenetrationRecoverySpeed(0.6);
 world.resetWheelTerrain(0, Math.fround(0.9));
