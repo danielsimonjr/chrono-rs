@@ -76,4 +76,13 @@ for (const x of [0, 0.9]) world.addBody({ radius: 0.5, position: [x, 0, 0] });
 world.enableSolverMatrixWrite("direct");
 world.step(0.01);
 assert.throws(() => world.solverMatrixFiles(), RangeError);
+// Nor that of a step with more than 16384 unknowns, 6 for each body.
+for (const [bodies, held] of [[2730, true], [2731, false]]) {
+    const large = await createSystem(module, [0, 0, 0]);
+    for (let i = 0; i < bodies; i++) large.addBody({ position: [i, 0, 0] });
+    large.enableSolverMatrixWrite("direct");
+    large.step(0.01);
+    if (held) assert.equal(large.solverMatrixFiles()["solve_1_0_rhs.dat"].trimEnd().split("\n").length, 6 * bodies);
+    else assert.throws(() => large.solverMatrixFiles(), RangeError);
+}
 console.log(`solver matrices: 3 scenes, largest error ${largest}`);

@@ -43,6 +43,10 @@ fn text(values: &[f64]) -> String {
 }
 
 impl System {
+    /// The largest problem of [`Self::solver_matrix_files`]: the free velocities and the constraints together. The files of
+    /// an iterative solver take a time of the square of this number.
+    pub const MAX_MATRIX_UNKNOWNS: usize = 1 << 14;
+
     /// `ChSystem::EnableSolverMatrixWrite`: keep the files of each step of [`Self::step`] with the default timestepper, or
     /// none. The files of the last step go away.
     pub fn enable_solver_matrix_write(&mut self, files: Option<MatrixFiles>) {
@@ -58,7 +62,8 @@ impl System {
 
     /// The names and contents of the files of the last step, in the order of the names: `solve_<step>_0_Z.dat` and the
     /// others, with indices from 1. [`Error::ConstraintFailure`] after a step with contacts, stiff loads, hydraulics, wheels,
-    /// meshes or shafts, whose problem [`Self::int_to_descriptor`] does not hold, and of another timestepper.
+    /// meshes or shafts, whose problem [`Self::int_to_descriptor`] does not hold, of another timestepper and with more than
+    /// [`Self::MAX_MATRIX_UNKNOWNS`].
     pub fn solver_matrix_files(&self) -> Result<&[(String, String)], Error> {
         if self.matrix_write.unsupported {
             return Err(Error::ConstraintFailure);
@@ -80,12 +85,15 @@ impl System {
             return Err(Error::ConstraintFailure);
         }
         let state = self.state_gather()?;
+        let count = self.num_constraints()?[0];
+        if state.v.len() + count > Self::MAX_MATRIX_UNKNOWNS {
+            return Err(Error::ConstraintFailure);
+        }
         let mut forces = vec![0.; state.v.len()];
         self.load_residual_f(&mut forces, 1.)?;
         let mut r = vec![0.; state.v.len()];
         self.load_residual_f(&mut r, dt)?;
         self.load_residual_mv(&mut r, &state.v, 1.)?;
-        let count = self.num_constraints()?[0];
         let mut qc = vec![0.; count];
         let speed = self.solver_settings.recovery_speed.unwrap_or(0.6);
         self.load_constraint_c(&mut qc, 1. / dt, Some(speed))?;

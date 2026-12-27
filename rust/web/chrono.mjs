@@ -2875,7 +2875,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             },
             solverMatrixWrite: () => [null, "iterative", "direct"][wasm.system_matrix_write_enabled()],
             // The files of the last step as { name: text }, with names such as "solve_1_0_Z.dat". Throws after a step with
-            // contacts, stiff loads, wheels, meshes or shafts, whose problem is not available.
+            // contacts, stiff loads, wheels, meshes or shafts, whose problem is not available, and with more than 16384
+            // free velocities and constraints together.
             solverMatrixFiles() {
                 const n = wasm.system_matrix_files();
                 check(n >= 0);

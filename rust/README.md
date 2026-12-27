@@ -1170,9 +1170,9 @@ These are the calls of `ChSystem` about a step as a whole.
   `System::step_timers` (`world.stepTimers()`) returns the seconds of each phase, and `rtf` the real time factor.
   `set_rtf` (`setRTF`) and `reset_timers` (`resetTimers`) are `SetRTF` and `ResetTimers`. A system without a clock takes
   the same steps. The [replay](tests/system_timers.rs) counts the readings of the compiled step.
-- Matrix files: `System::enable_solver_matrix_write` (`world.enableSolverMatrixWrite(true)`) keeps the files that
+- Matrix files: `System::enable_solver_matrix_write` (`world.enableSolverMatrixWrite("direct")`, or `"iterative"`) keeps the files that
   `EnableSolverMatrixWrite` writes for each solve, by name, in `solver_matrix_files` (`world.solverMatrixFiles()`). A step
-  with contacts, stiff loads or another timestepper is refused. The [replay](tests/system_solver_matrices.rs) compares the
+  with contacts, stiff loads, another timestepper or more than 16384 unknowns is refused. The [replay](tests/system_solver_matrices.rs) compares the
   files of [an iterative and a direct solver](tests/system-solver-matrices.txt).
 - Redundant constraints: `System::remove_redundant_constraints(remove_links, tolerance)`
   (`world.removeRedundantConstraints(options)`) finds the dependent rows of the joints with a rank-revealing QR

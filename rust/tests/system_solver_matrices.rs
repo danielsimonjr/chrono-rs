@@ -172,3 +172,26 @@ fn problems_that_the_descriptor_leaves_out_are_refused() {
     let files = world.solver_matrix_files().unwrap();
     assert_eq!(files[0].0, "solve_2_0_Dl.dat");
 }
+
+// Each file has a row for each unknown, and the products of an iterative solver take a time of the square of their count.
+#[test]
+fn the_files_stop_at_their_largest_problem() {
+    let world = |bodies: usize| {
+        let mut world = System::new(Vec3::new(0., 0., -9.81));
+        for i in 0..bodies {
+            world.add_body(Body::new(1., Vec3::new(i as f64, 0., 0.)).unwrap());
+        }
+        world.enable_solver_matrix_write(Some(MatrixFiles::Direct));
+        world.step(1e-3).unwrap();
+        world
+    };
+    let largest = System::MAX_MATRIX_UNKNOWNS / 6;
+    let held = world(largest);
+    let files = held.solver_matrix_files().unwrap();
+    let (_, rhs) = files.iter().find(|f| f.0 == "solve_1_0_rhs.dat").unwrap();
+    assert_eq!(rhs.lines().count(), 6 * largest);
+    // One body more: the step is the same, without files.
+    let above = world(largest + 1);
+    assert_eq!(above.solver_matrix_files(), Err(Error::ConstraintFailure));
+    assert_eq!(above.bodies()[0].position, held.bodies()[0].position);
+}
