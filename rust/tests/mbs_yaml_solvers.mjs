@@ -16,6 +16,9 @@ const solvers = [
     ["  type: APGD\n  max_iterations: 6\n", 4e-13, 6e-10],
     ["  type: BARZILAI_BORWEIN\n  max_iterations: 9\n", 3e-15, 3e-12],
     ["  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  enable_diagonal_preconditioner: false\n", 3e-12, 6e-9],
+    ["  type: PSOR\n  max_iterations: 7\n  warm_start: true\n", 3e-15, 3e-12],
+    ["  type: APGD\n  max_iterations: 6\n  warm_start: true\n", 4e-13, 6e-10],
+    ["  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  warm_start: true\n", 3e-15, 3e-12],
 ];
 const cases = ["joint_lock", "joint_revolute", "joint_spherical", "distance", "motor_rotation_speed_revolute",
     "tsda_linear_spring", "bushing_lock"];
@@ -48,7 +51,6 @@ for (const [s, [solver, ...bounds]] of solvers.entries())
         }
     }
 for (const [solver, reason] of [
-    ["  type: PSOR\n  warm_start: true\n", /warm_start/],
     ["  type: APGD\n  max_iterations: 100001\n", /APGD/],
     ["  type: BARZILAI_BORWEIN\n  max_iterations: 4097\n", /BARZILAI_BORWEIN/],
     ["  type: PSOR\n  overrelaxation_factor: 2\n", /PSOR/],

@@ -2841,12 +2841,24 @@ impl System {
         }
     }
 
-    /// [Self::step] with [crate::joints::Solver::ChronoBb], and without its diagonal preconditioner unless `scaled`
-    /// (`ChIterativeSolver::EnableDiagonalPreconditioner`).
-    pub(crate) fn step_bb(&mut self, dt: f64, scaled: bool) -> Result<(), Error> {
+    /// Apply the solver file's preconditioner and warm start for one YAML step only.
+    pub(crate) fn step_yaml(
+        &mut self,
+        dt: f64,
+        scaled: bool,
+        warm_start: bool,
+    ) -> Result<(), Error> {
+        let saved = self.solver_settings;
         self.solver_settings.bb_unscaled = !scaled;
+        self.solver_settings.warm_start_joints = warm_start
+            && matches!(
+                self.joint_solver,
+                crate::joints::Solver::ChronoPsor
+                    | crate::joints::Solver::Apgd
+                    | crate::joints::Solver::ChronoBb
+            );
         let result = self.step(dt);
-        self.solver_settings.bb_unscaled = false;
+        self.solver_settings = saved;
         result
     }
 
@@ -3214,6 +3226,9 @@ impl System {
                     },
                 ),
                 (joints, previous, stiffness.as_ref()),
+                self.solver_settings
+                    .warm_start_joints
+                    .then_some((&self.multipliers, &kept)),
                 shafts,
                 contacts,
                 &self.bodies,

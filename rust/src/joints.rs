@@ -482,6 +482,8 @@ pub(crate) struct SolverSettings {
     pub time: f64,
     /// Solve [Solver::ChronoBb] without the diagonal preconditioner of ChSolverBB.
     pub bb_unscaled: bool,
+    /// Gather the last accepted step's joint multipliers for the YAML solver.
+    pub warm_start_joints: bool,
     pub bb_contact: crate::physics::BbContactSettings,
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
@@ -869,7 +871,12 @@ pub(crate) fn project_stiff(
 ) -> Result<Projection, StepFailure> {
     let laps = &mut Laps::off();
     crate::timer::run_now(async {
-        Some(project_phases(solver, links, shafts, contacts, previous, bodies, dt, laps).await)
+        Some(
+            project_phases(
+                solver, links, None, shafts, contacts, previous, bodies, dt, laps,
+            )
+            .await,
+        )
     })
     // Without a clock no reading waits.
     .unwrap_or(Err(StepFailure::NotFinite))
@@ -880,6 +887,7 @@ pub(crate) fn project_stiff(
 pub(crate) async fn project_phases(
     (solver, mut settings): (Solver, SolverSettings),
     (joints, previous_reactions, stiffness): (&[Joint], &[f64], Option<&implicit::Stiffness>),
+    history: Option<(&[RowMultipliers], &[usize])>,
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<ContactStep<'_>>,
     previous: &[Body],
@@ -1214,9 +1222,23 @@ pub(crate) async fn project_phases(
         return Ok(result);
     }
     let start = constraints.len();
+    if let Some((previous, kept)) = history {
+        // ChTimestepperEulerImplicitLinearized gathers forces and passes impulses to the solver.
+        // Use the active joint map so a sleeping joint cannot shift a later joint's seed.
+        let ends = starts.iter().skip(1).chain([&start]);
+        for ((&s, &e), &id) in starts.iter().zip(ends).zip(kept) {
+            let forces = previous.get(id).and_then(RowMultipliers::of_step);
+            if let Some(forces) = forces.filter(|values| values.len() == e - s) {
+                for (row, &force) in constraints[s..e].iter_mut().zip(forces) {
+                    row.lambda = dt * force;
+                }
+            }
+        }
+        settings.chrono_psor.warm_start = true;
+        settings.apgd.warm_start = true;
+    }
     if let Some(extra) = &mut shafts {
-        // Only shaft and housing rows carry history. Scope the setting to
-        // this projection so the world's independent steps remain cold.
+        // Scope the shaft and housing warm start to this projection.
         if extra.warm_start() {
             settings.chrono_psor.warm_start = true;
             settings.jacobi.warm_start = true;
@@ -1353,7 +1375,11 @@ pub(crate) async fn project_phases(
         // ChSolverBB solves every step of a Chrono vehicle, with or without contacts.
         let solution = if solver == Solver::ChronoBb {
             chrono_bb(
-                (settings.bb_contact.max_iterations, !settings.bb_unscaled),
+                (
+                    settings.bb_contact.max_iterations,
+                    !settings.bb_unscaled,
+                    history.is_some(),
+                ),
                 &inv,
                 &free,
                 rows,
@@ -1681,7 +1707,7 @@ pub use AnchorReaction as UniversalReaction;
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
 // ChSolverBB projects sliding friction cones only.
 fn chrono_bb(
-    (max_iterations, precondition): (usize, bool),
+    (max_iterations, precondition, warm_start): (usize, bool, bool),
     inv: &[f64],
     free: &[f64],
     rows: &mut [crate::solver::Constraint],
@@ -1698,6 +1724,7 @@ fn chrono_bb(
     let (solution, _) = Bb {
         max_iterations,
         precondition,
+        warm_start,
         ..Bb::chrono_default()
     }
     .solve_chrono(inv, free, rows, &sliding, BbOptions::default())?;
