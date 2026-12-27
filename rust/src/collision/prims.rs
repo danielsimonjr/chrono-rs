@@ -199,7 +199,7 @@ fn amat_w(q: Quat) -> Vec3 {
 }
 
 // Mat33(quaternion) of multicore_math, indexed [row][column].
-fn mat33(q: Quat) -> [[f64; 3]; 3] {
+pub(crate) fn mat33(q: Quat) -> [[f64; 3]; 3] {
     let (w, x, y, z) = (q.w, q.x, q.y, q.z);
     [
         [

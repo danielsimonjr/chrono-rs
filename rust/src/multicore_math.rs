@@ -6,6 +6,8 @@
 //! records from a flat left input and (for binary operations) a flat right
 //! input. Output order is stable across worker counts. No device is required.
 
+mod compact;
+pub use compact::CompactOperation;
 mod decomposition;
 mod rectangular;
 mod vectors;

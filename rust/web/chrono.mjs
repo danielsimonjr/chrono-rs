@@ -34832,6 +34832,28 @@ export async function createCollisionSystemArchive(source) {
     };
 }
 
+// Packed i32 and u32 vectors use the same lossless f64 transport as the
+// compact symmetric matrices. The host verifies integer ranges before use.
+export async function createMulticoreCompact(source) {
+    const wasm = await instantiate(source);
+    const methods = [
+        "subtractInt3", "subtractIntScalar", "addInt3", "addIntScalar", "clampInt3", "maxInt3", "minInt3",
+        "toUint3", "sortUint4", "sortUint3", "subtractUint3", "lessUint3", "greaterUint3", "equalUint3",
+        "nearestPow", "expand", "quaternionMatrix", "diagonalVector", "shift33", "shift22", "cofactor22",
+        "largestColumn22", "cofactor33", "largestColumn33", "normalizeQuaternion", "absRotate",
+    ];
+    function batch(code, left, right = []) {
+        for (const v of [left, right]) {
+            check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= 6 * 65536);
+        }
+        writeVectors(wasm, wasm.mesh_values, left, right);
+        const n = wasm.multicore_compact(code, left.length);
+        check(n >= 0);
+        return n ? geometryResult(wasm, n) : new Float64Array();
+    }
+    return Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)]));
+}
+
 // Packed XYZW or quaternion WXYZ, with the same arithmetic for both.
 // compiledQuirks selects simd_non.h subtraction and half-away rounding.
 export async function createMulticoreVectors(source, { precision = "f64", compiledQuirks = false } = {}) {

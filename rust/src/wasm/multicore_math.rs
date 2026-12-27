@@ -131,3 +131,23 @@ pub extern "C" fn thread_team(request: usize, forced: usize, length: usize) -> u
         out.len()
     })
 }
+
+/// Packed integer vectors and compact symmetric matrices. All u32 and i32
+/// values travel exactly over the existing f64 buffer.
+#[no_mangle]
+pub extern "C" fn multicore_compact(code: usize, left_len: usize) -> i32 {
+    use crate::multicore_math::CompactOperation;
+    let Some(&op) = CompactOperation::ALL.get(code) else {
+        return -1;
+    };
+    let (a, b, _) = op.widths();
+    DATA.with_borrow_mut(|data| {
+        if left_len > MAX_BATCH * a || data.len() > MAX_BATCH * (a + b) {
+            return None;
+        }
+        let (left, right) = data.split_at_checked(left_len)?;
+        *data = op.apply(left, right)?;
+        Some(data.len() as i32)
+    })
+    .unwrap_or(-1)
+}

@@ -12412,6 +12412,27 @@ lengths or nonfinite values fail the batch. Wasm accepts up to 65,536
 records. The [replay](tests/multicore_vectors.mjs) checks each operation
 against compiled C++ in single and double precision.
 
+### Integer vectors and compact symmetric matrices
+
+Use `multicore_math::CompactOperation::SortUint3.apply(&values, &[])`
+or `const compact = await createMulticoreCompact(source)` and
+`compact.sortUint3(values)`. All values travel as doubles. Signed and
+unsigned integer records retain all 32 bits. Signed arithmetic rejects
+overflow. Unsigned subtraction wraps. `toUint3` truncates toward zero
+before validating the unsigned range. `nearestPow` returns the next
+power of two at least as large as the input, with 1 for zero and 0 on
+unsigned overflow. `expand([1,2,3], [2,0,1])` returns the values
+`[1,1,3]`. Expansion fails above 65,536 output values.
+
+The symmetric helpers use the lower triangle by columns (11,21,22 or
+11,21,31,22,32,33). `shift22` and `shift33` subtract a scalar from
+the diagonal. `largestColumn22` and `largestColumn33` normalize the
+last column tied for the largest norm and return the first unit axis
+for a zero matrix. Quaternions use WXYZ. `normalizeQuaternion` uses
+the scalar C++ identity fallback below double epsilon.
+`quaternionMatrix` and `absRotate` take the input without normalizing it.
+See the [C++ replay](tests/multicore_compact.rs) for examples.
+
 ### Batched 3×3 matrices
 
 Use `multicore_math::Operation::Multiply.apply(&a, &b)` or
