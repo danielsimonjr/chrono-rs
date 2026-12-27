@@ -12377,6 +12377,31 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
 - `precice::Tdpf` is ChPreciceAdapterTdpf on a `tdpf::HydroModel`: `Tdpf::new(model)`, then `add_coupling_body(frame)` for each hydrodynamic body in the order of the model, and use it as the `Solver` of an `Adapter` configured by YAML. `RIGID_BODY_REFS` meshes of dimension 3 read positions, rotation vectors and linear and angular velocities, which update the body states before each step, and write the hydrodynamic forces and torques in N and N·m at the step end; `GENERIC` data is accepted on a `GENERIC` mesh only. A step requires refreshed states and the current time, and checkpoints are rejected (the solver keeps no state of its own to restore), as in the C++. Dynamic added mass sends zero increments: the receiver holds the infinite-frequency added mass of `HydroModel::added_mass` as its baseline. The C++ constructor from a TDPF fluid leaves the FSI system null, so its `AddCouplingBody` dereferences a null pointer; the port takes the model directly. `await tracePreciceTdpf(source, bytes, options, { xml, yaml, frames, window, end, iterations, initialData })` runs it in the browser on the model of `createTdpfHydro`. The [test](tests/precice_tdpf.rs) replays 80 rows of the compiled adapter. `Tdpf::from_yaml(xml, yaml, files, compiled_quirks)` is the constructor from a `type: TDPF` file with a `precice_adapter_config` (`await tracePreciceTdpfYaml(source, { xml, yaml, files, window, end, iterations })` in the browser); its output frames are empty, as in the C++.
 - `precice::Sph` is ChPreciceAdapterSph over a `precice::SphFluid`, the calls that the adapter makes on the SPH solver. `Sph::new(fluid, time_step)`, then `add_coupling_body(frame, markers)` and `add_coupling_mesh(cable)`, or `add_yaml_solids` for those of a `precice_adapter_config`; `Sph::from_yaml(xml, yaml, files, compiled_quirks)` builds the fluid of a `type: SPH` file on the SPH driver of this crate (`SphProblem`), which takes rigid bodies but no cables and no frame acceleration yet. `RIGID_BODY_REFS` meshes read poses, velocities and accelerations and write forces and torques; `FEA_MESH_NODES` meshes read the motion of the cable nodes and write their forces. States without data keep their last value. As in the C++ there are no checkpoints and no point meshes, and output frames are empty. The [test](tests/precice_sph.rs) replays the compiled adapter on a scripted fluid (`ScriptedFluid`), exactly. In the browser: `await tracePreciceSphYaml(source, { xml, yaml, files, window, end, scripted })`.
 
+### Batched multicore vectors
+
+Use `multicore_math::VectorOperation::SubtractScalar.apply(&a, &s, false)`
+or `const vectors = await createMulticoreVectors(source)` followed by
+`vectors.subtractScalar(a, s)`. Pack one scalar per four-component
+record in `s`. The four lanes hold XYZW for `real4` and WXYZ for
+quaternions. Multiplication and division operate component by component.
+Use `apply_f32` or `{ precision: "f32" }` to compute in single precision.
+
+The default follows SSE and AVX. Subtraction uses all four minus signs,
+and `round` rounds XYZ halfway cases to even. Passing `true` as the final
+Rust argument or `{ compiledQuirks: true }` to the JavaScript factory
+replays the scalar C++ fallback. It adds the second lane in four-component
+subtraction and rounds halves away from zero. Subtracting 2 from
+`[10,20,30,40]` gives `[8,18,28,38]` by default and `[8,22,28,38]`
+with the scalar fallback.
+
+`VectorOperation::widths()` gives left, right and output widths.
+`dot4` pairs one XYZ vector with four consecutive XYZ vectors.
+`subtractXyz` preserves the fourth lane. `reciprocalScale3(x, s)`
+computes `s / x` for each component. An empty batch succeeds. Invalid
+lengths or nonfinite values fail the batch. Wasm accepts up to 65,536
+records. The [replay](tests/multicore_vectors.mjs) checks each operation
+against compiled C++ in single and double precision.
+
 ### Batched 3×3 matrices
 
 Use `multicore_math::Operation::Multiply.apply(&a, &b)` or

@@ -34832,6 +34832,32 @@ export async function createCollisionSystemArchive(source) {
     };
 }
 
+// Packed XYZW or quaternion WXYZ, with the same arithmetic for both.
+// compiledQuirks selects simd_non.h subtraction and half-away rounding.
+export async function createMulticoreVectors(source, { precision = "f64", compiledQuirks = false } = {}) {
+    check((precision === "f32" || precision === "f64") && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const single = precision === "f32", flags = Number(single) + 2 * Number(compiledQuirks);
+    const methods = [
+        "add", "subtract", "multiply", "divide", "addScalar", "subtractScalar",
+        "scale", "divideScalar", "negate", "broadcast", "xyz", "dot4",
+        "round", "subtractXyz", "add2", "subtract2", "add3", "subtract3",
+        "reciprocalScale3", "min2", "max2", "less3", "greater3", "max3",
+        "min3", "maxScalar3", "minScalar3",
+    ];
+    function batch(code, left, right = []) {
+        for (const v of [left, right]) {
+            check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= 12 * 65536);
+        }
+        writeVectors(wasm, wasm.mesh_values, left, right);
+        const n = wasm.multicore_vectors(code, left.length, flags);
+        check(n >= 0);
+        const out = n ? geometryResult(wasm, n) : new Float64Array();
+        return single ? new Float32Array(out) : out;
+    }
+    return Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)]));
+}
+
 // Compact column-major Mat33 batches, with no SIMD padding. Each method
 // returns a flat Float64Array. normalEquations returns 11,21,31,22,32,33.
 // Chrono's inverse and inverseTranspose return zero for determinant <= 0.

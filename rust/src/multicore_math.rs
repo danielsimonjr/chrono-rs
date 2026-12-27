@@ -1,14 +1,16 @@
 // Copyright (c) 2021 projectchrono.org. BSD license, see LICENSE.
-//! Batched double-precision operations from Chrono's multicore_math/matrix.cpp.
+//! Batched matrix and vector operations from Chrono's multicore_math.
 //!
 //! Matrices use the column order of the nine-argument Mat33 constructor,
-//! without padding. Vectors use XYZ. Each operation consumes independent
+//! without padding. Vector records have two to four lanes. Operations use
 //! records from a flat left input and (for binary operations) a flat right
 //! input. Output order is stable across worker counts. No device is required.
 
 mod decomposition;
 mod rectangular;
+mod vectors;
 pub use rectangular::{mixed_polar, mixed_svd, Rectangular};
+pub use vectors::VectorOperation;
 
 type Matrix = [f64; 9];
 type Vector = [f64; 3];
