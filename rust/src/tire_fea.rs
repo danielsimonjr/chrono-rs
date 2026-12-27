@@ -58,6 +58,7 @@ pub mod analysis;
 mod json;
 pub mod links;
 mod mesh;
+pub mod solid;
 pub mod solid_loads;
 pub mod stepping;
 

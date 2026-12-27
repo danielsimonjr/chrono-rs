@@ -41,6 +41,16 @@ fn coordinate(field: Option<&str>, line: usize) -> Result<f64, Error> {
 }
 
 pub(super) fn parse(text: &str, quadratic: bool) -> Result<MeshData, Error> {
+    parse_with_order(text, quadratic, false)
+}
+
+// ChMeshFileLoader inserts nodes by ascending label and only explicit *NSET records mark
+// otherwise unused nodes. Other MeshData consumers retain the original file order.
+pub(super) fn parse_with_order(
+    text: &str,
+    quadratic: bool,
+    chrono: bool,
+) -> Result<MeshData, Error> {
     let mut mesh = MeshData::default();
     // External labels can be sparse. Memory is driven by actual records.
     let mut nodes = HashMap::new();
@@ -87,7 +97,7 @@ pub(super) fn parse(text: &str, quadratic: bool) -> Result<MeshData, Error> {
                     if parameter(&header, "SYSTEM").is_some_and(|s| s != "R") {
                         return Err(Error::new(line, "expected rectangular coordinates"));
                     }
-                    Section::Nodes(name.map(str::to_owned))
+                    Section::Nodes(name.filter(|_| !chrono).map(str::to_owned))
                 }
                 "*ELEMENT" => Section::Elements(match parameter(&header, "TYPE") {
                     Some("C3D4" | "DC3D4") if quadratic => {
@@ -225,6 +235,25 @@ pub(super) fn parse(text: &str, quadratic: bool) -> Result<MeshData, Error> {
     }
     if !pending.is_empty() {
         return Err(Error::new(element_line, "unfinished tetrahedron"));
+    }
+    if chrono {
+        let mut labels: Vec<_> = nodes.into_iter().collect();
+        labels.sort_unstable_by_key(|&(label, _)| label);
+        let mut index = vec![0; labels.len()];
+        let points = std::mem::take(&mut mesh.points);
+        for (_, old) in labels {
+            index[old] = mesh.points.len();
+            mesh.points.push(points[old]);
+        }
+        for id in mesh
+            .tetrahedra
+            .iter_mut()
+            .flatten()
+            .chain(mesh.quadratic.iter_mut().flatten())
+            .chain(mesh.sets.values_mut().flatten())
+        {
+            *id = index[*id];
+        }
     }
     Ok(mesh)
 }

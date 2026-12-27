@@ -71,7 +71,16 @@ impl MeshData {
         medit::parse(text, None)?.0.compact()
     }
 
-    fn compact(mut self) -> Result<Self, Error> {
+    fn compact(self) -> Result<Self, Error> {
+        self.compact_sets(false, false)
+    }
+
+    /// ChMeshFileLoader order for a solid tire. Retain the order of the rim connections.
+    pub(crate) fn solid_tire(text: &str, keep_set_nodes: bool) -> Result<Self, Error> {
+        abaqus::parse_with_order(text, false, true)?.compact_sets(true, keep_set_nodes)
+    }
+
+    fn compact_sets(mut self, ordered: bool, keep_set_nodes: bool) -> Result<Self, Error> {
         if self.tetrahedra.is_empty() && self.quadratic.is_empty() && self.triangles.is_empty() {
             return Err(Error::new(0, "no supported elements"));
         }
@@ -109,6 +118,11 @@ impl MeshData {
                 return Err(Error::new(0, "degenerate triangle"));
             }
         }
+        if keep_set_nodes {
+            for &id in self.sets.values().flatten() {
+                *used.get_mut(id).ok_or(Error::new(0, "unknown set node"))? = true;
+            }
+        }
         // Remove orphaned nodes, including unused midside nodes. Leaving
         // them in the mesh would create singular rows in the solver.
         let mut map = vec![usize::MAX; used.len()];
@@ -135,8 +149,10 @@ impl MeshData {
                 *i = *map.get(*i).ok_or(Error::new(0, "unknown set node"))?;
             }
             set.retain(|&i| i != usize::MAX);
-            set.sort_unstable();
-            set.dedup();
+            if !ordered {
+                set.sort_unstable();
+                set.dedup();
+            }
         }
         Ok(self)
     }
