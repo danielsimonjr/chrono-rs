@@ -680,7 +680,8 @@ pub extern "C" fn wheeled_sync_aerodynamic_drag(cd: f64, area: f64, air_density:
 }
 
 /// A chassis load in the COM frame: force (N) at a point (m) and torque
-/// (N·m). With `index` -1, `AddExternalForceTorque` adds it and the result is
+/// (N·m). With `index` -1 (unnamed) or -2 (UTF-8 name in INPUT),
+/// `AddExternalForceTorque` adds it and the result is
 /// its index; otherwise it replaces the values of load `index` and the result
 /// is that index. -1, with the world and the vehicle unchanged, without a
 /// vehicle, for a drag or unknown index, a value that is not finite or a new
@@ -707,10 +708,26 @@ pub extern "C" fn wheeled_sync_external_load(
     with_vehicle(|car| match usize::try_from(index) {
         Ok(id) => car.set_external_load(id, load).map(|()| id),
         Err(_) if index == -1 => WORLD.with_borrow_mut(|world| car.add_external_load(world, load)),
+        Err(_) if index == -2 => INPUT.with_borrow(|bytes| {
+            let name = std::str::from_utf8(bytes).ok()?;
+            WORLD.with_borrow_mut(|world| car.add_named_external_load(world, name, load))
+        }),
         Err(_) => None,
     })
     .flatten()
     .and_then(|id| i32::try_from(id).ok())
+    .unwrap_or(-1)
+}
+
+/// Return the length of the UTF-8 name in INPUT, or -1 for an unknown load.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_external_load_name(index: usize) -> i32 {
+    with_vehicle(|car| {
+        let name = car.external_load_name(index)?;
+        INPUT.set(name.as_bytes().to_vec());
+        Some(name.len() as i32)
+    })
+    .flatten()
     .unwrap_or(-1)
 }
 
