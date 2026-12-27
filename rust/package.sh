@@ -1,22 +1,32 @@
 #!/bin/sh
 # From the workspace root, use --runtime to omit the viewer and examples.
 set -eu
+runtime=false
+out=dist
+# CI assembles both packages from the same release artifact.
+wasm=
 if [ "${1:-}" = --runtime ]; then
     runtime=true
     shift
-    out=${1:-dist-runtime}
-else
-    runtime=false
-    out=${1:-dist}
+    out=dist-runtime
 fi
-if [ "$#" -gt 1 ]; then
-    echo "Usage: sh rust/package.sh [--runtime] [output-directory]" >&2
+if [ "${1:-}" = --from-wasm ] && [ "$#" -ge 2 ]; then
+    wasm=$2
+    shift 2
+fi
+out=${1:-$out}
+if [ "$#" -gt 1 ] || [ "${1:-}" = --from-wasm ]; then
+    echo "Usage: sh rust/package.sh [--runtime] [--from-wasm module] [output-directory]" >&2
     exit 2
 fi
 target=${CARGO_TARGET_DIR:-target}
-cargo build --locked --offline --lib --release --target wasm32-unknown-unknown --target-dir "$target"
+if [ -z "$wasm" ]; then
+    cargo build --locked --offline --lib --release --target wasm32-unknown-unknown --target-dir "$target"
+    wasm="$target/wasm32-unknown-unknown/release/chrono_rs.wasm"
+fi
 mkdir -p "$out"
-cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" LICENSE "$out/"
+cp "$wasm" "$out/chrono_rs.wasm"
+cp LICENSE "$out/"
 printf "\nlibccd (scalar intersection test)\n\n" >> "$out/LICENSE"
 cat rust/libccd-LICENSE >> "$out/LICENSE"
 printf "\nSEA-Stack (vertical potential-flow calculations)\n\n" >> "$out/LICENSE"
