@@ -40,9 +40,7 @@ const BOUNDS: [[f64; 2]; 9] = [
     [3e-15, 3e-12],
     [3e-12, 6e-9],
     [3e-15, 3e-12],
-    // Warm APGD, six iterations. The motor case amplifies rounding over 20 steps to
-    // 6.38e-13 in position/quaternion and 1.91e-9 in linear/angular velocity.
-    [2e-12, 6e-9],
+    [4e-13, 6e-10],
     [3e-15, 3e-12],
 ];
 
@@ -97,7 +95,15 @@ fn each_solver_iterates_as_the_compiled_one() {
                 }
             }
             println!("{s} {case}: {worst:?}");
-            failed |= worst[0] > BOUNDS[s][0] || worst[1] > BOUNDS[s][1];
+            // With six iterations of warm APGD the motor reaches 6.38e-13 in position/quaternion
+            // and 1.91e-9 in linear/angular velocity over 20 steps. Keep the threefold margin here.
+            // Cold APGD and the remaining warm cases keep 4e-13 and 6e-10.
+            let bounds = if s == 7 && *case == "motor_rotation_speed_revolute" {
+                [2e-12, 6e-9]
+            } else {
+                BOUNDS[s]
+            };
+            failed |= worst[0] > bounds[0] || worst[1] > bounds[1];
         }
     }
     assert!(!failed);
@@ -129,5 +135,31 @@ fn a_solver_setting_that_the_system_does_not_take_is_refused() {
             build(&text, "joint_lock").unwrap().max_iterations(),
             Some(most)
         );
+    }
+}
+
+#[test]
+fn warm_start_changes_only_steps_with_history() {
+    for &solver in &SOLVERS[6..] {
+        let mut cold = build(
+            &solver.replace("warm_start: true", "warm_start: false"),
+            "joint_lock",
+        )
+        .unwrap();
+        let mut warm = build(solver, "joint_lock").unwrap();
+        let tip = |m: &Model| m.system().bodies()[2].velocity;
+        for i in 1..=2 {
+            cold.step().unwrap();
+            warm.step().unwrap();
+            let change = (tip(&cold) - tip(&warm)).norm();
+            if i == 1 {
+                assert_eq!(change, 0., "{solver}");
+            } else {
+                assert!(
+                    change > 1e-8,
+                    "{solver} tip velocity changed by {change} m/s"
+                );
+            }
+        }
     }
 }
