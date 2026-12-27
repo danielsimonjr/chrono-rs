@@ -177,7 +177,7 @@ fn rejects_bad_setpoints_and_other_drives() {
     assert_eq!(*steering, before);
 }
 
-/// The switch is refused, with the drive unchanged, for drives without a setpoint,
+/// The switch is refused, with the drive unchanged, for drives without a commanded angle or setpoint,
 /// and it survives a checkpoint: the restored world takes the same next step.
 #[test]
 fn the_stale_residual_is_kept_by_checkpoints_and_refused_elsewhere() {
@@ -187,7 +187,9 @@ fn the_stale_residual_is_kept_by_checkpoints_and_refused_elsewhere() {
     assert!(!speed.set_stale_residual(true));
     assert_eq!(speed, before);
     let mut constant = Drive::angular_constant(0, 1, Vec3::Z, 1., w.bodies()).unwrap();
-    assert!(!constant.set_stale_residual(true));
+    // ChLinkMotorRotationAngle reads a ChFunctionConst in Update only, as it does a ChFunctionSetpoint.
+    assert!(!constant.stale_residual());
+    assert!(constant.set_stale_residual(true) && constant.stale_residual());
     let law = MotorFunction::Constant(0.1);
     let mut ramp = Drive::linear_position(1, 0, Vec3::ZERO, Vec3::Z, law, 0.6, w.bodies()).unwrap();
     assert!(!ramp.set_stale_residual(true) && !ramp.stale_residual());
