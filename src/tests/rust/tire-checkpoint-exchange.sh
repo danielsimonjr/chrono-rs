@@ -37,7 +37,12 @@ int main(int argc, char** argv) {
         tire = chrono_types::make_shared<ANCFTire>(std::string(argv[3]));
     else
         tire = chrono_types::make_shared<ReissnerTire>(std::string(argv[3]));
+    // Match the zero-based pressure setting of vehicle_cosim_flexible_tire.mjs.
+    const bool pressure = std::stoi(argv[2]) != 4;
+    tire->EnablePressure(pressure);
     tire->Initialize(wheel);
+    if (tire->IsPressureEnabled() != pressure)
+        return 3;
     sys.Setup();
     sys.Update();
     tire->ReadCheckpoint(ChCheckpoint::Format::ASCII, argv[4]);
