@@ -82,6 +82,7 @@ for (let id = 0; id < 5; id++) {
     world.clear();
     assert.deepEqual([world.stepTimers(), world.rtf()], kept);
     world.setClock(null);
+    world.addBody({});
     world.step(h);
     assert.deepEqual(Object.values(world.stepTimers()), Array(8).fill(0));
 }
