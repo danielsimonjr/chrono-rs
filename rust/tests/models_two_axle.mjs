@@ -217,7 +217,7 @@ for (const compiledQuirks of [false, true]) {
 
 const generic = choice(3)[1];
 const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-for (const [model, options] of [["FEDA", {}], ["FEDA_Vehicle", { damperMode: 1 }], ["FEDA_Vehicle", { damperMode: 2.5 }],
+for (const [model, options] of [["FEDA", {}], ["FEDA_Vehicle", { damperMode: 0 }], ["FEDA_Vehicle", { damperMode: 2.5 }],
     ["FEDA_Vehicle", { rideHeight: NaN }], ["FEDA_Vehicle", { brake: "none" }], ["FEDA_Vehicle", { fixed: 1 }],
     ["FEDA_Vehicle", { front: "solidAxle" }], ["Generic_Vehicle", {}], ["Generic_Vehicle", { ...generic, front: "rigidPinned" }],
     ["Generic_Vehicle", { ...generic, front: "rigidSuspension" }], ["Generic_Vehicle", { ...generic, steering: "rotaryArm" }],
@@ -231,7 +231,7 @@ for (const bad of [{ speed: NaN }, { speed: 1e300 }, { position: [NaN, 0, 0] }, 
 assert.throws(() => system.world.state(0), RangeError);
 assert.throws(() => models.genericTire("fea"), RangeError);
 assert.throws(() => models.genericPowertrain("electric", "manualShafts"), RangeError);
-assert.throws(() => models.fedaHardpoints({ damperMode: 1 }), RangeError);
+assert.deepEqual(models.fedaHardpoints({ damperMode: 1 }), models.fedaHardpoints());
 // SetRideHeight acts on the installed air springs, and with compiledQuirks it does not.
 const pressure = o => JSON.parse(models.twoAxle("FEDA_Vehicle", o).parts.FEDA_DoubleWishboneRear).Spring["Air Spring Pressure"];
 assert.equal(pressure({ setRideHeight: 9 }), pressure({ rideHeight: 2 }));

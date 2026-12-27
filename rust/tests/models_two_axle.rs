@@ -437,7 +437,9 @@ fn ride_height_and_damper_mode_select_the_parts() {
     // The compiled setter comes after the constructor has built the springs.
     v.compiled_quirks = true;
     assert_eq!([pressure(&v), f64::from(v.ride_height())], [at(1), 1.]);
-    for mode in [i32::MIN, 0, 1, 4] {
+    v.damper_mode = 1;
+    assert!(v.spec().is_some() && v.hardpoint_locations().is_some());
+    for mode in [i32::MIN, 0, 4] {
         v.damper_mode = mode;
         assert!(v.spec().is_none() && v.hardpoint_locations().is_none());
     }

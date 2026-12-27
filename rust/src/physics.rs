@@ -2209,12 +2209,23 @@ impl System {
         {
             return Err(Error::InvalidSpring);
         }
+        let feda = law
+            .as_ref()
+            .is_some_and(|l| l.damper == crate::tsda::Response::FedaShock);
         let id = self.springs.len();
         self.springs.push(SpringLink {
             geometry: link,
             law,
             ode: None,
         });
+        if feda {
+            let installed = crate::vehicle_models::feda::shock_link()
+                .and_then(|link| self.set_spring_ode(id, link).ok());
+            if installed.is_none() {
+                self.springs.pop();
+                return Err(Error::InvalidSpring);
+            }
+        }
         self.mark_link(LinkKind::Spring);
         Ok(id)
     }

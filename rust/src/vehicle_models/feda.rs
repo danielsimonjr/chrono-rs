@@ -18,7 +18,13 @@ use super::{
     cars::{brake_class, CarSpec},
     BrakeType,
 };
-use crate::math::Vec3;
+use crate::{
+    json::Value,
+    links::{LinkTsda, TsdaForce, TsdaOde, TsdaSample},
+    math::Vec3,
+    shaft::lookup,
+};
+use std::sync::Arc;
 
 /// The TIR files of `FEDA_Pac02Tire` by `data/vehicle` path, for 40, 60, 70
 /// and 95 psi.
@@ -105,15 +111,96 @@ pub const AIR_PRESSURE: [[f64; 3]; 2] = [[18., 41.5, 110.], [41., 72., 150.]];
 /// shocks of the damper modes 2 (low damping) and 3 (high damping).
 pub const PASSIVE_SHOCK: [[f64; 3]; 2] = [[38097.1, 2.45786, 2.83566], [160650., 11.579, 7.46883]];
 
+// FEDA_ShockODE uses the measured tables, including their outer points, on both axles.
+const HF: &[[f64; 2]] = &[
+    [-5.0, -93494.0202],
+    [-0.33, -10335.0],
+    [-0.22, -8376.0],
+    [-0.13, -5789.0],
+    [-0.05, -2672.0],
+    [-0.02, -654.0],
+    [0.0, 0.0],
+    [0.02, 652.0],
+    [0.05, 1649.0],
+    [0.13, 2975.0],
+    [0.22, 4718.0],
+    [0.33, 7496.0],
+    [5.0, 62719.72222],
+];
+const LF: &[[f64; 2]] = &[
+    [-5.0, -92405.19192],
+    [-1.0, -22292.06061],
+    [-0.33, -10548.0],
+    [-0.22, -8620.0],
+    [-0.13, -6669.0],
+    [-0.05, -2935.0],
+    [-0.02, -986.0],
+    [0.0, 0.0],
+    [0.02, 766.0],
+    [0.05, 3621.0],
+    [0.13, 12628.0],
+    [0.22, 14045.0],
+    [0.33, 15444.0],
+    [5.0, 74851.94949],
+];
+
+struct Shock;
+
+impl TsdaForce for Shock {
+    fn evaluate(&self, sample: &TsdaSample) -> f64 {
+        -sample.states[1]
+    }
+}
+
+impl TsdaOde for Shock {
+    fn initial_conditions(&self, _: &LinkTsda) -> Vec<f64> {
+        vec![0., 0.]
+    }
+
+    fn rhs(&self, sample: &TsdaSample) -> Vec<f64> {
+        let velocity = sample.velocity;
+        let delayed = sample.states[0];
+        let mut force = lookup(HF, velocity);
+        // Extension alone adds the low frequency force. Its input can still be negative after a reversal.
+        if velocity > 0. {
+            force += lookup(LF, velocity.min(delayed));
+        }
+        vec![
+            (velocity - delayed) / 0.04,
+            (force - sample.states[1]) / 0.001,
+        ]
+    }
+}
+
+pub(crate) fn shock_link() -> Option<LinkTsda> {
+    let mut link = LinkTsda::new();
+    let shock = Arc::new(Shock);
+    link.register_force_functor(Some(shock.clone()));
+    link.register_ode(shock).then_some(link)
+}
+
 /// The description of `FEDA_DoubleWishboneFront` or `FEDA_DoubleWishboneRear` for the constructor arguments
 /// `ride_height`, which the class clamps to 0 to 2, and `damper_mode`: 2 and 3 are the passive shocks of
 /// [PASSIVE_SHOCK]. The table holds the arguments (2, 2), the defaults of the rear class.
 ///
-/// `None` for the damper mode 1, the default of the front class: its frequency selective shock (`FEDA_ShockODE`) has
-/// two internal states, and the springs of [crate::physics::System] have none. `None` also for a mode outside 1 to 3,
-/// for which the class leaves the shock without a force functor (FEDA_DoubleWishbone.cpp:352 and 393: the `switch` has
-/// no `default`), so that `ChLinkTSDA` applies no force of it.
+/// Mode 1 installs the frequency selective shock via [crate::physics::System::set_spring_ode].
+/// A mode outside 1 to 3 has no force functor in the class and returns None here.
 pub fn suspension_json(axle: Axle, ride_height: i32, damper_mode: i32) -> Option<String> {
+    if damper_mode == 1 {
+        // Replace the passive law, keeping the two mount points.
+        let Value::Object(mut fields) = Value::parse(&suspension_json(axle, ride_height, 2)?)?
+        else {
+            return None;
+        };
+        let (_, Value::Object(shock)) = fields.iter_mut().find(|(key, _)| key == "Shock")? else {
+            return None;
+        };
+        shock.retain(|(key, _)| key.starts_with("Location "));
+        shock.push(("FEDA Shock ODE".into(), Value::Bool(true)));
+        let mut text = String::new();
+        Value::Object(fields).write(&mut text);
+        return Some(text);
+    }
     let index = usize::try_from(damper_mode).ok()?.checked_sub(2)?;
     let [coefficient, compression, expansion] = *PASSIVE_SHOCK.get(index)?;
     let pressure = AIR_PRESSURE[axle as usize][ride_height.clamp(0, 2) as usize] * PSI_TO_PASCAL;
@@ -135,7 +222,7 @@ pub fn suspension_json(axle: Axle, ride_height: i32, damper_mode: i32) -> Option
 pub struct FedaVehicle {
     /// `brake_type`.
     pub brake: BrakeType,
-    /// `damperMode`: 2 or 3, see [suspension_json].
+    /// `damperMode`: 1, 2 or 3, see [suspension_json].
     pub damper_mode: i32,
     /// `fixed`: the chassis is fixed to the ground.
     pub fixed: bool,
