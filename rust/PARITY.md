@@ -30,6 +30,19 @@ the cited Rust items, browser bindings and tests.
 | Checkpoints | [#415](https://github.com/danielsimonjr/chrono-rs/pull/415) passed five focused Wasm component round trips, including rejected reads. | Verify ASCII exchange with the compiled C++ tire. The vehicle restores its spindle separately. |
 | FEDA | [#421](https://github.com/danielsimonjr/chrono-rs/pull/421) adds the wrapper and a 25-sample C++ shock reference. | Compare whole-vehicle initialization, transmission, synchronization and advance. Track collision selection in [#419](https://github.com/danielsimonjr/chrono-rs/issues/419) and ride height in [#420](https://github.com/danielsimonjr/chrono-rs/issues/420). |
 
+The five component files from the focused Wasm run also loaded in native
+Rust. Both ANCF files reserialized byte for byte. Reissner state values
+changed by at most 2.28 × 10⁻¹³ in absolute terms. This cross-target run
+enabled pressure for all five inputs. The [compiled exchange harness](https://github.com/danielsimonjr/chrono-rs/pull/426)
+also exercises the pressure-disabled variant.
+
+The [solid-tire import](https://github.com/danielsimonjr/chrono-rs/pull/427)
+uses the existing Abaqus and co-rotational tetrahedron code. The HMMWV
+coarse mesh yielded 11,171 elements, 548 pressure faces and 6,184 contact
+triangles in focused native tests. Compiled compatibility retains 951
+additional midside nodes ([#423](https://github.com/danielsimonjr/chrono-rs/issues/423)).
+Rolling dynamics still need an independent comparison.
+
 <!-- inventory:start -->
 | Priority | Partial | Missing | Complete |
 | --- | ---: | ---: | ---: |
@@ -50,10 +63,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 32 | 5610 | 28092 | 99.9% |
-| Rust items | 15 | 5615 | 28104 | 99.9% |
-| JavaScript items | 15 | 5646 | 28073 | 99.9% |
-| Tests | 32 | 5642 | 28060 | 99.9% |
+| Entries | 29 | 5610 | 28095 | 99.9% |
+| Rust items | 12 | 5615 | 28107 | 100.0% |
+| JavaScript items | 12 | 5646 | 28076 | 100.0% |
+| Tests | 29 | 5642 | 28063 | 99.9% |
 
 The 1607 audits have 33734 entries.
 Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder audits: 1.

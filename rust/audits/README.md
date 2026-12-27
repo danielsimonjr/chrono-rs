@@ -45,7 +45,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono/utils | 18 | 658 | 0 | 95 | 563 | 100.0% |
 | src/chrono_cascade | 7 | 35 | 0 | 11 | 24 | 100.0% |
 | src/chrono_dem | 2 | 44 | 0 | 11 | 33 | 100.0% |
-| src/chrono_dem/gpu | 10 | 92 | 3 | 31 | 58 | 95.1% |
+| src/chrono_dem/gpu | 10 | 92 | 1 | 31 | 60 | 98.4% |
 | src/chrono_dem/physics | 4 | 187 | 0 | 15 | 172 | 100.0% |
 | src/chrono_dem/utils | 3 | 9 | 0 | 0 | 9 | 100.0% |
 | src/chrono_dem/visualization | 1 | 41 | 0 | 5 | 36 | 100.0% |
@@ -162,7 +162,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_synchrono/flatbuffer | 1 | 15 | 0 | 3 | 12 | 100.0% |
 | src/chrono_synchrono/flatbuffer/message | 13 | 780 | 0 | 98 | 682 | 100.0% |
 | src/chrono_synchrono/utils | 3 | 18 | 0 | 1 | 17 | 100.0% |
-| src/chrono_vehicle | 15 | 393 | 1 | 64 | 328 | 99.7% |
+| src/chrono_vehicle | 15 | 393 | 0 | 64 | 329 | 100.0% |
 | src/chrono_vehicle/chassis | 10 | 81 | 0 | 12 | 69 | 100.0% |
 | src/chrono_vehicle/cosim | 7 | 91 | 0 | 0 | 91 | 100.0% |
 | src/chrono_vehicle/cosim/mbs | 5 | 97 | 2 | 4 | 91 | 97.8% |
@@ -206,7 +206,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33734 | 32 | 5610 | 28092 | 99.9% |
+| **All folders** | 1607 | 33734 | 29 | 5610 | 28095 | 99.9% |
 
 ## Entries by source
 
@@ -733,7 +733,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChDemGpuAlloc.h](ChDemGpuAlloc.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
 | [ChDemGpuMathUtils.cuh](ChDemGpuMathUtils.cuh.tsv) | 11 | 0 | 11 | 0 | 0 / 11 / 0 | 0 / 11 / 0 | 0 / 11 / 0 | — | — | — |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
-| [ChDemSMC.cu](ChDemSMC.cu.tsv) | 15 | 2 | 4 | 9 | 2 / 4 / 9 | 2 / 4 / 9 | 2 / 4 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChDemSMC.cu](ChDemSMC.cu.tsv) | 15 | 0 | 4 | 11 | 0 / 4 / 11 | 0 / 4 / 11 | 0 / 4 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMCtrimesh.cu](ChDemSMCtrimesh.cu.tsv) | 4 | 1 | 1 | 2 | 0 / 1 / 3 | 0 / 1 / 3 | 1 / 1 / 2 | 100.0% | 100.0% | 66.7% |
 | [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 0 | 7 | 1 | 0 / 7 / 1 | 0 / 7 / 1 | 0 / 7 / 1 | 100.0% | 100.0% | 100.0% |
@@ -1518,7 +1518,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
 | [SynLog.h](SynLog.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
-| [ChChassis.h](ChChassis.h.tsv) | 66 | 1 | 11 | 54 | 1 / 11 / 54 | 1 / 11 / 54 | 1 / 11 / 54 | 98.2% | 98.2% | 98.2% |
+| [ChChassis.h](ChChassis.h.tsv) | 66 | 0 | 11 | 55 | 0 / 11 / 55 | 0 / 11 / 55 | 0 / 11 / 55 | 100.0% | 100.0% | 100.0% |
 | [ChDriveline.h](ChDriveline.h.tsv) | 8 | 0 | 2 | 6 | 0 / 2 / 6 | 0 / 2 / 6 | 0 / 2 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChDriver.h](ChDriver.h.tsv) | 18 | 0 | 4 | 14 | 0 / 4 / 14 | 0 / 4 / 14 | 0 / 4 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChEngine.h](ChEngine.h.tsv) | 11 | 0 | 4 | 7 | 0 / 4 / 7 | 0 / 4 / 7 | 0 / 4 / 7 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33734 | 32 | 5610 | 28092 | 15 / 5615 / 28104 | 15 / 5646 / 28073 | 32 / 5642 / 28060 | 99.9% | 99.9% | 99.9% |
+| **All reviewed declarations** | 33734 | 29 | 5610 | 28095 | 12 / 5615 / 28107 | 12 / 5646 / 28076 | 29 / 5642 / 28063 | 100.0% | 100.0% | 99.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
