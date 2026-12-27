@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+struct SoilParamsDev	39	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs
+struct HitInputDev	52	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs
+struct HitOutputDev	77	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs	missing — n/a: CUDA-only buffer layout, Rust packs separate WGSL inputs
+scm_compute_one()	92	rust/gpu/src/scm.rs contact and rust/gpu/shaders/scm.wgsl	gpuSoilContact	rust/gpu/tests/scm.rs — f32 compression, rebound, separation and shear against CPU
+scm_compute_forces_kernel()	161	rust/gpu/src/scm.rs contact and rust/gpu/shaders/scm.wgsl	gpuSoilContact	rust/gpu/tests/scm.rs — f32 compression, rebound, separation and shear against CPU
+scm_reduce_body_forces_kernel()	171	rust/src/scm.rs Grid::contact_forces on the host	scmLoad	rust/tests/scm.rs (not named) + rust/tests/scm.mjs — per-body force and torque
+scm_launch_compute_forces()	209	missing — n/a: CUDA launch wrapper replaced by native and JavaScript dispatch	missing — n/a: CUDA launch wrapper replaced by native and JavaScript dispatch	missing — n/a: CUDA launch wrapper replaced by native and JavaScript dispatch
+scm_launch_reduce_body_forces()	229	missing — n/a: CUDA launch wrapper replaced by native and JavaScript dispatch	missing — n/a: CUDA launch wrapper replaced by native and JavaScript dispatch	missing — n/a: CUDA launch wrapper replaced by native and JavaScript dispatch

@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+USE_AVX	42	missing — n/a: x86 register layout and dispatch have no portable ABI	missing — n/a: x86 register layout and dispatch have no portable ABI	missing — n/a: x86 register layout and dispatch have no portable ABI
+USE_SSE	46	missing — n/a: x86 register layout and dispatch have no portable ABI	missing — n/a: x86 register layout and dispatch have no portable ABI	missing — n/a: x86 register layout and dispatch have no portable ABI

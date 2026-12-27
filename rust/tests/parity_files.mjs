@@ -36,6 +36,9 @@ assert.throws(() => declarationRows(audit + audit.split("\n")[1], undefined, () 
 assert.throws(() => declarationRows(audit.replace("angle()", ""), undefined, () => true), /Incomplete/);
 
 const entry = declarationRows(audit, undefined, () => true);
+const coverage = auditTotals(new Map(["A.hpp", "B.h", "K.cu", "K.cuh", "bullet/(folder)"].map(name =>
+    ["src/chrono/" + name, { rows: entry }])));
+assert.ok(coverage.includes("Individual audits cover 2 headers and 2 CUDA files. Embedded library folder audits: 1."));
 const summary = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv", rows: entry }]]));
 assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 / 0 | 100.0% | 100.0% | 0.0% |"));
 assert.ok(summary.includes("| **All reviewed declarations** | 1 | 1 | 0 | 0 |"));

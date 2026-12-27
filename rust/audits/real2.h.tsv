@@ -1,0 +1,34 @@
+name	line	rust	js	evidence
+class real2	28	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding
+real2()	30	rust/src/math/planar.rs Vec2::ZERO	array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+explicit real2(real _x)	31	rust/src/math/planar.rs Vec2::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+real2(real _x, real _y)	32	rust/src/math/planar.rs Vec2::new	array	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Use a value or assignment. No separate setter required.
+operator real*()	35	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding
+operator const real*() const	36	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding	missing — n/a: C++ storage and indexing, replaced by packed arrays without SIMD padding
+void Set(real x_, real y_)	38	rust/src/math/planar.rs Vec2::new	array	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Use a value or assignment. No separate setter required.
+real2 operator+(const real2& a, real b)	47	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+real2 operator-(const real2& a, real b)	48	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+real2 operator*(const real2& a, real b)	49	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 operator/(const real2& a, real b)	50	rust/src/math/planar.rs Vec2::Div<f64>	createPlanarMath.divideScalar	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 operator+(const real2& a, const real2& b)	51	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 operator-(const real2& a, const real2& b)	52	rust/src/math/planar.rs Vec2::Sub	createPlanarMath.subtract	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 operator*(const real2& a, const real2& b)	53	rust/src/math/planar.rs Vec2::Mul	createPlanarMath.multiply	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 operator/(const real2& a, const real2& b)	54	rust/src/math/planar.rs Vec2::Div	createPlanarMath.divide	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 operator-(const real2& a)	55	rust/src/math/planar.rs Vec2::Neg	createPlanarMath.negate	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+OPERATOR_EQUALS_PROTO(*, real, real2)	57	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+OPERATOR_EQUALS_PROTO(/, real, real2)	58	rust/src/math/planar.rs Vec2::Div<f64>	createPlanarMath.divideScalar	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+OPERATOR_EQUALS_PROTO(+, real, real2)	59	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+OPERATOR_EQUALS_PROTO(-, real, real2)	60	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+OPERATOR_EQUALS_PROTO(*, real2, real2)	62	rust/src/math/planar.rs Vec2::Mul	createPlanarMath.multiply	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+OPERATOR_EQUALS_PROTO(/, real2, real2)	63	rust/src/math/planar.rs Vec2::Div	createPlanarMath.divide	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+OPERATOR_EQUALS_PROTO(+, real2, real2)	64	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+OPERATOR_EQUALS_PROTO(-, real2, real2)	65	rust/src/math/planar.rs Vec2::Sub	createPlanarMath.subtract	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+real2 operator*(real lhs, const real2& rhs)	67	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+bool operator==(const real2& lhs, const real2& rhs)	69	rust/src/math/planar.rs Vec2::PartialEq	createPlanarMath.compare.equal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 Max(const real2& a, const real2& b)	70	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+real2 Min(const real2& a, const real2& b)	71	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+real Dot(const real2& v1, const real2& v2)	72	rust/src/math/planar.rs Vec2::dot	createPlanarMath.dot	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real Dot(const real2& v)	73	rust/src/math/planar.rs Vec2::norm_squared	createPlanarMath.lengths.squared	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real Length2(const real2& v1)	74	rust/src/math/planar.rs Vec2::norm_squared	createPlanarMath.lengths.squared	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+real2 Normalize(const real2& v1)	75	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+void Print(real2 v, const char* name)	76	missing — n/a: C++ diagnostic print helper	missing — n/a: C++ diagnostic print helper	missing — n/a: C++ diagnostic print helper
