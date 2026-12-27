@@ -202,7 +202,11 @@ fn default_removes_dependent_rows_only() {
     assert!((kick(&mut world) - 0.0025).abs() < 1e-9);
     // A second call finds nothing.
     let mut world = scene(0);
+    world.step(1e-3).unwrap();
+    assert!(world.is_updated());
     world.remove_redundant_constraints(false, 1e-6).unwrap();
+    // The step after a removal takes the new masks, as after a change by hand.
+    assert!(!world.is_updated());
     let again = world.remove_redundant_constraints(false, 1e-6).unwrap();
     assert_eq!((again.rows.len(), again.rank, again.after), (0, 17, 17));
 }
