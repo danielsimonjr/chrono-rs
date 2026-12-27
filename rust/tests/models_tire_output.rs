@@ -123,9 +123,9 @@ fn mesh_files_exist() {
         assert_eq!(tire.contact_mesh, None);
         let contact = mesh.and_then(|m| m.contact_mesh);
         for file in tire.meshes.unwrap().into_iter().chain(contact) {
-            // The standalone package has no mesh files.
-            if std::path::Path::new(root)
-                .join("duro/Duro_Tire.obj")
+            // The standalone package holds a few of the mesh files. The whole repository, which has the
+            // CMake file of the C++ library at its root, holds all of them.
+            if std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../CMakeLists.txt"))
                 .exists()
             {
                 assert!(std::path::Path::new(root).join(&file).exists(), "{file}");
