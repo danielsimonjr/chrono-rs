@@ -142,8 +142,7 @@ mod tests {
     fn cloud_skin_and_rim() {
         let mut mesh = bare();
         let material = ContactMaterial::default_material(ContactMethod::Smc);
-        let cloud =
-            contact_surface(&mesh, SurfaceKind::NodeCloud, 0.01, material.clone(), false).unwrap();
+        let cloud = contact_surface(&mesh, SurfaceKind::NodeCloud, 0.01, material, false).unwrap();
         assert_eq!(cloud.cloud_nodes(), vec![0, 1, 2, 3]);
         let skin = contact_surface(&mesh, SurfaceKind::Mesh, 0., material, false).unwrap();
         assert_eq!(skin.triangles_xyz().len(), 4);
