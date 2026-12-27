@@ -14569,6 +14569,13 @@ function shellApi(wasm, gravity) {
 export const palettes = Object.freeze(["Black body", "Blue", "Brown", "Copper", "Fast", "Inferno",
     "Jet", "Kindlmann", "Plasma", "Red-blue", "Regolith", "Viridis"]);
 
+function feaShapeValues({ data = "surface", range = [0, 1], colormap = "Jet", color = [1, 1, 1], smooth = false, shrink = 0, undeformed = false } = {}) {
+    const type = feaDataTypes.indexOf(data), map = palettes.indexOf(colormap);
+    check(type >= 0 && map >= 0 && typeof smooth === "boolean" && typeof undeformed === "boolean");
+    check(Array.isArray(range) && range.length === 2);
+    return [type, Number(smooth), shrink, Number(undeformed), ...range, map, ...vector(color)];
+}
+
 // ChVisualShapeFEA::DataType in the order of the C++ enum, as createRenderScene names them.
 export const feaDataTypes = Object.freeze(["none", "surface", "contactSurfaces", "loadSurfaces",
     ...["displacement", "speed", "acceleration"].flatMap(name => ["", "X", "Y", "Z"].map(axis => name + axis)),
@@ -37476,11 +37483,8 @@ export async function createVisualModel(source) {
         // Clear: removes every instance and FEA shape; meshes and materials stay.
         clear() { wasm.visual_clear(); },
         // AddShapeFEA: the settings of a ChVisualShapeFEA, as createRenderScene.elements takes them.
-        addShapeFea({ data = "surface", range = [0, 1], colormap = "Jet", color = [1, 1, 1], smooth = false, shrink = 0, undeformed = false } = {}) {
-            const type = feaDataTypes.indexOf(data), map = palettes.indexOf(colormap);
-            check(type >= 0 && map >= 0 && typeof smooth === "boolean" && typeof undeformed === "boolean");
-            check(Array.isArray(range) && range.length === 2);
-            writeVectors(wasm, wasm.mesh_values, [type, Number(smooth), shrink, Number(undeformed), ...range, map, ...vector(color)]);
+        addShapeFea(options) {
+            writeVectors(wasm, wasm.mesh_values, feaShapeValues(options));
             const id = wasm.visual_fea_add();
             check(id >= 0);
             return id;
@@ -40832,6 +40836,31 @@ export async function createFeaTire(source, tire) {
             return { radius: v[0], rimRadius: v[1], width: v[2], defaultPressure: v[3],
                 shell: ["ancf4", "ancf8", "reissner"][v[4]], divisionsWidth: v[5],
                 templateName: ["ANCFTire", "ReissnerTire"][v[6]], addedMass: v[7], addedInertia: v.slice(8, 11) };
+        },
+        // Requests survive a rebuild. Attach them after build or assemble.
+        addVisualShapeFea({ shellResolution = 2, wireframe = false, ...settings } = {}) {
+            check(Number.isInteger(shellResolution) && shellResolution >= 2 && typeof wireframe === "boolean");
+            writeVectors(wasm, wasm.mesh_values, feaShapeValues(settings), [shellResolution, Number(wireframe)]);
+            const id = wasm.tire_fea_request_shape();
+            check(id >= 0);
+            return id;
+        },
+        addVisualizationAssets(enabled = true) {
+            check(typeof enabled === "boolean");
+            const count = wasm.tire_fea_attach_shapes(enabled);
+            check(count >= 0);
+            return count;
+        },
+        removeVisualizationAssets() { wasm.tire_fea_clear_shapes(); },
+        visualShapes() {
+            const v = read(wasm.tire_fea_shapes());
+            if (!v) return [];
+            return Array.from({ length: v.length / 12 }, (_, i) => {
+                const j = 12 * i;
+                return { data: feaDataTypes[v[j]], smooth: !!v[j+1], shrink: v[j+2], undeformed: !!v[j+3],
+                    range: [v[j+4], v[j+5]], colormap: palettes[v[j+6]], color: Array.from(v.slice(j+7, j+10)),
+                    shellResolution: v[j+10], wireframe: !!v[j+11] };
+            });
         },
         // Same fields as defaultContactMaterial(source, "smc"). A successful edit clears the mesh.
         contactMaterial() {

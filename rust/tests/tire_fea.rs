@@ -593,3 +593,33 @@ fn hmmwv_contact_material() {
         0.5
     );
 }
+
+#[test]
+fn tire_visual_shapes() {
+    use chrono_rs::{assets::record::FeaShape, render::fea::DataType};
+    use std::sync::Arc;
+    let mut tire = spec(9);
+    let mut mesh = tire.build(&WheelFrame::default(), false).unwrap();
+    assert_eq!(tire.add_visualization_assets(&mut mesh, false), Some(0));
+    assert!(mesh.visual_shapes.is_empty());
+    assert_eq!(tire.add_visualization_assets(&mut mesh, true), Some(1));
+    let default = &mesh.visual_shapes[0];
+    assert_eq!(default.data, DataType::SpeedNorm);
+    assert_eq!(default.range, [0., 5.]);
+    assert_eq!(default.shell_resolution, 3);
+    assert!(default.smooth_faces && !default.wireframe);
+    mesh.remove_visualization_assets();
+    let custom = Arc::new(FeaShape {
+        wireframe: true,
+        ..Default::default()
+    });
+    assert_eq!(tire.add_visual_shape_fea(custom.clone()), Some(0));
+    assert_eq!(tire.add_visual_shape_fea(Arc::default()), Some(1));
+    for _ in 0..2 {
+        assert_eq!(tire.add_visualization_assets(&mut mesh, true), Some(2));
+        assert!(Arc::ptr_eq(&custom, &mesh.visual_shapes[0]));
+        assert!(!mesh.visual_shapes[1].wireframe);
+        mesh.remove_visualization_assets();
+        assert!(mesh.visual_shapes.is_empty());
+    }
+}

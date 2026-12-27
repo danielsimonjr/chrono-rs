@@ -147,13 +147,19 @@ pub extern "C" fn visual_fea_get(id: usize) -> usize {
     let Some(s) = MODEL.with_borrow(|model| model.fea_shape(id).copied()) else {
         return 0;
     };
+    let values = fea_values(s);
+    DATA.with(|d| d.replace(values.to_vec()));
+    values.len()
+}
+
+pub(super) fn fea_values(s: crate::render::fea::Settings) -> [f64; 10] {
     let data = crate::render::fea::DataType::ALL
         .iter()
         .position(|&x| x == s.data);
     let colormap = crate::color::Colormap::ALL
         .iter()
         .position(|&x| x == s.colormap);
-    let values = [
+    [
         data.unwrap_or(0) as f64,
         f64::from(s.smooth),
         s.shrink.unwrap_or(0.),
@@ -164,9 +170,7 @@ pub extern "C" fn visual_fea_get(id: usize) -> usize {
         f64::from(s.color.r),
         f64::from(s.color.g),
         f64::from(s.color.b),
-    ];
-    DATA.with(|d| d.replace(values.to_vec()));
-    values.len()
+    ]
 }
 
 fn bounds(b: Aabb) -> [f64; 6] {

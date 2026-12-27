@@ -66,6 +66,7 @@ fn document(text: &str, template: &str) -> Result<(Value, TireSpec), Error> {
         return Err(Error::InvalidInput);
     };
     let spec = TireSpec {
+        visual_requests: Vec::new(),
         smc,
         name: header[2].unwrap_or_default().to_string(),
         shell: Shell::Ancf4,

@@ -193,14 +193,14 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 0 | 2 | 39 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1245 | 0 | 30 | 1215 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 2 | 20 | 115 | 98.3% |
-| src/chrono_vehicle/wheeled_vehicle/tire | 22 | 407 | 12 | 27 | 368 | 96.8% |
+| src/chrono_vehicle/wheeled_vehicle/tire | 22 | 407 | 9 | 27 | 371 | 97.6% |
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 0 | 2 | 12 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 0 | 1 | 12 | 100.0% |
 | src/chrono_vsg | 4 | 133 | 0 | 133 | 0 | — |
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1588 | 33138 | 84 | 5265 | 27789 | 99.7% |
+| **All folders** | 1588 | 33138 | 81 | 5265 | 27792 | 99.7% |
 
 ## Entries by header
 
@@ -1753,7 +1753,7 @@ item or a test that never names the item.
 | [ANCFToroidalTire.h](ANCFToroidalTire.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChANCFTire.h](ChANCFTire.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChDeformableTire.h](ChDeformableTire.h.tsv) | 21 | 2 | 2 | 17 | 2 / 2 / 17 | 2 / 2 / 17 | 2 / 2 / 17 | 89.5% | 89.5% | 89.5% |
-| [ChFEATire.h](ChFEATire.h.tsv) | 20 | 3 | 1 | 16 | 3 / 1 / 16 | 3 / 1 / 16 | 3 / 1 / 16 | 84.2% | 84.2% | 84.2% |
+| [ChFEATire.h](ChFEATire.h.tsv) | 20 | 0 | 1 | 19 | 0 / 1 / 19 | 0 / 1 / 19 | 0 / 1 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChFialaTire.h](ChFialaTire.h.tsv) | 28 | 0 | 1 | 27 | 0 / 1 / 27 | 0 / 1 / 27 | 0 / 1 / 27 | 100.0% | 100.0% | 100.0% |
 | [ChForceElementTire.h](ChForceElementTire.h.tsv) | 33 | 0 | 3 | 30 | 0 / 3 / 30 | 0 / 3 / 30 | 0 / 3 / 30 | 100.0% | 100.0% | 100.0% |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 0 | 1 | 33 | 0 / 1 / 33 | 0 / 1 / 33 | 0 / 1 / 33 | 100.0% | 100.0% | 100.0% |
@@ -1794,7 +1794,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33138 | 84 | 5265 | 27789 | 74 / 5270 / 27794 | 74 / 5301 / 27763 | 84 / 5297 / 27757 | 99.7% | 99.7% | 99.7% |
+| **All reviewed declarations** | 33138 | 81 | 5265 | 27792 | 71 / 5270 / 27797 | 71 / 5301 / 27766 | 81 / 5297 / 27760 | 99.7% | 99.7% | 99.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

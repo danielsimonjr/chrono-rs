@@ -400,6 +400,7 @@ impl AncfBelt {
         }
         let treads: Vec<Frame> = frames.iter().map(|f| f[0]).collect();
         let mut mesh = TireMesh {
+            visual_shapes: Vec::new(),
             shell: match web.element {
                 AncfElementType::Ancf4 => Shell::Ancf4,
                 AncfElementType::Ancf8 => Shell::Ancf8,
@@ -540,6 +541,7 @@ impl AncfBelt {
         let elements = self.web.elements[0] * self.web.elements[1];
         let first = s * nodes;
         TireMesh {
+            visual_shapes: Vec::new(),
             nodes: self.mesh.nodes[first..first + nodes].to_vec(),
             elements: self.mesh.elements[s * elements..(s + 1) * elements]
                 .iter()

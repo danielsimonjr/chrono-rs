@@ -59,6 +59,7 @@ mod json;
 pub mod links;
 mod mesh;
 pub mod stepping;
+mod visual;
 
 pub use mesh::{NodeKind, Region, TireElement, TireMesh, TireNode};
 
@@ -217,6 +218,7 @@ pub enum Geometry {
 /// A deformable tire as the C++ classes describe it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TireSpec {
+    visual_requests: Vec<std::sync::Arc<crate::assets::record::FeaShape>>,
     pub name: String,
     pub shell: Shell,
     /// `GetRadius`, metres.
@@ -544,6 +546,7 @@ impl TireSpec {
                 divisions_width: 12,
             },
             lugs: None,
+            visual_requests: Vec::new(),
             smc: ContactMaterialSmc::default(),
             contact: Some(Self::default_contact()),
         }
@@ -665,6 +668,7 @@ impl TireSpec {
                 divisions_circumference: 90 / half,
             },
             lugs: None,
+            visual_requests: Vec::new(),
             smc: hmmwv_contact(),
             contact: Some(projection(hmmwv_contact())),
         }
@@ -730,6 +734,7 @@ impl TireSpec {
                 divisions_circumference,
             },
             lugs: None,
+            visual_requests: Vec::new(),
             smc: ContactMaterialSmc::default(),
             contact: Some(Self::default_contact()),
         }
@@ -769,6 +774,7 @@ impl TireSpec {
                 divisions_circumference: 90,
             },
             lugs: None,
+            visual_requests: Vec::new(),
             smc: hmmwv_contact(),
             contact: Some(projection(hmmwv_contact())),
         }

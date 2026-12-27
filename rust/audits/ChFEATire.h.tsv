@@ -3,14 +3,14 @@ ChFEATire()	44	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.r
 ~ChFEATire()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 EnableRimConnection()	49	rust/src/tire_fea/links.rs TireOptions::rim	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The compiled default is enabled.
 IsRimConnectionEnabled()	50	rust/src/tire_fea/links.rs TireAssembly::rim	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Empty when disabled.
-AddVisualShapeFEA()	53	missing — visualisation	missing	missing
+AddVisualShapeFEA()	53	rust/src/tire_fea/visual.rs TireSpec::add_visual_shape_fea	createFeaTire addVisualShapeFea	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Default speed coloring, ordered attachment, removal and reattachment of display settings.
 GetMesh()	56	rust/src/tire_fea/mesh.rs TireMesh	createFeaTire nodes	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes and elements.
 GetContactSurface()	60	rust/src/tire_fea/links.rs TireAssembly::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The node cloud or the triangles in C++ order.
 GetSurfaceMesh()	66	rust/src/tire_fea/links.rs TireMesh::surface_faces	createFeaTire tire.surfaceFaces	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The triangles of five compiled tires in order.
 GetLoadContainer()	69	rust/src/tire_fea/analysis.rs pressure_forces	createFeaTire pressure	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The loads as generalised forces.
 ReportTireForce()	76	rust/src/tire_fea/links.rs rim_force	createFeaTire tire.rimForce	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The resultant of set reactions on every connection against the compiled class, within 1e-13 N.
-AddVisualizationAssets()	79	missing — visualisation	missing	missing
-RemoveVisualizationAssets()	82	missing — visualisation	missing	missing
+AddVisualizationAssets()	79	rust/src/tire_fea/visual.rs TireSpec::add_visualization_assets	createFeaTire addVisualizationAssets	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Default speed coloring, ordered attachment, removal and reattachment of display settings.
+RemoveVisualizationAssets()	82	rust/src/tire_fea/visual.rs TireMesh::remove_visualization_assets	createFeaTire removeVisualizationAssets	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Default speed coloring, ordered attachment, removal and reattachment of display settings.
 GetConnectedNodes()	93	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
 CreateMesh()	97	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
 CreatePressureLoad()	103	rust/src/tire_fea/analysis.rs pressure_forces	createFeaTire pressure	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — 150 kPa, two Gauss points.
