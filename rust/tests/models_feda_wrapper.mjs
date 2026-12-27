@@ -41,3 +41,30 @@ for (const [rideHeight, damperMode, brake] of [[1, 1, "simple"], [0, 2, "shafts"
     assert.ok(shapes.bodies.length);
     assert.ok(car.debugLog().constraints.length);
 }
+
+// Exercise the installed FEDA transmission at the C++ prescribed shaft speeds.
+for (const [file, count] of [["models-powertrain.csv", 356], ["models-powertrain-shift.csv", 48]]) {
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const car = system.addVehicleModel("FEDA", { tire: "tmeasy" });
+    assert.notEqual(car.driveshaft, null);
+    let seen = 0;
+    for (const line of csv.split("\n")) {
+        if (!line.startsWith("3,")) continue;
+        const row = line.split(",").map(Number);
+        assert.equal(row.length, 10);
+        const [, step, mode, throttle, speed, gear] = row;
+        assert.equal(step, seen);
+        car.setDriveMode(["forward", "neutral", "reverse"][mode]);
+        system.train.setShaftMotion(car.driveshaft, { speed });
+        car.synchronize({ throttle });
+        const q = car.simplePowertrain();
+        assert.equal(q.gear, gear, line);
+        [q.gearRatio, q.motorshaftSpeed, q.motorTorque, q.driveshaftTorque].forEach((a, i) => {
+            const b = row[6 + i];
+            assert.ok(Math.abs(a - b) < 1e-11 * Math.max(1, Math.abs(b)), `${a} vs ${b} in ${line}`);
+        });
+        seen++;
+    }
+    assert.equal(seen, count);
+}
