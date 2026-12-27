@@ -1,9 +1,10 @@
 //! One 10 ms step of the HMMWV Pitman arm (ChPitmanArm read with ReadSteeringJSON) on a fixed chassis, replayed against
 //! the solvers of src/tests/rust/pitman-solvers.sh. Chrono's ChSolverSparseQR and ChSolverMINRES both solve the
 //! bilateral system exactly (rows 0 and 1 agree to 3e-17); Rust solves it with the Barzilai-Borwein projection, which
-//! `setJointSolver("minres")` selects. ChSolverPSOR (row 4) is replayed with `Solver::ChronoPsor`.
+//! `setJointSolver("minres")` selects, and with all three Krylov methods. ChSolverPSOR (row 4) is replayed with `Solver::ChronoPsor`.
 use chrono_rs::{
-    joints::Solver,
+    joints::{Joint, Mode, Solver},
+    linear::IterativeLsMethod::{Bicgstab, Gmres, Minres},
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     steering::{set_steering, steering_state, PitmanSpec},
@@ -76,12 +77,16 @@ fn minres_and_psor_match_chrono() {
     for (solver, row) in [
         (Solver::BarzilaiBorwein, 0),
         (Solver::BarzilaiBorwein, 1),
+        // All three solve the same bilateral equations. Row 1 is C++ MINRES.
+        (Solver::Krylov(Gmres), 1),
+        (Solver::Krylov(Bicgstab), 1),
+        (Solver::Krylov(Minres), 1),
         (Solver::ChronoPsor, 4),
     ] {
-        let got = if row == 4 {
-            step(solver).unwrap()
-        } else {
+        let got = if solver == Solver::BarzilaiBorwein {
             exact.clone()
+        } else {
+            step(solver).unwrap()
         };
         let (p, v) = errors(&got, &rows[row]);
         eprintln!("pitman-solvers row {row}: position {p:.2e}, velocity {v:.2e}");
@@ -92,6 +97,38 @@ fn minres_and_psor_match_chrono() {
     assert!((exact[0] - target).abs() < 2e-8 && (exact[1] - target / DT).abs() < 2e-6);
     // The PSOR sweeps stop 15 % short of it, in Chrono as here.
     assert!((rows[4][2] - target / DT).abs() > 0.07);
+}
+
+#[test]
+fn krylov_keeps_momentum_and_refuses_one_sided_rows() {
+    for method in [Gmres, Bicgstab, Minres] {
+        let mut world = System::new(Vec3::ZERO);
+        world.joint_solver = Solver::Krylov(method);
+        for (x, mass, speed) in [(0., 2., 2.), (1., 3., -1.)] {
+            let mut body = Body::new(mass, Vec3::X * x).unwrap();
+            body.velocity = Vec3::X * speed;
+            world.add_body(body);
+        }
+        let rod = |mode| Joint::Distance {
+            a: 0,
+            b: 1,
+            length: 1.,
+            mode,
+        };
+        world.joints.push(rod(Mode::Rod));
+        world.step(DT).unwrap();
+        for b in world.bodies() {
+            assert!((b.velocity.x - 0.2).abs() < 1e-12);
+        }
+        world.joints[0] = rod(Mode::MaxDistance);
+        let before = world.checkpoint().unwrap();
+        assert!(world.step(DT).is_err());
+        assert_eq!(
+            world.step_failure(),
+            Some(chrono_rs::physics::StepFailure::UnsupportedKrylov)
+        );
+        assert_eq!(before, world.checkpoint().unwrap());
+    }
 }
 
 #[test]

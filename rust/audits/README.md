@@ -150,7 +150,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_sensor/utils | 7 | 83 | 0 | 10 | 73 | 100.0% |
 | src/chrono_sensor/vulkan | 7 | 75 | 0 | 53 | 22 | 100.0% |
 | src/chrono_swig/chrono_csharp | 1 | 1 | 0 | 1 | 0 | — |
-| src/chrono_swig/interface/core | 1 | 22 | 3 | 2 | 17 | 85.0% |
+| src/chrono_swig/interface/core | 1 | 22 | 0 | 2 | 20 | 100.0% |
 | src/chrono_synchrono | 2 | 43 | 0 | 4 | 39 | 100.0% |
 | src/chrono_synchrono/agent | 7 | 102 | 0 | 6 | 96 | 100.0% |
 | src/chrono_synchrono/communication | 1 | 15 | 0 | 1 | 14 | 100.0% |
@@ -206,7 +206,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33734 | 29 | 5610 | 28095 | 99.9% |
+| **All folders** | 1607 | 33734 | 26 | 5610 | 28098 | 99.9% |
 
 ## Entries by source
 
@@ -1479,7 +1479,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChVulkanRTScene.h](ChVulkanRTScene.h.tsv) | 33 | 0 | 14 | 19 | 0 / 14 / 19 | 0 / 14 / 19 | 0 / 14 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
 | [ChChronoCsharp.h](ChChronoCsharp.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChSystem.i](ChSystem.i.tsv) | 22 | 3 | 2 | 17 | 3 / 2 / 17 | 3 / 2 / 17 | 3 / 2 / 17 | 85.0% | 85.0% | 85.0% |
+| [ChSystem.i](ChSystem.i.tsv) | 22 | 0 | 2 | 20 | 0 / 2 / 20 | 0 / 2 / 20 | 0 / 2 / 20 | 100.0% | 100.0% | 100.0% |
 | [SynApi.h](SynApi.h.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [SynChronoManager.h](SynChronoManager.h.tsv) | 40 | 0 | 2 | 38 | 0 / 2 / 38 | 0 / 2 / 38 | 0 / 2 / 38 | 100.0% | 100.0% | 100.0% |
 | [SynAgent.h](SynAgent.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33734 | 29 | 5610 | 28095 | 12 / 5615 / 28107 | 12 / 5646 / 28076 | 29 / 5642 / 28063 | 99.96% | 99.96% | 99.9% |
+| **All reviewed declarations** | 33734 | 26 | 5610 | 28098 | 9 / 5615 / 28110 | 9 / 5646 / 28079 | 26 / 5642 / 28066 | 99.97% | 99.97% | 99.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

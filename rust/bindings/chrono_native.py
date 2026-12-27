@@ -82,7 +82,7 @@ class ContactReport(Structure):
         return (self.tx, self.ty, self.tz)
 
 
-SOLVERS = ("psor", "pjacobi", "bb", "apgd", "sparse_lu", "sparse_qr")
+SOLVERS = ("psor", "pjacobi", "bb", "apgd", "sparse_lu", "sparse_qr", "gmres", "bicgstab", "minres")
 # ChTimestepper::Type in the order of its values.
 TIMESTEPPERS = ("EULER_EXPLICIT_I", "EULER_EXPLICIT_II", "EULER_SEMI_IMPLICIT", "RUNGE_KUTTA", "HEUN", "LEAPFROG",
                 "EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED", "TRAPEZOIDAL",

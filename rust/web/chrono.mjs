@@ -795,7 +795,7 @@ function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQ
 // The Wasm instances whose generator chooses points.
 const creating = new WeakSet();
 // The names of setJointSolver by the code of system_joint_solver.
-const JOINT_SOLVERS = ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb"];
+const JOINT_SOLVERS = ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb", "gmres", "bicgstab", "chrono-minres"];
 const MIXTURE_TYPES = ["sphere", "ellipsoid", "box", "cylinder", "cone", "capsule"];
 const geometryCount = n => (check(n > 0), n);
 
@@ -2383,6 +2383,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const solverSelectors = new Map([
         ["bb-contact", wasm.set_bb_contact_solver],
         ["chrono-bb", wasm.set_chrono_bb_solver],
+        ["gmres", () => check(wasm.set_krylov_solver?.(7))],
+        ["bicgstab", () => check(wasm.set_krylov_solver?.(8))],
+        ["chrono-minres", () => check(wasm.set_krylov_solver?.(9))],
         ["pjacobi", wasm.set_pjacobi_solver],
         ["chrono-psor", wasm.set_chrono_psor_solver],
         ["apgd", wasm.set_apgd_solver],
@@ -4456,7 +4459,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof select === "function");
             select();
         },
-        // ChSystem::GetSolver: the name that setJointSolver takes; "bb" also stands for "minres". A new system
+        // ChSystem::GetSolver: "minres" is the legacy alias for "bb". Use "chrono-minres" for MINRES. A new system
         // reports "chrono-psor", the ChSolverPSOR of a ChSystemNSC.
         jointSolver: () => JOINT_SOLVERS[wasm.system_joint_solver()],
         // Configure projected solvers without switching the active solver.

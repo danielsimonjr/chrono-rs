@@ -189,7 +189,7 @@ fn timesteppers_match_the_compiled_system() {
 fn refused_selections_change_nothing() {
     let world = ball();
     assert_eq!(chrono_rs_timestepper_type(world), 7);
-    for solver in [4, 5, 6] {
+    for solver in [4, 5, 9] {
         assert_eq!(chrono_rs_solver(world, solver), 0);
     }
     // CUSTOM (13) keeps the type.
@@ -253,20 +253,24 @@ extern "C" fn plane_only(world: u32, contacts: u32) -> i32 {
 #[test]
 fn each_solver_number_steps_as_the_solver_that_it_names() {
     use chrono_rs::joints::{Joint, Solver};
+    use chrono_rs::linear::IterativeLsMethod;
     use chrono_rs::math::Vec3;
     use chrono_rs::physics::{Body, Nsc, System};
     use chrono_rs::solver::ChronoPsor;
     let solvers = [
-        Solver::ChronoPsor,
-        Solver::PJacobi,
-        Solver::BarzilaiBorweinContact,
-        Solver::Apgd,
+        (0, Solver::ChronoPsor),
+        (1, Solver::PJacobi),
+        (2, Solver::BarzilaiBorweinContact),
+        (3, Solver::Apgd),
+        (6, Solver::Krylov(IterativeLsMethod::Gmres)),
+        (7, Solver::Krylov(IterativeLsMethod::Bicgstab)),
+        (8, Solver::Krylov(IterativeLsMethod::Minres)),
     ];
     let (local_a, local_b) = (Vec3::new(0.3, -0.2, 0.5), Vec3::new(-0.2, 0.1, 0.4));
     let place = [Vec3::new(0.4, 0.7, -0.6), Vec3::new(1., 0.5, 0.)];
     let length = (place[1] + local_b - place[0] - local_a).norm();
     let mut ends = Vec::new();
-    for (number, solver) in solvers.into_iter().enumerate() {
+    for (number, solver) in solvers {
         let world = chrono_rs_create(0., -9.81, 0., 7, 0.);
         let mut system = System::new(Vec3::new(0., -9.81, 0.));
         assert!(system.set_nsc(Some(Nsc::default())));
@@ -309,7 +313,7 @@ fn each_solver_number_steps_as_the_solver_that_it_names() {
             length,
             mode: chrono_rs::joints::Mode::Rod,
         });
-        assert_eq!(chrono_rs_solver(world, number as u32), 1);
+        assert_eq!(chrono_rs_solver(world, number), 1);
         for _ in 0..20 {
             assert_eq!(chrono_rs_step(world, 0.01), 1);
             system.step(0.01).unwrap();
@@ -323,8 +327,12 @@ fn each_solver_number_steps_as_the_solver_that_it_names() {
             [v.x, v.y, v.z],
             "solver {number}"
         );
-        assert!(!ends.contains(&got), "solver {number} steps as another one");
-        ends.push(got);
+        // The projected iterations give distinguishable states. A one-row rod
+        // has the same exact solution with each of the three Krylov methods.
+        if number <= 3 {
+            assert!(!ends.contains(&got), "solver {number} steps as another one");
+            ends.push(got);
+        }
         chrono_rs_destroy(world);
     }
 }
