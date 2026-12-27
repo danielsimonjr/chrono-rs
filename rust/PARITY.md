@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 159 | 5610 | 27965 | 99.4% |
-| Rust items | 144 | 5615 | 27975 | 99.5% |
-| JavaScript items | 147 | 5646 | 27941 | 99.5% |
-| Tests | 157 | 5642 | 27935 | 99.4% |
+| Entries | 130 | 5610 | 27994 | 99.5% |
+| Rust items | 115 | 5615 | 28004 | 99.6% |
+| JavaScript items | 118 | 5646 | 27970 | 99.6% |
+| Tests | 128 | 5642 | 27964 | 99.5% |
 
 The 1607 audits have 33734 entries.
 Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder audits: 1.
@@ -310,6 +310,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [moving-emitter](tests/moving-emitter.csv) | 80 × 31/44/57/70/83/96 | Moving outlet, inherited spin, count and mass quotas and rectangle crossings | [Rust](tests/moving_emitter.rs) · [Wasm](tests/moving_emitter.mjs) | [Generator](../src/tests/rust/moving-emitter.sh) |
 | [nurbs-projection](tests/nurbs-projection.csv) | 44 × 17 | Weighted spline projection and curvature on either side of a knot | [Rust](tests/nurbs_projection.rs) · [Wasm](tests/nurbs_projection.mjs) | [Generator](../src/tests/rust/nurbs-projection.sh) |
 | [curve-distance](tests/curve-distance.csv) | 48 × 5 | Bidirectional mean and maximum distance between paths and splines | [Rust](tests/curve_distance.rs) · [Wasm](tests/curve_distance.mjs) | [Generator](../src/tests/rust/curve-distance.sh) |
+| [multicore-helpers](tests/multicore-helpers.csv) | 28 × 67 | Scalar helpers, XYZ normalization, opposite bounds and compiled versus capped lengths | [Rust](tests/multicore_vectors.rs) · [Wasm](tests/multicore_vectors.mjs) | [Generator](../src/tests/rust/multicore-vectors.sh) |
 | [multicore-vectors](tests/multicore-vectors.csv) | 20 × 127 | Packed vectors and WXYZ broadcasts in float and double, including scalar subtraction and rounding differences | [Rust](tests/multicore_vectors.rs) · [Wasm](tests/multicore_vectors.mjs) | [Generator](../src/tests/rust/multicore-vectors.sh) |
 | [multicore-matrix](tests/multicore-matrix.csv) | 13 × 187 | 25 double-precision Mat33 operations against scalar and AVX C++ | [Rust](tests/multicore_matrix.rs) · [Wasm](tests/multicore_matrix.mjs) | [Generator](../src/tests/rust/multicore-matrix.sh) |
 | [joint-prismatic](tests/joint-prismatic.csv) | 102 × 22 | Inclined slider, transverse drift and guide reaction after a global rotation | [Rust](tests/joint_prismatic.rs) · [Wasm](tests/joint_prismatic.mjs) | [Generator](../src/tests/rust/joint-prismatic.sh) |
@@ -1308,7 +1309,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | particlefactory | Complete P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` and `mixed_emitter.rs`, `particle::creator`, `particle::source` and `particle::processor` with `particle_factory.rs` | The audits of the nine headers have no open entry. Custom C++ subclasses have no counterpart except the creation callbacks, and the random creators are not wired into `Emitter`. Compare dense piles, persistent manifolds and recycling of mixed nonspherical families. |
 | utils | Complete P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs`, `vehicle_feedback.rs`, `core_planar.rs`, `filters`, `shock`, `control_filters.rs`, `control_steering.rs` for the XT, SR, Stanley and pure-pursuit controllers and the adaptive speed controller, `control_drivers.rs` for the ACC, closed-loop, AI and human drivers, `utils_validation.rs` for ChValidation, `utils::body_geometry`, `utils::creators`, `utils::generators` and `utils::benchmark` for ChBodyGeometry, ChUtilsCreators, ChUtilsGenerators and ChBenchmark, `math::utils` for ChConstants and the helpers of ChUtils.h, `force_functors` and `torque_functors` for the translational and rotational functors of ChForceFunctors | The audits of the 18 headers have no open entry. Check scheduling inside nested regions and parallel solver reductions. Audit ChPathFollowerDriver.h and AIDriver.h. Export the throttle threshold of the ACC and closed-loop drivers to Wasm. |
 | assets | Complete P2 | Geometry | `assets::VisualModel`, `assets::record::Asset`, `assets::glyph_shape`, `asset_instances.rs`, `assets_archive.rs`, `render::visual_system`, `color`, `image`, `camera`, `viewer.cjs` | The audits of the 27 headers have no open entry. Load texture image data and verify full animated material and light trees. |
-| gpu, multicore_math | Partial P2 | Solvers | [27 vector operations](tests/multicore_vectors.rs), [27 matrix operations](tests/multicore_matrix.rs), signed SVD and polar factors, [four rectangular products](tests/multicore_rectangular.rs) on CPU, [native GPUs](gpu/tests/matrix.rs) and browser WebGPU. | Check mixed decompositions against CUDA if its missing header is recovered. |
+| gpu, multicore_math | Partial P2 | Solvers | [54 scalar and vector operations](tests/multicore_vectors.rs), [27 matrix operations](tests/multicore_matrix.rs), signed SVD and polar factors, [four rectangular products](tests/multicore_rectangular.rs) on CPU, [native GPUs](gpu/tests/matrix.rs) and browser WebGPU. | Check mixed decompositions against CUDA if its missing header is recovered. |
 
 ## Simulation modules and models
 

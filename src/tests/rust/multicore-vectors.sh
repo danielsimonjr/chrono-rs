@@ -73,6 +73,29 @@ void sample(real4 a, real4 b, real s, real3 v) {
     a-=b; put(a);
     std::cout << '\n';
 }
+// The second table begins with [precision, scalar, a,b,c, x3, v3, safe3, limit].
+// Record both the compiled Clamp and a cap that only shortens long vectors.
+void helpers(real a, real b, real c, real3 x, real3 v, real limit) {
+    const real3 safe(-3,2,4);
+    std::cout << sizeof(real)*8 << ',' << !VECTOR;
+    put(a); put(b); put(c); put(x); put(v); put(safe); put(limit);
+    put(Sign(a)); put(Sqr(a)); put(Cube(a)); put(Min(a,b,c)); put(Max(a,b,c));
+    put(real(IsZero(a))); put(real(IsEqual(a,b))); put(Lerp(a,b,c));
+    real l=a, m=b, n=c;
+    Swap(l,m); put(l); put(m);
+    l=a; m=b; Sort<real>(l,m,n); put(l); put(m); put(n);
+    l=a; m=b; SwapIfGreater(l,m); put(l); put(m);
+    put(Clamp(a,b,c)); put(ClampMin(a,b)); put(ClampMax(a,b));
+    put(Normalize(real2(x.x,x.y))); put(Normalize(x)); put(Sqrt(Abs(x)));
+    put(SafeLength(v)); put(SafeNormalize(v,safe)); put(Max(x)); put(Min(x));
+    put(real(IsZero(v))); put(Sign(x)); put(Clamp(x,v,safe));
+    put(OrthogonalVector(x)); put(UnitOrthogonalVector(x));
+    put(Clamp(x,limit));
+    const real len = Length(x);
+    put(len > limit ? x*(limit/len) : x);
+    ClampValue(a,b,c); put(a);
+    std::cout << '\n';
+}
 int main() {
     std::cout << std::setprecision(17);
     sample({10,20,30,40},{1,2,3,4},2,{0.5,-0.5,2.5});
@@ -80,6 +103,14 @@ int main() {
     sample({1,2,3,-4},{1,2,4,5},0.25,{0.4999,0.5001,-0.75});
     sample({1,2,3,4},{1,2,3,4},1,{0,-0.0,0.125});
     sample({-0.3,13.125,2.7,0.37},{0.1,0.23,-0.29,1.1},0.3,{-0.375,2.625,5.5});
+    const real eps = CH_REAL_EPSILON;
+    helpers(1,4,-2,{2,0,0},{0,0,0},4);
+    helpers(-3,-2,-1,{0.5,0,0},{eps,0,0},0.25);
+    helpers(0,0,0,{3,4,-12},{eps/2,0,0},0);
+    helpers(eps,0,0.25,{-1,-2,-3},{2,-4,1},3);
+    helpers(-eps/2,0,2,{1,1,1},{3,4,0},1);
+    helpers(2,2+2*eps,0.75,{-0.3,13.125,2.7},{-0.375,2.625,5.5},1.5);
+    helpers(2,2+4*eps,1,{1,-0.5,4},{0,-1,-3},5);
 }
 CPP
 math=$root/src/chrono/multicore_math
@@ -88,7 +119,10 @@ for double in 0 1; do
         "${CXX:-c++}" -std=c++17 -O1 -mavx2 -ffp-contract=off -I"$root/src" -I"$build" \
             -DDOUBLE=$double -DVECTOR=$vector -include "$tmp/select.h" \
             "$tmp/main.cpp" "$math"/real{2,3,4}.cpp -o "$tmp/check"
-        "$tmp/check" >> "$tmp/out.csv"
+        "$tmp/check" > "$tmp/block"
+        head -5 "$tmp/block" >> "$tmp/out.csv"
+        tail -n +6 "$tmp/block" >> "$tmp/helpers.csv"
     done
 done
 cp "$tmp/out.csv" "$2/multicore-vectors.csv"
+cp "$tmp/helpers.csv" "$2/multicore-helpers.csv"

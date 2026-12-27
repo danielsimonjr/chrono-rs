@@ -40,5 +40,37 @@ const api = await createMulticoreVectors(module);
 assert.deepEqual([...api.round([0.5, -0.5, 2.5])], [0, -0, 2]);
 assert.deepEqual([...api.subtractScalar([10, 20, 30, 40], [2])], [8, 18, 28, 38]);
 const { exports: raw } = await WebAssembly.instantiate(module);
-for (const args of [[27, 0, 0], [0, 0, 4], [0, -1, 0], [0, 4 * 65537, 0]])
+for (const args of [[54, 0, 0], [0, 0, 4], [0, -1, 0], [0, 4 * 65537, 0]])
     assert.equal(raw.multicore_vectors(...args), -1);
+
+const helpers = await readFile(new URL("multicore-helpers.csv", import.meta.url), "utf8");
+const helperRows = helpers.trimEnd().split("\n").map(r => r.split(",").map(Number));
+assert.equal(helperRows.length, 28);
+for (const precision of ["f32", "f64"]) {
+    const Typed = precision === "f32" ? Float32Array : Float64Array;
+    const normal = await createMulticoreVectors(module, { precision });
+    const scalar = await createMulticoreVectors(module, { precision, compiledQuirks: true });
+    for (const row of helperRows.filter(r => "f" + r[0] === precision)) {
+        const values = row[1] ? scalar : normal;
+        const pack = (at, n) => row.slice(at, at + n);
+        const a = pack(2, 1), b = pack(3, 1), ab = pack(2, 2), bc = pack(3, 2), abc = pack(2, 3);
+        const x = pack(5, 3), v = pack(8, 3), safe = pack(11, 3), limit = pack(14, 1);
+        let col = 15;
+        for (const [name, width, left, right, target = values] of [
+            ["sign", 1, a], ["square", 1, a], ["cube", 1, a], ["minimum", 1, abc], ["maximum", 1, abc],
+            ["isZero", 1, a], ["isEqual", 1, a, b], ["lerp", 1, a, bc], ["swap", 2, ab], ["sort3", 3, abc],
+            ["swapIfGreater", 2, ab], ["clamp", 1, a, bc], ["clampMin", 1, a, b], ["clampMax", 1, a, b],
+            ["normalize2", 2, pack(5, 2)], ["normalize3", 3, x], ["sqrt3", 3, x.map(Math.abs)],
+            ["safeLength3", 1, v], ["safeNormalize3", 3, v, safe], ["maxComponent3", 1, x], ["minComponent3", 1, x],
+            ["isZero3", 1, v], ["sign3", 3, x], ["clamp3", 3, x, [...v, ...safe]], ["orthogonal3", 3, x],
+            ["unitOrthogonal3", 3, x], ["clampLength3", 3, x, limit, scalar], ["clampLength3", 3, x, limit, normal],
+            ["clamp", 1, a, bc],
+        ]) {
+            assert.deepEqual(target[name](left, right), new Typed(pack(col, width)), name + " " + col);
+            col += width;
+        }
+        assert.equal(col, row.length);
+    }
+}
+assert.throws(() => api.clampLength3([1, 2, 3], [-1]), RangeError);
+assert.throws(() => api.normalize3([0, 0, 0]), RangeError);

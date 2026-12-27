@@ -36,7 +36,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono/geometry | 30 | 698 | 0 | 26 | 672 | 100.0% |
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 0 | 2 | 212 | 100.0% |
-| src/chrono/multicore_math | 12 | 524 | 55 | 307 | 162 | 74.7% |
+| src/chrono/multicore_math | 12 | 524 | 26 | 307 | 191 | 88.0% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
 | src/chrono/physics | 110 | 3593 | 1 | 625 | 2967 | 100.0% |
 | src/chrono/serialization | 7 | 417 | 0 | 15 | 402 | 100.0% |
@@ -206,7 +206,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33734 | 159 | 5610 | 27965 | 99.4% |
+| **All folders** | 1607 | 33734 | 130 | 5610 | 27994 | 99.5% |
 
 ## Entries by source
 
@@ -507,9 +507,9 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChUtilsYAML.h](ChUtilsYAML.h.tsv) | 30 | 0 | 0 | 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 | 100.0% | 100.0% | 100.0% |
 | [ChWriterCSV.h](ChWriterCSV.h.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
 | [matrix.h](matrix.h.tsv) | 87 | 8 | 44 | 35 | 8 / 44 / 35 | 8 / 44 / 35 | 8 / 44 / 35 | 81.4% | 81.4% | 81.4% |
-| [real.h](real.h.tsv) | 28 | 15 | 13 | 0 | 15 / 13 / 0 | 15 / 13 / 0 | 15 / 13 / 0 | 0.0% | 0.0% | 0.0% |
-| [real2.h](real2.h.tsv) | 33 | 1 | 4 | 28 | 1 / 4 / 28 | 1 / 4 / 28 | 1 / 4 / 28 | 96.6% | 96.6% | 96.6% |
-| [real3.h](real3.h.tsv) | 67 | 13 | 12 | 42 | 13 / 12 / 42 | 13 / 12 / 42 | 13 / 12 / 42 | 76.4% | 76.4% | 76.4% |
+| [real.h](real.h.tsv) | 28 | 0 | 13 | 15 | 0 / 13 / 15 | 0 / 13 / 15 | 0 / 13 / 15 | 100.0% | 100.0% | 100.0% |
+| [real2.h](real2.h.tsv) | 33 | 0 | 4 | 29 | 0 / 4 / 29 | 0 / 4 / 29 | 0 / 4 / 29 | 100.0% | 100.0% | 100.0% |
+| [real3.h](real3.h.tsv) | 67 | 0 | 12 | 55 | 0 / 12 / 55 | 0 / 12 / 55 | 0 / 12 / 55 | 100.0% | 100.0% | 100.0% |
 | [real4.h](real4.h.tsv) | 84 | 2 | 36 | 46 | 2 / 36 / 46 | 2 / 36 / 46 | 2 / 36 / 46 | 95.8% | 95.8% | 95.8% |
 | [simd.h](simd.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [simd_avx.h](simd_avx.h.tsv) | 38 | 0 | 36 | 2 | 0 / 36 / 2 | 0 / 36 / 2 | 0 / 36 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33734 | 159 | 5610 | 27965 | 144 / 5615 / 27975 | 147 / 5646 / 27941 | 157 / 5642 / 27935 | 99.5% | 99.5% | 99.4% |
+| **All reviewed declarations** | 33734 | 130 | 5610 | 27994 | 115 / 5615 / 28004 | 118 / 5646 / 27970 | 128 / 5642 / 27964 | 99.6% | 99.6% | 99.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

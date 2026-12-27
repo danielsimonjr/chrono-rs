@@ -30,5 +30,5 @@ real2 Min(const real2& a, const real2& b)	71	rust/src/multicore_math/vectors.rs 
 real Dot(const real2& v1, const real2& v2)	72	rust/src/math/planar.rs Vec2::dot	createPlanarMath.dot	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 real Dot(const real2& v)	73	rust/src/math/planar.rs Vec2::norm_squared	createPlanarMath.lengths.squared	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 real Length2(const real2& v1)	74	rust/src/math/planar.rs Vec2::norm_squared	createPlanarMath.lengths.squared	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
-real2 Normalize(const real2& v1)	75	missing: real2 scalar offsets, extrema or unguarded normalization	missing: no equivalent binding	missing: compare with the multicore overload
+real2 Normalize(const real2& v1)	75	rust/src/multicore_math/vectors.rs VectorOperation::Normalize2	createMulticoreVectors normalize2	rust/tests/multicore_vectors.rs + rust/tests/multicore_vectors.mjs — finite outputs only
 void Print(real2 v, const char* name)	76	missing — n/a: C++ diagnostic print helper	missing — n/a: C++ diagnostic print helper	missing — n/a: C++ diagnostic print helper

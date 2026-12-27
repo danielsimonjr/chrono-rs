@@ -34844,6 +34844,11 @@ export async function createMulticoreVectors(source, { precision = "f64", compil
         "round", "subtractXyz", "add2", "subtract2", "add3", "subtract3",
         "reciprocalScale3", "min2", "max2", "less3", "greater3", "max3",
         "min3", "maxScalar3", "minScalar3",
+        "sign", "square", "cube", "minimum", "maximum", "isZero",
+        "isEqual", "lerp", "swap", "sort3", "swapIfGreater", "clamp",
+        "clampMin", "clampMax", "normalize2", "normalize3", "sqrt3", "safeLength3",
+        "safeNormalize3", "maxComponent3", "minComponent3", "isZero3", "sign3", "clamp3",
+        "orthogonal3", "unitOrthogonal3", "clampLength3",
     ];
     function batch(code, left, right = []) {
         for (const v of [left, right]) {

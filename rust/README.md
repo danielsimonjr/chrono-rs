@@ -12394,6 +12394,16 @@ subtraction and rounds halves away from zero. Subtracting 2 from
 `[10,20,30,40]` gives `[8,18,28,38]` by default and `[8,22,28,38]`
 with the scalar fallback.
 
+`clampLength3([2,0,0], [4])` preserves the vector by default. With
+`compiledQuirks` it reproduces the C++ comparison of squared length with
+the square root of the limit and returns `[4,0,0]`. Limits must be
+nonnegative. `clamp3` takes the lower XYZ bounds followed by the upper
+XYZ bounds. Scalar `clamp` takes a pair of bounds in either order.
+`lerp` takes a start value and an end/fraction pair. `sign3` saturates
+components to the interval [−1,1] as in real3.cpp. Scalar `sign`
+returns −1, 0 or 1. For zero vectors use `safeNormalize3` with a
+fallback vector. Ordinary normalization rejects a zero length.
+
 `VectorOperation::widths()` gives left, right and output widths.
 `dot4` pairs one XYZ vector with four consecutive XYZ vectors.
 `subtractXyz` preserves the fourth lane. `reciprocalScale3(x, s)`

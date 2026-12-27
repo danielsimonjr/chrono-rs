@@ -22,11 +22,12 @@ fn vector_backends_and_quaternion_lanes() {
                 .collect()
         };
         let mut column = 26;
-        for op in
-            VectorOperation::ALL
-                .into_iter()
-                .chain([Broadcast, AddScalar, SubtractScalar, Subtract])
-        {
+        for op in VectorOperation::ALL[..27].iter().copied().chain([
+            Broadcast,
+            AddScalar,
+            SubtractScalar,
+            Subtract,
+        ]) {
             let (a, b, c) = op.widths();
             let (x, y) = match op {
                 Broadcast => (10, 0),
@@ -37,6 +38,7 @@ fn vector_backends_and_quaternion_lanes() {
                 Add | Subtract | Multiply | Divide | SubtractXyz | Min2 | Max2 | Less3
                 | Greater3 | Max3 | Min3 => (2, 6),
                 Negate | Xyz => (2, 0),
+                _ => unreachable!(),
             };
             let (left, right) = (pack(x, a), pack(y, b));
             let actual = if single {
@@ -81,4 +83,82 @@ fn signed_zero_ties_use_the_selected_backend() {
         }
     }
     assert!(Min2.apply(&[0.; 2], &[-0.; 2], false).unwrap()[0].is_sign_positive());
+}
+
+#[test]
+fn scalar_helpers_and_vector_limits() {
+    for line in include_str!("multicore-helpers.csv").lines() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 67);
+        let single = row[0] == 32.;
+        let scalar = row[1] == 1.;
+        let mut column = 15;
+        let mut check = |op: VectorOperation, left: &[f64], right: &[f64], quirks: bool| {
+            let result = if single {
+                let narrow = |x: &[f64]| x.iter().map(|&v| v as f32).collect::<Vec<_>>();
+                op.apply_f32(&narrow(left), &narrow(right), quirks)
+                    .unwrap()
+                    .into_iter()
+                    .map(f64::from)
+                    .collect()
+            } else {
+                op.apply(left, right, quirks).unwrap()
+            };
+            let end = column + op.widths().2;
+            assert_eq!(result.len(), end - column);
+            for (i, v) in result.iter().enumerate() {
+                let expected = row[column + i];
+                assert_eq!(
+                    v.to_bits(),
+                    expected.to_bits(),
+                    "{op:?} column {}, {v} vs {expected}: {line}",
+                    column + i
+                );
+            }
+            column = end;
+        };
+        let x = &row[5..8];
+        let absolute = x.iter().map(|v| v.abs()).collect::<Vec<_>>();
+        for op in VectorOperation::ALL[27..].iter().copied() {
+            let (a, b, _) = op.widths();
+            let (start, next) = match op {
+                Sign | Square | Cube | Minimum | Maximum | IsZero | IsEqual | Lerp | Swap
+                | Sort3 | SwapIfGreater | Clamp | ClampMin | ClampMax => (2, 3),
+                Normalize2 | Normalize3 | MaxComponent3 | MinComponent3 | Sign3 | Orthogonal3
+                | UnitOrthogonal3 => (5, 0),
+                SafeLength3 | SafeNormalize3 | IsZero3 => (8, 11),
+                Clamp3 => (5, 8),
+                Sqrt3 => {
+                    check(op, &absolute, &[], scalar);
+                    continue;
+                }
+                ClampLength3 => {
+                    check(op, x, &row[14..15], true);
+                    check(op, x, &row[14..15], false);
+                    continue;
+                }
+                _ => unreachable!(),
+            };
+            check(op, &row[start..start + a], &row[next..next + b], scalar);
+        }
+        check(Clamp, &row[2..3], &row[3..5], scalar);
+        assert_eq!(column, row.len());
+    }
+    assert_eq!(Normalize3.apply(&[0.; 3], &[], false), None);
+    assert_eq!(ClampLength3.apply(&[1.; 3], &[-1.], false), None);
+    assert_eq!(
+        ClampLength3.apply(&[0.; 3], &[0.], false),
+        Some(vec![0.; 3])
+    );
+}
+
+#[test]
+fn length_cap_survives_overflow_and_underflow_of_squared_length() {
+    for magnitude in [f64::MAX, f64::MIN_POSITIVE] {
+        let limit = magnitude / 2.;
+        assert_eq!(
+            ClampLength3.apply(&[0., -magnitude, 0.], &[limit], false),
+            Some(vec![0., -limit, 0.])
+        );
+    }
 }
