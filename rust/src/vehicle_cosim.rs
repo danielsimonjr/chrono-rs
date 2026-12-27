@@ -59,9 +59,9 @@ pub use granular_sph::GranularSphTerrain;
 pub use granular_system::GranularSystem;
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{
-    straight_path, substeps, BypassTire, DataDriverInputs, OtherNode, Terrain, TerrainNode,
-    TerrainSetup, Tire, TireNode, TrackedMbs, TrackedMbsNode, VehicleDriver, WheeledMbs,
-    WheeledMbsNode,
+    heavy_substeps, straight_path, substeps, BypassTire, DataDriverInputs, OtherNode, Terrain,
+    TerrainNode, TerrainSetup, Tire, TireNode, TrackedMbs, TrackedMbsNode, VehicleDriver,
+    WheeledMbs, WheeledMbsNode,
 };
 pub use rig::{MotorReaction, RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};

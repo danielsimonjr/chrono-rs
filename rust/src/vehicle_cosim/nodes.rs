@@ -47,6 +47,23 @@ fn list_count(m: &Message) -> Result<usize, CosimError> {
 /// Most substeps in one advance of an MBS node: 2^20.
 pub const MAX_SUBSTEPS: usize = 1 << 20;
 
+/// Most substeps in one advance of a node whose step solves a finite element mesh or an SPH soil: 2^12. Such a step
+/// takes milliseconds, so that the 2^20 of [MAX_SUBSTEPS] would hold the caller for hours.
+pub const MAX_HEAVY_SUBSTEPS: usize = 1 << 12;
+
+/// [substeps] of a node with heavy steps, at most [MAX_HEAVY_SUBSTEPS].
+pub fn heavy_substeps(step_size: f64, max_step: f64) -> Result<Vec<f64>, CosimError> {
+    let too_many = CosimError::Invalid("more than 2^12 substeps in one step");
+    if step_size / max_step > MAX_HEAVY_SUBSTEPS as f64 {
+        return Err(too_many);
+    }
+    let steps = substeps(step_size, max_step)?;
+    if steps.len() > MAX_HEAVY_SUBSTEPS {
+        return Err(too_many);
+    }
+    Ok(steps)
+}
+
 /// Advance in substeps of at most `max_step`, as the MBS and Chrono terrain
 /// nodes do: `h = min(max_step, step - t)` until `t >= step`. Both steps must
 /// be positive, and more than [MAX_SUBSTEPS] substeps is an error: the C++

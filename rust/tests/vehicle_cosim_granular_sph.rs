@@ -614,11 +614,23 @@ fn refused_calls_leave_the_terrain_unchanged() {
     assert!(!t.move_body(0, &bad) && !t.move_body(2, &good));
     assert!(!t.set_obstacle(0, &bad) && !t.set_obstacle(1, &good));
     assert!(!t.move_mesh(0, &MeshState::default()));
-    for step in [0., -1., f64::NAN, f64::INFINITY] {
-        assert!(t.advance(step).is_err() || step == 0.);
+    // The last one takes one substep more than MAX_HEAVY_SUBSTEPS.
+    for step in [0., -1., f64::NAN, f64::INFINITY, 4097. * STEP] {
+        assert!(t.advance(step).is_err(), "{step}");
     }
     assert!(t.obstacle_file(i32::MAX).is_some() && t.obstacle(1).is_none());
     assert_eq!(snapshot(&t), before);
+    // A step that fails gives the state before it back.
+    let fast = BodyState {
+        lin_vel: Vec3::new(1e200, 0., 0.),
+        ..good
+    };
+    assert!(t.move_body(0, &fast));
+    let before = snapshot(&t);
+    assert!(t.advance(DT).is_err());
+    assert_eq!(snapshot(&t), before);
+    assert!(t.move_body(0, &good));
+    t.advance(DT).unwrap();
 
     // Mesh states and patch files.
     let (mut t, objects) = scene(3);

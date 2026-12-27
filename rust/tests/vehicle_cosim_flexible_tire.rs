@@ -303,7 +303,7 @@ fn rejections_leave_the_tire_unchanged() {
     let mut state = tire.spindle().unwrap();
     state.lin_vel.x = f64::INFINITY;
     assert!(tire.apply_spindle_state(&state).is_err());
-    for step in [0., -1., 0.99e-8, f64::NAN, 1e9] {
+    for step in [0., -1., 0.99e-8, 1.7, f64::NAN, 1e9] {
         assert!(tire.advance(step).is_err());
     }
     assert_eq!((tire.output(), tire.contact_text()), before);

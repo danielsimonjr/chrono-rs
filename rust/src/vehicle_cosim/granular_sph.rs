@@ -27,7 +27,7 @@
 use super::chrono_terrain::{
     patch_size, read_spec, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES,
 };
-use super::nodes::{substeps, Terrain, TerrainSetup};
+use super::nodes::{heavy_substeps, Terrain, TerrainSetup};
 use super::rigid_terrain::proxy_body;
 use super::scm_terrain::{mesh_surface, Surface};
 use super::{
@@ -739,7 +739,7 @@ impl Terrain for GranularSphTerrain {
         let Some(running) = &mut self.running else {
             return Err(CosimError::Phase("SPH terrain not initialized"));
         };
-        let steps = substeps(step_size, self.step_size)?;
+        let steps = heavy_substeps(step_size, self.step_size)?;
         // A copy of a body has another identifier, so the copy is the one to
         // fall back to.
         let before = running.clone();

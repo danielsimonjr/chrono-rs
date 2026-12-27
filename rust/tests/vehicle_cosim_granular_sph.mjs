@@ -175,7 +175,7 @@ await assert.rejects(open(PATCH, { stepSize: 0 }), RangeError);
     const picture = () => JSON.stringify([node.summary(), node.obstacle(0), node.outputFiles(0), node.bodyForce(0), node.bodyForce(1)]);
     const before = picture(), good = state(rows("X", 1)[0].slice(2));
     refused([
-        () => node.initialize(kind, objects), () => node.addObstacle(obstacle), () => node.advance(-1), () => node.advance(NaN), () => node.advance(1e6),
+        () => node.initialize(kind, objects), () => node.addObstacle(obstacle), () => node.advance(-1), () => node.advance(NaN), () => node.advance(1e6), () => node.advance(4097 * STEP),
         () => node.moveBody(0, { ...good, position: [Infinity, 0, 0] }), () => node.moveBody(2, good), () => node.moveMesh(0, [0, 0, 0], [0, 0, 0]),
         () => node.setObstacle(1, good), () => node.setObstacle(0, { ...good, rotation: [0, 0, 0, 0] }), () => node.outputFiles(-1), () => node.meshForces(0),
     ]);

@@ -5,7 +5,7 @@
 //! from [crate::timestepper].
 
 use super::geometry::{CosimGeometry, CosimMesh};
-use super::nodes::{substeps, Tire};
+use super::nodes::{heavy_substeps, Tire};
 use super::rigid_tire::TireType;
 use super::tire_output::{tire_results, TireFiles};
 use super::{BodyState, CosimError, InterfaceType, MeshContact, MeshState, TerrainForce, GRAVITY};
@@ -579,7 +579,7 @@ impl Tire for FlexibleTire {
         if step_size < SMALLEST_STEP {
             return Err(invalid("a step below 1e-8 s does not move the tire"));
         }
-        let steps = substeps(step_size, self.step_size)?;
+        let steps = heavy_substeps(step_size, self.step_size)?;
         let r = running(&mut self.running)?;
         let before = r.stepper.integrable().save();
         for h in steps.into_iter().filter(|&h| h >= SMALLEST_STEP) {

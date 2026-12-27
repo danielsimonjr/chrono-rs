@@ -433,6 +433,13 @@ fn substeps_are_bounded() {
     assert!(substeps(1., 1e-9).is_err());
     assert!(substeps(1., 1e-17).is_err());
     assert!(substeps(1., 0.).is_err());
+    // A step of a tire mesh or of an SPH soil takes milliseconds: 2^12 of them.
+    assert_eq!(heavy_substeps(1., 1. / 4096.).unwrap().len(), 1 << 12);
+    assert!(heavy_substeps(1., 1. / 4097.).is_err());
+    assert_eq!(heavy_substeps(2.5e-3, 1e-3), substeps(2.5e-3, 1e-3));
+    for bad in [0., -1., f64::NAN] {
+        assert!(heavy_substeps(1., bad).is_err() && heavy_substeps(bad, 1.).is_err());
+    }
     let trace = Trace::parse(include_str!("vehicle-cosim-bypass.csv")).unwrap();
     let r = rig_replay(
         &trace,
