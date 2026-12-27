@@ -953,7 +953,12 @@ fn restoring_a_state_writes_it_and_a_rejected_state_changes_nothing() {
 /// leaves its own table by up to 2.8e-9 m, 2.7e-6 rad/s at the rear wheels and
 /// 6e-7 rad/s at the motorshafts (28 runs). The largest error of the port is
 /// 4.1e-9 m, the height of the chassis reference frame at step 2520 under
-/// braking; the cause of the difference to 2.8e-9 m is not known.
+/// braking, in Wasm: rounding that the stop at 4096 sweeps amplifies. The
+/// native run agrees there to 6e-11 m, and a start of that window moved by one
+/// or two units in the last place gives up to 3.1e-9 m natively (300 runs).
+/// Before the braking the rest is the steering rotation of the vehicle file,
+/// of length 1 + 2.5e-9, which the port normalizes: against a compiled run with
+/// the normalized rotation the first 26 windows agree to 8e-13 m.
 const CONVERGED: [Option<f64>; 19] = [
     None,
     None,
