@@ -38,7 +38,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono/input_output | 11 | 214 | 0 | 2 | 212 | 100.0% |
 | src/chrono/multicore_math | 12 | 524 | 0 | 307 | 217 | 100.0% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1 | 625 | 2967 | 100.0% |
+| src/chrono/physics | 110 | 3593 | 1 | 625 | 2967 | 99.97% |
 | src/chrono/serialization | 7 | 417 | 0 | 15 | 402 | 100.0% |
 | src/chrono/solver | 48 | 816 | 0 | 71 | 745 | 100.0% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33734 | 29 | 5610 | 28095 | 12 / 5615 / 28107 | 12 / 5646 / 28076 | 29 / 5642 / 28063 | 100.0% | 100.0% | 99.9% |
+| **All reviewed declarations** | 33734 | 29 | 5610 | 28095 | 12 / 5615 / 28107 | 12 / 5646 / 28076 | 29 / 5642 / 28063 | 99.96% | 99.96% | 99.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -64,8 +64,8 @@ without an open entry.
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
 | Entries | 29 | 5610 | 28095 | 99.9% |
-| Rust items | 12 | 5615 | 28107 | 100.0% |
-| JavaScript items | 12 | 5646 | 28076 | 100.0% |
+| Rust items | 12 | 5615 | 28107 | 99.96% |
+| JavaScript items | 12 | 5646 | 28076 | 99.96% |
 | Tests | 29 | 5642 | 28063 | 99.9% |
 
 The 1607 audits have 33734 entries.
