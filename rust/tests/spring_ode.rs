@@ -175,6 +175,13 @@ fn what_cannot_hold_the_states_refuses_them() {
     let mut system = start(1);
     assert!(system.checkpoint().is_none());
     assert_eq!(system.state_gather().unwrap_err(), Error::InvalidSpring);
+    let state = plain(1, &rows()[201]).state_gather().unwrap();
+    let place = system.bodies()[1].position;
+    let mut moved = state.x.clone();
+    moved[7] += 1.;
+    let refused = system.state_scatter(&moved, &state.v, 0.);
+    assert_eq!(refused.unwrap_err(), Error::InvalidSpring);
+    assert_eq!(system.bodies()[1].position, place);
     for kind in [Type::Hht, Type::EulerImplicit, Type::RungeKutta, Type::Heun] {
         let mut other = system.clone();
         {
