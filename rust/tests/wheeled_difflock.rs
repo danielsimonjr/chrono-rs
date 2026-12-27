@@ -53,7 +53,7 @@ const PARTS: [&str; 8] = [
 /// The compiled run whose steering link starts 3e-9 m off, about the length error of the steering quaternion in
 /// HMMWV_Vehicle_4WD.json, which the port normalizes, moves by 1.1e-11 m and 2e-7 rad/s.
 const TOLERANCE: [f64; 10] = [
-    5e-9, 8e-9, 1.5e-9, 4e-8, 1e-6, 7e-7, 1.5e-7, 1e-7, 4e-9, 2e-7,
+    2e-9, 3e-9, 5e-10, 1.5e-8, 4e-7, 2.6e-7, 5e-8, 5e-8, 1.4e-9, 8e-8,
 ];
 
 fn scene(sweeps: usize) -> (System, Train, Couplings, WheeledVehicle) {

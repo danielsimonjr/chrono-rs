@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [5e-9, 8e-9, 1.5e-9, 4e-8, 1e-6, 7e-7, 1.5e-7, 1e-7, 4e-9, 2e-7];
+const TOLERANCE = [2e-9, 3e-9, 5e-10, 1.5e-8, 4e-7, 2.6e-7, 5e-8, 5e-8, 1.4e-9, 8e-8];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");

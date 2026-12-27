@@ -64,7 +64,7 @@ const BOUNDS = [
     [0.5, 1e-5], // 5.8e-2, 1.0e-6
     [9e-2, 2e-6], // 9.3e-3, 2.0e-7
 ];
-const FILES = [1e-4, 0.2, 5e-5];
+const FILES = [6e-5, 0.2, 1e-9];
 for (const [k, c] of cases.entries()) {
     const node = await open(c, { pressure: k !== 4 });
     const calls = c.rows.map(r => r.split(","));

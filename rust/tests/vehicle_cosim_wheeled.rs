@@ -980,21 +980,21 @@ const RESTARTED_NODE: Bounds = Bounds {
 /// the driver inputs and through braking. What remains is the steering quaternion of HMMWV_Vehicle_4WD.json, whose
 /// length is 1 + 2.5e-9: the port normalizes it.
 const CONVERGED_NODE: Bounds = Bounds {
-    position: 1.6e-9, // 3.2e-10
-    rotation: 7e-10,  // 1.4e-10
-    speed: 5e-9,      // 9.1e-10
-    omega: 4e-6,      // 7.0e-7
-    engine: 1.4e-9,   // 2.8e-10
-    torque: 1e-4,     // 1.8e-5
+    position: 7e-10, // 3.2e-10
+    rotation: 3e-10, // 1.4e-10
+    speed: 2e-9,     // 9.1e-10
+    omega: 1.5e-6,   // 7.0e-7
+    engine: 6e-10,   // 2.8e-10
+    torque: 4e-5,    // 1.8e-5
 };
 /// The same run from step 10 to step 300 without a restart.
 const FREE_NODE: Bounds = Bounds {
-    position: 3.5e-9, // 7.5e-10
-    rotation: 1.2e-9, // 2.5e-10
-    speed: 5e-9,      // 9.9e-10
-    omega: 2.5e-5,    // 5.0e-6
-    engine: 1.5e-9,   // 3.1e-10
-    torque: 9e-5,     // 1.8e-5
+    position: 1.5e-9, // 7.5e-10
+    rotation: 5e-10,  // 2.5e-10
+    speed: 2e-9,      // 9.9e-10
+    omega: 1e-5,      // 5.0e-6
+    engine: 6.5e-10,  // 3.1e-10
+    torque: 4e-5,     // 1.8e-5
 };
 
 fn check(label: &str, e: [f64; 6], b: &Bounds) {

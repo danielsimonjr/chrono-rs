@@ -288,8 +288,8 @@ const restarted = (c, sweeps, restart = true) => {
 };
 for (const [label, i, sweeps, restart, bounds] of [
     ["restarted, 100 sweeps", 0, 100, true, { position: 5.8e-4, rotation: 2.4e-4, speed: 6.3e-3, omega: 2, engine: 8.3e-5, torque: 340 }],
-    ["restarted, 4096 sweeps", 1, 4096, true, { position: 1.6e-9, rotation: 7e-10, speed: 5e-9, omega: 4e-6, engine: 1.4e-9, torque: 1e-4 }],
-    ["free, 4096 sweeps", 1, 4096, false, { position: 3.5e-9, rotation: 1.2e-9, speed: 5e-9, omega: 2.5e-5, engine: 1.5e-9, torque: 9e-5 }]]) {
+    ["restarted, 4096 sweeps", 1, 4096, true, { position: 7e-10, rotation: 3e-10, speed: 2e-9, omega: 1.5e-6, engine: 6e-10, torque: 4e-5 }],
+    ["free, 4096 sweeps", 1, 4096, false, { position: 1.5e-9, rotation: 5e-10, speed: 2e-9, omega: 1e-5, engine: 6.5e-10, torque: 4e-5 }]]) {
     const e = restarted(restartCases[i], sweeps, restart);
     console.log(`${label}: ${JSON.stringify(e)}`);
     for (const [name, x] of Object.entries(e)) assert.ok(x <= bounds[name], `${label}: ${name} error ${x} above ${bounds[name]}`);

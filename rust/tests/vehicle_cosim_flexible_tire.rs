@@ -72,9 +72,10 @@ const BOUNDS: [Errors; 5] = [
 ];
 
 /// Largest differences of the numbers in mesh_state, terrain_force and
-/// results.dat, m, m/s, rad/s, N and N m (1.1e-5, 0.02 and 1.1e-5 in case 3).
+/// results.dat, m, m/s, rad/s, N and N m (3.0e-5, 0.10 and
+/// 2.2e-14 at most, in case 3).
 /// The files print six digits, so a number may also differ by one unit of the sixth digit.
-const FILES: [f64; 3] = [1e-4, 0.2, 5e-5];
+const FILES: [f64; 3] = [6e-5, 0.2, 1e-9];
 
 /// Largest differences: undeformed vertices (m), positions (m) and velocities
 /// (m/s) of the mesh states, spindle force (relative to the largest component
