@@ -16716,9 +16716,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // The handle has visualShapes beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function");
-            const input = wrapperText(name, options);
+            const { chassisGeometry, ...rest } = options;
+            const custom = chassisGeometry !== undefined;
+            if (custom) {
+                check(typeof wasm.vehicle_model_add_geometry === "function");
+                writeVectors(wasm, wasm.mesh_values, geometryNumbers(wasm, chassisGeometry));
+                rest.chassisCollision = "none";
+            }
+            const input = wrapperText(name, rest);
             writeText(wasm, input);
-            const car = syncedVehicle(wasm.vehicle_model_add());
+            const car = syncedVehicle(custom ? wasm.vehicle_model_add_geometry() : wasm.vehicle_model_add());
             // SetChassisVisualizationType, SetSuspensionVisualizationType, SetSteeringVisualizationType,
             // SetWheelVisualizationType, SetTireVisualizationType, SetChassisRearVisualizationType (chassisRear, of the LMTV
             // and the MTV, and the trailer of the Kraz), SetSubchassisVisualizationType (subchassis, the walking beams of

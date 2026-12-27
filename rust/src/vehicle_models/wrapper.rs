@@ -744,6 +744,17 @@ impl VehicleModel {
         &self,
         files: &dyn Fn(&str) -> Option<String>,
     ) -> Result<ModelVehicle, ModelError> {
+        self.initialize_with_geometry(files, None)
+    }
+
+    /// Initialize an HMMWV with caller-supplied collision geometry in chassis REF axes.
+    /// A replacement skips the stock chassis file. The scalar solver requires one
+    /// material across all shapes. None keeps the standard wrapper behavior.
+    pub fn initialize_with_geometry(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        geometry: Option<&crate::utils::body_geometry::BodyGeometry>,
+    ) -> Result<ModelVehicle, ModelError> {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.joint_solver = Solver::ChronoBb;
         let settings = BbContactSettings {
@@ -762,7 +773,7 @@ impl VehicleModel {
         let mut train = Train::default();
         let mut links = Couplings::default();
         let systems = (&mut world, &mut train, &mut links);
-        let vehicle = self.initialize_in_with(systems, files)?;
+        let vehicle = self.initialize_in_with_geometry(systems, files, geometry)?;
         Ok(ModelVehicle {
             world,
             train,
@@ -790,9 +801,21 @@ impl VehicleModel {
         (world, train, links): (&mut System, &mut Train, &mut Couplings),
         files: &dyn Fn(&str) -> Option<String>,
     ) -> Result<WheeledVehicle, ModelError> {
+        self.initialize_in_with_geometry((world, train, links), files, None)
+    }
+
+    /// [Self::initialize_with_geometry] in an existing system, with atomic installation.
+    pub fn initialize_in_with_geometry(
+        &self,
+        (world, train, links): (&mut System, &mut Train, &mut Couplings),
+        files: &dyn Fn(&str) -> Option<String>,
+        geometry: Option<&crate::utils::body_geometry::BodyGeometry>,
+    ) -> Result<WheeledVehicle, ModelError> {
         let o = &self.options;
         let parts = self.parts()?;
-        self.chassis_collision_models(o.contact_method, files)?;
+        if geometry.is_none() {
+            self.chassis_collision_models(o.contact_method, files)?;
+        }
         let mut simple = None;
         let power = match (parts.engine, parts.transmission) {
             (Some(e), Some(t)) => {
@@ -900,6 +923,13 @@ impl VehicleModel {
         if o.brake_locking {
             car.enable_brake_locking_with(&mut w, true, self.compiled_quirks)
                 .ok_or(ModelError::Invalid)?;
+        }
+        if let Some(geometry) = geometry {
+            let method = w.contact_method().unwrap_or(o.contact_method);
+            let body = w
+                .body_mut(car.car.chassis.body)
+                .ok_or(ModelError::Invalid)?;
+            self.install_chassis_geometry(body, method, geometry)?;
         }
         *world = w;
         *train = t;

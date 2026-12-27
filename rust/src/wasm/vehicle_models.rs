@@ -299,6 +299,16 @@ pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
 /// [VehicleModel::set_compiled_quirks]: crate::vehicle_models::wrapper::VehicleModel::set_compiled_quirks
 #[no_mangle]
 pub extern "C" fn vehicle_model_add() -> usize {
+    add_model(None)
+}
+
+/// Install an HMMWV with the replacement chassis geometry supplied in DATA.
+#[no_mangle]
+pub extern "C" fn vehicle_model_add_geometry() -> usize {
+    super::body_shapes::vehicle_geometry().map_or(0, |g| add_model(Some(g)))
+}
+
+fn add_model(geometry: Option<crate::utils::body_geometry::BodyGeometry>) -> usize {
     let Some(model) = INPUT.with_borrow(|bytes| read_model(std::str::from_utf8(bytes).ok()?))
     else {
         return 0;
@@ -314,7 +324,9 @@ pub extern "C" fn vehicle_model_add() -> usize {
         INPUT.with_borrow(|bytes| {
             let (_, files) = split_files(std::str::from_utf8(bytes).ok()?)?;
             let read = |file: &str| files.get(file).map(|t| (*t).to_owned());
-            model.initialize_in_with((world, train, links), &read).ok()
+            model
+                .initialize_in_with_geometry((world, train, links), &read, geometry.as_ref())
+                .ok()
         })
     })
 }
