@@ -19,7 +19,7 @@ use chrono_rs::{
     math::{Frame, Quat, Vec3},
     physics::{
         contact_material::{ContactMaterial, ContactMaterialNsc, ContactMethod},
-        Body, Error, Nsc, RayFilter, Smc, System, VIS_SHAPES,
+        Body, CloudRecord, Error, Nsc, ParticleCloud, RayFilter, Smc, System, VIS_SHAPES,
     },
     radar::Radar,
     rays::{Material, Scene},
@@ -610,6 +610,33 @@ fn the_sensors_refuse_a_shape_list() {
     assert_eq!((see(&world, None), rays(&world)), ((false, false), false));
     // The body that carries the sensor is not looked at.
     assert_eq!(see(&world, Some(id)), (true, true));
+}
+
+/// Every particle of a cloud takes the list of the template. The text archive of the cloud has no record of it.
+#[test]
+fn the_particles_of_a_cloud_have_the_shapes_of_the_template() {
+    let mut template = Body::new(1., Vec3::ZERO).unwrap();
+    let list = model(&[(cube(1.), raised(0.5)), (cube(1.), raised(-0.5))]);
+    assert!(template.set_collision_model(&list));
+    let mut world = System::new(Vec3::ZERO);
+    let mut cloud = ParticleCloud::new(&template).unwrap();
+    let pose = Frame::new(Vec3::X * 3., Quat::IDENTITY);
+    cloud.add_particle(&mut world, pose).unwrap();
+    cloud.enable_collision(&mut world, true).unwrap();
+    assert_eq!(world.bodies()[0].collision_shape_count(), 2);
+    let hit = world.ray_hit(Vec3::new(3., 0., 5.), Vec3::X * 3., RayFilter::default());
+    assert!((hit.unwrap().unwrap().point.z - 1.).abs() < 1e-6);
+    let record = CloudRecord::default();
+    assert!(cloud.to_archive(&world, &record, false).is_none());
+    // A plain template takes the list away again.
+    let ball = CollisionShape::sphere(None, 0.5).unwrap();
+    assert!(template.set_collision_model(&model(&[(ball, Frame::IDENTITY)])));
+    cloud.set_template(&mut world, &template).unwrap();
+    assert_eq!(world.bodies()[0].collision_shape_count(), 1);
+    let text = cloud.to_archive(&world, &record, false).unwrap();
+    assert!(template.set_collision_model(&list));
+    cloud.set_template(&mut world, &template).unwrap();
+    assert!(cloud.restore_archive(&mut world, &text).is_none());
 }
 
 /// AddShape documents the frame as the pose of the shape. ChCollisionModelBullet drops it for a triangle mesh, which
