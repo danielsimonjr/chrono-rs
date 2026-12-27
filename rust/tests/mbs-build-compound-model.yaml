@@ -1,0 +1,31 @@
+chrono-version: 11.0
+model:
+  name: crate
+  bodies:
+    - name: block
+      location: [0, 0, 0]
+      mass: 2
+      inertia:
+        moments: [1, 1, 1]
+      contact:
+        materials:
+          - name: steel
+            coefficient_of_friction: 0.5
+          - name: rubber
+            coefficient_of_friction: 0.9
+        shapes:
+          - type: box
+            material: steel
+            location: [0, 0, 0]
+            orientation: [1, 0, 0, 0]
+            dimensions: [1, 0.5, 0.4]
+          - type: sphere
+            material: steel
+            location: [1, 0, 0]
+            radius: 0.2
+          - type: cylinder
+            material: steel
+            location: [-1, 0, 0]
+            axis: [0, 1, 0]
+            length: 0.5
+            radius: 0.2
