@@ -22,6 +22,7 @@ const single = await createSolidFeaTire(module, json, cell, {
     position: [1, 2, 3], velocity: [4, 5, 6], angularVelocity: [0, 0, 2], contact: "cloud", radius: 0.01,
 });
 assert.equal(single.templateName, "SolidFEATire");
+assert.deepEqual([single.tireRadius, single.rimRadius, single.width, single.defaultPressure], [0.7, 0.4, 0.3, 10000]);
 assert.deepEqual(single.continuum, { young: 16e6, poisson: 0.4, damping: 0.004, density: 1000 });
 assert.equal(single.material.friction, Math.fround(0.3));
 assert.deepEqual(single.internal, [0, 1, 2]);

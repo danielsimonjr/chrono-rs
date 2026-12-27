@@ -47,6 +47,19 @@ fn moving_frame_and_rim_order() {
     let (x, v) = tire.mesh.node(1).unwrap();
     assert_eq!(x, &[1., 3., 3.]);
     assert_eq!(v, &[2., 5., 6.]);
+    let mut mesh = tire.mesh;
+    let spindle = mesh
+        .add_rotation_node([1., 2., 3.], [1., 0., 0., 0.], [0.; 3], [0.; 3], true)
+        .unwrap();
+    let mesh = solid_loads::rim_connections(mesh, spindle, &tire.connected).unwrap();
+    assert!(matches!(
+        mesh.link(1),
+        Some(chrono_rs::ancf_core::Link::NodeFrame {
+            node: 1,
+            position: [0., 1., 0.],
+            ..
+        })
+    ));
     for field in ["BC_CONN", "BC_INT"] {
         assert!(spec.build(&frame, &SMALL.replace(field, "OTHER")).is_err());
     }

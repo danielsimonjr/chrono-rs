@@ -38,6 +38,7 @@ for (const [s, [solver, ...bounds]] of solvers.entries())
             continue;
         }
         const sim = await load(solver, name);
+        assert.equal(sim.settings.maxIterations, [100, 7, 100, 6, 9, 9, 7, 6, 9][s]);
         assert.equal(want.length, 42);
         let state = sim.state();
         for (const [i, row] of want.entries()) {
