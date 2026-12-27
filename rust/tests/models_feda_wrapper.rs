@@ -105,3 +105,48 @@ fn feda_options_and_visuals() {
     assert!(!shapes.bodies.is_empty());
     assert!(car.vehicle.constraint_violations(&car.world).is_some());
 }
+
+// Variant 3 of models-powertrain.sh prescribes the FEDA driveshaft speed.
+// Keep the wrapper installed and synchronize without integrating the chassis.
+#[test]
+fn feda_installed_transmission_matches_cpp() {
+    use chrono_rs::powertrain::DriveMode;
+    let modes = [DriveMode::Forward, DriveMode::Neutral, DriveMode::Reverse];
+    for (csv, count) in [
+        (include_str!("models-powertrain.csv"), 356),
+        (include_str!("models-powertrain-shift.csv"), 48),
+    ] {
+        let mut model = VehicleModel::new("FEDA").unwrap();
+        model.set_tire_type(TireKind::TMeasy);
+        let mut car = model.initialize().unwrap();
+        let drive = car.vehicle.car.line.drive;
+        let mut driver = DriverCommands::default();
+        let mut seen = 0;
+        for line in csv.lines().filter(|s| s.starts_with("3,")) {
+            let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+            assert_eq!(row.len(), 10);
+            assert_eq!(row[1], f64::from(seen));
+            let mode = modes[row[2] as usize];
+            car.vehicle.set_drive_mode(&mut car.train, mode).unwrap();
+            car.train.shafts[drive].speed = row[4];
+            assert!(driver.set_throttle(row[3]));
+            car.synchronize(&driver).unwrap();
+            let q = car.vehicle.simple_powertrain().unwrap().queries();
+            assert_eq!(q.gear, row[5] as i32, "{line}");
+            let actual = [
+                q.gear_ratio,
+                q.motorshaft_speed,
+                q.motorshaft_torque,
+                q.driveshaft_torque,
+            ];
+            for (a, &b) in actual.into_iter().zip(&row[6..]) {
+                assert!(
+                    (a - b).abs() < 1e-11 * b.abs().max(1.),
+                    "{a} vs {b} in {line}"
+                );
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, count);
+    }
+}
