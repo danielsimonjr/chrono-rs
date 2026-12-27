@@ -26,14 +26,13 @@
 //! implicit window is refused. `FEA_MESH_POINTS` is not implemented in the
 //! C++ either.
 use super::fea::FeaPart;
-use super::{
-    hydro_load, mbs_yaml, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver,
-};
-use crate::chrono_io::output::{BodyState, Components, FrameState};
+use super::{hydro_load, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver};
+use crate::chrono_io::output::Components;
 use crate::chrono_io::utils_hdf5::{read_double, read_matrix, Quirks};
-use crate::math::{Frame, Quat, Vec3};
+use crate::math::{Frame, Vec3};
 use crate::mbs_yaml::cable::Motion;
-use crate::physics::{Body, System};
+use crate::mbs_yaml::output::{accelerations, body_state, Accelerations};
+use crate::physics::System;
 use crate::tdpf::added_mass::{
     shift_self_block, shift_transformation, AddedMass, AddedMassFrame, Matrix6,
     MAX_BODIES as MAX_HYDRO_BODIES,
@@ -150,76 +149,8 @@ pub struct Mbs {
     /// the compiled output.
     stale: Vec<Accelerations>,
     /// The solver settings and motors of a YAML model.
-    pub(super) model: Option<mbs_yaml::ModelStep>,
+    pub(super) model: Option<Box<crate::mbs_yaml::Model>>,
     pub(super) fea: Option<FeaPart>,
-}
-
-/// `ChFrameMoving` accelerations of the COM frame of a body: of the position
-/// (m/s²) and the second derivative of the quaternion (1/s²).
-type Accelerations = (Vec3, Quat);
-
-fn add(a: Quat, b: Quat) -> Quat {
-    Quat::new(a.w + b.w, a.x + b.x, a.y + b.y, a.z + b.z)
-}
-
-fn pure(v: Vec3) -> Quat {
-    Quat::new(0., v.x, v.y, v.z)
-}
-
-fn accelerations(b: &Body) -> Accelerations {
-    let q = b.orientation;
-    let rate = pure(b.angular_velocity * 0.5) * q;
-    let second = add(
-        pure(b.angular_acceleration * 0.5) * q,
-        pure(b.angular_velocity * 0.5) * rate,
-    );
-    (b.acceleration, second)
-}
-
-/// The reference frame accelerations that ChBodyAuxRef::Update computes at
-/// the current pose and velocity of `b` from the stored COM accelerations.
-fn reference_accelerations(b: &Body, (linear, second): Accelerations) -> (Vec3, Vec3) {
-    let q = b.orientation;
-    let rate = pure(b.angular_velocity * 0.5) * q;
-    // The reference origin in the COM frame.
-    let p = q
-        .conjugate()
-        .rotate(b.reference_moving_frame().frame.position - b.position);
-    let bent = (second * pure(p) * q.conjugate()).vector() * 2.;
-    let turned = (rate * pure(p) * rate.conjugate()).vector() * 2.;
-    (
-        linear + bent + turned,
-        (second * q.conjugate()).vector() * 2.,
-    )
-}
-
-/// What ChOutput::WriteBodies takes from a body; `stale` holds the COM
-/// accelerations of its last ChBodyAuxRef::Update when compiled.
-fn body_state(b: &Body, stale: Option<Accelerations>) -> BodyState {
-    let moving = b.reference_moving_frame();
-    let (ref_acc, ref_ang_acc) = match stale {
-        Some(stale) => reference_accelerations(b, stale),
-        None => (moving.acceleration, b.angular_acceleration),
-    };
-    let turning = |lin_vel, lin_acc, ang_acc, frame: Frame| FrameState {
-        pos: frame.position,
-        rot: frame.rotation,
-        lin_vel,
-        ang_vel: b.angular_velocity,
-        lin_acc,
-        ang_acc,
-    };
-    BodyState {
-        id: b.identifier() as i32,
-        name: b.name().into_owned(),
-        com: turning(
-            b.velocity,
-            b.acceleration,
-            b.angular_acceleration,
-            Frame::new(b.position, b.orientation),
-        ),
-        reference: turning(moving.velocity, ref_acc, ref_ang_acc, moving.frame),
-    }
 }
 
 fn vector(dim: usize, v: Vec3) -> [f64; 3] {
@@ -883,7 +814,7 @@ impl<P: Participant> Solver<P> for Mbs {
         }
         let model = self.model.as_ref();
         let advance = |s: &mut System, dt: f64| match model {
-            Some(model) => model.advance(s, dt),
+            Some(model) => super::mbs_yaml::advance(model, s, dt),
             None => s.step(dt).map_err(|_| Error::Solver),
         };
         let before = self.fea.is_some().then(|| self.system.clone());
@@ -913,6 +844,7 @@ impl<P: Participant> Solver<P> for Mbs {
 
     /// OnWriteOutput: the frame of the coupling bodies.
     fn on_write_output(&mut self, frame: usize, time: f64, db: &mut OutputDb) -> Result<(), Error> {
+        let frame = i32::try_from(frame).map_err(|_| Error::Solver)?;
         db.write(frame, time, &[&self.output_components()], &[])
             .map_err(|_| Error::Solver)
     }

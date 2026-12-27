@@ -1,0 +1,279 @@
+=== rig_full.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "full.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== rig_bare.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "bare.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== rig_fluid.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "fluid.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== rig_round.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "round.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== rig_waves.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "waves.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== rig_named_crm.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "named_crm.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== rig_no_model.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "no_model.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== rig_walls.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "walls.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== walls.yaml
+chrono-version: 11.0
+type: SPH
+model: "walls_model.yaml"
+solver: "sph_solver.yaml"
+=== walls_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
+  fluid_domain:
+    dimensions: [1, 1.5, 0.2]
+    box_walls:
+      x: [true, false]
+      y: [false, true]
+      z: [true, false]
+=== rig_twice.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "twice.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== twice.yaml
+chrono-version: 11.0
+type: SPH
+model: "twice_model.yaml"
+solver: "sph_solver.yaml"
+=== twice_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
+  fluid_domain:
+    dimensions: [1, 1, 0.2]
+    box_walls:
+      x: [true, true]
+      y: [true, true]
+      z: [true, false]
+  container:
+    dimensions: [1, 1, 0.4]
+    box_walls:
+      x: [true, true]
+      y: [true, true]
+      z: [true, false]
+=== model.yaml
+chrono-version: 11.0
+model:
+  type: CUSTOM
+  assembly: none
+solver: "solver.yaml"
+=== solver.yaml
+chrono-version: 11.0
+contact_method: SMC
+integrator:
+  type: Euler_implicit_linearized
+  time_step: 1e-3
+solver:
+  type: Barzilai_Borwein
+=== full.yaml
+chrono-version: 11.0
+type: SPH
+model: "full_model.yaml"
+solver: "sph_solver.yaml"
+visualization:
+  bndry_bce_markers: true
+  active_boxes: true
+  color_map:
+    type: HEIGHT
+    map: BROWN
+    min: -0.2
+    max: 0
+  visibility:
+    planes:
+      - point: [0, 0.25, 0]
+        normal: [0, 1, 0]
+    BCE: false
+=== full_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
+  soil_properties:
+    density: 1650
+    Young_modulus: 3e6
+    Poisson_ratio: 0.25
+    cohesion_coefficient: 150
+    average_diam: 0.004
+    rheology_model: MCC
+    mcc_M: 1.1
+    mcc_kappa: 0.006
+    mcc_lambda: 0.02
+    mcc_v_lambda: 1.9
+  initial_states:
+    depth_based_pressure: true
+    zero_height: 0.3
+    initial_velocity: [0.1, 0, 0]
+  fluid_domain:
+    dimensions: [3, 0.8, 0.3]
+    box_origin: [0.5, 0, 0]
+  container:
+    dimensions: [3, 0.8, 0.6]
+    box_walls:
+      x: [true, true]
+      y: [true, true]
+      z: [true, false]
+  computational_domain:
+    aabb_min: [-2, -1, -1]
+    aabb_max: [2, 1, 1]
+=== sph_solver.yaml
+chrono-version: 11.0
+kernel:
+  initial_spacing: 0.04
+  d0_multiplier: 1.3
+integration:
+  time_step: 5e-4
+  integration_scheme: VERLET
+viscosity:
+  viscosity_method: ARTIFICIAL_BILATERAL
+  artificial_viscosity: 0.2
+=== bare.yaml
+chrono-version: 11.0
+type: SPH
+model: "bare_model.yaml"
+solver: "sph_solver.yaml"
+=== bare_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
+  fluid_domain:
+    dimensions: [2, 1, 0.25]
+=== fluid.yaml
+chrono-version: 11.0
+type: SPH
+model: "fluid_model.yaml"
+solver: "sph_solver.yaml"
+=== fluid_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CFD
+  geometry_type: CARTESIAN
+  fluid_domain:
+    dimensions: [2, 1, 0.25]
+=== round.yaml
+chrono-version: 11.0
+type: SPH
+model: "round_model.yaml"
+solver: "sph_solver.yaml"
+=== round_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CYLINDRICAL
+  fluid_domain:
+    inner_radius: 0
+    outer_radius: 1
+    height: 0.25
+=== waves.yaml
+chrono-version: 11.0
+type: SPH
+model: "waves_model.yaml"
+solver: "sph_solver.yaml"
+=== waves_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
+  wave_tank:
+    type: PISTON
+    tank_dimensions: [1, 1, 1]
+    water_depth: 0.5
+    actuation_function:
+      type: CONSTANT
+      value: 0
+=== rig_empty.yaml
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "model.yaml"
+terrain: "empty.yaml"
+test:
+  mode: TEST
+simulation:
+  time_step: 1e-3
+=== empty.yaml
+chrono-version: 11.0
+type: SPH
+model: "empty_model.yaml"
+solver: "sph_solver.yaml"
+=== empty_model.yaml
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
+=== named_crm.yaml
+chrono-version: 11.0
+type: CRM
+patch:
+  length: 2
+  width: 1
+=== no_model.yaml
+chrono-version: 11.0
+type: SPH
+model: "absent.yaml"
+solver: "sph_solver.yaml"

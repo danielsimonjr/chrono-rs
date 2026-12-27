@@ -11,11 +11,9 @@
 //! purpose are accepted. Lengths are in metres, times in seconds, angular frequencies in
 //! rad/s, directions in degrees (the C++ field `direction_deg`), the regular wave phase in
 //! radians whatever `angle_degrees` says (the C++ copies it unconverted).
-use super::sph::{
-    choice, listed, missing, name_of, sibling, unread_by_cpp, Document, ReadOptions, COLOR_MAPS,
-};
+use super::sph::{choice, listed, missing, name_of, sibling, unread_by_cpp, Document, ReadOptions};
 use super::syntax::At;
-use super::utils::{read_vec3, FileHandler, OutputSettings, Res, Rows, VisualSettings};
+use super::utils::{read_vec3, FileHandler, OutputSettings, Res, Rows, VisualSettings, COLORMAPS};
 use crate::math::Vec3;
 use std::f64::consts::{PI, TAU};
 
@@ -341,9 +339,14 @@ impl TdpfDescription {
                 t.update_fps = in_range(&x, 0., f64::MAX, options)?;
             }
             if let Some(c) = v.opt("color_map") {
-                t.color_type = listed(&c.must("type")?, &["NONE", "HEIGHT", "VELOCITY"])?;
+                t.color_type = listed(
+                    &c.must("type")?,
+                    options,
+                    &["NONE", "HEIGHT", "VELOCITY"],
+                    "NONE",
+                )?;
                 if let Some(x) = c.opt("map") {
-                    t.color_map = listed(&x, &COLOR_MAPS)?;
+                    t.color_map = listed(&x, options, &COLORMAPS, "JET")?;
                 }
                 if let Some(x) = c.opt("min") {
                     t.range[0] = x.f64()?;
@@ -508,7 +511,8 @@ impl TdpfDescription {
                     r.smoothing_type = if options.compiled_quirks {
                         v.string()?.to_ascii_lowercase()
                     } else {
-                        listed(&v, &["NONE", "SG", "MOVING_AVERAGE"])?.to_ascii_lowercase()
+                        listed(&v, options, &["NONE", "SG", "MOVING_AVERAGE"], "NONE")?
+                            .to_ascii_lowercase()
                     };
                 }
                 if let Some(v) = sm.opt("window_length") {
@@ -696,5 +700,11 @@ impl TdpfDescription {
         );
         self.visual.rows(&format!("{p}.visual"), out);
         self.output.rows(&format!("{p}.output"), out);
+        let (v, p) = (&self.tdpf_visual, format!("{p}.tdpf_visual"));
+        out.num(&format!("{p}.update_fps"), v.update_fps);
+        out.text(&format!("{p}.color_type"), v.color_type);
+        out.text(&format!("{p}.color_map"), v.color_map);
+        out.num(&format!("{p}.range.x"), v.range[0]);
+        out.num(&format!("{p}.range.y"), v.range[1]);
     }
 }

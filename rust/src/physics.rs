@@ -2766,13 +2766,12 @@ impl System {
         }
     }
 
-    // A YAML BB profile uses the requested iteration budget and accepts
-    // the best candidate on exhaustion. The override lasts only this step.
-    pub(crate) fn step_bb(&mut self, dt: f64, iterations: usize) -> Result<(), Error> {
-        debug_assert_eq!(self.joint_solver, crate::joints::Solver::BarzilaiBorwein);
-        self.solver_settings.bb_iterations = Some(iterations);
+    /// [Self::step] with [crate::joints::Solver::ChronoBb], and without its diagonal preconditioner unless `scaled`
+    /// (`ChIterativeSolver::EnableDiagonalPreconditioner`).
+    pub(crate) fn step_bb(&mut self, dt: f64, scaled: bool) -> Result<(), Error> {
+        self.solver_settings.bb_unscaled = !scaled;
         let result = self.step(dt);
-        self.solver_settings.bb_iterations = None;
+        self.solver_settings.bb_unscaled = false;
         result
     }
 

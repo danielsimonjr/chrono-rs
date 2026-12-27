@@ -29,13 +29,14 @@ mod sph_yaml;
 mod tdpf;
 mod tdpf_yaml;
 pub use crate::chrono_io::output::{OutputFormat, OutputMode};
+pub use crate::chrono_io::output_database::OutputDatabase as OutputDb;
 pub use crate::mbs_yaml::utils::{FileHandler, OutputSettings, VisualSettings};
 pub use crate::tdpf::added_mass::{AddedMass, AddedMassFrame};
 pub use mbs::{Clock, Mbs, StepCallback};
 pub use mbs_yaml::YamlFiles;
 pub use partner::{OutputProbe, Probe, ProbeOptions, Script, ScriptedPartner, Trace};
 pub use report::{
-    reset_compiled_frame_counters, OutputDb, RenderFrame, MAX_MESSAGES, MAX_PATH, MAX_RENDER_BYTES,
+    reset_compiled_frame_counters, RenderFrame, MAX_MESSAGES, MAX_PATH, MAX_RENDER_BYTES,
     MAX_RENDER_FRAMES, OUTPUT_STEM,
 };
 pub use sph::{BodyMarkers, BodyMotion, CableMesh, NodeMotion, Sph, SphFluid};

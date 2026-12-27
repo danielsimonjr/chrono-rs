@@ -555,6 +555,7 @@ impl<P: Participant> Solver<P> for OutputProbe {
             units: "m".to_owned(),
             value: self.x,
         };
+        let frame = i32::try_from(frame).map_err(|_| Error::Solver)?;
         db.write(frame, time, &[], &[x]).map_err(|_| Error::Solver)
     }
 }
