@@ -1,7 +1,13 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { auditCounts, auditTotals, cellState, checkCompleteAreas, csv, declarationRows, entryStates, fileRows, folderRows, openListing,
+import { auditCounts, auditTotals, cellState, checkCompleteAreas, closedShare, csv, declarationRows, entryStates, fileRows, folderRows, openListing,
     reviewSummary, rowState, sourceArea } from "../parity-files.mjs";
+
+assert.equal(closedShare({ open: 0, closed: 0 }), "—");
+assert.equal(closedShare({ open: 0, closed: 1 }), "100.0%");
+assert.equal(closedShare({ open: 1, closed: 2967 }), "99.97%");
+assert.equal(closedShare({ open: 1, closed: 28095 }), "99.996%");
+assert.equal(closedShare({ open: 1, closed: 999999 }), "<100%");
 
 const inventory = new Map([
     ["core, functions", { track: "Core", status: "Partial P0" }],

@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 0 | 2 | 212 | 100.0% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1 | 625 | 2967 | 100.0% |
+| src/chrono/physics | 110 | 3593 | 1 | 625 | 2967 | 99.97% |
 | src/chrono/serialization | 7 | 417 | 0 | 15 | 402 | 100.0% |
 | src/chrono/solver | 48 | 816 | 0 | 71 | 745 | 100.0% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |

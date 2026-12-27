@@ -216,7 +216,16 @@ export function auditCounts(audits, flags = new Map()) {
 }
 
 // The share of closed entries among the applicable ones.
-export const closedShare = ({ open, closed }) => open + closed ? `${(100 * closed / (open + closed)).toFixed(1)}%` : "—";
+export function closedShare({ open, closed }) {
+    if (!open && !closed) return "—";
+    const share = 100 * closed / (open + closed);
+    // An open declaration must never round up to a claim of complete coverage.
+    for (let digits = 1; digits <= 3; digits++) {
+        const rounded = share.toFixed(digits);
+        if (!open || Number(rounded) < 100) return rounded + "%";
+    }
+    return "<100%";
+}
 const triple = c => `${c.open} / ${c.na} / ${c.closed}`;
 
 export function reviewSummary(audits, flags = new Map()) {
