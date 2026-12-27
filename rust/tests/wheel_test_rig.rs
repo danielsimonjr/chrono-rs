@@ -382,3 +382,90 @@ fn branches_outside_the_recorded_scenarios() {
     assert_eq!(rig.longitudinal_slip(&hub(5e-4)), -1.);
     assert_eq!(rig.longitudinal_slip(&hub(1e-4)), 0.);
 }
+
+#[test]
+fn rig_visualization() {
+    use chrono_rs::{
+        color::Color, mbs_yaml::utils::VisualizationType as V, render::model::Shape,
+        utils::VisualGeometry, wheel::WheelRigLayout as Layout,
+    };
+    let mut rig = WheelTestRig::new(false);
+    let plain = rig.visualization(Layout::Wheel).unwrap();
+    assert_eq!(plain.tire, V::Primitives);
+    assert_eq!(plain.suspension, None);
+    assert_eq!(plain.chassis, None);
+    assert_eq!(plain.wheel, V::None);
+    assert_eq!(
+        plain.shapes.iter().map(|s| s.body).collect::<Vec<_>>(),
+        [
+            "rig_ground",
+            "rig_carrier",
+            "rig_carrier",
+            "rig_chassis",
+            "rig_slip"
+        ]
+    );
+    let geometry = |i: usize| match plain.shapes[i].shape.geometry {
+        VisualGeometry::Primitive(shape) => shape,
+        _ => panic!(),
+    };
+    let thin = 0.1 * (1. / 3.);
+    assert_eq!(geometry(0), Shape::Box(Vec3::new(100., thin, thin)));
+    assert_eq!(
+        geometry(1),
+        Shape::Cylinder {
+            radius: 0.05,
+            height: 0.4
+        }
+    );
+    assert!((plain.shapes[1].shape.frame.rotation.rotate(Vec3::Z) + Vec3::X).norm() < 1e-14);
+    assert_eq!(geometry(2), Shape::Box(Vec3::new(thin, thin, 2.)));
+    assert_eq!(plain.shapes[2].shape.frame.position, -Vec3::Z);
+    assert!((plain.shapes[3].shape.frame.rotation.rotate(Vec3::Z) + Vec3::Z).norm() < 1e-14);
+    assert_eq!(geometry(4), Shape::Box(Vec3::new(0.4, 0.1, 0.4)));
+    assert_eq!(plain.shapes[4].shape.frame.position, Vec3::ZERO);
+    for (i, (r, g, b, roughness)) in [
+        (0.42, 0.40, 0.37, 0.55),
+        (0.56, 0.45, 0.35, 0.45),
+        (0.56, 0.45, 0.35, 0.45),
+        (0.63, 0.53, 0.43, 0.45),
+        (0.35, 0.32, 0.29, 0.6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            plain.shapes[i].shape.material.unwrap().diffuse,
+            Color::new(r, g, b)
+        );
+        assert_eq!(plain.shapes[i].roughness, roughness);
+    }
+    for kind in V::ALL {
+        rig.set_visualization_type(kind);
+        let suspended = rig.visualization(Layout::Suspension).unwrap();
+        assert_eq!(suspended.shapes.len(), 5);
+        assert_eq!(suspended.shapes[4].body, "rig_chassis");
+        assert_eq!(suspended.shapes[4].shape.frame.position.z, -0.4);
+        let steering = rig.visualization(Layout::Steerable).unwrap();
+        assert_eq!(
+            (
+                steering.chassis,
+                steering.suspension,
+                steering.wheel,
+                steering.tire
+            ),
+            (Some(kind), Some(kind), V::None, kind)
+        );
+        let rack = &steering.shapes[5];
+        assert_eq!(rack.body, "rig_rack");
+        assert_eq!(rack.shape.frame.position, Vec3::ZERO);
+        assert!((rack.shape.frame.rotation.rotate(Vec3::Z) - Vec3::Y).norm() < 1e-14);
+    }
+    let mut compiled = WheelTestRig::new(true);
+    compiled.set_visualization_type(V::Mesh);
+    assert!(compiled.initialize(WheelRigMode::Suspend, 0., Vec3::ZERO, 0.5));
+    compiled.set_visualization_type(V::None);
+    let fixed = compiled.visualization(Layout::Steerable).unwrap();
+    assert_eq!(fixed.tire, V::Mesh);
+    assert_eq!(fixed.shapes[5].shape.frame.position.z, -0.4);
+}

@@ -116,6 +116,14 @@ pub extern "C" fn wheel_rig_model_state() -> usize {
         .map_or(0, |v| set_data(&v))
 }
 
+/// Visualization types and mechanism shapes for the installed wheel assembly.
+#[no_mangle]
+pub extern "C" fn wheel_rig_model_visuals() -> usize {
+    MODEL
+        .with_borrow(|m| m.as_ref()?.visualization())
+        .map_or(0, super::wheel::write_rig_visuals)
+}
+
 pub(super) fn state(m: &WheelRigModel) -> Option<Vec<f64>> {
     let (rig, hub, out) = (m.rig(), m.hub()?, m.outputs()?);
     let (height, offset) = rig.terrain_location();

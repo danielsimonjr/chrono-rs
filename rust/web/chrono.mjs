@@ -41179,6 +41179,8 @@ function wheelTestRigSettings(wasm, options) {
     check(kind >= 0 && typeof compiledQuirks === "boolean");
     check(wasm.wheel_test_rig_new(compiledQuirks, gravity, normalLoad, camber, stepSize, timeDelay, settlingTime,
         kind, patch.length, patch.width, patch.depth ?? 0));
+    if (options.visualization !== undefined)
+        check(wasm.wheel_test_rig_set_visualization(VISUALIZATION_TYPES.indexOf(options.visualization)));
     const fun = (which, f) => {
         if (f === undefined) return;
         if (f.sine !== undefined) check(wasm.wheel_test_rig_function(which, 1, ...f.sine));
@@ -41195,6 +41197,21 @@ function wheelTestRigSettings(wasm, options) {
     if (steeringFeedback !== undefined) check(wasm.wheel_test_rig_feedback(true, steeringFeedback));
 }
 
+function wheelRigVisuals(wasm, size) {
+    const v = geometryResult(wasm, size);
+    const bodies = ["rig_ground", "rig_carrier", "rig_chassis", "rig_slip", "rig_rack"];
+    const type = i => VISUALIZATION_TYPES[v[i]] ?? null;
+    const shapes = [];
+    for (let j = 4; j < v.length; j += 16) {
+        const slice = (a, b) => Array.from(v.subarray(j + a, j + b));
+        const geometry = v[j + 1] === 0 ? { kind: "box", size: slice(13, 16) } :
+            { kind: "cylinder", radius: v[j + 13], height: v[j + 14] };
+        shapes.push({ body: bodies[v[j]], ...geometry, position: slice(2, 5), rotation: slice(5, 9),
+            diffuse: slice(9, 12), roughness: v[j + 12] });
+    }
+    return { chassis: type(0), suspension: type(1), wheel: type(2), tire: type(3), shapes };
+}
+
 // ChWheelTestRig logic for a wheel without a suspension. Options: compiledQuirks
 // (gravity 9.8 as compiled, else the documented 9.81), gravity, normalLoad (N),
 // camber (rad), stepSize, timeDelay, settlingTime (s, negative for the default),
@@ -41209,6 +41226,12 @@ export async function createWheelTestRig(source, options = {}) {
     const data = n => Array.from(geometryResult(wasm, n));
     const orNull = x => (Number.isNaN(x) ? null : x);
     return {
+        // Forward "none", "primitives" (default), "mesh" or "collision" at initialization.
+        setVisualizationType(type) { check(wasm.wheel_test_rig_set_visualization(VISUALIZATION_TYPES.indexOf(type))); },
+        // Preview the assembly types and mechanism shapes in their respective body frames.
+        visualization(layout = "wheel") {
+            return wheelRigVisuals(wasm, wasm.wheel_test_rig_visuals(["wheel", "suspension", "steerable"].indexOf(layout)));
+        },
         /** { carrierMass, chassisMass, totalMass, inertia, loadApplied, slipPos, wheelPos, wheelRot } */
         mechanism(wheelMass, assemblyMass, radius) {
             const d = data(wasm.wheel_test_rig_mechanism(wheelMass, assemblyMass, radius));
@@ -41280,6 +41303,7 @@ export async function createWheelRigModel(source, files, options = {}) {
     check(wasm.wheel_rig_model_new());
     const data = n => Array.from(geometryResult(wasm, n));
     return {
+        visualization() { return wheelRigVisuals(wasm, wasm.wheel_rig_model_visuals()); },
         // Advance(step) in s, at most 4096 substeps of the rig: { dropDone, outputEnabled }.
         advance(step) {
             check(Number.isFinite(step) && step > 0);
