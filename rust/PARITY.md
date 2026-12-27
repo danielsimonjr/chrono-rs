@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 201 | 5621 | 27912 | 99.3% |
-| Rust items | 186 | 5626 | 27922 | 99.3% |
-| JavaScript items | 189 | 5657 | 27888 | 99.3% |
-| Tests | 199 | 5653 | 27882 | 99.3% |
+| Entries | 198 | 5621 | 27915 | 99.3% |
+| Rust items | 183 | 5626 | 27925 | 99.3% |
+| JavaScript items | 186 | 5657 | 27891 | 99.3% |
+| Tests | 196 | 5653 | 27885 | 99.3% |
 
 The 1607 audits have 33734 entries.
 Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder audits: 1.
