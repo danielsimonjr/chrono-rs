@@ -15752,11 +15752,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             },
             // ChChassis::AddExternalForceTorque: a load in the chassis COM frame, force (N) at point (m) and
             // torque (N m), applied by the following synchronize calls until setExternalLoad replaces it.
-            addExternalLoad({ force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+            addExternalLoad({ name = "", force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                check(typeof name === "string" && name.length <= 4096);
                 check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
-                const index = wasm.wheeled_sync_external_load(-1, ...force, ...point, ...torque);
+                if (name) writeBytes(wasm, new TextEncoder().encode(name));
+                const index = wasm.wheeled_sync_external_load(name ? -2 : -1, ...force, ...point, ...torque);
                 check(index >= 0);
                 return index;
+            },
+            externalLoadName(index) {
+                check(Number.isInteger(index) && index >= 0 && index < 256);
+                const size = wasm.wheeled_sync_external_load_name(index);
+                check(size >= 0);
+                return size ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(readBytes(wasm, size)) : "";
             },
             setExternalLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
                 check(Number.isInteger(index) && index >= 0);
@@ -20543,6 +20551,12 @@ function demApi(wasm, gpu, data) {
                     normal: Array.from(d.subarray(i + 5, i + 8)) });
             }
             return hits;
+        },
+        maxParticleSpeed() {
+            check(!busy && !disposed);
+            const speed = wasm.dem_max_particle_speed();
+            check(Number.isFinite(speed));
+            return speed;
         },
         particlesKineticEnergy() {
             check(!busy && !disposed);

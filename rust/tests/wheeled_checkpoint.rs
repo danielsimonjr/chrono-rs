@@ -110,7 +110,10 @@ fn a_restored_vehicle_continues_bit_for_bit() {
         point: Vec3::new(0.5, 0., 0.2),
         torque: Vec3::new(0., 0., 40.),
     };
-    assert_eq!(car.add_external_load(&mut world, side), Some(1));
+    assert_eq!(
+        car.add_named_external_load(&mut world, "côté", side),
+        Some(1)
+    );
     car.apply_parking_brake(&mut world, true).unwrap();
     run(&mut world, &mut train, &mut links, &mut car, 30, 0.3);
     let saved = links.checkpoint(&world, &train).unwrap();
@@ -130,11 +133,20 @@ fn a_restored_vehicle_continues_bit_for_bit() {
     let (links, world, train) = Couplings::restore(&saved).unwrap();
     let (mut links, mut world, mut train) = (links, world, train);
     car.restore_state(&state, &world, &train).unwrap();
+    assert_eq!(car.external_load_name(0), Some("Chassis_drag"));
+    assert_eq!(car.external_load_name(1), Some("côté"));
+    assert_eq!(car.external_load_name(2), None);
     assert!(car.parking_brake() && car.drive_mode() == DriveMode::Reverse);
     assert!(!car.is_driveline_disconnected());
     run(&mut world, &mut train, &mut links, &mut car, 150, 0.3);
     assert!(links.checkpoint(&world, &train).unwrap() == reference);
+    car.set_external_load(1, ChassisLoad::default()).unwrap();
+    assert_eq!(car.external_load_name(1), Some("côté"));
+    assert!(car
+        .add_named_external_load(&mut world, &"é".repeat(2049), side)
+        .is_none());
     assert_eq!(car.add_external_load(&mut world, side), Some(2));
+    assert_eq!(car.external_load_name(2), Some(""));
     car.apply_parking_brake(&mut world, false).unwrap();
 }
 

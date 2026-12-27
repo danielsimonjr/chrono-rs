@@ -1035,6 +1035,16 @@ pub extern "C" fn dem_kinetic_energy() -> f64 {
     })
 }
 
+/// Maximum grain speed in m/s, or NaN without a finite maximum.
+#[no_mangle]
+pub extern "C" fn dem_max_particle_speed() -> f64 {
+    SYSTEM.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(Dem::max_particle_speed)
+            .unwrap_or(f64::NAN)
+    })
+}
+
 /// Lowest and highest grain centre along an axis: returns 2, or 0 without
 /// grains or for an axis above 2.
 #[no_mangle]

@@ -13,7 +13,18 @@ const scene = extra => createDem(module, { radius: 0.5, mass: 2, stiffness: 1e4,
     min: [0, 0, 0], max: [10, 10, 10], ...extra,
     particles: [{ position: [2, 2, 5], velocity: [1, 0, 0] }, { position: [6, 6, 7], angularVelocity: [0, 3, 0] }] });
 
+// createDem rejects a zero-grain system before any GPU-style reduction.
+await assert.rejects(createDem(module, { radius: 0.5, mass: 2, stiffness: 1e4, damping: 0,
+    min: [0, 0, 0], max: [10, 10, 10], particles: [] }), RangeError);
 const sim = await scene({ integrator: "forwardEuler" });
+sim.setParticleVelocity(0, [0, 0, 0]);
+near(sim.maxParticleSpeed(), 0); // The second grain is spinning.
+sim.setParticleVelocity(0, [12.5, 0, 0]);
+sim.setParticleVelocity(1, [-3, 4, -12]);
+near(sim.maxParticleSpeed(), 13);
+sim.setParticleVelocity(1, [0, 0, 0]);
+near(sim.maxParticleSpeed(), 12.5);
+sim.setParticleVelocity(0, [1, 0, 0]);
 assert.equal(sim.integrator, "forwardEuler");
 assert.deepEqual([sim.radius, sim.mass, sim.particleCount], [0.5, 2, 2]);
 assert.deepEqual(sim.gravity, [0, 0, -9.81]);

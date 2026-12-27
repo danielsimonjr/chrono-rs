@@ -10,8 +10,24 @@ fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-12, "{a} != {b}");
 }
 
-fn scene() -> Dem {
-    let mut d = Dem::new(
+#[test]
+fn max_speed_uses_all_translational_components() {
+    let mut d = empty_scene();
+    // CUDA get_max_vel launches zero blocks on an empty system (#410).
+    assert_eq!(d.max_particle_speed(), None);
+    d.add_particle(Vec3::new(2., 2., 5.), Vec3::ZERO).unwrap();
+    assert!(d.set_angular_velocity(0, Vec3::new(100., 0., 0.)));
+    assert_eq!(d.max_particle_speed(), Some(0.));
+    d.add_particle(Vec3::new(6., 6., 7.), Vec3::new(-3., 4., -12.))
+        .unwrap();
+    assert!(d.set_particle_velocity(0, Vec3::new(12.5, 0., 0.)));
+    near(d.max_particle_speed().unwrap(), 13.);
+    assert!(d.set_particle_velocity(1, Vec3::ZERO));
+    near(d.max_particle_speed().unwrap(), 12.5);
+}
+
+fn empty_scene() -> Dem {
+    Dem::new(
         0.5,
         2.,
         1e4,
@@ -20,7 +36,11 @@ fn scene() -> Dem {
         Vec3::ZERO,
         Vec3::new(10., 10., 10.),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn scene() -> Dem {
+    let mut d = empty_scene();
     // SetParticles: positions, velocities and angular velocities.
     d.add_particle(Vec3::new(2., 2., 5.), Vec3::new(1., 0., 0.))
         .unwrap();
