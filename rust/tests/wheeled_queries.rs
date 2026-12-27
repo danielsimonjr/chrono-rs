@@ -4,8 +4,10 @@
 //! wheeled-queries.csv): 0.34 s at 5 m/s with steering and a braking input of
 //! 1 that locks the hubs from 0.1 s to 0.18 s.
 //!
-//! The state columns carry the settling drift of wheeled_sync.rs; the
-//! steering angle is also compared for the compiled orientations. The
+//! With lagged tire forces, selecting the compiled plane row reduces
+//! peak native spindle position error from 1.38 mm to 0.000934 mm.
+//! See wheeled-jacobian.md for the paired measurements.
+//! The steering angle is also compared for the compiled orientations. The
 //! rotation of a spindle is compared by its axis and by its spin angle about
 //! that axis, which integrates the difference of the spindle speeds over the
 //! run and so has a bound of its own.
@@ -13,7 +15,7 @@ use chrono_rs::{
     coupled::Couplings,
     joints::{Joint, Rotation, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{BbContactSettings, CompiledQuirks, System},
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     terrain::Terrain,
@@ -44,16 +46,15 @@ const PARTS: [&str; 8] = [
 
 /// Tolerances of a spindle: position (m), axis, spin angle (rad), velocity
 /// (m/s), angular velocity and GetSpindleOmega (rad/s) and
-/// GetSteeringAngle (rad). Measured natively and through Wasm: 1.4e-3,
-/// 7.7e-4, 1.6e-3, 5.5e-3, 0.048, 0.049 and 1.3e-4.
+/// GetSteeringAngle (rad).
 const TOLERANCE: [(usize, f64); 7] = [
-    (3, 3e-3),
-    (3, 2e-3),
-    (1, 5e-3),
-    (3, 0.015),
-    (3, 0.12),
-    (1, 0.12),
-    (1, 4e-4),
+    (3, 1.17e-06),
+    (3, 6.38e-07),
+    (1, 3.64e-06),
+    (3, 0.000244),
+    (3, 0.00184),
+    (1, 0.000395),
+    (1, 3.99e-07),
 ];
 /// GetSteeringAngle for the compiled orientations.
 const EXACT: f64 = 1e-12;
@@ -114,6 +115,10 @@ fn quat(v: &[f64]) -> Quat {
 #[test]
 fn compiled_queries() {
     let (mut world, mut train, mut links, mut car) = scene();
+    world.set_compiled_quirks(CompiledQuirks {
+        revolute_spherical_jacobian: true,
+        ..Default::default()
+    });
     let rows = table();
     assert_eq!(car.axle_count() as f64, rows[0][0]);
     assert!((car.wheelbase() - rows[0][1]).abs() < 1e-12);

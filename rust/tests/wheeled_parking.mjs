@@ -1,14 +1,15 @@
 // car.applyParkingBrake (ChWheeledVehicle::ApplyParkingBrake) through Wasm, against the compiled vehicle table of
 // rust/tests/wheeled_parking.rs (wheeled-parking.csv): the JSON HMMWV with the HMMWV_ThreeLinkIRS rear suspension,
-// braked while rolling (variant 0) and parked on a slope (variant 1). Declared tolerances, as in the native replay:
-// the brake state exactly; x 0.01 m, y 0.02 m, z 3e-3 m, speed 0.03 m/s, spindle omegas 0.5 rad/s. The spindle angles
-// on the arm are compared natively. The driver reads the time as a sum of steps.
+// braked while rolling (variant 0) and parked on a slope (variant 1).
+// With lagged tire forces the compiled plane row reduces peak Wasm position error from 8.35 mm
+// to 0.0878 mm. See wheeled-jacobian.md. Brake state must match exactly.
+// Spindle angles on the arm are compared natively. The driver reads the time as a sum of steps.
 // Usage: node wheeled_parking.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [0.01, 0.02, 3e-3, 0.03, 0.5, 0.5, 0.5, 0.5];
+const TOLERANCE = [0.000266, 2.52e-05, 1.93e-05, 0.0022, 0.0626, 0.0174, 0.039, 0.034];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -31,6 +32,7 @@ for (const variant of [0, 1]) {
     const system = await createShaftCoupledSystem(module, variant === 0 ? [0, 0, -9.81] : [-0.98, 0, -9.76]);
     const { world } = system;
     world.setJointSolver("chrono-bb");
+    world.setCompiledQuirks({ revoluteSphericalJacobian: true });
     world.setBbContactSettings({ maxIterations: 150 });
     world.setMaxPenetrationRecoverySpeed(0.6);
     world.resetWheelTerrain(0, Math.fround(0.9));

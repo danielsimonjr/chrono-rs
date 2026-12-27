@@ -1,12 +1,15 @@
 // The JSON HMMWV driven in reverse and forward again by car.setDriveMode (ChAutomaticTransmission::SetDriveMode)
 // through Wasm, against the compiled vehicle table of rust/tests/wheeled_reverse.rs (wheeled-reverse.csv), with the
 // same tolerances (TOLERANCE) and the gear exactly on every row. The driver reads the time as a sum of steps.
+// With brake, powertrain and tire lags the compiled plane row lowers the peak Wasm position error
+// from 6.78 mm to 0.498 mm. Peak torque error rises from 36.3 to 38.1 N·m.
+// See wheeled-jacobian.md for the paired Rust and Wasm measurements.
 // Usage: node wheeled_reverse.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [4e-3, 3e-4, 1.5e-4, 0.012, 0.2, 0.3, 0.05, 0.05, 0, 0.04, 0.25, 60];
+const TOLERANCE = [0.000845, 7.42e-05, 3.6e-05, 0.00613, 0.052, 0.0668, 0.0212, 0.0216, 0, 0.0093, 0.127, 60];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");

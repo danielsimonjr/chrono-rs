@@ -14,10 +14,11 @@
 //! sweeps on both sides the whole run stays within 9e-9 m, 4.1e-8 m/s, 3.6e-6
 //! rad/s and 1e-3 N·m. The rest is the stop of the solver at 150 sweeps, which
 //! moves the output torque of the compiled vehicle by 72 N·m between runs of
-//! 135 to 165 sweeps. Tolerances: x 4e-3 m, y 3e-4 m, z 1.5e-4 m, speed 0.012
-//! m/s, spindle omegas 0.2, 0.3, 0.05 and 0.05 rad/s, motorshaft 0.04 rad/s,
-//! driveshaft 0.25 rad/s, output torque 60 N·m (measured natively or in Wasm
-//! 1.7e-3, 1.1e-4, 6.1e-5, 5.5e-3, 0.083, 0.13, 0.021, 0.021, 0.018, 0.13, 42).
+//! 135 to 165 sweeps.
+//! With the lags above and lagged tire forces the compiled plane row
+//! lowers the peak native position error from 7.42 mm to 0.676 mm but
+//! raises the peak torque error from 32 to 35 N·m. Keep the existing
+//! 60 N·m limit. See wheeled-jacobian.md for paired Rust and Wasm results.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -52,8 +53,8 @@ const PARTS: [&str; 8] = [
 ];
 
 /// Tolerance of each CSV column after step and time.
-const TOLERANCE: [f64; 13] = [
-    4e-3, 3e-4, 1.5e-4, 0.012, 0.2, 0.3, 0.05, 0.05, 0., 0.04, 0.25, 60., 0.,
+const TOLERANCE: [f64; 12] = [
+    0.000845, 7.42e-05, 3.6e-05, 0.00613, 0.052, 0.0668, 0.0212, 0.0216, 0., 0.0093, 0.127, 60.,
 ];
 
 fn scene() -> (System, Train, Couplings, WheeledVehicle) {

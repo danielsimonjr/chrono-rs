@@ -2,12 +2,14 @@
 // (wheeled-relocate.csv), with the same tolerances (TOLERANCE);
 // the row after the relocation puts the reference frame
 // exactly on (10, -5). The driver reads the time as a sum of steps.
+// With brake, powertrain and tire lags the compiled plane row lowers the peak Wasm position error
+// from 3.99 mm to 0.902 mm. See wheeled-jacobian.md for the paired Rust and Wasm measurements.
 // Usage: node wheeled_relocate.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [1e-3, 1e-3, 2e-4, 3e-4, 1e-4, 2e-4, 5e-4, 4.5e-3, 0.035, 0.035, 0.06, 0.03];
+const TOLERANCE = [0.000714, 0.001, 0.000117, 0.000165, 4.49e-05, 9.5e-05, 0.000297, 0.00274, 0.0172, 0.0227, 0.0339, 0.0162, 0.00237, 0.00303, 0.00132];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -43,14 +45,15 @@ assert.throws(() => car.relocate([NaN, 0], 0), RangeError);
 assert.throws(() => car.relocate([0, 0], Infinity), RangeError);
 assert.deepEqual(car.state(), start);
 
-const worst = new Array(12).fill(0);
+const worst = new Array(TOLERANCE.length).fill(0);
 let row = 0;
 const compare = step => {
     const s = car.state();
-    const r = [...s.position, ...s.rotation, s.speed, ...s.spindleOmegas];
+    const r = [...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, ...world.state(car.chassis).velocity];
     const c = rows[row++];
     assert.equal(c[0], step);
-    for (let k = 0; k < 12; ++k) {
+    assert.equal(r.length, TOLERANCE.length);
+    for (let k = 0; k < r.length; ++k) {
         const error = Math.abs(r[k] - c[k + 2]);
         worst[k] = Math.max(worst[k], error);
         assert.ok(error <= TOLERANCE[k], `column ${k} at ${step}: ${r[k]} vs ${c[k + 2]}`);
