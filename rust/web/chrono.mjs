@@ -2800,9 +2800,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     if (callbacks) [collisionCallbacks, nextCallback] = callbacks;
     if (importedBodies === undefined) reset(gravity);
     else if (typeof importedBodies === "number") counts.bodies = importedBodies;
+    let output;
     const stateApi = coupled ? {} : rigidStateApi(wasm, counts);
     return {
         ...(coupled ? {} : {
+            // ChSystem::WriteOutput. One database per system, with the same options as createOutput.
+            // A new openOutput replaces the database. finishOutput returns the current text or bytes.
+            openOutput(options = {}) { output = outputApi(wasm, options); },
+            writeOutput(frame) {
+                check(output && Number.isInteger(frame) && frame >= -2147483648 && frame <= 2147483647);
+                return !!wasm.system_write_output(frame);
+            },
+            finishOutput() { check(output); return output.finish(); },
             reset,
             step(dt) {
                 hooked(this, () => {
@@ -32612,10 +32621,13 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // above 2^20 numbers, or a FRAMES text or file above 16 MiB.
 // finish() gives the file text (ASCII) or bytes (HDF5). compiledQuirks reproduces the C++
 // HDF5 file of several component sets.
-export async function createOutput(source, { format = "hdf5", mode = "frames", compiledQuirks = false } = {}) {
+export async function createOutput(source, options = {}) {
+    return outputApi(await instantiate(source), options);
+}
+
+function outputApi(wasm, { format = "hdf5", mode = "frames", compiledQuirks = false }) {
     const formats = ["ascii", "hdf5"], modes = ["frames", "series"];
     check(formats.includes(format) && modes.includes(mode) && typeof compiledQuirks === "boolean");
-    const wasm = await instantiate(source);
     check(typeof wasm.output_init === "function" && wasm.output_init(formats.indexOf(format), modes.indexOf(mode), compiledQuirks));
     // JSON has no NaN (sent as null) and JSON.stringify drops the sign of -0 (sent as -0.0).
     const value = (_, v) => {

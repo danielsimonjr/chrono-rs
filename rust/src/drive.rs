@@ -1183,6 +1183,47 @@ mod rack;
 pub(crate) mod work;
 pub use work::MotorWork;
 
+impl Drive {
+    /// Linear flag, measured position and speed in the drive's scalar coordinate.
+    pub(crate) fn output_motor(&self, bodies: &[Body]) -> Option<(bool, f64, f64)> {
+        let (a, b) = (bodies.get(self.a)?, bodies.get(self.b)?);
+        let axis = a.orientation.rotate(self.axis_a);
+        let (local_a, local_b) = match self.kind {
+            Kind::AngularSteering { .. } | Kind::Steering { .. } => {
+                let s = self.steering_state(bodies)?;
+                return Some((
+                    matches!(self.kind, Kind::Steering { .. }),
+                    s.displacement,
+                    s.velocity,
+                ));
+            }
+            Kind::Rotation => {
+                let q = a.orientation.conjugate() * b.orientation;
+                let angle = 2. * q.vector().dot(self.axis_a).atan2(q.w);
+                return Some((
+                    false,
+                    angle,
+                    axis.dot(b.angular_velocity - a.angular_velocity),
+                ));
+            }
+            Kind::TrackedLinear {
+                local_a, local_b, ..
+            }
+            | Kind::PositionLinear {
+                local_a, local_b, ..
+            } => (local_a, local_b),
+            Kind::Linear { local_b } => (Vec3::ZERO, local_b),
+            _ => return None,
+        };
+        let point = b.point_to_world(local_b);
+        Some((
+            true,
+            axis.dot(point - a.point_to_world(local_a)),
+            axis.dot(b.velocity_at(point) - a.velocity_at(point)),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
