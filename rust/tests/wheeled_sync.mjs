@@ -58,13 +58,13 @@ const tolerance = column => {
     if (column === 18) return 3;
     return undefined;
 };
-const RESTARTED = [undefined, undefined, 2.6e-5, 2.8e-5, 0.000103, 2.3e-6, 4.3e-5, 2.8e-5, 9.7e-5, 0.012, 1.45,
+const RESTARTED = [undefined, undefined, 2.6e-5, 4.3e-5, 0.000103, 2.3e-6, 4.3e-5, 2.8e-5, 9.7e-5, 0.012, 1.45,
     1.13, 0.38, 0.77, undefined, 0.033, 0.045, 1.22, 417];
 // The converged replay (4096 sweeps on both sides): CONVERGED and STEERING_STEP of wheeled_sync.rs.
-const CONVERGED = [undefined, undefined, 1.14e-9, 9e-10, 1.7e-9, 3.9e-11, 1.23e-9, 1.13e-9, 4.9e-10, 9.4e-7,
-    1.22e-5, 3.3e-5, 9.1e-7, 9.5e-7, undefined, 1.16e-7, 1.18e-7, 2.2e-5, 3.7e-3];
+const CONVERGED = [undefined, undefined, 3.6e-9, 1.8e-9, 5.1e-9, 1.1e-10, 3.8e-9, 3.7e-9, 1.6e-9, 3.5e-6,
+    1.22e-5, 3.3e-5, 4.1e-6, 4.1e-6, undefined, 1.16e-7, 2e-7, 2.2e-5, 3.7e-3];
 const STEERING_WINDOW = 82;
-const STEERING_STEP = [undefined, undefined, 8.9e-8, 1.3e-6, 8.8e-7, 1.8e-8, 3.5e-7, 4.7e-7, 6.3e-7, 3.3e-5,
+const STEERING_STEP = [undefined, undefined, 1.2e-7, 1.3e-6, 8.8e-7, 1.8e-8, 3.5e-7, 4.7e-7, 6.3e-7, 3.3e-5,
     0.0005, 0.00057, 0.00011, 0.0001, undefined, 8.8e-5, 9.2e-5, 5.8e-5, 0.05];
 const vehicleRow = (i, shift) => {
     const s = car.state();

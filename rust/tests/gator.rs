@@ -108,7 +108,7 @@ fn rear_differential_and_four_independent_shaft_brakes() {
     let spec = ShaftVehicleSpec::from_json(GATOR, &files()).unwrap();
     let (mut world, mut train, mut links, car) = install(&spec, Frame::IDENTITY);
     assert_eq!(car.driven, [1]);
-    let Link::Planetary { b, c, .. } = train.links[car.line.differentials[0]] else {
+    let Some(([_, b, c], _)) = train.links[car.line.differentials[0]].planetary_parts() else {
         panic!()
     };
     assert_eq!([b, c], car.rear.shafts());

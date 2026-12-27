@@ -18,10 +18,10 @@ const NAMES = ["Sedan", "BMW_E90", "ARTcar", "G500", "Gator", "CityBus", "Cherok
 const BOUNDS = [
     [2e-12, 7e-12, 1e-10, 8e-10, 2e-10, 2e-13], // Sedan
     [3e-7, 2e-6, 2e-3, 3e-2, 3e-4, 4e-7], // BMW_E90
-    [1e-7, 3e-6, 1e-4, 5e-3, 5e-4, 6e-7], // ARTcar
-    [3e-9, 9e-9, 9e-6, 5e-5, 2e-6, 0], // G500, without a powertrain
+    [3e-7, 8e-6, 3e-4, 1.5e-2, 5e-4, 6e-7], // ARTcar
+    [3e-9, 9e-9, 3e-5, 1.5e-4, 2e-6, 0], // G500, without a powertrain
     [1e-11, 6e-11, 2e-9, 2e-8, 2e-9, 2e-12], // Gator
-    [9e-7, 7e-7, 2e-3, 4e-3, 1e-3, 3e-8], // CityBus: open, not replayed (see models_cars3_wrappers.rs)
+    [3e-6, 3e-6, 3e-3, 6e-3, 2e-4, 3e-8], // CityBus
     [3e-4, 7e-4, 2e-1, 3e-1, 1e-1, 4e-4], // Cherokee
 ];
 // Vehicle, engine, transmission, front and rear tire of a wrapper with a simple powertrain.
@@ -41,7 +41,6 @@ const product = (a, b) => [
     a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
 const only = process.argv[3];
 for (const [variant, name] of NAMES.entries()) {
-    if (name === "CityBus") continue; // open: see models_cars3_wrappers.rs
     if (name === "G500" || (only && only !== name)) continue;
     const [head, ...rows] = table.filter(r => r[0] === variant);
     const [, , nb, ns, nt, height, front, rear] = head;

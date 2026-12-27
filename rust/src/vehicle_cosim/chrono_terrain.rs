@@ -162,6 +162,8 @@ pub const TAG_OBSTACLES: i32 = 100;
 #[derive(Clone, Debug)]
 pub struct RigidObstacle {
     /// The surface of the OBJ file, in the axes of the body.
+    /// `ChTriangleMeshConnected::LoadWavefrontMesh` rounds the coordinates of its
+    /// file to single precision; here the caller does it.
     pub mesh: TriangleMesh,
     /// Name of the visual mesh, which the C++ takes from the name of the OBJ
     /// file without its folder and extension: at most [MAX_OBSTACLE_NAME]

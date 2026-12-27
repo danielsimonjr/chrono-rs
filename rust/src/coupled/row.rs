@@ -5,7 +5,7 @@
 use super::Coupling;
 use crate::{math::Vec3, physics::Body, shaft::Shaft, solver::Constraint};
 
-fn components(base: usize, v: Vec3) -> [(usize, f64); 3] {
+pub(super) fn components(base: usize, v: Vec3) -> [(usize, f64); 3] {
     [(base, v.x), (base + 1, v.y), (base + 2, v.z)]
 }
 

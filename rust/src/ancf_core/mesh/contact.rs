@@ -46,11 +46,11 @@ pub struct ContactMaterial {
 }
 
 impl ContactMaterial {
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         self.material.valid() && self.hertz.valid() && self.smc.valid()
     }
 
-    fn surface(&self, mass: f64) -> Surface {
+    pub(super) fn surface(&self, mass: f64) -> Surface {
         Surface {
             mass,
             material: self.material,

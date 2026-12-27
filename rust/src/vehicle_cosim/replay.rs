@@ -13,6 +13,7 @@
 //! `D,step,time,location,lin_vel,ang_vel,slip,filtered_slip,dbp,filtered_dbp`
 //! for the rig after each step.
 
+use super::flexible_tire::FlexibleTire;
 use super::geometry::CosimGeometry;
 use super::granular_dem::GranularDemTerrain;
 use super::granular_omp::GranularOmpTerrain;
@@ -293,6 +294,7 @@ impl Terrain for TraceTerrain {
 pub enum ReplayTire {
     Rigid(Box<RigidMeshTire>),
     Bypass(BypassTire),
+    Flexible(Box<FlexibleTire>),
 }
 
 macro_rules! each_tire {
@@ -300,6 +302,7 @@ macro_rules! each_tire {
         match $self {
             ReplayTire::Rigid($t) => $e,
             ReplayTire::Bypass($t) => $e,
+            ReplayTire::Flexible($t) => $e,
         }
     };
 }
@@ -323,10 +326,10 @@ impl Tire for ReplayTire {
     fn geometry(&self) -> CosimGeometry {
         each_tire!(self, t => t.geometry())
     }
-    fn set_spindle_mass(&mut self, mass: f64) {
+    fn set_spindle_mass(&mut self, mass: f64) -> Result<(), CosimError> {
         each_tire!(self, t => t.set_spindle_mass(mass))
     }
-    fn apply_spindle_state(&mut self, state: &BodyState) {
+    fn apply_spindle_state(&mut self, state: &BodyState) -> Result<(), CosimError> {
         each_tire!(self, t => t.apply_spindle_state(state))
     }
     fn apply_spindle_force(&mut self, force: &TerrainForce) {
@@ -335,13 +338,13 @@ impl Tire for ReplayTire {
     fn load_mesh_state(&self) -> MeshState {
         each_tire!(self, t => t.load_mesh_state())
     }
-    fn apply_mesh_forces(&mut self, contact: &MeshContact) {
+    fn apply_mesh_forces(&mut self, contact: &MeshContact) -> Result<(), CosimError> {
         each_tire!(self, t => t.apply_mesh_forces(contact))
     }
     fn load_spindle_force(&self) -> TerrainForce {
         each_tire!(self, t => t.load_spindle_force())
     }
-    fn advance(&mut self, step_size: f64) {
+    fn advance(&mut self, step_size: f64) -> Result<(), CosimError> {
         each_tire!(self, t => t.advance(step_size))
     }
 }

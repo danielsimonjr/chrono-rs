@@ -25,7 +25,7 @@ impl FaceLink {
         self.evaluate_nodes(&mesh.nodes)
     }
 
-    pub(super) fn evaluate_nodes(
+    pub(crate) fn evaluate_nodes(
         &self,
         nodes: &[crate::fea::Node],
     ) -> Result<(Vec3, [[Vec3; 3]; 3]), Error> {

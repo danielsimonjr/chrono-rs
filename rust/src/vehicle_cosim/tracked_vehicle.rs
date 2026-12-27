@@ -30,12 +30,13 @@ use super::replay::{traffic_error, Recorder, Trace, TraceTerrain, Traffic};
 use super::{serial, BodyState, CosimError, TerrainForce};
 use crate::driveline::track::material_data;
 use crate::driveline::track::{
-    BodyKind, PlacedBody, ShapeKind, SprocketProfile, TrackShoe, TrackedVehicleDescription,
+    BodyKind, PlacedBody, ShapeKind, ShoeContact, TrackShoe, TrackedVehicleDescription,
     TrackedVehicleParts,
 };
 use crate::driver::DriverInputs;
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbs_yaml::utils::{BoxShape, SphereShape};
+use crate::physics::contact_material::ContactMaterialData;
 use crate::vehicle_json::Object;
 
 /// The `ChTrackedVehicle` calls of `ChVehicleCosimTrackedVehicleNode`; side 0
@@ -254,6 +255,43 @@ impl<V: TrackedVehicleModel> TrackedMbs for TrackedVehicleNode<V> {
     }
 }
 
+/// `ChTrackShoe::GetGroundContactGeometry`: the shapes of `contact` flagged "Ground Contact" with all the `materials` of the
+/// shoe. An error for a shape other than a box or sphere.
+pub(super) fn ground_geometry(
+    contact: &ShoeContact,
+    materials: Vec<ContactMaterialData>,
+) -> Result<CosimGeometry, CosimError> {
+    let bad = || CosimError::Invalid("unsupported tracked vehicle file");
+    let mut geometry = CosimGeometry {
+        materials,
+        ..CosimGeometry::default()
+    };
+    for s in contact.ground_shapes() {
+        let material = i32::try_from(s.material).map_err(|_| bad())?;
+        match s.kind {
+            ShapeKind::Box {
+                center,
+                rotation,
+                size,
+            } => geometry.boxes.push(BoxShape {
+                pos: center,
+                rot: rotation,
+                dims: size,
+                material,
+                color: None,
+            }),
+            ShapeKind::Sphere { center, radius } => geometry.spheres.push(SphereShape {
+                pos: center,
+                radius,
+                material,
+                color: None,
+            }),
+            _ => return Err(bad()),
+        }
+    }
+    Ok(geometry)
+}
+
 /// A tracked vehicle of the port's `TrackedVehicle` parts at its initialized
 /// configuration (see the module documentation): it places every body and
 /// reports the shoes, but refuses to step.
@@ -301,33 +339,7 @@ impl InitialTrackedVehicle {
             .map(material_data)
             .collect::<Option<Vec<_>>>()
             .ok_or_else(bad)?;
-        let mut geometry = CosimGeometry {
-            materials,
-            ..CosimGeometry::default()
-        };
-        for s in contact.ground_shapes() {
-            let material = i32::try_from(s.material).map_err(|_| bad())?;
-            match s.kind {
-                ShapeKind::Box {
-                    center,
-                    rotation,
-                    size,
-                } => geometry.boxes.push(BoxShape {
-                    pos: center,
-                    rot: rotation,
-                    dims: size,
-                    material,
-                    color: None,
-                }),
-                ShapeKind::Sphere { center, radius } => geometry.spheres.push(SphereShape {
-                    pos: center,
-                    radius,
-                    material,
-                    color: None,
-                }),
-                _ => return Err(bad()),
-            }
-        }
+        let geometry = ground_geometry(contact, materials)?;
         Ok(Self {
             parts,
             geometry,
@@ -421,17 +433,7 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
     }
 
     fn sprocket_addendum_radius(&self) -> f64 {
-        match self.parts.tracks[0].sprocket.profile {
-            SprocketProfile::SinglePin {
-                addendum_radius, ..
-            }
-            | SprocketProfile::DoublePin {
-                addendum_radius, ..
-            }
-            | SprocketProfile::Band {
-                addendum_radius, ..
-            } => addendum_radius,
-        }
+        self.parts.tracks[0].sprocket.addendum_radius()
     }
 
     fn chassis_position(&self) -> Vec3 {

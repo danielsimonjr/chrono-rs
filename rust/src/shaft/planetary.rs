@@ -9,15 +9,21 @@ impl Link {
         valid_planetary(a, b, c, ratios, usize::MAX).then_some(Self::Planetary { a, b, c, ratios })
     }
 
+    /// The three shafts and the ratios of a planetary row, with or without phase recovery, enabled or not. None for
+    /// another link.
+    pub fn planetary_parts(self) -> Option<([usize; 3], [f64; 3])> {
+        match self {
+            Self::Planetary { a, b, c, ratios } => Some(([a, b, c], ratios)),
+            Self::PhasedPlanetary(p) => Some((p.shafts, p.ratios)),
+            _ => None,
+        }
+    }
+
     /// Map the multiplier returned by [super::step] to torques applied to
     /// shafts A, B and C, in that order. Returns None for other link types,
     /// invalid coefficients or nonfinite torques.
     pub fn planetary_torques(self, reaction: f64) -> Option<[f64; 3]> {
-        let ([a, b, c], ratios) = match self {
-            Self::Planetary { a, b, c, ratios } => ([a, b, c], ratios),
-            Self::PhasedPlanetary(p) => (p.shafts, p.ratios),
-            _ => return None,
-        };
+        let ([a, b, c], ratios) = self.planetary_parts()?;
         if !valid_planetary(a, b, c, ratios, usize::MAX) || !reaction.is_finite() {
             return None;
         }

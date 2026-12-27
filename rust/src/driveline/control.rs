@@ -2,20 +2,15 @@
 //! Synchronize, GetOutputDriveshaftSpeed, LockAxleDifferential, LockCentralDifferential, Disconnect and the compiled
 //! GetSpindleTorque of ChShaftsDriveline8WD. Every call that fails leaves the train unchanged.
 use super::ShaftDriveline;
-use crate::shaft::{checkpoint::Train, Link};
+use crate::shaft::checkpoint::Train;
 
 /// `ChShaftsPlanetary::SetDisabled(true)` of the planetary link `id`: it transmits nothing from then on. None for
-/// another link; `train` can hold a partial change then.
+/// another link or one that is disabled already.
 pub(super) fn disable_planetary(train: &mut Train, id: usize) -> Option<()> {
-    let Some(&Link::Planetary { a, b, c, ratios }) = train.links.get(id) else {
+    if train.phased_planetary_state(id)?.disabled {
         return None;
-    };
-    // The phased form carries the flag and takes the planetary's place.
-    let phased = train.add_phased_planetary([a, b, c], ratios)?;
-    train.set_planetary_disabled(phased, true).then_some(())?;
-    let disabled = train.links.pop()?;
-    train.links[id] = disabled;
-    Some(())
+    }
+    train.set_planetary_disabled(id, true).then_some(())
 }
 
 impl ShaftDriveline {
@@ -262,6 +257,27 @@ mod tests {
                     assert!(!wrong.matches(&train), "{n} wheels: {wrong:?}");
                 }
             }
+        }
+    }
+
+    /// ChShaftsPlanetary::IntLoadConstraint_C adds the violation of the shaft angles to its row (m_avoid_phase_drift is
+    /// true by default): a drift of the angles goes back in one step.
+    #[test]
+    fn the_differentials_recover_the_drift_of_their_shaft_angles() {
+        for n in [2, 4, 6, 8] {
+            let (world, mut train, mut couplings, axles) = scene(n);
+            train.shafts[axles[1]].angle = 0.3;
+            let line =
+                ShaftDriveline::mrole(&world, &mut train, &mut couplings, 0, &axles).unwrap();
+            let id = line.differentials[line.differentials.len() - n / 2];
+            assert_eq!(train.phased_planetary_state(id).unwrap().violation, 0.);
+            train.shafts[axles[1]].angle += 1e-4;
+            let drift = train.phased_planetary_state(id).unwrap().violation;
+            assert!((drift - 1e-4).abs() < 1e-15);
+            train.step(1e-3).unwrap();
+            let after = train.phased_planetary_state(id).unwrap();
+            assert!((after.rate + 0.1).abs() < 1e-9, "{n} shafts: {after:?}");
+            assert!(after.violation.abs() < 1e-12, "{n} shafts: {after:?}");
         }
     }
 }

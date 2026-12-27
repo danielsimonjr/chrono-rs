@@ -67,10 +67,10 @@ pub struct ScmTerrain {
 /// A mesh object: its undeformed vertices, its faces and the vertex that
 /// each entry of a mesh state belongs to.
 #[derive(Clone, Debug)]
-struct Surface {
-    vertices: Vec<Vec3>,
-    faces: Vec<[usize; 3]>,
-    order: Vec<usize>,
+pub(super) struct Surface {
+    pub(super) vertices: Vec<Vec3>,
+    pub(super) faces: Vec<[usize; 3]>,
+    pub(super) order: Vec<usize>,
 }
 
 fn spec_error() -> CosimError {
@@ -331,7 +331,7 @@ fn read_checkpoint(text: &str) -> Option<Vec<NodeLevel>> {
 /// The surface of a mesh object. The C++ numbers the vertices in the order in
 /// which they appear in the faces, and takes that number for the index of a
 /// vertex in the mesh state (`compiled_quirks`).
-fn mesh_surface(g: &CosimGeometry, compiled_quirks: bool) -> Option<Surface> {
+pub(super) fn mesh_surface(g: &CosimGeometry, compiled_quirks: bool) -> Option<Surface> {
     let mesh = g.meshes.first()?;
     let n = mesh.vertices.len();
     let index = |v: i32| usize::try_from(v).ok().filter(|&v| v < n);

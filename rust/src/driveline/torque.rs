@@ -1,6 +1,6 @@
 //! Reaction signs follow ChShaftsDriveline4WD::GetSpindleTorque.
 use super::{Driveline4WD, ShaftDriveline};
-use crate::shaft::{checkpoint::Train, Link};
+use crate::shaft::checkpoint::Train;
 
 /// Signed torque at one spindle (N·m) after a successful solve. The axle
 /// differential must connect the carrier, left and right shafts in that
@@ -12,9 +12,7 @@ pub fn spindle_torque(
     right: bool,
 ) -> Option<f64> {
     let planetary = *train.links.get(differential)?;
-    let Link::Planetary { a, b, c, ratios } = planetary else {
-        return None;
-    };
+    let ([a, b, c], ratios) = planetary.planetary_parts()?;
     let (left, right_shaft, _, _) = train.links.get(clutch)?.clutch_parts()?;
     if ratios != [-2., 1., 1.]
         || [b, c] != [left, right_shaft]
@@ -66,11 +64,9 @@ pub fn differential_power(
 ) -> Option<DifferentialPower> {
     let [left, right] = axle_torques(train, differential, clutch)?;
     let link = *train.links.get(differential)?;
-    let Link::Planetary { a, b, c, .. } = link else {
-        return None;
-    };
+    let (shafts, _) = link.planetary_parts()?;
     let [carrier, _, _] = link.planetary_torques(*train.reactions.get(differential)?)?;
-    let [wc, wl, wr] = [a, b, c].map(|i| {
+    let [wc, wl, wr] = shafts.map(|i| {
         let shaft = train.shafts[i];
         if shaft.fixed {
             0.
@@ -138,7 +134,7 @@ mod tests {
         coupled::Couplings,
         math::Vec3,
         physics::{Body, System},
-        shaft::Shaft,
+        shaft::{Link, Shaft},
     };
 
     const SHAFT: Shaft = Shaft {
@@ -223,9 +219,9 @@ mod tests {
             train.reactions = train
                 .links
                 .iter()
-                .map(|link| match *link {
-                    Link::Planetary { b, .. } if b < wheels => -(b as f64 + 0.5),
-                    Link::Clutch { a, .. } if a < wheels => 0.5,
+                .map(|link| match (link.planetary_parts(), *link) {
+                    (Some(([_, b, _], _)), _) if b < wheels => -(b as f64 + 0.5),
+                    (_, Link::Clutch { a, .. }) if a < wheels => 0.5,
                     _ => 123.,
                 })
                 .collect();

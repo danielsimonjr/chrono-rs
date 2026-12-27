@@ -155,6 +155,17 @@ impl PhasedGear {
 }
 
 impl PhasedPlanetary {
+    /// ChShaftsPlanetary::Initialize: the present shaft angles have no violation and the recovery is on.
+    pub(crate) fn from_angles(shafts: [usize; 3], phases: [f64; 3], ratios: [f64; 3]) -> Self {
+        Self {
+            shafts,
+            phases,
+            ratios,
+            avoid: true,
+            disabled: false,
+            reaction: 0.,
+        }
+    }
     pub(super) fn valid(self, count: usize) -> bool {
         let [a, b, c] = self.shafts;
         valid_planetary(a, b, c, self.ratios, count)
@@ -198,18 +209,12 @@ impl Train {
     /// Capture three assembly angles. Chrono starts with `[1, 1, 1]`.
     pub fn add_phased_planetary(&mut self, shafts: [usize; 3], ratios: [f64; 3]) -> Option<usize> {
         let [a, b, c] = shafts;
-        let gear = PhasedPlanetary {
-            shafts,
-            phases: [
-                self.shafts.get(a)?.angle,
-                self.shafts.get(b)?.angle,
-                self.shafts.get(c)?.angle,
-            ],
-            ratios,
-            avoid: true,
-            disabled: false,
-            reaction: 0.,
-        };
+        let phases = [
+            self.shafts.get(a)?.angle,
+            self.shafts.get(b)?.angle,
+            self.shafts.get(c)?.angle,
+        ];
+        let gear = PhasedPlanetary::from_angles(shafts, phases, ratios);
         if !gear.valid(self.shafts.len()) {
             return None;
         }

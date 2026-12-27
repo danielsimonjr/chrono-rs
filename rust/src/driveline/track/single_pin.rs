@@ -1,6 +1,7 @@
 //! Initial chain geometry following ChTrackAssemblySinglePin::Assemble.
 //! All coordinates are chassis-local in metres. The track lies in the
 //! sprocket XZ plane. This step does not solve for tension or move the idler.
+use super::{SinglePinShoe, SprocketProfile, TrackSprocket};
 use crate::geometry::Contact;
 use crate::math::{Frame, Quat, Vec3};
 use core::f64::consts::{PI, TAU};
@@ -260,106 +261,170 @@ pub struct SprocketHit {
     pub contact: Contact,
 }
 
-// Project a roller section onto the nearest concave pocket. The drawing's
-// bottom arc is centered on -Z. The envelope changes the acceptance test
-// only, leaving both physical witnesses and the signed distance unchanged.
-fn circle_profile(gear: Frame, loc: Vec3) -> Option<SprocketHit> {
-    if loc.x * loc.x + loc.z * loc.z > CENTERS * CENTERS {
-        return None;
-    }
-    let step = TAU / TEETH as f64;
-    let alpha = step * (loc.x.atan2(-loc.z) / step).round();
-    let center = Vec3::new(CENTERS * alpha.sin(), loc.y, -CENTERS * alpha.cos());
-    let delta = center - loc;
-    let distance2 = delta.norm_squared();
-    let cutoff = (ARC - ENVELOPE) - (CYLINDER + ENVELOPE);
-    if distance2 <= cutoff * cutoff {
-        return None;
-    }
-    let distance = distance2.sqrt();
-    let normal = delta / distance;
-    let tooth = center - normal * ARC;
-    if tooth.x * tooth.x + tooth.z * tooth.z > OUTER * OUTER {
-        return None;
-    }
-    Some(SprocketHit {
-        guide: false,
-        contact: Contact {
-            normal: gear.rotation.rotate(normal),
-            point_a: gear.transform_point(tooth),
-            point_b: gear.transform_point(loc - normal * CYLINDER),
-            depth: ARC - CYLINDER - distance,
-            effective_radius: 0.1,
-        },
-    })
+/// What `SprocketSinglePinContactCB` reads of a sprocket and its shoes: the contacts of the two cylinders of a single-pin
+/// shoe with the tooth arcs of the two gear planes, and of its guide pin with the sides of the sprocket. Lengths in m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SinglePinContacts {
+    teeth: usize,
+    outer: f64,
+    centers: f64,
+    arc: f64,
+    separation: f64,
+    backlash: f64,
+    cylinder: f64,
+    offsets: [f64; 2],
+    guide_pin: Vec3,
 }
 
-/// Query one M113 single-pin shoe against both gear planes in world coordinates.
-/// Returns up to five candidates in ChSprocketSinglePin callback order
-/// (front roller then rear, +Y before -Y, then optional lateral guide).
-/// Positive gaps inside the 5 mm envelope on each surface are preserved.
-/// Returns None for invalid poses or nearby roller axes parallel to gear planes.
-pub fn m113_sprocket_contacts(gear: Frame, shoe: Frame, lateral: bool) -> Option<Vec<SprocketHit>> {
-    for pose in [gear, shoe] {
-        if !pose.position.is_finite()
-            || !pose.rotation.is_finite()
-            || (pose.rotation.norm() - 1.).abs() > 1e-10
-        {
+impl SinglePinContacts {
+    /// `ChSprocketSinglePin::GetCollisionCallback`: None for a sprocket or a shoe that is not valid, or a sprocket without
+    /// the profile of a single-pin track.
+    pub fn new(sprocket: &TrackSprocket, shoe: &SinglePinShoe) -> Option<Self> {
+        let SprocketProfile::SinglePin {
+            addendum_radius,
+            arc_radius,
+            arc_centers_radius,
+            ..
+        } = sprocket.profile
+        else {
             return None;
+        };
+        (sprocket.valid() && shoe.valid()).then_some(Self {
+            teeth: sprocket.teeth,
+            outer: addendum_radius,
+            centers: arc_centers_radius,
+            arc: arc_radius,
+            separation: sprocket.separation,
+            backlash: sprocket.backlash,
+            cylinder: shoe.cylinder_radius,
+            offsets: [shoe.front_offset, shoe.rear_offset],
+            guide_pin: shoe.guide_pin,
+        })
+    }
+
+    /// The M113 sprocket and shoe.
+    fn m113() -> Self {
+        Self {
+            teeth: TEETH,
+            outer: OUTER,
+            centers: CENTERS,
+            arc: ARC,
+            separation: 0.225,
+            backlash: 0.02,
+            cylinder: CYLINDER,
+            offsets: [0.0535, -0.061],
+            guide_pin: Vec3::new(0.045, 0., 0.0375),
         }
     }
-    let mut hits = Vec::with_capacity(5);
-    let axis = gear
-        .rotation
-        .conjugate()
-        .rotate(shoe.rotation.rotate(Vec3::Y));
-    let reach = OUTER + CYLINDER + 2. * ENVELOPE;
-    for offset in [0.0535, -0.061] {
-        let world = shoe.transform_point(Vec3::X * offset);
-        if (world - gear.position).norm_squared() > reach * reach {
-            continue;
-        }
-        if axis.y.abs() <= 1e-14 {
+
+    // Project a roller section onto the nearest concave pocket. The drawing's
+    // bottom arc is centered on -Z. The envelope changes the acceptance test
+    // only, leaving both physical witnesses and the signed distance unchanged.
+    fn circle_profile(&self, gear: Frame, loc: Vec3) -> Option<SprocketHit> {
+        let (centers, arc, outer) = (self.centers, self.arc, self.outer);
+        if loc.x * loc.x + loc.z * loc.z > centers * centers {
             return None;
         }
-        let center = gear.inverse_transform_point(world);
-        for plane in [0.1125, -0.1125] {
-            let loc = center + axis * ((plane - center.y) / axis.y);
-            if let Some(hit) = circle_profile(gear, loc) {
-                hits.push(hit);
+        let step = TAU / self.teeth as f64;
+        let alpha = step * (loc.x.atan2(-loc.z) / step).round();
+        let center = Vec3::new(centers * alpha.sin(), loc.y, -centers * alpha.cos());
+        let delta = center - loc;
+        let distance2 = delta.norm_squared();
+        let cutoff = (arc - ENVELOPE) - (self.cylinder + ENVELOPE);
+        if distance2 <= cutoff * cutoff {
+            return None;
+        }
+        let distance = distance2.sqrt();
+        let normal = delta / distance;
+        let tooth = center - normal * arc;
+        if tooth.x * tooth.x + tooth.z * tooth.z > outer * outer {
+            return None;
+        }
+        Some(SprocketHit {
+            guide: false,
+            contact: Contact {
+                normal: gear.rotation.rotate(normal),
+                point_a: gear.transform_point(tooth),
+                point_b: gear.transform_point(loc - normal * self.cylinder),
+                depth: arc - self.cylinder - distance,
+                effective_radius: 0.1,
+            },
+        })
+    }
+
+    /// Query one shoe against both gear planes in world coordinates.
+    /// Returns up to five candidates in ChSprocketSinglePin callback order
+    /// (front roller then rear, +Y before -Y, then optional lateral guide).
+    /// Positive gaps inside the 5 mm envelope on each surface are preserved.
+    /// Returns None for invalid poses or nearby roller axes parallel to gear planes.
+    pub fn query(&self, gear: Frame, shoe: Frame, lateral: bool) -> Option<Vec<SprocketHit>> {
+        for pose in [gear, shoe] {
+            if !pose.position.is_finite()
+                || !pose.rotation.is_finite()
+                || (pose.rotation.norm() - 1.).abs() > 1e-10
+            {
+                return None;
             }
         }
-    }
-    if lateral {
-        let pin = shoe.transform_point(Vec3::new(0.045, 0., 0.0375));
-        let loc = gear.inverse_transform_point(pin);
-        if !loc.is_finite() {
-            return None;
+        let mut hits = Vec::with_capacity(5);
+        let axis = gear
+            .rotation
+            .conjugate()
+            .rotate(shoe.rotation.rotate(Vec3::Y));
+        let reach = self.outer + self.cylinder + 2. * ENVELOPE;
+        for offset in self.offsets {
+            let world = shoe.transform_point(Vec3::X * offset);
+            if (world - gear.position).norm_squared() > reach * reach {
+                continue;
+            }
+            if axis.y.abs() <= 1e-14 {
+                return None;
+            }
+            let center = gear.inverse_transform_point(world);
+            for plane in [0.5 * self.separation, -0.5 * self.separation] {
+                let loc = center + axis * ((plane - center.y) / axis.y);
+                if let Some(hit) = self.circle_profile(gear, loc) {
+                    hits.push(hit);
+                }
+            }
         }
-        let backlash = 0.02;
-        if loc.y.abs() >= backlash && loc.x * loc.x + loc.z * loc.z <= OUTER * OUTER {
-            let normal = gear.rotation.rotate(Vec3::Y) * (-loc.y.signum());
-            let depth = backlash - loc.y.abs();
-            hits.push(SprocketHit {
-                guide: true,
-                contact: Contact {
-                    normal,
-                    point_a: pin - normal * depth,
-                    point_b: pin,
-                    depth,
-                    effective_radius: 0.1,
-                },
-            });
+        if lateral {
+            let pin = shoe.transform_point(self.guide_pin);
+            let loc = gear.inverse_transform_point(pin);
+            if !loc.is_finite() {
+                return None;
+            }
+            if loc.y.abs() >= self.backlash
+                && loc.x * loc.x + loc.z * loc.z <= self.outer * self.outer
+            {
+                let normal = gear.rotation.rotate(Vec3::Y) * (-loc.y.signum());
+                let depth = self.backlash - loc.y.abs();
+                hits.push(SprocketHit {
+                    guide: true,
+                    contact: Contact {
+                        normal,
+                        point_a: pin - normal * depth,
+                        point_b: pin,
+                        depth,
+                        effective_radius: 0.1,
+                    },
+                });
+            }
         }
-    }
-    // Extremely large common translations can erase the offsets entirely
-    // when transforming back to world space. Reject inconsistent witnesses.
-    for hit in &hits {
-        let c = hit.contact;
-        let error = (c.point_b - c.point_a) - c.normal * c.depth;
-        if !error.is_finite() || error.norm() > 1e-8 * c.depth.abs().max(1.) {
-            return None;
+        // Extremely large common translations can erase the offsets entirely
+        // when transforming back to world space. Reject inconsistent witnesses.
+        for hit in &hits {
+            let c = hit.contact;
+            let error = (c.point_b - c.point_a) - c.normal * c.depth;
+            if !error.is_finite() || error.norm() > 1e-8 * c.depth.abs().max(1.) {
+                return None;
+            }
         }
+        Some(hits)
     }
-    Some(hits)
+}
+
+/// [SinglePinContacts::query] for the M113 sprocket and shoe.
+pub fn m113_sprocket_contacts(gear: Frame, shoe: Frame, lateral: bool) -> Option<Vec<SprocketHit>> {
+    SinglePinContacts::m113().query(gear, shoe, lateral)
 }

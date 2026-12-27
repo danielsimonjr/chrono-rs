@@ -28,11 +28,14 @@ use crate::timer::{run_now, Clock};
 mod accumulators;
 mod checkpoint;
 mod contact;
+mod integrable;
 mod joined;
 mod lifecycle;
+mod skin;
 mod state;
 mod surfaces;
 pub use accumulators::MAX_ACCUMULATORS;
+pub use integrable::{MeshSystem, SavedState};
 pub(crate) use joined::{BodyPose, JoinedStep};
 pub use state::MeshMassProperties;
 pub use surfaces::MAX_MESH_SURFACES;
@@ -427,6 +430,15 @@ pub enum Link {
         position2: [f64; 3],
         rotation2: [f64; 4],
     },
+    /// `ChLinkNodeFace`: the position of a node stays on the triangle of the positions of the nodes `face`, at the
+    /// weights `area` of its second and third vertex, and `offset` m along its normal (right-hand rule). Three rows
+    /// along the world axes. Not for a link to a body of a [`System`](crate::physics::System).
+    NodeFace {
+        node: usize,
+        face: [usize; 3],
+        area: [f64; 2],
+        offset: f64,
+    },
     /// `ChLinkMotorLinearSpeed` between a rotation node (body 1), whose own frame it moves, and a body (body 2): the rows
     /// of [`Link::MateFix`] with the frame (`position`, `rotation`) of the body, in body coordinates, and the place of
     /// the node along its Z axis held at `offset + travel` (m). `travel` is the hidden variable of the motor, which
@@ -443,13 +455,14 @@ pub enum Link {
 }
 
 impl Link {
-    /// The node and the body of the link.
+    /// The node and the body of the link, or the node and the first vertex of a face.
     pub fn ends(&self) -> (usize, usize) {
         match *self {
             Self::NodeFrame { node, body, .. }
             | Self::NodeSlopeFrame { node, body, .. }
             | Self::MateFix { node, body, .. }
             | Self::SpeedMotor { node, body, .. } => (node, body),
+            Self::NodeFace { node, face, .. } => (node, face[0]),
         }
     }
 
@@ -460,6 +473,7 @@ impl Link {
             | Self::NodeSlopeFrame { node, body, .. }
             | Self::MateFix { node, body, .. }
             | Self::SpeedMotor { node, body, .. } => (*node, *body) = (new_node, new_body),
+            Self::NodeFace { node, face, .. } => (*node, face[0]) = (new_node, new_body),
         }
         self
     }
@@ -549,6 +563,10 @@ impl MeshNode {
         Vec3::new(self.x[0], self.x[1], self.x[2])
     }
 
+    fn velocity(&self) -> Vec3 {
+        Vec3::new(self.v[0], self.v[1], self.v[2])
+    }
+
     fn rotation(&self) -> Quat {
         Quat::new(self.x[3], self.x[4], self.x[5], self.x[6])
     }
@@ -603,13 +621,17 @@ struct ImplicitSystem {
     pending: Pending,
 }
 
-/// One row of a link: the value of the constraint and its Jacobian as (node, velocity coordinate, value).
+/// Entries of a Jacobian row as (node, velocity coordinate, value).
+type Entries = Vec<(usize, usize, f64)>;
+
+/// One row of a link: the value of the constraint and its Jacobian.
+#[derive(Clone)]
 struct Row {
     link: usize,
     value: f64,
     /// The partial time derivative of the value (`IntLoadConstraint_Ct`).
     rate: f64,
-    jacobian: Vec<(usize, usize, f64)>,
+    jacobian: Entries,
 }
 
 /// A mesh of finite elements, nodes and rigid bodies, advanced like Chrono's `ChMesh` in a `ChSystemSMC` with
@@ -1473,24 +1495,40 @@ impl<E: Element> Mesh<E> {
                         .all(|a| a.is_finite())
                     && unit_quaternion(rotation).is_some()
             }
-        };
-        let ends = |l: &Link| match *l {
-            Link::NodeFrame { node, body, .. } => (0, node, body),
-            Link::NodeSlopeFrame { node, body, .. } => (1, node, body),
-            // Both hold all six rows.
-            Link::MateFix { node, body, .. } | Link::SpeedMotor { node, body, .. } => {
-                (2, node, body)
+            Link::NodeFace {
+                node, face, offset, ..
+            } => {
+                [node, face[0], face[1], face[2]]
+                    .iter()
+                    .all(|&n| n < self.nodes.len())
+                    && offset.is_finite()
+                    && self.face_rows(link).is_some()
             }
         };
-        let (kind, node, body) = ends(link);
+        let kind = |l: &Link| match l {
+            Link::NodeFrame { .. } => 0,
+            Link::NodeSlopeFrame { .. } => 1,
+            // Both hold all six rows.
+            Link::MateFix { .. } | Link::SpeedMotor { .. } => 2,
+            Link::NodeFace { .. } => 3,
+        };
+        let (node, body) = link.ends();
+        // A node keeps its place on one face.
+        let same = |l: &Link| {
+            kind(l) == kind(link)
+                && (l.ends() == (node, body) || (kind(l) == 3 && l.ends().0 == node))
+        };
+        let fixed = |n: usize| self.nodes[n].fixed;
+        let held = |l: &Link| match *l {
+            Link::NodeFace { face, .. } => face.into_iter().all(fixed),
+            _ => fixed(body),
+        };
         let mut others = (0..self.links.len())
             .filter(|&i| Some(i) != replaced)
             .map(|i| &self.links[i]);
         // A link between two fixed nodes keeps an all-zero row (`ChSystemDescriptor` counts it), and a second link of
         // the same kind between the same node and body repeats rows: either makes every later step singular.
-        let singular = ok
-            && ((self.nodes[node].fixed && self.nodes[body].fixed)
-                || others.any(|l| ends(l) == (kind, node, body)));
+        let singular = ok && ((fixed(node) && held(link)) || others.any(same));
         !ok || singular
     }
 
@@ -1582,6 +1620,24 @@ impl<E: Element> Mesh<E> {
         })
     }
 
+    /// A `ChLinkNodeFace` as `Initialize(node, face)` builds it from the current state: the node keeps its place over
+    /// the triangle of the nodes `face`.
+    pub fn node_face_link(&self, node: usize, face: [usize; 3]) -> Result<Link, Error> {
+        let at = |n: usize| self.nodes.get(n).map(|n| n.position());
+        let point = at(node).ok_or(Error::InvalidInput)?;
+        let [Some(a), Some(b), Some(c)] = face.map(at) else {
+            return Err(Error::InvalidInput);
+        };
+        let (offset, s2, s3) = crate::fea::contact::triangle_plane_distance(point, a, b, c)
+            .ok_or(Error::InvalidInput)?;
+        Ok(Link::NodeFace {
+            node,
+            face,
+            area: [s2, s3],
+            offset,
+        })
+    }
+
     /// A `ChLinkMateFix` as `Initialize(node, body)` builds it from the current state: both frames are the frame of
     /// the node, `ChFrame(*body1)`.
     pub fn mate_fix_link(&self, node: usize, body: usize) -> Result<Link, Error> {
@@ -1624,7 +1680,7 @@ impl<E: Element> Mesh<E> {
     pub fn reaction_on_node(&self, link: usize) -> Option<[f64; 3]> {
         let l = self.reactions.get(link)?;
         match *self.links.get(link)? {
-            Link::NodeFrame { .. } => Some([l[0], l[1], l[2]]),
+            Link::NodeFrame { .. } | Link::NodeFace { .. } => Some([l[0], l[1], l[2]]),
             Link::MateFix { .. } | Link::SpeedMotor { .. } => None,
             Link::NodeSlopeFrame {
                 node,
@@ -1648,7 +1704,7 @@ impl<E: Element> Mesh<E> {
     /// Number of rows of `link`.
     pub(crate) fn link_rows(link: &Link) -> usize {
         match link {
-            Link::NodeFrame { .. } => 3,
+            Link::NodeFrame { .. } | Link::NodeFace { .. } => 3,
             Link::NodeSlopeFrame { .. } => 2,
             Link::MateFix { .. } | Link::SpeedMotor { .. } => 6,
         }
@@ -1658,10 +1714,65 @@ impl<E: Element> Mesh<E> {
     fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         for (id, link) in self.links.iter().enumerate() {
+            if matches!(link, Link::NodeFace { .. }) {
+                // A triangle that lost its area fails the step.
+                let failed = || ([f64::NAN; 3], [vec![], vec![], vec![]]);
+                let (values, blocks) = self.face_rows(link).unwrap_or_else(failed);
+                rows.extend((0..3).map(|k| Row {
+                    link: id,
+                    value: values[k],
+                    rate: 0.,
+                    jacobian: blocks[k].clone(),
+                }));
+                continue;
+            }
             let (node, body) = link.ends();
             Self::rows_between(id, link, &self.nodes[node], &self.nodes[body], &mut rows);
         }
         rows
+    }
+
+    /// The gap (m) and the Jacobian rows of a [`Link::NodeFace`]. None for another link and for a triangle without
+    /// area.
+    fn face_rows(&self, link: &Link) -> Option<([f64; 3], [Entries; 3])> {
+        let Link::NodeFace {
+            node,
+            face,
+            area,
+            offset,
+        } = *link
+        else {
+            return None;
+        };
+        let ids = [node, face[0], face[1], face[2]];
+        let nodes = ids.map(|n| {
+            let position = self.nodes[n].position();
+            crate::fea::Node {
+                reference: position,
+                position,
+                velocity: Vec3::ZERO,
+                load: Vec3::ZERO,
+                fixed: false,
+                mass: 0.,
+            }
+        });
+        let on_face = crate::truss::FaceLink {
+            node: 0,
+            face: [1, 2, 3],
+            area,
+            offset,
+        };
+        let distinct = (0..4).all(|i| (0..i).all(|j| ids[i] != ids[j]));
+        let (gap, blocks) = on_face.evaluate_nodes(&nodes).ok().filter(|_| distinct)?;
+        let row = |k: usize| {
+            let part = |v: Vec3| [v.x, v.y, v.z][k];
+            let mut row = vec![(node, k, 1.)];
+            for (&vertex, columns) in face.iter().zip(&blocks) {
+                row.extend((0..3).map(|j| (vertex, j, part(columns[j]))));
+            }
+            row
+        };
+        Some(([gap.x, gap.y, gap.z], [row(0), row(1), row(2)]))
     }
 
     /// The rows of `link` between the states of its node `n` and its body `b`, as the link `id`.
@@ -1700,6 +1811,7 @@ impl<E: Element> Mesh<E> {
                     });
                 }
             }
+            Link::NodeFace { .. } => {}
             Link::MateFix {
                 node,
                 body,
@@ -2653,6 +2765,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Two free nodes, a triangle and a `NodeFace` link of the first one: the rows against central differences, a step
+    /// that keeps the place on the falling triangle, the reaction on the node, and what `add_link` refuses.
+    #[test]
+    fn a_face_link_keeps_a_node_on_its_triangle() {
+        let mut mesh: Mesh<Counting> = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+        for (p, fixed) in [
+            ([0.3, 0.2, 0.05], false),
+            ([0., 0., 0.], true),
+            ([1., 0., 0.2], true),
+            ([0., 1., -0.1], true),
+        ] {
+            let n = mesh.add_node(&p, &[0.; 3], fixed).unwrap();
+            mesh.set_node_mass(n, 2., [[0.; 3]; 3]).unwrap();
+        }
+        let link = mesh.node_face_link(0, [1, 2, 3]).unwrap();
+        let Link::NodeFace { area, offset, .. } = link else {
+            panic!("{link:?}");
+        };
+        // The normal is (-0.2, 0.1, 1) over its length.
+        assert!((offset - (-0.06 + 0.02 + 0.05) / 1.05f64.sqrt()).abs() < 1e-15);
+        assert!(mesh.node_face_link(0, [1, 1, 2]).is_err());
+        assert!(mesh.node_face_link(0, [1, 2, 9]).is_err());
+        for bad in [[1, 2, 9], [0, 2, 3], [1, 1, 3]] {
+            let link = Link::NodeFace {
+                node: 0,
+                face: bad,
+                area,
+                offset,
+            };
+            assert!(mesh.add_link(link).is_err());
+        }
+        assert_eq!(mesh.rows().len(), 0);
+        let id = mesh.add_link(link).unwrap();
+        assert!(mesh.add_link(link).is_err());
+        let rows = mesh.rows();
+        assert!(rows.iter().all(|r| r.value.abs() < 1e-16));
+        for node in 0..4 {
+            for j in 0..3 {
+                let value = |step: f64| {
+                    let mut m = mesh.clone();
+                    m.nodes[node].x[j] += step;
+                    m.rows().iter().map(|r| r.value).collect::<Vec<_>>()
+                };
+                let (plus, minus) = (value(1e-6), value(-1e-6));
+                for (r, row) in rows.iter().enumerate() {
+                    let of_node = row.jacobian.iter().filter(|e| e.0 == node && e.1 == j);
+                    let exact: f64 = of_node.map(|e| e.2).sum();
+                    let numeric = (plus[r] - minus[r]) / 2e-6;
+                    assert!(
+                        (exact - numeric).abs() < 1e-9,
+                        "{r} {node} {j}: {exact} {numeric}"
+                    );
+                }
+            }
+        }
+        mesh.step_chrono_implicit(0.01).unwrap();
+        let held = mesh.node(0).unwrap();
+        assert!((held.0[2] - 0.05).abs() < 1e-15 && held.1.iter().all(|v| v.abs() < 1e-15));
+        let on_node = mesh.reaction_on_node(id).unwrap();
+        assert!((on_node[2].abs() - 2. * 9.81).abs() < 1e-12, "{on_node:?}");
     }
 
     /// A node 10 mm off its link point: the implicit step asks `Cq v1 = -clamp(C / dt)` with the recovery speed

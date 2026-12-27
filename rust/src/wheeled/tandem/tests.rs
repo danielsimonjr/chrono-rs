@@ -5,7 +5,7 @@ use crate::{
     joints::{Joint, Rotation, Solver},
     math::{Frame, Quat, Vec3},
     physics::System,
-    shaft::{checkpoint::Train, Link},
+    shaft::checkpoint::Train,
     steering::{set_steering, steering_state},
     wheeled::{Axle, ShaftVehicleSpec, Steering, WheelBrake},
 };
@@ -59,7 +59,7 @@ fn check_drive(car: &MultiAxleVehicle, train: &Train, expected: &[usize]) {
     assert_eq!(car.line.gears.len(), expected.len());
     let axles = &car.line.differentials[car.line.differentials.len() - expected.len()..];
     for (&id, &index) in axles.iter().zip(expected) {
-        let Link::Planetary { b, c, .. } = train.links[id] else {
+        let Some(([_, b, c], _)) = train.links[id].planetary_parts() else {
             panic!("expected axle differential")
         };
         assert_eq!([b, c], car.axles[index].shafts());

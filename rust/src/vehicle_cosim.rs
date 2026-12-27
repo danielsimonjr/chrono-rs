@@ -20,10 +20,12 @@
 pub mod base_node;
 pub mod chrono_terrain;
 pub mod dbp;
+pub mod flexible_tire;
 pub mod geometry;
 pub mod granular;
 pub mod granular_dem;
 pub mod granular_omp;
+pub mod granular_sph;
 pub mod granular_system;
 pub mod message;
 pub mod nodes;
@@ -35,6 +37,7 @@ pub mod rover;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod scm_terrain;
+pub mod stepped_tracked;
 pub mod tire_output;
 pub mod tracked_vehicle;
 pub mod wheeled_vehicle;
@@ -48,15 +51,17 @@ pub use dbp::{
     dbp_output_line, imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind,
     ImposedSlipActuation, RampFunction, RampToConstant,
 };
+pub use flexible_tire::FlexibleTire;
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
 pub use granular_dem::{DemFriction, GranularDemTerrain};
 pub use granular_omp::{GranularOmpTerrain, Sampling, SettleStats};
+pub use granular_sph::GranularSphTerrain;
 pub use granular_system::GranularSystem;
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{
-    straight_path, substeps, BypassTire, DataDriverInputs, OtherNode, Terrain, TerrainNode,
-    TerrainSetup, Tire, TireNode, TrackedMbs, TrackedMbsNode, VehicleDriver, WheeledMbs,
-    WheeledMbsNode,
+    heavy_substeps, straight_path, substeps, BypassTire, DataDriverInputs, OtherNode, Terrain,
+    TerrainNode, TerrainSetup, Tire, TireNode, TrackedMbs, TrackedMbsNode, VehicleDriver,
+    WheeledMbs, WheeledMbsNode,
 };
 pub use rig::{MotorReaction, RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
@@ -718,8 +723,9 @@ mod tests {
                 ..CosimGeometry::default()
             }
         }
-        fn apply_spindle_state(&mut self, state: &BodyState) {
+        fn apply_spindle_state(&mut self, state: &BodyState) -> Result<(), CosimError> {
             self.z = state.pos.z;
+            Ok(())
         }
         fn load_mesh_state(&self) -> MeshState {
             let p = |v: Vec3| v + Vec3::new(0., 0., self.z);
@@ -728,8 +734,9 @@ mod tests {
                 vvel: vec![Vec3::ZERO; 3],
             }
         }
-        fn apply_mesh_forces(&mut self, c: &MeshContact) {
+        fn apply_mesh_forces(&mut self, c: &MeshContact) -> Result<(), CosimError> {
             self.forces.push(c.clone());
+            Ok(())
         }
         fn load_spindle_force(&self) -> TerrainForce {
             let f = self.forces.last().map_or(Vec3::ZERO, |c| {
@@ -740,7 +747,9 @@ mod tests {
                 ..TerrainForce::default()
             }
         }
-        fn advance(&mut self, _: f64) {}
+        fn advance(&mut self, _: f64) -> Result<(), CosimError> {
+            Ok(())
+        }
     }
 
     // A penalty floor at z = 0 for vertices and bodies.

@@ -67,6 +67,21 @@ impl TrackSprocket {
         }
     }
 
+    /// `GetAddendumRadius`: the radius of the addendum circle in m.
+    pub fn addendum_radius(&self) -> f64 {
+        match self.profile {
+            SprocketProfile::SinglePin {
+                addendum_radius, ..
+            }
+            | SprocketProfile::DoublePin {
+                addendum_radius, ..
+            }
+            | SprocketProfile::Band {
+                addendum_radius, ..
+            } => addendum_radius,
+        }
+    }
+
     pub fn valid(&self) -> bool {
         let radii = match self.profile {
             SprocketProfile::SinglePin {

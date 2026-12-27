@@ -265,3 +265,72 @@ fn offset_hinge_adds_parallel_axis_inertia_and_replays_a_joint_checkpoint() {
         close(coupling.reactions[0], replay.reactions[0]);
     }
 }
+
+#[test]
+fn coupled_steps_call_the_callbacks_of_the_system() {
+    use chrono_rs::{geometry::Contact, physics::Hit};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let mut world = System::new(Vec3::ZERO);
+    assert!(world.set_nsc(Some(Nsc::default())));
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    world.add_body(base);
+    // It moves into the base, and only the callback knows.
+    let mut mover = Body::new(1., Vec3::Z).unwrap();
+    mover.velocity = -Vec3::Z;
+    world.add_body(mover);
+    let offset = Arc::new(AtomicUsize::new(0));
+    let bad = offset.clone();
+    let hits = move |_: &System| {
+        let point = if bad.load(Ordering::Relaxed) == 0 {
+            Vec3::ZERO
+        } else {
+            Vec3::new(f64::NAN, 0., 0.)
+        };
+        let contact = Contact {
+            point_a: point,
+            point_b: point,
+            normal: Vec3::Z,
+            depth: 0.,
+            effective_radius: 0.1,
+        };
+        vec![Hit {
+            a: 0,
+            b: 1,
+            contact,
+        }]
+    };
+    world
+        .register_custom_collision_callback(Arc::new(hits))
+        .unwrap();
+    let ends = Arc::new(AtomicUsize::new(0));
+    let count = ends.clone();
+    world.set_end_of_step_callback(Some(Arc::new(move |_: &mut System| {
+        count.fetch_add(1, Ordering::Relaxed);
+    })));
+    let mut train = Train {
+        shafts: vec![shaft(1.)],
+        ..Train::default()
+    };
+    let mut couplings = Couplings::default();
+    let link = Coupling::Rotation {
+        shaft: 0,
+        body: 1,
+        axis: Vec3::X,
+    };
+    couplings.add(link, &world, &train).unwrap();
+    couplings.step(&mut world, &mut train, DT).unwrap();
+    assert_eq!(world.contact_reports().len(), 1);
+    // The default coefficient of restitution of a body is 0.4.
+    near(world.bodies()[1].velocity, 0.4 * Vec3::Z);
+    assert_eq!(ends.load(Ordering::Relaxed), 1);
+    // A step that a callback makes impossible leaves everything as it was.
+    offset.store(1, Ordering::Relaxed);
+    let time = world.time();
+    assert!(couplings.step(&mut world, &mut train, DT).is_err());
+    assert_eq!((world.time(), ends.load(Ordering::Relaxed)), (time, 1));
+}

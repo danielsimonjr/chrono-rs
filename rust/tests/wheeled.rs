@@ -7,7 +7,7 @@ use chrono_rs::{
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
     physics::System,
-    shaft::{checkpoint::Train, Link},
+    shaft::checkpoint::Train,
     steering::{set_steering, steering_state},
     wheel::FialaTire,
     wheeled::{Axle, Steering, VehicleSpec},
@@ -107,7 +107,7 @@ fn check(text: &str, parts: &Parts, base: f64, driven: &[usize], rack: bool) {
     // differential at the start of the 4WD differential list.
     for (i, &index) in driven.iter().enumerate() {
         let id = vehicle.line.differentials[i + driven.len() - 1];
-        let Link::Planetary { a, b, c, .. } = train.links[id] else {
+        let Some(([a, b, c], _)) = train.links[id].planetary_parts() else {
             panic!()
         };
         assert_eq!(a, vehicle.line.carriers[i]);

@@ -27,11 +27,12 @@ const START: f64 = 1e-12;
 /// Steps that enable (true) or disable (false) brake locking before their Synchronize.
 const LOCKING: [(usize, bool); 3] = [(0, true), (8, false), (14, true)];
 /// Bounds of the stepped rows (1 to 20): positions and rotations, velocities, angular velocities, shaft angles, shaft
-/// speeds, brake speeds. Both sides run ChSolverBB to 3000 iterations; each bound is 1.25 times the measured
-/// departure, the same natively and through Wasm: 5.7e-14, 4.1e-12, 3.1e-11, 1.7e-13, 9.6e-11 and in the brake
-/// speeds 1.5e-11. The hubs are ChLinkLockRevolute(spindle, upright) on the spindle frame turned by pi/2 about X
+/// speeds, brake speeds. Both sides run ChSolverBB to 3000 iterations; each bound is 1.2 to 2.5 times the largest
+/// departure, native or Wasm: 5.7e-14, 4.3e-12, 3.2e-11, 1.7e-13, 1.6e-10 and in the brake
+/// speeds 1.5e-11. The compiled vehicle whose bodies start 1e-16 of their position off leaves its own table by
+/// 4.3e-14, 6.8e-12, 8.9e-11, 4.5e-13 and 4.5e-10. The hubs are ChLinkLockRevolute(spindle, upright) on the spindle frame turned by pi/2 about X
 /// (ChDoubleWishbone.cpp:205); with the bodies in the other order the locking step departed by 2.0e-4 rad/s.
-const STEPPED: [f64; 6] = [7.2e-14, 5.2e-12, 3.9e-11, 2.2e-13, 1.2e-10, 1.9e-11];
+const STEPPED: [f64; 6] = [7.2e-14, 5.2e-12, 3.9e-11, 2.2e-13, 4e-10, 1.9e-11];
 /// The step that releases the hubs (row 15). ChLinkLockBrake::UpdateForces turns the brake torque against the sign of
 /// the Z relative angular velocity of the last Update (ChLinkLockBrake.cpp:66-82), and in that Update the hubs were
 /// still locked: the compiled values, the last four columns of row 14, are 4.2e-14 and 4.4e-15 rad/s on the front
