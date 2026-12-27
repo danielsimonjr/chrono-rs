@@ -36,6 +36,8 @@ pub struct ShaftPowertrainSpec {
     forward: Vec<f64>,
     reverse: f64,
     connection: Connection,
+    /// The axis of the blocks in the axes of the chassis body: X, unless [Self::in_chassis_frame] turned it.
+    block_axis: Vec3,
 }
 
 #[derive(Clone, Debug)]
@@ -200,6 +202,12 @@ impl ShaftPowertrainSpec {
         }
     }
 
+    /// Convert the axis of the blocks from the reference frame of the vehicle to the principal axes of its body.
+    pub(crate) fn in_chassis_frame(mut self, rotation: crate::math::Quat) -> Self {
+        self.block_axis = rotation.rotate(Vec3::X);
+        self
+    }
+
     // The parser has already validated the engine curves and each individual
     // inertia. Adding two positive inertias can still overflow.
     fn valid(&self) -> bool {
@@ -239,7 +247,8 @@ impl ShaftPowertrainSpec {
         let housing = if body.fixed {
             0.
         } else {
-            body.angular_velocity.dot(body.direction_to_world(Vec3::X))
+            body.angular_velocity
+                .dot(body.direction_to_world(self.block_axis))
         };
         let speed = if output.fixed { 0. } else { output.speed };
         let ingear = housing + (speed - housing) / self.forward[0];
@@ -267,7 +276,7 @@ impl ShaftPowertrainSpec {
         couplings.links.push(Coupling::Rotation {
             shaft: block,
             body: chassis,
-            axis: Vec3::X,
+            axis: self.block_axis,
         });
         let engine = train.engines.len();
         train.engines.push(Engine {

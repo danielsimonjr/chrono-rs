@@ -278,9 +278,10 @@ fn late_failure_or_invalid_vector_keeps_existing_vehicle_unchanged() {
     reject(&spec, &[0.; 5]);
     reject(&spec, &[0.; 7]);
     reject(&spec, &[0., 0., 0., 0., 0., f64::NAN]);
-    spec.driven[1] = 0;
+    // An axle twice carries two differentials; the order is front to back.
+    spec.driven.swap(0, 1);
     reject(&spec, &[0.; 6]);
-    spec.driven[1] = 1;
+    spec.driven.swap(0, 1);
     spec.steering_indices[2] = Some(usize::MAX);
     reject(&spec, &[0.; 6]);
     spec.steering_indices.pop();

@@ -12,8 +12,8 @@ use crate::{
     chassis::contact_material,
     geometry::CollisionMesh,
     math::{Frame, Quat, Vec3},
-    physics::{Body, HertzMaterial, Material, SmcMaterial},
-    surface::TriangleMesh,
+    physics::{contact_material::ContactMaterialData, Body, HertzMaterial, Material, SmcMaterial},
+    surface::{ObjSurface, TriangleMesh},
     vehicle_core::collision_family,
     vehicle_json::Object,
 };
@@ -88,12 +88,19 @@ impl RigidTire {
         let collision = if p.contains("Contact Mesh") {
             let c = p.object("Contact Mesh")?;
             tire.sweep_radius = c.number("Sweep Sphere Radius")?;
-            let surface = TriangleMesh::from_obj(&mesh(c.string("Mesh Filename")?)?).ok()?;
+            let text = mesh(c.string("Mesh Filename")?)?;
+            let surface = Self::contact_surface(&text)?;
             Some(CollisionMesh::new(surface)?)
         } else {
             None
         };
         tire.valid().then_some((tire, collision))
+    }
+
+    /// The contact mesh of a Wavefront file, given its text: the coordinates in the single precision of Chrono's
+    /// reader, without the triangles that have no area ([ObjSurface]). None for an invalid file.
+    pub(crate) fn contact_surface(obj: &str) -> Option<TriangleMesh> {
+        Some(ObjSurface::from_obj(obj, false, false).ok()?.asset.mesh)
     }
 
     /// Positive finite geometry and mass, valid contact coefficients.
@@ -113,6 +120,38 @@ impl RigidTire {
             && self.smc.valid()
             && self.sweep_radius.is_finite()
             && self.sweep_radius >= 0.
+    }
+
+    /// The place of the contact mesh (`mesh`) or the cylinder in spindle axes for a wheel centered `offset` metres
+    /// along the spindle Y axis.
+    pub(crate) fn contact_frame(&self, mesh: bool, offset: f64) -> Frame {
+        let along = Vec3::new(0., offset, 0.);
+        if mesh {
+            let moved = offset.abs() > MESH_OFFSET_THRESHOLD;
+            return Frame::new(if moved { along } else { Vec3::ZERO }, Quat::IDENTITY);
+        }
+        let center = if self.compiled_quirks {
+            Vec3::new(0., 0., offset)
+        } else {
+            along
+        };
+        Frame::new(center, Quat::from_axis_angle(Vec3::X, FRAC_PI_2))
+    }
+
+    /// `ChRigidTire::m_mat_info` in the single precision of the class; an absent coefficient has its default value.
+    pub(crate) fn contact_material_data(&self) -> ContactMaterialData {
+        let default = ContactMaterialData::default();
+        let or = |x: Option<f64>, y: f32| x.map_or(y, |x| x as f32);
+        ContactMaterialData {
+            mu: or(self.material.friction, default.mu),
+            cr: or(self.material.restitution, default.cr),
+            young: self.hertz.young as f32,
+            poisson: self.hertz.poisson as f32,
+            kn: self.smc.kn as f32,
+            gn: self.smc.gn as f32,
+            kt: self.smc.kt as f32,
+            gt: self.smc.gt as f32,
+        }
     }
 
     /// Give `body` the collision shape of this tire for a wheel centered
@@ -138,7 +177,7 @@ impl RigidTire {
                 result.mesh = Some(mesh);
                 result.mesh_sweep_radius = self.sweep_radius;
                 if offset.abs() > MESH_OFFSET_THRESHOLD {
-                    result.reference_to_com = Frame::new(Vec3::new(0., offset, 0.), Quat::IDENTITY);
+                    result.reference_to_com = self.contact_frame(true, offset);
                 }
             }
             None => {
@@ -146,13 +185,7 @@ impl RigidTire {
                 // The collision model of the spindle has the suggested safe margin, which
                 // ChCollisionModelBullet::Populate applies to the cylinder.
                 result.set_safe_margin(Body::SAFE_MARGIN);
-                let center = if self.compiled_quirks {
-                    Vec3::new(0., 0., offset)
-                } else {
-                    Vec3::new(0., offset, 0.)
-                };
-                result.reference_to_com =
-                    Frame::new(center, Quat::from_axis_angle(Vec3::X, FRAC_PI_2));
+                result.reference_to_com = self.contact_frame(false, offset);
                 result.compound = Some(Frame::IDENTITY);
             }
         }

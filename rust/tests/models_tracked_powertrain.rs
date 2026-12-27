@@ -160,7 +160,10 @@ fn tracked_shaft_powertrains_match_cpp() {
         .unwrap();
         let text = format!("{spec:?}");
         assert!(text.contains("Automatic"), "{text}");
-        let actual = debug_numbers(&text);
+        // The axis of the motor block is no number of these classes: ChPowertrainAssembly takes it from the driveline.
+        let (text, axis) = text.split_once(", block_axis: ").unwrap();
+        assert_eq!(axis, "Vec3 { x: 1.0, y: 0.0, z: 0.0 } }");
+        let actual = debug_numbers(text);
         assert_eq!(actual.len(), expected.len(), "{prefix}: {text}");
         for (i, (a, x)) in actual.iter().zip(&expected).enumerate() {
             let err = (a - x).abs() / x.abs().max(1.);

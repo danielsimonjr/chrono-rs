@@ -1,8 +1,8 @@
 //! WheeledVehicle manifests with steering links or articulated chassis.
 use super::{
     AxleSpec, BalancerSpec, BrakePart, DualWheels, MultiAxleDefinition, MultiAxleSpec,
-    ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, TorsionTruckSpec,
-    VehicleDefinition, VehicleSpec, WalkingBeamSpec, XwdVehicleSpec,
+    ShaftVehicleSpec, SimpleAxlesSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec,
+    TorsionTruckSpec, VehicleDefinition, VehicleSpec, WalkingBeamSpec, XwdVehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
@@ -577,6 +577,17 @@ fn xwd_line(text: &str) -> Option<(f64, Option<usize>)> {
         return None;
     };
     Some((bias, None))
+}
+
+impl SimpleAxlesSpec {
+    /// Read a vehicle with a SimpleDriveline on two of its axles or a SimpleDrivelineXWD on any of them.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, false, |text| {
+            let line = SimpleDriveline::from_json(text)?;
+            let wheels = matches!(line, SimpleDriveline::Simple(_)).then_some(4);
+            Some((line, wheels))
+        })
+    }
 }
 
 impl<D> MultiAxleDefinition<D> {

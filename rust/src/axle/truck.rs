@@ -185,6 +185,10 @@ impl TruckSpec {
 
     /// Mount a plain three-link axle on a rear chassis and its left and
     /// right walking beams. The location is in chassis reference coordinates.
+    /// Each spring goes to the beam of its side; with `compiled_quirks` both
+    /// go to the left beam, which ChSolidThreeLinkAxle::Construct passes
+    /// twice (ChSolidThreeLinkAxle.cpp:161-162), and the axes of the universal
+    /// joints follow world Y (line 250) instead of the chassis.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn install_mounted(
         &self,
@@ -195,6 +199,7 @@ impl TruckSpec {
         location: Vec3,
         spin: [f64; 2],
         beams: [usize; 2],
+        compiled_quirks: bool,
     ) -> Option<TruckAxle> {
         if self.steering.is_some() || beams[0] == beams[1] || beams.contains(&chassis.body) {
             return None;
@@ -208,7 +213,7 @@ impl TruckSpec {
             location,
             spin,
             None,
-            Some(beams),
+            Some((beams, compiled_quirks)),
         )
     }
 
@@ -219,7 +224,7 @@ impl TruckSpec {
         location: Vec3,
         spin: [f64; 2],
         steering: Option<usize>,
-        beams: Option<[usize; 2]>,
+        beams: Option<([usize; 2], bool)>,
     ) -> Option<TruckAxle> {
         if !self.valid()
             || !location.is_finite()
@@ -300,7 +305,7 @@ impl TruckSpec {
                 // to them at a quarter turn. Use the rear chassis transverse
                 // axis on a walking beam and retain the original convention
                 // for standalone axles and legacy truck assemblies.
-                if beams.is_some() {
+                if matches!(beams, Some((_, false))) {
                     rotation.rotate(Vec3::Y)
                 } else {
                     Vec3::Y
@@ -340,9 +345,10 @@ impl TruckSpec {
                 ball: first,
                 universal: first + 1,
                 shock: element(&self.shock, None)?,
-                // ChSolidThreeLinkAxle::Construct passes scbeamL twice.
-                // Use the matching beam on each side for the MTV balancer.
-                spring: element(&self.spring, beams.map(|ids| ids[i]))?,
+                spring: element(
+                    &self.spring,
+                    beams.map(|(ids, quirk)| ids[if quirk { 0 } else { i }]),
+                )?,
             })
         };
         let sides = [add_side(0, 1.)?, add_side(1, -1.)?];

@@ -758,6 +758,9 @@ fn cherokee_shaft_powertrain_reads() {
     expected.extend([down * RPM, up * RPM, latency]);
     let text = format!("{spec:?}");
     assert!(text.contains("Automatic"), "{text}");
+    // The axis of the motor block is no number of these classes: ChPowertrainAssembly takes it from the driveline.
+    let (text, axis) = text.split_once(", block_axis: ").unwrap();
+    assert_eq!(axis, "Vec3 { x: 1.0, y: 0.0, z: 0.0 } }");
     let actual: Vec<f64> = text
         .split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')))
         .filter_map(|t| t.parse().ok())

@@ -1,7 +1,7 @@
 // The wrapper classes of the car models through Wasm, against the same table (models-cars3-wrappers.csv) and with the same
 // tolerances as rust/tests/models_cars3_wrappers.rs: from the compiled state of each row, 20 steps with 4096 solver sweeps
-// against the next row. The compiled G500 drives its rear axle twice, which only the train of the native
-// test can take: it is built through addVehicleModel here and not replayed.
+// against the next row. The compiled G500 drives its rear axle twice, which a vehicle file cannot say: it is built through
+// addVehicleModel here, whose replay is models_fleet_wrappers.mjs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";
@@ -158,7 +158,7 @@ for (const [variant, name] of NAMES.entries()) {
     BOUNDS[variant].forEach((bound, i) => assert.ok(worst[i] <= bound, `${name} ${i}: ${worst[i]} > ${bound}`));
 }
 
-// G500 through addVehicleModel with the options of the compiled variant, and what the wrapper refuses.
+// G500 through addVehicleModel with the options of the compiled variant.
 if (!only) {
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     system.world.setJointSolver("chrono-bb");
@@ -166,9 +166,6 @@ if (!only) {
     system.world.resetWheelTerrain(0, Math.fround(0.9));
     const options = { tire: "tmeasy", brake: "shafts", engine: "shafts", transmission: "automaticShafts", speed: 8,
         position: [0, 0, 0.372] };
-    assert.throws(() => system.addVehicleModel("G500", { ...options, engine: "simpleMap",
-        transmission: "automaticSimpleMap" }), RangeError);
-    assert.throws(() => system.addVehicleModel("G500", { ...options, brakeLocking: true }), RangeError);
     const car = system.addVehicleModel("G500", options);
     // The state after Initialize is that of the vehicle and tire classes through addSyncedWheeledVehicle.
     const twin = await createShaftCoupledSystem(module, [0, 0, -9.81]);

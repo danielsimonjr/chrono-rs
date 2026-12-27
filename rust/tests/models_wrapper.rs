@@ -40,8 +40,8 @@ use chrono_rs::{
     vehicle_models::{
         self,
         wrapper::{
-            BrakeType, ChassisCollision, DriveKind, EngineKind, ModelError, ModelVehicle,
-            SteeringKind, TireKind, TransmissionKind, VehicleModel,
+            BrakeType, DriveKind, EngineKind, ModelError, ModelVehicle, SteeringKind, TireKind,
+            TransmissionKind, VehicleModel,
         },
     },
     wheel::{HandlingModel, Side, WheelSpec},
@@ -287,19 +287,18 @@ fn refused_options_leave_the_system_unchanged() {
         Couplings::default(),
     );
     let before = format!("{world:?}{train:?}{links:?}");
-    // No table names the contact mesh of a rigid tire.
+    // The contact mesh of a rigid tire comes from the caller; the tires with finite elements have no wheel here.
     model.set_tire_type(TireKind::RigidMesh);
     assert!(matches!(
         model.initialize_in(&mut world, &mut train, &mut links),
-        Err(ModelError::Unsupported(_))
+        Err(ModelError::MissingFile(_))
     ));
-    model.set_tire_type(TireKind::TMeasy);
-    model.set_chassis_collision_type(ChassisCollision::Primitives);
+    model.set_tire_type(TireKind::Ancf);
     assert!(matches!(
         model.initialize_in(&mut world, &mut train, &mut links),
-        Err(ModelError::Unsupported(_))
+        Err(ModelError::NoTireClass)
     ));
-    model.set_chassis_collision_type(ChassisCollision::None);
+    model.set_tire_type(TireKind::TMeasy);
     let refused = |m: &VehicleModel, w: &mut System, t: &mut Train, l: &mut Couplings| {
         m.initialize_in(w, t, l).err()
     };
@@ -373,7 +372,7 @@ fn options_reach_the_vehicle() {
     assert!((frame.velocity.x - 3.).abs() < 1e-12);
     assert!(m.lock_axle_differential(Some(1), true).is_some());
     assert!(m.lock_axle_differential(None, false).is_some());
-    assert!(m.lock_central_differential(true).is_some());
+    assert!(m.lock_central_differential(Some(0), true).is_some());
     // The fixed chassis keeps its place through a step.
     m.synchronize(&DriverCommands::default()).unwrap();
     m.advance(TIME_STEP).unwrap();
@@ -467,9 +466,9 @@ fn differential_locks_reach_the_clutches() {
     let central = line.locks[..first].to_vec();
     let rear = vec![line.locks[first + 1]];
     assert!(!central.is_empty() && !rear.is_empty());
-    m.lock_central_differential(true).unwrap();
+    m.lock_central_differential(Some(0), true).unwrap();
     assert!(modulation(&m, &central).iter().all(|&x| x == 1.));
-    m.lock_central_differential(false).unwrap();
+    m.lock_central_differential(Some(0), false).unwrap();
     assert!(modulation(&m, &central).iter().all(|&x| x == 0.));
     m.lock_axle_differential(Some(1), true).unwrap();
     assert!(modulation(&m, &rear).iter().all(|&x| x == 1.));

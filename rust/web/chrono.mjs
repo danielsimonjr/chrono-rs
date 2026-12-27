@@ -4153,8 +4153,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeText(wasm, tireJSON);
             check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
         },
-        // Apply the loads of a TMeasy or handling tire one step late, as ChWheel::Synchronize does (true), or in the
-        // step itself (false).
+        // Apply the loads of a Fiala, TMeasy or handling tire one step late, as ChWheel::Synchronize does (true), or in
+        // the step itself (false).
         setTireForceLag(handle, lag) {
             check(typeof lag === "boolean");
             check(wasm.wheel_set_tire_force_lag(index(handle, 2 ** 31), Number(lag)));
@@ -6977,8 +6977,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [value, rate, since, stepped, updated] = geometryResult(wasm, 5);
             return { value, rate, since, updated: stepped ? updated : null };
         },
-        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does (the
-        // default); false corrects toward the new setpoint, as after a ChSystem::Update.
+        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does (true, the
+        // default of a setpoint motor); false corrects toward the new setpoint, as after a ChSystem::Update (the default
+        // of a rack and of the actuator of addRearChassis).
         setStaleResidual(handle, enabled) {
             check(typeof enabled === "boolean");
             check(wasm.drive_stale_residual(index(handle, wasm.joint_count()), enabled ? 1 : 0));
@@ -15568,6 +15569,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train; null for a driveline without
             // shafts (ChSimpleDriveline and its kin).
             driveshaft: data[12] < 0 ? null : data[12],
+            // The trailer (of the Kraz): { firstAxle, chassis, joint, firstBody }, its axles after those of the pulling
+            // vehicle in every list, the body of its chassis, the joint of its connector and its first body. null
+            // without a trailer.
+            trailer() {
+                if (wasm.wheeled_sync_trailer() !== 4) return null;
+                const [firstAxle, chassis, joint, firstBody] = geometryResult(wasm, 4);
+                return { firstAxle, chassis, joint, firstBody };
+            },
             // GetSpringLength, GetSpringDeformation, GetSpringForce, GetShockLength, GetShockVelocity and GetShockForce
             // of the model vehicle classes, axle from 0 (front), side 0 (left) or 1 (right): { spring, shock }, each { length
             // (m), deformation (m), velocity (m/s), force (N, positive in compression) } or null for a suspension
@@ -15738,16 +15747,25 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
                 check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
             },
+            // WheeledVehicle::set_held_load: the values that load `index` had at the synchronize before the present state,
+            // which the next step applies with setLoadLag(true) (restartFrom forgets them; a load that is not set acts as
+            // zero in that step). Throws a RangeError without the lag or for an unknown index.
+            setHeldLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                check(Number.isInteger(index) && index >= 0);
+                check([force, point, torque].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)));
+                check(wasm.wheeled_sync_held_load(index, ...force, ...point, ...torque));
+            },
             // ChWheeledVehicle::LockAxleDifferential: an axle from 0 (front) or -1 (every driven axle);
             // after disconnectDriveline the axle clutches are disabled and transmit nothing.
             lockAxleDifferential(axle, lock) {
                 check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
                 check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
             },
-            // ChWheeledVehicle::LockCentralDifferential of a two-axle driveline.
-            lockCentralDifferential(lock) {
-                check(typeof lock === "boolean");
-                check(wasm.wheeled_sync_lock_differential(1, 0, lock ? 1 : 0));
+            // ChWheeledVehicle::LockCentralDifferential: which = -1 for every clutch between the axles. Two driven
+            // axles have one, whatever which; for three and four see lockDrivelineCentral.
+            lockCentralDifferential(lock, which = 0) {
+                check(typeof lock === "boolean" && Number.isInteger(which) && which >= -1);
+                check(wasm.wheeled_sync_lock_differential(1, which, lock ? 1 : 0));
             },
             // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
             // suspension is not steerable; returns ParkingBrake.
@@ -15793,8 +15811,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             setPowertrainLag(lag) {
                 check(typeof lag === "boolean" && wasm.wheeled_sync_switch(6, lag ? 1 : 0));
             },
-            // WheeledVehicle::set_steering_lag: a rack moves to the steering input of the previous synchronize, as the
-            // compiled ChRackPinion does in a system without contacts; off by default. Pitman and rotary arms keep theirs.
+            // WheeledVehicle::set_steering_lag: a rack or an articulated connector moves to the steering input of the
+            // previous synchronize, as the compiled ones do in a system without contacts; off by default. Pitman and rotary arms keep theirs.
             setSteeringLag(lag) {
                 check(typeof lag === "boolean" && wasm.wheeled_sync_switch(7, lag ? 1 : 0));
             },
@@ -16646,9 +16664,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "Cherokee", "Sedan",
         // "BMW_E90", "ARTcar", "G500", "Gator", "CityBus", "U401", "UAZBUS", "mrole_Reduced", "MAN_5t", "MAN_7t",
-        // "MAN_10t"; "Duro", "UAZBUS_SAE", "LMTV" and "mrole_Full" are refused, as are options of "UAZBUS",
-        // "mrole_Reduced", "G500" and "CityBus" that no test compares with the compiled wrapper, such as a simple
-        // powertrain; vehicleModelParts gives the classes of all of them) with the options of its
+        // "MAN_10t", "Duro", "UAZBUS_SAE", "LMTV", "MTV", "mrole_Full", "Kraz" with its trailer) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -16660,33 +16676,44 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // ("singlePoint", "fourPoints", "envelope"), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and
         // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking, tierodBodies
         // (HMMWV_Full alone, UseTierodBodies: tie rods as bodies with joints in place of distance constraints),
-        // operation ("road", "soil", "sand": the tire inflation of mrole) and compiledQuirks
+        // walkingBeam (MTV alone, UseWalkingBeamRearSuspension: rear axles with three links in place of leaf springs),
+        // operation ("road", "soil", "sand": the tire inflation of mrole), voltageRatio, stallTorque (N m) and
+        // rollingResistance (ARTcar alone: SetMaxMotorVoltageRatio, SetStallTorque, SetTireRollingResistance) and compiledQuirks
         // (start, lock the brakes and, without a tireStepSize, step the tires by 1 ms as the compiled classes do, with the
         // switches setBrakeLag, setPowertrainLag, setSteeringLag and setLoadLag on). drive "awd6" is
-        // SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of MAN_10t. The tires are fitted; options that the port
-        // does not build yet throw. The handle has visualShapes
-        // beside the calls of addSyncedWheeledVehicle.
+        // SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of MAN_10t; mrole_Full takes every drive. The tires are fitted.
+        // files { path: text } holds the Wavefront files that chassisCollision "hulls" and "mesh" and tire "rigidMesh"
+        // read, by their paths in data/vehicle (vehicleModelFiles lists them); a missing one throws, and so do options
+        // that the port does not build yet: two rigid tires on one spindle (CityBus) and deformable tires. The world
+        // does not detect the contacts of the chassis shapes, which vehicleModelContact of createVehicleModels returns.
+        // The handle has visualShapes beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function");
-            const fields = wrapperFields(name, options);
-            writeText(wasm, fields.join("\0"));
+            const input = wrapperText(name, options);
+            writeText(wasm, input);
             const car = syncedVehicle(wasm.vehicle_model_add());
             // SetChassisVisualizationType, SetSuspensionVisualizationType, SetSteeringVisualizationType,
-            // SetWheelVisualizationType and SetTireVisualizationType with "none" (the default), "primitives", "mesh" or
+            // SetWheelVisualizationType, SetTireVisualizationType, SetChassisRearVisualizationType (chassisRear, of the LMTV
+            // and the MTV, and the trailer of the Kraz), SetSubchassisVisualizationType (subchassis, the walking beams of
+            // the MTV) and trailerSuspension, trailerWheel and trailerTire (of the Kraz) with "none" (the default), "primitives", "mesh" or
             // "collision", as the shapes that the vehicle then shows: { bodies: [{ part, body, type, position, rotation,
             // radius | size | height | file }], links: [{ part, type: "tsda" or "distance", id, coil }] }. part is
-            // "chassis", "suspension", "steering", "wheel" or "tire"; type is "sphere", "box" (size in m), "cylinder"
+            // "chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "subchassis", "trailerSuspension",
+            // "trailerWheel", "trailerTire" or "antirollBar", whose
+            // arms show for every type; type is "sphere", "box" (size in m), "cylinder"
             // (along Z, radius and height in m) or "mesh" (file in the vehicle data folder); a pose is in body axes from
             // the center of mass, for the chassis in its reference frame; coil is { radius, resolution, turns } or null
-            // for a segment. Call it before the first step. Throws for data that the model tables do not hold: at
-            // present only the MAN models have chassis shapes and rim meshes.
+            // for a segment. Call it before the first step. "collision" shows the contact shapes of the chassis, or else
+            // its mesh; with compiledQuirks no hulls, and nothing for a chassis without contact shapes.
             car.visualShapes = (types = {}) => {
                 check(types && typeof types === "object");
-                const parts = ["chassis", "suspension", "steering", "wheel", "tire"];
+                const parts = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar",
+                    "subchassis", "trailerSuspension", "trailerWheel", "trailerTire"];
+                const settable = parts.filter(p => p !== "antirollBar");
                 const names = ["none", "primitives", "mesh", "collision"];
-                check(Object.entries(types).every(([k, v]) => parts.includes(k) && names.includes(v)));
-                writeText(wasm, fields.join("\0"));
-                const n = wasm.vehicle_model_visuals(...parts.map(k => names.indexOf(types[k] ?? "none")));
+                check(Object.entries(types).every(([k, v]) => settable.includes(k) && names.includes(v)));
+                writeText(wasm, input);
+                const n = wasm.vehicle_model_visuals(...settable.map(k => names.indexOf(types[k] ?? "none")));
                 check(n > 0);
                 const { bodies, links } = JSON.parse(pathString(wasm, n));
                 const named = list => list.map(s => ({ ...s, part: parts[s.part] }));
@@ -45416,14 +45443,15 @@ const WRAPPER_CHOICES = {
 };
 // The NUL-separated INPUT of vehicle_model_add and vehicle_model_parts: the wrapper name and the options of
 // addVehicleModel.
-function wrapperFields(name, options) {
+function wrapperFields(name, { files: _files, ...options }) {
     check(typeof name === "string" && name.length > 0);
     check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
     const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
         rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
-        aerodynamicDrag: ["drag", 3] };
+        aerodynamicDrag: ["drag", 3], voltageRatio: ["voltageRatio", 1], stallTorque: ["stallTorque", 1],
+        rollingResistance: ["rollingResistance", 1] };
     const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies",
-        compiledQuirks: "quirks" };
+        walkingBeam: "walkingBeam", compiledQuirks: "quirks" };
     const fields = [name];
     for (const [key, value] of Object.entries(options)) {
         if (Object.hasOwn(WRAPPER_CHOICES, key)) {
@@ -45441,6 +45469,46 @@ function wrapperFields(name, options) {
         }
     }
     return fields;
+}
+
+// Wavefront files { path: text } as split_files of rust/src/wasm/vehicle_models.rs reads them.
+function filesText(files) {
+    check(files && typeof files === "object" && !Array.isArray(files));
+    return Object.entries(files).map(([path, text]) => {
+        check(typeof text === "string" && !path.includes("\u0001") && !text.includes("\u0001"));
+        return `\u0001${path}\u0001${text}`;
+    }).join("");
+}
+
+// The INPUT of vehicle_model_add: the options of addVehicleModel and its files.
+function wrapperText(name, options) {
+    const fields = wrapperFields(name, options);
+    return fields.join("\0") + filesText(options.files ?? {});
+}
+
+// Reads the numbers of vehicle_model_contact and vehicle_model_tracked_contact. Set smc before material and model.
+function contactReader(data) {
+    const values = Array.from(data);
+    let at = 0;
+    const take = count => values.slice(at, at += count);
+    const vectors = count => Array.from({ length: count }, () => take(3));
+    const reader = { smc: false, take, left: () => values.length - at };
+    reader.material = () => {
+        const [friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt] = take(8);
+        return { friction, restitution, ...(reader.smc && { youngModulus, poissonRatio, kn, gn, kt, gt }) };
+    };
+    reader.model = () => {
+        const [count, family, familyGroup, familyMask] = take(4);
+        const shapes = Array.from({ length: count }, () => {
+            const [type] = take(1);
+            const shape = { type: ["box", "hull", "mesh", "cylinder"][type], size: take(3), position: take(3),
+                rotation: take(4), material: reader.material() };
+            const [sweepRadius, points, triangles] = take(3);
+            return { ...shape, sweepRadius, points: vectors(points), triangles: vectors(triangles) };
+        });
+        return count === 0 ? null : { family, familyGroup, familyMask, shapes };
+    };
+    return reader;
 }
 
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
@@ -45594,33 +45662,66 @@ export async function createVehicleModels(source) {
             writeText(wasm, trackedFields(wasm, name, options).join("\0"));
             const n = wasm.vehicle_model_tracked_contact();
             if (n === 0) throw new RangeError(`tracked model ${name} refused its options`);
-            const d = Array.from(geometryResult(wasm, n));
-            let at = 0;
-            const take = count => d.slice(at, at += count);
-            const material = () => {
-                const [friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt] = take(8);
-                return { friction, restitution, ...(d[0] === 1 && { youngModulus, poissonRatio, kn, gn, kt, gt }) };
-            };
-            const [smc, count, family, familyGroup, familyMask] = take(5);
-            const shapes = Array.from({ length: count }, () => {
-                const [type] = take(1);
-                const shape = { type: ["box", "hull"][type], size: take(3), position: take(3), rotation: take(4),
-                    material: material(), points: [] };
-                const [points] = take(1);
-                for (let i = 0; i < points; i++) shape.points.push(take(3));
-                return shape;
-            });
+            const reader = contactReader(geometryResult(wasm, n));
+            const { take, material } = reader;
+            const [smc] = take(1);
+            reader.smc = smc === 1;
+            const chassis = reader.model();
             const tracks = [0, 1].map(() => ({ sprocket: null, idlerWheel: null, roadWheels: [], rollers: [], shoe: [],
                 shoeSprocket: null }));
             const keys = { 1: "sprocket", 3: "idlerWheel", 5: "roadWheels", 6: "rollers", 7: "shoe", 8: "shoeSprocket" };
-            while (at < n) {
+            while (reader.left() > 0) {
                 const [side, kind] = take(3);
                 const track = tracks[side];
                 if (Array.isArray(track[keys[kind]])) track[keys[kind]].push(material());
                 else track[keys[kind]] = material();
             }
-            return { contactMethod: smc === 1 ? "smc" : "nsc",
-                chassis: count === 0 ? null : { family, familyGroup, familyMask, shapes }, tracks };
+            return { contactMethod: smc === 1 ? "smc" : "nsc", chassis, tracks };
+        },
+        // The Wavefront files that addVehicleModel(name, options) and vehicleModelContact read, by their paths in
+        // data/vehicle: the chassis file of chassisCollision "hulls" and "mesh" and the contact meshes of tire
+        // "rigidMesh". Give their texts as options.files, { path: text }.
+        vehicleModelFiles(name, options = {}) {
+            check(typeof wasm.vehicle_model_contact_files === "function");
+            writeText(wasm, wrapperFields(name, options).join("\0"));
+            const n = wasm.vehicle_model_contact_files();
+            if (n < 0) throw new RangeError(`vehicle model ${name} refused its options`);
+            return n === 0 ? [] : pathString(wasm, n).split("\0");
+        },
+        // The collision models that Initialize of the wrapper of addVehicleModel gives its chassis (front, then the
+        // rear one of the LMTV) and spindles ([left, right] of every axle): { contactMethod, chassis: [model],
+        // spindles: [[model, model]] }. A model is null without contact shapes, else { family, familyGroup, familyMask,
+        // shapes }; a shape has type ("box", "hull", "mesh" or "cylinder"), size (m: the side lengths of a box, the
+        // radius and height of a cylinder), position and rotation (in the chassis reference frame or the spindle
+        // axes), material, sweepRadius, points and triangles. The world does not detect the contacts of the chassis
+        // shapes: the caller gives them.
+        vehicleModelContact(name, options = {}) {
+            check(typeof wasm.vehicle_model_contact === "function");
+            writeText(wasm, wrapperText(name, options));
+            const n = wasm.vehicle_model_contact();
+            if (n === 0) throw new RangeError(`vehicle model ${name} refused its options or files`);
+            const reader = contactReader(geometryResult(wasm, n));
+            const [smc, chassisCount] = reader.take(2);
+            reader.smc = smc === 1;
+            const chassis = Array.from({ length: chassisCount }, () => reader.model());
+            const [axles] = reader.take(1);
+            const spindles = Array.from({ length: axles }, () => [reader.model(), reader.model()]);
+            return { contactMethod: smc === 1 ? "smc" : "nsc", chassis, spindles };
+        },
+        // The collision model, as vehicleModelContact gives one, that the chassis class (for example "HMMWV_Chassis" or
+        // "Kraz_trailer_Chassis") makes for a collision type "none", "primitives", "hulls" or "mesh". With
+        // compiledQuirks the Duro, mrole and Kraz trailer chassis have their boxes for "none" too.
+        chassisContact(chassisClass, collision, { contactMethod = "nsc", compiledQuirks = false, files = {} } = {}) {
+            const code = WRAPPER_CHOICES.chassisCollision[1].indexOf(collision);
+            check(typeof wasm.vehicle_model_chassis_contact === "function" && code >= 0);
+            check(["nsc", "smc"].includes(contactMethod) && typeof compiledQuirks === "boolean");
+            check(typeof chassisClass === "string" && !chassisClass.includes("\u0001"));
+            writeText(wasm, chassisClass + filesText(files));
+            const n = wasm.vehicle_model_chassis_contact(code, contactMethod === "smc" ? 1 : 0, compiledQuirks ? 1 : 0);
+            if (n === 0) throw new RangeError(`chassis class ${chassisClass} refused its type or files`);
+            const reader = contactReader(geometryResult(wasm, n));
+            reader.smc = contactMethod === "smc";
+            return reader.model();
         },
         // InstalledTracked::visual_shapes: the shapes that the Set*VisualizationType methods of the wrapper add
         // after Initialize, with visualization { chassis, sprocket, idler, suspension, idlerWheel, roadWheel,

@@ -36,6 +36,7 @@ mod torsion;
 mod trailer;
 mod walking;
 mod xwd;
+pub use axles::Trailer;
 pub use balancer::{Balancer, BalancerSpec};
 pub use json::ManifestFiles;
 pub use parts::{LinePart, ModelVehicleSpec, NO_PART};
@@ -122,8 +123,8 @@ pub fn part_inertia(
 }
 pub use simple::SimpleDrive;
 pub use tandem::{
-    MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, XwdVehicle,
-    XwdVehicleSpec,
+    MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, SimpleAxlesSpec,
+    XwdVehicle, XwdVehicleSpec,
 };
 pub use torsion::{TorsionTruckSpec, TorsionTruckVehicle};
 pub use trailer::{TrailerAssembly, TrailerSpec};
@@ -452,7 +453,7 @@ impl<B> VehicleDefinition<ShaftSpec, B> {
         chassis: Chassis,
         axles: [&Axle; 2],
     ) -> Option<ShaftDriveline> {
-        if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1]) {
+        if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1] | [1, 1]) {
             return None;
         }
         let driven: Vec<_> = self
@@ -843,7 +844,7 @@ impl<B> AxleSpec<B> {
                 s.install_mounted(scene, shafts, links, support, at, rates, link)?,
             )),
             SuspensionSpec::Leaf(s) => Axle::Leaf(Box::new(
-                s.install_mounted(scene, shafts, links, support, at, rates, link)?,
+                s.install_mounted(scene, shafts, links, support, at, rates, link, None)?,
             )),
             _ => return None,
         })

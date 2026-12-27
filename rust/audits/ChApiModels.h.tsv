@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-CH_MODELS_API ChApiEXPORT	24	missing	missing	missing — DLL export or import conditional of the models library. Rust and Wasm have distinct linkage. No number depends on it.
-CH_MODELS_API ChApiIMPORT	26	missing	missing	missing — DLL import branch of the same conditional. No number depends on it.
-chrono_models Models	30	missing	missing	missing — Doxygen group definitions only. The concrete models live in rust/src/vehicle_models and rust/src/robot.
-namespace models {}	74	missing	missing	missing — Namespace declaration. No number depends on it.
+CH_MODELS_API ChApiEXPORT	24	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility
+CH_MODELS_API ChApiIMPORT	26	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility
+chrono_models Models	30	missing — n/a: Doxygen group of the C++ documentation; the Rust modules carry their own doc comments	missing — n/a: Doxygen group of the C++ documentation; the Rust modules carry their own doc comments	missing — n/a: Doxygen group of the C++ documentation; the Rust modules carry their own doc comments
+namespace models {}	74	missing — n/a: namespace declaration; the models live in rust/src/vehicle_models and rust/src/robot	missing — n/a: namespace declaration; the models live in rust/src/vehicle_models and rust/src/robot	missing — n/a: namespace declaration; the models live in rust/src/vehicle_models and rust/src/robot

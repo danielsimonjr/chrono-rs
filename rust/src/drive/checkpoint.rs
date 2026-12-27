@@ -132,8 +132,9 @@ impl Drive {
                 travel,
                 input,
                 setpoint,
+                updated,
             } => {
-                // A constant function has tag 12. A motor without history and without the residual of the last Update
+                // A constant function has tag 12, and tag 28 with the residual of the last Update, whose input it adds. A motor without history and without the residual of the last Update
                 // keeps the original tag 7. Tags 19 and 20 (with the residual of the last Update) store the held angle,
                 // the rate, the clock, the time of the last command and the value of the last Update, in radians; tags 11
                 // and 13 are the records of one command per step and are only read. Tags 15 and 16 held the time since
@@ -144,6 +145,7 @@ impl Drive {
                 };
                 let history = setpoint.filter(|s| self.stale || *s != fresh);
                 w.u8(match (setpoint, history) {
+                    (None, _) if self.stale => 28,
                     (None, _) => 12,
                     (Some(_), None) => 7,
                     (Some(_), Some(_)) if self.stale => 20,
@@ -159,6 +161,10 @@ impl Drive {
                     w.f64(history.last_x)?;
                     w.bool(history.updated.is_some())?;
                     w.f64(history.updated.unwrap_or(0.))?;
+                }
+                if self.stale && setpoint.is_none() {
+                    w.bool(updated.is_some())?;
+                    w.f64(updated.unwrap_or(0.))?;
                 }
                 Some(())
             }
@@ -346,13 +352,23 @@ impl Drive {
                     updated,
                 }
             }
-            tag @ (7 | 11 | 12 | 13 | 19 | 20) if speed == 0. && limit.is_none() => {
+            tag @ (7 | 11 | 12 | 13 | 19 | 20 | 28) if speed == 0. && limit.is_none() => {
                 let neutral = r.quat()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
-                stale = tag == 13 || tag == 20;
+                stale = matches!(tag, 13 | 20 | 28);
+                let mut updated = None;
                 let setpoint = match tag {
                     12 => None,
+                    28 => {
+                        let stepped = r.bool()?;
+                        let last = r.f64()?;
+                        if !(-1.0..=1.).contains(&last) || (!stepped && last != 0.) {
+                            return None;
+                        }
+                        updated = stepped.then_some(last);
+                        None
+                    }
                     11 | 13 => {
                         let last = r.f64()?;
                         let dt = r.f64()?;
@@ -405,6 +421,7 @@ impl Drive {
                     travel,
                     input,
                     setpoint,
+                    updated,
                 }
             }
             tag @ (10 | 14) if speed == 0. && limit.is_none() => {
@@ -759,6 +776,39 @@ mod tests {
         }
     }
 
+    /// The motor of the articulated connector keeps the input of its last step with the residual of the last Update, and
+    /// its record is refused with an input out of range or one before the first step.
+    #[test]
+    fn a_connector_keeps_the_input_of_its_last_step() {
+        let bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ];
+        let mut drive = Drive::angular_constant(0, 1, Vec3::Z, 0.5, &bodies).unwrap();
+        drive.advance_target(1e-3);
+        assert_eq!(restore(drive, &bodies), Some(drive));
+        assert!(!drive.stale_residual() && drive.set_stale_residual(true));
+        assert_eq!(restore(drive, &bodies), Some(drive));
+        assert!(drive.set_steering(0.25));
+        drive.advance_target(1e-3);
+        assert!(drive.set_steering(-1.));
+        assert_eq!(restore(drive, &bodies), Some(drive));
+        let last = |d: &Drive| match d.kind {
+            Kind::AngularSteering { updated, .. } => updated,
+            _ => unreachable!(),
+        };
+        assert_eq!(last(&drive), Some(0.25));
+        for bad in [1.1, -1.1, f64::NAN] {
+            let mut invalid = drive;
+            if let Kind::AngularSteering { updated, .. } = &mut invalid.kind {
+                *updated = Some(bad);
+            }
+            assert!(restore(invalid, &bodies).is_none());
+        }
+        drive.forget_last_input();
+        assert_eq!(last(&drive), None);
+    }
+
     #[test]
     fn steering_preserves_neutral_and_rejects_invalid_commands() {
         let mut bodies = [
@@ -860,6 +910,7 @@ mod tests {
                 value: input,
                 ..SetpointState::default()
             }),
+            updated: None,
         };
         for invalid in [
             Drive { speed: 1., ..arm },
@@ -1041,6 +1092,7 @@ mod tests {
                     travel,
                     input,
                     setpoint: Some(setpoint),
+                    updated: None,
                 },
                 ..arm
             };

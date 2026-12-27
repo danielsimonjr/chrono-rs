@@ -9,7 +9,8 @@ use chrono_rs::{
     physics::System,
     shaft::{checkpoint::Train, Link},
     steering::{set_steering, steering_state},
-    wheeled::{Steering, VehicleSpec},
+    vehicle_core::DriverCommands,
+    wheeled::{Steering, VehicleSpec, WheeledVehicle},
 };
 use std::collections::BTreeMap;
 
@@ -194,4 +195,39 @@ fn last_brake_failure_preserves_existing_assembly() {
         )
         .is_none());
     assert_eq!(before, links.checkpoint(&world, &train).unwrap());
+}
+
+/// `ChChassisConnectorArticulated::Synchronize` sets a ChFunctionConst, whose value the motor reads in its next Update:
+/// with `set_steering_lag` a step turns the chassis halves by the input of the step before, and by default by its own.
+#[test]
+fn the_steering_lag_delays_the_articulation_by_one_step() {
+    let install = |lag: bool| {
+        let (mut world, mut train, mut links) = setup();
+        let systems = (&mut world, &mut train, &mut links);
+        let car = WheeledVehicle::install(&spec(), None, systems, Frame::IDENTITY, 0.).unwrap();
+        car.set_steering_lag(&mut world, lag).unwrap();
+        (world, train, links, car)
+    };
+    let drive = |lag: bool, inputs: [f64; 3]| {
+        let (mut world, mut train, mut links, mut car) = install(lag);
+        inputs.map(|input| {
+            let mut driver = DriverCommands::default();
+            assert!(driver.set_steering(input));
+            car.synchronize(&mut world, &mut train, &driver).unwrap();
+            car.advance(&mut world, &mut train, &mut links, 1e-3)
+                .unwrap();
+            let actuator = car.car.steering.actuator();
+            steering_state(&world, actuator).unwrap().displacement
+        })
+    };
+    let present = drive(false, [0., 1e-4, 3e-4]);
+    let travel = -30_f64.to_radians();
+    for (angle, input) in present.into_iter().zip([0., 1e-4, 3e-4]) {
+        assert!((angle - travel * input).abs() < 1e-9, "{angle} for {input}");
+    }
+    let late = drive(true, [1e-4, 3e-4, 0.]);
+    // The first step has no input before it and takes its own.
+    for (angle, input) in late.into_iter().zip([1e-4, 1e-4, 3e-4]) {
+        assert!((angle - travel * input).abs() < 1e-9, "{angle} for {input}");
+    }
 }

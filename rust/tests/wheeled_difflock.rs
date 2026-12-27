@@ -133,15 +133,20 @@ fn run(variant: usize, events: bool) -> Vec<Vec<f64>> {
                 (0, 0) => car
                     .lock_axle_differential(&mut train, Some(1), true)
                     .unwrap(),
-                (0, 1) => car.lock_central_differential(&mut train, true).unwrap(),
+                (0, 1) => car
+                    .lock_central_differential(&mut train, Some(0), true)
+                    .unwrap(),
                 (0, 2) => car.lock_axle_differential(&mut train, None, true).unwrap(),
                 (0, _) => {
                     car.lock_axle_differential(&mut train, None, false).unwrap();
-                    car.lock_central_differential(&mut train, false).unwrap();
+                    car.lock_central_differential(&mut train, Some(0), false)
+                        .unwrap();
                 }
                 (_, 0) => car.disconnect_driveline(&mut train).unwrap(),
                 (_, 1) => car.lock_axle_differential(&mut train, None, true).unwrap(),
-                (_, 2) => car.lock_central_differential(&mut train, true).unwrap(),
+                (_, 2) => car
+                    .lock_central_differential(&mut train, Some(0), true)
+                    .unwrap(),
                 _ => {}
             }
             phase += 1;
@@ -226,7 +231,8 @@ fn locks_refuse_an_undriven_axle_and_stay_disabled_after_disconnect() {
     assert_eq!(state(&train), [0., 1., 0.]);
     car.lock_axle_differential(&mut train, Some(1), true)
         .unwrap();
-    car.lock_central_differential(&mut train, true).unwrap();
+    car.lock_central_differential(&mut train, Some(0), true)
+        .unwrap();
     assert_eq!(state(&train), [1., 1., 1.]);
     car.lock_axle_differential(&mut train, None, false).unwrap();
     assert_eq!(state(&train), [1., 0., 0.]);
@@ -238,7 +244,9 @@ fn locks_refuse_an_undriven_axle_and_stay_disabled_after_disconnect() {
         .is_none());
     let mut empty = Train::default();
     assert!(car.lock_axle_differential(&mut empty, None, true).is_none());
-    assert!(car.lock_central_differential(&mut empty, true).is_none());
+    assert!(car
+        .lock_central_differential(&mut empty, Some(0), true)
+        .is_none());
     assert_eq!(format!("{train:?}"), before);
     assert_eq!(format!("{empty:?}"), format!("{:?}", Train::default()));
 
@@ -259,7 +267,8 @@ fn locks_refuse_an_undriven_axle_and_stay_disabled_after_disconnect() {
     car.lock_axle_differential(&mut train, None, true).unwrap();
     assert!(train.set_clutch_modulation(line.locks[1], 1.));
     assert_eq!(disabled(&train), [false, true, true]);
-    car.lock_central_differential(&mut train, false).unwrap();
+    car.lock_central_differential(&mut train, Some(0), false)
+        .unwrap();
     assert_eq!(state(&train), [0., 1., 1.]);
 
     // A single driven axle: any index addresses its one differential, and
@@ -269,7 +278,9 @@ fn locks_refuse_an_undriven_axle_and_stay_disabled_after_disconnect() {
     single.car.line.carriers.truncate(1);
     single.car.line.differentials = vec![line.differentials[2]];
     single.car.line.locks = vec![line.locks[2]];
-    assert!(single.lock_central_differential(&mut train, true).is_none());
+    assert!(single
+        .lock_central_differential(&mut train, Some(0), true)
+        .is_none());
     single
         .lock_axle_differential(&mut train, Some(0), true)
         .unwrap();

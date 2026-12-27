@@ -50,6 +50,8 @@ for (const variant of [0, 1]) {
     assert.throws(() => car.lockAxleDifferential(2, true), RangeError);
     assert.throws(() => car.lockAxleDifferential(0.5, true), RangeError);
     assert.throws(() => car.lockCentralDifferential(1), RangeError);
+    assert.throws(() => car.lockCentralDifferential(true, -2), RangeError);
+    assert.throws(() => car.lockCentralDifferential(true, 0.5), RangeError);
     let time = 0;
     let phase = 0;
     for (let i = 0; i <= 2000; ++i) {

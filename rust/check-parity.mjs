@@ -76,6 +76,16 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid Chrono data path concatenation");
             continue;
         }
+        if (name === "models-wrapper-shapes" || name === "models-wrapper-rigid") {
+            const own = name.endsWith("shapes") ? fields.slice(1) : fields;
+            const [wrapper, ...values] = own;
+            // The first size of a mesh (kind 2, shape 2) is the name of its file.
+            const text = fields[0] === "2" && fields[5] === "2" ? fields[13] : null;
+            assert.ok(/^[A-Z][A-Za-z0-9_]+( walking beam)?$/.test(wrapper) || /^[a-z]+_[A-Za-z]+$/.test(wrapper), "Invalid wrapper name");
+            assert.ok(values.every(v => v === text ? /^[A-Za-z0-9_-]+$/.test(v) : v !== "" && Number.isFinite(Number(v))),
+                `Invalid value in ${name}: ${row}`);
+            continue;
+        }
         if (name === "core-members") {
             const [tag, item, initial, edited] = fields;
             const isTag = value => /^-?\d+$/.test(value) && Number(value) >= -2147483648 && Number(value) <= 2147483647;
@@ -279,6 +289,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const words = name.endsWith("choices") ? 13 : 10;
             assert.ok(fields.every((x, i) => i < words ? /^[A-Za-z0-9_|-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
                 "Invalid truck wrapper row");
+            continue;
+        }
+        const words = /^models-car-wrappers-(choices|defaults|fixed)$/.exec(name);
+        if (words) {
+            // The wrapper, then option and class names ("-" for a member that the wrapper lacks) or numbers.
+            const named = { choices: 14, defaults: 12, fixed: 1 }[words[1]];
+            assert.ok(fields.every((x, i) => i < named ? /^[A-Za-z0-9_|.-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
+                "Invalid car wrapper row");
             continue;
         }
         if (name === "suspension-getters") {
