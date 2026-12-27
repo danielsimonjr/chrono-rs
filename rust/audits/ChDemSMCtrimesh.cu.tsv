@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChSystemDemMesh_impl::runTriangleBroadphase()	32	missing — n/a: CUDA binning, Dem::mesh_contacts checks mesh faces directly	missing — n/a: CUDA binning, Dem::mesh_contacts checks mesh faces directly	missing — n/a: CUDA binning, Dem::mesh_contacts checks mesh faces directly
+interactionGranMat_TriangleSoup_matBased()	157	rust/src/dem/mesh.rs contacts and rust/src/dem/material.rs combine	createDem	missing: replay material-based CUDA mesh contact accumulation
+interactionGranMat_TriangleSoup()	417	rust/src/dem/mesh.rs contacts	createDem	rust/tests/dem_meshes.rs (not named) + rust/tests/dem_meshes.mjs — mesh loads and grain velocities
+ChSystemDemMesh_impl::AdvanceSimulation()	655	rust/src/dem.rs Dem::step	createDem step	rust/tests/dem_meshes.rs + rust/tests/dem_meshes.mjs — one step with grains and moving meshes.

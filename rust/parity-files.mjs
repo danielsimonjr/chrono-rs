@@ -242,9 +242,9 @@ export function reviewSummary(audits, flags = new Map()) {
         "`node rust/check-parity.mjs --rows` lists the entries that name an absent",
         "item or a test that never names the item.",
         "",
-        "## Open entries by C++ folder",
+        coverage(audits), "", "## Open entries by C++ folder",
         "",
-        "| C++ folder | Headers | Entries | Open | N/A | Closed | Closed of applicable |",
+        "| C++ folder | Audits | Entries | Open | N/A | Closed | Closed of applicable |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ];
     for (const [folder, t] of folders) {
@@ -252,8 +252,8 @@ export function reviewSummary(audits, flags = new Map()) {
     }
     lines.push(`| **All folders** | ${headers.size} | ${total.entries} | ${total.row.open} | ${total.row.na} | ` +
         `${total.row.closed} | ${closedShare(total.row)} |`, "",
-        "## Entries by header", "",
-        "| Header | Entries | Open | N/A | Closed | Rust open / n/a / closed | JavaScript open / n/a / closed | " +
+        "## Entries by source", "",
+        "| Source | Entries | Open | N/A | Closed | Rust open / n/a / closed | JavaScript open / n/a / closed | " +
         "Tests open / n/a / closed | Rust closed | JavaScript closed | Tests closed |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     const cells = t => [t.entries, t.row.open, t.row.na, t.row.closed, ...columns.map(c => triple(t[c])),
@@ -269,6 +269,14 @@ export function reviewSummary(audits, flags = new Map()) {
     return lines.join("\n");
 }
 
+function coverage(audits) {
+    const paths = [...audits.keys()];
+    const cuda = paths.filter(p => /\.cuh?$/.test(p)).length;
+    const folders = paths.filter(p => p.endsWith("/(folder)")).length;
+    return `Individual audits cover ${paths.length - cuda - folders} headers and ${cuda} CUDA files. ` +
+        `Embedded library folder audits: ${folders}.`;
+}
+
 // The audit totals of rust/PARITY.md.
 export function auditTotals(audits, flags = new Map()) {
     const { headers, total } = auditCounts(audits, flags);
@@ -278,7 +286,7 @@ export function auditTotals(audits, flags = new Map()) {
         "| --- | ---: | ---: | ---: | ---: |",
         line("Entries", total.row), line("Rust items", total.rust),
         line("JavaScript items", total.js), line("Tests", total.tests), "",
-        `The audits of ${headers.size} headers have ${total.entries} entries.`,
+        `The ${headers.size} audits have ${total.entries} entries.`, coverage(audits),
         "<!-- audits:end -->"].join("\n");
 }
 

@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+enum class CollisionType	26	rust/src/vehicle_models/wrapper.rs ChassisCollision	createVehicleModels vehicleModelParts	rust/tests/models_car_wrappers.rs + rust/tests/models_car_wrappers.mjs — chassisCollision defaults from the wrapper classes

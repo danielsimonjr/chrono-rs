@@ -730,15 +730,15 @@ if (process.argv[2] !== "--write") {
 }
 // Headers of src/ by file name, without hidden folders such as test stubs.
 const headerPaths = new Map();
-const kernelPaths = [];
 if (full) {
     const walk = dir => {
         for (const entry of readdirSync(file(dir), { withFileTypes: true })) {
             if (entry.name.startsWith(".")) continue;
             const path = `${dir}/${entry.name}`;
             if (entry.isDirectory()) walk(path);
-            else if (/\.cuh?$/.test(entry.name)) kernelPaths.push(path);
-            else if (entry.name.endsWith(".h")) headerPaths.set(entry.name, [...(headerPaths.get(entry.name) ?? []), path]);
+            else if (/\.(?:h|hh|hpp|hxx|cuh?)$/.test(entry.name)) {
+                headerPaths.set(entry.name, [...(headerPaths.get(entry.name) ?? []), path]);
+            }
         }
     };
     walk("src");
@@ -2349,6 +2349,25 @@ for (const path of [
     "src/chrono_models/vehicle/unimog/U401_ToeBarPushPipeAxle.h",
     "src/chrono_models/vehicle/unimog/U401_Vehicle.h",
     "src/chrono_models/vehicle/unimog/U401_Wheel.h",
+    "src/chrono/multicore_math/matrix.h",
+    "src/chrono/multicore_math/real.h",
+    "src/chrono/multicore_math/real2.h",
+    "src/chrono/multicore_math/real3.h",
+    "src/chrono/multicore_math/real4.h",
+    "src/chrono/multicore_math/simd.h",
+    "src/chrono/multicore_math/simd_avx.h",
+    "src/chrono/multicore_math/simd_non.h",
+    "src/chrono/multicore_math/simd_sse.h",
+    "src/chrono/multicore_math/thrust.h",
+    "src/chrono/multicore_math/types.h",
+    "src/chrono/multicore_math/utility.h",
+    "src/chrono_models/vehicle/ChVehicleModelDefs.h",
+    "src/chrono_ros/tests_dev/ChROSTestUtils.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h",
+    "src/chrono_dem/gpu/ChDemSMC.cu",
+    "src/chrono_dem/gpu/ChDemSMCtrimesh.cu",
+    "src/chrono_vehicle/terrain/gpu/SCMGpuKernels.cu",
+    "src/chrono_vehicle/terrain/gpu/SCMRaycastGpuKernels.cu",
 ]) {
     const audit = auditFile(path);
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
@@ -2369,38 +2388,12 @@ const bulletKey = `${bulletFolder}/(folder)`;
     audits.set(bulletKey, { file: "rust/audits/bullet.folder.tsv", count: rows.length, rows });
     for (const [name, source, rust, js, evidence] of rows) declarations.push([bulletKey, source, name, rust, js, evidence]);
 }
-// Every header and every CUDA file (.cu, .cuh) of src/chrono* has an audit,
-// apart from the folder audit above, the vendored libraries and the files
-// below, whose audits other work adds.
-// An entry with an audit, or without a header, fails: shorten the list.
-const unauditedHeaders = new Set([
-    "src/chrono/multicore_math/matrix.h",
-    "src/chrono/multicore_math/real.h",
-    "src/chrono/multicore_math/real2.h",
-    "src/chrono/multicore_math/real3.h",
-    "src/chrono/multicore_math/real4.h",
-    "src/chrono/multicore_math/simd.h",
-    "src/chrono/multicore_math/simd_avx.h",
-    "src/chrono/multicore_math/simd_non.h",
-    "src/chrono/multicore_math/simd_sse.h",
-    "src/chrono/multicore_math/thrust.h",
-    "src/chrono/multicore_math/types.h",
-    "src/chrono/multicore_math/utility.h",
-    "src/chrono_models/vehicle/ChVehicleModelDefs.h",
-    "src/chrono_ros/tests_dev/ChROSTestUtils.h",
-    "src/chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h",
-    "src/chrono_dem/gpu/ChDemSMC.cu",
-    "src/chrono_dem/gpu/ChDemSMCtrimesh.cu",
-    "src/chrono_vehicle/terrain/gpu/SCMGpuKernels.cu",
-    "src/chrono_vehicle/terrain/gpu/SCMRaycastGpuKernels.cu",
-]);
+// First-party headers and CUDA sources require individual audits. Only
+// Bullet may substitute its folder audit for individual headers.
 if (full) {
-    const headers = [...[...headerPaths.values()].flat(), ...kernelPaths].filter(p => p.startsWith("src/chrono") &&
-        !p.startsWith("src/chrono_thirdparty/") && !p.startsWith(bulletFolder + "/"));
-    for (const path of unauditedHeaders) {
-        assert.ok(headers.includes(path) && !audits.has(path), `Remove ${path} from unauditedHeaders`);
-    }
-    const missing = headers.filter(p => !audits.has(p) && !unauditedHeaders.has(p));
+    const headers = [...headerPaths.values()].flat().filter(p => p.startsWith("src/chrono") &&
+        !p.startsWith("src/chrono_thirdparty/") && !(p.startsWith(bulletFolder + "/") && p.endsWith(".h")));
+    const missing = headers.filter(p => !audits.has(p));
     assert.ok(!missing.length, `Add an audit for ${missing[0]}`);
 }
 if (full) {
@@ -2514,7 +2507,7 @@ if (process.argv[2] === "--files") {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
         `industrial robot files with ${robots.samples} samples. ` +
-        `Checked ${declarations.length} declaration entries in ${audits.size} headers.`);
+        `Checked ${declarations.length} declaration entries in ${audits.size} audits.`);
     const { total } = counts;
     console.log(`Audit entries: ${total.row.open} open, ${total.row.na} not applicable, ${total.row.closed} closed ` +
         `(${closedShare(total.row)} of the applicable closed). Closed of the applicable: Rust ${closedShare(total.rust)}, ` +
