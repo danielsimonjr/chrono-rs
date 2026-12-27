@@ -20528,6 +20528,12 @@ function demApi(wasm, gpu, data) {
             }
             return hits;
         },
+        maxParticleSpeed() {
+            check(!busy && !disposed);
+            const speed = wasm.dem_max_particle_speed();
+            check(Number.isFinite(speed));
+            return speed;
+        },
         particlesKineticEnergy() {
             check(!busy && !disposed);
             const energy = wasm.dem_kinetic_energy();

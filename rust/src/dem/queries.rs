@@ -5,6 +5,20 @@
 use super::Dem;
 
 impl Dem {
+    /// Largest translational grain speed in m/s, including fixed grains with
+    /// prescribed velocities. Like `compute_absv` and `get_max_vel`, this
+    /// ignores angular velocity. The CPU solver stores velocities in f64.
+    /// Returns `None` without grains (the CUDA launch would have zero blocks)
+    /// or when the maximum cannot be represented as a finite speed.
+    pub fn max_particle_speed(&self) -> Option<f64> {
+        let speed = self
+            .particles
+            .iter()
+            .map(|p| p.velocity.norm())
+            .reduce(f64::max)?;
+        speed.is_finite().then_some(speed)
+    }
+
     /// The lowest and highest grain centre along an axis (0 is X), in m.
     /// Returns `None` without grains, where C++ stops with an error, or for
     /// an axis above 2.

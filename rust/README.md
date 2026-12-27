@@ -4494,7 +4494,9 @@ and animated material values for the host importer.
 
 `stepWaveTank` reports piston and fixed wall forces and optionally bins
 the free surface. `meshContacts` and `particlesKineticEnergy` expose DEM
-contact witnesses and grain energy. For peridynamics,
+contact witnesses and grain energy. `Dem::max_particle_speed()` (JS
+`maxParticleSpeed()`) returns the fastest grain's translational speed in
+m/s. Empty systems have no maximum and `createDem` requires a grain. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
