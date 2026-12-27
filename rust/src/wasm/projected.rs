@@ -32,6 +32,8 @@ enum Method {
         warm: bool,
         block_words: usize,
         record: bool,
+        /// Index of a direct solver of the instance.
+        engine: Option<usize>,
     },
 }
 
@@ -571,6 +573,7 @@ pub extern "C" fn solve_admm_adjusted(
         threshold,
         max_factor,
         0,
+        0,
     )
 }
 
@@ -586,6 +589,8 @@ pub(super) fn admm_policy(code: u32) -> Option<AdmmStepPolicy> {
 
 /// Same input as solve_admm_adjusted. If record=1, DATA appends Chrono's
 /// violation and delta-lambda vectors, each padded to max_iterations.
+/// A nonzero engine is one more than the index of direct_ls_new whose solver
+/// factors the KKT matrix, without a record.
 #[no_mangle]
 pub extern "C" fn solve_admm_diagnostics(
     n: usize,
@@ -607,6 +612,7 @@ pub extern "C" fn solve_admm_diagnostics(
     threshold: f64,
     max_factor: f64,
     record: u32,
+    engine: usize,
 ) -> i32 {
     let Some(policy) = admm_policy(policy) else {
         return -1;
@@ -619,6 +625,7 @@ pub extern "C" fn solve_admm_diagnostics(
     };
     if each == 0
         || record > 1
+        || (engine != 0 && record != 0)
         || block_words > 1_000_000
         || nesterov > 1
         || precondition > 1
@@ -643,6 +650,13 @@ pub extern "C" fn solve_admm_diagnostics(
     if block_work + m * (entries as u64) + it * m * m + factors * m * m * m / 6 > 100_000_000 {
         return -1;
     }
+    // The factors of an engine are full in the worst case.
+    if engine != 0 {
+        let size = (n as u64).saturating_add(m);
+        if size > 1000 || (it + factors * size) * size * size > 2_000_000_000 {
+            return -1;
+        }
+    }
     let solver = Admm {
         max_iterations,
         primal_tolerance,
@@ -661,6 +675,7 @@ pub extern "C" fn solve_admm_diagnostics(
         Method::Admm {
             solver,
             steps,
+            engine: engine.checked_sub(1),
             nesterov: nesterov != 0,
             precondition: precondition != 0,
             rho_bilaterals,
@@ -829,6 +844,7 @@ fn solve(
             warm,
             block_words,
             record,
+            engine,
         } => {
             let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
             let previous = warm.then(|| values.collect::<Vec<_>>());
@@ -854,7 +870,20 @@ fn solve(
                 }
                 AdmmMass::Blocks(&blocks)
             };
-            if record {
+            if let Some(id) = engine {
+                super::descriptor::direct::with_direct_solver(id, |engine| {
+                    solver.solve_with_engine(
+                        engine,
+                        inverse,
+                        &vector,
+                        &mut constraints,
+                        &mu,
+                        options,
+                        steps,
+                    )
+                })?
+                .map(|s| (s, None))
+            } else if record {
                 solver
                     .solve_recorded(inverse, &vector, &mut constraints, &mu, options, steps)
                     .map(|(s, history)| (s, Some(history)))

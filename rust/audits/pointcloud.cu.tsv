@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+pointcloud_from_depth_kernel()	25	rust/src/sensor/scan.rs point_cloud	createImageFilters cloudFromReturns	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled pointcloud.cu on 9 scans, also with one row and one column, relative error 1.6e-7.
+pointcloud_from_depth_dual_kernel()	53	rust/src/sensor/scan.rs point_cloud	createImageFilters cloudFromReturns	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled pointcloud.cu on 3 dual scans, relative error 2.7e-7.
+cuda_pointcloud_from_depth_dual_return()	95	rust/src/sensor/scan.rs point_cloud	createImageFilters cloudFromReturns	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled pointcloud.cu on 3 dual scans, relative error 2.7e-7.
+cuda_pointcloud_from_depth()	110	rust/src/sensor/scan.rs point_cloud	createImageFilters cloudFromReturns	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled pointcloud.cu on 9 scans, also with one row and one column, relative error 1.6e-7.

@@ -195,11 +195,8 @@ impl RoboSimianUrdf {
             robot.furnish_shapes(index, role, name, shapes, filter)?;
             robot.enable_part(index, matches!(role, Role::Sled | Role::Link(_, 9)));
         }
-        if !robot.use_smooth_contacts() {
+        if !robot.use_smooth_contacts() || !robot.shapes.hold_contacts() {
             return Err(RoboSimianError::Assembly);
-        }
-        for limb in Limb::ALL {
-            robot.shapes.hold_contacts(robot.wheel_body(limb));
         }
         let mount = model.links.iter().find(|l| l.name == "sled");
         let mount = mount.and_then(|l| l.collisions.iter().find(|c| is_mesh(&c.shape)));

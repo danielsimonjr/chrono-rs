@@ -1,0 +1,1366 @@
+# Models of the mbs-yaml-kinds reference: one of each joint, bushing, constraint, TSDA, RSDA, load and motor of the
+# ChParserMbsYAML schema. The bodies come first; each line '# case NAME' starts the rest of one model file.
+chrono-version: 11.0
+model:
+  name: kinds
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: arm
+      location: [0.2, 0.1, 0.3]
+      orientation: [10, 20, 30]
+      initial_linear_velocity: [0.1, -0.2, 0.05]
+      initial_angular_velocity: [0.3, -0.1, 0.2]
+      mass: 2.0
+      com:
+        location: [0.1, 0, -0.05]
+        orientation: [0, 0, 15]
+      inertia:
+        moments: [0.1, 0.2, 0.15]
+    - name: tip
+      location: [0.6, 0.15, 0.35]
+      orientation: [-20, 5, 30]
+      initial_linear_velocity: [-0.3, 0.1, 0.2]
+      initial_angular_velocity: [-0.4, 0.5, 1.2]
+      mass: 0.5
+      inertia:
+        moments: [0.01, 0.02, 0.015]
+# case joint_lock
+  joints:
+    - name: j
+      type: LOCK
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+# case joint_point_line
+  joints:
+    - name: j
+      type: POINT_LINE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+# case joint_point_plane
+  joints:
+    - name: j
+      type: POINT_PLANE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+# case joint_revolute
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+# case joint_spherical
+  joints:
+    - name: j
+      type: SPHERICAL
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+# case joint_prismatic
+  joints:
+    - name: j
+      type: PRISMATIC
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [1, 0.2, 0.1]
+# case joint_cylindrical
+  joints:
+    - name: j
+      type: CYLINDRICAL
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.1, 1, 0.3]
+# case joint_universal
+  joints:
+    - name: j
+      type: UNIVERSAL
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis1: [1, 0, 0.1]
+      axis2: [0.2, 1, 0]
+# case bushing_lock
+  joints:
+    - name: j
+      type: LOCK
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+# case bushing_revolute
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+        DOF:
+          stiffness_linear: 0
+          damping_linear: 0
+          stiffness_rotational: 20
+          damping_rotational: 0.3
+# case bushing_spherical
+  joints:
+    - name: j
+      type: SPHERICAL
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+        DOF:
+          stiffness_linear: 0
+          damping_linear: 0
+          stiffness_rotational: 20
+          damping_rotational: 0.3
+# case bushing_universal
+  joints:
+    - name: j
+      type: UNIVERSAL
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis1: [1, 0, 0.1]
+      axis2: [0.2, 1, 0]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+        DOF:
+          stiffness_linear: 0
+          damping_linear: 0
+          stiffness_rotational: 20
+          damping_rotational: 0.3
+# case distance
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+# case tsda_linear_spring
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      free_length: 0.4
+      spring_coefficient: 300
+      preload: 2
+# case tsda_nonlinear_spring
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      free_length: 0.4
+      preload: 1.5
+      spring_curve_data:
+        - [-0.5, -100]
+        - [0, 0]
+        - [0.02, 10]
+        - [0.5, 400]
+# case tsda_linear_damper
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      damping_coefficient: 15
+# case tsda_degressive_damper
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      damping_coefficient: 40
+      degressivity_compression: 2.5
+      degressivity_expansion: 1.5
+# case tsda_nonlinear_damper
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      damping_curve_data:
+        - [-1, -8]
+        - [0, 0]
+        - [1, 9]
+# case tsda_linear_spring_damper
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      free_length: 0.4
+      spring_coefficient: 300
+      damping_coefficient: 15
+      preload: -3
+# case tsda_nonlinear_spring_damper
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      free_length: 0.4
+      preload: 1.5
+      spring_curve_data:
+        - [-0.5, -100]
+        - [0, 0]
+        - [0.02, 10]
+        - [0.5, 400]
+      damping_curve_data:
+        - [-1, -8]
+        - [0, 0]
+        - [1, 9]
+# case tsda_map
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      free_length: 0.4
+      preload: 2
+      deformation: [-0.1, 0, 0.1]
+      map_data:
+        - [-1, -60, -20, 10]
+        - [0, -30, 0, 35]
+        - [1, -10, 15, 70]
+# case tsda_stops
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: arm
+      body2: tip
+      point1: [0.2, 0.1, 0.4]
+      point2: [0.6, 0.2, 0.3]
+      free_length: 0.4
+      spring_coefficient: 300
+      minimum_length: 0.3
+      maximum_length: 0.405
+# case rsda_linear_spring
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      free_angle: 0.1
+      spring_coefficient: 40
+      preload: 0.6
+# case rsda_nonlinear_spring
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      free_angle: 0.1
+      preload: 0.4
+      spring_curve_data:
+        - [-1, -30]
+        - [0, 0]
+        - [0.5, 25]
+        - [1, 40]
+# case rsda_linear_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      damping_coefficient: 0.5
+# case rsda_nonlinear_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      damping_curve_data:
+        - [-2, -1.5]
+        - [0, 0]
+        - [2, 1]
+# case rsda_linear_spring_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      free_angle: 0.1
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+      preload: -0.3
+# case rsda_nonlinear_spring_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      free_angle: 0.1
+      preload: 0.4
+      spring_curve_data:
+        - [-1, -30]
+        - [0, 0]
+        - [0.5, 25]
+        - [1, 40]
+      damping_curve_data:
+        - [-2, -1.5]
+        - [0, 0]
+        - [2, 1]
+# case load_force_true_true
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+# case load_force_true_false
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: false
+# case load_torque_true
+  body_loads:
+    - name: l
+      type: TORQUE
+      body: arm
+      load: [0.3, 0.4, -0.2]
+      local_load: true
+# case load_force_false_true
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: false
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+# case load_force_false_false
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: false
+      point: [0.2, 0.05, 0.1]
+      local_point: false
+# case load_torque_false
+  body_loads:
+    - name: l
+      type: TORQUE
+      body: arm
+      load: [0.3, 0.4, -0.2]
+      local_load: false
+# case load_modulated_constant
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+      modulation_function:
+        type: CONSTANT
+        value: 2
+# case load_modulated_ramp
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+      modulation_function:
+        type: RAMP
+        intercept: 0.5
+        slope: 2
+# case load_modulated_sine
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+      modulation_function:
+        type: SINE
+        amplitude: 2
+        frequency: 7
+        phase: 20
+        shift: 0.5
+# case load_modulated_polynomial
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+      modulation_function:
+        type: POLYNOMIAL
+        coefficients: [0.5, 2, 3, -20]
+# case load_modulated_data
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+      modulation_function:
+        type: DATA
+        data:
+          - [0, 0.5]
+          - [0.0055, 2]
+          - [0.03, 0.02]
+# case load_modulated_repeat
+  body_loads:
+    - name: l
+      type: FORCE
+      body: arm
+      load: [3, 4, -2]
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+      modulation_function:
+        type: RAMP
+        intercept: 0.5
+        slope: 2
+        repeat:
+          start: 0
+          width: 0.0075
+          shift: 0.0075
+# case controller_force_true
+  load_controllers:
+    - name: c
+      type: FORCE
+      body: arm
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+# case controller_force_false
+  load_controllers:
+    - name: c
+      type: FORCE
+      body: arm
+      local_load: false
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+# case controller_torque_true
+  load_controllers:
+    - name: c
+      type: TORQUE
+      body: arm
+      local_load: true
+# case controller_torque_false
+  load_controllers:
+    - name: c
+      type: TORQUE
+      body: arm
+      local_load: false
+# case motor_linear_position_free
+  motors:
+    - name: m
+      type: LINEAR
+      guide: FREE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+# case motor_linear_position_prismatic
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+# case motor_linear_position_spherical
+  motors:
+    - name: m
+      type: LINEAR
+      guide: SPHERICAL
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+# case motor_linear_position_constant
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: CONSTANT
+        value: 0.4
+# case motor_linear_position_sine
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: SINE
+        amplitude: 0.4
+        frequency: 7
+        phase: 20
+        shift: 0.001
+# case motor_linear_position_polynomial
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: POLYNOMIAL
+        coefficients: [0.001, 0.4, 3, -20]
+# case motor_linear_position_data
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: DATA
+        data:
+          - [0, 0.001]
+          - [0.0055, 0.4]
+          - [0.03, 0.02]
+# case motor_linear_position_repeat
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+        repeat:
+          start: 0
+          width: 0.0075
+          shift: 0.0075
+# case motor_linear_position_controller
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: CONTROLLER
+# case motor_linear_speed_free
+  motors:
+    - name: m
+      type: LINEAR
+      guide: FREE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_linear_speed_prismatic
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_linear_speed_spherical
+  motors:
+    - name: m
+      type: LINEAR
+      guide: SPHERICAL
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_linear_speed_constant
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONSTANT
+        value: 1.5
+# case motor_linear_speed_sine
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_linear_speed_polynomial
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: POLYNOMIAL
+        coefficients: [0.1, 1.5, 3, -20]
+# case motor_linear_speed_data
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: DATA
+        data:
+          - [0, 0.1]
+          - [0.0055, 1.5]
+          - [0.03, 0.02]
+# case motor_linear_speed_repeat
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: RAMP
+        intercept: 0.1
+        slope: 1.5
+        repeat:
+          start: 0
+          width: 0.0075
+          shift: 0.0075
+# case motor_linear_speed_controller
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONTROLLER
+# case motor_linear_force_free
+  motors:
+    - name: m
+      type: LINEAR
+      guide: FREE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_linear_force_prismatic
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_linear_force_spherical
+  motors:
+    - name: m
+      type: LINEAR
+      guide: SPHERICAL
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_linear_force_constant
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: CONSTANT
+        value: 6
+# case motor_linear_force_sine
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_linear_force_polynomial
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: POLYNOMIAL
+        coefficients: [1, 6, 3, -20]
+# case motor_linear_force_data
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: DATA
+        data:
+          - [0, 1]
+          - [0.0055, 6]
+          - [0.03, 0.02]
+# case motor_linear_force_repeat
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: RAMP
+        intercept: 1
+        slope: 6
+        repeat:
+          start: 0
+          width: 0.0075
+          shift: 0.0075
+# case motor_linear_force_controller
+  motors:
+    - name: m
+      type: LINEAR
+      guide: PRISMATIC
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: CONTROLLER
+# case motor_rotation_position_free
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: FREE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+# case motor_rotation_position_revolute
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+# case motor_rotation_position_cylindrical
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: CYLINDRICAL
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+# case motor_rotation_position_constant
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: CONSTANT
+        value: 0.4
+# case motor_rotation_position_sine
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: SINE
+        amplitude: 0.4
+        frequency: 7
+        phase: 20
+        shift: 0.001
+# case motor_rotation_position_polynomial
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: POLYNOMIAL
+        coefficients: [0.001, 0.4, 3, -20]
+# case motor_rotation_position_data
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: DATA
+        data:
+          - [0, 0.001]
+          - [0.0055, 0.4]
+          - [0.03, 0.02]
+# case motor_rotation_position_repeat
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0.001
+        slope: 0.4
+        repeat:
+          start: 0
+          width: 0.0075
+          shift: 0.0075
+# case motor_rotation_position_controller
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: POSITION
+      actuation_function:
+        type: CONTROLLER
+# case motor_rotation_speed_free
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: FREE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_rotation_speed_revolute
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_rotation_speed_cylindrical
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: CYLINDRICAL
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_rotation_speed_constant
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONSTANT
+        value: 1.5
+# case motor_rotation_speed_sine
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 1.5
+        frequency: 7
+        phase: 20
+        shift: 0.1
+# case motor_rotation_speed_polynomial
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: POLYNOMIAL
+        coefficients: [0.1, 1.5, 3, -20]
+# case motor_rotation_speed_data
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: DATA
+        data:
+          - [0, 0.1]
+          - [0.0055, 1.5]
+          - [0.03, 0.02]
+# case motor_rotation_speed_repeat
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: RAMP
+        intercept: 0.1
+        slope: 1.5
+        repeat:
+          start: 0
+          width: 0.0075
+          shift: 0.0075
+# case motor_rotation_speed_controller
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONTROLLER
+# case motor_rotation_force_free
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: FREE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_rotation_force_revolute
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_rotation_force_cylindrical
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: CYLINDRICAL
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_rotation_force_constant
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: CONSTANT
+        value: 6
+# case motor_rotation_force_sine
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: SINE
+        amplitude: 6
+        frequency: 7
+        phase: 20
+        shift: 1
+# case motor_rotation_force_polynomial
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: POLYNOMIAL
+        coefficients: [1, 6, 3, -20]
+# case motor_rotation_force_data
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: DATA
+        data:
+          - [0, 1]
+          - [0.0055, 6]
+          - [0.03, 0.02]
+# case motor_rotation_force_repeat
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: RAMP
+        intercept: 1
+        slope: 6
+        repeat:
+          start: 0
+          width: 0.0075
+          shift: 0.0075
+# case motor_rotation_force_controller
+  motors:
+    - name: m
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: tip
+      body2: arm
+      location: [0.4, 0.12, 0.33]
+      axis: [0.3, 1, 0.2]
+      actuation_type: FORCE
+      actuation_function:
+        type: CONTROLLER

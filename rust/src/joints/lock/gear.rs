@@ -46,6 +46,7 @@ impl LinkLockGear {
                 radii: [0.; 2],
                 axis_b: Vec3::X,
                 reaction: 0.,
+                compiled: false,
             },
             contact: Vec3::ZERO,
             compliant: false,

@@ -3,7 +3,7 @@
 // replay: the matrix products sum in another order than Eigen.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { inertiaFromCluster, inertiaShiftMatrix, rotateInertia, translateInertia } from "../web/chrono.mjs";
+import { defaultMassProperties, inertiaFromCluster, inertiaShiftMatrix, rotateInertia, translateInertia } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -22,7 +22,7 @@ const close = (label, actual, expected) => {
     });
 };
 
-assert.equal(rows.length, 79);
+assert.equal(rows.length, 80);
 for (const [n, row] of rows.entries()) {
     const label = `row ${n}`;
     if (row[0] === 0) {
@@ -43,6 +43,10 @@ for (const [n, row] of rows.entries()) {
         close(label, [out.mass], [row[at]]);
         close(label, out.center, row.slice(at + 1, at + 4));
         close(label, out.inertia.flat(), row.slice(at + 4));
+    } else if (row[0] === 6) {
+        const empty = await defaultMassProperties(module);
+        assert.deepEqual([empty.mass, ...empty.center], row.slice(1));
+        assert.deepEqual(empty.inertia, rowsOf(Array(9).fill(0)));
     }
 }
 

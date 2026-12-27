@@ -1,8 +1,9 @@
-//! Replay ChLinkLockGear: ten scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
+//! Replay ChLinkLockGear: eleven scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
 //! with pressure and helix angles and an automatic phase, bevel gears with outward shafts, spur gears with an enforced
 //! phase, bevel gears with shafts toward the apex whose shaft 1 moves at every step, internal bevel gears with a phase
 //! error above pi, spur gears whose rotation 1 crosses +pi, spur gears with a phase error above 45 degrees, bevel and
-//! spur gears on either side of the shaft angle that separates them),
+//! spur gears on either side of the shaft angle that separates them, spur gears with a phase error below -pi and
+//! `CompiledQuirks::gear_phase`),
 //! each gear on a
 //! ChLinkLockRevolute to a fixed truss and driven by a torque that changes sign at step 41. The tolerance, declared
 //! before the comparison, is 1e-11 relative to the larger of one and the expected value; the C++ PSOR solver runs 2000
@@ -12,7 +13,7 @@
 use chrono_rs::{
     joints::{GearSpec, Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{Body, Nsc, System},
+    physics::{Body, CompiledQuirks, Nsc, System},
     solver::ChronoPsor,
 };
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -29,7 +30,7 @@ struct Scene {
     w1: f64,
 }
 
-fn scenes() -> [Scene; 10] {
+fn scenes() -> [Scene; 11] {
     let id = Quat::IDENTITY;
     let spec =
         |ratio, pressure_angle, helix_angle, epicyclic, enforce_phase, automatic_phase, phase| {
@@ -114,6 +115,13 @@ fn scenes() -> [Scene; 10] {
             spec: spec(0.8, 0.2, 0., false, false, false, 0.),
             w1: 0.3,
         },
+        Scene {
+            x2: Vec3::new(0.6, 0., 0.),
+            shaft_rot2: id,
+            shaft1: Vec3::ZERO,
+            spec: spec(1., 0.25, 0., false, true, false, TAU - 0.5),
+            w1: 0.,
+        },
     ]
 }
 
@@ -165,10 +173,15 @@ fn replays_the_cpp_gears() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 800);
+    assert_eq!(rows.len(), 880);
     let mut worst = [0f64; 2];
     for (k, scene) in scenes().iter().enumerate() {
         let mut w = world(scene);
+        // The error of the last scene starts below -pi, where the compiled update turns the long way.
+        w.set_compiled_quirks(CompiledQuirks {
+            gear_phase: k == 10,
+            ..Default::default()
+        });
         let phase = w.joints[2].gear_report(w.bodies()).unwrap().phase;
         if scene.spec.automatic_phase {
             assert_ne!(phase, scene.spec.phase);
@@ -229,6 +242,52 @@ fn replays_the_cpp_gears() {
         rows.len(),
         worst[0],
         worst[1]
+    );
+}
+
+// The default corrects a phase error the short way on both sides of zero: a phase of 2 pi - 0.5 is that of -0.5.
+#[test]
+fn phase_error_below_minus_pi_turns_the_short_way() {
+    let run = |phase: f64, compiled: [bool; 2]| {
+        let mut scene = scenes().into_iter().next_back().unwrap();
+        scene.spec.phase = phase;
+        let mut w = world(&scene);
+        for gear_phase in compiled {
+            w.set_compiled_quirks(CompiledQuirks {
+                gear_phase,
+                ..Default::default()
+            });
+            w.step(1e-3).unwrap();
+        }
+        let markers = w.joints[2].gear_report(w.bodies()).unwrap().markers;
+        (markers[0], w.bodies()[1].angular_velocity.z)
+    };
+    let gap = |a: (Vec3, f64), b: (Vec3, f64)| (a.0 - b.0).norm().max((a.1 - b.1).abs());
+    let (long, short) = (TAU - 0.5, -0.5);
+    assert!(gap(run(long, [false; 2]), run(short, [false; 2])) < 1e-12);
+    // The switch turns by an eighth of a turn the other way, but not for an error within half a turn.
+    assert!(gap(run(long, [true; 2]), run(short, [true; 2])) > 0.1);
+    assert_eq!(run(short, [true; 2]), run(short, [false; 2]));
+    // A gear that joins a system with the switch on is placed by the first step.
+    let scene = scenes().into_iter().next_back().unwrap();
+    let mut late = world(&scene);
+    let gear = late.joints.pop().unwrap();
+    late.set_compiled_quirks(CompiledQuirks {
+        gear_phase: true,
+        ..Default::default()
+    });
+    late.joints.push(gear);
+    let mut first = world(&scene);
+    first.set_compiled_quirks(late.compiled_quirks());
+    // A refused step leaves the joint as it was.
+    assert!(late.step(-1.).is_err());
+    assert_eq!(late.joints[2], gear);
+    late.step(1e-3).unwrap();
+    first.step(1e-3).unwrap();
+    assert_eq!(late.joints[2], first.joints[2]);
+    assert_eq!(
+        late.bodies()[1].angular_velocity,
+        first.bodies()[1].angular_velocity
     );
 }
 

@@ -623,6 +623,7 @@ fn copy_shape(template: &Body, body: &mut Body) {
     body.capsule = template.capsule;
     body.cylinder = template.cylinder;
     body.mesh = template.mesh.clone();
+    body.shapes = template.shapes.clone();
     body.mesh_sweep_radius = template.mesh_sweep_radius;
     body.collision_envelope = template.collision_envelope;
     body.mesh_box_margin = template.mesh_box_margin;

@@ -18,7 +18,7 @@ use crate::{
     line_path::{LinePath, Piece},
     math::{Frame, Vec3},
     physics::contact_material::{ContactMaterial, ContactMethod},
-    surface::{Triangle, TriangleMesh},
+    surface::{Triangle, TriangleMesh, TriangleSoup},
 };
 use std::f64::consts::TAU;
 
@@ -158,6 +158,14 @@ pub enum ShapeGeometry {
     Cone(Option<Cone>),
     /// `ChCollisionShapeConvexHull` points.
     ConvexHull(Vec<Vec3>),
+    /// `ChCollisionShapeTriangleMesh` with a `ChTriangleMeshSoup`: faces without
+    /// connectivity, for which C++ reads the static and convex flags.
+    TriangleSoup {
+        soup: TriangleSoup,
+        is_static: bool,
+        is_convex: bool,
+        radius: f64,
+    },
     /// `ChCollisionShapeTriangleMesh`: the mesh (none from the default
     /// constructor), the static and convex flags and the outward sweep radius.
     TriangleMesh {
@@ -324,7 +332,7 @@ impl CollisionShape {
         use ShapeGeometry as G;
         let ok = match &geometry {
             G::ConvexHull(points) => points.iter().all(|&p| finite(p)),
-            G::TriangleMesh { radius, .. } => length(*radius),
+            G::TriangleMesh { radius, .. } | G::TriangleSoup { radius, .. } => length(*radius),
             G::Barrel(b) => [b.y_low, b.y_high, b.axis_vert, b.axis_hor, b.r_offset]
                 .iter()
                 .all(|x| x.is_finite()),
@@ -444,7 +452,7 @@ impl CollisionShape {
             G::Capsule(_) => CollisionShapeType::Capsule,
             G::Cone(_) => CollisionShapeType::Cone,
             G::ConvexHull(_) => CollisionShapeType::ConvexHull,
-            G::TriangleMesh { .. } => CollisionShapeType::TriangleMesh,
+            G::TriangleMesh { .. } | G::TriangleSoup { .. } => CollisionShapeType::TriangleMesh,
             G::Barrel(_) => CollisionShapeType::Barrel,
             G::Point { .. } => CollisionShapeType::Point,
             G::Segment(_) => CollisionShapeType::Segment,
@@ -473,6 +481,7 @@ impl CollisionShape {
             ShapeGeometry::TriangleMesh { mesh, .. } => {
                 Some(AnyGeometry::Mesh(Some(mesh.clone()?)))
             }
+            ShapeGeometry::TriangleSoup { soup, .. } => Some(AnyGeometry::Soup(soup.clone())),
             other => other.member().map(|(_, geometry)| geometry),
         }
     }
@@ -525,7 +534,9 @@ impl CollisionShape {
             G::RoundedCylinder(g) => g.map_or(0., RoundedCylinder::radius),
             G::Capsule(g) => g.map_or(0., Capsule::radius),
             G::Cone(g) => g.map_or(0., Cone::radius),
-            G::Point { radius, .. } | G::TriangleMesh { radius, .. } => *radius,
+            G::Point { radius, .. }
+            | G::TriangleMesh { radius, .. }
+            | G::TriangleSoup { radius, .. } => *radius,
             G::Segment(s) => s.radius,
             _ => return None,
         })
@@ -603,6 +614,7 @@ impl CollisionShape {
         match &self.geometry {
             G::ConvexHull(p) => points(p),
             G::ConnectedTriangle(t) => points(&t.vertices),
+            G::TriangleSoup { soup, .. } => soup.bounds().unwrap_or_default(),
             G::TriangleMesh { mesh, .. } => mesh
                 .as_ref()
                 .map_or_else(Aabb::default, TriangleMesh::bounds),

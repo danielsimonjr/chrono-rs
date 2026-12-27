@@ -6,8 +6,8 @@
 use super::{matrix, mul, mul_t, Error, MeshNode};
 use crate::geometry::{ContactManifold, Cuboid, Primitive, Sphere};
 use crate::math::{Frame, Vec3};
-use crate::physics::smc::{surface_force, Surface};
-use crate::physics::{HertzMaterial, Material, Smc, SmcMaterial};
+use crate::physics::smc::{surface_law_force, Surface};
+use crate::physics::{HertzMaterial, Material, PhysicalSmcLaw, Smc, SmcMaterial};
 use std::collections::BTreeMap;
 
 /// `gContactBreakingThreshold` of Bullet (m), by which each broad-phase box grows.
@@ -23,7 +23,7 @@ pub const MAX_NODE_CLOUDS: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContactSettings {
     pub smc: Smc,
-    /// Collision envelope of every shape in m, 0.03 by default in Chrono.
+    /// Collision envelope of every shape in m, 0 by default in ChSystemSMC.
     pub envelope: f64,
     /// Safe margin of the boxes in m, 0.01 by default in Chrono.
     pub margin: f64,
@@ -93,8 +93,9 @@ pub struct MeshContact {
 
 /// The contact surfaces, boxes, settings and persistent manifolds of a mesh.
 #[derive(Clone, Debug)]
-pub(super) struct Contacts {
+pub(crate) struct Contacts {
     settings: ContactSettings,
+    law: Option<PhysicalSmcLaw>,
     clouds: Vec<NodeCloud>,
     boxes: Vec<ContactBox>,
     manifolds: BTreeMap<(usize, usize, usize), ContactManifold>,
@@ -102,31 +103,31 @@ pub(super) struct Contacts {
 }
 
 impl Contacts {
-    pub(super) fn clouds(&self) -> usize {
+    pub(crate) fn clouds(&self) -> usize {
         self.clouds.len()
     }
 
-    pub(super) fn cloud(&self, id: usize) -> Option<(&[usize], f64, ContactMaterial)> {
+    pub(crate) fn cloud(&self, id: usize) -> Option<(&[usize], f64, ContactMaterial)> {
         let c = self.clouds.get(id)?;
         Some((&c.nodes, c.radius, c.material))
     }
 
     /// Remove the node clouds with their contacts; the boxes and the settings stay.
-    pub(super) fn clear_clouds(&mut self) {
+    pub(crate) fn clear_clouds(&mut self) {
         self.clouds.clear();
         self.manifolds.clear();
         self.reports.clear();
     }
 
     /// Remove the boxes too, whose nodes are gone.
-    pub(super) fn clear_shapes(&mut self) {
+    pub(crate) fn clear_shapes(&mut self) {
         self.clear_clouds();
         self.boxes.clear();
     }
 }
 
 /// What one step adds: generalised forces by node (force, torque in the node frame), the next manifolds and reports.
-pub(super) struct Evaluation {
+pub(crate) struct Evaluation {
     pub loads: Vec<(usize, [f64; 6])>,
     manifolds: BTreeMap<(usize, usize, usize), ContactManifold>,
     reports: Vec<MeshContact>,
@@ -141,12 +142,13 @@ fn array(v: Vec3) -> [f64; 3] {
 }
 
 impl Contacts {
-    pub(super) fn new(settings: ContactSettings) -> Result<Self, Error> {
+    pub(crate) fn new(settings: ContactSettings) -> Result<Self, Error> {
         if !settings.valid() {
             return Err(Error::InvalidInput);
         }
         Ok(Self {
             settings,
+            law: None,
             clouds: Vec::new(),
             boxes: Vec::new(),
             manifolds: BTreeMap::new(),
@@ -155,16 +157,21 @@ impl Contacts {
     }
 
     /// Take the surfaces and boxes of `old`, without its history.
-    pub(super) fn keep_shapes(&mut self, old: Self) {
+    pub(crate) fn keep_shapes(&mut self, old: Self) {
         self.clouds = old.clouds;
         self.boxes = old.boxes;
     }
 
-    pub(super) fn settings(&self) -> ContactSettings {
+    pub(crate) fn settings(&self) -> ContactSettings {
         self.settings
     }
 
-    pub(super) fn add_cloud(
+    /// `ChSystemSMC::SetContactForceTorqueAlgorithm`: a law without masses, or the default law.
+    pub(crate) fn set_law(&mut self, law: Option<PhysicalSmcLaw>) {
+        self.law = law;
+    }
+
+    pub(crate) fn add_cloud(
         &mut self,
         nodes: &[MeshNode],
         ids: &[usize],
@@ -192,7 +199,7 @@ impl Contacts {
         Ok(self.clouds.len() - 1)
     }
 
-    pub(super) fn add_box(
+    pub(crate) fn add_box(
         &mut self,
         nodes: &[MeshNode],
         node: usize,
@@ -219,11 +226,11 @@ impl Contacts {
         }
     }
 
-    pub(super) fn reports(&self) -> &[MeshContact] {
+    pub(crate) fn reports(&self) -> &[MeshContact] {
         &self.reports
     }
 
-    pub(super) fn commit(&mut self, evaluation: Evaluation) {
+    pub(crate) fn commit(&mut self, evaluation: Evaluation) {
         self.manifolds = evaluation.manifolds;
         self.reports = evaluation.reports;
     }
@@ -231,7 +238,7 @@ impl Contacts {
     /// The contacts and forces at the current state for a step of `dt` (s). A pair keeps its manifold while the
     /// axis-aligned boxes of its shapes, grown by the envelopes and the breaking threshold, overlap, as Bullet keeps
     /// a broad-phase pair. The box is the first shape of each pair, as its body precedes the mesh in the system.
-    pub(super) fn evaluate(&self, nodes: &[MeshNode], dt: f64) -> Result<Evaluation, Error> {
+    pub(crate) fn evaluate(&self, nodes: &[MeshNode], dt: f64) -> Result<Evaluation, Error> {
         let ContactSettings {
             smc,
             envelope,
@@ -274,10 +281,16 @@ impl Contacts {
                     }
                     let key = (b, c, id);
                     let mut manifold = self.manifolds.get(&key).cloned().unwrap_or_default();
+                    // The kept contact points are in the axes of the node, which round them.
+                    let turn = if node.rotates {
+                        node.rotation()
+                    } else {
+                        crate::math::Quat::IDENTITY
+                    };
                     let hits = Primitive::Cuboid(body.shape)
                         .scalar_direct(
                             sphere,
-                            [frame, Frame::new(p, crate::math::Quat::IDENTITY)],
+                            [frame, Frame::new(p, turn)],
                             [envelope; 2],
                             [margin, cloud.radius],
                             &mut manifold,
@@ -292,9 +305,15 @@ impl Contacts {
                         let relative = Vec3::new(node.v[0], node.v[1], node.v[2])
                             - velocity
                             - omega.cross(arm);
-                        let on_node =
-                            surface_force(smc, &box_surface, &node_surface, hit, relative, dt)
-                                .ok_or(Error::NumericalFailure)?;
+                        let on_node = surface_law_force(
+                            smc,
+                            self.law,
+                            [&box_surface, &node_surface],
+                            hit,
+                            relative,
+                            dt,
+                        )
+                        .ok_or(Error::NumericalFailure)?;
                         let torque = mul_t(&r, arm.cross(-on_node));
                         loads.push((id, [on_node.x, on_node.y, on_node.z, 0., 0., 0.]));
                         loads.push((
@@ -331,7 +350,7 @@ impl Contacts {
 
     /// The resultant contact force (N, world) and torque about the node (N m, world) on rotation node `node` in the
     /// last step, `ChBody::GetContactForce` and `GetContactTorque`.
-    pub(super) fn resultant(&self, nodes: &[MeshNode], node: usize) -> ([f64; 3], [f64; 3]) {
+    pub(crate) fn resultant(&self, nodes: &[MeshNode], node: usize) -> ([f64; 3], [f64; 3]) {
         let mut force = Vec3::ZERO;
         let mut torque = Vec3::ZERO;
         for report in &self.reports {

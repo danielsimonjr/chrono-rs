@@ -1,6 +1,6 @@
 //! One editable U-major NURBS patch per Wasm instance.
 use super::geometry::{DATA, INPUT};
-use crate::{math::Vec3, nurbs_surface::NurbsSurface};
+use crate::{math::Vec3, nurbs_surface::NurbsSurface, render::shapes};
 use std::cell::RefCell;
 
 thread_local! {
@@ -294,6 +294,32 @@ pub extern "C" fn nurbs_surface_irrlicht(
         data.extend(view.positions.into_iter().flatten().map(f64::from));
         data.extend(view.normals.into_iter().flatten().map(f64::from));
         data.extend(view.indices.into_iter().map(f64::from));
+        data.len()
+    })
+}
+
+/// The buffers of `CreatePbrSurfaceShape` with `u` and `v` as resolution (four sections a unit, at most 65,536
+/// vertices): the vertex count, positions, normals, texture coordinates and indices. 0 when refused.
+#[no_mangle]
+pub extern "C" fn nurbs_surface_vsg(u: usize, v: usize) -> usize {
+    let count = |n: usize| n.checked_mul(4)?.checked_add(1);
+    let vertices = count(u).zip(count(v)).and_then(|(a, b)| a.checked_mul(b));
+    if vertices.is_none_or(|n| n > 1 << 16) {
+        return 0;
+    }
+    let Some(g) = PATCH.with_borrow(|patch| {
+        let s = patch.as_ref()?;
+        shapes::surface_patch([u, v], |u, v| Some((s.evaluate(u, v)?, s.normal(u, v)?)))
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.push(g.positions.len() as f64);
+        data.extend(g.positions.iter().flatten().copied().map(f64::from));
+        data.extend(g.normals.iter().flatten().copied().map(f64::from));
+        data.extend(g.uv.iter().flatten().copied().map(f64::from));
+        data.extend(g.indices.iter().copied().map(f64::from));
         data.len()
     })
 }

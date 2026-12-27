@@ -47,8 +47,8 @@ use crate::{
     collision::{CollisionModel, ModelDefaults, ShapeGeometry},
     coupled::Couplings,
     driveline::track::{
-        set_body_material, AncfBelt, AncfContact, BandWeb, DoublePinTopology, TrackAssembly,
-        TrackAssemblyDescription, TrackDriveline, TrackMaterials, TrackShoe,
+        set_body_material, AncfBelt, AncfContact, BandWeb, ChainKind, DoublePinTopology,
+        TrackAssembly, TrackAssemblyDescription, TrackDriveline, TrackMaterials, TrackShoe,
         TrackedVehicleDescription, TrackedVehicleParts, VisualSelection, VisualShape,
         VEHICLE_BB_ITERATIONS,
     },
@@ -751,82 +751,111 @@ impl TrackedModel {
         train: &mut Train,
         links: &mut Couplings,
     ) -> Result<InstalledTracked, TrackedModelError> {
+        let (parts, vehicle, placement) = self.selection(world)?;
+        InstalledTracked::install(parts, vehicle, placement, (world, train, links))
+    }
+
+    /// The classes, the parts and the placement of the options for a vehicle in
+    /// `world`.
+    pub(super) fn selection(
+        &self,
+        world: &System,
+    ) -> Result<(TrackedParts, TrackedVehicleParts, TrackedPlacement), TrackedModelError> {
         let o = &self.options;
         if o.shoe == TrackShoeType::BandAncf {
             return Err(TrackedModelError::Unsupported(
                 "ANCF band track in a system",
             ));
         }
-        let method = match world.smc() {
-            Some(_) => ContactMethod::Smc,
-            None => ContactMethod::Nsc,
-        };
+        let method = method_of(world);
         let chassis_collision = self.chassis_collision_model(method)?;
         let parts = self.parts()?;
         let vehicle = self.vehicle_parts()?;
-        let invalid = TrackedModelError::Invalid;
-        let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
-        // ChChassis::Initialize: a fixed chassis keeps the velocity that it is given.
-        let speed = if o.chassis_fixed { 0. } else { o.init_fwd_vel };
-        let chassis = vehicle
-            .chassis
-            .install_without_contact(&mut w, o.init_position, speed, o.chassis_fixed)
-            .ok_or(invalid)?;
-        let body = w.body_mut(chassis.body).ok_or(invalid)?;
-        body.velocity = o.init_position.rotation.rotate(o.init_fwd_vel * Vec3::X);
-        if chassis_collision.is_some() {
-            set_body_material(body, &ContactMaterialData::default(), method);
-        }
-        // TrackAssembly::install places the parts in the frame of the chassis
-        // body, its centre of mass: shift the locations of the reference frame
-        // by the centre of mass, whose axes are those of the reference frame.
-        let com = chassis.reference;
-        if com.rotation != Quat::IDENTITY {
-            return Err(invalid);
-        }
-        let mut tracks = Vec::new();
-        for (side, track) in vehicle.tracks.iter().enumerate() {
-            let shaft = t.shafts.len();
-            t.shafts.push(Shaft {
-                inertia: track.sprocket.axle_inertia,
-                ..Shaft::default()
-            });
-            let location = Vec3::new(0., vehicle.description.offsets[side], 0.);
-            let installed = TrackAssembly::install(
-                &mut w,
-                track,
-                chassis.body,
-                com.transform_point(location),
-                o.create_track,
-                shaft,
-            )
-            .ok_or(invalid)?;
-            match method {
-                ContactMethod::Nsc => installed.set_materials(&mut w, track),
-                ContactMethod::Smc => {
-                    let materials = self.contact_materials(side).ok_or(invalid)?;
-                    installed.set_smooth_materials(&mut w, &materials, &track.shoe)
-                }
-            }
-            .ok_or(invalid)?;
-            l.add(installed.coupling, &w, &t).ok_or(invalid)?;
-            tracks.push(installed);
-        }
-        let [left, right]: [_; 2] = tracks.try_into().map_err(|_| invalid)?;
-        *world = w;
-        *train = t;
-        *links = l;
-        Ok(InstalledTracked {
-            parts,
-            vehicle,
-            chassis,
+        let side = |side| {
+            self.contact_materials(side)
+                .ok_or(TrackedModelError::Invalid)
+        };
+        let materials = match method {
+            ContactMethod::Nsc => None,
+            ContactMethod::Smc => Some([side(0)?, side(1)?]),
+        };
+        let placement = TrackedPlacement {
+            position: o.init_position,
+            speed: o.init_fwd_vel,
+            chassis_fixed: o.chassis_fixed,
+            create_track: o.create_track,
             chassis_collision,
-            compiled_quirks: self.compiled_quirks,
-            tracks: [left, right],
+            materials,
             gyration: o.gyration,
             aerodynamic_drag: o.aerodynamic_drag,
-            visualization: TrackedVisualization::default(),
-        })
+            compiled_quirks: self.compiled_quirks,
+        };
+        Ok((parts, vehicle, placement))
+    }
+}
+
+fn method_of(world: &System) -> ContactMethod {
+    match world.smc() {
+        Some(_) => ContactMethod::Smc,
+        None => ContactMethod::Nsc,
+    }
+}
+
+impl TrackedParts {
+    /// The classes of a vehicle that is built from files (`TrackedVehicle`): those
+    /// of the templates of its parts. The files name no powertrain.
+    pub fn of_files(vehicle: &TrackedVehicleParts) -> Self {
+        let [left, right] = &vehicle.tracks;
+        Self {
+            vehicle: "TrackedVehicle",
+            assemblies: [left, right].map(|t| t.description.chain.template_name()),
+            shoe: left.shoe.template_name(),
+            brake: left.brake.template_name(),
+            driveline: vehicle.driveline.template_name(),
+            engine: None,
+            transmission: None,
+        }
+    }
+}
+
+/// Where and how [InstalledTracked::install] places the parts of a vehicle.
+#[derive(Clone, Debug)]
+pub struct TrackedPlacement {
+    /// The chassis reference frame in the world (`Initialize`).
+    pub position: Frame,
+    /// The initial forward speed in m/s.
+    pub speed: f64,
+    pub chassis_fixed: bool,
+    /// `CreateTrack`.
+    pub create_track: bool,
+    /// The collision model of the chassis body in its reference frame.
+    pub chassis_collision: Option<CollisionModel>,
+    /// The contact materials of the left and the right parts, which a system
+    /// with smooth contacts needs.
+    pub materials: Option<[TrackMaterials; 2]>,
+    /// `SetGyrationMode` of the driveline.
+    pub gyration: bool,
+    /// Drag coefficient, frontal area in m² and air density in kg/m³.
+    pub aerodynamic_drag: Option<[f64; 3]>,
+    /// [TrackedModel::set_compiled_quirks].
+    pub compiled_quirks: bool,
+}
+
+impl Default for TrackedPlacement {
+    /// A free vehicle with tracks, at rest at the origin, without chassis
+    /// collision and drag.
+    fn default() -> Self {
+        Self {
+            position: Frame::IDENTITY,
+            speed: 0.,
+            chassis_fixed: false,
+            create_track: true,
+            chassis_collision: None,
+            materials: None,
+            gyration: false,
+            aerodynamic_drag: None,
+            compiled_quirks: false,
+        }
     }
 }
 
@@ -887,6 +916,93 @@ impl Default for TrackedVisualization {
 }
 
 impl InstalledTracked {
+    /// `Initialize` of the tracked vehicle of `vehicle`, whose classes are
+    /// `parts`: the bodies and joints in the system, the two axle shafts and
+    /// their couplings, which all stay unchanged when the call fails. An ANCF
+    /// band track is `Unsupported`.
+    pub fn install(
+        parts: TrackedParts,
+        vehicle: TrackedVehicleParts,
+        placement: TrackedPlacement,
+        systems: (&mut System, &mut Train, &mut Couplings),
+    ) -> Result<Self, TrackedModelError> {
+        let mut chains = vehicle.tracks.iter().map(|t| t.description.chain);
+        if chains.any(|c| c == ChainKind::BandAncf) {
+            return Err(TrackedModelError::Unsupported(
+                "ANCF band track in a system",
+            ));
+        }
+        if !placement.speed.is_finite() || !placement.position.position.is_finite() {
+            return Err(TrackedModelError::Invalid);
+        }
+        let invalid = TrackedModelError::Invalid;
+        let (world, train, links) = systems;
+        let method = method_of(world);
+        let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
+        let p = placement;
+        // ChChassis::Initialize: a fixed chassis keeps the velocity that it is given.
+        let speed = if p.chassis_fixed { 0. } else { p.speed };
+        let chassis = vehicle
+            .chassis
+            .install_without_contact(&mut w, p.position, speed, p.chassis_fixed)
+            .ok_or(invalid)?;
+        let body = w.body_mut(chassis.body).ok_or(invalid)?;
+        body.velocity = p.position.rotation.rotate(p.speed * Vec3::X);
+        if p.chassis_collision.is_some() {
+            set_body_material(body, &ContactMaterialData::default(), method);
+        }
+        // TrackAssembly::install places the parts in the frame of the chassis
+        // body, its centre of mass: shift the locations of the reference frame
+        // by the centre of mass, whose axes are those of the reference frame.
+        let com = chassis.reference;
+        if com.rotation != Quat::IDENTITY {
+            return Err(invalid);
+        }
+        let mut tracks = Vec::new();
+        for (side, track) in vehicle.tracks.iter().enumerate() {
+            let shaft = t.shafts.len();
+            t.shafts.push(Shaft {
+                inertia: track.sprocket.axle_inertia,
+                ..Shaft::default()
+            });
+            let location = Vec3::new(0., vehicle.description.offsets[side], 0.);
+            let installed = TrackAssembly::install(
+                &mut w,
+                track,
+                chassis.body,
+                com.transform_point(location),
+                p.create_track,
+                shaft,
+            )
+            .ok_or(invalid)?;
+            match method {
+                ContactMethod::Nsc => installed.set_materials(&mut w, track),
+                ContactMethod::Smc => {
+                    let materials = &p.materials.as_ref().ok_or(invalid)?[side];
+                    installed.set_smooth_materials(&mut w, materials, &track.shoe)
+                }
+            }
+            .ok_or(invalid)?;
+            l.add(installed.coupling, &w, &t).ok_or(invalid)?;
+            tracks.push(installed);
+        }
+        let [left, right]: [_; 2] = tracks.try_into().map_err(|_| invalid)?;
+        *world = w;
+        *train = t;
+        *links = l;
+        Ok(Self {
+            parts,
+            vehicle,
+            chassis,
+            chassis_collision: p.chassis_collision,
+            compiled_quirks: p.compiled_quirks,
+            tracks: [left, right],
+            gyration: p.gyration,
+            aerodynamic_drag: p.aerodynamic_drag,
+            visualization: TrackedVisualization::default(),
+        })
+    }
+
     /// `SetChassisVisualizationType`.
     pub fn set_chassis_visualization_type(&mut self, vis: VisualizationType) {
         self.visualization.chassis = vis;

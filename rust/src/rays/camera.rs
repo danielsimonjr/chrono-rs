@@ -232,6 +232,39 @@ pub struct ColorCamera {
     /// albedo and normal of its pixels. Not the OptiX AI denoiser that
     /// `use_denoiser` of ChCameraSensor selects: see [Denoiser].
     pub denoiser: Option<Denoiser>,
+    /// The thin lens, or None for a pinhole.
+    pub aperture: Option<Aperture>,
+}
+
+/// The thin lens of a color camera, `SetDepthOfField` of ChMetalRTScene: each sample starts at a random point of the
+/// aperture and aims at the point of its pinhole ray at the focal distance. Surfaces at that distance are sharp.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aperture {
+    /// Radius of the disk in metres, not negative; zero gives the pinhole.
+    pub radius: f64,
+    /// Distance along each ray in metres, positive.
+    pub focal_distance: f64,
+}
+
+impl Aperture {
+    /// Whether [ColorCamera::render] takes the lens: both values in the range of f32, for the shaders.
+    pub fn valid(&self) -> bool {
+        let limit = f64::from(f32::MAX).sqrt();
+        (0.0..=limit).contains(&self.radius)
+            && (f64::from(f32::MIN_POSITIVE)..=limit).contains(&self.focal_distance)
+    }
+
+    /// The offset of the start and the unit direction of a sample, for the unit direction of the pinhole ray, both in
+    /// the sensor frame (+X forward, +Y left, +Z up), and two random numbers of 0 to 1 (ChMetalRTShaderMSL.h:619-624).
+    /// None when the start is the point that the ray aims at.
+    pub fn sample(&self, direction: Vec3, [a, b]: [f64; 2]) -> Option<(Vec3, Vec3)> {
+        let r = self.radius * a.sqrt();
+        let (sin, cos) = (TAU * b).sin_cos();
+        let offset = Vec3::new(0., -r * cos, r * sin);
+        let aim = direction * self.focal_distance - offset;
+        let length = aim.norm();
+        (length > 0. && length.is_finite()).then(|| (offset, aim / length))
+    }
 }
 
 /// One pixel. The colors are linear until `gamma` is applied.
@@ -266,6 +299,7 @@ impl ColorCamera {
             physical: false,
             compiled_quirks: false,
             denoiser: None,
+            aperture: None,
         };
         // The corner of the image must be in the domain of the lens.
         camera
@@ -320,7 +354,8 @@ impl ColorCamera {
     pub(crate) fn samples(&self) -> Option<usize> {
         let samples = self.factor.checked_mul(self.factor)?;
         let limit = MAX_RAYS / (self.width * self.height);
-        ((1..=limit).contains(&samples) && self.gamma > 0.).then_some(samples)
+        let lens = self.aperture.is_none_or(|a| a.valid());
+        ((1..=limit).contains(&samples) && self.gamma > 0. && lens).then_some(samples)
     }
 
     pub(super) fn encode(&self, mut pixel: ColorPixel) -> ColorPixel {
@@ -411,8 +446,14 @@ impl ColorCamera {
                     } else {
                         (random.uniform(), random.uniform())
                     };
-                    let local = self.direction(column as f64 + x, row as f64 + y)?;
-                    let ray = shot.ray(u, local, lighting.epsilon, 1e16)?;
+                    let mut local = self.direction(column as f64 + x, row as f64 + y)?;
+                    let mut offset = Vec3::ZERO;
+                    if let Some(lens) = self.aperture.filter(|a| a.radius > 0.) {
+                        let place = [random.uniform(), random.uniform()];
+                        (offset, local) = lens.sample(local, place)?;
+                    }
+                    let mut ray = shot.ray(u, local, lighting.epsilon, 1e16)?;
+                    ray.origin += shot.pose(u)?.1.rotate(offset);
                     let mut state = State {
                         contribution: Vec3::splat(1.),
                         random,

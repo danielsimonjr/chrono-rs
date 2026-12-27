@@ -21,7 +21,7 @@ mod problem;
 mod rigid;
 mod search;
 
-pub use analysis::{ModalAnalysis, ModalMatrices, MAX_FREQUENCY_SPANS};
+pub use analysis::{ModalAnalysis, ModalInput, ModalMatrices, SystemModes, MAX_FREQUENCY_SPANS};
 pub use complex::{dotc, norm, C64};
 pub use dense::{
     complex_schur, expm, inverse, jacobi_svd, mat_mul, move_eigenvalue_up, orthonormalize,

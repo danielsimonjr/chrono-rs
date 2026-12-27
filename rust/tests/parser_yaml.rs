@@ -77,7 +77,7 @@ fn slider_crank_solver_and_motion() {
         })
         .chain(std::iter::once((d.motors[0].1.pos, d.motors[0].1.axis)))
         .collect();
-    assert_eq!(model.system().joint_solver, Solver::BarzilaiBorwein);
+    assert_eq!(model.system().joint_solver, Solver::ChronoBb);
     assert!(model.system().smc().is_some());
     let bodies = model.system().bodies();
     assert_eq!(
@@ -113,7 +113,7 @@ fn slider_crank_solver_and_motion() {
                     model.end_time(),
                     model.body_names.len() as f64,
                     (model.joints.len() + 2) as f64,
-                    model.max_iterations() as f64,
+                    model.max_iterations().unwrap_or(0) as f64,
                     1.,
                     1.
                 ]
@@ -222,11 +222,6 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
             "actuation_type: TORQUE",
             Part::Motor,
         ),
-        (
-            "actuation_type: SPEED",
-            "actuation_type: POSITION",
-            Part::Motor,
-        ),
         ("width: 16", "width: 0", Part::Motor),
         ("[1.0, 3.14]", "[0, 3.14]", Part::Input),
         ("name: crank", "name: &body crank", Part::Input),
@@ -251,6 +246,7 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     // frame, items after the second of a data row and unknown keys are ignored, and
     // yaml-cpp keeps the first of two equal keys.
     for (key, replacement) in [
+        ("actuation_type: SPEED", "actuation_type: POSITION"),
         ("products: [0, 0, 0]", "products: [0, 0, 1e-500]"),
         ("[1.0, 3.14]", "[1, 2, 3]"),
         ("mass: 0.5", "mass: 0.5\n      mass: 1.5"),
@@ -282,28 +278,42 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     }
     for (key, replacement, part) in [
         ("SMC", "NSC", Part::Contact),
-        ("Barzilai_Borwein", "APGD", Part::Solver),
-        ("Barzilai_Borwein", "MINRES", Part::Solver),
+        ("Barzilai_Borwein", "PARDISO", Part::Solver),
+        ("Barzilai_Borwein", "MUMPS", Part::Solver),
         ("Euler_implicit_linearized", "HHT", Part::Integrator),
         ("1e-4", "0", Part::Integrator),
         ("max_iterations: 100", "max_iterations: 1.5", Part::Input),
         ("max_iterations: 100", "max_iterations: 0", Part::Solver),
-        (
-            "sharpness_factor: 1.0",
-            "sharpness_factor: 0.8",
-            Part::Solver,
-        ),
-        (
-            "overrelaxation_factor: 1.0",
-            "overrelaxation_factor: 0.8",
-            Part::Solver,
-        ),
     ] {
         let bad = SOLVER.replace(key, replacement);
         assert_ne!(bad, SOLVER);
         let e = model_or_error(SCENE, MODEL, &bad).expect_err(replacement);
         assert_eq!(e.part, part, "{replacement}: {e}");
     }
+    // ChSolverBB reads neither factor.
+    let motion = |solver: &str| {
+        let mut model = model_or_error(SCENE, MODEL, solver).unwrap();
+        for _ in 0..20 {
+            model.step().unwrap();
+        }
+        let state = |b: &chrono_rs::physics::Body| {
+            (b.position, b.orientation, b.velocity, b.angular_velocity)
+        };
+        model
+            .system()
+            .bodies()
+            .iter()
+            .map(state)
+            .collect::<Vec<_>>()
+    };
+    let kept = motion(SOLVER);
+    for key in ["sharpness_factor", "overrelaxation_factor"] {
+        let other = SOLVER.replace(&format!("{key}: 1.0"), &format!("{key}: 0.8"));
+        assert_ne!(other, SOLVER);
+        assert!(motion(&other) == kept, "{key}");
+    }
+    // The comparison sees a setting that the solver reads.
+    assert!(motion(&SOLVER.replace("max_iterations: 100", "max_iterations: 2")) != kept);
     let e = model_or_error(
         &SCENE.replace("end_time: 100", "end_time: 100\n  frame_acceleration:\n    direction: [1, 0, 0]\n    function:\n      type: CONSTANT\n      value: 1"),
         MODEL,
@@ -340,13 +350,19 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
         (rod_slider.body1.as_str(), rod_slider.body2.as_str()),
         ("1", "01")
     );
-    assert_eq!(model.max_iterations(), 100);
+    assert_eq!(model.max_iterations(), Some(100));
     let mut base = parse(SCENE, MODEL, SOLVER).unwrap();
     for _ in 0..3 {
         model.step().unwrap();
         base.step().unwrap();
+        // The names of the bodies are in the checkpoint; nothing else may differ.
+        let mut renamed = model.system().clone();
+        for (i, name) in base.body_names.iter().enumerate() {
+            assert_eq!(base.system().bodies()[i].name(), name.as_str());
+            assert!(renamed.body_mut(i).unwrap().set_name(name));
+        }
         assert_eq!(
-            model.system().checkpoint().unwrap(),
+            renamed.checkpoint().unwrap(),
             base.system().checkpoint().unwrap()
         );
     }
@@ -386,7 +402,7 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
 }
 
 #[test]
-fn one_step_budget_stays_local_to_yaml() {
+fn the_iterations_of_the_file_belong_to_the_system() {
     let mut limited = parse(
         SCENE,
         MODEL,

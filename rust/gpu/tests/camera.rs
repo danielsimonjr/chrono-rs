@@ -8,9 +8,13 @@ mod table;
 use chrono_gpu::{rays::Tracer, Error, Gpu, Options};
 use chrono_rs::{
     camera::Lens,
-    math::Vec3,
-    rays::{Background, ColorCamera, ColorPixel, Lighting, Scene, Shot},
+    math::{Frame, Quat, Vec3},
+    rays::{
+        Aperture, Background, ColorCamera, ColorPixel, Geometry, Lighting, Material, Object, Scene,
+        Shot, Texture, Textures,
+    },
 };
+use std::sync::Arc;
 use studio::{camera, studios, studios_of, Studio};
 use table::turned;
 
@@ -36,10 +40,24 @@ fn colors_match_the_cpu() {
     for (i, Studio { world, lighting }) in worlds.iter().enumerate() {
         let tracer = Tracer::new(&gpu, &world.scene).unwrap();
         let dispatched = |run: &&table::Run| matches!(run.parameters[7] as u32, 0 | 5);
-        for (j, run) in world.runs.iter().filter(dispatched).enumerate() {
-            let camera = camera(run, 2);
+        // Each image also through a thin lens.
+        let lens = Aperture {
+            radius: 0.05,
+            focal_distance: 3.,
+        };
+        let runs = world.runs.iter().filter(dispatched);
+        for (j, (run, aperture)) in runs.flat_map(|r| [(r, None), (r, Some(lens))]).enumerate() {
+            let mut camera = camera(run, 2);
+            camera.aperture = aperture;
             let seed = run.parameters[10] as u32;
-            let images: Vec<Vec<_>> = (turned(&run.shot, TURN).iter())
+            let mut shots = turned(&run.shot, TURN);
+            if aperture.is_some() {
+                // The start on the aperture and the aim round once more. In the highlight of a
+                // smooth surface TURN changes the f64 value by more than JUMP, so a smaller turn
+                // measures how fast it changes there.
+                shots.extend(turned(&run.shot, TURN / 10.));
+            }
+            let images: Vec<Vec<_>> = (shots.iter())
                 .map(|shot| {
                     let image = camera.render(&world.scene, shot, lighting, seed).unwrap();
                     image.iter().map(values).collect()
@@ -86,6 +104,53 @@ fn colors_match_the_cpu() {
     println!("{pixels} pixels, {edges} edges, {failed} failures");
     assert_eq!(failed, 0);
     assert!(edges * 1000 <= pixels);
+}
+
+#[test]
+fn a_texture_covers_the_wall_of_a_low_cylinder() {
+    let Some(gpu) = common::gpu() else { return };
+    let texels = (0..64u8).map(|i| [4 * i, 255 - 3 * i, 8 * (i / 8), 255]);
+    let material = Material {
+        textures: Textures {
+            diffuse: Texture::new(8, 8, texels.collect()).map(Arc::new),
+            ..Textures::default()
+        },
+        ambient: Vec3::splat(1.),
+        ..Material::default()
+    };
+    let cylinder = Geometry::Cylinder {
+        radius: 1.,
+        half_height: 0.1,
+    };
+    let object = Object::new(cylinder, Frame::IDENTITY);
+    let scene = Scene::new(vec![object], vec![material], [0.; 2]).unwrap();
+    let camera = ColorCamera::new(60, 12, 0.7, Lens::Pinhole).unwrap();
+    let lighting = Lighting {
+        ambient: Vec3::splat(1.),
+        ..Lighting::default()
+    };
+    let shot = Shot::still(
+        Frame::new(Vec3::new(-3., 0.2, 0.), Quat::IDENTITY),
+        0.,
+        None,
+    );
+    let expected = camera.render(&scene, &shot, &lighting, 1).unwrap();
+    let image = (Tracer::new(&gpu, &scene).unwrap())
+        .render(&scene, &shot, &camera, &lighting, 1)
+        .unwrap();
+    let (mut wall, mut colors) = (0, Vec::new());
+    for (a, b) in expected.iter().zip(&image) {
+        // Skip the rounding of a silhouette.
+        if a.distance > 0. && b.distance > 0. {
+            assert!((a.color - b.color).norm() < COLOR, "{a:?} {b:?}");
+            colors.push(a.color.z);
+            wall += 1;
+        }
+    }
+    colors.sort_by(f64::total_cmp);
+    assert!(wall > 150, "{wall}");
+    // The rows of the texture from the bottom to the top of the wall.
+    assert!(colors[wall - 1] - colors[0] > 0.1, "{colors:?}");
 }
 
 #[test]

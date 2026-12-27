@@ -10,8 +10,11 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-if [[ ${3:-} == admm ]]; then
+if [[ ${3:-} == admm* ]]; then
     echo '#define CHRONO_STACK_ADMM' > "$tmp/stack.cpp"
+fi
+if [[ ${3:-} == admm-direct ]]; then
+    echo '#define CHRONO_STACK_ADMM_DIRECT' >> "$tmp/stack.cpp"
 fi
 cat >> "$tmp/stack.cpp" <<'CPP'
 #ifdef CHRONO_STACK_ADMM
@@ -82,7 +85,36 @@ class Stack : public ChSolverBB {
                     if (active[j / 6])
                         std::cout << ',' << j << ',' << J.coeff(i,j);
             }
-#ifdef CHRONO_STACK_ADMM
+#ifdef CHRONO_STACK_ADMM_DIRECT
+            // The constructor with a direct solver: kind of the solver, diagonal preconditioner, mode, limit.
+            for (int kind : {0, 1}) for (bool precondition : {false, true}) for (int mode : {0, 1, 2, 3}) {
+                std::shared_ptr<ChDirectSolverLS> engine;
+                if (kind == 0)
+                    engine = chrono_types::make_shared<ChSolverSparseLU>();
+                else
+                    engine = chrono_types::make_shared<ChSolverSparseQR>();
+                ChSolverADMM s(engine);
+                s.EnableWarmStart(false);
+                s.SetDiagonalPreconditioner(precondition);
+                s.SetAcceleration(mode >= 2 ? ChSolverADMM::NESTEROV : ChSolverADMM::BASIC);
+                s.SetStepAdjustPolicy(mode % 2 ? ChSolverADMM::BALANCED_FAST : ChSolverADMM::NONE);
+                s.SetMaxIterations(40);
+                s.SetTolerancePrimal(1e-4);
+                s.SetToleranceDual(1e-4);
+                s.Solve(d);
+                ChVectorDynamic<> v, l;
+                d.FromVariablesToVector(v);
+                d.FromConstraintsToVector(l);
+                std::cout << ',' << kind << ',' << precondition << ',' << mode << ',' << s.GetErrorPrimal() << ','
+                          << s.GetErrorDual() << ',' << engine->GetNumSetupCalls() << ',' << engine->GetNumSolveCalls();
+                emit(v);
+                emit(l);
+                // The matrix and the unknowns that the last call left in the engine.
+                ChVectorDynamic<> diagonal = engine->A().diagonal();
+                emit(diagonal);
+                emit(engine->x());
+            }
+#elif defined(CHRONO_STACK_ADMM)
             for (int mode : {0,1,2,3}) {
                 for (auto [limit, tol] : {std::pair<int,double>{1,0}, {12,0}, {120,1e-6}, {120,.005}}) {
                     ChSolverADMM s;

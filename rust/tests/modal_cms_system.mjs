@@ -19,7 +19,8 @@ WebAssembly.instantiate = async (...args) => {
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const lines = (await readFile(new URL("modal-cms-system.csv", import.meta.url), "utf8")).trim().split("\n");
-const rows = tag => lines.filter(l => l.split(",")[0] === tag);
+const linkLines = (await readFile(new URL("modal-cms-links.csv", import.meta.url), "utf8")).trim().split("\n");
+const rows = (tag, table = lines) => table.filter(l => l.split(",")[0] === tag);
 
 function reader(line) {
     const v = line.split(",").map(Number);
@@ -48,10 +49,10 @@ function compare(what, a, b, tol) {
 // With `moving`, the boundary body and node get the initial velocities of the generator.
 const spin = [0.3, -0.5, 1.2], drift = [0.2, 0.1, -0.05];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-async function scene(moving = false) {
+async function scene(moving = false, table = lines) {
     const items = await createCmsItems(module);
     const bodies = [], frames = [], boundaryNodes = [], internalNodes = [];
-    for (const line of rows("2")) {
+    for (const line of rows("2", table)) {
         const r = reader(line);
         r.next();
         const kind = r.next();
@@ -82,7 +83,7 @@ async function scene(moving = false) {
     const internalMesh = boundaryMesh + 1;
     const ref = k => frames[k].body !== undefined ? [frames[k].body, 0] : [[boundaryMesh, internalMesh][frames[k].mesh], frames[k].node];
     const blocks = [], links = [];
-    for (const line of rows("2")) {
+    for (const line of rows("2", table)) {
         const r = reader(line);
         r.next();
         const kind = r.next();
@@ -421,6 +422,64 @@ const s = await scene();
         for (const [name, a, b] of [["Psi LU", r.psi, psiLu], ["M_red LU", r.mass, mLu], ["K_red LU", r.stiffness, kLu],
             ["R_red LU", r.damping, rLu]])
             compare(name, a.data, b.data, 1e-8);
+    }
+}
+
+// The rows of an imposed motion and of a mate between boundary items, with the tolerances of modal_cms_system.rs: states
+// 9e-10 relative, multipliers 3e-11 relative to the largest, violations 1.5e-15.
+{
+    const s = await scene(true, linkLines);
+    const r = reader(rows("4", linkLines)[0]);
+    r.skip(2);
+    const alpha = r.next(), beta = r.next(), gravity = r.vec(), framePosition = r.vec(), frameRotation = r.vec();
+    r.vec();
+    const eigenvalues = r.vec(), vectors = r.mat();
+    const modes = { eigenvalues, vectors: eigenvalues.map((_, j) =>
+        Array.from({ length: vectors.rows }, (_, i) => vectors.data[i * vectors.cols + j])) };
+    const boundaryLinks = rows("13", linkLines).map(line => {
+        const q = reader(line);
+        q.next();
+        const link = s.links[q.next()];
+        const constrain = ["x", "y", "z", "rx", "ry", "rz"].filter(() => q.next() === 1);
+        const [frame1, frame2] = [0, 1].map(() => ({ position: q.vec(), rotation: q.vec() }));
+        if (q.next() === 0) return { link, frame1, frame2, constrain };
+        const laws = Array.from({ length: 6 }, () => {
+            const [kind, a, b, c, d] = Array.from({ length: 5 }, q.next);
+            return [{ kind: "constant", value: a }, { kind: "ramp", intercept: a, slope: b },
+                { kind: "sine", amplitude: a, frequencyHz: b, phase: c, shift: d }][kind];
+        });
+        return { link, frame1, frame2, motion: { position: laws.slice(0, 3), angles: laws.slice(3) } };
+    });
+    const options = { modes, framePosition, frameRotation, gravity, alpha, beta, internalNodesUpdate: true };
+    const [drive, rest] = boundaryLinks;
+    for (const wrong of [[], [drive], [drive, drive], [drive, { ...rest, link: 9999 }], [drive, { ...rest, constrain: ["z"] }],
+        [drive, { ...rest, extra: 1 }], [drive, { ...rest, frame1: { position: [0, 0, 0], rotation: [2, 0, 0, 0] } }]])
+        assert.throws(() => s.items.reduce({ ...options, boundaryLinks: wrong }));
+    let state = s.items.reduce({ ...options, boundaryLinks }).state;
+    const applied = new Array(30).fill(0);
+    applied.splice(0, 3, 0.8, -0.3, 0.5);
+    s.items.setApplied(applied);
+    const expected = rows("14", linkLines);
+    assert.equal(expected.length, 40);
+    for (const line of rows("5", linkLines)) {
+        const q = reader(line);
+        q.next();
+        const step = q.next(), time = q.next(), x = q.vec(), v = q.vec(), acc = q.vec(), fp = q.vec(), fq = q.vec();
+        if (step > 0) state = s.items.step(2e-3);
+        assert.ok(Math.abs(state.time - time) < 1e-15);
+        compare(`links, step ${step} x`, state.x, x, 9e-10);
+        compare(`links, step ${step} v`, state.v, v, 9e-10);
+        compare(`links, step ${step} frame`, [...state.framePosition, ...state.frameRotation], [...fp, ...fq], 9e-10);
+        const links = s.items.boundaryReactions();
+        assert.deepEqual(links.map(l => l.multipliers.length), [6, 2]);
+        if (step === 0) continue;
+        compare(`links, step ${step} acceleration`, state.accelerations, acc, 9e-10);
+        const e = reader(expected[step - 1]);
+        e.skip(2);
+        compare(`links, step ${step} multipliers`, links.flatMap(l => l.multipliers), e.vec(), 3e-11);
+        const violations = [...e.vec(), ...e.vec()];
+        e.done();
+        links.flatMap(l => l.violations).forEach((c, i) => assert.ok(Math.abs(c - violations[i]) <= 1.5e-15, `step ${step} row ${i}`));
     }
 }
 

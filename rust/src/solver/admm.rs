@@ -1,8 +1,10 @@
 //! BASIC and NESTEROV iterations from ChSolverADMM.cpp (Alessandro Tasora,
 //! Project Chrono, BSD-3-Clause). Eliminate block-diagonal mass analytically and
-//! factor the regularized constraint Schur matrix instead of the full KKT matrix.
-use super::{cone, finite, Constraint, SolveError};
+//! factor the regularized constraint Schur matrix, or give the full KKT matrix to a [DirectLs].
+use super::{cone, finite, Constraint, DirectLs, SolveError};
 use crate::dense::{Cholesky, MAX_DOF};
+use crate::linear::LinearError;
+use crate::sparsity::SparseMatrix;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Admm {
@@ -62,6 +64,152 @@ fn factor(matrix: &[f64], penalty: &[f64], sigma: f64) -> Result<Cholesky, Solve
         a[i * n + i] += penalty[i] + sigma;
     }
     Cholesky::new(&a).map_err(|_| SolveError::NumericalOverflow)
+}
+
+/// The regularized KKT system `[M, J'; J, -(E + sigma + rho)] [v; -l] = [M v_free; c]` in the direct solver of the caller.
+struct Kkt<'a> {
+    engine: &'a mut DirectLs,
+    /// Entries without the diagonal of the constraints.
+    entries: Vec<(usize, usize, f64)>,
+    compliance: Vec<f64>,
+    /// M v_free, and v_free of a fixed DOF, whose row of the matrix is a unit row.
+    force: Vec<f64>,
+    /// J v_free, which the Schur form has moved to the load.
+    offset: Vec<f64>,
+}
+
+impl<'a> Kkt<'a> {
+    fn new(
+        engine: &'a mut DirectLs,
+        mass: &AdmmMass<'_>,
+        free: &[f64],
+        rows: &[Constraint],
+        scale: &[f64],
+    ) -> Result<Self, SolveError> {
+        let dofs = free.len();
+        let mut entries = Vec::new();
+        let mut force = free.to_vec();
+        match mass {
+            AdmmMass::Diagonal(inverse) => {
+                for (i, &m) in inverse.iter().enumerate() {
+                    let m = if m == 0. { 1. } else { finite(m.recip())? };
+                    entries.push((i, i, m));
+                    force[i] = finite(free[i] * m)?;
+                }
+            }
+            AdmmMass::Blocks(blocks) => {
+                let mut start = 0;
+                for block in blocks.iter() {
+                    let width = block.len().isqrt();
+                    let factor = Cholesky::new(block).map_err(|_| SolveError::InvalidState)?;
+                    let columns = (0..width)
+                        .map(|j| {
+                            let mut unit = vec![0.; width];
+                            unit[j] = 1.;
+                            factor
+                                .solve(&unit)
+                                .map_err(|_| SolveError::NumericalOverflow)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    for i in 0..width {
+                        let mut sum = 0.;
+                        for j in 0..width {
+                            let m = 0.5 * (columns[i][j] + columns[j][i]);
+                            sum += m * free[start + j];
+                            entries.push((start + i, start + j, m));
+                        }
+                        force[start + i] = finite(sum)?;
+                    }
+                    start += width;
+                }
+            }
+        }
+        let moves = |k: usize| !matches!(mass, AdmmMass::Diagonal(inverse) if inverse[k] == 0.);
+        let mut offset = Vec::with_capacity(rows.len());
+        for (i, row) in rows.iter().enumerate() {
+            let mut sum = 0.;
+            for &(k, value) in row.jacobian.iter().filter(|&&(k, _)| moves(k)) {
+                let value = finite(value * scale[i])?;
+                sum += value * free[k];
+                entries.push((dofs + i, k, value));
+                entries.push((k, dofs + i, value));
+            }
+            offset.push(finite(sum)?);
+        }
+        Ok(Self {
+            engine,
+            entries,
+            compliance: rows
+                .iter()
+                .zip(scale)
+                .map(|(row, s)| finite(row.compliance * s * s))
+                .collect::<Result<_, _>>()?,
+            force,
+            offset,
+        })
+    }
+
+    fn factor(&mut self, penalty: &[f64], sigma: f64, analyze: bool) -> Result<(), SolveError> {
+        let size = self.force.len() + penalty.len();
+        let assemble = || -> Result<SparseMatrix, LinearError> {
+            let mut matrix = SparseMatrix::new(size, size, false)?;
+            for &(i, j, value) in &self.entries {
+                matrix.set_element(i, j, value, 0., false)?;
+            }
+            for (i, (compliance, p)) in self.compliance.iter().zip(penalty).enumerate() {
+                let i = self.force.len() + i;
+                matrix.set_element(i, i, -(compliance + sigma + p), 0., false)?;
+            }
+            Ok(matrix)
+        };
+        let matrix = assemble().map_err(engine_error)?;
+        self.engine.set_matrix(matrix).map_err(engine_error)?;
+        self.engine.setup_current(analyze).map_err(engine_error)?;
+        Ok(())
+    }
+
+    fn solve(&mut self, load: &[f64]) -> Result<Vec<f64>, SolveError> {
+        let mut rhs = self.force.clone();
+        for (value, offset) in load.iter().zip(&self.offset) {
+            rhs.push(finite(value + offset)?);
+        }
+        self.engine.set_rhs(&rhs).map_err(engine_error)?;
+        self.engine.solve_current().map_err(engine_error)?;
+        let unknowns = &self.engine.solution()[self.force.len()..];
+        unknowns.iter().map(|&l| finite(-l)).collect()
+    }
+}
+
+fn engine_error(error: LinearError) -> SolveError {
+    match error {
+        LinearError::InvalidInput => SolveError::InvalidSettings,
+        _ => SolveError::NumericalOverflow,
+    }
+}
+
+// The linear system of one iteration, in the multipliers alone or with the velocities.
+enum Factored<'a> {
+    Schur(Cholesky),
+    Kkt(Kkt<'a>),
+}
+
+impl Factored<'_> {
+    fn update(&mut self, matrix: &[f64], penalty: &[f64], sigma: f64) -> Result<(), SolveError> {
+        match self {
+            Self::Schur(system) => *system = factor(matrix, penalty, sigma)?,
+            Self::Kkt(system) => system.factor(penalty, sigma, false)?,
+        }
+        Ok(())
+    }
+
+    fn solve(&mut self, load: &[f64]) -> Result<Vec<f64>, SolveError> {
+        match self {
+            Self::Schur(system) => system
+                .solve(load)
+                .map_err(|_| SolveError::NumericalOverflow),
+            Self::Kkt(system) => system.solve(load),
+        }
+    }
 }
 
 // ChSolverADMM::_SolveFast uses the initial penalty (even when rho
@@ -225,6 +373,7 @@ pub struct AdmmHistory {
 
 struct Run<'a> {
     steps: AdmmSteps,
+    engine: Option<&'a mut DirectLs>,
     history: Option<&'a mut AdmmHistory>,
 }
 
@@ -432,6 +581,7 @@ impl Admm {
             options,
             Run {
                 steps,
+                engine: None,
                 history: None,
             },
         )
@@ -474,6 +624,7 @@ impl Admm {
             options,
             Run {
                 steps,
+                engine: None,
                 history: None,
             },
         )
@@ -507,10 +658,35 @@ impl Admm {
             options,
             Run {
                 steps,
+                engine: None,
                 history: Some(&mut history),
             },
         )?;
         Ok((solution, history))
+    }
+
+    /// ChSolverADMM(my_LS_engine): solve with `engine`, which factors the KKT matrix of the velocities and the multipliers
+    /// instead of the Schur matrix. It keeps the last matrix, right-hand side and solution (velocities, then the opposite
+    /// of the multipliers in solver coordinates), and it counts one set-up for each change of the penalty and one solve
+    /// for each iteration. A fixed DOF has a unit row. The impulses change only on success; the engine can keep the state
+    /// of a failed solve.
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve_with_engine(
+        &self,
+        engine: &mut DirectLs,
+        mass: AdmmMass<'_>,
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        options: AdmmOptions<'_>,
+        steps: AdmmSteps,
+    ) -> Result<AdmmSolution, SolveError> {
+        let run = Run {
+            steps,
+            engine: Some(engine),
+            history: None,
+        };
+        self.iterate(mass, free, rows, friction, options, run)
     }
 
     /// Archive spelling of ChSolver::Type::ADMM.
@@ -546,7 +722,11 @@ impl Admm {
         options: AdmmOptions<'_>,
         run: Run<'_>,
     ) -> Result<AdmmSolution, SolveError> {
-        let Run { steps, mut history } = run;
+        let Run {
+            steps,
+            engine,
+            mut history,
+        } = run;
         let inv = mass.prepare(free.len())?;
         steps.validate(self)?;
         let AdmmOptions {
@@ -633,7 +813,14 @@ impl Admm {
         let mut rho = self.rho;
         let mut penalty = vec![rho; n];
         penalty[..joints].fill(rho_bilaterals);
-        let mut system = factor(&matrix, &penalty, self.sigma)?;
+        let mut system = match engine {
+            None => Factored::Schur(factor(&matrix, &penalty, self.sigma)?),
+            Some(engine) => {
+                let mut system = Kkt::new(engine, &mass, free, rows, &scale)?;
+                system.factor(&penalty, self.sigma, true)?;
+                Factored::Kkt(system)
+            }
+        };
         let mut z = vec![0.; n];
         let mut y = vec![0.; n];
         let mut rhs = vec![0.; n];
@@ -667,9 +854,7 @@ impl Admm {
             for i in 0..n {
                 rhs[i] = load[i] + (penalty[i] + self.sigma) * z[i] - y[i];
             }
-            let trial = system
-                .solve(&rhs)
-                .map_err(|_| SolveError::NumericalOverflow)?;
+            let trial = system.solve(&rhs)?;
             if !fast {
                 project(&mut rhs, &trial, &y, &penalty)?;
                 // Keep old z in rhs for the BASIC dual residual.
@@ -762,7 +947,7 @@ impl Admm {
                         return Err(SolveError::NumericalOverflow);
                     }
                     penalty[joints..].fill(rho);
-                    system = factor(&matrix, &penalty, self.sigma)?;
+                    system.update(&matrix, &penalty, self.sigma)?;
                 }
             }
         }

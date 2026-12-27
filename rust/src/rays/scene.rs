@@ -187,10 +187,13 @@ pub struct Hit {
 pub struct Surface {
     /// World-space outward unit normal. A mesh keeps its winding.
     pub normal: Vec3,
-    /// Geometric normal in the local frame divided by the object size, and
-    /// the tangent in the same coordinates. Both serve normal maps.
+    /// Geometric normal in the local frame divided by the object size. It
+    /// serves normal maps.
     pub(crate) local: Vec3,
-    pub(crate) tangent: Vec3,
+    /// The direction in which the first texture coordinate grows, in the
+    /// coordinates of the unit shape and not normalized. Zero for a mesh face
+    /// without area in texture space.
+    pub tangent: Vec3,
     pub uv: [f64; 2],
     /// Index in [Scene::materials].
     pub material: usize,
@@ -280,8 +283,9 @@ impl Geometry {
             Self::Cylinder {
                 radius,
                 half_height,
-            }
-            | Self::Capsule {
+            } => Vec3::new(*radius, *radius, 2. * half_height),
+            // A capsule has no C++ program, and its axis can have no length.
+            Self::Capsule {
                 radius,
                 half_height,
             } => Vec3::new(*radius, *radius, 2. * half_height.max(0.5 * radius)),
@@ -401,7 +405,8 @@ impl Scene {
 
     /// One object for each body with a collision shape, in the order of the
     /// bodies. Every body has the material with its own index if there are
-    /// that many materials, otherwise the first one.
+    /// that many materials, otherwise the first one. None for a body with
+    /// several shapes ([crate::physics::Body::set_collision_model]).
     pub fn from_system(system: &System, materials: Vec<Material>) -> Option<Self> {
         let bodies = system.bodies();
         let own = materials.len() == bodies.len();
@@ -411,6 +416,9 @@ impl Scene {
         for (id, body) in bodies.iter().enumerate() {
             if body.is_removed() {
                 continue;
+            }
+            if body.shapes.is_some() {
+                return None;
             }
             let geometry = match (body.cuboid, body.capsule, body.cylinder, &body.mesh) {
                 (None, None, None, None) if body.radius == 0. => continue,

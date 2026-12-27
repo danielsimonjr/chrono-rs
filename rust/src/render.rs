@@ -4,6 +4,7 @@
 //! cameras, lights and the packing of all GPU buffers. `rust/gpu/shaders/render.wgsl` draws them.
 //! The drivers are `rust/gpu/src/render.rs` for native `wgpu` and `rust/web/render-gpu.mjs` for
 //! WebGPU and WebGL2 in a browser. They only upload buffers and record passes.
+pub mod builder;
 pub mod camera;
 pub mod fea;
 pub mod gallery;

@@ -9,8 +9,6 @@ use crate::mbs_yaml::sph::ReadOptions;
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use crate::mbs_yaml::tdpf::TdpfDescription;
 use crate::mbs_yaml::utils::{read_rotation, read_vec3};
-use crate::tdpf::bemio::BemioData;
-use crate::tdpf::hydro::{HydroModel, HydroOptions};
 
 impl Tdpf {
     /// `ChPreciceAdapterTdpf(precice_config, input_filename)`: the adapter
@@ -68,14 +66,10 @@ impl Tdpf {
                 frames.push(Frame::new(position, rotation));
             }
         }
-        let h5 = files.get(d.h5_file.as_str()).ok_or(Error::Model)?;
-        let data =
-            BemioData::read_with(h5, frames.len(), compiled_quirks).map_err(|_| Error::Model)?;
-        let options = HydroOptions {
-            compiled_quirks,
-            ..HydroOptions::from_description(&d)
-        };
-        let model = HydroModel::new(&data, frames.len(), &options).map_err(|_| Error::Model)?;
+        let data = |name: &str| files.get(name).map(|b| b.to_vec());
+        let model = d
+            .fluid_system(frames.len(), d.gravity, &data, options)
+            .map_err(|_| Error::Model)?;
         let mut tdpf = Self::new(model);
         tdpf.set_visualization_settings(d.tdpf_visual);
         for frame in frames {

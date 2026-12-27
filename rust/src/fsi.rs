@@ -94,6 +94,10 @@ pub trait FluidPhase: Clone {
     fn current_step_size(&self) -> Option<f64> {
         None
     }
+    /// [Self::current_step_size] for the step that follows; a fluid can log it.
+    fn next_step_size(&mut self) -> Option<f64> {
+        self.current_step_size()
+    }
 }
 
 impl FluidPhase for run::System {
@@ -103,6 +107,10 @@ impl FluidPhase for run::System {
 
     fn current_step_size(&self) -> Option<f64> {
         run::System::current_step_size(self)
+    }
+
+    fn next_step_size(&mut self) -> Option<f64> {
+        run::System::next_step_size(self)
     }
 
     fn load_solid_state(&mut self, i: usize, state: BodyState) -> bool {
@@ -1051,7 +1059,7 @@ impl<F: FluidPhase> StagedStep<F> {
         }
         let (size, fixed) = if stage == Stage::Cfd {
             // The variable time step of the fluid (GetCurrentStepSize) or the fixed one.
-            let current = work.fluid.current_step_size().unwrap_or(work.step_cfd);
+            let current = work.fluid.next_step_size().unwrap_or(work.step_cfd);
             (current.max(MIN_STEP), work.step_cfd)
         } else {
             (work.step_mbd, work.step_mbd)

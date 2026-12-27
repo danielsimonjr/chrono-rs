@@ -236,7 +236,7 @@ pub(crate) fn build_segment(
     Segment { n, a, b, fix_first }: Segment,
     directions: &[Vec3],
     middle: bool,
-    make: impl Fn(&[f64], f64) -> Result<Solid, Error>,
+    make: impl Fn(&[f64], f64) -> Result<Solid, Error> + Clone + Send + Sync + 'static,
 ) -> Result<BuiltBeam, Error> {
     use crate::{ancf_core::chrono_normalized, fea::step::Element};
     let finite = a.is_finite() && b.is_finite() && directions.iter().all(|d| d.is_finite());
@@ -278,10 +278,11 @@ pub(crate) fn build_segment(
         built.nodes.push(end);
         ids.push(end);
         ids.extend(centre);
-        let element = make(&next.gather(&ids)?, length)?;
-        built
-            .elements
-            .push(next.add_element(&ids, Element::Solid(Box::new(element)))?);
+        let make = make.clone();
+        let id = next.add_built_element(&ids, move |x| {
+            Ok(Element::Solid(Box::new(make(x, length)?)))
+        })?;
+        built.elements.push(id);
         start = end;
     }
     *mesh = next;

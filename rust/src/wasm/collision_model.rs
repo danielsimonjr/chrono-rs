@@ -10,7 +10,7 @@
 use super::any_geometry::output;
 use super::collision_shape::{from_input, material, write_state};
 use super::geometry::{DATA, INPUT};
-use crate::collision::{CollisionModel, ModelDefaults};
+use crate::collision::{CollisionModel, CollisionShapeInstance, ModelDefaults};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::contact_material::ContactMethod;
 use std::cell::{Cell, RefCell};
@@ -36,6 +36,32 @@ fn frame(x: f64, y: f64, z: f64, w: f64, i: f64, j: f64, k: f64) -> Option<Frame
 
 fn with_model<T>(index: u32, f: impl FnOnce(&mut CollisionModel, &mut usize) -> T) -> Option<T> {
     MODELS.with_borrow_mut(|models| models.get_mut(index as usize).map(|(m, cost)| f(m, cost)))
+}
+
+/// Replace the contact shapes of body `body` by those of model `index`, as [crate::physics::Body::set_collision_model]:
+/// the family, the mask and the envelope come from the model, the material and the mass stay. The body keeps a copy.
+/// False, unchanged, for an unknown body or model or a model that the function refuses.
+#[no_mangle]
+pub extern "C" fn body_set_collision_model(body: usize, index: u32) -> bool {
+    with_model(index, |model, _| {
+        super::WORLD.with_borrow_mut(|w| {
+            w.body_mut(body)
+                .is_some_and(|b| b.set_collision_model(model))
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// The frame and shape state of shape `shape` of body `body`, as [collision_model_shape] writes them. Returns the
+/// length, or 0 when either does not exist.
+#[no_mangle]
+pub extern "C" fn body_collision_shape(body: usize, shape: u32) -> usize {
+    let model = super::WORLD.with_borrow(|w| w.contactable(body)?.collision_model());
+    write_instance(
+        model
+            .as_ref()
+            .and_then(|m| m.shape_instance(shape as usize)),
+    )
 }
 
 fn reserve(cost: usize) -> bool {
@@ -385,12 +411,13 @@ pub(super) fn write_model(m: &CollisionModel, out: &mut Vec<f64>) {
 #[no_mangle]
 pub extern "C" fn collision_model_shape(index: u32, shape: u32) -> usize {
     MODELS.with_borrow(|models| {
-        let Some(si) = models
-            .get(index as usize)
-            .and_then(|(m, _)| m.shape_instance(shape as usize))
-        else {
-            return 0;
-        };
+        let model = models.get(index as usize);
+        write_instance(model.and_then(|(m, _)| m.shape_instance(shape as usize)))
+    })
+}
+
+fn write_instance(instance: Option<&CollisionShapeInstance>) -> usize {
+    instance.map_or(0, |si| {
         DATA.with_borrow_mut(|out| {
             out.clear();
             let (p, q) = (si.frame.position, si.frame.rotation);

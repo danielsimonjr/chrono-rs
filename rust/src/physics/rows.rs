@@ -63,7 +63,7 @@ pub(super) struct JointRow {
 
 impl System {
     /// For each joint the rows of a step with their `C` and `Ct`; none for a distance joint, which has a row of its own.
-    fn solved_rows(&self, bodies: &[Body], time: f64) -> Result<Vec<JointRows>, Error> {
+    pub(super) fn solved_rows(&self, bodies: &[Body], time: f64) -> Result<Vec<JointRows>, Error> {
         let mut result = vec![Vec::new(); self.joints.len()];
         let others: Vec<usize> = (0..self.joints.len())
             .filter(|&i| self.joints[i].distance_data().is_none())
@@ -149,7 +149,9 @@ impl System {
     }
 
     /// The multipliers of the last step, or those of [`System::state_scatter_reactions`], in the order of the rows
-    /// (`StateGatherReactions`): N, or N m for a row in radians. They start at zero and are not part of a checkpoint.
+    /// (`StateGatherReactions`): N, or N m for a row in radians. They start at zero and are not part of a binary
+    /// checkpoint. After [`System::load_checkpoint`] they are those of the file for the distance and lock joints, and
+    /// zero for the joints whose rows differ from the compiled ones.
     ///
     /// The multipliers of the limits are in the result, unless [`super::CompiledQuirks::gathered_multipliers`] is on.
     pub fn state_gather_reactions(&self) -> Result<Vec<f64>, Error> {
@@ -165,8 +167,11 @@ impl System {
                 }];
             }
             // The rows of a joint can change after the step, with its limits.
-            let stored = self.multipliers.get(id).filter(|l| l.len() == group.len());
-            let mut values = stored.map_or_else(|| vec![0.; group.len()], Vec::clone);
+            let stored = self.multipliers.get(id).and_then(|l| l.of_step());
+            let mut values = match stored {
+                Some(l) if l.len() == group.len() => l.to_vec(),
+                _ => vec![0.; group.len()],
+            };
             if self.compiled_quirks.gathered_multipliers {
                 let limits = values.iter_mut().zip(group).filter(|(_, r)| r.unilateral);
                 limits.for_each(|(value, _)| *value = 0.);
@@ -191,13 +196,13 @@ impl System {
         let mut distances = Vec::new();
         let mut links = Vec::new();
         let mut drives = vec![0.; self.joints.len()];
-        let mut multipliers = vec![Vec::new(); self.joints.len()];
+        let mut multipliers = vec![Default::default(); self.joints.len()];
         let mut rest = lambda;
         for group in rows.chunk_by(|a, b| a.joint == b.joint) {
             let id = group[0].joint;
             let own;
             (own, rest) = rest.split_at(group.len());
-            multipliers[id] = own.to_vec();
+            multipliers[id] = joints::RowMultipliers::Step(own.to_vec());
             if let Some((mode, _)) = group[0].distance {
                 let tension = if mode == Mode::MaxDistance {
                     own[0]

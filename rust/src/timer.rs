@@ -1,6 +1,10 @@
 //! ChTimer and ChRealtimeStepTimer. The interval clock is supplied in
 //! nanoseconds, so both targets can also use a deterministic replay clock.
 
+mod stepped;
+pub use stepped::TimedStep;
+pub(crate) use stepped::{run_now, Clock, Time};
+
 /// All three measurements represent a single instant. Integer conversions
 /// truncate. A running timer reports only its current interval.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

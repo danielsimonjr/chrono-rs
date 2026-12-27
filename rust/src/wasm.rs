@@ -283,11 +283,12 @@ pub extern "C" fn system_num_threads() -> usize {
 /// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`,
 /// 16 `CompiledQuirks::revolute_spherical_jacobian`, 32 `CompiledQuirks::cached_loads`,
 /// 64 `CompiledQuirks::marker_updates`, 128 `CompiledQuirks::rotation_rate_along`,
-/// 256 `CompiledQuirks::inert_contact_stiffness`, 512 `CompiledQuirks::gathered_multipliers`.
+/// 256 `CompiledQuirks::inert_contact_stiffness`, 512 `CompiledQuirks::gathered_multipliers`,
+/// 1024 `CompiledQuirks::gear_phase`, 2048 `CompiledQuirks::redundant_constraints`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 1023 {
+    if bits > 4095 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
@@ -301,6 +302,8 @@ pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
         rotation_rate_along: bits & 128 != 0,
         inert_contact_stiffness: bits & 256 != 0,
         gathered_multipliers: bits & 512 != 0,
+        gear_phase: bits & 1024 != 0,
+        redundant_constraints: bits & 2048 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
@@ -522,6 +525,7 @@ mod field_heat;
 mod field_nodes;
 mod field_stress;
 mod filters;
+mod fluid_parser;
 mod fmi2;
 mod fmi_external;
 mod fmi_output;
@@ -566,7 +570,9 @@ mod load_objects;
 mod loaders;
 mod loads;
 mod matrix;
+mod matrix_write;
 mod mbd_matrix;
+mod mbs_parser;
 mod mbs_yaml;
 mod mesh;
 mod motion_profile;
@@ -600,6 +606,7 @@ mod rays;
 mod readers;
 mod reissner;
 mod render;
+mod rig_parser;
 mod robosimian;
 mod robosimian_urdf;
 mod robot_actuation;
@@ -628,24 +635,32 @@ mod sparsity;
 mod sph;
 mod sph_boundary;
 mod sph_cfd;
+mod sph_check;
 mod sph_crm;
 mod sph_dynamics;
 mod sph_fea;
 mod sph_gpu;
 mod sph_isph;
+mod sph_logging;
+mod sph_markers;
 mod sph_output;
 mod sph_problem;
 mod sph_run;
 mod sph_run_fea;
 mod sph_shifting;
+mod sph_view;
 mod spherical_arm;
 mod spline_function;
 mod spring;
 mod squad;
 mod state;
 mod step;
+mod step_body;
+mod step_timers;
 mod synchrono;
+mod synchrono_manager;
 mod tdpf;
+mod tdpf_view;
 mod tensor;
 mod terrain;
 mod tetra10_corot;
@@ -661,6 +676,7 @@ mod vehicle_cosim_rover;
 mod vehicle_cosim_terrain;
 mod vehicle_cosim_tracked;
 mod vehicle_cosim_wheeled;
+mod vehicle_parser;
 mod vehicle_record;
 mod visual_material;
 mod visual_shape;
@@ -1009,6 +1025,7 @@ mod wheel;
 mod wheel_rig;
 mod wheeled;
 mod wheeled_sync;
+mod yaml_parser;
 
 #[no_mangle]
 pub extern "C" fn set_mesh_contact_mode(mode: u32) -> bool {

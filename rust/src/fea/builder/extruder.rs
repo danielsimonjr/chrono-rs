@@ -2,7 +2,9 @@
 //! `ChExtruderBeamEuler` and `ChExtruderBeamIGA` of `ChBuilderBeam.h`: the
 //! nodes, elements, motor frames and contact nodes of a beam that grows out
 //! of an outlet with a prescribed speed.
+mod mesh;
 use crate::math::{Quat, Vec3};
+pub use mesh::{ExtrudedSection, MeshExtruder};
 
 /// The most nodes of one extruder.
 pub const MAX_NODES: usize = 1 << 16;
@@ -65,7 +67,7 @@ pub struct Extrusion {
 /// `ChExtruderBeamEuler` and `ChExtruderBeamIGA`.
 ///
 /// Like the other builders, the extruder returns the layout and leaves the
-/// mesh to its owner: insert the first node and the motor after
+/// mesh to its owner, which is [`MeshExtruder`] or your own: insert the first node and the motor after
 /// [`BeamExtruder::euler`] or [`BeamExtruder::iga`], call [`BeamExtruder::update`] with the position of
 /// the newest node after every step, then insert what [`Extrusion`] names and
 /// move the motor.

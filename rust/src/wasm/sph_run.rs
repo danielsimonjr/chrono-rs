@@ -19,8 +19,8 @@ use crate::{
         crm::{Rheology, Viscosity},
         problem::{BcType, Grid, ParticleProperties, Problem},
         run::{
-            Arrays, BodyState, Config, Granular, Implicit, Integrator, ProblemBody, StepRecord,
-            System,
+            Arrays, BodyState, Config, Granular, Implicit, Integrator, Particle, ProblemBody,
+            StepRecord, System,
         },
         shifting::Method,
         types::{MarkerGroup, OutputLevel, SolverType},
@@ -50,7 +50,7 @@ const MAX_YAML_FILES: usize = 256;
 // the other, so that two systems never hold their marker arrays and neighbor lists at once (the
 // largest of each, stepped, need 102 MiB together); a refused create keeps both slots.
 thread_local! {
-    static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+    pub(super) static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
     static FSI: RefCell<Option<SphFsi>> = const { RefCell::new(None) };
     static REASON: RefCell<String> = const { RefCell::new(String::new()) };
 }
@@ -233,7 +233,7 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     };
     for _ in 0..n_surfaces {
         let check_embedded = surfaces.take(1)?[0] != 0.;
-        p.add_fea_surface(surfaces.surface()?, check_embedded);
+        p.add_fea_surface(surfaces.surface()?, check_embedded)?;
     }
     // The moving patch is not a problem with surfaces.
     if !surfaces.0.is_empty() || (terrain.is_some() && n_surfaces > 0) {
@@ -326,6 +326,27 @@ enum Built {
     Coupled(Box<SphFsi>),
 }
 
+/// Make `s` the system of [sph_run_create]. Returns the marker count.
+pub(super) fn put_fluid(s: System) -> i32 {
+    let n = s.state().position.len() as i32;
+    replace_fsi(None, None);
+    RUN.with_borrow_mut(|slot| *slot = Some((s, None, None)));
+    n
+}
+
+/// Make `f` the coupled system of [sph_fsi_step]. Returns the marker count.
+pub(super) fn put_coupled(f: SphFsi) -> i32 {
+    let n = f.fsi.fluid().state().position.len() as i32;
+    RUN.with_borrow_mut(|slot| *slot = None);
+    replace_fsi(Some(f), None);
+    n
+}
+
+/// Read the coupled system of [sph_fsi_step]; None without one.
+pub(super) fn coupled<R>(f: impl FnOnce(&SphFsi) -> R) -> Option<R> {
+    FSI.with_borrow(|slot| slot.as_ref().map(f))
+}
+
 // The fluid file of ChParserSphYAML (kind 0) or the FSI wrapper of ChParserFsiYAML (kind 1).
 fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
     let input = super::geometry::INPUT.with_borrow(Clone::clone);
@@ -348,10 +369,7 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
     match kind {
         0 => {
             let d = SphDescription::load(label, text, &read, options).map_err(|e| e.to_string())?;
-            let (mut p, props) = Problem::from_description(&d).map_err(|e| format!("{e:?}"))?;
-            let c = Config::from_description(&d, &props).map_err(|e| format!("{e:?}"))?;
-            let (s, _) =
-                System::from_problem(&mut p, c, &props, &[]).map_err(|e| format!("{e:?}"))?;
+            let s = d.fluid_system().map_err(|e| e.to_string())?;
             Ok(Built::Fluid(Box::new(s)))
         }
         1 => {
@@ -377,18 +395,8 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
 #[no_mangle]
 pub extern "C" fn sph_run_create_yaml(kind: u32, quirks: bool) -> i32 {
     match create_yaml(kind, quirks) {
-        Ok(Built::Fluid(s)) => {
-            let n = s.state().position.len() as i32;
-            replace_fsi(None, None);
-            RUN.with_borrow_mut(|slot| *slot = Some((*s, None, None)));
-            n
-        }
-        Ok(Built::Coupled(f)) => {
-            let n = f.fsi.fluid().state().position.len() as i32;
-            RUN.with_borrow_mut(|slot| *slot = None);
-            replace_fsi(Some(*f), None);
-            n
-        }
+        Ok(Built::Fluid(s)) => put_fluid(*s),
+        Ok(Built::Coupled(f)) => put_coupled(*f),
         Err(reason) => {
             REASON.with_borrow_mut(|r| *r = reason);
             -1
@@ -1295,11 +1303,41 @@ pub extern "C" fn sph_run_shift_particles(x: f64, y: f64, z: f64, quirks: bool) 
     moved.unwrap_or(-1)
 }
 
-/// `SPHMoveAABB2AABB` (`System::move_particles`) with 13 values of the input block
+/// `AddSphParticle` (`System::set_particle`) for fluid particle `i`, with 16 values of the input block
+/// (`mesh_values`): position (m), velocity (m/s), density (kg/m³), pressure (Pa), viscosity (Pa s),
+/// the stress XX, YY, ZZ, XY, XZ, YZ (Pa) and the consolidation pressure (Pa). 1, or -1 with the
+/// system unchanged.
+#[no_mangle]
+pub extern "C" fn sph_run_set_particle(i: usize) -> i32 {
+    let v = DATA.with_borrow_mut(std::mem::take);
+    let Ok(v) = <&[f64; 16]>::try_from(v.as_slice()) else {
+        return -1;
+    };
+    let particle = Particle {
+        position: v3(&v[..3]),
+        velocity: v3(&v[3..6]),
+        density: v[6],
+        pressure: v[7],
+        viscosity: v[8],
+        tau_diag: v3(&v[9..12]),
+        tau_off: v3(&v[12..15]),
+        consolidation_pressure: v[15],
+    };
+    RUN.with_borrow_mut(|slot| {
+        let set = |(s, ..): &mut Run| s.set_particle(i, &particle);
+        if slot.as_mut().is_some_and(set) {
+            1
+        } else {
+            -1
+        }
+    })
+}
+
+/// `SPHMoveAABB2AABB` (`System::move_particles`, or `System::move_walls` with `walls`) with 13 values of the input block
 /// (`mesh_values`): the source box (m), the destination box (grid indices) and the spacing (m).
 /// Returns the number of moved particles, or -1 with the system unchanged.
 #[no_mangle]
-pub extern "C" fn sph_run_move_particles(quirks: bool) -> i32 {
+pub extern "C" fn sph_run_move_particles(walls: bool, quirks: bool) -> i32 {
     let v = DATA.with_borrow_mut(std::mem::take);
     let moved = (|| {
         let v = <&[f64; 13]>::try_from(v.as_slice()).ok()?;
@@ -1311,7 +1349,12 @@ pub extern "C" fn sph_run_move_particles(quirks: bool) -> i32 {
         };
         RUN.with_borrow_mut(|slot| {
             let (s, ..) = slot.as_mut()?;
-            s.move_particles(v3(&v[..3]), v3(&v[3..6]), dest, v[12], quirks)
+            let (min, max) = (v3(&v[..3]), v3(&v[3..6]));
+            if walls {
+                s.move_walls(min, max, dest, v[12], quirks)
+            } else {
+                s.move_particles(min, max, dest, v[12], quirks)
+            }
         })
     })();
     moved.map_or(-1, |n| n as i32)
@@ -1506,7 +1549,7 @@ pub extern "C" fn sph_run_boundary_method(method: u32) -> i32 {
 
 /// `use_variable_time_step` of the system (0 off, 1 on, 2 as it is), then publish the least Courant-viscous
 /// and acceleration time steps of the last step and `GetCurrentStepSize` (s, -1 for the fixed
-/// step). Returns 3, or -1 without a system or for another flag (unchanged).
+/// step), which logs a computed step (`System::next_step_size`). Returns 3, or -1 without a system or for another flag (unchanged).
 #[no_mangle]
 pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
     let out = RUN.with_borrow_mut(|slot| match (slot.as_mut(), variable) {
@@ -1515,7 +1558,7 @@ pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
                 s.set_variable_time_step(variable == 1);
             }
             let (c, a) = s.time_step_limits();
-            Some(vec![c, a, s.current_step_size().unwrap_or(-1.)])
+            Some(vec![c, a, s.next_step_size().unwrap_or(-1.)])
         }
         _ => None,
     });
@@ -1523,6 +1566,24 @@ pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
         Some(v) => publish(v) as i32,
         None => -1,
     }
+}
+
+/// The step log of the system (`fsi` false) or of the fluid of the coupled system (true) as text in the
+/// byte buffer: `PrintStats` (`which` 0) or `PrintTimeSteps` (1). Returns its length, the negative
+/// length of the reason without logged time steps, or -1 without a system or for another `which`.
+#[no_mangle]
+pub extern "C" fn sph_run_log_text(fsi: bool, which: u32) -> i32 {
+    let text = |s: &System| match which {
+        0 => Some(Ok(s.step_log().stats_text())),
+        1 => Some(s.step_log().time_steps_text()),
+        _ => None,
+    };
+    let out = if fsi {
+        FSI.with_borrow(|slot| slot.as_ref().and_then(|f| text(f.fsi.fluid())))
+    } else {
+        RUN.with_borrow(|slot| slot.as_ref().and_then(|run| text(&run.0)))
+    };
+    out.map_or(-1, super::sph_logging::reply)
 }
 
 fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
@@ -1626,6 +1687,36 @@ pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
             _ => return None,
         }
         Some(out)
+    });
+    match out {
+        Some(v) if !v.is_empty() => publish(v) as i32,
+        _ => -1,
+    }
+}
+
+/// `System::step_text` of the last step taken with `record`, for the characteristic length (m) and
+/// the seconds of the three stages. Returns the length of the text, or -1.
+#[no_mangle]
+pub extern "C" fn sph_run_step_text(length: f64, first: f64, second: f64, third: f64) -> i32 {
+    RUN.with_borrow(|slot| {
+        let (s, record, _) = slot.as_ref()?;
+        s.step_text(record.as_ref()?, length, [first, second, third])
+    })
+    .map_or(-1, super::mesh_io::text)
+}
+
+/// `System::active_counts` (`which` 0 and 1, one number each), or `System::strain_state` of the
+/// implicit scheme (`which` 2): four numbers for each marker. Returns the number of values, or -1.
+#[no_mangle]
+pub extern "C" fn sph_run_markers(which: u32) -> i32 {
+    let out = RUN.with_borrow(|slot| {
+        let s = &slot.as_ref()?.0;
+        match which {
+            0 => Some(vec![s.active_counts().0 as f64]),
+            1 => Some(vec![s.active_counts().1 as f64]),
+            2 => Some(s.strain_state()?.into_flattened()),
+            _ => None,
+        }
     });
     match out {
         Some(v) if !v.is_empty() => publish(v) as i32,

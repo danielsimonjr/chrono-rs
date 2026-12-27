@@ -1,14 +1,15 @@
 //! Compound pair lifetime follows cbtCompoundCompoundCollisionAlgorithm.
 //! Keep sparse indices so two large, disjoint meshes need no product table.
 use super::{
-    charge, compound, face_bounds, local, BTreeMap, CollisionMesh, ContactManifold, Frame,
-    Transform,
+    charge,
+    compound::{self, Leaves},
+    local, BTreeMap, CollisionMesh, ContactManifold, Frame, Transform,
 };
 
 type Key = (usize, usize);
 // A saved index means the local tree skipped the pair this step, so refresh
 // its old witnesses instead of running the triangle algorithm again.
-type Slot = (Key, Option<usize>);
+type Slot = super::PairSlot;
 
 fn reconcile(
     previous: &[(Key, ContactManifold)],
@@ -44,17 +45,16 @@ fn reconcile(
     Some(slots)
 }
 
-pub(super) fn slots(
-    mesh: &CollisionMesh,
-    other: &CollisionMesh,
+pub(in crate::geometry) fn slots(
+    mesh: &impl Leaves,
+    other: &impl Leaves,
     frames: [Frame; 2],
-    margins: [[f32; 2]; 2],
     previous: &[(Key, ContactManifold)],
     remaining: &mut usize,
     mut dispatch: Option<(&mut super::xyz_order::Dispatch, Key)>,
 ) -> Option<Vec<Slot>> {
     charge(remaining, previous.len())?;
-    let dispatched = compound::pairs(mesh, other, frames, margins, remaining)?;
+    let dispatched = compound::pairs(mesh, other, frames, remaining)?;
     if let Some((d, (a, b))) = &mut dispatch {
         for &(i, j) in &dispatched {
             d.insert(d.paired_key(*a, *b, i, j))?;
@@ -63,12 +63,9 @@ pub(super) fn slots(
     let a = Transform::new(frames[0])?;
     let b = Transform::new(frames[1])?;
     let result = reconcile(previous, dispatched, |(i, j)| {
-        let valid = i < mesh.faces().len()
-            && j < other.faces().len()
-            && local::intersects(
-                face_bounds(mesh, i, &a, margins[0])?,
-                face_bounds(other, j, &b, margins[1])?,
-            );
+        let valid = i < mesh.count()
+            && j < other.count()
+            && local::intersects(mesh.leaf(i, &a)?, other.leaf(j, &b)?);
         if !valid {
             if let Some((d, (left, right))) = &mut dispatch {
                 d.remove(d.paired_key(*left, *right, i, j));

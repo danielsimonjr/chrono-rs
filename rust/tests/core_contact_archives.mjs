@@ -10,7 +10,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("core-contact-archives.txt", import.meta.url), "utf8")).trim().split("\n")
     .map(line => line.split("\t"));
-assert.equal(rows.length, 30);
+assert.equal(rows.length, 34);
 const archive = name => rows.find(r => r[0] === name)[1];
 // The fields of the document, whose own name is free.
 const fields = text => {
@@ -124,6 +124,16 @@ const touch = { a: 0, b: 1, depth: 0.1, effectiveRadius: 0.25, normal: [1, 0, 0]
     assert.throws(() => world.indexedNodesFromArchive(archive("particles")));
     same("particles", world.indexedParticlesArchive(world.indexedParticlesFromArchive(archive("particles"))));
     assert.throws(() => world.indexedParticlesFromArchive(archive("nodes")));
+    // ChPhysicsItem(): tag -1 and time 0; C++ names an object by its identifier.
+    const plain = world.physicsItemFromArchive(archive("item"));
+    assert.ok(plain.name.startsWith("_obj_") && plain.tag === -1 && plain.time === 0);
+    same("item", world.physicsItemArchive(plain));
+    assert.throws(() => world.physicsItemFromArchive(archive("nodes")));
+    const near = world.proximityContainerFromArchive(archive("proximity"));
+    assert.deepEqual(near, { name: "near", tag: 5, time: 0 });
+    same("proximity", world.proximityContainerArchive(near));
+    for (const text of [edit("proximity", "\"_version\": 1", "\"_version\": 2"), archive("item")])
+        assert.throws(() => world.proximityContainerFromArchive(text));
     for (const name of ["a\"b", "a\\b", "a\nb", "a".repeat(4097)]) assert.throws(() => world.indexedNodesArchive({ name }));
     for (const wrong of [{ tag: 1.5 }, { tag: 2 ** 31 }, { time: NaN }, { colour: 1 }])
         assert.throws(() => world.indexedNodesArchive(wrong));

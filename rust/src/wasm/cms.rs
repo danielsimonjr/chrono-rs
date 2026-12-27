@@ -19,14 +19,21 @@
 //! each state the frame F (position, rotation, velocity, angular velocity), its residual, the
 //! local deformations u, e and edt, the quadratic velocity terms, the reduced forces, the internal
 //! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities. With the
-//! reset flag, the reduced positions and velocities and the full ones after the reset follow.
+//! reset flag, the reduced positions and velocities and the full ones after the reset follow. At the end the times of the
+//! matrix assembly, the modal solver and the setup, s, and their sum after `ResetTimers`.
 mod items;
 use super::geometry::DATA;
 use crate::{
     cms::{CmsAssembly, CmsDamping, CmsQuirks, CmsSettings, FullModel, Mat, Modes, ReductionType},
     math::{Quat, Vec3},
     modal_eigen::KrylovSchurSolver,
+    timer::{Clock, TimedStep},
 };
+use std::cell::RefCell;
+
+thread_local! {
+    static PENDING: RefCell<Option<TimedStep<(), Vec<f64>>>> = const { RefCell::new(None) };
+}
 
 // Bounds of one call, below 96 MiB of Wasm memory: the dense matrices of the full model grow with
 // the square of the items and constraints, those of the reduced model with the square of the
@@ -51,10 +58,15 @@ fn output_length(nb: usize, ni: usize, nci: usize, nm: usize, states: usize) -> 
     let state =
         19 + 5 * (1 + n_red) + (1 + 6 * ni) + psi + 5 * square + (1 + 7 * items) + (1 + 6 * items);
     let reset = (1 + 7 * nb + nm) + (1 + n_red) + (1 + 7 * items) + (1 + 6 * items);
-    reduction + analysis + states * state + reset
+    reduction + analysis + states * state + reset + 4
 }
 
-fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec<f64>> {
+async fn reduce_and_replay(
+    input: Vec<f64>,
+    sizes: [usize; 6],
+    flags: u32,
+    mut clock: Clock,
+) -> Option<Vec<f64>> {
     let [nb, ni, ncb, nci, num_modes, states] = sizes;
     if nb > MAX_ITEMS
         || ni > MAX_ITEMS - nb
@@ -67,7 +79,7 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         return None;
     }
     let n = 6 * (nb + ni);
-    let mut input = input;
+    let mut input = &input[..];
     let mut take = |k: usize| input.split_off(..k);
     let mass = take(n * n)?.to_vec();
     let stiffness = take(n * n)?.to_vec();
@@ -164,7 +176,10 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
     let gravity = Vec3::new(gx, gy, gz);
     let mut a = match (modes, solver) {
         (Some(modes), _) => CmsAssembly::reduce_with_modes(&model, settings, &damping, modes),
-        (None, Some(solver)) => CmsAssembly::reduce(&model, settings, &damping, num_modes, &solver),
+        (None, Some(solver)) => {
+            let clock = async || clock.now().await;
+            CmsAssembly::reduce_timed(&model, settings, &damping, num_modes, &solver, clock).await?
+        }
         (None, None) => return None,
     }
     .ok()?;
@@ -258,18 +273,26 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         list(&mut out, full_x);
         list(&mut out, full_v);
     }
+    out.extend([
+        a.time_matrix_assembly(),
+        a.time_modal_solver(),
+        a.time_setup(),
+    ]);
+    a.reset_timers();
+    out.push(a.time_matrix_assembly() + a.time_modal_solver() + a.time_setup());
     input.is_empty().then_some(out)
 }
 
-/// Reduce the model on DATA and replay its reduced states; replace DATA by the results. `flags`:
+/// Reduce the model on DATA and replay its reduced states, with the clock of the caller: go on with
+/// [cms_reduce_resume]. `flags`:
 /// 1 Herting, 2 static correction, 4 update of the internal nodes, 8 automatic gravity,
 /// 16 compiled quirks (damping inputs and the floating frame iteration of Chrono), 32 reset to the
 /// initial state after the states (`SetFullStateReset`), 64 modes from the Krylov-Schur solver
 /// (`DoModalReduction` with `ChModalAnalysisUndamped<ChGeneralizedEigenSolverKrylovSchur>`): the
-/// input then holds the solver tolerance in place of the eigenvalues and shapes. Returns the number of results, or zero for invalid input or a failed
-/// reduction.
+/// input then holds the solver tolerance in place of the eigenvalues and shapes, and only these
+/// reductions read the clock. False while a reduction is under way.
 #[no_mangle]
-pub extern "C" fn cms_reduce(
+pub extern "C" fn cms_reduce_begin(
     nb: usize,
     ni: usize,
     ncb: usize,
@@ -277,14 +300,43 @@ pub extern "C" fn cms_reduce(
     num_modes: usize,
     states: usize,
     flags: u32,
-) -> usize {
-    DATA.with_borrow_mut(|data| {
-        let Some(out) = reduce_and_replay(data, [nb, ni, ncb, nci, num_modes, states], flags)
-        else {
-            return 0;
-        };
-        data.clear();
-        data.extend(out);
-        data.len()
-    })
+) -> bool {
+    if PENDING.with_borrow(Option::is_some) {
+        return false;
+    }
+    let (input, sizes) = (DATA.take(), [nb, ni, ncb, nci, num_modes, states]);
+    PENDING.set(Some(TimedStep::new(|time| async move {
+        (
+            (),
+            reduce_and_replay(input, sizes, flags, Clock::manual(&time)).await,
+        )
+    })));
+    true
+}
+
+/// Go on with the reduction at `now`, ns: 0 when it reads its clock again, -1 for invalid input, a failed reduction or
+/// none begun, else the number of results, which are in DATA.
+#[no_mangle]
+pub extern "C" fn cms_reduce_resume(now: u64) -> i32 {
+    let Some(mut step) = PENDING.take() else {
+        return -1;
+    };
+    match step.resume(now) {
+        None => {
+            PENDING.set(Some(step));
+            0
+        }
+        Some(((), Some(out))) => {
+            let length = out.len() as i32;
+            DATA.set(out);
+            length
+        }
+        Some(((), None)) => -1,
+    }
+}
+
+/// Drop a reduction before its end. False without one.
+#[no_mangle]
+pub extern "C" fn cms_reduce_cancel() -> bool {
+    PENDING.take().is_some()
 }

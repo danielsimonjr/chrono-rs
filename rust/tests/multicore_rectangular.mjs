@@ -9,6 +9,11 @@ async function read(name) {
     const text = await readFile(new URL(name, import.meta.url), "utf8");
     return text.trim().split("\n").map(s => s.split(",").map(Number));
 }
+// A raw call with another number than 0 (SVD) or 1 (polar) is refused.
+{
+    const { exports } = await WebAssembly.instantiate(wasm);
+    assert.deepEqual([0, 1, 2, 16, -1].map(k => exports.multicore_mixed(k)), [0, 0, -1, -1, -1]);
+}
 const rectangles = await read("multicore-rectangular.csv");
 assert.equal(rectangles.length, 28);
 async function replay(batch, repetitions) {

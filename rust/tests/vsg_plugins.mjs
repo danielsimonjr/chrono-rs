@@ -105,6 +105,22 @@ for (const { vertices, range, ...state } of states) {
 console.log(`flexible body: ${states.length} states, ${largest} m`);
 assert.ok(states.length === 9 && largest < 1e-6);
 assert.deepEqual(body.show({ ...states[1], range: [-1, 2] }, mesh).range, [-1, 2]);
+// SetColor: the plain color of the vertices without a value; the positions and the other colors stay.
+{
+    const { vertices, ...state } = states.find(s => s.vertices.some(v => v[3]) && s.vertices.some(v => !v[3]));
+    const color = [.25, .5, .125], view = () => flexible.buffer(6, Float32Array).slice();
+    body.show(state, mesh);
+    const gray = view();
+    body.show({ ...state, color }, mesh);
+    const own = view();
+    faces.forEach((t, k) => t.forEach((i, j) => {
+        const at = 12 * (3 * k + j);
+        const want = vertices[i][3] ? gray.subarray(at, at + 12) : [...gray.subarray(at, at + 8), ...color, gray[at + 11]];
+        assert.deepEqual(Array.from(own.subarray(at, at + 12)), Array.from(want));
+    }));
+    for (const bad of [[1.5, 0, 0], [0, NaN, 0], [0, -.1, 0], [1, 1]]) assert.throws(() => body.show({ ...state, color: bad }, mesh), RangeError);
+    assert.deepEqual(view(), own);
+}
 assert.throws(() => body.show({ q: [1] }));
 assert.throws(() => flexible.flexibleBody({ ...input, psi: input.psi.slice(1) }));
 console.log("vsg_plugins passed");

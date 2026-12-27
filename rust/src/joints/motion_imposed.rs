@@ -167,6 +167,21 @@ impl Joint {
         })
     }
 
+    /// The rows of a mate or an imposed motion in the order x, y, z, rx, ry, rz; None for another joint.
+    pub(crate) fn mate_mask(&self) -> Option<[bool; 6]> {
+        match self {
+            Self::MotionImposed(link) => Some(link.mask),
+            _ => None,
+        }
+    }
+
+    /// `ChLinkMateGeneric::SetConstrainedCoords` of a joint with [Self::mate_mask].
+    pub(crate) fn set_mate_mask(&mut self, mask: [bool; 6]) {
+        if let Self::MotionImposed(link) = self {
+            link.mask = mask;
+        }
+    }
+
     pub(crate) fn is_detached(&self) -> bool {
         matches!(self, Self::MotionImposed(link) if link.mask == [false; 6])
     }

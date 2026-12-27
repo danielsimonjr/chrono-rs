@@ -1,0 +1,23 @@
+statistics	0	0	0	0	0	0	0	0	 Timers (ms [s]):|   Agent update:    0  [0]|   Msg. generation: 0  [0]|   Communication:   0  [0]|   Msg. processing: 0  [0]|
+statistics	0.001	12	0.25	0.30000000000000004	0.33333333333333331	1234567.125	1.0000000000000001e-09	9.9999999999999995e-08	 Timers (ms [s]):|   Agent update:    1  [12]|   Msg. generation: 250  [0.3]|   Communication:   333.333  [1.23457e+06]|   Msg. processing: 1e-06  [1e-07]|
+path	../data/synchrono/	maps/town.json	../data/synchrono/maps/town.json
+path	assets	a.obj	assetsa.obj
+path		../b c.obj	../b c.obj
+enum	message	0	7	0,1,2,3,4,5,6,7	NONE,Agent_State,Agent_Description,SPAT_State,MAP_State,Terrain_State,Approach_State,Simulation_State	NONE,Agent_State,Agent_Description,SPAT_State,MAP_State,Terrain_State,Approach_State,Simulation_State	[]
+enum	agent	0	8	0,1,2,3,4,5,6,7,8	NONE,WheeledVehicle_State,WheeledVehicle_Description,TrackedVehicle_State,TrackedVehicle_Description,Environment_State,Environment_Description,Copter_State,Copter_Description	NONE,WheeledVehicle_State,WheeledVehicle_Description,TrackedVehicle_State,TrackedVehicle_Description,Environment_State,Environment_Description,Copter_State,Copter_Description	[]
+enum	terrain	0	1	0,1	NONE,SCM_State	NONE,SCM_State	[]
+enum	color	0	2	0,1,2	Green,Yellow,Red	Green,Yellow,Red	[]
+trait	wheeled_state	0	1	0
+trait	wheeled_description	0	2	0
+trait	tracked_state	0	3	0
+trait	tracked_description	0	4	0
+trait	copter_state	0	7	0
+trait	copter_description	0	8	0
+trait	environment	0	5	0
+trait	environment_description	0	6	0
+trait	scm	0	0	1
+trait	spat	3	0	0
+trait	map	4	0	0
+trait	approach	6	0	0
+trait	simulation	7	0	0
+zero	0000000000000000	00000000000000000000000000000000

@@ -134,12 +134,13 @@ pub fn build_beam(
     alpha: f64,
     method: Method,
 ) -> Result<BuiltBeam, Error> {
+    let material = *material;
     crate::beam_ancf::build_segment(
         mesh,
         segment,
         &[direction, curvature],
         true,
-        |reference, _| new(reference, [height, width], material, alpha, method),
+        move |reference, _| new(reference, [height, width], &material, alpha, method),
     )
 }
 

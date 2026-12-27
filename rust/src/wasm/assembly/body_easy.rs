@@ -1,8 +1,8 @@
 //! `ChBodyEasyClusterOfSpheres`, the mass properties of a sphere cluster, and `ChBodyEasyMesh`, a body from a mesh
-//! (rust/src/physics/body_easy.rs).
+//! or a cylinder along a body axis, `ChBodyEasyCylinder` (rust/src/physics/body_easy.rs).
 use super::{DATA, WORLD};
 use crate::{
-    geometry::CollisionMesh,
+    geometry::{CollisionMesh, ShapeAxis},
     math::{Frame, Quat, Vec3},
     physics::{Body, ClusterOfSpheres},
     wasm::geometry::read_surface,
@@ -42,6 +42,46 @@ pub extern "C" fn add_easy_mesh_body(
         let density = (compute_mass == 1).then_some(density);
         let mut body =
             Body::easy_mesh(&mesh, density, (collide == 1).then_some(sweep), reference).ok()?;
+        body.fixed = fixed == 1;
+        Some(body)
+    };
+    build().map_or(-1, |body| {
+        WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+    })
+}
+
+/// Add the body of [Body::easy_cylinder] along the body axis `axis` (0 X, 1 Y, 2 Z) at (x, y, z), (w, i, j, k), with a
+/// collision shape when `collide` is 1. The body index, or -1 for a refused value.
+#[no_mangle]
+pub extern "C" fn add_easy_cylinder_body(
+    axis: u32,
+    radius: f64,
+    height: f64,
+    density: f64,
+    collide: u32,
+    fixed: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    i: f64,
+    j: f64,
+    k: f64,
+) -> i32 {
+    let build = || {
+        let axis = match axis {
+            0 => ShapeAxis::X,
+            1 => ShapeAxis::Y,
+            2 => ShapeAxis::Z,
+            _ => return None,
+        };
+        let rotation = Quat::from_scalar_vector(w, Vec3::new(i, j, k));
+        if collide.max(fixed) > 1 || !rotation.norm().is_normal() {
+            return None;
+        }
+        let pose = Frame::new(Vec3::new(x, y, z), rotation.normalized());
+        let mut body =
+            Body::easy_cylinder(axis, radius, height, density, collide == 1, pose).ok()?;
         body.fixed = fixed == 1;
         Some(body)
     };

@@ -158,6 +158,13 @@ impl Tetra {
         self.with_stiffness()
     }
 
+    /// The same shape functions and material on another volume (m³), with its mass and stiffness.
+    pub(crate) fn with_volume(mut self, volume: f64) -> Result<Self, Error> {
+        self.mass *= volume / self.volume;
+        self.volume = volume;
+        self.with_stiffness()
+    }
+
     fn with_stiffness(mut self) -> Result<Self, Error> {
         // Assemble V B^T D B by applying the elastic operator to each unit
         // displacement. Mirror the lower triangle for exact symmetry.

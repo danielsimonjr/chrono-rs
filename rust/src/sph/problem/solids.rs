@@ -234,10 +234,35 @@ impl Problem {
         self.meshes.push((body, mesh));
     }
 
-    /// `AddFeaMesh`: an FEA surface of the problem, whose markers replace the particles where
-    /// `check_embedded` is set.
-    pub fn add_fea_surface(&mut self, surface: FeaSurface, check_embedded: bool) {
+    /// `AddFeaSurface`: an FEA surface of the problem, whose markers replace the particles where
+    /// `check_embedded` is set. Returns its number in [Self::fea_surfaces]; None, unchanged but for
+    /// [Self::log], for a surface without elements.
+    pub fn add_fea_surface(&mut self, surface: FeaSurface, check_embedded: bool) -> Option<usize> {
+        let (elements, kind) = match &surface {
+            FeaSurface::Cable { segments, .. } => (segments.len(), "segments"),
+            FeaSurface::Shell { triangles, .. } => (triangles.len(), "faces"),
+        };
+        if elements == 0 {
+            self.say(format_args!(
+                "FEA surface does not contain any {kind} with XYZ nodes\n"
+            ));
+            return None;
+        }
+        self.say(format_args!("Add FEA surface with {elements} {kind}\n"));
         self.surfaces.push((surface, check_embedded));
+        Some(self.surfaces.len() - 1)
+    }
+
+    /// `IsFsiSolid` of a contact surface: whether surface `i` of [Self::fea_surfaces] came from
+    /// [Self::add_fea_surface]. A surface of a mesh is not a solid of its own.
+    pub fn is_fsi_surface(&self, i: usize) -> bool {
+        i < self.surfaces.len() && !self.fea_meshes.as_flattened().contains(&Some(i))
+    }
+
+    /// `IsFsiSolid` of a `ChMesh`: whether mesh `i`, in the order of the accepted calls of
+    /// [Self::add_fea_mesh], has a surface in the fluid.
+    pub fn is_fsi_mesh(&self, i: usize) -> bool {
+        self.fea_meshes.get(i).is_some_and(|m| *m != [None; 2])
     }
 
     /// `ChFsiProblemSPH::AddFeaMesh`: the 1-D and the 2-D surface of an FEA mesh
@@ -258,11 +283,13 @@ impl Problem {
         }
         self.say(format_args!("Add FEA mesh '{name}'\n"));
         let one = one.map(|s| FsiMesh1D::segments(&s));
+        let mut found = [None; 2];
         match &one {
             Some(m) => {
                 self.say(format_args!("  added {} segments\n", m.elements().len()));
                 let surface = FeaSurface::from_segments(m, CablePattern::Full, average);
-                self.add_fea_surface(surface, check_embedded);
+                found[0] = Some(self.surfaces.len());
+                self.surfaces.push((surface, check_embedded));
             }
             None => self.say(format_args!("  mesh does not contain any 1D elements\n")),
         }
@@ -271,11 +298,13 @@ impl Problem {
             Some(m) => {
                 self.say(format_args!("  added {} faces\n", m.elements().len()));
                 let surface = FeaSurface::from_triangles(m, ShellPattern::Centered);
-                self.add_fea_surface(surface, check_embedded);
+                found[1] = Some(self.surfaces.len());
+                self.surfaces.push((surface, check_embedded));
             }
             None => self.say(format_args!("  mesh does not contain any 2D elements\n")),
         }
-        Some(one.is_some() || two.is_some())
+        self.fea_meshes.push(found);
+        Some(found != [None; 2])
     }
 
     /// The FEA surfaces with their embedded checks.

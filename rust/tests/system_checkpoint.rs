@@ -866,3 +866,64 @@ fn a_loaded_file_drops_the_multipliers_of_the_earlier_step() {
         fresh.state_gather_reactions().unwrap()
     );
 }
+
+fn multipliers(sys: &System) -> Vec<f64> {
+    let internal = read(&sys.save_checkpoint().unwrap()).internal.unwrap();
+    internal.history.unwrap().multipliers
+}
+
+/// The system keeps the multipliers of a file joint by joint until the next step, also after the removal of a joint.
+#[test]
+fn each_joint_keeps_the_multipliers_of_the_file() {
+    let mut sys = every();
+    run(&mut sys, 3, 1e-3);
+    let mut state = read(&sys.save_checkpoint().unwrap());
+    let history = state.internal.as_mut().unwrap().history.as_mut().unwrap();
+    let count = history.multipliers.len();
+    history.multipliers = (1..=count).map(|i| i as f64).collect();
+    let given = history.multipliers.clone();
+    let mut file = Checkpoint::new(FileType::System, false);
+    file.set_time(sys.time()).unwrap();
+    file.save_state(&state).unwrap();
+    let text = file.write_file();
+    sys.load_checkpoint(&text).unwrap();
+    assert_eq!(multipliers(&sys), given);
+
+    // Without the first joint the other joints keep their own values.
+    let mut fewer = sys.clone();
+    let first = fewer.joints[0];
+    let rows = fewer.load_constraint_jacobians().unwrap();
+    let rows = rows.iter().filter(|r| r.joint == 0).count();
+    assert!(rows > 0, "{first:?}");
+    assert!(fewer.remove_joint(0));
+    assert_eq!(multipliers(&fewer), given[rows..]);
+
+    // Scattered multipliers and those of a step replace all values of the file.
+    let mut scattered = sys.clone();
+    let zeros = vec![0.; scattered.load_constraint_jacobians().unwrap().len()];
+    scattered.state_scatter_reactions(&zeros).unwrap();
+    assert!(multipliers(&scattered).iter().all(|&l| l == 0.));
+    run(&mut sys, 1, 1e-3);
+    let stepped = multipliers(&sys);
+    assert!(given.iter().zip(&stepped).all(|(a, b)| a != b));
+}
+
+/// ChCheckpoint::Load scatters the multipliers of the file, so the reaction of a lock joint is there without a step.
+#[test]
+fn a_loaded_file_gives_the_reaction_of_a_lock_joint() {
+    let expected = [0., 9.8, 0., 0., 0.];
+    let mut sys = springs();
+    sys.load_checkpoint(case("system-springs")).unwrap();
+    assert_eq!(multipliers(&sys), expected);
+    assert_eq!(sys.state_gather_reactions().unwrap(), expected);
+    let reaction = sys.link_reaction(0).unwrap();
+    assert_eq!(reaction.multipliers, expected);
+    let mut stepped = springs();
+    run(&mut stepped, 60, 1e-3);
+    let own = stepped.link_reaction(0).unwrap();
+    for (a, b) in reaction.loads.iter().zip(&own.loads) {
+        // Measured: 0 N and 0 N m. The bound is one unit in the last place of 9.8.
+        assert!((a.force - b.force).norm() <= 2e-15, "{a:?} {b:?}");
+        assert!((a.center_torque - b.center_torque).norm() <= 2e-15);
+    }
+}

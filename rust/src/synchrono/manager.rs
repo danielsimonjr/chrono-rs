@@ -7,11 +7,21 @@
 //! `synchronize` follows SynChronoManager::Synchronize (update, gather, exchange,
 //! distribute). A [Communicator] replaces SynMPICommunicator: it sends one
 //! packet and returns the packets of the other nodes in rank order.
-//! Two behaviours of the C++ code stay as they are. The descriptions of the
-//! first exchange stay in the inbox of each agent, because
-//! CreateAgentsFromDescriptions erases from a copy. The first `synchronize`
-//! therefore delivers them to `process_message` (`initialize` does not call it).
-//! A message from an unknown source is skipped and counted.
+//! A host that cannot block (a page) runs the same steps itself:
+//! [SynChronoManager::description_packet], an exchange of its own, then
+//! [SynChronoManager::finish_initialize]; and at a heartbeat
+//! [SynChronoManager::update_agents], [SynChronoManager::state_packet], the
+//! exchange and [SynChronoManager::finish_synchronize].
+//!
+//! The descriptions of the first exchange stay for the first `synchronize`,
+//! which delivers them to `process_message` (`initialize` does not call it),
+//! because CreateAgentsFromDescriptions erases from a copy. The compiled
+//! library delivers them twice: `Initialize` does not reset the communicator
+//! (SynChronoManager.cpp:128), so the next exchange gives its first messages
+//! again; [SynChronoManager::set_compiled_quirks] keeps that. A message from
+//! an unknown source is skipped and counted.
+use super::gauge::StepClock;
+pub use super::gauge::StepStatistics;
 use super::messages::{decode_buffer, encode_buffer, AgentKey, Envelope, MessageError, Payload};
 pub use super::zombie::{Zombie, ZombieBudget, ZombieKind};
 
@@ -67,6 +77,11 @@ pub trait Agent {
 /// SynMPICommunicator::Synchronize: send one packet to the other nodes and
 /// return their packets in rank order.
 pub trait Communicator {
+    /// SynCommunicator::Initialize, which [SynChronoManager::initialize]
+    /// calls first.
+    fn initialize(&mut self) -> Result<(), ManagerError> {
+        Ok(())
+    }
     fn synchronize(&mut self, packet: &[u8]) -> Result<Vec<Vec<u8>>, ManagerError>;
 }
 
@@ -81,8 +96,16 @@ pub struct SynChronoManager<C: Communicator> {
     ok: bool,
     agents: AgentList,
     zombies: Vec<Zombie>,
-    inbox: Vec<(AgentKey, Vec<Envelope>)>,
+    /// SynCommunicator::m_initialized.
+    connected: bool,
+    /// SynCommunicator::m_incoming_messages: what waits for the next exchange.
+    incoming: Vec<Envelope>,
+    /// The messages for every agent of this node; C++ keeps a copy per agent.
+    inbox: Vec<Envelope>,
+    delivered: Vec<Envelope>,
     skipped: usize,
+    statistics: StepStatistics,
+    compiled_quirks: bool,
 }
 
 impl<C: Communicator> SynChronoManager<C> {
@@ -99,8 +122,13 @@ impl<C: Communicator> SynChronoManager<C> {
             ok: true,
             agents: Vec::new(),
             zombies: Vec::new(),
+            connected: false,
+            incoming: Vec::new(),
             inbox: Vec::new(),
+            delivered: Vec::new(),
             skipped: 0,
+            statistics: StepStatistics::default(),
+            compiled_quirks: false,
         }
     }
 
@@ -132,6 +160,46 @@ impl<C: Communicator> SynChronoManager<C> {
     /// The number of messages that named a source without a zombie.
     pub fn skipped(&self) -> usize {
         self.skipped
+    }
+
+    /// Whether [Self::initialize] or [Self::description_packet] has
+    /// initialized the communicator.
+    pub fn is_communicator_initialized(&self) -> bool {
+        self.connected
+    }
+
+    /// The simulation time of the next exchange, in seconds.
+    pub fn next_sync(&self) -> f64 {
+        self.next_sync
+    }
+
+    /// Deliver the messages of the first exchange twice, as the compiled
+    /// library does. Off by default.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    /// SynCommunicator::AddIncomingMessages: messages that the next exchange
+    /// handles before those of the other nodes.
+    pub fn add_incoming_messages(&mut self, messages: Vec<Envelope>) {
+        self.incoming.extend(messages);
+    }
+
+    /// The messages of the last [Self::synchronize] that each agent of this
+    /// node processed, in order.
+    pub fn delivered(&self) -> &[Envelope] {
+        &self.delivered
+    }
+
+    /// The times of the last exchange and their sums.
+    pub fn statistics(&self) -> &StepStatistics {
+        &self.statistics
+    }
+
+    /// Add the times of an exchange that a host ran itself. False and no
+    /// change for a time that is negative or not finite.
+    pub fn record_times(&mut self, times: [f64; 4]) -> bool {
+        self.statistics.record(times)
     }
 
     pub fn zombie(&self, key: AgentKey) -> Option<&Zombie> {
@@ -186,122 +254,177 @@ impl<C: Communicator> SynChronoManager<C> {
         true
     }
 
-    fn exchange(&mut self, outgoing: &[Envelope]) -> Result<Vec<Envelope>, ManagerError> {
-        let packet = if outgoing.is_empty() {
-            Vec::new()
-        } else {
-            encode_buffer(outgoing).ok_or(ManagerError::Encode)?
-        };
-        let communicator = self
-            .communicator
-            .as_mut()
-            .ok_or(ManagerError::NoCommunicator)?;
-        let mut incoming = Vec::new();
-        for data in communicator.synchronize(&packet)? {
-            if !data.is_empty() {
-                incoming.extend(decode_buffer(&data).map_err(ManagerError::Message)?);
-            }
+    fn packet(messages: &[Envelope]) -> Result<Vec<u8>, ManagerError> {
+        if messages.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(incoming)
+        encode_buffer(messages).ok_or(ManagerError::Encode)
+    }
+
+    fn exchange(&mut self, packet: &[u8]) -> Result<Vec<Vec<u8>>, ManagerError> {
+        let communicator = self.communicator.as_mut();
+        (communicator.ok_or(ManagerError::NoCommunicator)?).synchronize(packet)
     }
 
     /// ProcessReceivedMessages: a simulation message sets `is_ok`, every
-    /// other message goes to the inbox of every agent of this node.
-    fn receive(&mut self, messages: Vec<Envelope>) {
+    /// other message goes to every agent of this node. An error for a packet
+    /// that cannot be read changes nothing. `keep` leaves the messages in the
+    /// communicator.
+    fn receive(&mut self, packets: &[Vec<u8>], keep: bool) -> Result<(), ManagerError> {
+        let mut read = Vec::new();
+        for data in packets.iter().filter(|data| !data.is_empty()) {
+            read.extend(decode_buffer(data).map_err(ManagerError::Message)?);
+        }
+        self.incoming.extend(read);
+        let messages = if keep {
+            self.incoming.clone()
+        } else {
+            std::mem::take(&mut self.incoming)
+        };
         for message in messages {
             if let Payload::Simulation { quit } = message.payload {
                 self.ok = !quit;
-                continue;
-            }
-            for (key, _) in &self.agents {
-                match self.inbox.iter_mut().find(|(k, _)| k == key) {
-                    Some((_, list)) => list.push(message.clone()),
-                    None => self.inbox.push((*key, vec![message.clone()])),
-                }
+            } else if !self.agents.is_empty() {
+                self.inbox.push(message);
             }
         }
+        Ok(())
     }
 
     /// Initialize: exchange the descriptions and create the zombies. Returns
     /// false when no communicator is set.
     pub fn initialize(&mut self) -> Result<bool, ManagerError> {
-        if self.communicator.is_none() {
+        let Some(communicator) = self.communicator.as_mut() else {
             return Ok(false);
-        }
+        };
+        communicator.initialize()?;
+        let packet = self.description_packet()?;
+        let packets = self.exchange(&packet)?;
+        self.finish_initialize(&packets)?;
+        Ok(true)
+    }
+
+    /// The first half of [Self::initialize] for a host that exchanges the
+    /// packets itself: the descriptions of the agents of this node.
+    pub fn description_packet(&mut self) -> Result<Vec<u8>, ManagerError> {
+        self.connected = true;
         let mut descriptions = Vec::new();
         for (_, agent) in &mut self.agents {
             agent.gather_description_messages(&mut descriptions);
         }
-        let incoming = self.exchange(&descriptions)?;
-        self.receive(incoming);
-        // CreateAgentsFromDescriptions: a message that the factory refuses is
-        // skipped, and so is a zombie that would pass the budget of the set.
-        let work: Vec<(AgentKey, Vec<Envelope>)> = self.inbox.clone();
+        Self::packet(&descriptions)
+    }
+
+    /// The second half of [Self::initialize]: the packets of the other nodes
+    /// in rank order. CreateAgentsFromDescriptions: a message that the factory
+    /// refuses is skipped, and so is a zombie that would pass the budget of
+    /// the set.
+    pub fn finish_initialize(&mut self, packets: &[Vec<u8>]) -> Result<(), ManagerError> {
+        self.receive(packets, self.compiled_quirks)?;
+        let messages = std::mem::take(&mut self.inbox);
         let mut used = ZombieBudget::of(&self.zombies);
-        for (to, messages) in work {
-            for message in messages {
-                if self.zombie(message.source).is_none() {
-                    match Zombie::create_within(&message, &mut used) {
-                        Ok(zombie) => self.insert_zombie(zombie),
-                        Err(_) => continue,
-                    }
-                }
-                if let Some((_, agent)) = self.agents.iter_mut().find(|(k, _)| *k == to) {
-                    agent.register_zombie(message.source);
+        for message in &messages {
+            if self.zombie(message.source).is_none() {
+                match Zombie::create_within(message, &mut used) {
+                    Ok(zombie) => self.insert_zombie(zombie),
+                    Err(_) => continue,
                 }
             }
+            for (_, agent) in &mut self.agents {
+                agent.register_zombie(message.source);
+            }
         }
+        self.inbox = messages;
         self.initialized = true;
-        Ok(true)
+        Ok(())
+    }
+
+    /// Whether `time` (s) has reached the next heartbeat, with a communicator.
+    pub fn is_due(&self, time: f64) -> bool {
+        self.communicator.is_some() && time >= self.next_sync
     }
 
     /// Synchronize: does nothing before the next heartbeat. Returns true
     /// when it ran an exchange.
     pub fn synchronize(&mut self, time: f64) -> Result<bool, ManagerError> {
-        if self.communicator.is_none() || time < self.next_sync {
+        if !self.is_due(time) {
             return Ok(false);
         }
-        let mut outgoing = Vec::new();
+        let mut clock = StepClock::start();
+        self.update_agents();
+        let update = clock.lap();
+        let packet = self.state_packet()?;
+        let gather = clock.lap();
+        let packets = self.exchange(&packet)?;
+        let communication = clock.lap();
+        self.finish_synchronize(&packets)?;
+        self.statistics
+            .record([update, gather, communication, clock.lap()]);
+        Ok(true)
+    }
+
+    /// UpdateAgents: `update` of every agent of this node.
+    pub fn update_agents(&mut self) {
         for (_, agent) in &mut self.agents {
             agent.update();
         }
+    }
+
+    /// GatherMessages: the packet of the states of this node.
+    pub fn state_packet(&mut self) -> Result<Vec<u8>, ManagerError> {
+        let mut outgoing = Vec::new();
         for (_, agent) in &mut self.agents {
             agent.gather_messages(&mut outgoing);
         }
-        let incoming = self.exchange(&outgoing)?;
-        self.receive(incoming);
-        // DistributeMessages
+        Self::packet(&outgoing)
+    }
+
+    /// The end of [Self::synchronize]: DistributeMessages of the packets of
+    /// the other nodes, in rank order, and the next heartbeat.
+    pub fn finish_synchronize(&mut self, packets: &[Vec<u8>]) -> Result<(), ManagerError> {
+        self.receive(packets, false)?;
+        self.delivered.clear();
         let mut used = ZombieBudget::of(&self.zombies);
-        for (to, messages) in &self.inbox {
-            for message in messages {
-                let Some(zombie) = self.zombies.iter_mut().find(|z| z.key == message.source) else {
-                    self.skipped += 1;
-                    continue;
-                };
-                // A refused state (more poses than bodies) changes nothing but is still delivered.
-                zombie.synchronize_within(message, &mut used);
-                if let Some((_, agent)) = self.agents.iter_mut().find(|(k, _)| k == to) {
-                    agent.process_message(message);
-                }
+        for message in std::mem::take(&mut self.inbox) {
+            let Some(zombie) = self.zombies.iter_mut().find(|z| z.key == message.source) else {
+                self.skipped += self.agents.len();
+                continue;
+            };
+            // A refused state (more poses than bodies) changes nothing but is still delivered.
+            zombie.synchronize_within(&message, &mut used);
+            for (_, agent) in &mut self.agents {
+                agent.process_message(&message);
             }
+            self.delivered.push(message);
         }
-        self.inbox.clear();
         self.next_sync += self.heartbeat;
-        Ok(true)
+        Ok(())
     }
 
     /// QuitSimulation: send the quit message once.
     pub fn quit_simulation(&mut self) -> Result<(), ManagerError> {
-        if self.ok && self.communicator.is_some() {
-            let quit = Envelope {
-                source: AgentKey::default(),
-                destination: AgentKey::default(),
-                payload: Payload::Simulation { quit: true },
-            };
-            self.exchange(&[quit])?;
-            self.ok = false;
+        if self.communicator.is_some() {
+            if let Some(packet) = self.quit_packet()? {
+                self.exchange(&packet)?;
+                self.finish_quit();
+            }
         }
         Ok(())
+    }
+
+    /// The packet of [Self::quit_simulation], or `None` after a quit.
+    pub fn quit_packet(&self) -> Result<Option<Vec<u8>>, ManagerError> {
+        let quit = Envelope {
+            source: AgentKey::default(),
+            destination: AgentKey::default(),
+            payload: Payload::Simulation { quit: true },
+        };
+        self.ok.then(|| Self::packet(&[quit])).transpose()
+    }
+
+    /// The end of [Self::quit_simulation], after the exchange.
+    pub fn finish_quit(&mut self) {
+        self.ok = false;
     }
 }
 
