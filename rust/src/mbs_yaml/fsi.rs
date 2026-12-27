@@ -16,9 +16,11 @@ use super::utils::{
     read_collision_geometry, read_vec3, BodyGeometry, FileHandler, GeometryContext, OutputSettings,
     Res, Rows, VisualSettings,
 };
+use crate::fsi::FrameAcceleration as CoupledFrame;
 use crate::math::Vec3;
 use crate::tdpf::{Heave, HeaveConfig, HeaveModel};
 use std::f64::consts::TAU;
+use std::rc::Rc;
 
 /// `ChParserCfdYAML::FluidSystemType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,7 +392,7 @@ impl FsiDescription {
     /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
     /// is an FSI body (`FindBodiesByName`) with its collision spheres, boxes and cylinders and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
-    /// the fluid step of the SPH file. Refused: a TDPF fluid, FSI meshes, a frame acceleration,
+    /// the fluid step of the SPH file. Refused: a TDPF fluid, FSI meshes,
     /// mesh or hull collision shapes of an FSI body, and motors or load controllers of the
     /// multibody model, which the coupled step does not drive.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
@@ -407,9 +409,6 @@ impl FsiDescription {
         };
         if !self.meshes.is_empty() {
             return fluid_refusal(f, "FSI meshes are not supported");
-        }
-        if self.frame_acceleration.is_some() {
-            return fluid_refusal(f, "a frame acceleration is not supported");
         }
         if !(self.step.is_finite() && self.step > 0.) {
             return fluid_refusal(f, "the co-simulation step must be positive");
@@ -480,9 +479,23 @@ impl FsiDescription {
                 names.push((name.clone(), id));
             }
         }
-        let s = problem
+        let mut s = problem
             .build_fsi(&mut system, &rigid, &props, config, d.time_step)
             .map_err(problem_error)?;
+        // ChParserFsiYAML applies the frame after the initial fluid pressure is set.
+        if let Some(frame) = &self.frame_acceleration {
+            let spec = frame.function.clone();
+            if super::build::sample_function(&spec, 0.).is_none() {
+                return fluid_refusal(f, "invalid frame acceleration function");
+            }
+            let value = move |t: f64| {
+                super::build::sample_function(&spec, t).map_or(f64::NAN, |sample| sample[0])
+            };
+            let Some(frame) = CoupledFrame::new(frame.direction, Rc::new(value)) else {
+                return fluid_refusal(f, "invalid frame acceleration direction");
+            };
+            s.fsi.set_frame_acceleration(Some(frame));
+        }
         Ok(SphFsi {
             fsi: s.fsi,
             system,

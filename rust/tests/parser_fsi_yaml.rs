@@ -1289,6 +1289,37 @@ fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String
     FsiParser::load(&text, &read, "scenes", &|_| true, DOCUMENTED).map_err(|e| e.to_string())
 }
 
+// The recorded gravity in scene 6 is from ChFsiSystem with a prescribed
+// sinusoidal frame acceleration. The SPH wrapper has no coupled bodies here.
+#[test]
+fn sph_frame_follows_cpp_gravity() {
+    let name = "neither.yaml";
+    let frame = "time_step: 1e-3
+  gravity: [0.5, -0.3, -9]
+  frame_acceleration:
+    direction: [1, 1, 0]
+    function:
+      type: SINE
+      amplitude: 2
+      frequency: 3
+      phase: 22.91831180523293
+      shift: 0.5";
+    let mut parser = changed(name, &[(name, "time_step: 1e-3", frame)]).unwrap();
+    let mut system = parser.create_fsi_system(&sphere).unwrap();
+    let mut seen = 0;
+    for line in include_str!("fsi-coupling.csv").lines() {
+        let row: Vec<_> = line.split(',').collect();
+        if row[0] != "6" || row[1] == "0" || row[2] != "0" {
+            continue;
+        }
+        system.step(1e-3).unwrap();
+        let gravity = parser.multibody_system(system.get()).unwrap().gravity;
+        near(gravity, [31, 32, 33].map(|i| row[i].parse().unwrap()));
+        seen += 1;
+    }
+    assert_eq!(seen, 20);
+}
+
 #[test]
 fn refusals_keep_the_state() {
     let refused = |name: &str, edits: &[(&str, &str, &str)], reason: &str| {
