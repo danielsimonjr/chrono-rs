@@ -308,6 +308,7 @@ fn factorization_gives_rank_and_order() {
         refused(2, vec![(0, 1e300)]),
         Some(LinearError::InvalidEntry)
     );
+    assert!(rank_revealing_qr(1, &vec![vec![]; 4096], 0.).is_ok());
     assert_eq!(
         rank_revealing_qr(1, &vec![vec![]; 4097], 0.).err(),
         Some(LinearError::InvalidInput)

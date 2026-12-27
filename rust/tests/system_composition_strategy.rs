@@ -198,6 +198,10 @@ fn invalid_result_of_a_law_refuses_the_step() {
         assert_eq!((state(&world), world.time()), (before, 0.));
         // A clone shares the strategy; Clear keeps it, as ChSystem::Clear does.
         assert!(world.clone().step(1e-3).is_err());
+        // So does an empty copy, which the copy constructor of ChSystem leaves without a strategy.
+        let copy = world.empty_copy().unwrap();
+        let law = copy.material_composition_strategy();
+        assert_eq!(law.combine_friction(1., 1.), -1.);
         world.clear();
         assert_eq!(
             world

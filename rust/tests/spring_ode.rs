@@ -230,6 +230,16 @@ fn bad_links_and_states_are_refused() {
     assert!(one(vec![vec![f64::NAN]], vec![1.]).is_none());
     assert!(one(vec![vec![1.]], vec![]).is_none());
     assert!(LinearOde::new(vec![], vec![], vec![], vec![], [0.; 4]).is_none());
+    // The largest number of states, and one more.
+    let size = |n: usize| {
+        let matrix = vec![vec![0.; n]; n];
+        LinearOde::new(vec![0.; n], matrix, vec![[0.; 4]; n], vec![0.; n], [0.; 4])
+    };
+    assert!(size(LinkTsda::MAX_STATES + 1).is_none());
+    let largest = Arc::new(size(LinkTsda::MAX_STATES).unwrap());
+    system.set_spring_ode(0, link(largest)).unwrap();
+    assert_eq!(system.spring_states(0).unwrap().len(), 64);
+    system.step(1e-3).unwrap();
 }
 
 #[test]
