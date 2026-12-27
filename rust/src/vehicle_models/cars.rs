@@ -99,7 +99,7 @@ pub struct CarLog {
     pub constraints: Vec<(LogSection, NamedViolation)>,
 }
 
-fn compile_suspensions<D, B>(definition: &mut VehicleDefinition<D, B>) {
+pub(super) fn compile_suspensions<D, B>(definition: &mut VehicleDefinition<D, B>) {
     for axle in &mut definition.axles {
         axle.suspension = axle.suspension.clone().with_compiled_quirks();
     }

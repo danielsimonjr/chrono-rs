@@ -215,6 +215,7 @@ fn read_body_overrides(
 
 fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
     match response {
+        Response::FedaShock => None, // Like other ODEs, requires an in-memory checkpoint.
         Response::Linear(coefficient) => {
             w.u8(0)?;
             w.f64(*coefficient)

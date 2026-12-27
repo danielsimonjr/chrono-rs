@@ -345,6 +345,37 @@ const FAMILIES: &[&[ModelClasses]] = &[
     &super::trucks::WRAPPERS,
     &super::car_wrappers::WRAPPERS,
     super::man::WRAPPERS,
+    &[ModelClasses {
+        name: "FEDA",
+        vehicles: &[
+            (
+                (DriveKind::Awd, BrakeType::Simple, SteeringKind::PitmanArm),
+                "FEDA_Vehicle",
+            ),
+            (
+                (DriveKind::Awd, BrakeType::Shafts, SteeringKind::PitmanArm),
+                "FEDA_Vehicle",
+            ),
+        ],
+        engines: &[(EngineKind::SimpleMap, "FEDA_EngineSimpleMap")],
+        transmissions: &[(
+            TransmissionKind::AutomaticSimpleMap,
+            "FEDA_AutomaticTransmissionSimpleMap",
+        )],
+        tires: &[
+            (TireKind::Rigid, "FEDA_RigidTire"),
+            (TireKind::RigidMesh, "FEDA_RigidTire"),
+            (TireKind::Pac02, "FEDA_Pac02Tire"),
+            (TireKind::TMsimple, "FEDA_TMsimpleTire"),
+            (TireKind::TMeasy, "FEDA_TMeasyTire"),
+        ],
+        defaults: ModelOptions {
+            engine: EngineKind::SimpleMap,
+            transmission: TransmissionKind::AutomaticSimpleMap,
+            tire_pressure: super::feda::WRAPPER_TIRE_PRESSURE,
+            ..HMMWV_DEFAULTS
+        },
+    }],
 ];
 
 fn models() -> impl Iterator<Item = &'static ModelClasses> {
@@ -390,6 +421,8 @@ pub struct VehicleModel {
     tierod_bodies: bool,
     walking_beam: bool,
     artcar: ArtcarOptions,
+    ride_height: i32,
+    damper_mode: i32,
 }
 
 // ChTire::m_stepsize of a new tire in s (ChTire.cpp:40).
@@ -409,6 +442,8 @@ impl VehicleModel {
             tierod_bodies: false,
             walking_beam: false,
             artcar: ArtcarOptions::default(),
+            ride_height: 1,
+            damper_mode: 1,
         })
     }
 
@@ -466,6 +501,29 @@ impl VehicleModel {
     /// `SetTireType`.
     pub fn set_tire_type(&mut self, tire: TireKind) {
         self.options.tire = tire;
+    }
+
+    /// Ride height and damper mode of the FEDA constructor.
+    pub fn feda_settings(&self) -> Option<(i32, i32)> {
+        (self.name() == "FEDA").then_some((self.ride_height, self.damper_mode))
+    }
+
+    /// Select low (0), on-road (1) or obstacle crossing (2) on the FEDA before initialization.
+    pub fn set_ride_height(&mut self, height: i32) -> bool {
+        if self.name() != "FEDA" || !(0..=2).contains(&height) {
+            return false;
+        }
+        self.ride_height = height;
+        true
+    }
+
+    /// Select frequency-sensitive (1), passive low (2) or passive high (3) FEDA damping.
+    pub fn set_damper_mode(&mut self, mode: i32) -> bool {
+        if self.name() != "FEDA" || !(1..=3).contains(&mode) {
+            return false;
+        }
+        self.damper_mode = mode;
+        true
     }
 
     /// `SetTirePressure` in Pa; false, unchanged, for a value that is not
@@ -806,12 +864,20 @@ impl VehicleModel {
             super::cars::fit_tires(&mut w, &behind, &tire, files).ok_or(ModelError::Invalid)?;
             wheels.extend(behind);
         }
+        // FEDA.cpp passes the selected collision method to Pac02 and TMsimple.
+        // Its TMeasy branch calls InitializeTire with the default single point.
+        let collision =
+            if self.compiled_quirks && self.name() == "FEDA" && o.tire == TireKind::TMeasy {
+                DiscMethod::Single
+            } else {
+                o.tire_collision
+            };
         for wheel in wheels {
             let step = match o.tire_step_size {
                 h if h > 0. => Some(h),
                 _ => self.compiled_quirks.then_some(CHRONO_TIRE_STEP),
             };
-            if !w.set_wheel_disc_method(wheel, o.tire_collision) || !w.set_tire_step(wheel, step) {
+            if !w.set_wheel_disc_method(wheel, collision) || !w.set_tire_step(wheel, step) {
                 return Err(ModelError::Invalid);
             }
         }
@@ -844,6 +910,29 @@ impl VehicleModel {
     /// The description of the vehicle class `class`, with the values of the compiled class under
     /// [Self::set_compiled_quirks].
     fn manifest(&self, class: &str) -> Option<Manifest> {
+        if class == "FEDA_Vehicle" {
+            let mut feda = super::feda::FedaVehicle::new(
+                self.options.brake,
+                self.ride_height,
+                self.damper_mode,
+            );
+            feda.compiled_quirks = self.compiled_quirks;
+            let spec = feda.spec()?;
+            let files = spec
+                .files()
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let mut manifest = Manifest::read(spec.manifest(), &files)?;
+            if self.compiled_quirks {
+                match &mut manifest {
+                    Manifest::Two(s) => super::cars::compile_suspensions(s),
+                    Manifest::Model(s) => super::cars::compile_suspensions(s),
+                    _ => return None,
+                }
+            }
+            return Some(manifest);
+        }
         let edits = self.edits(class);
         let (text, driven) = super::compiled_vehicle(class, self.compiled_quirks, &edits)?;
         let files = super::compiled_input_files(class, self.compiled_quirks, &edits)?;

@@ -467,6 +467,9 @@ pub extern "C" fn vehicle_model_parts() -> i32 {
             f64::from(u8::from(o.brake_locking)),
             f64::from(u8::from(o.aerodynamic_drag.is_some())),
         ]);
+        if let Some((height, mode)) = model.feda_settings() {
+            numbers.extend([height.into(), f64::from(mode), o.tire_pressure]);
+        }
         let numbers: Vec<String> = numbers.iter().map(|v| format!("{v:?}")).collect();
         Some(format!(
             "{}\0{}\0{}\0{}\0{}\0{}",
@@ -849,6 +852,8 @@ fn read_fields(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleMode
                 } = x;
                 model.set_artcar_options(artcar)
             }
+            "rideHeight" => model.set_ride_height(pick(3)? as i32),
+            "damperMode" => model.set_damper_mode(pick(4)? as i32),
             "walkingBeam" => model.use_walking_beam_rear_suspension(pick(2)? == 1),
             "operation" => {
                 use TireOperation as O;
