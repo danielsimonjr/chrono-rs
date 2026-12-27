@@ -892,7 +892,7 @@ pub extern "C" fn dbp_rig_advance(lin_vel: f64, dbp: f64) -> bool {
 /// at its present state: `kind` 0 the lines of `results.dat`, 1
 /// `mesh_info.dat`, 2 the mesh state file, 3 the terrain force file; of a
 /// flexible tire also 4 the text of `PrintLowestNode` and 5 that of
-/// `PrintContactData` for the last terrain forces. Returns the length plus
+/// `PrintContactData` for the last terrain forces, 6 the ASCII component checkpoint. Returns the length plus
 /// one, or 0 on another rank, for a bypass tire, a non-finite state or
 /// another kind.
 #[no_mangle]
@@ -902,6 +902,7 @@ pub extern "C" fn cosim_tire_output(kind: u32) -> usize {
             match (&r.node.physics, kind) {
                 (ReplayTire::Flexible(tire), 4) => return tire.lowest_node_text(),
                 (ReplayTire::Flexible(tire), 5) => return Some(tire.contact_text()),
+                (ReplayTire::Flexible(tire), 6) => return tire.write_checkpoint(),
                 _ => {}
             }
             let files = match &r.node.physics {
@@ -925,4 +926,24 @@ pub extern "C" fn cosim_tire_output(kind: u32) -> usize {
     let n = text.len();
     INPUT.with(|p| p.replace(text.into_bytes()));
     n + 1
+}
+
+/// Load a flexible tire component file from INPUT, leaving the spindle to its vehicle.
+#[no_mangle]
+pub extern "C" fn cosim_tire_read_checkpoint() -> bool {
+    INPUT.with_borrow(|bytes| {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        with_node_mut(|node| {
+            let RigReplayNode::Tire(r) = node else {
+                return None;
+            };
+            let ReplayTire::Flexible(tire) = &mut r.node.physics else {
+                return None;
+            };
+            tire.read_checkpoint(text).ok()
+        })
+        .is_some()
+    })
 }

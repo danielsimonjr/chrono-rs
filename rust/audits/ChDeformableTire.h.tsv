@@ -11,8 +11,8 @@ IsContactEnabled()	62	rust/src/tire_fea/links.rs TireAssembly::contact	createFea
 GetContactSurface()	66	rust/src/tire_fea/links.rs TireAssembly::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The node cloud or the triangles in C++ order.
 GetSurfaceMesh()	74	rust/src/tire_fea/links.rs TireMesh::surface_faces	createFeaTire tire.surfaceFaces	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The triangles of five compiled tires in order, lugs included.
 GetRimRadius()	78	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
-WriteCheckpoint()	82	missing — no checkpoint of a running mesh	missing	missing
-ReadCheckpoint()	87	missing — no checkpoint of a running mesh	missing	missing
+WriteCheckpoint()	82	rust/src/vehicle_cosim/flexible_tire.rs FlexibleTire::write_checkpoint	createCosimReplay writeTireCheckpoint	missing — rust/tests/vehicle_cosim_flexible_tire.rs + rust/tests/vehicle_cosim_flexible_tire.mjs exercise the running mesh and failed loads. Bidirectional exchange with an independently compiled C++ tire remains unverified.
+ReadCheckpoint()	87	rust/src/vehicle_cosim/flexible_tire.rs FlexibleTire::read_checkpoint	createCosimReplay readTireCheckpoint	missing — rust/tests/vehicle_cosim_flexible_tire.rs + rust/tests/vehicle_cosim_flexible_tire.mjs exercise the running mesh and failed loads. Bidirectional exchange with an independently compiled C++ tire remains unverified.
 ReportTireForceLocal()	91	missing — n/a: the C++ function always throws	missing — n/a: the C++ function always throws	missing — n/a: the C++ function always throws
 GetDefaultPressure()	95	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 CreateContactMaterial()	98	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The material of the JSON file or of the class.

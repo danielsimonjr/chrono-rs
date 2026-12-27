@@ -345,3 +345,37 @@ fn a_failed_step_leaves_no_trace() {
         assert!(bits(&failed) == bits(&never), "{force:e}");
     }
 }
+
+#[test]
+fn tire_component_checkpoint() {
+    for case in cases() {
+        let mut tire = FlexibleTire::from_json(&case.json, case.step, true).unwrap();
+        assert!(tire.write_checkpoint().is_none());
+        tire.initialize_tire(Vec3::new(0.4, 0.2, 0.4963)).unwrap();
+        tire.set_spindle_mass(150.).unwrap();
+        let initial = tire.write_checkpoint().unwrap();
+        assert!(initial.starts_with("COMPONENT\n"));
+        let start = tire.output().unwrap().mesh_state;
+        tire.advance(1e-3).unwrap();
+        let spindle = tire.spindle();
+        let saved = tire.write_checkpoint().unwrap();
+        let stepped = tire.output().unwrap().mesh_state;
+        assert_ne!(saved, initial);
+        for bad in [
+            &saved[..saved.len() - 1],
+            &format!("{saved}extra\n"),
+            &saved.replacen("COMPONENT", "SYSTEM", 1),
+        ] {
+            assert!(tire.read_checkpoint(bad).is_err());
+            assert_eq!(tire.write_checkpoint().unwrap(), saved);
+        }
+        tire.read_checkpoint(&initial).unwrap();
+        assert_eq!(tire.spindle(), spindle);
+        assert_eq!(tire.time(), 0.);
+        assert_eq!(tire.output().unwrap().mesh_state, start);
+        tire.read_checkpoint(&saved).unwrap();
+        assert_eq!(tire.spindle(), spindle);
+        assert!((tire.time() - 1e-3).abs() < 1e-15);
+        assert_eq!(tire.output().unwrap().mesh_state, stepped);
+    }
+}

@@ -170,3 +170,67 @@ impl<E: Element> Mesh<E> {
         reader.check_at_end()
     }
 }
+
+// ChFEATire registers only the tire mesh in ChAssembly::Components.
+// In the joined solver the spindle is an extra, last rotation node.
+// Unused ANCF8 centers are fixed only for the solve, not in the C++ file.
+impl<E: Element + Clone> Mesh<E> {
+    fn tire_component(&self, spindle: usize) -> Option<Self> {
+        if spindle.checked_add(1)? != self.nodes.len() || !self.nodes.last()?.rotates {
+            return None;
+        }
+        let mut component = self.clone();
+        component.nodes.pop();
+        for node in &mut component.nodes {
+            node.fixed = false;
+        }
+        Some(component)
+    }
+
+    fn tire_item(&self) -> Option<crate::chrono_io::checkpoint::Item> {
+        let (x, v) = self.state();
+        let mut item = crate::chrono_io::checkpoint::Item {
+            x,
+            v,
+            acceleration: self.accelerations(),
+            ..Default::default()
+        };
+        self.save_internal_state(&mut item.internal)?;
+        Some(item)
+    }
+
+    pub(crate) fn write_tire_component(&self, spindle: usize) -> Option<String> {
+        use crate::chrono_io::checkpoint::{Checkpoint, Type};
+        let mut file = Checkpoint::new(Type::Component, false);
+        file.set_time(self.time()).ok()?;
+        file.save_items(&[self.tire_component(spindle)?.tire_item()?])
+            .ok()?;
+        Some(file.write_file())
+    }
+
+    pub(crate) fn read_tire_component(&mut self, spindle: usize, text: &str) -> Option<()> {
+        use crate::chrono_io::checkpoint::{Checkpoint, Type};
+        let mut file = Checkpoint::new(Type::Component, false);
+        file.read_file(text).ok()?;
+        let mut component = self.tire_component(spindle)?;
+        let mut item = component.tire_item()?;
+        if file.counts() != [item.x.len(), item.v.len()] {
+            return None;
+        }
+        file.load_items(std::slice::from_mut(&mut item)).ok()?;
+        if !file.rest()?.trim().is_empty() {
+            return None;
+        }
+        component.set_state(&item.x, &item.v).ok()?;
+        component.set_accelerations(&item.acceleration).ok()?;
+        let mut reader = CheckpointReader::new(item.internal.entries().to_vec());
+        component.load_internal_state(&mut reader).ok()?;
+        for (node, original) in component.nodes.iter_mut().zip(&self.nodes) {
+            node.fixed = original.fixed;
+        }
+        component.nodes.push(self.nodes[spindle].clone());
+        component.set_time(file.time());
+        *self = component;
+        Some(())
+    }
+}
