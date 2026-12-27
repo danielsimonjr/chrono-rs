@@ -294,7 +294,10 @@ fn compound_smc_primitives_share_one_material() {
     assert_eq!(body.collision_shape_count(), 3);
     assert_eq!(body.material.friction, Some(0.5));
     sim.step().unwrap();
-    assert_eq!(sim.system().bodies()[0].position, chrono_rs::math::Vec3::ZERO);
+    assert_eq!(
+        sim.system().bodies()[0].position,
+        chrono_rs::math::Vec3::ZERO
+    );
 
     let mixed = model.replacen("material: steel", "material: rubber", 1);
     let catalog = BTreeMap::from([("m.yaml", mixed.as_str()), ("s.yaml", solver)]);
