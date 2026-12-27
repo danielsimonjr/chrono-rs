@@ -1943,6 +1943,21 @@ or 16000 FEA nodes with 17-digit numbers); a write past a limit is refused with
 the database unchanged (`tests/output_limits.rs` and `.mjs`, which also read the
 Wasm memory).
 
+`System::write_output(frame, &mut database)` writes the live assembly at its
+current time. In JavaScript, call `system.openOutput({ format, mode })` once,
+`system.writeOutput(frame)` for each sample, and `system.finishOutput()` to
+read the text or bytes. A fresh `openOutput` replaces the previous database.
+A refused frame returns `false` and leaves prior frames intact. The snapshot
+excludes removed items and mesh nodes, as in `ChSystem::WriteOutput`.
+
+This adapter has partial coverage. Compact links and loads use one-based
+indices. Joint gaps follow the solver row convention. Rod forces follow
+the inward X axes and stored pairs of joint markers supply the reaction
+axes. Joints without a stored marker pair use world axes. Shaft acceleration
+is zero without tracked motion. A compact drive reports its stored relative
+coordinate, which can omit a motor offset or completed turns. See
+`tests/system_output.rs` and `tests/system_output.mjs`.
+
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the
 ini file, the asset file with materials and shapes (spheres, ellipsoids,
 cylinders, boxes and triangle meshes), and for each frame the scene script,

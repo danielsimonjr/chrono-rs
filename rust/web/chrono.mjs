@@ -2808,7 +2808,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             // A new openOutput replaces the database. finishOutput returns the current text or bytes.
             openOutput(options = {}) { output = outputApi(wasm, options); },
             writeOutput(frame) {
-                check(output && Number.isInteger(frame) && frame >= -2147483648 && frame <= 2147483647);
+                check(output && int32(frame));
                 return !!wasm.system_write_output(frame);
             },
             finishOutput() { check(output); return output.finish(); },
