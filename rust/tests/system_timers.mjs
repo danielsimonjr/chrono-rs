@@ -86,4 +86,14 @@ for (let id = 0; id < 5; id++) {
     world.step(h);
     assert.deepEqual(Object.values(world.stepTimers()), Array(8).fill(0));
 }
+// Each part of the step takes twice the time of the one before it, so that the names tell them apart.
+{
+    const world = await scene(0);
+    let n = 0;
+    world.setClock(() => 2 ** n++);
+    world.step(h);
+    const t = world.stepTimers();
+    const order = [t.setup, t.update, t.collision, t.jacobian, t.lsSetup, t.lsSolve, t.advance, t.step];
+    assert.ok(order.every((x, i) => x > (i === 0 ? 0 : order[i - 1])), `${order}`);
+}
 console.log("system timers: 5 scenes, 25 stages, steps with a clock bit for bit");
