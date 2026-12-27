@@ -82,6 +82,10 @@ impl VehicleModel {
                 method,
             )
             .ok_or(ModelError::Invalid)?;
+        // A hull group can exist without containing any hulls.
+        if model.shape_instances().is_empty() {
+            return Err(ModelError::Invalid);
+        }
         Ok(model)
     }
 
