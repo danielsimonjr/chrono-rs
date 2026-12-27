@@ -603,3 +603,26 @@ fn running(r: &mut Option<Box<Running>>) -> Result<&mut Running, CosimError> {
     r.as_deref_mut()
         .ok_or(CosimError::Phase("the tire is not initialized"))
 }
+
+impl FlexibleTire {
+    /// `ChDeformableTire::WriteCheckpoint` in ASCII component format.
+    /// The calling vehicle owns the spindle and must restore it separately.
+    pub fn write_checkpoint(&self) -> Option<String> {
+        let r = self.running.as_ref()?;
+        r.stepper
+            .integrable()
+            .mesh()
+            .write_tire_component(r.spindle)
+    }
+
+    /// `ChDeformableTire::ReadCheckpoint`. Requires the same initialized
+    /// tire. Rejects malformed or mismatched state before replacing the mesh.
+    pub fn read_checkpoint(&mut self, text: &str) -> Result<(), CosimError> {
+        let r = running(&mut self.running)?;
+        r.stepper
+            .integrable_mut()
+            .mesh_mut()
+            .read_tire_component(r.spindle, text)
+            .ok_or(invalid("invalid tire component checkpoint"))
+    }
+}

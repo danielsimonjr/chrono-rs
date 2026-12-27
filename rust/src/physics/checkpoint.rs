@@ -215,6 +215,7 @@ fn read_body_overrides(
 
 fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
     match response {
+        Response::FedaShock => None, // Like other ODEs, requires an in-memory checkpoint.
         Response::Linear(coefficient) => {
             w.u8(0)?;
             w.f64(*coefficient)
@@ -2159,6 +2160,9 @@ impl System {
             Solver::Apgd => 4,
             Solver::ChronoPsor => 5,
             Solver::ChronoBb => 6,
+            Solver::Krylov(crate::linear::IterativeLsMethod::Gmres) => 7,
+            Solver::Krylov(crate::linear::IterativeLsMethod::Bicgstab) => 8,
+            Solver::Krylov(crate::linear::IterativeLsMethod::Minres) => 9,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -2738,6 +2742,9 @@ impl System {
             4 => Solver::Apgd,
             5 => Solver::ChronoPsor,
             6 => Solver::ChronoBb,
+            7 => Solver::Krylov(crate::linear::IterativeLsMethod::Gmres),
+            8 => Solver::Krylov(crate::linear::IterativeLsMethod::Bicgstab),
+            9 => Solver::Krylov(crate::linear::IterativeLsMethod::Minres),
             _ => return None,
         };
 
@@ -3588,6 +3595,12 @@ mod tests {
             (4, Solver::Apgd),
             (5, Solver::ChronoPsor),
             (6, Solver::ChronoBb),
+            (7, Solver::Krylov(crate::linear::IterativeLsMethod::Gmres)),
+            (
+                8,
+                Solver::Krylov(crate::linear::IterativeLsMethod::Bicgstab),
+            ),
+            (9, Solver::Krylov(crate::linear::IterativeLsMethod::Minres)),
         ] {
             let bytes = archive(tag);
             let restored = System::from_checkpoint(&bytes).unwrap();
@@ -3598,7 +3611,7 @@ mod tests {
             assert!(restored.apgd_solve_stats().is_none());
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
-        for tag in [7, u8::MAX] {
+        for tag in [10, u8::MAX] {
             assert!(System::from_checkpoint(&archive(tag)).is_none());
         }
     }

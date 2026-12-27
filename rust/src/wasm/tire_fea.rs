@@ -100,6 +100,25 @@ fn with_spec(change: impl FnOnce(&mut TireSpec) -> bool) -> bool {
     changed
 }
 
+/// Return the same fourteen coefficients as contact_material_default(SMC).
+#[no_mangle]
+pub extern "C" fn tire_fea_contact_material() -> usize {
+    use crate::physics::contact_material::ContactMaterial;
+    write(|out| {
+        let m = SPEC.with_borrow(|s| s.as_ref()?.contact_material())?;
+        let values = super::contact_material::material_values(&ContactMaterial::Smc(m));
+        out.extend(values.into_iter().map(f64::from));
+        Some(())
+    })
+}
+
+/// Read the SMC fields from mesh_values. A successful edit invalidates the mesh.
+#[no_mangle]
+pub extern "C" fn tire_fea_set_contact_material() -> bool {
+    let m = DATA.with_borrow(|v| super::contact_material::smc(v));
+    m.is_some_and(|m| with_spec(|s| s.set_contact_material(m)))
+}
+
 /// `set_divisions` of a profile tire. Clears the mesh on success.
 #[no_mangle]
 pub extern "C" fn tire_fea_set_divisions(
@@ -519,6 +538,73 @@ fn put_vectors(values: impl Iterator<Item = Vec3>) -> usize {
     let size = out.len();
     DATA.set(out);
     size
+}
+
+/// The ten display settings of visual_fea_add followed by shell resolution and wireframe.
+#[no_mangle]
+pub extern "C" fn tire_fea_request_shape() -> i32 {
+    use crate::assets::record::FeaShape;
+    let shape = DATA.with_borrow(|v| {
+        if v.len() != 12
+            || v[10].fract() != 0.
+            || !(2. ..=i32::MAX as f64).contains(&v[10])
+            || !matches!(v[11], 0. | 1.)
+        {
+            return None;
+        }
+        let s = super::display::fea_settings(v)?;
+        Some(FeaShape {
+            data: s.data,
+            colormap: s.colormap,
+            mesh_color: s.color,
+            range: s.range,
+            smooth_faces: s.smooth,
+            shrink_elements: s.shrink.is_some(),
+            shrink_factor: s.shrink.unwrap_or(0.9),
+            undeformed_reference: s.undeformed,
+            shell_resolution: v[10] as i32,
+            wireframe: v[11] != 0.,
+            ..Default::default()
+        })
+    });
+    SPEC.with_borrow_mut(|spec| spec.as_mut()?.add_visual_shape_fea(shape?.into()))
+        .map_or(-1, |i| i as i32)
+}
+
+#[no_mangle]
+pub extern "C" fn tire_fea_attach_shapes(enabled: bool) -> i32 {
+    SPEC.with_borrow(|spec| {
+        MESH.with_borrow_mut(|mesh| {
+            spec.as_ref()?
+                .add_visualization_assets(mesh.as_mut()?, enabled)
+        })
+    })
+    .map_or(-1, |n| n as i32)
+}
+
+#[no_mangle]
+pub extern "C" fn tire_fea_clear_shapes() {
+    MESH.with_borrow_mut(|mesh| {
+        if let Some(mesh) = mesh {
+            mesh.remove_visualization_assets();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn tire_fea_shapes() -> usize {
+    write(|out| {
+        MESH.with_borrow(|mesh| {
+            for shape in &mesh.as_ref()?.visual_shapes {
+                out.extend(super::assets::fea_values(shape.settings()));
+                out.extend([
+                    f64::from(shape.shell_resolution),
+                    f64::from(shape.wireframe),
+                ]);
+            }
+            Some(())
+        })
+    })
 }
 
 /// SolidFEATire. INPUT is JSON, a zero byte and the Abaqus text. DATA gives the

@@ -426,3 +426,43 @@ for (const tire of ["rigid", "rigidMesh"]) {
     console.log(`models wrapper shapes: ${count} shapes, links and calls, ${shapes} chassis and ${wheels} spindle shapes, ` +
         `largest differences ${JSON.stringify(worst)}; memory ${bytes} bytes`);
 }
+
+// HMMWV::SetChassisCollisionGeometry replaces the stock list and its material table.
+{
+    const chassisGeometry = { materials: [{ mu: 0.625 }],
+        collSpheres: [{ position: [0, 0, 1], radius: 0.4, material: 0 }],
+        collCones: [{ radius: 0.2, length: 1, material: 0 }] };
+    for (const name of ["HMMWV_Full", "HMMWV_Reduced"]) {
+        for (const contactMethod of ["nsc", "smc"]) {
+            const options = { chassisCollision: "mesh", chassisGeometry, tire: "tmeasy", contactMethod };
+            assert.deepEqual(models.vehicleModelFiles(name, options), []);
+            const { chassis, spindles } = models.vehicleModelContact(name, options);
+            assert.equal(chassis.length, 1);
+            assert.equal(spindles.length, 2);
+            const shapes = chassis[0].shapes;
+            assert.deepEqual(shapes.map(s => s.type).sort(), ["cone", "sphere"]);
+            assert.deepEqual(shapes.find(s => s.type === "sphere").position, [0, 0, 1]);
+            assert.deepEqual(shapes.find(s => s.type === "cone").size, [0.2, 1, 0]);
+            assert.ok(shapes.every(s => s.material.friction === 0.625));
+        }
+        assert.throws(() => models.vehicleModelContact(name, { chassisGeometry: {} }), RangeError);
+        assert.throws(() => models.vehicleModelContact(name, { chassisGeometry: { ...chassisGeometry, materials: [] } }), RangeError);
+    }
+    assert.throws(() => models.vehicleModelContact("Sedan", { chassisGeometry }), RangeError);
+}
+
+{
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const options = { chassisCollision: "mesh", tire: "tmeasy" };
+    const empty = { materials: [{}], collHulls: [{ material: 0, hulls: [] }] };
+    const invalid = { ...options, chassisGeometry: empty };
+    assert.throws(() => models.vehicleModelContact("HMMWV_Reduced", invalid), RangeError);
+    assert.throws(() => system.addVehicleModel("HMMWV_Reduced", invalid), RangeError);
+    assert.throws(() => system.addVehicleModel("HMMWV_Reduced", { ...options, chassisGeometry: {} }), RangeError);
+    const chassisGeometry = { materials: [{ mu: 0.625 }],
+        collSpheres: [{ position: [0, 0, 1], radius: 0.4, material: 0 }] };
+    const car = system.addVehicleModel("HMMWV_Reduced", { ...options, chassisGeometry });
+    const view = system.world.contactable(car.chassis);
+    assert.deepEqual(view.collisionShapeInstance(0).frame.position, [0, 0, 1]);
+    assert.equal(view.collisionShapeInstance(1), null);
+}

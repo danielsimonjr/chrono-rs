@@ -46,7 +46,7 @@ const { system, car } = await scene();
 run(car, 200, 0.5);
 car.setDriveMode("reverse");
 car.setAerodynamicDrag(0.5, 5, 1.2);
-car.addExternalLoad({ force: [0, 300, 0], point: [0.5, 0, 0.2], torque: [0, 0, 40] });
+car.addExternalLoad({ name: "côté", force: [0, 300, 0], point: [0.5, 0, 0.2], torque: [0, 0, 40] });
 assert.equal(car.applyParkingBrake(true), true);
 run(car, 30, 0.3);
 const saved = system.checkpoint();
@@ -56,6 +56,9 @@ const state = car.state();
 
 // Detour: release the brake, go forward, add a load, and step; the restore takes all of it back.
 system.restore(saved);
+assert.equal(car.externalLoadName(0), "Chassis_drag");
+assert.equal(car.externalLoadName(1), "côté");
+assert.throws(() => car.externalLoadName(2), RangeError);
 assert.equal(car.applyParkingBrake(false), false);
 car.setDriveMode("forward");
 car.addExternalLoad({ force: [1000, 0, 0] });
@@ -63,6 +66,9 @@ car.disconnectDriveline();
 assert.deepEqual([car.driveMode(), car.parkingBrake(), car.isDrivelineDisconnected()], ["forward", false, true]);
 run(car, 40, 0.8);
 system.restore(saved);
+assert.equal(car.externalLoadName(0), "Chassis_drag");
+assert.equal(car.externalLoadName(1), "côté");
+assert.throws(() => car.externalLoadName(2), RangeError);
 run(car, 150, 0.3);
 assert.ok(same(system.checkpoint(), reference), "the restored vehicle departs from the saved run");
 assert.deepEqual(car.state(), state);
@@ -71,7 +77,11 @@ assert.deepEqual([car.driveMode(), car.parkingBrake(), car.isDrivelineDisconnect
 assert.equal(car.applyParkingBrake(true), true);
 assert.equal(car.applyParkingBrake(false), false);
 car.setDriveMode("reverse");
+car.setExternalLoad(1, {});
+assert.equal(car.externalLoadName(1), "côté");
+assert.throws(() => car.addExternalLoad({ name: "é".repeat(2049) }), RangeError);
 assert.equal(car.addExternalLoad({ force: [1, 0, 0] }), 2);
+assert.equal(car.externalLoadName(2), "");
 
 // A vehicle checkpoint needs the same installation: another instance without it refuses and keeps its world.
 {

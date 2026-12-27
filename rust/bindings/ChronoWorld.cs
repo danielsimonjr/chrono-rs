@@ -33,7 +33,7 @@ namespace ChronoRs {
     }
 
     // The solvers of the SetSolver overloads. The sparse ones need an implicit timestepper.
-    public enum Solver { Psor, PJacobi, Bb, Apgd, SparseLu, SparseQr }
+    public enum Solver { Psor, PJacobi, Bb, Apgd, SparseLu, SparseQr, Gmres, BiCGSTAB, Minres }
 
     // ChTimestepper::Type.
     public enum Timestepper {

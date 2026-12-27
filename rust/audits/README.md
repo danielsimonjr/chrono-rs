@@ -36,16 +36,16 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono/geometry | 30 | 698 | 0 | 26 | 672 | 100.0% |
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 0 | 2 | 212 | 100.0% |
-| src/chrono/multicore_math | 12 | 524 | 97 | 318 | 109 | 52.9% |
+| src/chrono/multicore_math | 12 | 524 | 0 | 307 | 217 | 100.0% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1 | 625 | 2967 | 100.0% |
+| src/chrono/physics | 110 | 3593 | 1 | 625 | 2967 | 99.97% |
 | src/chrono/serialization | 7 | 417 | 0 | 15 | 402 | 100.0% |
 | src/chrono/solver | 48 | 816 | 0 | 71 | 745 | 100.0% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
 | src/chrono/utils | 18 | 658 | 0 | 95 | 563 | 100.0% |
 | src/chrono_cascade | 7 | 35 | 0 | 11 | 24 | 100.0% |
 | src/chrono_dem | 2 | 44 | 0 | 11 | 33 | 100.0% |
-| src/chrono_dem/gpu | 10 | 92 | 3 | 31 | 58 | 95.1% |
+| src/chrono_dem/gpu | 10 | 92 | 1 | 31 | 60 | 98.4% |
 | src/chrono_dem/physics | 4 | 187 | 0 | 15 | 172 | 100.0% |
 | src/chrono_dem/utils | 3 | 9 | 0 | 0 | 9 | 100.0% |
 | src/chrono_dem/visualization | 1 | 41 | 0 | 5 | 36 | 100.0% |
@@ -76,7 +76,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_models/vehicle/bmw | 18 | 181 | 0 | 17 | 164 | 100.0% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 0 | 17 | 202 | 100.0% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 0 | 15 | 174 | 100.0% |
-| src/chrono_models/vehicle/feda | 16 | 211 | 49 | 16 | 146 | 74.9% |
+| src/chrono_models/vehicle/feda | 16 | 211 | 4 | 16 | 191 | 97.9% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 0 | 17 | 140 | 100.0% |
 | src/chrono_models/vehicle/gclass | 14 | 134 | 0 | 16 | 118 | 100.0% |
 | src/chrono_models/vehicle/generic | 4 | 34 | 1 | 4 | 29 | 96.7% |
@@ -92,7 +92,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_models/vehicle/hmmwv/powertrain | 6 | 31 | 0 | 5 | 26 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/steering | 3 | 38 | 0 | 3 | 35 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/suspension | 2 | 86 | 0 | 4 | 82 | 100.0% |
-| src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 4 | 9 | 68 | 94.4% |
+| src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 0 | 9 | 72 | 100.0% |
 | src/chrono_models/vehicle/jeep | 15 | 133 | 0 | 15 | 118 | 100.0% |
 | src/chrono_models/vehicle/kraz | 18 | 184 | 0 | 18 | 166 | 100.0% |
 | src/chrono_models/vehicle/m113 | 9 | 128 | 0 | 14 | 114 | 100.0% |
@@ -125,7 +125,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_pardisomkl | 2 | 14 | 0 | 8 | 6 | 100.0% |
 | src/chrono_parsers | 5 | 508 | 0 | 467 | 41 | 100.0% |
 | src/chrono_parsers/urdf | 2 | 45 | 0 | 10 | 35 | 100.0% |
-| src/chrono_parsers/yaml | 8 | 207 | 9 | 8 | 190 | 95.5% |
+| src/chrono_parsers/yaml | 8 | 207 | 8 | 8 | 191 | 96.0% |
 | src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
 | src/chrono_precice | 5 | 288 | 0 | 16 | 272 | 100.0% |
@@ -150,7 +150,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_sensor/utils | 7 | 83 | 0 | 10 | 73 | 100.0% |
 | src/chrono_sensor/vulkan | 7 | 75 | 0 | 53 | 22 | 100.0% |
 | src/chrono_swig/chrono_csharp | 1 | 1 | 0 | 1 | 0 | — |
-| src/chrono_swig/interface/core | 1 | 22 | 3 | 2 | 17 | 85.0% |
+| src/chrono_swig/interface/core | 1 | 22 | 0 | 2 | 20 | 100.0% |
 | src/chrono_synchrono | 2 | 43 | 0 | 4 | 39 | 100.0% |
 | src/chrono_synchrono/agent | 7 | 102 | 0 | 6 | 96 | 100.0% |
 | src/chrono_synchrono/communication | 1 | 15 | 0 | 1 | 14 | 100.0% |
@@ -162,7 +162,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_synchrono/flatbuffer | 1 | 15 | 0 | 3 | 12 | 100.0% |
 | src/chrono_synchrono/flatbuffer/message | 13 | 780 | 0 | 98 | 682 | 100.0% |
 | src/chrono_synchrono/utils | 3 | 18 | 0 | 1 | 17 | 100.0% |
-| src/chrono_vehicle | 15 | 393 | 1 | 64 | 328 | 99.7% |
+| src/chrono_vehicle | 15 | 393 | 0 | 64 | 329 | 100.0% |
 | src/chrono_vehicle/chassis | 10 | 81 | 0 | 12 | 69 | 100.0% |
 | src/chrono_vehicle/cosim | 7 | 91 | 0 | 0 | 91 | 100.0% |
 | src/chrono_vehicle/cosim/mbs | 5 | 97 | 2 | 4 | 91 | 97.8% |
@@ -199,14 +199,14 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 0 | 2 | 39 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1245 | 0 | 30 | 1215 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 2 | 20 | 115 | 98.3% |
-| src/chrono_vehicle/wheeled_vehicle/tire | 23 | 420 | 5 | 28 | 387 | 98.7% |
+| src/chrono_vehicle/wheeled_vehicle/tire | 23 | 420 | 2 | 28 | 390 | 99.5% |
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 0 | 2 | 12 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 0 | 1 | 12 | 100.0% |
 | src/chrono_vsg | 4 | 133 | 0 | 133 | 0 | — |
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33734 | 182 | 5621 | 27931 | 99.4% |
+| **All folders** | 1607 | 33734 | 26 | 5610 | 28098 | 99.9% |
 
 ## Entries by source
 
@@ -506,18 +506,18 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChUtilsJSON.h](ChUtilsJSON.h.tsv) | 20 | 0 | 0 | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 100.0% | 100.0% | 100.0% |
 | [ChUtilsYAML.h](ChUtilsYAML.h.tsv) | 30 | 0 | 0 | 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 | 100.0% | 100.0% | 100.0% |
 | [ChWriterCSV.h](ChWriterCSV.h.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
-| [matrix.h](matrix.h.tsv) | 87 | 8 | 44 | 35 | 8 / 44 / 35 | 8 / 44 / 35 | 8 / 44 / 35 | 81.4% | 81.4% | 81.4% |
-| [real.h](real.h.tsv) | 28 | 15 | 13 | 0 | 15 / 13 / 0 | 15 / 13 / 0 | 15 / 13 / 0 | 0.0% | 0.0% | 0.0% |
-| [real2.h](real2.h.tsv) | 33 | 7 | 4 | 22 | 7 / 4 / 22 | 7 / 4 / 22 | 7 / 4 / 22 | 75.9% | 75.9% | 75.9% |
-| [real3.h](real3.h.tsv) | 67 | 25 | 12 | 30 | 25 / 12 / 30 | 25 / 12 / 30 | 25 / 12 / 30 | 54.5% | 54.5% | 54.5% |
-| [real4.h](real4.h.tsv) | 84 | 26 | 38 | 20 | 26 / 38 / 20 | 26 / 38 / 20 | 26 / 38 / 20 | 43.5% | 43.5% | 43.5% |
+| [matrix.h](matrix.h.tsv) | 87 | 0 | 44 | 43 | 0 / 44 / 43 | 0 / 44 / 43 | 0 / 44 / 43 | 100.0% | 100.0% | 100.0% |
+| [real.h](real.h.tsv) | 28 | 0 | 13 | 15 | 0 / 13 / 15 | 0 / 13 / 15 | 0 / 13 / 15 | 100.0% | 100.0% | 100.0% |
+| [real2.h](real2.h.tsv) | 33 | 0 | 4 | 29 | 0 / 4 / 29 | 0 / 4 / 29 | 0 / 4 / 29 | 100.0% | 100.0% | 100.0% |
+| [real3.h](real3.h.tsv) | 67 | 0 | 12 | 55 | 0 / 12 / 55 | 0 / 12 / 55 | 0 / 12 / 55 | 100.0% | 100.0% | 100.0% |
+| [real4.h](real4.h.tsv) | 84 | 0 | 36 | 48 | 0 / 36 / 48 | 0 / 36 / 48 | 0 / 36 / 48 | 100.0% | 100.0% | 100.0% |
 | [simd.h](simd.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
-| [simd_avx.h](simd_avx.h.tsv) | 38 | 0 | 38 | 0 | 0 / 38 / 0 | 0 / 38 / 0 | 0 / 38 / 0 | — | — | — |
-| [simd_non.h](simd_non.h.tsv) | 57 | 0 | 57 | 0 | 0 / 57 / 0 | 0 / 57 / 0 | 0 / 57 / 0 | — | — | — |
-| [simd_sse.h](simd_sse.h.tsv) | 38 | 0 | 38 | 0 | 0 / 38 / 0 | 0 / 38 / 0 | 0 / 38 / 0 | — | — | — |
-| [thrust.h](thrust.h.tsv) | 20 | 1 | 19 | 0 | 1 / 19 / 0 | 1 / 19 / 0 | 1 / 19 / 0 | 0.0% | 0.0% | 0.0% |
-| [types.h](types.h.tsv) | 59 | 14 | 45 | 0 | 14 / 45 / 0 | 14 / 45 / 0 | 14 / 45 / 0 | 0.0% | 0.0% | 0.0% |
-| [utility.h](utility.h.tsv) | 11 | 1 | 8 | 2 | 1 / 8 / 2 | 1 / 8 / 2 | 1 / 8 / 2 | 66.7% | 66.7% | 66.7% |
+| [simd_avx.h](simd_avx.h.tsv) | 38 | 0 | 36 | 2 | 0 / 36 / 2 | 0 / 36 / 2 | 0 / 36 / 2 | 100.0% | 100.0% | 100.0% |
+| [simd_non.h](simd_non.h.tsv) | 57 | 0 | 52 | 5 | 0 / 52 / 5 | 0 / 52 / 5 | 0 / 52 / 5 | 100.0% | 100.0% | 100.0% |
+| [simd_sse.h](simd_sse.h.tsv) | 38 | 0 | 36 | 2 | 0 / 36 / 2 | 0 / 36 / 2 | 0 / 36 / 2 | 100.0% | 100.0% | 100.0% |
+| [thrust.h](thrust.h.tsv) | 20 | 0 | 19 | 1 | 0 / 19 / 1 | 0 / 19 / 1 | 0 / 19 / 1 | 100.0% | 100.0% | 100.0% |
+| [types.h](types.h.tsv) | 59 | 0 | 45 | 14 | 0 / 45 / 14 | 0 / 45 / 14 | 0 / 45 / 14 | 100.0% | 100.0% | 100.0% |
+| [utility.h](utility.h.tsv) | 11 | 0 | 8 | 3 | 0 / 8 / 3 | 0 / 8 / 3 | 0 / 8 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChParticleEmitter.h](ChParticleEmitter.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChParticleEventTrigger.h](ChParticleEventTrigger.h.tsv) | 21 | 0 | 1 | 20 | 0 / 1 / 20 | 0 / 1 / 20 | 0 / 1 / 20 | 100.0% | 100.0% | 100.0% |
 | [ChParticleProcessEvent.h](ChParticleProcessEvent.h.tsv) | 23 | 0 | 1 | 22 | 0 / 1 / 22 | 0 / 1 / 22 | 0 / 1 / 22 | 100.0% | 100.0% | 100.0% |
@@ -733,7 +733,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChDemGpuAlloc.h](ChDemGpuAlloc.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
 | [ChDemGpuMathUtils.cuh](ChDemGpuMathUtils.cuh.tsv) | 11 | 0 | 11 | 0 | 0 / 11 / 0 | 0 / 11 / 0 | 0 / 11 / 0 | — | — | — |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
-| [ChDemSMC.cu](ChDemSMC.cu.tsv) | 15 | 2 | 4 | 9 | 2 / 4 / 9 | 2 / 4 / 9 | 2 / 4 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChDemSMC.cu](ChDemSMC.cu.tsv) | 15 | 0 | 4 | 11 | 0 / 4 / 11 | 0 / 4 / 11 | 0 / 4 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMCtrimesh.cu](ChDemSMCtrimesh.cu.tsv) | 4 | 1 | 1 | 2 | 0 / 1 / 3 | 0 / 1 / 3 | 1 / 1 / 2 | 100.0% | 100.0% | 66.7% |
 | [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 0 | 7 | 1 | 0 / 7 / 1 | 0 / 7 / 1 | 0 / 7 / 1 | 100.0% | 100.0% | 100.0% |
@@ -902,13 +902,13 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [Duro_ToeBarDeDionAxle.h](Duro_ToeBarDeDionAxle.h.tsv) | 32 | 0 | 1 | 31 | 0 / 1 / 31 | 0 / 1 / 31 | 0 / 1 / 31 | 100.0% | 100.0% | 100.0% |
 | [Duro_Vehicle.h](Duro_Vehicle.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
 | [Duro_Wheel.h](Duro_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [FEDA.h](FEDA.h.tsv) | 40 | 38 | 2 | 0 | 38 / 2 / 0 | 38 / 2 / 0 | 38 / 2 / 0 | 0.0% | 0.0% | 0.0% |
+| [FEDA.h](FEDA.h.tsv) | 40 | 4 | 2 | 34 | 0 / 2 / 38 | 0 / 2 / 38 | 4 / 2 / 34 | 100.0% | 100.0% | 89.5% |
 | [FEDA_AntirollBarRSD.h](FEDA_AntirollBarRSD.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [FEDA_AutomaticTransmissionSimpleMap.h](FEDA_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [FEDA_BrakeShafts.h](FEDA_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [FEDA_BrakeSimple.h](FEDA_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [FEDA_Chassis.h](FEDA_Chassis.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [FEDA_DoubleWishbone.h](FEDA_DoubleWishbone.h.tsv) | 60 | 8 | 2 | 50 | 8 / 2 / 50 | 8 / 2 / 50 | 8 / 2 / 50 | 86.2% | 86.2% | 86.2% |
+| [FEDA_DoubleWishbone.h](FEDA_DoubleWishbone.h.tsv) | 60 | 0 | 2 | 58 | 0 / 2 / 58 | 0 / 2 / 58 | 0 / 2 / 58 | 100.0% | 100.0% | 100.0% |
 | [FEDA_Driveline4WD.h](FEDA_Driveline4WD.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [FEDA_EngineSimpleMap.h](FEDA_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [FEDA_Pac02Tire.h](FEDA_Pac02Tire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
@@ -916,7 +916,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [FEDA_RigidTire.h](FEDA_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [FEDA_TMeasyTire.h](FEDA_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [FEDA_TMsimpleTire.h](FEDA_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [FEDA_Vehicle.h](FEDA_Vehicle.h.tsv) | 20 | 3 | 1 | 16 | 3 / 1 / 16 | 3 / 1 / 16 | 3 / 1 / 16 | 84.2% | 84.2% | 84.2% |
+| [FEDA_Vehicle.h](FEDA_Vehicle.h.tsv) | 20 | 0 | 1 | 19 | 0 / 1 / 19 | 0 / 1 / 19 | 0 / 1 / 19 | 100.0% | 100.0% | 100.0% |
 | [FEDA_Wheel.h](FEDA_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [Gator.h](Gator.h.tsv) | 33 | 0 | 2 | 31 | 0 / 2 / 31 | 0 / 2 / 31 | 0 / 2 / 31 | 100.0% | 100.0% | 100.0% |
 | [Gator_AutomaticTransmissionSimple.h](Gator_AutomaticTransmissionSimple.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1003,12 +1003,12 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [HMMWV_RackPinion.h](HMMWV_RackPinion.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_DoubleWishbone.h](HMMWV_DoubleWishbone.h.tsv) | 58 | 0 | 2 | 56 | 0 / 2 / 56 | 0 / 2 / 56 | 0 / 2 / 56 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_DoubleWishboneReduced.h](HMMWV_DoubleWishboneReduced.h.tsv) | 28 | 0 | 2 | 26 | 0 / 2 / 26 | 0 / 2 / 26 | 0 / 2 / 26 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_ANCF4LumpedTire.h](HMMWV_ANCF4LumpedTire.h.tsv) | 11 | 2 | 1 | 8 | 1 / 1 / 9 | 2 / 1 / 8 | 2 / 1 / 8 | 90.0% | 80.0% | 80.0% |
-| [HMMWV_ANCFTire.h](HMMWV_ANCFTire.h.tsv) | 9 | 1 | 1 | 7 | 0 / 1 / 8 | 1 / 1 / 7 | 0 / 1 / 8 | 100.0% | 87.5% | 100.0% |
+| [HMMWV_ANCF4LumpedTire.h](HMMWV_ANCF4LumpedTire.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_ANCFTire.h](HMMWV_ANCFTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_Pac02Tire.h](HMMWV_Pac02Tire.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_Pac89Tire.h](HMMWV_Pac89Tire.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_ReissnerTire.h](HMMWV_ReissnerTire.h.tsv) | 9 | 1 | 1 | 7 | 0 / 1 / 8 | 1 / 1 / 7 | 0 / 1 / 8 | 100.0% | 87.5% | 100.0% |
+| [HMMWV_ReissnerTire.h](HMMWV_ReissnerTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_RigidTire.h](HMMWV_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_TMeasyTire.h](HMMWV_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_TMsimpleTire.h](HMMWV_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
@@ -1269,7 +1269,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChParserURDFVisualizationVSG.h](ChParserURDFVisualizationVSG.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
 | [ChParserCfdYAML.h](ChParserCfdYAML.h.tsv) | 9 | 0 | 2 | 7 | 0 / 2 / 7 | 0 / 2 / 7 | 0 / 2 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 2 | 0 | 15 | 0 / 0 / 17 | 0 / 0 / 17 | 2 / 0 / 15 | 100.0% | 100.0% | 88.2% |
-| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 5 | 3 | 76 | 0 / 3 / 81 | 0 / 3 / 81 | 5 / 3 / 76 | 100.0% | 100.0% | 93.8% |
+| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 4 | 3 | 77 | 0 / 3 / 81 | 0 / 3 / 81 | 4 / 3 / 77 | 100.0% | 100.0% | 95.1% |
 | [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 0 | 0 | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 1 | 1 | 13 | 0 / 1 / 14 | 0 / 1 / 14 | 1 / 1 / 13 | 100.0% | 100.0% | 92.9% |
@@ -1479,7 +1479,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChVulkanRTScene.h](ChVulkanRTScene.h.tsv) | 33 | 0 | 14 | 19 | 0 / 14 / 19 | 0 / 14 / 19 | 0 / 14 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
 | [ChChronoCsharp.h](ChChronoCsharp.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChSystem.i](ChSystem.i.tsv) | 22 | 3 | 2 | 17 | 3 / 2 / 17 | 3 / 2 / 17 | 3 / 2 / 17 | 85.0% | 85.0% | 85.0% |
+| [ChSystem.i](ChSystem.i.tsv) | 22 | 0 | 2 | 20 | 0 / 2 / 20 | 0 / 2 / 20 | 0 / 2 / 20 | 100.0% | 100.0% | 100.0% |
 | [SynApi.h](SynApi.h.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [SynChronoManager.h](SynChronoManager.h.tsv) | 40 | 0 | 2 | 38 | 0 / 2 / 38 | 0 / 2 / 38 | 0 / 2 / 38 | 100.0% | 100.0% | 100.0% |
 | [SynAgent.h](SynAgent.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
@@ -1518,7 +1518,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
 | [SynLog.h](SynLog.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
-| [ChChassis.h](ChChassis.h.tsv) | 66 | 1 | 11 | 54 | 1 / 11 / 54 | 1 / 11 / 54 | 1 / 11 / 54 | 98.2% | 98.2% | 98.2% |
+| [ChChassis.h](ChChassis.h.tsv) | 66 | 0 | 11 | 55 | 0 / 11 / 55 | 0 / 11 / 55 | 0 / 11 / 55 | 100.0% | 100.0% | 100.0% |
 | [ChDriveline.h](ChDriveline.h.tsv) | 8 | 0 | 2 | 6 | 0 / 2 / 6 | 0 / 2 / 6 | 0 / 2 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChDriver.h](ChDriver.h.tsv) | 18 | 0 | 4 | 14 | 0 / 4 / 14 | 0 / 4 / 14 | 0 / 4 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChEngine.h](ChEngine.h.tsv) | 11 | 0 | 4 | 7 | 0 / 4 / 7 | 0 / 4 / 7 | 0 / 4 / 7 | 100.0% | 100.0% | 100.0% |
@@ -1776,8 +1776,8 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ANCFTire.h](ANCFTire.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [ANCFToroidalTire.h](ANCFToroidalTire.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChANCFTire.h](ChANCFTire.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [ChDeformableTire.h](ChDeformableTire.h.tsv) | 21 | 2 | 2 | 17 | 2 / 2 / 17 | 2 / 2 / 17 | 2 / 2 / 17 | 89.5% | 89.5% | 89.5% |
-| [ChFEATire.h](ChFEATire.h.tsv) | 20 | 3 | 1 | 16 | 3 / 1 / 16 | 3 / 1 / 16 | 3 / 1 / 16 | 84.2% | 84.2% | 84.2% |
+| [ChDeformableTire.h](ChDeformableTire.h.tsv) | 21 | 2 | 2 | 17 | 0 / 2 / 19 | 0 / 2 / 19 | 2 / 2 / 17 | 100.0% | 100.0% | 89.5% |
+| [ChFEATire.h](ChFEATire.h.tsv) | 20 | 0 | 1 | 19 | 0 / 1 / 19 | 0 / 1 / 19 | 0 / 1 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChFialaTire.h](ChFialaTire.h.tsv) | 28 | 0 | 1 | 27 | 0 / 1 / 27 | 0 / 1 / 27 | 0 / 1 / 27 | 100.0% | 100.0% | 100.0% |
 | [ChForceElementTire.h](ChForceElementTire.h.tsv) | 33 | 0 | 3 | 30 | 0 / 3 / 30 | 0 / 3 / 30 | 0 / 3 / 30 | 100.0% | 100.0% | 100.0% |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 0 | 1 | 33 | 0 / 1 / 33 | 0 / 1 / 33 | 0 / 1 / 33 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33734 | 182 | 5621 | 27931 | 167 / 5626 / 27941 | 170 / 5657 / 27907 | 180 / 5653 / 27901 | 99.4% | 99.4% | 99.4% |
+| **All reviewed declarations** | 33734 | 26 | 5610 | 28098 | 9 / 5615 / 28110 | 9 / 5646 / 28079 | 26 / 5642 / 28066 | 99.97% | 99.97% | 99.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -57,7 +57,30 @@ for (let i = 0; i < 60; i++) {
     }
     assert.equal(step, 200);
 }
-for (const [axle, options] of [["middle", {}], ["front", { damperMode: 0 }], ["front", { damperMode: 1 }], ["rear", { damperMode: 4 }],
+for (const [axle, options] of [["middle", {}], ["front", { damperMode: 0 }], ["rear", { damperMode: 4 }],
     ["front", { rideHeight: 0.5 }], ["front", { rideHeight: NaN }], ["rear", { damperMode: 2 ** 32 + 1 }]])
     assert.throws(() => models.fedaSuspensionJson(axle, options));
 console.log(`${count} rows, largest relative error ${worst.toExponential(1)}; strut ${largest[0].toExponential(1)}, free run ${largest[1].toExponential(1)}`);
+
+// The same FEDA_ShockODE and FEDA_ShockForce probes as models_feda_suspension.rs.
+const probes = (await read("models-feda-shock.csv")).trim().split("\n").map(row => row.split(",").map(Number));
+for (const axle of ["front", "rear"]) {
+    const json = models.fedaSuspensionJson(axle, { rideHeight: 1, damperMode: 1 });
+    const { world: installed } = await stand(module, json);
+    for (const id of [0, 2]) assert.deepEqual(installed.springStates(id), [0, 0]);
+    installed.setSpringStates(0, [0.5, 123]);
+    assert.equal(installed.springState(0).force, -123);
+    assert.deepEqual(installed.springStates(2), [0, 0]);
+    const world = await createSystem(module, [0, 0, 0]);
+    const ground = world.addBody({ mass: 1, fixed: true });
+    const mass = world.addBody({ mass: 300, position: [0, 0, 1] });
+    const id = world.addTsda(ground, mass, [0, 0, 0], [0, 0, 0], JSON.stringify(JSON.parse(json).Shock));
+    for (const [velocity, ...expected] of probes) {
+        world.setVelocity(mass, [0, 0, velocity]);
+        world.step(0.0005);
+        const got = [...world.springStates(id), world.springState(id).force];
+        assert.equal(got.length, expected.length);
+        got.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) <= 1e-12 * Math.max(1, Math.abs(expected[i])),
+            `${axle} ${velocity} ${v} vs ${expected[i]}`));
+    }
+}

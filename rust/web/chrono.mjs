@@ -795,7 +795,7 @@ function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQ
 // The Wasm instances whose generator chooses points.
 const creating = new WeakSet();
 // The names of setJointSolver by the code of system_joint_solver.
-const JOINT_SOLVERS = ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb"];
+const JOINT_SOLVERS = ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb", "gmres", "bicgstab", "chrono-minres"];
 const MIXTURE_TYPES = ["sphere", "ellipsoid", "box", "cylinder", "cone", "capsule"];
 const geometryCount = n => (check(n > 0), n);
 
@@ -2383,6 +2383,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const solverSelectors = new Map([
         ["bb-contact", wasm.set_bb_contact_solver],
         ["chrono-bb", wasm.set_chrono_bb_solver],
+        ["gmres", () => check(wasm.set_krylov_solver?.(7))],
+        ["bicgstab", () => check(wasm.set_krylov_solver?.(8))],
+        ["chrono-minres", () => check(wasm.set_krylov_solver?.(9))],
         ["pjacobi", wasm.set_pjacobi_solver],
         ["chrono-psor", wasm.set_chrono_psor_solver],
         ["apgd", wasm.set_apgd_solver],
@@ -2800,9 +2803,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     if (callbacks) [collisionCallbacks, nextCallback] = callbacks;
     if (importedBodies === undefined) reset(gravity);
     else if (typeof importedBodies === "number") counts.bodies = importedBodies;
+    let output;
     const stateApi = coupled ? {} : rigidStateApi(wasm, counts);
     return {
         ...(coupled ? {} : {
+            // ChSystem::WriteOutput. One database per system, with the same options as createOutput.
+            // A new openOutput replaces the database. finishOutput returns the current text or bytes.
+            openOutput(options = {}) { output = outputApi(wasm, options); },
+            writeOutput(frame) {
+                check(output && int32(frame));
+                return !!wasm.system_write_output(frame);
+            },
+            finishOutput() { check(output); return output.finish(); },
             reset,
             step(dt) {
                 hooked(this, () => {
@@ -4447,7 +4459,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof select === "function");
             select();
         },
-        // ChSystem::GetSolver: the name that setJointSolver takes; "bb" also stands for "minres". A new system
+        // ChSystem::GetSolver: "minres" is the legacy alias for "bb". Use "chrono-minres" for MINRES. A new system
         // reports "chrono-psor", the ChSolverPSOR of a ChSystemNSC.
         jointSolver: () => JOINT_SOLVERS[wasm.system_joint_solver()],
         // Configure projected solvers without switching the active solver.
@@ -14569,6 +14581,13 @@ function shellApi(wasm, gravity) {
 export const palettes = Object.freeze(["Black body", "Blue", "Brown", "Copper", "Fast", "Inferno",
     "Jet", "Kindlmann", "Plasma", "Red-blue", "Regolith", "Viridis"]);
 
+function feaShapeValues({ data = "surface", range = [0, 1], colormap = "Jet", color = [1, 1, 1], smooth = false, shrink = 0, undeformed = false } = {}) {
+    const type = feaDataTypes.indexOf(data), map = palettes.indexOf(colormap);
+    check(type >= 0 && map >= 0 && typeof smooth === "boolean" && typeof undeformed === "boolean");
+    check(Array.isArray(range) && range.length === 2);
+    return [type, Number(smooth), shrink, Number(undeformed), ...range, map, ...vector(color)];
+}
+
 // ChVisualShapeFEA::DataType in the order of the C++ enum, as createRenderScene names them.
 export const feaDataTypes = Object.freeze(["none", "surface", "contactSurfaces", "loadSurfaces",
     ...["displacement", "speed", "acceleration"].flatMap(name => ["", "X", "Y", "Z"].map(axis => name + axis)),
@@ -15736,11 +15755,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             },
             // ChChassis::AddExternalForceTorque: a load in the chassis COM frame, force (N) at point (m) and
             // torque (N m), applied by the following synchronize calls until setExternalLoad replaces it.
-            addExternalLoad({ force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+            addExternalLoad({ name = "", force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                check(typeof name === "string" && name.length <= 4096);
                 check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
-                const index = wasm.wheeled_sync_external_load(-1, ...force, ...point, ...torque);
+                if (name) writeBytes(wasm, new TextEncoder().encode(name));
+                const index = wasm.wheeled_sync_external_load(name ? -2 : -1, ...force, ...point, ...torque);
                 check(index >= 0);
                 return index;
+            },
+            externalLoadName(index) {
+                check(Number.isInteger(index) && index >= 0 && index < 256);
+                const size = wasm.wheeled_sync_external_load_name(index);
+                check(size >= 0);
+                return size ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(readBytes(wasm, size)) : "";
             },
             setExternalLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
                 check(Number.isInteger(index) && index >= 0);
@@ -16689,9 +16716,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // The handle has visualShapes beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function");
-            const input = wrapperText(name, options);
+            const { chassisGeometry, ...rest } = options;
+            const custom = chassisGeometry !== undefined;
+            if (custom) {
+                check(typeof wasm.vehicle_model_add_geometry === "function");
+                writeVectors(wasm, wasm.mesh_values, geometryNumbers(wasm, chassisGeometry));
+                rest.chassisCollision = "none";
+            }
+            const input = wrapperText(name, rest);
             writeText(wasm, input);
-            const car = syncedVehicle(wasm.vehicle_model_add());
+            const car = syncedVehicle(custom ? wasm.vehicle_model_add_geometry() : wasm.vehicle_model_add());
             // SetChassisVisualizationType, SetSuspensionVisualizationType, SetSteeringVisualizationType,
             // SetWheelVisualizationType, SetTireVisualizationType, SetChassisRearVisualizationType (chassisRear, of the LMTV
             // and the MTV, and the trailer of the Kraz), SetSubchassisVisualizationType (subchassis, the walking beams of
@@ -20527,6 +20561,12 @@ function demApi(wasm, gpu, data) {
                     normal: Array.from(d.subarray(i + 5, i + 8)) });
             }
             return hits;
+        },
+        maxParticleSpeed() {
+            check(!busy && !disposed);
+            const speed = wasm.dem_max_particle_speed();
+            check(Number.isFinite(speed));
+            return speed;
         },
         particlesKineticEnergy() {
             check(!busy && !disposed);
@@ -32612,10 +32652,13 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // above 2^20 numbers, or a FRAMES text or file above 16 MiB.
 // finish() gives the file text (ASCII) or bytes (HDF5). compiledQuirks reproduces the C++
 // HDF5 file of several component sets.
-export async function createOutput(source, { format = "hdf5", mode = "frames", compiledQuirks = false } = {}) {
+export async function createOutput(source, options = {}) {
+    return outputApi(await instantiate(source), options);
+}
+
+function outputApi(wasm, { format = "hdf5", mode = "frames", compiledQuirks = false }) {
     const formats = ["ascii", "hdf5"], modes = ["frames", "series"];
     check(formats.includes(format) && modes.includes(mode) && typeof compiledQuirks === "boolean");
-    const wasm = await instantiate(source);
     check(typeof wasm.output_init === "function" && wasm.output_init(formats.indexOf(format), modes.indexOf(mode), compiledQuirks));
     // JSON has no NaN (sent as null) and JSON.stringify drops the sign of -0 (sent as -0.0).
     const value = (_, v) => {
@@ -34830,6 +34873,59 @@ export async function createCollisionSystemArchive(source) {
             return types[type];
         },
     };
+}
+
+// Packed i32 and u32 vectors use the same lossless f64 transport as the
+// compact symmetric matrices. The host verifies integer ranges before use.
+export async function createMulticoreCompact(source) {
+    const wasm = await instantiate(source);
+    const methods = [
+        "subtractInt3", "subtractIntScalar", "addInt3", "addIntScalar", "clampInt3", "maxInt3", "minInt3",
+        "toUint3", "sortUint4", "sortUint3", "subtractUint3", "lessUint3", "greaterUint3", "equalUint3",
+        "nearestPow", "expand", "quaternionMatrix", "diagonalVector", "shift33", "shift22", "cofactor22",
+        "largestColumn22", "cofactor33", "largestColumn33", "normalizeQuaternion", "absRotate",
+    ];
+    function batch(code, left, right = []) {
+        for (const v of [left, right]) {
+            check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= 6 * 65536);
+        }
+        writeVectors(wasm, wasm.mesh_values, left, right);
+        const n = wasm.multicore_compact(code, left.length);
+        check(n >= 0);
+        return n ? geometryResult(wasm, n) : new Float64Array();
+    }
+    return Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)]));
+}
+
+// Packed XYZW or quaternion WXYZ, with the same arithmetic for both.
+// compiledQuirks selects simd_non.h subtraction and half-away rounding.
+export async function createMulticoreVectors(source, { precision = "f64", compiledQuirks = false } = {}) {
+    check((precision === "f32" || precision === "f64") && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const single = precision === "f32", flags = Number(single) + 2 * Number(compiledQuirks);
+    const methods = [
+        "add", "subtract", "multiply", "divide", "addScalar", "subtractScalar",
+        "scale", "divideScalar", "negate", "broadcast", "xyz", "dot4",
+        "round", "subtractXyz", "add2", "subtract2", "add3", "subtract3",
+        "reciprocalScale3", "min2", "max2", "less3", "greater3", "max3",
+        "min3", "maxScalar3", "minScalar3",
+        "sign", "square", "cube", "minimum", "maximum", "isZero",
+        "isEqual", "lerp", "swap", "sort3", "swapIfGreater", "clamp",
+        "clampMin", "clampMax", "normalize2", "normalize3", "sqrt3", "safeLength3",
+        "safeNormalize3", "maxComponent3", "minComponent3", "isZero3", "sign3", "clamp3",
+        "orthogonal3", "unitOrthogonal3", "clampLength3",
+    ];
+    function batch(code, left, right = []) {
+        for (const v of [left, right]) {
+            check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= 12 * 65536);
+        }
+        writeVectors(wasm, wasm.mesh_values, left, right);
+        const n = wasm.multicore_vectors(code, left.length, flags);
+        check(n >= 0);
+        const out = n ? geometryResult(wasm, n) : new Float64Array();
+        return single ? new Float32Array(out) : out;
+    }
+    return Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)]));
 }
 
 // Compact column-major Mat33 batches, with no SIMD padding. Each method
@@ -37476,11 +37572,8 @@ export async function createVisualModel(source) {
         // Clear: removes every instance and FEA shape; meshes and materials stay.
         clear() { wasm.visual_clear(); },
         // AddShapeFEA: the settings of a ChVisualShapeFEA, as createRenderScene.elements takes them.
-        addShapeFea({ data = "surface", range = [0, 1], colormap = "Jet", color = [1, 1, 1], smooth = false, shrink = 0, undeformed = false } = {}) {
-            const type = feaDataTypes.indexOf(data), map = palettes.indexOf(colormap);
-            check(type >= 0 && map >= 0 && typeof smooth === "boolean" && typeof undeformed === "boolean");
-            check(Array.isArray(range) && range.length === 2);
-            writeVectors(wasm, wasm.mesh_values, [type, Number(smooth), shrink, Number(undeformed), ...range, map, ...vector(color)]);
+        addShapeFea(options) {
+            writeVectors(wasm, wasm.mesh_values, feaShapeValues(options));
             const id = wasm.visual_fea_add();
             check(id >= 0);
             return id;
@@ -40145,6 +40238,17 @@ function cosimRank(wasm, rank) {
             const n = wasm.cosim_dbp_output(time);
             return n === 0 ? null : pathString(wasm, n - 1);
         },
+        // ChDeformableTire ASCII component state. The vehicle supplies the spindle separately.
+        writeTireCheckpoint() {
+            const n = wasm.cosim_tire_output(6);
+            check(n !== 0);
+            return pathString(wasm, n - 1);
+        },
+        readTireCheckpoint(text) {
+            check(typeof text === "string");
+            put(new TextEncoder().encode(text));
+            return Boolean(wasm.cosim_tire_read_checkpoint());
+        },
         // PrintLowestNode and PrintContactData (the last terrain forces) of a flexible tire rank.
         tireText() {
             const [lowestNode, contactData] = [4, 5].map(kind => {
@@ -40868,6 +40972,44 @@ export async function createFeaTire(source, tire) {
                 shell: ["ancf4", "ancf8", "reissner"][v[4]], divisionsWidth: v[5],
                 templateName: ["ANCFTire", "ReissnerTire"][v[6]], addedMass: v[7], addedInertia: v.slice(8, 11) };
         },
+        // Requests survive a rebuild. Attach them after build or assemble.
+        addVisualShapeFea({ shellResolution = 2, wireframe = false, ...settings } = {}) {
+            check(Number.isInteger(shellResolution) && shellResolution >= 2 && typeof wireframe === "boolean");
+            writeVectors(wasm, wasm.mesh_values, feaShapeValues(settings), [shellResolution, Number(wireframe)]);
+            const id = wasm.tire_fea_request_shape();
+            check(id >= 0);
+            return id;
+        },
+        addVisualizationAssets(enabled = true) {
+            check(typeof enabled === "boolean");
+            const count = wasm.tire_fea_attach_shapes(enabled);
+            check(count >= 0);
+            return count;
+        },
+        removeVisualizationAssets() { wasm.tire_fea_clear_shapes(); },
+        visualShapes() {
+            const v = read(wasm.tire_fea_shapes());
+            if (!v) return [];
+            return Array.from({ length: v.length / 12 }, (_, i) => {
+                const j = 12 * i;
+                return { data: feaDataTypes[v[j]], smooth: !!v[j+1], shrink: v[j+2], undeformed: !!v[j+3],
+                    range: [v[j+4], v[j+5]], colormap: palettes[v[j+6]], color: Array.from(v.slice(j+7, j+10)),
+                    shellResolution: v[j+10], wireframe: !!v[j+11] };
+            });
+        },
+        // Same fields as defaultContactMaterial(source, "smc"). A successful edit clears the mesh.
+        contactMaterial() {
+            const values = read(wasm.tire_fea_contact_material());
+            return values && contactMaterialObject(CONTACT_MATERIAL_FIELDS.smc, values);
+        },
+        setContactMaterial(material) {
+            const fields = CONTACT_MATERIAL_FIELDS.smc;
+            check(material && typeof material === "object" && Object.keys(material).every(k => fields.includes(k)));
+            const values = fields.map(k => material[k]);
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            return Boolean(wasm.tire_fea_set_contact_material());
+        },
         setDivisions(circumference, bead, sidewall, tread) {
             check([circumference, bead, sidewall, tread].every(count));
             return Boolean(wasm.tire_fea_set_divisions(circumference, bead, sidewall, tread));
@@ -41037,6 +41179,8 @@ function wheelTestRigSettings(wasm, options) {
     check(kind >= 0 && typeof compiledQuirks === "boolean");
     check(wasm.wheel_test_rig_new(compiledQuirks, gravity, normalLoad, camber, stepSize, timeDelay, settlingTime,
         kind, patch.length, patch.width, patch.depth ?? 0));
+    if (options.visualization !== undefined)
+        check(wasm.wheel_test_rig_set_visualization(VISUALIZATION_TYPES.indexOf(options.visualization)));
     const fun = (which, f) => {
         if (f === undefined) return;
         if (f.sine !== undefined) check(wasm.wheel_test_rig_function(which, 1, ...f.sine));
@@ -41053,6 +41197,21 @@ function wheelTestRigSettings(wasm, options) {
     if (steeringFeedback !== undefined) check(wasm.wheel_test_rig_feedback(true, steeringFeedback));
 }
 
+function wheelRigVisuals(wasm, size) {
+    const v = geometryResult(wasm, size);
+    const bodies = ["rig_ground", "rig_carrier", "rig_chassis", "rig_slip", "rig_rack"];
+    const type = i => VISUALIZATION_TYPES[v[i]] ?? null;
+    const shapes = [];
+    for (let j = 4; j < v.length; j += 16) {
+        const slice = (a, b) => Array.from(v.subarray(j + a, j + b));
+        const geometry = v[j + 1] === 0 ? { kind: "box", size: slice(13, 16) } :
+            { kind: "cylinder", radius: v[j + 13], height: v[j + 14] };
+        shapes.push({ body: bodies[v[j]], ...geometry, position: slice(2, 5), rotation: slice(5, 9),
+            diffuse: slice(9, 12), roughness: v[j + 12] });
+    }
+    return { chassis: type(0), suspension: type(1), wheel: type(2), tire: type(3), shapes };
+}
+
 // ChWheelTestRig logic for a wheel without a suspension. Options: compiledQuirks
 // (gravity 9.8 as compiled, else the documented 9.81), gravity, normalLoad (N),
 // camber (rad), stepSize, timeDelay, settlingTime (s, negative for the default),
@@ -41067,6 +41226,12 @@ export async function createWheelTestRig(source, options = {}) {
     const data = n => Array.from(geometryResult(wasm, n));
     const orNull = x => (Number.isNaN(x) ? null : x);
     return {
+        // Forward "none", "primitives" (default), "mesh" or "collision" at initialization.
+        setVisualizationType(type) { check(wasm.wheel_test_rig_set_visualization(VISUALIZATION_TYPES.indexOf(type))); },
+        // Preview the assembly types and mechanism shapes in their respective body frames.
+        visualization(layout = "wheel") {
+            return wheelRigVisuals(wasm, wasm.wheel_test_rig_visuals(["wheel", "suspension", "steerable"].indexOf(layout)));
+        },
         /** { carrierMass, chassisMass, totalMass, inertia, loadApplied, slipPos, wheelPos, wheelRot } */
         mechanism(wheelMass, assemblyMass, radius) {
             const d = data(wasm.wheel_test_rig_mechanism(wheelMass, assemblyMass, radius));
@@ -41138,6 +41303,7 @@ export async function createWheelRigModel(source, files, options = {}) {
     check(wasm.wheel_rig_model_new());
     const data = n => Array.from(geometryResult(wasm, n));
     return {
+        visualization() { return wheelRigVisuals(wasm, wasm.wheel_rig_model_visuals()); },
         // Advance(step) in s, at most 4096 substeps of the rig: { dropDone, outputEnabled }.
         advance(step) {
             check(Number.isFinite(step) && step > 0);
@@ -45590,6 +45756,7 @@ function wrapperFields(name, { files: _files, ...options }) {
     const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
         rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
         aerodynamicDrag: ["drag", 3], voltageRatio: ["voltageRatio", 1], stallTorque: ["stallTorque", 1],
+        rideHeight: ["rideHeight", 1], damperMode: ["damperMode", 1],
         rollingResistance: ["rollingResistance", 1] };
     const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies",
         walkingBeam: "walkingBeam", compiledQuirks: "quirks" };
@@ -45642,7 +45809,7 @@ function contactReader(data) {
         const [count, family, familyGroup, familyMask] = take(4);
         const shapes = Array.from({ length: count }, () => {
             const [type] = take(1);
-            const shape = { type: ["box", "hull", "mesh", "cylinder"][type], size: take(3), position: take(3),
+            const shape = { type: ["box", "hull", "mesh", "cylinder", "sphere", "cone"][type], size: take(3), position: take(3),
                 rotation: take(4), material: reader.material() };
             const [sweepRadius, points, triangles] = take(3);
             return { ...shape, sweepRadius, points: vectors(points), triangles: vectors(triangles) };
@@ -45823,6 +45990,11 @@ export async function createVehicleModels(source) {
         // data/vehicle: the chassis file of chassisCollision "hulls" and "mesh" and the contact meshes of tire
         // "rigidMesh". Give their texts as options.files, { path: text }.
         vehicleModelFiles(name, options = {}) {
+            if (options.chassisGeometry !== undefined) {
+                check(name === "HMMWV_Full" || name === "HMMWV_Reduced");
+                const { chassisGeometry: _geometry, ...rest } = options;
+                options = { ...rest, chassisCollision: "none" };
+            }
             check(typeof wasm.vehicle_model_contact_files === "function");
             writeText(wasm, wrapperFields(name, options).join("\0"));
             const n = wasm.vehicle_model_contact_files();
@@ -45836,10 +46008,18 @@ export async function createVehicleModels(source) {
         // radius and height of a cylinder), position and rotation (in the chassis reference frame or the spindle
         // axes), material, sweepRadius, points and triangles. The world does not detect the contacts of the chassis
         // shapes: the caller gives them.
+        // HMMWV_Full and HMMWV_Reduced accept chassisGeometry in the createCollisionShapes format.
+        // It replaces the class collision shapes, independently of the display geometry.
         vehicleModelContact(name, options = {}) {
             check(typeof wasm.vehicle_model_contact === "function");
-            writeText(wasm, wrapperText(name, options));
-            const n = wasm.vehicle_model_contact();
+            const { chassisGeometry, ...rest } = options;
+            const custom = chassisGeometry !== undefined;
+            if (custom) {
+                check(typeof wasm.vehicle_model_custom_contact === "function");
+                writeVectors(wasm, wasm.mesh_values, geometryNumbers(wasm, chassisGeometry));
+            }
+            writeText(wasm, wrapperText(name, rest));
+            const n = custom ? wasm.vehicle_model_custom_contact() : wasm.vehicle_model_contact();
             if (n === 0) throw new RangeError(`vehicle model ${name} refused its options or files`);
             const reader = contactReader(geometryResult(wasm, n));
             const [smc, chassisCount] = reader.take(2);
@@ -45926,6 +46106,7 @@ export async function createVehicleModels(source) {
                     operation: chosen("operation", v[9]), tireStepSize: v[10], position: v.slice(11, 14),
                     rotation: v.slice(14, 18), speed: v[18], wheelSpeeds: v.slice(19, 23), brakeLocking: v[23] === 1,
                     aerodynamicDrag: v[24] === 1,
+                    ...(name === "FEDA" ? { rideHeight: v[25], damperMode: v[26], tirePressure: v[27] } : {}),
                 },
             };
         },
@@ -45974,8 +46155,8 @@ export async function createVehicleModels(source) {
             return { path: text.slice(0, end), script: text.slice(end + 1) };
         },
         // FEDA_DoubleWishboneFront or FEDA_DoubleWishboneRear for the constructor arguments: rideHeight (clamped to 0 low,
-        // 1 on road, 2 obstacle crossing) sets the air spring, damperMode the passive shock: 2 low and 3 high damping. Mode
-        // 1, the default of the front class, is refused: its shock has internal states that no spring of a system has yet.
+        // 1 on road, 2 obstacle crossing) sets the air spring. Damper modes are frequency-sensitive (1),
+        // passive low (2) and passive high (3).
         fedaSuspensionJson(axle, { rideHeight = 2, damperMode = 2 } = {}) {
             check((axle === "front" || axle === "rear") && [rideHeight, damperMode].every(v => (v | 0) === v));
             const n = wasm.vehicle_model_feda_suspension_json(axle === "rear", rideHeight, damperMode);
@@ -45984,7 +46165,7 @@ export async function createVehicleModels(source) {
         },
         // FEDA_Vehicle or Generic_Vehicle with chosen parts: { manifest, parts } for addSyncedWheeledVehicle (simple
         // brakes and a shaft driveline), addWheeledVehicle and addSimpleVehicle. FEDA_Vehicle takes the constructor
-        // arguments brake ("simple" or "shafts"), rideHeight (clamped to 0 to 2, default 1), damperMode (2 or 3, default 2)
+        // arguments brake ("simple" or "shafts"), rideHeight (clamped to 0 to 2, default 1), damperMode (1 to 3, default 2)
         // and fixed, and setRideHeight, a later SetRideHeight; with compiledQuirks that call has no effect, as in the
         // compiled class. Generic_Vehicle takes front and rear ("doubleWishbone", "doubleWishboneReduced", "solidAxle",
         // "multiLink", "hendricksonPrimaxx", "macPhersonStrut", and for the rear also "rigidSuspension" and "rigidPinned"),

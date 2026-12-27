@@ -540,3 +540,86 @@ fn tire_switches_and_offset() {
         .assemble(&wheel, 0., &TireOptions::default(), false)
         .is_err());
 }
+
+#[test]
+fn hmmwv_contact_material() {
+    use chrono_rs::physics::contact_material::ContactMaterialSmc;
+    // The HMMWV classes use the same constants as the ANCF4 JSON file.
+    // The Reissner JSON tire (id 3) has different stiffnesses from its preset.
+    for (id, reference) in [
+        (0, 0),
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 4),
+        (5, 0),
+        (6, 0),
+        (7, 2),
+        (8, 0),
+    ] {
+        let m = spec(id).contact_material().unwrap();
+        let values = [
+            m.friction.sliding_friction,
+            m.friction.restitution,
+            m.young_modulus,
+            m.poisson_ratio,
+            m.kn,
+            m.gn,
+            m.kt,
+            m.gt,
+        ];
+        assert_eq!(
+            values.map(f64::from),
+            link_rows(reference, 0)[0][8..16],
+            "tire {id}"
+        );
+    }
+    let mut tire = TireSpec::hmmwv_ancf4_lumped(5, 1, 1, 2);
+    assert_eq!(tire.contact_material(), Some(ContactMaterialSmc::default()));
+    let mut m = TireSpec::hmmwv_ancf(false).contact_material().unwrap();
+    assert_eq!(TireSpec::hmmwv_reissner().contact_material(), Some(m));
+    m.friction.sliding_friction = 0.25;
+    m.adhesion_mult_dmt = 4.;
+    assert!(tire.set_contact_material(m));
+    assert!(!tire.set_contact_material(ContactMaterialSmc { gt: f32::NAN, ..m }));
+    let assembly = tire
+        .assemble(&WheelFrame::default(), 0., &TireOptions::default(), false)
+        .unwrap();
+    assert_eq!(assembly.contact_material, Some(m));
+    assert_eq!(tire.contact.unwrap().stiffness, Some(2e6));
+    tire.contact.as_mut().unwrap().friction = Some(0.5);
+    assert_eq!(
+        tire.contact_material().unwrap().friction.sliding_friction,
+        0.5
+    );
+}
+
+#[test]
+fn tire_visual_shapes() {
+    use chrono_rs::{assets::record::FeaShape, render::fea::DataType};
+    use std::sync::Arc;
+    let mut tire = spec(9);
+    let mut mesh = tire.build(&WheelFrame::default(), false).unwrap();
+    assert_eq!(tire.add_visualization_assets(&mut mesh, false), Some(0));
+    assert!(mesh.visual_shapes.is_empty());
+    assert_eq!(tire.add_visualization_assets(&mut mesh, true), Some(1));
+    let default = &mesh.visual_shapes[0];
+    assert_eq!(default.data, DataType::SpeedNorm);
+    assert_eq!(default.range, [0., 5.]);
+    assert_eq!(default.shell_resolution, 3);
+    assert!(default.smooth_faces && !default.wireframe);
+    mesh.remove_visualization_assets();
+    let custom = Arc::new(FeaShape {
+        wireframe: true,
+        ..Default::default()
+    });
+    assert_eq!(tire.add_visual_shape_fea(custom.clone()), Some(0));
+    assert_eq!(tire.add_visual_shape_fea(Arc::default()), Some(1));
+    for _ in 0..2 {
+        assert_eq!(tire.add_visualization_assets(&mut mesh, true), Some(2));
+        assert!(Arc::ptr_eq(&custom, &mesh.visual_shapes[0]));
+        assert!(!mesh.visual_shapes[1].wireframe);
+        mesh.remove_visualization_assets();
+        assert!(mesh.visual_shapes.is_empty());
+    }
+}

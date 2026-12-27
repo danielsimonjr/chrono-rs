@@ -17,6 +17,78 @@ use crate::{
 const RIMS_WITH_CONTACT: [&str; 3] = ["Generic_Wheel", "HMMWV_Wheel", "Cherokee_Wheel"];
 
 impl VehicleModel {
+    pub(super) fn install_chassis_geometry(
+        &self,
+        body: &mut crate::physics::Body,
+        method: ContactMethod,
+        geometry: &crate::utils::body_geometry::BodyGeometry,
+    ) -> Result<(), ModelError> {
+        use crate::physics::{contact_material::ContactMaterial, HertzMaterial, SmcMaterial};
+        let model = self.chassis_collision_geometry(method, geometry)?;
+        let shapes = model.shape_instances();
+        let material = shapes
+            .first()
+            .and_then(|s| s.shape.material())
+            .ok_or(ModelError::Invalid)?;
+        if shapes.iter().any(|s| s.shape.material() != Some(material)) {
+            return Err(ModelError::Unsupported("multiple chassis materials"));
+        }
+        // ContactMaterialData supplies friction and restitution for both methods
+        // and the Hertz and linear spring parameters for SMC.
+        let friction = match material {
+            ContactMaterial::Nsc(m) => m.friction,
+            ContactMaterial::Smc(m) => {
+                body.hertz_material = HertzMaterial {
+                    young: m.young_modulus.into(),
+                    poisson: m.poisson_ratio.into(),
+                };
+                body.smc_material = SmcMaterial {
+                    kn: m.kn.into(),
+                    kt: m.kt.into(),
+                    gn: m.gn.into(),
+                    gt: m.gt.into(),
+                    adhesion: m.constant_adhesion.into(),
+                    adhesion_dmt: m.adhesion_mult_dmt.into(),
+                };
+                m.friction
+            }
+        };
+        body.material.friction = Some(friction.sliding_friction.into());
+        body.material.restitution = Some(friction.restitution.into());
+        body.collide = true;
+        body.set_collision_model(&model)
+            .then_some(())
+            .ok_or(ModelError::Invalid)
+    }
+
+    /// HMMWV::SetChassisCollisionGeometry followed by chassis initialization.
+    /// Use this model in place of the stock chassis model returned by
+    /// [Self::chassis_collision_models]. Only the collision lists and materials
+    /// are used. As with the stock model, the caller handles collision detection.
+    pub fn chassis_collision_geometry(
+        &self,
+        method: ContactMethod,
+        geometry: &crate::utils::body_geometry::BodyGeometry,
+    ) -> Result<CollisionModel, ModelError> {
+        if !matches!(self.name(), "HMMWV_Full" | "HMMWV_Reduced") || !geometry.has_collision() {
+            return Err(ModelError::Invalid);
+        }
+        let mut model = ModelDefaults::for_system(method).model();
+        geometry
+            .create_collision_shapes(
+                &mut model,
+                crate::math::Frame::IDENTITY,
+                i32::from(collision_family::CHASSIS),
+                method,
+            )
+            .ok_or(ModelError::Invalid)?;
+        // A hull group can exist without containing any hulls.
+        if model.shape_instances().is_empty() {
+            return Err(ModelError::Invalid);
+        }
+        Ok(model)
+    }
+
     /// The Wavefront files that `Initialize` reads with these options, by their paths in `data/vehicle`: the hulls or
     /// the mesh of the chassis and the contact meshes of the front and rear rigid tires.
     pub fn contact_files(&self) -> Result<Vec<&'static str>, ModelError> {

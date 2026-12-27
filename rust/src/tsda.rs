@@ -24,6 +24,8 @@ pub enum Response {
         compression: f64,
         expansion: f64,
     },
+    /// FEDA_ShockODE. A standalone sample gives the initial zero force. System::add_tsda installs the two states.
+    FedaShock,
     /// HMMWV_ShockForce in HMMWV_DoubleWishbone.cpp: linear damping whose
     /// rate depends on the stroke direction and on the length. Between the
     /// two `window` lengths (both included, metres) the `midstroke` rates act,
@@ -83,6 +85,7 @@ fn map_force(deformation: &[f64], rows: &[Vec<f64>], d: f64, v: f64) -> Option<f
 impl Response {
     fn valid(&self) -> bool {
         match self {
+            Self::FedaShock => true,
             Self::Map { deformation, rows } => {
                 deformation.len() >= 2
                     && rows.len() >= 2
@@ -161,6 +164,7 @@ impl Response {
                     compression * x
                 }
             }
+            Self::FedaShock => 0.,
             Self::Map { deformation, rows } => {
                 map_force(deformation, rows, extension, x).unwrap_or(f64::NAN)
             }
@@ -309,6 +313,11 @@ impl ForceLaw {
             && (!matches!(self.damper, Response::Map { .. })
                 || (self.spring == Response::Linear(0.) && self.stops.is_none()))
             && !matches!(self.damper, Response::Banded { .. } if self.spring != Response::Linear(0.) || self.stops.is_some())
+            && (!matches!(self.damper, Response::FedaShock)
+                || (self.spring == Response::Linear(0.)
+                    && self.stops.is_none()
+                    && self.rest_length == 0.
+                    && self.preload == 0.))
             && self.spring.valid()
             && self.damper.valid()
             && self.stop_curves.as_ref().is_none_or(|curves| {
@@ -394,7 +403,9 @@ impl ForceLaw {
             "Air Spring Exponent",
         ];
         let air = AIR.iter().any(|k| part.contains(k));
-        if BANDED.iter().any(|k| part.contains(k)) {
+        let banded = BANDED.iter().any(|k| part.contains(k));
+        const FEDA: &str = "FEDA Shock ODE";
+        if banded || part.contains(FEDA) {
             // A damper-only functor: no other force, length or stop keys.
             let other = [
                 AIR[0],
@@ -421,6 +432,16 @@ impl ForceLaw {
             ];
             if other.iter().any(|k| part.contains(k)) {
                 return None;
+            }
+            if part.contains(FEDA) {
+                return (!banded && part.boolean(FEDA)?).then_some(Self {
+                    rest_length: 0.,
+                    spring: Response::Linear(0.),
+                    damper: Response::FedaShock,
+                    stops: None,
+                    preload: 0.,
+                    stop_curves: None,
+                });
             }
             let mut v = [0.; 6];
             for (x, k) in v.iter_mut().zip(BANDED) {

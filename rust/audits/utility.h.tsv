@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-static inline uint nearest_pow(const uint& num)	34	missing: nearest_pow including zero and overflow	missing: no equivalent binding	missing: compare with the multicore overload
+static inline uint nearest_pow(const uint& num)	34	rust/src/multicore_math/compact.rs CompactOperation::NearestPow	createMulticoreCompact nearestPow	rust/tests/multicore_compact.rs + rust/tests/multicore_compact.mjs — one at zero, zero on unsigned overflow
 static inline real3 TransformLocalToParent(const real3& p, const quaternion& q, const real3& rl)	48	rust/src/math.rs Frame::transform_point	createFrameOps.transformPoint	rust/tests/core_frame.rs (not named) + rust/tests/core_frame.mjs
 static inline real3 TransformParentToLocal(const real3& p, const quaternion& q, const real3& rp)	55	rust/src/math.rs Frame::inverse_transform_point	createFrameOps.inverseTransformPoint	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 static ChVector3<real> ToChVector(const real3& v)	61	missing — n/a: conversion between two C++ representations of one math type	missing — n/a: conversion between two C++ representations of one math type	missing — n/a: conversion between two C++ representations of one math type

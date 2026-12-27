@@ -29,6 +29,35 @@ pub extern "C" fn multicore_matrix(code: usize, left_len: usize) -> i32 {
     })
 }
 
+/// Flag bit 0 selects f32, bit 1 selects scalar C++ quirks.
+#[no_mangle]
+pub extern "C" fn multicore_vectors(code: usize, left_len: usize, flags: u32) -> i32 {
+    use crate::multicore_math::VectorOperation;
+    let Some(&op) = VectorOperation::ALL.get(code) else {
+        return -1;
+    };
+    let (a, b, _) = op.widths();
+    let quirks = flags & 2 != 0;
+    DATA.with_borrow_mut(|data| {
+        if flags > 3 || left_len > MAX_BATCH * a || data.len() > MAX_BATCH * (a + b) {
+            return None;
+        }
+        let (left, right) = data.split_at_checked(left_len)?;
+        *data = if flags & 1 == 0 {
+            op.apply(left, right, quirks)?
+        } else {
+            let input: Vec<_> = data.iter().map(|&x| x as f32).collect();
+            let (l, r) = input.split_at(left_len);
+            op.apply_f32(l, r, quirks)?
+                .into_iter()
+                .map(f64::from)
+                .collect()
+        };
+        Some(data.len() as i32)
+    })
+    .unwrap_or(-1)
+}
+
 /// All left records followed by all right records. Flag 1 selects f32
 /// arithmetic, with the same f64 transport as the existing Mat33 API.
 #[no_mangle]
@@ -101,4 +130,24 @@ pub extern "C" fn thread_team(request: usize, forced: usize, length: usize) -> u
         out.extend(result[0].map(|n| n as f64));
         out.len()
     })
+}
+
+/// Packed integer vectors and compact symmetric matrices. All u32 and i32
+/// values travel exactly over the existing f64 buffer.
+#[no_mangle]
+pub extern "C" fn multicore_compact(code: usize, left_len: usize) -> i32 {
+    use crate::multicore_math::CompactOperation;
+    let Some(&op) = CompactOperation::ALL.get(code) else {
+        return -1;
+    };
+    let (a, b, _) = op.widths();
+    DATA.with_borrow_mut(|data| {
+        if left_len > MAX_BATCH * a || data.len() > MAX_BATCH * (a + b) {
+            return None;
+        }
+        let (left, right) = data.split_at_checked(left_len)?;
+        *data = op.apply(left, right)?;
+        Some(data.len() as i32)
+    })
+    .unwrap_or(-1)
 }

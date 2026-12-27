@@ -824,6 +824,19 @@ impl WheelRigModel {
             .set_wheel_disc_method(self.parts.wheel, collision)
     }
 
+    /// Visuals for the assembly installed by this model.
+    pub fn visualization(&self) -> Option<super::RigVisualization> {
+        use super::WheelRigLayout;
+        let layout = if self.parts.slip.is_some() {
+            WheelRigLayout::Wheel
+        } else if self.parts.actuator.is_some() {
+            WheelRigLayout::Steerable
+        } else {
+            WheelRigLayout::Suspension
+        };
+        self.rig.visualization(layout)
+    }
+
     /// The settings, phases and measured quantities of the rig.
     pub fn rig(&self) -> &WheelTestRig {
         &self.rig

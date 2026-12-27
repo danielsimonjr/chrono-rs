@@ -130,6 +130,9 @@ class TestStepper {
             Refused(() => world.SetSolver(Solver.SparseLu));
             Refused(() => world.SetTimestepper(Timestepper.EulerExplicitI));
             Refused(() => world.SetTimestepper(Timestepper.Hht, .1));
+            world.SetSolver(Solver.Gmres);
+            world.SetSolver(Solver.BiCGSTAB);
+            world.SetSolver(Solver.Minres);
             world.SetSolver(Solver.Apgd);
             if (world.GetTimestepper() != Timestepper.EulerImplicitLinearized) throw new Exception("Type");
         }

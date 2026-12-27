@@ -484,13 +484,6 @@ impl Builder<'_> {
                 "at least one iteration is needed",
             );
         }
-        if v.warm_start {
-            return refuse(
-                Part::Solver,
-                "warm_start",
-                "the system does not keep the reactions for the next step",
-            );
-        }
         let max_iterations = v.max_iterations as usize;
         // The system bounds the iterations: 100,000 for PSOR and APGD and 4,096 for BARZILAI_BORWEIN.
         // ChSolverPSOR alone reads overrelaxation_factor and sharpness_factor (ChIterativeSolverVI.h:61), and ChSolverBB
@@ -1558,8 +1551,10 @@ impl Model {
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
-        let scaled = self.description.sim.solver.enable_diagonal_preconditioner;
-        system.step_bb(dt, scaled).ok()
+        let solver = &self.description.sim.solver;
+        system
+            .step_yaml(dt, solver.enable_diagonal_preconditioner, solver.warm_start)
+            .ok()
     }
 }
 

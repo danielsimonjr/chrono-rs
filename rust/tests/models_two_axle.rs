@@ -437,7 +437,9 @@ fn ride_height_and_damper_mode_select_the_parts() {
     // The compiled setter comes after the constructor has built the springs.
     v.compiled_quirks = true;
     assert_eq!([pressure(&v), f64::from(v.ride_height())], [at(1), 1.]);
-    for mode in [i32::MIN, 0, 1, 4] {
+    v.damper_mode = 1;
+    assert!(v.spec().is_some() && v.hardpoint_locations().is_some());
+    for mode in [i32::MIN, 0, 4] {
         v.damper_mode = mode;
         assert!(v.spec().is_none() && v.hardpoint_locations().is_none());
     }
@@ -866,4 +868,29 @@ fn a_joint_of_the_steering_is_a_drive() {
         world.joints[car.steering.actuator()],
         Joint::Drive(_)
     ));
+}
+
+#[test]
+fn feda_reports_each_frequency_selective_shock() {
+    for compiled in [false, true] {
+        let mut vehicle = FedaVehicle::new(BrakeType::Simple, 1, 1);
+        vehicle.compiled_quirks = compiled;
+        let mut stand = install(&vehicle.spec().unwrap(), spin(0));
+        for axle in 0..2 {
+            for side in 0..2 {
+                let id = stand.car.axles[axle].shock(side).unwrap();
+                assert_eq!(stand.world.spring_states(id).unwrap(), &[0., 0.]);
+                stand
+                    .world
+                    .set_spring_states(id, &[0.1, 100. + (2 * axle + side) as f64])
+                    .unwrap();
+            }
+        }
+        for axle in 0..2 {
+            for side in 0..2 {
+                let query = stand.car.shock_query(&stand.world, axle, side).unwrap();
+                assert_eq!(query.force, -100. - (2 * axle + side) as f64);
+            }
+        }
+    }
 }

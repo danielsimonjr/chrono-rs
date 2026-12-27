@@ -7,13 +7,16 @@ const MODELS: &str = include_str!("mbs-yaml-kinds-models.yaml");
 const REFERENCE: &str = include_str!("mbs-yaml-solvers.csv");
 const SCENE: &str = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n\
     simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
-const SOLVERS: [&str; 6] = [
+const SOLVERS: [&str; 9] = [
     "  type: PSOR\n",
     "  type: PSOR\n  max_iterations: 7\n  overrelaxation_factor: 0.8\n  sharpness_factor: 0.9\n",
     "  type: APGD\n",
     "  type: APGD\n  max_iterations: 6\n",
     "  type: BARZILAI_BORWEIN\n  max_iterations: 9\n",
     "  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  enable_diagonal_preconditioner: false\n",
+    "  type: PSOR\n  max_iterations: 7\n  warm_start: true\n",
+    "  type: APGD\n  max_iterations: 6\n  warm_start: true\n",
+    "  type: BARZILAI_BORWEIN\n  max_iterations: 9\n  warm_start: true\n",
 ];
 const CASES: [&str; 7] = [
     "joint_lock",
@@ -29,13 +32,16 @@ const CASES: [&str; 7] = [
 /// The others amplify it once they stall: a change of the mass of the arm by one unit in the last place moves the compiled
 /// states by 5.9e-10 and 1.7e-6 (APGD, 100 iterations), 5.5e-14 and 1.2e-10 (APGD, 6) and 9.7e-14 and 2.4e-10 (ChSolverBB
 /// without preconditioner); the port differs by 1.4e-9 and 3.9e-6, 1.1e-13 and 1.7e-10, 8.2e-13 and 2.0e-9.
-const BOUNDS: [[f64; 2]; 6] = [
+const BOUNDS: [[f64; 2]; 9] = [
     [3e-15, 3e-12],
     [3e-15, 3e-12],
     [5e-9, 1.2e-5],
     [4e-13, 6e-10],
     [3e-15, 3e-12],
     [3e-12, 6e-9],
+    [3e-15, 3e-12],
+    [4e-13, 6e-10],
+    [3e-15, 3e-12],
 ];
 
 fn build(solver: &str, case: &str) -> Result<Model, BuildError> {
@@ -89,7 +95,15 @@ fn each_solver_iterates_as_the_compiled_one() {
                 }
             }
             println!("{s} {case}: {worst:?}");
-            failed |= worst[0] > BOUNDS[s][0] || worst[1] > BOUNDS[s][1];
+            // With six iterations of warm APGD the motor reaches 6.38e-13 in position/quaternion
+            // and 1.91e-9 in linear/angular velocity over 20 steps. Keep the threefold margin here.
+            // Cold APGD and the remaining warm cases keep 4e-13 and 6e-10.
+            let bounds = if s == 7 && *case == "motor_rotation_speed_revolute" {
+                [2e-12, 6e-9]
+            } else {
+                BOUNDS[s]
+            };
+            failed |= worst[0] > bounds[0] || worst[1] > bounds[1];
         }
     }
     assert!(!failed);
@@ -98,12 +112,6 @@ fn each_solver_iterates_as_the_compiled_one() {
 #[test]
 fn a_solver_setting_that_the_system_does_not_take_is_refused() {
     for (solver, name) in [
-        ("  type: PSOR\n  warm_start: true\n", "warm_start"),
-        ("  type: APGD\n  warm_start: true\n", "warm_start"),
-        (
-            "  type: BARZILAI_BORWEIN\n  warm_start: true\n",
-            "warm_start",
-        ),
         ("  type: PSOR\n  max_iterations: 0\n", "max_iterations"),
         ("  type: PSOR\n  max_iterations: 100001\n", "PSOR"),
         ("  type: APGD\n  max_iterations: 100001\n", "APGD"),
@@ -127,5 +135,31 @@ fn a_solver_setting_that_the_system_does_not_take_is_refused() {
             build(&text, "joint_lock").unwrap().max_iterations(),
             Some(most)
         );
+    }
+}
+
+#[test]
+fn warm_start_changes_only_steps_with_history() {
+    for &solver in &SOLVERS[6..] {
+        let mut cold = build(
+            &solver.replace("warm_start: true", "warm_start: false"),
+            "joint_lock",
+        )
+        .unwrap();
+        let mut warm = build(solver, "joint_lock").unwrap();
+        let tip = |m: &Model| m.system().bodies()[2].velocity;
+        for i in 1..=2 {
+            cold.step().unwrap();
+            warm.step().unwrap();
+            let change = (tip(&cold) - tip(&warm)).norm();
+            if i == 1 {
+                assert_eq!(change, 0., "{solver}");
+            } else {
+                assert!(
+                    change > 1e-8,
+                    "{solver} tip velocity changed by {change} m/s"
+                );
+            }
+        }
     }
 }

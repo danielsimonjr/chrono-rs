@@ -1124,8 +1124,23 @@ pub extern "C" fn set_chrono_bb_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::ChronoBb);
 }
 
+/// Select a bilateral joint solver by its system_joint_solver code.
+#[no_mangle]
+pub extern "C" fn set_krylov_solver(code: u32) -> bool {
+    use crate::linear::IterativeLsMethod;
+    let method = match code {
+        7 => IterativeLsMethod::Gmres,
+        8 => IterativeLsMethod::Bicgstab,
+        9 => IterativeLsMethod::Minres,
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::Krylov(method));
+    true
+}
+
 /// `ChSystem::GetSolver` as the code of `joints::Solver`: 0 Psor, 1 BarzilaiBorwein, 2 BarzilaiBorweinContact,
-/// 3 PJacobi, 4 ChronoPsor (ChSolverPSOR, the default of a ChSystemNSC), 5 Apgd, 6 ChronoBb.
+/// 3 PJacobi, 4 ChronoPsor (ChSolverPSOR, the default of a ChSystemNSC), 5 Apgd, 6 ChronoBb,
+/// 7 GMRES, 8 BiCGSTAB, 9 MINRES.
 #[no_mangle]
 pub extern "C" fn system_joint_solver() -> u32 {
     WORLD.with_borrow(|world| joint_solver_code(world.joint_solver))
@@ -1142,6 +1157,9 @@ fn joint_solver_code(solver: crate::joints::Solver) -> u32 {
         Solver::ChronoPsor => 4,
         Solver::Apgd => 5,
         Solver::ChronoBb => 6,
+        Solver::Krylov(crate::linear::IterativeLsMethod::Gmres) => 7,
+        Solver::Krylov(crate::linear::IterativeLsMethod::Bicgstab) => 8,
+        Solver::Krylov(crate::linear::IterativeLsMethod::Minres) => 9,
     }
 }
 

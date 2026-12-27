@@ -68,8 +68,10 @@ impl ChassisLoad {
 /// An external load of the chassis and the force and torque loads of the
 /// system that carry it, as `AddExternalForceTorque` adds a ChLoadBodyForce
 /// and a ChLoadBodyTorque.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ExternalLoad {
+    /// User-supplied ExternalForceTorque::m_name. Drag has a fixed name.
+    name: String,
     /// `ChassisDragForce` with the drag coefficient, the area in m² and the
     /// air density in kg/m³, or values that the caller updates.
     kind: Result<[f64; 3], ChassisLoad>,
@@ -164,7 +166,11 @@ pub(crate) fn add_chassis_load(
         trial.add_load(world_load(body, None))?,
     ];
     *world = trial;
-    loads.push(ExternalLoad { kind, ids });
+    loads.push(ExternalLoad {
+        kind,
+        ids,
+        name: String::new(),
+    });
     Some(loads.len() - 1)
 }
 
@@ -722,8 +728,34 @@ impl WheeledVehicle {
     /// unchanged, for a value that is not finite, a chassis that no longer
     /// matches the world or a vehicle with [MAX_CHASSIS_LOADS] loads.
     pub fn add_external_load(&mut self, world: &mut System, load: ChassisLoad) -> Option<usize> {
-        load.valid().then_some(())?;
-        self.add_load(world, Err(load))
+        self.add_named_external_load(world, "", load)
+    }
+
+    /// [Self::add_external_load] with an `ExternalForceTorque` name, up to
+    /// [crate::physics::object::MAX_NAME] UTF-8 bytes. Updating the load's
+    /// force and torque leaves its name intact.
+    pub fn add_named_external_load(
+        &mut self,
+        world: &mut System,
+        name: &str,
+        load: ChassisLoad,
+    ) -> Option<usize> {
+        if !load.valid() || name.len() > crate::physics::object::MAX_NAME {
+            return None;
+        }
+        let index = self.add_load(world, Err(load))?;
+        self.loads[index].name = name.to_owned();
+        Some(index)
+    }
+
+    /// `ExternalForceTorque::m_name`, including the name of `ChassisDragForce`.
+    pub fn external_load_name(&self, index: usize) -> Option<&str> {
+        let entry = self.loads.get(index)?;
+        Some(if entry.kind.is_ok() {
+            "Chassis_drag"
+        } else {
+            &entry.name
+        })
     }
 
     /// Replace the values of the external load `index`, which the next
@@ -1300,7 +1332,13 @@ impl WheeledVehicle {
                     values.into_iter().try_for_each(|v| w.f64(v))?;
                 }
                 Err(load) => {
-                    w.u8(1)?;
+                    // Preserve the original wire format for unnamed loads.
+                    if entry.name.is_empty() {
+                        w.u8(1)?;
+                    } else {
+                        w.u8(2)?;
+                        w.bytes(entry.name.as_bytes())?;
+                    }
                     [load.force, load.point, load.torque]
                         .into_iter()
                         .try_for_each(|v| w.vec3(v))?;
@@ -1374,9 +1412,19 @@ impl WheeledVehicle {
         }
         let mut loads = Vec::with_capacity(count);
         for _ in 0..count {
-            let kind = match r.u8()? {
+            let tag = r.u8()?;
+            let name = if tag == 2 {
+                let bytes = r.bytes()?;
+                if bytes.len() > crate::physics::object::MAX_NAME {
+                    return None;
+                }
+                std::str::from_utf8(bytes).ok()?.to_owned()
+            } else {
+                String::new()
+            };
+            let kind = match tag {
                 0 => Ok([r.f64()?, r.f64()?, r.f64()?]),
-                1 => Err(ChassisLoad {
+                1 | 2 => Err(ChassisLoad {
                     force: r.vec3()?,
                     point: r.vec3()?,
                     torque: r.vec3()?,
@@ -1384,6 +1432,7 @@ impl WheeledVehicle {
                 _ => return None,
             };
             loads.push(ExternalLoad {
+                name,
                 kind,
                 ids: [r.usize()?, r.usize()?],
             });

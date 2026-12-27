@@ -2209,12 +2209,23 @@ impl System {
         {
             return Err(Error::InvalidSpring);
         }
+        let feda = law
+            .as_ref()
+            .is_some_and(|l| l.damper == crate::tsda::Response::FedaShock);
         let id = self.springs.len();
         self.springs.push(SpringLink {
             geometry: link,
             law,
             ode: None,
         });
+        if feda {
+            let installed = crate::vehicle_models::feda::shock_link()
+                .and_then(|link| self.set_spring_ode(id, link).ok());
+            if installed.is_none() {
+                self.springs.pop();
+                return Err(Error::InvalidSpring);
+            }
+        }
         self.mark_link(LinkKind::Spring);
         Ok(id)
     }
@@ -2794,6 +2805,10 @@ impl System {
             // step_selected applies the forces and updates the markers.
             return self.step_items(dt);
         }
+        if matches!(self.joint_solver, crate::joints::Solver::Krylov(_)) {
+            self.step_failure = Some(StepFailure::UnsupportedKrylov);
+            return Err(Error::ConstraintFailure);
+        }
         if self.forces.iter().any(Option::is_some) {
             self.step_failure = None;
             return Err(Error::InvalidEnvironment);
@@ -2841,12 +2856,24 @@ impl System {
         }
     }
 
-    /// [Self::step] with [crate::joints::Solver::ChronoBb], and without its diagonal preconditioner unless `scaled`
-    /// (`ChIterativeSolver::EnableDiagonalPreconditioner`).
-    pub(crate) fn step_bb(&mut self, dt: f64, scaled: bool) -> Result<(), Error> {
+    /// Apply the solver file's preconditioner and warm start for one YAML step only.
+    pub(crate) fn step_yaml(
+        &mut self,
+        dt: f64,
+        scaled: bool,
+        warm_start: bool,
+    ) -> Result<(), Error> {
+        let saved = self.solver_settings;
         self.solver_settings.bb_unscaled = !scaled;
+        self.solver_settings.warm_start_joints = warm_start
+            && matches!(
+                self.joint_solver,
+                crate::joints::Solver::ChronoPsor
+                    | crate::joints::Solver::Apgd
+                    | crate::joints::Solver::ChronoBb
+            );
         let result = self.step(dt);
-        self.solver_settings.bb_unscaled = false;
+        self.solver_settings = saved;
         result
     }
 
@@ -3214,6 +3241,9 @@ impl System {
                     },
                 ),
                 (joints, previous, stiffness.as_ref()),
+                self.solver_settings
+                    .warm_start_joints
+                    .then_some((&self.multipliers, &kept)),
                 shafts,
                 contacts,
                 &self.bodies,
@@ -3494,6 +3524,7 @@ pub use marker::{Marker, MarkerMotion, MotionType, MAX_LONG_NAME_BYTES, MAX_MARK
 mod rows;
 pub use rows::ConstraintRow;
 mod items;
+mod output;
 pub use items::{
     CustomCollisionCallback, EndOfStepCallback, Item, NewItem, MAX_BATCH, MAX_COLLISION_CALLBACKS,
 };

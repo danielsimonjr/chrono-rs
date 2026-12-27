@@ -222,7 +222,7 @@ pub(super) fn chrono_rotate(q: Quat, v: Vec3) -> Vec3 {
 }
 
 // AbsRotate of multicore_math.
-fn abs_rotate(q: Quat, v: Vec3) -> Vec3 {
+pub(crate) fn abs_rotate(q: Quat, v: Vec3) -> Vec3 {
     let (e0e0, e1e1, e2e2, e3e3) = (q.w * q.w, q.x * q.x, q.y * q.y, q.z * q.z);
     let (e0e1, e0e2, e0e3) = (q.w * q.x, q.w * q.y, q.w * q.z);
     let (e1e2, e1e3, e2e3) = (q.x * q.y, q.x * q.z, q.y * q.z);

@@ -20,6 +20,8 @@ pub enum StepFailure {
     StorageLimit,
     /// The selected solver needs a symmetric matrix, and stiff loads act beside limits or contacts.
     UnsupportedSolver,
+    /// The selected Krylov method requires a bilateral linearized rigid step.
+    UnsupportedKrylov,
     /// The solver refused its input. A row index counts the rows that the solver received.
     Solver(SolveError),
     /// The contact solver used all its iterations and is above its tolerance.
@@ -45,6 +47,9 @@ impl std::fmt::Display for StepFailure {
             Self::StorageLimit => {
                 f.write_str("the linear system of the meshes and bodies is too large")
             }
+            Self::UnsupportedKrylov => f.write_str(
+                "Krylov joint solvers require bilateral rigid rows and linearized implicit Euler",
+            ),
             Self::UnsupportedSolver => f.write_str(
                 "the selected solver does not support limits or contacts beside stiff loads",
             ),

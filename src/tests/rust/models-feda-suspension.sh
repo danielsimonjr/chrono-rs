@@ -11,7 +11,7 @@
 #    each variant: EULER_IMPLICIT_LINEARIZED steps of 1 ms for the first length, mass and speed of RUNS: from 8 mm above
 #    the bump stop, from past the rebound stop, and a light fast mass. Columns: variant, run, step, height [m] and speed
 #    [m/s] of the mass, force [N] of the spring and of the shock, after each tenth step.
-# Left out: the damper mode 1, whose shock (FEDA_ShockODE) has internal states.
+# models-feda-shock.sh covers the internal states of damper mode 1.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
 build=$(realpath "${1:?Provide the Chrono build directory with Chrono_vehicle}")

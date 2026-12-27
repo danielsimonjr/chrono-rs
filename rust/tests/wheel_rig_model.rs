@@ -227,8 +227,22 @@ fn rig_model_against_the_compiled_rig() {
                 worst[i] = worst[i].max((g - e).abs());
             }
         };
-        let (rig, soil, mode) = settings(case);
-        let mut m = WheelRigModel::new(world(), rig, &assembly(case), soil, mode, 0.5).unwrap();
+        use chrono_rs::mbs_yaml::utils::VisualizationType;
+        let (mut rig, soil, mode) = settings(case);
+        rig.set_visualization_type(VisualizationType::None);
+        let mounted = assembly(case);
+        let mut m = WheelRigModel::new(world(), rig, &mounted, soil, mode, 0.5).unwrap();
+        let visual = m.visualization().unwrap();
+        assert_eq!(visual.tire, VisualizationType::None);
+        assert_eq!(
+            visual.suspension,
+            mounted.has_suspension().then_some(VisualizationType::None)
+        );
+        let rack = visual.shapes.iter().find(|s| s.body == "rig_rack");
+        assert_eq!(rack.is_some(), mounted.is_steerable());
+        if let Some(rack) = rack {
+            assert_eq!(rack.shape.frame.position.z, -0.4);
+        }
         let s = &rows(0., case as f64)[0];
         let hub = m.hub().unwrap();
         let q = hub.rot;

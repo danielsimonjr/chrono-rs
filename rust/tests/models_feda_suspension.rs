@@ -1,7 +1,7 @@
 //! FEDA_DoubleWishboneFront and FEDA_DoubleWishboneRear, as `feda-suspension.tsv` and
 //! [chrono_rs::vehicle_models::feda::suspension_json] describe them for the ride heights and damper modes, against the
 //! compiled classes with the passive shocks: installed on a tilted chassis with every getter of the header by its C++
-//! name, and the air spring with each shock under a moving mass. The frequency selective shock is not ported.
+//! name, and the air spring with each shock under a moving mass. Mode 1 uses models-feda-shock.sh.
 //! Generator: src/tests/rust/models-feda-suspension.sh.
 #[path = "common/installed.rs"]
 mod installed;
@@ -61,14 +61,14 @@ fn installed_classes_match_cpp() {
     assert_eq!(count, lines);
 }
 
-/// The table holds the arguments (2, 2). The mode 1 waits for springs with internal states.
+/// The table holds the arguments (2, 2). Modes outside 1 to 3 are invalid.
 #[test]
 fn other_damper_modes_are_refused() {
     for axle in [Axle::Front, Axle::Rear] {
         let text = json(axle.class()).unwrap();
         assert_eq!(suspension_json(axle, 2, 2).unwrap(), text);
         assert_eq!(compiled_json(axle.class(), true).unwrap(), text);
-        for mode in [i32::MIN, -1, 0, 1, 4, i32::MAX] {
+        for mode in [i32::MIN, -1, 0, 4, i32::MAX] {
             assert_eq!(suspension_json(axle, 1, mode), None);
         }
     }
@@ -197,4 +197,45 @@ fn a_closed_air_spring_fails_the_step() {
     assert_eq!(world.checkpoint().unwrap(), before);
     world.body_mut(1).unwrap().position.z = 0.45;
     world.step(1e-3).unwrap();
+}
+
+/// FEDA_ShockODE and FEDA_ShockForce from models-feda-shock.sh. Feed the compiled velocity sequence to a free
+/// mass, preserving both states across every step. The other side of the installed axle must have its own state.
+#[test]
+fn frequency_selective_shocks_match_cpp() {
+    for axle in [Axle::Front, Axle::Rear] {
+        let text = suspension_json(axle, 1, 1).unwrap();
+        let mut installed = stand(&text).unwrap().world;
+        for id in [0, 2] {
+            assert_eq!(installed.spring_states(id).unwrap(), &[0., 0.]);
+        }
+        installed.set_spring_states(0, &[0.5, 123.]).unwrap();
+        assert_eq!(installed.spring_state(0).unwrap().force, -123.);
+        assert_eq!(installed.spring_states(2).unwrap(), &[0., 0.]);
+        let mut world = System::new(Vec3::ZERO);
+        let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+        ground.fixed = true;
+        let ground = world.add_body(ground);
+        let mass = world.add_body(Body::new(300., Vec3::Z).unwrap());
+        let shock = ForceLaw::from_json(&part(&text, "Shock")).unwrap();
+        let id = world
+            .add_tsda(ground, mass, Vec3::ZERO, Vec3::ZERO, shock)
+            .unwrap();
+        for row in include_str!("models-feda-shock.csv").lines() {
+            let values: Vec<f64> = row.split(',').map(|s| s.parse().unwrap()).collect();
+            world.body_mut(mass).unwrap().velocity = Vec3::Z * values[0];
+            world.step(0.0005).unwrap();
+            let states = world.spring_states(id).unwrap();
+            let got = [states[0], states[1], world.spring_state(id).unwrap().force];
+            for (a, b) in got.into_iter().zip(&values[1..]) {
+                assert!(
+                    (a - b).abs() <= 1e-12 * b.abs().max(1.),
+                    "{axle:?} {a} vs {row}"
+                );
+            }
+        }
+    }
+    for other in ["false", "1", "true, \"Damping Coefficient\": 1"] {
+        assert!(ForceLaw::from_json(&format!(r#"{{"FEDA Shock ODE":{other}}}"#)).is_none());
+    }
 }
