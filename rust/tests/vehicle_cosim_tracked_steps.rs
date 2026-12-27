@@ -2,6 +2,7 @@
 //! takes the contacts of the shoes with the wheels and the terrain forces of the table, and is compared with the next
 //! compiled state (`src/tests/rust/vehicle-cosim-tracked-steps.sh`).
 use chrono_rs::driveline::track::{TrackShoe, TrackedVehicleDescription};
+use chrono_rs::driver::DriverInputs;
 use chrono_rs::geometry::Contact;
 use chrono_rs::math::{Frame, Quat, Vec3};
 use chrono_rs::physics::Hit;
@@ -26,9 +27,9 @@ const GEARS: [usize; 2] = [1, 77];
 // one step. Measured: 3.0e-9, 3.5e-8, 6.1e-6, 1.4e-4 and 1.4e-8, all in the steps 10 and 29. Moving the compiled bodies by
 // one or three units in the last place changes one compiled step by up to 1.2e-10, 6.3e-10, 2.4e-7, 2.5e-6 and 6.2e-9:
 // ChSolverBB stops after 100 iterations without convergence and amplifies rounding.
-const STATE: [f64; 5] = [2e-8, 2e-7, 4e-5, 1e-3, 1e-7];
+const STATE: [f64; 5] = [9e-9, 1e-7, 2e-5, 4e-4, 4e-8];
 /// Contact force (N) relative to 1 N plus the force. Measured: 2.9e-11.
-const FORCE: f64 = 2e-10;
+const FORCE: f64 = 9e-11;
 /// Point (m) and depth (m) of the sprocket contacts. Measured: 1.4e-15.
 const POINT: f64 = 1e-14;
 
@@ -324,4 +325,80 @@ fn the_node_drives_the_stepped_vehicle() {
     assert_eq!(moved.bodies[0], before.bodies[0]);
     assert!(moved.bodies[14].lin_vel.z < 0.);
     assert_eq!(node.vehicle.time(), STEP);
+}
+
+/// Both sprockets of a vehicle in the air at `speed` rad/s and full throttle, ten steps later: the speeds of all shafts, those of the sprockets first,
+/// left then right.
+fn spin(speed: f64, steering: f64, disconnected: bool) -> Vec<f64> {
+    let mut vehicle = vehicle();
+    vehicle
+        .initialize(Frame::new(Vec3::new(0., 0., 5.), Quat::IDENTITY))
+        .unwrap();
+    if disconnected {
+        vehicle.disconnect_driveline();
+    }
+    vehicle.set_sprocket_speed(7.);
+    let shafts = vehicle.state().unwrap().shaft_speeds;
+    let sprockets: Vec<usize> = (0..shafts.len()).filter(|&i| shafts[i] == 7.).collect();
+    assert_eq!(sprockets.len(), 2);
+    vehicle.set_sprocket_speed(speed);
+    let inputs = DriverInputs {
+        steering,
+        throttle: 1.,
+        ..DriverInputs::default()
+    };
+    let forces = SHOES.map(|n| vec![TerrainForce::default(); n]);
+    // The powertrain needs some steps to load the driveline.
+    for _ in 0..10 {
+        vehicle.synchronize(0., &inputs, &forces).unwrap();
+        assert!(vehicle.set_wheel_contacts(&[]));
+        vehicle.step(STEP).unwrap();
+    }
+    let after = vehicle.state().unwrap().shaft_speeds;
+    let others = (0..after.len()).filter(|i| !sprockets.contains(i));
+    sprockets
+        .iter()
+        .copied()
+        .chain(others)
+        .map(|i| after[i])
+        .collect()
+}
+
+/// ChSimpleTrackDriveline.cpp:106: a full steering input to the left takes the torque off the left sprocket, one to the right
+/// that off the right sprocket.
+#[test]
+fn steering_takes_the_torque_off_the_inner_sprocket() {
+    let speeds = |steering| {
+        let s = spin(0., steering, false);
+        [s[0], s[1]]
+    };
+    let [left, right] = speeds(1.);
+    assert!(100. * left.abs() < right.abs(), "{left} {right}");
+    let [left, right] = speeds(-1.);
+    assert!(left.abs() > 100. * right.abs(), "{left} {right}");
+}
+
+#[test]
+fn a_disconnected_driveline_does_not_feel_the_sprockets() {
+    let drag = |disconnected| {
+        let (turning, still) = (spin(3., 0., disconnected), spin(0., 0., disconnected));
+        let change = turning.iter().zip(&still).skip(2);
+        change.map(|(a, b)| (a - b).abs()).fold(0., f64::max)
+    };
+    let (apart, joined) = (drag(true), drag(false));
+    assert!(apart < 1e-6 && joined > 1e-3, "{apart} {joined}");
+}
+
+/// SetChassisFixed before Initialize.
+#[test]
+fn a_chassis_fixed_before_the_initialization_stays_in_place() {
+    let mut vehicle = vehicle();
+    vehicle.set_chassis_fixed(true);
+    vehicle
+        .initialize(Frame::new(Vec3::new(0., 0., 5.), Quat::IDENTITY))
+        .unwrap();
+    let before = vehicle.state().unwrap().bodies[0];
+    assert!(vehicle.set_wheel_contacts(&[]));
+    vehicle.step(STEP).unwrap();
+    assert_eq!(vehicle.state().unwrap().bodies[0], before);
 }

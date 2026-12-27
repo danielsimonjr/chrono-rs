@@ -333,7 +333,8 @@ fn a_failed_step_leaves_no_trace() {
         let state = t.load_mesh_state();
         (state.vpos, state.vvel, t.load_spindle_force(), t.output())
     };
-    for force in [1e12, 1e300] {
+    // The first substep of 1e10 N ends, a later one fails.
+    for force in [1e10, 1e300] {
         let (mut failed, mut never) = (tire.clone(), tire.clone());
         failed.apply_mesh_forces(&push(force)).unwrap();
         assert!(failed.advance(1e-3).is_err(), "{force:e}");

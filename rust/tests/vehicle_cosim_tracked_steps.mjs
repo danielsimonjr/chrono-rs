@@ -11,7 +11,7 @@ const table = readFileSync(new URL("vehicle-cosim-tracked-steps.csv", import.met
     .trim().split("\n").map(l => l.split(",").map((x, i) => i ? Number(x) : x));
 const STEPS = 36, STEP = 5e-4, SHOES = [63, 64], GEARS = [1, 77];
 // See vehicle_cosim_tracked_steps.rs for the compiled sensitivity to rounding.
-const STATE = [2e-8, 2e-7, 4e-5, 1e-3, 1e-7], FORCE = 2e-10, POINT = 1e-14;
+const STATE = [9e-9, 1e-7, 2e-5, 4e-4, 4e-8], FORCE = 9e-11, POINT = 1e-14;
 
 const by = new Map();
 for (const r of table) {
