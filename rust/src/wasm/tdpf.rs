@@ -255,7 +255,7 @@ const HYDRO_HEAD: usize = 34;
 
 thread_local! {
     pub(super) static HYDRO: RefCell<Option<HydroModel>> = const { RefCell::new(None) };
-    static FLOATING: RefCell<Option<FloatingSystem>> = const { RefCell::new(None) };
+    pub(super) static FLOATING: RefCell<Option<FloatingSystem>> = const { RefCell::new(None) };
 }
 
 fn code(value: f64, names: &[&'static str]) -> Option<&'static str> {

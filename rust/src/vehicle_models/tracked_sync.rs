@@ -13,7 +13,9 @@
 //! those that the caller gives to [System::set_custom_contacts] for each step:
 //! the bodies of [TrackAssembly] carry
 //! no collision shapes. Units are SI.
-use super::tracked_model::{InstalledTracked, TrackedModel, TrackedModelError};
+use super::tracked_model::{
+    InstalledTracked, TrackedModel, TrackedModelError, TrackedParts, TrackedPlacement,
+};
 use crate::{
     brake::{
         brake_speed, brake_state, set_brake_lag, set_brake_lagged_command, set_brake_tie,
@@ -24,6 +26,7 @@ use crate::{
         track::{
             brake_inputs, simple_split, sprocket_torques, unit_directions, PartInertia,
             SuspensionForce, TrackAssembly, TrackBrake, TrackDriveline, TrackShoe,
+            TrackedVehicleParts,
         },
         ShaftDriveline,
     },
@@ -146,10 +149,40 @@ impl TrackedDrive {
         if !unit_directions(&directions) {
             return Err(invalid);
         }
-        let quirks = model.compiled_quirks();
+        let (parts, vehicle, placement) = model.selection(world)?;
+        let power = match (parts.engine, parts.transmission) {
+            (Some(engine), Some(transmission)) => {
+                let engine = super::json(engine).ok_or(invalid)?;
+                Some((engine, super::json(transmission).ok_or(invalid)?))
+            }
+            _ => None,
+        };
+        let power = power.as_ref().map(|(e, g)| [e.as_str(), g.as_str()]);
+        let systems = (world, train, links);
+        Self::install_parts((parts, vehicle), placement, power, directions, systems)
+    }
+
+    /// [Self::install_along] for the vehicle of the given parts, with their
+    /// classes, and the texts of the engine and the transmission file of its
+    /// powertrain (`InitializePowertrain`), if it has one.
+    /// [TrackedPlacement::compiled_quirks] is the switch of
+    /// [TrackedModel::set_compiled_quirks].
+    pub fn install_parts(
+        (parts, vehicle): (TrackedParts, TrackedVehicleParts),
+        placement: TrackedPlacement,
+        power: Option<[&str; 2]>,
+        directions: [Vec3; 2],
+        (world, train, links): (&mut System, &mut Train, &mut Couplings),
+    ) -> Result<Self, TrackedModelError> {
+        let invalid = TrackedModelError::Invalid;
+        if !unit_directions(&directions) {
+            return Err(invalid);
+        }
+        let quirks = placement.compiled_quirks;
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let axles = [t.shafts.len(), t.shafts.len() + 1];
-        let installed = model.initialize_in(&mut w, &mut t, &mut l)?;
+        let systems = (&mut w, &mut t, &mut l);
+        let installed = InstalledTracked::install(parts, vehicle, placement, systems)?;
         let chassis = installed.chassis.body;
         if let (TrackShoe::DoublePin(shoe), true) = (&installed.vehicle.tracks[0].shoe, quirks) {
             for &c in installed
@@ -193,22 +226,18 @@ impl TrackedDrive {
                     .ok_or(invalid)?,
             ),
         };
-        let power = match (installed.parts.engine, installed.parts.transmission) {
-            (Some(engine), Some(transmission)) => {
-                let e = super::json(engine).ok_or(invalid)?;
-                let g = super::json(transmission).ok_or(invalid)?;
-                Some(if let Some(p) = ShaftPowertrainSpec::from_json(&e, &g) {
-                    let p = p.install_assembly(&w, &mut t, &mut l, chassis);
-                    TrackedPowertrain::Shafts(p.ok_or(invalid)?)
-                } else if let Some(p) = ConfiguredPowertrain::from_json(&e, &g) {
-                    TrackedPowertrain::Simple(p)
-                } else {
-                    return Err(TrackedModelError::Unsupported(
-                        "a shaft engine or transmission with a simple one",
-                    ));
-                })
-            }
-            _ => None,
+        let power = match power {
+            Some([e, g]) => Some(if let Some(p) = ShaftPowertrainSpec::from_json(e, g) {
+                let p = p.install_assembly(&w, &mut t, &mut l, chassis);
+                TrackedPowertrain::Shafts(p.ok_or(invalid)?)
+            } else if let Some(p) = ConfiguredPowertrain::from_json(e, g) {
+                TrackedPowertrain::Simple(p)
+            } else {
+                return Err(TrackedModelError::Unsupported(
+                    "a shaft engine or transmission with a simple one",
+                ));
+            }),
+            None => None,
         };
         let mut shoe_loads = [Vec::new(), Vec::new()];
         for (track, list) in installed.tracks.iter().zip(&mut shoe_loads) {

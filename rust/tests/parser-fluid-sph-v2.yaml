@@ -2,4 +2,16 @@ chrono-version: 11.0
 type: SPH
 model: "parser-fluid-sph-box-model.yaml"
 solver: "parser-fluid-sph-solver-v2.yaml"
-
+visualization:
+  bndry_bce_markers: false
+  color_map:
+    type: DENSITY
+    min: 990
+    max: 1010
+  visibility:
+    planes:
+      - point: [0, 0, 0]
+        normal: [0, 1, 0]
+  splashsurf:
+    smoothing_length: 2
+    surface_threshold: 0.7
