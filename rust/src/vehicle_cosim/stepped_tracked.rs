@@ -24,6 +24,9 @@ const ITERATIONS: usize = 100;
 
 /// Most contacts of [SteppedTrackedVehicle::set_wheel_contacts].
 pub const MAX_WHEEL_CONTACTS: usize = 4096;
+/// Shortest step, s. The driveline and the brakes take the torques of the step before, which are impulses over its length: after a
+/// step of 1e-12 s their rounding turns the shafts by tens of rad/s, and after one of 1e-160 s no step succeeds any more.
+pub const MIN_STEP: f64 = 1e-8;
 
 /// The vehicle in its system.
 #[derive(Clone, Debug)]
@@ -220,6 +223,9 @@ impl SteppedTrackedVehicle {
             .systems
             .as_mut()
             .ok_or(CosimError::Invalid("tracked vehicle not initialized"))?;
+        if h < MIN_STEP {
+            return Err(CosimError::Invalid("tracked vehicle step below 1e-8 s"));
+        }
         let missing = CosimError::Invalid("no contacts of the shoes with the wheels");
         let contacts = self.wheel_contacts.clone().ok_or(missing)?;
         let failed = CosimError::Invalid("tracked vehicle step");

@@ -101,7 +101,7 @@ assert.throws(() => vehicle.shoeForce(0, 0, [NaN, 0, 0]));
 assert.throws(() => vehicle.shoeForce(0, 0, [0, 0, 0], [0, 0, Infinity]));
 same();
 vehicle.wheelContacts(good);
-for (const h of [0, -STEP, NaN]) assert.throws(() => vehicle.advance(h));
+for (const h of [0, -STEP, NaN, 1e-300, 0.99e-8]) assert.throws(() => vehicle.advance(h));
 same();
 await assert.rejects(createSteppedTrackedVehicle(wasm, { location: [NaN, 0, 0] }));
 await assert.rejects(createSteppedTrackedVehicle(wasm, { yaw: Infinity }));

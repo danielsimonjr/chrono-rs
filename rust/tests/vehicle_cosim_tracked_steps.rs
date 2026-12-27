@@ -7,7 +7,7 @@ use chrono_rs::geometry::Contact;
 use chrono_rs::math::{Frame, Quat, Vec3};
 use chrono_rs::physics::Hit;
 use chrono_rs::vehicle_cosim::stepped_tracked::{
-    SteppedTrackedVehicle, TrackedState, MAX_WHEEL_CONTACTS,
+    SteppedTrackedVehicle, TrackedState, MAX_WHEEL_CONTACTS, MIN_STEP,
 };
 use chrono_rs::vehicle_cosim::tracked_vehicle::{TrackedVehicleModel, TrackedVehicleNode};
 use chrono_rs::vehicle_cosim::{BodyState, TerrainForce, TrackedMbs};
@@ -297,7 +297,7 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
 
     assert!(node.vehicle.set_wheel_contacts(&many[1..]));
     assert!(node.vehicle.set_wheel_contacts(&given));
-    for h in [0., -STEP, f64::NAN] {
+    for h in [0., -STEP, f64::NAN, 1e-300, 0.99 * MIN_STEP] {
         assert!(node.advance(h).is_err());
         assert_eq!(node.vehicle.state().unwrap(), before);
     }
