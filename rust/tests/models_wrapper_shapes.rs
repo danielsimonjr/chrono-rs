@@ -897,7 +897,7 @@ fn a_truck_stands_on_its_rigid_tires() {
 fn hmmwv_chassis_collision_geometry() {
     use chrono_rs::{
         physics::contact_material::ContactMaterialData,
-        utils::body_geometry::{BodyGeometry, SphereShape},
+        utils::body_geometry::{BodyGeometry, ConvexHullsShape, SphereShape},
     };
     let mut geometry = BodyGeometry {
         materials: vec![ContactMaterialData::default()],
@@ -924,6 +924,15 @@ fn hmmwv_chassis_collision_geometry() {
         .chassis_collision_geometry(ContactMethod::Nsc, &geometry)
         .is_err());
     geometry.coll_spheres.clear();
+    assert!(model
+        .chassis_collision_geometry(ContactMethod::Nsc, &geometry)
+        .is_err());
+    geometry.materials.push(ContactMaterialData::default());
+    geometry.coll_hulls.push(ConvexHullsShape {
+        hulls: Vec::new(),
+        material: 0,
+        is_mutable: false,
+    });
     assert!(model
         .chassis_collision_geometry(ContactMethod::Nsc, &geometry)
         .is_err());
