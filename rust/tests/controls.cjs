@@ -44,7 +44,8 @@ withPage(process.argv[2] ?? "dist-runtime", async page => {
         };
         state.instances = () => { state.draw(); return scene.buffer(2, Float32Array).length / 16; };
         const modes = [{ frequency: 1.23456, real: [1, 0, 0, 0, 0, 0], damping: .05 }, { frequency: 2, real: [0, 1, 0, 0, 0, 0] }];
-        state.modes = modesPanel(document.body, scene.modes(modes), modes);
+        // The scene takes a damping ratio for all modes or for none; the panel shows the ratio of each mode that has one.
+        state.modes = modesPanel(document.body, scene.modes(modes.map(({ frequency, real }) => ({ frequency, real }))), modes);
         modesPanel(document.body, undefined, []);
         state.flexible = flexiblePanel(document.body, scene, () => calls.push(["flexible"]));
         state.flexible.showRange([-1, 1]);
