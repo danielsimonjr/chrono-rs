@@ -1319,13 +1319,20 @@ impl<E: Element> Mesh<E> {
 
     /// Add an element on the nodes `ids`.
     pub fn add_element(&mut self, ids: &[usize], element: E) -> Result<usize, Error> {
+        self.add_element_within(ids, element, MAX_ELEMENTS)
+    }
+
+    // A solid tire has many small four-node tetrahedra. Its separate limit leaves the
+    // WebAssembly budget for arbitrary mixed and higher-order elements unchanged.
+    pub(crate) fn add_element_within(
+        &mut self,
+        ids: &[usize],
+        element: E,
+        limit: usize,
+    ) -> Result<usize, Error> {
         let known = ids.iter().all(|&i| i < self.nodes.len());
         let uniform = self.node_dofs == 0 || element.node_dofs() == self.node_dofs;
-        if ids.len() != element.node_count()
-            || !uniform
-            || !known
-            || self.elements.len() >= MAX_ELEMENTS
-        {
+        if ids.len() != element.node_count() || !uniform || !known || self.elements.len() >= limit {
             return Err(Error::InvalidInput);
         }
         let fits = ids.iter().enumerate().all(|(slot, &id)| {
