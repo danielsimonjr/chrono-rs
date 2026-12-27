@@ -239,7 +239,24 @@ fn scene(variant: usize, z: f64, without: Option<Choice>) -> ModelVehicle {
     {
         m.lock_central_differential(Some(0), true).unwrap();
     }
+    if with_options(variant) && projected_sweeps(name(variant)) {
+        for id in shared_differentials(&m) {
+            assert!(m.train.set_phase_correction(id, false));
+        }
+    }
     m
+}
+
+/// The axle differentials that turn the same two axle shafts as another one. G500, U401, UAZBUS, UAZBUS_SAE, Duro and LMTV
+/// pass the driven axles 1 and 1 to ChShaftsDriveline4WD (LMTV_Vehicle.cpp:141). With every clutch locked their rows depend on
+/// each other, and the phase recovery of ChShaftsPlanetary, which the clutches and gears do not have, contradicts them by
+/// the rounding of the angles. The projected sweeps of the replay enlarge that contradiction about 15 times in each step,
+/// up to 3e-4 rad/s. The replay with sweeps leaves the recovery out: it is zero in the compiled run ([Maps::violation]).
+fn shared_differentials(m: &ModelVehicle) -> Vec<usize> {
+    let outputs = |id: usize| m.train.links[id].planetary_parts().unwrap().0[1..].to_vec();
+    let all = &m.vehicle.car.line.differentials;
+    let shared = |id: &usize| all.iter().any(|j| j != id && outputs(*j) == outputs(*id));
+    all.iter().copied().filter(shared).collect()
 }
 
 /// The driver of the generator at time `t` in s.
@@ -434,6 +451,13 @@ impl Maps {
         }
         Self { bodies, shafts }
     }
+
+    /// The violation of the planetary link `id` of the port at the compiled shaft angles, which start at 0.
+    fn violation(&self, m: &ModelVehicle, id: usize, r: &Row) -> f64 {
+        let (shafts, ratios) = m.train.links[id].planetary_parts().unwrap();
+        let angle = |id| r.shafts[self.shafts.iter().position(|s| *s == id).unwrap()][0];
+        shafts.iter().zip(ratios).map(|(&s, k)| k * angle(s)).sum()
+    }
 }
 
 /// Write the compiled state `r` into the scene.
@@ -591,6 +615,20 @@ fn windows(variant: usize, without: Option<Choice>) -> [Errors; WINDOWS] {
     }
     let base = scene(variant, r.height, without);
     let maps = Maps::new(&base, &r);
+    // A replay leaves out only a recovery that is zero in the compiled run.
+    let recovers = |id: &usize| {
+        base.train
+            .phased_planetary_state(*id)
+            .unwrap()
+            .avoid_phase_drift
+    };
+    let differentials = base.vehicle.car.line.differentials.iter().copied();
+    for id in differentials.filter(|id| !recovers(id)) {
+        for row in r.starts.iter().chain(&r.ends) {
+            let violation = maps.violation(&base, id, row);
+            assert!(violation.abs() < 1e-14, "{}: {violation:e}", name(variant));
+        }
+    }
     let mut out = [[0.; 6]; WINDOWS];
     std::thread::scope(|scope| {
         for (k, out) in out.iter_mut().enumerate() {
@@ -622,6 +660,36 @@ fn replay(variant: usize) {
             show(e)
         );
     }
+}
+
+/// With the solver of the compiled run (Barzilai-Borwein) the phase recovery of two locked differentials on one axle stays:
+/// the shaft speeds follow the compiled ones, where the projected sweeps end up to 3e-4 rad/s away.
+#[test]
+fn the_recovery_of_locked_differentials_on_one_axle_follows_the_compiled_solver() {
+    // The Duro replays with this solver in any case.
+    let swept = (0..VARIANTS).filter(|&v| with_options(v) && projected_sweeps(name(v)));
+    let shared: Vec<_> = swept
+        .map(|v| (v, scene(v, reference(v).height, None)))
+        .filter(|(_, m)| !shared_differentials(m).is_empty())
+        .collect();
+    let names: Vec<_> = shared.iter().map(|(v, _)| name(*v)).collect();
+    let wrappers = ["G500", "U401", "UAZBUS", "UAZBUS_SAE", "LMTV", "U401"];
+    assert_eq!(names, wrappers);
+    std::thread::scope(|scope| {
+        for (variant, mut m) in shared {
+            scope.spawn(move || {
+                for id in shared_differentials(&m) {
+                    assert!(m.train.set_phase_correction(id, true));
+                }
+                m.world.joint_solver = Solver::ChronoBb;
+                let r = reference(variant);
+                let maps = Maps::new(&m, &r);
+                let e = window(m, &maps, &r, 0);
+                println!("{variant} {} with recovery: [{}]", name(variant), show(&e));
+                assert!(e[4] < 1e-6, "{}: {}", name(variant), show(&e));
+            });
+        }
+    });
 }
 
 /// The number of bodies and shafts that the wrapper of a variant builds without one of its options.

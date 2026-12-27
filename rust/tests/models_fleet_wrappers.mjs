@@ -99,6 +99,13 @@ for (let variant = 0; variant < VARIANTS.length; variant++) {
         if (!["Sedan", "BMW_E90", "ARTcar", "Gator", "CityBus", "Cherokee", "Kraz"].includes(name) && !simple &&
             !["fwd", "rwd"].includes(setting.drive))
             car.lockCentralDifferential(true);
+        // The two locked axle differentials of these wrappers turn one axle: the projected sweeps enlarge the rounding of
+        // their phase recovery, as in the Rust test, which also shows that the recovery is zero in the compiled run.
+        if (["G500", "U401", "UAZBUS", "UAZBUS_SAE", "LMTV"].includes(name)) {
+            const [front, rear] = [2, 4].map(id => system.train.phasedPlanetaryState(id));
+            assert.deepEqual(front.shafts.slice(1), rear.shafts.slice(1));
+            for (const id of [2, 4]) system.train.setPhaseCorrection(id, false);
+        }
     }
     const states = rows.map(r => {
         const bodiesAt = 15 + 2 * nl, shaftsAt = bodiesAt + 13 * nb, tiresAt = shaftsAt + 2 * ns;
