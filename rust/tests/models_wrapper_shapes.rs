@@ -892,3 +892,39 @@ fn a_truck_stands_on_its_rigid_tires() {
         }
     }
 }
+
+#[test]
+fn hmmwv_chassis_collision_geometry() {
+    use chrono_rs::{
+        physics::contact_material::ContactMaterialData,
+        utils::body_geometry::{BodyGeometry, SphereShape},
+    };
+    let mut geometry = BodyGeometry {
+        materials: vec![ContactMaterialData::default()],
+        coll_spheres: vec![SphereShape::new(chrono_rs::math::Vec3::Z, 0.4, 0)],
+        ..BodyGeometry::default()
+    };
+    for name in ["HMMWV_Full", "HMMWV_Reduced"] {
+        let model = VehicleModel::new(name).unwrap();
+        for method in [ContactMethod::Nsc, ContactMethod::Smc] {
+            let collision = model.chassis_collision_geometry(method, &geometry).unwrap();
+            assert_eq!(collision.shape_instances().len(), 1);
+            assert!(
+                matches!(collision.shape_instances()[0].shape.geometry(),ShapeGeometry::Sphere(Some(s)) if s.radius()==0.4)
+            );
+        }
+    }
+    assert!(VehicleModel::new("Sedan")
+        .unwrap()
+        .chassis_collision_geometry(ContactMethod::Nsc, &geometry)
+        .is_err());
+    let model = VehicleModel::new("HMMWV_Full").unwrap();
+    geometry.materials.clear();
+    assert!(model
+        .chassis_collision_geometry(ContactMethod::Nsc, &geometry)
+        .is_err());
+    geometry.coll_spheres.clear();
+    assert!(model
+        .chassis_collision_geometry(ContactMethod::Nsc, &geometry)
+        .is_err());
+}

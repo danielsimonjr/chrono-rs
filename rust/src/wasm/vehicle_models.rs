@@ -516,6 +516,8 @@ type ShapeParts<'a> = (
 fn shape_parts(geometry: &crate::collision::ShapeGeometry) -> Option<ShapeParts<'_>> {
     use crate::{collision::ShapeGeometry, math::Vec3};
     Some(match geometry {
+        ShapeGeometry::Sphere(Some(s)) => (4., Vec3::new(s.radius(), 0., 0.), 0., &[], &[]),
+        ShapeGeometry::Cone(Some(c)) => (5., Vec3::new(c.radius(), c.height(), 0.), 0., &[], &[]),
         ShapeGeometry::Box(Some(b)) => (0., b.lengths(), 0., &[], &[]),
         ShapeGeometry::ConvexHull(points) => (1., Vec3::ZERO, 0., points, &[]),
         ShapeGeometry::TriangleMesh {
@@ -595,12 +597,25 @@ fn push_collision_model(out: &mut Vec<f64>, model: Option<&Model>) -> Option<()>
 /// refused options and a missing file.
 #[no_mangle]
 pub extern "C" fn vehicle_model_contact() -> usize {
+    model_contact(None)
+}
+
+/// As vehicle_model_contact, replacing the HMMWV chassis from the geometry in DATA.
+#[no_mangle]
+pub extern "C" fn vehicle_model_custom_contact() -> usize {
+    super::body_shapes::vehicle_geometry().map_or(0, |geometry| model_contact(Some(geometry)))
+}
+
+fn model_contact(geometry: Option<crate::utils::body_geometry::BodyGeometry>) -> usize {
     use crate::physics::contact_material::ContactMethod;
     let models = INPUT.with_borrow(|bytes| {
         let (model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
         let method = model.options().contact_method;
         let read = |file: &str| files.get(file).map(|t| (*t).to_owned());
-        let chassis = model.chassis_collision_models(method, &read).ok()?;
+        let chassis = match &geometry {
+            Some(g) => vec![Some(model.chassis_collision_geometry(method, g).ok()?)],
+            None => model.chassis_collision_models(method, &read).ok()?,
+        };
         let spindles = model.spindle_collision_models(method, &read).ok()?;
         let spindle_models = spindles.iter().flatten();
         let count = chassis

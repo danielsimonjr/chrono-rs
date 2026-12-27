@@ -778,6 +778,11 @@ pub extern "C" fn body_geometry_visualize(compiled_quirks: bool) -> bool {
     .is_some()
 }
 
+/// Decode the same geometry for caller-supplied vehicle collision models.
+pub(super) fn vehicle_geometry() -> Option<BodyGeometry> {
+    read(|r| r.geometry(&mut Vec::new()))
+}
+
 /// `ChBodyGeometry::CreateCollisionShapes` for the first body, which gets
 /// the family. The numbers are the frame, the family, the method (0 NSC,
 /// 1 SMC) and the geometry.

@@ -17,6 +17,30 @@ use crate::{
 const RIMS_WITH_CONTACT: [&str; 3] = ["Generic_Wheel", "HMMWV_Wheel", "Cherokee_Wheel"];
 
 impl VehicleModel {
+    /// HMMWV::SetChassisCollisionGeometry followed by chassis initialization.
+    /// Use this model in place of the stock chassis model returned by
+    /// [Self::chassis_collision_models]. Only the collision lists and materials
+    /// are used. As with the stock model, the caller handles collision detection.
+    pub fn chassis_collision_geometry(
+        &self,
+        method: ContactMethod,
+        geometry: &crate::utils::body_geometry::BodyGeometry,
+    ) -> Result<CollisionModel, ModelError> {
+        if !matches!(self.name(), "HMMWV_Full" | "HMMWV_Reduced") || !geometry.has_collision() {
+            return Err(ModelError::Invalid);
+        }
+        let mut model = ModelDefaults::for_system(method).model();
+        geometry
+            .create_collision_shapes(
+                &mut model,
+                crate::math::Frame::IDENTITY,
+                i32::from(collision_family::CHASSIS),
+                method,
+            )
+            .ok_or(ModelError::Invalid)?;
+        Ok(model)
+    }
+
     /// The Wavefront files that `Initialize` reads with these options, by their paths in `data/vehicle`: the hulls or
     /// the mesh of the chassis and the contact meshes of the front and rear rigid tires.
     pub fn contact_files(&self) -> Result<Vec<&'static str>, ModelError> {
