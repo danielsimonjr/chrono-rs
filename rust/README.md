@@ -1179,8 +1179,10 @@ These are the calls of `ChSystem` about a step as a whole.
   factorization and clears them in the masks of the mates, or removes the joints that have no row left. It returns the
   report text of `RemoveRedundantConstraints`. `CompiledQuirks::redundant_constraints` (`redundantConstraints`) keeps the
   compiled choice, which can clear an independent row with a small pivot (ChSystem.cpp:1525) and removes springs with
-  `remove_links` (ChSystem.cpp:1622). The [replay](tests/system_redundant_constraints.rs) covers
-  [seven mechanisms](tests/system-redundant-constraints.txt).
+  `remove_links` (ChSystem.cpp:1622). The rows of
+  a lock joint are in the result and stay in the solve; the compiled call before the first step takes them all and the
+  joint comes apart (ChSystem.cpp:1507-1513), which no switch gives. The [replay](tests/system_redundant_constraints.rs)
+  covers [seven mechanisms](tests/system-redundant-constraints.txt).
 - Material laws: `System::set_material_composition_strategy` takes any `CompositionStrategy`, and
   `world.setMaterialCompositionStrategy({friction: "max"})` one law for each coefficient group. `null` restores the laws of
   C++. The [replay](tests/system_composition_strategy.rs) covers NSC and SMC contacts.

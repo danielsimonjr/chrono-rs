@@ -30,7 +30,7 @@ fn scene(id: usize) -> System {
     world.add_body(ground);
     let tilt = turn(Vec3::new(1., 2., 3.), 0.7);
     match id {
-        0 | 1 | 4 => {
+        0 | 1 | 4 | 6 => {
             let corner =
                 [[0., 0.], [0.3, 1.], [1.5, 1.2], [1.4, 0.]].map(|[x, y]| Vec3::new(x, y, 0.));
             for i in 0..3 {
@@ -41,7 +41,7 @@ fn scene(id: usize) -> System {
             for (i, corner) in corner.into_iter().enumerate() {
                 let (a, b) = ((i + 1) % 4, i);
                 let frame = Frame::new(tilt.rotate(corner), tilt);
-                let joint = if id == 1 {
+                let joint = if id == 1 || id == 6 {
                     Joint::lock_revolute(a, b, frame, world.bodies())
                 } else {
                     Joint::mate(a, b, frame, frame, REVOLUTE, world.bodies())
@@ -220,6 +220,25 @@ fn lock_joints_keep_their_rows() {
     assert!(found.rows.len() == 3 && found.rows.iter().all(|r| !r.removed && r.joint == 2));
     assert_eq!(world.link_count(), 4);
     assert!(motion(&mut world, &lines, 20) <= TOLERANCE);
+}
+
+// The compiled call before the first step reads a zero Jacobian (ChSystem.cpp:1507-1513): each row of a lock joint counts as
+// redundant, and the bars fall freely. The port finds the rows of the pose, and the linkage holds.
+#[test]
+fn lock_joints_hold_before_the_first_step() {
+    let mut world = scene(6);
+    let (report, lines) = reference(6);
+    assert!(report.contains("dependent: 20\n") && report.contains("rank: 0\n"));
+    let mut fallen = System::new(Vec3::new(1., 2., -9.81));
+    scene(6)
+        .bodies()
+        .iter()
+        .for_each(|b| _ = fallen.add_body(b.clone()));
+    assert!(motion(&mut fallen, &lines, 20) <= TOLERANCE);
+    let found = world.remove_redundant_constraints(false, 1e-6).unwrap();
+    assert_eq!((found.rows.len(), found.rank), (3, 17));
+    assert!(motion(&mut world, &lines, 20) > 1e-3);
+    assert!(motion(&mut world, &reference(1).1, 0) <= TOLERANCE);
 }
 
 #[test]
