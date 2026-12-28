@@ -1,13 +1,14 @@
 //! WebAssembly access to `crate::field::heat`: thermal materials, the older
 //! scalar continua and the heat loaders on tetrahedra.
 use super::field_stress::{
-    count, mesh, parse, within_work, MAX_MODEL_NODES, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES,
-    MAX_NEWTON_TOTAL,
+    count, mesh, parse, pressures, within_work, MAX_MODEL_NODES, MAX_MODEL_OUTPUT,
+    MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
 };
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
 use crate::field::builder::{Cells, Face, ModelSurface, VolumeBox, MAX_SURFACE_FACES};
 use crate::field::deformation::FieldElement;
+use crate::field::face::FieldFace;
 use crate::field::heat::ThermoelasticMaterial;
 use crate::field::heat::{
     face_load, hexa_face_normal, tetra_face_normal, volume_source, Continuum, HeatLoad,
@@ -268,6 +269,29 @@ fn element(nodes: &[f64]) -> Option<FieldElement> {
         24 => Some(FieldElement::Hexahedron8(std::array::from_fn(p))),
         _ => None,
     }
+}
+
+/// Input: four or eight reference nodes. Output: face-local element node IDs
+/// followed by their pressure forces in xyz order. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_face_pressure(
+    face: usize,
+    pressure: f64,
+    order: usize,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(f) = values(24).and_then(|v| FieldFace::new(element(&v)?, face)) else {
+        return 0;
+    };
+    let Ok(q) = f.pressure_load(pressure, order, compiled_quirks) else {
+        return 0;
+    };
+    publish(
+        f.node_indices()
+            .into_iter()
+            .map(|i| i as f64)
+            .chain(q.into_iter().flat_map(|v| [v.x, v.y, v.z])),
+    )
 }
 
 /// Input: the four tetrahedron nodes (12 values) and their temperatures
@@ -581,9 +605,7 @@ pub extern "C" fn field_thermo_model(
         let (head, mut rest) = rest.split_at_checked(7)?;
         let thermal = thermal_material(&mut rest)?;
         let stress = parse(&mut rest, 0, compiled_quirks)?;
-        if !rest.is_empty() {
-            return None;
-        }
+        let pressure_loads = pressures(rest)?;
         let mut material = ThermoelasticMaterial::new(stress, thermal);
         if head[4] != 0. {
             material.set_density(head[4]).ok()?;
@@ -611,6 +633,9 @@ pub extern "C" fn field_thermo_model(
         }
         for load in loads {
             m.add_element_load(load).ok()?;
+        }
+        for load in pressure_loads {
+            m.add_pressure(load).ok()?;
         }
         let points = count(head[0], usize::MAX)?;
         if points != 0 {

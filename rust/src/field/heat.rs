@@ -453,16 +453,16 @@ pub fn tetra_face_nodes(face: usize) -> Option<[usize; 3]> {
     FACE_NODES.get(face).copied()
 }
 
-/// ChFieldTetrahedron4Face::ComputeJ: twice the face area. The compiled
-/// face 3 uses the edges of face 2 (`compiled_quirks`); the default uses the
-/// edges of face 3 itself.
+/// ChFieldTetrahedron4Face::ComputeJ: twice the face area. Chrono before #557
+/// used the edges of face 2 on face 3 (`compiled_quirks`). The default uses
+/// each face’s own edges.
 pub fn tetra_face_jacobian(nodes: &[Vec3; 4], face: usize, compiled_quirks: bool) -> Option<f64> {
     let (a, b) = tetra_face_axes(nodes, face, compiled_quirks)?;
     Some(a.cross(b).norm())
 }
 
 // The two columns of ChFieldTetrahedron4Face::ComputeJ: the tangents of
-// the face parameterization, the compiled face 3 taking those of face 2.
+// the face parameterization, the historical face 3 taking those of face 2.
 pub(super) fn tetra_face_axes(
     nodes: &[Vec3; 4],
     face: usize,

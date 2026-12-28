@@ -7,7 +7,7 @@
 //! ChTimestepperEulerImplicit, through `chrono_rs::field::heat` and
 //! `chrono_rs::field::thermal_model`.
 //!
-//! The compiled radiation law is −ε σ (T − T_env)⁴, the compiled Jacobian
+//! The compiled radiation law is −ε σ (T − T_env)⁴, the pre-#557 Jacobian
 //! of face 3 of a tetrahedron uses the edges of face 2, and the compiled
 //! ChLoad scatter shifts the heat of a face past a fixed node onto the
 //! wrong nodes (ChLoad.cpp:143-150), so the replay sets `compiled_quirks`;
