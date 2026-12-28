@@ -18,6 +18,7 @@ mod electrodes;
 pub mod face;
 pub mod fe_model;
 pub mod frame_link;
+pub mod frame_system;
 pub mod generic_model;
 pub mod glyph_model;
 pub mod heat;

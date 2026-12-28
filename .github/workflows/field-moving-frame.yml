@@ -1,0 +1,57 @@
+name: C++ moving field link
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/field-moving-frame.yml'
+      - 'src/chrono/fea/multiphysics/ChLinkFieldNode.*'
+      - 'src/chrono/fea/multiphysics/ChFEModel*Deformation*'
+      - 'src/chrono/timestepper/ChTimestepperImplicit.*'
+      - 'rust/src/field.rs'
+      - 'rust/src/field/*.rs'
+      - 'rust/src/wasm/field*.rs'
+      - 'rust/tests/field_moving_frame.*'
+      - 'src/tests/rust/field-moving-frame.sh'
+      - 'rust/tests/field-moving-frame.csv'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: field-moving-frame-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  moving:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Chrono with multiphysics field elements
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_MODULE_FEA_MULTIPHYSICS=ON \
+            -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Regenerate the Rust and WebAssembly reference
+        run: |
+          bash src/tests/rust/field-moving-frame.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/moving"
+          python3 - "$RUNNER_TEMP/moving/cpp.csv" <<'PY'
+          import csv, math, sys
+          def read(path):
+              with open(path) as stream:
+                  return list(csv.reader(stream))
+          rows, expected = read(sys.argv[1]), read("rust/tests/field-moving-frame.csv")
+          assert len(rows) == len(expected) == 39
+          for i, (a, b) in enumerate(zip(rows, expected)):
+              assert len(a) == len(b) == 42 and a[:2] == b[:2] and a[41] == b[41], i
+              for j, (x, y) in enumerate(zip(a, b)):
+                  tol = 1e-9 if j == 40 else 1e-7 if 31 <= j <= 39 else 1e-10
+                  assert math.isclose(float(x), float(y), rel_tol=0, abs_tol=tol), (i, j, x, y)
+          PY
