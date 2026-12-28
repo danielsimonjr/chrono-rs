@@ -123,9 +123,9 @@ pub struct Body {
     /// Use a unit rotation. Identity makes REF and COM coincide.
     pub reference_to_com: Frame,
     pub angular_velocity: Vec3,
-    // Unrounded ChFrameMoving state after a sliding contact. Public body
-    // fields remain authoritative if the caller changes either value.
-    pub(crate) rotation_state: Option<(Quat, Quat)>,
+    // Unrounded ChFrameMoving state after a sliding contact. A spin edit
+    // invalidates only the derivative, while a pose edit invalidates both.
+    pub(crate) rotation_state: Option<(Quat, Option<Quat>)>,
     // Pose-only scatter keeps ChFrameMoving's previous second derivative.
     scatter_qddot: Option<Quat>,
     // The part `s` of q̇ = (0, ω/2) q + s q that a frame setter left along q, with the q and ω that it belongs to.
@@ -926,8 +926,7 @@ impl SpringLink {
 /// precision values, so the defaults are `f64::from(0.6f32)` and
 /// `f64::from(0.4f32)`, not the decimal 0.6 and 0.4. The minimum bounce speed
 /// defaults to 0.15 m/s, the value that ChSystemNSC::SetMinBounceSpeed
-/// documents. ChContactContainerNSC never sets that member, so the C++ value
-/// is indeterminate until `SetMinBounceSpeed` is called. Penetration recovery
+/// documents. C++ builds before #470 left it uninitialized. Penetration recovery
 /// follows ChContactNSC::ContIntLoadConstraint_C (ChContactNSC.cpp:166-174):
 /// the whole gap in one step (`recovery = 1.0`), clamped by the recovery speed
 /// limit of 0.6 m/s that ChSystem::SetMaxPenetrationRecoverySpeed defaults to.
@@ -1143,9 +1142,8 @@ pub struct CompiledQuirks {
     /// (ChSystem.h:356-358) then return 0 for 0 and 4294967294 for -2. The header promises the Chrono count, so the
     /// default takes the clamped one.
     pub raw_thread_counts: bool,
-    /// Count the sleeping bodies in [System::shaft_counts], as ChSystem::GetNumShaftsSleeping does: it returns
-    /// `assembly.GetNumBodiesSleeping()` (ChSystem.h:496) where ChAssembly::GetNumShaftsSleeping (ChAssembly.h:179)
-    /// counts shafts.
+    /// Count the sleeping bodies in [System::shaft_counts] as ChSystem::GetNumShaftsSleeping
+    /// did before the correction in #469 (C++ at 47d2a9b0d1).
     pub shaft_sleep_counts_bodies: bool,
     /// Load the plane row of ChLinkRevoluteSpherical ([crate::joints::Joint::RevoluteSpherical]) with the rotation
     /// part of body A that ChLinkRevoluteSpherical::Update compiles (ChLinkRevoluteSpherical.cpp:225:
@@ -1180,12 +1178,11 @@ pub struct CompiledQuirks {
     /// accelerations (:594). No setter documents the delay, so the default evaluates every load at the state at the
     /// start of the step. Only the EULER_IMPLICIT_LINEARIZED step reads this switch.
     pub cached_loads: bool,
-    /// Keep the flag of [System::set_contact_stiff] without an effect, as ChSystemSMC::SetContactStiff does: the code
-    /// of the contact Jacobians is in comments (ChContactSMC.cpp:313-388). ChSystemSMC.h documents a stiff contact, so
-    /// the default adds the Jacobians.
+    /// Reproduce the C++ behavior before #479, when [System::set_contact_stiff] only stored the flag.
+    /// The default includes the stiffness and damping Jacobians in the solve.
     pub inert_contact_stiffness: bool,
-    /// Give the multipliers of [System::state_gather_reactions] as the compiled links do: zero for the limits of a
-    /// ChLinkLock (ChLinkLock.cpp:952, a TODO), and those before [System::constraints_fetch_reactions] for the universal,
+    /// Give the multipliers of [System::state_gather_reactions] as the historical links did: zero for the limits of a
+    /// ChLinkLock (before #430), and those before [System::constraints_fetch_reactions] for the universal,
     /// revolute-spherical and revolute-translational links, whose ConstraintsFetch_react scales a local copy
     /// (ChLinkUniversal.cpp:375, ChLinkRevoluteSpherical.cpp:375, ChLinkRevoluteTranslational.cpp:489).
     /// ChPhysicsItem.h documents that the item gathers its reactions and fetches them from the constraints, so the
@@ -1310,6 +1307,9 @@ pub struct System {
     trial_contact_loads: Vec<ContactLoad>,
     trial_contact_reactions: Vec<ContactLoad>,
     contact_reports: Vec<ContactReport>,
+    // Unlike the public reports, this bit can affect the next motor step
+    // after a checkpoint restore. Queries never change it.
+    previous_nsc_contact: bool,
     contact_meter: Option<contact_work::Meter>,
     applied: Option<applied::Applied>,
     pub(crate) nsc: Option<Nsc>,
@@ -1412,6 +1412,7 @@ impl System {
             trial_contact_loads: Vec::new(),
             trial_contact_reactions: Vec::new(),
             contact_reports: Vec::new(),
+            previous_nsc_contact: false,
             contact_meter: None,
             applied: None,
             nsc: Some(Nsc::default()),
@@ -1448,6 +1449,7 @@ impl System {
         }
         if settings.is_some() {
             self.nsc = None;
+            self.previous_nsc_contact = false;
         }
         self.smc = settings;
         if settings.is_none() {
@@ -1460,6 +1462,7 @@ impl System {
     /// friction of [Self::set_friction]: no NSC and no SMC contacts. This law is neither ChSystemNSC nor ChSystemSMC.
     pub fn set_spring_damper(&mut self) {
         self.nsc = None;
+        self.previous_nsc_contact = false;
         self.smc = None;
         self.smc_force = None;
     }
@@ -1529,6 +1532,9 @@ impl System {
         if material.is_some() {
             self.smc = None;
             self.smc_force = None;
+        }
+        if material.is_none() {
+            self.previous_nsc_contact = false;
         }
         self.nsc = material;
         true
@@ -2733,6 +2739,13 @@ impl System {
         ]
     }
 
+    // ChSystem::AdvanceDynamics invalidates an NSC system for either contact
+    // count. The previous flag changes only on commit. A failed
+    // trial or an intervening collision query cannot replace the old count.
+    pub(crate) fn refresh_for_nsc(&self, current_contacts: bool) -> bool {
+        self.nsc.is_some() && (current_contacts || self.previous_nsc_contact)
+    }
+
     // Gravity of each body for the step: the current one, or with cached weights the weight of the last update over
     // the current mass.
     fn step_gravity(&self, contacts: bool) -> Option<Vec<Vec3>> {
@@ -2740,8 +2753,7 @@ impl System {
             return None;
         }
         let cache = &self.weight_cache;
-        let stale = cache.items != Some(self.item_counts())
-            || (self.nsc.is_some() && (contacts || !self.contact_reports.is_empty()));
+        let stale = cache.items != Some(self.item_counts()) || self.refresh_for_nsc(contacts);
         Some(
             self.next
                 .iter()
@@ -2759,13 +2771,13 @@ impl System {
         let cache = &self.weight_cache;
         let current = self.compiled_quirks.cached_weight
             && cache.items == Some(self.item_counts())
-            && !(self.nsc.is_some() && !self.contact_reports.is_empty());
+            && !self.refresh_for_nsc(false);
         current.then(|| cache.forces.clone())
     }
 
     // The loads of the last update, when the step reads them (CompiledQuirks::cached_loads).
     fn current_held_loads(&self) -> Option<&crate::loads::HeldLoads> {
-        let fresh = self.nsc.is_some() && !self.contact_reports.is_empty();
+        let fresh = self.refresh_for_nsc(false);
         self.held_loads
             .as_ref()
             .filter(|h| !fresh && h.current(self.time, self.item_counts()))
@@ -3192,6 +3204,7 @@ impl System {
             body.advance(gravity, dt, spin)?;
         }
         let feeder_swaps = self.feeder_swaps();
+        let refresh_drives = self.refresh_for_nsc(!self.hits.is_empty());
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
@@ -3246,6 +3259,7 @@ impl System {
                     .then_some((&self.multipliers, &kept)),
                 shafts,
                 contacts,
+                refresh_drives,
                 &self.bodies,
                 &mut self.next,
                 dt,
@@ -3427,6 +3441,7 @@ impl System {
         if let (Some(grid), Some(trial)) = (&mut self.scm, soil) {
             grid.commit(trial);
         }
+        self.previous_nsc_contact = self.nsc.is_some() && !self.hits.is_empty();
         self.contact_reports.clear();
         self.contact_reports
             .extend(

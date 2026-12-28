@@ -174,8 +174,7 @@ for (const r of records) {
     assert.deepEqual(Array.from(back.multipliers), l);
     s.stateScatterReactions(l);
     assert.deepEqual(Array.from(s.stateGatherReactions()), l);
-    // ChLinkLock never gathers the multipliers of its limits.
-    r.rest[3].forEach((v, i) => assert.equal(v, r.scene === 9 && i >= 5 ? 0 : l[i]));
+    assert.deepEqual(r.rest[3], l);
     d.constraintsFetchReactions(0.5);
     assert.deepEqual(Array.from(s.stateGatherReactions()), l.map(v => 0.5 * v));
     equal += exact ? 1 : 0;
@@ -190,12 +189,13 @@ for (const r of records) {
     assert.throws(() => d.constraintsBiLoadCt(Infinity), RangeError);
     assert.deepEqual(Array.from(s.stateGatherReactions()), l.map(v => 0.5 * v));
 
-    // The compiled values on request.
+    // Before #430 the C++ gather skipped the lower and upper stops of scene 9.
+    const historical = values => values.map((v, i) => r.scene === 9 && i >= 5 ? 0 : v);
     s.setCompiledQuirks({ revoluteSphericalJacobian: true, gatheredMultipliers: true });
     s.stateScatterReactions(l);
-    assert.deepEqual(Array.from(s.stateGatherReactions()), r.rest[3]);
+    assert.deepEqual(Array.from(s.stateGatherReactions()), historical(r.rest[3]));
     d.constraintsFetchReactions(0.5);
-    assert.deepEqual(Array.from(s.stateGatherReactions()), r.rest[6]);
+    assert.deepEqual(Array.from(s.stateGatherReactions()), historical(r.rest[6]));
     s.setCompiledQuirks({ revoluteSphericalJacobian: true });
 }
 console.log(`system-constraint-rows.csv: ${samples} samples of ${records.length} records (${equal} with equal rows, ` +

@@ -1,5 +1,6 @@
-//! `ChContactable` as `ChBody` implements it: `System::contactable`. Reference: src/tests/rust/core-contactable.sh,
-//! which writes rust/tests/core-contactable.csv with the columns of each query.
+//! `System::contactable` against the historical C++ fixture recorded at `47d2a9b0d1`.
+//! Row 2 checks both the pre-#502 velocity and the independent ChFrameMoving result.
+//! src/tests/rust/core-contactable.sh checks the current implementation against ChFrameMoving.
 use std::sync::Arc;
 
 use chrono_rs::{
@@ -184,7 +185,7 @@ fn every_query_matches_the_compiled_body() {
         count[query] += 1;
     }
     assert_eq!(count, [5, 15, 15, 15, 9, 15, 30, 30]);
-    // The compiled speed of a local point is far from the documented one.
+    // The historical speed differs significantly from the corrected result.
     assert!(quirk > 1., "{quirk}");
     println!("largest error {worst:e}");
     assert!(worst <= TOLERANCE, "{worst:e}");

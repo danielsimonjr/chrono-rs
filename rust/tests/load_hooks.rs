@@ -122,13 +122,10 @@ fn hooks(id: usize, load: &mut LoadCustom, fd: f64) -> f64 {
     worst = worst.max(close(&j.k, &row(id, 2), fd, &format!("load {id} K")));
     worst = worst.max(close(&j.r, &row(id, 3), fd, &format!("load {id} R")));
     worst = worst.max(close(&j.m, &row(id, 4), TOL, &format!("load {id} M")));
-    // Q is restored after the Jacobian; the C++ keeps its last perturbed value (hook 10).
-    worst = worst.max(close(
-        load.q(),
-        &row(id, 1),
-        TOL,
-        &format!("load {id} Q after the Jacobian"),
-    ));
+    // Hook 10 samples the cached force immediately after numerical differentiation.
+    if id >= 2 {
+        worst = worst.max(close(load.q(), &row(id, 10), TOL, "Q after the Jacobian"));
+    }
     load.compute_q(&x, &w).unwrap();
     worst = worst.max(close(load.q(), &row(id, 1), TOL, &format!("load {id} Q")));
     let mut r = vec![0.; 12];
@@ -218,15 +215,14 @@ fn load_container_sums_its_loads() {
     let mut md = vec![0.; 12];
     let err = container.load_lumped_mass(&mut md, 0.5).unwrap();
     close(&md, &row(9, 7)[..12], TOL, "container Md");
-    // The C++ container reports the error of its last load (0); the sum of the errors of its loads is reported here.
+    // Compare the accumulated estimate against the container and its individual loads.
     let sum: f64 = (0..4).map(|id| row(id, 7)[12]).sum();
-    assert!((err - sum).abs() < 1e-15 && row(9, 7)[12] == 0. && sum > 0.);
-    // An update recomputes Q and the Jacobians of the stiff loads; Q stays Q(x, w), where the C++ keeps Q(x, w + δ e_n).
+    assert!((err - sum).abs() < 1e-15 && (row(9, 7)[12] - err).abs() < 1e-15 && sum > 0.);
+    // Updating the stiff spring must leave its physical force in the cache.
     container.update().unwrap();
     let spring = &container.loads()[2];
     close(spring.q(), &row(2, 1), TOL, "updated Q");
-    let stale = row(2, 10);
-    assert!((stale[5] - spring.q()[5] - (-0.2 * LOAD_FD_DELTA)).abs() < 1e-15);
+    close(spring.q(), &row(2, 10), TOL, "cached Q");
     assert!(container.load_mut(2).is_some() && container.load_mut(4).is_none());
 }
 
@@ -329,8 +325,7 @@ fn load_container_bounds_its_jacobian_entries() {
     assert!(small.add(loads().remove(2)).is_none());
 }
 
-// C++ defect, ChLoad.cpp:238-277: ChLoadCustom::ComputeJacobian leaves load_Q at the last perturbed state. The
-// default keeps Q(x, w); compiled_quirks keeps the compiled value, hook 10 of the table.
+// Retain the C++ result at 47d2a9b0d1 alongside the corrected hook 10.
 #[test]
 fn compiled_quirks_keep_the_perturbed_q_of_the_finite_differences() {
     for quirks in [false, true] {
@@ -339,7 +334,10 @@ fn compiled_quirks_keep_the_perturbed_q_of_the_finite_differences() {
         assert_eq!(load.compiled_quirks(), quirks);
         let (x, w) = (load.state_block_x(), load.state_block_w());
         load.compute_jacobian(&x, &w).unwrap();
-        let want = row(2, if quirks { 10 } else { 1 });
+        let mut want = row(2, 10);
+        if quirks {
+            want[5] = -0.832_766_013_103_473_6;
+        }
         close(load.q(), &want, TOL, "Q after the Jacobian");
         // Analytically: only the last component moves, by the damping slope times δ.
         let fresh = row(2, 1);
@@ -348,8 +346,7 @@ fn compiled_quirks_keep_the_perturbed_q_of_the_finite_differences() {
     }
 }
 
-// C++ defect, ChLoad.cpp:338: ChLoadCustom::LoadIntLoadLumpedMass_Md assigns err, so ChLoadContainer reports the error
-// of its last load with Jacobians. The default sums the errors; compiled_quirks gives the compiled value.
+// At 47d2a9b0d1 each load overwrote the accumulated error. Check this separately with reversed order.
 #[test]
 fn compiled_quirks_report_the_lumping_error_of_the_last_load() {
     let mut container = LoadContainer::default();

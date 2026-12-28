@@ -473,6 +473,7 @@ void ChVisualShapeFEA::UpdateBuffers_Beam(std::shared_ptr<fea::ChElementBase> el
                                           bool& need_automatic_smoothing) {
     auto beam = std::static_pointer_cast<ChElementBeam>(element);
 
+    bool plastic_iga = false;
     std::shared_ptr<ChBeamSectionShape> sectionshape;
     if (auto beamEuler = std::dynamic_pointer_cast<ChElementBeamEuler>(beam)) {
         sectionshape = beamEuler->GetSection()->GetDrawShape();
@@ -480,6 +481,7 @@ void ChVisualShapeFEA::UpdateBuffers_Beam(std::shared_ptr<fea::ChElementBase> el
         sectionshape = cableANCF->GetSection()->GetDrawShape();
     } else if (auto beamIGA = std::dynamic_pointer_cast<ChElementBeamIGA>(beam)) {
         sectionshape = beamIGA->GetSection()->GetDrawShape();
+        plastic_iga = beamIGA->GetSection()->GetPlasticity() != nullptr;
     } else if (auto beamTimoshenko = std::dynamic_pointer_cast<ChElementBeamTaperedTimoshenko>(beam)) {
         sectionshape = beamTimoshenko->GetTaperedSection()->GetSectionA()->GetDrawShape();
     } else if (auto beamTimoshenkoFPM = std::dynamic_pointer_cast<ChElementBeamTaperedTimoshenkoFPM>(beam)) {
@@ -507,30 +509,33 @@ void ChVisualShapeFEA::UpdateBuffers_Beam(std::shared_ptr<fea::ChElementBase> el
             ChVector3d vresult;
             ChVector3d vresultB;
             double sresult = 0;
+            bool color_by_result = true;
             switch (fem_data_type) {
                 case DataType::ELEM_BEAM_MX:
-                    beam->EvaluateSectionForceTorque(eta, vresult, vresultB);
-                    sresult = vresultB.x();
-                    break;
                 case DataType::ELEM_BEAM_MY:
-                    beam->EvaluateSectionForceTorque(eta, vresult, vresultB);
-                    sresult = vresultB.y();
-                    break;
                 case DataType::ELEM_BEAM_MZ:
-                    beam->EvaluateSectionForceTorque(eta, vresult, vresultB);
-                    sresult = vresultB.z();
-                    break;
                 case DataType::ELEM_BEAM_TX:
-                    beam->EvaluateSectionForceTorque(eta, vresult, vresultB);
-                    sresult = vresult.x();
-                    break;
                 case DataType::ELEM_BEAM_TY:
-                    beam->EvaluateSectionForceTorque(eta, vresult, vresultB);
-                    sresult = vresult.y();
-                    break;
                 case DataType::ELEM_BEAM_TZ:
+                    // Plastic stresses are stored at integration points only. Preserve
+                    // the geometry and base color without evaluating a new material state.
+                    if (plastic_iga) {
+                        color_by_result = false;
+                        break;
+                    }
                     beam->EvaluateSectionForceTorque(eta, vresult, vresultB);
-                    sresult = vresult.z();
+                    if (fem_data_type == DataType::ELEM_BEAM_MX)
+                        sresult = vresultB.x();
+                    else if (fem_data_type == DataType::ELEM_BEAM_MY)
+                        sresult = vresultB.y();
+                    else if (fem_data_type == DataType::ELEM_BEAM_MZ)
+                        sresult = vresultB.z();
+                    else if (fem_data_type == DataType::ELEM_BEAM_TX)
+                        sresult = vresult.x();
+                    else if (fem_data_type == DataType::ELEM_BEAM_TY)
+                        sresult = vresult.y();
+                    else
+                        sresult = vresult.z();
                     break;
                 case DataType::ANCF_BEAM_AX:
                     beam->EvaluateSectionStrain(eta, vresult);
@@ -547,7 +552,7 @@ void ChVisualShapeFEA::UpdateBuffers_Beam(std::shared_ptr<fea::ChElementBase> el
                 default:
                     break;
             }
-            ChColor mcol = ComputeFalseColor(sresult);
+            ChColor mcol = color_by_result ? ComputeFalseColor(sresult) : meshcolor;
 
             int subline_stride = 0;
 

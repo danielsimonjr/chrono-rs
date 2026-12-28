@@ -490,6 +490,10 @@ pub extern "C" fn link_lock_loads(
                 g.int_load_constraint_c(c_c, false, 0.),
                 g.int_load_constraint_c(c_clamp, true, recovery_clamp),
             ),
+            AnyLock::Clearance(l) => (
+                l.int_load_constraint_c(c_c, false, 0.),
+                l.int_load_constraint_c(c_clamp, true, recovery_clamp),
+            ),
             link => (
                 link.int_load_constraint_c(c_c, false, 0.),
                 link.int_load_constraint_c(c_clamp, true, recovery_clamp),
@@ -521,6 +525,7 @@ pub extern "C" fn link_lock_loads(
         v.extend([force.x, force.y, force.z, torque.x, torque.y, torque.z]);
         v.extend(cql.concat());
         v.extend(load.concat());
+        v.extend(next.int_state_gather_reactions());
         let count = publish(&v);
         if count > 0 {
             *link = next;

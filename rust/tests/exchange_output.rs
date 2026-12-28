@@ -92,6 +92,7 @@ fn parse(program: &str) -> Vec<Write> {
                     "joint" => {
                         let a = num(3);
                         c.joints.push(JointState {
+                            source: None,
                             id: id(),
                             name: name(),
                             force1: v3(&a),
@@ -167,6 +168,7 @@ fn parse(program: &str) -> Vec<Write> {
                         }
                     }
                     "mesh" => c.mesh_nodes.push(MeshNodes {
+                        mesh_id: None,
                         mesh: mesh_output_name(&name(), id()),
                         nodes: Vec::new(),
                     }),

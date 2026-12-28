@@ -1,5 +1,7 @@
 //! Replay four HMMWV shaft brakes from the initial Wasm checkpoint.
-use chrono_rs::{brake::ShaftBrake, coupled::Couplings};
+#[path = "support/coupled.rs"]
+mod resume;
+use chrono_rs::brake::ShaftBrake;
 use std::{env, fs};
 
 fn main() {
@@ -7,7 +9,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected braking.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid braking checkpoint");
+        resume::restore(&bytes).expect("invalid braking checkpoint");
     // Brakes follow the four axles, five driveline shafts, six driveline
     // links and two conical gears. Their order is FL, FR, RL, RR.
     let brakes = [0, 1, 2, 3].map(|i| ShaftBrake {

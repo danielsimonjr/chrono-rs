@@ -6,8 +6,7 @@
 # rotation rows exceed the 0.6 recovery clamp or need several steps.
 # Headerless joint-clearance.csv: scene,step,time, then for body 1 and body 2: position[3],
 # rotation[wxyz], velocity[3], world angular velocity[3]; then the multipliers of E1 and E2
-# (IntStateGatherReactions) and of the upper X limit (GetReaction2, because
-# IntStateGatherReactions leaves the rows of a limit at zero); then for each body the constraint force[3] in
+# and the upper X limit (IntStateGatherReactions), then for each body the constraint force[3] in
 # world axes (m dv/dt - m g) and torque[3] in body axes (I dw_local/dt, isotropic inertia).
 # A fixed body reports zero loads.
 # The last rows start with scene 3 and have another layout, one per step in which the wall becomes
@@ -16,7 +15,7 @@
 # and world angular velocity[3] of both bodies, and the wall force.
 # Standard error reports three properties of the C++ class: the effect of the friction and
 # restitution coefficients on scene 1, and the direction of marker 2 after an exactly centered
-# start, for four directions of the hole axis.
+# start for four directions of the hole axis. Centered runs are frictionless and inelastic.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -136,6 +135,8 @@ static std::vector<ChVector3d> run(int scene, const Scene& s, double friction, d
         L.setZero();
         if (item.GetNumConstraints() != 4) throw std::runtime_error("unexpected rows");
         item.IntStateGatherReactions(0, L);
+        if (std::abs(L(3) - L(2) - joint->GetReaction2().force.x()) > 1e-10)
+            throw std::runtime_error("gathered stops disagree with radial reaction");
         lower = std::max(lower, std::abs(joint->LimitX().constr_lower.GetLagrangeMultiplier()));
         if (!print || (step != 1 && step % 8 != 0)) continue;
         std::cout << scene << ',' << step << ',' << sys.GetChTime();
@@ -145,7 +146,7 @@ static std::vector<ChVector3d> run(int scene, const Scene& s, double friction, d
             vec(b->GetPosDt());
             vec(b->GetAngVelParent());
         }
-        std::cout << ',' << L(0) << ',' << L(1) << ',' << joint->GetReaction2().force.x();
+        std::cout << ',' << L(0) << ',' << L(1) << ',' << L(3);
         for (int i = 0; i < 2; i++) {
             if (i == 1 && s.fixed_second) {
                 vec(VNULL);
@@ -161,6 +162,8 @@ static std::vector<ChVector3d> run(int scene, const Scene& s, double friction, d
     if (scene > 2)
         std::cerr << "centered start, hole axis " << s.hole.GetAxisZ() << ": marker 2 turns away by " << tilt
                   << " degrees, pin leaves the axis by " << wall << " m, clearance " << s.clearance << " m\n";
+    if (scene > 2 && !(tilt < 1e-4 && wall < s.clearance + 1e-3))
+        throw std::runtime_error("centered pin corrupted the marker or left the clearance circle");
     return path;
 }
 
@@ -186,17 +189,23 @@ int main() {
         {QuatFromAngleX(0.2), QUNIT, {0, 0, 0}, {0.02, -0.05, 0.03}, {0, 0, 0},
          tilted * QuatFromAngleX(3 * CH_DEG_TO_RAD), tilted, tilted.Rotate({0.09, 0.08, 0}), 0.1, true, {},
          {0, 0, 0.5}, {}, {}}};
+    // The System::Joint::Clearance fixture models inelastic, frictionless contact. Older C++
+    // ignored both coefficients, so set them explicitly to zero for the same table.
     for (int i = 0; i < 3; i++)
-        run(i, scenes[i], 0, 0.9, true);
+        run(i, scenes[i], 0, 0, true);
     std::cout << impacts.str();
-    auto base = run(1, scenes[1], 0, 0.9, false);
-    std::cerr << "scene 1, friction 0.8 instead of 0: largest change " << gap(base, run(1, scenes[1], 0.8, 0.9, false))
-              << '\n';
-    std::cerr << "scene 1, restitution 0 instead of 0.9: largest change " << gap(base, run(1, scenes[1], 0, 0, false))
-              << '\n';
+    // Test each coefficient in isolation. A rebounding pin can leave the wall before
+    // the next step, so use an inelastic contact to measure sustained sliding.
+    auto base = run(1, scenes[1], 0, 0, false);
+    const double sliding = gap(base, run(1, scenes[1], 0.8, 0, false));
+    const double rebound = gap(base, run(1, scenes[1], 0, 0.9, false));
+    std::cerr << "scene 1, friction 0.8 instead of 0: largest change " << sliding << '\n';
+    std::cerr << "scene 1, restitution 0.9 instead of 0: largest change " << rebound << '\n';
+    if (!(sliding > 1e-8 && rebound > 1e-8))
+        throw std::runtime_error("wall coefficients have no measurable effect");
     for (auto q : {QuatFromAngleX(-CH_PI_2), QuatFromAngleY(CH_PI_2), QUNIT, QuatFromAngleY(0.7)}) {
         Scene centered = {QUNIT, QUNIT, VNULL, VNULL, VNULL, q, q, VNULL, 0.05, true, q.Rotate({0.1, 0.2, 0}), VNULL, {}, {}};
-        run(3, centered, 0, 0.9, false);
+        run(3, centered, 0, 0, false);
     }
 }
 CPP

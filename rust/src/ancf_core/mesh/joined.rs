@@ -124,6 +124,15 @@ impl<E: Element> Mesh<E> {
             .collect()
     }
 
+    /// A ChLinkNodeNode endpoint is an additive XYZ node, possibly with
+    /// extra slope coordinates. A rotation node has a different type.
+    pub(crate) fn joined_point(&self, node: usize) -> Option<Vec3> {
+        self.nodes
+            .get(node)
+            .filter(|n| !n.rotates)
+            .map(MeshNode::position)
+    }
+
     /// Whether `link` fits its node: the kind of node of [`Mesh::add_link`], finite positions and unit quaternions.
     pub(crate) fn joined_link_valid(&self, link: &Link) -> bool {
         let Some(n) = self.nodes.get(link.ends().0) else {

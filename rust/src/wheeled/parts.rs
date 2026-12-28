@@ -58,7 +58,8 @@ impl Fitted {
 impl ModelVehicleSpec {
     /// Read a WheeledVehicle manifest with two axles and one steering mechanism. Each file is resolved by its exact
     /// key in `parts`. An axle without brake files has no brakes, as `ChAxle::Initialize` skips the brakes when a
-    /// side is missing. The driven axles are in increasing order.
+    /// side is missing. The driven axles are in increasing order except for the 4WD
+    /// shaft layout with both differentials on the rear axle.
     pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
         Self::manifest(
             text,
@@ -67,14 +68,14 @@ impl ModelVehicleSpec {
             |text| brake_part(text).map(Some),
             |file| {
                 if let Some(line) = ShaftSpec::from_json(file) {
-                    return Some((LinePart::Shafts(line), line.wheel_count()));
+                    return Some((LinePart::Shafts(line), line.wheel_count(), true));
                 }
                 let line = SimpleDriveline::from_json(file)?;
                 let wheels = match line {
                     SimpleDriveline::Simple(_) => 4,
                     SimpleDriveline::Xwd { .. } => 0,
                 };
-                Some((LinePart::Analytical(line), wheels))
+                Some((LinePart::Analytical(line), wheels, false))
             },
             LineKind::Model(|| None),
         )

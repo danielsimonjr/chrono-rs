@@ -375,14 +375,15 @@ for (const reverse of [false, true]) {
     assert.equal(result.velocity[2], -0.011942663620680303);
     assert.equal(result.angularVelocity[0], 0.32314424863369606);
 
-    for (const edit of [
-        () => world.setOrientation(id, [1, 0, 0, 0]),
-        () => world.setAngularVelocity(id, [-0.5, 0.75, 0.125]),
+    for (const [edit, keepPose] of [
+        [() => world.setOrientation(id, [1, 0, 0, 0]), false],
+        [() => world.setAngularVelocity(id, [-0.5, 0.75, 0.125]), true],
     ]) {
         world.restore(saved);
         edit();
         const fresh = world.checkpoint();
         assert.equal(retained(fresh), false);
+        assert.equal(Buffer.from(fresh).includes("QP01"), keepPose);
         resumed.restore(fresh);
         world.step(1 / 256);
         resumed.step(1 / 256);

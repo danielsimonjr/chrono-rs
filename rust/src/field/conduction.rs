@@ -15,6 +15,36 @@ use super::heat::ThermalMaterial;
 use super::stress::Error;
 use crate::math::Vec3;
 
+/// Four equal-weight temperature samples in ChQuadratureTablesTetrahedron
+/// order. Interpolate differences to preserve a uniform field exactly.
+pub(crate) fn tetra_temperatures([a, b, c, d]: [f64; 4]) -> [f64; 4] {
+    let rule = crate::quadrature::tetrahedron_rule(2).expect("tetrahedron order 2");
+    std::array::from_fn(|p| {
+        let [u, v, w, _] = rule[p];
+        d + u * (a - d) + v * (b - d) + w * (c - d)
+    })
+}
+
+/// TET4 isotropic conduction and consistent capacity. Shape gradients are
+/// constant so the stiffness needs only the mean of k(T). For constant ρ c
+/// the exact integral of N_i N_j is V/10 on the diagonal and V/20 otherwise.
+/// Geometry and orientation checks belong to each mesh representation.
+pub(crate) fn tetra_matrices(
+    gradients: [Vec3; 4],
+    volume: f64,
+    conductivity: f64,
+    capacity: f64,
+) -> [[[f64; 2]; 4]; 4] {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            [
+                conductivity * volume * gradients[i].dot(gradients[j]),
+                capacity * volume / if i == j { 10. } else { 20. },
+            ]
+        })
+    })
+}
+
 fn check(element: &FieldElement, temperatures: &[f64]) -> Result<(), Error> {
     if temperatures.len() != element.nodes().len() {
         return Err(Error::InvalidParameter);
@@ -98,6 +128,33 @@ pub fn heat_krm(
     }
     let points = element.points(order.unwrap_or(element.default_order()))?;
     let size = temperatures.len();
+    if matches!(element, FieldElement::Tetrahedron4(_)) && order == Some(2) {
+        let t = tetra_temperatures(std::array::from_fn(|i| temperatures[i]));
+        let c = if m == 0. {
+            [0.; 4]
+        } else {
+            t.map(|v| material.dt_multiplier(v))
+        };
+        // A varying specific heat must be integrated point by point.
+        if c.iter().all(|v| *v == c[0]) {
+            let p = &points[0];
+            let gradients = std::array::from_fn(|i| {
+                let [x, y, z] = p.dndx[i];
+                Vec3::new(x, y, z)
+            });
+            let k = if r == 0. {
+                0.
+            } else {
+                t.iter().map(|&v| 0.25 * material.conductivity(v)).sum()
+            };
+            let h = tetra_matrices(gradients, 4. * p.s, k, c[0]);
+            return Ok(h
+                .into_iter()
+                .flatten()
+                .map(|[k, c]| r * k + m * c)
+                .collect());
+        }
+    }
     let mut h = vec![0.; size * size];
     for p in &points {
         let (t, _) = sample(&p.n, &p.dndx, temperatures);

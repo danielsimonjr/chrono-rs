@@ -1,5 +1,6 @@
 //! Stage a pair of vehicle descriptions for the coupled shaft train.
-use super::{coupled::COUPLINGS, geometry::INPUT, shafts::TRAIN, WORLD};
+use super::geometry::INPUT;
+use super::shafts::{with_parts, with_train_mut};
 use crate::powertrain::{
     DriveMode, ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec, ShaftTorques,
 };
@@ -35,18 +36,17 @@ pub extern "C" fn shaft_power_install(chassis: usize, drive: usize) -> bool {
     let Some(engine) = ENGINE.take() else {
         return false;
     };
+    if !super::shafts::live(&[drive]) {
+        return false;
+    }
     let spec = INPUT.with_borrow(|bytes| {
         ShaftPowertrainSpec::from_json(&engine, std::str::from_utf8(bytes).ok()?)
     });
     let Some(spec) = spec else {
         return false;
     };
-    let installed = WORLD.with_borrow(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS
-                .with_borrow_mut(|couplings| spec.install(world, train, couplings, chassis, drive))
-        })
-    });
+    let installed =
+        with_parts(|world, train, couplings| spec.install(world, train, couplings, chassis, drive));
     let success = installed.is_some();
     LAST.set(installed);
     success
@@ -96,7 +96,7 @@ pub extern "C" fn shaft_power_control(
         usize::try_from(clutch).ok(),
     );
     let gear = (gear != -2).then_some(gear);
-    TRAIN.with_borrow_mut(|train| {
+    with_train_mut(|train| {
         crate::powertrain::shaft_controls(train, ids, throttle, gear, clutch_pedal)
     })
 }
@@ -129,20 +129,16 @@ pub extern "C" fn shaft_assembly_install(chassis: usize, linear_clutch: bool) ->
     let Some(spec) = spec else {
         return false;
     };
-    let installed = WORLD.with_borrow(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| {
-                let mut trial = train.clone();
-                let ids = spec.install_assembly(world, &mut trial, couplings, chassis)?;
-                if let (true, Some(clutch)) = (linear_clutch, ids.clutch) {
-                    if !trial.set_linear_clutch(clutch, true) {
-                        return None;
-                    }
-                }
-                *train = trial;
-                Some(ids)
-            })
-        })
+    let installed = with_parts(|world, train, couplings| {
+        let mut trial = train.clone();
+        let ids = spec.install_assembly(world, &mut trial, couplings, chassis)?;
+        if let (true, Some(clutch)) = (linear_clutch, ids.clutch) {
+            if !trial.set_linear_clutch(clutch, true) {
+                return None;
+            }
+        }
+        *train = trial;
+        Some(ids)
     });
     let Some(ids) = installed else {
         return false;
@@ -214,7 +210,7 @@ pub extern "C" fn shaft_assembly_sync(
         let Some(a) = slot.as_mut() else {
             return false;
         };
-        TRAIN.with_borrow_mut(|train| {
+        with_train_mut(|train| {
             let Some(torques) = a.ids.element_torques(train) else {
                 return false;
             };
@@ -249,19 +245,15 @@ pub extern "C" fn shaft_assembly_advance(dt: f64) -> bool {
         let Some(a) = slot.as_mut() else {
             return false;
         };
-        WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    let Some(torques) = a.torques.or_else(|| a.ids.element_torques(train)) else {
-                        return false;
-                    };
-                    let done = a.ids.advance(world, train, couplings, dt, torques).is_ok();
-                    if done {
-                        a.torques = None;
-                    }
-                    done
-                })
-            })
+        with_parts(|world, train, couplings| {
+            let Some(torques) = a.torques.or_else(|| a.ids.element_torques(train)) else {
+                return false;
+            };
+            let done = a.ids.advance(world, train, couplings, dt, torques).is_ok();
+            if done {
+                a.torques = None;
+            }
+            done
         })
     })
 }
@@ -275,12 +267,10 @@ pub extern "C" fn shaft_assembly_query(field: usize) -> f64 {
         let Some(a) = slot.as_ref() else {
             return f64::NAN;
         };
-        TRAIN.with_borrow(|train| {
-            COUPLINGS.with_borrow(|couplings| {
-                a.ids
-                    .queries(train, couplings)
-                    .map_or(f64::NAN, |q| super::powertrain::query_field(&q, field))
-            })
+        with_parts(|_, train, couplings| {
+            a.ids
+                .queries(train, couplings)
+                .map_or(f64::NAN, |q| super::powertrain::query_field(&q, field))
         })
     })
 }

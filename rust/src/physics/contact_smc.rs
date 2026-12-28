@@ -4,16 +4,9 @@
 //! Lengths are in m, forces in N, torques in N m. A force acts on body B, its opposite on body A. States have the
 //! layout of [super::BodyContactable].
 //!
-//! Documented behaviour is the default. Three results of the compiled class differ, and
-//! [SmcContact::set_compiled_quirks] gives them:
-//! - `ChSystemSMC::SetContactStiff(true)` promises the Jacobians of the contact forces, but the bodies of
-//!   CreateJacobians, CalculateJacobians and ContKRMmatricesLoad are commented out (ChContactSMC.cpp:293-311, 313-388,
-//!   420-429), so GetJacobianK, GetJacobianR and GetJacobianKRM return null.
-//! - CalculateQ expresses the contact points in the collision reference frame and moves them with the frame of the
-//!   center of mass (ChContactSMC.cpp:246-251, ChBody.cpp GetContactPoint), so the overlap at the current state is wrong
-//!   for a body whose two frames differ.
-//! - CalculateQ takes the speeds of the points from `ChBody::GetContactPointSpeed`, whose arm stays in body axes (see
-//!   [super::BodyContactable::with_compiled_quirks]).
+//! [SmcContact::set_compiled_quirks] replays the historical C++ results from `47d2a9b0d1`. That version omitted
+//! stiff contact Jacobians (#479), transformed collision-reference coordinates as center-of-mass coordinates (#504)
+//! and mixed local and world axes in point velocities (#502). The default uses the corrected behavior.
 use super::{contact_material::CompositeSmc, contact_nsc::to_plane, smc, Hit, System};
 use crate::{
     descriptor::{DescriptorInsertion, KrmBlock},
@@ -114,7 +107,7 @@ impl SmcContact {
         Ok(())
     }
 
-    /// With `true`, the contact behaves as the compiled class: see the module documentation. The next [Self::reset] or
+    /// With `true`, the contact behaves as the historical C++ class did: see the module documentation. The next [Self::reset] or
     /// [Self::calculate_q] uses it.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
@@ -165,6 +158,26 @@ impl SmcContact {
         normal_dir: Vec3,
         [vel1, vel2]: [Vec3; 2],
     ) -> Result<(Vec3, Vec3), ContactError> {
+        let c = &self.hit.contact;
+        self.force_at_points(
+            system,
+            step,
+            delta,
+            normal_dir,
+            [vel1, vel2],
+            [c.point_a, c.point_b],
+        )
+    }
+
+    fn force_at_points(
+        &self,
+        system: &System,
+        step: f64,
+        delta: f64,
+        normal_dir: Vec3,
+        [vel1, vel2]: [Vec3; 2],
+        [point_a, point_b]: [Vec3; 2],
+    ) -> Result<(Vec3, Vec3), ContactError> {
         let settings = system.smc.ok_or(ContactError::Index)?;
         if !(delta.is_finite() && normal_dir.is_finite() && vel1.is_finite() && vel2.is_finite()) {
             return Err(ContactError::NonFinite);
@@ -175,6 +188,8 @@ impl SmcContact {
         let [a, b] = self.hit.contactables(system)?;
         let contact = Contact {
             normal: normal_dir,
+            point_a,
+            point_b,
             depth: -delta,
             ..self.hit.contact
         };
@@ -205,19 +220,32 @@ impl SmcContact {
                 body.center_of_mass_frame()
             };
             let local = frame.inverse_transform_point(points[i]);
-            points[i] = body.contact_point(local, x[i])?;
+            let trial = body.contact_point(local, x[i])?;
+            points[i] = if self.compiled_quirks {
+                trial
+            } else {
+                let reference = body.contact_point(local, &body.state_block_pos())?;
+                points[i] + (trial - reference)
+            };
             speeds[i] = body
                 .with_compiled_quirks(self.compiled_quirks)
                 .contact_point_speed(local, x[i], w[i])?;
         }
-        let separation = points[0] - points[1];
-        // ChVector3::GetNormalized gives the X axis for a zero vector; the overlap is then zero, and so is the force.
-        let normal = separation.normalized();
-        let mut delta = separation.norm();
-        if normal.dot(c.normal) < 0. {
-            delta = -delta;
-        }
-        let (force, torque) = self.calculate_force_torque(system, step, delta, normal, speeds)?;
+        let (normal, delta, witnesses) = if self.compiled_quirks {
+            let separation = points[0] - points[1];
+            let normal = separation.normalized();
+            let mut delta = separation.norm();
+            if normal.dot(c.normal) < 0. {
+                delta = -delta;
+            }
+            (normal, delta, [c.point_a, c.point_b])
+        } else {
+            // Keep the collision normal fixed so sliding along a plane adds no penalty force.
+            let change = (points[0] - c.point_a) - (points[1] - c.point_b);
+            (c.normal, -c.depth + change.dot(c.normal), points)
+        };
+        let (force, torque) =
+            self.force_at_points(system, step, delta, normal, speeds, witnesses)?;
         let mut q = [0.; N];
         bodies[0].compute_q(-force, -torque, points[0], x[0], &mut q, 0)?;
         bodies[1].compute_q(force, torque, points[1], x[1], &mut q, 6)?;
@@ -225,7 +253,7 @@ impl SmcContact {
     }
 
     /// `CreateJacobians` and `CalculateJacobians`: K and R by forward differences of [Self::calculate_q] with the
-    /// perturbation 1e-5, at the states of the bodies in `system`.
+    /// maximum perturbation 1e-5. Smaller position increments keep shallow contacts engaged.
     pub fn calculate_jacobians(
         &self,
         system: &System,
@@ -244,21 +272,30 @@ impl SmcContact {
             k: vec![0.; N * N],
             r: vec![0.; N * N],
         };
-        let column = |m: &mut [f64], j: usize, q1: [f64; N]| {
+        let column = |m: &mut [f64], j: usize, q1: [f64; N], h: f64| {
             for i in 0..N {
-                m[i * N + j] = (q1[i] - q0[i]) * (-1. / PERTURBATION);
+                m[i * N + j] = (q1[i] - q0[i]) * (-1. / h);
             }
         };
+        let c = &self.hit.contact;
+        let mut position_step = [PERTURBATION; 2];
+        if !self.compiled_quirks {
+            for (i, point) in [c.point_a, c.point_b].into_iter().enumerate() {
+                let x = at.x[i];
+                let scale = (point - Vec3::new(x[0], x[1], x[2])).norm().max(1.);
+                position_step[i] = (-0.25 * c.depth / scale).clamp(1e-12, PERTURBATION);
+            }
+        }
         for j in 0..N {
             let (body, i) = (j / 6, j % 6);
             let mut dw = [0.; 6];
-            dw[i] = PERTURBATION;
+            dw[i] = position_step[body];
             let mut x = at.x;
             x[body] = bodies[body].increment_state(&x[body], &dw)?;
-            column(&mut out.k, j, q(&x, &at.w)?);
+            column(&mut out.k, j, q(&x, &at.w)?, position_step[body]);
             let mut w = at.w;
             w[body][i] += PERTURBATION;
-            column(&mut out.r, j, q(&at.x, &w)?);
+            column(&mut out.r, j, q(&at.x, &w)?, PERTURBATION);
         }
         out.k
             .iter()

@@ -616,15 +616,12 @@ impl<L: Loadable> LoadCustom<L> {
         })
     }
 
-    /// Off (the default): a finite-difference [Self::compute_jacobian] leaves `Q` at `Q(x, w)`, the load at the
-    /// state, as `ChLoadBase::Update` intends. On: `Q` keeps the value of the last perturbation, `Q(x, w + δ e_n)`,
-    /// as the compiled `ChLoadCustom::ComputeJacobian` (ChLoad.cpp:238-277) and `ChLoadCustomMultiple::ComputeJacobian`
-    /// leave `load_Q`.
+    /// By default each finite difference starts from the same state and leaves `Q(x, w)` in the cache.
+    /// Active blocks retain their own local rows even after a fixed block.
     ///
-    /// Off, each active block takes its own rows of `Q` and `M`. On, the rows of the inactive blocks are not skipped, so
-    /// an active block behind an inactive one takes the rows of that one, as in the compiled residual and mass hooks of
-    /// `ChLoad` (ChLoad.cpp:142-201) and `ChLoadCustom` (:280-339) and in the mass hooks of `ChLoadCustomMultiple`
-    /// (:477-535; its `LoadIntLoadResidual_F` skips them).
+    /// Enable this option to replay C++ through 47d2a9b0d1. That implementation undid a velocity
+    /// perturbation by subtraction and kept the final trial force. It compacted the mass rows and the
+    /// single-loadable force rows when a preceding block was inactive.
     ///
     /// Off, a fixed FEA node takes no rows. On, it takes those at its offset ([Loadable::is_sub_block_fixed]).
     pub fn set_compiled_quirks(&mut self, on: bool) {
@@ -761,8 +758,8 @@ impl<L: Loadable> LoadCustom<L> {
     }
 
     /// `ChLoadBase::ComputeJacobian` at `x` and `w`: the analytic Jacobians of the model, else the backward
-    /// differences of `ChLoadCustom::ComputeJacobian` (step [LOAD_FD_DELTA]; `w` is perturbed in place and restored
-    /// by subtraction, as there). Creates the matrices when missing. `Q` ends at `Q(x, w)`, or with
+    /// differences of `ChLoadCustom::ComputeJacobian` (step [LOAD_FD_DELTA]) on private trial states.
+    /// Creates the matrices when missing. `Q` ends at `Q(x, w)`, or with
     /// [Self::set_compiled_quirks] at the last perturbed value. A refused evaluation leaves the load unchanged.
     pub fn compute_jacobian(&mut self, x: &[f64], w: &[f64]) -> Option<()> {
         self.sizes(x, w)?;
@@ -789,11 +786,15 @@ impl<L: Loadable> LoadCustom<L> {
                     jacobians.k[row * n + i] = (q1[row] - q0[row]) * scale;
                 }
             }
-            let mut w = w.to_vec();
+            let mut trial = w.to_vec();
             for i in 0..n {
-                w[i] += LOAD_FD_DELTA;
-                self.model.compute_q(&self.loadables, x, &w, &mut q1)?;
-                w[i] -= LOAD_FD_DELTA;
+                trial[i] += LOAD_FD_DELTA;
+                self.model.compute_q(&self.loadables, x, &trial, &mut q1)?;
+                if self.compiled_quirks {
+                    trial[i] -= LOAD_FD_DELTA;
+                } else {
+                    trial[i] = w[i];
+                }
                 for row in 0..n {
                     jacobians.r[row * n + i] = (q1[row] - q0[row]) * scale;
                 }
@@ -945,7 +946,7 @@ impl LoadContainer {
 
     /// Off (the default): [Self::load_lumped_mass] returns the sum of the lumping errors of the loads, as the `err`
     /// argument of `ChPhysicsItem::IntLoadLumpedMass_Md` documents. On: the error of the last load with Jacobians,
-    /// as the compiled `ChLoadCustom::LoadIntLoadLumpedMass_Md` (ChLoad.cpp:338) assigns `err` in place of adding to
+    /// as the historical `ChLoadCustom::LoadIntLoadLumpedMass_Md` at 47d2a9b0d1 assigned `err` in place of adding to
     /// it, so `ChLoadContainer::IntLoadLumpedMass_Md` keeps the last one.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;

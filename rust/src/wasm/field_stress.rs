@@ -392,7 +392,7 @@ pub(super) fn mesh(values: &[f64], width: usize, orders: bool) -> Option<(usize,
     Some((n, (nodes, elements, rest)))
 }
 
-fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
+pub(super) fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
     let (_, (nodes, elements, rest)) = mesh(values, 7, false)?;
     let (head, mut cursor) = rest.split_at_checked(5)?;
     let mut material = parse(&mut cursor, 0, compiled_quirks)?;

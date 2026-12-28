@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/fea-node-loads.sh BUILD OUT (shared Chrono_core)
-# Loads of ChLoadsNodeXYZRot.h on ChNodeFEAxyzrot nodes, evaluated one ComputeQ call per row with explicit state vectors
-# (the stiff classes are not driven through Update, whose finite-difference Jacobian would move the plastic history).
+# Loads of ChLoadsNodeXYZRot.h on ChNodeFEAxyzrot nodes, evaluated one ComputeQ call per row.
 # Headerless OUT/fea-node-loads.csv, 64 columns:
 #   case, step, time,
 #   node A: position xyz, rotation wxyz, velocity xyz, angular velocity in local axes xyz (13 values),
@@ -16,7 +15,7 @@
 #   7..10 ChLoadNodeXYZRotBody      BushingSpherical, BushingPlastic, BushingMate, BushingGeneric
 # The parameters of each case are listed in rust/tests/fea_node_loads.rs and rust/tests/fea_node_loads.mjs.
 # The relative rotation of the mate and generic cases crosses pi, and odd steps negate the quaternion of A (w < 0).
-# A last line "-1,<signal>" records ComputeQ(nullptr, nullptr) of ChLoadNodeXYZRotNodeXYZRot in a child process.
+# Cases 3..6 cycle through explicit, live and mixed state blocks for each load law.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -32,8 +31,6 @@ cat > "$tmp/loads.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <memory>
-#include <sys/wait.h>
-#include <unistd.h>
 #include "chrono/fea/ChLoadsNodeXYZRot.h"
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/functions/ChFunctionSine.h"
@@ -220,7 +217,9 @@ int main() {
                 w.segment(6, 3) = sb.v.eigen();
                 w.segment(9, 3) = sb.w.eigen();
                 if (pair) {
-                    pair->ComputeQ(&x, &w);
+                    SetNode(*a, sa);
+                    SetNode(*bn, sb);
+                    pair->ComputeQ((s & 1) ? nullptr : &x, (s & 2) ? nullptr : &w);
                     q = pair->load_Q;
                     f = pair->GetForce();
                     m = pair->GetTorque();
@@ -249,20 +248,9 @@ int main() {
             std::cout << '\n';
         }
     }
-    std::cout.flush();
-    pid_t child = fork();
-    if (child == 0) {
-        auto a = chrono_types::make_shared<ChNodeFEAxyzrot>();
-        auto b = chrono_types::make_shared<ChNodeFEAxyzrot>();
-        ChLoadNodeXYZRotNodeXYZRotBushingSpherical load(a, b, ChFrame<>(), VNULL, VNULL);
-        load.ComputeQ(nullptr, nullptr);
-        _exit(0);
-    }
-    int status = 0;
-    waitpid(child, &status, 0);
-    std::cout << "-1," << (WIFSIGNALED(status) ? WTERMSIG(status) : 0) << '\n';
 }
 CPP
-"$compiler" -std=c++17 -O2 -I"$root/src" -I"$build" -I"$eigen" ${CPATH:+-I"$CPATH"} "$tmp/loads.cpp" \
+"${CXX:-$compiler}" -std=c++17 -O2 -ffp-contract=off -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/loads.cpp" \
     -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib" -o "$tmp/loads"
 "$tmp/loads" > "$out/fea-node-loads.csv"

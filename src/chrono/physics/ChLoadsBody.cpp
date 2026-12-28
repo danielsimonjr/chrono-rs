@@ -435,33 +435,34 @@ void ChLoadBodyBodyBushingPlastic::ComputeBodyBodyForceTorque(const ChFrameMovin
 
     // A basic plasticity, assumed with box capping, without hardening:
 
+    ChVector3d next = plastic_def;
     if (loc_force.x() > yield.x()) {
         loc_force.x() = yield.x();
-        plastic_def.x() = rel_AB.GetPos().x() - loc_force.x() / stiffness.x();
+        next.x() = rel_AB.GetPos().x() - loc_force.x() / stiffness.x();
     }
     if (loc_force.x() < -yield.x()) {
         loc_force.x() = -yield.x();
-        plastic_def.x() = rel_AB.GetPos().x() - loc_force.x() / stiffness.x();
+        next.x() = rel_AB.GetPos().x() - loc_force.x() / stiffness.x();
     }
     if (loc_force.y() > yield.y()) {
         loc_force.y() = yield.y();
-        plastic_def.y() = rel_AB.GetPos().y() - loc_force.y() / stiffness.y();
+        next.y() = rel_AB.GetPos().y() - loc_force.y() / stiffness.y();
     }
     if (loc_force.y() < -yield.y()) {
         loc_force.y() = -yield.y();
-        plastic_def.y() = rel_AB.GetPos().y() - loc_force.y() / stiffness.y();
+        next.y() = rel_AB.GetPos().y() - loc_force.y() / stiffness.y();
     }
     if (loc_force.z() > yield.z()) {
         loc_force.z() = yield.z();
-        plastic_def.z() = rel_AB.GetPos().z() - loc_force.z() / stiffness.z();
+        next.z() = rel_AB.GetPos().z() - loc_force.z() / stiffness.z();
     }
     if (loc_force.z() < -yield.z()) {
         loc_force.z() = -yield.z();
-        plastic_def.z() = rel_AB.GetPos().z() - loc_force.z() / stiffness.z();
+        next.z() = rel_AB.GetPos().z() - loc_force.z() / stiffness.z();
     }
 
-    // std::cout << "loc_force" << loc_force << std::endl;
-    // std::cout << "plastic_def" << plastic_def << std::endl;
+    if (!m_jacobians || !m_jacobians->evaluating)
+        plastic_def = next;
     loc_torque = VNULL;
 }
 

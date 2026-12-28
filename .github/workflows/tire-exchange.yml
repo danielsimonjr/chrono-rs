@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/tire-exchange.yml'
+      - 'src/chrono/input_output/ChCheckpointASCII.*'
+      - 'src/tests/unit_tests/physics/utest_CH_checkpoint_ascii.cpp'
       - 'src/tests/rust/tire-checkpoint-exchange.sh'
       - 'src/chrono_vehicle/wheeled_vehicle/tire/ChDeformableTire.*'
       - 'rust/tests/vehicle_cosim_flexible_tire.mjs'
@@ -30,7 +32,7 @@ jobs:
       - name: Configure the C++ reference from the same revision
         run: |
           sudo apt-get update
-          sudo apt-get install -y libeigen3-dev ninja-build
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
           git worktree add --detach "$RUNNER_TEMP/reference" HEAD
           cmake -S "$RUNNER_TEMP/reference" -B "$RUNNER_TEMP/cpp" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
@@ -40,6 +42,13 @@ jobs:
             -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
       - name: Compile the reference tire implementation
         run: cmake --build "$RUNNER_TEMP/cpp" --target Chrono_vehicle --parallel 3
+      - name: Test ASCII writes, malformed blocks and sequential restores
+        run: |
+          g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
+            -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            src/tests/unit_tests/physics/utest_CH_checkpoint_ascii.cpp -L"$RUNNER_TEMP/cpp/lib" \
+            -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/check-ascii"
+          "$RUNNER_TEMP/check-ascii"
       - name: Pass the five Wasm checkpoints through C++ and back
         env:
           EIGEN3_INCLUDE_DIR: /usr/include/eigen3

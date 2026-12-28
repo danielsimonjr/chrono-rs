@@ -1,5 +1,9 @@
 set(TESTS "")
 
+if(CHRONO_YAML_ENABLED)
+  list(APPEND TESTS utest_PARSERS_mbs_instances)
+endif()
+
 if(CH_USE_URDF)
   set(TESTS ${TESTS}
     utest_PARSERS_URDF_simple
@@ -15,6 +19,9 @@ endif()
 
 message(STATUS "Add unit test programs for PARSERS module")
 build_utests(YES "${TESTS}" "parsers" "${LIBS}")
+if(CHRONO_YAML_ENABLED)
+  target_compile_definitions(utest_PARSERS_mbs_instances PRIVATE CH_MBS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/rust/tests")
+endif()
 
 # utest_PARSERS_URDF_package uses ament_index_cpp directly (guarded by
 # CHRONO_HAS_ROS). Chrono_parsers links ament PRIVATE, so the test target does

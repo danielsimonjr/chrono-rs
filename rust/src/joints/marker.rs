@@ -366,17 +366,16 @@ pub(super) fn belt(s1: Vec3, z1: Vec3, s2: Vec3, [ra, rb]: [f64; 2]) -> Belt {
 }
 
 /// Axes of marker 2 of ChLinkLockClearance: Z is the hole axis and X points
-/// from the hole center to the pin center. At a centered pin, C++ takes world X
-/// as the Y axis. That is no rotation unless the hole axis is perpendicular to
-/// world X, so this function takes the part of world X that is.
+/// from the hole center to the pin center. For a centered or purely axial offset
+/// choose a tangent perpendicular to Z, including when Z lies along world X.
 pub(super) fn clearance_axes(z: Vec3, d: Vec3) -> [Vec3; 3] {
     let across = z.cross(d);
-    let y = if across.norm() >= f64::MIN_POSITIVE {
+    let y = if across.norm() > 16. * f64::EPSILON * d.norm() {
         across.normalized()
     } else {
         let x = Vec3::X - z * z.x;
         if x.norm() > 1e-6 {
-            x.normalized()
+            z.cross(x.cross(z)).normalized()
         } else {
             perpendiculars(z)[0]
         }

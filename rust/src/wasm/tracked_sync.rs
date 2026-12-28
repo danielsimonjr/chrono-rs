@@ -2,12 +2,8 @@
 //! system: one vehicle in a world. A second installation is refused while the bodies of the first are in the world
 //! that `reset` or an importer installed, so that repeated calls cannot fill the memory. A checkpoint of the scene does
 //! not hold the vehicle: a restore leaves none.
-use super::{
-    coupled::COUPLINGS,
-    geometry::{DATA, INPUT},
-    shafts::TRAIN,
-    WORLD,
-};
+use super::geometry::{DATA, INPUT};
+use super::shafts::with_parts;
 use crate::{
     coupled::Couplings,
     math::Vec3,
@@ -41,14 +37,12 @@ fn with_vehicle<T>(
 ) -> Option<T> {
     VEHICLE.with_borrow_mut(|slot| {
         let installed = slot.as_mut()?;
-        WORLD.with_borrow_mut(|world| {
+        with_parts(|world, train, links| {
             if installed.source != super::world_source() || installed.bodies > world.bodies().len()
             {
                 return None;
             }
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|links| f(&mut installed.car, world, train, links))
-            })
+            f(&mut installed.car, world, train, links)
         })
     })
 }
@@ -78,14 +72,9 @@ pub extern "C" fn tracked_sync_add(mx: f64, my: f64, mz: f64, ax: f64, ay: f64, 
         return 0;
     }
     let directions = [Vec3::new(mx, my, mz), Vec3::new(ax, ay, az)];
-    let installed = WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|links| {
-                let car =
-                    TrackedDrive::install_along(&model, world, train, links, directions).ok()?;
-                Some((car, world.bodies().len()))
-            })
-        })
+    let installed = with_parts(|world, train, links| {
+        let car = TrackedDrive::install_along(&model, world, train, links, directions).ok()?;
+        Some((car, world.bodies().len()))
     });
     let Some((car, bodies)) = installed else {
         return 0;

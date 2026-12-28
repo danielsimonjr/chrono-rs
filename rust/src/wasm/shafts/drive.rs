@@ -1,4 +1,5 @@
-use super::{super::geometry::DATA, has_room, TRAIN};
+use super::{super::geometry::DATA, can_add};
+use super::{with_train, with_train_mut};
 use crate::shaft::{MotorFunction, MotorMode};
 
 fn decode(kind: u32, values: [f64; 4]) -> Option<MotorFunction> {
@@ -16,7 +17,7 @@ pub extern "C" fn shaft_drive_add(
     z: f64,
     w: f64,
 ) -> i32 {
-    if !TRAIN.with_borrow(has_room) {
+    if !can_add(&[a, b]) {
         return -1;
     }
     let mode = match mode {
@@ -28,7 +29,7 @@ pub extern "C" fn shaft_drive_add(
     let Some(law) = decode(kind, [x, y, z, w]) else {
         return -1;
     };
-    TRAIN.with_borrow_mut(|t| {
+    with_train_mut(|t| {
         let Ok(id) = i32::try_from(t.links.len()) else {
             return -1;
         };
@@ -44,25 +45,24 @@ pub extern "C" fn shaft_drive_function(
     z: f64,
     w: f64,
 ) -> bool {
-    decode(kind, [x, y, z, w])
-        .is_some_and(|law| TRAIN.with_borrow_mut(|t| t.set_motor_function(id, law)))
+    decode(kind, [x, y, z, w]).is_some_and(|law| with_train_mut(|t| t.set_motor_function(id, law)))
 }
 /// Command a motor that follows a setpoint for the next step.
 #[no_mangle]
 pub extern "C" fn shaft_drive_setpoint(id: usize, value: f64) -> bool {
-    TRAIN.with_borrow_mut(|t| t.set_motor_setpoint(id, value))
+    with_train_mut(|t| t.set_motor_setpoint(id, value))
 }
 #[no_mangle]
 pub extern "C" fn shaft_drive_offset(id: usize, offset: f64) -> bool {
-    TRAIN.with_borrow_mut(|t| t.set_motor_offset(id, offset))
+    with_train_mut(|t| t.set_motor_offset(id, offset))
 }
 #[no_mangle]
 pub extern "C" fn shaft_drive_drift(id: usize, enabled: u32) -> bool {
-    enabled <= 1 && TRAIN.with_borrow_mut(|t| t.set_motor_avoid_drift(id, enabled == 1))
+    enabled <= 1 && with_train_mut(|t| t.set_motor_avoid_drift(id, enabled == 1))
 }
 #[no_mangle]
 pub extern "C" fn shaft_drive_state(id: usize) -> usize {
-    let Some(m) = TRAIN.with_borrow(|t| t.driven_motor_state(id)) else {
+    let Some(m) = with_train(|t| t.driven_motor_state(id)) else {
         return 0;
     };
     let mode = match m.mode {
@@ -105,7 +105,7 @@ pub extern "C" fn shaft_drive_state(id: usize) -> usize {
 
 #[no_mangle]
 pub extern "C" fn shaft_drive_reference(id: usize, dt: f64) -> usize {
-    let Some(v) = TRAIN.with_borrow(|t| t.motor_reference(id, dt)) else {
+    let Some(v) = with_train(|t| t.motor_reference(id, dt)) else {
         return 0;
     };
     DATA.with_borrow_mut(|d| {
@@ -127,5 +127,5 @@ pub extern "C" fn shaft_drive_reference(id: usize, dt: f64) -> usize {
 
 #[no_mangle]
 pub extern "C" fn shaft_drive_reference_set(id: usize, phase: f64, rate: f64) -> bool {
-    TRAIN.with_borrow_mut(|t| t.set_motor_reference(id, phase, rate))
+    with_train_mut(|t| t.set_motor_reference(id, phase, rate))
 }

@@ -1,5 +1,6 @@
 //! Simple hub brakes and shaft brakes for the coupled system.
-use super::{coupled::COUPLINGS, geometry::INPUT, shafts::TRAIN, WORLD};
+use super::shafts::{with_parts, with_train};
+use super::{geometry::INPUT, WORLD};
 use crate::brake::{
     brake_speed, brake_state, clutch_limit, set_brake_tie, set_braking, BrakeSpec, SimpleBrakeSpec,
 };
@@ -59,14 +60,13 @@ pub extern "C" fn simple_brake_tie(id: usize, given: bool, slip: f64) -> bool {
 }
 
 fn install(spec: BrakeSpec, body: usize, axle: usize) -> i32 {
-    WORLD.with_borrow(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| {
-                spec.install(world, train, couplings, body, axle)
-                    .and_then(|brake| i32::try_from(brake.coupling).ok())
-                    .unwrap_or(-1)
-            })
-        })
+    if !super::shafts::live(&[axle]) {
+        return -1;
+    }
+    with_parts(|world, train, couplings| {
+        spec.install(world, train, couplings, body, axle)
+            .and_then(|brake| i32::try_from(brake.coupling).ok())
+            .unwrap_or(-1)
     })
 }
 
@@ -104,5 +104,5 @@ pub extern "C" fn brake_json(body: usize, axle: usize) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn brake_limit(clutch: usize) -> f64 {
-    TRAIN.with_borrow(|train| clutch_limit(train, clutch).unwrap_or(f64::NAN))
+    with_train(|train| clutch_limit(train, clutch).unwrap_or(f64::NAN))
 }

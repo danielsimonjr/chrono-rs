@@ -47,6 +47,33 @@ fn xyz(v: Vec3) -> [f64; 3] {
 }
 
 #[test]
+fn checkpoint_replays_loaded_stops() {
+    for scene in [0, 1] {
+        let (mut world, axis) = setup(scene);
+        assert!(world.set_prismatic_limits(0, Some(LO), Some(HI)));
+        let load = if scene == 0 { 128. } else { -128. };
+        let advance = |w: &mut System| {
+            let body = w.body_mut(1).unwrap();
+            assert!(body.empty_accumulator(0));
+            assert!(body.accumulate_force(0, load * axis, body.position, false));
+            w.step(DT).unwrap();
+            let rows = w.state_gather_reactions().unwrap();
+            assert_eq!(rows.len(), 7);
+            assert!(rows[6 - scene] > 0. && rows[5 + scene] == 0.);
+            (w.body(1).unwrap().position, rows)
+        };
+        for _ in 0..8 {
+            world.step(DT).unwrap();
+        }
+        advance(&mut world);
+        let mut restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        for _ in 0..8 {
+            assert_eq!(advance(&mut world), advance(&mut restored));
+        }
+    }
+}
+
+#[test]
 fn impacts_release_and_reactivation_match_chrono() {
     let mut rows = include_str!("joint-prismatic-limits.csv").lines();
     for scene in 0..5 {

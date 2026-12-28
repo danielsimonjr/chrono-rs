@@ -9,13 +9,14 @@
 use crate::{
     diffusion,
     field::{
+        conduction::tetra_temperatures,
         stress::{Elastic, StressMaterial},
         Field,
     },
     linear::{CsrMatrix, LinearError},
     math::Vec3,
     mesh_io::MeshData,
-    quadrature, tetra,
+    tetra,
 };
 use std::collections::BTreeMap;
 
@@ -279,18 +280,12 @@ impl Material {
         }
         let mut cells = Vec::with_capacity(mesh.tetrahedra.len());
         let mut flux = Vec::with_capacity(mesh.tetrahedra.len());
-        let rule = quadrature::tetrahedron_rule(2).unwrap();
         for (i, &nodes) in mesh.tetrahedra.iter().enumerate() {
             let (volume, gradients) = tetra::shape_gradients(nodes.map(|j| mesh.points[j]))
                 .ok_or(LinearError::InvalidInput)?;
             deformation(gradients, nodes.map(|j| previous.displacement[j]))?;
-            let [a, b, c, d] = nodes.map(|j| heat.values[j]);
-            let inverse_stretch = std::array::from_fn(|p| {
-                let [u, v, w, _] = rule[p];
-                // Interpolate differences to keep uniform temperatures
-                // exactly at equilibrium even with a stiff solid.
-                1. / stretch(d + u * (a - d) + v * (b - d) + w * (c - d))
-            });
+            let inverse_stretch =
+                tetra_temperatures(nodes.map(|j| heat.values[j])).map(|t| 1. / stretch(t));
             cells.push(Cell {
                 nodes,
                 volume,

@@ -267,6 +267,27 @@ pub fn neighbor_search_within(
     active: &[u32],
     max_pairs: usize,
 ) -> Result<Neighbors, SearchError> {
+    bounded_search(p, position, fluid, active, max_pairs.min(MAX_SEARCH_PAIRS))
+}
+
+/// The coupled baffle model has 4,908,192 list entries on its first step.
+/// Keep the lower public search limit for ordinary runs.
+pub(super) fn coupled_search(
+    p: &SearchParams,
+    position: &[Vec3],
+    fluid: &[bool],
+    active: &[u32],
+) -> Result<Neighbors, SearchError> {
+    bounded_search(p, position, fluid, active, 2 * MAX_SEARCH_PAIRS)
+}
+
+fn bounded_search(
+    p: &SearchParams,
+    position: &[Vec3],
+    fluid: &[bool],
+    active: &[u32],
+    limit: usize,
+) -> Result<Neighbors, SearchError> {
     let g = &p.grid;
     let cells = g
         .size
@@ -339,7 +360,10 @@ pub fn neighbor_search_within(
     let mut tests = 0usize;
     // Every entry, the marker itself included, counts against the limit, so
     // the list never grows past it.
-    let limit = max_pairs.min(MAX_SEARCH_PAIRS);
+    if limit > MAX_SEARCH_PAIRS {
+        list.try_reserve_exact(limit)
+            .map_err(|_| SearchError::InvalidInput)?;
+    }
     for (index, &a) in sorted.iter().enumerate() {
         start.push(list.len() as u32);
         if list.len() >= limit {

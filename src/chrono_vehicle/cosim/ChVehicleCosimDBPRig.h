@@ -50,17 +50,17 @@ class CH_VEHICLE_API ChVehicleCosimDBPRig {
     /// Set verbose flag.
     void SetVerbose(bool verbose) { m_verbose = verbose; }
 
-    /// Set window (in seconds) for the running average filter for drawbar pull reporting (default: 0.1 s).
+    /// Set window (in seconds) for the running average filter for drawbar pull reporting (default: 0.1 s, 1 to 2^20 samples).
     void SetDBPFilterWindow(double window) { m_dbp_filter_window = window; }
 
-    /// Set window (in seconds) for the running average filter for slip reporting (default: 0.1 s).
+    /// Set window (in seconds) for the running average filter for slip reporting (default: 0.1 s, 1 to 2^20 samples).
     void SetSlipFilterWindow(double window) { m_slip_filter_window = window; }
 
     /// Set the delay and ramping time intervals for reaching the prescribed angular velocity.
     /// By default, the angular velocity is kept zero for 0.2 s and then increased to the prescribed value in 0.5 s.
     void SetRampingIntervals(double delay, double ramp_time);
 
-    /// Construct and initialize the rig mechanism.
+    /// Initialize on an attached chassis with positive radius and step. Invalid settings throw std::invalid_argument before attachment.
     virtual void Initialize(std::shared_ptr<ChBody> chassis, double wheel_radius, double step_size);
 
     /// Advance rig state by specified step size.
@@ -85,7 +85,7 @@ class CH_VEHICLE_API ChVehicleCosimDBPRig {
     /// Return current wheel angular speed.
     virtual double GetAngVel() const = 0;
 
-    /// Return current value of longitudinal slip.
+    /// Return longitudinal slip, or zero for zero rolling speed or |angular speed| <= 1e-4 rad/s.
     double GetSlip() const;
 
     /// Return current raw drawbar-pull value.
@@ -118,7 +118,7 @@ class CH_VEHICLE_API ChVehicleCosimDBPRig {
 };
 
 /// Drawbar-pull rig mechanism with imposed slip.
-/// This mechanism allows imposing known (fixed) vehicle forward linear velocity and wheel angular velocity to maintain
+/// The rig imposes finite speeds on the carrier and wheel (slip 1 requires angular actuation) to maintain
 /// a prescribed value of the longitudinal slip. The actuation specifies if the linear velocity or angular velocity is
 /// considered as "base velocity", with the other one derived from the slip value. The DBP force is extracted as the
 /// reaction force required to enforce the vehicle forward linear velocity (at steady state).  Each run of this
@@ -171,7 +171,7 @@ class CH_VEHICLE_API ChVehicleCosimDBPRigImposedSlip : public ChVehicleCosimDBPR
 };
 
 /// Drawbar-pull rig mechanism with imposed angular velocity.
-/// This mechanism enforces a prescribed wheel angular velocity. A linearly increasing resistive force is applied
+/// After the motor reaches the prescribed wheel angular velocity at GetTimeDelay(), a linearly growing load acts
 /// against the forward motion of the vehicle and the experiment is ended when the vehicle stops. At each time, the
 /// vehicle forward speed and resulting slip are calculated and stored together with the current resistive force (DBP).
 /// This experiment produces the entire slip-DBP curve at once.

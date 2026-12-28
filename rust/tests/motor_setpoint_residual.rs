@@ -9,7 +9,7 @@ use chrono_rs::{
     drive::Drive,
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{Body, Nsc, System},
+    physics::{Body, Nsc, Smc, System},
     shaft::{MotorFunction, SetpointState},
     solver::ChronoPsor,
 };
@@ -216,6 +216,87 @@ fn the_stale_residual_is_kept_by_checkpoints_and_refused_elsewhere() {
             let (a, b) = (&next.bodies()[0], &restored.bodies()[0]);
             assert_eq!((a.position, a.velocity), (b.position, b.velocity));
             assert_eq!(a.angular_velocity, b.angular_velocity);
+        }
+    }
+}
+
+#[test]
+fn contact_refreshes_motor_residuals_for_the_first_free_step() {
+    let rows = include_str!("motor-setpoint-contact.csv");
+    assert_eq!(rows.lines().count(), 12);
+    for scene in 0..2 {
+        let mut w = world(scene);
+        for (x, y) in [(10., 0.), (20., -1.8)] {
+            for fixed in [true, false] {
+                let mut b = Body::new(
+                    1.,
+                    if fixed {
+                        Vec3::new(x, 0., 0.)
+                    } else {
+                        Vec3::new(x + 0.98, y, 0.)
+                    },
+                )
+                .unwrap();
+                b.fixed = fixed;
+                b.radius = 0.5;
+                if !fixed {
+                    b.velocity = 600. * Vec3::Y;
+                }
+                w.add_body(b);
+            }
+        }
+        // A smooth collision on the same unrelated pair must leave the
+        // contact-free correction rule in force.
+        let mut smooth = w.clone();
+        assert!(smooth.set_smc(Some(Smc::default())));
+        command(&mut smooth, scene, 0.);
+        smooth.step(1e-3).unwrap();
+        assert_eq!(smooth.contact_reports().len(), 1);
+        command(&mut smooth, scene, 0.0002);
+        smooth.step(1e-3).unwrap();
+        let body = &smooth.bodies()[0];
+        let q = body.orientation;
+        let position = if scene == 0 {
+            2. * q.z.atan2(q.w)
+        } else {
+            body.position.z
+        };
+        assert!((position - 0.0002).abs() < TOLERANCE);
+        for (i, line) in rows.lines().skip(6 * scene).take(6).enumerate() {
+            if i % 3 == 1 {
+                assert!(w.contacts().unwrap().is_empty());
+                assert!(w.step(0.).is_err());
+                assert_eq!(w.contact_reports().len(), 1);
+                if i == 4 {
+                    let bytes = w.checkpoint().unwrap();
+                    w = System::from_checkpoint(&bytes).unwrap();
+                    assert_eq!(w.checkpoint().unwrap(), bytes);
+                }
+            }
+            let v: Vec<f64> = line
+                .split(',')
+                .map(|field| field.parse().unwrap())
+                .collect();
+            assert_eq!(v.len(), 6);
+            assert_eq!((v[0], v[1]), (scene as f64, (i + 1) as f64));
+            assert_eq!(v[2], if i % 3 == 0 { 1. } else { 0. });
+            command(&mut w, scene, v[3]);
+            w.step(1e-3).unwrap();
+            assert_eq!(w.contact_reports().len(), v[2] as usize);
+            let b = &w.bodies()[0];
+            let q = b.orientation;
+            let state = if scene == 0 {
+                [2. * q.z.atan2(q.w), b.angular_velocity.z]
+            } else {
+                [b.position.z, b.velocity.z]
+            };
+            for (got, expected) in state.into_iter().zip(&v[4..]) {
+                assert!(
+                    (got - expected).abs() < TOLERANCE,
+                    "scene {scene} step {}: {got} vs {expected}",
+                    i + 1
+                );
+            }
         }
     }
 }

@@ -177,47 +177,92 @@ if (!isMainThread) {
         await assert.rejects(createCosimReplay(wasm, trace, 2, { bypassTire: [37.6, 0.4699, 0.254], meshInterface: true }));
         console.log(`vehicle cosim mesh interface ok: vertices ${Math.max(...errors.map(e => e.other))}`);
     }
-    // vehicle-cosim-dbp.csv: the rig logic alone.
-    const dbp = readFileSync(new URL("vehicle-cosim-dbp.csv", here), "utf8").trimEnd().split("\n").map(l => l.split(","));
-    const num = s => ({ nan: NaN, "-nan": NaN, inf: Infinity, "-inf": -Infinity })[s] ?? Number(s);
-    const same = (a, b) => (Number.isNaN(a) && Number.isNaN(b)) || a === b || Math.abs(a - b) <= TOL;
-    const functions = (rig, id) => {
-        const rows = dbp.filter(r => r[0] === "F" && r[1] === id);
-        for (const r of rows) {
-            rig.motor(num(r[2])).forEach((v, i) => assert.ok(same(v, num(r[3 + i])), `function ${id} ${r}`));
-        }
-        assert.equal(rows.length, 21);
-    };
-    const actuations = ["SET_LIN_VEL", "SET_ANG_VEL", "UNKNOWN"];
-    let rigs = 0;
-    for (const r of dbp.filter(r => r[0] === "S")) {
-        const [id, act, base, slip, radius] = [r[1], Number(r[2]), num(r[3]), num(r[4]), num(r[5])];
-        const odd = Number(id) % 2 === 1;
-        const options = { actuation: actuations[act], baseVel: base, slip, ...(odd ? { delay: 0.1, ramp: 0.3 } : {}) };
-        let rig = await createDbpRig(wasm, options);
-        if (!rig.initialize(radius, 1e-3)) {
-            assert.ok(act === 0 && radius * (1 - slip) === 0);
-            rig = await createDbpRig(wasm, { ...options, compiledQuirks: true });
+    // Only the older C++ fixture uses the rotated clone and fixed load start.
+    for (const [fixture, compiledQuirks, expected] of [
+        ["vehicle-cosim-dbp.csv", true, 54],
+        ["vehicle-cosim-dbp-corrected.csv", false, 32],
+    ]) {
+        const dbp = readFileSync(new URL(fixture, here), "utf8").trimEnd().split("\n").map(l => l.split(","));
+        const num = s => ({ nan: NaN, "-nan": NaN, inf: Infinity, "-inf": -Infinity })[s] ?? Number(s);
+        const same = (a, b) => (Number.isNaN(a) && Number.isNaN(b)) || a === b || Math.abs(a - b) <= TOL;
+        const functions = (rig, id) => {
+            const rows = dbp.filter(r => r[0] === "F" && r[1] === id);
+            for (const r of rows) {
+                rig.motor(num(r[2])).forEach((v, i) => assert.ok(same(v, num(r[3 + i])), `function ${id} ${r}`));
+            }
+            assert.equal(rows.length, 21);
+        };
+        const actuations = ["SET_LIN_VEL", "SET_ANG_VEL", "UNKNOWN"];
+        let rigs = 0;
+        for (const r of dbp.filter(r => r[0] === "S")) {
+            const [id, act, base, slip, radius] = [r[1], Number(r[2]), num(r[3]), num(r[4]), num(r[5])];
+            const odd = Number(id) % 2 === 1;
+            const options = { actuation: actuations[act], baseVel: base, slip, ...(odd ? { delay: 0.1, ramp: 0.3 } : {}) };
+            const rig = await createDbpRig(wasm, { ...options, compiledQuirks });
             assert.ok(rig.initialize(radius, 1e-3));
+            const got = [rig.angVel, rig.carrierSpeed, rig.slip(rig.carrierSpeed), rig.timeDelay];
+            got.forEach((v, i) => assert.ok(same(v, num(r[6 + i])), `rig ${id}: ${got} vs ${r.slice(6)}`));
+            functions(rig, id);
+            rigs++;
         }
-        const got = [rig.angVel, rig.carrierSpeed, rig.slip(rig.carrierSpeed), rig.timeDelay];
-        got.forEach((v, i) => assert.ok(same(v, num(r[6 + i])), `rig ${id}: ${got} vs ${r.slice(6)}`));
-        functions(rig, id);
-        rigs++;
+        assert.equal(rigs, expected);
+        for (const [k, id] of ["100", "101", "102"].slice(0, compiledQuirks ? 2 : 3).entries()) {
+            const [delay, ramp] = [[0.2, 0.5], [0.05, 0.1], [0.3, 0.6]][k];
+            const rig = await createDbpRig(wasm, { type: "angVel", angVel: 3, forceRate: 40, compiledQuirks, delay, ramp });
+            assert.ok(rig.initialize(0.5, 1e-3));
+            functions(rig, id);
+            const rows = dbp.filter(r => r[0] === "G" && r[1] === id);
+            assert.equal(rows.length, 1000);
+            for (const r of rows) {
+                const [time, lin, , slip, fslip, force, fdbp] = r.slice(3).map(num);
+                const raw = rig.rawDbp(0, time);
+                assert.ok(same(raw, force) && rig.advance(lin, raw), `${id} ${time}`);
+                assert.ok(same(rig.slip(lin), slip) && same(rig.filteredSlip, fslip) && same(rig.filteredDbp, fdbp), `${id} ${time}`);
+            }
+        }
     }
-    assert.equal(rigs, 54);
-    for (const [k, id] of ["100", "101"].entries()) {
-        const rig = await createDbpRig(wasm, { type: "angVel", angVel: 3, forceRate: 40, compiledQuirks: true, ...(k ? { delay: 0.05, ramp: 0.1 } : {}) });
-        assert.ok(rig.initialize(0.5, 1e-3));
-        functions(rig, id);
-        const rows = dbp.filter(r => r[0] === "G" && r[1] === id);
-        assert.equal(rows.length, 1000);
-        for (const r of rows) {
-            const [time, lin, , slip, fslip, force, fdbp] = r.slice(3).map(num);
-            const raw = rig.rawDbp(0, time);
-            assert.ok(same(raw, force) && rig.advance(lin, raw), `${id} ${time}`);
-            assert.ok(same(rig.slip(lin), slip) && same(rig.filteredSlip, fslip) && same(rig.filteredDbp, fdbp), `${id} ${time}`);
+    // Imposed angular speed and force rate are validated at construction.
+    // A rejected command must also preserve an initialized rig in the same instance.
+    {
+        const raw = (await WebAssembly.instantiate(wasm, {})).instance.exports;
+        const create = (angVel, forceRate, quirks) => raw.dbp_rig_new(1, 0, angVel, forceRate, 0.1, 0.1, 0.2, 0.5, quirks);
+        assert.equal(create(-3, 40, false), 1);
+        assert.equal(raw.dbp_rig_initialize(0.5, 1e-3), 1);
+        for (const invalid of [NaN, Infinity, -Infinity]) {
+            for (const [angVel, forceRate] of [[invalid, 40], [-3, invalid]]) {
+                await assert.rejects(createDbpRig(wasm, { type: "angVel", angVel, forceRate }));
+                for (const quirks of [false, true]) {
+                    assert.equal(create(angVel, forceRate, quirks), 0);
+                    assert.equal(raw.dbp_rig_value(0), -3);
+                    assert.equal(raw.dbp_rig_motor(0, 1), -3);
+                }
+            }
         }
+    }
+    for (const ramp of [0.5, 2, 0]) {
+        const rig = await createDbpRig(wasm, { type: "angVel", angVel: Number.MAX_VALUE, forceRate: 40, delay: 0, ramp });
+        const initial = rig.angVel;
+        assert.equal(rig.initialize(0.5, 1e-3), ramp === 0);
+        assert.equal(rig.angVel, ramp === 0 ? Number.MAX_VALUE : initial);
+    }
+    for (const actuation of ["SET_ANG_VEL", "SET_LIN_VEL"]) {
+        const rig = await createDbpRig(wasm, { actuation, baseVel: -2, slip: -0.2 });
+        for (const radius of [-1, 0, NaN, Infinity]) assert.equal(rig.initialize(radius, 1e-3), false);
+        assert.ok(rig.initialize(0.5, 1e-3));
+        const speed = rig.angVel;
+        assert.ok(Number.isFinite(speed));
+        assert.equal(rig.initialize(0, 1e-3), false);
+        assert.equal(rig.angVel, speed);
+        const huge = await createDbpRig(wasm, { actuation, baseVel: Number.MAX_VALUE, slip: 0.25 });
+        assert.equal(huge.initialize(0.5, 1e-3), false);
+    }
+    for (const baseVel of [0, 2]) {
+        const linear = await createDbpRig(wasm, { actuation: "SET_LIN_VEL", baseVel, slip: 1 });
+        assert.equal(linear.initialize(0.5, 1e-3), false);
+        const angular = await createDbpRig(wasm, { actuation: "SET_ANG_VEL", baseVel, slip: 1 });
+        assert.ok(angular.initialize(0.5, 1e-3));
+        assert.equal(angular.carrierSpeed, 0);
+        assert.equal(angular.slip(0), baseVel === 0 ? 0 : 1);
     }
     // A window of 10^9 steps would need 8 GB of samples: refused, not a trap.
     const long = await createDbpRig(wasm, { baseVel: 2, slip: 0.25, dbpWindow: 1e6 });

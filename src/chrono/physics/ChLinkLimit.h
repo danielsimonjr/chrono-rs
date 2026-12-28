@@ -100,6 +100,11 @@ class ChApi ChLinkLimit {
     std::shared_ptr<ChFunction> m_Rmax_modul;
     std::shared_ptr<ChFunction> m_Rmin_modul;
     std::shared_ptr<ChFunction> m_polarMax_funct;
+
+    // Force-level reactions are distinct from the descriptor's unscaled multipliers.
+    double m_reaction_lower = 0;
+    double m_reaction_upper = 0;
+    friend class ChLinkLock;
 };
 
 CH_CLASS_VERSION(ChLinkLimit, 0)

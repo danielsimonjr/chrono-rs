@@ -258,6 +258,15 @@ impl Motion {
                 }
             }
         }
+        for &[a, b] in &self.geometry.pairs {
+            let gap = self.nodes[a].position - self.nodes[b].position;
+            for j in 0..3 {
+                let row = system.rhs.len();
+                system.rhs.push(-gap[j] / dt);
+                system.couple(row, 6 * a + j, 1.);
+                system.couple(row, 6 * b + j, -1.);
+            }
+        }
         Some(system)
     }
 
@@ -307,6 +316,7 @@ impl Motion {
             if !node.position.is_finite() || !node.slope.norm_squared().is_normal() {
                 return None;
             }
+            node.reaction = Vec3::ZERO;
             let link = &self.model.nodes[i];
             if let Some(id) = link.position_body {
                 let force = -triple(k) / dt;
@@ -330,6 +340,15 @@ impl Motion {
                 || !node.slope_reaction.is_finite()
                 || !torques[i].is_finite()
             {
+                return None;
+            }
+        }
+        for &[a, b] in &self.geometry.pairs {
+            let force = -triple(k) / dt;
+            nodes[a].reaction += force;
+            nodes[b].reaction -= force;
+            k += 3;
+            if !nodes[a].reaction.is_finite() || !nodes[b].reaction.is_finite() {
                 return None;
             }
         }

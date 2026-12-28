@@ -62,7 +62,7 @@ class ChApi ChElementBeam : public ChElementGeneric {
     /// Set the rest length of the bar.
     /// This is automatically done when SetupInitial is called on beams element, given the current state.
     /// This function allows overriding the calculated value, e.g., for pre-compressed beams.
-    void SetRestLength(double l) { length = l; }
+    virtual void SetRestLength(double l) { length = l; }
 
     /// Impose the rotation of the element axes, instead of computing it from the nodes.
     /// The rotation is measured from the orientation of the axes at the last update before it was imposed. The element

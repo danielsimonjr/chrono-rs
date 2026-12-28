@@ -1260,7 +1260,10 @@ pub extern "C" fn dynamics_update(time: f64, gx: f64, gy: f64, gz: f64) -> bool 
 /// The bodies of [dynamics_update] from DATA.
 pub(super) fn sensor_bodies() -> Option<Vec<crate::physics::Body>> {
     DATA.with_borrow(|d| {
-        if d.len() % 19 != 0 || d.len() / 19 > MAX_DYNAMIC_BODIES {
+        if d.len() % 19 != 0
+            || d.len() / 19 > MAX_DYNAMIC_BODIES
+            || !d.iter().all(|v| v.is_finite())
+        {
             return None;
         }
         d.as_chunks::<19>()

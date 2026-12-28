@@ -171,6 +171,7 @@ impl System {
                     let [force1, torque1] = part(0);
                     let [force2, torque2] = part(1);
                     out.joints.push(JointState {
+                        source: Some(Box::new(*joint)),
                         id: id(i)?,
                         name,
                         force1,

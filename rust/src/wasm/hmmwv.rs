@@ -1,11 +1,9 @@
 //! Install complete HMMWVs in the coupled rigid-body and shaft system.
+use super::shafts::with_parts;
 use super::{
     axle::write_reduced,
-    coupled::COUPLINGS,
     double::{write_double, DOUBLE_SIZE},
     geometry::DATA,
-    shafts::TRAIN,
-    WORLD,
 };
 use crate::{
     coupled::Couplings,
@@ -30,11 +28,7 @@ fn install<T>(
         if data.try_reserve_exact(size).is_err() {
             return 0;
         }
-        let vehicle = WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| build(world, train, couplings))
-            })
-        });
+        let vehicle = with_parts(|world, train, couplings| build(world, train, couplings));
         let Some(vehicle) = vehicle else {
             return 0;
         };
