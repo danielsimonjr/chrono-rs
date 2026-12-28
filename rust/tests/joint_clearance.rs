@@ -185,8 +185,8 @@ fn impact_steps_follow_chrono_from_its_own_state() {
     assert_eq!(seen, [true; 3]);
 }
 
-/// C++ takes world X as the Y axis of marker 2 when the pin starts at the hole center. With the hole along world X the marker
-/// has no valid rotation after that. Here the wall holds the pin in every direction of the hole axis.
+/// A centered pin keeps the marker plane perpendicular to the hole, including the former singular direction
+/// along world X (#522). The wall holds the pin in every direction of the hole axis.
 #[test]
 fn a_centered_start_works_in_every_direction() {
     for axis in [Vec3::X, Vec3::Y, Vec3::new(1., -1., 0.5)] {

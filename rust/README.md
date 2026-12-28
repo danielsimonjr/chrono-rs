@@ -1205,9 +1205,9 @@ These are the calls of `ChSystem` about a step as a whole.
 
 ### Lock joints with a law
 
-`joints::LinkLockPulley`, `LinkLockGear`, `LinkLockClearance` and `LinkLockBrake` are the classes ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake on a `LinkLock`, which `link()` gives with its rows, limits, loads and solver terms. JavaScript: `createLinkLockPulley(source, { radius1, radius2, phase, enforcePhase })`, `createLinkLockGear(source, { ratio, pressureAngle, pitchAngle, phase, epicyclic, enforcePhase })`, `createLinkLockClearance(source, { clearance, friction, restitution, diameter })` and `createLinkLockBrake(source, { torque, stickingCoeff, mode })`; each object also has the methods of `createLinkLock`. A pulley and a gear count the full turns of their shafts, which `save_internal_state` keeps in the order of the C++ checkpoint; `enforcePhase` corrects a phase error of either sign the short way, by at most an eighth of a turn at each update; a gear takes rigid teeth, or a spring and damper along the tooth normal whose compliance `load_krm` gives. The pulley and the gear of a `System` place their markers with the same functions, the gear with the default phase correction. The [reference](tests/link-lock-law.csv) replays 13 joints within 9.6e-13; one of them is a subclass of ChLinkLockPulley that keeps the belt length, the others are the compiled classes.
+`joints::LinkLockPulley`, `LinkLockGear`, `LinkLockClearance` and `LinkLockBrake` are the classes ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake on a `LinkLock`, which `link()` gives with its rows, limits, loads and solver terms. JavaScript: `createLinkLockPulley(source, { radius1, radius2, phase, enforcePhase })`, `createLinkLockGear(source, { ratio, pressureAngle, pitchAngle, phase, epicyclic, enforcePhase })`, `createLinkLockClearance(source, { clearance, friction, restitution, diameter })` and `createLinkLockBrake(source, { torque, stickingCoeff, mode })`; each object also has the methods of `createLinkLock`. A pulley and a gear count the full turns of their shafts, which `save_internal_state` keeps in the order of the C++ checkpoint; `enforcePhase` corrects a phase error of either sign the short way, by at most an eighth of a turn at each update; a gear takes rigid teeth, or a spring and damper along the tooth normal whose compliance `load_krm` gives. The pulley and the gear of a `System` place their markers with the same functions, the gear with the default phase correction. The [historical reference](tests/link-lock-law.csv) from C++ revision `47d2a9b0d1` replays 13 joints within 9.6e-13; one of them is a subclass of ChLinkLockPulley that keeps the belt length, the others are the compiled classes.
 
-`link_mut().set_compiled_quirks(true)` (JavaScript `setCompiledQuirks(true)`) also turns on what these compiled classes do against their documentation. The pulley loses the belt length that it imposes, because `ChLinkLockLock::UpdateTime` resets it (ChLinkLock.cpp:2098), so its residual is the whole belt length. The pulley and the gear correct a phase error below -π the long way (ChLinkLockPulley.cpp:148, ChLinkLockGear.cpp:323). The friction of the clearance acts only while the X row of the mask is locked, which the constructor turns off, and then pushes the pin along its sliding. The brake never sticks: `must_stick` is written and never read, and at rest it pushes along its axis instead of giving no torque. By default the pulley holds its belt length, the friction acts at the wall against the sliding, and a brake with a sticking coefficient above one holds from zero speed until the reaction exceeds the coefficient times the torque.
+`link_mut().set_compiled_quirks(true)` (JavaScript `setCompiledQuirks(true)`) replays the historical classes. Before #507, `ChLinkLockLock::UpdateTime` reset the imposed belt length, giving a full-span residual. The production pulley now preserves the span and phase correction across updates. The pulley and the gear correct a phase error below -π the long way (ChLinkLockPulley.cpp:148, ChLinkLockGear.cpp:323). The old clearance joint applied friction only with X locked and pushed the pin along its sliding direction. The brake never sticks: `must_stick` is written and never read, and at rest it pushes along its axis instead of giving no torque. By default the pulley holds its belt length, the friction acts at the wall against the sliding, and a brake with a sticking coefficient above one holds from zero speed until the reaction exceeds the coefficient times the torque.
 
 ### Joints with rows of their own
 
@@ -14003,11 +14003,12 @@ rows are equal except for these:
 - A prismatic joint without limits has its force at the mass center, unless the system has a maximum recovery speed.
 - A linear position motor is a prismatic joint and a drive, so its driven row comes last.
 
-`CompiledQuirks::gathered_multipliers` (`setCompiledQuirks({ gatheredMultipliers: true })`) returns the multipliers as the
-compiled links do: zero for the limits of a lock joint, and those before `constraintsFetchReactions` for a universal,
+`CompiledQuirks::gathered_multipliers` (`setCompiledQuirks({ gatheredMultipliers: true })`) replays the historical
+C++ multipliers. A lock joint formerly returned zero for its limits (#430). It returns the values before
+`constraintsFetchReactions` for a universal,
 revolute-spherical or revolute-translational joint.
 
-The multipliers are not part of a checkpoint. `systemMatrix("Cq")`, the `stateSolve` functions and the implicit and explicit
+A system checkpoint restores the joint settings and motion. The next step recomputes the multipliers. `systemMatrix("Cq")`, the `stateSolve` functions and the implicit and explicit
 steppers still accept distance joints only.
 
 ### Link forces, linear motors and mesh loads
@@ -14117,11 +14118,21 @@ in metres. Two rows hold the axes parallel. One limit row keeps the pin center i
 normal from the hole center to the pin center at the start of each step. The pin is free to turn and free along the axis.
 `world.linkMultipliers` returns the two axis moments and the normal force of the wall. In Rust, use `Joint::clearance`.
 
-The wall has no friction and no rebound. C++ stores both coefficients, but no code applies them, and the reference
-generator measures a change of zero for each. With the pin at the hole center, C++ makes marker 2 from world X. That
-marker is not a rotation unless the hole axis is perpendicular to world X, and then the pin leaves the hole: with the
-axis along world X, the reference generator measures 0.63 m for a clearance of 0.05 m. Rust uses the part of world X that is
-perpendicular to the axis, so a centered start works in every direction. C++ also stores the hole again at every update,
+This system joint models frictionless, inelastic contact. The C++ reference generator explicitly sets both
+coefficients to zero for these trajectories. The standalone `LinkLockClearance` and `createLinkLockClearance`
+model kinetic friction and restitution as in the corrected C++ class. Sliding uses the compressive load from the
+last solve and acts at the wall. `int_load_constraint_c` (JavaScript `loads`) requests rebound at the wall for
+approach speeds of at least 0.15 m/s. Cushion stiffness is independent of restitution.
+
+The active lower and upper stops of a lock joint contribute separate force-level multipliers in descriptor order
+for X, Y, Z, Rx, Ry and Rz. Read them with `int_state_gather_reactions()` or `loads(values).multipliers`.
+The Rust archive reads older files with zero stop multipliers and adds a block when a stop carries a load.
+Polar and distance limits have no independent solver rows. C++ checkpoints still
+exclude joints with active limits. The Rust and Wasm prismatic tests restart under load at each stop.
+
+For coincident markers or purely axial separation, C++ and Rust use a tangent in the hole plane and zero
+centripetal acceleration. At nonzero radius, the centripetal correction uses only the tangential speed
+in that plane. C++ stores the hole again at every update,
 so rounding moves it in body B. Rust stores the hole once. The [replay](tests/joint_clearance.rs) covers three scenes. Its
 header gives the tolerance of the three impact rows and the measured reason.
 
@@ -14174,11 +14185,10 @@ two ranges for `ChShaftsMotor::GetMotorAngleWrapped`. `Spindle::type_string` and
 
 `world.addPulley(a, b, {pointA, axisA, pointB, axisB, radiusA, radiusB})` follows `ChLinkLockPulley` for an
 open belt. Each shaft is a world point and axis. The row sets the speeds of the two upper belt tangent points
-along the belt equal, and it places the tangent points again from the body poses at every step. C++ never
-holds the belt length: `ChLinkLockLock::UpdateTime` resets `deltaC.pos` to zero after `ChLinkLockPulley::Update`
-sets it, so the compiled link pulls the tangent points together at the recovery speed. The Rust link holds the
-length, as documented. The [replay](tests/joint_lock_pulley.rs) compares it with a C++ link that restores
-the length in `UpdateTime`. A step fails when the shafts are closer than the radius difference. The enforce-phase
+along the belt equal, and it places the tangent points again from the body poses at every step. The C++ pulley
+now preserves the imposed span in `UpdateTime` (#507). The [replay](tests/joint_lock_pulley.rs) compares
+Rust and Wasm with the same trajectories previously generated using the `PulleyHeld` subclass.
+A step fails when the shafts are closer than the radius difference. The enforce-phase
 option is not supported (`Joint::pulley`).
 
 ### Rotation speed motor
