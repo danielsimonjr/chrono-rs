@@ -16,46 +16,66 @@ const here = name => new URL(name, import.meta.url);
 const text = name => readFile(here(name), "utf8");
 const bytes = async name => new Uint8Array(await readFile(here(name)));
 
-const meshes = ["beam", "_obj_"];
-const frames = [];
-for (const line of (await text("output-hdf5.csv")).trim().split("\n")) {
-    const r = line.split(",").map(Number);
-    const kind = r[1];
-    if (kind === 12) {
-        if (meshes[r[2]] === "_obj_") meshes[r[2]] += r[3];
-        continue;
-    }
-    if (kind === 0) {
-        frames.push({ frame: r[0], time: r[2], sets: [{}, {}], channels: [] });
-        continue;
-    }
-    const f = frames.at(-1), c = f.sets[0], id = r[2];
-    const push = (key, item, set = c) => (set[key] ??= []).push(item);
-    switch (kind) {
-        case 1: push("bodies", { id: r[4], name: ["pendulum", "slider", "wheel"][r[2] + r[3]],
-            com: r.slice(5, 24), ref: r.slice(24, 43) }, f.sets[r[2]]); break;
-        case 2: push("shafts", { id, name: ["input", "output"][c.shafts?.length ?? 0], values: r.slice(3, 7) }); break;
-        case 3: push("joints", { id, name: "hinge", values: r.slice(3, 15), violations: r.slice(16, 16 + r[15]) }); break;
-        case 4: push("couples", { id, name: "gear", shafts: ["input", "output"], values: r.slice(3, 8) }); break;
-        case 5: push("tsdas", { id, name: "spring", values: r.slice(3, 12) }); break;
-        case 6: push("rsdas", { id, name: "torsion", values: r.slice(3, 6) }); break;
-        case 7: push("bushings", { id, name: "bushing", values: r.slice(3, 9) }); break;
-        case 8: push("linMotors", { id, name: "pusher", values: r.slice(3, 6) }); break;
-        case 9: push("rotMotors", { id, name: "spinner", values: r.slice(3, 6) }); break;
-        case 10: {
-            c.meshNodes ??= [];
-            c.meshNodes[r[2]] ??= { mesh: meshes[r[2]], nodes: [] };
-            const node = { id: r[4], values: r.slice(5, 11) };
-            if (r[11] === 1) node.rot = r.slice(12, 19);
-            if (r[19] === 1) node.slope = r.slice(20, 23);
-            c.meshNodes[r[2]].nodes.push(node);
-            break;
+function parseFrames(csv) {
+    const meshes = ["beam", "_obj_"];
+    const frames = [];
+    for (const line of csv.trim().split("\n")) {
+        const r = line.split(",").map(Number);
+        const kind = r[1];
+        if (kind === 12) {
+            if (meshes[r[2]] === "_obj_") meshes[r[2]] += r[3];
+            continue;
         }
-        case 11: f.channels.push({ name: ["energy", "stroke"][r[2]], units: ["J", "m"][r[2]], value: r[3] }); break;
-        default: assert.fail(`kind ${kind}`);
+        if (kind === 0) {
+            frames.push({ frame: r[0], time: r[2], sets: [{}, {}], channels: [] });
+            continue;
+        }
+        const f = frames.at(-1), c = f.sets[0], id = r[2];
+        const push = (key, item, set = c) => (set[key] ??= []).push(item);
+        switch (kind) {
+            case 1: push("bodies", { id: r[4], name: ["pendulum", "slider", "wheel"][r[2] + r[3]],
+                com: r.slice(5, 24), ref: r.slice(24, 43) }, f.sets[r[2]]); break;
+            case 2: push("shafts", { id, name: ["input", "output"][c.shafts?.length ?? 0], values: r.slice(3, 7) }); break;
+            case 3: push("joints", { id, name: "hinge", values: r.slice(3, 15), violations: r.slice(16, 16 + r[15]) }); break;
+            case 4: push("couples", { id, name: "gear", shafts: ["input", "output"], values: r.slice(3, 8) }); break;
+            case 5: push("tsdas", { id, name: "spring", values: r.slice(3, 12) }); break;
+            case 6: push("rsdas", { id, name: "torsion", values: r.slice(3, 6) }); break;
+            case 7: push("bushings", { id, name: "bushing", values: r.slice(3, 9) }); break;
+            case 8: push("linMotors", { id, name: "pusher", values: r.slice(3, 6) }); break;
+            case 9: push("rotMotors", { id, name: "spinner", values: r.slice(3, 6) }); break;
+            case 10: {
+                c.meshNodes ??= [];
+                c.meshNodes[r[2]] ??= { mesh: meshes[r[2]], nodes: [] };
+                const node = { id: r[4], values: r.slice(5, 11) };
+                if (r[11] === 1) node.rot = r.slice(12, 19);
+                if (r[19] === 1) node.slope = r.slice(20, 23);
+                c.meshNodes[r[2]].nodes.push(node);
+                break;
+            }
+            case 11: f.channels.push({ name: ["energy", "stroke"][r[2]], units: ["J", "m"][r[2]], value: r[3] }); break;
+            default: assert.fail(`kind ${kind}`);
+        }
     }
+    assert.equal(frames.length, 5);
+    return frames;
 }
-assert.equal(frames.length, 5);
+
+const frames = parseFrames(await text("output-hdf5.csv"));
+const probe = process.env.CHRONO_OUTPUT_PROBE;
+const live = probe ? parseFrames(await readFile(probe + "/cpp.csv", "utf8")) : frames;
+const ordered = await createOutput(module, { format: "hdf5", mode: "frames" });
+const combined = await createOutput(module, { format: "hdf5", mode: "frames" });
+for (const f of live) {
+    const [first, second] = f.sets;
+    const single = { ...first, bodies: [...first.bodies, ...second.bodies] };
+    assert.equal(ordered.write(f.frame, f.time, f.sets, f.channels), true);
+    assert.equal(combined.write(f.frame, f.time, [single], f.channels), true);
+}
+assert.deepEqual(ordered.finish(), combined.finish());
+if (probe) {
+    // The script compares every native compound field and padding byte to the live C++ outputs.
+    assert.deepEqual(ordered.finish(), new Uint8Array(await readFile(probe + "/native/output.FRAMES.h5")));
+}
 
 const outputs = await Promise.all([["ascii", "frames"], ["ascii", "series"], ["hdf5", "frames"], ["hdf5", "series"]]
     .map(([format, mode]) => createOutput(module, { format, mode, compiledQuirks: true })));
@@ -91,6 +111,45 @@ for (const path of datasets) {
 }
 assert.ok(rotError <= ROT_TOLERANCE, `rotation error ${rotError}`);
 console.log(`SERIES rotation error ${rotError}`);
+
+for (const format of ["ascii", "hdf5"]) {
+    const empty = await createOutput(module, { format, mode: "series" });
+    assert.equal(empty.write(0, 0, [], []), true);
+    const before = empty.finish();
+    assert.equal(empty.write(1, -1, frames[0].sets, []), false);
+    assert.deepEqual(empty.finish(), before);
+    assert.equal(empty.write(1, 1, [], []), true);
+
+    const db = await createOutput(module, { format, mode: "series" });
+    const { sets, channels } = frames[0];
+    assert.equal(db.write(0, 0, sets, channels), true);
+    let sample = 1;
+    for (const change of [
+        s => s.pop(),
+        s => s.push(s[0]),
+        s => s.reverse(),
+        s => s[0].bodies[0].id++,
+        s => s[0].shafts.reverse(),
+        s => s[0].joints[0].name += "!",
+        s => s[0].tsdas[0].id++,
+        s => s[0].rsdas[0].id++,
+        s => s[0].meshNodes[0].mesh += "!",
+        s => s[0].meshNodes[0].nodes[0].id++,
+        s => delete s[0].meshNodes[0].nodes[1].rot,
+        s => delete s[0].meshNodes[1].nodes[0].slope,
+        (_, c) => c.pop(),
+        (_, c) => c[1].units += "!",
+        (_, c) => c[0].name += "!",
+    ]) {
+        const bad = structuredClone(sets), changed = structuredClone(channels);
+        change(bad, changed);
+        const kept = db.finish();
+        assert.equal(db.write(sample, -1, bad, changed), false);
+        assert.deepEqual(db.finish(), kept);
+        assert.equal(db.write(sample, sample, sets, channels), true);
+        ++sample;
+    }
+}
 
 // Refusals leave the database unchanged.
 const f = frames[1];

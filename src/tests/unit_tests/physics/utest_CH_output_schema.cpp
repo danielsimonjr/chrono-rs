@@ -1,0 +1,291 @@
+// =============================================================================
+// PROJECT CHRONO - http://projectchrono.org
+//
+// Copyright (c) 2025 projectchrono.org
+// All rights reserved.
+//
+// Use of this source code is governed by a BSD-style license that can be found
+// in the LICENSE file at the top level of the distribution and at
+// http://projectchrono.org/license-chrono.txt.
+//
+// =============================================================================
+// Check stable frame ordering and transactional rejection of a changed SERIES.
+// =============================================================================
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <stdexcept>
+
+#include "gtest/gtest.h"
+
+#include "chrono/fea/ChMesh.h"
+#include "chrono/fea/ChNodeFEAxyzD.h"
+#include "chrono/fea/ChNodeFEAxyzrot.h"
+#include "chrono/input_output/ChOutputASCII.h"
+#include "chrono/physics/ChLinkLock.h"
+#include "chrono/physics/ChLinkMotorLinearPosition.h"
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChLoadsBody.h"
+#include "chrono/physics/ChShaftsGear.h"
+#include "chrono/physics/ChSystemNSC.h"
+
+#ifdef CHRONO_HAS_HDF5
+    #include <H5Cpp.h>
+    #include "chrono/input_output/ChOutputHDF5.h"
+#endif
+
+using namespace chrono;
+
+namespace {
+
+using Components = ChAssembly::Components;
+using Channels = std::vector<ChOutput::Channel>;
+using Mode = ChOutput::Mode;
+
+template <class Database>
+struct Series : Database {
+    Series() : Database(".", "utest_output", Mode::SERIES) {}
+
+    void Check(size_t samples) const {
+        ASSERT_EQ(this->m_time.size(), samples);
+        for (size_t i = 0; i < samples; ++i)
+            EXPECT_EQ(this->m_time[i], i);
+        for (const auto& channel : this->m_channel_buf) {
+            ASSERT_EQ(channel.values.size(), samples);
+            for (double v : channel.values)
+                EXPECT_EQ(v, 5);
+        }
+        for (const auto& b : this->m_body_buf)
+            for (auto* values : {&b.pos, &b.rot, &b.lin_vel, &b.ang_vel})
+                EXPECT_EQ(values->size(), 3 * samples);
+        for (const auto& s : this->m_shaft_buf)
+            for (auto* values : {&s.pos, &s.vel})
+                EXPECT_EQ(values->size(), samples);
+        for (const auto& j : this->m_joint_buf)
+            for (auto* values : {&j.force1, &j.force2, &j.torque1, &j.torque2})
+                EXPECT_EQ(values->size(), 3 * samples);
+        for (const auto& t : this->m_tsda_buf) {
+            EXPECT_EQ(t.point1.size(), 3 * samples);
+            EXPECT_EQ(t.point2.size(), 3 * samples);
+            for (auto* values : {&t.len, &t.vel, &t.force})
+                EXPECT_EQ(values->size(), samples);
+        }
+        for (const auto& r : this->m_rsda_buf)
+            for (auto* values : {&r.ang, &r.vel, &r.torque})
+                EXPECT_EQ(values->size(), samples);
+        for (const auto& n : this->m_node_buf) {
+            EXPECT_EQ(n.pos.size(), 3 * samples);
+            EXPECT_EQ(n.lin_vel.size(), 3 * samples);
+            EXPECT_EQ(n.rot.size(), n.has_rot ? 3 * samples : 0);
+            EXPECT_EQ(n.ang_vel.size(), n.has_rot ? 3 * samples : 0);
+            EXPECT_EQ(n.slope.size(), n.has_slope ? 3 * samples : 0);
+        }
+    }
+};
+
+template <class Database>
+void CheckSeries() {
+    {
+        // Reproduce a changed live system and resume writing after undoing the edit.
+        ChSystemNSC system;
+        Series<Database> db;
+        auto body = chrono_types::make_shared<ChBody>();
+        auto extra = chrono_types::make_shared<ChBody>();
+        body->SetName("body");
+        system.AddBody(body);
+        system.WriteOutput(0, db);
+        system.SetChTime(1);
+        system.AddBody(extra);
+        EXPECT_THROW(system.WriteOutput(1, db), std::invalid_argument);
+        system.RemoveBody(extra);
+        system.WriteOutput(1, db);
+        system.SetChTime(2);
+        body->SetName("changed");
+        EXPECT_THROW(system.WriteOutput(2, db), std::invalid_argument);
+        body->SetName("body");
+        system.WriteOutput(2, db);
+        db.Check(3);
+    }
+
+    Components set;
+    set.bodies = {chrono_types::make_shared<ChBody>(), chrono_types::make_shared<ChBody>()};
+    set.shafts = {chrono_types::make_shared<ChShaft>()};
+    auto joint = chrono_types::make_shared<ChLinkLockRevolute>();
+    joint->Initialize(set.bodies[0], set.bodies[1], ChFrame<>());
+    set.joints = {joint};
+    auto tsda = chrono_types::make_shared<ChLinkTSDA>();
+    tsda->Initialize(set.bodies[0], set.bodies[1], false, VNULL, VECT_X);
+    set.tsdas = {tsda};
+    auto rsda = chrono_types::make_shared<ChLinkRSDA>();
+    rsda->Initialize(set.bodies[0], set.bodies[1], ChFrame<>());
+    set.rsdas = {rsda};
+    auto mesh = chrono_types::make_shared<fea::ChMesh>();
+    auto n1 = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    auto n2 = chrono_types::make_shared<fea::ChNodeFEAxyzD>();
+    set.mesh_nodes = {{mesh, {n1, n2}, {7, 8}}};
+
+    {
+        Series<Database> db;
+        db.Write(0, 0, Components{});
+        EXPECT_THROW(db.Write(1, -1, set), std::invalid_argument);
+        db.Write(1, 1, Components{});
+        db.Check(2);
+    }
+
+    Series<Database> db;
+    Channels channels = {{"stroke", "m", 5}};
+    db.Write(0, 0, {&set}, channels);
+    int samples = 1;
+    auto reject = [&](const Components& bad, const Channels& changed) {
+        EXPECT_THROW(db.Write(samples, -1, {&bad}, changed), std::invalid_argument);
+        db.Check(samples);
+        db.Write(samples, samples, {&set}, channels);
+        db.Check(++samples);
+    };
+    auto resize = [&](auto member) {
+        auto bad = set;
+        (bad.*member).pop_back();
+        reject(bad, channels);
+        bad = set;
+        (bad.*member).push_back((set.*member).front());
+        reject(bad, channels);
+    };
+    resize(&Components::bodies);
+    resize(&Components::shafts);
+    resize(&Components::joints);
+    resize(&Components::tsdas);
+    resize(&Components::rsdas);
+    resize(&Components::mesh_nodes);
+    auto bad = set;
+    std::swap(bad.bodies[0], bad.bodies[1]);
+    reject(bad, channels);
+    bad = set;
+    bad.bodies[0] = chrono_types::make_shared<ChBody>();
+    bad.bodies[0]->SetName(set.bodies[0]->GetName());
+    reject(bad, channels);
+    bad = set;
+    bad.mesh_nodes[0].nodes[0] = n2;
+    reject(bad, channels);
+    bad = set;
+    bad.mesh_nodes[0].node_ids[1]++;
+    reject(bad, channels);
+    bad.mesh_nodes[0].node_ids.clear();
+    reject(bad, channels);
+    bad = set;
+    bad.mesh_nodes[0].mesh = chrono_types::make_shared<fea::ChMesh>();
+    reject(bad, channels);
+    reject(set, {});
+    reject(set, {{"stroke", "mm", 9}});
+    reject(set, {{"other", "m", 9}});
+}
+
+TEST(OutputSchema, AsciiSeries) {
+    CheckSeries<ChOutputASCII>();
+    std::remove("utest_output.SERIES.txt");
+}
+
+#ifdef CHRONO_HAS_HDF5
+TEST(OutputSchema, Hdf5Series) {
+    CheckSeries<ChOutputHDF5>();
+    std::remove("utest_output.SERIES.h5");
+}
+
+// Read the IDs using HDF5 and inspect every unmodeled byte directly on disk.
+void CheckRecords(H5::DataSet dataset, std::ifstream& file, const std::vector<int>& expected) {
+    ASSERT_EQ(dataset.getSpace().getSimpleExtentNpoints(), expected.size());
+    H5::CompType id_type(sizeof(int));
+    id_type.insertMember("id", 0, H5::PredType::NATIVE_INT);
+    std::vector<int> ids(expected.size());
+    dataset.read(ids.data(), id_type);
+    EXPECT_EQ(ids, expected);
+
+    auto type = dataset.getCompType();
+    std::vector<bool> gap(type.getSize(), true);
+    for (int m = 0; m < type.getNmembers(); ++m) {
+        const auto offset = type.getMemberOffset(m);
+        const auto size = type.getMemberDataType(m).getSize();
+        ASSERT_LE(offset + size, gap.size());
+        std::fill_n(gap.begin() + offset, size, false);
+    }
+    file.seekg(H5Dget_offset(dataset.getId()));
+    for (size_t i = 0; i < ids.size(); ++i) {
+        for (bool unused : gap) {
+            auto byte = file.get();
+            ASSERT_NE(byte, EOF);
+            if (unused)
+                EXPECT_EQ(byte, 0);
+        }
+    }
+}
+
+TEST(OutputSchema, FrameSetsPreserveEveryRecord) {
+    using Expected = std::map<std::string, std::vector<int>>;
+    std::vector<Expected> frames;
+    auto ground = chrono_types::make_shared<ChBody>();
+    auto input = chrono_types::make_shared<ChShaft>();
+    auto mesh = chrono_types::make_shared<fea::ChMesh>();
+    mesh->SetName("beam");
+    {
+        ChOutputHDF5 db(".", "utest_output", Mode::FRAMES);
+        for (auto sizes : std::vector<std::vector<int>>{{1, 2}, {2, 1}, {1, 1}, {0, 2, 0, 1}, {3}}) {
+            Expected expected;
+            std::vector<Components> sets(sizes.size());
+            std::vector<const Components*> selection;
+            for (size_t i = 0; i < sizes.size(); ++i) {
+                auto& s = sets[i];
+                selection.push_back(&s);
+                for (int j = 0; j < sizes[i]; ++j) {
+                    auto add = [&](auto& items, const char* name, auto obj) {
+                        items.push_back(obj);
+                        expected[name].push_back(obj->GetIdentifier());
+                        return obj;
+                    };
+                    auto body = add(s.bodies, "Bodies", chrono_types::make_shared<ChBody>());
+                    auto shaft = add(s.shafts, "Shafts", chrono_types::make_shared<ChShaft>());
+                    auto joint = add(s.joints, "Joints", chrono_types::make_shared<ChLinkLockRevolute>());
+                    joint->Initialize(ground, body, ChFrame<>());
+                    auto gear = add(s.couples, "Couples", chrono_types::make_shared<ChShaftsGear>());
+                    gear->Initialize(input, shaft);
+                    auto lin = add(s.tsdas, "Lin Springs", chrono_types::make_shared<ChLinkTSDA>());
+                    lin->Initialize(ground, body, false, VNULL, VECT_X);
+                    auto rot = add(s.rsdas, "Rot Springs", chrono_types::make_shared<ChLinkRSDA>());
+                    rot->Initialize(ground, body, ChFrame<>());
+                    auto bushing = chrono_types::make_shared<ChLoadBodyBodyBushingSpherical>(ground, body, ChFrame<>(), VECT_X, VECT_X);
+                    add(s.bushings, "Body-body Loads", bushing);
+                    auto slider = add(s.lin_motors, "Lin Motors", chrono_types::make_shared<ChLinkMotorLinearPosition>());
+                    slider->Initialize(body, ground, ChFrame<>());
+                    auto wheel = add(s.rot_motors, "Rot Motors", chrono_types::make_shared<ChLinkMotorRotationSpeed>());
+                    wheel->Initialize(body, ground, ChFrame<>());
+                    auto node = chrono_types::make_shared<fea::ChNodeFEAxyz>();
+                    auto id = static_cast<unsigned int>(body->GetIdentifier());
+                    s.mesh_nodes.push_back({mesh, {node}, {id}});
+                    expected["FEA Mesh beam"].push_back(id);
+                }
+            }
+            int frame = static_cast<int>(frames.size());
+            db.Write(frame, frame, selection);
+            EXPECT_THROW(db.Write(frame, -1, selection), std::invalid_argument);
+            frames.push_back(std::move(expected));
+        }
+    }
+    {
+        H5::H5File db("utest_output.FRAMES.h5", H5F_ACC_RDONLY);
+        std::ifstream file("utest_output.FRAMES.h5", std::ios::binary);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            auto group = db.openGroup("/Frames/Frame_00000" + std::to_string(i));
+            double time;
+            group.openAttribute("Timestamp").read(H5::PredType::NATIVE_DOUBLE, &time);
+            EXPECT_EQ(time, i);
+            for (const auto& dataset : frames[i]) {
+                SCOPED_TRACE(dataset.first);
+                CheckRecords(group.openDataSet(dataset.first), file, dataset.second);
+            }
+        }
+    }
+    std::remove("utest_output.FRAMES.h5");
+}
+#endif
+
+}  // namespace

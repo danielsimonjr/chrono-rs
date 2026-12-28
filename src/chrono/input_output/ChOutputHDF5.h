@@ -38,6 +38,7 @@ class ChOutputHDF5_impl;
 /// @{
 
 /// HDF5 Chrono output database.
+/// FRAMES concatenates all component sets in input order. Repeated frame numbers throw std::invalid_argument.
 class ChApi ChOutputHDF5 : public ChOutput {
   public:
     /// Create an output DB in HDF5 format and associate it with an output file.

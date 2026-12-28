@@ -9,11 +9,9 @@
 //! one group per component with `(N)` or `(N, 3)` data sets, written by
 //! [OutputHdf5::finish] as the C++ destructor writes them.
 //!
-//! With several component sets, C++ `getDataSet` reopens the data set that the first
-//! set created and writes the next set over it with the first set's length: records
-//! of the second set replace the first ones, and a shorter second set is read past
-//! its end. Here every set's records are kept by default; [OutputHdf5::compiled_quirks]
-//! reproduces the overwrite and refuses the shorter set.
+//! Both writers keep all records in input order and zero any padding. For older
+//! C++ files [OutputHdf5::compiled_quirks] reproduces the overwrite of the first
+//! set by later sets, refusing shorter sets that would have been read past their end.
 //!
 //! A `FRAMES` write is refused with [OutputError::Size] when the file would pass
 //! [MAX_BYTES], counted as [GROUP_BYTES] per group, [OBJECT_BYTES] per data set and
@@ -96,7 +94,7 @@ impl OutputHdf5 {
         }
     }
 
-    /// Reuse a frame's data set for later component sets as compiled C++ does.
+    /// Reuse a frame's data set for later component sets as the legacy C++ writer did.
     pub fn compiled_quirks(mut self, on: bool) -> Self {
         self.quirks = on;
         self

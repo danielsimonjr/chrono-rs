@@ -8,9 +8,9 @@
 //! accelerations in SI units, forces in N and torques in N m. `ChOutput::Settings`
 //! is `mbs_yaml::utils::OutputSettings`.
 //!
-//! Errors leave the database unchanged. C++ aborts on a channel count that differs
-//! from the first call (`ChAssertAlways`) and indexes past its buffers when the
-//! number of components grows; both are refused here.
+//! Errors leave the database unchanged. As in C++, the first `SERIES` write fixes
+//! the ordered IDs and names per component kind, supported mesh nodes and their
+//! coordinate types, and channel names and units. Start a new database to change them.
 //!
 //! Limits keep a database and one write below 96 MiB of memory, also in WebAssembly
 //! (`tests/output_limits.mjs` measures at most 76 MiB): one write holds at most
@@ -279,9 +279,9 @@ pub struct Channel {
 /// Why a write or finish was refused.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OutputError {
-    /// The channel count differs from the first `SERIES` call.
+    /// The ordered channel names or units differ from the first `SERIES` call.
     Channels,
-    /// The number of components of a kind differs from the first `SERIES` call.
+    /// The ordered component IDs, names or node coordinates differ from the first `SERIES` call.
     Components,
     /// A reference rotation is not a unit quaternion (no Cardan angles).
     Rotation,
@@ -300,6 +300,7 @@ impl From<crate::hdf5::Error> for OutputError {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct BodyBuffers {
+    pub id: i32,
     pub name: String,
     pub pos: Vec<f64>,
     pub rot: Vec<f64>,
@@ -309,6 +310,7 @@ pub(crate) struct BodyBuffers {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ShaftBuffers {
+    pub id: i32,
     pub name: String,
     pub pos: Vec<f64>,
     pub vel: Vec<f64>,
@@ -316,6 +318,7 @@ pub(crate) struct ShaftBuffers {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct JointBuffers {
+    pub id: i32,
     pub name: String,
     pub force1: Vec<f64>,
     pub torque1: Vec<f64>,
@@ -325,6 +328,7 @@ pub(crate) struct JointBuffers {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TsdaBuffers {
+    pub id: i32,
     pub name: String,
     pub point1: Vec<f64>,
     pub point2: Vec<f64>,
@@ -335,6 +339,7 @@ pub(crate) struct TsdaBuffers {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RsdaBuffers {
+    pub id: i32,
     pub name: String,
     pub ang: Vec<f64>,
     pub vel: Vec<f64>,
@@ -459,22 +464,35 @@ impl Series {
             return Err(OutputError::Size);
         }
         if self.allocated {
-            let counts = [
-                (count(sets, |c| &c.bodies), self.bodies.len()),
-                (count(sets, |c| &c.shafts), self.shafts.len()),
-                (count(sets, |c| &c.joints), self.joints.len()),
-                (count(sets, |c| &c.tsdas), self.tsdas.len()),
-                (count(sets, |c| &c.rsdas), self.rsdas.len()),
-                (nodes.len(), self.nodes.len()),
-            ];
-            if counts.iter().any(|(a, b)| a != b)
-                || nodes.iter().zip(&self.nodes).any(|((_, n), b)| {
-                    n.rot.is_some() != b.has_rot || n.slope.is_some() != b.has_slope
+            macro_rules! same_components {
+                ($kind:ident) => {
+                    sets.iter()
+                        .flat_map(|c| &c.$kind)
+                        .map(|item| (item.id, &item.name))
+                        .eq(self.$kind.iter().map(|b| (b.id, &b.name)))
+                };
+            }
+            if !same_components!(bodies)
+                || !same_components!(shafts)
+                || !same_components!(joints)
+                || !same_components!(tsdas)
+                || !same_components!(rsdas)
+                || nodes.len() != self.nodes.len()
+                || nodes.iter().zip(&self.nodes).any(|((mesh, n), b)| {
+                    *mesh != b.mesh
+                        || n.id != b.id
+                        || n.rot.is_some() != b.has_rot
+                        || n.slope.is_some() != b.has_slope
                 })
             {
                 return Err(OutputError::Components);
             }
-            if channels.len() != self.channels.len() {
+            if channels.len() != self.channels.len()
+                || channels
+                    .iter()
+                    .zip(&self.channels)
+                    .any(|(c, b)| c.name != b.name || c.units != b.units)
+            {
                 return Err(OutputError::Channels);
             }
         } else {
@@ -514,6 +532,7 @@ impl Series {
         let bodies = sets.iter().flat_map(|c| &c.bodies);
         for (buf, body) in self.bodies.iter_mut().zip(bodies) {
             let r = &body.reference;
+            buf.id = body.id;
             buf.name.clone_from(&body.name);
             buf.pos.extend(xyz(r.pos));
             buf.rot.extend(xyz(rotations.next().unwrap_or_default()));
@@ -525,6 +544,7 @@ impl Series {
             .iter_mut()
             .zip(sets.iter().flat_map(|c| &c.shafts))
         {
+            buf.id = s.id;
             buf.name.clone_from(&s.name);
             buf.pos.push(s.pos);
             buf.vel.push(s.vel);
@@ -534,6 +554,7 @@ impl Series {
             .iter_mut()
             .zip(sets.iter().flat_map(|c| &c.joints))
         {
+            buf.id = j.id;
             buf.name.clone_from(&j.name);
             buf.force1.extend(xyz(j.force1));
             buf.torque1.extend(xyz(j.torque1));
@@ -545,6 +566,7 @@ impl Series {
             .iter_mut()
             .zip(sets.iter().flat_map(|c| &c.tsdas))
         {
+            buf.id = t.id;
             buf.name.clone_from(&t.name);
             buf.point1.extend(xyz(t.point1));
             buf.point2.extend(xyz(t.point2));
@@ -557,6 +579,7 @@ impl Series {
             .iter_mut()
             .zip(sets.iter().flat_map(|c| &c.rsdas))
         {
+            buf.id = r.id;
             buf.name.clone_from(&r.name);
             buf.ang.push(r.angle);
             buf.vel.push(r.velocity);
