@@ -217,7 +217,7 @@ pub(crate) fn magnetic_field(position: Vec3, compiled_quirks: bool) -> Vec3 {
             theta_0.sin(),
         );
         return (b_0 * (q * q * q)).abs()
-            * Vec3::new(east.dot(pole), north.dot(pole), 2. * up.dot(pole));
+            * Vec3::new(east.dot(pole), north.dot(pole), -2. * up.dot(pole));
     }
     // Preserve the 47d2a9b0d1 polar-angle formula and its singularity for archived traces.
     let phi = position.x.to_radians();

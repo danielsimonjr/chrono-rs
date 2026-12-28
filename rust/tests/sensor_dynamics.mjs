@@ -157,3 +157,34 @@ for (const rate of [Infinity, -10]) {
     assert.equal(wasm.noise_apply(0, 1, 2, 3, 0, 1), 3);
 }
 console.log(`${checked} readings, largest difference ${worst}`);
+
+// Noiseless C++ probes with a quarter turn about Z, current and 47d2a9b0d1.
+{
+    const still = { position: [0, 0, 0], rotation: [1, 0, 0, 0], velocity: [0, 0, 0],
+        angularVelocity: [0, 0, 0], acceleration: [0, 0, 0], angularAcceleration: [0, 0, 0] };
+    const mount = { rotation: axisAngle(Math.PI / 2, [0, 0, 1]) };
+    const probe = async (kind, body, gravity, expected) => {
+        const manager = await createDynamicsManager(module);
+        for (const compiledQuirks of [false, true])
+            manager.addSensor({ kind, rate: 10, reference: madison, offset: mount, compiledQuirks });
+        manager.update(0.5, gravity, [body]);
+        for (const [i, xyz] of expected.entries()) {
+            const sample = manager.buffer(i, 0.5);
+            const oldStamp = i === 1 && (kind === "gps" || kind === "tachometer");
+            assert.equal(sample.launched, i === 1 && kind === "tachometer" ? 0 : 1);
+            assert.equal(sample.timeStamp, oldStamp ? 0 : 0.5);
+            xyz.forEach((x, k) => assert.ok(Math.abs(sample.values[k] - x) < TOLERANCE));
+        }
+    };
+    await probe("magnetometer", still, [0, 0, 0], [
+        [0.1874175859543208, -0.01425405536662219, -0.4803069667493212],
+        [-0.04745105609112251, 0.19095410503481022, 0.46599206964288614],
+    ]);
+    const gravity = [0, 0, -9.81];
+    const motion = { ...still, rotation: axisAngle(Math.PI / 2, [1, 0, 0]),
+        acceleration: gravity, angularVelocity: [1, 0, 0] };
+    await probe("accelerometer", motion, gravity, [[0, 0, 0], [0, -9.81, -9.81]]);
+    await probe("gyroscope", motion, gravity, [[0, -1, 0], [1, 0, 0]]);
+    await probe("gps", still, gravity, [madison, madison]);
+    await probe("tachometer", still, gravity, [[0], [0]]);
+}

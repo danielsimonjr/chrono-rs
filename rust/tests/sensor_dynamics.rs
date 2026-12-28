@@ -253,3 +253,43 @@ fn mounted_specific_force_and_rates_keep_archived_behavior_opt_in() {
         assert!((Vec3::new(v[0], v[1], v[2]) - *e).norm() < 1e-12);
     }
 }
+
+#[test]
+fn tilted_madison_magnetometer_matches_both_cpp_revisions() {
+    let mut m = DynamicsManager::new();
+    let mount = Frame::new(
+        Vec3::ZERO,
+        Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2),
+    );
+    let kind = Kind::Magnetometer {
+        reference: Vec3::new(-89.4, 43.07, 260.),
+    };
+    for archived in [false, true] {
+        let mut sensor = DynamicSensor::new(kind, 0, 10., mount, None, 0.).unwrap();
+        sensor.set_compiled_quirks(archived);
+        m.add(sensor).unwrap();
+    }
+    m.update(0., Vec3::ZERO, &[Body::new(1., Vec3::ZERO).unwrap()])
+        .unwrap();
+    // Noiseless mounted C++ measurements, current and 47d2a9b0d1.
+    for (i, expected) in [
+        Vec3::new(
+            0.1874175859543208,
+            -0.01425405536662219,
+            -0.4803069667493212,
+        ),
+        Vec3::new(
+            -0.04745105609112251,
+            0.19095410503481022,
+            0.46599206964288614,
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let b = m.most_recent_buffer(i, 0.).unwrap();
+        assert_eq!((b.launched, b.time_stamp), (1, 0.));
+        let v = b.values.unwrap();
+        assert!((Vec3::new(v[0], v[1], v[2]) - *expected).norm() < 1e-12);
+    }
+}

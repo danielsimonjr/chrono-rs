@@ -3,8 +3,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/sensor-dynamics.yml'
-      - 'src/chrono_sensor/filters/ChFilter*Update.*'
-      - 'src/chrono_sensor/sensors/ChIMUSensor.*'
+      - 'src/chrono_sensor/filters/ChFilter*'
+      - 'src/chrono_sensor/sensors/Ch*Sensor.*'
+      - 'src/chrono_sensor/sensors/ChNoiseModel.*'
+      - 'src/chrono_sensor/utils/ChGPSUtils.*'
+      - 'src/chrono_sensor/ChDynamicsManager.*'
       - 'src/tests/rust/sensor-dynamics*'
       - 'rust/tests/sensor-dynamics.csv'
   workflow_dispatch:
@@ -51,6 +54,9 @@ jobs:
               assert a[:3] == b[:3]
               if a[0] == 1:
                   assert a[3:7] == b[3:7], (a, b)
+                  assert len(a) == len(b) == 11, (a, b)
+                  assert all(math.isclose(x, y, abs_tol=1e-11, rel_tol=0)
+                             for x, y in zip(a[7:], b[7:])), (a, b)
                   if a[3] in (0, 1, 2, 13) and a[6]:
                       assert a[5] == a[10]
                   if a[3] in (9, 10, 11) and a[6]:

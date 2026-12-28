@@ -516,9 +516,9 @@ mod tests {
         let read = |m: &mut DynamicsManager, i| m.most_recent_buffer(i, 0.5).unwrap();
         assert_eq!(read(&mut m, 0).time_stamp, 0.5);
         assert_eq!(read(&mut m, 1).time_stamp, 0.);
-        // At the pole the field is vertical: 2 B0 in body axes.
+        // At the pole the field is vertical: -2 B0 in body axes.
         let field = read(&mut m, 2).values.unwrap();
-        let expected = b.orientation.rotate(Vec3::new(0., 0., 0.61));
+        let expected = b.orientation.rotate(Vec3::new(0., 0., -0.61));
         assert!((Vec3::new(field[0], field[1], field[2]) - expected).norm() < 1e-12);
         assert!(read(&mut m, 3).values.unwrap()[0].is_nan());
         let tach = read(&mut m, 4);

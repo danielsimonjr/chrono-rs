@@ -94,7 +94,9 @@ inline void CheckField() {
         auto east = VECT_Z.Cross(up).GetNormalized();
         auto north = up.Cross(east);
         auto magnitude = 0.305 * std::pow(6371000. / (6371000. + p.z()), 3);
-        auto field = magnitude * ChVector3d(axis.Dot(east), axis.Dot(north), 2 * axis.Dot(up));
+        // The physical dipole moment points away from the northern magnetic pole.
+        auto cartesian = magnitude * (axis - 3 * axis.Dot(up) * up);
+        auto field = ChVector3d(cartesian.Dot(east), cartesian.Dot(north), cartesian.Dot(up));
         for (const auto& parent : {QUNIT, yaw}) {
             ChSystemNSC sys;
             auto body = chrono_types::make_shared<ChBody>();
