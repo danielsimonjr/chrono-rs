@@ -3,26 +3,29 @@
 // vehicle_cosim_tracked_steps.rs, then the rejections and the memory of the largest input.
 // Usage: node rust/tests/vehicle_cosim_tracked_steps.mjs WASM
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createSteppedTrackedVehicle } from "../web/chrono.mjs";
 
 const wasm = readFileSync(process.argv[2]);
-const table = readFileSync(new URL("vehicle-cosim-tracked-steps.csv", import.meta.url), "utf8")
+const readTable = name => readFileSync(new URL(name, import.meta.url), "utf8")
     .trim().split("\n").map(l => l.split(",").map((x, i) => i ? Number(x) : x));
 const STEPS = 36, STEP = 5e-4, SHOES = [63, 64], GEARS = [1, 77];
 // See vehicle_cosim_tracked_steps.rs for the compiled sensitivity to rounding.
 const STATE = [9e-9, 1e-7, 2e-5, 4e-4, 4e-8], FORCE = 9e-11, POINT = 1e-14;
 
-const by = new Map();
-for (const r of table) {
-    const key = `${r[0]},${r[1]}`;
-    if (!by.has(key)) by.set(key, []);
-    by.get(key).push(r);
+function indexRows(table) {
+    const by = new Map();
+    for (const r of table) {
+        const key = `${r[0]},${r[1]}`;
+        if (!by.has(key)) by.set(key, []);
+        by.get(key).push(r);
+    }
+    return (kind, step) => by.get(`${kind},${step}`) ?? [];
 }
-const of = (kind, step) => by.get(`${kind},${step}`) ?? [];
-const state = step => ({
-    bodies: of("B", step).map(r => ({ position: r.slice(3, 6), rotation: r.slice(6, 10), velocity: r.slice(10, 13), angularVelocity: r.slice(13, 16) })),
-    shaftSpeeds: of("S", step)[0].slice(2),
+const of = indexRows(readTable("vehicle-cosim-tracked-steps.csv"));
+const state = (step, ofRows = of) => ({
+    bodies: ofRows("B", step).map(r => ({ position: r.slice(3, 6), rotation: r.slice(6, 10), velocity: r.slice(10, 13), angularVelocity: r.slice(13, 16) })),
+    shaftSpeeds: ofRows("S", step)[0].slice(2),
 });
 const contact = r => ({ a: r[2], b: r[3], point: r.slice(4, 7), pointB: r.slice(7, 10), normal: r.slice(10, 13), distance: r[13] });
 const norm = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
@@ -41,6 +44,17 @@ const differences = (got, want) => {
     });
     return e;
 };
+
+function replayStep(vehicle, contacts, of, step) {
+    vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
+    SHOES.forEach((count, side) => {
+        for (let shoe = 0; shoe < count; shoe++) {
+            const load = of("F", step).find(r => r[2] === side && r[3] === shoe);
+            vehicle.shoeForce(side, shoe, load ? load.slice(4, 7) : [0, 0, 0], load ? load.slice(7, 10) : [0, 0, 0]);
+        }
+    });
+    vehicle.advance(STEP);
+}
 
 // Under gravity only the free control can move during the integration step.
 for (const chassisFixed of [false, true]) {
@@ -140,3 +154,37 @@ vehicle.advance(STEP);
 assert.equal(vehicle.contacts().length, 4096);
 console.log(`memory ${(vehicle.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 assert(vehicle.memoryBytes() < 96 * 2 ** 20);
+
+// The three-file constructor must read the right idler and both powertrain
+// parts from the files. The class constructor places the idler 5 cm away.
+{
+    const root = new URL("../../data/vehicle/", import.meta.url);
+    const files = {};
+    for (const path of readdirSync(new URL("M113/", root), { recursive: true })) {
+        const key = "M113/" + path.replaceAll("\\", "/");
+        if (key.endsWith(".json")) files[key] = readFileSync(new URL(key, root), "utf8");
+    }
+    const options = {
+        ...place, files,
+        vehicleJSON: files["M113/vehicle/M113_Vehicle_SinglePin.json"],
+        engineJSON: files["M113/powertrain/M113_EngineShafts.json"],
+        transmissionJSON: files["M113/powertrain/M113_AutomaticTransmissionShafts.json"],
+    };
+    for (const bad of [{ files: {} }, { engineJSON: "{}" }, { transmissionJSON: undefined }, { engineJSON: "a\0b" }])
+        await assert.rejects(createSteppedTrackedVehicle(wasm, { ...options, ...bad }), RangeError);
+    const car = await createSteppedTrackedVehicle(wasm, options);
+    const rows = indexRows(readTable("vehicle-cosim-tracked-json.csv"));
+    assert(differences(car.state(), state(0, rows)).every(e => e <= 1e-15));
+    for (let step = 0; step < 4; step++) {
+        car.setState(state(step, rows));
+        replayStep(car, rows("C", step).map(contact), rows, step);
+        const e = differences(car.state(), state(step + 1, rows));
+        assert(e.every((d, k) => d <= STATE[k]), `JSON step ${step}: ${e}`);
+    }
+    const simple = await createSteppedTrackedVehicle(wasm, {
+        ...options,
+        engineJSON: files["M113/powertrain/M113_EngineSimpleMap.json"],
+        transmissionJSON: files["M113/powertrain/M113_AutomaticTransmissionSimpleMap.json"],
+    });
+    assert.equal(simple.state().shaftSpeeds.length, 2);
+}

@@ -2,6 +2,7 @@
 //! `ChVehicleCosimTrackedMBSNode`. The terrain forces on the shoes come from the terrain node, the contacts of the shoes
 //! with the sprockets from [connect_sprockets], and wheel contacts from the scalar collision system.
 //! [SteppedTrackedVehicle::set_wheel_contacts] overrides wheel detection for one step. Units are SI.
+mod files;
 mod wheels;
 use super::geometry::CosimGeometry;
 use super::tracked_vehicle::{ground_geometry, TrackedVehicleModel};
@@ -18,6 +19,7 @@ use crate::shaft::checkpoint::Train;
 use crate::vehicle_core::DriverCommands;
 use crate::vehicle_models::tracked_model::TrackedModel;
 use crate::vehicle_models::tracked_sync::TrackedDrive;
+use files::Source;
 use std::sync::Arc;
 
 /// `ChSolverBB::SetMaxIterations` of the `ChVehicleCosimTrackedMBSNode` constructor.
@@ -52,8 +54,7 @@ pub struct TrackedState {
 
 /// `ChTrackedVehicle` with its powertrain in the system of the node ([TrackedVehicleModel]).
 ///
-/// The vehicle is a wrapper of the vehicle models with a single-pin track, which the constructor from a `ChTrackedVehicle`
-/// and a `ChPowertrainAssembly` takes. A smooth system runs no Update at the start of a step (ChSystem.cpp:1661), so
+/// The vehicle and its powertrain come from either [Self::new] or [Self::from_files]. A smooth system runs no Update at the start of a step (ChSystem.cpp:1661), so
 /// the shoe forces, the brakes and the engine torque that a synchronization sets act from the next step on
 /// ([TrackedDrive::set_lag]).
 ///
@@ -61,7 +62,7 @@ pub struct TrackedState {
 /// [Self::set_wheel_contacts] replaces them for a step, including an empty list to suppress them.
 #[derive(Clone, Debug)]
 pub struct SteppedTrackedVehicle {
-    model: TrackedModel,
+    source: Source,
     geometry: CosimGeometry,
     shoe_mass: f64,
     addendum_radius: f64,
@@ -101,7 +102,7 @@ impl SteppedTrackedVehicle {
             geometry: ground_geometry(&shoe.contact, all)?,
             shoe_mass: track.shoe.mass(),
             addendum_radius: track.sprocket.addendum_radius(),
-            model,
+            source: Source::Model(model),
             systems: None,
             unsynchronized: None,
             wheel_contacts: None,
@@ -185,11 +186,9 @@ impl SteppedTrackedVehicle {
     }
 
     fn build(&self, pose: Frame) -> Option<TrackedSystems> {
-        let mut model = self.model.clone();
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.joint_solver = Solver::ChronoBb;
-        let ready = model.set_init_position(pose)
-            && world.set_smc(Some(Smc::default()))
+        let ready = world.set_smc(Some(Smc::default()))
             && world.set_bb_contact_settings(BbContactSettings {
                 max_iterations: ITERATIONS,
                 record_violation: false,
@@ -199,8 +198,9 @@ impl SteppedTrackedVehicle {
             return None;
         }
         let (mut train, mut links) = (Train::default(), Couplings::default());
-        let mut drive = TrackedDrive::install(&model, &mut world, &mut train, &mut links).ok()?;
-        let materials = [model.contact_materials(0)?, model.contact_materials(1)?];
+        let (mut drive, materials) = self
+            .source
+            .install(pose, &mut world, &mut train, &mut links)?;
         let installed = &drive.installed;
         let side = |i: usize| {
             (

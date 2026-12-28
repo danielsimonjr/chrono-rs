@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json]
+# --json runs four steps of the three-file constructor, without the guide-pin displacement,
+# in OUT/vehicle-cosim-tracked-json.csv. The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
 # ChVehicleCosimTrackedVehicleNode (ChSystemSMC, ChSolverBB with 100 iterations) with the class M113_Vehicle_SinglePin and
 # the shafts powertrain of the M113, no driver (throttle 0.5), and ChVehicleCosimTerrainNodeRigid of
@@ -122,11 +124,18 @@ int main(int argc, char** argv) {
     ChVehicleCosimTrackedVehicleNode* car = nullptr;
     if (rank == MBS_NODE_RANK) {
         csv = std::fopen((out + ".csv").c_str(), "w");
+#ifdef CH_TRACKED_JSON
+        car = new ChVehicleCosimTrackedVehicleNode(
+            GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin.json"),
+            GetVehicleDataFile("M113/powertrain/M113_EngineShafts.json"),
+            GetVehicleDataFile("M113/powertrain/M113_AutomaticTransmissionShafts.json"));
+#else
         car = new ChVehicleCosimTrackedVehicleNode(
             chrono_types::make_shared<m113::M113_Vehicle_SinglePin>(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, nullptr),
             chrono_types::make_shared<ChPowertrainAssembly>(
                          chrono_types::make_shared<m113::M113_EngineShafts>("Engine"),
                          chrono_types::make_shared<m113::M113_AutomaticTransmissionShafts>("Transmission")));
+#endif
         car->SetInitialLocation(ChVector3d(5, 0, std::stod(argv[6])));
         car->SetInitialYaw(0);
         node = car;
@@ -148,7 +157,12 @@ int main(int argc, char** argv) {
         shoes[1] = car->GetVehicle()->GetNumTrackShoes(RIGHT);
         state(*car->GetVehicle(), 0);
     }
-    for (int is = 0; is <= steps; is++) {
+#ifdef CH_TRACKED_JSON
+    const int count = steps;
+#else
+    const int count = steps + 1;
+#endif
+    for (int is = 0; is < count; ++is) {
         // The label of the state before the step.
         int n = is == steps ? steps + 1 : is;
         if (car && is == steps) {
@@ -198,6 +212,14 @@ for e in "$root/data/vehicle"/*; do ln -s "$e" "$tmp/vdata/"; done
 ln -s "$root/data/vehicle" "$tmp/vdata/vehicle"
 flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen"
        -L"$build/lib" -Wl,-rpath,"$build/lib")
+mpi=(mpirun --oversubscribe)
+[ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
+if [[ ${3:-} == --json ]]; then
+    mpicxx "${flags[@]}" -DCH_TRACKED_JSON "$tmp/tracked.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 4 "$tmp/json" "$root/data" "$tmp/vdata" 0 0.59 0 > "$tmp/json.log")
+    cp "$tmp/json.csv" "$out/vehicle-cosim-tracked-json.csv"
+    exit 0
+fi
 # The sources of the vehicle are compiled here, four at a time.
 flags+=(-DCH_API_COMPILE_MODELS)
 find "$root/src/chrono_models/vehicle/m113" -name '*.cpp' ! -name 'M113.cpp' > "$tmp/list"
@@ -225,8 +247,6 @@ if [[ -n ${MATCH_ARCHIVE:-} ]]; then
 else
     mpicxx "${flags[@]}" "$tmp/tracked.cpp" "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
 fi
-mpi=(mpirun --oversubscribe)
-[ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
 run_driver() {
     (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/$1" "${STEPS:-36}" "$tmp/$1-output" "$root/data" "$tmp/vdata" "${MOVE:-0}" "${Z:-0.59}" "${MOVE_AT:-0}" > "$tmp/$1.log")
     cp "$tmp/$1-output.csv" "$out/$2.csv"

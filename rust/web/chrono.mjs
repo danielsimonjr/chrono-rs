@@ -40808,17 +40808,29 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
 // setState() takes the same, and contacts() the contacts of the last step with their forces.
 // Set chassisFixed to hold the chassis at the initial pose under load.
-export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false } = {}) {
+// Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
+// to construct a single-pin vehicle from files instead of the default M113.
+export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
+    vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
     check(typeof chassisFixed === "boolean");
     check(Array.isArray(location) && location.length === 3 && [...location, yaw, terrainHeight].every(Number.isFinite) && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
-    check(wasm.cosim_tracked_vehicle_open(...location, yaw, terrainHeight, compiledQuirks));
+    if ([vehicleJSON, engineJSON, transmissionJSON, files].every(v => v === undefined)) {
+        check(wasm.cosim_tracked_vehicle_open(...location, yaw, terrainHeight, compiledQuirks));
+    } else {
+        check(files && typeof files === "object" && !Array.isArray(files));
+        const fields = [vehicleJSON, engineJSON, transmissionJSON];
+        for (const [name, text] of Object.entries(files)) fields.push(name, text);
+        check(fields.every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+        writeText(wasm, fields.join("\0"));
+        check(wasm.cosim_tracked_vehicle_open_json(...location, yaw, terrainHeight, compiledQuirks));
+    }
+    const count = wasm.cosim_tracked_vehicle_body_count();
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
         state() {
             const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_state()));
-            const count = Math.floor(v.length / 13);
             const bodies = Array.from({ length: count }, (_, i) => {
                 const b = v.slice(13 * i, 13 * i + 13);
                 return { position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10), angularVelocity: b.slice(10) };

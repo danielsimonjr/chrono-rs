@@ -40,11 +40,15 @@ fn v3(r: &[f64]) -> Vec3 {
 type Row = (char, Vec<f64>);
 
 fn rows() -> Vec<Row> {
+    parse_rows(TABLE)
+}
+
+fn parse_rows(table: &str) -> Vec<Row> {
     let row = |l: &str| {
         let values = l.split(',').skip(1).map(|x| x.parse().unwrap());
         (l.chars().next().unwrap(), values.collect())
     };
-    TABLE.lines().map(row).collect()
+    table.lines().map(row).collect()
 }
 
 fn of(all: &[Row], kind: char, step: usize) -> impl Iterator<Item = &Vec<f64>> {
@@ -109,6 +113,29 @@ fn differences(got: &TrackedState, want: &TrackedState) -> [f64; 5] {
         e[4] = e[4].max((a - b).abs());
     }
     e
+}
+
+fn replay_step(
+    node: &mut TrackedVehicleNode<SteppedTrackedVehicle>,
+    all: &[Row],
+    step: usize,
+    hits: &[Hit],
+) {
+    let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
+    assert!(node.vehicle.set_wheel_contacts(&given));
+    for (side, count) in SHOES.into_iter().enumerate() {
+        for shoe in 0..count {
+            let load = of(all, 'F', step).find(|r| r[1..3] == [side as f64, shoe as f64]);
+            let load = load.map_or([Vec3::ZERO; 2], |r| [v3(&r[3..]), v3(&r[6..])]);
+            let force = TerrainForce {
+                point: node.shoe_position(side, shoe),
+                force: load[0],
+                moment: load[1],
+            };
+            node.apply_shoe_force(side, shoe, &force);
+        }
+    }
+    node.advance(STEP).unwrap();
 }
 
 #[test]
@@ -465,4 +492,49 @@ fn a_chassis_fixed_before_the_initialization_stays_in_place() {
     assert!(vehicle.set_wheel_contacts(&[]));
     vehicle.step(STEP).unwrap();
     assert_eq!(vehicle.state().unwrap().bodies[0], before);
+}
+
+#[test]
+fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
+    let read = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
+        std::fs::read_to_string(format!("{root}{name}")).ok()
+    };
+    let vehicle = read("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    let engine = read("M113/powertrain/M113_EngineShafts.json").unwrap();
+    let transmission = read("M113/powertrain/M113_AutomaticTransmissionShafts.json").unwrap();
+    let make = |e: &str, t: &str| SteppedTrackedVehicle::from_files(&vehicle, e, t, read, false);
+    assert!(make("{}", &transmission).is_err());
+    assert!(make(&engine, "{}").is_err());
+    assert!(
+        SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, |_| None, false)
+            .is_err()
+    );
+
+    let mut node = TrackedVehicleNode::new(make(&engine, &transmission).unwrap());
+    node.init_loc = Vec3::new(5., 0., 0.59);
+    assert_eq!(node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(), SHOES);
+    assert_eq!(node.shoe_mass(), 18.02);
+    assert_eq!(node.sprocket_addendum_radius(), 0.2605);
+    let all = parse_rows(include_str!("vehicle-cosim-tracked-json.csv"));
+    let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
+    assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
+    for step in 0..4 {
+        let hits = of(&all, 'C', step).map(|r| hit(r)).collect::<Vec<_>>();
+        assert!(node.vehicle.set_state(&state(&all, step)));
+        replay_step(&mut node, &all, step, &hits);
+        let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
+        println!("JSON step {step}: {e:?}");
+        assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
+    }
+
+    // Selecting simple maps removes the six shafts of the shafts powertrain.
+    let simple = make(
+        &read("M113/powertrain/M113_EngineSimpleMap.json").unwrap(),
+        &read("M113/powertrain/M113_AutomaticTransmissionSimpleMap.json").unwrap(),
+    )
+    .unwrap();
+    let mut node = TrackedVehicleNode::new(simple);
+    node.initialize_mbs([20., 5.], 0., &[]).unwrap();
+    assert_eq!(node.vehicle.state().unwrap().shaft_speeds.len(), 2);
 }
