@@ -7,6 +7,11 @@ on:
       - 'src/tests/unit_tests/physics/utest_CH_output_schema.cpp'
       - 'src/tests/rust/output-hdf5.sh'
       - 'rust/src/chrono_io/output*'
+      - 'rust/src/hdf5.rs'
+      - 'rust/src/hdf5/**'
+      - 'rust/src/wasm/output.rs'
+      - 'rust/web/chrono.mjs'
+      - 'rust/tests/output-hdf5*'
       - 'rust/tests/output_hdf5.*'
   workflow_dispatch:
 

@@ -85,6 +85,7 @@ class ChApi ChOutput {
     void Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components);
 
     /// Write output for the given model components and channels.
+    /// Selections for one mesh may span several component sets. Distinct meshes must have distinct output names.
     /// SERIES fixes each ordered component ID/name, mesh/node ID and coordinate layout, and channel name/units on the first write.
     /// A mismatch throws std::invalid_argument without appending a sample. Use a new database to begin a different series.
     void Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels);
@@ -188,6 +189,7 @@ class ChApi ChOutput {
 
     struct MeshNodeBuffers {
         std::string mesh;             ///< mesh name
+        int mesh_id;                  ///< mesh identifier independent of its output name
         unsigned int id;              ///< node identifier
         bool has_rot;                 ///< node has orientation and angular velocity
         bool has_slope;               ///< node has a slope

@@ -75,6 +75,9 @@ assert.deepEqual(ordered.finish(), combined.finish());
 if (probe) {
     // The script compares every native compound field and padding byte to the live C++ outputs.
     assert.deepEqual(ordered.finish(), new Uint8Array(await readFile(probe + "/native/output.FRAMES.h5")));
+    const current = await createOutput(module, { format: "hdf5", mode: "series" });
+    for (const f of live) assert.equal(current.write(f.frame, f.time, f.sets, f.channels), true);
+    await compareSeries(current.finish(), new Uint8Array(await readFile(probe + "/native/output.SERIES.h5")), live);
 }
 
 const outputs = await Promise.all([["ascii", "frames"], ["ascii", "series"], ["hdf5", "frames"], ["hdf5", "series"]]
@@ -86,31 +89,35 @@ const [framesTxt, seriesTxt, framesH5, seriesH5] = outputs.map(o => o.finish());
 assert.equal(framesTxt, await text("output-hdf5.FRAMES.txt"));
 assert.equal(seriesTxt, await text("output-hdf5.SERIES.txt"));
 assert.deepEqual(framesH5, await bytes("output-hdf5-rust.FRAMES.h5"));
-const committed = await bytes("output-hdf5-rust.SERIES.h5");
-assert.equal(seriesH5.length, committed.length);
-const datasets = [
-    ...["pendulum", "slider", "wheel"].flatMap(b => ["pos", "rot", "lin_vel", "ang_vel"].map(q => `Bodies/${b}/${q}`)),
-    "Channels/energy", "Channels/stroke", "Time/time",
-    ...["pos", "lin_vel", "slope"].map(q => `FEA_Nodes/_obj_20/node_4/${q}`),
-    ...["pos", "lin_vel"].map(q => `FEA_Nodes/beam/node_7/${q}`),
-    ...["pos", "rot", "lin_vel", "ang_vel"].map(q => `FEA_Nodes/beam/node_9/${q}`),
-    ...["force1", "torque1", "force2", "torque2"].map(q => `Joints/hinge/${q}`),
-    ...["ang", "vel", "torque"].map(q => `RSDAs/torsion/${q}`),
-    ...["input", "output"].flatMap(s => ["pos", "vel"].map(q => `Shafts/${s}/${q}`)),
-    ...["point1", "point2", "len", "vel", "force"].map(q => `TSDAs/spring/${q}`),
-];
-let rotError = 0;
-for (const path of datasets) {
-    const [a, b] = await Promise.all([seriesH5, committed].map(file => readHdf5(module, file, path)));
-    assert.deepEqual(a.shape, b.shape, path);
-    if (!path.endsWith("/rot")) {
-        assert.deepEqual(a.values, b.values, path);
-        continue;
+await compareSeries(seriesH5, await bytes("output-hdf5-rust.SERIES.h5"), frames);
+
+async function compareSeries(actual, expected, samples) {
+    const unnamed = samples[0].sets[0].meshNodes[1].mesh;
+    assert.equal(actual.length, expected.length);
+    const datasets = [
+        ...["pendulum", "slider", "wheel"].flatMap(b => ["pos", "rot", "lin_vel", "ang_vel"].map(q => `Bodies/${b}/${q}`)),
+        "Channels/energy", "Channels/stroke", "Time/time",
+        ...["pos", "lin_vel", "slope"].map(q => `FEA_Nodes/${unnamed}/node_4/${q}`),
+        ...["pos", "lin_vel"].map(q => `FEA_Nodes/beam/node_7/${q}`),
+        ...["pos", "rot", "lin_vel", "ang_vel"].map(q => `FEA_Nodes/beam/node_9/${q}`),
+        ...["force1", "torque1", "force2", "torque2"].map(q => `Joints/hinge/${q}`),
+        ...["ang", "vel", "torque"].map(q => `RSDAs/torsion/${q}`),
+        ...["input", "output"].flatMap(s => ["pos", "vel"].map(q => `Shafts/${s}/${q}`)),
+        ...["point1", "point2", "len", "vel", "force"].map(q => `TSDAs/spring/${q}`),
+    ];
+    let rotError = 0;
+    for (const path of datasets) {
+        const [a, b] = await Promise.all([actual, expected].map(file => readHdf5(module, file, path)));
+        assert.deepEqual(a.shape, b.shape, path);
+        if (!path.endsWith("/rot")) {
+            assert.deepEqual(a.values, b.values, path);
+            continue;
+        }
+        a.values.forEach((x, i) => rotError = Math.max(rotError, Math.abs(x - b.values[i])));
     }
-    a.values.forEach((x, i) => rotError = Math.max(rotError, Math.abs(x - b.values[i])));
+    assert.ok(rotError <= ROT_TOLERANCE, `rotation error ${rotError}`);
+    console.log(`SERIES rotation error ${rotError}`);
 }
-assert.ok(rotError <= ROT_TOLERANCE, `rotation error ${rotError}`);
-console.log(`SERIES rotation error ${rotError}`);
 
 for (const format of ["ascii", "hdf5"]) {
     const empty = await createOutput(module, { format, mode: "series" });

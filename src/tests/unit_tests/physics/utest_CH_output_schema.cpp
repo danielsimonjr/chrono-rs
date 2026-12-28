@@ -122,6 +122,7 @@ void CheckSeries() {
     rsda->Initialize(set.bodies[0], set.bodies[1], ChFrame<>());
     set.rsdas = {rsda};
     auto mesh = chrono_types::make_shared<fea::ChMesh>();
+    mesh->SetName("beam");
     auto n1 = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
     auto n2 = chrono_types::make_shared<fea::ChNodeFEAxyzD>();
     set.mesh_nodes = {{mesh, {n1, n2}, {7, 8}}};
@@ -176,6 +177,8 @@ void CheckSeries() {
     bad = set;
     bad.mesh_nodes[0].mesh = chrono_types::make_shared<fea::ChMesh>();
     reject(bad, channels);
+    bad.mesh_nodes[0].mesh->SetName("beam");
+    reject(bad, channels);
     reject(set, {});
     reject(set, {{"stroke", "mm", 9}});
     reject(set, {{"other", "m", 9}});
@@ -218,6 +221,32 @@ void CheckRecords(H5::DataSet dataset, std::ifstream& file, const std::vector<in
                 EXPECT_EQ(byte, 0);
         }
     }
+}
+
+TEST(OutputSchema, AmbiguousMeshNames) {
+    Components a, b;
+    auto mesh = chrono_types::make_shared<fea::ChMesh>();
+    auto other = chrono_types::make_shared<fea::ChMesh>();
+    mesh->SetName("beam");
+    other->SetName("beam");
+    a.mesh_nodes.push_back({mesh, {chrono_types::make_shared<fea::ChNodeFEAxyz>()}, {7}});
+    b.mesh_nodes.push_back({other, {chrono_types::make_shared<fea::ChNodeFEAxyz>()}, {7}});
+    {
+        ChOutputHDF5 db(".", "utest_output", Mode::FRAMES);
+        const std::vector<const Components*> sets{&a, &b};
+        EXPECT_THROW(db.Write(0, -1, sets), std::invalid_argument);
+        other->SetName("post");
+        // The rejected frame must not have reserved its timestamp or created any dataset.
+        db.Write(0, 0, sets);
+    }
+    {
+        H5::H5File db("utest_output.FRAMES.h5", H5F_ACC_RDONLY);
+        auto group = db.openGroup("/Frames/Frame_000000");
+        std::ifstream file("utest_output.FRAMES.h5", std::ios::binary);
+        for (auto name : {"FEA Mesh beam", "FEA Mesh post"})
+            CheckRecords(group.openDataSet(name), file, {7});
+    }
+    std::remove("utest_output.FRAMES.h5");
 }
 
 TEST(OutputSchema, FrameSetsPreserveEveryRecord) {
