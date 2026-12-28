@@ -8,6 +8,7 @@ on:
       - 'rust/src/vehicle_models/feda.rs'
       - 'rust/src/vehicle_models/wrapper.rs'
       - 'rust/tests/models_feda_wrapper.*'
+      - 'rust/tests/models-feda-rolling.csv'
       - 'rust/tests/models_two_axle.*'
   workflow_dispatch:
 
@@ -41,7 +42,7 @@ jobs:
             -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
             -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
           cmake --build "$RUNNER_TEMP/cpp" --target Chrono_vehicle --parallel 3
-      - name: Check both C++ constructors and the historical behavior
+      - name: Check FEDA settings and generate the rolling reference
         run: bash src/tests/rust/feda-settings.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/results" archived-feda
       - uses: actions/upload-artifact@v4
         with:

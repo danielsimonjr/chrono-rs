@@ -10,10 +10,12 @@
 #include <stdexcept>
 
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/solver/ChIterativeSolver.h"
 #include "chrono_models/vehicle/feda/FEDA.h"
 #include "chrono_models/vehicle/feda/FEDA_Vehicle.h"
 #include "chrono_vehicle/ChTerrain.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
+#include "chrono_vehicle/terrain/RigidTerrain.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/ChDoubleWishbone.h"
 
 using namespace chrono;
@@ -146,8 +148,49 @@ static void CheckSprings(bool archived, std::ostream& out) {
     }
 }
 
+// Sample the wrapper before each step and once after the final advance.
+// Columns: step, time, reference xyz, speed, FL/FR/RL/RR spindle rates,
+// gear, output motorshaft speed, output driveshaft torque and vehicle mass.
+static void WriteRolling(std::ostream& out) {
+    FEDA model;
+    model.SetTireType(TireModelType::TMEASY);
+    model.SetInitPosition(ChCoordsys<>(ChVector3d(0, 0, 0.48), QUNIT));
+    model.SetInitFwdVel(6);
+    model.SetInitWheelAngVel({12, 12, 12, 12});
+    model.Initialize();
+    model.GetSystem()->GetSolver()->AsIterative()->SetMaxIterations(1500);
+    auto& vehicle = model.GetVehicle();
+    auto transmission = model.GetTransmission();
+    RigidTerrain terrain(model.GetSystem());
+    auto mat = chrono_types::make_shared<ChContactMaterialNSC>();
+    mat->SetFriction(0.9f);
+    terrain.AddPatch(mat, ChCoordsys<>(VNULL, QUNIT), 200, 200);
+    terrain.Initialize();
+
+    out << std::setprecision(17);
+    constexpr double dt = 0.001;
+    for (int i = 0; i <= 100; ++i) {
+        const auto t = model.GetSystem()->GetChTime();
+        const auto& p = vehicle.GetChassisBody()->GetFrameRefToAbs().GetPos();
+        out << i << ',' << t << ',' << p.x() << ',' << p.y() << ',' << p.z() << ',' << vehicle.GetSpeed();
+        for (int axle = 0; axle < 2; ++axle)
+            for (auto side : {LEFT, RIGHT})
+                out << ',' << vehicle.GetSpindleOmega(axle, side);
+        out << ',' << transmission->GetCurrentGear() << ',' << transmission->GetOutputMotorshaftSpeed() << ','
+            << transmission->GetOutputDriveshaftTorque() << ',' << vehicle.GetMass() << '\n';
+        if (i == 100)
+            break;
+        DriverInputs driver{};
+        driver.m_throttle = i < 50 ? 0.4 : 0.8;
+        terrain.Synchronize(t);
+        model.Synchronize(t, driver, terrain);
+        terrain.Advance(dt);
+        model.Advance(dt);
+    }
+}
+
 int main(int argc, char** argv) {
-    Check(argc == 4, "expected vehicle data directory, current/archived, output");
+    Check(argc == 4 || argc == 5, "expected vehicle data directory, current/archived, output, [rolling output]");
     SetVehicleDataPath(std::string(argv[1]) + "/");
     bool archived = std::string(argv[2]) == "archived";
     std::ofstream out(argv[3]);
@@ -156,4 +199,10 @@ int main(int argc, char** argv) {
     CheckSprings(archived, out);
     out.close();
     Check(out.good(), "failed to write FEDA results");
+    if (argc == 5) {
+        std::ofstream rolling(argv[4]);
+        WriteRolling(rolling);
+        rolling.close();
+        Check(rolling.good(), "failed to write FEDA rolling results");
+    }
 }

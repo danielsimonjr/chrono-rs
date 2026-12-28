@@ -195,3 +195,79 @@ fn tire_collision_on_every_feda_wheel() {
         }
     }
 }
+
+#[test]
+fn feda_rolling_gear_changes() {
+    use chrono_rs::{
+        math::{Frame, Quat, Vec3},
+        physics::BbContactSettings,
+        terrain::Terrain,
+    };
+
+    let mut model = VehicleModel::new("FEDA").unwrap();
+    // The C++ rolling start gives the chassis the specified translation.
+    model.set_compiled_quirks(true);
+    model.set_tire_type(TireKind::TMeasy);
+    assert!(model.set_init_position(Frame::new(Vec3::new(0., 0., 0.48), Quat::IDENTITY)));
+    assert!(model.set_init_fwd_vel(6.));
+    assert!(model.set_init_wheel_ang_vel([12.; 4]));
+    let mut car = model.initialize().unwrap();
+    assert!(car.world.set_bb_contact_settings(BbContactSettings {
+        max_iterations: 1500,
+        ..Default::default()
+    }));
+    *car.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
+    let mut driver = DriverCommands::default();
+
+    // Absolute bounds by column, from the two replays documented in README.md.
+    let bounds = [
+        0., 1e-14, 0.00021, 0.00022, 0.00072, 0.0041, 0.027, 0.027, 0.027, 0.027, 0., 0.33, 4.1,
+        1e-9,
+    ];
+    let trace = include_str!("models-feda-rolling.csv");
+    assert_eq!(trace.lines().count(), 101);
+    for (i, line) in trace.lines().enumerate() {
+        let reference: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        let q = car.vehicle.simple_powertrain().unwrap().queries();
+        let p = car.ref_frame().unwrap().frame.position;
+        let [fl, fr, rl, rr] = car.vehicle.spindle_omegas(&car.train).unwrap();
+        let actual = [
+            i as f64,
+            car.world.time(),
+            p.x,
+            p.y,
+            p.z,
+            car.vehicle.speed(&car.world).unwrap(),
+            fl,
+            fr,
+            rl,
+            rr,
+            q.gear as f64,
+            q.motorshaft_speed,
+            q.driveshaft_torque,
+            car.mass().unwrap(),
+        ];
+        assert_eq!(reference.len(), actual.len());
+        assert_eq!(
+            reference[10],
+            match i {
+                0..=1 | 3..=8 => 1.,
+                2 | 9..=24 => 2.,
+                _ => 3.,
+            }
+        );
+        for (col, value) in actual.into_iter().enumerate() {
+            assert!(
+                (value - reference[col]).abs() <= bounds[col],
+                "step {i} column {col}: {value} vs C++ {} (limit {})",
+                reference[col],
+                bounds[col]
+            );
+        }
+        if i < 100 {
+            assert!(driver.set_throttle(if i < 50 { 0.4 } else { 0.8 }));
+            car.synchronize(&driver).unwrap();
+            car.advance(1e-3).unwrap();
+        }
+    }
+}
