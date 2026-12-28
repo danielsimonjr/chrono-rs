@@ -177,7 +177,17 @@ impl System {
         scale: f64,
     ) -> Result<(), Error> {
         let rows = self.rows_for(lambda, scale)?;
-        if r.len() != 6 * self.active_count() || !finite(r) {
+        self.add_cql(r, lambda, scale, &rows)
+    }
+
+    pub(super) fn add_cql(
+        &self,
+        r: &mut [f64],
+        lambda: &[f64],
+        scale: f64,
+        rows: &[ConstraintRow],
+    ) -> Result<(), Error> {
+        if rows.len() != lambda.len() || r.len() != 6 * self.active_count() || !finite(r) {
             return Err(Error::ConstraintFailure);
         }
         let mut next = r.to_vec();

@@ -19,6 +19,7 @@ use super::output::{accelerations, lock_state, Accelerations};
 use super::utils::FunctionSpec;
 use super::{ParserYaml, YamlError};
 use crate::beam::ancf::CableSection;
+use crate::constrained_hht::JacobianUpdate;
 use crate::coupled::{Guide, Spindle};
 use crate::fea::{
     builder::cable_segment,
@@ -38,6 +39,7 @@ use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
 use crate::solver::{Apgd, ChronoPsor};
+use crate::timestepper::Type;
 use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
@@ -355,7 +357,8 @@ pub struct Model {
     /// `ChSystem::AdvanceDynamics` (ChSystem.cpp:1670) updates them again only for an
     /// out-of-date system: the value set at the start of a step acts one step later. The
     /// system is out of date before its first step, so the first value acts in the first
-    /// two steps.
+    /// two steps. For implicit steps, compiled mode also uses the last assembled lock Jacobian in the
+    /// reaction residual and reproduces PSOR's missing HHT mass factor. Failed Newton solves are refused in both modes.
     /// By default the value acts in the step that it was set for, as the parser
     /// documents ("applied ... in ChParserMbsYAML::DoStepDynamics"). For the same reason a POSITION
     /// motor with a controller solves a step with the constraint error of the actuation of the step before.
@@ -443,9 +446,107 @@ impl Builder<'_> {
         self.frame.rotation.rotate(v)
     }
 
+    /// ChParserMbsYAML::SetIntegrator. Projected Euler uses the system defaults. HHT's default alpha is -0.2.
+    fn set_integrator(&mut self) -> Result<(), BuildError> {
+        let i = &self.d.sim.integrator;
+        let kind = match i.kind {
+            IntegratorType::EulerImplicitLinearized => Type::EulerImplicitLinearized,
+            IntegratorType::EulerImplicitProjected => Type::EulerImplicitProjected,
+            IntegratorType::EulerImplicit => Type::EulerImplicit,
+            IntegratorType::Hht => Type::Hht,
+        };
+        let invalid = |_| BuildError {
+            part: Part::Integrator,
+            name: kind.name().into(),
+            reason: "invalid iteration limit or tolerances".into(),
+        };
+        if !(i.time_step.is_finite() && i.time_step > 0.) {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "time_step must be finite and positive",
+            );
+        }
+        self.system.set_timestepper_type(kind).map_err(invalid)?;
+        let Some(stepper) = self.system.implicit_stepper() else {
+            return Ok(());
+        };
+        let mut controls = stepper.controls;
+        if matches!(kind, Type::EulerImplicit | Type::Hht) {
+            if !(1..=crate::physics::MAX_STEP_SOLVES as i32).contains(&i.max_iterations) {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "max_iterations must be in 1..=100000",
+                );
+            }
+            controls.max_iterations = i.max_iterations as usize;
+            controls.relative_tolerance = i.rtol;
+            controls.state_tolerance = i.atol_states;
+            controls.multiplier_tolerance = i.atol_multipliers;
+            // Do not commit a step that C++ marks as having exhausted its Newton iteration budget.
+            controls.accept_terminated = false;
+        }
+        if kind == Type::Hht {
+            controls.jacobian_update = if i.use_modified_newton {
+                JacobianUpdate::EveryStep
+            } else {
+                JacobianUpdate::EveryIteration
+            };
+            controls.step_control = i.use_stepsize_control;
+        }
+        self.system
+            .set_implicit_stepper(stepper.kind, controls)
+            .map_err(invalid)?;
+        let solver = &self.d.sim.solver;
+        if !matches!(solver.kind, SolverType::SparseLu | SolverType::Psor) || solver.warm_start {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "implicit corrections require SPARSE_LU or cold-start PSOR",
+            );
+        }
+        Ok(())
+    }
+
+    /// Limit the rigid implicit view to bilateral, non-stiff models. Other cases retain the linearized path.
+    fn check_implicit_model(&self) -> Result<(), BuildError> {
+        let kind = self.system.timestepper_type();
+        if kind == Type::EulerImplicitLinearized {
+            return Ok(());
+        }
+        if self.d.joints.iter().any(|(_, j)| {
+            j.bushing.is_some()
+                || !matches!(
+                    j.kind,
+                    JointType::Lock | JointType::Revolute | JointType::Spherical
+                )
+        }) || !self.d.fea_beams.is_empty()
+            || !self.d.fea_constraints.is_empty()
+        {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "requires rigid lock, revolute, spherical or distance joints without bushings",
+            );
+        }
+        if self.d.motors.iter().any(|(_, m)| {
+            m.actuation != MotorActuation::Force || !matches!(m.function, FunctionSpec::Constant(_))
+        }) || !self.d.load_controllers.is_empty()
+        {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "only constant force or torque motors, without controllers",
+            );
+        }
+        Ok(())
+    }
+
     /// The step size and the iterations of BARZILAI_BORWEIN, PSOR or APGD. The linear solvers have no iterations: one linear system
     /// without inequalities has one solution, which the port solves directly.
     fn simulation(&mut self) -> Result<(f64, Option<usize>), BuildError> {
+        self.set_integrator()?;
         let s = &self.d.sim;
         if s.frame_acceleration.is_some() {
             return refuse(
@@ -458,16 +559,6 @@ impl Builder<'_> {
             return refuse(Part::Simulation, "gravity", "not finite");
         }
         let i = &s.integrator;
-        if i.kind != IntegratorType::EulerImplicitLinearized {
-            return refuse(
-                Part::Integrator,
-                i.kind.name(),
-                "only EULER_IMPLICIT_LINEARIZED is supported",
-            );
-        }
-        if !(i.time_step.is_finite() && i.time_step > 0.) {
-            return refuse(Part::Integrator, "time_step", "the step must be positive");
-        }
         let v = &s.solver;
         self.system.gravity = s.gravity;
         if s.contact_method == "SMC" && !self.system.set_smc(Some(Default::default())) {
@@ -569,6 +660,14 @@ impl Builder<'_> {
             + g.coll_hulls.len();
         if count == 0 {
             return Ok(());
+        }
+        let kind = self.system.timestepper_type();
+        if kind != Type::EulerImplicitLinearized {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "collision geometry requires linearized Euler",
+            );
         }
         if self.d.sim.contact_method != "SMC" {
             return refuse(
@@ -1360,11 +1459,19 @@ impl Model {
             mounts: Vec::new(),
             first_meshes: &self.meshes,
         };
+        b.check_implicit_model()?;
         let body_names = b.bodies()?;
         let (joints, bushings) = b.joints()?;
         let constraints = b.constraints()?;
         let tsdas = b.tsdas()?;
         let rsdas = b.rsdas()?;
+        if b.system.implicit_stepper().is_some() && !b.curves.is_empty() {
+            return refuse(
+                Part::Integrator,
+                b.system.timestepper_type().name(),
+                "tabulated RSDAs require linearized Euler",
+            );
+        }
         let controllers = b.loads()?;
         let mut motors = b.motors()?;
         let meshes = b.meshes()?;
@@ -1494,6 +1601,18 @@ impl Model {
         Some(())
     }
 
+    /// Like [Self::step], reporting the selected integrator on failure. A failed solve cannot publish a trial state.
+    pub fn try_step(&mut self) -> Result<(), BuildError> {
+        if self.step().is_none() {
+            return refuse(
+                Part::Integrator,
+                self.system.timestepper_type().name(),
+                "step failed (end time, invalid input or solver non-convergence)",
+            );
+        }
+        Ok(())
+    }
+
     /// Advance exactly one step (`ChParserMbsYAML::DoStepDynamics`). The attached controllers are synchronized and
     /// advanced and give their loads and actuations, and the motor functions are sampled at the start of the step. A
     /// failed step leaves the system unchanged; an attached controller keeps its new state.
@@ -1584,6 +1703,9 @@ impl Model {
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
+        if system.implicit_stepper().is_some() {
+            return system.advance_yaml_implicit(dt, self.compiled_quirks).ok();
+        }
         let solver = &self.description.sim.solver;
         system
             .step_yaml(dt, solver.enable_diagonal_preconditioner, solver.warm_start)
