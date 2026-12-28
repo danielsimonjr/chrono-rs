@@ -124,9 +124,9 @@ class ChApi ChElementBeamTaperedTimoshenkoFPM : public ChElementBeamTaperedTimos
     /// Results are not corotated, and are expressed in the reference system of beam.
     virtual void EvaluateSectionForceTorque(const double eta, ChVector3d& Fforce, ChVector3d& Mtorque) override;
 
-    /* To be completed: Created to be consistent with base class implementation*/
+    /// Axial strain at the elastic center and signed bending curvatures about the principal Y and Z axes.
     // strain_v = Bx * displ
-    virtual void EvaluateSectionStrain(const double eta, ChVector3d& StrainV) override {}
+    using ChElementBeamTaperedTimoshenko::EvaluateSectionStrain;
 
     /// Gets the strains(traction along x, shear along y, along shear z, torsion about x, bending about y, on bending
     /// about z) at a section along the beam line, at abscissa 'eta'. It's evaluated at the elastic center. Note, eta=-1

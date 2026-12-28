@@ -155,77 +155,22 @@ class ChApi ChElementBeamIGA : public ChElementBeam, public ChLoadableU, public 
     // Beam-specific functions
     //
 
-    /// Gets the xyz displacement of a point on the beam line,
-    /// and the rotation RxRyRz of section plane, at abscyssa 'eta'.
-    /// Note, eta=-1 at node1, eta=+1 at node2.
-    /// Note, 'displ' is the displ.state of 2 nodes, ex. get it as GetStateBlock()
-    /// Results are not corotated.
-    virtual void EvaluateSectionDisplacement(const double eta, ChVector3d& u_displ, ChVector3d& u_rotaz) override {
-        ChMatrixDynamic<> N(1, (int)nodes.size());
+    /// Position change and relative rotation vector in world coordinates from the undeformed section.
+    /// The span coordinate eta runs from -1 to +1.
+    virtual void EvaluateSectionDisplacement(double eta, ChVector3d& displacement, ChVector3d& rotation) override;
 
-        /* To be completed: Created to be consistent with base class implementation*/
-    }
+    /// Current world position of the beam centerline.
+    virtual void EvaluateSectionPoint(double eta, ChVector3d& point);
 
-    /// Gets the absolute xyz position of a point on the beam line, at abscissa 'eta'.
-    /// Note, eta=-1 at node1, eta=+1 at node2.
-    virtual void EvaluateSectionPoint(const double eta, ChVector3d& point) {
-        // compute parameter in knot space from eta-1..+1
-        double u1 = knots(order);  // extreme of span
-        double u2 = knots(knots.size() - order - 1);
-        double u = u1 + ((eta + 1) / 2.0) * (u2 - u1);
-        int nspan = order;
+    /// Current world position and normalized interpolated orientation of the section.
+    virtual void EvaluateSectionFrame(double eta, ChVector3d& point, ChQuaternion<>& rotation) override;
 
-        ChVectorDynamic<> N((int)nodes.size());
+    /// Elastic force and moment in section axes, excluding viscous terms.
+    /// For plastic sections this throws std::logic_error. Use the stored Gauss point stresses instead.
+    virtual void EvaluateSectionForceTorque(double eta, ChVector3d& force, ChVector3d& moment) override;
 
-        ChBasisToolsBSpline::BasisEvaluate(this->order, nspan, u, knots,
-                                           N);  ///< here return  in N
-
-        point = VNULL;
-        for (int i = 0; i < nodes.size(); ++i) {
-            point += N(i) * nodes[i]->GetPos();
-        }
-    }
-
-    /// Gets the absolute xyz position of a point on the beam line,
-    /// and the absolute rotation of section plane, at abscissa 'eta'.
-    /// Note, eta=-1 at node1, eta=+1 at node2.
-    virtual void EvaluateSectionFrame(const double eta, ChVector3d& point, ChQuaternion<>& rot) override {
-        // compute parameter in knot space from eta-1..+1
-
-        double u1 = knots(order);  // extreme of span
-        double u2 = knots(knots.size() - order - 1);
-        double u = u1 + ((eta + 1) / 2.0) * (u2 - u1);
-        int nspan = order;
-
-        ChVectorDynamic<> N((int)nodes.size());
-        ChBasisToolsBSpline::BasisEvaluate(this->order, nspan, u, knots, N);
-
-        point = VNULL;
-        for (int i = 0; i < nodes.size(); ++i) {
-            point += N(i) * nodes[i]->GetPos();
-        }
-        rot = QNULL;
-        for (int i = 0; i < nodes.size(); ++i) {
-            ChQuaternion<> myrot = nodes[i]->GetRot();
-            rot.e0() += N(i) * myrot.e0();
-            rot.e1() += N(i) * myrot.e1();
-            rot.e2() += N(i) * myrot.e2();
-            rot.e3() += N(i) * myrot.e3();
-        }
-        rot.Normalize();
-    }
-
-    /// Gets the force (traction x, shear y, shear z) and the
-    /// torque (torsion on x, bending on y, on bending on z) at a section along
-    /// the beam line, at abscissa 'eta'.
-    /// Note, eta=-1 at node1, eta=+1 at node2.
-    virtual void EvaluateSectionForceTorque(const double eta, ChVector3d& Fforce, ChVector3d& Mtorque) override {
-        /* To be completed: Created to be consistent with base class implementation*/
-    }
-
-    virtual void EvaluateSectionStrain(const double eta, ChVector3d& StrainV) override {
-        /* To be completed: Created to be consistent with base class implementation*/
-    }
+    /// Axial extension and the two bending curvatures in section axes, relative to the reference configuration.
+    virtual void EvaluateSectionStrain(double eta, ChVector3d& strain) override;
 
     //
     // Functions for interfacing to the solver
@@ -353,6 +298,10 @@ class ChApi ChElementBeamIGA : public ChElementBeam, public ChLoadableU, public 
     static bool add_gyroscopic_terms;
 
   private:
+    double SpanParameter(double eta) const;
+    void InterpolateSectionFrame(double eta, bool reference, ChVector3d& point, ChQuaternion<>& rotation) const;
+    void SectionStrains(double eta, ChVector3d& strain, ChVector3d& curvature) const;
+
     /// Initial setup. Precompute mass and matrices that do not change during the simulation. In particular, compute the
     /// arc-length parametrization.
     virtual void SetupInitial(ChSystem* system) override;

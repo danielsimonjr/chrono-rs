@@ -66,6 +66,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
     fixtures.add(name);
     const csv = read(`rust/tests/${name}.csv`).trimEnd().split("\n");
     assert.equal(csv.length, Number(rows), `Row count for ${name}`);
+    if (name === "models-feda-tire-corrected") {
+        // Zero-filled placeholders can pass the general numeric check. The
+        // corrected rig must produce every wrench for the original inputs.
+        assert.ok(csv.every(row => row.split(",")[10] === "1"), "Nonfinite Pac02 wrench");
+        const old = read("rust/tests/models-feda-tire.csv").trimEnd().split("\n");
+        const input = row => row.split(",").slice(0, 10);
+        assert.deepEqual(csv.slice(0, old.length).map(input), old.map(input), "Pac02 input sweep changed");
+    }
     const widths = new Set();
     for (const row of csv) {
         const fields = row.split(",");

@@ -394,7 +394,30 @@ static void processors() {
     }
 }
 
+// SetupPostProcess checks all three coordinates with the margin at the first scan.
+// The second scan checks the current position with its own margin.
+bool changing_margin() {
+    ChSystemNSC sys;
+    auto body = std::make_shared<ChBody>();
+    sys.AddBody(body);
+    for (auto start : {ChVector3d(0.6, 0, 0.05), ChVector3d(0, -0.6, 0.05), ChVector3d(0, 0, 0.1)}) {
+        for (double first : {0.1, 1.0}) {
+            ChParticleEventFlowInRectangle gate;
+            gate.margin = first;
+            body->SetPos(start);
+            gate.SetupPostProcess(sys);
+            gate.margin = first == 0.1 ? 1.0 : 0.1;
+            body->SetPos(ChVector3d(0, 0, -0.05));
+            if (gate.TriggerEvent(body, sys) != (first == 1.0))
+                return false;
+        }
+    }
+    return true;
+}
+
 int main() {
+    if (!changing_margin())
+        return 1;
     std::cout << std::setprecision(17);
     creators();
     families();

@@ -1,0 +1,442 @@
+snapshot	audit	old_cpp_line	declaration	current_cpp_line	current_status
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	46	addBCForces_Sphere_matBased()	46	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	155	addBCForces_Sphere_frictionless()	155	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	217	addBCForces_ZCone_frictionless()	217	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	305	addBCForces_ZCone()	305	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	362	addBCForces_Plane_frictionless()	362	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	420	addBCForces_Plane_frictionless_mbased()	420	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	506	EvaluateRollingFriction()	506	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	526	addBCForces_Plane()	526	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	625	addBCForces_Zcyl_frictionless()	625	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	680	addBCForces_Zcyl_frictionless_mbased()	680	covered
+b888bd93c1	ChDemBoundaryConditions.cuh.tsv	752	addBCForces_Zcyl()	752	covered
+b888bd93c1	ChDemCollision.cuh.tsv	48	snap_to_face()	48	covered
+b888bd93c1	ChDemCollision.cuh.tsv	130	face_sphere_cd()	130	covered
+b888bd93c1	ChDemGpuMathUtils.cuh.tsv	23	Cross()	23	na
+b888bd93c1	ChDemGpuMathUtils.cuh.tsv	30	Dot()	30	na
+b888bd93c1	ChDemGpuMathUtils.cuh.tsv	38	Length()	38	na
+b888bd93c1	ChDemGpuMathUtils.cuh.tsv	47	Length2()	47	na
+b888bd93c1	ChDemGpuMathUtils.cuh.tsv	56	Normalize()	56	na
+b888bd93c1	ChDemGpuMathUtils.cuh.tsv	154	face_normal()	154	na
+b888bd93c1	ChDemSMCtrimesh.cuh.tsv	42	apply_frame_transform()	42	na
+b888bd93c1	ChDemSMCtrimesh.cuh.tsv	60	convert_pos_UU2SU()	60	covered
+b888bd93c1	ChDemUtilities.h.tsv	43	pretty_format_bytes()	43	covered
+b888bd93c1	ChDemUtilities.h.tsv	65	materialPropertyCombine()	65	covered
+b888bd93c1	ChOptixDirectionalLight.cuh.tsv	32	CheckVisibleAndSampleDirectionalLight()	32	na
+b888bd93c1	ChOptixDiskLight.cuh.tsv	35	UniformlySampleDisk()	35	na
+b888bd93c1	ChOptixDiskLight.cuh.tsv	64	IntersectDisk()	64	na
+b888bd93c1	ChOptixDiskLight.cuh.tsv	98	CheckVisibleAndSampleDiskLight()	98	na
+b888bd93c1	ChOptixDiskLight.cuh.tsv	234	CheckVisualizeDiskLight()	234	na
+b888bd93c1	ChOptixEnvironmentLight.cuh.tsv	34	SampleCDF_u16()	34	na
+b888bd93c1	ChOptixEnvironmentLight.cuh.tsv	56	CDFDelta_u16()	56	na
+b888bd93c1	ChOptixEnvironmentLight.cuh.tsv	67	SampleEnvironmentDirection()	67	na
+b888bd93c1	ChOptixEnvironmentLight.cuh.tsv	115	CheckVisibleAndSampleEnvironmentLight()	115	na
+b888bd93c1	ChOptixLightHubs.cuh.tsv	34	CheckVisibleAndSampleLight()	34	na
+b888bd93c1	ChOptixLightHubs.cuh.tsv	106	CheckVisualizeNonDeltaLight()	106	na
+b888bd93c1	ChOptixLightStructs.h.tsv	28	enum class LightType	28	covered
+b888bd93c1	ChOptixLightStructs.h.tsv	39	struct LightSample	39	na
+b888bd93c1	ChOptixLightStructs.h.tsv	53	struct EnvironmentLightData	53	na
+b888bd93c1	ChOptixLightStructs.h.tsv	64	struct DiskLightData	64	na
+b888bd93c1	ChOptixLightStructs.h.tsv	76	struct RectangleLightData	76	na
+b888bd93c1	ChOptixLightStructs.h.tsv	89	struct DirectionalLightData	89	na
+b888bd93c1	ChOptixLightStructs.h.tsv	98	struct SpotLightData	98	na
+b888bd93c1	ChOptixLightStructs.h.tsv	111	struct PointLightData	111	na
+b888bd93c1	ChOptixLightStructs.h.tsv	119	struct ChOptixLight	119	na
+b888bd93c1	ChOptixLightStructs.h.tsv	147	SetLightPos()	147	na
+b888bd93c1	ChOptixLightStructs.h.tsv	155	SetLightRot()	155	na
+b888bd93c1	ChOptixLightStructs.h.tsv	165	SetLightColor()	165	na
+b888bd93c1	ChOptixPointLight.cuh.tsv	33	CheckVisibleAndSamplePointLight()	33	na
+b888bd93c1	ChOptixRectangleLight.cuh.tsv	37	IntersectRectangle()	37	na
+b888bd93c1	ChOptixRectangleLight.cuh.tsv	77	CheckVisibleAndSampleRectangleLight()	77	na
+b888bd93c1	ChOptixRectangleLight.cuh.tsv	223	CheckVisualizeRectangleLight()	223	na
+b888bd93c1	ChOptixSpotLight.cuh.tsv	32	CheckVisibleAndSampleSpotLight()	32	na
+b888bd93c1	ChOptixSpotLight.cuh.tsv	97	clamp()	97	na
+b888bd93c1	ChOrbitCameraControl.h.tsv	38	class ChOrbitCameraControl	38	na
+b888bd93c1	ChOrbitCameraControl.h.tsv	56	ApplyInput()	56	na
+b888bd93c1	ChOrbitCameraControl.h.tsv	71	OffsetPose()	71	na
+b888bd93c1	ChOrbitCameraControl.h.tsv	73	off()	73	na
+b888bd93c1	ChSensorManager.h.tsv	62	enum class RngUsage	62	covered
+b888bd93c1	ChSensorManager.h.tsv	92	ChSensorManager	92	covered
+b888bd93c1	ChSensorManager.h.tsv	109	Update()	109	covered
+b888bd93c1	ChSensorManager.h.tsv	113	AddSensor()	113	covered
+b888bd93c1	ChSensorManager.h.tsv	117	GetSensorList()	117	covered
+b888bd93c1	ChSensorManager.h.tsv	121	SetDeviceList()	121	covered
+b888bd93c1	ChSensorManager.h.tsv	130	GetNumEngines()	130	covered
+b888bd93c1	ChSensorManager.h.tsv	135	GetEngine()	135	covered
+b888bd93c1	ChSensorManager.h.tsv	147	GetNumVulkanEngines()	147	covered
+b888bd93c1	ChSensorManager.h.tsv	150	GetVulkanEngine()	150	covered
+b888bd93c1	ChSensorManager.h.tsv	154	GetNumMetalEngines()	154	covered
+b888bd93c1	ChSensorManager.h.tsv	157	GetMetalEngine()	157	covered
+b888bd93c1	ChSensorManager.h.tsv	162	ReconstructScenes()	162	covered
+b888bd93c1	ChSensorManager.h.tsv	167	AttachFsiSphSystem()	167	covered
+b888bd93c1	ChSensorManager.h.tsv	170	DetachFsiSphSystem()	170	covered
+b888bd93c1	ChSensorManager.h.tsv	173	ClearFsiSphSystems()	173	covered
+b888bd93c1	ChSensorManager.h.tsv	178	GetMaxEngines()	178	covered
+b888bd93c1	ChSensorManager.h.tsv	186	SetMaxEngines()	186	covered
+b888bd93c1	ChSensorManager.h.tsv	190	SetRayRecursions()	190	covered
+b888bd93c1	ChSensorManager.h.tsv	194	GetRayRecursions()	194	covered
+b888bd93c1	ChSensorManager.h.tsv	198	SetVerbose()	198	covered
+b888bd93c1	ChSensorManager.h.tsv	202	GetVerbose()	202	covered
+b888bd93c1	ChSensorManager.h.tsv	205	SetDebug()	205	covered
+b888bd93c1	ChSensorManager.h.tsv	226	SetRandomSeed()	226	covered
+b888bd93c1	ChSensorManager.h.tsv	229	ClearRandomSeed()	229	covered
+b888bd93c1	ChSensorManager.h.tsv	232	HasRandomSeed()	232	covered
+b888bd93c1	ChSystemDem.h.tsv	40	ChSystemDem	40	covered
+b888bd93c1	ChSystemDem.h.tsv	48	~ChSystemDem()	48	na
+b888bd93c1	ChSystemDem.h.tsv	51	SetGravitationalAcceleration()	51	covered
+b888bd93c1	ChSystemDem.h.tsv	54	SetParticles()	54	covered
+b888bd93c1	ChSystemDem.h.tsv	59	ReadParticleFile()	59	covered
+b888bd93c1	ChSystemDem.h.tsv	62	ReadContactHistoryFile()	62	covered
+b888bd93c1	ChSystemDem.h.tsv	65	ReadCheckpointFile()	65	covered
+b888bd93c1	ChSystemDem.h.tsv	69	SetBDFixed()	69	covered
+b888bd93c1	ChSystemDem.h.tsv	74	SetBDCenter()	74	covered
+b888bd93c1	ChSystemDem.h.tsv	78	SetParticleFixed()	78	covered
+b888bd93c1	ChSystemDem.h.tsv	81	SetParticleOutputMode()	81	covered
+b888bd93c1	ChSystemDem.h.tsv	84	SetParticleOutputFlags()	84	covered
+b888bd93c1	ChSystemDem.h.tsv	87	SetFixedStepSize()	87	covered
+b888bd93c1	ChSystemDem.h.tsv	90	GetFixedStepSize()	90	covered
+b888bd93c1	ChSystemDem.h.tsv	95	SetDefragmentOnInitialize()	95	na
+b888bd93c1	ChSystemDem.h.tsv	98	EnableMinLength()	98	covered
+b888bd93c1	ChSystemDem.h.tsv	99	DisableMinLength()	99	covered
+b888bd93c1	ChSystemDem.h.tsv	102	SetTimeIntegrator()	102	covered
+b888bd93c1	ChSystemDem.h.tsv	107	SetFrictionMode()	107	covered
+b888bd93c1	ChSystemDem.h.tsv	111	SetRollingMode()	111	covered
+b888bd93c1	ChSystemDem.h.tsv	114	SetStaticFrictionCoeff_SPH2SPH()	114	covered
+b888bd93c1	ChSystemDem.h.tsv	116	SetStaticFrictionCoeff_SPH2WALL()	116	covered
+b888bd93c1	ChSystemDem.h.tsv	118	SetRollingCoeff_SPH2SPH()	118	covered
+b888bd93c1	ChSystemDem.h.tsv	120	SetRollingCoeff_SPH2WALL()	120	covered
+b888bd93c1	ChSystemDem.h.tsv	123	SetSpinningCoeff_SPH2SPH()	123	covered
+b888bd93c1	ChSystemDem.h.tsv	125	SetSpinningCoeff_SPH2WALL()	125	covered
+b888bd93c1	ChSystemDem.h.tsv	128	SetKn_SPH2SPH()	128	covered
+b888bd93c1	ChSystemDem.h.tsv	130	SetKn_SPH2WALL()	130	covered
+b888bd93c1	ChSystemDem.h.tsv	133	SetGn_SPH2SPH()	133	covered
+b888bd93c1	ChSystemDem.h.tsv	135	SetGn_SPH2WALL()	135	covered
+b888bd93c1	ChSystemDem.h.tsv	138	SetKt_SPH2SPH()	138	covered
+b888bd93c1	ChSystemDem.h.tsv	140	SetGt_SPH2SPH()	140	covered
+b888bd93c1	ChSystemDem.h.tsv	143	SetKt_SPH2WALL()	143	covered
+b888bd93c1	ChSystemDem.h.tsv	145	SetGt_SPH2WALL()	145	covered
+b888bd93c1	ChSystemDem.h.tsv	148	SetCohesionRatio()	148	covered
+b888bd93c1	ChSystemDem.h.tsv	151	SetAdhesionRatio_SPH2WALL()	151	covered
+b888bd93c1	ChSystemDem.h.tsv	153	UseMaterialBasedModel()	153	covered
+b888bd93c1	ChSystemDem.h.tsv	156	SetYoungModulus_SPH()	156	covered
+b888bd93c1	ChSystemDem.h.tsv	158	SetYoungModulus_WALL()	158	covered
+b888bd93c1	ChSystemDem.h.tsv	161	SetPoissonRatio_SPH()	161	covered
+b888bd93c1	ChSystemDem.h.tsv	163	SetPoissonRatio_WALL()	163	covered
+b888bd93c1	ChSystemDem.h.tsv	166	SetRestitution_SPH()	166	covered
+b888bd93c1	ChSystemDem.h.tsv	168	SetRestitution_WALL()	168	covered
+b888bd93c1	ChSystemDem.h.tsv	171	SetMaxSafeVelocity_SU()	171	covered
+b888bd93c1	ChSystemDem.h.tsv	174	SetPsiFactors()	174	covered
+b888bd93c1	ChSystemDem.h.tsv	175	SetPsiT()	175	covered
+b888bd93c1	ChSystemDem.h.tsv	176	SetPsiL()	176	covered
+b888bd93c1	ChSystemDem.h.tsv	177	SetPsiR()	177	covered
+b888bd93c1	ChSystemDem.h.tsv	180	SetRecordingContactInfo()	180	covered
+b888bd93c1	ChSystemDem.h.tsv	183	SetSimTime()	183	covered
+b888bd93c1	ChSystemDem.h.tsv	186	SetVerbosity()	186	covered
+b888bd93c1	ChSystemDem.h.tsv	189	CreateBCSphere()	189	covered
+b888bd93c1	ChSystemDem.h.tsv	194	CreateBCConeZ()	194	covered
+b888bd93c1	ChSystemDem.h.tsv	197	CreateBCPlane()	197	covered
+b888bd93c1	ChSystemDem.h.tsv	200	CreateCustomizedPlate()	200	covered
+b888bd93c1	ChSystemDem.h.tsv	203	CreateBCCylinderZ()	203	covered
+b888bd93c1	ChSystemDem.h.tsv	206	DisableBCbyID()	206	covered
+b888bd93c1	ChSystemDem.h.tsv	209	EnableBCbyID()	209	covered
+b888bd93c1	ChSystemDem.h.tsv	212	SetBCOffsetFunction()	212	covered
+b888bd93c1	ChSystemDem.h.tsv	215	setBDWallsMotionFunction()	215	covered
+b888bd93c1	ChSystemDem.h.tsv	220	SetParticlePosition()	220	covered
+b888bd93c1	ChSystemDem.h.tsv	223	SetParticleDensity()	223	covered
+b888bd93c1	ChSystemDem.h.tsv	226	SetParticleRadius()	226	covered
+b888bd93c1	ChSystemDem.h.tsv	229	SetParticleVelocity()	229	covered
+b888bd93c1	ChSystemDem.h.tsv	232	SetBCSpherePosition()	232	covered
+b888bd93c1	ChSystemDem.h.tsv	235	SetBCSphereVelocity()	235	covered
+b888bd93c1	ChSystemDem.h.tsv	238	SetBCPlaneRotation()	238	covered
+b888bd93c1	ChSystemDem.h.tsv	243	GetSimTime()	243	covered
+b888bd93c1	ChSystemDem.h.tsv	246	GetNumParticles()	246	covered
+b888bd93c1	ChSystemDem.h.tsv	249	GetMaxParticleZ()	249	covered
+b888bd93c1	ChSystemDem.h.tsv	252	GetMinParticleZ()	252	covered
+b888bd93c1	ChSystemDem.h.tsv	255	GetNumParticleAboveZ()	255	covered
+b888bd93c1	ChSystemDem.h.tsv	258	GetNumParticleAboveX()	258	covered
+b888bd93c1	ChSystemDem.h.tsv	261	GetParticleRadius()	261	covered
+b888bd93c1	ChSystemDem.h.tsv	264	GetParticlePosition()	264	covered
+b888bd93c1	ChSystemDem.h.tsv	267	GetParticleVelocity()	267	covered
+b888bd93c1	ChSystemDem.h.tsv	270	GetParticleAngVelocity()	270	covered
+b888bd93c1	ChSystemDem.h.tsv	273	GetParticleLinAcc()	273	covered
+b888bd93c1	ChSystemDem.h.tsv	276	GetParticlesKineticEnergy()	276	covered
+b888bd93c1	ChSystemDem.h.tsv	279	GetBCPlanePosition()	279	covered
+b888bd93c1	ChSystemDem.h.tsv	282	GetBCSpherePosition()	282	covered
+b888bd93c1	ChSystemDem.h.tsv	285	IsFixed()	285	covered
+b888bd93c1	ChSystemDem.h.tsv	288	GetBCSphereVelocity()	288	covered
+b888bd93c1	ChSystemDem.h.tsv	291	GetBCReactionForces()	291	covered
+b888bd93c1	ChSystemDem.h.tsv	294	GetNumContacts()	294	covered
+b888bd93c1	ChSystemDem.h.tsv	297	struct Contact	297	covered
+b888bd93c1	ChSystemDem.h.tsv	312	GetContacts()	312	covered
+b888bd93c1	ChSystemDem.h.tsv	315	GetStaticFrictionCoeff_SPH2SPH()	315	covered
+b888bd93c1	ChSystemDem.h.tsv	318	GetStaticFrictionCoeff_SPH2WALL()	318	covered
+b888bd93c1	ChSystemDem.h.tsv	321	GetNumSDs()	321	covered
+b888bd93c1	ChSystemDem.h.tsv	327	Initialize()	327	na
+b888bd93c1	ChSystemDem.h.tsv	331	AdvanceSimulation()	331	covered
+b888bd93c1	ChSystemDem.h.tsv	335	WriteCheckpointFile()	335	covered
+b888bd93c1	ChSystemDem.h.tsv	338	WriteParticleFile()	338	covered
+b888bd93c1	ChSystemDem.h.tsv	341	WriteContactHistoryFile()	341	covered
+b888bd93c1	ChSystemDem.h.tsv	344	WriteContactInfoFile()	344	covered
+b888bd93c1	ChSystemDem.h.tsv	347	EstimateMemUsage()	347	covered
+b888bd93c1	ChSystemDem.h.tsv	350	getRollingFrictionTorque()	350	covered
+b888bd93c1	ChSystemDem.h.tsv	353	getSlidingFrictionForce()	353	covered
+b888bd93c1	ChSystemDem.h.tsv	356	getNormalForce()	356	covered
+b888bd93c1	ChSystemDem.h.tsv	359	getRollingVrot()	359	covered
+b888bd93c1	ChSystemDem.h.tsv	362	getRollingCharContactTime()	362	covered
+b888bd93c1	ChSystemDem.h.tsv	365	getNeighbors()	365	covered
+b888bd93c1	ChSystemDem.h.tsv	368	GetRTF()	368	covered
+b888bd93c1	ChSystemDem.h.tsv	378	ReadCsvParticles()	378	covered
+b888bd93c1	ChSystemDem.h.tsv	382	ReadHstHistory()	382	covered
+b888bd93c1	ChSystemDem.h.tsv	388	SetParamsFromIdentifier()	388	na
+b888bd93c1	ChSystemDem.h.tsv	394	ReadDatParams()	394	na
+b888bd93c1	ChSystemDem.h.tsv	397	WriteCheckpointParams()	397	na
+b888bd93c1	ChSystemDem.h.tsv	401	WriteCsvParticles()	401	covered
+b888bd93c1	ChSystemDem.h.tsv	402	WriteRawParticles()	402	covered
+b888bd93c1	ChSystemDem.h.tsv	405	WriteH5Particles()	405	covered
+b888bd93c1	ChSystemDem.h.tsv	410	WriteHstHistory()	410	covered
+b888bd93c1	ChSystemDem.h.tsv	422	ChSystemDemMesh	422	covered
+b888bd93c1	ChSystemDem.h.tsv	435	AddMesh()	435	covered
+b888bd93c1	ChSystemDem.h.tsv	451	EnableMeshCollision()	451	covered
+b888bd93c1	ChSystemDem.h.tsv	454	UseMeshNormals()	454	covered
+b888bd93c1	ChSystemDem.h.tsv	457	ApplyMeshMotion()	457	covered
+b888bd93c1	ChSystemDem.h.tsv	460	GetNumMeshes()	460	covered
+b888bd93c1	ChSystemDem.h.tsv	464	GetMesh()	464	covered
+b888bd93c1	ChSystemDem.h.tsv	468	GetMeshMass()	468	covered
+b888bd93c1	ChSystemDem.h.tsv	471	SetStaticFrictionCoeff_SPH2MESH()	471	covered
+b888bd93c1	ChSystemDem.h.tsv	473	SetRollingCoeff_SPH2MESH()	473	covered
+b888bd93c1	ChSystemDem.h.tsv	475	SetSpinningCoeff_SPH2MESH()	475	covered
+b888bd93c1	ChSystemDem.h.tsv	478	SetKn_SPH2MESH()	478	covered
+b888bd93c1	ChSystemDem.h.tsv	480	SetGn_SPH2MESH()	480	covered
+b888bd93c1	ChSystemDem.h.tsv	483	SetKt_SPH2MESH()	483	covered
+b888bd93c1	ChSystemDem.h.tsv	485	SetGt_SPH2MESH()	485	covered
+b888bd93c1	ChSystemDem.h.tsv	490	SetYoungModulus_MESH()	490	covered
+b888bd93c1	ChSystemDem.h.tsv	492	SetPoissonRatio_MESH()	492	covered
+b888bd93c1	ChSystemDem.h.tsv	494	SetRestitution_MESH()	494	covered
+b888bd93c1	ChSystemDem.h.tsv	497	SetAdhesionRatio_SPH2MESH()	497	covered
+b888bd93c1	ChSystemDem.h.tsv	500	SetMeshVerbosity()	500	covered
+b888bd93c1	ChSystemDem.h.tsv	509	InitializeMeshes()	509	na
+b888bd93c1	ChSystemDem.h.tsv	516	CollectMeshContactForces()	516	covered
+b888bd93c1	ChSystemDem.h.tsv	528	WriteMesh()	528	covered
+b888bd93c1	ChSystemDem.h.tsv	531	WriteMeshes()	531	covered
+b888bd93c1	ChSystemDem.h.tsv	535	SetMeshes()	535	na
+b888bd93c1	ChSystemDem.h.tsv	546	WriteCheckpointMeshParams()	546	na
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	28	class ChSystemDemMesh_impl	28	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	30	~ChSystemDemMesh_impl()	30	na
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	35	struct MeshFrame	35	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	42	struct MeshParams	42	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	89	struct TriangleSoup	89	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	117	getMeshSoup()	117	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	118	getTriParams()	118	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	127	combineMaterialSurface()	127	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	130	ApplyMeshMotion()	130	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	133	initializeTriangles()	133	na
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	136	cleanupTriMesh()	136	na
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	139	runTriangleBroadphase()	139	na
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	141	get_max_K()	141	covered
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	144	generate_rot_matrix()	144	na
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	146	ApplyFrameTransform()	146	na
+b888bd93c1	ChSystemDemMesh_impl.h.tsv	150	AdvanceSimulation()	150	covered
+b888bd93c1	Sensor.h.tsv	31	Sensor	31	covered
+b888bd93c1	Sensor.h.tsv	37	CreateFromJSON()	37	covered
+b888bd93c1	camera_hapke_shader.cuh.tsv	39	CameraHapkeShader()	39	na
+b888bd93c1	camera_legacy_shader.cuh.tsv	32	CalculateGIReflectionColor()	32	na
+b888bd93c1	camera_legacy_shader.cuh.tsv	141	CalculateContributionToPixel()	141	na
+b888bd93c1	camera_legacy_shader.cuh.tsv	254	CalculateAmbientLight()	254	na
+b888bd93c1	camera_legacy_shader.cuh.tsv	298	CalculateReflectedColor()	298	na
+b888bd93c1	camera_legacy_shader.cuh.tsv	414	CalculateRefractedColor()	414	na
+b888bd93c1	camera_legacy_shader.cuh.tsv	478	CameraLegacyShader()	478	na
+b888bd93c1	camera_noise.cuh.tsv	32	cuda_camera_noise_const_normal()	32	covered
+b888bd93c1	camera_noise.cuh.tsv	49	cuda_camera_noise_pixel_dependent()	49	covered
+b888bd93c1	camera_path_shader.cuh.tsv	31	RussianRoulette()	31	na
+b888bd93c1	camera_path_shader.cuh.tsv	49	CameraPathIntegrator()	49	na
+b888bd93c1	camera_path_shader.cuh.tsv	132	PrincipledBRDF()	132	na
+b888bd93c1	camera_shader.cuh.tsv	32	GetPhysCameraPRD()	32	na
+b888bd93c1	camera_shader.cuh.tsv	40	GetCameraPRD()	40	na
+b888bd93c1	camera_shader.cuh.tsv	58	CameraShader()	58	covered
+b888bd93c1	camera_utils.cuh.tsv	22	DefaultCameraPRD()	22	na
+b888bd93c1	camera_volumetric_shader.cuh.tsv	22	SchlickPhase()	22	covered
+b888bd93c1	camera_volumetric_shader.cuh.tsv	39	CameraVolumetricShader()	39	na
+b888bd93c1	camera_volumetric_shader.cuh.tsv	54	ray_orig_v()	54	na
+b888bd93c1	camera_volumetric_shader.cuh.tsv	55	ray_dir_v()	55	na
+b888bd93c1	camera_volumetric_shader.cuh.tsv	62	ray()	62	na
+b888bd93c1	camera_volumetric_shader.cuh.tsv	126	sRay()	126	na
+b888bd93c1	depth_cam_shader.cuh.tsv	25	GetDepthCameraPRD()	25	na
+b888bd93c1	depth_cam_shader.cuh.tsv	31	DepthCamShader()	31	na
+b888bd93c1	device_utils.cuh.tsv	38	make_half4()	38	na
+b888bd93c1	device_utils.cuh.tsv	46	make_color()	46	na
+b888bd93c1	device_utils.cuh.tsv	52	ints_as_pointer()	52	na
+b888bd93c1	device_utils.cuh.tsv	57	pointer_as_ints()	57	na
+b888bd93c1	device_utils.cuh.tsv	63	sensor_rand()	63	na
+b888bd93c1	device_utils.cuh.tsv	68	sensor_next_rand()	68	na
+b888bd93c1	device_utils.cuh.tsv	136	Dot()	136	na
+b888bd93c1	device_utils.cuh.tsv	148	Cross()	148	na
+b888bd93c1	device_utils.cuh.tsv	152	Length()	152	na
+b888bd93c1	device_utils.cuh.tsv	164	fmaxf()	164	na
+b888bd93c1	device_utils.cuh.tsv	168	fminf()	168	na
+b888bd93c1	device_utils.cuh.tsv	172	make_float3()	172	na
+b888bd93c1	device_utils.cuh.tsv	180	Pow()	180	na
+b888bd93c1	device_utils.cuh.tsv	199	normalize()	199	na
+b888bd93c1	device_utils.cuh.tsv	272	make_float2()	272	na
+b888bd93c1	device_utils.cuh.tsv	287	clamp()	287	na
+b888bd93c1	device_utils.cuh.tsv	302	fresnel_schlick()	302	na
+b888bd93c1	device_utils.cuh.tsv	314	luminance()	314	na
+b888bd93c1	device_utils.cuh.tsv	320	reflect()	320	na
+b888bd93c1	device_utils.cuh.tsv	324	refract()	324	na
+b888bd93c1	device_utils.cuh.tsv	335	basis_from_quaternion()	335	na
+b888bd93c1	device_utils.cuh.tsv	352	quaternion_from_basis()	352	na
+b888bd93c1	device_utils.cuh.tsv	394	lerp()	394	na
+b888bd93c1	device_utils.cuh.tsv	410	nlerp()	410	na
+b888bd93c1	device_utils.cuh.tsv	422	radial_function()	422	na
+b888bd93c1	device_utils.cuh.tsv	447	gaussian()	447	na
+b888bd93c1	device_utils.cuh.tsv	456	make_nanovec3f()	456	na
+b888bd93c1	grayscale.cuh.tsv	29	cuda_grayscale()	29	covered
+b888bd93c1	image_ops.cuh.tsv	33	cuda_image_alias()	33	covered
+b888bd93c1	image_ops.cuh.tsv	43	cuda_image_alias_float()	43	covered
+b888bd93c1	image_ops.cuh.tsv	59	cuda_image_alias_rgba16()	59	covered
+b888bd93c1	image_ops.cuh.tsv	68	cuda_image_gauss_blur_char()	68	covered
+b888bd93c1	image_ops.cuh.tsv	76	cuda_image_half4_to_uchar4()	76	covered
+b888bd93c1	image_ops.cuh.tsv	84	cuda_image_float4_to_uchar4()	84	covered
+b888bd93c1	image_ops.cuh.tsv	92	cuda_image_half4_to_uint16_t4()	92	covered
+b888bd93c1	image_ops.cuh.tsv	100	cuda_image_RGBDhalf4_to_Half4()	100	covered
+b888bd93c1	image_ops.cuh.tsv	108	cuda_depth_to_uchar4()	108	covered
+b888bd93c1	image_ops.cuh.tsv	116	cuda_RGBDhalf4_to_uchar()	116	covered
+b888bd93c1	image_ops.cuh.tsv	124	cuda_normal_to_uchar4()	124	covered
+b888bd93c1	image_ops.cuh.tsv	136	cuda_camera_exposure_correct()	136	covered
+b888bd93c1	lidar_clip.cuh.tsv	31	cuda_lidar_clip()	31	covered
+b888bd93c1	lidar_noise.cuh.tsv	33	cuda_lidar_noise_normal()	33	covered
+b888bd93c1	lidar_reduce.cuh.tsv	31	cuda_lidar_mean_reduce()	31	covered
+b888bd93c1	lidar_reduce.cuh.tsv	41	cuda_lidar_strong_reduce()	41	covered
+b888bd93c1	lidar_reduce.cuh.tsv	51	cuda_lidar_first_reduce()	51	covered
+b888bd93c1	lidar_reduce.cuh.tsv	61	cuda_lidar_dual_reduce()	61	covered
+b888bd93c1	lidar_shader.cuh.tsv	22	GetLidarPRD()	22	na
+b888bd93c1	lidar_shader.cuh.tsv	28	LidarShader()	28	na
+b888bd93c1	nn_prep.cuh.tsv	28	preprocess_RGBA8_to_FLOAT3()	28	covered
+b888bd93c1	nn_prep.cuh.tsv	34	preprocess_RGBA8_to_FLOAT4()	34	covered
+b888bd93c1	nn_prep.cuh.tsv	40	postprocess_FLOAT4_to_RGBA8()	40	covered
+b888bd93c1	nn_prep.cuh.tsv	48	preprocess_RGBA8_to_FLOAT4_CHW()	48	covered
+b888bd93c1	nn_prep.cuh.tsv	57	preprocess_normalize_float()	57	covered
+b888bd93c1	nn_prep.cuh.tsv	65	postprocess_FLOAT4_to_RGBA8_CHW()	65	covered
+b888bd93c1	normal_cam_shader.cuh.tsv	27	GetNormalCameraPRD()	27	na
+b888bd93c1	normal_cam_shader.cuh.tsv	36	NormalCamShader()	36	na
+b888bd93c1	phys_cam_ops.cuh.tsv	38	cuda_phys_cam_defocus_blur()	38	covered
+b888bd93c1	phys_cam_ops.cuh.tsv	53	cuda_phys_cam_vignetting()	53	covered
+b888bd93c1	phys_cam_ops.cuh.tsv	68	cuda_phys_cam_aggregator()	68	covered
+b888bd93c1	phys_cam_ops.cuh.tsv	84	cuda_phys_cam_noise()	84	covered
+b888bd93c1	phys_cam_ops.cuh.tsv	100	cuda_phys_cam_expsr2dv()	100	covered
+b888bd93c1	pointcloud.cuh.tsv	32	cuda_pointcloud_from_depth()	32	covered
+b888bd93c1	pointcloud.cuh.tsv	50	cuda_pointcloud_from_depth_dual_return()	50	covered
+b888bd93c1	radar_shader.cuh.tsv	24	GetRadarPRD()	24	na
+b888bd93c1	radar_shader.cuh.tsv	31	RadarShader()	31	na
+b888bd93c1	radarprocess.cuh.tsv	4	cuda_radar_angles()	4	na
+b888bd93c1	radarprocess.cuh.tsv	13	cuda_radar_pointcloud_from_angles()	13	covered
+b888bd93c1	radarprocess.cuh.tsv	22	cuda_radar_pointcloud_from_depth()	22	na
+b888bd93c1	segment_cam_shader.cuh.tsv	25	GetSegmentPRD()	25	na
+b888bd93c1	segment_cam_shader.cuh.tsv	32	SegmentCamShader()	32	na
+b888bd93c1	shader_utils.cuh.tsv	24	struct __device__	24	na
+b888bd93c1	shader_utils.cuh.tsv	32	GetOcclusionPRD()	32	na
+b888bd93c1	shader_utils.cuh.tsv	39	SampleCosineHemisphereDir()	39	na
+b888bd93c1	shader_utils.cuh.tsv	55	CrossProduct()	55	na
+b888bd93c1	shader_utils.cuh.tsv	59	NormalDist()	59	na
+b888bd93c1	shader_utils.cuh.tsv	67	HammonSmith()	67	na
+b888bd93c1	shader_utils.cuh.tsv	73	GetTriangleData()	73	na
+b888bd93c1	shader_utils.cuh.tsv	137	DefaultShadowPRD()	137	na
+b888bd93c1	shader_utils.cuh.tsv	146	SamplePointLight()	146	na
+b888bd93c1	shader_utils.cuh.tsv	159	SampleSpotLight()	159	na
+b888bd93c1	shader_utils.cuh.tsv	189	SampleLight()	189	na
+b888bd93c1	shader_utils.cuh.tsv	205	GetTexValFloat()	205	na
+b888bd93c1	shader_utils.cuh.tsv	211	GetTexFloat4ValFloat3()	211	na
+b888bd93c1	shader_utils.cuh.tsv	218	PrincipledBRDF()	218	na
+b888bd93c1	shader_utils.cuh.tsv	251	AddFogEffect()	251	na
+b888bd93c1	shader_utils.cuh.tsv	260	LambertianBSDFPdf()	260	na
+b888bd93c1	shader_utils.cuh.tsv	266	LambertianBSDFSample()	266	na
+b888bd93c1	shader_utils.cuh.tsv	289	RetroreflectiveBSDFPdf()	289	na
+b888bd93c1	shader_utils.cuh.tsv	296	RetroreflectiveBSDFSample()	296	na
+b888bd93c1	shader_utils.cuh.tsv	310	SampleBSDF()	310	na
+b888bd93c1	shader_utils.cuh.tsv	342	EvalBSDFPDF()	342	na
+b888bd93c1	shader_utils.cuh.tsv	369	ISPowerHeuristic()	369	na
+b888bd93c1	shader_utils.cuh.tsv	375	ComputeDirectLight()	375	na
+b888bd93c1	shadow_shader.cuh.tsv	25	GetShadowPRD()	25	na
+b888bd93c1	shadow_shader.cuh.tsv	32	ShadowShader()	32	na
+9fe6ce59cb	ChMeasures.h.tsv	34	class collision_measures	34	covered
+9fe6ce59cb	ChMeasures.h.tsv	84	solver_measures()	84	covered
+9fe6ce59cb	ChMeasures.h.tsv	117	class measures_container	117	covered
+9fe6ce59cb	ChSettings.h.tsv	95	solver_settings()	95	covered
+9fe6ce59cb	ChSettings.h.tsv	221	class settings_container	221	covered
+9fe6ce59cb	ChSettings.h.tsv	223	settings_container()	223	covered
+9fe6ce59cb	ChCollisionSystemChronoMulticore.h.tsv	43	SetNumThreads(int nthreads)	43	covered
+9fe6ce59cb	ChCollisionSystemChronoMulticore.h.tsv	51	PostProcess()	51	covered
+9fe6ce59cb	ChCollisionSystemChronoMulticore.h.tsv	59	ReportProximities(ChProximityContainer* mproximitycontainer)	59	covered
+9fe6ce59cb	ChContactContainerMulticore.h.tsv	44	RegisterAddContactCallback(std::shared_ptr<AddContactCallback> mcallback)	44	covered
+9fe6ce59cb	ChContactContainerMulticore.h.tsv	47	GetAddContactCallback()	47	covered
+9fe6ce59cb	ChContactContainerMulticoreNSC.h.tsv	39	AddContact(const ChCollisionInfo& cinfo, std::shared_ptr<ChContactMaterial> mat1, std::shared_ptr<ChContactMaterial> mat2)	39	covered
+9fe6ce59cb	ChContactContainerMulticoreNSC.h.tsv	44	AddContact(const ChCollisionInfo& cinfo)	44	covered
+9fe6ce59cb	ChContactContainerMulticoreSMC.h.tsv	41	AddContact(const ChCollisionInfo& cinfo, std::shared_ptr<ChContactMaterial> mat1, std::shared_ptr<ChContactMaterial> mat2)	41	covered
+9fe6ce59cb	ChContactContainerMulticoreSMC.h.tsv	46	AddContact(const ChCollisionInfo& cinfo)	46	covered
+9fe6ce59cb	ChConstraintBilateral.h.tsv	48	data_manager	48	na
+9fe6ce59cb	ChConstraintRigidRigid.h.tsv	42	Dx(const VectorType& x, VectorType& output)	42	covered
+9fe6ce59cb	ChConstraintRigidRigid.h.tsv	43	D_Tx(const VectorType& x, VectorType& output)	43	covered
+9fe6ce59cb	ChConstraintUtils.h.tsv	68	AppendRow3Weak	68	covered
+9fe6ce59cb	ChConstraintUtils.h.tsv	74	AppendRow6Weak	74	covered
+9fe6ce59cb	ChConstraintUtils.h.tsv	85	SetRow3Weak	85	covered
+9fe6ce59cb	ChConstraintUtils.h.tsv	95	SetCol3	95	covered
+9fe6ce59cb	ChConstraintUtils.h.tsv	101	SetCol6	101	covered
+9fe6ce59cb	ChConstraintUtils.h.tsv	118	Compute_Jacobian_Rolling(const quaternion& quat, const real3& U, const real3& V, const real3& W, real3& T1, real3& T2, real3& T3)	118	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	64	virtual void ComputeDOF()	64	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	66	virtual void InnerSolve()	66	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	70	virtual void UpdateRhs()	70	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	102	uint start_row	102	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	161	custom_vector<Mat33> shear_tensor	161	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	162	custom_vector<real> shear_trace	162	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	168	real yield_stress	168	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	180	real nu	180	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	181	real youngs_modulus	181	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	182	real hardening_coefficient	182	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	183	real lame_lambda	183	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	184	real lame_mu	184	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	185	real theta_s	185	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	186	real theta_c	186	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	187	real alpha_flip	187	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	227	real yield_stress	227	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	229	real nu	229	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	230	real youngs_modulus	230	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	231	real hardening_coefficient	231	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	232	real lame_lambda	232	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	233	real lame_mu	233	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	234	real theta_s	234	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	235	real theta_c	235	covered
+9fe6ce59cb	Ch3DOFContainer.h.tsv	236	real alpha_flip	236	covered
+9fe6ce59cb	ChSystemMulticore.h.tsv	86	SetMaterialCompositionStrategy(std::unique_ptr<ChContactMaterialCompositionStrategy>&& strategy)	86	covered
+9fe6ce59cb	ChSystemMulticore.h.tsv	227	AssembleSystem()	227	covered
+9fe6ce59cb	ChSystemMulticore.h.tsv	228	SolveSystem()	228	covered
+9fe6ce59cb	ChIterativeSolverMulticore.h.tsv	37	ChIterativeSolverMulticore	37	covered
+9fe6ce59cb	ChIterativeSolverMulticore.h.tsv	51	ComputeMassMatrix	51	covered
+9fe6ce59cb	ChIterativeSolverMulticore.h.tsv	55	GetResidual	55	covered
+9fe6ce59cb	ChIterativeSolverMulticore.h.tsv	123	host_SetContactForcesMap	123	covered
+e5fe46501c	ChMulticoreDefines.h.tsv	78	UNKNOWN	78	covered
+e5fe46501c	ChMulticoreDefines.h.tsv	82	enum class LoggingLevel	82	covered
+e5fe46501c	ChMulticoreDefines.h.tsv	83	LOG_NONE	83	covered
+e5fe46501c	ChMulticoreDefines.h.tsv	84	LOG_INFO	84	covered
+e5fe46501c	ChMulticoreDefines.h.tsv	85	LOG_TRACE	85	covered
+e5fe46501c	ChMulticoreDefines.h.tsv	86	LOG_WARNING	86	covered
+e5fe46501c	ChMulticoreDefines.h.tsv	87	LOG_ERROR	87	covered
+e5fe46501c	ChSystemMulticore.h.tsv	66	AddOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> newitem)	66	covered
+e5fe46501c	ChSystemMulticore.h.tsv	77	RecomputeThreads()	77	covered
+e5fe46501c	ChSystemMulticore.h.tsv	88	PrintStepStats()	88	covered
+e5fe46501c	ChSystemMulticore.h.tsv	109	GetTimerStep() const	109	covered
+e5fe46501c	ChSystemMulticore.h.tsv	112	GetTimerAdvance() const	112	covered
+e5fe46501c	ChSystemMulticore.h.tsv	116	GetTimerLSsolve() const	116	covered
+e5fe46501c	ChSystemMulticore.h.tsv	119	GetTimerLSsetup() const	119	covered
+e5fe46501c	ChSystemMulticore.h.tsv	122	GetTimerJacobian() const	122	covered
+e5fe46501c	ChSystemMulticore.h.tsv	125	GetTimerCollision() const	125	covered
+e5fe46501c	ChSystemMulticore.h.tsv	128	GetTimerSetup() const	128	covered
+e5fe46501c	ChSystemMulticore.h.tsv	131	GetTimerUpdate() const	131	covered
+e5fe46501c	ChSystemMulticore.h.tsv	172	SetNumThreads(int num_threads_chrono, int num_threads_collision = 0, int num_threads_eigen = 0)	172	covered
+e5fe46501c	ChSystemMulticore.h.tsv	176	EnableThreadTuning(int min_threads, int max_threads)	176	covered
+e5fe46501c	ChSystemMulticore.h.tsv	184	current_threads	184	covered
+e5fe46501c	ChSystemMulticore.h.tsv	220	SetContactContainer(std::shared_ptr<ChContactContainer> container)	220	covered
+e5fe46501c	ChSystemMulticore.h.tsv	248	SetContactContainer(std::shared_ptr<ChContactContainer> container)	248	covered
+e5fe46501c	ChSystemMulticore.h.tsv	253	PrintStepStats()	253	covered
+e5fe46501c	ChSystemMulticore.h.tsv	255	GetTimerProcessContact() const	255	covered
+e5fe46501c	ChIterativeSolverMulticore.h.tsv	42	Solve(ChSystemDescriptor& sysd)	42	na
+e5fe46501c	ChIterativeSolverMulticore.h.tsv	88	PreSolve()	88	na
+e5fe46501c	ChSolverMulticore.h.tsv	100	ComputeSRhs()	100	na

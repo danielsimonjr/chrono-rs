@@ -376,7 +376,7 @@ for f in "${sources[@]}"; do
 done
 wait
 "$compiler" "${flags[@]}" "$out/graph.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
-    -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/graph"
+    -no-pie -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/graph"
 "$out/graph" > "$out/cpp.csv"
 # The names that the constructors give without a name argument. Rows of OUT/defaults.csv: filter,name.
 "$out/graph" "$out/defaults.csv"
@@ -619,7 +619,7 @@ int main() {
 }
 CPP
 "$compiler" "${flags[@]}" -DCH_API_COMPILE_SENSOR "$out/settings.cpp" "$sensor"/sensors/ChVulkan{,Camera}Sensor.cpp "$out"/obj/*.o -L"$build/lib" -lChrono_core \
-    -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/settings"
+    -no-pie -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/settings"
 "$out/settings" > "$out/settings.csv"
 # ChFilterAccess of the eleven buffer types of the ray-traced sensors, on a camera of 10 Hz. Rows of OUT/access.csv:
 #   0,case,kind,lag,window                      a new sensor and filter; kind as BufferKind::ALL
@@ -727,7 +727,7 @@ int main() {
 }
 CPP
 "$compiler" "${flags[@]}" "$out/access.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
-    -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/access"
+    -no-pie -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/access"
 "$out/access" > "$out/access.csv"
 # The point cloud windows: ChFilterVisualizePointCloud, ChFilterRadarXYZVisualize and ChFilterRadarVisualizeCluster with
 # USE_SENSOR_GLFW on a stand-in of OpenGL that keeps the matrices of the fixed-function calls in f64, as the OpenGL 2.1
@@ -912,6 +912,6 @@ others=()
 for f in "$out"/obj/*.o; do
     case $f in *Visualize*) ;; *) others+=("$f") ;; esac
 done
-"$compiler" "$gl"/obj/*.o "${others[@]}" -L"$build/lib" -lChrono_core -Wl,--unresolved-symbols=ignore-all \
+"$compiler" "$gl"/obj/*.o "${others[@]}" -L"$build/lib" -lChrono_core -no-pie -Wl,--unresolved-symbols=ignore-all \
     -Wl,-rpath,"$build/lib" -o "$gl/window"
 "$gl/window" > "$out/window.csv"

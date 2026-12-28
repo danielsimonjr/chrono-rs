@@ -12,6 +12,8 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/tire-exchange.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat >"$tmp/main.cpp" <<'CPP'
+#include <filesystem>
+#include <stdexcept>
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/wheeled_vehicle/ChSpindle.h"
@@ -47,6 +49,22 @@ int main(int argc, char** argv) {
     sys.Update();
     tire->ReadCheckpoint(ChCheckpoint::Format::ASCII, argv[4]);
     spindle->SetChTime(0.001);
+    // An error opening the file must propagate through the tire API, including after a successful restore.
+    if (std::stoi(argv[2]) == 0) {
+        const auto dir = std::filesystem::path(argv[5]).parent_path();
+        const auto missing = dir / "missing" / "checkpoint.txt";
+        for (const auto& path : {dir, missing}) {
+            try {
+                tire->WriteCheckpoint(ChCheckpoint::Format::ASCII, path.string());
+                return 4;
+            } catch (const std::runtime_error& error) {
+                if (std::string(error.what()).find(path.string()) == std::string::npos)
+                    throw;
+            }
+        }
+        if (std::filesystem::exists(missing))
+            return 5;
+    }
     tire->WriteCheckpoint(ChCheckpoint::Format::ASCII, argv[5]);
 }
 CPP

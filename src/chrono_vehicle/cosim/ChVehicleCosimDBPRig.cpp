@@ -19,6 +19,9 @@
 //
 // =============================================================================
 
+#include <cmath>
+#include <stdexcept>
+
 #include "chrono/physics/ChSystem.h"
 #include "chrono/physics/ChLoadContainer.h"
 
@@ -32,12 +35,17 @@ namespace vehicle {
 
 // =============================================================================
 
+// The ramp evaluates both v*t/ramp and v/ramp. A zero ramp is a step.
+static bool ValidMotor(double v, double ramp) {
+    return std::isfinite(v) && (ramp == 0 || (std::isfinite(v / ramp) && std::isfinite(v * ramp)));
+}
+
 // Utility custom function for ramping up to a prescribed value.
 class ConstantFunction : public chrono::ChFunction {
   public:
     ConstantFunction(double max_value, double time_delay = 0, double time_ramp = 1) : m_max_value(max_value), m_time_delay(time_delay), m_time_ramp(time_ramp) {}
 
-    virtual ConstantFunction* Clone() const override { return new ConstantFunction(m_time_delay, m_time_ramp, m_max_value); }
+    virtual ConstantFunction* Clone() const override { return new ConstantFunction(*this); }
 
     virtual double GetVal(double t) const override {
         if (t <= m_time_delay)
@@ -96,17 +104,27 @@ ChVehicleCosimDBPRig::ChVehicleCosimDBPRig()
     : m_dbp_filter_window(0.1), m_dbp_filtered(0), m_slip_filter_window(0.1), m_slip_filtered(0), m_verbose(false), m_time_delay(0.2), m_time_ramp(0.5), m_wheel_radius(0) {}
 
 void ChVehicleCosimDBPRig::SetRampingIntervals(double delay, double ramp_time) {
+    if (delay < 0 || ramp_time < 0 || !std::isfinite(delay + ramp_time))
+        throw std::invalid_argument("DBP rig needs finite, nonnegative ramping intervals");
     m_time_delay = delay;
     m_time_ramp = ramp_time;
 }
 
 void ChVehicleCosimDBPRig::Initialize(std::shared_ptr<ChBody> chassis, double wheel_radius, double step_size) {
-    m_wheel_radius = wheel_radius;
+    if (!chassis || !chassis->GetSystem() || !std::isfinite(step_size) || step_size <= 0 || !std::isfinite(wheel_radius) || wheel_radius <= 0)
+        throw std::invalid_argument("DBP rig needs an attached chassis, positive wheel radius and positive step");
 
-    // Initialize filters
-    int nw_dbp = static_cast<int>(std::round(m_dbp_filter_window / step_size));
+    // Match the bounded running averages in the portable implementation. Validate before narrowing to int.
+    auto samples = [step_size](double window) {
+        double n = std::round(window / step_size);
+        if (!(n >= 1 && n <= (1 << 20)))
+            throw std::invalid_argument("DBP rig filter window must contain 1 to 2^20 samples");
+        return static_cast<int>(n);
+    };
+    int nw_dbp = samples(m_dbp_filter_window);
+    int nw_slip = samples(m_slip_filter_window);
+    m_wheel_radius = wheel_radius;
     m_dbp_filter = chrono_types::make_unique<utils::ChRunningAverage>(nw_dbp);
-    int nw_slip = static_cast<int>(std::round(m_slip_filter_window / step_size));
     m_slip_filter = chrono_types::make_unique<utils::ChRunningAverage>(nw_slip);
 
     // Create the ground and carrier bodies
@@ -134,10 +152,11 @@ void ChVehicleCosimDBPRig::Advance(double step_size) {
 }
 
 double ChVehicleCosimDBPRig::GetSlip() const {
-    double lin_vel = GetLinVel();
-    double ang_vel = GetAngVel();
-    double slip = std::abs(ang_vel) > 1e-4 ? 1 - lin_vel / (ang_vel * m_wheel_radius) : 0.0;
-    return slip;
+    const double omega = GetAngVel();
+    const double speed = omega * m_wheel_radius;
+    if (std::abs(omega) <= 1e-4 || speed == 0)
+        return 0;
+    return 1 - GetLinVel() / speed;
 }
 
 // =============================================================================
@@ -166,24 +185,33 @@ ChVehicleCosimDBPRigImposedSlip::ActuationType ChVehicleCosimDBPRigImposedSlip::
 }
 
 void ChVehicleCosimDBPRigImposedSlip::Initialize(std::shared_ptr<ChBody> chassis, double wheel_radius, double step_size) {
-    // Initialize base class
-    ChVehicleCosimDBPRig::Initialize(chassis, wheel_radius, step_size);
-
-    // Calculate rig linear velocity and wheel angular velocity
+    // Derive both commands before mutating the rig or attaching anything to the system.
+    if (!std::isfinite(wheel_radius) || wheel_radius <= 0 || !std::isfinite(m_base_vel) || !std::isfinite(m_slip))
+        throw std::invalid_argument("Imposed slip needs a positive finite radius and finite velocity and slip");
+    double lin_vel = 0;
+    double ang_vel = 0;
     switch (m_act_type) {
         case ActuationType::SET_ANG_VEL:
-            m_ang_vel = m_base_vel;
-            m_lin_vel = (m_ang_vel * wheel_radius) * (1.0 - m_slip);
+            ang_vel = m_base_vel;
+            lin_vel = (ang_vel * wheel_radius) * (1.0 - m_slip);
             break;
-        case ActuationType::SET_LIN_VEL:
-            m_lin_vel = m_base_vel;
-            m_ang_vel = m_lin_vel / (wheel_radius * (1.0 - m_slip));
+        case ActuationType::SET_LIN_VEL: {
+            const double denominator = wheel_radius * (1.0 - m_slip);
+            if (denominator == 0 || !std::isfinite(denominator))
+                throw std::invalid_argument("Imposed linear velocity requires a finite, nonzero radius times (1 - slip)");
+            lin_vel = m_base_vel;
+            ang_vel = lin_vel / denominator;
             break;
+        }
         default:
-            m_ang_vel = 0;
-            m_lin_vel = 0;
             break;
     }
+    if (!ValidMotor(lin_vel, m_time_ramp) || !ValidMotor(ang_vel, m_time_ramp) || !std::isfinite(ang_vel * wheel_radius))
+        throw std::invalid_argument("Nonfinite imposed-slip motor command");
+
+    ChVehicleCosimDBPRig::Initialize(chassis, wheel_radius, step_size);
+    m_lin_vel = lin_vel;
+    m_ang_vel = ang_vel;
 
     // Motor functions
     m_lin_motor_func = chrono_types::make_shared<ConstantFunction>(m_lin_vel, m_time_delay, m_time_ramp);
@@ -225,7 +253,8 @@ double ChVehicleCosimDBPRigImposedSlip::GetDBP() const {
 ChVehicleCosimDBPRigImposedAngVel::ChVehicleCosimDBPRigImposedAngVel(double ang_vel, double force_rate) : m_ang_vel(ang_vel), m_force_rate(force_rate) {}
 
 void ChVehicleCosimDBPRigImposedAngVel::Initialize(std::shared_ptr<ChBody> chassis, double wheel_radius, double step_size) {
-    // Initialize base class
+    if (!ValidMotor(m_ang_vel, m_time_ramp) || !std::isfinite(m_force_rate))
+        throw std::invalid_argument("Imposed angular velocity requires a finite motor ramp and force rate");
     ChVehicleCosimDBPRig::Initialize(chassis, wheel_radius, step_size);
 
     // Motor function
@@ -237,7 +266,7 @@ void ChVehicleCosimDBPRigImposedAngVel::Initialize(std::shared_ptr<ChBody> chass
     chassis->GetSystem()->AddLink(prism_horiz);
 
     // Apply a resistive force to carrier body
-    auto ramp = chrono_types::make_shared<RampFunction>(m_force_rate, 0.2 + 0.5);
+    auto ramp = chrono_types::make_shared<RampFunction>(m_force_rate, GetTimeDelay());
     m_DBP_force = chrono_types::make_shared<ChLoadBodyForce>(m_carrier, ChVector3d(-1, 0, 0), true, VNULL, true);
     m_DBP_force->SetModulationFunction(ramp);
 

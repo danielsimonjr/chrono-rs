@@ -1145,7 +1145,7 @@ impl Builder<'_> {
         Ok(out)
     }
 
-    /// The meshes of `Populate`. The compiled class leaves the points of a beam where the file has them, for each
+    /// The meshes of `Populate`. The legacy C++ class left the points in model coordinates for each
     /// instance (ChParserMbsYAML.cpp:1492); the default places them in the model frame, as `Populate` documents.
     fn meshes(&mut self) -> Result<Vec<(String, usize)>, BuildError> {
         let mut out = Vec::new();
@@ -1220,7 +1220,7 @@ impl Builder<'_> {
         Ok(out)
     }
 
-    /// The links between nodes and bodies. `FindNodeXYZ` of the compiled class reads one node list of all instances
+    /// The links between nodes and bodies. The legacy `FindNodeXYZ` read one shared node list for all instances
     /// (ChParserMbsYAML.cpp:1201), so the bodies of a later instance hold the nodes of the first one.
     fn mesh_links(&mut self, meshes: &[(String, usize)]) -> Result<Vec<usize>, BuildError> {
         let mut out = Vec::new();
