@@ -211,7 +211,7 @@ impl TMeasyTire {
             } else {
                 0.
             },
-            camber: axle.dot(normal).atan2(axle.dot(lateral)),
+            camber: camber_angle(axle.dot(normal), axle.dot(lateral)),
         })
     }
 }
@@ -284,12 +284,17 @@ impl TMeasyModel {
         // ChFunctionSineStep blends on signed forward speed.
         let u = ((vx - 1.) / 2.).clamp(0., 1.);
         let tau = std::f64::consts::TAU;
-        let blend = u - (tau * u).sin() / tau;
+        let wave = if cfg!(windows) {
+            crate::math::turn_sin_cos(tau * u).0
+        } else {
+            (tau * u).sin()
+        };
+        let blend = u - wave / tau;
         let fx = (1. - blend) * slow[0] + blend * fast[0];
         let fy = (1. - blend) * slow[1] + blend * fast[1];
-        let gamma = axle.dot(normal).atan2(axle.dot(lateral));
+        let gamma = camber_angle(axle.dot(normal), axle.dot(lateral));
         let mx = -(tire.width * tire.width * (d1 + 2. * d2 * depth) / 12.) * gamma;
-        let my = -tire.rolling_resistance * fz * tire.radius * state.omega.tanh();
+        let my = -tire.rolling_resistance * fz * tire.radius * rolling_factor(state.omega);
         let mz = if vx >= 1. {
             -fy * (2. * (tire.radius * depth).sqrt()) * trail
         } else {
@@ -318,6 +323,25 @@ pub(super) fn reported_slip(vx: f64, omega: f64, previous_radius: f64) -> Option
         0.
     };
     (vx.is_finite() && slip.is_finite()).then_some(slip)
+}
+
+// The Windows CRT rounds both moments differently near standstill. In the
+// coupled HMMWV solve that changes the BB iteration path before steering.
+// Preserve the existing Linux and Wasm arithmetic for their paired replays.
+fn camber_angle(z: f64, y: f64) -> f64 {
+    if cfg!(windows) {
+        crate::math::camber_atan2(z, y)
+    } else {
+        z.atan2(y)
+    }
+}
+
+fn rolling_factor(omega: f64) -> f64 {
+    if cfg!(windows) {
+        crate::math::rolling_tanh(omega)
+    } else {
+        omega.tanh()
+    }
 }
 
 fn bristles(old: [f64; 2], slip: [f64; 2], limit: f64, dt: f64) -> Option<([f64; 2], [f64; 2])> {

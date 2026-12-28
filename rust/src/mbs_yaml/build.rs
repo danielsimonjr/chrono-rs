@@ -145,7 +145,22 @@ pub fn sample_function(spec: &FunctionSpec, t: f64) -> Option<[f64; 2]> {
             frequency,
             phase,
             shift,
-        } => functions::sine(t, *amplitude, *frequency, *phase, *shift),
+        } => functions::sine_rate_with(
+            t,
+            *amplitude,
+            std::f64::consts::TAU * frequency,
+            *phase,
+            *shift,
+            |angle| {
+                // One ulp of motor position can select another Barzilai-Borwein iterate.
+                // Use the same circular samples as the tire grid within its reduction range.
+                if angle.abs() <= 2. * std::f64::consts::TAU {
+                    crate::math::turn_sin_cos(angle)
+                } else {
+                    angle.sin_cos()
+                }
+            },
+        ),
         FunctionSpec::Ramp { intercept, slope } => functions::ramp(t, *intercept, *slope),
         FunctionSpec::Data(points) => {
             let table = Interpolator::new(points.iter().map(|p| (p[0], p[1])).collect(), false)?;
@@ -343,7 +358,8 @@ pub struct Model {
     /// out-of-date system: the value set at the start of a step acts one step later. The
     /// system is out of date before its first step, so the first value acts in the first
     /// two steps. For implicit steps, compiled mode also uses the last assembled lock Jacobian in the
-    /// reaction residual and reproduces PSOR's missing HHT mass factor. Failed Newton solves are refused in both modes.
+    /// reaction residual. The separate [Self::set_legacy_psor_mass_factor] replays the pre-#580 solver.
+    /// Failed Newton solves are refused in both modes.
     /// By default the value acts in the step that it was set for, as the parser
     /// documents ("applied ... in ChParserMbsYAML::DoStepDynamics"). For the same reason a POSITION
     /// motor with a controller solves a step with the constraint error of the actuation of the step before.
@@ -1584,6 +1600,13 @@ impl Model {
         }
         c.value = value;
         Some(())
+    }
+
+    /// Replay the pre-#580 PSOR behavior for an archived YAML model. Only HHT corrections use a non-unit mass factor.
+    pub fn set_legacy_psor_mass_factor(&mut self, on: bool) {
+        let mut quirks = self.system.compiled_quirks();
+        quirks.psor_mass_factor = on;
+        self.system.set_compiled_quirks(quirks);
     }
 
     /// Like [Self::step], reporting the selected integrator on failure. A failed solve cannot publish a trial state.

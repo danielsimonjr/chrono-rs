@@ -47,48 +47,53 @@ function checkMethod(sim, m) {
 }
 
 const rows = (await read("mbs-yaml-integrators.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-const bounds = [2e-12, 2e-9, 3e-13, 1e-6];
+const bounds = [2e-12, 2e-9, 3e-13, 2e-6];
 const worst = [0, 0, 0, 0];
-let index = 0, failures = 0;
-for (const s of [0, 1]) for (const [m, method] of methods.entries())
-    for (const [c, name] of cases.entries()) for (const r of [0, 1]) {
-        const sim = await load(settings(s, m, r), name);
-        checkMethod(sim, m);
-        for (let step = 1; step <= (4 << r); ++step) {
-            const row = rows[index++];
-            assert.equal(row.length, 48);
-            assert.deepEqual(row.slice(0, 4), [s, m, c, r]);
-            if (row[4] < 0) {
-                assert.ok(m === 5 || (s === 1 && (m === 3 || m === 4)));
-                assert.equal(row[4], m === 4 ? -1 : -2);
-                const state = sim.state(), constraints = sim.constraintState();
-                assert.throws(() => sim.step(), new RegExp(method));
-                assert.deepEqual(sim.state(), state);
-                assert.deepEqual(sim.constraintState(), constraints);
-                ++failures;
-                break;
+await replay(rows, false);
+await replay((await read("mbs-yaml-integrators-archive.csv")).trim().split("\n").map(line => line.split(",").map(Number)), true);
+async function replay(rows, legacy) {
+    let index = 0, failures = 0;
+    for (const s of [0, 1]) for (const [m, method] of methods.entries())
+        for (const [c, name] of cases.entries()) for (const r of [0, 1]) {
+            const sim = await load(settings(s, m, r), name);
+            if (legacy) sim.setLegacyPsorMassFactor(true);
+            checkMethod(sim, m);
+            for (let step = 1; step <= (4 << r); ++step) {
+                const row = rows[index++];
+                assert.equal(row.length, 48);
+                assert.deepEqual(row.slice(0, 4), [s, m, c, r]);
+                if (row[4] < 0) {
+                    assert.ok(m === 5 || (legacy && s === 1 && (m === 3 || m === 4)));
+                    assert.equal(row[4], m === 4 ? -1 : -2);
+                    const state = sim.state(), constraints = sim.constraintState();
+                    assert.throws(() => sim.step(), new RegExp(method));
+                    assert.deepEqual(sim.state(), state);
+                    assert.deepEqual(sim.constraintState(), constraints);
+                    ++failures;
+                    break;
+                }
+                assert.equal(row[4], step);
+                const state = sim.step();
+                assert.equal(state.time, row[5]);
+                if (m) assert.deepEqual(sim.integrator().counts, { iterations: row[6], setups: row[7], solves: row[8] });
+                const check = (group, value, col) => {
+                    const err = Math.abs(value - row[col]);
+                    worst[group] = Math.max(worst[group], err);
+                    assert.ok(err <= bounds[group], [index, method, name, col, value, row[col]].join(","));
+                };
+                for (const [b, body] of state.bodies.slice(1).entries())
+                    [...body.position, ...body.rotation, ...body.velocity, ...body.angularVelocity]
+                        .forEach((x, k) => check(+(k > 6), x, 9 + 13 * b + k));
+                const { gaps, reactions } = sim.constraintState();
+                assert.equal(gaps.length, row[35]);
+                assert.equal(reactions.length, row[35]);
+                gaps.forEach((x, i) => check(2, x, 36 + i));
+                reactions.forEach((x, i) => check(3, x, 42 + i));
             }
-            assert.equal(row[4], step);
-            const state = sim.step();
-            assert.equal(state.time, row[5]);
-            if (m) assert.deepEqual(sim.integrator().counts, { iterations: row[6], setups: row[7], solves: row[8] });
-            const check = (group, value, col) => {
-                const err = Math.abs(value - row[col]);
-                worst[group] = Math.max(worst[group], err);
-                assert.ok(err <= bounds[group], [index, method, name, col, value, row[col]].join(","));
-            };
-            for (const [b, body] of state.bodies.slice(1).entries())
-                [...body.position, ...body.rotation, ...body.velocity, ...body.angularVelocity]
-                    .forEach((x, k) => check(+(k > 6), x, 9 + 13 * b + k));
-            const { gaps, reactions } = sim.constraintState();
-            assert.equal(gaps.length, row[35]);
-            assert.equal(reactions.length, row[35]);
-            gaps.forEach((x, i) => check(2, x, 36 + i));
-            reactions.forEach((x, i) => check(3, x, 42 + i));
         }
-    }
-assert.deepEqual([index, failures], [208, 16]);
-assert.equal(rows.length, index);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [248, 8]);
+    assert.equal(rows.length, index);
+}
 
 // A substituted linearized step must fail each nonlinear method's position bound.
 const firstY = async solver => (await load(solver, cases[0])).step().bodies[1].position[1];

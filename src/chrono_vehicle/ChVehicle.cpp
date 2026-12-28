@@ -216,6 +216,10 @@ void ChVehicle::Relocate(const ChVector2d& xy_pos, double yaw_angle) {
         body->SetPosDt(new_pos_dt);
         body->SetAngVelParent(new_ang_vel);
     }
+
+    // The links still cache forces and constraint frames from before the move.
+    // With no contacts, AdvanceDynamics would otherwise reuse them for one step.
+    m_system->ForceUpdate();
 }
 
 // -----------------------------------------------------------------------------

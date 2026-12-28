@@ -936,10 +936,11 @@ impl WheeledVehicle {
     /// The shaft engine (ChShaftsThermalEngine of the torque and the losses map) and the torque converter apply in
     /// each step the torques of the state at the end of the step before, as `ChSystem::Update` leaves them: the
     /// engine speed before [Self::synchronize] sets it to the transmission motorshaft speed, and the throttle of
-    /// the synchronization before. A compiled step updates afresh first only for an NSC system with contacts
-    /// (ChSystem.cpp:1661-1671), so this is the compiled step of a system without contacts, as
-    /// [Self::set_brake_lag] is for the brakes. Off by default: the engine acts at the speed and the throttle of
-    /// the present synchronization. The first step after installation takes the present torques either way, as
+    /// the synchronization before. A compiled step updates afresh for NSC contacts or after a forced system
+    /// update (ChSystem.cpp:1661-1671). When replaying a compiled relocation, disable this lag for the first
+    /// step after the move (ChVehicle.cpp:214). For ordinary steps without contacts this setting mirrors
+    /// [Self::set_brake_lag] for the brakes. The setting is off by default. The engine then uses the speed and
+    /// throttle of the present synchronization. The first step after installation takes the present torques either way, as
     /// the compiled first step updates before it starts.
     pub fn set_powertrain_lag(&mut self, lag: bool) {
         self.powertrain_lag = lag;
