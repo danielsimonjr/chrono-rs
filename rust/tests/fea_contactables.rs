@@ -137,7 +137,8 @@ impl Fixture {
 #[test]
 fn proxies_match_the_compiled_contactables() {
     let rows = rows();
-    let f = fixture(true);
+    let mut f = fixture(true);
+    f.segments.set_compiled_quirks(false);
     let p = row(&rows, 9, 5, 0);
     let plane = [
         Vec3::new(p[3], p[6], p[9]),
@@ -371,7 +372,7 @@ fn documented_rotation_node_and_segment() {
         .unwrap();
     assert!(
         (quirk - expected).norm() > 1e-3,
-        "the compiled point reads the rotation of node 1"
+        "the archived C++ point reads the rotation of node 1"
     );
     let w = seg.state_block_vel();
     let speed = seg.contact_point_speed(p, &x, &w).unwrap();
@@ -388,6 +389,11 @@ fn documented_rotation_node_and_segment() {
         0,
     )
     .unwrap();
+    // Reuse the vector with a vanishing moment. The two old torque blocks must disappear.
+    seg.compute_q(Vec3::new(1., 2., 3.), Vec3::ZERO, p, &x, &mut q, 0)
+        .unwrap();
+    assert_eq!(&q[3..6], &[0.; 3]);
+    assert_eq!(&q[9..12], &[0.; 3]);
     let qu = seg.compute_u_from_p(p).unwrap();
     for k in 0..3 {
         assert!((q[6 + k] - [1., 2., 3.][k] * qu).abs() < 1e-15);
