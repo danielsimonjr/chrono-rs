@@ -163,6 +163,7 @@ wheeled-parking.csv	wheeled-parking		parking.csv
 wheeled-difflock.csv	wheeled-difflock		difflock.csv
 wheeled-simple-map.csv	wheeled-simple-map		simple-map.csv
 wheeled-wheel-spin.csv	wheeled-wheel-spin		wheel-spin.csv
+brake-release.csv	brake-release		brake-release.csv
 wheeled-brake-lock.csv	wheeled-brake-lock		brake-lock.csv
 wheeled-chassis-loads.csv	wheeled-chassis-loads		loads.csv
 wheeled-input-lag.csv	wheeled-input-lag		input-lag.csv
