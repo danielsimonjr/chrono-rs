@@ -21,6 +21,7 @@ measure inventory status and cannot be converted to a completion percentage.
 **Declaration coverage is 99.93%** (28,107 of 28,127 applicable entries).
 Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
 The audit has 20 open and 5,611 inapplicable entries.
+[Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 
 **C++ reference replay pass rate** counts each CSV in [Reference replays](#reference-replays)
@@ -98,6 +99,7 @@ the cited Rust items, browser bindings and tests.
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
+| Rust references | [#553](https://github.com/danielsimonjr/chrono-rs/issues/553) identified 77 module-only and 56 mixed cells at `1877b8c3cd`. Of those 133 declarations, 131 now cite named Rust items, including all 17 affected [Bullet classes](audits/bullet.folder.tsv). The FSI export macro and parser namespace have [module-wide rationales](audits/README.md#rust-references). | Keep each declaration in the applicable denominator once, including declarations whose Rust, JavaScript or test evidence is incomplete. Only wholly inapplicable declarations are excluded. |
 | Source coverage | [#408](https://github.com/danielsimonjr/chrono-rs/pull/408) added 596 entries from 19 previously omitted files. The expanded review found 201 open entries across 33,734 declarations. | Review numerical behavior even for entries with named tests. |
 | Multicore math | [#417](https://github.com/danielsimonjr/chrono-rs/pull/417) reduced that count to 104. Focused Rust and Wasm tests replay 20 vector, 28 helper and 12 compact-operation samples. | Keep scalar and SIMD differences explicit. The C++ AVX padding defect in [#422](https://github.com/danielsimonjr/chrono-rs/issues/422) has no stable numerical result to reproduce. |
 | Shell tires | [#411](https://github.com/danielsimonjr/chrono-rs/pull/411) covered eight material coefficients. [Moving tire mounts](#moving-tire-mounts-and-solid-tires) covers the signed offsets in #406 and the node rates in #533. | Five of 400 lug connections choose the other triangle at a distance tie. |
