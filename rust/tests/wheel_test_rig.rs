@@ -459,6 +459,18 @@ fn rig_visualization() {
         let rack = &steering.shapes[5];
         assert_eq!(rack.body, "rig_rack");
         assert_eq!(rack.shape.frame.position, Vec3::ZERO);
+        assert!(matches!(
+            rack.shape.geometry,
+            VisualGeometry::Primitive(Shape::Cylinder {
+                radius: 0.025,
+                height: 0.4
+            })
+        ));
+        assert_eq!(
+            rack.shape.material.unwrap().diffuse,
+            Color::new(0.35, 0.32, 0.29)
+        );
+        assert_eq!(rack.roughness, 0.6);
         assert!((rack.shape.frame.rotation.rotate(Vec3::Z) - Vec3::Y).norm() < 1e-14);
     }
     let mut compiled = WheelTestRig::new(true);
@@ -467,5 +479,5 @@ fn rig_visualization() {
     compiled.set_visualization_type(V::None);
     let fixed = compiled.visualization(Layout::Steerable).unwrap();
     assert_eq!(fixed.tire, V::Mesh);
-    assert_eq!(fixed.shapes[5].shape.frame.position.z, -0.4);
+    assert_eq!(fixed.shapes[5].shape.frame.position, -0.4 * Vec3::Z);
 }
