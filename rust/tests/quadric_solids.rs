@@ -12,6 +12,12 @@ fn xyz(p: Vec3) -> [f64; 3] {
 
 #[test]
 fn physical_moments_and_chrono_getter_conventions() {
+    let cone = Cone::new(1., 4.).unwrap().properties();
+    assert_eq!(cone.center, Vec3::new(0., 0., -1.));
+    assert_eq!(cone.chrono_barycenter, Vec3::ZERO);
+    assert_eq!(cone.gyration, Vec3::new(0.75, 0.75, 0.3));
+    assert_eq!(cone.chrono_gyration, Vec3::new(1.75, 1.75, 0.3));
+
     let rows = include_str!("quadric-solids.csv");
     assert_eq!(rows.lines().count(), 24);
     for line in rows.lines() {
@@ -25,6 +31,7 @@ fn physical_moments_and_chrono_getter_conventions() {
             assert_eq!(cone.height(), r[2]);
             let p = cone.properties();
             assert_eq!(p.center, Vec3::new(0., 0., -r[2] * 0.25));
+            assert_eq!(p.chrono_barycenter, Vec3::ZERO);
             close(
                 p.gyration.x + p.center.z * p.center.z,
                 p.chrono_gyration.x,
@@ -51,7 +58,7 @@ fn physical_moments_and_chrono_getter_conventions() {
         for (v, start) in [
             (calc, 5), // Corrected getter and static helper agree.
             (calc, 8),
-            (p.chrono_barycenter, 11),
+            (p.center, 11),
             (p.bounds.min, 14),
             (p.bounds.max, 17),
         ] {

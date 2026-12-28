@@ -238,10 +238,15 @@ void ChMixtureIngredient::CalcGeometricProps(const ChVector3d& size, double& vol
             volume = ChCylinder::CalcVolume(size.x(), size.y());
             gyration = ChCylinder::CalcGyration(size.x(), size.y()).diagonal();
             break;
-        case MixtureType::CONE:
+        case MixtureType::CONE: {
             volume = ChCone::CalcVolume(size.x(), size.z());
-            gyration = ChCone::CalcGyration(size.x(), size.z()).diagonal();
+            // The body frame is centroidal. ChCone::CalcGyration uses the axis midpoint.
+            const double r2 = size.x() * size.x();
+            const double h2 = size.z() * size.z();
+            const double transverse = (3.0 / 20.0) * r2 + (3.0 / 80.0) * h2;
+            gyration = ChVector3d(transverse, transverse, (3.0 / 10.0) * r2);
             break;
+        }
         case MixtureType::CAPSULE:
             volume = ChCapsule::CalcVolume(size.x(), size.z());
             gyration = ChCapsule::CalcGyration(size.x(), size.z()).diagonal();
@@ -571,9 +576,13 @@ void ChGenerator::CreateObjects(const PointVector& points, const ChVector3d& vel
             case MixtureType::CYLINDER:
                 AddCylinderGeometry(body.get(), mat, size.x(), size.y());
                 break;
-            case MixtureType::CONE:
-                AddConeGeometry(body.get(), mat, size.x(), size.z());
+            case MixtureType::CONE: {
+                // Preserve the sampled world position of the collision and visual geometry.
+                const auto center = ChCone(size.x(), size.z()).Barycenter();
+                body->SetPos(points[i] + center);
+                AddConeGeometry(body.get(), mat, size.x(), size.z(), -center);
                 break;
+            }
             case MixtureType::CAPSULE:
                 AddCapsuleGeometry(body.get(), mat, size.x(), size.z());
                 break;

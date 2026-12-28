@@ -15,7 +15,7 @@ pub struct QuadricProperties {
     pub center: Vec3,
     /// Principal moments per unit mass about the physical center of mass.
     pub gyration: Vec3,
-    /// ChCone and ChEllipsoid both return the local origin.
+    /// Historical local origin returned by ChCone before #604. Use `center` for the corrected centroid.
     pub chrono_barycenter: Vec3,
     /// Historical getter values used by archived replays. ChCone uses the
     /// axis midpoint. Before #602 the ellipsoid getter returned one quarter

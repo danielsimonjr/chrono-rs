@@ -23,7 +23,7 @@ namespace chrono {
 /// @{
 
 /// A conical geometric object for collisions and visualization.
-/// The cone is assumed to be aligned with the z axis of a frame with origin at the cone axis center.
+/// The local origin is the axis midpoint, with the base at z = -h/2 and the apex at z = h/2.
 class ChApi ChCone : public ChVolume {
   public:
     ChCone() : r(0), h(0) {}
@@ -40,7 +40,7 @@ class ChApi ChCone : public ChVolume {
     /// Return the volume of this solid.
     virtual double GetVolume() const override;
 
-    /// Return the gyration matrix for this solid.
+    /// Return the inertia per unit mass about the axis midpoint.
     virtual ChMatrix33<> GetGyration() const override;
 
     /// Compute bounding box along the directions of the shape definition frame.
@@ -49,8 +49,8 @@ class ChApi ChCone : public ChVolume {
     /// Return the radius of a bounding sphere for this geometry.
     virtual double GetBoundingSphereRadius() const override;
 
-    /// Compute the barycenter of the cone.
-    virtual ChVector3d Barycenter() const override { return ChVector3d(); }
+    /// Return the homogeneous solid centroid, one quarter of the height above the base.
+    virtual ChVector3d Barycenter() const override { return ChVector3d(0, 0, -h / 4); }
 
     /// Evaluate position in box volume.
     virtual ChVector3d Evaluate(double parU, double parV, double parW) const override {
@@ -67,7 +67,7 @@ class ChApi ChCone : public ChVolume {
     /// Return the volume of this type of solid with given dimensions.
     static double CalcVolume(double radius, double height);
 
-    /// Return the gyration matrix of this type of solid with given dimensions.
+    /// Return the inertia per unit mass about the axis midpoint for the given dimensions.
     static ChMatrix33<> CalcGyration(double radius, double height);
 
     /// Return the bounding box of this type of solid with given dimensions.

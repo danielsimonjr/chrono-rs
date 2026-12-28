@@ -107,6 +107,11 @@ fn record(b: &GeneratedBody) -> Vec<f64> {
     v.extend(shared.into_iter().chain(rest).map(f64::from));
     let shapes = b.body.shapes.collision.shape_instances();
     assert_eq!((shapes.len(), b.body.shapes.visuals.len()), (1, 1));
+    if b.kind == MixtureType::Cone {
+        let offset = Vec3::new(0., 0., b.size.z / 4.);
+        assert_eq!(shapes[0].frame.position, offset);
+        assert_eq!(b.body.shapes.visuals[0].frame.position, offset);
+    }
     v.push(f64::from(shapes[0].shape.kind() as i32));
     v
 }

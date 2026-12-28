@@ -10,7 +10,7 @@ GetVolume	41	rust/src/geometry/quadric.rs Cone::properties().volume	coneProperti
 GetGyration	44	rust/src/geometry/quadric.rs Cone::properties().chrono_gyration	coneProperties.chronoGyration	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Chrono getter convention with physical moments separate.
 GetBoundingBox	47	rust/src/geometry/quadric.rs Cone::properties().bounds	coneProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
 GetBoundingSphereRadius	50	rust/src/geometry/quadric.rs Cone::properties().bounding_radius	coneProperties.boundingRadius	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
-Barycenter	53	rust/src/geometry/quadric.rs Cone::properties().chrono_barycenter	coneProperties.chronoBarycenter	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+Barycenter	53	rust/src/geometry/quadric.rs Cone::properties().center	coneProperties.center	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Centroid at -h/4. The historical chrono_barycenter and chronoBarycenter fields retain the midpoint.
 Evaluate	56	rust/src/geometry/any.rs AnyGeometry::evaluate	createGeometry evaluate	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — C++ marks it TODO and returns the center, the documented ChVolume default.
 GetRadius	62	rust/src/geometry/quadric.rs Cone::radius	coneProperties.radius	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs (not named)
 GetHeight	65	rust/src/geometry/quadric.rs Cone::height	coneProperties.height	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs (not named)

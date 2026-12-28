@@ -17,6 +17,12 @@ function compare(actual, expected, tolerance) {
     return error;
 }
 
+const cone = await coneProperties(source, 1, 4);
+assert.deepEqual(cone.center, [0, 0, -1]);
+assert.deepEqual(cone.chronoBarycenter, [0, 0, 0]);
+assert.deepEqual(cone.gyration, [0.75, 0.75, 0.3]);
+assert.deepEqual(cone.chronoGyration, [1.75, 1.75, 0.3]);
+
 let peak = 0;
 for (const row of rows) {
     const [kind, x,y,z] = row;
@@ -25,9 +31,10 @@ for (const row of rows) {
         : await ellipsoidProperties(source, [x,y,z], {segments, bands});
     const moment = kind === 0 ? p.chronoGyration : p.gyration;
     compare([p.volume, ...moment, ...moment,
-        ...p.chronoBarycenter, ...p.bounds.min, ...p.bounds.max, p.boundingRadius], row.slice(4,21), 1e-14);
+        ...p.center, ...p.bounds.min, ...p.bounds.max, p.boundingRadius], row.slice(4,21), 1e-14);
     if (kind === 0) {
         assert.deepEqual(p.center, [0,0,-y/4]);
+        assert.deepEqual(p.chronoBarycenter, [0,0,0]);
         compare(p.gyration, p.chronoGyration.map((v,i) => i === 2 ? v : v - y*y/16), 1e-15);
     } else {
         assert.deepEqual(p.center, [0,0,0]);

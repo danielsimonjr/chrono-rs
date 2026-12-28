@@ -60,6 +60,13 @@ function record(b, method) {
     const m = b.material;
     assert.deepEqual([b.collisionShapes.length, b.visualShapes.length], [1, 1]);
     assert.equal(b.collisionShapes[0].type, b.type);
+    if (b.type === "cone") {
+        for (const shape of [b.collisionShapes[0], b.visualShapes[0]]) {
+            assert.equal(Math.abs(shape.frame.position[0]), 0);
+            assert.equal(Math.abs(shape.frame.position[1]), 0);
+            assert.equal(shape.frame.position[2], b.size[2] / 4);
+        }
+    }
     return [b.tag, TYPES.indexOf(b.type), b.density, ...b.size, b.mass, b.inertia[0], b.inertia[4], b.inertia[8],
         ...b.frame.position, ...b.velocity, m.staticFriction, m.slidingFriction, m.restitution,
         ...method === "nsc" ? [m.cohesion, 0, 0] : [m.adhesion, m.youngModulus, m.poissonRatio], SHAPES[b.type]];
