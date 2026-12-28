@@ -19,6 +19,7 @@
     #include <iostream>
     #include <limits>
     #include <mutex>
+    #include <utility>
     #include <unordered_map>
 
     #include "chrono/physics/ChBody.h"
@@ -43,8 +44,7 @@ using scm::gpu::RaycastQuery;
 using scm::gpu::RaycastResult;
 using scm::gpu::RaycastVertex;
 
-// Local AABB of a body's collision mesh, in the body's own frame. Constant for the life of the
-// candidate set, so it is computed at upload and only transformed per step.
+// Local bounds stay valid until the collision geometry changes.
 struct LocalBox {
     double x0, y0, z0, x1, y1, z1;
 };
@@ -64,15 +64,11 @@ struct RaycastGpuState {
     bool created = false;
     ScmRaycastGpuContext* ctx = nullptr;  // null when no usable device is present; callers then use the CPU path
 
-    // Mesh geometry (vertices/faces/margins) only changes when the candidate body SET changes -- which,
-    // in the common case (a fixed set of wheels tracked by explicit active domains), never happens after
-    // the first step. Cache the last-uploaded candidate set (by body pointer, order-sensitive since it
-    // determines body_slot) and skip the mesh re-upload -- and the CPU-side re-extraction that would
-    // otherwise precede it -- whenever it's unchanged. Only the small per-body transform is genuinely
-    // per-step data. Kept per context: a set uploaded to one precision's context is not on the other's.
-    std::vector<ChBody*> last_candidates;
-
-    // Cached alongside the candidate set: each body's local AABB, fixed until the candidate set changes.
+    // Cache the exact local geometry uploaded to this precision's context. Collision models,
+    // mesh buffers and instance frames can change without replacing a body or its model.
+    std::vector<RaycastVertex> vertices;
+    std::vector<RaycastFace> faces;
+    std::vector<RaycastBodyMargin> margins;
     std::vector<LocalBox> boxes;
 };
 
@@ -97,7 +93,7 @@ void AppendLocalMesh(ChBody* body,
     if (!model)
         return;
 
-    double envelope = model->GetEnvelope();
+    out_margin = model->GetEnvelope();
 
     for (const auto& inst : model->GetShapeInstances()) {
         if (inst.shape->GetType() != ChCollisionShape::TRIANGLEMESH)
@@ -107,8 +103,6 @@ void AppendLocalMesh(ChBody* body,
         auto trimesh = std::dynamic_pointer_cast<ChTriangleMeshConnected>(mesh_shape->GetMesh());
         if (!trimesh)
             continue;
-
-        out_margin = envelope + mesh_shape->GetRadius();
 
         const auto& src_verts = trimesh->GetCoordsVertices();
         const auto& src_faces = trimesh->GetIndicesVertices();
@@ -131,6 +125,7 @@ void AppendLocalMesh(ChBody* body,
             rf.i1 = local_vertex_offset + f.y();
             rf.i2 = local_vertex_offset + f.z();
             rf.body_slot = body_slot;
+            rf.radius = mesh_shape->GetRadius();
             faces.push_back(rf);
         }
     }
@@ -143,6 +138,53 @@ void WarnNoMeshGeometryOnce() {
     warned = true;
     std::cerr << "SCM ray-cast: GPU backend requires triangle-mesh collision geometry; none found on the "
                  "active-domain bodies. Using the CPU ray-cast path." << std::endl;
+}
+
+// The mesh API exposes mutable vertex/index vectors with no revision counter. Compare values,
+// not backing-storage addresses. Rigid motion changes only the per-step world transform.
+bool EnsureLocalMesh(RaycastGpuState& state, const std::vector<ChBody*>& candidates) {
+    std::vector<RaycastVertex> vertices;
+    std::vector<RaycastFace> faces;
+    std::vector<RaycastBodyMargin> margins;
+    std::vector<LocalBox> boxes(candidates.size());
+    margins.reserve(candidates.size());
+    vertices.reserve(state.vertices.size());
+    faces.reserve(state.faces.size());
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        double envelope = 0;
+        const int begin = static_cast<int>(faces.size());
+        AppendLocalMesh(candidates[i], static_cast<int>(i), vertices, faces, envelope, boxes[i]);
+        margins.push_back({envelope, begin, static_cast<int>(faces.size())});
+    }
+    if (faces.empty()) {
+        WarnNoMeshGeometryOnce();
+        return false;
+    }
+
+    const auto same_vertex = [](const RaycastVertex& a, const RaycastVertex& b) {
+        return a.x == b.x && a.y == b.y && a.z == b.z;
+    };
+    const auto same_face = [](const RaycastFace& a, const RaycastFace& b) {
+        return a.i0 == b.i0 && a.i1 == b.i1 && a.i2 == b.i2 && a.body_slot == b.body_slot && a.radius == b.radius;
+    };
+    const auto same_range = [](const RaycastBodyMargin& a, const RaycastBodyMargin& b) {
+        return a.margin == b.margin && a.face_begin == b.face_begin && a.face_end == b.face_end;
+    };
+    if (std::equal(margins.begin(), margins.end(), state.margins.begin(), state.margins.end(), same_range) &&
+        std::equal(faces.begin(), faces.end(), state.faces.begin(), state.faces.end(), same_face) &&
+        std::equal(vertices.begin(), vertices.end(), state.vertices.begin(), state.vertices.end(), same_vertex))
+        return true;
+
+    // A partial upload invalidates the old device data even if the next step reverts the edit.
+    state.margins.clear();
+    if (scm_raycast_gpu_upload_mesh(state.ctx, vertices.data(), static_cast<int>(vertices.size()), faces.data(),
+                                    static_cast<int>(faces.size()), margins.data(), static_cast<int>(margins.size())))
+        return false;
+    state.vertices = std::move(vertices);
+    state.faces = std::move(faces);
+    state.margins = std::move(margins);
+    state.boxes = std::move(boxes);
+    return true;
 }
 
 RaycastBodyTransform BuildTransform(ChBody* body, const LocalBox& box) {
@@ -209,53 +251,8 @@ bool SCMLoader::ComputeRayCastGpu(std::vector<RaycastHit>& out_hits, int& num_ra
     if (candidates.empty())
         return false;
 
-    // Mesh (vertices/faces/margins) only re-extracted and re-uploaded when the candidate set actually
-    // changed since last step -- see RaycastGpuState::last_candidates. Common case: identical set every step,
-    // so this CPU-side extraction and the associated H2D copy are skipped entirely after the first call.
-    if (candidates != state.last_candidates) {
-        std::vector<RaycastVertex> verts;
-        std::vector<RaycastFace> faces;
-        std::vector<RaycastBodyMargin> margins;
-        margins.reserve(candidates.size());
-
-        std::vector<LocalBox> boxes;
-        boxes.reserve(candidates.size());
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            double margin = 0;
-            LocalBox box{};
-            const int face_begin = static_cast<int>(faces.size());
-            AppendLocalMesh(candidates[i], static_cast<int>(i), verts, faces, margin, box);
-            margins.push_back({margin, face_begin, static_cast<int>(faces.size())});
-            boxes.push_back(box);
-        }
-
-        if (faces.empty()) {
-            // No candidate body carries triangle-mesh collision geometry, so there is nothing for
-            // these kernels to intersect. Models built from primitives or convex hulls (e.g. the
-            // RoboSimian limbs and sled) land here. Report once and let the caller use the CPU path,
-            // which tests against the full collision system and handles every shape type.
-            WarnNoMeshGeometryOnce();
-            return false;
-        }
-
-        int mesh_rc = scm_raycast_gpu_upload_mesh(ctx,
-                                                  verts.data(),
-                                                  static_cast<int>(verts.size()),
-                                                  faces.data(),
-                                                  static_cast<int>(faces.size()),
-                                                  margins.data(),
-                                                  static_cast<int>(candidates.size()));
-        if (mesh_rc != 0) {
-            // A failed upload can leave the device buffers partly overwritten or freed. Forget the cached
-            // candidate set so the next step re-uploads the mesh instead of trusting what is on the device.
-            state.last_candidates.clear();
-            state.boxes.clear();
-            return false;
-        }
-
-        state.last_candidates = candidates;
-        state.boxes = boxes;
-    }
+    if (!EnsureLocalMesh(state, candidates))
+        return false;
 
     // Per-body transform: genuinely per-step data, always rebuilt and uploaded.
     std::vector<RaycastBodyTransform> xforms;
