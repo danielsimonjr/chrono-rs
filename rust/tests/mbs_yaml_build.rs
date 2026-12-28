@@ -142,14 +142,14 @@ fn cylindrical_motor_uses_the_same_phase_samples_on_all_targets() {
 
 #[test]
 fn models_move_as_the_cpp_parser_builds_them() {
-    replay(include_str!("mbs-yaml-build.csv"));
+    replay(include_str!("mbs-yaml-build.csv"), false);
     if let Some(path) = std::env::var_os("CHRONO_MBS_YAML_REFERENCE") {
         eprintln!("Replaying regenerated C++ trajectory {path:?}");
-        replay(&std::fs::read_to_string(path).unwrap());
+        replay(&std::fs::read_to_string(path).unwrap(), true);
     }
 }
 
-fn replay(csv: &str) {
+fn replay(csv: &str, regenerated: bool) {
     let all: Vec<Vec<&str>> = csv.lines().map(|l| l.split(',').collect()).collect();
     for (index, name) in WRAPPERS.iter().enumerate() {
         let id = index.to_string();
@@ -189,7 +189,16 @@ fn replay(csv: &str) {
                     if column < 8 {
                         worst_position = worst_position.max(error);
                     }
+                    // The scalar and SIMD C++ builds disagree here by 8.86e-11.
+                    // Keep the original SIMD and historical checks. Only the new
+                    // reference uses the independent iteration study (reviews/556.md).
+                    let driven_vx =
+                        *name == "cylindrical_joint" && step == 340 && row[2] == "1" && column == 8;
+                    if driven_vx {
+                        assert!((a - 1.5618703858284433).abs() <= 5e-11, "SIMD vx: {a}");
+                    }
                     let tolerance = match VELOCITY_GAPS.iter().find(|g| g.0 == *name) {
+                        Some(_) if regenerated && driven_vx => 6.9e-11,
                         Some(&(_, bound)) if column >= 8 => bound,
                         _ => TOLERANCE,
                     };
