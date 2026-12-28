@@ -39370,6 +39370,9 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
 }
 // For a sensor with axis "magneticField", sample is in gauss (Chrono input).
 // The ROS publication uses tesla for the vector and tesla squared for its covariance.
+// A body handler publishes its COM pose in worldFrame (default "world").
+// Supply world linear derivatives and body angular derivatives. The twist
+// and acceleration messages express both vectors in the named body frame.
 // A chrono_ros handler from a description { kind, rate, topic, frame, ... }: clock, body,
 // tf, sensor, gps, camera, lidar, robotModel, driverInputs or viper. Sensor, GPS, camera and
 // lidar handlers take `filters`, the class names of the filters of their sensor, which

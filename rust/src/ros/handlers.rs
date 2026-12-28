@@ -232,7 +232,8 @@ impl ClockHandler {
 }
 
 /// The state of a body that ChROSBodyHandler publishes. Quaternions are
-/// (e0, e1, e2, e3). Angular velocity and acceleration are in the body frame.
+/// (e0, e1, e2, e3). Position, orientation and linear derivatives are in
+/// world axes. Angular velocity and acceleration are in body axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyState {
     pub position: [f64; 3],
@@ -247,6 +248,7 @@ pub struct BodyState {
 #[derive(Debug, Clone)]
 pub struct BodyHandler {
     body_name: String,
+    world_frame: String,
     topic: String,
     clock: Clock,
 }
@@ -275,8 +277,19 @@ impl BodyHandler {
     }
 
     pub fn new(rate: f64, body_name: &str, topic: &str) -> Result<Self, HandlerError> {
+        Self::with_world_frame(rate, body_name, topic, "world")
+    }
+
+    /// Use `world_frame` as the frame ID for the absolute COM pose.
+    pub fn with_world_frame(
+        rate: f64,
+        body_name: &str,
+        topic: &str,
+        world_frame: &str,
+    ) -> Result<Self, HandlerError> {
         Ok(Self {
             body_name: name(body_name)?,
+            world_frame: name(world_frame)?,
             topic: topic.to_owned(),
             clock: rate_clock(rate)?,
         })
@@ -291,17 +304,22 @@ impl BodyHandler {
         if !tick(&mut self.clock, time, dt)? {
             return Ok(Vec::new());
         }
+        // Project each world vector onto the body's axes, as in ChQuaternion::RotateBack.
+        let [w, x, y, z] = body.rotation;
+        let q = crate::math::Quat::new(w, x, y, z);
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| q.rotate(axis));
+        let local = |[x, y, z]: [f64; 3]| axes.map(|axis| axis.dot(Vec3::new(x, y, z)));
         let mut pose = builder("geometry_msgs/msg/PoseStamped")?;
-        header(&mut pose, "", &self.body_name, time)?;
+        header(&mut pose, "", &self.world_frame, time)?;
         vec3(&mut pose, "pose.position", body.position)?;
         quaternion(&mut pose, "pose.orientation", body.rotation)?;
         let mut twist = builder("geometry_msgs/msg/TwistStamped")?;
         header(&mut twist, "", &self.body_name, time)?;
-        vec3(&mut twist, "twist.linear", body.linear_velocity)?;
+        vec3(&mut twist, "twist.linear", local(body.linear_velocity))?;
         vec3(&mut twist, "twist.angular", body.angular_velocity)?;
         let mut accel = builder("geometry_msgs/msg/AccelStamped")?;
         header(&mut accel, "", &self.body_name, time)?;
-        vec3(&mut accel, "accel.linear", body.linear_acceleration)?;
+        vec3(&mut accel, "accel.linear", local(body.linear_acceleration))?;
         vec3(&mut accel, "accel.angular", body.angular_acceleration)?;
         let topic = |suffix: &str| format!("{}/{suffix}", self.topic);
         Ok(vec![

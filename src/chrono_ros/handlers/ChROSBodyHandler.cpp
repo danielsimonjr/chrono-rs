@@ -24,8 +24,11 @@
 namespace chrono {
 namespace ros {
 
-ChROSBodyHandler::ChROSBodyHandler(double update_rate, std::shared_ptr<ChBody> body, const std::string& topic)
-    : ChROSHandler(update_rate), m_body(body), m_topic(topic) {}
+ChROSBodyHandler::ChROSBodyHandler(double update_rate,
+                                   std::shared_ptr<ChBody> body,
+                                   const std::string& topic,
+                                   const std::string& world_frame)
+    : ChROSHandler(update_rate), m_body(body), m_topic(topic), m_world_frame(world_frame) {}
 
 bool ChROSBodyHandler::Initialize(ChROSBridge& bridge) {
     m_pose_publisher = bridge.CreatePublisher(m_topic + "/pose", "geometry_msgs/msg/PoseStamped");
@@ -39,7 +42,7 @@ void ChROSBodyHandler::PublishPose(double time) {
     const auto& rot = m_body->GetRot();
 
     auto msg = m_pose_publisher->NewMessage();
-    msg.SetString("header.frame_id", m_body->GetName());
+    msg.SetString("header.frame_id", m_world_frame);
     msg.SetTime("header.stamp", time);
 
     msg.SetDouble("pose.position.x", pos.x());
@@ -56,7 +59,7 @@ void ChROSBodyHandler::PublishPose(double time) {
 }
 
 void ChROSBodyHandler::PublishTwist(double time) {
-    const auto& lin_vel = m_body->GetPosDt();
+    const auto lin_vel = m_body->GetRot().RotateBack(m_body->GetPosDt());
     auto ang_vel = m_body->GetAngVelLocal();
 
     auto msg = m_twist_publisher->NewMessage();
@@ -75,7 +78,7 @@ void ChROSBodyHandler::PublishTwist(double time) {
 }
 
 void ChROSBodyHandler::PublishAccel(double time) {
-    const auto& lin_acc = m_body->GetPosDt2();
+    const auto lin_acc = m_body->GetRot().RotateBack(m_body->GetPosDt2());
     auto ang_acc = m_body->GetAngAccLocal();
 
     auto msg = m_accel_publisher->NewMessage();

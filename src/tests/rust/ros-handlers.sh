@@ -22,6 +22,7 @@ cat > "$out/reference.cpp" <<'CPP'
 #include "chrono_ros/core/ChROSSchema.cpp"
 #include "chrono_ros/core/ChROSMessageCodec.cpp"
 #include "chrono_sensor/utils/ChGPSUtils.cpp"
+#include "chrono/core/ChQuaternion.h"
 #include <array>
 #include <fstream>
 #include <iomanip>
@@ -169,21 +170,24 @@ int main(int argc, char** argv) {
     {  // ChROSBodyHandler::PublishPose, PublishTwist, PublishAccel
         const double t = 3.25;
         auto pose = make("geometry_msgs/msg/PoseStamped");
-        pose.SetString("header.frame_id", "chassis");
+        pose.SetString("header.frame_id", "world");
         pose.SetTime("header.stamp", t);
         vec3(pose, "pose.position", 1.5, -2.25, 0.75);
-        quat(pose, "pose.orientation", 0.5, 0.5, -0.5, 0.5);
+        const chrono::ChQuaterniond rotation(0.5, 0.5, -0.5, 0.5);
+        quat(pose, "pose.orientation", rotation.e0(), rotation.e1(), rotation.e2(), rotation.e3());
         emit("body_pose", pose);
         auto twist = make("geometry_msgs/msg/TwistStamped");
         twist.SetString("header.frame_id", "chassis");
         twist.SetTime("header.stamp", t);
-        vec3(twist, "twist.linear", 0.1, 0.2, 0.3);
+        const auto velocity = rotation.RotateBack({0.1, 0.2, 0.3});
+        vec3(twist, "twist.linear", velocity.x(), velocity.y(), velocity.z());
         vec3(twist, "twist.angular", -0.4, 0.5, -0.6);
         emit("body_twist", twist);
         auto accel = make("geometry_msgs/msg/AccelStamped");
         accel.SetString("header.frame_id", "chassis");
         accel.SetTime("header.stamp", t);
-        vec3(accel, "accel.linear", 7, 8, 9);
+        const auto acceleration = rotation.RotateBack({7, 8, 9});
+        vec3(accel, "accel.linear", acceleration.x(), acceleration.y(), acceleration.z());
         vec3(accel, "accel.angular", -1, -2, -3);
         emit("body_accel", accel);
     }

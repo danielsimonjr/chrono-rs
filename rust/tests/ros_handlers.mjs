@@ -237,3 +237,29 @@ for (const width of [1, 2, 3, 1024]) {
     h.close();
 }
 console.log(`ros handlers ok ${rows.length}`);
+
+// The motion channels receive world linear derivatives and body angular derivatives.
+const baseHandler = await createRosHandler(wasm, { kind: "body", name: "base", topic: "/robot", worldFrame: "map" });
+for (const [rotation, local] of [
+    [[1, 0, 0, 0], [1, 0, 0]],
+    [[Math.SQRT1_2, 0, 0, Math.SQRT1_2], [0, -1, 0]],
+    [[1, 2, 3, 4].map(x => x / Math.sqrt(30)), [-2 / 3, 2 / 15, 11 / 15]],
+]) {
+    const { publications } = baseHandler.advance({ time: 1.25, dt: 0.01, body: {
+        position: [1, 2, 3], rotation, linearVelocity: [1, 0, 0], angularVelocity: local,
+        linearAcceleration: [2, 0, 0], angularAcceleration: local.map(x => 2 * x),
+    } });
+    assert.deepEqual(publications.map(p => p.topic), ["/robot/pose", "/robot/twist", "/robot/accel"]);
+    for (const [i, p] of publications.entries()) {
+        const schema = await rosSchema(wasm, { type: p.type });
+        const fields = i === 0 ? ["pose.position.z", "pose.orientation.w"] :
+            ["linear", "angular"].flatMap(k => ["x", "y", "z"].map(axis => `${i === 1 ? "twist" : "accel"}.${k}.${axis}`));
+        const [frame, stamp, ...values] = await rosMessageRead(wasm, schema, hex(p.bytes),
+            [["string", "header.frame_id"], ["time", "header.stamp"], ...fields.map(f => ["double", f])]);
+        assert.equal(frame, i === 0 ? "map" : "base");
+        assert.equal(stamp, 1.25);
+        if (i === 0) assert.deepEqual(values, [3, rotation[0]]);
+        else values.forEach((value, j) => assert.ok(Math.abs(value - i * local[j % 3]) < 1e-12));
+    }
+}
+baseHandler.close();

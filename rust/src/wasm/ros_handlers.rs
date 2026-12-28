@@ -213,7 +213,15 @@ fn open_kind(
 ) -> Option<Handler> {
     Some(match text(config, "kind")? {
         "clock" => Handler::Clock(ClockHandler::new(rate, topic).ok()?),
-        "body" => Handler::Body(BodyHandler::new(rate, text(config, "name")?, topic).ok()?),
+        "body" => {
+            let world = match config.get("worldFrame") {
+                Some(v) => v.as_str()?,
+                None => "world",
+            };
+            Handler::Body(
+                BodyHandler::with_world_frame(rate, text(config, "name")?, topic, world).ok()?,
+            )
+        }
         "tf" => Handler::Tf(tf_handler(rate, config)?),
         "sensor" => {
             let axis = match text(config, "axis")? {
