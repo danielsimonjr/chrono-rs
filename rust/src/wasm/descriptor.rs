@@ -188,6 +188,10 @@ pub extern "C" fn descriptor_set(kind: u32, scale: f64) -> bool {
                     };
                     d.set_friction_averaging(&starts)
                 }
+                9 if scale == 0. || scale == 1. => {
+                    d.set_legacy_schur_mass_factor(scale == 1.);
+                    Ok(())
+                }
                 _ => return false,
             }
             .is_ok()

@@ -66,9 +66,17 @@ fn diagnostics(d: &SystemDescriptor) -> [f64; 2] {
 fn original_descriptor_schur_products_and_state_effects() {
     let records = include_str!("solver-schur.csv");
     assert_eq!(records.lines().count(), 6);
-    for (id, line) in records.lines().enumerate() {
-        let expected: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+    let scaled = include_str!("solver-schur-mass.csv");
+    assert_eq!(scaled.lines().count(), 12);
+    for (index, line) in records.lines().chain(scaled.lines()).enumerate() {
+        let id = index % 6;
+        let factor = [1., 1.25, 0.5][index / 6];
+        let mut expected: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+        if index >= 6 {
+            assert_eq!(expected.remove(0), factor);
+        }
         let mut d = system(id);
+        d.set_mass_factor(factor).unwrap();
         let (n, k) = (d.active_dofs(), d.active_constraints());
         let mut values = vec![
             id as f64,
@@ -121,6 +129,16 @@ fn original_descriptor_schur_products_and_state_effects() {
 fn invalid_and_singular_requests_leave_state_intact() {
     let mut d = system(0);
     let before = d.state();
+    for factor in [0., -1., f64::from_bits(1)] {
+        d.set_mass_factor(factor).unwrap();
+        assert!(d.schur_rhs().is_err());
+        assert!(d.schur_diagonal().is_err());
+        assert!(d.schur_product(&[1.; 3], true).is_err());
+        assert!(d.schur_increment(None).is_err());
+        assert!(d.schur_increment_by(&[1.; 3]).is_err());
+        assert_eq!(d.state(), before);
+    }
+    d.set_mass_factor(1.).unwrap();
     assert!(d.set_mass_inverse(&[0.; 8]).is_err());
     assert!(d.set_mass_inverse(&[f64::NAN; 9]).is_err());
     assert!(!d.has_mass_inverse());
