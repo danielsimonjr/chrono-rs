@@ -1,12 +1,7 @@
 // Exercise the real JSON vehicle factories and both object-based node constructors.
-// MPI is only needed for the base node's rank lookup. Exclude its process-wide
-// allocations from LeakSanitizer while leaving all vehicle allocations visible.
+// Run the same cases under MPI and in a separate process with all sanitizers enabled.
 #include <stdexcept>
 #include <string>
-
-#if defined(__SANITIZE_ADDRESS__)
-    #include <sanitizer/lsan_interface.h>
-#endif
 
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h"
@@ -23,15 +18,28 @@ static void check(bool condition, const char* message) {
         throw std::runtime_error(message);
 }
 
+#ifdef CHRONO_TEST_SINGLE_RANK
+// Construction only needs the world rank. The sanitizer build wraps this one
+// call at link time to avoid starting Open MPI and its PMIx worker threads.
+// The MPI build executes the same constructors with the real rank lookup.
+extern "C" int __wrap_MPI_Comm_rank(MPI_Comm comm, int* rank) {
+    check(comm == MPI_COMM_WORLD && rank, "unexpected rank request");
+    *rank = 0;
+    return MPI_SUCCESS;
+}
+#endif
+
 template <class Base>
 class Node : public Base {
   public:
     using Base::Base;
     ChSystem* System() const { return this->m_system; }
+    int Rank() const { return this->m_rank; }
 };
 
 template <class Vehicle, class Base>
 void check_association(const std::string& vehicle_file, const std::string& engine_file, const std::string& transmission_file) {
+    std::cout << "Checking vehicle ownership for " << vehicle_file << std::endl;
     using Assembly = ChPowertrainAssembly;
     auto engine = ReadEngineJSON(engine_file);
     auto transmission = ReadTransmissionJSON(transmission_file);
@@ -60,6 +68,7 @@ void check_association(const std::string& vehicle_file, const std::string& engin
 
     {
         Node<Base> node(vehicle, powertrain);
+        check(node.Rank() == 0, "wrong MBS rank");
         check(node.GetVehicle() == vehicle && vehicle->GetSystem() == node.System(), "vehicle does not use the node's system");
         check(!node.System()->GetName().empty(), "deferred association missed system naming");
         reject(vehicle, powertrain);
@@ -70,13 +79,10 @@ void check_association(const std::string& vehicle_file, const std::string& engin
 }
 
 int main(int argc, char** argv) {
-#if defined(__SANITIZE_ADDRESS__)
-    __lsan_disable();
-#endif
+#ifndef CHRONO_TEST_SINGLE_RANK
     MPI_Init(&argc, &argv);
-#if defined(__SANITIZE_ADDRESS__)
-    __lsan_enable();
 #endif
+    check(argc == 2, "provide the Chrono data directory");
     SetChronoDataPath(std::string(argv[1]) + "/");
     SetVehicleDataPath(std::string(argv[1]) + "/vehicle/");
     check_association<TrackedVehicle, ChVehicleCosimTrackedVehicleNode>(GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin.json"),
@@ -86,5 +92,7 @@ int main(int argc, char** argv) {
                                                                       GetVehicleDataFile("hmmwv/powertrain/HMMWV_EngineShafts.json"),
                                                                       GetVehicleDataFile("hmmwv/powertrain/HMMWV_AutomaticTransmissionShafts.json"));
     std::cout << "M113 and HMMWV ownership tests passed" << std::endl;
+#ifndef CHRONO_TEST_SINGLE_RANK
     MPI_Finalize();
+#endif
 }

@@ -3,11 +3,13 @@ on:
   pull_request:
     paths:
       - '.github/workflows/cosim.yml'
+      - 'src/chrono/collision/bullet/ChCollisionSystemBullet.*'
       - 'src/chrono_vehicle/ChVehicle.*'
       - 'src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.*'
       - 'src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.*'
       - 'src/chrono_vehicle/cosim/ChVehicleCosim*MBSNode.*'
       - 'src/chrono_vehicle/cosim/mbs/ChVehicleCosim*VehicleNode.*'
+      - 'src/tests/rust/bullet-collision-lifetime.cpp'
       - 'src/tests/rust/vehicle-cosim-exchange.cpp'
       - 'src/tests/rust/vehicle-cosim-ownership.cpp'
       - 'src/tests/rust/vehicle-cosim-regression.*'

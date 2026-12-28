@@ -27,10 +27,24 @@ if [[ $status == 0 || $status == 124 ]] || ! grep -q 'Invalid co-simulation obje
     exit 1
 fi
 
-# Instrument the actual constructors as well as their callers. Export the instrumented
+# A tracked and a wheeled node each create a Bullet collision system. Check
+# those allocations separately, with no Open MPI runtime or vehicle data.
+g++ "${flags[@]}" -g1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+    "$here/bullet-collision-lifetime.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/bullet-lifetime"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$tmp/bullet-lifetime"
+
+# Exercise the real MPI rank lookup and the shared-library constructors.
+mpicxx "${flags[@]}" "$here/vehicle-cosim-ownership.cpp" "${libs[@]}" -o "$tmp/ownership-mpi"
+timeout 90 "${mpi[@]}" -n 1 "$tmp/ownership-mpi" "$root/data"
+
+# Instrument every constructor in the node hierarchy. Export the instrumented
 # methods to the shared model factories which invoke ChVehicle's base constructor.
-mpicxx "${flags[@]}" -DCH_API_COMPILE_VEHICLE -rdynamic -fsanitize=address,undefined -fno-omit-frame-pointer \
+# PMIx worker allocations survive MPI_Finalize and __lsan_disable is thread-local.
+# Isolate MPI startup by wrapping only the base node's rank lookup in this run.
+mpicxx "${flags[@]}" -g1 -DCH_API_COMPILE_VEHICLE -DCHRONO_TEST_SINGLE_RANK \
+    -rdynamic -Wl,--wrap=MPI_Comm_rank -fsanitize=address,undefined -fno-omit-frame-pointer \
     "$here/vehicle-cosim-ownership.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
+    "$root"/src/chrono_vehicle/cosim/ChVehicleCosim{BaseNode,TrackedMBSNode,WheeledMBSNode}.cpp \
     "$root"/src/chrono_vehicle/cosim/mbs/ChVehicleCosim{Tracked,Wheeled}VehicleNode.cpp \
     "${libs[@]}" -o "$tmp/ownership"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$tmp/ownership" "$root/data"
