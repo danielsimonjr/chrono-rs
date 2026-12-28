@@ -48,7 +48,7 @@ ChMatrix33<> ChEllipsoid::CalcGyration(const ChVector3d& axes) {
 }
 
 ChMatrix33<> ChEllipsoid::GetGyration() const {
-    return CalcGyration(rad);
+    return CalcGyration(2.0 * rad);
 }
 
 ChAABB ChEllipsoid::CalcBoundingBox(const ChVector3d& axes) {

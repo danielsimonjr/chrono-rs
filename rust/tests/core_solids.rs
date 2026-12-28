@@ -246,3 +246,11 @@ fn inversion_on_one_axis_is_not_compiled_inversion() {
     }
     assert!(aabb(&[1., 1., 1., 0., 0., 0.]).is_inverted_all_axes());
 }
+
+#[test]
+fn capsule_mass_properties_have_a_continuous_sphere_limit() {
+    for (h, transverse, axial) in [(0., 0.4, 0.4), (1e-14, 0.4, 0.4), (2., 1.21, 0.46)] {
+        let s = Capsule::new(1., h).unwrap();
+        near(&v(s.gyration()), &[transverse, transverse, axial]);
+    }
+}

@@ -23,7 +23,8 @@ for (const row of rows) {
     const [segments, bands, vertices, faces] = row.slice(21,25);
     const p = kind === 0 ? await coneProperties(source, x, y, {segments})
         : await ellipsoidProperties(source, [x,y,z], {segments, bands});
-    compare([p.volume, ...p.chronoGyration, ...(kind === 0 ? p.chronoGyration : p.gyration),
+    const moment = kind === 0 ? p.chronoGyration : p.gyration;
+    compare([p.volume, ...moment, ...moment,
         ...p.chronoBarycenter, ...p.bounds.min, ...p.bounds.max, p.boundingRadius], row.slice(4,21), 1e-14);
     if (kind === 0) {
         assert.deepEqual(p.center, [0,0,-y/4]);

@@ -39,8 +39,9 @@ double ChCapsule::GetVolume() const {
 ChMatrix33<> ChCapsule::CalcGyration(double radius, double height) {
     double massRatio = (3 / 4.0) * height / radius;
     double cmDist = (1 / 2.0) * height + (3 / 8.0) * radius;
+    // The transverse hemisphere coefficient at its centroid is 2/5 - (3/8)^2 = 83/320.
     double Ixx = massRatio / (1 + massRatio) * (1.0 / 12.0) * (3 * radius * radius + height * height) +
-                 1 / (1 + massRatio) * (0.259 * radius * radius + cmDist * cmDist);
+                 1 / (1 + massRatio) * ((83.0 / 320.0) * radius * radius + cmDist * cmDist);
     double Izz = massRatio / (1 + massRatio) * (1.0 / 2.0) * (radius * radius) +
                  1 / (1 + massRatio) * (2.0 / 5.0) * (radius * radius);
 

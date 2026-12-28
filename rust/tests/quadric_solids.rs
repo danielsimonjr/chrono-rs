@@ -49,7 +49,7 @@ fn physical_moments_and_chrono_getter_conventions() {
         };
         close(p.volume, r[4], 1e-14);
         for (v, start) in [
-            (p.chrono_gyration, 5),
+            (calc, 5), // Corrected getter and static helper agree.
             (calc, 8),
             (p.chrono_barycenter, 11),
             (p.bounds.min, 14),

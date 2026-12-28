@@ -21,6 +21,10 @@ for (let k = 0; k < 4; k++) {
             [r[5], ...r.slice(6, 9), ...r.slice(10, 17)]);
     }
 }
+for (const [height, transverse, axial] of [[0, 0.4, 0.4], [1e-14, 0.4, 0.4], [2, 1.21, 0.46]]) {
+    const p = await solidProperties(module, {type: "capsule", radius: 1, height});
+    near(p.gyration, [transverse, transverse, axial]);
+}
 const lengths = [[1, 2, 3], [0.25, 4, 0.5], [2, 2, 2]];
 for (const r of kind(4)) {
     const uvw = r.slice(2, 5);
