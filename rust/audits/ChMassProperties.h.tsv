@@ -22,5 +22,6 @@ GetInertiaReference() const	96	rust/src/composite.rs MassProperties::inertia_abo
 AddComponent(const ChFramed& frame, double mass, const ChMatrix33d& inertia, bool is_void = false)	100	rust/src/composite.rs Component, from_components	compositeInertia components	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — Solids and a void with rotated full tensors. The batch rejects a nonpositive net mass and a tensor that is not positive definite.
 InertiaShiftMatrix(const ChVector3d& v)	108	rust/src/composite.rs inertia_shift_matrix	inertiaShiftMatrix	rust/tests/core_mass_properties.rs + rust/tests/core_mass_properties.mjs — Four offsets up to 2e3 m.
 m_inertia	111	rust/src/composite.rs MassProperties::inertia_about	compositeInertia referenceInertia	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — Private state; the batch derives it.
-m_com	112	rust/src/composite.rs MassProperties::com	compositeInertia center	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — Private state.
-m_mass	113	rust/src/composite.rs MassProperties::mass	compositeInertia mass	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — Private state.
+m_centroidal	112	rust/src/composite.rs MassProperties::inertia	compositeInertia inertia	rust/tests/core_mass_properties.rs + rust/tests/core_mass_properties.mjs — Centroidal moments survive a reference offset of 2^27.
+m_com	113	rust/src/composite.rs MassProperties::com	compositeInertia center	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — Private state.
+m_mass	114	rust/src/composite.rs MassProperties::mass	compositeInertia mass	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — Private state.
