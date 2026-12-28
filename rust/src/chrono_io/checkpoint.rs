@@ -358,10 +358,10 @@ impl Checkpoint {
         )
     }
 
-    /// `ReadFile` of the text of a file: the type, the time and the counts, with the loads to follow. C++ adds a second
-    /// file behind the first and reads the first again (ChCheckpointASCII.cpp:175); here the second replaces it.
+    /// `ReadFile` replaces the input after reading the type, time and counts successfully.
     ///
-    /// The last line must have its end: a file that was cut can lack digits, which C++ does not see, as with `compiled_quirks`.
+    /// Require a final newline so a cut number is not accepted. The original reader allowed
+    /// an unterminated last line, as does `compiled_quirks`.
     pub fn read_file(&mut self, text: &str) -> Done {
         if !(self.compiled_quirks || text.len() > MAX_BYTES || text.ends_with('\n')) {
             return Err(Error::Line);

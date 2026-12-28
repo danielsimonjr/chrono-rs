@@ -339,6 +339,57 @@ fn refused_files_have_the_messages_of_cpp_and_change_nothing() {
 }
 
 #[test]
+fn a_reused_reader_replaces_the_header_and_payload_together() {
+    let mut system = Checkpoint::new(Type::System, false);
+    for name in ["system-start", "system-rigid", "system-start"] {
+        let text = case(name);
+        system.read_file(text).unwrap();
+        assert!(system.read_file("SYSTEM\n99\n1\n").is_err());
+        assert_eq!(system.time(), open(Type::System, text).time());
+        assert_eq!(system.load_state(35, 30), load(text));
+        assert_eq!(system.rest(), Some(""));
+    }
+
+    let a = case("component-every");
+    let mut changed = components(1);
+    load_every(a, &mut changed).unwrap();
+    changed.bodies[0].position.x = 9.;
+    changed.shafts[0] = [2., -4.];
+    changed.rot_springs[0].turns = 5;
+    let mut writer = Checkpoint::new(Type::Component, false);
+    writer.set_time(2.25).unwrap();
+    writer.save_components(&changed).unwrap();
+    let b = writer.write_file();
+    let mut reader = Checkpoint::new(Type::Component, false);
+    let mut loaded = components(1);
+    for text in [a, b.as_str(), a] {
+        reader.read_file(text).unwrap();
+        assert!(reader.read_file("COMPONENT\n99\n1\n").is_err());
+        assert_eq!(reader.time(), open(Type::Component, text).time());
+        let mut expected = components(1);
+        load_every(text, &mut expected).unwrap();
+        reader.load_components(&mut loaded).unwrap();
+        assert_eq!(loaded, expected);
+        assert_eq!(reader.rest(), Some(""));
+    }
+}
+
+#[test]
+fn malformed_joint_blocks_are_rejected_before_loading() {
+    for line in ["1 0junk", "1 0 999", "bad", "4 1 0 1 x123", "4 1 0 1 x1g"] {
+        let text = format!("COMPONENT\n0\n0 0\n{line}\n");
+        let mut reader = open(Type::Component, &text);
+        let mut joint = CheckpointWriter::default();
+        joint.write_bytes(&[0xab]).unwrap();
+        let mut joints = [joint.clone()];
+        let err = reader.load_joints(&mut joints).unwrap_err();
+        assert_eq!(err.to_string(), "Malformed checkpoint data block", "{line}");
+        assert_eq!(joints, [joint]);
+        assert_eq!(reader.rest(), Some(&text["COMPONENT\n0\n0 0\n".len()..]));
+    }
+}
+
+#[test]
 fn malformed_text_and_values_are_refused() {
     let rigid = case("system-rigid");
     for text in [

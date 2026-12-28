@@ -4372,11 +4372,12 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
   `createCheckpointWriter` and `createCheckpointReader` expose them; a
   failed read throws an Error with the text of the C++ exception and
   leaves the reader unchanged. A block holds at most 2^20 entries and
-  3 MiB of bytes, so its line stays within 32 MiB. ParseBlock with
-  std::stod refuses the subnormal numbers that WriteBlock writes;
-  the port reads them back, and `compiled_quirks` refuses them. The
-  replay io-checkpoint-block compares the line byte for byte and the
-  values to the bit.
+  3 MiB of bytes, so its line stays within 32 MiB. A block starts with a
+  count and contains exactly that many numbers or hexadecimal byte sequences.
+  To replay older C++ results, `compiled_quirks` accepts a blank line as
+  an empty block, ignores extra tokens and rejects subnormal numbers as
+  `std::stod` does. The io-checkpoint-block replay compares the text byte
+  for byte and the values to the bit.
 
 ### Checkpoint files of ChCheckpointASCII
 
@@ -4395,15 +4396,18 @@ again.save(states);
 again.writeFile();                        // equal to text
 ```
 
-A load takes the components as they are, because the file does not name the kinds. A refused call
-throws the message of the C++ exception and changes nothing; C++ leaves the lists before the failure
-loaded. Files of the two older `SYSTEM` layouts load too. In C++ a second `ReadFile` on one object reads
-the first file again (ChCheckpointASCII.cpp:175); here it replaces the file. C++ takes `nan` and `inf` in a
-line of internal states, cuts the fraction of an integer off, and reads a file that was cut inside its last
-number. Here all three are errors; `compiledQuirks: true` keeps the last two. C++ writes two or more ODE
-states of a `ChLinkTSDA` in a column that it cannot read back (ChCheckpointASCII.cpp:438 and :653). They
-are written on one line and read in both forms; `compiledQuirks: true` keeps the column. A native file has
-at most 64 MiB, and one call in JavaScript at most 4 MiB of text and 2 MiB of values.
+A load takes the components as they are, because the file does not name the kinds. Rust and Wasm
+leave the target unchanged on failure. C++ can leave earlier lists loaded. Both older `SYSTEM` layouts
+remain readable. Each successful `ReadFile` replaces the input and resets the cursor. A malformed
+header leaves the previous time, counts and input intact. The C++ writer reports open, write, flush
+and close failures with the file path.
+
+Checkpoint files reject nonfinite internal state and require a final newline. The Rust and Wasm
+readers also reject fractional integers. Use `compiledQuirks: true` to reproduce truncation of
+fractional integers and accept an unterminated last line as in the original C++ reader. C++ writes
+two or more ODE states of a `ChLinkTSDA` in a column that it cannot read back. Rust and Wasm write
+one line and read both forms. The compatibility option keeps the column. A native file has at most
+64 MiB, and one call in JavaScript at most 4 MiB of text and 2 MiB of values.
 
 `System::save_checkpoint` and `load_checkpoint`, `saveSystemCheckpoint` and `loadSystemCheckpoint` in
 JavaScript, are `Save(ChSystem*)` and `Load(ChSystem*)`: the `SYSTEM` file of a real system.

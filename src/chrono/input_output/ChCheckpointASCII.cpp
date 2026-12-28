@@ -16,10 +16,13 @@
 //
 // =============================================================================
 
+#include <charconv>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <set>
+#include <stdexcept>
 #include <typeinfo>
 #if defined(__GNUG__)
     #include <cxxabi.h>
@@ -35,7 +38,6 @@
 
 #include "chrono/input_output/ChCheckpointASCII.h"
 
-using std::cout;
 using std::cerr;
 using std::endl;
 
@@ -121,62 +123,75 @@ void ChCheckpointASCII::Initialize() {}
 
 void ChCheckpointASCII::WriteFile(const std::string& filename) {
     std::ofstream ofile(filename);
-    ofile << GetTypeAsString(m_type) << endl;
-    ofile << std::setprecision(std::numeric_limits<double>::max_digits10) << m_time << endl;
-    ofile << m_np << " " << m_nv << endl;
+    if (!ofile)
+        throw std::runtime_error("Cannot open ASCII checkpoint file " + filename);
+
+    ofile << GetTypeAsString(m_type) << '\n';
+    ofile << std::setprecision(std::numeric_limits<double>::max_digits10) << m_time << '\n';
+    ofile << m_np << " " << m_nv << '\n';
     ofile << m_csv.Stream().str();
+    if (!ofile)
+        throw std::runtime_error("Cannot write ASCII checkpoint file " + filename);
+
+    ofile.flush();
+    if (!ofile)
+        throw std::runtime_error("Cannot flush ASCII checkpoint file " + filename);
     ofile.close();
+    if (!ofile)
+        throw std::runtime_error("Cannot close ASCII checkpoint file " + filename);
+}
+
+// Stream extraction into size_t can accept negative values and stop at a numeric prefix.
+static bool ReadCount(std::istringstream& input, size_t& count) {
+    std::string token;
+    if (!(input >> token))
+        return false;
+    const char* end = token.data() + token.size();
+    auto [ptr, ec] = std::from_chars(token.data() + (token[0] == '+'), end, count);
+    return ec == std::errc() && ptr == end;
 }
 
 void ChCheckpointASCII::ReadFile(const std::string& filename) {
-    std::ifstream ifile;
+    std::ifstream ifile(filename);
+    if (!ifile)
+        throw std::invalid_argument("Cannot open ASCII checkpoint file " + filename);
+    ifile.exceptions(std::ios::badbit);
 
-    try {
-        ifile.exceptions(std::ios::failbit | std::ios::badbit | std::ios::eofbit);
-        ifile.open(filename);
-    } catch (const std::exception&) {
-        cerr << "Error: Cannot open ASCII checkpoint file " << filename << endl;
-        throw std::invalid_argument("Cannot open ASCII checkpoint file");
-    }
-
+    // A reader can be reused. Keep the previous file and its cursor intact until the new file is complete.
     std::string line;
-
-    // Load checkpoint type
     std::getline(ifile, line);
-    {
-        std::string type;
+    std::istringstream kind(line);
+    std::string type;
+    if (!(kind >> type) || type != GetTypeAsString(m_type) || !(kind >> std::ws).eof())
+        throw std::runtime_error("Incorrect checkpoint file type");
 
-        std::istringstream iss(line);
-        iss >> type;
-
-        if (type != GetTypeAsString(m_type)) {
-            cerr << "Error: incorrect checkpoint file type" << endl;
-            throw std::runtime_error("Incorrect checkpoint file type");
-        }
-        cout << "Open file " << filename << " with " << type << " checkpoint." << endl;
-    }
-
-    // Load checkpoint time
     std::getline(ifile, line);
-    {
-        std::istringstream iss(line);
-        iss >> m_time;
-    }
+    std::istringstream timestamp(line);
+    double time;
+    if (!(timestamp >> time) || !std::isfinite(time) || !(timestamp >> std::ws).eof())
+        throw std::runtime_error("Invalid ASCII checkpoint time in " + filename);
 
-    // Load number of states
     std::getline(ifile, line);
-    {
-        std::istringstream iss(line);
-        iss >> m_np >> m_nv;
-    }
+    std::istringstream counts(line);
+    size_t np, nv;
+    if (!ifile || ifile.eof() || !ReadCount(counts, np) || !ReadCount(counts, nv) || !(counts >> std::ws).eof())
+        throw std::runtime_error("Invalid ASCII checkpoint state counts in " + filename);
 
-    // Load the remainder lines in the ChWriterCSV object
-    auto str = ifile.rdbuf();
-    m_csv.Stream() << str;
+    // Read through EOF. Embedded NULs are invalid, and a cut final number can still look like a valid prefix.
+    std::string payload;
+    std::getline(ifile, payload, '\0');
+    if (!ifile.eof() || (payload.empty() ? np != 0 || nv != 0 : payload.back() != '\n'))
+        throw std::runtime_error("Invalid or truncated ASCII checkpoint data in " + filename);
 
-    // Flag the checkpint as loaded from file
+    std::istringstream input(payload);
+    std::ostringstream output(payload, std::ios::ate);
+    output.copyfmt(m_csv.Stream());
+    m_csv.Stream().swap(output);
+    m_istream.swap(input);
+    m_time = time;
+    m_np = np;
+    m_nv = nv;
     m_file_read = true;
-    m_istream = std::istringstream(m_csv.Stream().str());
 }
 
 void ChCheckpointASCII::WriteBlock(const ChCheckpointWriter& block) {
@@ -200,25 +215,48 @@ void ChCheckpointASCII::WriteBlock(const ChCheckpointWriter& block) {
 
 ChCheckpointReader ChCheckpointASCII::ParseBlock(const std::string& line) {
     std::istringstream iss(line);
-    size_t n = 0;
-    iss >> n;
+    size_t n;
+    if (!ReadCount(iss, n))
+        throw std::runtime_error("Malformed checkpoint data block count");
+
+    // Every entry needs at least one separator and one character. Check before allocating from the file count.
+    if (n > line.size() / 2)
+        throw std::runtime_error("Truncated checkpoint data block");
 
     std::vector<ChCheckpointEntry> entries(n);
     std::string token;
-    for (auto& entry : entries) {
-        if (!(iss >> token)) {
-            cerr << "Error: truncated checkpoint data block" << endl;
+    for (size_t i = 0; i < n; ++i) {
+        if (!(iss >> token))
             throw std::runtime_error("Truncated checkpoint data block");
-        }
+
+        auto malformed = [i]() { return std::runtime_error("Malformed checkpoint data block at field " + std::to_string(i)); };
+        auto& entry = entries[i];
         if (token[0] == 'x') {
+            if ((token.size() - 1) % 2 != 0)
+                throw malformed();
+
             entry.is_bytes = true;
             entry.bytes.resize((token.size() - 1) / 2);
-            for (size_t i = 0; i < entry.bytes.size(); i++)
-                entry.bytes[i] = static_cast<std::uint8_t>(std::stoi(token.substr(1 + 2 * i, 2), nullptr, 16));
+            const char* p = token.data() + 1;
+            for (auto& byte : entry.bytes) {
+                auto [end, ec] = std::from_chars(p, p + 2, byte, 16);
+                if (ec != std::errc() || end != p + 2)
+                    throw malformed();
+                p += 2;
+            }
         } else {
-            entry.value = std::stod(token);
+            size_t used;
+            try {
+                entry.value = std::stod(token, &used);
+            } catch (const std::invalid_argument&) {
+                throw malformed();
+            }
+            if (used != token.size() || !std::isfinite(entry.value) || token.find_first_of("xX") != std::string::npos)
+                throw malformed();
         }
     }
+    if (!(iss >> std::ws).eof())
+        throw std::runtime_error("Malformed checkpoint data block after " + std::to_string(n) + " fields");
 
     return ChCheckpointReader(std::move(entries));
 }
@@ -280,6 +318,18 @@ void ChCheckpointASCII::SaveState(ChSystem* sys) {
     WriteBlock(writer);
 }
 
+// A short row must be rejected before values from an earlier row can reach the system.
+template <class... Values>
+static void ReadStateRow(std::istream& input, Values&... values) {
+    std::string line;
+    if (!std::getline(input, line))
+        throw std::runtime_error("Truncated ASCII checkpoint state");
+
+    std::istringstream row(line);
+    if (!(row >> ... >> values) || !(row >> std::ws).eof())
+        throw std::runtime_error("Malformed ASCII checkpoint state");
+}
+
 void ChCheckpointASCII::LoadState(ChSystem* sys) {
     CheckIfOpen();
     CheckIfSystemType();
@@ -303,16 +353,10 @@ void ChCheckpointASCII::LoadState(ChSystem* sys) {
     // Load states
     ChState x(np, sys);
     ChStateDelta v(nv, sys);
-    for (size_t i = 0; i < m_np; i++) {
-        std::getline(m_istream, line);
-        std::istringstream iss(line);
-        iss >> x[i];
-    }
-    for (size_t i = 0; i < m_nv; i++) {
-        std::getline(m_istream, line);
-        std::istringstream iss(line);
-        iss >> v[i];
-    }
+    for (size_t i = 0; i < m_np; i++)
+        ReadStateRow(m_istream, x[i]);
+    for (size_t i = 0; i < m_nv; i++)
+        ReadStateRow(m_istream, v[i]);
 
     // Load accelerations and the internal state of all physics items, if present (older checkpoint files do not
     // include them)
@@ -576,12 +620,9 @@ void ChCheckpointASCII::LoadBodies(std::vector<std::shared_ptr<ChBody>>& bodies)
     ChVector3d pos_dt;
     ChQuaterniond rot_dt;
 
-    std::string line;
     for (auto& body : bodies) {
-        std::getline(m_istream, line);
-        std::istringstream iss(line);
-        iss >> pos.x() >> pos.y() >> pos.z() >> rot.e0() >> rot.e1() >> rot.e2() >> rot.e3()                        //
-            >> pos_dt.x() >> pos_dt.y() >> pos_dt.z() >> rot_dt.e0() >> rot_dt.e1() >> rot_dt.e2() >> rot_dt.e3();  //
+        ReadStateRow(m_istream, pos.x(), pos.y(), pos.z(), rot.e0(), rot.e1(), rot.e2(), rot.e3(),  //
+                     pos_dt.x(), pos_dt.y(), pos_dt.z(), rot_dt.e0(), rot_dt.e1(), rot_dt.e2(), rot_dt.e3());
         body->SetPos(pos);
         body->SetRot(rot);
         body->SetPosDt(pos_dt);
@@ -596,11 +637,8 @@ void ChCheckpointASCII::LoadShafts(std::vector<std::shared_ptr<ChShaft>>& shafts
     double pos;
     double pos_dt;
 
-    std::string line;
     for (auto& shaft : shafts) {
-        std::getline(m_istream, line);
-        std::istringstream iss(line);
-        iss >> pos >> pos_dt;
+        ReadStateRow(m_istream, pos, pos_dt);
         shaft->SetPos(pos);
         shaft->SetPosDt(pos_dt);
     }
