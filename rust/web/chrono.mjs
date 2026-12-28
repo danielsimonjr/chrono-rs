@@ -15785,13 +15785,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // ChWheeledVehicle::LockAxleDifferential: an axle from 0 (front) or -1 (every driven axle);
             // after disconnectDriveline the axle clutches are disabled and transmit nothing.
             lockAxleDifferential(axle, lock) {
-                check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                check(int32(axle) && axle >= -1 && typeof lock === "boolean");
                 check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
             },
             // ChWheeledVehicle::LockCentralDifferential: which = -1 for every clutch between the axles. Two driven
             // axles have one, whatever which; for three and four see lockDrivelineCentral.
             lockCentralDifferential(lock, which = 0) {
-                check(typeof lock === "boolean" && Number.isInteger(which) && which >= -1);
+                check(typeof lock === "boolean" && int32(which) && which >= -1);
                 check(wasm.wheeled_sync_lock_differential(1, which, lock ? 1 : 0));
             },
             // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
@@ -17012,13 +17012,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // LockAxleDifferential(axle, lock): the index among the driven axles, front first, or -1 for all.
         lockDrivelineAxle(line, axle, lock) {
-            check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+            check(int32(axle) && axle >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), false, axle, lock));
         },
         // LockCentralDifferential(which, lock): 4WD the central clutch, 6WD 0 hang-on and 1 central, 8WD 0 and 1 the
         // group clutches and 2 the central one, -1 all. Throws for a 2WD driveline.
         lockDrivelineCentral(line, which, lock) {
-            check(Number.isInteger(which) && which >= -1 && typeof lock === "boolean");
+            check(int32(which) && which >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), true, which, lock));
         },
         // Disconnect: frees the wheels of the driveshaft. Returns the spindle torques (N·m) that the compiled
