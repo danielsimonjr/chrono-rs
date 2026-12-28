@@ -926,8 +926,7 @@ impl SpringLink {
 /// precision values, so the defaults are `f64::from(0.6f32)` and
 /// `f64::from(0.4f32)`, not the decimal 0.6 and 0.4. The minimum bounce speed
 /// defaults to 0.15 m/s, the value that ChSystemNSC::SetMinBounceSpeed
-/// documents. ChContactContainerNSC never sets that member, so the C++ value
-/// is indeterminate until `SetMinBounceSpeed` is called. Penetration recovery
+/// documents. C++ builds before #470 left it uninitialized. Penetration recovery
 /// follows ChContactNSC::ContIntLoadConstraint_C (ChContactNSC.cpp:166-174):
 /// the whole gap in one step (`recovery = 1.0`), clamped by the recovery speed
 /// limit of 0.6 m/s that ChSystem::SetMaxPenetrationRecoverySpeed defaults to.
