@@ -21,6 +21,17 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
+/// A `ChLinkNodeNode` in a populated YAML model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodePair {
+    /// Zero-based mesh and local node indices in the order specified by the link.
+    pub nodes: [(usize, usize); 2],
+    /// Position of node 1 minus that of node 2 in world coordinates, in m.
+    pub violation: Vec3,
+    /// World-space reactions on nodes 1 and 2 in N.
+    pub forces: [Vec3; 2],
+}
+
 /// Most instances of a model at one time.
 pub const MAX_INSTANCES: usize = 256;
 /// Most elements (bodies, links, loads, motors, FEA nodes) that several instances may add to a system, those of removed
@@ -355,6 +366,33 @@ impl Model {
             |_| Vec::new(),
             |i| self.meshes.iter().skip(i).step_by(n).map(|m| m.1).collect(),
         )
+    }
+
+    /// Endpoints, violation and reactions of a named `NODE_NODE` constraint.
+    pub fn node_pair(&self, name: &str, instance: Option<usize>) -> Result<NodePair, BuildError> {
+        let instance = self.present(self.instance(instance)?)?;
+        let constraints = &self.description.fea_constraints;
+        let pair = || {
+            let at = constraints.iter().position(|c| c.0 == name)?;
+            let id = *self.mesh_links.get(instance * constraints.len() + at)?;
+            let nodes = self.system.mesh_node_link(id)?;
+            let position = |(mesh, node)| {
+                let (x, _) = self.system.mesh(mesh)?.node(node)?;
+                Some(Vec3::new(x[0], x[1], x[2]))
+            };
+            let violation = position(nodes[0])? - position(nodes[1])?;
+            let force = self.system.mesh_link_reaction(id)?;
+            let force = Vec3::new(force[0], force[1], force[2]);
+            Some(NodePair {
+                nodes,
+                violation,
+                forces: [force, -force],
+            })
+        };
+        match pair() {
+            Some(link) => Ok(link),
+            None => refuse(Part::FeaConstraint, name, "unknown NODE_NODE constraint"),
+        }
     }
 
     /// `FindNodeXYZ(mesh, node, instance)`: the mesh in the system and the index of its node, counted from zero. The

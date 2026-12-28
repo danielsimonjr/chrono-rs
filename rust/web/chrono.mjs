@@ -44536,6 +44536,13 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
         // { mesh, node } of a node counted from zero.
         findNodeXYZ: (mesh, node, instance = null) => pair(find(6, mesh, instance, node)),
         findNodeXYZrot: (mesh, node, instance = null) => pair(find(7, mesh, instance, node)),
+        // A NODE_NODE link, with world position difference in m and reactions in N.
+        nodePair(name, instance = null) {
+            put(name);
+            const d = numbers(answer(wasm.mbs_parser_node_pair(at(instance))));
+            return { nodes: [pair(d), pair(d.slice(2))], violation: d.slice(4, 7),
+                forces: [d.slice(7, 10), d.slice(10, 13)] };
+        },
         // A controller is { initialize?(parser, instance), synchronize?(time), advance?(step), getLoad() } with the load in N
         // or N m, or getActuation() for a motor. Each step calls the last three in this order.
         attachLoadController: (controller, name, instance) => attach(false, controller, name, instance),

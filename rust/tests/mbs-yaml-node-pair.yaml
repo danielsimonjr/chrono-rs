@@ -1,0 +1,63 @@
+# Two cable meshes share only their tip positions. The slopes remain independent.
+chrono-version: 11.0
+model:
+  name: cables
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: weight
+      location: [1, 0, 0]
+      mass: 0.3
+      inertia:
+        moments: [0.0001, 0.001, 0.001]
+  FEA:
+    beam_sections:
+    - name: section
+      type: ANCF_CABLE
+      diameter: 0.015
+      Young_modulus: 1e8
+      density: 1000
+      Rayleigh_damping: 0
+    beams:
+    - name: cable
+      type: ANCF_CABLE
+      num_elements: 4
+      start_point: [0, 0, 0]
+      end_point: [0.5, 0, 0]
+      section: section
+    - name: tail
+      type: ANCF_CABLE
+      num_elements: 4
+      start_point: [0.5, 0, 0]
+      end_point: [1, 0, 0]
+      section: section
+    constraints:
+    - name: join
+      type: NODE_NODE
+      node1:
+        mesh: cable
+        index: 5
+      node2:
+        mesh: tail
+        index: 1
+    - name: anchor
+      type: NODE_FRAME
+      node:
+        mesh: cable
+        index: 1
+      body: ground
+    - name: slope
+      type: NODESLOPE_FRAME
+      node:
+        mesh: cable
+        index: 1
+      body: ground
+      body_direction: [1, 0, 0]
+    - name: end
+      type: NODE_FRAME
+      node:
+        mesh: tail
+        index: 5
+      body: weight

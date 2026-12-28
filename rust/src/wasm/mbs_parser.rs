@@ -178,6 +178,24 @@ pub extern "C" fn mbs_parser_find(kind: u32, node: usize, instance: i32) -> isiz
     })
 }
 
+/// Ordered mesh/node IDs, violation and the two world reactions of a NODE_NODE link.
+#[no_mangle]
+pub extern "C" fn mbs_parser_node_pair(instance: i32) -> isize {
+    let name = name();
+    call(|l| {
+        let pair = l.model.node_pair(&name, optional(instance))?;
+        let mut out = Vec::with_capacity(13);
+        for (mesh, node) in pair.nodes {
+            out.extend([mesh as f64, node as f64]);
+        }
+        for v in [pair.violation, pair.forces[0], pair.forces[1]] {
+            out.extend([v.x, v.y, v.z]);
+        }
+        DATA.set(out);
+        Ok(13)
+    })
+}
+
 /// `AttachLoadController` or, with `motor`, `AttachMotorController` for the name in the input buffer. Returns the slot of
 /// [`mbs_parser_set_controller`]. Without `commit` it only tells whether the call would be refused.
 #[no_mangle]

@@ -19,7 +19,7 @@ pub mod utils;
 pub mod vehicle;
 pub use build::{sample_function, BuildError, BuiltController, BuiltMotor, Model, Part, FALLBACKS};
 pub use instances::{
-    LoadController, LoadControllerLoads, MotorController, MotorControllerActuations,
+    LoadController, LoadControllerLoads, MotorController, MotorControllerActuations, NodePair,
 };
 pub use parser::ParserYaml;
 pub use syntax::YamlError;

@@ -6,6 +6,10 @@ on:
       - 'src/chrono_parsers/yaml/ChParserMbsYAML*'
       - 'src/tests/unit_tests/parsers/utest_PARSERS_mbs_instances.cpp'
       - 'rust/tests/mbs-yaml-instances-*.yaml'
+      - 'src/chrono/fea/ChLinkNodeNode*'
+      - 'src/tests/rust/mbs-yaml-prelude.sh'
+      - 'src/tests/rust/mbs-yaml-node-pair.sh'
+      - 'rust/tests/mbs-yaml-node-pair.*'
   workflow_dispatch:
 
 permissions:
@@ -46,3 +50,21 @@ jobs:
             src/tests/unit_tests/parsers/utest_PARSERS_mbs_instances.cpp \
             -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -lyaml-cpp -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-instances"
           "$RUNNER_TEMP/test-instances"
+      - name: Replay the two NODE_NODE placements against the Rust and Wasm fixture
+        if: matrix.fea == 'ON'
+        run: |
+          bash src/tests/rust/mbs-yaml-node-pair.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/reference"
+          python3 - "$RUNNER_TEMP/reference/mbs-yaml-node-pair.csv" <<'PY'
+          import csv, math, sys
+          def read(path):
+              with open(path) as f:
+                  return [[float(v) for v in row] for row in csv.reader(f)]
+          saved = read("rust/tests/mbs-yaml-node-pair.csv")
+          live = read(sys.argv[1])
+          bounds = [0] * 2 + [1e-10] * 6 + [1e-8] * 6 + [1e-10] * 3 + [1e-6] * 6
+          assert len(live) == len(saved) == 34
+          for i, (got, want) in enumerate(zip(live, saved)):
+              assert len(got) == len(want) == len(bounds)
+              for j, (a, b, limit) in enumerate(zip(got, want, bounds)):
+                  assert math.isclose(a, b, rel_tol=0, abs_tol=limit), (i, j, a, b)
+          PY
