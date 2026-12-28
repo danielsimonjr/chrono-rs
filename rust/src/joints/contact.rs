@@ -525,6 +525,13 @@ mod tests {
         let edge = 1.0_f64 / 64.;
         for (x, i, r) in [
             (1e-8, 1e-8, 1.),
+            // The scalar-cohesion slip row. Dropping the quartic term
+            // rounds the cosine down and changes the reported spin.
+            (
+                3.3333333047230955e-5,
+                3.333333304105812e-5,
+                0.9999999994444445,
+            ),
             // Two half-angles observed during external_loads_turn_with_the_chassis.
             // Rounding extended-precision sin/cos to double changes one bit.
             (

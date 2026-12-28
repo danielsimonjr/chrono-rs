@@ -41,3 +41,9 @@ The rotation increment now evaluates a fixed polynomial over this interval. To c
 cargo test --locked --lib small_spin_increments_match_chrono
 cargo test --locked --test wheeled_chassis_loads external_loads_turn_with_the_chassis -- --nocapture
 ```
+
+### Scalar cohesion control
+
+The [Windows replay](https://github.com/danielsimonjr/chrono-rs/actions/runs/52222724803/job/161492211531) also failed the `slip` row of [scalar-cohesion.csv](../tests/scalar-cohesion.csv) with a 0.01 s step, friction 0.5, cohesion impulse 0.25 N s, speed 0.125 m/s and slip speed 0.01 m/s. The solved local angular speed gives a half-angle of 3.3333333047230955e-5 rad.
+
+At this angle, evaluating `1 - x²/2` gives the binary64 cosine `0x3fefffffffb3a520`. Compiled `ChQuaternion<double>::SetFromRotVec` gives `0x3fefffffffb3a521`. In a Linux control the shorter approximation reproduced the exact Windows angular velocity of 0.00666666660944619 rad/s. The fixed polynomial retained the C++ result of 0.006666666609446191 rad/s. The test compares this value exactly after one step and checks checkpoint replay. Run it with `cargo test --locked --test scalar_cohesion`.
