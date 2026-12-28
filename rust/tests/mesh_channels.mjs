@@ -84,3 +84,15 @@ copy.mesh.indices[2] = 2;
 copy.mesh.positions[3] = 0;
 await assert.rejects(mergeConnectedMeshes(source,[copy]));
 console.log("Matched seven Chrono copy, transform and merge channel cases");
+
+for (const sx of [2, -2, 1, 0]) {
+    const asset = patch(0);
+    asset.normals.splice(0, 3, -1, 0, 1);
+    const moved = await transformConnectedMesh(source, asset, [1, 2, 3], [[sx,0,0],[0,1,0],[0,0,1]]);
+    const [x, y, z] = moved.normals;
+    assert.ok(Math.abs(sx*x + z) < 1e-14 && Math.abs(y) < 1e-14);
+    assert.ok(Math.abs(Math.hypot(x,y,z) - 1) < 1e-14);
+    assert.ok(sx < 0 ? x > 0 : x < 0);
+    assert.deepEqual([...moved.normals.slice(6)], [1,0,0]);
+    assert.deepEqual([...moved.normalIndices], asset.normalIndices);
+}

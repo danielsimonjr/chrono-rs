@@ -11,6 +11,7 @@ set(TESTS
     utest_CH_linalg
     utest_CH_math
     utest_CH_solid_inertia
+    utest_CH_mesh_normals
     utest_CH_sparsematrix
     utest_CH_psor_mass
     utest_CH_schur_mass

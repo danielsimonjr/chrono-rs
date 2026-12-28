@@ -649,9 +649,23 @@ void ChTriangleMeshConnected::Transform(const ChVector3d& displ, const ChMatrix3
         m_vertices[i] = rotscale * m_vertices[i];
         m_vertices[i] += displ;
     }
-    for (int i = 0; i < m_normals.size(); ++i) {
-        m_normals[i] = rotscale * m_normals[i];
-        m_normals[i].Normalize();
+    if (m_normals.empty())
+        return;
+
+    // Cofactors give det(A) A^-T without dividing by a possibly zero determinant.
+    // Remove the sign for reflections to retain the authored side of the surface.
+    // At rank two this maps area normals to the surviving plane. A zero vector
+    // uses ChVector3::Normalize's existing +X fallback.
+    const double scale = rotscale.cwiseAbs().maxCoeff();
+    const ChMatrix33d a = scale > 0 ? ChMatrix33d(rotscale / scale) : rotscale;
+    const auto x = a.GetAxisX();
+    const auto y = a.GetAxisY();
+    const auto z = a.GetAxisZ();
+    const ChMatrix33d cofactor(Vcross(y, z), Vcross(z, x), Vcross(x, y));
+    const double sign = Vdot(x, cofactor.GetAxisX()) < 0 ? -1.0 : 1.0;
+    for (auto& normal : m_normals) {
+        normal = sign * (cofactor * normal);
+        normal.Normalize();
     }
 }
 

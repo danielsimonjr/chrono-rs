@@ -190,3 +190,26 @@ fn checked_geometry_exchange() {
     assert!(TriangleMesh::point_bounds(&[]).is_none());
     assert!(TriangleMesh::point_bounds(&[Vec3::new(f64::NAN, 0., 0.)]).is_none());
 }
+
+#[test]
+fn transformed_normals_are_perpendicular_to_both_tangents() {
+    let mut asset = patch(0);
+    asset.normals[0] = Vec3::Z - Vec3::X;
+    asset.normals[1] = Vec3::new(1., 2., 3.);
+    for sx in [2., -2., 1., 0.] {
+        let matrix = Matrix([[sx, 0., 0.], [0., 1., 0.], [0., 0., 1.]]);
+        let moved = asset.transformed(Vec3::new(1., 2., 3.), matrix).unwrap();
+        let n = moved.normals[0];
+        let expected = Vec3::new(-1., 0., sx).normalized() * if sx < 0. { -1. } else { 1. };
+        assert!((n - expected).norm() < 1e-14);
+        assert!(n.dot(matrix * (Vec3::X + Vec3::Z)).abs() < 1e-14);
+        assert!(n.dot(matrix * Vec3::Y).abs() < 1e-14);
+        assert_eq!(moved.normals[2], Vec3::X);
+        assert_eq!(moved.normal_indices, asset.normal_indices);
+    }
+    let shear = Matrix([[0., -1., 0.], [2., 0., 0.5], [0., 0., 1.]]);
+    let n = asset.transformed(Vec3::ZERO, shear).unwrap().normals[0];
+    assert!((n.norm() - 1.).abs() < 1e-14);
+    assert!(n.dot(shear * (Vec3::X + Vec3::Z)).abs() < 1e-14);
+    assert!(n.dot(shear * Vec3::Y).abs() < 1e-14);
+}

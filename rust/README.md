@@ -5302,8 +5302,9 @@ and must reduce the residual without increasing backward error.
 Choose `readLumpedArchive` or `readLumpedPsorArchive` explicitly for
 standalone by-value JSON. Both Chrono solvers report `CUSTOM`.
 
-`transformConnectedMesh` transforms the authored normals with the input
-matrix and normalizes them, following Chrono. `mergeConnectedMeshes` offsets
+`transformConnectedMesh` uses the normalized inverse transpose for authored normals
+under scaling and shear (#624). Reflections preserve the authored side. Rank-two
+maps use the surviving area normal, and zero or collapsed normals use +X. `mergeConnectedMeshes` offsets
 the independent index channels. C++ drops material IDs and user properties
 during a merge. Rust keeps IDs in a shared material namespace and requires
 the same ordered property schema across parts.
