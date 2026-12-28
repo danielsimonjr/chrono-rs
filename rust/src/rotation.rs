@@ -236,7 +236,7 @@ impl Matrix33 {
     /// Angle in radians and an arbitrary axis. Preserves Chrono's polynomial
     /// result even when the input axis is zero or non-unit.
     pub fn from_raw_angle_axis(angle: f64, axis: Vec3) -> Option<Self> {
-        let (s, c) = (angle * 0.5).sin_cos();
+        let (s, c) = crate::math::half_sin_cos(angle);
         Self::from_raw_quaternion(Quat::from_scalar_vector(c, axis * s))
     }
 
@@ -273,7 +273,7 @@ impl Matrix33 {
         if !angle.is_finite() || !axis.is_finite() || (axis.norm() - 1.).abs() > 1e-9 {
             return None;
         }
-        let (s, c) = (0.5 * angle).sin_cos();
+        let (s, c) = crate::math::half_sin_cos(angle);
         Self::from_quaternion(Quat::new(c, axis.x * s, axis.y * s, axis.z * s))
     }
 

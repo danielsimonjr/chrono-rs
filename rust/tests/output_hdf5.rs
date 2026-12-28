@@ -252,6 +252,39 @@ fn write_all(quirks: bool) -> (String, String, Vec<u8>, Vec<u8>) {
     )
 }
 
+// Keep byte-for-byte comparisons. If an implementation of atan2 or asin changes
+// a SERIES rotation, identify that member separately from changes to HDF5 metadata.
+fn check_serialization(actual: &[u8], committed: &[u8]) {
+    if actual == committed {
+        return;
+    }
+    let offset = actual
+        .iter()
+        .zip(committed)
+        .position(|(a, b)| a != b)
+        .unwrap_or(actual.len().min(committed.len()));
+    let (a, b) = (objects(actual), objects(committed));
+    assert_eq!(a.len(), b.len(), "byte {offset}, object count");
+    for ((path, _, left), (other, _, right)) in a.iter().zip(&b) {
+        assert_eq!(path, other, "byte {offset}, object path");
+        if let (Some(x), Some(y)) = (left, right) {
+            if !same_bits(x, y) {
+                if let (Ok(xs), Ok(ys)) = (x.to_f64(), y.to_f64()) {
+                    for (i, (u, v)) in xs.iter().zip(ys).enumerate() {
+                        assert_eq!(
+                            u.to_bits(),
+                            v.to_bits(),
+                            "byte {offset}, {path}[{i}] {u} vs {v}"
+                        );
+                    }
+                }
+                panic!("byte {offset}, dataset {path} differs");
+            }
+        }
+    }
+    panic!("byte {offset}, HDF5 serialization differs with matching dataset values");
+}
+
 #[test]
 fn ascii_and_hdf5_output_match_cpp() {
     let (frames_txt, series_txt, frames_h5, series_h5) = write_all(true);
@@ -269,7 +302,7 @@ fn ascii_and_hdf5_output_match_cpp() {
             &include_bytes!("output-hdf5-rust.SERIES.h5")[..],
         ),
     ] {
-        assert!(rust == committed, "Rust writer output changed");
+        check_serialization(rust, committed);
         let (a, b) = (objects(rust), objects(cpp));
         assert_eq!(a.len(), b.len());
         for ((pa, aa, da), (pb, ab, db)) in a.iter().zip(&b) {
@@ -301,10 +334,7 @@ fn ascii_and_hdf5_output_match_cpp() {
 fn documented_frames_keep_every_component_set() {
     let (frames_txt, _, frames_h5, series_h5) = write_all(false);
     assert_eq!(frames_txt, include_str!("output-hdf5.FRAMES.txt"));
-    assert_eq!(
-        &series_h5[..],
-        &include_bytes!("output-hdf5-rust.SERIES.h5")[..]
-    );
+    check_serialization(&series_h5, include_bytes!("output-hdf5-rust.SERIES.h5"));
     let f = File::parse(&frames_h5).unwrap();
     let all = frames();
     for (k, frame) in all.iter().enumerate() {
