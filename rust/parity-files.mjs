@@ -44,9 +44,56 @@ export function sourceArea(path) {
     return root;
 }
 
+// Declaration-bearing headers, inline implementations and CUDA sources.
+// Interface and shader files have separate owners in --files. SWIG extensions
+// with dedicated audits are registered explicitly.
+export const declarationSource = name => /\.(?:h|hh|hpp|hxx|inl|ipp|tpp|tcc|cuh?)$/.test(name);
+
+// The audit of a header is rust/audits/<name>.tsv. When another header of src/ has the same
+// name, it is rust/audits/<folder>.<name>.tsv, with a folder of this path that no other header
+// of that name has. A missing or ambiguous audit is an error.
+function auditFile(path, headerPaths, files) {
+    const parts = path.split("/");
+    const name = parts.at(-1);
+    const others = (headerPaths?.get(name) ?? []).filter(p => p !== path).map(p => p.split("/").slice(0, -1));
+    const folders = parts.slice(1, -1).filter(f => !others.some(o => o.includes(f)));
+    // Without src/ the other headers are unknown: accept the one audit present.
+    const candidates = !headerPaths ? [`${name}.tsv`, ...folders.map(f => `${f}.${name}.tsv`)]
+        : others.length ? folders.map(f => `${f}.${name}.tsv`) : [`${name}.tsv`];
+    const found = [...new Set(candidates)].filter(f => files.has(f));
+    assert.ok(found.length === 1, `${found.length ? "Ambiguous" : "Missing"} audit for ${path}: ` +
+        `expected one of ${candidates.join(", ") || "(no distinguishing folder)"}`);
+    return `rust/audits/${found[0]}`;
+}
+// An absent source tree is expected in the standalone package. The full
+// checkout also checks for new unregistered files in partial areas.
+export function auditRegistry(paths, headerPaths, files) {
+    const registry = new Map();
+    const seen = new Set();
+    for (const path of paths) {
+        assert.ok(!registry.has(path), `Repeated audit for ${path}`);
+        if (headerPaths && declarationSource(path))
+            assert.ok(headerPaths.get(path.split("/").at(-1))?.includes(path), `Stale audit for ${path}`);
+        const audit = auditFile(path, headerPaths, files);
+        assert.ok(!seen.has(audit), `Shared audit ${audit} for ${path}`);
+        seen.add(audit);
+        registry.set(path, audit);
+    }
+    if (headerPaths) {
+        for (const group of headerPaths.values()) {
+            for (const path of group) {
+                if (!path.startsWith("src/chrono") || path.startsWith("src/chrono_thirdparty/")) continue;
+                if (path.startsWith("src/chrono/collision/bullet/") && path.endsWith(".h")) continue;
+                assert.ok(registry.has(path), `Add an audit for ${path}`);
+            }
+        }
+    }
+    return registry;
+}
+
 // Count only source, interface and header files. Do not descend into a
 // locally installed submodule or count generated build products.
-const source = /\.(?:cpp|cxx|cc|c|mm|h|hpp|hh|hxx|inl|ipp|cuh?|i|h\.in)$/;
+const source = /\.(?:cpp|cxx|cc|c|mm|h|hpp|hh|hxx|inl|ipp|tpp|tcc|cuh?|i|h\.in|lex|idl|fbs|rgen|rchit|rmiss|rahit)$/;
 
 export function fileRows(paths, inventory, maps, audits) {
     const rows = [];
@@ -220,7 +267,8 @@ export function closedShare({ open, closed }) {
     if (!open && !closed) return "—";
     const share = 100 * closed / (open + closed);
     // An open declaration must never round up to a claim of complete coverage.
-    for (let digits = 1; digits <= 3; digits++) {
+    const precision = open && share > 99 ? 2 : 1;
+    for (let digits = precision; digits <= 3; digits++) {
         const rounded = share.toFixed(digits);
         if (!open || Number(rounded) < 100) return rounded + "%";
     }
@@ -282,8 +330,21 @@ function coverage(audits) {
     const paths = [...audits.keys()];
     const cuda = paths.filter(p => /\.cuh?$/.test(p)).length;
     const folders = paths.filter(p => p.endsWith("/(folder)")).length;
-    return `Individual audits cover ${paths.length - cuda - folders} headers and ${cuda} CUDA files. ` +
-        `Embedded library folder audits: ${folders}.`;
+    const headers = paths.filter(p => declarationSource(p)).length - cuda;
+    const other = paths.length - headers - cuda - folders;
+    return `Individual audits cover ${headers} headers and ${cuda} CUDA files. ` +
+        `Other source audits: ${other}. Embedded library folder audits: ${folders}.`;
+}
+
+// Derive the headline and detailed table from the same row counts. A tiny
+// remaining gap must stay visible in both places.
+export function auditProgress({ row, rust, js }) {
+    const format = n => n.toLocaleString("en-US");
+    return ["<!-- progress:start -->",
+        `**Declaration coverage is ${closedShare(row)}** (${format(row.closed)} of ${format(row.closed + row.open)} applicable entries).`,
+        `Rust covers **${closedShare(rust)}** of its applicable items and JavaScript covers **${closedShare(js)}**.`,
+        `The audit has ${format(row.open)} open and ${format(row.na)} inapplicable entries.`,
+        "<!-- progress:end -->"].join("\n");
 }
 
 // The audit totals of rust/PARITY.md.
