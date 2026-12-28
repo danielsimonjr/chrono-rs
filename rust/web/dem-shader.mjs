@@ -386,6 +386,12 @@ fn maxAbs(v: vec3<f32>) -> f32 {
     return max(abs(v.x), max(abs(v.y), abs(v.z)));
 }
 
+// Subtract the perpendicular offset so collinear points stay on their edge.
+fn edgePoint(origin: vec3<f32>, edge: vec3<f32>, point: vec3<f32>) -> vec3<f32> {
+    let e = edge / maxAbs(edge);
+    return point - cross(e, cross(point - origin, e)) / dot(e, e);
+}
+
 // Ericson's vertex and edge tests in the order of ChDemCollision.cuh.
 // An interior projection has w = 1. Edges and vertices have w = 0.
 fn snap(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, p: vec3<f32>) -> vec4<f32> {
@@ -408,7 +414,7 @@ fn snap(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, p: vec3<f32>) -> vec4<f32> {
         return vec4<f32>(b, 0.0);
     }
     if (d1 * d4 <= d3 * d2 && d1 >= 0.0 && d3 <= 0.0) {
-        return vec4<f32>(a + (d1 / (d1 - d3)) * (b - a), 0.0);
+        return vec4<f32>(edgePoint(a, b - a, p), 0.0);
     }
     let cp = (p - c) / pointSize;
     let d5 = dot(ab, cp);
@@ -417,11 +423,10 @@ fn snap(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, p: vec3<f32>) -> vec4<f32> {
         return vec4<f32>(c, 0.0);
     }
     if (d5 * d2 <= d1 * d6 && d2 >= 0.0 && d6 <= 0.0) {
-        return vec4<f32>(a + (d2 / (d2 - d6)) * (c - a), 0.0);
+        return vec4<f32>(edgePoint(a, c - a, p), 0.0);
     }
     if (d3 * d6 <= d5 * d4 && d4 >= d3 && d5 >= d6) {
-        let t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return vec4<f32>(b + t * (c - b), 0.0);
+        return vec4<f32>(edgePoint(b, c - b, p), 0.0);
     }
     return vec4<f32>(p, 1.0);
 }
