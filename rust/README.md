@@ -12417,16 +12417,17 @@ record in `s`. The four lanes hold XYZW for `real4` and WXYZ for
 quaternions. Multiplication and division operate component by component.
 Use `apply_f32` or `{ precision: "f32" }` to compute in single precision.
 
-The default follows SSE and AVX. Subtraction uses all four minus signs,
-and `round` rounds XYZ halfway cases to even. Passing `true` as the final
-Rust argument or `{ compiledQuirks: true }` to the JavaScript factory
-replays the scalar C++ fallback. It adds the second lane in four-component
+The default follows the corrected scalar, SSE and AVX builds.
+Subtraction uses all four minus signs and `round` rounds XYZ halfway
+cases to even. Passing `true` as the final Rust argument or
+`{ compiledQuirks: true }` to the JavaScript factory replays the scalar
+C++ fallback at `7b1e0ed9a9`. It adds the second lane in four-component
 subtraction and rounds halves away from zero. Subtracting 2 from
 `[10,20,30,40]` gives `[8,18,28,38]` by default and `[8,22,28,38]`
-with the scalar fallback.
+with the legacy scalar fallback.
 
 `clampLength3([2,0,0], [4])` preserves the vector by default. With
-`compiledQuirks` it reproduces the C++ comparison of squared length with
+`compiledQuirks` it reproduces the legacy C++ comparison of squared length with
 the square root of the limit and returns `[4,0,0]`. Limits must be
 nonnegative. `clamp3` takes the lower XYZ bounds followed by the upper
 XYZ bounds. Scalar `clamp` takes a pair of bounds in either order.

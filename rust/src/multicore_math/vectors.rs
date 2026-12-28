@@ -155,11 +155,11 @@ impl VectorOperation {
         }
     }
 
-    /// Set compiled_quirks for the C++ scalar fallback. It adds lane 1
+    /// Set compiled_quirks for the C++ scalar fallback at 7b1e0ed9a9. It adds lane 1
     /// during four-component subtraction and rounds half away from zero.
     /// Otherwise subtraction is componentwise and ties round to even as on
     /// SSE and AVX. ClampLength3 caps the length by default. Quirks
-    /// reproduce the C++ squared-length versus square-root comparison.
+    /// reproduce the historical squared-length versus square-root comparison.
     /// Reject malformed batches and non-finite inputs or results.
     pub fn apply(self, left: &[f64], right: &[f64], compiled_quirks: bool) -> Option<Vec<f64>> {
         self.batch(left, right, compiled_quirks)
@@ -285,10 +285,14 @@ impl VectorOperation {
                         return None;
                     }
                     let d = norm_squared(x);
-                    // Outside the representable range of the squared norm,
-                    // rescale first so a finite vector can still be capped.
-                    if !scalar && (d == zero || !d.into().is_finite()) {
-                        let peak = max(x[0].abs(), max(x[1].abs(), x[2].abs()));
+                    // Rescale if squaring or forming the ratio loses precision
+                    // in the subnormal range (or the squared length overflows).
+                    let peak = max(x[0].abs(), max(x[1].abs(), x[2].abs()));
+                    if !scalar
+                        && (d < T::MIN_POSITIVE
+                            || !d.into().is_finite()
+                            || limit < T::MIN_POSITIVE * peak)
+                    {
                         if peak > zero {
                             let unit = [x[0] / peak, x[1] / peak, x[2] / peak];
                             let length = norm_squared(&unit).sqrt();
@@ -301,7 +305,7 @@ impl VectorOperation {
                         continue;
                     }
                     let length = d.sqrt();
-                    // real3.cpp:194 compares |x|² against sqrt(limit). This
+                    // The original real3.cpp:194 compares |x|² against sqrt(limit). This
                     // can lengthen a short vector or leave a long one alone.
                     let cap = if scalar {
                         d > limit.sqrt()
@@ -392,6 +396,7 @@ trait Lane:
     + Neg<Output = Self>
 {
     const EPSILON: Self;
+    const MIN_POSITIVE: Self;
     fn sqrt(self) -> Self;
     fn abs(self) -> Self;
     fn round_lane(self, scalar: bool) -> Self;
@@ -400,6 +405,7 @@ macro_rules! lane {
     ($t:ty) => {
         impl Lane for $t {
             const EPSILON: Self = <$t>::EPSILON;
+            const MIN_POSITIVE: Self = <$t>::MIN_POSITIVE;
             fn sqrt(self) -> Self {
                 self.sqrt()
             }

@@ -192,13 +192,23 @@ ChApi real3 Clamp(const real3& a, const real3& clamp_min, const real3& clamp_max
 }
 
 ChApi real3 Clamp(const real3& v, real max_length) {
-    real3 x = v;
-    real len2 = Dot(x);
+    if (max_length < 0 || !std::isfinite(max_length))
+        return v;
+    if (max_length == 0)
+        return v * max_length;
 
-    if (len2 > std::sqrt(max_length))
-        x *= max_length / std::sqrt(len2);
+    const real peak = std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
+    if (peak <= max_length / 2)
+        return v;
 
-    return x;
+    // Rescale when squaring or forming the ratio could lose the entire magnitude.
+    if (peak < std::sqrt(CH_REAL_MIN) || peak > std::sqrt(CH_REAL_MAX) / 2 || (peak > 1 && max_length < CH_REAL_MIN * peak)) {
+        const real3 scaled(v.x / peak, v.y / peak, v.z / peak);
+        const real length = Length(scaled);
+        return length > max_length / peak ? scaled * (max_length / length) : v;
+    }
+    const real length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    return length > max_length ? v * (max_length / length) : v;
 }
 
 ChApi bool operator<(const real3& a, const real3& b) {
@@ -269,6 +279,10 @@ ChApi real3 OrthogonalVector(const real3& v) {
 
 ChApi real3 UnitOrthogonalVector(const real3& v) {
     return Normalize(OrthogonalVector(v));
+}
+
+ChApi void Sort(real& a, real& b, real& c) {
+    Sort<real>(a, b, c);
 }
 
 ChApi void Print(real3 v, const char* name) {
