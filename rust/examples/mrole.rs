@@ -1,5 +1,7 @@
 //! Replay the MROLE front-axle engagement from a Wasm checkpoint.
-use chrono_rs::{coupled::Couplings, driveline::spindle_torque, shaft::Link};
+#[path = "support/coupled.rs"]
+mod resume;
+use chrono_rs::{driveline::spindle_torque, shaft::Link};
 use std::{env, fs};
 
 fn main() {
@@ -7,7 +9,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected mrole.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid MROLE checkpoint");
+        resume::restore(&bytes).expect("invalid MROLE checkpoint");
     // The six axle shafts precede the input, three branches and three carriers.
     assert_eq!(train.shafts.len(), 13);
     assert_eq!(train.links.len(), 9);

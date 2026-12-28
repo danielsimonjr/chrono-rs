@@ -351,6 +351,7 @@ impl VehicleSpec {
 
 impl ShaftVehicleSpec {
     /// Load a shaft driveline with a simple hub or shaft brake per wheel.
+    /// A 4WD driveline may name the rear axle twice, as the compiled Duro and U401 do.
     pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
         Self::shaft_manifest(text, parts, false, brake_part)
     }
@@ -375,7 +376,7 @@ impl<B> VehicleDefinition<ShaftSpec, B> {
             brake,
             |file| {
                 let line = ShaftSpec::from_json(file)?;
-                Some((line, line.wheel_count()))
+                Some((line, line.wheel_count(), true))
             },
             LineKind::Shaft,
         )
@@ -404,7 +405,7 @@ impl SimpleVehicleSpec {
                 let SimpleDriveline::Simple(line) = SimpleDriveline::from_json(file)? else {
                     return None;
                 };
-                Some((line, 4))
+                Some((line, 4, false))
             },
             LineKind::Simple,
         )
@@ -531,7 +532,12 @@ fn index(value: f64, count: usize) -> Option<usize> {
     (0..count).find(|&i| value == i as f64)
 }
 
-fn driven_axles(drive: &Object, wheels: Option<usize>, count: usize) -> Option<Vec<usize>> {
+fn driven_axles(
+    drive: &Object,
+    wheels: Option<usize>,
+    count: usize,
+    shaft_pair: bool,
+) -> Option<Vec<usize>> {
     let values = drive.numbers("Suspension Indexes")?;
     if !(1..=count).contains(&values.len()) || wheels.is_some_and(|n| 2 * values.len() != n) {
         return None;
@@ -540,7 +546,10 @@ fn driven_axles(drive: &Object, wheels: Option<usize>, count: usize) -> Option<V
         .iter()
         .map(|&v| index(v, count))
         .collect::<Option<Vec<_>>>()?;
-    indices.windows(2).all(|p| p[0] < p[1]).then_some(indices)
+    // ChShaftsDriveline4WD::Initialize attaches the two differential boxes independently.
+    // Duro_Vehicle.cpp:255–256 and U401_Vehicle.cpp:125–126 put both on the rear axle.
+    let rear_pair = shaft_pair && count == 2 && wheels == Some(4) && indices == [1, 1];
+    (rear_pair || indices.windows(2).all(|p| p[0] < p[1])).then_some(indices)
 }
 
 impl MultiAxleSpec {
@@ -608,7 +617,7 @@ impl<D> MultiAxleDefinition<D> {
         }
         let drive = root.object("Driveline")?;
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
-        let driven = driven_axles(drive, wheels, entries.len())?;
+        let driven = driven_axles(drive, wheels, entries.len(), false)?;
         // Identical catalog entries can have different mounts and actuators.
         let steering = mounts
             .iter()
@@ -702,7 +711,7 @@ impl WalkingBeamSpec {
                 steering_indices: vec![Some(0), None, None],
                 axles,
                 line,
-                driven: driven_axles(drive, wheels, 3)?,
+                driven: driven_axles(drive, wheels, 3, false)?,
                 tire: None,
                 wheelbase: root.number_or("Wheelbase", spacing)?,
                 turning_radius,
@@ -754,7 +763,7 @@ impl TorsionTruckSpec {
                 steering_indices: vec![Some(0), None],
                 axles,
                 line,
-                driven: driven_axles(drive, wheels, 2)?,
+                driven: driven_axles(drive, wheels, 2, true)?,
                 tire: None,
                 wheelbase: root.number_or("Wheelbase", spacing)?,
                 turning_radius,
@@ -780,7 +789,7 @@ impl<D, B> VehicleDefinition<D, B> {
         parts: &BTreeMap<&str, &str>,
         omit_contact: bool,
         brake: fn(&str) -> Option<B>,
-        driveline: fn(&str) -> Option<(D, usize)>,
+        driveline: fn(&str) -> Option<(D, usize, bool)>,
         kind: LineKind<B>,
     ) -> Option<Self> {
         let (root, chassis) = vehicle(text, parts, omit_contact)?;
@@ -843,10 +852,10 @@ impl<D, B> VehicleDefinition<D, B> {
             }
             local
         };
-        let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
+        let (line, wheels, shafts) = driveline(resolve(drive, "Input File", parts)?)?;
         // A driveline that takes any number of axles gives 0 wheels.
         let wheels = (wheels > 0).then_some(wheels);
-        let driven = driven_axles(drive, wheels, axles.len())?;
+        let driven = driven_axles(drive, wheels, axles.len(), shafts && !articulated)?;
         let (turning_radius, steering_angle) = steering_limits(&root)?;
         Some(Self {
             chassis,
@@ -1098,7 +1107,15 @@ mod tests {
                 .driven,
             [0, 1]
         );
-        for invalid in ["[0]", "[1]", "[1,0]", "[0,0]", "[0,2]"] {
+        assert_eq!(
+            VehicleSpec::from_json(&manifest("[1,1]"), &files)
+                .unwrap()
+                .driven,
+            [1, 1]
+        );
+        for invalid in [
+            "[0]", "[1]", "[1,0]", "[0,0]", "[0,2]", "[1.5,1]", "[-1,1]", "[1,1,1]",
+        ] {
             assert!(
                 VehicleSpec::from_json(&manifest(invalid), &files).is_none(),
                 "{invalid}"

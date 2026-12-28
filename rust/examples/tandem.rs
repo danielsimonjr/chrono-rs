@@ -1,5 +1,7 @@
 //! Rebuild the three-axle 4WD vehicle and resume the Wasm checkpoint
 //! while the first two axles receive torque and the trailing axle is free.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -59,7 +61,7 @@ fn main() {
     for i in 0..=120 {
         let input = 0.06 * (PI * f64::from(i) / 120.).sin().powi(2);
         if i == 48 {
-            (links, world, train) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            (links, world, train) = resume::restore(&bytes).expect("invalid checkpoint");
         } else if i > 0 {
             assert!(set_steering(&mut world, actuator, input));
             if i == 1 || i == 91 {

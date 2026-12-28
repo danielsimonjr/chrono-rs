@@ -96,6 +96,51 @@ fn forces(traffic: &[Traffic]) -> Vec<Vec<f64>> {
         .collect()
 }
 
+// Record each open-loop step when comparing two host runs. The motion and ordered
+// contacts are separate to distinguish state drift from a changed set of contacts.
+fn open_loop(
+    mbs: &mut dyn Participant,
+    terrain: &mut Recorder<TerrainNode<GranularOmpTerrain>>,
+    tire: &mut dyn Participant,
+    steps: i32,
+    method: &str,
+) {
+    use std::io::Write;
+    let Some(dir) = std::env::var_os("CHRONO_PORTABILITY_DIR") else {
+        serial(&mut [mbs, terrain, tire], steps, 1e-3).unwrap();
+        return;
+    };
+    let writer = |kind| {
+        let file = std::path::Path::new(&dir).join(format!("{method}-{kind}.txt"));
+        std::io::BufWriter::new(std::fs::File::create(file).unwrap())
+    };
+    let mut state = writer("state");
+    let mut pairs = writer("pairs");
+    let mut run = Serial::new(&[mbs, terrain, tire]).unwrap();
+    run.initialize(&mut [mbs, terrain, tire]).unwrap();
+    for step in 0..=steps {
+        let system = terrain.node.physics.system().unwrap();
+        for (i, body) in system.bodies().iter().enumerate() {
+            let (p, q) = (body.position(), body.rotation());
+            let (v, d) = (body.velocity(), body.rotation_dt());
+            let row = [
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, d.w, d.x, d.y, d.z,
+            ];
+            writeln!(state, "{step} {i} {row:?}").unwrap();
+        }
+        for (i, c) in system.contacts().iter().enumerate() {
+            writeln!(pairs, "{step} {i} {:?} {:?}", c.bodies, c.shapes).unwrap();
+        }
+        if step < steps {
+            run.synchronize(&mut [mbs, terrain, tire], step, f64::from(step) * 1e-3)
+                .unwrap();
+            run.advance(&mut [mbs, terrain, tire], 1e-3).unwrap();
+        }
+    }
+    state.flush().unwrap();
+    pairs.flush().unwrap();
+}
+
 #[test]
 fn granular_terrain_against_recorded_spindle_states() {
     let trace = trace(TABLE);
@@ -111,7 +156,7 @@ fn granular_terrain_against_recorded_spindle_states() {
     .unwrap();
     let mut terrain = Recorder::new(terrain(ContactMethod::Smc));
     let (mut mbs, mut tire) = (r.mbs, r.tire);
-    serial(&mut [&mut mbs, &mut terrain, &mut tire], r.steps, 1e-3).unwrap();
+    open_loop(&mut mbs, &mut terrain, &mut tire, r.steps, "smc");
     assert_eq!(r.steps, 150);
     let e = traffic_error(&terrain.traffic, &trace.ranks[1]).unwrap();
     assert!(OPEN.admits(&e), "{e:?}");
@@ -177,7 +222,7 @@ fn nsc_granular_terrain_against_recorded_spindle_states() {
     .unwrap();
     let mut terrain = Recorder::new(terrain(ContactMethod::Nsc));
     let (mut mbs, mut tire) = (r.mbs, r.tire);
-    serial(&mut [&mut mbs, &mut terrain, &mut tire], r.steps, 1e-3).unwrap();
+    open_loop(&mut mbs, &mut terrain, &mut tire, r.steps, "nsc");
     let f = forces(&terrain.traffic);
     let peak = f.iter().map(|v| v[2]).fold(0., f64::max);
     let first = f.iter().position(|v| v[2] != 0.);

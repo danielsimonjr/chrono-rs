@@ -1,5 +1,7 @@
 //! Replay the geared flywheel from the initial Wasm scene.
-use chrono_rs::{coupled::Couplings, math::Vec3};
+#[path = "support/coupled.rs"]
+mod resume;
+use chrono_rs::math::Vec3;
 use std::{env, fs};
 
 fn main() {
@@ -7,7 +9,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected flywheel.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid flywheel checkpoint");
+        resume::restore(&bytes).expect("invalid flywheel checkpoint");
     let mut rows = csv.lines().skip(1);
     let mut worst = 0_f64;
     for i in 1..=1000 {

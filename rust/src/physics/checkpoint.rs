@@ -54,6 +54,7 @@ const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
 const COMPOUND_TAG: [u8; 4] = *b"CF01";
 const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
+const ROTATION_POSE_TAG: [u8; 4] = *b"QP01";
 const SCATTER_QDDOT_TAG: [u8; 4] = *b"QD02";
 const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
 const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
@@ -85,6 +86,7 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 // edit, but the next step still releases stale Bullet slots by swapping in
 // the last manifold. RH01 stores the live lists verbatim only when the
 // filtered sections would restore different ones.
+const MOTOR_REFRESH_TAG: [u8; 4] = *b"MR01";
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 /// Names and tags of bodies that set them (`ChObj::ArchiveOut` writes `m_name` and `m_tag`).
 const OBJECT_TAG: [u8; 4] = *b"OB01";
@@ -2112,6 +2114,14 @@ impl Body {
 }
 
 impl System {
+    fn needs_motor_refresh(&self) -> bool {
+        self.nsc.is_some()
+            && self
+                .joints
+                .iter()
+                .any(|joint| matches!(joint, Joint::Drive(drive) if drive.stale_residual()))
+    }
+
     /// Capture the committed system, including pending loads, accumulator slots, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
@@ -2119,7 +2129,8 @@ impl System {
     /// order, mesh tree topology and bounds, child pair order and manifolds, rigid terrain,
     /// spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Jacobi settings persist even when another solver is selected.
-    /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
+    /// A retained quaternion survives a spin edit. Only a derivative that
+    /// agrees with the current pose and spin is saved.
     /// The shafts of the system are saved with their links, constraints and last reactions.
     /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, markers or
     /// forces, with a [crate::loads::LoadCustom] (its model is code, which no record holds; a
@@ -2522,12 +2533,11 @@ impl System {
             }
         }
         // Reconstructing qdot from angular velocity can change the last bits
-        // of slip velocity. Skip cached pairs invalidated by direct body edits.
-        let rotations = self
-            .bodies
-            .iter()
-            .enumerate()
-            .filter_map(|(id, body)| Some((id, kept_rotation(body)?)));
+        // of slip velocity. Keep valid pairs in the original QD01 layout.
+        let rotations = self.bodies.iter().enumerate().filter_map(|(id, body)| {
+            let (q, d) = body.retained_rotation()?;
+            Some((id, (q, d?)))
+        });
         let count = rotations.clone().count();
         if count != 0 {
             for byte in ROTATION_STATE_TAG {
@@ -2538,6 +2548,23 @@ impl System {
                 w.usize(id)?;
                 w.quat(q)?;
                 w.quat(qdot)?;
+            }
+        }
+        // A spin edit leaves the pose available for IntStateIncrement.
+        // Do not synthesize a derivative or serialize an obsolete one.
+        let poses = self.bodies.iter().enumerate().filter_map(|(id, body)| {
+            let (q, d) = body.retained_rotation()?;
+            d.is_none().then_some((id, q))
+        });
+        let count = poses.clone().count();
+        if count != 0 {
+            for byte in ROTATION_POSE_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, q) in poses {
+                w.usize(id)?;
+                w.quat(q)?;
             }
         }
         // Pose-only scatter preserves q_dtdt, including the component along
@@ -2693,6 +2720,13 @@ impl System {
             }
             items.write(&mut w, self)?;
         }
+        // Only stale motor commands need this bit. Do not serialize contact
+        // reports or change the existing layout for contact-free snapshots.
+        if self.previous_nsc_contact && self.needs_motor_refresh() {
+            for byte in MOTOR_REFRESH_TAG {
+                w.u8(byte)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2808,6 +2842,7 @@ impl System {
             REFERENCE_TAG,
             COMPOUND_TAG,
             ROTATION_STATE_TAG,
+            ROTATION_POSE_TAG,
             SCATTER_QDDOT_TAG,
             CHILD_PAIRS_TAG,
             CHILD_MANIFOLDS_TAG,
@@ -2847,6 +2882,7 @@ impl System {
             SETTINGS_TAG,
             OBJECT_TAG,
             SHAFTS_TAG,
+            MOTOR_REFRESH_TAG,
             RAW_HISTORY_TAG,
         ]
         .into_iter();
@@ -3214,8 +3250,19 @@ impl System {
                 }
                 ROTATION_STATE_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 8 * 8, |r, body| {
-                        body.rotation_state = Some((r.quat()?, r.quat()?));
-                        kept_rotation(body)?;
+                        body.rotation_state = Some((r.quat()?, Some(r.quat()?)));
+                        body.retained_rotation()?.1?;
+                        Some(())
+                    })?;
+                }
+                ROTATION_POSE_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 4 * 8, |r, body| {
+                        // QD01 and QP01 must describe disjoint sets of bodies.
+                        if body.rotation_state.is_some() {
+                            return None;
+                        }
+                        body.rotation_state = Some((r.quat()?, None));
+                        body.retained_rotation()?;
                         Some(())
                     })?;
                 }
@@ -3412,6 +3459,12 @@ impl System {
                     let items = super::ShaftItems::read(&mut r, &system)?;
                     system.shafts = Some(Box::new(items));
                 }
+                MOTOR_REFRESH_TAG => {
+                    if !system.needs_motor_refresh() {
+                        return None;
+                    }
+                    system.previous_nsc_contact = true;
+                }
                 RAW_HISTORY_TAG => {
                     let raw = RawHistory::read(&mut r, system.bodies.len())?;
                     // A record that the filtered sections already reproduce
@@ -3446,19 +3499,6 @@ impl System {
         }
         (r.done() && pending_fixed.is_empty()).then_some(system)
     }
-}
-
-/// The raw quaternion and its derivative that `body` would use if it were free.
-/// A fixed body keeps a valid pair until its next step, so unfixing it after a
-/// restore continues exactly like the original.
-fn kept_rotation(body: &Body) -> Option<(crate::math::Quat, crate::math::Quat)> {
-    body.rotation_state?;
-    if !body.fixed {
-        return body.rotation_state();
-    }
-    let mut free = body.clone();
-    free.fixed = false;
-    free.rotation_state()
 }
 
 #[cfg(test)]
@@ -4381,7 +4421,7 @@ mod tests {
             let body = &mut world.bodies[id];
             body.orientation = q.normalized();
             body.angular_velocity = (2. * q.x) * Vec3::Z;
-            body.rotation_state = Some((q, qdot));
+            body.rotation_state = Some((q, Some(qdot)));
         }
         let bytes = world.checkpoint().unwrap();
         assert_eq!(bytes.len(), before.len() + 8 + 2 * (4 + 8 * 8));
@@ -4394,10 +4434,68 @@ mod tests {
         copy.bodies[0].orientation = Quat::IDENTITY;
         copy.bodies[2].angular_velocity = Vec3::ZERO;
         let edited = copy.checkpoint().unwrap();
-        assert_eq!(edited.len(), before.len());
-        copy.bodies[0].rotation_state = None;
-        copy.bodies[2].rotation_state = None;
-        assert_eq!(copy.checkpoint().unwrap(), edited);
+        assert_eq!(edited.len(), before.len() + 8 + 4 + 4 * 8);
+        let mut restored = System::from_checkpoint(&edited).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), edited);
+        assert_eq!(restored.bodies[0].raw_quaternion(), None);
+        assert_eq!(restored.bodies[2].raw_quaternion(), Some(q));
+        assert_eq!(restored.bodies[2].angular_velocity, Vec3::ZERO);
+        assert_eq!(restored.bodies[2].rotation_state(), None);
+        // Reinstating the previous velocity cannot revive the old derivative.
+        restored.bodies[2].angular_velocity = (2. * q.x) * Vec3::Z;
+        assert_eq!(restored.bodies[2].rotation_state(), None);
+        restored.bodies[2].angular_velocity = Vec3::ZERO;
+        let mut stopped = restored.bodies[2].clone();
+        restored.bodies[2].continue_rotation(&mut stopped, 1. / 256.);
+        let (pose, rate) = stopped.rotation_state().unwrap();
+        assert_eq!(pose, q);
+        assert_eq!(rate, Quat::new(0., 0., 0., 0.));
+    }
+
+    #[test]
+    fn pose_only_records_are_ordered_valid_and_disjoint_from_derivatives() {
+        use crate::math::Quat;
+        fn section(w: &mut Writer, tag: [u8; 4], ids: &[usize], q: Quat) {
+            for byte in tag {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.quat(q).unwrap();
+                if tag == ROTATION_STATE_TAG {
+                    w.quat(Quat::new(0., 0., 0., 0.)).unwrap();
+                }
+            }
+        }
+        for (ids, q) in [
+            (&[][..], Quat::IDENTITY),
+            (&[0], Quat::new(2., 0., 0., 0.)),
+            (&[0], Quat::new(0., 1., 0., 0.)),
+            (&[2], Quat::IDENTITY),
+            (&[1, 1], Quat::IDENTITY),
+            (&[1, 0], Quat::IDENTITY),
+        ] {
+            let mut w = legacy_bodies(2);
+            section(&mut w, ROTATION_POSE_TAG, ids, q);
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+        for (first, second, id, valid) in [
+            (ROTATION_STATE_TAG, ROTATION_POSE_TAG, 1, true),
+            (ROTATION_STATE_TAG, ROTATION_POSE_TAG, 0, false),
+            (ROTATION_POSE_TAG, ROTATION_STATE_TAG, 1, false),
+            (ROTATION_POSE_TAG, ROTATION_POSE_TAG, 1, false),
+        ] {
+            let mut w = legacy_bodies(2);
+            section(&mut w, first, &[0], Quat::IDENTITY);
+            section(&mut w, second, &[id], Quat::IDENTITY);
+            let bytes = w.finish();
+            let restored = System::from_checkpoint(&bytes);
+            assert_eq!(restored.is_some(), valid);
+            if let Some(world) = restored {
+                assert_eq!(world.checkpoint().unwrap(), bytes);
+            }
+        }
     }
 
     #[test]
@@ -8510,7 +8608,7 @@ mod tests {
         let body = &mut world.bodies[0];
         body.orientation = q.normalized();
         body.angular_velocity = (2. * q.x) * Vec3::Z;
-        body.rotation_state = Some((q, qdot));
+        body.rotation_state = Some((q, Some(qdot)));
         body.fixed = true;
         let mut copy = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
         for w in [&mut world, &mut copy] {

@@ -59,9 +59,9 @@ impl LinkLockPulley {
         &self.link
     }
 
-    /// The lock joint, for `Initialize`, the force and limit terms and [LinkLock::set_compiled_quirks]. With compiled
-    /// quirks the belt length is not held: `ChLinkLockLock::UpdateTime` (ChLinkLock.cpp:2098) replaces the length that
-    /// `ChLinkLockPulley::Update` imposed by the motion function X, zero, unless a limit is active.
+    /// The lock joint, for `Initialize`, the force and limit terms and [LinkLock::set_compiled_quirks]. The historical
+    /// `compiled_quirks` replay models C++ before #507, where the motion function X replaced the imposed span
+    /// unless a limit was active.
     pub fn link_mut(&mut self) -> &mut LinkLock {
         &mut self.link
     }
@@ -163,8 +163,8 @@ impl LinkLockPulley {
         self.distance
     }
 
-    /// `Update(time, flags)` at the body states. `visual_assets` is that flag of the C++ update, which a system sets at
-    /// the end of a step: only then the markers move to the present belt. None, with the pulley unchanged, as
+    /// `Update(time, flags)` at the body states. Every update moves the markers to the present belt.
+    /// Legacy compiled behavior moves them only when `visual_assets` is true. None, with the pulley unchanged, as
     /// [LinkLock::update], and for shafts closer than the difference of the radii, where no open belt exists.
     pub fn update(
         &mut self,
@@ -177,7 +177,7 @@ impl LinkLockPulley {
             return None;
         }
         let mut next = self.clone();
-        if visual_assets {
+        if visual_assets || !next.link.compiled_quirks {
             next.place(body1, body2)?;
             impose(&mut next.link, next.hold?);
         }

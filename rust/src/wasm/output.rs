@@ -140,6 +140,7 @@ fn components(set: &Value) -> Option<Components> {
                 Some(x) => nums(Some(x), x.as_array()?.len())?,
             };
             Some(JointState {
+                source: None,
                 id,
                 name,
                 force1: v3(&a),
@@ -204,6 +205,10 @@ fn components(set: &Value) -> Option<Components> {
         rot_motors: list(set, "rotMotors", motor)?,
         mesh_nodes: list(set, "meshNodes", |m| {
             Some(MeshNodes {
+                mesh_id: match m.get("meshId") {
+                    None => None,
+                    Some(value) => Some(u32::try_from(value.as_i64()?).ok()?),
+                },
                 mesh: m.get("mesh")?.as_str()?.to_owned(),
                 nodes: list(m, "nodes", |n| {
                     let a = nums(n.get("values"), 6)?;

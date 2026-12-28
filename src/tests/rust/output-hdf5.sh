@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST]
+# Usage: bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST | --live WASM]
 # BUILD is a shared Chrono_core build configured with -DCH_ENABLE_HDF5=ON.
 # A pendulum, a slider and a wheel with a revolute joint, a TSDA, an RSDA, a
 # spherical bushing, a linear and a rotational motor, two shafts with a gear, three
 # FEA nodes of three types in two meshes and two channels are written for 5 frames
 # by the real ChOutputASCII and ChOutputHDF5 in both modes. The pendulum is in the
 # first component set and the slider and wheel in the second, so the HDF5 frames
-# show how a second set reuses the "Bodies" data set of the first.
+# must contain all three bodies, in order. Keep the old files for compiled_quirks.
 # OUT receives output.{FRAMES,SERIES}.{txt,h5} and the headerless cpp.csv of
 # the inputs, one record per line: frame, kind, then the values (17 digits).
 #  0 time: time                     1 body: set, index, id, COM pos, rot, vel,
@@ -19,9 +19,11 @@
 #  10 FEA node: mesh, index, id, pos, vel, has rot, rot, angular vel, has slope,
 #  slope                            11 channel: index, value
 #  12 mesh identifier: mesh, identifier
-# With RUST, a directory holding the Rust writer's output.{FRAMES,SERIES}.h5, h5diff
+# With RUST, a directory holding normal-mode output.{FRAMES,SERIES}.h5, h5diff
 # compares them with the C++ files and h5py (from $PYTHON, default python3) reads
-# every data set and attribute of both.
+# every data set, attribute and compound padding byte of both.
+# --live WASM replays cpp.csv through the native and WebAssembly writers first,
+# preserving the old fixtures exclusively for compiled_quirks comparisons.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -256,7 +258,14 @@ CPP
 "$tmp/output" "$out" > "$out/cpp.csv"
 
 if [[ -n ${3:-} ]]; then
-    rust=$(realpath "$3")
+    if [[ $3 == --live ]]; then
+        wasm=$(realpath "${4:?Provide the compiled chrono_rs.wasm}")
+        CHRONO_OUTPUT_PROBE="$out" cargo test --manifest-path "$root/rust/Cargo.toml" --locked --test output_hdf5 documented_frames_keep_every_component_set
+        CHRONO_OUTPUT_PROBE="$out" node "$root/rust/tests/output_hdf5.mjs" "$wasm"
+        rust="$out/native"
+    else
+        rust=$(realpath "$3")
+    fi
     for mode in FRAMES SERIES; do
         h5diff -v "$out/output.$mode.h5" "$rust/output.$mode.h5"
         "${PYTHON:-python3}" - "$out/output.$mode.h5" "$rust/output.$mode.h5" <<'PY'
@@ -266,10 +275,18 @@ import numpy as np
 
 def items(path):
     out = {}
-    with h5py.File(path, "r") as f:
+    with h5py.File(path, "r") as f, open(path, "rb") as raw:
         def visit(name, obj):
             attrs = {k: (v.decode() if isinstance(v, bytes) else v) for k, v in obj.attrs.items()}
             data = obj[()] if isinstance(obj, h5py.Dataset) else None
+            if data is not None and data.dtype.names:
+                # HDF5 conversions may discard padding. Inspect bytes in the contiguous file itself.
+                gaps = np.ones(data.dtype.itemsize, dtype=bool)
+                for field, offset in data.dtype.fields.values():
+                    gaps[offset:offset + field.itemsize] = False
+                raw.seek(obj.id.get_offset())
+                records = np.frombuffer(raw.read(data.nbytes), dtype=np.uint8).reshape(data.size, -1)
+                assert not records[:, gaps].any(), (path, name, "nonzero padding")
             out[name] = (data, attrs)
         f.visititems(visit)
     return out

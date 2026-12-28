@@ -34,6 +34,26 @@ async function setup(scene) {
     return { world, system, axis, slot: world.addAccumulator(1) };
 }
 
+// Restore during sustained load at each stop and compare every subsequent reaction and position.
+for (const scene of [0, 1]) {
+    const { world, axis, slot } = await setup(scene);
+    world.setPrismaticLimits(0, { min, max });
+    const advance = w => {
+        w.emptyAccumulator(1, slot);
+        w.accumulateForce(1, slot, axis.map(x => x * (scene ? -128 : 128)), w.state(1).position);
+        w.step(dt);
+        const rows = Array.from(w.stateGatherReactions());
+        assert.equal(rows.length, 7);
+        assert.ok(rows[6 - scene] > 0 && rows[5 + scene] === 0);
+        return [w.state(1).position, rows];
+    };
+    for (let i = 0; i < 8; ++i) world.step(dt);
+    advance(world);
+    const restored = await createSystem(module, [0, -10, 0]);
+    restored.restore(world.checkpoint());
+    for (let i = 0; i < 8; ++i) assert.deepEqual(advance(restored), advance(world));
+}
+
 assert.equal(rows.length, 120);
 for (const scene of [0, 1, 2, 3, 4]) {
     const { world, system, axis, slot } = await setup(scene);

@@ -163,6 +163,7 @@ wheeled-parking.csv	wheeled-parking		parking.csv
 wheeled-difflock.csv	wheeled-difflock		difflock.csv
 wheeled-simple-map.csv	wheeled-simple-map		simple-map.csv
 wheeled-wheel-spin.csv	wheeled-wheel-spin		wheel-spin.csv
+brake-release.csv	brake-release		brake-release.csv
 wheeled-brake-lock.csv	wheeled-brake-lock		brake-lock.csv
 wheeled-chassis-loads.csv	wheeled-chassis-loads		loads.csv
 wheeled-input-lag.csv	wheeled-input-lag		input-lag.csv
@@ -317,6 +318,7 @@ curve-segment.csv	curve-segment		cpp.csv
 cylinder-drop.csv	cylinder-drop		cylinder-drop.csv
 cylinder-floor.csv	cylinder-floor		cylinder-floor.csv
 dem-mesh-rolling.csv	dem-mesh-rolling	?	-
+dem-mesh-loads.csv	dem-contact-check		cpp.csv
 dem-mesh-seam.csv	dem-mesh-rolling	?	-
 dem-json.csv	dem-json		dem-json.csv
 dem-sphere-decomp.csv	dem-sphere-decomp		dem-sphere-decomp.csv
@@ -782,8 +784,10 @@ models-tires-deep.csv	models-tires		deep.csv
 models-tires-mount.csv	models-tires		mount.csv
 models-tires-right.csv	models-tires		right.csv
 models-tires.csv	models-tires		tires.csv
-models-feda-tire-pressure.csv	models-feda-tire		pressure.csv
-models-feda-tire.csv	models-feda-tire		sweep.csv
+# The compatibility sweeps require Chrono_vehicle and the generator from 47d2a9b0d1.
+models-feda-tire-corrected.csv	models-feda-tire		sweep.csv
+models-feda-tire-pressure.csv	models-feda-tire	?	-
+models-feda-tire.csv	models-feda-tire	?	-
 models-wrapper.csv	models-wrapper		run.csv
 models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv
 models-truck-wrappers-defaults.csv	models-truck-wrappers		defaults.csv
@@ -799,6 +803,7 @@ motor-angle-parts.csv	motor-angle-parts		cpp.csv
 motor-driveline-queries.csv	motor-driveline		motor-driveline-queries.csv
 motor-linear-driveline.csv	motor-driveline		motor-linear-driveline.csv
 motor-rotation-driveline.csv	motor-driveline		motor-rotation-driveline.csv
+motor-setpoint-contact.csv	motor-setpoint-residual		contact.csv
 motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-setpoint-substeps.csv	motor-setpoint-substeps		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
@@ -1262,7 +1267,9 @@ utils-validation-state.csv	utils-validation-state		utils-validation-state.csv
 utils-seat-plot.txt	utils-validation-state		utils-seat-plot.txt
 vehicle-cosim-base.csv	vehicle-cosim-base		vehicle-cosim-base.csv
 vehicle-cosim-bypass.csv	vehicle-cosim		vehicle-cosim-bypass.csv
-vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
+# The historical table needs ChVehicleCosimDBPRig.cpp from 47d2a9b0d1 as the optional third argument to vehicle-cosim-dbp.sh.
+vehicle-cosim-dbp.csv	vehicle-cosim-dbp	?	-
+vehicle-cosim-dbp-corrected.csv	vehicle-cosim-dbp		vehicle-cosim-dbp-corrected.csv
 vehicle-cosim-mesh.csv	vehicle-cosim		vehicle-cosim-mesh.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv
 vehicle-cosim-rigid.csv	vehicle-cosim		vehicle-cosim-rigid.csv
@@ -1319,6 +1326,7 @@ models-cars3-wrappers.csv	models-cars3-wrappers		wrappers.csv
 models-sedan-driver.csv	models-sedan-driver		driver.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
+models-vehicles-run-converged.csv	models-vehicles-run	4096	run.csv
 models-tire-output.csv	models-tire-output		visual.csv
 models-tire-plots.txt	models-tire-output		plots.txt
 models-truck-hardpoints.csv	models-truck-logs		hardpoints.csv

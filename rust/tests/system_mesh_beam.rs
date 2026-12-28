@@ -5,10 +5,8 @@
 //! Tolerances: 1e-9 on positions and velocities and 1e-6 on accelerations and forces were declared before the comparison.
 //! The Euler beam is far below them (3.3e-16 m, 2.6e-13 m/s, 2.6e-10 m/s²) and has bounds of ten times its errors or less.
 //! The cable passes on the positions (1.0e-10 m) but not on the velocities (1.0e-7 m/s), and its bounds were set after the
-//! measurement. ChElementCableANCF takes its stiffness by forward differences with the step 1e-8, which turns the rounding of
-//! the forces into a random part of K. The compiled step has the same scatter: when the nodes move by 2.3e-16 m to 1e-15 m
-//! before one step, its velocities change by 4e-9 to 3e-7 m/s at steps 2 to 20, and the error of the port is between 5e-9 and
-//! 1.0e-7 m/s at these steps. From the straight cable of step 0 the same shift changes them by 2e-6 to 2e-3 m/s.
+//! measurement. ChElementCableANCF takes its stiffness by forward differences with a step of 1e-8.
+//! See SYSTEM_MESH.md for independent perturbation results and the native-CPU first-step discrepancy.
 use chrono_rs::{
     beam::{
         ancf::CableSection,
@@ -118,15 +116,34 @@ fn scene(row: &[f64], id: usize) -> System {
 
 #[test]
 fn beams_on_moving_bodies_match_chrono() {
-    let rows = csv::rows(FIXTURE);
+    let reference = std::env::var_os("CHRONO_MESH_REFERENCE")
+        .map(|path| std::fs::read_to_string(path).expect("compiled mesh reference"));
+    let rows = csv::rows(reference.as_deref().unwrap_or(FIXTURE));
     assert_eq!(rows.len(), 63);
+    let mut failures = Vec::new();
     for id in 0..3 {
         let rows: Vec<_> = rows.iter().filter(|r| r[0] == id as f64).collect();
+        assert_eq!(rows.len(), 21);
+        for row in &rows {
+            assert_eq!(row.len(), if id == 1 { 100 } else { 96 });
+            assert!(row.iter().all(|x| x.is_finite()));
+        }
         let mut world = scene(rows[0], id);
         // Position, velocity, acceleration, link force.
         let mut errors = [0f64; 4];
+        let mut peaks = [0usize; 4];
         let mut samples = 0;
-        for pair in rows.windows(2) {
+        for (index, pair) in rows.windows(2).enumerate() {
+            let step = index + 1;
+            assert_eq!(pair[0][1], index as f64);
+            assert_eq!(pair[1][1], step as f64);
+            let mut observe = |level: usize, error: f64| {
+                assert!(error.is_finite(), "scene {id} step {step} level {level}");
+                if error > errors[level] {
+                    errors[level] = error;
+                    peaks[level] = step;
+                }
+            };
             let (from, to) = (pair[0], pair[1]);
             let b = world.body_mut(0).unwrap();
             let start = body(from, id);
@@ -160,7 +177,7 @@ fn beams_on_moving_bodies_match_chrono() {
                 for (level, (got, expected)) in got.iter().zip(parts(to, id, object)).enumerate() {
                     assert_eq!(got.len(), expected.len());
                     for (g, e) in got.iter().zip(expected) {
-                        errors[level] = errors[level].max((g - e).abs());
+                        observe(level, (g - e).abs());
                         samples += 1;
                     }
                 }
@@ -168,29 +185,37 @@ fn beams_on_moving_bodies_match_chrono() {
             if id != 1 {
                 let force = world.mesh_link_reaction(0).unwrap();
                 for (g, e) in force.iter().zip(&to[2..5]) {
-                    errors[3] = errors[3].max((g - e).abs());
+                    observe(3, (g - e).abs());
                     samples += 1;
                 }
             }
         }
         println!(
-            "scene {id}: {samples} samples, position, velocity, acceleration, force {errors:?}"
+            "scene {id}: {samples} samples, position, velocity, acceleration, force {errors:?}, peak steps {peaks:?}"
         );
+        assert_eq!(samples, if id == 1 { 1900 } else { 1880 });
         let bounds = if id == 1 {
             [3e-15, 2.5e-12, 2.5e-9, 1e-6]
         } else {
             [1e-9, 5e-7, 5e-4, 1e-5]
         };
-        for (error, bound) in errors.into_iter().zip(bounds) {
-            assert!(error < bound, "scene {id}: {errors:?}");
+        if errors
+            .into_iter()
+            .zip(bounds)
+            .any(|(error, bound)| error >= bound)
+        {
+            failures.push((id, errors));
         }
     }
+    assert!(failures.is_empty(), "out of bounds: {failures:?}");
 }
 
 /// A rejected state leaves a node as it was.
 #[test]
 fn a_rejected_node_state_leaves_the_node_unchanged() {
-    let rows = csv::rows(FIXTURE);
+    let reference = std::env::var_os("CHRONO_MESH_REFERENCE")
+        .map(|path| std::fs::read_to_string(path).expect("compiled mesh reference"));
+    let rows = csv::rows(reference.as_deref().unwrap_or(FIXTURE));
     let first = rows.iter().find(|r| r[0] == 1.).unwrap();
     let mut world = scene(first, 1);
     let mesh = world.mesh_mut(0).unwrap();

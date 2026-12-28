@@ -3,6 +3,7 @@
 //! Chrono stores at velocity level, with a consistent capacity matrix.
 
 use super::{CsrMatrix, Element, Error, HeatBalance, Interpolator, LinearError, ThermalMesh, Vec3};
+use crate::field::conduction::{tetra_matrices, tetra_temperatures};
 
 /// Accepted nonlinear backward Euler step.
 #[derive(Debug, Clone)]
@@ -21,15 +22,8 @@ impl Element {
         let Some(curve) = &self.curve else {
             return Ok([self.conductivity; 4]);
         };
-        const A: f64 = 0.5854101966249685;
-        const B: f64 = 0.1381966011250105;
         let mut result = [0.; 4];
-        for (k, corner) in result.iter_mut().zip([0, 3, 2, 1]) {
-            let mut temperature = 0.;
-            for (i, value) in t.into_iter().enumerate() {
-                let weight = if i == corner { A } else { B };
-                temperature += weight * value;
-            }
+        for (k, temperature) in result.iter_mut().zip(tetra_temperatures(t)) {
             *k = curve.value_slope(temperature).0;
             if !temperature.is_finite() || !k.is_finite() || *k <= 0. {
                 return Err(Error::NonFinite);
@@ -151,13 +145,13 @@ impl ThermalMesh {
                 let t = e.nodes.map(|i| next[i]);
                 let k = e.mean_conductivity(t)?;
                 let q = -k * e.gradient(t);
-                for (i, gi) in e.nodes.into_iter().zip(e.gradients) {
+                let h = tetra_matrices(e.gradients, e.volume, k, e.density * e.specific_heat);
+                for ((i, gi), row) in e.nodes.into_iter().zip(e.gradients).zip(h) {
                     r[i] += dt * e.volume * gi.dot(q);
-                    for (j, gj) in e.nodes.into_iter().zip(e.gradients) {
-                        let c = e.nodal_capacity * if i == j { 0.4 } else { 0.2 };
+                    for (j, [stiffness, c]) in e.nodes.into_iter().zip(row) {
                         r[i] -= c * (next[j] - self.nodes[j].temperature);
                         if let (Some(a), Some(b)) = (free[i], free[j]) {
-                            entries.push((a, b, c + dt * e.volume * k * gi.dot(gj)));
+                            entries.push((a, b, c + dt * stiffness));
                         }
                     }
                 }

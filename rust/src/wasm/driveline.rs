@@ -1,9 +1,8 @@
 //! Shaft driveline assembly for the coupled world and shaft train.
+use super::shafts::{with_parts, with_train, with_train_mut};
 use super::{
-    coupled::COUPLINGS,
     geometry::{DATA, INPUT},
-    shafts::TRAIN,
-    world_source, WORLD,
+    world_source,
 };
 use crate::driveline::{self, track, ShaftDriveline, ShaftSpec, SimpleDriveline, SimpleLine};
 use crate::line_path::Piece;
@@ -14,7 +13,7 @@ use std::cell::RefCell;
 pub const MAX_DRIVELINES: usize = 16;
 
 thread_local! {
-    // Temporary copyout for JS. The mechanical state lives in TRAIN and COUPLINGS.
+    // Temporary copyout for JS. The mechanical state lives in the active world.
     static LAST: RefCell<Option<ShaftDriveline>> = const { RefCell::new(None) };
     // The installed drivelines of the current world, for the run-time exports, and the handle of the last one.
     static LINES: RefCell<(Vec<(u64, ShaftDriveline)>, i32)> = const { RefCell::new((Vec::new(), -1)) };
@@ -23,16 +22,13 @@ thread_local! {
 }
 
 fn install(model: u32, chassis: usize, axles: &[usize]) -> Option<ShaftDriveline> {
+    super::shafts::live(axles).then_some(())?;
     let build = match (model, axles.len()) {
         (0, 2 | 4) => ShaftDriveline::hmmwv,
         (1, 2 | 4 | 6 | 8) => ShaftDriveline::mrole,
         _ => return None,
     };
-    WORLD.with_borrow(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| build(world, train, couplings, chassis, axles))
-        })
-    })
+    with_parts(|world, train, couplings| build(world, train, couplings, chassis, axles))
 }
 
 /// Model 0 is HMMWV and model 1 is MROLE. Read only the first count
@@ -96,7 +92,7 @@ pub extern "C" fn driveline_handle() -> i32 {
 #[no_mangle]
 pub extern "C" fn driveline_attach() -> i32 {
     let input = super::geometry::Input::take();
-    let line = attached(&input).filter(|line| TRAIN.with_borrow(|train| line.matches(train)));
+    let line = attached(&input).filter(|line| with_train(|train| line.matches(train)));
     let Some(line) = line else {
         return -1;
     };
@@ -156,7 +152,7 @@ fn with_line<T>(
         let (source, line) = table.get(handle)?;
         (*source == world_source()).then(|| line.clone())
     })?;
-    TRAIN.with_borrow_mut(|train| f(&line, train))
+    with_train_mut(|train| f(&line, train))
 }
 
 fn write_values(values: Option<Vec<f64>>) -> usize {
@@ -242,9 +238,7 @@ pub extern "C" fn driveline_spindle_torques(handle: usize, compiled: bool) -> us
 pub extern "C" fn driveline_compiled_quirks() -> bool {
     LAST.with_borrow(|line| {
         let line = line.as_ref()?;
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow(|couplings| line.compiled_quirks(train, couplings))
-        })
+        with_parts(|_, train, couplings| line.compiled_quirks(train, couplings))
     })
     .is_some()
 }
@@ -270,13 +264,8 @@ pub extern "C" fn driveline_json(
     let wheels = [a, b, c, d, e, f, g, h];
     save_ids(read_json(ShaftSpec::from_json).and_then(|spec| {
         let axles = wheels.get(..count)?;
-        WORLD.with_borrow(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    spec.install(world, train, couplings, chassis, axles)
-                })
-            })
-        })
+        super::shafts::live(axles).then_some(())?;
+        with_parts(|world, train, couplings| spec.install(world, train, couplings, chassis, axles))
     }))
 }
 
@@ -322,7 +311,8 @@ pub extern "C" fn simple_line_add() -> i32 {
             let short = data.len() <= 2 * SimpleLine::MAX_AXLES;
             (short && data.iter().all(|&id| id as usize as f64 == id)).then_some(())?;
             let ids: Vec<usize> = data.iter().map(|&id| id as usize).collect();
-            TRAIN.with_borrow(|train| SimpleLine::new(model, train, &ids))
+            super::shafts::live(&ids).then_some(())?;
+            with_train(|train| SimpleLine::new(model, train, &ids))
         })
     });
     SIMPLE.with_borrow_mut(|table| {
@@ -345,7 +335,8 @@ fn with_simple<T>(
     SIMPLE.with_borrow_mut(|table| {
         let (source, line) = table.get_mut(handle)?;
         (*source == world_source()).then_some(())?;
-        TRAIN.with_borrow_mut(|train| f(line, train))
+        super::shafts::live(line.axle_shafts()).then_some(())?;
+        with_train_mut(|train| f(line, train))
     })
 }
 
@@ -394,12 +385,9 @@ pub extern "C" fn track_add(chassis: usize, left: usize, right: usize, json: u32
         _ => None,
     };
     save_ids(spec.and_then(|spec| {
-        WORLD.with_borrow(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    spec.install(world, train, couplings, chassis, [left, right])
-                })
-            })
+        super::shafts::live(&[left, right]).then_some(())?;
+        with_parts(|world, train, couplings| {
+            spec.install(world, train, couplings, chassis, [left, right])
         })
     }))
 }
@@ -412,7 +400,7 @@ fn field_at<const N: usize>(values: Option<[f64; N]>, field: usize) -> f64 {
 
 #[no_mangle]
 pub extern "C" fn track_torque(differential: usize, side: usize) -> f64 {
-    TRAIN.with_borrow(|train| field_at(track::sprocket_torques(train, differential), side))
+    with_train(|train| field_at(track::sprocket_torques(train, differential), side))
 }
 
 #[no_mangle]
@@ -464,7 +452,7 @@ pub extern "C" fn driveline_id(field: u32, index: usize) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn differential_power(differential: usize, clutch: usize) -> usize {
-    TRAIN.with_borrow(|train| {
+    with_train(|train| {
         let Some(p) = driveline::differential_power(train, differential, clutch) else {
             return 0;
         };

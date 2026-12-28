@@ -1,5 +1,7 @@
 //! Resume the HMMWV front suspension while its left spindle is loaded.
-use chrono_rs::{coupled::Couplings, math::Vec3};
+#[path = "support/coupled.rs"]
+mod resume;
+use chrono_rs::math::Vec3;
 use std::{env, fs};
 
 fn main() {
@@ -7,7 +9,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected suspension checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected wishbone.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid suspension checkpoint");
+        resume::restore(&bytes).expect("invalid suspension checkpoint");
     // Skip header and steps 0, 4, ..., 116.
     let mut rows = csv.lines().skip(1 + 120 / 4);
     let mut worst_force = 0_f64;

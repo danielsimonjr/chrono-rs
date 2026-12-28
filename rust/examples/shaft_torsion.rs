@@ -1,13 +1,15 @@
 //! Replay the two-inertia free oscillation from web/shaft-torsion.mjs.
 //! Separate physical damper losses from backward Euler dissipation.
-use chrono_rs::shaft::{checkpoint::load, Link};
+#[path = "support/standalone.rs"]
+mod resume;
+use chrono_rs::shaft::Link;
 use std::{env, fs};
 
 fn main() {
     let mut args = env::args_os().skip(1);
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected shaft-torsion.csv")).unwrap();
-    let mut train = load(&bytes).expect("invalid shaft checkpoint");
+    let mut train = resume::restore(&bytes).expect("invalid shaft checkpoint");
     let Link::Torsion { stiffness, .. } = train.links[0] else {
         panic!("expected torsion link");
     };

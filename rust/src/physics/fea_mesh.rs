@@ -1,6 +1,6 @@
 //! The finite element meshes of a `ChSystem` (ChSystem.h and ChAssembly.h: `AddMesh`, `RemoveMesh`,
-//! `RemoveAllMeshes`, `GetMeshes`, `SearchMesh`, `GetNumMeshes`) with the links between their nodes and the bodies of
-//! the system (`ChLinkNodeFrame`, `ChLinkNodeSlopeFrame`, `ChLinkMateFix`).
+//! `RemoveAllMeshes`, `GetMeshes`, `SearchMesh`, `GetNumMeshes`) with node-to-node constraints
+//! (`ChLinkNodeNode`) and node-to-body links (`ChLinkNodeFrame`, `ChLinkNodeSlopeFrame`, `ChLinkMateFix`).
 //!
 //! A step of a system with meshes is one linear system, as in `ChTimestepperEulerImplicitLinearized` with
 //! `ChSolverSparseLU`: the velocities of the bodies, of the shafts and of the mesh nodes with the multipliers of all
@@ -30,14 +30,36 @@ struct MeshItem {
     automatic_gravity: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Connection {
+    Body(Link),
+    NodePair { node: usize, other: (usize, usize) },
+}
+
 #[derive(Clone, Debug)]
 struct MeshLink {
     mesh: usize,
-    link: Link,
+    link: Connection,
     reaction: Vec<f64>,
 }
 
-/// The meshes of a [System] and their links to its bodies.
+impl MeshLink {
+    fn nodes(&self) -> Option<[(usize, usize); 2]> {
+        match self.link {
+            Connection::Body(_) => None,
+            Connection::NodePair { node, other } => Some([(self.mesh, node), other]),
+        }
+    }
+
+    fn body_link(&self) -> Option<&Link> {
+        match &self.link {
+            Connection::Body(link) => Some(link),
+            Connection::NodePair { .. } => None,
+        }
+    }
+}
+
+/// The meshes of a [System], their links to bodies and links between nodes.
 #[derive(Debug, Default)]
 pub(super) struct MeshItems {
     // None at the index of a removed mesh.
@@ -193,7 +215,12 @@ impl System {
         let Some(items) = self.meshes.as_deref_mut() else {
             return false;
         };
-        if items.links.iter().flatten().any(|l| l.mesh == id) {
+        if items
+            .links
+            .iter()
+            .flatten()
+            .any(|l| l.mesh == id || l.nodes().is_some_and(|ends| ends[1].0 == id))
+        {
             return false;
         }
         let removed = items.meshes.get_mut(id).and_then(Option::take).is_some();
@@ -226,15 +253,16 @@ impl System {
         let kind = std::mem::discriminant(&link);
         let repeated = items.links.iter().flatten().any(|l| {
             l.mesh == mesh
-                && l.link.ends() == link.ends()
-                && std::mem::discriminant(&l.link) == kind
+                && l.body_link().is_some_and(|existing| {
+                    existing.ends() == link.ends() && std::mem::discriminant(existing) == kind
+                })
         });
         if !valid || repeated || items.links.len() >= MAX_MESH_LINKS {
             return None;
         }
         items.links.push(Some(MeshLink {
             mesh,
-            link,
+            link: Connection::Body(link),
             reaction: vec![0.; Mesh::link_rows(&link)],
         }));
         let id = items.links.len() - 1;
@@ -242,7 +270,43 @@ impl System {
         Some(id)
     }
 
-    /// `ChSystem::RemoveLink` for a link between a mesh node and a body. The index stays reserved. False, with the system
+    /// `ChLinkNodeNode` between two (mesh, node) pairs. Constrain the three
+    /// world coordinates of two distinct XYZ nodes. Their slopes remain free.
+    /// Refuse missing, incompatible, identical or already joined endpoints.
+    pub fn add_mesh_node_link(&mut self, a: (usize, usize), b: (usize, usize)) -> Option<usize> {
+        self.mesh(a.0)?.joined_point(a.1)?;
+        self.mesh(b.0)?.joined_point(b.1)?;
+        let items = self.meshes.as_deref_mut()?;
+        if a == b
+            || items.links.len() >= MAX_MESH_LINKS
+            || items
+                .links
+                .iter()
+                .flatten()
+                .filter_map(MeshLink::nodes)
+                .any(|ends| ends == [a, b] || ends == [b, a])
+        {
+            return None;
+        }
+        let id = items.links.len();
+        items.links.push(Some(MeshLink {
+            mesh: a.0,
+            link: Connection::NodePair {
+                node: a.1,
+                other: b,
+            },
+            reaction: vec![0.; 3],
+        }));
+        self.mark_link(LinkKind::Mesh);
+        Some(id)
+    }
+
+    /// The ordered (mesh, node) endpoints of a `ChLinkNodeNode`.
+    pub fn mesh_node_link(&self, id: usize) -> Option<[(usize, usize); 2]> {
+        self.meshes.as_deref()?.links.get(id)?.as_ref()?.nodes()
+    }
+
+    /// `ChSystem::RemoveLink` for a mesh link. The index stays reserved. False, with the system
     /// unchanged, for a missing link.
     pub fn remove_mesh_link(&mut self, id: usize) -> bool {
         let links = self.meshes.as_deref_mut().map(|items| &mut items.links);
@@ -298,16 +362,18 @@ impl System {
     /// Link `id` between a mesh node and a body, with the index of its mesh. None for a missing or removed one.
     pub fn mesh_link(&self, id: usize) -> Option<(usize, &Link)> {
         let link = self.meshes.as_deref()?.links.get(id)?.as_ref()?;
-        Some((link.mesh, &link.link))
+        Some((link.mesh, link.body_link()?))
     }
 
-    /// Number of links between mesh nodes and bodies that were not removed.
+    /// Number of mesh links that were not removed, including node-to-node links.
     pub fn mesh_link_count(&self) -> usize {
         let items = self.meshes.as_deref();
         items.map_or(0, |items| items.links.iter().flatten().count())
     }
 
-    /// The multipliers of the rows of a link between a mesh node and a body in the last step (N, and N m for the three
+    /// The multipliers of a mesh link in the last step. For `ChLinkNodeNode`, the three
+    /// entries give the world force on the first node in N, with the opposite force on the second.
+    /// For a link between a mesh node and a body (N, and N m for the three
     /// rotation rows of [Link::MateFix]): for [Link::NodeFrame] the force on the node in the frame of the link.
     pub fn mesh_link_reaction(&self, id: usize) -> Option<&[f64]> {
         let link = self.meshes.as_deref()?.links.get(id)?.as_ref()?;
@@ -321,9 +387,14 @@ impl System {
     }
 
     pub(super) fn uses_body_in_meshes(&self, id: usize) -> bool {
-        self.meshes
-            .as_deref()
-            .is_some_and(|items| items.links.iter().flatten().any(|l| l.link.ends().1 == id))
+        self.meshes.as_deref().is_some_and(|items| {
+            items
+                .links
+                .iter()
+                .flatten()
+                .filter_map(MeshLink::body_link)
+                .any(|link| link.ends().1 == id)
+        })
     }
 
     /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
@@ -369,10 +440,39 @@ impl System {
         }
         let mut link_rows = Vec::with_capacity(items.links.len());
         for link in items.links.iter().flatten() {
-            let (node, body) = link.link.ends();
+            if let Some([a, b]) = link.nodes() {
+                // Each mesh contributes its own coordinates and internal multipliers.
+                // Use the corresponding part offset even for nonadjacent mesh IDs.
+                let endpoint = |(id, node): (usize, usize)| {
+                    let mesh = &items.meshes.get(id)?.as_ref()?.mesh;
+                    let point = mesh.joined_point(node)?;
+                    let (_, first, part) = parts.iter().find(|p| p.0 == id)?;
+                    let offset = part.unknown(node, 0).map(|k| first + k);
+                    Some((point, offset))
+                };
+                let (p1, u1) = endpoint(a).ok_or_else(|| fail(Some(a.0)))?;
+                let (p2, u2) = endpoint(b).ok_or_else(|| fail(Some(b.0)))?;
+                if u1.is_none() && u2.is_none() {
+                    link_rows.push(0);
+                    continue;
+                }
+                let error = p1 - p2;
+                for j in 0..3 {
+                    let entries = [u1.map(|k| (k + j, 1.)), u2.map(|k| (k + j, -1.))];
+                    block.rows.push(WorldRow {
+                        world: Vec::new(),
+                        block: entries.into_iter().flatten().collect(),
+                        bias: (error[j] / dt).clamp(-recovery, recovery),
+                    });
+                }
+                link_rows.push(3);
+                continue;
+            }
+            let body_link = link.body_link().ok_or_else(|| fail(Some(link.mesh)))?;
+            let (node, body) = body_link.ends();
             let item = items.meshes[link.mesh].as_ref();
             let mesh = item.map(|m| &m.mesh).ok_or_else(|| fail(Some(link.mesh)))?;
-            if !mesh.joined_link_valid(&link.link) {
+            if !mesh.joined_link_valid(body_link) {
                 return Err(fail(Some(link.mesh)));
             }
             let inactive = self.next[body].fixed;
@@ -382,7 +482,7 @@ impl System {
             }
             let part = parts.iter().find(|p| p.0 == link.mesh);
             let (_, first, part) = part.ok_or_else(|| fail(Some(link.mesh)))?;
-            let rows = mesh.joined_rows(link.link, &pose(&self.bodies[body]));
+            let rows = mesh.joined_rows(*body_link, &pose(&self.bodies[body]));
             link_rows.push(rows.len());
             for row in rows {
                 let unknown = |&(j, x): &(usize, f64)| Some((first + part.unknown(node, j)?, x));

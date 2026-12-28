@@ -7,6 +7,7 @@ set(TESTS
     utest_CH_assembly
     utest_CH_assembly_contact
     utest_CH_composite_inertia
+    utest_CH_link_limits
     utest_CH_prismatic_spring
     utest_CH_remove_items
     utest_CH_body_auxref
@@ -15,8 +16,13 @@ set(TESTS
     utest_CH_load_assembly
     utest_CH_item_lifecycle
     utest_CH_checkpoint
+    utest_CH_checkpoint_ascii
     utest_CH_spring_jacobians
 )
+
+if(CH_ENABLE_MODULE_FEA)
+    list(APPEND TESTS utest_CH_output_schema)
+endif()
 
 if(CH_ENABLE_MODULE_PARDISO_MKL)
   set(TESTS ${TESTS}

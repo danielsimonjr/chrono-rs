@@ -154,6 +154,9 @@ type Slot = Arc<Mutex<Option<wgpu::ComputePipeline>>>;
 // another thread opens a device at that time. One thread opens a device at a time.
 static OPEN: Mutex<()> = Mutex::new(());
 
+#[cfg(test)]
+mod lifecycle;
+
 /// An open device with its queue and compiled pipelines. Clones share all three.
 #[derive(Clone, Debug)]
 pub struct Gpu {
@@ -169,6 +172,8 @@ impl Gpu {
     /// Open a device. No window or display server is necessary.
     pub fn new(options: Options) -> Result<Self, Error> {
         let opening = lock(&OPEN);
+        #[cfg(test)]
+        let entered = std::time::Instant::now();
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = options.backends;
         // The Vulkan loader looks up the device of an object name without a lock, and
@@ -192,6 +197,8 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| Error::Device(e.to_string()))?;
+        #[cfg(test)]
+        lifecycle::opened(entered);
         drop(opening);
         let fault = Arc::new(Mutex::new(None));
         // The default handler panics.

@@ -22,11 +22,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-unknown-unknown
-      - run: node rust/check-wasm.test.mjs
       - run: cargo fmt --check
+      - name: Check native code and all test targets first
+        run: node rust/check-cargo.mjs clippy --locked --all-targets --message-format=short -- -D warnings
+      - name: Check WebAssembly code
+        run: node rust/check-cargo.mjs clippy --locked --target wasm32-unknown-unknown --message-format=short -- -D warnings
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Exercise failure reporting with isolated fixtures
+        run: |
+          node rust/check-wasm.test.mjs
+          node rust/check-ci.test.mjs
   portable:
     runs-on: ubuntu-latest
     steps:
@@ -50,15 +55,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run all native tests
-        shell: bash
-        run: |
-          time cargo test --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/native.log"
-          du -sh target
-      - name: Summarize failing tests and targets
-        if: failure()
-        run: |
-          echo "### Native failures" >> "$GITHUB_STEP_SUMMARY"
-          sed -nE 's/^test (.*) \.\.\. FAILED$/- `\1`/p; /^error: .*failed/p' "$RUNNER_TEMP/native.log" >> "$GITHUB_STEP_SUMMARY"
+        run: node rust/check-cargo.mjs test --locked --no-fail-fast
+      - name: Measure native build size
+        if: always()
+        run: if [ -d target ]; then du -sh target; fi
   bindings:
     runs-on: ubuntu-latest
     steps:
@@ -100,13 +100,8 @@ jobs:
         with:
           name: chrono-wasm-runtime
           path: dist-runtime
-      - run: sh rust/check-wasm.sh dist-runtime
-      - name: Replay the multibody YAML description through WebAssembly
-        run: node rust/tests/parser_mbs_yaml.mjs dist-runtime/chrono_rs.wasm
-      - name: Replay the SPH and TDPF fluid YAML descriptions through WebAssembly
-        run: node rust/tests/parser_fluid_yaml.mjs dist-runtime/chrono_rs.wasm
-      - name: Build the SPH step and its FSI coupling from YAML through WebAssembly
-        run: node rust/tests/sph_yaml.mjs dist-runtime/chrono_rs.wasm
+      - name: Run all WebAssembly replays including YAML
+        run: sh rust/check-wasm.sh dist-runtime
   package:
     needs: runtime
     runs-on: ubuntu-latest
@@ -121,6 +116,9 @@ jobs:
           cargo run --locked --example checkpoint -- save target/native.bin
           node rust/tests/checkpoint.mjs dist-runtime/chrono_rs.wasm target/native.bin target/wasm.bin
           cargo run --locked --example checkpoint -- verify target/wasm.bin
+          cargo run --locked --example vehicle_train -- save target/train
+          node rust/tests/vehicle_train.mjs dist-runtime/chrono_rs.wasm target/train
+          cargo run --locked --example vehicle_train -- verify target/train
           cargo run --locked --example grains -- target
           node rust/tests/grains.mjs dist-runtime/chrono_rs.wasm target
       - name: Prepare standalone package

@@ -11,7 +11,7 @@
 #  2 step, imposed quaternion (zeros if none), corotation flag, use_numerical_diff_for_KR, rest length, how it was set (0
 #    SetupInitial, 1 SetRestLength after it, 2 by building the element from nodes at that distance), state, GetAbsoluteRotation
 #    internal forces, ComputeKRMmatricesGlobal(1/64, 1/8, 1) row by row, then for eta = -0.6, 0.25, 1:
-#    displacement, rotation vector, position, quaternion, force, torque. The steps of one case share the element, so the
+#    displacement, rotation vector, position, quaternion, force, torque, axial strain and bending curvatures. The steps of one case share the element, so the
 #    imposed rotation of a step turns the axes of the last step without one. Element of how = 2: another one.
 #  3 u, v, w, wrench (6), Q (12) and detJ of the volume ComputeNF, detJ of the line ComputeNF
 #  4 EvaluateSectionStrain from (1, 2, 3)
@@ -22,7 +22,7 @@
 # Blocks of ChElementBeamIGA (cubic span with a nonuniform knot window, 4 Gauss points):
 # 20 reference poses, 21 current poses, 22 GetStateBlock
 # 23 eta, EvaluateSectionFrame at the reference, then at the current poses
-# 24 eta of a Gauss point, its strains (6) and stresses (6)
+# 24 eta of a Gauss point, its stored strains (6) and stresses (6), direct strain (3), force and torque (6)
 # 25 EvaluateSectionDisplacement from (1, 2, 3), (4, 5, 6); EvaluateSectionForceTorque and EvaluateSectionStrain alike
 # Blocks of ChElementCableANCF: 30 reference coordinates, 31 current coordinates and rates,
 # 32 GetRestLength after SetRestLength(1.02 L), GetMass, internal forces, EvaluateSectionStrain at eta = 0.25
@@ -163,6 +163,9 @@ struct Euler {
             el->EvaluateSectionDisplacement(eta, u, w), el->EvaluateSectionFrame(eta, p, q);
             el->EvaluateSectionForceTorque(eta, a, b);
             put(u), put(w), put(p), put(q), put(a), put(b);
+            Vec strain(1, 2, 3);
+            el->EvaluateSectionStrain(eta, strain);
+            put(strain);
         }
         emit(2);
     }
@@ -318,8 +321,13 @@ static void Iga() {
     }
     el->ComputeInternalForces(f);
     for (int i = 0; i < 4; i++) {
-        put(ChQuadrature::GetStaticTables()->Lroots[3][i]);
-        put(el->GetStrainE()[i]), put(el->GetStrainK()[i]), put(el->GetStressN()[i]), put(el->GetStressM()[i]), emit(24);
+        const double eta = ChQuadrature::GetStaticTables()->Lroots[3][i];
+        put(eta);
+        put(el->GetStrainE()[i]), put(el->GetStrainK()[i]), put(el->GetStressN()[i]), put(el->GetStressM()[i]);
+        Vec strain(1,2,3), force(4,5,6), moment(7,8,9);
+        el->EvaluateSectionStrain(eta, strain);
+        el->EvaluateSectionForceTorque(eta, force, moment);
+        put(strain), put(force), put(moment), emit(24);
     }
     for (int i = 0; i < 2; i++) {
         Vec a(1, 2, 3), b(4, 5, 6);

@@ -118,8 +118,10 @@ fn materials_change_across_two_frames() {
             let script = scene.frame_with_materials(&frames, &[mat]).unwrap();
             assert_eq!(script.matches("chrono_frame_materials.append").count(), 1);
             assert_eq!(script.matches("['frame_material_0']").count(), 2);
+            // The script uses Python string literals and forward slashes for every host.
+            let image = path.replace('\\', "/").replace('\'', "\\'");
             assert!(script.contains(&format!(
-                "'{path}',metallic={},transmission={},roughness={}",
+                "'{image}',metallic={},transmission={},roughness={}",
                 row[14], row[15], row[16]
             )));
             assert!(script.contains("emissionRGB=(0.125,0.0,0.25,1)"));

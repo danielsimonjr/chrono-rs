@@ -83,10 +83,8 @@ pub struct RoverSystem {
     // Center of mass acceleration and quaternion second derivative of each
     // part at the end of the previous step, for the compiled part getters.
     previous: Vec<(Vec3, Quat)>,
-    // Angles that the angle motors held in the last step, and whether that
-    // step had contacts.
+    // Angles that the angle motors held in the last step.
     held: Option<([f64; 4], [f64; 4])>,
-    contacted: bool,
 }
 
 // Second derivative of the rotation quaternion of `body`, as
@@ -128,7 +126,6 @@ impl RoverSystem {
             angles: Vec::new(),
             previous: vec![(Vec3::ZERO, Quat::new(0., 0., 0., 0.)); parts],
             held: None,
-            contacted: false,
         }
     }
 
@@ -297,10 +294,9 @@ impl RoverSystem {
         // The header of ChLinkMotorRotationAngle imposes the angle f(t), so
         // the new angles act at once unless `late` asks for the compiled one.
         // Contacts of a ChSystemSMC do not refresh it.
-        let contacted =
-            system.smc().is_none() && system.contacts().is_ok_and(|hits| !hits.is_empty());
+        let contacted = late && system.nsc().is_some() && !system.contacts().ok()?.is_empty();
         let (steer, lift) = match self.held {
-            Some(held) if late && !contacted && !self.contacted => held,
+            Some(held) if late && !system.refresh_for_nsc(contacted) => held,
             _ => (command.steer, command.lift),
         };
         for motor in &self.angles {
@@ -343,7 +339,6 @@ impl RoverSystem {
             .get(self.first..self.first + self.parts)?;
         self.previous = parts.iter().map(|b| (b.acceleration, qddot(b))).collect();
         self.held = Some((command.steer, command.lift));
-        self.contacted = contacted;
         self.system = system;
         self.train = train;
         self.couplings = couplings;

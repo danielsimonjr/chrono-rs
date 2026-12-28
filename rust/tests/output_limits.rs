@@ -18,6 +18,7 @@ fn channels(n: usize, name: &str) -> Vec<Channel> {
 fn joint(violations: usize) -> Components {
     Components {
         joints: vec![JointState {
+            source: None,
             id: 1,
             name: "j".into(),
             force1: Vec3::default(),
@@ -143,6 +144,7 @@ fn mesh_nodes(meshes: usize) -> Components {
     Components {
         mesh_nodes: (0..meshes)
             .map(|m| MeshNodes {
+                mesh_id: None,
                 mesh: format!("m{m}"),
                 nodes: vec![NodeState {
                     id: 0,
@@ -208,6 +210,7 @@ fn large_mesh_in_one_write() {
     // MAX_ITEMS bounds the text of one write near 12 MiB (bodies of 13-byte numbers).
     let mesh = Components {
         mesh_nodes: vec![MeshNodes {
+            mesh_id: None,
             mesh: "grid".into(),
             nodes: (0..16_000)
                 .map(|i| NodeState {
@@ -254,6 +257,7 @@ fn series_values_of_each_kind() {
     };
     let nodes = |rot, slope| Components {
         mesh_nodes: vec![MeshNodes {
+            mesh_id: None,
             mesh: "m".into(),
             nodes: vec![node(rot, slope); 100],
         }],

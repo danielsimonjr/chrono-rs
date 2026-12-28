@@ -108,6 +108,11 @@ pub struct SimpleLine {
 }
 
 impl SimpleLine {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn axle_shafts(&self) -> &[usize] {
+        &self.axles
+    }
+
     /// Largest number of driven axles.
     pub const MAX_AXLES: usize = 16;
 

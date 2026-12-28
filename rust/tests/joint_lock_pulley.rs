@@ -1,7 +1,5 @@
-//! ChLinkLockPulley against the C++ link with the belt length held. The C++ class sets
-//! deltaC.pos to minus the belt length, but ChLinkLockLock::UpdateTime resets it to zero
-//! in the same update, so the generator restores the belt length in UpdateTime and
-//! nothing else (see src/tests/rust/joint-lock-pulley.sh). The table holds the multiplier
+//! ChLinkLockPulley against the C++ link with the belt length held. The production probe now
+//! matches the earlier PulleyHeld reference (before #507). The table holds the multiplier
 //! read through IntStateGatherReactions and the loads from the momentum change.
 //! Tolerances: pose and velocity 3e-11 absolute, looser than the 1e-11 of the other joint replays.
 //! The belt constraint is C = n.(P - Q) + length, which is zero up to rounding (about 1e-16 m).

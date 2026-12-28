@@ -6,6 +6,7 @@
 //! Rust files that the generator checks with h5diff and h5py.
 use chrono_rs::chrono_io::output::*;
 use chrono_rs::chrono_io::output_ascii::OutputAscii;
+use chrono_rs::chrono_io::output_database::OutputDatabase;
 use chrono_rs::chrono_io::output_hdf5::OutputHdf5;
 use chrono_rs::hdf5::{Datatype, File, Object, Value};
 use chrono_rs::math::{Quat, Vec3};
@@ -37,10 +38,14 @@ fn kin(r: &[f64]) -> FrameState {
 }
 
 pub fn frames() -> Vec<Frame> {
+    parse_frames(include_str!("output-hdf5.csv"))
+}
+
+fn parse_frames(csv: &str) -> Vec<Frame> {
     // ChObj names an unnamed object _obj_<identifier>, so GetMeshOutputName keeps it.
     let mut meshes = [String::from("beam"), String::from("_obj_")];
     let mut out: Vec<Frame> = Vec::new();
-    for line in include_str!("output-hdf5.csv").lines() {
+    for line in csv.lines() {
         let r: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         let kind = r[1] as i32;
         if kind == 12 {
@@ -84,6 +89,7 @@ pub fn frames() -> Vec<Frame> {
                 load: r[6],
             }),
             3 => c.joints.push(JointState {
+                source: None,
                 id,
                 name: name("hinge"),
                 force1: v3(&r[3..]),
@@ -143,6 +149,7 @@ pub fn frames() -> Vec<Frame> {
                 let m = r[2] as usize;
                 if c.mesh_nodes.len() <= m {
                     c.mesh_nodes.push(MeshNodes {
+                        mesh_id: None,
                         mesh: meshes[m].clone(),
                         nodes: Vec::new(),
                     });
@@ -215,7 +222,7 @@ fn objects(bytes: &[u8]) -> Vec<Entry> {
 }
 
 /// Equal types, shapes and element bits. Compound records compare member by member:
-/// C++ writes the four uninitialized padding bytes after `int id` of each struct.
+/// The legacy C++ fixture contains four uninitialized padding bytes after `int id` of each struct.
 fn same_bits(a: &Value, b: &Value) -> bool {
     if let Datatype::Compound { members, .. } = &a.datatype {
         return a.datatype == b.datatype
@@ -226,7 +233,7 @@ fn same_bits(a: &Value, b: &Value) -> bool {
     a.datatype == b.datatype && a.shape == b.shape && a.bytes == b.bytes
 }
 
-fn write_all(quirks: bool) -> (String, String, Vec<u8>, Vec<u8>) {
+fn write_all(frames: Vec<Frame>, quirks: bool) -> (String, String, Vec<u8>, Vec<u8>) {
     let mut ascii = [
         OutputAscii::new(OutputMode::Frames),
         OutputAscii::new(OutputMode::Series),
@@ -235,7 +242,7 @@ fn write_all(quirks: bool) -> (String, String, Vec<u8>, Vec<u8>) {
         OutputHdf5::new(OutputMode::Frames).compiled_quirks(quirks),
         OutputHdf5::new(OutputMode::Series).compiled_quirks(quirks),
     ];
-    for f in frames() {
+    for f in frames {
         let sets = [&f.sets[0], &f.sets[1]];
         for a in &mut ascii {
             a.write(f.frame, f.time, &sets, &f.channels).unwrap();
@@ -252,9 +259,42 @@ fn write_all(quirks: bool) -> (String, String, Vec<u8>, Vec<u8>) {
     )
 }
 
+// Keep byte-for-byte comparisons. If an implementation of atan2 or asin changes
+// a SERIES rotation, identify that member separately from changes to HDF5 metadata.
+fn check_serialization(actual: &[u8], committed: &[u8]) {
+    if actual == committed {
+        return;
+    }
+    let offset = actual
+        .iter()
+        .zip(committed)
+        .position(|(a, b)| a != b)
+        .unwrap_or(actual.len().min(committed.len()));
+    let (a, b) = (objects(actual), objects(committed));
+    assert_eq!(a.len(), b.len(), "byte {offset}, object count");
+    for ((path, _, left), (other, _, right)) in a.iter().zip(&b) {
+        assert_eq!(path, other, "byte {offset}, object path");
+        if let (Some(x), Some(y)) = (left, right) {
+            if !same_bits(x, y) {
+                if let (Ok(xs), Ok(ys)) = (x.to_f64(), y.to_f64()) {
+                    for (i, (u, v)) in xs.iter().zip(ys).enumerate() {
+                        assert_eq!(
+                            u.to_bits(),
+                            v.to_bits(),
+                            "byte {offset}, {path}[{i}] {u} vs {v}"
+                        );
+                    }
+                }
+                panic!("byte {offset}, dataset {path} differs");
+            }
+        }
+    }
+    panic!("byte {offset}, HDF5 serialization differs with matching dataset values");
+}
+
 #[test]
 fn ascii_and_hdf5_output_match_cpp() {
-    let (frames_txt, series_txt, frames_h5, series_h5) = write_all(true);
+    let (frames_txt, series_txt, frames_h5, series_h5) = write_all(frames(), true);
     assert_eq!(frames_txt, include_str!("output-hdf5.FRAMES.txt"));
     assert_eq!(series_txt, include_str!("output-hdf5.SERIES.txt"));
     for (rust, cpp, committed) in [
@@ -269,7 +309,7 @@ fn ascii_and_hdf5_output_match_cpp() {
             &include_bytes!("output-hdf5-rust.SERIES.h5")[..],
         ),
     ] {
-        assert!(rust == committed, "Rust writer output changed");
+        check_serialization(rust, committed);
         let (a, b) = (objects(rust), objects(cpp));
         assert_eq!(a.len(), b.len());
         for ((pa, aa, da), (pb, ab, db)) in a.iter().zip(&b) {
@@ -287,7 +327,7 @@ fn ascii_and_hdf5_output_match_cpp() {
         }
     }
     let cpp = File::parse(include_bytes!("output-hdf5-cpp.FRAMES.h5")).unwrap();
-    // C++ reuses the first set's one-record "Bodies" data set for the slider.
+    // The legacy C++ writer reuses the first set's one-record "Bodies" data set for the slider.
     let bodies = cpp
         .read(&cpp.dataset("Frames/Frame_000004/Bodies").unwrap())
         .unwrap();
@@ -299,12 +339,9 @@ fn ascii_and_hdf5_output_match_cpp() {
 
 #[test]
 fn documented_frames_keep_every_component_set() {
-    let (frames_txt, _, frames_h5, series_h5) = write_all(false);
+    let (frames_txt, _, frames_h5, series_h5) = write_all(frames(), false);
     assert_eq!(frames_txt, include_str!("output-hdf5.FRAMES.txt"));
-    assert_eq!(
-        &series_h5[..],
-        &include_bytes!("output-hdf5-rust.SERIES.h5")[..]
-    );
+    check_serialization(&series_h5, include_bytes!("output-hdf5-rust.SERIES.h5"));
     let f = File::parse(&frames_h5).unwrap();
     let all = frames();
     for (k, frame) in all.iter().enumerate() {
@@ -331,6 +368,79 @@ fn documented_frames_keep_every_component_set() {
             .map(|b| b.com.rot.z)
             .collect();
         assert_eq!(bodies.field("e3").unwrap().to_f64().unwrap(), e3);
+    }
+
+    // The live probe compares a normal-mode replay with C++ using h5diff and h5py.
+    // Its CSV reflects local compiler flags, which can affect simulation results.
+    if let Some(dir) = std::env::var_os("CHRONO_OUTPUT_PROBE") {
+        let dir = std::path::PathBuf::from(dir);
+        let csv = std::fs::read_to_string(dir.join("cpp.csv")).unwrap();
+        let (_, _, frames, series) = write_all(parse_frames(&csv), false);
+        let native = dir.join("native");
+        std::fs::create_dir_all(&native).unwrap();
+        std::fs::write(native.join("output.FRAMES.h5"), frames).unwrap();
+        std::fs::write(native.join("output.SERIES.h5"), series).unwrap();
+    }
+}
+
+#[test]
+fn series_rejects_a_changed_schema_before_appending() {
+    let all = frames();
+    let f = &all[0];
+    let sets = [&f.sets[0], &f.sets[1]];
+    for format in [OutputFormat::Ascii, OutputFormat::Hdf5] {
+        let mut empty = OutputDatabase::new(format, OutputMode::Series, false).unwrap();
+        empty.write(0, 0., &[], &[]).unwrap();
+        let before = empty.clone();
+        assert_eq!(
+            empty.write(1, -1., &sets, &[]),
+            Err(OutputError::Components)
+        );
+        assert_eq!(empty, before);
+        empty.write(1, 1., &[], &[]).unwrap();
+
+        let mut db = OutputDatabase::new(format, OutputMode::Series, false).unwrap();
+        db.write(0, 0., &sets, &f.channels).unwrap();
+        let mut sample = 1;
+        let mut reject = |bad: &[&Components], channels: &[Channel], error| {
+            let before = db.clone();
+            assert_eq!(db.write(sample, -1., bad, channels), Err(error));
+            assert_eq!(db, before);
+            db.write(sample, f64::from(sample), &sets, &f.channels)
+                .unwrap();
+            sample += 1;
+        };
+        reject(&sets[..1], &f.channels, OutputError::Components);
+        reject(
+            &[sets[0], sets[1], sets[0]],
+            &f.channels,
+            OutputError::Components,
+        );
+        reject(&[sets[1], sets[0]], &f.channels, OutputError::Components);
+        for change in [
+            (|c: &mut Components| c.bodies[0].id += 1) as fn(&mut Components),
+            |c| c.shafts.swap(0, 1),
+            |c| c.joints[0].name.push('!'),
+            |c| c.tsdas[0].id += 1,
+            |c| c.rsdas[0].id += 1,
+            |c| c.mesh_nodes[0].mesh.push('!'),
+            |c| c.mesh_nodes[0].mesh_id = Some(18),
+            |c| c.mesh_nodes[0].nodes[0].id += 1,
+            |c| c.mesh_nodes[0].nodes[1].rot = None,
+            |c| c.mesh_nodes[1].nodes[0].slope = None,
+        ] {
+            let mut bad = f.sets[0].clone();
+            change(&mut bad);
+            reject(&[&bad, sets[1]], &f.channels, OutputError::Components);
+        }
+        reject(&sets, &[], OutputError::Channels);
+        let mut changed = f.channels.clone();
+        changed[1].units.push('!');
+        reject(&sets, &changed, OutputError::Channels);
+        changed = f.channels.clone();
+        changed[0].name.push('!');
+        reject(&sets, &changed, OutputError::Channels);
+        db.finish().unwrap();
     }
 }
 
@@ -362,7 +472,7 @@ fn invalid_writes_leave_the_database_unchanged() {
     h.write(3, 0., &sets, &f.channels).unwrap();
     let before = h.clone();
     assert!(h.write(3, 0.5, &sets, &[]).is_err());
-    // A shorter second set would be read past its end in C++.
+    // A shorter second set would be read past its end by the legacy C++ writer.
     assert_eq!(
         h.write(4, 0., &[&f.sets[1], &f.sets[0]], &[]),
         Err(OutputError::Components)
@@ -395,8 +505,9 @@ fn invalid_writes_leave_the_database_unchanged() {
     let mut s = OutputHdf5::new(OutputMode::Series);
     let mut twin = f.sets[1].clone();
     twin.bodies[1].name = twin.bodies[0].name.clone();
-    s.write(0, 0., &[&twin], &[]).unwrap();
-    assert!(s.finish().is_err());
+    let empty = s.clone();
+    assert_eq!(s.write(0, 0., &[&twin], &[]), Err(OutputError::Components));
+    assert_eq!(s, empty);
     assert_eq!(
         file_name("run", OutputMode::Series, OutputFormat::Hdf5).unwrap(),
         "run.SERIES.h5"
@@ -410,4 +521,38 @@ fn invalid_writes_leave_the_database_unchanged() {
         None
     );
     assert_eq!(mesh_output_name("", 20), "mesh_20");
+}
+
+#[test]
+fn series_rejects_duplicate_paths_before_buffering() {
+    let all = frames();
+    let set = &all[0].sets[0];
+    let mut db = OutputHdf5::new(OutputMode::Series);
+    let before = db.clone();
+    let mut bad = set.clone();
+    bad.mesh_nodes.push(set.mesh_nodes[0].clone());
+    assert_eq!(db.write(0, 0., &[&bad], &[]), Err(OutputError::Components));
+    let mut replaced = set.clone();
+    replaced.mesh_nodes[0].mesh_id = Some(7);
+    replaced.mesh_nodes[0].nodes[0].id += 100;
+    let mut other = set.mesh_nodes[0].clone();
+    other.mesh_id = Some(8);
+    replaced.mesh_nodes.push(other);
+    assert_eq!(
+        db.write(0, 0., &[&replaced], &[]),
+        Err(OutputError::Components)
+    );
+    let mut ascii = OutputAscii::new(OutputMode::Frames);
+    ascii.write(0, 0., &[&replaced], &[]).unwrap();
+    let mut bad = set.clone();
+    bad.bodies.push(set.bodies[0].clone());
+    assert_eq!(db.write(0, 0., &[&bad], &[]), Err(OutputError::Components));
+    let channel = &all[0].channels[0];
+    assert_eq!(
+        db.write(0, 0., &[set], &[channel.clone(), channel.clone()]),
+        Err(OutputError::Channels)
+    );
+    assert_eq!(db, before);
+    db.write(0, 0., &[set], &all[0].channels).unwrap();
+    db.finish().unwrap();
 }

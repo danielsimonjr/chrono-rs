@@ -146,11 +146,11 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     /// with all Chrono object names using the specified prefix. Throws an error if no YAML model file was loaded.
     int Populate(ChSystem& sys, const ChFramed& model_frame = ChFramed(), const std::string& model_prefix = "");
 
-    /// Remove from the specified system the Chrono objects from the specified instance.
+    /// Remove the specified instance. Higher indices compact by one. An invalid index or system throws without removing anything.
     void Depopulate(ChSystem& sys, int instance_index);
 
-    /// Return the number of instances created from the YAML model file.
-    int GetNumInstances() const { return m_crt_instance + 1; }
+    /// Return the number of active instances. The most recently populated survivor is the current instance.
+    int GetNumInstances() const { return static_cast<int>(m_instances.size()); }
 
     /// Find and return the body with specified name, in the current model instance.
     std::shared_ptr<ChBodyAuxRef> FindBodyByName(const std::string& name) const;
@@ -232,7 +232,7 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     /// Write simulation output results at the current time.
     virtual void WriteOutput(int frame, double time) override;
 
-    /// Get the model components included in output (from all model instances populated so far).
+    /// Get the model components included in output (from all active instances).
     const ChAssembly::Components& GetOutputComponents() const { return m_output_components; }
 
   private:
@@ -292,8 +292,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     struct BodyParams {
         BodyParams();
         void PrintInfo(const std::string& name) const;
-
-        std::vector<std::shared_ptr<ChBodyAuxRef>> body;  ///< underlying Chrono bodies (one per instance)
         ChVector3d pos;                                   ///< body position (relative to instance frame)
         ChQuaterniond rot;                                ///< body orientation (relative to instance frame)
         ChVector3d lin_vel;                               ///< initial linear velocity
@@ -310,8 +308,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     struct JointParams {
         JointParams();
         void PrintInfo(const std::string& name) const;
-
-        std::vector<std::shared_ptr<ChJoint>> joint;  ///< underlying Chrono joints (one per instance)
         ChJoint::Type type;                           ///< joint type
         std::string body1;                            ///< identifier of 1st body
         std::string body2;                            ///< identifier of 2nd body
@@ -324,8 +320,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     struct DistanceConstraintParams {
         DistanceConstraintParams();
         void PrintInfo(const std::string& name) const;
-
-        std::vector<std::shared_ptr<ChLinkDistance>> dist;  ///< underlying Chrono constraints (one per instance)
         std::string body1;                                  ///< identifier of 1st body
         std::string body2;                                  ///< identifier of 2nd body
         ChVector3d point1;                                  ///< point on body1 (relative to instance frame)
@@ -336,8 +330,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     struct TsdaParams {
         TsdaParams();
         void PrintInfo(const std::string& name) const;
-
-        std::vector<std::shared_ptr<ChLinkTSDA>> tsda;    ///< underlying Chrono TSDAs (one per instance)
         std::string body1;                                ///< identifier of 1st body
         std::string body2;                                ///< identifier of 2nd body
         ChVector3d point1;                                ///< point on body1 (relative to instance frame)
@@ -351,8 +343,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     struct RsdaParams {
         RsdaParams();
         void PrintInfo(const std::string& name) const;
-
-        std::vector<std::shared_ptr<ChLinkRSDA>> rsda;      ///< underlying Chrono RSDAs (one per instance)
         std::string body1;                                  ///< identifier of 1st body
         std::string body2;                                  ///< identifier of 2nd body
         ChVector3d pos;                                     ///< RSDA position (relative to instance frame)
@@ -368,8 +358,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     struct BodyLoadParams {
         BodyLoadParams();
         void PrintInfo(const std::string& name) const;
-
-        std::vector<std::shared_ptr<ChLoadCustom>> load;  ///< underlying Chrono body load (one per instance)
         BodyLoadType type;                                ///< load type: FORCE or TORQUE
         std::string body;                                 ///< name of body to which the load is applied
         bool local_load;                                  ///< is load provided in local frame?
@@ -394,8 +382,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     struct MotorParams {
         MotorParams();
         void PrintInfo(const std::string& name) const;
-
-        std::vector<std::shared_ptr<ChLinkMotor>> motor;  ///< underlying Chrono linear motors (one per instance)
         MotorType type;                                   ///< motor type: LINEAR or ROTATION
         ChLinkMotorLinear::GuideConstraint guide;         ///< motor guide type (for a LINEAR motor)
         ChLinkMotorRotation::SpindleConstraint spindle;   ///< motor spindle type (for a ROTATION motor)
@@ -438,13 +424,6 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
         bool output_all_nodes;                     ///< include all beam nodes in output
         std::vector<int> output_nodes;             ///< beam nodes included in output (1-based indices)
 
-        std::vector<std::shared_ptr<fea::ChMesh>> mesh;  ///< underlying Chrono FEA meshes (one per instance)
-
-        //// TODO - deal with multiple instances
-        std::vector<std::shared_ptr<fea::ChNodeFEAxyz>> nodesXYZ;        ///< FEA XYZ nodes (if present)
-        std::vector<std::shared_ptr<fea::ChNodeFEAxyzrot>> nodesXYZrot;  ///< FEA XYZrot nodes (if present)
-        std::vector<std::shared_ptr<fea::ChElementBeam>> elements;       ///< FEA elements
-
         std::shared_ptr<fea::ChBeamSection> section;   ///< beam section (if used by the FEA element type)
         std::shared_ptr<fea::ChMaterialFEA> material;  ///< beam material (if used by the FEA element type)
     };
@@ -464,17 +443,28 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
 
 #endif
 
-    /// Wrapper for a load controllers.
-    struct LoadController {
-        int model_instance;                            ///< model instance containing the loaded body
-        std::shared_ptr<ChLoadController> controller;  ///< externally-provided controller
+    /// Keep the interpretation of the load with the object it was constructed for.
+    struct ControlledLoad {
+        std::shared_ptr<ChLoadCustom> load;
+        BodyLoadType type;
+        bool local_load;
+
+        void Apply(const ChVector3d& value) const;
     };
 
-    /// Wrapper for a motor controllers.
-    struct MotorController {
-        int model_instance;                             ///< model instance containing the actuated motor
-        std::shared_ptr<ChLinkMotor> motor;             ///< actuated motor
-        std::shared_ptr<ChMotorController> controller;  ///< externally-provided controller
+    /// Runtime objects belong to their instance, independently of the cached model specification.
+    struct Instance {
+        ChSystem* system;
+        std::vector<std::shared_ptr<ChPhysicsItem>> items;  ///< registration order, reversed for removal
+        ChAssembly::Components output;
+        std::unordered_map<std::string, std::shared_ptr<ChBodyAuxRef>> bodies;
+        std::unordered_map<std::string, std::shared_ptr<ChLinkMotor>> motors;
+        std::unordered_map<std::string, ControlledLoad> controlled_loads;
+        std::unordered_map<std::string, std::shared_ptr<ChLoadController>> load_controllers;
+        std::unordered_map<std::string, std::shared_ptr<ChMotorController>> motor_controllers;
+#ifdef CHRONO_FEA
+        std::unordered_map<std::string, std::shared_ptr<fea::ChMesh>> meshes;
+#endif
     };
 
   private:
@@ -542,7 +532,7 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     /// Load and return the FEA constraint type from the specified node.
     FEAConstraintType ReadFEAConstraintType(const YAML::Node& a);
 
-    void CreateFEAVisualizationAssets();
+    void CreateFEAVisualizationAssets(const Instance& instance);
 
 #endif
 
@@ -574,8 +564,7 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     std::vector<std::shared_ptr<fea::ChBeamSection>> m_beam_sections;  ///< list of FEA beam sections
 #endif
 
-    std::unordered_map<std::string, LoadController> m_load_controllers;
-    std::unordered_map<std::string, MotorController> m_motor_controllers;
+    std::vector<Instance> m_instances;
 
     std::shared_ptr<ChSystem> m_sys;
     ChRealtimeStepTimer m_rt_timer;
@@ -587,11 +576,11 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     bool m_loaded;         ///< YAML simulation file loaded
     bool m_solver_loaded;  ///< YAML solver file loaded
     bool m_model_loaded;   ///< YAML model file loaded
-    int m_crt_instance;    ///< index of last instance created
 
     friend class ChParserVehicleYAML;
     friend class ChParserFsiYAML;
     friend class ChParserWheelRigYAML;
+    friend class MbsInstanceFixture;
 };
 
 /// @} parsers_module

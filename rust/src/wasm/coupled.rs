@@ -1,18 +1,14 @@
 //! Coupled shaft and rigid-body dynamics for one WebAssembly instance.
-use super::{joint_links::frame, shafts::TRAIN, WORLD};
+use super::joint_links::frame;
+use super::shafts::{with_parts, with_train};
 use crate::{
-    coupled::{Coupling, Couplings, Guide, Spindle},
+    coupled::{Coupling, Guide, Spindle},
     math::Vec3,
 };
-use std::cell::RefCell;
-
-thread_local! {
-    pub(super) static COUPLINGS: RefCell<Couplings> = RefCell::new(Couplings::default());
-}
 
 #[no_mangle]
 pub extern "C" fn shaft_count() -> usize {
-    TRAIN.with_borrow(|train| train.shafts.len())
+    with_train(|train| train.shafts.len())
 }
 
 /// The axis and translation anchor are in body-local coordinates.
@@ -73,16 +69,10 @@ pub extern "C" fn gearbox_add(
 }
 
 fn add(link: Coupling) -> i32 {
-    WORLD.with_borrow(|world| {
-        TRAIN.with_borrow(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| {
-                couplings
-                    .add(link, world, train)
-                    .and_then(|id| i32::try_from(id).ok())
-                    .unwrap_or(-1)
-            })
-        })
-    })
+    super::WORLD
+        .with_borrow_mut(|world| world.add_shaft_coupling(link))
+        .and_then(|id| i32::try_from(id).ok())
+        .unwrap_or(-1)
 }
 
 /// ChLinkMotorRotationDriveline (`linear` 0) or ChLinkMotorLinearDriveline (`linear` 1). The frames are world poses (position,
@@ -122,32 +112,25 @@ pub extern "C" fn driveline_motor(
         frame([ax, ay, az], [aw, aqx, aqy, aqz]),
         frame([bx, by, bz], [bw, bqx, bqy, bqz]),
     ];
-    WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| {
-                let bodies = [a, b];
-                let motor = match (linear, hold) {
-                    (0, 0..=3) => {
-                        let spindle = Spindle::ALL[hold as usize];
-                        let inertia = [i0, i1];
-                        couplings
-                            .add_rotation_driveline(bodies, frames, spindle, inertia, world, train)
-                    }
-                    (1, 0..=2) => {
-                        let guide = Guide::ALL[hold as usize];
-                        let axis = Vec3::new(dx, dy, dz);
-                        let inertia = [i0, i1, i2];
-                        couplings.add_linear_driveline(
-                            bodies, frames, guide, axis, inertia, world, train,
-                        )
-                    }
-                    _ => None,
-                };
-                motor
-                    .and_then(|m| i32::try_from(m.couplings[0]).ok())
-                    .unwrap_or(-1)
-            })
-        })
+    with_parts(|world, train, couplings| {
+        let bodies = [a, b];
+        let motor = match (linear, hold) {
+            (0, 0..=3) => {
+                let spindle = Spindle::ALL[hold as usize];
+                let inertia = [i0, i1];
+                couplings.add_rotation_driveline(bodies, frames, spindle, inertia, world, train)
+            }
+            (1, 0..=2) => {
+                let guide = Guide::ALL[hold as usize];
+                let axis = Vec3::new(dx, dy, dz);
+                let inertia = [i0, i1, i2];
+                couplings.add_linear_driveline(bodies, frames, guide, axis, inertia, world, train)
+            }
+            _ => None,
+        };
+        motor
+            .and_then(|m| i32::try_from(m.couplings[0]).ok())
+            .unwrap_or(-1)
     })
 }
 
@@ -170,7 +153,7 @@ pub extern "C" fn driveline_constraints(linear: u32, hold: u32) -> i32 {
 /// Component `axis` (0 to 2) of GetInnerShaft2RotDirection of the linear driveline motor that holds `coupling`, or NaN.
 #[no_mangle]
 pub extern "C" fn driveline_direction(coupling: usize, axis: usize) -> f64 {
-    COUPLINGS.with_borrow(|couplings| {
+    with_parts(|_, _, couplings| {
         couplings
             .inner_shaft2_rot_direction(coupling)
             .and_then(|d| [d.x, d.y, d.z].get(axis).copied())
@@ -181,7 +164,7 @@ pub extern "C" fn driveline_direction(coupling: usize, axis: usize) -> f64 {
 /// Torques on shafts A and B, then the housing's local XYZ torque.
 #[no_mangle]
 pub extern "C" fn gearbox_read(id: usize, field: usize) -> f64 {
-    COUPLINGS.with_borrow(|couplings| {
+    with_parts(|_, _, couplings| {
         let Some((a, b, housing)) = couplings.gearbox_reactions(id) else {
             return f64::NAN;
         };
@@ -195,52 +178,34 @@ pub extern "C" fn gearbox_read(id: usize, field: usize) -> f64 {
 /// Last solved multiplier, or NaN for an unsolved or invalid coupling.
 #[no_mangle]
 pub extern "C" fn coupling_read(id: usize) -> f64 {
-    COUPLINGS.with_borrow(|couplings| couplings.reactions.get(id).copied().unwrap_or(f64::NAN))
+    with_parts(|_, _, couplings| couplings.reactions.get(id).copied().unwrap_or(f64::NAN))
 }
 
 /// Advance the world and the shaft train with their couplings by `dt` (s).
 #[no_mangle]
 pub extern "C" fn shaft_coupled_step(dt: f64) -> bool {
-    WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| couplings.step(world, train, dt).is_ok())
-        })
-    })
+    with_parts(|world, train, couplings| couplings.step(world, train, dt).is_ok())
 }
 
 #[no_mangle]
 pub extern "C" fn shaft_coupled_step_warm(dt: f64) -> bool {
-    WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| couplings.step_warm(world, train, dt).is_ok())
-        })
-    })
+    with_parts(|world, train, couplings| couplings.step_warm(world, train, dt).is_ok())
 }
 
 #[no_mangle]
 pub extern "C" fn gearbox_set_ratio(id: usize, ratio: f64) -> bool {
-    WORLD.with_borrow(|w| {
-        TRAIN.with_borrow(|t| COUPLINGS.with_borrow_mut(|c| c.set_gearbox_ratio(id, ratio, w, t)))
-    })
+    with_parts(|w, t, c| c.set_gearbox_ratio(id, ratio, w, t))
 }
 
 #[no_mangle]
 pub extern "C" fn gearbox_set_axis(id: usize, x: f64, y: f64, z: f64, output: u32) -> bool {
     output <= 1
-        && WORLD.with_borrow(|w| {
-            TRAIN.with_borrow(|t| {
-                COUPLINGS.with_borrow_mut(|c| {
-                    c.set_gearbox_axis(id, Vec3::new(x, y, z), output == 1, w, t)
-                })
-            })
-        })
+        && with_parts(|w, t, c| c.set_gearbox_axis(id, Vec3::new(x, y, z), output == 1, w, t))
 }
 
 #[no_mangle]
 pub extern "C" fn gearbox_state(id: usize) -> usize {
-    let Some(s) = WORLD.with_borrow(|w| {
-        TRAIN.with_borrow(|t| COUPLINGS.with_borrow(|c| c.gearbox_state(id, w, t)))
-    }) else {
+    let Some(s) = with_parts(|w, t, c| c.gearbox_state(id, w, t)) else {
         return 0;
     };
     super::geometry::DATA.with_borrow_mut(|data| {
@@ -271,22 +236,16 @@ pub extern "C" fn gearbox_state(id: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn shaft_body_edit(id: usize, field: u32, x: f64, y: f64, z: f64) -> bool {
     let v = Vec3::new(x, y, z);
-    WORLD.with_borrow(|w| {
-        TRAIN.with_borrow(|t| {
-            COUPLINGS.with_borrow_mut(|c| match field {
-                0 => c.set_shaft_direction(id, v, w, t),
-                1 => c.set_shaft_point(id, v, w, t),
-                _ => false,
-            })
-        })
+    with_parts(|w, t, c| match field {
+        0 => c.set_shaft_direction(id, v, w, t),
+        1 => c.set_shaft_point(id, v, w, t),
+        _ => false,
     })
 }
 
 #[no_mangle]
 pub extern "C" fn shaft_body_state(id: usize) -> usize {
-    let Some(s) = WORLD.with_borrow(|w| {
-        TRAIN.with_borrow(|t| COUPLINGS.with_borrow(|c| c.shaft_body_state(id, w, t)))
-    }) else {
+    let Some(s) = with_parts(|w, t, c| c.shaft_body_state(id, w, t)) else {
         return 0;
     };
     super::geometry::DATA.with_borrow_mut(|d| {

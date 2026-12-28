@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-mesh-beam.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash system-mesh-beam.sh BUILD OUT [--sensitivity] (FEA-enabled shared Chrono_core)
 # Beams of a ChMesh on the bodies of a ChSystemSMC, stepped together by ChTimestepperEulerImplicitLinearized with
 # ChSolverSparseLU, gravity (0, 0, -9.81), 20 steps of 1 ms. The body has the mass 5 and the inertia diag(0.2, 0.3, 0.4).
 #   scene 0  a cantilever of three ChElementCableANCF (ChBuilderCableANCF, from (0.2, 0, 1) to (1.1, 0, 1), diameter 0.02,
@@ -22,8 +22,12 @@ build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
-root=$(setting CMAKE_HOME_DIRECTORY)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 compiler=$(setting CMAKE_CXX_COMPILER)
+# Match the shared core's Eigen alignment and instruction set. Override
+# GEN_ARCH_FLAGS when a build system supplies the target outside CMake.
+arch=$(grep -m1 -o -e '-march=[^ ]*' "$build/build.ninja" 2>/dev/null || true)
+read -r -a flags <<< "${GEN_ARCH_FLAGS-$arch}"
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/system-mesh-beam.cpp" <<'CPP'
 #include <cstdio>
@@ -50,7 +54,7 @@ static void put(std::vector<double>& row, const ChQuaternion<>& q) {
     row.insert(row.end(), {q.e0(), q.e1(), q.e2(), q.e3()});
 }
 
-static void scene(int id) {
+static void scene(int id, int perturb_step = 0, double shift = 0) {
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration(Vec(0., 0., -9.81));
     sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
@@ -110,8 +114,17 @@ static void scene(int id) {
     }
     sys.Add(mesh);
     for (int step = 0; step <= 20; ++step) {
+        if (step && step == perturb_step) {
+            // Move one free translational coordinate only. Rebuild the
+            // unperturbed prefix for every trial to avoid carrying drift.
+            Vec pos = cable[1]->GetPos();
+            pos.x() += shift;
+            cable[1]->SetPos(pos);
+        }
         if (step)
             sys.DoStepDynamics(1e-3);
+        if (perturb_step && step != perturb_step)
+            continue;
         std::vector<double> row{double(id), double(step)};
         put(row, step && frame ? frame->GetReactionOnNode() : Vec(0.));
         auto rigid = [&](const ChFrameMoving<>& f) {
@@ -136,15 +149,54 @@ static void scene(int id) {
         for (size_t i = 0; i < row.size(); ++i)
             std::printf(i ? ",%.17g" : "%.17g", row[i]);
         std::printf("\n");
+        if (perturb_step)
+            return;
     }
 }
 
-int main() {
+int main(int argc, char**) {
+    if (argc == 2) {
+        for (int id : {0, 2})
+            for (int step = 1; step <= 20; ++step)
+                for (double shift : {2.3e-16, 1e-15})
+                    scene(id, step, shift);
+        return 0;
+    }
     for (int id = 0; id < 3; ++id)
         scene(id);
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$out/system-mesh-beam.cpp" \
+"${CXX:-$compiler}" "${flags[@]}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/system-mesh-beam.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/system-mesh-beam"
 "$out/system-mesh-beam" > "$out/system-mesh-beam.csv"
+
+if [[ ${3:-} == --sensitivity ]]; then
+    "$out/system-mesh-beam" --sensitivity > "$out/perturbed.csv"
+    python3 - "$out" <<'PYTHON'
+import csv, math, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+def read(name):
+    with (root / name).open() as stream:
+        rows = [list(map(float, line)) for line in csv.reader(stream)]
+    assert all(math.isfinite(x) for row in rows for x in row)
+    return rows
+base = {(r[0], r[1]): r for r in read("system-mesh-beam.csv")}
+trials = read("perturbed.csv")
+assert len(base) == 63 and len(trials) == 80
+# Six velocity components per body / node. The body has seven position
+# coordinates and ANCF nodes have six. Exclude accelerations and reactions.
+indices = [offset+i for offset in (12, 30, 48, 66, 84) for i in range(6)]
+for i, scene in enumerate((0, 2)):
+    errors = []
+    for step in range(1, 21):
+        start = 40*i + 2*(step-1)
+        reference = base[scene, step]
+        pair = trials[start:start+2]
+        assert all(r[:2] == [scene, step] and len(r) == len(reference) == 96 for r in pair)
+        errors.append(max(abs(r[k]-reference[k]) for r in pair for k in indices))
+    print(f"scene {scene} maximum velocity change, first step {errors[0]:.9g}, "
+          f"steps 2-20 {min(errors[1:]):.9g} to {max(errors[1:]):.9g} "
+          f"(largest at step {2+errors[1:].index(max(errors[1:]))})")
+PYTHON
+fi

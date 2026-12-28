@@ -118,6 +118,7 @@ fn settings(d: &MbsDescription) -> Option<(f64, Vec3)> {
 
 pub(crate) struct Geometry {
     pub spatial: bool,
+    pub pairs: Vec<[usize; 2]>,
     pub gravity: Vec3,
     pub inertia: Vec<Vec3>,
     pub slopes: Vec<Vec3>,
@@ -154,6 +155,7 @@ impl Model {
         }
         let mut geometry = Geometry {
             spatial,
+            pairs: vec![],
             gravity,
             inertia: vec![],
             slopes: vec![],
@@ -250,7 +252,15 @@ impl Model {
             });
         }
         let mut names = BTreeSet::new();
+        let endpoint = |mesh: &str, local: i32| {
+            let beam = &result.cables[*meshes.get(mesh)?];
+            let k = usize::try_from(local).ok()?.checked_sub(1)?;
+            (k <= beam.elements).then_some(beam.first_node + k)
+        };
         for (name, link) in &d.fea_constraints {
+            if name.is_empty() || !names.insert(name) {
+                return None;
+            }
             let (mesh, local, body, direction) = match link {
                 FeaConstraint::NodeFrame { mesh, index, body } => (mesh, *index, body, None),
                 FeaConstraint::NodeSlopeFrame {
@@ -259,18 +269,27 @@ impl Model {
                     body,
                     direction,
                 } => (mesh, *index, body, Some(*direction)),
-                FeaConstraint::NodeNode { .. } => return None,
+                FeaConstraint::NodeNode {
+                    mesh1,
+                    index1,
+                    mesh2,
+                    index2,
+                } => {
+                    let a = endpoint(mesh1, *index1)?;
+                    let b = endpoint(mesh2, *index2)?;
+                    // Like the slope attachments, start from compatible states.
+                    if a == b
+                        || (result.nodes[a].position - result.nodes[b].position).norm_inf() > 1e-10
+                        || geometry.pairs.len() >= result.nodes.len()
+                    {
+                        return None;
+                    }
+                    geometry.pairs.push([a, b]);
+                    continue;
+                }
             };
-            let beam = &result.cables[*meshes.get(mesh.as_str())?];
             let id = *ids.get(body.as_str())?;
-            if local < 1
-                || local as usize > beam.elements + 1
-                || name.is_empty()
-                || !names.insert(name)
-            {
-                return None;
-            }
-            let index = beam.first_node + local as usize - 1;
+            let index = endpoint(mesh, local)?;
             let node = &mut result.nodes[index];
             let slot = match direction {
                 None => {
@@ -304,13 +323,36 @@ impl Model {
         if result.cables.is_empty() {
             return None;
         }
+        // Eliminate coincident translations together for the initial planar
+        // solve. Keep each slope independent. A closed chain or a group with
+        // two body attachments would overconstrain this reduced profile.
+        let mut groups: Vec<_> = (0..result.nodes.len()).collect();
+        for &[a, b] in &geometry.pairs {
+            let (x, y) = (groups[a], groups[b]);
+            if x == y {
+                return None;
+            }
+            let (keep, drop) = match (
+                result.nodes[x].position_body.is_some(),
+                result.nodes[y].position_body.is_some(),
+            ) {
+                (true, true) => return None,
+                (false, true) => (y, x),
+                _ => (x, y),
+            };
+            for g in &mut groups {
+                if *g == drop {
+                    *g = keep;
+                }
+            }
+        }
         if !spatial {
-            result.solve()?;
+            result.solve(&groups)?;
         }
         Some((result, geometry))
     }
 
-    fn solve(&mut self) -> Option<()> {
+    fn solve(&mut self, groups: &[usize]) -> Option<()> {
         // Each moving body has two reduced velocities: Vz and -omega_y.
         // Thus a point at x has Vz + (x - COM.x) * (-omega_y).
         let mut n = 0;
@@ -327,8 +369,10 @@ impl Model {
             })
             .collect();
         let mut map = Vec::new();
-        for node in &self.nodes {
-            for (slope, attachment) in [(false, node.position_body), (true, node.slope_body)] {
+        let mut shared = vec![None; self.nodes.len()];
+        for (node, &group) in self.nodes.iter().zip(groups) {
+            let position_body = self.nodes[group].position_body;
+            for (slope, attachment) in [(false, position_body), (true, node.slope_body)] {
                 let mut row = Vec::with_capacity(2);
                 if let Some(i) = attachment {
                     if let Some(k) = body_dofs[i] {
@@ -344,9 +388,15 @@ impl Model {
                             },
                         ));
                     }
-                } else {
+                } else if slope {
                     row.push((n, 1.));
                     n += 1;
+                } else {
+                    let dof = shared[group].get_or_insert_with(|| {
+                        n += 1;
+                        n - 1
+                    });
+                    row.push((*dof, 1.));
                 }
                 map.push(row);
             }

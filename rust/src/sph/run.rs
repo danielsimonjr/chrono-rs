@@ -65,7 +65,10 @@ use crate::mbs_yaml::fsi::NodeDirections;
 mod meshes;
 use meshes::Mesh;
 
-/// Most markers of one system. A wasm32 instance holds 2^15 of them, about 1 KiB each with
+/// Marker ceiling for an explicit rigid-body FSI wrapper on wasm32.
+pub(super) const COUPLED_MARKERS: usize = 1 << 17;
+
+/// Most markers of a standalone system. A wasm32 instance holds 2^15 of them, about 1 KiB each with
 /// the neighbor lists and the three state copies of a step, so one system stays well below
 /// 96 MiB.
 pub const MAX_MARKERS: usize = if cfg!(target_arch = "wasm32") {
@@ -353,6 +356,7 @@ pub enum Error {
 #[derive(Clone, Debug, PartialEq)]
 pub struct System {
     config: Config,
+    large_coupling: bool,
     marker_mass: f64,
     num_fluid: usize,
     num_wall: usize,
@@ -764,9 +768,26 @@ impl System {
     /// [MAX_MARKERS] markers, or a domain without a whole cell of the support radius per axis
     /// (three on a periodic axis).
     pub fn new(config: Config, particles: &[Particle], walls: &[Vec3]) -> Option<Self> {
+        Self::create(config, particles, walls, false)
+    }
+
+    fn marker_limit(large_coupling: bool) -> usize {
+        if large_coupling {
+            MAX_MARKERS.max(COUPLED_MARKERS)
+        } else {
+            MAX_MARKERS
+        }
+    }
+
+    fn create(
+        config: Config,
+        particles: &[Particle],
+        walls: &[Vec3],
+        large_coupling: bool,
+    ) -> Option<Self> {
         let search = config.search()?;
         if !config.valid()
-            || particles.len() + walls.len() > MAX_MARKERS
+            || particles.len().checked_add(walls.len())? > Self::marker_limit(large_coupling)
             || walls.iter().any(|w| !w.is_finite())
         {
             return None;
@@ -797,6 +818,7 @@ impl System {
         }
         Some(Self {
             config,
+            large_coupling,
             marker_mass: mass,
             derivatives: vec![Vec3::ZERO; state.len()],
             free_surface: vec![false; state.len()],
@@ -1061,7 +1083,7 @@ impl System {
     /// (system unchanged) for non-finite input, no markers or too many markers.
     pub fn add_body(&mut self, local: &[Vec3], state: BodyState) -> Option<usize> {
         if local.is_empty()
-            || self.state.len() + local.len() > MAX_MARKERS
+            || local.len() > Self::marker_limit(self.large_coupling) - self.state.len()
             || local.iter().any(|p| !p.is_finite())
             || !body_state_valid(&state)
         {
@@ -1592,8 +1614,13 @@ impl System {
             }
             _ => {
                 listed = active.len();
-                let mut nb = grid::neighbor_search(&search, &base.position, &fluid, &active)
-                    .map_err(Error::Search)?;
+                let search_fn = if self.large_coupling {
+                    grid::coupled_search
+                } else {
+                    grid::neighbor_search
+                };
+                let mut nb =
+                    search_fn(&search, &base.position, &fluid, &active).map_err(Error::Search)?;
                 // The markers left out follow the listed ones, each with itself as its only
                 // neighbor; they are restored after the step, as the C++ never copies them back.
                 let mut listed = vec![false; n];
@@ -2153,6 +2180,28 @@ impl System {
         if m.bc.contains(&problem::BcType::InletOutlet) {
             return Err(problem::Error::Unsupported);
         }
+        let count = local
+            .iter()
+            .try_fold(m.sph.len() + m.bce.len(), |n, b| n.checked_add(b.len()))
+            .ok_or(problem::Error::TooLarge)?;
+        let large_coupling = work.coupled_yaml
+            && count > (1 << 15)
+            && !matches!(config.integrator, Integrator::Implicit(_));
+        if count > Self::marker_limit(large_coupling) {
+            return Err(problem::Error::TooLarge);
+        }
+        // Probe the space needed by the large RK stages, the coupled
+        // rollback copy, the neighbor list and state export before replacing
+        // a live system. A failed memory.grow must leave that system usable.
+        #[cfg(target_arch = "wasm32")]
+        if large_coupling {
+            // With 102,528 markers the first baffle step needs 258 MiB.
+            // Leave room for allocator overhead even at the 256 MiB boundary.
+            let bytes = 2400 * count + (48 << 20);
+            Vec::<u8>::new()
+                .try_reserve_exact(bytes)
+                .map_err(|_| problem::Error::TooLarge)?;
+        }
         let particles = m
             .sph
             .iter()
@@ -2165,7 +2214,8 @@ impl System {
             periodic: m.bc.map(|b| b == problem::BcType::Periodic),
             ..config
         };
-        let mut sys = Self::new(config, &particles, &m.bce).ok_or(problem::Error::InvalidInput)?;
+        let mut sys = Self::create(config, &particles, &m.bce, large_coupling)
+            .ok_or(problem::Error::InvalidInput)?;
         for (b, l) in bodies.iter().zip(&local) {
             sys.add_body(l, b.state).ok_or(problem::Error::TooLarge)?;
         }

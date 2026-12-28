@@ -25,7 +25,7 @@
 //  - parametrization is given by a TIR file (Tiem Orbit Format,
 //    ADAMS/Car compatible)
 //  - unit conversion is implemented but only tested for SI units
-//  - optional inflation pressure dependency is implemented, but not tested
+//  - optional pressure dependency with actual and nominal inflation pressures
 //  - this implementation could be validated for the FED-Alpha vehicle and rsp.
 //    tire data sets against KRC test results from a NATO CDT
 // =============================================================================
@@ -409,7 +409,7 @@ class CH_VEHICLE_API ChPac02Tire : public ChForceElementTire {
         ChVector3d disc_normal;  //(temporary for debug)
     };
 
-    TireStates m_states;
+    TireStates m_states{};
 
     // The Dahl ODE can be integrated by BDF1 or Trapezoidal Rule
     // both work, BDF1 is less accurate
