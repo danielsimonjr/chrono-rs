@@ -3,9 +3,9 @@
 // ros-handlers.hex and ros-handlers.csv come from src/tests/rust/ros-handlers.sh.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRosHandler, rosMessageRead, rosSchema } from "../web/chrono.mjs";
+import { createRosHandler, createRosImu, rosMessageRead, rosSchema } from "../web/chrono.mjs";
 
-const wasm = readFileSync(process.argv[2]);
+const wasm = await WebAssembly.compile(readFileSync(process.argv[2]));
 const folder = new URL("./", import.meta.url);
 const cpp = new Map();
 for (const line of readFileSync(new URL("ros-handlers.hex", folder), "utf8").trim().split(/\r?\n/)) {
@@ -47,7 +47,7 @@ await once("tf", { kind: "tf", rate: 0 }, {
 const samples = {
     accelerometer: ["acceleration", [[0.1, -9.81, 0.3], [0.2, -9.7, 0.35], [0.05, -9.9, 0.2]]],
     gyroscope: ["angularVelocity", [[0.01, 0.02, -0.03], [0.015, -0.02, 0.04], [-0.01, 0, 0.05]]],
-    magnetometer: ["magneticField", [[2.1e-5, -1.2e-5, 4.0e-5], [2.2e-5, -1.1e-5, 4.1e-5], [2.0e-5, -1.3e-5, 3.9e-5]]],
+    magnetometer: ["magneticField", [[0.305, -0.2, 0.0], [0.205, -0.1, 0.1], [0.2, -0.13, 0.39]]],
 };
 for (const [name, [axis, values]] of Object.entries(samples)) {
     const handler = await createRosHandler(wasm, { kind: "sensor", axis, rate: 0, frame: "imu_link", topic: "/sensor" });
@@ -164,4 +164,76 @@ const urdfModel = await createRosHandler(wasm, { kind: "robotModel", topic: "/ro
 const published = new TextDecoder().decode(urdfModel.advance({ time: 0, dt: 0 }).publications[0].bytes);
 assert.ok(published.includes('filename="file:///d/m.stl"'), published);
 await assert.rejects(createRosHandler(wasm, { kind: "robotModel", topic: "/r", urdf: "<robot" }));
+
+// Decode the wire fields independently of the byte-for-byte C++ comparison above.
+const schemaFor = type => rosSchema(wasm, { type: "sensor_msgs/msg/" + type });
+const matrix = ({ elementSize, count, bytes }) => {
+    assert.deepEqual([elementSize, count], [8, 9]);
+    const data = Buffer.from(bytes, "hex");
+    return Array.from({ length: 9 }, (_, i) => data.readDoubleLE(8 * i));
+};
+const magnetic = await schemaFor("MagneticField");
+const components = await rosMessageRead(wasm, magnetic, got.get("magnetometer")[0],
+    ["x", "y", "z"].map(k => ["double", "magnetic_field." + k]));
+[3.05e-5, -2e-5, 0].forEach((v, i) => assert(Math.abs(v - components[i]) < 1e-19));
+const [cov] = await rosMessageRead(wasm, magnetic, got.get("magnetometer")[1], [["blob", "magnetic_field_covariance"]]);
+const delta = [-0.05, 0.05, 0.05];
+matrix(cov).forEach((v, i) => assert(Math.abs(v - delta[Math.floor(i / 3)] * delta[i % 3] * 1e-8) < 1e-24));
+
+const imuSchema = await schemaFor("Imu");
+const noEstimate = [-1, ...Array(8).fill(0)], zeros = Array(9).fill(0);
+const imuFields = ["orientation", "angular_velocity", "linear_acceleration"].map(k => ["blob", k + "_covariance"]);
+for (const [axis, gyro, accel] of [["acceleration", noEstimate, zeros], ["angularVelocity", zeros, noEstimate]]) {
+    const h = await createRosHandler(wasm, { kind: "sensor", axis, rate: 0, frame: "imu", topic: "/imu" });
+    const p = h.advance({ time: 1, dt: 0, sample: [0, 0, 0] }).publications[0];
+    assert.deepEqual((await rosMessageRead(wasm, imuSchema, hex(p.bytes), imuFields)).map(matrix), [noEstimate, gyro, accel]);
+    h.close();
+}
+const combined = await createRosImu(wasm, { rate: 0 });
+const packet = combined.advance(1, 0, [0, 0, 0], [0, 0, 0]);
+assert.deepEqual((await rosMessageRead(wasm, imuSchema, hex(packet), imuFields)).map(matrix), [noEstimate, zeros, zeros]);
+
+const nav = await schemaFor("NavSatFix");
+for (const [lon, lat, alt] of [[0, 0, 0], [-89.4, 43.07, 260], [179.9995, 0, 0]]) {
+    for (const [dx, dy] of [[1 / 1024, 0], [0, 0.001], [1 / 1024, -0.002]]) {
+        const h = await createRosHandler(wasm, { kind: "gps", rate: 0, frame: "gps", topic: "/gps", reference: [lon, lat, alt] });
+        const send = (longitude, latitude) => h.advance({ time: 4, dt: 0, fix: { longitude, latitude, altitude: alt, time: 1.25 } });
+        send(lon, lat);
+        const longitude = lon + dx > 180 ? lon + dx - 360 : lon + dx;
+        const p = send(longitude, lat + dy).publications[0];
+        const [c, ...fields] = await rosMessageRead(wasm, nav, hex(p.bytes), [
+            ["blob", "position_covariance"], ["uint", "position_covariance_type"], ["time", "header.stamp"],
+            ["double", "longitude"], ["double", "latitude"], ["double", "altitude"]]);
+        assert.deepEqual(fields, ["1", 1.25, longitude, lat + dy, alt]);
+        const half = 6371000 * Math.PI / 360;
+        const d = [half * dx * Math.cos((lat + dy) * Math.PI / 180), half * dy, 0];
+        matrix(c).forEach((x, i) => {
+            const expected = d[Math.floor(i / 3)] * d[i % 3];
+            assert(Math.abs(x - expected) <= 2e-11 * Math.abs(expected));
+        });
+        h.close();
+    }
+}
+
+const laser = await schemaFor("LaserScan");
+for (const width of [1, 2, 3, 1024]) {
+    const hfov = Math.fround(1.2);
+    const h = await createRosHandler(wasm, { kind: "lidar", message: "laserScan", rate: 0, sensorRate: 10, frame: "lidar",
+        topic: "/scan", width, height: 1, hfov, maxDistance: 25 });
+    const step = { time: 2.5, dt: 0, subscribers: 1 };
+    assert.equal(h.advance({ ...step, row: true }).publications.length, 0);
+    const ranges = Array.from({ length: width }, (_, i) => 1 + i / 100), intensities = Array(width).fill(0.5);
+    const p = h.advance({ ...step, row: true }, f32([...ranges, ...intensities])).publications[0];
+    const [min, max, increment, r, a] = await rosMessageRead(wasm, laser, hex(p.bytes), [
+        ["double", "angle_min"], ["double", "angle_max"], ["double", "angle_increment"], ["blob", "ranges"], ["blob", "intensities"]]);
+    if (width === 1) assert.deepEqual([min, max, increment], [-hfov / 2, -hfov / 2, 0]);
+    for (let i = 0; i < width; i++) {
+        const ray = hfov * (i / Math.max(1, width - 1) - 0.5);
+        assert(Math.abs(min + i * increment - ray) < 1e-7);
+    }
+    assert(Math.abs(min + (width - 1) * increment - max) < 1e-7);
+    assert.equal(r.bytes, hex(f32(ranges)));
+    assert.equal(a.bytes, hex(f32(intensities)));
+    h.close();
+}
 console.log(`ros handlers ok ${rows.length}`);

@@ -65,6 +65,9 @@ class ChROSSensorHandlerUtilities {
         }
         return covariance;
     }
+
+    /// sensor_msgs/msg/Imu marks missing estimates with a negative first covariance entry.
+    static constexpr std::array<double, 9> IMU_UNAVAILABLE = {-1.0};
 };
 
 /// @} ros_sensor_handlers

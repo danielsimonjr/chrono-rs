@@ -17,6 +17,8 @@
 //
 // =============================================================================
 
+#include <cmath>
+
 #include "chrono/utils/ChConstants.h"
 
 #include "chrono_sensor/utils/ChGPSUtils.h"
@@ -38,16 +40,19 @@ void Cartesian2GPS(ChVector3d& coords, ChVector3d& ref) {
     coords = ChVector3d({lon, lat, alt});
 }
 
-void GPS2Cartesian(ChVector3d& coords, ChVector3d& ref) {
-    double lon = coords.x();
+static void ProjectLocal(ChVector3d& coords, const ChVector3d& ref, double delta_lon) {
     double lat = coords.y();
     double alt = coords.z();
 
-    double x = ((lon - ref.x()) * CH_DEG_TO_RAD) * (EARTH_RADIUS * std::cos(lat * CH_DEG_TO_RAD));
+    double x = (delta_lon * CH_DEG_TO_RAD) * (EARTH_RADIUS * std::cos(lat * CH_DEG_TO_RAD));
     double y = ((lat - ref.y()) * CH_DEG_TO_RAD) * EARTH_RADIUS;
     double z = alt - ref.z();
 
     coords = ChVector3d({x, y, z});
+}
+
+void GPS2Cartesian(ChVector3d& coords, ChVector3d& ref) {
+    ProjectLocal(coords, ref, coords.x() - ref.x());
 }
 
 void Cartesian2ENU(ChVector3d& coords, ChVector3d& ref) {
@@ -98,14 +103,23 @@ void ENU2Cartesian(ChVector3d& coords, ChVector3d& ref) {
     coords.z() = dz + ref.z();
 }
 
+static double WrapLocalLongitude(double degrees) {
+    const double delta = std::fmod(degrees, 360.0);
+    if (delta > 180.0)
+        return delta - 360.0;
+    if (delta < -180.0)
+        return delta + 360.0;
+    return delta;
+}
+
 void GPS2ENU(ChVector3d& coords, ChVector3d& ref) {
-    GPS2Cartesian(coords, ref);
-    Cartesian2ENU(coords, ref);
+    // The local spherical projection already gives east, north and up in metres.
+    ProjectLocal(coords, ref, WrapLocalLongitude(coords.x() - ref.x()));
 }
 
 void ENU2GPS(ChVector3d& coords, ChVector3d& ref) {
-    ENU2Cartesian(coords, ref);
     Cartesian2GPS(coords, ref);
+    coords.x() = WrapLocalLongitude(coords.x());
 }
 
 }  // namespace sensor

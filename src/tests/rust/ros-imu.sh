@@ -33,7 +33,7 @@ class ChROSManager {
 class ChROSSensorHandlerUtilities {
   public:
 CPP
-sed -n '/template <typename T = double, unsigned long N = 3>/,/^    }$/p' \
+sed -n '/static constexpr.*IMU_UNAVAILABLE/p; /template <typename T = double, unsigned long N = 3>/,/^    }$/p' \
     "$sensor/ChROSSensorHandlerUtilities.h" >> "$file"
 cat >> "$file" <<'CPP'
 };

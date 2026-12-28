@@ -7,7 +7,7 @@ use crate::sensor;
 /// `kind` 0 Cartesian2GPS, 1 GPS2Cartesian, 2 Cartesian2ENU, 3 ENU2Cartesian,
 /// 4 ENU2GPS, 5 GPS2ENU of (x, y, z) with the reference (rx, ry, rz): longitude
 /// and latitude in degrees, lengths in metres. `compiled_quirks` 1 selects the
-/// raw longitude difference and the single wrap of the C++
+/// historical raw longitude difference, single wrap and extra GPS/ENU basis change
 /// ([sensor::convert_gps]). Writes the result in the data buffer and returns
 /// 3, or 0 for another kind, another flag or a value that is not finite.
 #[no_mangle]

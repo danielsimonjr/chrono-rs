@@ -207,8 +207,7 @@ impl VehicleBridge {
 
     fn packet(&self, time: f64, rays: &[Return]) -> Result<Arc<[u8]>, super::FieldError> {
         let c = &self.config;
-        // The ROS handler uses width even though the ray generator itself
-        // includes both endpoints in the sampling grid.
+        // The scan metadata follows the inclusive endpoint convention of the ray generator.
         let ranges: Vec<f32> = rays.iter().map(|r| r.range as f32).collect();
         let intensities: Vec<f32> = rays.iter().map(|r| r.intensity as f32).collect();
         let bytes = laser_scan(
