@@ -156,9 +156,9 @@ impl Quat {
         if !angles.is_finite() {
             return None;
         }
-        let (sr, cr) = (0.5 * angles.x).sin_cos();
-        let (sp, cp) = (0.5 * angles.y).sin_cos();
-        let (sy, cy) = (0.5 * angles.z).sin_cos();
+        let (sr, cr) = crate::math::half_sin_cos(angles.x);
+        let (sp, cp) = crate::math::half_sin_cos(angles.y);
+        let (sy, cy) = crate::math::half_sin_cos(angles.z);
         Some(Self::new(
             cy * cr * cp + sy * sr * sp,
             cy * sr * cp - sy * cr * sp,
@@ -172,9 +172,9 @@ impl Quat {
         if !angles.is_finite() {
             return None;
         }
-        let (sp, cp) = (0.5 * angles.x).sin_cos();
-        let (sr, cr) = (0.5 * angles.y).sin_cos();
-        let (sy, cy) = (0.5 * angles.z).sin_cos();
+        let (sp, cp) = crate::math::half_sin_cos(angles.x);
+        let (sr, cr) = crate::math::half_sin_cos(angles.y);
+        let (sy, cy) = crate::math::half_sin_cos(angles.z);
         Some(Self::new(
             cy * cp * cr + sy * sp * sr,
             cy * cp * sr - sy * sp * cr,
