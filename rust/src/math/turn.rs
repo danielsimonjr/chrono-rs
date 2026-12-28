@@ -1,4 +1,4 @@
-//! Host-independent circular sampling for tire shell nodes and lug attachments.
+//! Host-independent angles for serialized Cardan rotations, tire shell nodes and lug attachments.
 //! A one-ulp change in a node position can reverse the ordering of nearly equal triangle fits.
 
 use std::f64::consts::TAU;
@@ -71,10 +71,94 @@ pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
     }
 }
 
+/// Cardan XYZ angles appear as binary64 values in SERIES files. Use a fixed
+/// atan2 evaluation order so a platform libm change cannot alter the file.
+/// The arguments are finite products of components of a unit quaternion.
+pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    if y == 0. {
+        return (if x.is_sign_negative() { PI } else { 0. }).copysign(y);
+    }
+
+    // atan(i / 16), rounded to binary64, followed by the rounded residual.
+    const BASE: [Pair; 17] = [
+        Pair(0.0, 0.0),
+        Pair(0.06241880999595735, -1.5490756308295046e-18),
+        Pair(0.12435499454676144, -3.1253241424539383e-18),
+        Pair(0.18534794999569476, 4.180692268843079e-18),
+        Pair(0.24497866312686414, 1.0698755618734451e-17),
+        Pair(0.3028848683749714, -1.1010827903001369e-17),
+        Pair(0.35877067027057225, -2.4623815582638635e-17),
+        Pair(0.4124104415973873, -1.587652227770689e-17),
+        Pair(0.4636476090008061, 2.2698777452961687e-17),
+        Pair(0.5123894603107377, -2.5462781472855804e-17),
+        Pair(0.5585993153435624, -5.4556305485916264e-18),
+        Pair(0.6022873461349642, 2.950430737228402e-17),
+        Pair(0.6435011087932844, 1.5834785051444286e-17),
+        Pair(0.6823165548747481, 6.943223671560008e-18),
+        Pair(0.7188299996216245, -2.1478388444456983e-17),
+        Pair(0.7531512809621944, -2.4256934659182068e-17),
+        Pair(FRAC_PI_4, 3.061616997868383e-17),
+    ];
+    let (a, b) = (y.abs(), x.abs());
+    let (num, den) = (a.min(b), a.max(b));
+    // Near gimbal lock both arguments can be tiny. Scale by a power of
+    // two so the residual in Pair::div does not underflow before division.
+    const SCALE: f64 = f64::from_bits((1023 + 512) << 52);
+    let factor = if den < 1. / SCALE { SCALE } else { 1. };
+    let ratio = Pair(num * factor, 0.).div(den * factor);
+    let index = (ratio.0 * 16.).round() as usize;
+    let k = index as f64 / 16.;
+    let base = BASE[index];
+    // atan(u) = atan(k) + atan((u - k) / (1 + k u)). Keep the
+    // correction separate until the final addition to the grid value.
+    let numerator = ratio.add(Pair(-k, 0.));
+    let denominator = ratio.mul(Pair(k, 0.)).add(Pair(1., 0.));
+    let mut t = numerator.div(denominator.0);
+    t = t.add(Pair(-t.0 * denominator.1 / denominator.0, 0.));
+    // |t| <= 1/32. The omitted degree-15 term is below 2e-24.
+    let neg_square = t.mul(Pair(-t.0, -t.1));
+    let mut correction = t.add(Pair(base.1, 0.));
+    let mut term = t;
+    for n in 1..=6 {
+        term = term.mul(neg_square);
+        correction = correction.add(term.div(f64::from(2 * n + 1)));
+    }
+    let mut angle = Pair(base.0, 0.).add(Pair(correction.0, 0.));
+    if a > b {
+        angle = Pair(FRAC_PI_2, 6.123_233_995_736_766e-17).add(Pair(-angle.0, -angle.1));
+    }
+    if x < 0. {
+        angle = Pair(PI, 1.224_646_799_147_353_2e-16).add(Pair(-angle.0, -angle.1));
+    }
+    angle.0.copysign(y)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{lug_angle, turn_sin_cos};
+    use super::{cardan_atan2, lug_angle, turn_sin_cos};
     use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn cardan_quadrants_and_series_rounding() {
+        // Compiled output-hdf5.SERIES pendulum, frame 0. The Windows
+        // system atan2 rounds this to the adjacent value 0.3.
+        let angle = cardan_atan2(0.29552020666133955, 0.9553364891256059);
+        assert_eq!(angle.to_bits(), 0.3_f64.next_up().to_bits());
+        for y in [-0., 0., -1., 1.] {
+            for x in [-0., 0., -1., 1.] {
+                assert_eq!(cardan_atan2(y, x).to_bits(), y.atan2(x).to_bits());
+            }
+        }
+        let tiny = f64::from_bits(1);
+        assert_eq!(cardan_atan2(tiny, 3. * tiny), cardan_atan2(1., 3.));
+        for i in -512..=512 {
+            let u = f64::from(i) / 512.;
+            for (y, x) in [(u, 1.), (u, -1.), (1., u), (-1., u)] {
+                assert!(cardan_atan2(y, x).to_bits().abs_diff(y.atan2(x).to_bits()) <= 1);
+            }
+        }
+    }
 
     #[test]
     fn last_lug_seam_and_multiple_turns() {
