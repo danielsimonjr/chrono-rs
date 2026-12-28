@@ -60,8 +60,8 @@ struct Scan : ChROSHandler {
     Scan(int id) : ChROSHandler(id ? 0 : 100), name(id ? "μ" : "front/lidar") {}
     bool Initialize(ChROSBridge&) override { return true; }
     std::vector<uint8_t> bytes;
-    static constexpr unsigned m_width = 5;
-    PixelDI samples[m_width];
+    unsigned m_width = 5;
+    PixelDI samples[1024]{};
     bool online, ready;
     std::string name;
     std::string GetName() const {return name;}
@@ -71,11 +71,13 @@ struct Scan : ChROSHandler {
     void Tick(double time) override {
         if (!online || !ready) return;
         auto m_lidar=this;
-        const unsigned width = m_width;
         MessageBuilder msg(scan_schema());
 CPP
 sed -n '/void ChROSLidarHandler::TickLaserScan/,/^}/{
-    /const float hfov =/p
+    /const unsigned int width =/,/const float hfov =/{
+        s/buffer->Width/m_width/
+        p
+    }
     /msg.SetString/,/msg.SetBlob("intensities"/{
         s/const PixelDI\* di = buffer->Buffer.get();/const PixelDI* di = samples;/
         p
@@ -133,6 +135,28 @@ cat >> "$file" <<'CPP'
 
 int main() {
     if (QoSSpec::SensorData().depth!=5) return 1;
+    // Reconstruct each ray from the decoded scan and compare to the point-cloud kernel.
+    for (unsigned n : {0, 1, 2, 3, 1024}) {
+        Scan scan(1);
+        scan.online = scan.ready = true;
+        scan.m_width = n;
+        scan.Tick(2.5);
+        if (!n) {
+            if (!scan.bytes.empty()) return 2;
+            continue;
+        }
+        MessageReader reader(scan_schema(), scan.bytes.data(), scan.bytes.size());
+        const double start = reader.GetDouble("angle_min");
+        const double end = reader.GetDouble("angle_max");
+        const double step = reader.GetDouble("angle_increment");
+        if (reader.GetCount("ranges") != n || reader.GetCount("intensities") != n) return 3;
+        if (!(std::abs(start + (n - 1) * step - end) < 5e-7)) return 4;
+        if (n == 1 && (step != 0 || start != end)) return 5;
+        for (unsigned i = 0; i < n; ++i) {
+            float ray = (float(i) / std::max(1u, n - 1)) * scan.GetHFOV() - scan.GetHFOV() / 2.f;
+            if (!(std::abs(start + i * step - ray) < 5e-7)) return 6;
+        }
+    }
     std::cout<<std::setprecision(17);
     for(int id:{0,1}) {
         Scan scan(id);
