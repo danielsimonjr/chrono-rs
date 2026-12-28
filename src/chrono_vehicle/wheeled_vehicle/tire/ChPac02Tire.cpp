@@ -356,10 +356,13 @@ double ChPac02Tire::CalcMx(double Fy, double Fz, double gamma) {
 
 double ChPac02Tire::CalcMy(double Fx, double Fz, double gamma) {
     // in most cases only QSY1 is used.
-    double V0 = std::sqrt(m_g * m_par.UNLOADED_RADIUS);
+    const double V0 = std::sqrt(m_g * m_par.UNLOADED_RADIUS);
+    // A system without gravity has no characteristic rolling speed. Omit
+    // only the speed-dependent correction and retain static resistance.
+    const double speed = V0 > 0 ? std::abs(m_states.vx / V0) : 0;
     double My = Fz * m_par.UNLOADED_RADIUS *
-                (m_par.QSY1 + m_par.QSY2 * Fx / m_par.FNOMIN + m_par.QSY3 * fabs(m_states.vx / V0) +
-                 m_par.QSY4 * std::pow(m_states.vx / V0, 4) + m_par.QSY5 * std::pow(gamma, 2) +
+                (m_par.QSY1 + m_par.QSY2 * Fx / m_par.FNOMIN + m_par.QSY3 * speed +
+                 m_par.QSY4 * std::pow(speed, 4) + m_par.QSY5 * std::pow(gamma, 2) +
                  m_par.QSY6 * std::pow(gamma, 2) * Fz / m_par.FNOMIN) *
                 (std::pow(Fz / m_par.FNOMIN, m_par.QSY7) * std::pow(m_par.IP / m_par.IP_NOM, m_par.QSY8)) * m_par.LMY;
     return My;

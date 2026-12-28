@@ -38,6 +38,30 @@ static std::vector<rig::Row> pressure_rows(double radius) {
 }
 
 static void regression(std::ostream& csv, const std::string& inputs, const std::string& tmp) {
+    // FEDA has no speed correction here. An otherwise identical wheel in
+    // a zero-gravity system must give the same finite wrench.
+    rig::Flat track;
+    std::shared_ptr<ChSystemNSC> normal_system, zero_system;
+    auto normal = initialized(make(0), normal_system);
+    auto zero = initialized(make(0), zero_system, 0);
+    auto wrench = [&](const std::shared_ptr<ChTire>& tire, double vx) {
+        auto spindle = tire->GetWheel()->GetSpindle();
+        spindle->SetPos({0, 0, 0.4737});
+        spindle->SetPosDt({vx, 0, 0});
+        tire->SetStepsize(0.001);
+        tire->Synchronize(0., track);
+        tire->Advance(0.001);
+        return tire->ReportTireForce(&track);
+    };
+    for (double vx : {0., 4.}) {
+        const auto ref = wrench(normal, vx);
+        const auto actual = wrench(zero, vx);
+        check(actual.force.z() > 0, "zero gravity probe did not make contact");
+        for (int i = 0; i < 3; ++i)
+            check(close(actual.force[i], ref.force[i]) && close(actual.moment[i], ref.moment[i]),
+                  "zero gravity produced a different or nonfinite wrench");
+    }
+
     std::ifstream file(inputs + "/pac02-pressure.tir");
     const std::string source((std::istreambuf_iterator<char>(file)), {});
     const std::string json = inputs + "/pac02-pressure.json";
@@ -103,7 +127,6 @@ static void regression(std::ostream& csv, const std::string& inputs, const std::
     }
 
     auto t = load(source);
-    rig::Flat track;
     auto spindle = t->GetWheel()->GetSpindle();
     for (auto row : pressure_rows(t->GetRadius())) {
         spindle->SetPos({0., 0., row.z});
@@ -138,6 +161,11 @@ static void regression(std::ostream& csv, const std::string& inputs, const std::
     for (double g : {-0.04, 0.04})
         check(close(force(3, 1, 0, g)[0], straight * (1 - 25 * g * g)), "squared camber coefficient");
     check(close(t->CalcMy(0, 5000, 0), 37.5), "rolling resistance at elevated pressure");
+    t->m_g = 0;
+    t->m_par.QSY3 = 0.02;
+    t->m_par.QSY4 = 0.003;
+    t->m_states.vx = 4;
+    check(close(t->CalcMy(0, 5000, 0), 37.5), "zero gravity lost static resistance");
     t->m_par.IP = 250000;
     t->Synchronize(0., track);
     check(close(t->m_data.normal_force, 5000) && close(t->CalcMy(0, 5000, 0), 31.25) &&

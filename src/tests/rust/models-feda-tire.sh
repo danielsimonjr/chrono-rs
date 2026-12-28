@@ -48,9 +48,9 @@ static const char* files[4] = {"feda/tires/335_65R22_5_G275MSA_40psi.tir", "feda
 
 // Initialize a tire on a bare rim so that SetMFParams runs.
 template <class T>
-std::shared_ptr<T> initialized(std::shared_ptr<T> tire, std::shared_ptr<ChSystemNSC>& keep) {
+std::shared_ptr<T> initialized(std::shared_ptr<T> tire, std::shared_ptr<ChSystemNSC>& keep, double gravity = -9.81) {
     keep = chrono_types::make_shared<ChSystemNSC>();
-    keep->SetGravitationalAcceleration({0, 0, -9.81});
+    keep->SetGravitationalAcceleration({0, 0, gravity});
     auto spindle = chrono_types::make_shared<ChSpindle>();
     keep->AddBody(spindle);
     auto rim = chrono_types::make_shared<rig::Rim>();
