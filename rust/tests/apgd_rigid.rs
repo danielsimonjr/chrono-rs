@@ -95,7 +95,7 @@ fn replay_fixture(csv: &str, resistant: bool) {
         assert_eq!(hits.len() as f64, row[1]);
         assert_eq!((hits[0].a, hits[0].b), (0, 1));
         let hit = hits[0].contact;
-        world.step(DT).unwrap();
+        step_reference(&mut world);
         let stats = world.apgd_solve_stats().unwrap();
         assert_eq!(stats.iterations, 50);
         assert_eq!(stats.iterations as f64, row[2]);
@@ -104,7 +104,7 @@ fn replay_fixture(csv: &str, resistant: bool) {
         assert!(world.contact_solve_stats().is_none());
         let load = world.contact_load(1).unwrap();
         if let Some(replay) = &mut restarted {
-            replay.step(DT).unwrap();
+            step_reference(replay);
             assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
             assert_eq!(replay.apgd_solve_stats(), Some(stats));
             assert_eq!(replay.contact_load(1), Some(load));
@@ -187,4 +187,19 @@ fn diagnostics_survive_failed_steps_and_clear_on_another_solver() {
     world.step(DT).unwrap();
     assert!(world.apgd_solve_stats().is_none());
     assert!(world.jacobi_solve_stats().is_some());
+}
+
+// Apply the archived search only while replaying historical C++ steps.
+// Checkpoint serialization intentionally excludes compiled quirks.
+fn step_reference(system: &mut System) {
+    if system.joint_solver == Solver::Apgd {
+        system.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+            apgd_search: true,
+            ..Default::default()
+        });
+        system.step(DT).unwrap();
+        system.set_compiled_quirks(Default::default());
+    } else {
+        system.step(DT).unwrap();
+    }
 }

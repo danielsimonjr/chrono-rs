@@ -1199,6 +1199,8 @@ pub struct CompiledQuirks {
     /// one. ChSystem.h documents that redundant links get removed, so the default takes the dependent rows and the mates
     /// without a row.
     pub redundant_constraints: bool,
+    /// Replay the APGD seed and retry rules of C++ revision 47d2a9b0d1.
+    pub apgd_search: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -3250,6 +3252,7 @@ impl System {
                     self.joint_solver,
                     crate::joints::SolverSettings {
                         time: self.time,
+                        archived_apgd: self.compiled_quirks.apgd_search,
                         ..self.solver_settings
                     },
                 ),

@@ -492,6 +492,7 @@ pub(crate) struct SolverSettings {
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
     pub apgd: crate::solver::Apgd,
+    pub archived_apgd: bool,
     /// [crate::physics::CompiledQuirks::revolute_spherical_jacobian].
     pub compiled_revolute_spherical: bool,
     /// Stop when the rows of the joints are built, for [rows]. The value tells whether the system has no recovery speed.
@@ -1354,10 +1355,16 @@ pub(crate) async fn project_phases(
     } else if let Solver::Krylov(method) = solver {
         (krylov::solve(method, &inv, &free, rows)?, None)
     } else if solver == Solver::Apgd {
-        let result = settings
-            .apgd
-            .solve_rigid(&inv, &free, rows, first_contact, &friction)
-            .map_err(StepFailure::Solver)?;
+        let result = if settings.archived_apgd {
+            settings
+                .apgd
+                .solve_rigid::<true>(&inv, &free, rows, first_contact, &friction)
+        } else {
+            settings
+                .apgd
+                .solve_rigid::<false>(&inv, &free, rows, first_contact, &friction)
+        }
+        .map_err(StepFailure::Solver)?;
         let stats = ApgdSolveStats {
             iterations: result.iterations,
             residual: result.residual,

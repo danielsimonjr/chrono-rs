@@ -162,7 +162,7 @@ void contact(Case test, int budget, bool warm, double tolerance) {
     solve(sys, budget, warm, tolerance);
 }
 
-// Empty early return and an unconverged iterate above the initial 10e30 error.
+// Empty early return and a high-scale solution with residual above 1e31.
 void edge_cases() {
     for (bool empty : {true, false}) {
         ChVariablesGeneric a(1), b(1);

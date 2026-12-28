@@ -312,7 +312,7 @@ impl Anchor {
             }
             SystemSolver::Apgd(s) => {
                 s.solver
-                    .solve_rigid(inv, free, rows, rows.len(), &[])
+                    .solve_rigid::<true>(inv, free, rows, rows.len(), &[])
                     .ok()?
                     .velocity
             }

@@ -287,10 +287,10 @@ pub extern "C" fn system_num_threads() -> usize {
 /// 64 `CompiledQuirks::marker_updates`, 128 `CompiledQuirks::rotation_rate_along`,
 /// 256 `CompiledQuirks::inert_contact_stiffness`, 512 `CompiledQuirks::gathered_multipliers`,
 /// 1024 `CompiledQuirks::gear_phase`, 2048 `CompiledQuirks::redundant_constraints`.
-/// Other bits are refused.
+/// 4096 selects `CompiledQuirks::apgd_search`. Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 4095 {
+    if bits > 8191 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
@@ -306,6 +306,7 @@ pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
         gathered_multipliers: bits & 512 != 0,
         gear_phase: bits & 1024 != 0,
         redundant_constraints: bits & 2048 != 0,
+        apgd_search: bits & 4096 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true

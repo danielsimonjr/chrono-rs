@@ -149,10 +149,11 @@ function run(scene, node, objects, solver) {
 for (const [scene, model] of ["Hertz", "Hooke", "Flores", "PlainCoulomb", "Hertz"].entries()) {
     run(scene, await rigid({ model, radius: scene === 1 ? 0.012 : 0.01, properties: scene !== 4, fixed: scene === 4 }), small);
 }
+// Scenes 5 and 7 archive the contact IDs from the original APGD search.
 const converged = { maxIterations: 2000, tolerance: 0 };
-run(5, await rigid({ restitution: 0 }, { contactMethod: "NSC" }), sheets([0.08, 0.05], [dry(SOFT), dry(SOFT)], false), converged);
+run(5, await rigid({ restitution: 0 }, { contactMethod: "NSC", compiledQuirks: true }), sheets([0.08, 0.05], [dry(SOFT), dry(SOFT)], false), converged);
 run(6, await rigid(), plate(m => m));
-run(7, await rigid({ restitution: 0 }, { contactMethod: "NSC" }), plate(dry), converged);
+run(7, await rigid({ restitution: 0 }, { contactMethod: "NSC", compiledQuirks: true }), plate(dry), converged);
 const blocked = await rigid();
 blocked.addObstacle(obstacle(3, 1.056));
 run(8, blocked, small);

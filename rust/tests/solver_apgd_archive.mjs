@@ -36,7 +36,7 @@ for (const [i, line] of cases.entries()) {
         { jacobian: [[2, 1], [5, -1]], lambda: 0.0625 },
     ];
     const result = await solveApgd(source, [1, 1, 1, 0.5, 0.5, 0.5], [-2, 1, -0.5, 0.5, -1, 0.25],
-        rows, { ...o, friction: [0.5] });
+        rows, { ...o, friction: [0.5], compiledQuirks: true });
     assert.equal(result.iterations, data[6]);
     assert.equal(result.violationHistory, undefined);
     const actual = [result.residual, ...result.velocity, ...result.lambda];
