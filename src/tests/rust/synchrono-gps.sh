@@ -199,7 +199,9 @@ cd "$out"
 for mode in debug release; do
     flags=()
     if [[ $mode == release ]]; then flags+=(-DNDEBUG -O2); fi
-    "${CXX:-$compiler}" -std=c++17 -g0 -ffunction-sections -fdata-sections -Wl,--gc-sections "${flags[@]}" \
+    # Rust rounds degrees to radians before subtracting the origin. Fusing
+    # just one conversion with the subtraction shifts even the origin itself.
+    "${CXX:-$compiler}" -std=c++17 -ffp-contract=off -g0 -ffunction-sections -fdata-sections -Wl,--gc-sections "${flags[@]}" \
         -I"$root/src" -I"$build" -isystem "$inc" -isystem "$root/src/chrono_thirdparty/yaml-cpp/include" \
         "$root/src/chrono/core/ChBezierCurve.cpp" "$root/src/chrono_synchrono/utils/SynGPSTools.cpp" \
         "$root/src/chrono_vehicle/ChTerrain.cpp" "$root/src/chrono_vehicle/ChWorldFrame.cpp" reference.cpp -o reference

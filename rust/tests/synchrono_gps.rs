@@ -152,7 +152,7 @@ fn legacy_projection_and_lifted_endpoint() {
     let p = legacy
         .to_cartesian(GpsCoord::new(-12.5, 130.25, 0.), 0.5, &slope)
         .unwrap();
-    assert!((p.x - 17841388.887895782).abs() < 1e-6);
+    assert!((p.x - 17_841_388.887_895_78).abs() < 1e-6);
     let mut lifted = path();
     lifted.push(GpsCoord::new(43.0731, -89.4012, 5.));
     let old = legacy.curve_from_gps(&lifted, 0., true, &slope).unwrap();
