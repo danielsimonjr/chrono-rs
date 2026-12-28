@@ -57,7 +57,7 @@ impl RampToConstant {
         }
     }
 
-    /// `Clone()` as compiled: it passes `(delay, ramp, max_value)` to a
+    /// Historical C++ `Clone()` before #462: it passes `(delay, ramp, max_value)` to a
     /// constructor that takes `(max_value, delay, ramp)`, so the copy has the
     /// three parameters rotated. `Clone` of this type copies them as they are.
     pub fn clone_compiled(&self) -> Self {
@@ -93,10 +93,11 @@ impl RampFunction {
 
 /// `ChVehicleCosimDBPRig::GetSlip`: `1 - v / (omega r)` for a carrier speed
 /// `lin_vel` (m/s), a wheel speed `ang_vel` (rad/s) and a radius (m); zero
-/// when the wheel speed is at most 1e-4 rad/s.
+/// for zero rolling speed or wheel speed at most 1e-4 rad/s.
 pub fn rig_slip(lin_vel: f64, ang_vel: f64, radius: f64) -> f64 {
-    if ang_vel.abs() > 1e-4 {
-        1. - lin_vel / (ang_vel * radius)
+    let speed = ang_vel * radius;
+    if ang_vel.abs() > 1e-4 && speed != 0. {
+        1. - lin_vel / speed
     } else {
         0.0
     }
@@ -182,7 +183,7 @@ pub struct DbpRig {
     slip_filtered: f64,
     last_lin_vel: f64,
     last_dbp: f64,
-    /// Reproduce the compiled C++ where it departs from its documentation:
+    /// Replay the C++ implementation before #462–464:
     /// the force ramp of the imposed-angular-speed rig starts at the fixed
     /// 0.2 + 0.5 s instead of the end of the ramping intervals, and an imposed
     /// carrier speed with slip 1 or a zero radius divides by zero.
@@ -240,16 +241,16 @@ impl DbpRig {
     }
 
     /// `Initialize(chassis, wheel_radius, step_size)`. A filter window of
-    /// less than half a step rounds to zero samples, on which the C++
-    /// `ChRunningAverage` takes a modulo by zero; that is an error here, as is
-    /// a nonpositive step and a window of more than [MAX_FILTER_SAMPLES]
-    /// steps. On error the rig is unchanged.
+    /// less than half a step rounds to zero samples and is invalid, as are
+    /// windows longer than [MAX_FILTER_SAMPLES] steps. Requires positive
+    /// radius and step, and finite commands. On error the rig is unchanged.
     pub fn initialize(&mut self, wheel_radius: f64, step_size: f64) -> Result<(), CosimError> {
         if step_size.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater)
             || !wheel_radius.is_finite()
+            || (!self.compiled_quirks && wheel_radius <= 0.)
         {
             return Err(CosimError::Invalid(
-                "DBP rig needs a positive step and a finite radius",
+                "DBP rig needs a positive step and a positive finite radius",
             ));
         }
         let window = |w: f64| {
@@ -272,14 +273,27 @@ impl DbpRig {
                 base_vel,
                 slip,
             } => {
-                let singular = wheel_radius * (1.0 - slip) == 0.;
-                if actuation == ImposedSlipActuation::SetLinVel && singular && !self.compiled_quirks
+                let denominator = wheel_radius * (1.0 - slip);
+                if !self.compiled_quirks
+                    && actuation == ImposedSlipActuation::SetLinVel
+                    && (denominator == 0. || !denominator.is_finite())
                 {
                     return Err(CosimError::Invalid(
-                        "imposed carrier speed with slip 1 or zero radius",
+                        "imposed carrier speed needs finite, nonzero radius times (1 - slip)",
                     ));
                 }
-                imposed_speeds(actuation, base_vel, slip, wheel_radius)
+                let (lin, ang) = imposed_speeds(actuation, base_vel, slip, wheel_radius);
+                let valid_motor = |speed: f64| {
+                    speed.is_finite()
+                        && (self.ramp == 0.
+                            || ((speed / self.ramp).is_finite() && (speed * self.ramp).is_finite()))
+                };
+                if !self.compiled_quirks
+                    && (!valid_motor(lin) || !valid_motor(ang) || !(ang * wheel_radius).is_finite())
+                {
+                    return Err(CosimError::Invalid("nonfinite imposed-slip motor command"));
+                }
+                (lin, ang)
             }
             DbpRigKind::ImposedAngVel { ang_vel, .. } => (0., ang_vel),
         };
@@ -353,6 +367,9 @@ impl DbpRig {
     /// `GetSlip` at carrier speed `lin_vel`: `1 - v / (omega r)`, zero when
     /// the nominal wheel speed is at most 1e-4 rad/s.
     pub fn slip(&self, lin_vel: f64) -> f64 {
+        if self.compiled_quirks && self.ang_vel.abs() > 1e-4 {
+            return 1. - lin_vel / (self.ang_vel * self.wheel_radius);
+        }
         rig_slip(lin_vel, self.ang_vel, self.wheel_radius)
     }
 

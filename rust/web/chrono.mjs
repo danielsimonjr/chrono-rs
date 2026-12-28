@@ -40815,13 +40815,14 @@ export async function createDbpRig(source, options = {}) {
     check(wasm.dbp_rig_new(slipRig ? 0 : 1, act, slipRig ? baseVel : angVel, slipRig ? slip : forceRate,
         dbpWindow, slipWindow, delay, ramp, compiledQuirks));
     return {
-        /** False for a window below half a step or above 2^20 steps, a bad step or an infinite imposed speed. */
+        /** False for invalid filter windows, nonpositive step or radius, or nonfinite imposed speeds. */
         initialize: (radius, stepSize) => wasm.dbp_rig_initialize(radius, stepSize) !== 0,
         get angVel() { return wasm.dbp_rig_value(0); },
         get carrierSpeed() { return wasm.dbp_rig_value(1); },
         get timeDelay() { return wasm.dbp_rig_value(2); },
         get filteredSlip() { return wasm.dbp_rig_value(3); },
         get filteredDbp() { return wasm.dbp_rig_value(4); },
+        /** Speed and derivative of the motor, then its clone (historical clone with compiledQuirks). */
         motor: t => [0, 1, 2, 3].map(i => wasm.dbp_rig_motor(i, t)),
         slip: linVel => wasm.dbp_rig_slip(linVel),
         rawDbp: (motorForce, time) => wasm.dbp_rig_raw_dbp(motorForce, time),
