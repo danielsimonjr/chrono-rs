@@ -1369,6 +1369,7 @@ models-generic-suspension.csv	models-generic-suspension		models-generic-suspensi
 models-two-axle.csv	models-two-axle	?	-
 models-tire-visual.csv	models-tire-visual		models-tire-visual.csv
 models-tire-plots.csv	models-tire-visual		models-tire-plots.csv
+models-feda-rolling.csv	feda-settings		models-feda-rolling.csv
 models-feda-shock.csv	models-feda-shock		models-feda-shock.csv
 models-feda-suspension.csv	models-feda-suspension		models-feda-suspension.csv
 models-feda-strut.csv	models-feda-suspension		models-feda-strut.csv

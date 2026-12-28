@@ -30,7 +30,7 @@ A missing reason or an invalid name reopens the Rust column.
 
 | Named items only | Modules only | Mixed items and modules | Outside rust/src |
 | ---: | ---: | ---: | ---: |
-| 28108 | 2 | 0 | 3 |
+| 28109 | 2 | 0 | 3 |
 
 | Source | Line | Reference | Rationale |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_models/vehicle/bmw | 18 | 181 | 0 | 17 | 164 | 100.0% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 0 | 17 | 202 | 100.0% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 0 | 15 | 174 | 100.0% |
-| src/chrono_models/vehicle/feda | 16 | 211 | 4 | 16 | 191 | 97.9% |
+| src/chrono_models/vehicle/feda | 16 | 211 | 0 | 16 | 195 | 100.0% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 0 | 17 | 140 | 100.0% |
 | src/chrono_models/vehicle/gclass | 14 | 134 | 0 | 16 | 118 | 100.0% |
 | src/chrono_models/vehicle/generic | 4 | 34 | 1 | 4 | 29 | 96.7% |
@@ -142,7 +142,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_pardisomkl | 2 | 14 | 0 | 8 | 6 | 100.0% |
 | src/chrono_parsers | 5 | 508 | 0 | 467 | 41 | 100.0% |
 | src/chrono_parsers/urdf | 2 | 45 | 0 | 10 | 35 | 100.0% |
-| src/chrono_parsers/yaml | 8 | 207 | 5 | 8 | 194 | 97.5% |
+| src/chrono_parsers/yaml | 8 | 207 | 4 | 8 | 195 | 98.0% |
 | src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
 | src/chrono_precice | 5 | 288 | 0 | 16 | 272 | 100.0% |
@@ -215,7 +215,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vehicle/wheeled_vehicle/steering | 7 | 161 | 0 | 7 | 154 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 0 | 2 | 39 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1245 | 0 | 30 | 1215 | 100.0% |
-| src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 2 | 20 | 115 | 98.3% |
+| src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 1 | 20 | 116 | 99.15% |
 | src/chrono_vehicle/wheeled_vehicle/tire | 23 | 420 | 0 | 28 | 392 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 0 | 2 | 12 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 0 | 1 | 12 | 100.0% |
@@ -223,7 +223,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33738 | 20 | 5611 | 28107 | 99.93% |
+| **All folders** | 1607 | 33738 | 14 | 5611 | 28113 | 99.95% |
 
 ## Entries by source
 
@@ -919,7 +919,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [Duro_ToeBarDeDionAxle.h](Duro_ToeBarDeDionAxle.h.tsv) | 32 | 0 | 1 | 31 | 0 / 1 / 31 | 0 / 1 / 31 | 0 / 1 / 31 | 100.0% | 100.0% | 100.0% |
 | [Duro_Vehicle.h](Duro_Vehicle.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
 | [Duro_Wheel.h](Duro_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [FEDA.h](FEDA.h.tsv) | 40 | 4 | 2 | 34 | 0 / 2 / 38 | 0 / 2 / 38 | 4 / 2 / 34 | 100.0% | 100.0% | 89.5% |
+| [FEDA.h](FEDA.h.tsv) | 40 | 0 | 2 | 38 | 0 / 2 / 38 | 0 / 2 / 38 | 0 / 2 / 38 | 100.0% | 100.0% | 100.0% |
 | [FEDA_AntirollBarRSD.h](FEDA_AntirollBarRSD.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [FEDA_AutomaticTransmissionSimpleMap.h](FEDA_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [FEDA_BrakeShafts.h](FEDA_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1285,7 +1285,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChParserURDF.h](ChParserURDF.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |
 | [ChParserURDFVisualizationVSG.h](ChParserURDFVisualizationVSG.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
 | [ChParserCfdYAML.h](ChParserCfdYAML.h.tsv) | 9 | 0 | 2 | 7 | 0 / 2 / 7 | 0 / 2 / 7 | 0 / 2 / 7 | 100.0% | 100.0% | 100.0% |
-| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 2 | 0 | 15 | 0 / 0 / 17 | 0 / 0 / 17 | 2 / 0 / 15 | 100.0% | 100.0% | 88.2% |
+| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 1 | 0 | 16 | 0 / 0 / 17 | 0 / 0 / 17 | 1 / 0 / 16 | 100.0% | 100.0% | 94.1% |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 1 | 3 | 80 | 0 / 3 / 81 | 0 / 3 / 81 | 1 / 3 / 80 | 100.0% | 100.0% | 98.8% |
 | [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 0 | 0 | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 100.0% | 100.0% | 100.0% |
@@ -1789,7 +1789,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChSuspensionTestRigInteractiveDriver.h](ChSuspensionTestRigInteractiveDriver.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChSuspensionTestRigVisualSystemIRR.h](ChSuspensionTestRigVisualSystemIRR.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
 | [ChSuspensionTestRigVisualSystemVSG.h](ChSuspensionTestRigVisualSystemVSG.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
-| [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 2 | 1 | 49 | 1 / 1 / 50 | 1 / 1 / 50 | 2 / 1 / 49 | 98.0% | 98.0% | 96.1% |
+| [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 1 | 1 | 50 | 0 / 1 / 51 | 0 / 1 / 51 | 1 / 1 / 50 | 100.0% | 100.0% | 98.0% |
 | [ANCFTire.h](ANCFTire.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [ANCFToroidalTire.h](ANCFToroidalTire.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChANCFTire.h](ChANCFTire.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33738 | 20 | 5611 | 28107 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 20 / 5643 / 28075 | 99.97% | 99.97% | 99.93% |
+| **All reviewed declarations** | 33738 | 14 | 5611 | 28113 | 8 / 5616 / 28114 | 8 / 5647 / 28083 | 14 / 5643 / 28081 | 99.97% | 99.97% | 99.95% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

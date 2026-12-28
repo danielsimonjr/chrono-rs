@@ -2,7 +2,7 @@
 use super::geometry::INPUT;
 
 // Replace INPUT with the UTF-8 text and return its length, or -1.
-fn output(text: Option<String>) -> i32 {
+pub(super) fn output(text: Option<String>) -> i32 {
     let Some(text) = text.filter(|t| !t.is_empty() && t.len() <= i32::MAX as usize) else {
         return -1;
     };
@@ -392,7 +392,7 @@ fn visualization_type(code: u32) -> Option<crate::mbs_yaml::utils::Visualization
 }
 
 // The JSON of [vehicle_model_visuals].
-fn shapes_json(shapes: &crate::vehicle_models::wrapper::VehicleShapes) -> String {
+pub(super) fn shapes_json(shapes: &crate::vehicle_models::wrapper::VehicleShapes) -> String {
     use crate::axle::{LinkShape, VisualLink};
     use crate::vehicle_core::record::ShapeKind;
     let bodies = shapes.bodies.iter().map(|s| {
@@ -407,7 +407,14 @@ fn shapes_json(shapes: &crate::vehicle_models::wrapper::VehicleShapes) -> String
                 "\"type\":\"cylinder\",\"radius\":{:?},\"height\":{:?}",
                 i.radius, i.height
             ),
-            _ => format!("\"type\":\"mesh\",\"file\":{}", quoted(i.name.as_deref())),
+            _ => {
+                let mut mesh = String::from("\"type\":\"mesh\",\"file\":");
+                match i.name.as_deref() {
+                    Some(file) => crate::json::write_string(file, &mut mesh),
+                    None => mesh.push_str("null"),
+                }
+                mesh
+            },
         };
         format!(
             "{{\"part\":{},\"body\":{},\"position\":[{:?},{:?},{:?}],\"rotation\":[{:?},{:?},{:?},{:?}],{rest}}}",

@@ -5,7 +5,7 @@ use crate::{
         wrapper::{KinematicLink, WrapperJoint},
         AnchorReaction, LockBodyState,
     },
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec3, Wrench},
     physics::Body,
 };
 
@@ -97,8 +97,36 @@ pub(crate) fn joint_state(
     mut joint: WrapperJoint,
     bodies: [&Body; 2],
     loads: Option<[AnchorReaction; 2]>,
+    multipliers: Option<&[f64]>,
 ) -> Option<JointState> {
     joint.update(0., bodies.map(lock_state))?;
+    if let Some(rows) = multipliers {
+        // The floating solver uses ChLinkLock rows. Scatter at the new pose,
+        // then shift the opposite wrench between markers as ChLink::GetReaction1 does.
+        joint.int_state_scatter_reactions(rows).then_some(())?;
+        let KinematicLink::Lock(link) = joint.as_link()? else {
+            return None;
+        };
+        let markers = link.marker_frames();
+        let absolute =
+            |i: usize| Frame::new(bodies[i].position, bodies[i].orientation) * markers[i];
+        let (force2, torque2) = link.reaction2();
+        let opposite = absolute(1).transform_wrench(Wrench {
+            force: -force2,
+            torque: -torque2,
+        });
+        let first = absolute(0).inverse_transform_wrench(opposite);
+        return Some(JointState {
+            source: None,
+            id,
+            name: joint.name().to_owned(),
+            force1: first.force,
+            torque1: first.torque,
+            force2,
+            torque2,
+            violations: joint.constraint_violation(),
+        });
+    }
     let frames = match joint.as_link()? {
         KinematicLink::Lock(link) => link.marker_frames(),
         KinematicLink::Universal(link) => link.frames_rel(),
