@@ -27,7 +27,7 @@ using namespace fea;
 
 namespace modal {
 
-ChCmsDampingReductionR::ChCmsDampingReductionR(ChCmsAssembly& massembly) {
+ChCmsDampingReductionR::ChCmsDampingReductionR(ChCmsAssembly& massembly) : m_from_assembly(true) {
     massembly.GetSubassemblyMatrices(nullptr, &m_full_R, nullptr, nullptr);
 }
 
@@ -53,18 +53,34 @@ void ChCmsDampingFactorRmm::ComputeR(ChCmsAssembly& assembly,
     }
 }
 
+void ChCmsDampingReductionR::CheckSize(Eigen::Index n) const {
+    if (m_full_R.rows() != n || m_full_R.cols() != n)
+        throw std::invalid_argument("CMS damping must be square on the full velocity coordinates");
+}
+
+ChSparseMatrix ChCmsDampingReductionR::LocalMatrix(const ChCmsAssembly& assembly) const {
+    if (!m_from_assembly)
+        return m_full_R;
+    const auto L = assembly.FullVelocityTransform();
+    return L.transpose() * m_full_R * L;
+}
+
 void ChCmsDampingReductionR::ComputeR(ChCmsAssembly& assembly,
                                       const ChMatrixDynamic<>& modal_M,
                                       const ChMatrixDynamic<>& modal_K,
                                       const ChMatrixDynamic<>& Psi,
                                       ChMatrixDynamic<>& modal_R) const {
     const Eigen::Index n = assembly.GetNumCoordinatesVelBoundary() + assembly.GetNumCoordinatesVelInternal();
-    if (m_full_R.rows() != n || m_full_R.cols() != n || Psi.rows() < n || Psi.cols() != modal_M.cols())
-        throw std::invalid_argument("CMS damping must be square on the full velocity coordinates");
+    CheckSize(n);
+    if (Psi.rows() < n || Psi.cols() != modal_M.cols())
+        throw std::invalid_argument("CMS projection must include the full velocity coordinates");
 
     // The remaining rows of Psi transform internal constraint multipliers.
     const auto velocities = Psi.topRows(n);
-    modal_R = velocities.transpose() * (m_full_R * velocities);
+    if (m_from_assembly)
+        modal_R = velocities.transpose() * (LocalMatrix(assembly) * velocities);
+    else
+        modal_R = velocities.transpose() * (m_full_R * velocities);
 }
 
 void ChCmsDampingFactorRayleigh::ComputeR(ChCmsAssembly& assembly,

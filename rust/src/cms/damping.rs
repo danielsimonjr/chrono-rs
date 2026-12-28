@@ -24,7 +24,9 @@ pub enum CmsDamping {
         beta: f64,
     },
     /// `R^ = Psiᵀ R Psi` for a damping matrix `R` of the full assembly, row-major, of the size of
-    /// its velocity coordinates (`ChCmsDampingReductionR`).
+    /// its velocity coordinates (`ChCmsDampingReductionR`). Translations use the initial floating
+    /// frame and angular velocities each item's local frame. A changing static mode updates the
+    /// corresponding row and column of the projected matrix.
     ReductionR { full: Vec<f64> },
     /// A given matrix of the reduced coordinates, row-major (`ChCmsDampingCustom`).
     Custom { reduced: Vec<f64> },
@@ -39,6 +41,7 @@ pub struct CmsQuirks {
     /// damping matrix with internal constraints (ChCmsDamping.h multiplies it with all rows of
     /// `Psi`, the multipliers included). Without it, the missing factor and the static correction
     /// mode get zero damping, and the reduction uses the rows of the velocity coordinates.
+    /// Keep projected damping fixed when the static mode changes, as in that revision.
     /// Keep also Chrono's Jacobian of the floating frame iteration and accept its last iterate
     /// without convergence (see [crate::cms::CmsAssembly::update]).
     pub compiled_quirks: bool,

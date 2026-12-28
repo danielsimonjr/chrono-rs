@@ -541,25 +541,28 @@ void ChCmsAssembly::ComputeProjectionMatrix() {
     }
 }
 
-void ChCmsAssembly::ComputeLocalFullKMCqMatrices(ChSparseMatrix& full_M, ChSparseMatrix& full_K, ChSparseMatrix& full_Cq) {
+ChSparseMatrix ChCmsAssembly::FullVelocityTransform() const {
     ChSparseMatrix L_BI;
 
-    unsigned int n_v = full_M.rows();
+    const unsigned int n_v = m_num_coords_vel_boundary + m_num_coords_vel_internal;
     L_BI.resize(n_v, n_v);
     L_BI.reserve(2 * n_v);  // n_v/6 nodes, 12 non-zeros in R_F and I33 for one node
     L_BI.setZero();
 
-    unsigned int num_coords_vel_bou_int = m_num_coords_vel_boundary + m_num_coords_vel_internal;
-    for (unsigned int i_node = 0; i_node < num_coords_vel_bou_int / 6; i_node++) {
+    for (unsigned int i_node = 0; i_node < n_v / 6; i_node++) {
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 3; ++c)
-                L_BI.insert(6 * i_node + r, 6 * i_node + c) = m_floating_frame_F.GetRotMat()(r, c);  // R_F
+                L_BI.insert(6 * i_node + r, 6 * i_node + c) = m_floating_frame_F0.GetRotMat()(r, c);  // R_F
 
         for (int k = 0; k < 3; ++k)
             L_BI.insert(6 * i_node + 3 + k, 6 * i_node + 3 + k) = 1.0;  // I33
     }
     L_BI.makeCompressed();
+    return L_BI;
+}
 
+void ChCmsAssembly::ComputeLocalFullKMCqMatrices(ChSparseMatrix& full_M, ChSparseMatrix& full_K, ChSparseMatrix& full_Cq) {
+    const auto L_BI = FullVelocityTransform();
     m_full_M_loc = L_BI.transpose() * full_M * L_BI;
     m_full_K_loc = L_BI.transpose() * full_K * L_BI;
     m_full_Cq_loc = full_Cq * L_BI;
@@ -567,13 +570,6 @@ void ChCmsAssembly::ComputeLocalFullKMCqMatrices(ChSparseMatrix& full_M, ChSpars
     m_full_M_loc.makeCompressed();
     m_full_K_loc.makeCompressed();
     m_full_Cq_loc.makeCompressed();
-
-    // temporarily retrieve the original local damping matrix
-    // todo: develop a more reasonable modal damping model, and remove below code
-    ChSparseMatrix full_R;
-    GetSubassemblyMatrices(nullptr, &full_R, nullptr, nullptr);
-    m_full_R_loc = L_BI.transpose() * full_R * L_BI;
-    m_full_R_loc.makeCompressed();
 }
 
 void ChCmsAssembly::PartitionLocalSystemMatrices() {
@@ -856,6 +852,14 @@ void ChCmsAssembly::ApplyModeAccelerationTransformation(const ChCmsDamping& damp
         m_R_red.setZero(m_K_red.rows(), m_K_red.cols());
         // Modal reduction of R damping matrix: compute using user-provided damping model.
         damping_model.ComputeR(*this, m_M_red, m_K_red, m_Psi, m_R_red);
+
+        // The damping model may be a temporary. Retain only the local matrix needed to update
+        // the projected correction mode, including when the caller supplied an external matrix.
+        m_full_R_loc.resize(0, 0);
+        if (m_num_coords_static_correction) {
+            if (const auto* model = dynamic_cast<const ChCmsDampingReductionR*>(&damping_model))
+                m_full_R_loc = model->LocalMatrix(*this);
+        }
     }
 
     // For strict symmetry, copy L=U because the computations above might lead to small errors because of numerical
@@ -951,6 +955,15 @@ void ChCmsAssembly::UpdateStaticCorrectionMode() {
                 m_num_coords_static_correction) = m_Psi_Cor;
     if (m_num_constr_internal)
         m_Psi.bottomRightCorner(m_num_constr_internal, m_num_coords_static_correction) = m_Psi_Cor_LambdaI;
+
+    if (m_full_R_loc.rows()) {
+        // Only the last velocity column changes. As in the initial reduction, mirror the lower
+        // triangle and never include the Lagrange multiplier rows in dissipated power.
+        const auto velocities = m_Psi.topRows(m_full_R_loc.rows());
+        const auto k = m_num_coords_static_correction;
+        m_R_red.bottomRows(k) = (velocities.rightCols(k).transpose() * m_full_R_loc) * velocities;
+        m_R_red.rightCols(k) = m_R_red.bottomRows(k).transpose().eval();
+    }
 }
 
 ChMatrixDynamic<> ChCmsAssembly::GetCorotationalTransformation(const ChMatrixDynamic<>& H) {
@@ -1201,9 +1214,6 @@ void ChCmsAssembly::ComputeModalKRMmatricesGlobal(double Kfactor, double Rfactor
     // Update the inertia invariants for the static correction mode
     if (m_num_coords_static_correction)
         ComputeInertiaInvariants(m_num_coords_vel_boundary + m_num_coords_modal - m_num_coords_static_correction);
-
-    // Since we might do not have the information of R_II_loc, we have to neglect the effect of the static correction
-    // mode in terms of damping
 
     m_modal_M.setZero();
     m_modal_K.setZero();
@@ -3299,6 +3309,15 @@ bool ChCmsAssembly::LoadReducedModel(ChArchiveIn& archive_in) {
     }
 
     Setup();
+
+    // Older archives stored the assembled matrix even for unprojected damping models. Do not
+    // substitute it for a user-selected damping law when the static mode next changes.
+    if (m_num_coords_static_correction && m_full_R_loc.rows()) {
+        const auto velocities = m_Psi.topRows(m_full_R_loc.rows());
+        const ChMatrixDynamic<> projected = velocities.transpose() * (m_full_R_loc * velocities);
+        if (!m_R_red.triangularView<Eigen::Lower>().toDenseMatrix().isApprox(projected.triangularView<Eigen::Lower>().toDenseMatrix()))
+            m_full_R_loc.resize(0, 0);
+    }
 
     // the inertia invariants are not archived
     if (m_is_model_reduced)

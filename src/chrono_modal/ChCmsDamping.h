@@ -18,6 +18,7 @@
 #include "chrono_modal/ChApiModal.h"
 #include "chrono/physics/ChAssembly.h"
 #include <complex>
+#include <stdexcept>
 
 namespace chrono {
 namespace modal {
@@ -126,11 +127,13 @@ class ChApiModal ChCmsDampingFactorRayleigh : public ChCmsDampingFactorRmm {
 /// where Psi contains static and real-valued eigenmodes of the undamped assembly. Simple but not always good.
 class ChApiModal ChCmsDampingReductionR : public ChCmsDamping {
   public:
-    /// Constructor for most cases, where you want to use the R matrix of the (not reduced) assembly.
+    /// Capture the unreduced assembly's damping. Its translational velocities are in the absolute
+    /// frame and are transformed into the initial floating frame during reduction.
     ChCmsDampingReductionR(ChCmsAssembly& massembly);
 
     /// Constructor for the case where you want to pass an R matrix from an external source: R=Rcustom.
-    /// Rcustom must be square on the full velocity coordinates. ComputeR excludes the multiplier rows
+    /// Rcustom must be square on the full velocity coordinates, with translations in the initial
+    /// floating frame and angular velocities in each item's local frame. ComputeR excludes the multiplier rows
     /// of Psi and throws std::invalid_argument for incompatible dimensions.
     ChCmsDampingReductionR(ChSparseMatrix& Rcustom) { m_full_R = Rcustom; }
 
@@ -144,6 +147,12 @@ class ChApiModal ChCmsDampingReductionR : public ChCmsDamping {
     // The full matrix acts only on velocities, including for constrained subassemblies.
     // Constraint multipliers do not dissipate energy.
     ChSparseMatrix m_full_R;
+
+  private:
+    friend class ChCmsAssembly;
+    void CheckSize(Eigen::Index n) const;
+    ChSparseMatrix LocalMatrix(const ChCmsAssembly& assembly) const;
+    bool m_from_assembly = false;
 };
 
 /// Class for damping defined with an user-defined matrix that could be obtained via external
@@ -162,11 +171,19 @@ class ChApiModal ChCmsDampingCustom : public ChCmsDamping {
                           const ChMatrixDynamic<>& modal_K,
                           const ChMatrixDynamic<>& Psi,
                           ChMatrixDynamic<>& modal_R) const {
+        CheckSize(modal_M.rows());
         modal_R = m_reduced_R;
     }
 
   protected:
     ChSparseMatrix m_reduced_R;
+
+  private:
+    friend class ChCmsAssembly;
+    void CheckSize(Eigen::Index n) const {
+        if (m_reduced_R.rows() != n || m_reduced_R.cols() != n)
+            throw std::invalid_argument("Custom CMS damping must match the reduced velocity coordinates");
+    }
 };
 
 /// @} modal

@@ -645,6 +645,50 @@ fn damping_quirks() {
     }
 }
 
+#[test]
+fn projected_damping_tracks_static_loads_and_survives_restore() {
+    let floating = &inputs()[5];
+    let n = 6 * (floating.model.boundary_items + floating.model.internal_items);
+    let mut full = Mat::zeros(n, n);
+    for i in 0..n {
+        full.set(i, i, 0.02 + 0.001 * i as f64);
+        if i > 0 {
+            full.set(i, i - 1, -0.004);
+            full.set(i - 1, i, -0.004);
+        }
+    }
+    let mut a = CmsAssembly::reduce_with_modes(
+        &floating.model,
+        CmsSettings {
+            quirks: CmsQuirks::default(),
+            ..floating.settings
+        },
+        &CmsDamping::ReductionR {
+            full: full.data().to_vec(),
+        },
+        floating.modes.clone(),
+    )
+    .unwrap();
+    let count = 6 * floating.model.internal_items;
+    for start in [0.1, -0.5] {
+        let previous = a.reduced_matrices().2.clone();
+        let loads: Vec<_> = (0..count)
+            .map(|i| start + (1.3 - start) * i as f64 / (count - 1) as f64)
+            .collect();
+        a.forces(Vec3::ZERO, &loads).unwrap();
+        let r = a.reduced_matrices().2;
+        let v = a.reduction_matrix().block(0, 0, n, r.cols());
+        let expected = v.tr_mul(&full.mul(&v));
+        assert_ne!(r.col(r.cols() - 1), previous.col(r.cols() - 1));
+        for (&x, &y) in r.data().iter().zip(expected.data()) {
+            assert!((x - y).abs() <= 1e-10 * y.abs().max(1.));
+        }
+        let bytes = a.save_reduced_model().unwrap();
+        a = CmsAssembly::load_reduced_model(&bytes).unwrap();
+        assert_eq!(bytes, a.save_reduced_model().unwrap());
+    }
+}
+
 // SetFullStateReset does nothing in the reduced state (ChCmsAssembly.cpp:1457); the default puts
 // the reduced state back to the initial configuration at rest.
 // The results of the modal analysis that Chrono computes in DoModalReduction (and clears after it)

@@ -371,7 +371,28 @@ void Run(int id, int kind, bool herting, int num_modes, int damping, double alph
     emit(Cq);
     emit(custom);
     emit(reduced);
-    auto frequencies = Reduce(a, M, K, Cq, modal, *model);
+    ChVectorDynamic<> frequencies;
+    if (id == 94 || id == 95) {
+        // Exercise the public entry point and retry on the same constrained assembly.
+        a.m_internal_meshes.front()->SetAutomaticGravity(true);
+        ChSparseMatrix wrong(n + 1, n + 1);
+        bool rejected = false;
+        try {
+            if (id == 94)
+                a.DoModalReduction(M, K, Cq, modal, ChCmsDampingReductionR(wrong));
+            else
+                a.DoModalReduction(M, K, Cq, modal, ChCmsDampingCustom(wrong));
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        if (!rejected || a.m_is_model_reduced || !a.m_internal_meshes.front()->GetAutomaticGravity())
+            throw std::runtime_error("Damping error left the assembly partially reduced");
+        a.DoModalReduction(M, K, Cq, modal, *model);
+        if (!a.m_is_model_reduced || a.m_internal_meshes.front()->GetAutomaticGravity())
+            throw std::runtime_error("Damping retry did not complete reduction");
+    } else {
+        frequencies = Reduce(a, M, K, Cq, modal, *model);
+    }
     if (id >= 90) {
         auto check = [id](bool ok, const char* message) {
             if (!ok)
@@ -393,15 +414,27 @@ void Run(int id, int kind, bool herting, int num_modes, int damping, double alph
         } else {
             check(a.GetNumConstraintsInternal() > 0 && a.m_Psi.rows() > n, "constrained control");
             const ChMatrixDynamic<> original = a.m_Psi;
-            const ChMatrixDynamic<> V = original.topRows(n);
             const ChMatrixDynamic<> full(damping == 4 ? R : custom);
-            const ChMatrixDynamic<> expected = V.transpose() * full * V;
-            check(a.m_R_red.isApprox(expected, 1e-10), "velocity projection");
-            check(a.m_R_red.isApprox(a.m_R_red.transpose(), 1e-10), "symmetry");
-            ChVectorDynamic<> q = ChVectorDynamic<>::LinSpaced(nr, -1., 2.);
-            ChVectorDynamic<> v = V * q;
-            const double work = v.dot(full * v);
-            check(std::abs(q.dot(a.m_R_red * q) - work) <= 1e-10 * std::max(1., std::abs(work)), "dissipation");
+            auto check_projection = [&]() {
+                ChMatrixDynamic<> V = a.m_Psi.topRows(n);
+                if (damping == 4) {
+                    // The assembly's damping acts on absolute translations and local rotations.
+                    const auto& rotation = a.m_floating_frame_F0.GetRotMat();
+                    for (int i = 0; i < n; i += 6)
+                        V.middleRows(i, 3) = (rotation * V.middleRows(i, 3)).eval();
+                    const auto local = a.m_Psi.topRows(n);
+                    check(!a.m_R_red.isApprox(local.transpose() * full * local, 1e-6), "anisotropic rotated control");
+                }
+                const ChMatrixDynamic<> expected = V.transpose() * full * V;
+                check(a.m_R_red.isApprox(expected, 1e-10), "velocity projection");
+                check(a.m_R_red.isApprox(a.m_R_red.transpose(), 1e-10), "symmetry");
+                ChVectorDynamic<> q = ChVectorDynamic<>::LinSpaced(nr, -1., 2.);
+                ChVectorDynamic<> v = V * q;
+                const double work = v.dot(full * v);
+                check(std::abs(q.dot(a.m_R_red * q) - work) <= 1e-10 * std::max(1., std::abs(work)), "dissipation");
+                return expected;
+            };
+            const auto expected = check_projection();
             auto changed = original;
             changed.bottomRows(changed.rows() - n).setConstant(1234.);
             ChMatrixDynamic<> actual;
@@ -415,6 +448,16 @@ void Run(int id, int kind, bool herting, int num_modes, int damping, double alph
                 rejected = true;
             }
             check(rejected, "custom damping dimensions");
+
+            model.reset();  // The reduction must own the full damping needed for future loads.
+            for (double start : {0.1, -0.5}) {
+                const ChMatrixDynamic<> previous = a.m_R_red;
+                a.m_full_forces_internal = ChVectorDynamic<>::LinSpaced(a.GetNumCoordinatesVelInternal(), start, 1.3);
+                a.UpdateStaticCorrectionMode();
+                check(!previous.rightCols(1).isApprox(a.m_R_red.rightCols(1)), "static damping must change");
+                check(previous.topLeftCorner(nr - 1, nr - 1) == a.m_R_red.topLeftCorner(nr - 1, nr - 1), "unchanged dynamic modes");
+                check_projection();
+            }
         }
 
         // Isolate the lumping contract with known diagonal and signed couplings.
@@ -470,7 +513,8 @@ int main(int argc, char** argv) {
     Run(9, 2, true, 8, 0, 0, 0, {}, true);
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+read -ra flags <<< "${CHRONO_MODAL_CXXFLAGS:--O1 -DNDEBUG}"
+"${CXX:-$compiler}" -std=c++17 "${flags[@]}" -g0 -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/main.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_modal -lChrono_core -o "$out/modal-cms"
 "$out/modal-cms" "$out/modal-cms.csv" > "$out/messages.txt"
