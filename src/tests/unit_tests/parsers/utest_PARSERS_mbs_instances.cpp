@@ -16,6 +16,8 @@
 #include <stdexcept>
 
 #include "gtest/gtest.h"
+#include "chrono/functions/ChFunctionConst.h"
+#include "chrono/functions/ChFunctionSetpoint.h"
 #include "chrono/input_output/ChOutputASCII.h"
 #include "chrono/physics/ChLoadsBody.h"
 #include "chrono/physics/ChSystemNSC.h"
@@ -35,6 +37,7 @@ namespace parsers {
 class MbsInstanceFixture {
   public:
     // LoadModelData appends new names. Remove an old definition to exercise reuse of its name.
+    static void ClearMotors(ChParserMbsYAML& parser) { parser.m_motor_params.clear(); }
     static void ClearControllers(ChParserMbsYAML& parser) { parser.m_load_controller_params.clear(); }
 
 #ifdef CHRONO_FEA
@@ -147,6 +150,36 @@ TEST(MbsInstances, ControllersAddedAfterPopulation) {
     EXPECT_THROW(parser.ApplyLoadControllerLoads({{"unknown", VECT_X}}), std::runtime_error);
     EXPECT_THROW(parser.ApplyMotorControllerActuations({{"unknown", 1.}}), std::runtime_error);
     EXPECT_THROW(parser.ApplyMotorControllerActuations({{"slide", 1.}}), std::runtime_error);
+}
+
+TEST(MbsInstances, MotorControlFollowsInstalledFunction) {
+    TestParser parser;
+    parser.LoadSimData(YAML::Load("simulation: {end_time: 1, gravity: [0.5, -1, -9.81]}"));
+    parser.LoadSolverData(YAML::Load("chrono-version: 11.0\ncontact_method: SMC\nintegrator: {type: EULER_IMPLICIT_LINEARIZED, time_step: 1e-3}\nsolver: {type: SPARSE_LU}"));
+    parser.LoadModelData(YAML::LoadFile(CH_MBS_FIXTURE_DIR "/mbs-yaml-instances-model.yaml"));
+    auto sys = parser.CreateSystem();
+    EXPECT_NO_THROW(parser.ApplyMotorControllerActuations({{"spin", 0.1}}));
+    ASSERT_EQ(parser.Populate(*sys, ChFramed(), "first_"), 0);
+    ASSERT_EQ(parser.Populate(*sys, ChFramed(), "second_"), 1);
+    auto first = parser.FindMotorByName("spin", 0);
+    auto second = parser.FindMotorByName("spin", 1);
+    ASSERT_TRUE(first && second);
+    second->SetMotorFunction(chrono_types::make_shared<ChFunctionConst>(2.0));
+    // Reject a non-setpoint before a broadcast can treat it as a controller.
+    ASSERT_THROW(parser.AttachMotorController(chrono_types::make_shared<Drive>(), "spin", 1), std::runtime_error);
+    MbsInstanceFixture::ClearMotors(parser);
+    parser.AttachMotorController(chrono_types::make_shared<Drive>(), "spin", 0);
+    parser.ApplyMotorControllerActuations({{"spin", 0.75}});
+    EXPECT_DOUBLE_EQ(first->GetMotorFunction()->GetVal(0), 0.75);
+    EXPECT_DOUBLE_EQ(second->GetMotorFunction()->GetVal(0), 2.);
+    first->SetMotorFunction(chrono_types::make_shared<ChFunctionConst>(3.0));
+    EXPECT_THROW(parser.ApplyMotorControllerActuations({{"spin", 0.3}}), std::runtime_error);
+    EXPECT_THROW(parser.DoStepDynamics(), std::runtime_error);
+    EXPECT_DOUBLE_EQ(sys->GetChTime(), 0.);
+    EXPECT_DOUBLE_EQ(first->GetMotorFunction()->GetVal(0), 3.);
+    second->SetMotorFunction(chrono_types::make_shared<ChFunctionSetpoint>());
+    parser.ApplyMotorControllerActuations({{"spin", -1.0}});
+    EXPECT_DOUBLE_EQ(second->GetMotorFunction()->GetVal(0), -1.);
 }
 
 TEST(MbsInstances, ControllersRetainTheirLoadTypeAndFrame) {

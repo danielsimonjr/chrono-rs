@@ -1671,19 +1671,6 @@ void ChParserMbsYAML::AttachMotorController(std::shared_ptr<ChMotorController> c
         throw std::runtime_error("No MBS model loaded");
     }
 
-    // Check that a motor with this base name was specified in the input YAML file
-    auto c = m_motor_params.find(name);
-    if (c == m_motor_params.end()) {
-        cerr << "[ChParserMbsYAML::AttachMotorController] Error: cannot find motor with name: " << name << endl;
-        throw std::runtime_error("Invalid motor name");
-    }
-
-    // Check that the motor was flag as externally actuated
-    if (!c->second.has_controller) {
-        cerr << "[ChParserMbsYAML::AttachMotorController] Error: the motor " << name << " is not externally controlled" << endl;
-        throw std::runtime_error("Invalid motor");
-    }
-
     // Check the model instance number
     if (model_instance < 0 || model_instance >= GetNumInstances()) {
         cerr << "[ChParserMbsYAML::AttachMotorController] Error: incorrect model instance number" << endl;
@@ -1692,8 +1679,11 @@ void ChParserMbsYAML::AttachMotorController(std::shared_ptr<ChMotorController> c
 
     auto& instance = m_instances[model_instance];
     auto& attached = instance.motor_controllers;
-    if (!controller || !instance.motors.count(name) || attached.count(name))
+    auto motor = instance.motors.find(name);
+    if (!controller || motor == instance.motors.end() || attached.count(name))
         throw std::runtime_error("Invalid or duplicate motor controller");
+    if (!std::dynamic_pointer_cast<ChFunctionSetpoint>(motor->second->GetMotorFunction()))
+        throw std::runtime_error("Motor is not externally controlled");
     controller->Initialize(*this, model_instance);
     attached.emplace(name, std::move(controller));
 }
@@ -1726,33 +1716,30 @@ void ChParserMbsYAML::ApplyLoadControllerLoads(const LoadControllerLoads& contro
 }
 
 void ChParserMbsYAML::ApplyMotorControllerActuations(const MotorControllerActuations& controller_actuations) {
-    for (const auto& controller_actuation : controller_actuations) {
-        const auto& name = controller_actuation.first;
-        double actuation = controller_actuation.second;
-
-        // Find the motor with this base name
-        auto c = m_motor_params.find(name);
-        if (c == m_motor_params.end()) {
-            cerr << "[ChParserMbsYAML::ApplyMotorControllerLoads] Error: cannot find motor with name: " << name << endl;
-            throw std::runtime_error("Invalid motor name");
-        }
-
-        // Ensure this is a controlled motor
-        if (!c->second.has_controller) {
-            cerr << "[ChParserMbsYAML::ApplyMotorControllerLoads] Error: the motor " << name << " is not externally controlled" << endl;
-            throw std::runtime_error("Invalid motor");
-        }
-
-        // Set the actuation function value for the named motor in all model instances
+    for (const auto& [name, actuation] : controller_actuations) {
+        bool installed = false;
+        bool controlled = false;
         for (const auto& instance : m_instances) {
             auto it = instance.motors.find(name);
             if (it == instance.motors.end())
-                continue;  // The instance may predate the LoadModelData call that added this name.
+                continue;
+            installed = true;
             const auto& motor = it->second;
-            auto function = std::static_pointer_cast<ChFunctionSetpoint>(motor->GetMotorFunction());
+            // Each instance owns its function. A caller can replace it after population.
+            auto function = std::dynamic_pointer_cast<ChFunctionSetpoint>(motor->GetMotorFunction());
+            if (!function)
+                continue;
+            controlled = true;
             if (auto* system = motor->GetSystem())
                 function->SetSetpoint(actuation, system->GetChTime());
         }
+        if (!installed) {
+            // Allow a broadcast before the first instance of a known controller is populated.
+            auto spec = m_motor_params.find(name);
+            controlled = spec != m_motor_params.end() && spec->second.has_controller;
+        }
+        if (!controlled)
+            throw std::runtime_error("Invalid or uncontrolled motor");
     }
 }
 
@@ -1778,7 +1765,10 @@ void ChParserMbsYAML::DoStepDynamics() {
 
             // Set controller actuation
             auto actuation = motor_controller.second->GetActuation();
-            auto function = std::static_pointer_cast<ChFunctionSetpoint>(instance.motors.at(motor_controller.first)->GetMotorFunction());
+            auto motor = instance.motors.at(motor_controller.first);
+            auto function = std::dynamic_pointer_cast<ChFunctionSetpoint>(motor->GetMotorFunction());
+            if (!function)
+                throw std::runtime_error("Controlled motor no longer has a setpoint function");
             function->SetSetpoint(actuation, time);
         }
     }
