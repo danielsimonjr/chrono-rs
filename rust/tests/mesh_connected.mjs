@@ -96,3 +96,16 @@ for (const d of [0,1000,100000,-1000000,10000000]) {
         }
     }
 }
+
+// Repeated calls, deformation and an unused vertex match GetAverageNormals.
+const averageNormals = async mesh => Array.from((await meshConnectivity(module,mesh)).normals);
+const first = await averageNormals(sheet);
+assert.deepEqual(first,[0,0,1, 0,0,1, 0,0,1, 0,0,0]);
+assert.deepEqual(await averageNormals(sheet),first);
+sheet.vertices[2] = [0,0,1];
+assert.deepEqual(await averageNormals(sheet),[0,-1,0, 0,-1,0, 0,-1,0, 0,0,0]);
+const crease = {
+    vertices: [[0,0,0],[1,0,0],[0,1,0],[0,0,4]],
+    triangles: [[0,1,2],[0,3,1]],
+};
+assert.deepEqual(await averageNormals(crease),[0,.5,.5, 0,.5,.5, 0,0,1, 0,1,0]);

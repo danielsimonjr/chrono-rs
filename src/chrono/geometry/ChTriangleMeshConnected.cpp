@@ -1359,7 +1359,8 @@ const std::vector<ChVector3d>& ChTriangleMeshConnected::GetAverageNormals() {
     unsigned int n_verts = GetNumVertices();
     unsigned int n_faces = GetNumTriangles();
 
-    m_tmp_vectors.resize(n_verts);
+    // The face getters and previous averages share this scratch storage.
+    m_tmp_vectors.assign(n_verts, VNULL);
 
     // Initialize the array of accumulators (number of adjacent faces to a vertex)
     std::vector<int> accumulators(n_verts, 0);
@@ -1384,7 +1385,8 @@ const std::vector<ChVector3d>& ChTriangleMeshConnected::GetAverageNormals() {
 
     // Set the normals to the average values
     for (unsigned int in = 0; in < n_verts; in++) {
-        m_tmp_vectors[in] /= (double)accumulators[in];
+        if (accumulators[in] > 0)
+            m_tmp_vectors[in] /= (double)accumulators[in];
     }
 
     return m_tmp_vectors;

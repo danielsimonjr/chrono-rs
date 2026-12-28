@@ -6,6 +6,7 @@
 // =============================================================================
 
 #include <gtest/gtest.h>
+#include <vector>
 
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 
@@ -29,4 +30,34 @@ TEST(MeshNormals, AffineTransform) {
         EXPECT_NEAR(Vdot(n, v[2] - v[0]), 0., 1e-14);
         EXPECT_NEAR((mesh.GetCoordsNormals()[1] - VECT_X).Length(), 0., 1e-14);
     }
+}
+
+TEST(MeshNormals, AverageUsesOnlyCurrentFaces) {
+    ChTriangleMeshConnected mesh;
+    mesh.GetCoordsVertices() = {VNULL, VECT_X, VECT_Y, VECT_Z};
+    mesh.GetIndicesVertices() = {{0, 1, 2}};
+
+    // Copy by value because each getter can overwrite the previous scratch buffer.
+    const auto first = mesh.GetAverageNormals();
+    EXPECT_EQ(first, (std::vector<ChVector3d>{VECT_Z, VECT_Z, VECT_Z, VNULL}));
+    EXPECT_EQ(mesh.GetAverageNormals(), first);
+    mesh.GetFaceNormals();
+    EXPECT_EQ(mesh.GetAverageNormals(), first);
+    mesh.GetFaceVertices();
+    EXPECT_EQ(mesh.GetAverageNormals(), first);
+
+    mesh.GetCoordsVertices()[2] = VECT_Z;
+    const auto moved = mesh.GetAverageNormals();
+    EXPECT_EQ(moved, (std::vector<ChVector3d>{-VECT_Y, -VECT_Y, -VECT_Y, VNULL}));
+    ChTriangleMeshConnected fresh(mesh);
+    EXPECT_EQ(moved, fresh.GetAverageNormals());
+}
+
+TEST(MeshNormals, AverageWeightsUnequalAreasEqually) {
+    ChTriangleMeshConnected mesh;
+    mesh.GetCoordsVertices() = {VNULL, VECT_X, VECT_Y, 4.0 * VECT_Z};
+    mesh.GetIndicesVertices() = {{0, 1, 2}, {0, 3, 1}};
+    const auto mean = (VECT_Y + VECT_Z) / 2;
+    const auto normals = mesh.GetAverageNormals();
+    EXPECT_EQ(normals, (std::vector<ChVector3d>{mean, mean, VECT_Z, VECT_Y}));
 }

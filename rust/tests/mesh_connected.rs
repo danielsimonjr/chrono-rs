@@ -229,3 +229,20 @@ fn translated_mesh_mass_matches_the_simplex_integrals() {
     let open = TriangleMesh::new(vec![q, q + Y, q + Z], vec![[0, 1, 2]]).unwrap();
     assert_eq!(open.mass_properties_unchecked(false, 1.).unwrap().mass, 1.);
 }
+
+#[test]
+fn average_normals_use_current_faces_and_leave_unused_vertices_zero() {
+    let mut mesh = TriangleMesh::new(vec![O, X, Y, Z], vec![[0, 1, 2]]).unwrap();
+    let first = mesh.vertex_normals();
+    assert_eq!(first, [Z, Z, Z, O]);
+    assert_eq!(mesh.vertex_normals(), first);
+    assert_eq!(mesh.face_normals(), [Z]);
+    assert_eq!(mesh.vertex_normals(), first);
+    mesh.replace_vertices(vec![O, X, Z, Z]).unwrap();
+    assert_eq!(mesh.vertex_normals(), [-Y, -Y, -Y, O]);
+
+    // Unit face normals carry equal weights even when areas differ by 4:1.
+    let crease = TriangleMesh::new(vec![O, X, Y, 4. * Z], vec![[0, 1, 2], [0, 3, 1]]).unwrap();
+    let mean = (Y + Z) / 2.;
+    assert_eq!(crease.vertex_normals(), [mean, mean, Z, Y]);
+}
