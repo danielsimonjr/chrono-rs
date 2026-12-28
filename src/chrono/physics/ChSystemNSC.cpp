@@ -45,6 +45,7 @@ ChSystemNSC::ChSystemNSC(const std::string& name) : ChSystem(name) {
 ChSystemNSC::ChSystemNSC(const ChSystemNSC& other) : ChSystem(other) {
     contact_container = chrono_types::make_shared<ChContactContainerNSC>();
     contact_container->SetSystem(this);
+    SetMinBounceSpeed(std::static_pointer_cast<ChContactContainerNSC>(other.contact_container)->GetMinBounceSpeed());
 }
 
 void ChSystemNSC::SetContactContainer(std::shared_ptr<ChContactContainer> container) {
@@ -63,18 +64,23 @@ void ChSystemNSC::ArchiveOut(ChArchiveOut& archive_out) {
     // serialize parent class
     ChSystem::ArchiveOut(archive_out);
 
-    // serialize all member data:
+    // The base system does not serialize the transient contact container.
+    double min_bounce_speed = std::static_pointer_cast<ChContactContainerNSC>(contact_container)->GetMinBounceSpeed();
+    archive_out << CHNVP(min_bounce_speed);
 }
 
 // Method to allow de serialization of transient data from archives.
 void ChSystemNSC::ArchiveIn(ChArchiveIn& archive_in) {
     // version number
-    /*int version =*/archive_in.VersionRead<ChSystemNSC>();
+    int version = archive_in.VersionRead<ChSystemNSC>();
 
     // deserialize parent class
     ChSystem::ArchiveIn(archive_in);
 
-    // stream in all member data:
+    double min_bounce_speed = ChContactContainerNSC::default_min_bounce_speed;
+    if (version >= 1)
+        archive_in >> CHNVP(min_bounce_speed);
+    SetMinBounceSpeed(min_bounce_speed);
 }
 
 }  // end namespace chrono

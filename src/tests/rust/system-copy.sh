@@ -4,7 +4,7 @@
 #   1, method (0 NSC, 1 SMC), stage, then the settings of a system: the lengths of the name and of its "_copy" suffix (5 if the
 #      name ends so, else 0), time, gravity (3), the numbers of bodies and links, solver type, iteration limit, timestepper type,
 #      max_penetration_recovery_speed, IsSleepingAllowed, the threads (Chrono, collision, Eigen), GetMinBounceSpeed of the
-#      contact container (stage 1 of NSC, else 0, as a new container leaves it without a value), then for SMC (else zeros) UsingMaterialProperties, contact force model, adhesion model,
+#      contact container (0 for SMC), then for SMC (else zeros) UsingMaterialProperties, contact force model, adhesion model,
 #      tangential displacement model, slip velocity threshold and characteristic impact velocity, and last alpha of the HHT
 #      timestepper (0 for another type). Stage 0 is Create, 1 the system with its settings and items after two steps, 2 its
 #      Clone, 3 the Clone of a clone, 4 the Clone of a new system without a name;
@@ -49,8 +49,7 @@ static void settings(ChSystem& sys, int method, int stage) {
     const bool copy = name.size() >= 5 && name.substr(name.size() - 5) == "_copy";
     auto* nsc = dynamic_cast<ChSystemNSC*>(&sys);
     auto* smc = dynamic_cast<ChSystemSMC*>(&sys);
-    // A new container leaves the member without a value (ChContactContainerNSC.cpp:23).
-    const double bounce = nsc && stage == 1 ? std::static_pointer_cast<ChContactContainerNSC>(sys.GetContactContainer())->GetMinBounceSpeed() : 0.;
+    const double bounce = nsc ? std::static_pointer_cast<ChContactContainerNSC>(sys.GetContactContainer())->GetMinBounceSpeed() : 0.;
     auto hht = std::dynamic_pointer_cast<ChTimestepperHHT>(sys.GetTimestepper());
     const auto g = sys.GetGravitationalAcceleration();
     sys.Setup();

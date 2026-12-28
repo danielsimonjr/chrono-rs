@@ -57,8 +57,8 @@ void ChContactSegmentXYZ::ContactableGetStateBlockVelLevel(ChStateDelta& w) {
 }
 
 void ChContactSegmentXYZ::ContactableIncrementState(const ChState& x, const ChStateDelta& dw, ChState& x_new) {
-    m_nodes[0]->NodeIntStateIncrement(0, x_new, x, 0, dw);
-    m_nodes[1]->NodeIntStateIncrement(3, x_new, x, 3, dw);
+    // Only the translations are registered, including for ANCF nodes with active slopes.
+    x_new.segment(0, 6) = x.segment(0, 6) + dw.segment(0, 6);
 }
 
 ChVector3d ChContactSegmentXYZ::GetContactPoint(const ChVector3d& loc_point, const ChState& state_x) {

@@ -99,7 +99,8 @@ ChSystem::ChSystem(const std::string& name)
     timestepper = chrono_types::make_shared<ChTimestepperEulerImplicitLinearized>(this);
 }
 
-ChSystem::ChSystem(const ChSystem& other) : m_RTF(0), collision_system(nullptr), visual_system(nullptr) {
+ChSystem::ChSystem(const ChSystem& other)
+    : m_RTF(0), composition_strategy(new ChContactMaterialCompositionStrategy), collision_system(nullptr), visual_system(nullptr) {
     if (!other.GetName().empty())
         SetName(other.GetName() + "_copy");
 

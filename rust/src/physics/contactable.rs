@@ -5,10 +5,8 @@
 //! Lengths are in m, speeds in m/s, forces in N and torques in N m. A position state holds the position and the
 //! rotation (w, x, y, z), a speed state the velocity in world axes and the angular velocity in body axes.
 //!
-//! Documented behaviour is the default. `ChContactable::GetContactPointSpeed(loc_point, state_x, state_w)` is the
-//! absolute speed of a point given in the local frame, but `ChBody` (ChBody.cpp:721-730) adds `omega x loc_point` with
-//! omega in world axes and the point still in body axes, which is wrong on every turned body.
-//! [BodyContactable::with_compiled_quirks] gives that result.
+//! [BodyContactable::with_compiled_quirks] replays C++ at `47d2a9b0d1` before #502. That version took a cross
+//! product of world angular velocity and a local arm. The default computes both vectors in the same frame.
 use std::{any::Any, sync::Arc};
 
 use super::{Body, System};
@@ -204,7 +202,7 @@ fn generalized(x: &[f64], f: Vec3, t: Vec3, point: Vec3) -> Result<[f64; 6], Con
 }
 
 impl BodyContactable<'_> {
-    /// With `true`, [Self::contact_point_speed] leaves the arm in body axes as the compiled `ChBody` does.
+    /// With `true`, [Self::contact_point_speed] leaves the arm in body axes as `ChBody` did before #502.
     #[must_use]
     pub fn with_compiled_quirks(self, on: bool) -> Self {
         Self {
