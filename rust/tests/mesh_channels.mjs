@@ -87,6 +87,7 @@ console.log("Matched seven Chrono copy, transform and merge channel cases");
 
 for (const sx of [2, -2, 1, 0]) {
     const asset = patch(0);
+    asset.mesh.vertices = [[0,0,0],[1,0,1],[0,1,0],[1,1,1]];
     asset.normals.splice(0, 3, -1, 0, 1);
     const moved = await transformConnectedMesh(source, asset, [1, 2, 3], [[sx,0,0],[0,1,0],[0,0,1]]);
     const [x, y, z] = moved.normals;

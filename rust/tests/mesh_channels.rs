@@ -194,6 +194,12 @@ fn checked_geometry_exchange() {
 #[test]
 fn transformed_normals_are_perpendicular_to_both_tangents() {
     let mut asset = patch(0);
+    // Tilt the patch so projecting onto YZ leaves both triangles intact.
+    let slope = Vec3::X + Vec3::Z;
+    asset
+        .mesh
+        .replace_vertices(vec![Vec3::ZERO, slope, Vec3::Y, slope + Vec3::Y])
+        .unwrap();
     asset.normals[0] = Vec3::Z - Vec3::X;
     asset.normals[1] = Vec3::new(1., 2., 3.);
     for sx in [2., -2., 1., 0.] {
