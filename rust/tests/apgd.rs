@@ -334,3 +334,44 @@ fn backtracking_keeps_the_rhs_and_accepts_the_quadratic_bound_at_equality() {
     assert_eq!(result.velocity, [0., 8.]);
     assert_eq!(result.residual, 0.);
 }
+
+#[test]
+fn finite_large_displacements_and_small_schur_operators() {
+    let solver = Apgd {
+        max_iterations: 150,
+        tolerance: 1e-11,
+        warm_start: true,
+    };
+    let mut pair = [0, 1].map(|i| {
+        let mut row = Constraint::bilateral(vec![(i, 1.)], -(1e16 - 2.));
+        row.lambda = 1e16;
+        row
+    });
+    let report = solver.solve(&[1., 1.], &[0., 0.], &mut pair).unwrap();
+    assert!(report.converged);
+    assert_eq!(pair.map(|r| r.lambda), [1e16 - 2.; 2]);
+
+    for (inv, j, rhs, expected) in [(1e-200, 1., 1., 1e200), (1., 1e50, 1e160, 1e60)] {
+        let mut rows = [Constraint::bilateral(vec![(0, j)], -rhs)];
+        let report = solver.solve(&[inv], &[0.], &mut rows).unwrap();
+        assert!(report.residual / rhs < 1e-12);
+        assert!((rows[0].lambda / expected - 1.).abs() < 1e-12);
+    }
+
+    let mut rows = [Constraint::bilateral(vec![(0, 1.)], -1.)];
+    rows[0].lambda = 0.25;
+    let result = solver.solve(&[0.], &[0.], &mut rows).unwrap();
+    assert_eq!((result.residual, rows[0].lambda), (1., 0.25));
+    assert!(!result.converged);
+
+    let mut rows = [
+        Constraint::bilateral(vec![(0, 1.)], 0.),
+        Constraint::bilateral(vec![(1, 1.)], -2f64.powi(500)),
+    ];
+    rows[1].lambda = 1.;
+    let report = solver
+        .solve(&[1., 2f64.powi(30)], &[0., 0.], &mut rows)
+        .unwrap();
+    assert_eq!(report.residual, 0.);
+    assert_eq!(rows[1].lambda, 2f64.powi(470));
+}

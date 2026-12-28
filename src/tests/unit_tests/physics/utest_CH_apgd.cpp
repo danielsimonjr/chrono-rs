@@ -115,4 +115,41 @@ TEST(Apgd, SingularRowIsBounded) {
     EXPECT_TRUE(std::isfinite(p.first.GetLagrangeMultiplier()));
 }
 
+TEST(Apgd, LargeSeedDoesNotHideBilateralError) {
+    Problem p;
+    p.Add(p.first, 1, 0, 1e16 - 2, 1e16);
+    p.Add(p.second, 0, 1, 1e16 - 2, 1e16);
+    EXPECT_EQ(p.Solve(), 0.);
+    EXPECT_EQ(p.first.GetLagrangeMultiplier(), 1e16 - 2);
+    EXPECT_EQ(p.second.GetLagrangeMultiplier(), 1e16 - 2);
+}
+
+TEST(Apgd, InverseMassSuppliesInitialScale) {
+    Problem p;
+    p.Add(p.first, 1, 0, 2e-12, 1);
+    p.sys.EndInsertion();
+    p.solver.SetTolerance(1e-24);
+    ChMatrixDynamic<> inverse = 1e-12 * ChMatrixDynamic<>::Identity(2, 2);
+    p.sys.SetMassInverse(inverse);
+    EXPECT_NEAR(p.solver.Solve(p.sys), 0., 1e-24);
+    EXPECT_NEAR(p.first.GetLagrangeMultiplier(), 2., 1e-12);
+}
+
+TEST(Apgd, FiniteQuadraticBoundWithHugeStep) {
+    Problem p;
+    p.a.GetInvMass()(0, 0) = 1e-200;
+    p.Add(p.first, 1, 0, 1, 0);
+    EXPECT_NEAR(p.Solve(), 0., 1e-12);
+    EXPECT_NEAR(p.first.GetLagrangeMultiplier() / 1e200, 1., 1e-12);
+}
+
+TEST(Apgd, OverflowingTrialRecoversByBacktracking) {
+    Problem p;
+    p.b.GetInvMass()(0, 0) = std::ldexp(1., 30);
+    p.Add(p.first, 1, 0, 0, 0);
+    p.Add(p.second, 0, 1, std::ldexp(1., 500), 1);
+    EXPECT_EQ(p.Solve(), 0.);
+    EXPECT_EQ(p.second.GetLagrangeMultiplier(), std::ldexp(1., 470));
+}
+
 }  // namespace

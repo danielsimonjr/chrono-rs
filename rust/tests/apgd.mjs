@@ -142,7 +142,7 @@ await assert.rejects(solve([-1], [0], [axis(0)]), RangeError);
 await assert.rejects(solve([1], [], []), RangeError);
 await assert.rejects(solve(Array(1000).fill(1), Array(1000).fill(0), [axis(0)], { maxIterations: 100000 }), RangeError);
 await assert.rejects(solve([1], [Number.MAX_VALUE], [axis(0)]), RangeError);
-await assert.rejects(solve([0], [0], [axis(0)]), RangeError);
+assert.deepEqual([...(await solve([0], [0], [axis(0)])).lambda], [0]);
 
 // With no rows, GetError retains 1e31 even though Solve returns zero.
 // The high-scale probe must retain an actual iterate even when the error exceeds 1e31.
@@ -166,3 +166,18 @@ assert.deepEqual([...backtracked.velocity], [0, 8]);
 assert.equal(backtracked.residual, 0);
 await assert.rejects(solve([1], [0], [axis(0)], { compiledQuirks: 1 }), RangeError);
 await assert.rejects(solve([1], [0], [axis(0)], { compiledQuirks: true, recordViolation: true }), RangeError);
+
+{
+    const options = { warmStart: true, tolerance: 1e-11, maxIterations: 150 };
+    const pair = [0, 1].map(i => ({ ...axis(i), lambda: 1e16, bias: -(1e16 - 2) }));
+    const fixed = await solve([1, 1], [0, 0], pair, options);
+    assert.deepEqual([...fixed.lambda], [1e16 - 2, 1e16 - 2]);
+    const singular = await solve([0], [0], [{ ...axis(0), bias: -1, lambda: 0.25 }], options);
+    assert.deepEqual([singular.residual, singular.lambda[0], singular.converged], [1, 0.25, false]);
+    const big = await solve([1, 2 ** 30], [0, 0], [axis(0), { ...axis(1), bias: -(2 ** 500), lambda: 1 }], options);
+    assert.equal(big.lambda[1], 2 ** 470);
+    for (const [inv, j, rhs, expected] of [[1e-200, 1, 1, 1e200], [1, 1e50, 1e160, 1e60]]) {
+        const result = await solve([inv], [0], [{ jacobian: [[0, j]], bias: -rhs }], options);
+        assert.ok(result.residual / rhs < 1e-12 && Math.abs(result.lambda[0] / expected - 1) < 1e-12);
+    }
+}

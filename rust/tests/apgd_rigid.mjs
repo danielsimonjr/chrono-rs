@@ -17,6 +17,12 @@ const mass = 2, inertia = 0.05, radius = 0.25;
 const resistance = { rolling: 1 / 64, spinning: 1 / 128 };
 
 async function replay(file, resistant) {
+    // Checkpoint serialization excludes the historical APGD search flag.
+    function stepReference(system) {
+        system.setCompiledQuirks({ apgdSearch: true });
+        system.step(dt);
+        system.setCompiledQuirks({});
+    }
     const world = await createSystem(module, gravity);
     world.setJointSolver("apgd");
     world.setMeshContactMode("scalar");
@@ -58,7 +64,7 @@ async function replay(file, resistant) {
         assert.equal(hits.length, 1);
         const [{ a, b, depth, pointA, pointB, normal }] = hits;
         assert.deepEqual([a, b], [floor, ball]);
-        world.step(dt);
+        stepReference(world);
         const stats = world.apgdSolveStats();
         assert.equal(stats.iterations, 50);
         assert.equal(stats.iterations, row[2]);
@@ -84,7 +90,7 @@ async function replay(file, resistant) {
             assert.ok(Math.abs(spin - dt * torque[i]) < 1e-12);
         }
         if (restart) {
-            restart.step(dt);
+            stepReference(restart);
             assert.deepEqual(restart.apgdSolveStats(), stats);
             assert.deepEqual(restart.contactLoad(ball), { force, torque });
             assert.deepEqual(restart.checkpoint(), world.checkpoint());

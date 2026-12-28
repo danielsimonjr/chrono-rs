@@ -14,6 +14,7 @@
 
 #include "chrono/solver/ChSolverAPGD.h"
 
+#include "chrono/solver/ChConstraintContactNormal.h"
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -83,20 +84,6 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
     gamma_hat = gamma;
     y = gamma;
 
-    const double probe = 1.0 / (static_cast<double>(nc) * nc);
-    auto projected_norm = [&](const ChVectorDynamic<>& point) {
-        sysd.SchurComplementProduct(tmp, point);
-        tmp = point - probe * (tmp - r);
-        if (!tmp.allFinite())
-            throw std::runtime_error("Nonfinite APGD gradient projection");
-        sysd.ConstraintsProject(tmp);
-        const double error = (point - tmp).stableNorm() / probe;
-        if (!std::isfinite(error))
-            throw std::runtime_error("Nonfinite APGD residual");
-        return error;
-    };
-    residual = projected_norm(gamma);
-
     // The displacement to the all-ones vector may vanish or lie in the null
     // space of N. The largest available positive diagonal then supplies a
     // starting scale. Unit scale also handles a completely zero operator.
@@ -109,13 +96,64 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
         L = image / distance;
     if (!std::isnormal(L)) {
         L = 0;
-        for (const auto& row : sysd.GetConstraints()) {
-            if (row->IsActive() && std::isfinite(row->GetSchurComplement()))
-                L = std::max(L, row->GetSchurComplement());
+        // A system-level inverse bypasses the per-row diagonal cache.
+        // Probe the operator on the RHS direction instead, then the axes
+        // if that too is a null vector.
+        if (sysd.HasMassInverse()) {
+            tmp = r;
+            const double norm = tmp.stableNorm();
+            if (norm > 0) {
+                tmp /= norm;
+                sysd.SchurComplementProduct(yNew, tmp);
+                L = yNew.stableNorm();
+            }
+            for (int i = 0; !std::isnormal(L) && i < nc; ++i) {
+                tmp.setZero();
+                tmp(i) = 1;
+                sysd.SchurComplementProduct(yNew, tmp);
+                L = yNew.stableNorm();
+            }
+        } else {
+            for (const auto& row : sysd.GetConstraints()) {
+                if (row->IsActive() && std::isfinite(row->GetSchurComplement()))
+                    L = std::max(L, row->GetSchurComplement());
+            }
         }
         if (!std::isnormal(L))
             L = 1;
     }
+
+    // The cohesive projection releases an over-tensile contact to zero.
+    // Use the initial search scale for this discontinuous projection, fixed
+    // across iterations so that rollback errors remain comparable.
+    double probe = 1.0 / (static_cast<double>(nc) * nc);
+    for (const auto& row : sysd.GetConstraints()) {
+        const auto* normal = dynamic_cast<const ChConstraintContactNormal*>(row);
+        if (normal && normal->IsActive() && normal->GetCohesion() > 0) {
+            probe = 1.0 / L;
+            break;
+        }
+    }
+    ChVectorDynamic<> gradient(nc);
+    auto projected_norm = [&](const ChVectorDynamic<>& point) {
+        sysd.SchurComplementProduct(gradient, point);
+        gradient -= r;
+        tmp = point - probe * gradient;
+        if (!tmp.allFinite())
+            throw std::runtime_error("Nonfinite APGD gradient projection");
+        sysd.ConstraintsProject(tmp);
+        for (int i = 0; i < nc; ++i) {
+            // Do not subtract two large, nearly equal multipliers when
+            // projection left the step unchanged.
+            if (tmp(i) != point(i) - probe * gradient(i))
+                gradient(i) = (point(i) - tmp(i)) / probe;
+        }
+        const double error = gradient.stableNorm();
+        if (!std::isfinite(error))
+            throw std::runtime_error("Nonfinite APGD residual");
+        return error;
+    };
+    residual = projected_norm(gamma);
 
     double theta = 1;
     for (; m_iterations < m_max_iterations && residual >= m_tolerance; ++m_iterations) {
@@ -137,7 +175,7 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
             }
             sysd.SchurComplementProduct(tmp, yNew);
             const double curvature = yNew.dot(tmp);
-            const double bound = L * yNew.squaredNorm();
+            const double bound = yNew.dot(L * yNew);
             if (std::isfinite(curvature) && std::isfinite(bound) && curvature <= bound) {
                 accepted = true;
                 break;

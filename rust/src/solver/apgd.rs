@@ -53,7 +53,14 @@ fn sparse_product(row: &Constraint, velocity: &[f64]) -> f64 {
 }
 
 fn norm(x: &[f64]) -> Result<f64, SolveError> {
-    finite(dot(x, x).sqrt())
+    let square = dot(x, x);
+    if square.is_normal() {
+        return Ok(square.sqrt());
+    }
+    finite(
+        x.iter()
+            .fold(0., |length, &v| crate::math::hypot(length, v)),
+    )
 }
 
 impl Apgd {
@@ -160,7 +167,7 @@ impl Apgd {
     }
 
     // The full-system APGD replays have separate historical trajectory fixtures.
-    pub(crate) fn solve_rigid(
+    pub(crate) fn solve_rigid<const ARCHIVED: bool>(
         &self,
         inv: &[f64],
         free: &[f64],
@@ -168,7 +175,7 @@ impl Apgd {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<ApgdSolution, SolveError> {
-        self.iterate::<true>(
+        self.iterate::<ARCHIVED>(
             inv,
             free,
             rows,
@@ -192,7 +199,15 @@ impl Apgd {
         }
         let (joint_rows, friction) = layout;
         cone::validate_layout(rows, joint_rows, friction)?;
-        let initial = prepare_rows(inv, free, rows, self.warm_start, joint_rows)?;
+        // Current APGD does not divide each row by its diagonal. A fixed
+        // coordinate is a legitimate zero column of the Schur operator.
+        let checked = if ARCHIVED { joint_rows } else { 0 };
+        let initial = prepare_rows(inv, free, rows, self.warm_start, checked)?;
+        if !ARCHIVED {
+            if let Some(index) = initial.rows[..joint_rows].iter().position(|r| r.0 < 0.) {
+                return Err(SolveError::SingularConstraint(index));
+            }
+        }
         let mut velocity = initial.velocity;
         let n = rows.len();
         if n == 0 {
@@ -250,23 +265,45 @@ impl Apgd {
         if !scale.is_normal() {
             scale = initial.rows.iter().map(|r| r.0).fold(0., f64::max);
         }
-        if scale == 0. {
-            return Err(SolveError::SingularConstraint(0));
+        if !scale.is_normal() {
+            if ARCHIVED {
+                return Err(SolveError::SingularConstraint(0));
+            }
+            scale = 1.;
         }
-        let probe = 1. / (n as f64 * n as f64);
+        // A cohesive contact releases discontinuously to zero. A fixed
+        // residual probe at the initial search scale observes this release.
+        let probe = if !ARCHIVED
+            && rows[joint_rows..]
+                .iter()
+                .any(|r| r.lower.is_finite() && r.lower < 0.)
+        {
+            1. / scale
+        } else {
+            1. / (n as f64 * n as f64)
+        };
+        let projected_norm = |point: &[f64], image: &[f64], work: &mut [f64]| {
+            for i in 0..n {
+                work[i] = point[i] - probe * (image[i] - rhs[i]);
+            }
+            project(work)?;
+            for i in 0..n {
+                let g = image[i] - rhs[i];
+                // Avoid losing the gradient to cancellation at a large seed.
+                work[i] = if !ARCHIVED && work[i] == point[i] - probe * g {
+                    g
+                } else {
+                    (point[i] - work[i]) / probe
+                };
+            }
+            norm(work)
+        };
         let mut theta: f64 = 1.;
         let mut residual = INITIAL_ERROR;
         if !ARCHIVED {
             best.copy_from_slice(&current);
             product(&current, &mut image)?;
-            for i in 0..n {
-                work[i] = current[i] - probe * (image[i] - rhs[i]);
-            }
-            project(&mut work)?;
-            for i in 0..n {
-                work[i] = (current[i] - work[i]) / probe;
-            }
-            residual = norm(&work)?;
+            residual = projected_norm(&current, &image, &mut work)?;
         }
         let mut iterations = 0;
         let mut zero_step = false;
@@ -333,6 +370,7 @@ impl Apgd {
                     gradient[i] = finite(gradient[i] - rhs[i])?;
                 }
                 let mut accepted = false;
+                let mut finite_trial = false;
                 for _ in 0..64 {
                     for i in 0..n {
                         trial[i] = y[i] - gradient[i] / scale;
@@ -346,30 +384,36 @@ impl Apgd {
                             accepted = true;
                             break;
                         }
-                        product(&delta, &mut image)?;
-                        let curvature = finite(dot(&delta, &image))?;
-                        let bound = finite(scale * dot(&delta, &delta))?;
-                        if curvature <= bound {
-                            accepted = true;
-                            break;
+                        // Overflow of a trial need not imply an invalid problem.
+                        // Apply L before squaring to keep tiny-operator bounds finite.
+                        if product(&delta, &mut image).is_ok() {
+                            let curvature = dot(&delta, &image);
+                            let bound: f64 = delta.iter().map(|d| d * (scale * d)).sum();
+                            let representable = curvature.is_finite() && bound.is_finite();
+                            finite_trial |= representable;
+                            if representable && curvature <= bound {
+                                accepted = true;
+                                break;
+                            }
                         }
                     }
-                    scale = finite(2. * scale)?;
+                    if scale > f64::MAX / 2. {
+                        break;
+                    }
+                    scale *= 2.;
+                }
+                if !accepted && !finite_trial {
+                    return Err(SolveError::NumericalOverflow);
                 }
                 if !accepted {
                     break 'iterations;
                 }
                 product(&trial, &mut image)?;
             }
+            let error = projected_norm(&trial, &image, &mut work)?;
             for i in 0..n {
-                work[i] = trial[i] - probe * (image[i] - rhs[i]);
-            }
-            project(&mut work)?;
-            for i in 0..n {
-                work[i] = (trial[i] - work[i]) / probe;
                 delta[i] = trial[i] - current[i];
             }
-            let error = norm(&work)?;
             if error < residual {
                 residual = error;
                 best.copy_from_slice(&trial);

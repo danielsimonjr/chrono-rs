@@ -366,6 +366,10 @@ index on early success, so `iterations` can be zero after one trial.
 The line search uses the same right-hand side on every projected step.
 It accepts equality at a fixed point. If the search exhausts its 64 attempts,
 the solver returns its best feasible point with the recorded residual.
+The checked port reports numerical overflow if every trial overflows.
+Zero scalar diagonals are allowed. A zero operator retains its feasible
+seed. Cohesive contacts use the initial search scale for the residual
+probe because rupture resets an over-tensile normal impulse to zero.
 A nonempty solve with zero tolerance reports `converged: false`.
 Empty input rows return the free velocities and
 `converged: true`. This API solves supplied rows independently of the
@@ -374,8 +378,11 @@ world's joint solver.
 For the archived contact stack and solver settings from 47d2a9b0d1,
 use `Apgd::solve_archived` or `solveApgd` with `compiledQuirks: true`.
 The archived WebAssembly path does not record new histories. Integrated
-rigid-body solves keep the older line search to reproduce the existing
-YAML trajectories.
+rigid-body and YAML solves use the corrected search by default. To replay
+older trajectories, enable `CompiledQuirks::apgd_search` in Rust,
+`world.setCompiledQuirks({ apgdSearch: true })` in WebAssembly, or the
+YAML loader's `compiledQuirks` setting. Disable compatibility flags before
+writing a checkpoint and reapply them after reading it.
 
 ### Sequential projected SOR in a rigid world
 
