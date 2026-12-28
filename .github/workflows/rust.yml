@@ -116,6 +116,9 @@ jobs:
           cargo run --locked --example checkpoint -- save target/native.bin
           node rust/tests/checkpoint.mjs dist-runtime/chrono_rs.wasm target/native.bin target/wasm.bin
           cargo run --locked --example checkpoint -- verify target/wasm.bin
+          cargo run --locked --example vehicle_train -- save target/train
+          node rust/tests/vehicle_train.mjs dist-runtime/chrono_rs.wasm target/train
+          cargo run --locked --example vehicle_train -- verify target/train
           cargo run --locked --example grains -- target
           node rust/tests/grains.mjs dist-runtime/chrono_rs.wasm target
       - name: Prepare standalone package

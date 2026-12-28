@@ -1,4 +1,5 @@
 //! Assemble a wheeled vehicle from a manifest and an in-memory part catalog.
+use super::shafts::{with_parts, with_train_mut};
 use super::{
     antiroll::write_bar,
     axle::{
@@ -6,16 +7,13 @@ use super::{
         write_solid, write_truck, SAE_SIZE,
     },
     chassis::{read_parts, write_chassis},
-    coupled::COUPLINGS,
     double::write_double,
     driveline::save_ids,
     geometry::{DATA, INPUT},
     independent::{write_multi, write_single, write_strut},
     semi::write_semi,
-    shafts::TRAIN,
     steering::{pitman_ids, rack_ids, rotary_values},
     three::write_three,
-    WORLD,
 };
 use crate::{
     antiroll::AntirollBar,
@@ -139,10 +137,8 @@ pub(super) fn assemble<V>(
         if data.try_reserve_exact(capacity).is_err() {
             return 0;
         }
-        let result = WORLD.with_borrow_mut(|world| {
-            let vehicle = TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| build(world, train, couplings))
-            })?;
+        let result = with_parts(|world, train, couplings| {
+            let vehicle = build(world, train, couplings)?;
             Some((vehicle, world.bodies().len()))
         });
         let Some((vehicle, count)) = result else {
@@ -775,7 +771,9 @@ fn xwd_drive(bias: f64) -> Option<XwdDrive> {
         if data.len() > 8 || data.iter().any(|&id| id as usize as f64 != id) {
             return None;
         }
-        XwdDrive::new(bias, data.iter().map(|&id| id as usize).collect())
+        let ids: Vec<usize> = data.iter().map(|&id| id as usize).collect();
+        super::shafts::live(&ids).then_some(())?;
+        XwdDrive::new(bias, ids)
     })
 }
 
@@ -789,8 +787,7 @@ pub extern "C" fn xwd_drive_apply(bias: f64, torque: f64) -> usize {
         if data.try_reserve_exact(1).is_err() {
             return 0;
         }
-        let Some((speed, torques)) = TRAIN.with_borrow_mut(|train| line.apply(train, torque))
-        else {
+        let Some((speed, torques)) = with_train_mut(|train| line.apply(train, torque)) else {
             return 0;
         };
         data.clear();
@@ -806,7 +803,7 @@ pub extern "C" fn xwd_drive_release(bias: f64) -> bool {
     let Some(line) = xwd_drive(bias) else {
         return false;
     };
-    TRAIN.with_borrow_mut(|train| line.release(train))
+    with_train_mut(|train| line.release(train))
 }
 
 /// Same records as wheeled_add, with brake triples (hub, -1, -1) or
@@ -863,6 +860,7 @@ fn simple_drive(
     ratios: [f64; 2],
     biases: [f64; 2],
 ) -> Option<SimpleDrive> {
+    super::shafts::live(&axles).then_some(())?;
     Some(SimpleDrive {
         axles,
         model: Driveline::new(fraction, ratios, biases)?,
@@ -896,8 +894,7 @@ pub extern "C" fn simple_drive_apply(
         if data.try_reserve_exact(5).is_err() {
             return 0;
         }
-        let Some((speed, torques)) = TRAIN.with_borrow_mut(|train| line.apply(train, torque))
-        else {
+        let Some((speed, torques)) = with_train_mut(|train| line.apply(train, torque)) else {
             return 0;
         };
         data.push(speed);
@@ -928,5 +925,5 @@ pub extern "C" fn simple_drive_release(
     ) else {
         return false;
     };
-    TRAIN.with_borrow_mut(|train| line.release(train))
+    with_train_mut(|train| line.release(train))
 }

@@ -151,6 +151,7 @@ for (let c = 0; c <= 35; c++) {
         ...r.cqw2]]));
     const l = multipliers(s.constraints);
     const loads = link.loads(l, { c: 2, cClamp: 30, recoveryClamp: 0.1, cCt: 3, cCqL: 0.5, cF: 1.5 });
+    assert.deepEqual(loads.multipliers, s.compiledQuirks ? l.slice(0, s.bilateral) : l);
     l.forEach((v, j) => rows.push([2, [j, v, loads.constraintC[j], loads.constraintCClamped[j], loads.constraintCt[j]]]));
     rows.push([3, [...loads.reactionForce, ...loads.reactionTorque, ...loads.residualCqL, ...loads.residualF]]);
     if (s.rotationRepresentation !== null) {
@@ -285,6 +286,7 @@ for (const name of ANGLE_SETS) {
     assert.equal(link.state().constraints, 19);
     const before = link.loads(multipliers(19));
     assert.equal(before.constraintC.length, 19);
+    assert.deepEqual(before.multipliers, multipliers(19));
     for (const n of [0, 13, 14, 18, 20, 1000]) assert.throws(() => link.loads(multipliers(n)), RangeError);
     // A factor that overflows the generalized forces is refused before the multipliers are taken.
     const saved = link.checkpoint();

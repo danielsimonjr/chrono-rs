@@ -49,8 +49,7 @@ impl ShapeAxis {
     /// The frame rotation of the shape in the body, as `ChBodyEasyCylinder::SetupBody` chooses it: a quarter turn about Y
     /// for X, about X for Y (which points the shape along -Y) and none for Z.
     pub fn rotation(self) -> Quat {
-        let half = std::f64::consts::FRAC_PI_4;
-        let (s, c) = half.sin_cos();
+        let (s, c) = crate::math::half_sin_cos(std::f64::consts::FRAC_PI_2);
         match self {
             Self::X => Quat::from_scalar_vector(c, Vec3::Y * s),
             Self::Y => Quat::from_scalar_vector(c, Vec3::X * s),

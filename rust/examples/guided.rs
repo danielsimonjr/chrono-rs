@@ -1,5 +1,7 @@
 //! Compare the guided rear axle stands against the WebAssembly samples,
 //! resuming the coupled checkpoint partway through the force pulse.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     axle::{GuidedSpec, LeafAxle},
     coupled::Couplings,
@@ -65,7 +67,7 @@ fn main() {
     for i in 0..=160 {
         let load = if i > 32 && i <= 128 { 9000. } else { 0. };
         if i == 64 {
-            (links, world, train) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            (links, world, train) = resume::restore(&bytes).expect("invalid checkpoint");
         } else if i > 0 {
             for (_, axle) in &rigs {
                 world

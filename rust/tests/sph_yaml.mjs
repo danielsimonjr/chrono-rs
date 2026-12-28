@@ -1,14 +1,15 @@
 // Run from the repository root after building the Wasm module. Checks the YAML exports of the explicit SPH step
 // (createSphRunFromYaml, createSphFsiFromYaml) on the files of data/yaml/fsi/sphere_drop, coarsened to a spacing of
-// 0.05 m (the 0.025 m of the files gives 91991 markers, above the 2^15 of a Wasm system):
+// 0.05 m (the 0.025 m of the files gives 91991 markers, above the 2^15 of a standalone Wasm run):
 // - the fluid file builds the same system as createSphRun with the settings that the file names (Tait, cubic spline,
 //   h = d0, four layers, delta-SPH 0.1, artificial viscosity 0.03, XSPH 0.5, RK2): the markers agree exactly and so
 //   does the state after one step;
 // - the FSI wrapper builds the coupled system (ChParserFsiYAML::CreateFsiSystem): the sphere, lifted as below, starts
 //   0.18 m above the free surface and falls freely in the first coupled steps (velocity g t to 1e-12 m/s, no fluid load), each coupling
 //   step of 1e-3 s taking ten fluid steps of 1e-4 s;
-// - rejected input (an unknown shifting method, a setting the step lacks, the files at their own spacing, more than
-//   4 MiB, a missing file) leaves the previous system as it was, and the memory stays below 96 MiB.
+// - rejected input (an unknown shifting method, a setting the step lacks, an oversized grid, more than
+//   4 MiB, a missing file) leaves the previous system as it was, and the small runs stay below 96 MiB.
+// - the full-resolution FSI examples at the end use the separate large-wrapper budget.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSphRun, createSphRunFromYaml, createSphFsiFromYaml } from "../web/chrono.mjs";
@@ -35,6 +36,40 @@ const files = {};
 for (const name of ["mbs.yaml", "mbs_model.yaml", "mbs_solver.yaml", "sph.yaml", "sph_model.yaml", "sph_solver.yaml"]) {
     files[name] = await read(name);
 }
+async function wrapperFiles(name) {
+    const file = filename => readFile(new URL(`../${name}/${filename}`, folder), "utf8");
+    const catalog = {};
+    for (const key of Object.keys(files)) catalog[key] = await file(key);
+    const text = await file(`fsi_${name}.yaml`);
+    return { text, catalog };
+}
+
+// Run with node --wasm-max-mem-pages=4096 sph_yaml.mjs <wasm> --low-memory
+// to check allocation failure in the same Wasm instance as a live run.
+if (process.argv.includes("--low-memory")) {
+    const compiled = await WebAssembly.compile(source);
+    const shared = await instantiate(compiled);
+    WebAssembly.instantiate = async () => shared;
+    try {
+        const run = await createSphRun(compiled, {
+            problem: "cfd", spacing: 1, soundSpeed: 10, layers: 1, box: { size: [2, 2, 2], sides: 0 },
+        });
+        run.step(1e-4);
+        const initial = run.state();
+        for (const name of ["baffle_flow", "cylinder_drop"]) {
+            const { text, catalog } = await wrapperFiles(name);
+            await assert.rejects(createSphFsiFromYaml(compiled, text, catalog), /TooLarge/);
+            assert.deepEqual(run.state(), initial);
+        }
+        run.step(1e-4);
+        assert.equal(run.state().time, 2e-4);
+        console.log("sph_yaml: allocation failures preserved the live run");
+    } finally {
+        WebAssembly.instantiate = instantiate;
+    }
+    process.exit(0);
+}
+
 // At 0.05 m the kernel support (2 h = 0.1 m) exceeds the 0.06 m between the sphere and the free surface, so the
 // coarse files also lift the sphere centre from 1.38 m to 1.5 m (a gap of 0.18 m).
 const coarse = {
@@ -161,7 +196,9 @@ const fsiExports = exports;
 const fsiBefore = values(fsiExports, fsiExports.sph_fsi_state());
 writeInput(fsiExports, [".", "fsi.yaml", wrapper, ...Object.entries({ ...coarse, "sph.yaml": "type: SPH" }).flat()].join("\0"));
 assert.equal(fsiExports.sph_run_create_yaml(1, false), -1);
-writeInput(fsiExports, [".", "fsi.yaml", wrapper, ...Object.entries(files).flat()].join("\0"));
+writeInput(fsiExports, [".", "fsi.yaml", wrapper, ...Object.entries({
+    ...files, "sph_solver.yaml": files["sph_solver.yaml"].replace("initial_spacing: 0.025", "initial_spacing: 0.01"),
+}).flat()].join("\0"));
 assert.equal(fsiExports.sph_run_create_yaml(1, false), -1);
 assert.equal(fsiExports.sph_fsi_step(-1), -1);
 assert.equal(fsiExports.sph_fsi_step(NaN), -1);
@@ -221,7 +258,7 @@ assert.equal(JSON.stringify(yaml.state()), before);
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
 
 // RUN and FSI in one instance: the system of sph_run_create (the widest Cam-Clay block of sph_run.mjs, 2^15 markers at
-// h = 1.55 spacings, after a recorded step) and then the largest coupled sphere_drop (0.04 m, 31164 markers, after a
+// h = 1.55 spacings, after a recorded step) and then a small coupled sphere_drop (0.04 m, 31164 markers, after a
 // coupling step). The instance holds one SPH system: a successful create of either kind replaces the other, so the
 // two never hold their neighbor lists at once and the memory stays below 96 MiB (102 MiB with both held). A refused
 // create keeps the system of either kind.
@@ -277,3 +314,70 @@ assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
     WebAssembly.instantiate = realInstantiate;
 }
 console.log(`sph_yaml: ok, memory ${memory.buffer.byteLength} bytes`);
+
+// Use the shipped resolution for the rigid wrappers. A shared instance
+// makes the rollback assertion cover the same Wasm slot as the failed load.
+{
+    const compiled = await WebAssembly.compile(source);
+    let shared;
+    WebAssembly.instantiate = async (...args) => {
+        shared ??= await instantiate(...args);
+        memory = shared.exports.memory;
+        return shared;
+    };
+    const close = (a, b, tol = 1e-12) => {
+        assert.equal(a.length, b.length);
+        a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < tol, `${i}: ${v} vs ${b[i]}`));
+    };
+    try {
+        for (const [name, fluid, wall, total, first, solid, pressure, speed, dt] of [
+            ["dam_break", 16731, 9735, 26480, [-5.9, -0.5, 0], [1, 0, 0.2], 18620, -4.9e-4, 5e-5],
+            ["baffle_flow", 25515, 68103, 102528, [-0.26, -0.4, 0], [-0.05, 0.25, 0], 1234.8, 0, 1e-4],
+            ["cylinder_drop", 53361, 38100, 92220, [-0.4, -0.4, 0], [-0.1, 0, 1.335], 5880, -9.8e-4, 1e-4],
+        ]) {
+            const { text, catalog } = await wrapperFiles(name);
+            const model = await createSphFsiFromYaml(compiled, text, catalog);
+            assert.equal(model.markers, total);
+            const checkInitial = () => {
+                const state = model.state();
+                assert.deepEqual([state.time, state.step, state.fluid, state.wall, state.markers.length],
+                    [0, dt, fluid, wall, total]);
+                close(state.markers[0].position, first);
+                close(state.markers[fluid + wall].position, solid);
+                close([state.markers[Math.floor(fluid / 2)].pressure], [pressure], 1e-10);
+                for (const b of state.bodies) {
+                    assert.deepEqual(b.force, [0, 0, 0]);
+                    assert.deepEqual(b.torque, [0, 0, 0]);
+                }
+            };
+            checkInitial();
+            const dense = catalog["sph_solver.yaml"].replace(/initial_spacing: [0-9.]+/, "initial_spacing: 0.001");
+            assert.notEqual(dense, catalog["sph_solver.yaml"]);
+            await assert.rejects(createSphFsiFromYaml(compiled, text, { ...catalog, "sph_solver.yaml": dense }), /TooLarge/);
+            await assert.rejects(createSphFsiFromYaml(compiled, text, { ...catalog, "sph.yaml": "type: SPH" }));
+            assert.throws(() => model.step(1e6));
+            checkInitial();
+            model.step();
+            const state = model.state();
+            assert.equal(state.time, dt);
+            assert.equal(state.markers.length, total);
+            for (const m of state.markers) {
+                assert.ok(m.position.every(Number.isFinite) && m.velocity.every(Number.isFinite));
+                assert.ok(Number.isFinite(m.pressure) && Number.isFinite(m.rho));
+            }
+            // The baffles are fixed. The cylinder starts clear of the
+            // fluid and falls freely for this step, so vz = -9.8 dt.
+            for (const b of state.bodies) {
+                assert.ok(b.force.every(Number.isFinite) && b.torque.every(Number.isFinite));
+                close(b.velocity, [0, 0, speed]);
+                if (name !== "baffle_flow") {
+                    close(b.force, [0, 0, 0]);
+                    close(b.torque, [0, 0, 0]);
+                }
+            }
+            console.log(`${name}: ${total} markers, peak Wasm memory ${memory.buffer.byteLength} bytes`);
+        }
+    } finally {
+        WebAssembly.instantiate = instantiate;
+    }
+}

@@ -647,6 +647,7 @@ fn sliding_seam_resumes_retained_spin_until_public_edit() {
         }
         let fresh = edited.checkpoint().unwrap();
         assert!(!retained(&fresh));
+        assert_eq!(fresh.windows(4).any(|tag| tag == b"QP01"), edit_spin);
         let mut clean = System::from_checkpoint(&fresh).unwrap();
         edited.step(DT).unwrap();
         clean.step(DT).unwrap();

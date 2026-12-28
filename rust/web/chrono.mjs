@@ -4559,14 +4559,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { shafts, sleeping, fixed, total };
         },
         // ChSystem::AddShaft: inertia in kg m², angle in rad, speed in rad/s, applied torque in N m. The shafts step
-        // with the bodies in one solve; this train is apart from the standalone shaft train of createSystem.
+        // with the bodies in one solve. A coupled system shares these IDs with its train and vehicles.
         addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false, ...rest } = {}) {
             check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
             const i = wasm.system_shaft_add(inertia, angle, speed, torque, fixed);
             check(i >= 0);
+            if (coupled) counts.shafts = i + 1;
             return i;
         },
         systemShaft: shaft => readSystemShaft(shaft),
+        // Torque in N m of a shaft link, including one added through the vehicle's train.
+        shaftReaction(link) {
+            const value = wasm.shaft_read(index(link, 2 ** 31), 2);
+            check(Number.isFinite(value));
+            return value;
+        },
         setSystemShaft(shaft, values) {
             check(values && typeof values === "object");
             const { inertia, angle, speed, torque, fixed, ...rest } = { ...readSystemShaft(shaft), ...values };
@@ -4578,6 +4585,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         addShaftGear(a, b, ratio) {
             const i = wasm.system_shaft_gear(index(a, 2 ** 31), index(b, 2 ** 31), ratio);
             check(i >= 0);
+            if (coupled) counts.links = i + 1;
             return i;
         },
         addShaftBodyRotation(shaft, body, axis) {
@@ -4595,7 +4603,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         removeShaft(shaft) {
             check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
         },
-        removeAllShafts: () => wasm.system_shafts_remove_all(),
+        removeAllShafts() {
+            const removed = wasm.system_shafts_remove_all();
+            if (coupled) counts.shafts = counts.links = 0;
+            return removed;
+        },
         // ChSystem::GetLinks: the joints, springs, torsion links and mesh links as items { kind: "joint" | "spring" | "torsion" |
         // "meshLink", index }, in the order in which they were added. No link here can be disabled, so numLinksActive() counts all.
         links: () => itemList(wasm.system_item_list(false)),
@@ -10222,6 +10234,8 @@ function sineFrame(frame) {
 // ChFsiSystem::DoStepDynamics (dt = 0: the step of the wrapper); state() gives the time, the step sizes, each FSI
 // body (multibody index, position, rotation, velocity, angular velocity, and the fluid force and torque of the last
 // exchange) and the markers. Throws with the reason for a wrapper that the readers or the builder refuse.
+// An explicit rigid wrapper permits 2^17 markers. Above 2^15 markers, allow 384 MiB for a fresh
+// instance and at most 2^23 neighbor entries per step. A rejected preflight preserves the live model.
 export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     const markers = sphYamlInput(wasm, 1, "fsi.yaml", wrapper, catalog, reference, compiledQuirks);
@@ -36233,6 +36247,7 @@ function lockObject(wasm) {
                 constraintCt: Array.from({ length: m }, (_, j) => v[3 * j + 2]),
                 reactionForce: Array.from(v.slice(at, at + 3)), reactionTorque: Array.from(v.slice(at + 3, at + 6)),
                 residualCqL: Array.from(v.slice(at + 6, at + 18)), residualF: Array.from(v.slice(at + 18, at + 30)),
+                multipliers: Array.from(v.slice(at + 30)),
             };
         },
     };

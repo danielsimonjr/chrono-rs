@@ -7,6 +7,7 @@ set(TESTS
     utest_CH_assembly
     utest_CH_assembly_contact
     utest_CH_composite_inertia
+    utest_CH_link_limits
     utest_CH_prismatic_spring
     utest_CH_remove_items
     utest_CH_body_auxref

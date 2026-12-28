@@ -123,9 +123,9 @@ pub struct Body {
     /// Use a unit rotation. Identity makes REF and COM coincide.
     pub reference_to_com: Frame,
     pub angular_velocity: Vec3,
-    // Unrounded ChFrameMoving state after a sliding contact. Public body
-    // fields remain authoritative if the caller changes either value.
-    pub(crate) rotation_state: Option<(Quat, Quat)>,
+    // Unrounded ChFrameMoving state after a sliding contact. A spin edit
+    // invalidates only the derivative, while a pose edit invalidates both.
+    pub(crate) rotation_state: Option<(Quat, Option<Quat>)>,
     // Pose-only scatter keeps ChFrameMoving's previous second derivative.
     scatter_qddot: Option<Quat>,
     // The part `s` of q̇ = (0, ω/2) q + s q that a frame setter left along q, with the q and ω that it belongs to.
@@ -1181,8 +1181,8 @@ pub struct CompiledQuirks {
     /// Reproduce the C++ behavior before #479, when [System::set_contact_stiff] only stored the flag.
     /// The default includes the stiffness and damping Jacobians in the solve.
     pub inert_contact_stiffness: bool,
-    /// Give the multipliers of [System::state_gather_reactions] as the compiled links do: zero for the limits of a
-    /// ChLinkLock (ChLinkLock.cpp:952, a TODO), and those before [System::constraints_fetch_reactions] for the universal,
+    /// Give the multipliers of [System::state_gather_reactions] as the historical links did: zero for the limits of a
+    /// ChLinkLock (before #430), and those before [System::constraints_fetch_reactions] for the universal,
     /// revolute-spherical and revolute-translational links, whose ConstraintsFetch_react scales a local copy
     /// (ChLinkUniversal.cpp:375, ChLinkRevoluteSpherical.cpp:375, ChLinkRevoluteTranslational.cpp:489).
     /// ChPhysicsItem.h documents that the item gathers its reactions and fetches them from the constraints, so the

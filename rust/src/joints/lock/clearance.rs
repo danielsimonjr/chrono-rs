@@ -18,7 +18,7 @@ pub struct LinkLockClearance {
     diameter: f64,
     contact_force: Vec3,
     contact_speed: Vec3,
-    /// Marker 2 in world axes at the last update.
+    /// Wall frame in world axes at the pin's axial position at the last update.
     marker2_abs: Option<Frame>,
 }
 
@@ -36,7 +36,6 @@ impl LinkLockClearance {
         let limit = link.limit_x();
         limit.set_active(true);
         limit.set_max(0.1);
-        limit.set_spring_coefficient_max(0.9);
         limit.set_min(-1000.);
         link.build_link_mask([false, false, false, false, true, true, false]);
         Self {
@@ -56,7 +55,7 @@ impl LinkLockClearance {
         &self.link
     }
 
-    /// The lock joint, for `Initialize`, the lock mask and [LinkLock::set_compiled_quirks]. With compiled quirks the
+    /// The lock joint, for `Initialize`, the lock mask and [LinkLock::set_compiled_quirks]. With legacy compiled quirks the
     /// friction acts only while the X row of the lock mask is active, which the constructor turns off
     /// (ChLinkLockClearance.cpp, `UpdateForces`), so [Self::set_friction] has no effect on the wall contact; and with
     /// that row locked the friction force on the pin points along its sliding, not against it.
@@ -94,15 +93,29 @@ impl LinkLockClearance {
         self.restitution
     }
 
-    /// `SetRestitution`. As in C++ the value becomes the stiffness of the cushion of the limit, whose thickness is zero,
-    /// so it does not change the contact: a rebound is the work of the solver. False, unchanged, for a negative or
-    /// non-finite value.
+    /// `SetRestitution` for radial wall impacts, independent of cushion stiffness. Reject negative or non-finite values.
     pub fn set_restitution(&mut self, restitution: f64) -> bool {
         set(&mut self.restitution, restitution)
-            && self
-                .link
-                .limit_x()
-                .set_spring_coefficient_max(self.restitution)
+    }
+
+    /// `IntLoadConstraint_C` for the velocity solve with c = 1/dt. Apply restitution for a closing speed
+    /// of at least 0.15 m/s reaching the wall within the step. Legacy compiled behavior omits restitution.
+    pub fn int_load_constraint_c(&self, c: f64, do_clamp: bool, recovery_clamp: f64) -> Vec<f64> {
+        let mut rhs = self.link.int_load_constraint_c(c, do_clamp, recovery_clamp);
+        let approach = self.link.state.rel_m_dt.pos.x;
+        if self.link.compiled_quirks || c <= 0. || self.restitution == 0. || approach < 0.15 {
+            return rhs;
+        }
+        if let Some(l) = self.link.limit(LockLimitDof::X) {
+            if l.is_active()
+                && l.upper_constraint_active()
+                && l.max() - self.link.state.rel_m.pos.x <= approach / c + 1e-12
+            {
+                let upper = self.link.mask.active() + usize::from(l.lower_constraint_active());
+                rhs[upper] = rhs[upper].min(-self.restitution * approach);
+            }
+        }
+        rhs
     }
 
     /// `GetDiameter`: the diameter of the pin, in metres.
@@ -191,20 +204,43 @@ impl LinkLockClearance {
         let mut next = self.clone();
         let [f1, f2] = [body1, body2].map(|b| Frame::new(b.position, b.rotation));
         let hole = f2 * self.link.marker2;
-        let across = f1.transform_point(self.link.marker1.position) - hole.position;
+        let pin = f1.transform_point(self.link.marker1.position);
+        let across = pin - hole.position;
         let axes = clearance_axes(hole.rotation.rotate(Vec3::Z), across);
         let turned = Frame {
             position: hole.position,
             rotation: Quat::from_axes(axes[0], axes[1], axes[2]),
         };
-        next.marker2_abs = Some(turned);
+        // Project onto the hole axis before adding the radial arm. An axial offset must not
+        // give the friction force an extra moment about the pin.
+        next.marker2_abs = Some(if self.link.compiled_quirks {
+            turned
+        } else {
+            Frame {
+                position: hole.position + axes[2] * across.dot(axes[2]),
+                ..turned
+            }
+        });
         next.link.marker2.rotation = (f2.rotation.conjugate() * turned.rotation).normalized();
-        let friction = next.contact(body1, body2);
-        let tangential = Vec3 {
-            x: 0.,
-            ..next.link.state.rel_m_dt.pos
+        let friction = next.contact(body1, body2, next.in_marker2(across).x);
+        let torque = if next.link.compiled_quirks {
+            Vec3::ZERO
+        } else {
+            // The lock applies forces at marker 1. Shift the moment to the contact point.
+            next.in_marker2(next.contact_pos_abs() - pin)
+                .cross(friction)
         };
-        let curvature = across.norm();
+        let velocity = next.link.state.rel_m_dt.pos;
+        // Only the in-plane velocity contributes to centripetal acceleration. The historical
+        // reference used the full marker separation and included the axial component of velocity.
+        let (curvature, speed2) = if next.link.compiled_quirks {
+            (
+                across.norm(),
+                velocity.y * velocity.y + velocity.z * velocity.z,
+            )
+        } else {
+            (axes[2].cross(across).norm(), velocity.y * velocity.y)
+        };
         next.link.update_with(
             body1,
             body2,
@@ -212,14 +248,14 @@ impl LinkLockClearance {
                 l.update_time(time)?;
                 super::pulley::impose(l, Vec3::new(self.clearance, 0., 0.));
                 // The centripetal acceleration of the pin about the hole center.
-                if curvature > 0. {
-                    l.state.delta_c_dtdt.pos.x = -tangential.dot(tangential) / curvature;
+                if curvature > 16. * f64::EPSILON * across.norm() {
+                    l.state.delta_c_dtdt.pos.x = -speed2 / curvature;
                 }
                 Some(())
             },
             |l| {
                 l.state.c_force = friction;
-                l.state.c_torque = Vec3::ZERO;
+                l.state.c_torque = torque;
             },
         )?;
         *self = next;
@@ -227,11 +263,20 @@ impl LinkLockClearance {
     }
 
     /// The contact force and speed of `UpdateForces`; returns the friction force on body 1 in the axes of marker 2.
-    fn contact(&mut self, body1: &LockBodyState, body2: &LockBodyState) -> Vec3 {
+    fn contact(&mut self, body1: &LockBodyState, body2: &LockBodyState, x: f64) -> Vec3 {
         let normal_force = -self.link.react_force.x;
         let normal = self.contact_normal_abs();
         let locked = self.link.mask.row(0).is_some_and(|r| r.is_active());
-        let touching = !self.link.compiled_quirks && normal_force != 0.;
+        let touching = !self.link.compiled_quirks
+            && normal_force < 0.
+            && self.link.limit(LockLimitDof::X).is_some_and(|l| {
+                l.is_active() && l.upper_constraint_active() && x >= l.max() - 1e-12
+            });
+        if !self.link.compiled_quirks && !touching {
+            self.contact_speed = Vec3::ZERO;
+            self.contact_force = Vec3::ZERO;
+            return Vec3::ZERO;
+        }
         let mut friction = Vec3::ZERO;
         if locked || touching {
             let point = self.contact_pos_abs();
@@ -241,12 +286,10 @@ impl LinkLockClearance {
             };
             self.contact_speed = speed(body1) - speed(body2);
             let tangential = self.contact_speed - normal * self.contact_speed.dot(normal);
-            let direction = if tangential.norm() > 0. {
-                tangential.normalized()
-            } else {
-                Vec3::ZERO
-            };
-            friction = direction * (self.friction * -normal_force);
+            let threshold = if self.link.compiled_quirks { 0. } else { 1e-12 };
+            if tangential.norm() > threshold {
+                friction = tangential.normalized() * (self.friction * -normal_force);
+            }
         }
         self.contact_force = normal * normal_force + friction;
         let on_pin = self.in_marker2(friction);

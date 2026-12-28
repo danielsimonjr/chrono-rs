@@ -263,7 +263,6 @@ __global__ void interactionGranMat_TriangleSoup_matBased(ChSystemDemMesh_impl::T
 
             // Transform LRF to GRF
             const unsigned int fam = d_triangleSoup->triangleFamily_ID[triangleIDs[triangleLocalID]];
-            bool valid_contact = false;
 
             // vector from center of mesh body to contact point, assume this can be held in a float
             float3 fromCenter;
@@ -272,9 +271,12 @@ __global__ void interactionGranMat_TriangleSoup_matBased(ChSystemDemMesh_impl::T
                 double3 pt1;  // Contact point on triangle
                 // NOTE sphere_pos_local is relative to THIS SD, not its owner SD
                 double3 sphCntr = int64_t3_to_double3(convertPosLocalToGlobal(thisSD, sphere_pos_local[sphereIDLocal], gran_params));
-                valid_contact = face_sphere_cd(node1[triangleLocalID], node2[triangleLocalID], node3[triangleLocalID], sphCntr, gran_params->sphereRadius_SU, normal, depth, pt1);
+                if (!face_sphere_cd(node1[triangleLocalID], node2[triangleLocalID], node3[triangleLocalID],
+                                    sphCntr, gran_params->sphereRadius_SU, normal, depth, pt1))
+                    continue;
+                if (SDTripletID(pointSDTriplet(pt1.x, pt1.y, pt1.z, gran_params), gran_params) != thisSD)
+                    continue;
 
-                valid_contact = valid_contact && SDTripletID(pointSDTriplet(pt1.x, pt1.y, pt1.z, gran_params), gran_params) == thisSD;
                 pt1_float = make_float3(pt1.x, pt1.y, pt1.z);
 
                 double3 meshCenter_double =
@@ -286,8 +288,8 @@ __global__ void interactionGranMat_TriangleSoup_matBased(ChSystemDemMesh_impl::T
                 fromCenter = make_float3(fromCenter_double.x, fromCenter_double.y, fromCenter_double.z);
             }
 
-            // If there is a collision, add an impulse to the sphere
-            if (valid_contact) {
+            // Only the owning subdomain contributes contact forces and history.
+            {
                 // TODO contact models
                 // Use the CD information to compute the force on the grElement
                 // normal points from triangle to sphere
@@ -522,7 +524,6 @@ __global__ void interactionGranMat_TriangleSoup(ChSystemDemMesh_impl::TriangleSo
 
             // Transform LRF to GRF
             const unsigned int fam = d_triangleSoup->triangleFamily_ID[triangleIDs[triangleLocalID]];
-            bool valid_contact = false;
 
             // vector from center of mesh body to contact point, assume this can be held in a float
             float3 fromCenter;
@@ -531,9 +532,12 @@ __global__ void interactionGranMat_TriangleSoup(ChSystemDemMesh_impl::TriangleSo
                 double3 pt1;  // Contact point on triangle
                 // NOTE sphere_pos_local is relative to THIS SD, not its owner SD
                 double3 sphCntr = int64_t3_to_double3(convertPosLocalToGlobal(thisSD, sphere_pos_local[sphereIDLocal], gran_params));
-                valid_contact = face_sphere_cd(node1[triangleLocalID], node2[triangleLocalID], node3[triangleLocalID], sphCntr, gran_params->sphereRadius_SU, normal, depth, pt1);
+                if (!face_sphere_cd(node1[triangleLocalID], node2[triangleLocalID], node3[triangleLocalID],
+                                    sphCntr, gran_params->sphereRadius_SU, normal, depth, pt1))
+                    continue;
+                if (SDTripletID(pointSDTriplet(pt1.x, pt1.y, pt1.z, gran_params), gran_params) != thisSD)
+                    continue;
 
-                valid_contact = valid_contact && SDTripletID(pointSDTriplet(pt1.x, pt1.y, pt1.z, gran_params), gran_params) == thisSD;
                 pt1_float = make_float3(pt1.x, pt1.y, pt1.z);
 
                 double3 meshCenter_double =
@@ -545,8 +549,8 @@ __global__ void interactionGranMat_TriangleSoup(ChSystemDemMesh_impl::TriangleSo
                 fromCenter = make_float3(fromCenter_double.x, fromCenter_double.y, fromCenter_double.z);
             }
 
-            // If there is a collision, add an impulse to the sphere
-            if (valid_contact) {
+            // Only the owning subdomain contributes contact forces and history.
+            {
                 // TODO contact models
                 // Use the CD information to compute the force on the grElement
                 float3 delta = -depth * normal;

@@ -194,18 +194,24 @@ fn boundary_point(a: Vec3, b: Vec3, c: Vec3, p: Vec3) -> Result<Option<Vec3>, Er
     if ![va, vb, vc].into_iter().all(f64::is_finite) {
         return Err(Error::NonFinite);
     }
+    // Keep the position of a collinear point exact even when the ratio
+    // along an edge is inexact. Scale the direction to bound its squared norm.
+    let edge_point = |origin: Vec3, edge: Vec3| {
+        let e = edge / extent(edge);
+        p - e.cross((p - origin).cross(e)) / e.norm_squared()
+    };
     let point = if d1 <= 0. && d2 <= 0. {
         a
     } else if d3 >= 0. && d4 <= d3 {
         b
     } else if vc <= 0. && d1 >= 0. && d3 <= 0. {
-        a + ab * (d1 / (d1 - d3))
+        edge_point(a, ab)
     } else if d6 >= 0. && d5 <= d6 {
         c
     } else if vb <= 0. && d2 >= 0. && d6 <= 0. {
-        a + ac * (d2 / (d2 - d6))
+        edge_point(a, ac)
     } else if va <= 0. && d4 >= d3 && d5 >= d6 {
-        b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)))
+        edge_point(b, c - b)
     } else {
         return Ok(None);
     };

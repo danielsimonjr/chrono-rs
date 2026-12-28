@@ -1,0 +1,33 @@
+name: DEM host contact and allocation regressions
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/dem-contact.yml'
+      - 'src/chrono_dem/gpu/**'
+      - 'src/chrono/gpu/ChGpuRuntime.h'
+      - 'src/chrono_dem/physics/ChSystemDem_impl.cpp'
+      - 'rust/src/dem/mesh.rs'
+      - 'rust/gpu/shaders/dem.wgsl'
+      - 'src/tests/rust/dem-*'
+      - 'rust/tests/dem-mesh-*.csv'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dem-host-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  dem-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check sphere contacts, ownership and both frictionless force blocks on the host
+        run: |
+          bash src/tests/rust/dem-contact-check.sh - "$RUNNER_TEMP/contacts"
+          cmp "$RUNNER_TEMP/contacts/cpp.csv" rust/tests/dem-mesh-loads.csv
+          bash src/tests/rust/dem-mesh-rolling.sh "$RUNNER_TEMP/seam" --seam
+          cmp "$RUNNER_TEMP/seam/cpp.csv" rust/tests/dem-mesh-seam.csv
+      - name: Trace query allocations with a host reduction double
+        run: bash src/tests/rust/dem-speed-check.sh

@@ -174,7 +174,7 @@ impl System {
     // `FsiDataManager::AddBceMarker` for `n` markers of `code` at index `at`, at rest at the origin.
     // False, unchanged, above [MAX_MARKERS].
     pub(super) fn insert_bce(&mut self, at: usize, n: usize, code: f64) -> bool {
-        if n > MAX_MARKERS - self.state.len() {
+        if n > Self::marker_limit(self.large_coupling) - self.state.len() {
             return false;
         }
         let c = &self.config;

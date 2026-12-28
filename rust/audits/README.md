@@ -45,7 +45,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono/utils | 18 | 658 | 0 | 95 | 563 | 100.0% |
 | src/chrono_cascade | 7 | 35 | 0 | 11 | 24 | 100.0% |
 | src/chrono_dem | 2 | 44 | 0 | 11 | 33 | 100.0% |
-| src/chrono_dem/gpu | 10 | 92 | 1 | 31 | 60 | 98.4% |
+| src/chrono_dem/gpu | 10 | 92 | 0 | 31 | 61 | 100.0% |
 | src/chrono_dem/physics | 4 | 187 | 0 | 15 | 172 | 100.0% |
 | src/chrono_dem/utils | 3 | 9 | 0 | 0 | 9 | 100.0% |
 | src/chrono_dem/visualization | 1 | 41 | 0 | 5 | 36 | 100.0% |
@@ -206,7 +206,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33738 | 21 | 5611 | 28106 | 99.93% |
+| **All folders** | 1607 | 33738 | 20 | 5611 | 28107 | 99.93% |
 
 ## Entries by source
 
@@ -735,7 +735,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMC.cu](ChDemSMC.cu.tsv) | 15 | 0 | 4 | 11 | 0 / 4 / 11 | 0 / 4 / 11 | 0 / 4 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
-| [ChDemSMCtrimesh.cu](ChDemSMCtrimesh.cu.tsv) | 4 | 1 | 1 | 2 | 0 / 1 / 3 | 0 / 1 / 3 | 1 / 1 / 2 | 100.0% | 100.0% | 66.7% |
+| [ChDemSMCtrimesh.cu](ChDemSMCtrimesh.cu.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 0 | 7 | 1 | 0 / 7 / 1 | 0 / 7 / 1 | 0 / 7 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 0 | 0 | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 100.0% | 100.0% | 100.0% |
 | [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 0 | 9 | 130 | 0 / 9 / 130 | 0 / 9 / 130 | 0 / 9 / 130 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33738 | 21 | 5611 | 28106 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 21 / 5643 / 28074 | 99.97% | 99.97% | 99.93% |
+| **All reviewed declarations** | 33738 | 20 | 5611 | 28107 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 20 / 5643 / 28075 | 99.97% | 99.97% | 99.93% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

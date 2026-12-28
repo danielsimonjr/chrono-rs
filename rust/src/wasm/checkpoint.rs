@@ -1,23 +1,17 @@
 //! Stage bytes in the same input buffer as geometry. Decode completely before
 //! replacing the active state. The JavaScript wrapper copies the buffer out.
-use super::{
-    controller::PID, coupled::COUPLINGS, dem::SYSTEM, geometry::INPUT, shafts::TRAIN, WORLD,
-};
+use super::{controller::PID, dem::SYSTEM, geometry::INPUT, WORLD};
 use crate::{controller::Pid, dem::Dem, physics::System};
 
 #[no_mangle]
 pub extern "C" fn checkpoint_save(kind: u32) -> usize {
     let bytes = match kind {
-        0 => WORLD.with_borrow(System::checkpoint),
+        // Kinds 3 and 4 remain ABI aliases for the standalone and coupled callers.
+        0 | 3 | 4 => WORLD
+            .with_borrow(System::checkpoint)
+            .and_then(super::wheeled_sync::wrap_checkpoint),
         1 => PID.with_borrow(Pid::checkpoint),
         2 => SYSTEM.with_borrow(|sim| sim.as_ref()?.checkpoint()),
-        3 => TRAIN.with_borrow(crate::shaft::checkpoint::save_train),
-        // With the state of a synced wheeled vehicle in the world.
-        4 => COUPLINGS
-            .with_borrow(|c| {
-                WORLD.with_borrow(|world| TRAIN.with_borrow(|train| c.checkpoint(world, train)))
-            })
-            .and_then(super::wheeled_sync::wrap_checkpoint),
         _ => None,
     };
     let Some(bytes) = bytes else { return 0 };
@@ -37,16 +31,7 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
         return super::peridynamics::load_checkpoint(INPUT.take());
     }
     INPUT.with_borrow(|bytes| match kind {
-        0 => {
-            let Some(world) = System::from_checkpoint(bytes) else {
-                return -1;
-            };
-            let count = world.bodies().len();
-            WORLD.with(|slot| slot.replace(world));
-            super::wheeled_sync::forget();
-            super::tracked_sync::forget();
-            count as i32
-        }
+        0 | 3 | 4 => super::wheeled_sync::load_coupled(bytes, kind),
         1 => {
             let Some(pid) = Pid::from_checkpoint(bytes) else {
                 return -1;
@@ -62,17 +47,6 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
             SYSTEM.with(|slot| slot.replace(Some(sim)));
             count as i32
         }
-        3 => {
-            let Some(train) = crate::shaft::checkpoint::load(bytes) else {
-                return -1;
-            };
-            let count = train.shafts.len();
-            TRAIN.with(|slot| slot.replace(train));
-            super::wheeled_sync::forget();
-            super::tracked_sync::forget();
-            count as i32
-        }
-        4 => super::wheeled_sync::load_coupled(bytes),
         _ => -1,
     })
 }

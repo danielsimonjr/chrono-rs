@@ -1,5 +1,7 @@
 //! Rebuild both HMMWVs and replay the replica's Wasm checkpoint while the
 //! steering is moving and the left front spindle is under load.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -125,7 +127,7 @@ fn main() {
             stock.advance(input, load);
             if i == 48 {
                 (replica.links, replica.world, replica.train) =
-                    Couplings::restore(&bytes).expect("invalid checkpoint");
+                    resume::restore(&bytes).expect("invalid checkpoint");
             } else {
                 replica.advance(input, load);
             }

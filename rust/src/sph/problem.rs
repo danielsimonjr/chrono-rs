@@ -254,6 +254,8 @@ impl ParticleProperties {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
     grid: Grid,
+    // Only the coupled YAML builder may request a larger explicit step.
+    pub(super) coupled_yaml: bool,
     spacing: f64,
     layers: i32,
     compiled_quirks: bool,
@@ -319,6 +321,7 @@ impl Problem {
             return None;
         }
         Some(Self {
+            coupled_yaml: false,
             grid,
             spacing,
             layers: layers as i32,
@@ -384,8 +387,13 @@ impl Problem {
 
     fn room(&self, extra: i64) -> Result<(), Error> {
         let total = (self.sph.len() + self.bce.len()) as i64;
+        let limit = if self.coupled_yaml {
+            MAX_POINTS.max(super::run::COUPLED_MARKERS)
+        } else {
+            MAX_POINTS
+        };
         match total.checked_add(extra) {
-            Some(n) if n <= MAX_POINTS as i64 => Ok(()),
+            Some(n) if n <= limit as i64 => Ok(()),
             _ => Err(Error::TooLarge),
         }
     }
@@ -1077,12 +1085,26 @@ impl Problem {
     /// `sqrt(K / rho)` with `K = E / (3 (1 - 2 nu))` for CRM, whose viscosity keeps the
     /// default 0.001 Pa·s.
     pub fn from_description(d: &SphDescription) -> Result<(Self, ParticleProperties), Error> {
+        Self::read_description(d, false)
+    }
+
+    pub(crate) fn from_coupled_description(
+        d: &SphDescription,
+    ) -> Result<(Self, ParticleProperties), Error> {
+        Self::read_description(d, true)
+    }
+
+    fn read_description(
+        d: &SphDescription,
+        coupled_yaml: bool,
+    ) -> Result<(Self, ParticleProperties), Error> {
         let grid = match d.geometry_type {
             GeometryType::Cartesian => Grid::Cartesian,
             GeometryType::Cylindrical => Grid::Cylindrical,
         };
         let layers = usize::try_from(d.sph.num_bce_layers).map_err(|_| Error::InvalidInput)?;
         let mut p = Self::new(grid, d.sph.initial_spacing, layers).ok_or(Error::InvalidInput)?;
+        p.coupled_yaml = coupled_yaml;
         match (grid, d.fluid_domain) {
             (Grid::Cartesian, _) if d.wave_tank.is_some() => {}
             (Grid::Cartesian, Some(Domain::Box(b))) => {

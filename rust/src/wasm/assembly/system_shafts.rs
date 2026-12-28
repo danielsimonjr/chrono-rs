@@ -1,5 +1,5 @@
 //! The shafts of the instance's system (ChSystem::AddShaft and the other shaft items of ChAssembly), stepped with
-//! its bodies by `step`. The standalone train of rust/src/wasm/shafts.rs is a separate train.
+//! its bodies by `step`. Vehicle and legacy train callers see these same IDs and reactions.
 use super::{input_name, DATA, WORLD};
 use crate::{coupled::Coupling, math::Vec3, shaft::Link, shaft::Shaft};
 
@@ -112,11 +112,13 @@ pub extern "C" fn system_shaft_remove(id: usize) -> bool {
 /// `ChSystem::RemoveAllShafts` with the shaft links and shaft-to-body constraints: the number of shafts removed.
 #[no_mangle]
 pub extern "C" fn system_shafts_remove_all() -> usize {
-    WORLD.with_borrow_mut(|world| world.remove_all_shafts())
+    let count = WORLD.with_borrow_mut(|world| world.remove_all_shafts());
+    super::super::wheeled_sync::forget();
+    super::super::tracked_sync::forget();
+    count
 }
 
-/// `ChSystem::GetShafts`: write the indices of the shafts that were not removed and return their number (at most
-/// [crate::physics::MAX_SHAFT_ITEMS]).
+/// `ChSystem::GetShafts`: write the indices of all live shafts and return their number.
 #[no_mangle]
 pub extern "C" fn system_shaft_ids() -> usize {
     write(WORLD.with_borrow(|world| world.shaft_ids().into_iter().map(|i| i as f64).collect()))
