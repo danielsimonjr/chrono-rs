@@ -18,9 +18,9 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.94%** (28,111 of 28,127 applicable entries).
+**Declaration coverage is 99.95%** (28,112 of 28,127 applicable entries).
 Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
-The audit has 16 open and 5,611 inapplicable entries.
+The audit has 15 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 
@@ -257,10 +257,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 16 | 5611 | 28111 | 99.94% |
+| Entries | 15 | 5611 | 28112 | 99.95% |
 | Rust items | 9 | 5616 | 28113 | 99.97% |
 | JavaScript items | 9 | 5647 | 28082 | 99.97% |
-| Tests | 16 | 5643 | 28079 | 99.94% |
+| Tests | 15 | 5643 | 28080 | 99.95% |
 
 The 1607 audits have 33738 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
@@ -891,6 +891,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [parser-fluid-yaml](tests/parser-fluid-yaml.csv) | 2530 × 3 | Members of the real ChParserSphYAML and ChParserTdpfYAML (sources compiled against stand-in Chrono::FSI headers whose SPH parameter structures and constructors are cut from the real ones) after they load the 10 fluid files of `data/yaml/fsi` and 28 synthetic files (every key, every enumeration value, unknown names, cylindrical walls, wave tank profiles, sea states, kernel processing, settings of the visualization plugins), 14 of which they reject; the settings of the plugins come from the parsers compiled with CHRONO_VSG and the real `Settings` classes cut from the visualization sources. The wave tank now selects DIFFUSION. Tests check all six shifting methods and reject the historical typo explicitly. | [Rust](tests/parser_fluid_yaml.rs) · [Wasm](tests/parser_fluid_yaml.mjs) | [Generator](../src/tests/rust/parser-fluid-yaml.sh) |
 | [rig-crm-yaml](tests/rig-crm-yaml.csv) | 378 × 3 | LoadTerrainSPH of the real ChParserWheelRigYAML, compiled with CHRONO_CRM and CHRONO_VSG against stand-in headers of Chrono::FSI (no fluid is computed): patch size, SPH and soil parameters, step, walls, initial pressure, visualization settings and notes of the three shipped CRM rigs and ten scenes of rig-crm-scenes.txt, the refusals with their texts, and the refusals of the parser compiled without CHRONO_CRM | [Rust](tests/rig_crm_yaml.rs) · [Wasm](tests/rig_crm_yaml.mjs) | [Generator](../src/tests/rust/rig-crm-yaml.sh) |
 | [parser-fsi-yaml](tests/parser-fsi-yaml.csv) | 5076 × 3 | Every call, with all its arguments, that the real ChParserSphYAML, ChParserTdpfYAML and ChParserFsiYAML make on Chrono::FSI (sources compiled against stand-in headers that record the calls, no fluid is computed) for the files of `data/yaml/fsi`, the files of parser-fluid-yaml and the scenes of parser-fsi-scenes.txt: problem construction, properties, bodies, meshes, wave maker laws and the state that the particle callback gives; the fluid type, getters, output folders, frames and output lines of FSI wrappers, and independent schedules for a second wrapper in the same process | [Rust](tests/parser_fsi_yaml.rs) · [Wasm](tests/parser_fsi_yaml.mjs) | [Generator](../src/tests/rust/parser-fsi-yaml.sh) |
+| [parser-fsi-reactions](tests/parser-fsi-reactions.csv) | 120 × 20 | TDPF wrapper output for lock, revolute and prismatic guides with both body orders. Each step compares both marker wrenches and the active constraint violations to a separate C++ SparseLU solve with shifted added mass. The [prescribed loads](tests/parser-fsi-loads.txt) come from the Rust sphere scene. This checks multibody reactions independently of SEA-Stack. | [Rust](tests/parser_fsi_yaml.rs) · [Wasm](tests/parser_fsi_yaml.mjs) | [Generator](../src/tests/rust/parser-fsi-reactions.sh) |
 | [parser-mbs-yaml](tests/parser-mbs-yaml.csv) | 10314 × 3 | Members of the real ChParserMbsYAML, ChParserVehicleYAML and ChParserWheelRigYAML after they load 51 YAML files of `data/yaml`, and of the ChParserFsiYAML reader (its source compiled against stand-ins of the Chrono::FSI types) after it loads the 10 FSI wrappers of `data/yaml/fsi` and 11 synthetic files (bodies, geometry, joints, bushings, constraints, springs, loads, controllers, motors, FEA beams, solvers, output and visualization settings, vehicle model files, wheel rig tests and plots), six of which they reject (three are CRM terrains that the reference build cannot load) | [Rust](tests/parser_mbs_yaml.rs) · [Wasm](tests/parser_mbs_yaml.mjs) | [Generator](../src/tests/rust/parser-mbs-yaml.sh) |
 | [field-boundary](tests/field-boundary.csv) | 34 × 37/85 | Directed surface heat flux on linear and quadratic faces with transients and steady states | [Rust](tests/field_boundary.rs) · [Wasm](tests/field_boundary.mjs) | [Generator](../src/tests/rust/field-boundary.sh) |
 | [mumps-engine](tests/mumps-engine.csv) | 2 × 11 | MUMPS 5.8.2 diagonal solve and singular null pivot, residual and backward error | [Rust](tests/direct_diagnostics.rs) · [Wasm](tests/direct_diagnostics.mjs) | [Generator](../src/tests/rust/mumps-engine.sh) |
