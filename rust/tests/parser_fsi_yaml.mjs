@@ -434,6 +434,51 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         }
         return createFsiYamlParser(source, all[name], all, "scenes", { data });
     };
+    // Compare ChOutputASCII reaction frames to the independent C++ solve
+    // in parser-fsi-reactions.sh. The same loads drive both multibody systems.
+    const rows = (await text("parser-fsi-reactions.csv")).trim().split("\n");
+    const loads = (await text("parser-fsi-loads.txt")).trim().split("\n").slice(1);
+    assert.equal(rows.length, 120);
+    assert.equal(loads.length, 120);
+    for (let test = 0; test < 6; ++test) {
+        const kind = ["LOCK", "REVOLUTE", "PRISMATIC"][test % 3];
+        const [a, b] = test < 3 ? ["ball", "floor"] : ["floor", "ball"];
+        const block = `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ${a}\n      body2: ${b}\n` +
+            "      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n";
+        const wrapper = await changed("fluid_only.yaml", [
+            ["mbs_model.yaml", "  bodies:\n", block], ["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"],
+            ["mbs.yaml", "fps: 25", "fps: 500"],
+        ]);
+        wrapper.setOutputDir("run");
+        const system = wrapper.createFsiSystem();
+        assert.deepEqual(wrapper.output(0), { mbs: 0, fluid: 0 });
+        for (let step = 1; step <= 20; ++step) {
+            const { force, torque } = system.step(0.002).loads[0];
+            const expected = loads[20 * test + step - 1].split(" ").map(Number);
+            [...force, ...torque].forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-9));
+            if (step === 1) assert.throws(() => system.step(0));
+            assert.equal(wrapper.output(step / 500).mbs, step);
+        }
+        system.reset();
+        assert.equal(wrapper.output(21 / 500).mbs, 21);
+        const file = new TextDecoder().decode(wrapper.outputFiles().mbs.bytes);
+        const frames = file.split("Joint 1 'guide'\n").slice(1);
+        assert.equal(frames.length, 22);
+        frames.forEach((frame, step) => {
+            const actual = frame.split("\n").slice(0, 3).flatMap(l => l.split(":")[1].trim().split(/\s+/))
+                .filter(x => x !== "|").map(Number);
+            assert.equal(actual.length, kind === "LOCK" ? 18 : 17);
+            if (!step || step === 21) return assert.ok(actual.slice(0, 12).every(x => x === 0));
+            const row = rows[20 * test + step - 1].split(",").map(Number);
+            assert.equal(row.length, 20);
+            assert.deepEqual(row.slice(0, 2), [test, step]);
+            actual.forEach((x, k) => {
+                const y = row[k + 2], bound = (k < 12 ? 1e-9 : 1e-12) + 5e-6 * Math.abs(y);
+                assert.ok(Math.abs(x - y) <= bound, `case ${test} step ${step} col ${k}: ${x} vs ${y}`);
+            });
+        });
+    }
+
     // Scene 6 of fsi-coupling.csv supplies gravity before each C++ step.
     // With no coupled bodies the free ball only accelerates under gravity.
     const frame = `time_step: 1e-3
@@ -486,8 +531,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     const s = p.createFsiSystem();
     assert.deepEqual(p.output(0), { mbs: 0, fluid: 0 });
     for (let i = 0; i < 20; i++) s.step(2e-3);
-    assert.throws(() => p.output(1), /joint reactions/);
-    assert.deepEqual(p.info().frames, { mbs: 1, fluid: 1 });
+    assert.deepEqual(p.output(1), { mbs: 1, fluid: 1 });
+    assert.deepEqual(p.info().frames, { mbs: 2, fluid: 2 });
     const [x, y] = p.multibodySystem().bodies[0].position;
     assert.ok(Math.abs(x - 0.05) < 1e-3 && Math.abs(y) < 1e-3);
     const state = s.state();

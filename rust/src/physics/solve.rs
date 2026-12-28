@@ -92,7 +92,7 @@ impl System {
                 vec![],
             ));
         }
-        let lu = self.factor_correction(diagonal)?;
+        let lu = Self::factor_correction(diagonal, &self.load_constraint_jacobians()?)?;
         Self::solve_correction(&lu, r, qc)
     }
 
@@ -100,9 +100,12 @@ impl System {
     /// StateSolveCorrection with a direct solver: LoadConstraintJacobians and LoadKRMMatrices, then the set-up of the
     /// factors). The rigid bodies, rods and non-stiff forces of [Self::check_rigid_solve] add no stiffness or damping
     /// matrix, so `c_v` and `c_x` have no term.
-    pub(super) fn factor_correction(&self, diagonal: Vec<f64>) -> Result<SparseLu, Error> {
+    pub(super) fn factor_correction(
+        diagonal: Vec<f64>,
+        rows: &[super::ConstraintRow],
+    ) -> Result<SparseLu, Error> {
         let n = diagonal.len();
-        let m = self.joints.len();
+        let m = rows.len();
         // Bound assembly and sparse fill. More rows than velocities imply
         // a singular multiplier block, so reject before allocating it.
         if m > n || n + m > 32768 {
@@ -113,7 +116,7 @@ impl System {
             .enumerate()
             .map(|(i, m)| (i, i, m))
             .collect();
-        for (i, row) in self.load_constraint_jacobians()?.iter().enumerate() {
+        for (i, row) in rows.iter().enumerate() {
             for &(j, value) in &row.jacobian {
                 entries.extend([(n + i, j, value), (j, n + i, value)]);
             }

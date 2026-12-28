@@ -1,0 +1,242 @@
+//! ChParserMbsYAML::SetIntegrator on a lock and a torque-driven revolute joint (#554).
+use chrono_rs::{
+    constrained_hht::JacobianUpdate,
+    mbs_yaml::{BuildError, Model, Part},
+    timestepper::TimestepperKind,
+};
+use std::collections::BTreeMap;
+
+const MODELS: &str = include_str!("mbs-yaml-kinds-models.yaml");
+const REFERENCE: &str = include_str!("mbs-yaml-integrators.csv");
+const SCENE: &str = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n\
+    simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
+const METHODS: [&str; 6] = [
+    "EULER_IMPLICIT_LINEARIZED",
+    "EULER_IMPLICIT",
+    "EULER_IMPLICIT_PROJECTED",
+    "HHT",
+    "HHT",
+    "EULER_IMPLICIT",
+];
+const CASES: [&str; 2] = ["joint_lock", "motor_rotation_force_constant"];
+
+fn settings(s: usize, m: usize, r: usize) -> String {
+    let (method, step, limit, modified, solver) = (
+        METHODS[m],
+        ["1e-3", "5e-4"][r],
+        if m == 5 { 1 } else { 16 },
+        m == 4,
+        ["SPARSE_LU", "PSOR"][s],
+    );
+    format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: 100\n")
+}
+
+fn build(solver: &str, case: &str, compiled: bool) -> Result<Model, BuildError> {
+    let (head, _) = MODELS.split_once("\n# case ").unwrap();
+    let marker = format!("\n# case {case}\n");
+    let tail = MODELS.split_once(&marker).unwrap().1;
+    let body = tail.split("# case ").next().unwrap();
+    let model = format!("{head}\n{body}");
+    let files = BTreeMap::from([("model", model.as_str()), ("solver", solver)]);
+    Model::parse_with(SCENE, &files, compiled)
+}
+
+fn check_integrator(model: &Model, m: usize) {
+    let system = model.system();
+    assert_eq!(system.timestepper_type().name(), METHODS[m]);
+    if m == 0 {
+        assert!(system.implicit_stepper().is_none());
+        return;
+    }
+    let stepper = system.implicit_stepper().unwrap();
+    if m == 2 {
+        assert_eq!(stepper.kind, TimestepperKind::EulerImplicitProjected);
+        return;
+    }
+    let c = stepper.controls;
+    assert_eq!(c.max_iterations, if m == 5 { 1 } else { 16 });
+    assert_eq!(
+        [
+            c.relative_tolerance,
+            c.state_tolerance,
+            c.multiplier_tolerance
+        ],
+        [1e-6, 1e-9, 1e-7]
+    );
+    assert!(!c.accept_terminated);
+    if matches!(m, 3 | 4) {
+        assert_eq!(stepper.kind, TimestepperKind::Hht { alpha: -0.2 });
+        assert_eq!(
+            c.jacobian_update,
+            if m == 4 {
+                JacobianUpdate::EveryStep
+            } else {
+                JacobianUpdate::EveryIteration
+            }
+        );
+        assert_eq!(c.step_control, m == 4);
+    } else {
+        assert_eq!(stepper.kind, TimestepperKind::EulerImplicit);
+    }
+}
+
+// At 0.5 ms, converting gap roundoff to acceleration divides by beta*h^2
+// (9e-8 for HHT). The resulting reactions at startup reach about 1000 N.
+// Keep independent absolute limits on poses, velocities, gaps and reactions.
+// Measured maxima on the direct controls are 3.4e-13, 3.3e-10, 7.9e-14 and 1.7e-7.
+const BOUNDS: [f64; 4] = [2e-12, 2e-9, 3e-13, 1e-6];
+
+#[test]
+fn constrained_integrators_match_cpp() {
+    let rows: Vec<Vec<f64>> = REFERENCE
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 208);
+    let mut worst = [0f64; 4];
+    let mut failures = 0;
+    let mut index = 0;
+    for s in 0..2 {
+        for (m, method) in METHODS.iter().enumerate() {
+            for (c, case) in CASES.iter().enumerate() {
+                for r in 0..2 {
+                    let mut model = build(&settings(s, m, r), case, true).unwrap();
+                    check_integrator(&model, m);
+                    for step in 1..=(4 << r) {
+                        let row = &rows[index];
+                        index += 1;
+                        assert_eq!(row.len(), 48);
+                        assert_eq!(&row[..4], [s as f64, m as f64, c as f64, r as f64]);
+                        if row[4] < 0. {
+                            assert!(m == 5 || s == 1 && matches!(m, 3 | 4));
+                            assert_eq!(row[4], if m == 4 { -1. } else { -2. });
+                            let before = model.system().state_gather().unwrap();
+                            let reactions = model.system().state_gather_reactions().unwrap();
+                            let failure = model.try_step().unwrap_err();
+                            assert_eq!(failure.part, Part::Integrator);
+                            assert_eq!(failure.name, *method);
+                            assert_eq!(before, model.system().state_gather().unwrap());
+                            assert_eq!(reactions, model.system().state_gather_reactions().unwrap());
+                            failures += 1;
+                            break;
+                        }
+                        assert_eq!(row[4], step as f64);
+                        model.try_step().unwrap();
+                        let system = model.system();
+                        assert_eq!(system.time(), row[5]);
+                        if let Some(it) = system.implicit_stepper() {
+                            assert_eq!(
+                                it.step_counts(),
+                                [row[6] as usize, row[7] as usize, row[8] as usize],
+                                "row {index}"
+                            );
+                        }
+                        let mut check = |group: usize, value: f64, col: usize| {
+                            let err = (value - row[col]).abs();
+                            worst[group] = worst[group].max(err);
+                            assert!(
+                                err <= BOUNDS[group],
+                                "row {index} column {col} {method}: {value} vs {}",
+                                row[col]
+                            );
+                        };
+                        for (b, body) in system.bodies().iter().skip(1).enumerate() {
+                            let (p, q, v, w) = (
+                                body.position,
+                                body.orientation,
+                                body.velocity,
+                                body.angular_velocity,
+                            );
+                            for (k, x) in [
+                                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                check(usize::from(k > 6), x, 9 + 13 * b + k);
+                            }
+                        }
+                        let gaps = system.load_constraint_jacobians().unwrap();
+                        let reactions = system.state_gather_reactions().unwrap();
+                        assert_eq!(gaps.len(), row[35] as usize);
+                        assert_eq!(reactions.len(), gaps.len());
+                        for (i, (gap, reaction)) in gaps.iter().zip(reactions).enumerate() {
+                            check(2, gap.gap, 36 + i);
+                            check(3, reaction, 42 + i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!((index, failures), (rows.len(), 16));
+    println!("pose, velocity, gap, multiplier errors {worst:?}");
+}
+
+#[test]
+fn substitution_and_settings_are_observable() {
+    let first_y = |solver: &str| {
+        let mut model = build(solver, CASES[0], true).unwrap();
+        model.try_step().unwrap();
+        model.system().bodies()[1].position.y
+    };
+    let linear = first_y(&settings(0, 0, 0));
+    for m in 1..5 {
+        let expected = REFERENCE
+            .lines()
+            .find(|line| line.starts_with(&format!("0,{m},0,0,1,")))
+            .unwrap()
+            .split(',')
+            .nth(10)
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert!((linear - expected).abs() > 1e-9);
+        assert!((first_y(&settings(0, m, 0)) - expected).abs() < BOUNDS[0]);
+    }
+    let psor = settings(1, 2, 0);
+    assert!(
+        (first_y(&psor) - first_y(&psor.replace("iterations: 100", "iterations: 1"))).abs() > 1e-9
+    );
+    // Corrected default PSOR honors HHT's mass factor. It converges to the direct result.
+    for case in CASES {
+        let solve = |s| {
+            let mut model = build(&settings(s, 3, 0), case, false).unwrap();
+            model.try_step().unwrap();
+            model.system().state_gather().unwrap()
+        };
+        let (direct, sweep) = (solve(0), solve(1));
+        for (a, b) in direct.v.iter().zip(&sweep.v) {
+            assert!((a - b).abs() < BOUNDS[1]);
+        }
+    }
+}
+
+#[test]
+fn reject_invalid_settings_and_unsupported_models_by_method() {
+    for m in [1, 3] {
+        for (from, to) in [
+            ("1e-3", "0"),
+            ("states: 1e-9", "states: 0"),
+            ("multipliers: 1e-7", "multipliers: -1"),
+            ("rel_tolerance: 1e-6", "rel_tolerance: -1"),
+            ("iterations: 16", "iterations: 0"),
+            ("iterations: 16", "iterations: 100001"),
+            ("PSOR", "APGD"),
+            ("PSOR", "PSOR\n  warm_start: true"),
+        ] {
+            let err = build(&settings(1, m, 0).replace(from, to), CASES[0], false).unwrap_err();
+            assert_eq!(err.part, Part::Integrator);
+            assert_eq!(err.name, METHODS[m]);
+        }
+    }
+    for case in [
+        "bushing_lock",
+        "motor_rotation_speed_revolute",
+        "motor_rotation_force_sine",
+    ] {
+        let err = build(&settings(0, 3, 0), case, false).unwrap_err();
+        assert_eq!(err.part, Part::Integrator);
+        assert_eq!(err.name, "HHT");
+    }
+}

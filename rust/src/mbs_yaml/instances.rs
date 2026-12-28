@@ -651,6 +651,14 @@ impl Model {
     /// and their nodes have the identifiers of their objects or files; the others count from one. The force of a spring or
     /// a bushing is that of the present state; the compiled objects hold zero before the first step of their instance.
     pub fn output_components(&self) -> Option<Components> {
+        self.output_with_multipliers(None)
+    }
+
+    // The TDPF parser builds the same joint list in the same order as this model.
+    pub(super) fn output_with_multipliers(
+        &self,
+        mut multipliers: Option<&[f64]>,
+    ) -> Option<Components> {
         let system = &self.system;
         let id = |i: usize| i32::try_from(i + 1).ok();
         let d = &self.description;
@@ -668,9 +676,18 @@ impl Model {
         for (k, ((_, joint), mount)) in self.joints.iter().zip(&self.mounts).enumerate() {
             let ends = system.joints.get(*joint)?.bodies();
             let bodies = [system.body(ends[0])?, system.body(ends[1])?];
-            let loads = reactions(system, *joint);
+            let (loads, rows) = if let Some(all) = multipliers {
+                let (rows, rest) = all.split_at_checked(mount.constraint_violation().len())?;
+                multipliers = Some(rest);
+                (None, Some(rows))
+            } else {
+                (reactions(system, *joint), None)
+            };
             out.joints
-                .push(joint_state(id(k)?, mount.clone(), bodies, loads)?);
+                .push(joint_state(id(k)?, mount.clone(), bodies, loads, rows)?);
+        }
+        if multipliers.is_some_and(|rest| !rest.is_empty()) {
+            return None;
         }
         for (k, (name, bushing)) in self.bushings.iter().enumerate() {
             let w = match evaluated(k, self.bushings.len()) {

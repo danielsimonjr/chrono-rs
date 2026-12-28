@@ -1371,7 +1371,7 @@ fn refusals_keep_the_state() {
         &[("mbs_model.yaml", "  bodies:\n", &spherical)],
         "only LOCK, REVOLUTE and PRISMATIC",
     );
-    // A guided ball moves along its axis only; the reactions of the joint are not kept for the output.
+    // A guided ball moves along its axis only. Both phases can still write after stepping.
     let prismatic = joint("PRISMATIC");
     let mut p = changed(
         "fluid_only.yaml",
@@ -1387,9 +1387,8 @@ fn refusals_keep_the_state() {
     for _ in 0..20 {
         s.step(2e-3).unwrap();
     }
-    let e = p.output(1., s.get()).unwrap_err().to_string();
-    assert!(e.contains("joint reactions"), "{e}");
-    assert_eq!(p.frames(), [1, 1]);
+    assert_eq!(p.output(1., s.get()).unwrap(), [Some(1), Some(1)]);
+    assert_eq!(p.frames(), [2, 2]);
     let position = p
         .multibody_system(s.get())
         .unwrap()
@@ -1439,4 +1438,102 @@ fn a_phase_with_visualization_is_drawn() {
     assert!(!p.cfd_parser().parser().visual.render);
     let set = p.set_output_dir("run", |_| true).unwrap();
     assert_eq!(set.create, ["run/images", "run/mbs", "run/fluid"]);
+}
+
+/// Compare both marker wrenches and violations against ChSystemNSC/SparseLU
+/// at every step. Only the external loading is prescribed on the C++ side.
+#[test]
+fn floating_joint_output() {
+    const REACTIONS: &str = include_str!("parser-fsi-reactions.csv");
+    const INPUTS: &str = include_str!("parser-fsi-loads.txt");
+    let mut rows = REACTIONS.lines();
+    let mut inputs = INPUTS.split_whitespace().map(|x| x.parse::<f64>().unwrap());
+    for case in 0..6 {
+        let kind = ["LOCK", "REVOLUTE", "PRISMATIC"][case % 3];
+        let (a, b) = if case < 3 {
+            ("ball", "floor")
+        } else {
+            ("floor", "ball")
+        };
+        let block = format!("  joints:\n    - name: guide\n      type: {kind}\n      body1: {a}\n      body2: {b}\n      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n");
+        let mut p = changed(
+            "fluid_only.yaml",
+            &[
+                ("mbs_model.yaml", "  bodies:\n", &block),
+                ("fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"),
+                ("mbs.yaml", "fps: 25", "fps: 500"),
+            ],
+        )
+        .unwrap();
+        p.set_output_dir("run", |_| true).unwrap();
+        let mut s = p.create_fsi_system(&sphere).unwrap();
+        assert_eq!(p.output(0., s.get()).unwrap(), [Some(0), Some(0)]);
+        for step in 1..=20 {
+            let CoupledSystem::Tdpf(tdpf) = &mut s else {
+                panic!("a TDPF system")
+            };
+            let system = &mut tdpf.system;
+            if case == 0 && step == 1 {
+                for &m in system.model().added_mass_row(0).unwrap() {
+                    assert!((m - inputs.next().unwrap()).abs() < 1e-12);
+                }
+            }
+            let load = system.step(0.002).unwrap()[0];
+            let (f, t) = (load.force, load.torque);
+            for x in [f.x, f.y, f.z, t.x, t.y, t.z] {
+                assert!((x - inputs.next().unwrap()).abs() < 1e-9);
+            }
+            if step == 1 {
+                assert!(system.step(0.).is_none());
+            }
+            assert_eq!(
+                p.output(f64::from(step) / 500., s.get()).unwrap()[0],
+                Some(step)
+            );
+        }
+        let CoupledSystem::Tdpf(tdpf) = &mut s else {
+            unreachable!()
+        };
+        tdpf.system.reset();
+        assert_eq!(p.output(21. / 500., s.get()).unwrap()[0], Some(21));
+        let (_, data) = p.mbs_parser().output_file().unwrap().unwrap();
+        let text = String::from_utf8(data).unwrap();
+        let frames: Vec<_> = text.split("Joint 1 'guide'\n").skip(1).collect();
+        assert_eq!(frames.len(), 22);
+        for (step, frame) in frames.iter().enumerate() {
+            let actual: Vec<f64> = frame
+                .lines()
+                .take(3)
+                .flat_map(|line| line.split_once(':').unwrap().1.split_whitespace())
+                .filter(|x| *x != "|")
+                .map(|x| x.parse().unwrap())
+                .collect();
+            assert_eq!(actual.len(), if kind == "LOCK" { 18 } else { 17 });
+            if step == 0 || step == 21 {
+                assert_eq!(actual[..12], [0.; 12]);
+                continue;
+            }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 20);
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            for (k, (&x, &y)) in actual.iter().zip(&row[2..]).enumerate() {
+                // ChOutputASCII prints six significant digits.
+                let bound = if k < 12 {
+                    1e-9 + 5e-6 * y.abs()
+                } else {
+                    1e-12 + 5e-6 * y.abs()
+                };
+                assert!(
+                    (x - y).abs() <= bound,
+                    "case {case} step {step} col {k}: {x} vs {y}"
+                );
+            }
+        }
+    }
+    assert!(inputs.next().is_none() && rows.next().is_none());
 }

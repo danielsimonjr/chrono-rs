@@ -78,17 +78,19 @@ pub struct FloatingSystem {
     added: AddedMass,
     time: f64,
     links: Vec<Compiled>,
+    // Active lock rows in link order. Springs do not contribute rows.
+    multipliers: Vec<f64>,
     /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
     recovery: f64,
 }
 
 /// `M u = r` with `Cq u = b`: `u* = M⁻¹ r`, `(Cq M⁻¹ Cqᵀ) λ = Cq u* − b`, `u = u* − M⁻¹ Cqᵀ λ`.
 /// The Schur complement is scaled by its largest diagonal entry before the solve.
-fn solve_saddle(m: &[f64], r: &[f64], cq: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+fn solve_saddle(m: &[f64], r: &[f64], cq: &[Vec<f64>], b: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> {
     let n = r.len();
     let k = cq.len();
     if k == 0 {
-        return solve_general(m, r, n);
+        return Some((solve_general(m, r, n)?, Vec::new()));
     }
     let w = k + 1;
     let mut right = vec![0.; n * w];
@@ -116,11 +118,12 @@ fn solve_saddle(m: &[f64], r: &[f64], cq: &[Vec<f64>], b: &[f64]) -> Option<Vec<
         .chain(g.iter_mut())
         .for_each(|v| *v /= scale);
     let lambda = solve_general(&schur, &g, k)?;
-    Some(
+    Some((
         (0..n)
             .map(|i| x[i * w] - (0..k).fold(0., |s, c| s + x[i * w + 1 + c] * lambda[c]))
             .collect(),
-    )
+        lambda,
+    ))
 }
 
 impl FloatingSystem {
@@ -206,8 +209,14 @@ impl FloatingSystem {
             added,
             time: 0.,
             links: Vec::new(),
+            multipliers: Vec::new(),
             recovery: 0.6,
         })
+    }
+
+    /// Constraint forces in ChLinkLock row order after a successful step.
+    pub(crate) fn joint_multipliers(&self) -> Option<&[f64]> {
+        (self.time > 0.).then_some(&self.multipliers)
     }
 
     pub fn time(&self) -> f64 {
@@ -250,6 +259,7 @@ impl FloatingSystem {
     pub fn reset(&mut self) {
         self.bodies = self.initial.clone();
         self.model.reset();
+        self.multipliers.clear();
         self.time = 0.;
     }
 
@@ -321,8 +331,13 @@ impl FloatingSystem {
             *rhs += (0..n6).fold(0., |s, c| s + m[r * n6 + c] * u[c]);
         }
         let (cq, qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
-        let next = solve_saddle(&m, &rhs, &cq, &qc)?;
-        if !next.iter().all(|v| v.is_finite()) {
+        let (next, mut multipliers) = solve_saddle(&m, &rhs, &cq, &qc)?;
+        // Our Schur solve subtracts Cqᵀ λ. StateSolveCorrection returns the
+        // opposite impulse, then EulerImplicitLinearized divides it by dt.
+        for value in &mut multipliers {
+            *value = -*value / h;
+        }
+        if !next.iter().chain(&multipliers).all(|v| v.is_finite()) {
             return None;
         }
         let mut bodies = self.bodies.clone();
@@ -337,6 +352,7 @@ impl FloatingSystem {
             }
         }
         self.bodies = bodies;
+        self.multipliers = multipliers;
         self.model.commit(pending);
         self.time += h;
         Some(loads)

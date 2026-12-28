@@ -8,9 +8,9 @@ viscosity_method	45	rust/src/sph/crm.rs Params::viscosity	createSph crm viscosit
 boundary_method	46	rust/src/sph/run.rs Config::boundary_method — set by Config::from_description from a fluid file and by System::set_boundary_method	createSphRun boundaryMethod	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv cases 20 to 23: RK2 steps with the real CfdHolmesBC_D and CrmHolmesBC_D, to 1e-11.
 kernel_type	47	rust/src/sph/crm.rs Params::kernel	createSph crm kernel	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
 shifting_method	48	rust/src/mbs_yaml/sph.rs SphParameters::shifting_method	createSph shifting method; createSphRun({ shifting: { method } })	rust/tests/sph_shifting.rs (not named) + rust/tests/sph_shifting.mjs
-gridSize	50	rust/src/sph/grid.rs (grid size of the neighbor search)	createSph().neighborSearch size	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
-worldOrigin	51	rust/src/sph/grid.rs (grid origin)	createSph().neighborSearch origin	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
-cellSize	52	rust/src/sph/grid.rs (cell size)	createSph().neighborSearch cellSize	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
+gridSize	50	rust/src/sph/grid.rs Grid::size (grid size of the neighbor search) + rust/src/sph/grid.rs Grid::new	createSph().neighborSearch size	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
+worldOrigin	51	rust/src/sph/grid.rs Grid::origin (grid origin) + rust/src/sph/grid.rs Grid::new	createSph().neighborSearch origin	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
+cellSize	52	rust/src/sph/grid.rs Grid::cell (cell size) + rust/src/sph/grid.rs Grid::new	createSph().neighborSearch cellSize	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
 d0	57	rust/src/sph/crm.rs Params::d0; rust/src/sph/problem.rs Problem::spacing	buildSphProblem spacing	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 d0_multiplier	59	rust/src/mbs_yaml/sph.rs SphParameters::d0_multiplier	describeMbsYaml (row d0_multiplier of the sph kind)	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
 h	60	rust/src/sph/crm.rs Params::h	createSph crm h	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs

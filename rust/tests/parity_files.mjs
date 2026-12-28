@@ -145,7 +145,7 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
 
 // Each kind of wrong row must be found, and the correct row must pass.
 {
-    const { auditFindings } = await import("../audit-rows.mjs");
+    const { auditFindings, rustReferenceKind } = await import("../audit-rows.mjs");
     const rust = new Map([
         ["rust/src/math.rs", "pub struct Frame { pub pos: f64 }\nimpl Frame {\n    pub const fn new() -> Self { Frame { pos: 0.0 } }\n}\n"],
         ["rust/src/math/ops.rs", "impl Frame {\n    pub fn inverse(&self) -> Self { *self }\n}\n#[derive(Clone)]\npub struct Pose;\n"],
@@ -180,6 +180,53 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
     assert.deepEqual(kinds([row("missing", "createFrameOps.compose", "rust/tests/frame.mjs — Unrelated.")]), ["test-unnamed"]);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/other.rs (not named) — Runs a step.")]), []);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/absent.rs (not named) — No file.")]), ["test-file"]);
+    // File presence does not establish a symbol. A module-wide claim can cite
+    // several files, but must state why no individual item applies.
+    const bare = "rust/src/math.rs";
+    const mixed = "rust/src/math.rs Frame::inverse + rust/src/other.rs";
+    const reason = " — module-wide: the namespace spans both public modules";
+    for (const join of ["and", "or"]) {
+        const pair = `${bare} ${join} rust/src/other.rs`;
+        assert.equal(rustReferenceKind(pair), "moduleOnly");
+        assert.equal(rustReferenceKind(pair + " Body"), "mixed");
+        assert.deepEqual(kinds([row(pair + reason, good[4], good[5])]), []);
+    }
+    for (const field of [bare, mixed]) {
+        assert.deepEqual(kinds([row(field, good[4], good[5])]), ["rust-module"]);
+        assert.deepEqual(kinds([row(field + reason, good[4], good[5])]), []);
+    }
+    for (const invalid of ["", "  ", " . "]) {
+        assert.deepEqual(kinds([row(bare + " — module-wide: " + invalid, good[4], good[5])]), ["rust-module"]);
+    }
+    assert.deepEqual(kinds([row("rust/src/absent.rs" + reason, good[4], good[5])]), ["rust-file"]);
+    assert.deepEqual(kinds([row(mixed.replace("inverse", "absent") + reason, good[4], good[5])]), ["rust-member"]);
+
+    const folder = "src/chrono/collision/bullet/(folder)";
+    const folderText = "name\tsource\trust\tjs\tevidence\ncbtBox\tcbtBox.h:2\t" +
+        mixed + reason + "\t" + good[4] + "\t" + good[5] + "\n";
+    const refs = new Map([
+        [path, { file: "a.tsv", rows: [
+            ["bare", "1", bare, good[4], good[5]],
+            ["module", "2", bare + ", rust/src/other.rs" + reason, good[4], good[5]],
+            ["named", "3", good[3] + " + rust/src/other.rs Body", good[4], good[5]],
+            ["open", "4", "missing", good[4], good[5]],
+            ["other", "5", "rust/gpu/src/scm.rs contact", good[4], good[5]],
+            ["na", "6", na, na, na],
+        ] }],
+        [folder, { file: "bullet.folder.tsv", rows: folderRows(folderText, folder, undefined, () => true) }],
+    ]);
+    const flags = new Map([[`${path}:1`, new Set(["rust"])]]);
+    const { total, headers } = auditCounts(refs, flags);
+    assert.deepEqual(total.references, { named: 1, moduleOnly: 2, mixed: 1, external: 1 });
+    assert.deepEqual(total.row, { closed: 4, open: 2, na: 1 });
+    assert.equal(headers.get(folder).references.mixed, 1);
+    const report = reviewSummary(refs, flags);
+    assert.ok(report.includes("| 1 | 2 | 1 | 1 |"));
+    assert.ok(report.includes("| 1 | Modules only | **Missing rationale** |"));
+    assert.ok(report.includes("| cbtBox.h:2 | Mixed | the namespace spans both public modules |"));
+    assert.ok(auditProgress(total).includes("2 module-only and 1 mixed"));
+    assert.ok(auditProgress(total).includes("4 of 6 applicable entries"));
+
     // Tests of the GPU crate must name the item too.
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/gpu/tests/frame.rs — On a GPU.")]), []);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::far_member", "missing", "missing")]), ["rust-member-elsewhere"]);

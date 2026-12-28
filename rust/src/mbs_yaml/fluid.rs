@@ -589,8 +589,7 @@ impl FsiParser {
 
     /// `Output(time)`: write the frame of each phase that has output and is due, with the state of `coupled`. Returns the
     /// frames that were written, of the multibody and of the fluid phase; one call writes at most one frame of each, also
-    /// after a jump over several. An error changes nothing. Refused: the output of joints of a potential-flow system after
-    /// the first step, whose reactions the floating system does not keep.
+    /// after a jump over several. Potential-flow joint reactions come from the last successful step.
     ///
     /// Each child owns its frame counter and rate, including when other wrappers run concurrently.
     pub fn output(
@@ -600,18 +599,14 @@ impl FsiParser {
     ) -> Result<[Option<i32>; 2], BuildError> {
         let frames = [self.mbs.output_due(time), self.fluid.base.output_due(time)];
         if let Some(frame) = frames[0] {
-            let joints = matches!(coupled, CoupledRef::Tdpf(s) if s.time() > 0.);
+            let rows = match coupled {
+                CoupledRef::Tdpf(s) => s.joint_multipliers(),
+                CoupledRef::Sph(_) => None,
+            };
             let Some(model) = self.model_of(coupled) else {
                 return refuse(Part::Input, "output", "not a system of this parser");
             };
-            if joints && !model.joints.is_empty() {
-                return refuse(
-                    Part::Joint,
-                    "output",
-                    "the joint reactions of a floating system are not kept",
-                );
-            }
-            let Some(components) = model.output_components() else {
+            let Some(components) = model.output_with_multipliers(rows) else {
                 return refuse(Part::Input, "output", "the state is not finite");
             };
             self.mbs
