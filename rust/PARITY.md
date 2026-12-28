@@ -36,8 +36,8 @@ coverage of untested C++ behavior.
 | [#407](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766) · `a35697ea80` | 1,157 | [1,157 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766/job/161259187238) | [1,157 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766/job/161262328150) | **1,157 (100.00%)** |
 | [#439](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144) · `e3952b0bdd` | 1,161 | [1,161 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161290851277) | [1,161 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161298521217) | **1,161 (100.00%)** |
 
-The 1,161 tables contain 939,571 recorded rows. At the #439 revision they
-map to 921 native and 921 Wasm test files. Suite counts include additional
+At the #439 revision the 1,161 tables contained 939,571 recorded rows
+and mapped to 921 native and 921 Wasm test files. Suite counts include additional
 checks outside this table. For example, #439 ran 1,110 Wasm suites overall.
 
 For a new measurement, save the complete native and Wasm Actions job logs
@@ -92,6 +92,18 @@ C++ reference tests. The generated inventory is the current count.
 | [Wheel rig](https://github.com/danielsimonjr/chrono-rs/pull/438) | Isolated tests check local shapes and the two rack placements in [#437](https://github.com/danielsimonjr/chrono-rs/issues/437). | Compare complete suspension and tire visual assets. |
 
 ### Follow-up comparisons
+
+- [SynChrono GPS](tests/synchrono_gps.rs) uses the corrected C++ projection
+  and periodic spline as the default. The [generator](../src/tests/rust/synchrono-gps.sh)
+  checks malformed routes and terminal newlines in debug and release builds.
+  The 67-row replay adds antimeridian crossings and explicit controls.
+  The legacy option retains the unwrapped longitude and open spline for
+  archived data. See [#491](https://github.com/danielsimonjr/chrono-rs/issues/491),
+  [#494](https://github.com/danielsimonjr/chrono-rs/issues/494),
+  [#497](https://github.com/danielsimonjr/chrono-rs/issues/497),
+  [#499](https://github.com/danielsimonjr/chrono-rs/issues/499),
+  [#501](https://github.com/danielsimonjr/chrono-rs/issues/501) and
+  [#503](https://github.com/danielsimonjr/chrono-rs/issues/503).
 
 - The [installed FEDA transmission](tests/models_feda_wrapper.rs) and its
   [Wasm replay](tests/models_feda_wrapper.mjs) use 356 C++ powertrain rows
@@ -1110,7 +1122,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [synchrono-zombies](tests/synchrono-zombies.csv) | 107 × 4/19 | Factory zombies of wheeled, tracked, copter, SCM and environment agents: mesh names, chassis COM offsets, paired left and right meshes, empty middle entries, partial and wrong-kind states | [Rust](tests/synchrono_zombies.rs) · [Wasm](tests/synchrono_zombies.mjs) | [Generator](../src/tests/rust/synchrono-zombies.sh) |
 | [synchrono-run](tests/synchrono-run.csv) | 255 × 20 | Two- and three-node runs: wheeled, tracked and copter agents exchanged for three heartbeats over threads and Web Workers, with the zombies of every node equal to the C++ zombies | [Rust](tests/synchrono_run.rs) · [Wasm](tests/synchrono_run.mjs) | [Generator](../src/tests/rust/synchrono-run.sh) |
 | [synchrono-log](tests/synchrono-log.csv) | 6 × 2/7/8/11/16 | The prefix of SynLog before SetLogNodeID and after five node ids, as byte codes | [Rust](tests/synchrono_log.rs) · [Wasm](tests/synchrono_log.mjs) | [Generator](../src/tests/rust/synchrono-log.sh) |
-| [synchrono-gps](tests/synchrono-gps.csv) | 50 × 3/5/8/12 | GPS points on a sloped terrain, GPScoord::lat_rad and lon_rad, and the knots and control points of open, closed, already-closed and altitude-only paths and of two- and three-column files | [Rust](tests/synchrono_gps.rs) · [Wasm](tests/synchrono_gps.mjs) | [Generator](../src/tests/rust/synchrono-gps.sh) |
+| [synchrono-gps](tests/synchrono-gps.csv) | 67 × 4/5/8/12 | Projected GPS points, radians, antimeridian crossings, spline closure and controls for vectors and two-, three- and nine-column routes | [Rust](tests/synchrono_gps.rs) · [Wasm](tests/synchrono_gps.mjs) | [Generator](../src/tests/rust/synchrono-gps.sh) |
 | [synchrono-multipath](tests/synchrono-multipath.csv) | 64 × 21 | Multi-path PID steering over three lanes (one added during the run) with lane changes and a reset along a weaving motion: sentinel, target, output and the shared error state | [Rust](tests/synchrono_multipath.rs) · [Wasm](tests/synchrono_multipath.mjs) | [Generator](../src/tests/rust/synchrono-multipath.sh) |
 | [ros-manager](tests/ros-manager.csv) | 395 × 7 | Rate clocks of five handlers through the real ChROSManager::Update and ChROSHandler::Advance (a stand-in ChROSBridge replaces the ROS node process): zero rate, zero steps, steps above two periods and carried remainders; the generator also checks the throw of Update before Initialize and the order of Initialize | [Rust](tests/ros_manager.rs) · [Wasm](tests/ros_manager.mjs) | [Generator](../src/tests/rust/ros-manager.sh) |
 | [ros-cdr](tests/ros-cdr.csv) | 130 × 4/5/6/7 | core::CdrWriter and core::CdrReader compiled from their sources: a stream with every scalar type, a string, raw bytes, a blob and an alignment, with and without the encapsulation header, the values with Position and Remaining read back, Skip, every truncated stream, a wrong encapsulation and a string without its NUL | [Rust](tests/ros_cdr.rs) · [Wasm](tests/ros_cdr.mjs) | [Generator](../src/tests/rust/ros-cdr.sh) |

@@ -38673,16 +38673,17 @@ export async function createSynLog(source) {
 // north in metres. terrain(point) gives the height at [x, y, 0] (default 0);
 // toCartesian adds `height` (C++ default 0.5). curveFromGps and curveFromText
 // return the knots [[point, inControl, outControl], ...] of the Bezier path.
-// A three- or nine-column file honours `closed` unless compiledQuirks is set
-// (the C++ code ignores it). The altitude counts only in the closure test.
-export async function createSynGps(source, origin) {
+// Closed routes use the projected endpoints and periodic spline controls.
+// compiledQuirks replays the pre-fix C++ projection and closure rules.
+export async function createSynGps(source, origin, { compiledQuirks: legacy = false } = {}) {
     const wasm = await instantiate(source);
     check(origin && [origin.lat, origin.lon, origin.alt ?? 0].every(Number.isFinite));
-    function cartesian(points, height, terrain) {
+    function cartesian(points, height, terrain, quirks = legacy) {
         check(Array.isArray(points) && Number.isFinite(height) && typeof terrain === "function" &&
             points.every(g => g && Number.isFinite(g.alt ?? 0)));
         writeVectors(wasm, wasm.mesh_values, ...points.map(g => [g.lat, g.lon]));
-        const n = wasm.syn_gps_points(origin.lat, origin.lon, origin.alt ?? 0);
+        const project = quirks ? wasm.syn_gps_points_legacy : wasm.syn_gps_points;
+        const n = project(origin.lat, origin.lon, origin.alt ?? 0);
         check(n === 2 * points.length);
         const xy = Array.from(geometryResult(wasm, n));
         return points.map((_, i) => {
@@ -38697,9 +38698,9 @@ export async function createSynGps(source, origin) {
         const d = Array.from(geometryResult(wasm, 9 * n));
         return Array.from({ length: n }, (_, i) => [0, 1, 2].map(k => d.slice(9 * i + 3 * k, 9 * i + 3 * k + 3)));
     }
-    const bezier = points => {
+    const bezier = (points, closed) => {
         writeVectors(wasm, wasm.mesh_values, ...points);
-        return knots(wasm.syn_gps_bezier(false, false));
+        return knots(wasm.syn_gps_bezier(false, closed));
     };
     const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
     return {
@@ -38711,25 +38712,35 @@ export async function createSynGps(source, origin) {
             return Array.from(geometryResult(wasm, wasm.syn_gps_radians()));
         },
         curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
-            check(Array.isArray(points) && points.length > 0);
+            check(Array.isArray(points) && points.length >= (closed && !legacy ? 3 : 2));
             const xyz = cartesian(points, offset, terrain);
-            const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
-            if (closed && gap(b, a) >= 1e-6) xyz.push(xyz[0]);
-            return bezier(xyz);
+            if (closed && legacy) {
+                const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
+                if (gap(b, a) >= 1e-6) xyz.push(xyz[0]);
+            }
+            return bezier(xyz, closed && !legacy);
         },
         curveFromText(text, offset = 0, closed = false, { compiledQuirks = false, terrain = () => 0 } = {}) {
             check(typeof text === "string");
-            const [count, columns] = text.split("\n")[0].trim().split(/\s+/).map(Number);
+            const quirks = legacy || compiledQuirks;
+            const lines = text.trimEnd().split("\n");
+            const header = lines[0].trim().split(/\s+/);
+            check(header.length === 2 && header.every(s => /^\+?\d+$/.test(s)));
+            const [count, columns] = header.map(Number);
             if (columns === 2) {
-                const rows = text.split("\n").slice(1, 1 + count).map(l => l.trim().split(/\s+/).map(Number));
-                check(rows.length === count);
-                const xyz = cartesian(rows.map(([lat, lon]) => ({ lat, lon })), offset, terrain);
-                if (closed && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
-                return bezier(xyz);
+                check(count >= (closed && !quirks ? 3 : 2) && lines.length === count + 1);
+                const points = lines.slice(1).map(line => {
+                    const fields = line.trim().split(/\s+/);
+                    check(fields.length === 2 && fields.every(s => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)));
+                    return { lat: Number(fields[0]), lon: Number(fields[1]) };
+                });
+                const xyz = cartesian(points, offset, terrain, quirks);
+                if (closed && quirks && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
+                return bezier(xyz, closed && !quirks);
             }
             check(columns === 3 || columns === 9);
             writeBytes(wasm, new TextEncoder().encode(text));
-            return knots(wasm.syn_gps_bezier(true, closed && !compiledQuirks));
+            return knots(wasm.syn_gps_bezier(true, closed && !quirks));
         },
     };
 }
