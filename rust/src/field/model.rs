@@ -542,12 +542,12 @@ impl DeformationModel {
     }
 
     // Offsets of the free nodes in the system vector.
-    fn offsets(&self) -> (Vec<Option<usize>>, usize) {
+    pub(super) fn offsets(&self) -> (Vec<Option<usize>>, usize) {
         free_offsets(self.fixed.iter().copied(), 3)
     }
 
     // k K + r R + m M over the free nodes.
-    fn assemble(
+    pub(super) fn assemble(
         &self,
         offsets: &[Option<usize>],
         size: usize,
@@ -579,7 +579,7 @@ impl DeformationModel {
         CsrMatrix::from_triplets(size, triplets).map_err(|_| Error::SolveFailed)
     }
 
-    fn solve(matrix: &CsrMatrix, rhs: &[f64]) -> Result<Vec<f64>, Error> {
+    pub(super) fn solve(matrix: &CsrMatrix, rhs: &[f64]) -> Result<Vec<f64>, Error> {
         let lu = matrix
             .factor_lu_ordered(MAX_FACTOR_ENTRIES)
             .map_err(|_| Error::SolveFailed)?;

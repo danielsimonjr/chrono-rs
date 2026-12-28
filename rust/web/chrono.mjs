@@ -25410,6 +25410,49 @@ function modelValues(material, nodes, elements, { fixed, loads, pressures, gravi
     return values;
 }
 
+// Both model families use SI units, rotations in WXYZ order and local spin,
+// inertia and torque. Links take a node index, a body index and optionally
+// a local attachment {position, rotation}. Reactions are in link axes.
+// The resulting moment about the body center is in world axes.
+function runLinkedField(wasm, mesh, n, thermal, { bodies, bodyLinks, steps = 0, dt = 0, maxIterations = 6,
+    tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false }) {
+    const zero = [0, 0, 0], identity = [1, 0, 0, 0];
+    check([bodies, bodyLinks].every(a => Array.isArray(a) && a.length > 0 && a.length <= 2000));
+    check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + (thermal ? 7 : 6) * n +
+        13 * bodies.length + 18 * bodyLinks.length) <= 1 << 20);
+    check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 0xffffffff);
+    check(Number.isFinite(tolerance) && tolerance > 0 && Number.isFinite(dt) && (!steps || dt > 0));
+    check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
+    const values = [bodies.length];
+    for (const { position, rotation = identity, velocity = zero, spin = zero, mass, inertia, fixed = false,
+        force = zero, torque = zero } of bodies) {
+        check([position, velocity, spin, inertia, force, torque].every(v => v?.length === 3));
+        check(rotation?.length === 4 && typeof fixed === "boolean");
+        values.push(...position, ...rotation, ...velocity, ...spin, mass, ...inertia, Number(fixed), ...force, ...torque);
+    }
+    values.push(bodyLinks.length);
+    for (const { node, body, local } of bodyLinks) {
+        check(local === undefined || (local?.position?.length === 3 && local?.rotation?.length === 4));
+        values.push(node, body, Number(local !== undefined), ...(local?.position ?? zero), ...(local?.rotation ?? identity));
+    }
+    const input = values.concat(mesh);
+    check(input.length <= 1 << 20 && input.every(Number.isFinite));
+    writeBytes(wasm, new Uint8Array(Float64Array.from(input).buffer));
+    const out = geometryResult(wasm, wasm.field_linked_model(thermal, steps, dt, maxIterations, tolerance,
+        acceptTerminated, compiledQuirks));
+    let at = 0;
+    const take = count => Array.from(out.subarray(at, at += count));
+    const point = () => take(3);
+    return Array.from({ length: steps + 1 }, () => ({
+        time: out[at++], iterations: out[at++], converged: out[at++] === 1,
+        positions: Array.from({ length: n }, point), velocities: Array.from({ length: n }, point),
+        ...(thermal ? { temperatures: take(n) } : {}),
+        bodies: bodies.map(() => ({ position: point(), rotation: take(4), velocity: point(), spin: point() })),
+        bodyLinks: bodyLinks.map(() => ({ localPosition: point(), position: point(), violation: point(),
+            reactionOnNode: point(), reactionOnBody: point(), moment: point() })),
+    }));
+}
+
 // Stress materials of the multiphysics FEA framework (ChMaterial3DStress):
 // St Venant, Neo-Hookean, Ogden, linear and Newtonian viscous laws and
 // parallel sums. A material is {kind: "stvenant" | "neohookean", young,
@@ -25433,6 +25476,16 @@ export async function createFieldStressMaterial(source) {
     const encode = encodeStressMaterial;
     const matrix = (d, at) => Array.from({length: 6}, (_, i) => Array.from(d.slice(at + 6 * i, at + 6 * i + 6)));
     return {
+        // Nonlinear implicit Euler with ChLinkFieldFrame. bodies specifies position, mass,
+        // inertia and optionally rotation, velocity, spin, force, torque and fixed. bodyLinks
+        // specifies {node, body, local?}. orders contains [element, quadrature order] pairs.
+        linkedModel(material, nodes, elements, options = {}) {
+            const { fixed = [], loads = [], pressures = [], gravity = null, density = 0, orders = [], compiledQuirks = false } = options;
+            const mesh = modelValues(encode(material), nodes, elements, { fixed, loads, pressures, gravity, density, compiledQuirks });
+            check(Array.isArray(orders) && orders.length <= 2000 && orders.every(pair => Array.isArray(pair) &&
+                pair.length === 2 && Number.isInteger(pair[0]) && Number.isInteger(pair[1]) && pair[1] > 0));
+            return runLinkedField(wasm, [orders.length, ...orders.flat(), ...mesh], nodes.length, false, options);
+        },
         evaluate(material, F, l, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
             const values = [...encode(material), ...rows(F, "F"),
@@ -25798,9 +25851,11 @@ export async function createFieldHeat(source) {
         // velocities and residual per node, and pointData as newton() of
         // createFieldStressMaterial: what CreateMaterialPointData gives each
         // integration point and PointUpdateEndStep commits after a step.
+        // With bodies and bodyLinks as for linkedModel, returns the linked trajectory
+        // (including temperatures) in place of the unconstrained residual and point data.
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
             fixedPositions = [], loads = [], pressures = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
-            maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
+            maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false, bodies, bodyLinks } = {}) {
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 10, fixedPositions, loads);
             const { density: rho = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
             const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
@@ -25810,6 +25865,10 @@ export async function createFieldHeat(source) {
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
+            if (bodies !== undefined || bodyLinks !== undefined) {
+                return runLinkedField(wasm, values, n, true, { bodies, bodyLinks, steps, dt, maxIterations, tolerance,
+                    acceptTerminated, compiledQuirks });
+            }
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
             const out = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
             const counts = Array.from(out.subarray(0, elements.length)), d = out.subarray(elements.length);

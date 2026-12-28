@@ -423,7 +423,7 @@ pub(super) fn pressures(values: &[f64]) -> Option<Vec<FacePressure>> {
         .collect()
 }
 
-fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
+pub(super) fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
     let (_, (nodes, elements, rest)) = mesh(values, 7, false)?;
     let (head, mut cursor) = rest.split_at_checked(5)?;
     let mut material = parse(&mut cursor, 0, compiled_quirks)?;
