@@ -191,6 +191,22 @@ impl TriangleMesh {
         self.closed_mass_properties(body_coords, scale)
     }
 
+    // Match the C++ fast path for locally modeled assets. Ignore unused
+    // vertices. On each axis, the origin must lie in the middle half of
+    // the bounds, i.e. neither side is more than three times the other.
+    fn has_local_origin(&self) -> bool {
+        let Some(face) = self.faces.first() else {
+            return true;
+        };
+        let first = self.vertices[face[0]];
+        let (mut lo, mut hi) = (first, first);
+        for &i in self.faces.iter().flatten() {
+            lo = lo.min(self.vertices[i]);
+            hi = hi.max(self.vertices[i]);
+        }
+        (hi / 3.).all_le(-lo) && (-lo / 3.).all_le(hi)
+    }
+
     // AddTriangle and imported meshes can use separate indices along seams.
     // Match positions exactly, including signed zeros, and count multiplicity.
     fn has_balanced_edges(&self) -> bool {
@@ -216,8 +232,8 @@ impl TriangleMesh {
     }
 
     /// [Self::mass_properties] without rejecting nonmanifold or open assets.
-    /// Balanced surfaces use local signed tetrahedra, counting coincident
-    /// copies separately. Open surfaces retain the original C++ polynomial
+    /// Offset balanced surfaces use local signed tetrahedra, counting coincident
+    /// copies separately. Local and open surfaces retain the original C++ polynomial
     /// flux integrals, including the origin-dependent flux of (x, 0, 0).
     pub fn mass_properties_unchecked(
         &self,
@@ -227,7 +243,7 @@ impl TriangleMesh {
         if !scale.is_finite() || scale <= 0. {
             return None;
         }
-        if self.has_balanced_edges() {
+        if !self.has_local_origin() && self.has_balanced_edges() {
             return self.closed_mass_properties(body_coords, scale);
         }
         let mut integral = [0f64; 10];

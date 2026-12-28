@@ -212,7 +212,7 @@ fn translated_mesh_mass_matches_the_simplex_integrals() {
     }
 
     let t = Vec3::new(-1e6, 2e7, 1e5);
-    let points = vec![t, t + X, t + 2. * Y, t + 3. * Z];
+    let points = vec![t, t + X, t + 2. * Y, t + 3. * Z, -t];
     let moved = TriangleMesh::new(points.clone(), faces.clone()).unwrap();
     let base = TriangleMesh::new(vec![O, X, 2. * Y, 3. * Z], faces.clone()).unwrap();
     assert_eq!(

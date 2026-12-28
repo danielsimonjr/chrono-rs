@@ -59,6 +59,8 @@ TEST(MeshMass, IndependentTranslationsAndWinding) {
     auto origin = Tetrahedron(VNULL, size).ComputeMassProperties(true);
     ChVector3d t(-1e6, 2e7, 1e5);
     auto moved = Tetrahedron(t, size);
+    // An unused point must not make the referenced solid look centered.
+    moved.GetCoordsVertices().push_back(-t);
     for (auto& face : moved.GetIndicesVertices())
         std::swap(face.y(), face.z());
     auto p = moved.ComputeMassProperties(true, 2.);

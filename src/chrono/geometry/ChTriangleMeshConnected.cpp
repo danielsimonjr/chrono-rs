@@ -131,6 +131,28 @@ ChAABB ChTriangleMeshConnected::GetBoundingBox() const {
     return CalcBoundingBox(m_vertices);
 }
 
+// If the origin lies in the middle half of the referenced bounds on every axis,
+// retain the original flux order. This avoids a topology scan and preserves
+// contact replays for locally modeled solids. Ignore unreferenced vertices.
+static bool HasLocalOrigin(const std::vector<ChVector3d>& vertices, const std::vector<ChVector3i>& faces) {
+    ChVector3d lo = vertices[faces.front().x()];
+    ChVector3d hi = lo;
+    for (const auto& face : faces) {
+        for (int i = 0; i < 3; ++i) {
+            const auto& p = vertices[face[i]];
+            for (int j = 0; j < 3; ++j) {
+                lo[j] = std::min(lo[j], p[j]);
+                hi[j] = std::max(hi[j], p[j]);
+            }
+        }
+    }
+    for (int j = 0; j < 3; ++j) {
+        if (-lo[j] < hi[j] / 3 || hi[j] < -lo[j] / 3)
+            return false;
+    }
+    return true;
+}
+
 // Translation preserves signed volume integrals only for surfaces without a boundary.
 // Match positions exactly so AddTriangle meshes and duplicated seam vertices work too.
 // Coincident copies of a solid contribute their full multiplicity.
@@ -220,14 +242,15 @@ static void ComputeSolidMoments(const std::vector<ChVector3d>& vertices,
 void ChTriangleMeshConnected::ComputeMassProperties(bool body_coords, double& mass, ChVector3d& center, ChMatrix33d& inertia, double scale) const {
     double s3 = scale * scale * scale;
     double s5 = s3 * scale * scale;
-    if (!m_face_v_indices.empty() && HasBalancedEdges(m_vertices, m_face_v_indices)) {
+    if (!m_face_v_indices.empty() && !HasLocalOrigin(m_vertices, m_face_v_indices) &&
+        HasBalancedEdges(m_vertices, m_face_v_indices)) {
         ComputeSolidMoments(m_vertices, m_face_v_indices, body_coords, mass, center, inertia);
         mass *= s3;
         inertia *= s5;
         return;
     }
 
-    // Preserve origin-dependent flux integrals for open meshes.
+    // Preserve flux integrals for open surfaces and solids modeled around the origin.
     const double oneDiv24 = 1 / 24.0;
     const double oneDiv60 = 1 / 60.0;
     const double oneDiv120 = 1 / 120.0;
