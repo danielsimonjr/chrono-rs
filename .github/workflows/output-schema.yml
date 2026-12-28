@@ -1,0 +1,57 @@
+name: C++ and Rust output schemas
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/output-schema.yml'
+      - 'src/chrono/input_output/ChOutput*'
+      - 'src/tests/unit_tests/physics/utest_CH_output_schema.cpp'
+      - 'src/tests/rust/output-hdf5.sh'
+      - 'rust/src/chrono_io/output*'
+      - 'rust/tests/output_hdf5.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: output-schema-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  output:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared C++ core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build libhdf5-dev hdf5-tools python3-h5py
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_HDF5=ON -DCH_USE_SIMD=OFF \
+            -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Check frame ordering and schema changes
+        run: |
+          g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
+            -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            -I/usr/include/hdf5/serial src/tests/unit_tests/physics/utest_CH_output_schema.cpp \
+            -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
+            -lChrono_core -L/usr/lib/x86_64-linux-gnu/hdf5/serial -lhdf5_cpp -lhdf5 -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-output"
+          "$RUNNER_TEMP/test-output"
+      - name: Compare native Rust and WebAssembly output with a fresh C++ simulation
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+          CARGO_BUILD_JOBS: 1
+          PYTHON: /usr/bin/python3
+        run: |
+          grep -q '^#define CHRONO_HAS_HDF5' "$RUNNER_TEMP/cpp/chrono/ChConfig.h"
+          rustup target add wasm32-unknown-unknown
+          cargo build --manifest-path rust/Cargo.toml --lib --locked --target wasm32-unknown-unknown
+          bash src/tests/rust/output-hdf5.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/output" --live \
+            target/wasm32-unknown-unknown/debug/chrono_rs.wasm
