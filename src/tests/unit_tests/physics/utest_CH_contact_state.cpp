@@ -146,8 +146,8 @@ double Impact(ChSystemNSC& sys, ChBody& wall, ChBody& ball, double speed, bool r
 
     ChSystemDescriptor descriptor;
     descriptor.BeginInsertion();
-    wall.InjectVariables(descriptor);
-    ball.InjectVariables(descriptor);
+    static_cast<ChPhysicsItem&>(wall).InjectVariables(descriptor);
+    static_cast<ChPhysicsItem&>(ball).InjectVariables(descriptor);
     container.InjectConstraints(descriptor);
     descriptor.EndInsertion();
     container.ConstraintsBiReset();
@@ -179,6 +179,95 @@ TEST(ContactState, BounceDecisionsOnCreationAndReuse) {
     ChSystemNSC copy(control);
     EXPECT_EQ(Container(copy).GetNumContacts(), 0u);
     EXPECT_NEAR(Impact(copy, wall, ball, 0.05, true), 0.05, 1e-9);
+}
+
+TEST(ContactState, ComplianceIsLocalToEachAssembly) {
+    ChSystemNSC sys;
+    sys.SetMinBounceSpeed(0.15);
+    ChBody a, b;
+    auto hit = Contact(a, b);
+    ChContactMaterialCompositeNSC soft, rigid;
+    soft.compliance = 1e-4f;
+    soft.complianceT = 2e-4f;
+    soft.restitution = 1;
+    float cache[] = {1.f, 2.f, 3.f};
+    hit.reaction_cache = cache;
+
+    for (bool rolling : {false, true}) {
+        for (bool descriptor : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "rolling=" << rolling << " descriptor=" << descriptor);
+            b.SetPosDt(VNULL);
+            ChContactNSC regular(&Container(sys), &a, &b, hit, soft, 0.15);
+            ChContactNSCrolling roll(&Container(sys), &a, &b, hit, soft, 0.15);
+            ChContactNSC& contact = rolling ? static_cast<ChContactNSC&>(roll) : regular;
+
+            auto load = [&](ChContactNSC& current, double factor) {
+                if (descriptor) {
+                    current.ConstraintsBiReset();
+                    current.ConstraintsBiLoad_C(factor, 0., false);
+                    return current.GetConstraintNx()->GetRightHandSide();
+                }
+                ChVectorDynamic<> qc = ChVectorDynamic<>::Zero(6);
+                current.ContIntLoadConstraint_C(0, qc, factor, false, 0.);
+                return qc(0);
+            };
+            auto terms = [&](double normal, double tangent) {
+                EXPECT_NEAR(contact.GetConstraintNx()->GetComplianceTerm(), normal, 1e-6);
+                EXPECT_NEAR(contact.GetConstraintTu()->GetComplianceTerm(), tangent, 1e-6);
+                EXPECT_NEAR(contact.GetConstraintTv()->GetComplianceTerm(), tangent, 1e-6);
+            };
+
+            EXPECT_NEAR(load(contact, 100), -0.01, 1e-12);
+            terms(1, 2);
+            // Even without a reset, a new closing speed can turn a settling row into a bounce.
+            b.SetPosDt(-VECT_X);
+            ChContactNSC fresh(&Container(sys), &a, &b, hit, soft, 0.15);
+            EXPECT_DOUBLE_EQ(load(contact, 100), load(fresh, 100));
+            EXPECT_DOUBLE_EQ(load(contact, 100), -1);
+            terms(0, 0);
+
+            b.SetPosDt(VNULL);
+            load(contact, 100);
+            terms(1, 2);
+            contact.Reset(&a, &b, hit, rigid, 0.15);
+            terms(0, 0);
+            EXPECT_EQ(contact.GetContactForce(), ChVector3d(1, 2, 3));
+            load(contact, 100);
+            terms(0, 0);
+            ChContactNSC control(&Container(sys), &a, &b, hit, rigid, 0.15);
+            load(control, 100);
+            contact.GetConstraintNx()->UpdateAuxiliary();
+            control.GetConstraintNx()->UpdateAuxiliary();
+            EXPECT_DOUBLE_EQ(contact.GetConstraintNx()->GetSchurComplement(), control.GetConstraintNx()->GetSchurComplement());
+
+            contact.Reset(&a, &b, hit, soft, 0.15);
+            load(contact, 100);
+            terms(1, 2);
+            auto other = soft;
+            other.compliance = 3e-4f;
+            other.complianceT = 4e-4f;
+            contact.Reset(&a, &b, hit, other, 0.15);
+            load(contact, 50);
+            terms(0.75, 1);
+        }
+    }
+}
+
+TEST(ContactState, ContactSlotDoesNotTransferComplianceBetweenPairs) {
+    ChBody wall, first, second;
+    wall.SetFixed(true);
+    for (bool rolling : {false, true}) {
+        ChSystemNSC sys, fresh;
+        sys.SetMinBounceSpeed(0.15);
+        fresh.SetMinBounceSpeed(0.15);
+        // Reuse the same slot for a different body and material on each pass.
+        double soft = Impact(sys, wall, first, 0, rolling, 1e-4);
+        double rigid = Impact(sys, wall, second, 0, rolling);
+        EXPECT_NEAR(soft, 0.005, 1e-9);
+        EXPECT_NEAR(rigid, Impact(fresh, wall, second, 0, rolling), 1e-9);
+        EXPECT_NEAR(Impact(sys, wall, first, 0, rolling, 1e-4), soft, 1e-9);
+        EXPECT_NEAR(Impact(sys, wall, second, 1, rolling, 1e-4), 1, 1e-9);
+    }
 }
 
 }  // namespace

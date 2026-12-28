@@ -742,6 +742,28 @@ fn floor_hit(world: &System, k: usize) -> Option<Hit> {
 }
 
 #[test]
+fn rebound_clears_compliance_even_without_reset() {
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    world.add_body(Body::new(1., v(0., 0., 0.2499)).unwrap());
+    let material = CompositeNsc {
+        compliance: 1e-4,
+        compliance_t: 2e-4,
+        restitution: 1.,
+        ..Default::default()
+    };
+    let mut contact =
+        NscContact::new(&world, floor_hit(&world, 1).unwrap(), &material, None).unwrap();
+    contact
+        .load_constraint_c(&world, 0.01, 0, &mut [0.; 3], 100., false, 0.)
+        .unwrap();
+    assert!(compliances(&contact).iter().all(|&x| x > 0.));
+    world.body_mut(1).unwrap().velocity = -Vec3::Z;
+    contact.bi_load_c(&world, 0.01, 100., 0., false).unwrap();
+    assert_eq!(compliances(&contact), [0.; 3]);
+}
+
+#[test]
 fn steps_with_contact_hooks_match_chrono() {
     let own = [
         ContactMaterial::Nsc(surface_nsc([

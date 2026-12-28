@@ -323,6 +323,21 @@ async function balls(method, material, places) {
     return world;
 }
 
+// A rebound supersedes compliant settling even if no reset occurred.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    world.addBody({ mass: 1 });
+    world.addBody({ mass: 1, position: [0, 0, 0.2499] });
+    const material = named(compositeNsc, [0, 0, 0, 0, 1, 0, 0, 1e-4, 2e-4, 0, 0]);
+    const contact = world.createNscContact(floorContact(world, 1), material);
+    contact.loadConstraintC([0, 0, 0], { step: 0.01, c: 100, recoveryClamp: 0 });
+    assert.ok(contact.state().rows.every(r => r.compliance > 0));
+    world.setVelocity(1, [0, 0, -1]);
+    contact.biLoadC({ step: 0.01, factor: 100, recoveryClamp: 0 });
+    assert.deepEqual(contact.state().rows.map(r => r.compliance), [0, 0, 0]);
+    contact.dispose();
+}
+
 // Steps with the callback and with contacts that have their own materials. A step through the filters is the same step.
 {
     const own = [named(surface.nsc, [0.5, 0.5, 0.03, 0.02, 0.7, 0, 0.01, 0, 0, 1e-4, 2e-4]),

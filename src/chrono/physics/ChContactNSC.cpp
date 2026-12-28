@@ -16,6 +16,14 @@
 
 namespace chrono {
 
+// A reused slot retains its constraints. Only a compliant settling contact
+// can supply a nonzero compliance term for the current assembly.
+static void ClearCompliance(ChContactNSC& contact) {
+    contact.GetConstraintNx()->SetComplianceTerm(0);
+    contact.GetConstraintTu()->SetComplianceTerm(0);
+    contact.GetConstraintTv()->SetComplianceTerm(0);
+}
+
 ChContactNSC::ChContactNSC() {
     Nx.SetTangentialConstraintU(&Tu);
     Nx.SetTangentialConstraintV(&Tv);
@@ -48,6 +56,7 @@ void ChContactNSC::Reset(ChContactable* obj_A,                      // contactab
     Nx.SetTuplesFromContactables(objA, objB);
     Tu.SetTuplesFromContactables(objA, objB);
     Tv.SetTuplesFromContactables(objA, objB);
+    ClearCompliance(*this);
 
     // Cache composite material properties
     Nx.SetFrictionCoefficient(mat.static_friction);
@@ -137,6 +146,9 @@ void ChContactNSC::ContIntLoadConstraint_C(const unsigned int off_L,
                 }
         }
     }
+
+    if (bounced || !compliance)
+        ClearCompliance(*this);
 
     if (!bounced) {
         // CASE: SETTLE (most often, and also default if two colliding items are not two ChBody)
@@ -234,6 +246,9 @@ void ChContactNSC::ConstraintsBiLoad_C(double factor, double recovery_clamp, boo
                 }
         }
     }
+
+    if (bounced || !compliance)
+        ClearCompliance(*this);
 
     if (!bounced) {
         // CASE: SETTLE (most often, and also default if two colliding items are not two ChBody)
