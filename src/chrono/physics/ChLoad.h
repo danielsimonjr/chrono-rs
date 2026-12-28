@@ -38,7 +38,7 @@ class ChApi ChLoadJacobians {
     ChMatrixDynamic<double> K;  ///< dQ/dx
     ChMatrixDynamic<double> R;  ///< dQ/dv
     ChMatrixDynamic<double> M;  ///< dQ/da
-
+    bool evaluating = false;    ///< During numerical differentiation, ComputeQ must not commit material history.
     /// Set references to the associated variables, automatically creating/resizing the KRM matrix as needed.
     void SetVariables(std::vector<ChVariables*> mvariables);
 };
@@ -142,6 +142,8 @@ class ChApi ChLoadBase : public ChObj {
     virtual void LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor);
 
   protected:
+    /// History-dependent loads commit the physical state only after numerical differentiation.
+    void UpdateLoad(double time, UpdateFlags update_flags, bool commit_last);
     ChLoadJacobians* m_jacobians;
 };
 
