@@ -28,3 +28,16 @@ The runner preserves Cargo's exit code. The comparison fails for missing targets
 - HDF5 comparisons remain byte-exact. A mismatch reports the byte offset, dataset and differing numeric element where available. The [Windows run](https://github.com/danielsimonjr/chrono-rs/actions/runs/52217041616/job/161473981767) first diverged at SERIES byte 5544, `/Bodies/pendulum/rot[2]`. The yaw calculation uses `atan2(0.29552020666133955, 0.9553364891256059)`. Windows returned 0.3, the nearest binary64 value to the true angle, while Linux and the C++ fixture returned 0.30000000000000004. The XYZ outer angles now use the same grid reduction on all hosts to preserve the fixture. The pitch still uses the host arcsine.
 - The two open-loop granular tests record the body state and contact pairs after initialization and each exchange. State columns are step, body index, position, quaternion, velocity and quaternion derivative. Pair columns are step, contact index, body IDs and shape IDs. The comparison reports the first differing row independently for SMC and NSC. The historical force difference of 22,099 does not establish when the trajectories diverged.
 - The `math-candidates.tsv` artifact lists possible host math calls in `rust/src/**/*.rs`, including inline unit tests under that tree. It omits integration tests in `rust/tests`, examples and other crates. The scan records source locations and operation names without resolving numeric types or measuring runtime inputs and outputs. Establish reachability from the failing replay and measure a bit difference before changing an implementation.
+
+## Small rigid-body increments
+
+The [first Windows steering job](https://github.com/danielsimonjr/chrono-rs/actions/runs/52222724981/job/161492211242) and the [relocation follow-up](https://github.com/danielsimonjr/chrono-rs/actions/runs/52225260129/job/161500291216) reported the same four failures. One is a 300-step comparison of a loaded HMMWV with a copy turned by two radians. The velocity spread reached 0.000220438 m/s on Windows against a 0.000183 m/s limit.
+
+A Linux control isolated sensitivity to rounding in [ChBody's rotation increment](../../src/chrono/physics/ChBody.cpp#L142). The unmodified Rust 1.100.0 debug replay on x86-64 produced a loaded velocity spread of 0.000061762 m/s. Replacing just the paired sine and cosine calls for positive half-angles through 1/64 rad with extended-precision evaluations rounded to binary64 raised this to 0.000220098 m/s. The original replay had 45,544 such calls. Of those, 24 disagreed with the extended-precision control in at least one component. This experiment reproduces the failed bound on Linux. It does not identify the Windows math library's first differing call.
+
+The rotation increment now evaluates a fixed polynomial over this interval. To check the two observed half-angles directly, compile [ChQuaternion::SetFromRotVec](../../src/chrono/core/ChQuaternion.h#L1009) with a vector of `(2*x, 0, 0)` and inspect `e1()` and `e0()` before normalization. The regression includes these binary64 values from GCC on x86-64. Larger increments retain the existing library call.
+
+```sh
+cargo test --locked --lib small_spin_increments_match_chrono
+cargo test --locked --test wheeled_chassis_loads external_loads_turn_with_the_chassis -- --nocapture
+```
