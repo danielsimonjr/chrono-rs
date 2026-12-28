@@ -952,12 +952,15 @@ impl SchurProblem {
         let mut op = BilateralBlock {
             rows: SchurRows::block(self, first, nb),
         };
-        let mut x = gamma[first..].to_vec();
-        let out = minres(&mut op, max_iter, &r_full[first..], &mut x, settings);
+        // Match gamma.segment(num_unilaterals, num_bilaterals). Particle
+        // rows follow the bilateral block and belong to the main solve.
+        let block = first..first + nb;
+        let mut x = gamma[block.clone()].to_vec();
+        let out = minres(&mut op, max_iter, &r_full[block.clone()], &mut x, settings);
         if !x.iter().all(|v| v.is_finite()) {
             return None;
         }
-        gamma[first..].copy_from_slice(&x);
+        gamma[block].copy_from_slice(&x);
         Some(out)
     }
 
