@@ -17,6 +17,7 @@
 
 #include "gtest/gtest.h"
 #include "chrono/input_output/ChOutputASCII.h"
+#include "chrono/physics/ChLoadsBody.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
 
@@ -115,6 +116,33 @@ struct Force : ChLoadController {
 struct Drive : ChMotorController {
     double GetActuation() const override { return 0.25; }
 };
+
+TEST(MbsInstances, ControllersAddedAfterPopulation) {
+    TestSystem sys;
+    ChParserMbsYAML parser;
+    parser.LoadModelData(YAML::Load("model: {name: simple, angle_degrees: true, bodies: [{name: base, fixed: true, location: [0, 0, 0]}]}"));
+    ASSERT_EQ(parser.Populate(sys, ChFramed(), "early_"), 0);
+    parser.LoadModelData(YAML::LoadFile(CH_MBS_FIXTURE_DIR "/mbs-yaml-instances-model.yaml"));
+    ASSERT_EQ(parser.Populate(sys, ChFramed(), "late_"), 1);
+    EXPECT_THROW(parser.AttachLoadController(chrono_types::make_shared<Force>(), "push", 0), std::runtime_error);
+    EXPECT_THROW(parser.AttachMotorController(chrono_types::make_shared<Drive>(), "spin", 0), std::runtime_error);
+
+    // A broadcast reaches the later model even though the first one has neither controller.
+    parser.ApplyLoadControllerLoads({{"push", VECT_Y}});
+    parser.ApplyMotorControllerActuations({{"spin", 0.5}});
+    const auto& loads = parser.GetOutputComponents().loads;
+    ASSERT_EQ(loads.size(), 2u);
+    auto load = std::dynamic_pointer_cast<ChLoadBodyForce>(loads.back());
+    ASSERT_TRUE(load);
+    EXPECT_EQ(load->GetName(), "late_push");
+    EXPECT_DOUBLE_EQ((load->GetForce() - VECT_Y).Length(), 0);
+    auto motors = parser.FindMotorsByName("spin");
+    ASSERT_EQ(motors.size(), 1u);
+    EXPECT_DOUBLE_EQ(motors.front()->GetMotorFunction()->GetVal(sys.GetChTime()), 0.5);
+    EXPECT_THROW(parser.ApplyLoadControllerLoads({{"unknown", VECT_X}}), std::runtime_error);
+    EXPECT_THROW(parser.ApplyMotorControllerActuations({{"unknown", 1.}}), std::runtime_error);
+    EXPECT_THROW(parser.ApplyMotorControllerActuations({{"slide", 1.}}), std::runtime_error);
+}
 
 TEST(MbsInstances, RemovesOnlyOwnedRegistrations) {
     std::ostringstream text;

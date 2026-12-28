@@ -1664,8 +1664,9 @@ void ChParserMbsYAML::AttachLoadController(std::shared_ptr<ChLoadController> con
         throw std::runtime_error("Incorrect model instance number");
     }
 
-    auto& attached = m_instances[model_instance].load_controllers;
-    if (!controller || attached.count(name))
+    auto& instance = m_instances[model_instance];
+    auto& attached = instance.load_controllers;
+    if (!controller || !instance.controlled_loads.count(name) || attached.count(name))
         throw std::runtime_error("Invalid or duplicate load controller");
     controller->Initialize(*this, model_instance);
     attached.emplace(name, std::move(controller));
@@ -1696,8 +1697,9 @@ void ChParserMbsYAML::AttachMotorController(std::shared_ptr<ChMotorController> c
         throw std::runtime_error("Incorrect model instance number");
     }
 
-    auto& attached = m_instances[model_instance].motor_controllers;
-    if (!controller || attached.count(name))
+    auto& instance = m_instances[model_instance];
+    auto& attached = instance.motor_controllers;
+    if (!controller || !instance.motors.count(name) || attached.count(name))
         throw std::runtime_error("Invalid or duplicate motor controller");
     controller->Initialize(*this, model_instance);
     attached.emplace(name, std::move(controller));
@@ -1718,8 +1720,11 @@ void ChParserMbsYAML::ApplyLoadControllerLoads(const LoadControllerLoads& contro
         bool local_load = c->second.local_load;
 
         // Set the load to controllers from all model instances
-        for (auto& instance : m_instances) {
-            const auto& body_load = instance.controlled_loads.at(name);
+        for (const auto& instance : m_instances) {
+            auto it = instance.controlled_loads.find(name);
+            if (it == instance.controlled_loads.end())
+                continue;  // The instance may predate the LoadModelData call that added this name.
+            const auto& body_load = it->second;
             switch (type) {
                 case BodyLoadType::FORCE: {
                     auto body_load_F = std::dynamic_pointer_cast<ChLoadBodyForce>(body_load);
@@ -1755,8 +1760,11 @@ void ChParserMbsYAML::ApplyMotorControllerActuations(const MotorControllerActuat
         }
 
         // Set the actuation function value for the named motor in all model instances
-        for (auto& instance : m_instances) {
-            const auto& motor = instance.motors.at(name);
+        for (const auto& instance : m_instances) {
+            auto it = instance.motors.find(name);
+            if (it == instance.motors.end())
+                continue;  // The instance may predate the LoadModelData call that added this name.
+            const auto& motor = it->second;
             auto function = std::static_pointer_cast<ChFunctionSetpoint>(motor->GetMotorFunction());
             if (auto* system = motor->GetSystem())
                 function->SetSetpoint(actuation, system->GetChTime());
