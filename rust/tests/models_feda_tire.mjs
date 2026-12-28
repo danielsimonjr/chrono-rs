@@ -1,4 +1,5 @@
-// FEDA_Pac02Tire through Wasm against the compiled class: the same CSVs and rules as models_feda_tire.rs.
+// FEDA_Pac02Tire through Wasm against the corrected class and historical 47d2a9b0d1 build.
+// The first two CSVs are compatibility replays, using the same rules as models_feda_tire.rs.
 // Generator: src/tests/rust/models-feda-tire.sh. The file of each pressure comes from fedaPac02File, the
 // description from fedaPac02Json; the 70 psi file, on which the compiled class throws, is refused with compiledQuirks.
 // Sweep: every column from the documented port, the force and moment of the rows with camber (from step 108)
@@ -21,7 +22,11 @@ const table = async name => (await readFile(new URL(name, import.meta.url), "utf
 async function mount(pressure, compiledQuirks) {
     const json = models.fedaPac02Json(pressure);
     const tir = models.tir(JSON.parse(json)["TIR Specification File"]);
-    const world = await createSystem(module, [0, 0, -9.81]);
+    return mountTire(json, tir, compiledQuirks);
+}
+
+async function mountTire(json, tir, compiledQuirks = false, gravity = -9.81) {
+    const world = await createSystem(module, [0, 0, gravity]);
     // Above the ground: a compiled tire would refuse the NaN wrench of a standstill contact at the mount.
     const id = world.addBody({ mass: 10, position: [0, 0, 1] });
     const wheel = world.addHandlingWheel(id, rim, json, { side: "left", compiledQuirks, tir });
@@ -97,3 +102,53 @@ assert.throws(() => models.fedaPac02File(NaN));
 assert.throws(() => models.fedaPac02Json(Infinity));
 assert.equal(models.fedaPac02Json(0), models.json("FEDA_Pac02Tire"));
 console.log(`${rows.length} rows, largest relative error ${worst.toExponential(2)}`);
+
+// Compare all fifteen results, including every bristle update and each
+// signed camber, with the current C++ class on all four FEDA files.
+const corrected = await table("models-feda-tire-corrected.csv");
+assert.equal(corrected.length, 704);
+let currentWorst = 0;
+function replay(variant, tire) {
+    const selection = corrected.filter(row => row[0] === variant);
+    assert.equal(selection.length, variant === 4 ? 12 : 173);
+    for (const [step, row] of selection.entries()) {
+        assert.equal(row.length, 26);
+        assert.equal(row[1], step);
+        assert.equal(row[10], 1);
+        const actual = values(tire, row);
+        assert.ok(actual?.every(Number.isFinite));
+        const e = error(actual, row);
+        assert.ok(e < tolerance, `variant ${variant} step ${step}: ${e}`);
+        currentWorst = Math.max(currentWorst, e);
+    }
+}
+for (const [variant, pressure] of [...pressures, 70 * 6894.76].entries()) {
+    replay(variant, await mount(pressure, false));
+}
+const direct = await readFile(new URL("pac02-pressure.json", import.meta.url), "utf8");
+const probe = await readFile(new URL("pac02-pressure.tir", import.meta.url), "utf8");
+const spec = JSON.stringify({ Type: "Tire", Template: "Pac02Tire", Mass: 10, Inertia: [1, 1, 1],
+    "Coefficient of Friction": 0.8, "TIR Specification File": "pac02-pressure.tir" });
+replay(4, await mountTire(direct));
+replay(4, await mountTire(spec, probe));
+replay(4, await mountTire(spec, probe.replace("IP = 300\nIP_NOM = 200", "IP_NOM = 200\nIP = 300")));
+for (const invalid of [probe.replace("IP_NOM = 200", "IP_NOM = 0"), probe.replace("LIP = 1.25", "LIP = 0"),
+    ...["BOTTOMING_CURVE", "DEFLECTION_LOAD_CURVE"].map(section => `${probe}[${section}]\n0 0\n1 2 garbage\n`)]) {
+    await assert.rejects(mountTire(spec, invalid));
+}
+console.log(`${corrected.length} corrected rows, largest relative error ${currentWorst.toExponential(2)}`);
+
+// Zero gravity removes the speed-dependent correction alone. The prescribed
+// 40 psi tire has no such terms, so both runs should match.
+const feda = models.fedaPac02Json(0);
+const zero = await mountTire(feda, models.tir(JSON.parse(feda)["TIR Specification File"]), false, 0);
+const normal = await mount(0, false);
+for (const vx of [0, 4]) {
+    const row = [0, 0, 0.001, 0.4737, 0, vx, 0, 0, 0, 0.8];
+    const a = values(zero, row), b = values(normal, row);
+    assert.ok(a[3] > 0 && a.every(Number.isFinite));
+    a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tolerance * Math.max(1, Math.abs(b[i]), b[3])));
+}
+const withSpeed = probe.replace("QSY8 = 1", "QSY8 = 1\nQSY3 = 0.02\nQSY4 = 0.003");
+const noGravity = await mountTire(spec, withSpeed, false, 0);
+assert.ok(error(values(noGravity, corrected[692]), corrected[692]) < tolerance);
