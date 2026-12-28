@@ -123,9 +123,9 @@ pub struct Body {
     /// Use a unit rotation. Identity makes REF and COM coincide.
     pub reference_to_com: Frame,
     pub angular_velocity: Vec3,
-    // Unrounded ChFrameMoving state after a sliding contact. Public body
-    // fields remain authoritative if the caller changes either value.
-    pub(crate) rotation_state: Option<(Quat, Quat)>,
+    // Unrounded ChFrameMoving state after a sliding contact. A spin edit
+    // invalidates only the derivative, while a pose edit invalidates both.
+    pub(crate) rotation_state: Option<(Quat, Option<Quat>)>,
     // Pose-only scatter keeps ChFrameMoving's previous second derivative.
     scatter_qddot: Option<Quat>,
     // The part `s` of q̇ = (0, ω/2) q + s q that a frame setter left along q, with the q and ω that it belongs to.

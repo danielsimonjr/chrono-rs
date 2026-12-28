@@ -1438,6 +1438,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [iga-beam](tests/iga-beam.csv) | 55 × 57/88/95/131/197 | Forces, stresses and checkpointed plastic histories on five B-spline spans | [Rust](tests/iga_beam.rs) · [Wasm](tests/iga_beam.mjs) | [Generator](../src/tests/rust/iga-beam.sh) |
 | [rounded-solids](tests/rounded-solids.csv) | 56 × 28 | Clamped sweeps, bounds, volume and inertia for rounded boxes and cylinders | [Rust](tests/rounded_solids.rs) · [Wasm](tests/rounded_solids.mjs) | [Generator](../src/tests/rust/rounded-solids.sh) |
 | [system-residuals](tests/system-residuals.csv) | 48 × 103 | Mass, diagonal and applied and complete force residuals of active rigid bodies | [Rust](tests/system_residuals.rs) · [Wasm](tests/system_residuals.mjs) | [Generator](../src/tests/rust/system-residuals.sh) |
+| [body-spin](tests/body-spin.csv) | 18 × 17 | ChSystemNSC spin edit, 16 free steps and sliding contact between spheres. Raw quaternion, COM position, world velocities and tangential slip at the lower pole. Both tests also exchange [checkpoint bytes](tests/body-spin-checkpoints.txt). | [Rust](tests/body_spin.rs) · [Wasm](tests/body_spin.mjs) | [Generator](../src/tests/rust/body-spin.sh) |
 | [system-state](tests/system-state.csv) | 28 × 98 | Rigid positions, velocities and acceleration scatter across signed orientation changes and restarts | [Rust](tests/system_state.rs) · [Wasm](tests/system_state.mjs) | [Generator](../src/tests/rust/system-state.sh) |
 | [track-belt](tests/track-belt.csv) | 128 × 67 | M113 left and right single-pin loops with per-shoe terrain loads and a moving belt | [Rust](tests/track_belt.rs) · [Wasm](tests/track_belt.mjs) | [Generator](../src/tests/rust/track-drive.sh) |
 | [triangle-soup](tests/triangle-soup.csv) | 10 × 2/26/35/53 | Ordered triangle additions, OBJ and STL loading, transformations and JSON exchange | [Rust](tests/triangle_soup.rs) · [Wasm](tests/triangle_soup.mjs) | [Generator](../src/tests/rust/triangle-soup.sh) |
@@ -1858,6 +1859,15 @@ ordered body pair with `ChCollisionSystemBullet::ReportProximities` at
 434. Both include overlapping fixed models and exclude a body with no
 shape. Reports use explicit sampling and have their own history. They
 do not replace solver contacts or run application callbacks inside a step.
+
+[Spin edits](https://github.com/danielsimonjr/chrono-rs/issues/562) preserve
+the unnormalized orientation used by `ChBody::IntStateIncrement`. With a
+one-ulp initial offset, the first raw x component is 0.9999984204773295
+in [C++](tests/body-spin.csv), compared with 0.9999984204773293 after early
+normalization. The checkpoint stores that pose in `QP01` until a free step
+can compute a fresh derivative. A pose edit discards the old rotation. The
+[replay](tests/body_spin.rs) checks the raw first product exactly and compares
+pose, spin, velocity and slip within 2e-14 in flight and 5e-12 at impact.
 
 [State transfer](tests/system_state.rs) checks 28 snapshots and the
 [residual comparison](tests/system_residuals.rs) checks 48 rows. An

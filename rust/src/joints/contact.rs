@@ -36,7 +36,10 @@ pub(crate) fn local_spin(body: &Body, spin: Vec3) -> Vec3 {
             return local_rate(q, derivative);
         }
     }
-    let q = rotation(body);
+    local_from_parent(rotation(body), spin)
+}
+
+fn local_from_parent(q: Quat, spin: Vec3) -> Vec3 {
     let Quat { w, x, y, z } = q;
     let Vec3 { x: a, y: b, z: c } = spin;
     let dw = 0.5 * (-a * x - b * y - c * z);
@@ -95,7 +98,7 @@ pub(crate) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
     let derivative = Quat::new(dw, dx, dy, dz);
     body.orientation = next.normalized();
     body.angular_velocity = parent_rate(next, derivative);
-    body.rotation_state = Some((next, derivative));
+    body.rotation_state = Some((next, Some(derivative)));
 }
 
 fn parent_rate(q: Quat, derivative: Quat) -> Vec3 {
@@ -128,29 +131,49 @@ impl Body {
         Vec3::new(t.x * i.x.recip(), t.y * i.y.recip(), t.z * i.z.recip())
     }
 
-    pub(crate) fn rotation_state(&self) -> Option<(Quat, Quat)> {
-        let (q, d) = self.rotation_state?;
-        (self.raw_quaternion().is_some() && self.angular_velocity == parent_rate(q, d))
-            .then_some((q, d))
-    }
-
-    /// The raw quaternion of the last step while the orientation is that of the step. An angular velocity set since
-    /// then keeps it, as ChFrameMoving::SetAngVelParent keeps the quaternion that ChBody stores.
-    pub(crate) fn raw_quaternion(&self) -> Option<Quat> {
-        let (q, d) = self.rotation_state?;
+    /// A fixed body can become free again before the next step. A checkpoint
+    /// keeps the same rotation it would use after that transition.
+    pub(crate) fn retained_rotation(&self) -> Option<(Quat, Option<Quat>)> {
+        let (q, derivative) = self.rotation_state?;
+        ((q.norm() - 1.).abs() <= 1e-12 && self.orientation == q.normalized()).then_some(())?;
+        let Some(d) = derivative else {
+            return Some((q, None));
+        };
         let norm = d.norm();
         let dot = q.w * d.w + q.vector().dot(d.vector());
-        (!self.fixed
-            && (q.norm() - 1.).abs() <= 1e-12
-            && norm.is_finite()
-            && dot.abs() <= 1e-12 * norm
-            && self.orientation == q.normalized())
-        .then_some(q)
+        (norm.is_finite() && dot.abs() <= 1e-12 * norm).then_some(())?;
+        Some((q, (self.angular_velocity == parent_rate(q, d)).then_some(d)))
+    }
+
+    pub(crate) fn rotation_state(&self) -> Option<(Quat, Quat)> {
+        if self.fixed {
+            return None;
+        }
+        let (q, derivative) = self.retained_rotation()?;
+        Some((q, derivative?))
+    }
+
+    /// ChFrameMoving::SetAngVelParent changes the derivative without
+    /// normalizing the quaternion stored by ChBody.
+    pub(crate) fn raw_quaternion(&self) -> Option<Quat> {
+        if self.fixed {
+            return None;
+        }
+        Some(self.retained_rotation()?.0)
     }
 
     pub(crate) fn continue_rotation(&self, next: &mut Body, dt: f64) {
-        if let Some((q, d)) = self.rotation_state() {
-            scatter(next, q, local_rate(q, d), dt);
+        if self.fixed {
+            return;
+        }
+        if let Some((q, derivative)) = self.retained_rotation() {
+            // Recompute a stale derivative at q from the edited spin, even
+            // for a stopped body. The next contact needs the raw product.
+            let spin = match derivative {
+                Some(d) => local_rate(q, d),
+                None => local_from_parent(q, self.angular_velocity),
+            };
+            scatter(next, q, spin, dt);
         } else if self.mesh.is_some() && self.angular_velocity != Vec3::ZERO {
             // Initialize qdot before the first impact of a spinning mesh.
             scatter(
