@@ -77,6 +77,10 @@ Rolling dynamics still need an independent comparison.
 
 ### Integrated verification
 
+The [review of 28 historical findings](reviews/371.md) traces 108 claims
+to tests, source revisions and follow-up issues. Its 441 historical audit
+records overlap this inventory and do not change its percentages.
+
 After combining the changes below with the source audit, 24 declarations
 remain open across 13 files. This includes implemented calls still awaiting
 C++ reference tests. The generated inventory is the current count.
