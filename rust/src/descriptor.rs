@@ -90,6 +90,7 @@ pub struct SystemDescriptor {
     n: usize,
     k: usize,
     mass_factor: f64,
+    legacy_schur_mass: bool,
     inverse_mass: Option<Vec<f64>>,
     friction_starts: Vec<usize>,
 }
@@ -127,6 +128,7 @@ impl Default for SystemDescriptor {
             n: 0,
             k: 0,
             mass_factor: 1.,
+            legacy_schur_mass: false,
             inverse_mass: None,
             friction_starts: Vec::new(),
         }

@@ -1,9 +1,18 @@
-name: C++ PSOR mass scaling
+name: C++ projected solver mass scaling
 on:
   pull_request:
     paths:
       - '.github/workflows/psor-mass.yml'
       - 'src/chrono/solver/ChSolverPSOR.*'
+      - 'src/chrono/solver/ChSolverPJacobi.*'
+      - 'src/chrono/solver/ChSolverAPGD.*'
+      - 'src/chrono/solver/ChSolverBB.*'
+      - 'src/tests/unit_tests/core/utest_CH_schur_mass.cpp'
+      - 'src/tests/unit_tests/physics/utest_CH_apgd.cpp'
+      - 'src/tests/rust/solver-schur.sh'
+      - 'src/tests/rust/solver-insertion.sh'
+      - 'rust/tests/solver-insertion.csv'
+      - 'rust/tests/solver-schur*.csv'
       - 'src/chrono/solver/ChSystemDescriptor.*'
       - 'src/chrono_parsers/yaml/ChParserMbsYAML.*'
       - 'src/tests/unit_tests/core/utest_CH_psor_mass.cpp'
@@ -43,9 +52,29 @@ jobs:
           g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
             -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
             src/tests/unit_tests/core/utest_CH_psor_mass.cpp \
+            src/tests/unit_tests/core/utest_CH_schur_mass.cpp \
+            src/tests/unit_tests/physics/utest_CH_apgd.cpp \
             -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
             -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-psor"
-          "$RUNNER_TEMP/test-psor"
+          timeout 90 "$RUNNER_TEMP/test-psor"
+      - name: Check local and supplied inverse matrices with three mass factors
+        run: |
+          bash src/tests/rust/solver-schur.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/schur"
+          bash src/tests/rust/solver-insertion.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/insertion"
+          cp "$RUNNER_TEMP/insertion/cpp.csv" "$RUNNER_TEMP/schur/insertion.csv"
+          python3 - "$RUNNER_TEMP/schur" <<'PYTHON'
+          import csv, pathlib, sys
+          def read(path):
+              with open(path) as stream:
+                  return [[float(x) for x in row] for row in csv.reader(stream)]
+          for source, fixture in [('cpp.csv', 'solver-schur.csv'), ('solver-schur-mass.csv', 'solver-schur-mass.csv'), ('insertion.csv', 'solver-insertion.csv')]:
+              expected = read(pathlib.Path('rust/tests') / fixture)
+              actual = read(pathlib.Path(sys.argv[1]) / source)
+              assert list(map(len, actual)) == list(map(len, expected))
+              for i, (want, got) in enumerate(zip(expected, actual)):
+                  for j, (x, y) in enumerate(zip(want, got)):
+                      assert abs(x-y) < 1e-13, (i, j, x, y)
+          PYTHON
       - name: Regenerate all four YAML integrator histories
         env:
           JOBS: 2

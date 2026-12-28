@@ -39,18 +39,11 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
         throw std::runtime_error("ChSolverPSOR: System descriptor includes stiffness or damping matrices.");
     }
 
-    if (!sysd.SupportsSchurComplement()) {
-        std::cerr << "\n\nChSolverPSOR: Can NOT use PSOR solver if\n"
-                  << " - there are stiffness or damping matrices, or\n "
-                  << " - no inverse mass matrix was provided" << std::endl;
-        throw std::runtime_error("ChSolverPSOR: System descriptor does not support Schur complement-based solvers.");
+    // With an external inverse the descriptor skips block-local auxiliary updates.
+    // PSOR needs those blocks for both the free velocity and each row increment.
+    if (sysd.HasMassInverse()) {
+        throw std::runtime_error("ChSolverPSOR: Cannot use an externally supplied inverse mass matrix.");
     }
-
-    // Corrections use c_a M. Variable and constraint methods always apply the unscaled M^-1.
-    const double mass_factor = sysd.GetMassFactor();
-    if (!(mass_factor > 0.) || !std::isfinite(mass_factor) || !std::isfinite(1. / mass_factor))
-        throw std::invalid_argument("ChSolverPSOR requires a positive finite mass factor with finite inverse.");
-    const double inv_factor = 1. / mass_factor;
 
     m_iterations = 0;
     maxviolation = 0;
@@ -62,33 +55,14 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
     //    Average entries for friction constraints
     sysd.SchurComplementUpdateConstraints(true);
 
-    // Scale J M^-1 J' before adding compliance. The descriptor has already averaged
-    // the three friction diagonals, so use their mean compliance for this adjustment.
-    std::vector<double> scaled;
-    if (mass_factor != 1.) {
-        scaled.resize(constraints.size());
-        for (size_t i = 0; i < constraints.size(); ++i) {
-            auto* row = constraints[i];
-            if (!row->IsActive())
-                continue;
-            double cfm = row->GetComplianceTerm();
-            if (row->GetMode() == ChConstraint::Mode::FRICTION) {
-                if (i + 2 >= constraints.size())
-                    throw std::invalid_argument("ChSolverPSOR requires complete friction triples.");
-                cfm = (cfm + constraints[i + 1]->GetComplianceTerm() + constraints[i + 2]->GetComplianceTerm()) / 3.;
-                double diagonal = (row->GetSchurComplement() - cfm) * inv_factor + cfm;
-                scaled[i] = scaled[i + 1] = scaled[i + 2] = diagonal;
-                i += 2;
-            } else {
-                scaled[i] = (row->GetSchurComplement() - cfm) * inv_factor + cfm;
-            }
-        }
-    }
-
-    // 2)  Compute, for all items with variables, the initial guess for still unconstrained system: q = M^(-1)*fb
+    // 2) Free correction for c_a M. The descriptor scales the diagonal and batched impulse updates.
+    const double inv_factor = 1. / sysd.GetMassFactor();
     for (const auto& var : variables) {
-        if (var->IsActive())
+        if (var->IsActive()) {
             var->ComputeMassInverseTimesVector(var->State(), var->Force());
+            if (inv_factor != 1.)
+                var->State() *= inv_factor;
+        }
     }
 
     // 3)  For all items with variables, add the effect of initial (guessed)
@@ -102,13 +76,6 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
     }
 
     // 4)  Perform the iteration loops
-    // Includes the initial impulses when warm starting.
-    if (mass_factor != 1.) {
-        for (const auto& var : variables)
-            if (var->IsActive())
-                var->State() *= inv_factor;
-    }
-
     std::fill(violation_history.begin(), violation_history.end(), 0.0);
     std::fill(dlambda_history.begin(), dlambda_history.end(), 0.0);
 
@@ -129,8 +96,7 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
                 double candidate_violation = fabs(constraints[ic]->Violation(mresidual));
 
                 // compute:  delta_lambda = -(omega/g_i) * ([Cq_i]*q + b_i + cfm_i*l_i )
-                const double diagonal = scaled.empty() ? constraints[ic]->GetSchurComplement() : scaled[ic];
-                double deltal = (m_omega / diagonal) * (-mresidual);
+                double deltal = (m_omega / constraints[ic]->GetSchurComplement()) * (-mresidual);
 
                 if (constraints[ic]->GetMode() == ChConstraint::Mode::FRICTION) {
                     candidate_violation = 0;

@@ -18,8 +18,13 @@ fn setup() -> SystemDescriptor {
 
 #[test]
 fn reinsert_and_average_friction_diagonals() {
+    replay(include_str!("solver-insertion.csv"), false);
+    replay(include_str!("solver-insertion-archive.csv"), true);
+}
+
+fn replay(records: &str, legacy: bool) {
     let mut d = setup();
-    let lines = include_str!("solver-insertion.csv").lines();
+    let lines = records.lines();
     assert_eq!(lines.clone().count(), 6);
     for (i, line) in lines.enumerate() {
         let mut insertion = d.begin_insertion();
@@ -57,6 +62,9 @@ fn reinsert_and_average_friction_diagonals() {
             assert_eq!(id, j);
         }
         insertion.end_insertion().unwrap();
+        if legacy {
+            d.set_legacy_schur_mass_factor(true);
+        }
         assert!(!d.has_mass_inverse());
         let mut values = vec![
             i as f64,
@@ -95,6 +103,7 @@ fn validate_before_replacement_and_use_compact_offsets() {
     bad.insert_constraint(DescriptorRow::default());
     assert!(bad.end_insertion().is_err());
     assert!(d.has_mass_inverse());
+    d.set_legacy_schur_mass_factor(true);
     let mut stage = d.begin_insertion();
     stage.insert_variables(variable(&[1.]));
     stage.insert_variables(variable(&[1.]));
@@ -113,8 +122,10 @@ fn validate_before_replacement_and_use_compact_offsets() {
     d.set_friction_averaging(&[1]).unwrap();
     for invalid in [&[0][..], &[1, 2], &[3], &[usize::MAX]] {
         assert!(d.set_friction_averaging(invalid).is_err());
-        assert_eq!(d.schur_diagonal().unwrap(), [3., 3., 3., 5.]);
+        for (actual, expected) in d.schur_diagonal().unwrap().iter().zip([2.8, 2.8, 2.8, 4.8]) {
+            assert!((actual - expected).abs() < 1e-14);
+        }
     }
     d.set_mass_inverse(&[1., 0., 0., 1.]).unwrap();
-    assert_eq!(d.schur_diagonal().unwrap(), [2., 3., 4., 5.]);
+    assert_eq!(d.schur_diagonal().unwrap(), [1.8, 2.8, 3.8, 4.8]);
 }

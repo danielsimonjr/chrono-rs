@@ -35,7 +35,7 @@ class ChApi ChSolverPJacobi : public ChIterativeSolverVI {
 
     virtual Type GetType() const override { return Type::PJACOBI; }
 
-    /// Performs the solution of the problem.
+    /// Solve with the scaled mass matrix. An invalid inverse mass factor throws std::invalid_argument.
     /// \return  the maximum constraint violation after termination.
     virtual double Solve(ChSystemDescriptor& sysd  ///< system description with constraints and variables
                          ) override;

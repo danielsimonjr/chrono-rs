@@ -25,8 +25,8 @@ namespace chrono {
 /// An iterative solver based on projective fixed-point method, with overrelaxation and immediate variable update as in
 /// SOR methods.
 ///
-/// Note: this solver can not be used for problems that include stiffness or damping blocks in system descriptor
-/// (e.g. coming from FEA)
+/// This block-local solver rejects KRM blocks and externally supplied inverse mass matrices.
+/// For a descriptor with a supplied inverse and no stiffness or damping, use ChSolverAPGD or ChSolverBB.
 ///
 /// See ChSystemDescriptor for more information about the problem formulation and the data structures passed to the
 /// solver.

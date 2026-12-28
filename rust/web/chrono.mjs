@@ -28096,6 +28096,11 @@ function descriptorApi(wasm, options, rigid) {
             check(Array.isArray(starts) && starts.length <= meta[1] / 3 && starts.every(integer));
             set(8, starts);
         },
+        // The override is local to this layout. Reinsertion restores current Schur scaling.
+        setLegacySchurMassFactor(on) {
+            check(typeof on === "boolean");
+            set(9, [], Number(on));
+        },
         schurDiagonal: () => query(18),
         schurRhs: () => query(19),
         schurProduct(lambda, inverseDiagonal = false) {

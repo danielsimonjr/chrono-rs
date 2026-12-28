@@ -51,19 +51,45 @@ impl SystemDescriptor {
         Ok((violation, complementarity))
     }
 
-    fn apply_inverse(&self, x: &[f64]) -> Result<Vec<f64>> {
-        if !self.supports_schur() {
+    /// Replay the pre-#585 Schur routines, which ignored the descriptor mass factor.
+    /// This override applies to the current layout. A fresh insertion resets it, as for the supplied inverse.
+    pub fn set_legacy_schur_mass_factor(&mut self, on: bool) {
+        self.legacy_schur_mass = on;
+    }
+
+    // Zero may be used for stiffness-only matrix assembly, but not an inverse-mass correction.
+    fn schur_scale(&self) -> Result<f64> {
+        let scale = if self.legacy_schur_mass {
+            1.
+        } else {
+            self.mass_factor.recip()
+        };
+        if !self.supports_schur() || scale <= 0. || !scale.is_finite() {
             return Err(InvalidInput);
         }
+        Ok(scale)
+    }
+
+    fn apply_inverse(&self, x: &[f64]) -> Result<Vec<f64>> {
+        let scale = self.schur_scale()?;
         if let Some(inverse) = &self.inverse_mass {
-            return checked(inverse.chunks_exact(self.n).map(|r| dot(r, x)).collect());
+            return checked(
+                inverse
+                    .chunks_exact(self.n)
+                    .map(|r| scale * dot(r, x))
+                    .collect(),
+            );
         }
         let mut result = Vec::with_capacity(self.n);
         for v in self.active() {
             let start = v.offset() as usize;
-            result.extend(v.inverse_times(&x[start..start + v.dof()])?);
+            result.extend(
+                v.inverse_times(&x[start..start + v.dof()])?
+                    .into_iter()
+                    .map(|v| scale * v),
+            );
         }
-        Ok(result)
+        checked(result)
     }
 
     fn schur_correction(&self, lambda: &[f64]) -> Result<Vec<f64>> {
@@ -109,11 +135,9 @@ impl SystemDescriptor {
         Ok(())
     }
 
-    /// Diagonal of J M⁻¹ Jᵀ + compliance with any selected local averages.
+    /// Diagonal of J (c_a M)⁻¹ Jᵀ + compliance with any selected local averages.
     pub fn schur_diagonal(&self) -> Result<Vec<f64>> {
-        if !self.supports_schur() {
-            return Err(InvalidInput);
-        }
+        let scale = self.schur_scale()?;
         let mut result = Vec::with_capacity(self.k);
         for row in self.active_rows() {
             let mut entry = row.flags.compliance();
@@ -121,14 +145,14 @@ impl SystemDescriptor {
                 for (offset, j) in self.sides(row) {
                     for (i, a) in j.iter().enumerate() {
                         let start = (offset + i) * self.n;
-                        entry += a * self.row_product(row, &m[start..start + self.n]);
+                        entry += scale * a * self.row_product(row, &m[start..start + self.n]);
                     }
                 }
             } else {
                 for (&id, j) in row.variables.iter().zip(&row.jacobian) {
                     let v = &self.variables[id];
                     if v.is_active() {
-                        entry += dot(j, &v.inverse_times(j)?);
+                        entry += scale * dot(j, &v.inverse_times(j)?);
                     }
                 }
             }
@@ -144,8 +168,8 @@ impl SystemDescriptor {
         checked(result)
     }
 
-    /// Compute (J M⁻¹ Jᵀ + compliance) λ, optionally returning the
-    /// reciprocal diagonal. The local inverse path also writes M⁻¹ Jᵀ λ
+    /// Compute (J (c_a M)⁻¹ Jᵀ + compliance) λ, optionally returning the
+    /// reciprocal diagonal. The local inverse path also writes (c_a M)⁻¹ Jᵀ λ
     /// to active variables, as in Chrono. External inverses leave them alone.
     pub fn schur_product(
         &mut self,
@@ -172,7 +196,7 @@ impl SystemDescriptor {
         Ok((result, diagonal))
     }
 
-    /// Write M⁻¹f to the active variables and return −J M⁻¹f − b.
+    /// Write (c_a M)⁻¹f to the active variables and return −J (c_a M)⁻¹f − b.
     pub fn schur_rhs(&mut self) -> Result<Vec<f64>> {
         let mif = self.apply_inverse(&self.forces())?;
         let result = checked(
@@ -204,7 +228,7 @@ impl SystemDescriptor {
         self.set_state(&checked(q)?)
     }
 
-    /// Add M⁻¹Jᵀλ to the current state. Supply one value per active row.
+    /// Add (c_a M)⁻¹Jᵀλ to the current state. Supply one value per active row.
     pub fn schur_increment_by(&mut self, lambda: &[f64]) -> Result<()> {
         let q = self.schur_correction(lambda)?;
         let state = checked(

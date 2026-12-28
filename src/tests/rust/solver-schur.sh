@@ -24,7 +24,7 @@ void emit(ChVectorConstRef v) {
     for (int i=0; i<v.size(); ++i) std::cout << ',' << v(i);
 }
 
-void run(int id) {
+void run(int id, double factor) {
     ChVariablesGeneric a(2);
     ChVariablesGenericDiagonalMass b(1);
     a.GetMass() << 2,-.5,-.5,3;
@@ -51,11 +51,14 @@ void run(int id) {
     d.InsertVariables(&b);
     if (id==3 || id==4) d.InsertKRMBlock(&extra);
     if (id!=2 && id!=5) {
+        // Move disabled rows ahead of the active rows to distinguish packed and insertion offsets.
+        if (!r.IsActive()) d.InsertConstraint(&r);
         d.InsertConstraint(&p);
         d.InsertConstraint(&q);
-        d.InsertConstraint(&r);
+        if (r.IsActive()) d.InsertConstraint(&r);
     }
     d.EndInsertion();
+    d.SetMassFactor(factor);
     int n = d.CountActiveVariables(), k = d.CountActiveConstraints();
     std::cout << id << ',' << n << ',' << k << ',' << d.SupportsSchurComplement();
     if (id>=3) {
@@ -89,12 +92,22 @@ void run(int id) {
     std::cout << '\n';
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
-    for (int id=0;id<6;++id) run(id);
+    if (argc == 1) {
+        for (int id = 0; id < 6; ++id) run(id, 1.);
+    } else {
+        for (double factor : {1.25, 0.5}) {
+            for (int id = 0; id < 6; ++id) {
+                std::cout << factor << ',';
+                run(id, factor);
+            }
+        }
+    }
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/main.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/check"
 "$tmp/check" > "$out/cpp.csv"
+"$tmp/check" scaled > "$out/solver-schur-mass.csv"

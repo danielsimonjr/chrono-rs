@@ -25,6 +25,7 @@ async function system(id) {
         {variables:[0,1],jacobian:[[0.5,1],[-1]],bias:-0.5,lambda:-0.25,compliance:0.0625,unilateral:true},
         {variables:[1,0],jacobian:[[0.75],[-1,0]],bias:1,lambda:0.125,disabled:id===1 || id===4}
     ];
+    if (id === 1 || id === 4) constraints.unshift(constraints.pop());
     return createDescriptor(source,{variables:[a,b],blocks,constraints});
 }
 
@@ -33,8 +34,13 @@ function diagnostics(d) {
     return [violation,complementarity];
 }
 
-for (const [id,row] of rows.entries()) {
+const scaled = (await readFile(new URL("solver-schur-mass.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(scaled.length, 12);
+for (const [index,row] of rows.concat(scaled).entries()) {
+    const id = index % 6;
+    const factor = [1, 1.25, 0.5][Math.floor(index / 6)];
     const d = await system(id);
+    d.setMassFactor(factor);
     const {activeDofs:n,activeConstraints:k} = d;
     const actual = [id,n,k,Number(d.supportsSchur)];
     if (id >= 3) d.setMassInverse(Array.from({length:n*n},(_,i) =>
@@ -54,12 +60,23 @@ for (const [id,row] of rows.entries()) {
     d.schurIncrement();
     actual.push(...d.state(),...diagnostics(d));
     const expected = row.split(",").map(Number);
+    if (index >= 6) assert.equal(expected.shift(), factor);
     assert.equal(actual.length,expected.length);
     actual.forEach((v,i) => assert.ok(Math.abs(v-expected[i]) < 1e-13, "case " + id + " field " + i));
 }
 
 const d = await system(0);
 const before = d.state();
+for (const factor of [0, -1, Number.MIN_VALUE]) {
+    d.setMassFactor(factor);
+    assert.throws(() => d.schurRhs());
+    assert.throws(() => d.schurDiagonal());
+    assert.throws(() => d.schurProduct([1,1,1], true));
+    assert.throws(() => d.schurIncrement());
+    assert.throws(() => d.schurIncrementBy([1,1,1]));
+    assert.deepEqual(d.state(), before);
+}
+d.setMassFactor(1);
 assert.throws(() => d.setMassInverse([1]));
 assert.throws(() => d.setMassInverse(Array(9).fill(NaN)));
 assert.equal(d.hasMassInverse,false);
@@ -74,4 +91,4 @@ const stiff = await system(6);
 stiff.setMassInverse(Array(9).fill(1));
 assert.equal(stiff.supportsSchur,false);
 assert.throws(() => stiff.schurRhs());
-console.log("Replayed six C++ local and externally inverted Schur systems");
+console.log("Replayed 18 C++ local and externally inverted Schur systems");

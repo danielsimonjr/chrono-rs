@@ -198,7 +198,7 @@ class ChApi ChSystemDescriptor {
     /// - the system does not include KR blocks and an inverse mass matrix is provided.
     bool SupportsSchurComplement();
 
-    /// Set the inverse mass matrix.
+    /// Set the inverse of unscaled M. Schur operations apply the inverse mass factor independently.
     /// If provided, this matrix is used in calculating the Schur complement (for both SchurComplementProduct and
     /// SchurComplementRHS); this allows using solver based on the Schur complement also for problems that have a
     /// non-block diagonal generalized mass matrix (e.g., when using hydrodynamic loads which include so-called
@@ -210,7 +210,7 @@ class ChApi ChSystemDescriptor {
     /// Return true if an inverse mass matrix was provided.
     bool HasMassInverse() const { return m_use_Minv; }
 
-    /// Update constraints in the system.
+    /// Schur operations throw std::invalid_argument for nonpositive or nonfinite c_a or its inverse.
     /// This function calls ChConstraint::UpdateAuxiliary to calculate entries in the Schur complement matrix
     /// corresponding to each constraint and, optionally, averages these entries for friction constraints (NSC).
     void SchurComplementUpdateConstraints(bool average);
@@ -218,18 +218,20 @@ class ChApi ChSystemDescriptor {
     /// Update all variables in the system.
     /// The 'q' data for the system ChVariables will be
     /// <pre>
-    ///   incremented by: M^(-1) * Cq' * l,         if 'Mif' is NULL, or
-    ///   set to:         Mif + M^(-1) * Cq' * l,   if 'Mif' is non-NULL,
+    ///   incremented by (c_a M)^(-1) * Cq' * l if 'Mif' is NULL (from zero with an external inverse), or
+    ///   set to:         Mif + (c_a M)^(-1) * Cq' * l,   if 'Mif' is non-NULL,
     /// </pre>
     /// where [l] is the vector of Lagrange multipliers.
     void SchurComplementIncrementVariables(const ChVectorDynamic<>* Mif = nullptr);
 
-    /// Update all variables in the system by M^(-1) * Cq' * lvector.
+    /// Update all variables in the system by (c_a M)^(-1) * Cq' * lvector.
+    /// Provide one entry per active constraint, in offset order. For local inverses only, one entry per inserted
+    /// constraint is also accepted, with inactive entries ignored. Any other size throws std::invalid_argument.
     void SchurComplementIncrementVariables(const ChVectorDynamic<>& lvector);
 
     /// Performs the product of N, the Schur complement of the KKT matrix, by an 'l' vector.
     /// <pre>
-    ///    result = N * l = [ CqM^(-1)Cq' - E ] * l
+    ///    result = N * l = [ Cq(c_a M)^(-1)Cq' - E ] * l
     /// </pre>
     /// where [Cq] is the constraint Jacobian, [M] is the mass matrix, [E] is the matrix of the optional 'constraint
     /// force mixing' terms for compliant constraints. If an inverse mass matrix is not provided (default), the N matrix
@@ -248,10 +250,10 @@ class ChApi ChSystemDescriptor {
 
     /// Calculate the RHS of the Schur complement equation.
     /// <pre>
-    ///    result = Cq'*(M^-1) * f + b
+    ///    result = -Cq * (c_a M)^-1 * f - b
     /// </pre>
     /// where [Cq] is the constraint Jacobian, [M] is the mass matrix, and [b] is the RHS of the KKT equation.
-    /// If non-NULL, the vector Mif will contain the intermediate values (M^-1)*f (automatically resized).
+    /// If non-NULL, the vector Mif will contain the intermediate values (c_a M)^-1*f (automatically resized).
     void SchurComplementRHS(ChVectorDynamic<>& b_Schur,       ///< transformed RHS
                             ChVectorDynamic<>* Mif = nullptr  ///< (optional) intermediate quantity Minv*f
     );

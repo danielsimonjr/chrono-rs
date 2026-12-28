@@ -45,12 +45,16 @@ double ChSolverPJacobi::Solve(ChSystemDescriptor& sysd) {
 
     // 1) Update auxiliary data in all constraints
     //    Average entries for friction constraints
-    sysd.SchurComplementUpdateConstraints(true);    
+    sysd.SchurComplementUpdateConstraints(true);
 
-    // 2) Compute, for all items with variables, the initial guess for still unconstrained system: q = M^(-1)*fb
+    // 2) Free correction for c_a M. The descriptor scales the diagonal and batched impulse updates.
+    const double inv_factor = 1. / sysd.GetMassFactor();
     for (const auto& var : variables) {
-        if (var->IsActive())
+        if (var->IsActive()) {
             var->ComputeMassInverseTimesVector(var->State(), var->Force());
+            if (inv_factor != 1.)
+                var->State() *= inv_factor;
+        }
     }
 
     // 3) For all items with variables, add the effect of initial (guessed)
