@@ -175,10 +175,10 @@ fn replay_fixture(csv: &str, case: Case, sliding: Option<usize>) {
             ordered.map(|hit| (hit.a, hit.b)),
             [(floor, ball), (wall, ball)]
         );
-        world.step(DT).unwrap();
+        step_reference(&mut world);
         let loads = ids.map(|id| world.contact_load(id).unwrap());
         if let Some(replay) = &mut restarted {
-            replay.step(DT).unwrap();
+            step_reference(replay);
             assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
             assert_eq!(replay.jacobi_solve_stats(), world.jacobi_solve_stats());
             assert_eq!(
@@ -344,4 +344,19 @@ fn psor_sliding_floor_precedes_resisting_wall() {
 #[test]
 fn psor_sliding_wall_precedes_resisting_floor() {
     replay_fixture(include_str!("psor-mixed-wall.csv"), Case::Psor, Some(1));
+}
+
+// Apply the archived search only while replaying historical C++ steps.
+// Checkpoint serialization intentionally excludes compiled quirks.
+fn step_reference(system: &mut System) {
+    if system.joint_solver == Solver::Apgd {
+        system.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+            apgd_search: true,
+            ..Default::default()
+        });
+        system.step(DT).unwrap();
+        system.set_compiled_quirks(Default::default());
+    } else {
+        system.step(DT).unwrap();
+    }
 }

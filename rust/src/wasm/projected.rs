@@ -22,6 +22,7 @@ enum Method {
     LumpedPsor(ChronoPsor),
     LumpedPsorRecorded(ChronoPsor),
     Apgd(Apgd, bool),
+    ArchivedApgd(Apgd),
     Bb(Bb, BbOptions),
     Admm {
         solver: Admm,
@@ -213,6 +214,33 @@ pub extern "C" fn solve_apgd(
         warm_start,
         contacts,
         0,
+    )
+}
+
+/// Explicit compatibility entry for historical APGD contact traces at 47d2a9b0d1.
+#[no_mangle]
+pub extern "C" fn solve_apgd_archived(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    max_iterations: usize,
+    tolerance: f64,
+    warm_start: u32,
+    contacts: usize,
+) -> i32 {
+    let solver = Apgd {
+        max_iterations,
+        tolerance,
+        warm_start: warm_start != 0,
+    };
+    run(
+        n,
+        rows,
+        entries,
+        contacts,
+        3,
+        warm_start,
+        Method::ArchivedApgd(solver),
     )
 }
 
@@ -703,7 +731,7 @@ fn run(
         | Method::ChronoPsorRecorded(s)
         | Method::LumpedPsor(s)
         | Method::LumpedPsorRecorded(s) => (s.max_iterations, 0),
-        Method::Apgd(s, _) => (s.max_iterations, n),
+        Method::Apgd(s, _) | Method::ArchivedApgd(s) => (s.max_iterations, n),
         Method::Admm { solver, .. } => (solver.max_iterations, 0),
         Method::Bb(s, _) => (s.max_iterations, n),
     };
@@ -934,6 +962,12 @@ fn solve(
                     history.map_or(count, |h| append_history(None, h.violation, h.delta_lambda))
                 })
         }
+        Method::ArchivedApgd(solver) => solver
+            .solve_archived(&mass, &vector, &mut constraints, joint_rows, &friction)
+            .map(|s| {
+                let header = [s.iterations as f64, s.residual, f64::from(s.converged)];
+                output(&header, s.velocity, &constraints)
+            }),
         Method::Apgd(solver, record) => if record {
             solver
                 .solve_recorded(&mass, &vector, &mut constraints, joint_rows, &friction)

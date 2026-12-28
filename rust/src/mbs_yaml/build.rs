@@ -591,6 +591,13 @@ impl Builder<'_> {
             }
             SolverType::Apgd => {
                 self.system.joint_solver = Solver::Apgd;
+                if self.quirks {
+                    self.system
+                        .set_compiled_quirks(crate::physics::CompiledQuirks {
+                            apgd_search: true,
+                            ..self.system.compiled_quirks()
+                        });
+                }
                 self.system.set_apgd_settings(Apgd {
                     max_iterations,
                     ..Apgd::default()

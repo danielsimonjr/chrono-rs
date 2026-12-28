@@ -21,6 +21,12 @@ const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
 
 async function replayFixture(file, { settings, slidingOnly, solver = "pjacobi", first = false } = {}) {
     const gravity = [0, -10, -10];
+    // Checkpoint serialization excludes the historical APGD search flag.
+    function stepReference(system) {
+        if (apgd) system.setCompiledQuirks({ apgdSearch: true });
+        system.step(dt);
+        if (apgd) system.setCompiledQuirks({});
+    }
     const world = await createSystem(module, gravity);
     const { maxIterations, tolerance } = settings ?? defaults;
     const apgd = solver === "apgd";
@@ -73,7 +79,7 @@ async function replayFixture(file, { settings, slidingOnly, solver = "pjacobi", 
         const hits = world.contacts();
         assert.equal(hits.length, row[1]);
         assert.deepEqual(hits.map(({ a, b }) => [a, b]), order.map(id => [id, ball]));
-        world.step(dt);
+        stepReference(world);
         const stats = statsFor(world);
         assert.equal(stats.iterations, row[2]);
         // The early-exit fixture reaches tolerance on sweep six at step
@@ -90,7 +96,7 @@ async function replayFixture(file, { settings, slidingOnly, solver = "pjacobi", 
         const loads = [];
         for (const id of ids) loads[id] = world.contactLoad(id);
         if (replay) {
-            replay.step(dt);
+            stepReference(replay);
             assert.deepEqual(replay.checkpoint(), world.checkpoint());
             assert.deepEqual(statsFor(replay), stats);
             for (const id of ids) assert.deepEqual(replay.contactLoad(id), loads[id]);

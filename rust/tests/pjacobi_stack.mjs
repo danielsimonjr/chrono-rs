@@ -23,6 +23,12 @@ async function run(solver, impacts, custom) {
     const psor = solver === "chrono-psor";
     const apgd = solver === "apgd";
     const file = `./${psor ? "psor" : solver}-stack${custom ? "-custom" : ""}.csv`;
+    // Checkpoint serialization excludes the historical APGD search flag.
+    function stepReference(system) {
+        if (apgd) system.setCompiledQuirks({ apgdSearch: true });
+        system.step(dt);
+        if (apgd) system.setCompiledQuirks({});
+    }
     const world = await createSystem(module, [0, 0, 0]);
     const diagnostics = system => {
         const all = {
@@ -88,7 +94,7 @@ async function run(solver, impacts, custom) {
             ...Array(upperCount).fill([top, middle]),
             ...Array(lowerCount).fill([middle, floor]),
         ]);
-        world.step(dt);
+        stepReference(world);
         const stats = diagnostics(world);
         assert.ok(stats, `missing ${solver} diagnostics at step ${step}`);
         assert.equal(stats.iterations, row[2]);
@@ -110,7 +116,7 @@ async function run(solver, impacts, custom) {
             for (const { force, torque } of loads) assert.ok([...force, ...torque].every(x => x === 0));
         }
         if (replay) {
-            replay.step(dt);
+            stepReference(replay);
             assert.deepEqual(diagnostics(replay), stats);
             assert.deepEqual(ids.map(id => replay.contactLoad(id)), loads);
             assert.deepEqual(replay.checkpoint(), world.checkpoint());
