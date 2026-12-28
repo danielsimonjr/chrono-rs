@@ -92,9 +92,10 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
     sysd.SchurComplementProduct(yNew, tmp);
     const double image = yNew.stableNorm();
     double L = 0;
-    if (distance > std::numeric_limits<double>::min() && image > std::numeric_limits<double>::min())
+    const auto valid_scale = [](double x) { return x > 0 && std::isfinite(x); };
+    if (distance > 0 && image > 0)
         L = image / distance;
-    if (!std::isnormal(L)) {
+    if (!valid_scale(L)) {
         L = 0;
         // A system-level inverse bypasses the per-row diagonal cache.
         // Probe the operator on the RHS direction instead, then the axes
@@ -107,7 +108,7 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
                 sysd.SchurComplementProduct(yNew, tmp);
                 L = yNew.stableNorm();
             }
-            for (int i = 0; !std::isnormal(L) && i < nc; ++i) {
+            for (int i = 0; !valid_scale(L) && i < nc; ++i) {
                 tmp.setZero();
                 tmp(i) = 1;
                 sysd.SchurComplementProduct(yNew, tmp);
@@ -119,7 +120,7 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
                     L = std::max(L, row->GetSchurComplement());
             }
         }
-        if (!std::isnormal(L))
+        if (!valid_scale(L))
             L = 1;
     }
 
@@ -127,10 +128,15 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
     // Use the initial search scale for this discontinuous projection, fixed
     // across iterations so that rollback errors remain comparable.
     double probe = 1.0 / (static_cast<double>(nc) * nc);
+    double tiny_scale = 0;
     for (const auto& row : sysd.GetConstraints()) {
         const auto* normal = dynamic_cast<const ChConstraintContactNormal*>(row);
         if (normal && normal->IsActive() && normal->GetCohesion() > 0) {
-            probe = 1.0 / L;
+            // The quotient can be finite even when the reciprocal overflows.
+            if (L < std::numeric_limits<double>::min())
+                tiny_scale = L;
+            else
+                probe = 1.0 / L;
             break;
         }
     }
@@ -138,15 +144,19 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
     auto projected_norm = [&](const ChVectorDynamic<>& point) {
         sysd.SchurComplementProduct(gradient, point);
         gradient -= r;
-        tmp = point - probe * gradient;
+        const auto trial = [&](int i) { return point(i) - (tiny_scale > 0 ? gradient(i) / tiny_scale : probe * gradient(i)); };
+        for (int i = 0; i < nc; ++i)
+            tmp(i) = trial(i);
         if (!tmp.allFinite())
             throw std::runtime_error("Nonfinite APGD gradient projection");
         sysd.ConstraintsProject(tmp);
         for (int i = 0; i < nc; ++i) {
             // Do not subtract two large, nearly equal multipliers when
             // projection left the step unchanged.
-            if (tmp(i) != point(i) - probe * gradient(i))
-                gradient(i) = (point(i) - tmp(i)) / probe;
+            if (tmp(i) != trial(i)) {
+                const double change = point(i) - tmp(i);
+                gradient(i) = tiny_scale > 0 ? change * tiny_scale : change / probe;
+            }
         }
         const double error = gradient.stableNorm();
         if (!std::isfinite(error))
@@ -202,7 +212,7 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
             yNew = gammaNew;
             next = 1;
         }
-        L = std::max(0.9 * L, std::numeric_limits<double>::min());
+        L = std::max(0.9 * L, std::numeric_limits<double>::denorm_min());
         if (record_violation_history)
             AtIterationEnd(residual, (gammaNew - gamma).lpNorm<Eigen::Infinity>(), m_iterations);
         theta = next;

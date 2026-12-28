@@ -10,6 +10,8 @@
 //
 // =============================================================================
 
+#include <limits>
+
 #include "gtest/gtest.h"
 #include "chrono/solver/ChConstraintTwoGeneric.h"
 #include "chrono/solver/ChSolverAPGD.h"
@@ -141,6 +143,18 @@ TEST(Apgd, FiniteQuadraticBoundWithHugeStep) {
     p.Add(p.first, 1, 0, 1, 0);
     EXPECT_NEAR(p.Solve(), 0., 1e-12);
     EXPECT_NEAR(p.first.GetLagrangeMultiplier() / 1e200, 1., 1e-12);
+}
+
+TEST(Apgd, SubnormalSchurScale) {
+    for (double seed : {0., 1.}) {
+        Problem p;
+        const double tiny = 1e-320;
+        p.solver.SetTolerance(std::numeric_limits<double>::denorm_min());
+        p.a.GetInvMass()(0, 0) = tiny;
+        p.Add(p.first, 1, 0, seed == 0 ? tiny : 2 * tiny, seed);
+        EXPECT_EQ(p.Solve(), 0.);
+        EXPECT_EQ(p.first.GetLagrangeMultiplier(), seed + 1.);
+    }
 }
 
 TEST(Apgd, OverflowingTrialRecoversByBacktracking) {

@@ -181,3 +181,10 @@ await assert.rejects(solve([1], [0], [axis(0)], { compiledQuirks: true, recordVi
         assert.ok(result.residual / rhs < 1e-12 && Math.abs(result.lambda[0] / expected - 1) < 1e-12);
     }
 }
+
+for (const seed of [0, 1]) {
+    const tiny = 1e-320;
+    const row = { ...axis(0), lambda: seed, bias: -(seed + 1) * tiny };
+    const result = await solve([tiny], [0], [row], { warmStart: true, tolerance: Number.MIN_VALUE, maxIterations: 10 });
+    assert.deepEqual([result.residual, result.lambda[0]], [0, seed + 1]);
+}

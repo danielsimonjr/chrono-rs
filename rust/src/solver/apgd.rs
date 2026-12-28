@@ -257,15 +257,16 @@ impl Apgd {
         // A coincident seed or null direction carries no scale information.
         let image_norm = norm(&image)?;
         let distance = norm(&delta)?;
-        let mut scale = if image_norm > f64::MIN_POSITIVE && distance > f64::MIN_POSITIVE {
+        let positive = |v: f64| v.is_finite() && v > 0. && (!ARCHIVED || v.is_normal());
+        let mut scale = if positive(image_norm) && positive(distance) {
             image_norm / distance
         } else {
             0.
         };
-        if !scale.is_normal() {
+        if !positive(scale) {
             scale = initial.rows.iter().map(|r| r.0).fold(0., f64::max);
         }
-        if !scale.is_normal() {
+        if !positive(scale) {
             if ARCHIVED {
                 return Err(SolveError::SingularConstraint(0));
             }
@@ -273,27 +274,31 @@ impl Apgd {
         }
         // A cohesive contact releases discontinuously to zero. A fixed
         // residual probe at the initial search scale observes this release.
-        let probe = if !ARCHIVED
+        let cohesive = !ARCHIVED
             && rows[joint_rows..]
                 .iter()
-                .any(|r| r.lower.is_finite() && r.lower < 0.)
-        {
+                .any(|r| r.lower.is_finite() && r.lower < 0.);
+        // Dividing by a subnormal scale can succeed when its reciprocal overflows.
+        let tiny_scale = (cohesive && scale.is_subnormal()).then_some(scale);
+        let probe = if cohesive && tiny_scale.is_none() {
             1. / scale
         } else {
             1. / (n as f64 * n as f64)
         };
+        let offset = |g: f64| tiny_scale.map_or_else(|| probe * g, |s| g / s);
         let projected_norm = |point: &[f64], image: &[f64], work: &mut [f64]| {
             for i in 0..n {
-                work[i] = point[i] - probe * (image[i] - rhs[i]);
+                work[i] = point[i] - offset(image[i] - rhs[i]);
             }
             project(work)?;
             for i in 0..n {
                 let g = image[i] - rhs[i];
                 // Avoid losing the gradient to cancellation at a large seed.
-                work[i] = if !ARCHIVED && work[i] == point[i] - probe * g {
+                work[i] = if !ARCHIVED && work[i] == point[i] - offset(g) {
                     g
                 } else {
-                    (point[i] - work[i]) / probe
+                    let change = point[i] - work[i];
+                    tiny_scale.map_or_else(|| change / probe, |s| change * s)
                 };
             }
             norm(work)
@@ -432,7 +437,12 @@ impl Apgd {
                 }
                 theta = next;
             }
-            scale = (scale * 0.9).max(f64::MIN_POSITIVE);
+            let floor = if ARCHIVED {
+                f64::MIN_POSITIVE
+            } else {
+                f64::from_bits(1)
+            };
+            scale = (scale * 0.9).max(floor);
             if let Some(d) = &mut diagnostics {
                 d.violation[iterations] = residual;
                 d.delta_lambda[iterations] = delta.iter().fold(0_f64, |m, x| m.max(x.abs()));

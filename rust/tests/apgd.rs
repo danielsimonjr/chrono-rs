@@ -375,3 +375,20 @@ fn finite_large_displacements_and_small_schur_operators() {
     assert_eq!(report.residual, 0.);
     assert_eq!(rows[1].lambda, 2f64.powi(470));
 }
+
+#[test]
+fn subnormal_scale_and_seed_fallback() {
+    let solver = Apgd {
+        max_iterations: 10,
+        tolerance: f64::from_bits(1),
+        warm_start: true,
+    };
+    for seed in [0., 1.] {
+        let tiny = 1e-320;
+        let mut rows = [Constraint::bilateral(vec![(0, 1.)], -(seed + 1.) * tiny)];
+        rows[0].lambda = seed;
+        let report = solver.solve(&[tiny], &[0.], &mut rows).unwrap();
+        assert_eq!(report.residual, 0.);
+        assert_eq!(rows[0].lambda, seed + 1.);
+    }
+}
