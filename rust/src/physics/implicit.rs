@@ -303,9 +303,7 @@ impl Integrable for RigidWorld<'_> {
         }
         let psor = self.system.joint_solver == Solver::ChronoPsor;
         let mut c_a = system.factors[0];
-        if psor
-            && (self.system.compiled_quirks.psor_mass_factor || self.scope == Scope::CompiledYaml)
-        {
+        if psor && self.system.compiled_quirks.psor_mass_factor {
             c_a = 1.;
         }
         // ChIterativeSolverVI::SolveRequiresMatrix is true, even for modified Newton.

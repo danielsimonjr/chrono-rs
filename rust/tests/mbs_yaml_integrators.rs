@@ -7,6 +7,7 @@ use chrono_rs::{
 use std::collections::BTreeMap;
 
 const MODELS: &str = include_str!("mbs-yaml-kinds-models.yaml");
+const ARCHIVE: &str = include_str!("mbs-yaml-integrators-archive.csv");
 const REFERENCE: &str = include_str!("mbs-yaml-integrators.csv");
 const SCENE: &str = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n\
     simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
@@ -84,15 +85,21 @@ fn check_integrator(model: &Model, m: usize) {
 // (9e-8 for HHT). The resulting reactions at startup reach about 1000 N.
 // Keep independent absolute limits on poses, velocities, gaps and reactions.
 // Measured maxima on the direct controls are 3.4e-13, 3.3e-10, 7.9e-14 and 1.7e-7.
-const BOUNDS: [f64; 4] = [2e-12, 2e-9, 3e-13, 1e-6];
+// Modified Newton with PSOR reaches 4.2e-10 in velocity and 3.6e-7 in the multipliers.
+const BOUNDS: [f64; 4] = [2e-12, 2e-9, 3e-13, 2e-6];
 
 #[test]
 fn constrained_integrators_match_cpp() {
-    let rows: Vec<Vec<f64>> = REFERENCE
+    replay(REFERENCE, false);
+    replay(ARCHIVE, true);
+}
+
+fn replay(reference: &str, legacy: bool) {
+    let rows: Vec<Vec<f64>> = reference
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 208);
+    assert_eq!(rows.len(), if legacy { 208 } else { 248 });
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
@@ -101,6 +108,9 @@ fn constrained_integrators_match_cpp() {
             for (c, case) in CASES.iter().enumerate() {
                 for r in 0..2 {
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
+                    if legacy {
+                        model.set_legacy_psor_mass_factor(true);
+                    }
                     check_integrator(&model, m);
                     for step in 1..=(4 << r) {
                         let row = &rows[index];
@@ -108,7 +118,7 @@ fn constrained_integrators_match_cpp() {
                         assert_eq!(row.len(), 48);
                         assert_eq!(&row[..4], [s as f64, m as f64, c as f64, r as f64]);
                         if row[4] < 0. {
-                            assert!(m == 5 || s == 1 && matches!(m, 3 | 4));
+                            assert!(m == 5 || legacy && s == 1 && matches!(m, 3 | 4));
                             assert_eq!(row[4], if m == 4 { -1. } else { -2. });
                             let before = model.system().state_gather().unwrap();
                             let reactions = model.system().state_gather_reactions().unwrap();
@@ -169,7 +179,7 @@ fn constrained_integrators_match_cpp() {
             }
         }
     }
-    assert_eq!((index, failures), (rows.len(), 16));
+    assert_eq!((index, failures), (rows.len(), if legacy { 16 } else { 8 }));
     println!("pose, velocity, gap, multiplier errors {worst:?}");
 }
 
