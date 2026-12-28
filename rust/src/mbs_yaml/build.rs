@@ -358,7 +358,8 @@ pub struct Model {
     /// out-of-date system: the value set at the start of a step acts one step later. The
     /// system is out of date before its first step, so the first value acts in the first
     /// two steps. For implicit steps, compiled mode also uses the last assembled lock Jacobian in the
-    /// reaction residual and reproduces PSOR's missing HHT mass factor. Failed Newton solves are refused in both modes.
+    /// reaction residual. The separate [Self::set_legacy_psor_mass_factor] replays the pre-#580 solver.
+    /// Failed Newton solves are refused in both modes.
     /// By default the value acts in the step that it was set for, as the parser
     /// documents ("applied ... in ChParserMbsYAML::DoStepDynamics"). For the same reason a POSITION
     /// motor with a controller solves a step with the constraint error of the actuation of the step before.
@@ -1599,6 +1600,13 @@ impl Model {
         }
         c.value = value;
         Some(())
+    }
+
+    /// Replay the pre-#580 PSOR behavior for an archived YAML model. Only HHT corrections use a non-unit mass factor.
+    pub fn set_legacy_psor_mass_factor(&mut self, on: bool) {
+        let mut quirks = self.system.compiled_quirks();
+        quirks.psor_mass_factor = on;
+        self.system.set_compiled_quirks(quirks);
     }
 
     /// Like [Self::step], reporting the selected integrator on failure. A failed solve cannot publish a trial state.

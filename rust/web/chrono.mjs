@@ -44493,8 +44493,8 @@ export async function createShaftGearChain(source, options) {
 // CreateSystem and Populate). Resolve exact filenames in memory. Each step consumes the
 // configured fixed interval. A part that cannot be built throws a RangeError that
 // names it. `options.compiledQuirks` builds and steps as the compiled C++ does (initial
-// velocities of the COM frame, silent fallbacks, the load lag, cached lock Jacobians
-// and PSOR's HHT mass scaling). A terminated Newton step throws and leaves state unchanged.
+// velocities of the COM frame, silent fallbacks, the load lag and cached lock Jacobians).
+// A terminated Newton step throws and leaves state unchanged.
 export async function parseMbsYaml(source, scene, catalog, options = {}) {
     const quirks = options?.compiledQuirks ?? false;
     check(typeof quirks === "boolean");
@@ -44572,6 +44572,10 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
         // (the build-time choices follow options.compiledQuirks).
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
+        },
+        // Reproduce PSOR from before #580 when replaying an archived HHT trajectory.
+        setLegacyPsorMassFactor(on) {
+            check(typeof on === "boolean" && wasm.mbs_yaml_set_legacy_psor_mass_factor(on));
         },
         // Read the installed method, Newton settings (when applicable) and latest solve counts.
         integrator() {

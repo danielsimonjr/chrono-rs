@@ -39,7 +39,7 @@ class ChApi ChSolverPSOR : public ChIterativeSolverVI {
 
     virtual Type GetType() const override { return Type::PSOR; }
 
-    /// Performs the solution of the problem.
+    /// Solve the system. Throws std::invalid_argument if the mass factor or its inverse is nonpositive or nonfinite.
     /// \return  the maximum constraint violation after termination.
     virtual double Solve(ChSystemDescriptor& sysd  ///< system description with constraints and variables
                          ) override;

@@ -198,6 +198,18 @@ fn snapshot(step: bool) -> Option<usize> {
     })
 }
 
+/// Replay the unscaled PSOR HHT corrections of the archived C++ solver.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_set_legacy_psor_mass_factor(on: bool) -> bool {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot.as_mut() else {
+            return false;
+        };
+        model.set_legacy_psor_mass_factor(on);
+        true
+    })
+}
+
 /// Selected timestepper and its actual Newton controls and last-step counters.
 #[no_mangle]
 pub extern "C" fn mbs_yaml_integrator() -> usize {
