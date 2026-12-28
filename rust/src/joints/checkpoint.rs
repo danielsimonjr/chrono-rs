@@ -209,7 +209,12 @@ impl Joint {
             Self::RotationSpeed(link) => {
                 // Tag 15: the mate as a masked motion record, then the speed and the angle. Tag 16, for a spindle
                 // other than REVOLUTE, puts the spindle code (0 FREE, 2 CYLINDRICAL, 3 OLDHAM) in front.
-                if link.spindle == crate::coupled::Spindle::Revolute {
+                // Tag 17 preserves the measured turn history separately from the target.
+                if link.measured != 0. {
+                    w.u8(17)?;
+                    w.u8(link.spindle as u8)?;
+                    w.f64(link.measured)?;
+                } else if link.spindle == crate::coupled::Spindle::Revolute {
                     w.u8(15)?;
                 } else {
                     w.u8(16)?;
@@ -613,9 +618,11 @@ impl Joint {
                 Self::Marker(link)
             }
             tag @ (13 | 14) => Self::MotionImposed(read_motion_imposed(tag, r, bodies)?),
-            tag @ (15 | 16) => {
+            tag @ (15..=17) => {
                 use crate::coupled::Spindle;
-                let spindle = if tag == 15 {
+                let spindle = if tag == 17 {
+                    *Spindle::ALL.get(usize::from(r.u8()?))?
+                } else if tag == 15 {
                     Spindle::Revolute
                 } else {
                     match r.u8()? {
@@ -625,6 +632,7 @@ impl Joint {
                         _ => return None,
                     }
                 };
+                let measured = if tag == 17 { r.f64()? } else { 0. };
                 // The mate of a motor is always a masked motion record (tag 14).
                 if r.u8()? != 14 {
                     return None;
@@ -634,6 +642,7 @@ impl Joint {
                     mate,
                     speed: r.f64()?,
                     target: r.f64()?,
+                    measured,
                     spindle,
                 };
                 if !link.valid() {

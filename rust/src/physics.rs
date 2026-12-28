@@ -3491,7 +3491,9 @@ impl System {
         for (index, joint) in self.joints.iter_mut().enumerate() {
             match joint {
                 crate::joints::Joint::Drive(drive) => drive.advance_target(dt),
-                crate::joints::Joint::RotationSpeed(_) => joint.advance_rotation_speed(dt),
+                crate::joints::Joint::RotationSpeed(_) => {
+                    joint.advance_rotation_speed(dt, &self.next)
+                }
                 crate::joints::Joint::Marker(_) => {
                     if let Some(&(_, updated)) = gears.iter().find(|(i, _)| *i == index) {
                         *joint = updated;

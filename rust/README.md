@@ -1982,11 +1982,20 @@ read the text or bytes. A fresh `openOutput` replaces the previous database.
 A refused frame returns `false` and leaves prior frames intact. The snapshot
 excludes removed items and mesh nodes, as in `ChSystem::WriteOutput`.
 
+For `Joint::rotation_speed` and `addRotationSpeedMotor`, output tracks the
+measured frame rotation across turns. The commanded offset affects the
+constraint target. An aligned rotor still reads zero at initialization.
+The [C++ reference](tests/system-output-motor.csv) covers 140 steps of
+10 ms, including a reversal after 9.95 rad. Native output is checked within
+1e-9 and the Wasm ASCII check also allows six-digit rounding.
+Checkpoints use joint tag 17 for a nonzero measured angle. Older tags 15
+and 16 remain readable and have no recorded turn history.
+
 This adapter has partial coverage. Compact links and loads use one-based
 indices. Joint gaps follow the solver row convention. Rod forces follow
 the inward X axes and stored pairs of joint markers supply the reaction
 axes. Joints without a stored marker pair use world axes. Shaft acceleration
-is zero without tracked motion. A compact drive reports its stored relative
+is zero without tracked motion. A compact `Joint::Drive` reports its stored relative
 coordinate, which can omit a motor offset or completed turns. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 

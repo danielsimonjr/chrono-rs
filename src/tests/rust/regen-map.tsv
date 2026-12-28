@@ -134,6 +134,7 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 system-constraint-rows.csv	system-constraint-rows		system-constraint-rows.csv
 system-copy.csv	system-copy		system-copy.csv
+system-output-motor.csv	system-output-motor		cpp.csv
 system-items.csv	system-items		system-items.csv
 scm-rounded-rays.csv	scm-rounded-rays		cpp.csv
 timestepper-user.csv	timestepper-user		timestepper-user.csv
