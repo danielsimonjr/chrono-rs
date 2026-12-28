@@ -146,7 +146,8 @@ class ChApi ChContactContainerNSC : public ChContactContainer {
   private:
     void InsertContact(const ChCollisionInfo& cinfo, const ChContactMaterialCompositeNSC& cmat);
 
-    double min_bounce_speed;  ///< minimum speed for rebounce after impacts. Lower speeds are clamped to 0
+    static constexpr double default_min_bounce_speed = 0.15;  ///< minimum rebound speed in m/s
+    double min_bounce_speed = default_min_bounce_speed;
 
     friend class ChSystemNSC;
 };

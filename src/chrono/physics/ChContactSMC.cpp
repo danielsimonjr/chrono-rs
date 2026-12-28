@@ -16,6 +16,9 @@
 //
 // =============================================================================
 
+#include <stdexcept>
+
+#include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChContactSMC.h"
 
 namespace chrono {
@@ -202,7 +205,24 @@ ChWrenchd ChDefaultContactForceTorqueSMC::CalculateForceTorque(
 
 // -----------------------------------------------------------------------------
 
-ChContactSMC::ChContactSMC() : m_Jac(nullptr) {}
+ChContactSMC::ChContactSMC() = default;
+
+ChContactSMC::ChContactSMC(const ChContactSMC& other) : ChContact(other) {
+    m_force = other.m_force;
+    m_torque = other.m_torque;
+    if (other.m_Jac)
+        m_Jac = chrono_types::make_unique<ChContactJacobian>(*other.m_Jac);
+}
+
+ChContactSMC& ChContactSMC::operator=(const ChContactSMC& other) {
+    if (this != &other) {
+        ChContact::operator=(other);
+        m_force = other.m_force;
+        m_torque = other.m_torque;
+        m_Jac = other.m_Jac ? chrono_types::make_unique<ChContactJacobian>(*other.m_Jac) : nullptr;
+    }
+    return *this;
+}
 
 ChContactSMC::ChContactSMC(ChContactContainer* contact_container,    // contact container
                            ChContactable* obj_A,                     // contactable object A
@@ -210,7 +230,7 @@ ChContactSMC::ChContactSMC(ChContactContainer* contact_container,    // contact 
                            const ChCollisionInfo& cinfo,             // data for the collision pair
                            const ChContactMaterialCompositeSMC& mat  // composite material
                            )
-    : ChContact(contact_container, obj_A, obj_B), m_Jac(nullptr) {
+    : ChContact(contact_container, obj_A, obj_B) {
     Reset(obj_A, obj_B, cinfo, mat);
 }
 
@@ -239,6 +259,8 @@ void ChContactSMC::Reset(ChContactable* obj_A,                     // contactabl
     if (static_cast<ChSystemSMC*>(this->container->GetSystem())->IsContactStiff()) {
         CreateJacobians();
         CalculateJacobians(mat);
+    } else {
+        m_Jac.reset();
     }
 }
 
@@ -249,6 +271,16 @@ ChWrenchd ChContactSMC::CalculateForceTorque(
     const ChVector3d& vel2,                   // velocity of contact point on objB (expressed in global frame)
     const ChContactMaterialCompositeSMC& mat  // composite material for contact pair
 ) {
+    return ForceAtPoints(delta, normal_dir, p1, p2, vel1, vel2, mat);
+}
+
+ChWrenchd ChContactSMC::ForceAtPoints(double delta,
+                                        const ChVector3d& direction,
+                                        const ChVector3d& point_a,
+                                        const ChVector3d& point_b,
+                                        const ChVector3d& vel1,
+                                        const ChVector3d& vel2,
+                                        const ChContactMaterialCompositeSMC& mat) {
     // Set contact force to zero if no penetration.
     if (delta <= 0) {
         return {VNULL, VNULL};
@@ -257,7 +289,7 @@ ChWrenchd ChContactSMC::CalculateForceTorque(
     // Use current SMC algorithm to calculate the force
     ChSystemSMC* sys = static_cast<ChSystemSMC*>(this->container->GetSystem());
     return sys->GetContactForceTorqueAlgorithm().CalculateForceTorque(
-        *sys, normal_dir, this->p1, this->p2, vel1, vel2, mat, delta, this->eff_radius,
+        *sys, direction, point_a, point_b, vel1, vel2, mat, delta, this->eff_radius,
         this->objA->GetContactableMass(), this->objB->GetContactableMass(), this->objA, this->objB);
 }
 
@@ -268,52 +300,49 @@ void ChContactSMC::CalculateQ(const ChState& stateA_x,                   // stat
                               const ChContactMaterialCompositeSMC& mat,  // composite material for contact pair
                               ChVectorDynamic<>& Q                       // output generalized forces
 ) {
-    // Express contact points in local frames.
-    // We assume that these points remain fixed to their respective contactable objects.
-    ChVector3d p1_loc = this->objA->GetCollisionModelFrame().TransformPointParentToLocal(this->p1);
-    ChVector3d p2_loc = this->objB->GetCollisionModelFrame().TransformPointParentToLocal(this->p2);
+    // A rigid body's state describes its COM, even when collision shapes use an auxiliary frame.
+    // Other contactables continue to use their collision frame for local points.
+    auto local_point = [](ChContactable* object, const ChVector3d& point) {
+        if (auto body = dynamic_cast<ChBody*>(object))
+            return body->GetFrameCOMToAbs().TransformPointParentToLocal(point);
+        return object->GetCollisionModelFrame().TransformPointParentToLocal(point);
+    };
+    ChVector3d p1_loc = local_point(objA, p1);
+    ChVector3d p2_loc = local_point(objB, p2);
 
-    // Express the local points in global frame
-    ChVector3d p1_abs = this->objA->GetContactPoint(p1_loc, stateA_x);
-    ChVector3d p2_abs = this->objB->GetContactPoint(p2_loc, stateB_x);
+    // The collision witnesses may lie off the interpolated surface, e.g. on a sphere
+    // in a node cloud or on a swept triangle. Transport their offsets unchanged.
+    auto transport = [](ChContactable* object, const ChVector3d& local, const ChVector3d& point, const ChState& trial) {
+        ChState reference(object->GetContactableNumCoordsPosLevel(), nullptr);
+        object->ContactableGetStateBlockPosLevel(reference);
+        return point + (object->GetContactPoint(local, trial) - object->GetContactPoint(local, reference));
+    };
+    const auto p1_abs = transport(objA, p1_loc, p1, stateA_x);
+    const auto p2_abs = transport(objB, p2_loc, p2, stateB_x);
 
-    /*
-        Note: while this can be somewhat justified for a ChBody, it will not work
-              for a mesh vertex for instance...
-
-    // Project the points onto the unperturbed normal line
-    p1_abs = this->p1 + Vdot(p1_abs - this->p1, this->normal) * this->normal;
-    p2_abs = this->p2 + Vdot(p2_abs - this->p2, this->normal) * this->normal;
-    */
-
-    // Calculate normal direction (expressed in global frame)
-    ChVector3d normal_dir = (p1_abs - p2_abs).GetNormalized();
-
-    // Calculate penetration depth
-    double delta = (p1_abs - p2_abs).Length();
-
-    // If the normal direction flipped sign, change sign of delta
-    if (Vdot(normal_dir, this->normal) < 0)
-        delta = -delta;
+    // Linearize on the collision tangent plane. Normalizing the vector between
+    // displaced witnesses would turn tangential sliding into a normal spring.
+    const double delta = -norm_dist + Vdot((p1_abs - p1) - (p2_abs - p2), normal);
 
     // Calculate velocity of contact points (expressed in global frame)
     ChVector3d vel1 = this->objA->GetContactPointSpeed(p1_loc, stateA_x, stateA_w);
     ChVector3d vel2 = this->objB->GetContactPointSpeed(p2_loc, stateB_x, stateB_w);
 
     // Compute the contact force and torque
-    auto wrench = CalculateForceTorque(delta, normal_dir, vel1, vel2, mat);
+    auto wrench = ForceAtPoints(delta, normal, p1_abs, p2_abs, vel1, vel2, mat);
     auto force = wrench.force;
     auto torque = wrench.torque;
 
+    // Some contactables only write torque slots for a nonzero torque.
+    Q.setZero();
     // Compute and load the generalized contact forces.
     this->objA->ContactComputeQ(-force, -torque, p1_abs, stateA_x, Q, 0);
     this->objB->ContactComputeQ(force, torque, p2_abs, stateB_x, Q, this->objA->GetContactableNumCoordsVelLevel());
 }
 
 void ChContactSMC::CreateJacobians() {
-    /*
-    delete m_Jac;
-    m_Jac = new ChContactJacobian;
+    if (!m_Jac)
+        m_Jac = chrono_types::make_unique<ChContactJacobian>();
 
     // Set variables and resize Jacobian matrices.
     int ndof_w = objA->GetContactableNumCoordsVelLevel() + objB->GetContactableNumCoordsVelLevel();
@@ -322,16 +351,18 @@ void ChContactSMC::CreateJacobians() {
     vars.insert(vars.end(), objB->m_contactable_variables.begin(), objB->m_contactable_variables.end());
 
     m_Jac->m_KRM.SetVariables(vars);
+    if (m_Jac->m_KRM.GetMatrix().cols() != ndof_w)
+        throw std::logic_error("SMC contact variables and velocity coordinates disagree");
+    m_Jac->m_KRM.GetMatrix().setZero();
     m_Jac->m_K.setZero(ndof_w, ndof_w);
     m_Jac->m_R.setZero(ndof_w, ndof_w);
-    assert(m_Jac->m_KRM.GetMatrix().cols() == ndof_w);
-    */
 }
 
 void ChContactSMC::CalculateJacobians(const ChContactMaterialCompositeSMC& mat) {
-    /*
-    // Compute a finite-difference approximations to the Jacobians of the contact forces and
-    // load dQ/dx into m_Jac->m_K and dQ/dw into m_Jac->m_R.
+    if (!m_Jac)
+        CreateJacobians();
+
+    // Forward differences of the generalized forces with the solver signs K = -dQ/dx, R = -dQ/dw.
     // Note that we only calculate these Jacobians whenever the contact force itself is calculated,
     // that is only once per step.  The Jacobian of generalized contact forces will therefore be
     // constant over the time step.
@@ -353,53 +384,68 @@ void ChContactSMC::CalculateJacobians(const ChContactMaterialCompositeSMC& mat) 
     this->objB->ContactableGetStateBlockVelLevel(stateB_w);
 
     // Compute Q at current state
-    ChVectorDynamic<> Q0(ndofA_w + ndofB_w);
+    ChVectorDynamic<> Q0 = ChVectorDynamic<>::Zero(ndofA_w + ndofB_w);
     CalculateQ(stateA_x, stateA_w, stateB_x, stateB_w, mat, Q0);
 
     // Finite-difference approximation perturbation.
-    // Note that ChState and ChStateDelta are set to 0 on construction.
     // To accommodate objects with quaternion states, use the method ContactableIncrementState while
     // calculating Jacobian columns corresponding to position states.
-    double perturbation = 1e-5;
+    constexpr double perturbation = 1e-5;
+    // Limit translations and rotations to a fraction of the overlap, especially
+    // for shallow contacts and points far from the center of a rotating body.
+    auto position_step = [&](ChContactable* object, const ChVector3d& point) {
+        double scale = 1.;
+        if (object->GetContactableType() == ChContactable::Type::ONE_6) {
+            auto body = dynamic_cast<ChBody*>(object);
+            auto origin = body ? body->GetPos() : object->GetCollisionModelFrame().GetPos();
+            scale = std::max(1., (point - origin).Length());
+        }
+        return std::min(perturbation, std::max(1e-12, -0.25 * norm_dist / scale));
+    };
+    const double step_a = position_step(objA, p1);
+    const double step_b = position_step(objB, p2);
     ChState stateA_x1(ndofA_x, NULL);
     ChState stateB_x1(ndofB_x, NULL);
     ChStateDelta prtrbA(ndofA_w, NULL);
     ChStateDelta prtrbB(ndofB_w, NULL);
 
-    ChVectorDynamic<> Q1(ndofA_w + ndofB_w);
+    prtrbA.setConstant(0);
+    prtrbB.setConstant(0);
+    ChVectorDynamic<> Q1 = ChVectorDynamic<>::Zero(ndofA_w + ndofB_w);
 
     // Jacobian w.r.t. variables of objA
     for (int i = 0; i < ndofA_w; i++) {
-        prtrbA(i) += perturbation;
+        prtrbA(i) = step_a;
         this->objA->ContactableIncrementState(stateA_x, prtrbA, stateA_x1);
         CalculateQ(stateA_x1, stateA_w, stateB_x, stateB_w, mat, Q1);
-        prtrbA(i) -= perturbation;
+        prtrbA(i) = 0;
 
-        m_Jac->m_K.col(i) = (Q1 - Q0) * (-1 / perturbation);  // note sign change
+        m_Jac->m_K.col(i) = (Q1 - Q0) * (-1 / step_a);  // note sign change
 
-        stateA_w(i) += perturbation;
+        const double velocity = stateA_w(i);
+        stateA_w(i) = velocity + perturbation;
         CalculateQ(stateA_x, stateA_w, stateB_x, stateB_w, mat, Q1);
-        stateA_w(i) -= perturbation;
+        stateA_w(i) = velocity;
 
         m_Jac->m_R.col(i) = (Q1 - Q0) * (-1 / perturbation);  // note sign change
     }
 
     // Jacobian w.r.t. variables of objB
     for (int i = 0; i < ndofB_w; i++) {
-        prtrbB(i) += perturbation;
+        prtrbB(i) = step_b;
         this->objB->ContactableIncrementState(stateB_x, prtrbB, stateB_x1);
         CalculateQ(stateA_x, stateA_w, stateB_x1, stateB_w, mat, Q1);
-        prtrbB(i) -= perturbation;
+        prtrbB(i) = 0;
 
-        m_Jac->m_K.col(ndofA_w + i) = (Q1 - Q0) * (-1 / perturbation);  // note sign change
+        m_Jac->m_K.col(ndofA_w + i) = (Q1 - Q0) * (-1 / step_b);  // note sign change
 
-        stateB_w(i) += perturbation;
+        const double velocity = stateB_w(i);
+        stateB_w(i) = velocity + perturbation;
         CalculateQ(stateA_x, stateA_w, stateB_x, stateB_w, mat, Q1);
-        stateB_w(i) -= perturbation;
+        stateB_w(i) = velocity;
 
         m_Jac->m_R.col(ndofA_w + i) = (Q1 - Q0) * (-1 / perturbation);  // note sign change
     }
-    */
 }
 
 void ChContactSMC::ContIntLoadResidual_F(ChVectorDynamic<>& R, const double c) {
@@ -419,14 +465,8 @@ void ChContactSMC::ContInjectKRMmatrices(ChSystemDescriptor& mdescriptor) {
 }
 
 void ChContactSMC::ContKRMmatricesLoad(double Kfactor, double Rfactor) {
-    /*
-    if (m_Jac) {
-        m_Jac->m_KRM.GetMatrix().setZero();
-
-        m_Jac->m_KRM.GetMatrix() += m_Jac->m_K * Kfactor;
-        m_Jac->m_KRM.GetMatrix() += m_Jac->m_R * Rfactor;
-    }
-    */
+    if (m_Jac)
+        m_Jac->m_KRM.GetMatrix() = m_Jac->m_K * Kfactor + m_Jac->m_R * Rfactor;
 }
 
 }  // end namespace chrono

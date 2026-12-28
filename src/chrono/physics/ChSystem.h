@@ -493,7 +493,7 @@ class ChApi ChSystem : public ChIntegrableIIorder {
     virtual unsigned int GetNumShafts() const { return assembly.GetNumShafts(); }
 
     /// Get the number of shafts that are in sleeping mode (excluding fixed shafts).
-    virtual unsigned int GetNumShaftsSleeping() const { return assembly.GetNumBodiesSleeping(); }
+    virtual unsigned int GetNumShaftsSleeping() const { return assembly.GetNumShaftsSleeping(); }
 
     /// Get the number of shafts that are fixed to ground.
     virtual unsigned int GetNumShaftsFixed() const { return assembly.GetNumShaftsFixed(); }

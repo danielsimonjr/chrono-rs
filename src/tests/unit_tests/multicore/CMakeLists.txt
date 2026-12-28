@@ -1,4 +1,5 @@
 set(TESTS
+    utest_MCORE_backends
     utest_MCORE_real3
     utest_MCORE_real4
     utest_MCORE_matrix

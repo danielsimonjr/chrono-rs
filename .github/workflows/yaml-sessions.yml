@@ -1,0 +1,51 @@
+name: YAML session and SPH settings tests
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/yaml-sessions.yml'
+      - 'data/yaml/fsi/wave_tank/**'
+      - 'src/chrono_parsers/yaml/ChParserYAML.*'
+      - 'src/chrono_parsers/yaml/ChParserFsiYAML.*'
+      - 'src/chrono_parsers/yaml/ChParserSphYAML.*'
+      - 'src/tests/rust/fsi-standin.sh'
+      - 'src/tests/unit_tests/parsers/utest_PARSERS_yaml_sessions.cpp'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yaml-sessions-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  parser-sessions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the C++ core and bundled YAML reader
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_YAML=ON -DCH_ENABLE_MODULE_PARSERS=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_MPI=ON -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Compile the parsers with recording fluid systems and run the headless tests
+        run: |
+          build="$RUNNER_TEMP/cpp"
+          source src/tests/rust/fsi-standin.sh
+          (cd "$RUNNER_TEMP" && fsi_standin "$GITHUB_WORKSPACE/src/chrono_fsi")
+          printf '#include "chrono/ChConfig.h"\n#define CHRONO_FSI_SPH\n#define CHRONO_FSI_TDPF\n' > "$RUNNER_TEMP/parser_config.h"
+          g++ -std=c++17 -O0 -DNDEBUG -D_GLIBCXX_ASSERTIONS -DCH_API_COMPILE_PARSERS -DEIGEN_DONT_PARALLELIZE \
+            -I"$RUNNER_TEMP/standin" -Isrc -I"$build" -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include \
+            -isystem /usr/include/eigen3 -include "$RUNNER_TEMP/parser_config.h" \
+            src/chrono_parsers/yaml/ChParser{,Cfd,Sph,Fsi,Mbs,Tdpf}YAML.cpp "$RUNNER_TEMP/sph_standin.cpp" \
+            src/tests/unit_tests/parsers/utest_PARSERS_yaml_sessions.cpp \
+            -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -lyaml-cpp -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-sessions"
+          "$RUNNER_TEMP/test-sessions"

@@ -11,13 +11,19 @@ const DT = 1 / 128, TOLERANCE = 1e-14;
 const TYPES = ["EULER_EXPLICIT_I", "EULER_EXPLICIT_II", "EULER_SEMI_IMPLICIT", "RUNGE_KUTTA", "HEUN", "LEAPFROG", "EULER_IMPLICIT",
     "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED", "TRAPEZOIDAL", "TRAPEZOIDAL_LINEARIZED", "NEWMARK", "HHT", "CUSTOM"];
 
-// The columns of the generator after the stage; the minimum bounce speed, which has no function here, comes from the row.
-function settings(world, row) {
+// Read the stored bounce threshold through the container archive.
+function settings(world) {
+    let bounce = 0;
+    if (world.contactMethod() === "nsc") {
+        const container = world.createContactContainer();
+        bounce = JSON.parse(container.archive()).container.min_bounce_speed;
+        container.dispose();
+    }
     const name = world.systemName(), threads = world.numThreads(), smc = world.smc(), counts = world.itemCounts();
     return [name.length, name.endsWith("_copy") ? 5 : 0, world.time, ...world.gravity(),
         counts.bodies, counts.links, { "chrono-psor": 0, "chrono-bb": 4 }[world.jointSolver()],
         world.chronoPsorSettings().maxIterations, TYPES.indexOf(world.timestepperType()), world.maxPenetrationRecoverySpeed() ?? 0.6,
-        Number(world.sleepingAllowed()), threads.chrono, threads.collision, threads.eigen, row[19],
+        Number(world.sleepingAllowed()), threads.chrono, threads.collision, threads.eigen, bounce,
         ...(smc ? [Number(smc.useMaterialProperties), ["hooke", "hertz"].indexOf(smc.model), ["constant", "dmt"].indexOf(smc.adhesion),
             Number(smc.oneStep), smc.slipThreshold, smc.impactVelocity] : [0, 0, 0, 0, 0, 0]),
         world.implicitStepper()?.alpha ?? 0];
@@ -68,7 +74,7 @@ for (const [m, method] of ["nsc", "smc"].entries()) {
     for (const [stage, world] of stages.entries()) {
         const row = own.find(r => r[0] === 1 && r[2] === stage);
         assert.equal(world.contactMethod(), method);
-        assert.deepEqual(settings(world, row), row.slice(3), `${method} stage ${stage}`);
+        assert.deepEqual(settings(world), row.slice(3), `${method} stage ${stage}`);
         samples += 24;
     }
     copy.setTimestepperType("EULER_IMPLICIT_LINEARIZED");

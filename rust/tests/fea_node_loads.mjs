@@ -6,10 +6,8 @@ import { createNodeLoads } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("fea-node-loads.csv", import.meta.url), "utf8");
-const lines = csv.trim().split("\n");
-assert.equal(lines.length, 265);
-assert.equal(lines.at(-1), "-1,11");
-const rows = lines.slice(0, -1).map(line => line.split(",").map(Number));
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, 264);
 // Closed-form evaluations of one call, as in the native replay.
 const TOLERANCE = 1e-11;
 

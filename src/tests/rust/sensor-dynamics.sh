@@ -63,7 +63,11 @@ void Print(B buffer, int step, double time, int id) {
               << buffer->TimeStamp << ',' << (buffer->Buffer ? 1 : 0);
 }
 
+#include "sensor-dynamics-checks.h"
+
 int main() {
+    sensor_checks::CheckMotion();
+    sensor_checks::CheckField();
     std::cout << std::setprecision(17);
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration({0.3, -0.2, -9.81});
@@ -217,7 +221,7 @@ for f in sensors/ChSensor sensors/ChNoiseModel sensors/ChGPSSensor sensors/ChIMU
     filters/ChFilterIMUUpdate filters/ChFilterTachometerUpdate utils/ChGPSUtils ChDynamicsManager; do
     srcs+=("$sensor/$f.cpp")
 done
-"${CXX:-$compiler}" -std=c++17 -O2 -g0 -DNDEBUG -DChApiEXPORT= -DChApiIMPORT= -fno-access-control \
-    -I"$out" -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \
+"${CXX:-$compiler}" -std=c++17 -O2 -ffp-contract=off -g0 -DNDEBUG -DChApiEXPORT= -DChApiIMPORT= -fno-access-control \
+    -I"$out" -I"$root/src/tests/rust" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \
     "$out/dynamics.cpp" "${srcs[@]}" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/dynamics"
 "$out/dynamics" > "$out/cpp.csv"

@@ -380,7 +380,10 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::new("ChSolverPJacobi"),
     ArchiveClass::new("ChSolverPSOR"),
     ArchiveClass::new("ChSystemDescriptor"),
-    ArchiveClass::new("ChSystemNSC"),
+    ArchiveClass {
+        version: 1,
+        ..ArchiveClass::new("ChSystemNSC")
+    },
     ArchiveClass::new("ChSystemSMC"),
     ArchiveClass::new("ChTimestepperHHT"),
     ArchiveClass::new("ChTriangleMeshConnected"),

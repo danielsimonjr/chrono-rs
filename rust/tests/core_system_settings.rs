@@ -80,11 +80,6 @@ fn settings_replay_compiled_system() {
     let before = sys.name().len() as f64;
     assert!(sys.set_name("rig"));
     check(&rows, 13, [before, sys.name().len() as f64, 0.]);
-    // The compiled ChSystem::GetNumShaftsSleeping counts the sleeping bodies.
-    sys.set_compiled_quirks(CompiledQuirks {
-        shaft_sleep_counts_bodies: true,
-        ..Default::default()
-    });
     sys.set_sleeping_allowed(true);
     let mut fixed = Body::new(1., Vec3::ZERO).unwrap();
     fixed.fixed = true;
@@ -103,8 +98,7 @@ fn settings_replay_compiled_system() {
         15,
         [shafts.total, bodies.sleeping, bodies.fixed].map(|n| n as f64),
     );
-    // The rigid world holds no shaft: by default every shaft count is 0.
-    sys.set_compiled_quirks(CompiledQuirks::default());
+    // The sleeping body in case 15 does not contribute to the shaft count.
     assert_eq!(sys.shaft_counts(), Default::default());
 }
 
@@ -142,8 +136,7 @@ fn name_limit_and_compiled_shaft_count() {
     assert_eq!(sys.name().len(), MAX_NAME);
     assert!(!sys.set_name(&"y".repeat(MAX_NAME + 1)));
     assert_eq!(sys.name().len(), MAX_NAME);
-    // ChSystem::GetNumShaftsSleeping returns assembly.GetNumBodiesSleeping() (ChSystem.h:496): one sleeping body
-    // beside two active ones and a fixed one gives 1.
+    // Legacy C++ at 47d2a9b0d1 counted sleeping bodies in GetNumShaftsSleeping (#469).
     sys.set_compiled_quirks(CompiledQuirks {
         shaft_sleep_counts_bodies: true,
         ..Default::default()
