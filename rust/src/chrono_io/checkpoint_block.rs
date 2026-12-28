@@ -175,7 +175,7 @@ impl CheckpointWriter {
     pub fn write_block_text(&mut self, line: &str) -> Option<()> {
         let start = self.entries.len();
         let done = (|| {
-            let (n, tokens) = block_tokens(line).ok()?;
+            let (n, tokens) = block_tokens(line, false).ok()?;
             self.grow(n + 1)?;
             self.write(n as f64)?;
             for token in tokens {
@@ -323,16 +323,20 @@ fn number(token: &str, compiled_quirks: bool) -> Read<f64> {
 }
 
 /// The entry count of a block line and its tokens, one for each counted entry.
-fn block_tokens(line: &str) -> Read<(usize, impl Iterator<Item = Read<&str>>)> {
+fn block_tokens(
+    line: &str,
+    compiled_quirks: bool,
+) -> Read<(usize, impl Iterator<Item = Read<&str>>)> {
     if line.len() > MAX_TEXT {
         return Err(CheckpointError::Malformed);
     }
     let mut tokens = line.split_ascii_whitespace();
     let n: usize = match tokens.next() {
         Some(t) => t.parse().map_err(|_| CheckpointError::Malformed)?,
-        None => 0,
+        None if compiled_quirks => 0,
+        None => return Err(CheckpointError::Malformed),
     };
-    if n > MAX_ENTRIES {
+    if n > MAX_ENTRIES || (!compiled_quirks && tokens.clone().nth(n).is_some()) {
         return Err(CheckpointError::Malformed);
     }
     Ok((
@@ -573,16 +577,12 @@ impl CheckpointReader {
     }
 
     /// ChCheckpointASCII::ParseBlock: the reader of a line that [CheckpointWriter::to_text]
-    /// wrote. Tokens after the counted entries are ignored, as in C++. A subnormal number is
-    /// read back exactly, as the comment "write enough digits for doubles to be read back
-    /// exactly" of ChCheckpointASCII.cpp:112 states; with `compiled_quirks` it fails as the
-    /// std::stod of ChCheckpointASCII.cpp:219 does. A count or token that is not one that WriteBlock
-    /// writes gives [CheckpointError::Malformed], also where C++ reads a part of it: a number with
-    /// other characters after it, one too large or too small for a double, a byte sequence of odd
-    /// length or with a character that is not a hexadecimal digit, and a line above [MAX_TEXT]
-    /// bytes.
+    /// wrote. Require a count and exactly that many fields. The original C++ reader treated
+    /// a blank line as an empty block, ignored extra fields and rejected subnormal numbers
+    /// via `std::stod`. Select `compiled_quirks` to replay those results. Invalid numeric
+    /// suffixes and incomplete hexadecimal bytes are rejected in either mode.
     pub fn parse(line: &str, compiled_quirks: bool) -> Read<CheckpointReader> {
-        let (n, tokens) = block_tokens(line)?;
+        let (n, tokens) = block_tokens(line, compiled_quirks)?;
         let mut entries = Vec::with_capacity(n);
         for token in tokens {
             entries.push(parse_entry(token?, compiled_quirks)?);

@@ -21,7 +21,7 @@
 #     OutputData(0) after the last step, one row per line, the space-separated tokens as printed:
 #     E,tokens  results.dat    I,tokens  mesh_info.dat
 #     V,tokens  simulation/mesh_state_00001.dat    L,tokens  simulation/terrain_force_00001.dat
-#   vehicle-cosim-dbp.csv: motor functions and slip of both DBP rigs (see the D/F/S/A rows below).
+#   vehicle-cosim-dbp-corrected.csv: drawbar rig regression (vehicle-cosim-dbp.sh).
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim}")
 mkdir -p "${2:?Provide output directory}"
@@ -163,76 +163,11 @@ int main(int argc, char** argv) {
 }
 CPP
 
-cat >"$tmp/dbp.cpp" <<'CPP'
-// Motor functions and slip of both DBP rigs, attached to a bare chassis body.
-#include <cstdio>
-#include "chrono/physics/ChSystemSMC.h"
-#include "chrono_vehicle/cosim/ChVehicleCosimDBPRig.h"
-using namespace chrono;
-using namespace chrono::vehicle;
-static const double times[] = {-1, 0, 0.0999, 0.1, 0.1000001, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5,
-                               0.6, 0.65, 0.7, 0.7000001, 0.75, 0.8, 1, 2};
-void functions(int id, const std::shared_ptr<ChFunction>& f) {
-    auto c = std::shared_ptr<ChFunction>(f->Clone());
-    for (double t : times)
-        std::printf("F,%d,%.17g,%.17g,%.17g,%.17g,%.17g\n", id, t, f->GetVal(t), f->GetDer(t), c->GetVal(t), c->GetDer(t));
-}
-int main() {
-    int id = 0;
-    using A = ChVehicleCosimDBPRigImposedSlip::ActuationType;
-    for (A act : {A::SET_ANG_VEL, A::SET_LIN_VEL, A::UNKNOWN}) {
-        for (double base : {2.0, -1.5, 0.0}) {
-            for (double slip : {0.25, -0.3, 0.0}) {
-                for (double radius : {0.4699, 0.0}) {
-                    ChSystemSMC sys;
-                    auto chassis = chrono_types::make_shared<ChBody>();
-                    chassis->SetPos(ChVector3d(1, 0, 0.5));
-                    sys.AddBody(chassis);
-                    auto rig = chrono_types::make_shared<ChVehicleCosimDBPRigImposedSlip>(act, base, slip);
-                    if (id % 2)
-                        rig->SetRampingIntervals(0.1, 0.3);
-                    ChVehicleCosimDBPRig& b = *rig;
-                    b.Initialize(chassis, radius, 1e-3);
-                    std::printf("S,%d,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", id, (int)act, base, slip, radius,
-                                b.GetAngVel(), b.GetLinVel(), b.GetSlip(), b.GetTimeDelay());
-                    functions(id, b.GetMotorFunction());
-                    id++;
-                }
-            }
-        }
-    }
-    for (const char* name : {"SET_LIN_VEL", "SET_ANG_VEL", "set_ang_vel", ""})
-        std::printf("A,%s,%d,%s\n", name, (int)ChVehicleCosimDBPRigImposedSlip::GetActuationTypeFromString(name),
-                    ChVehicleCosimDBPRigImposedSlip::GetActuationTypeAsString(ChVehicleCosimDBPRigImposedSlip::GetActuationTypeFromString(name)).c_str());
-    // Imposed angular speed: resistive force ramp after the fixed 0.2 + 0.5 s.
-    for (int k = 0; k < 2; k++) {
-        ChSystemSMC sys;
-        auto chassis = chrono_types::make_shared<ChBody>();
-        chassis->SetMass(50);
-        chassis->SetPos(ChVector3d(0, 0, 0.5));
-        sys.AddBody(chassis);
-        auto rig = chrono_types::make_shared<ChVehicleCosimDBPRigImposedAngVel>(3.0, 40.0);
-        if (k)
-            rig->SetRampingIntervals(0.05, 0.1);
-        ChVehicleCosimDBPRig& b = *rig;
-        b.Initialize(chassis, 0.5, 1e-3);
-        functions(100 + k, b.GetMotorFunction());
-        for (int i = 0; i < 1000; i++) {
-            sys.DoStepDynamics(1e-3);
-            b.Advance(1e-3);
-            std::printf("G,%d,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", 100 + k, i, sys.GetChTime(), b.GetLinVel(),
-                        b.GetAngVel(), b.GetSlip(), b.GetFilteredSlip(), b.GetDBP(), b.GetFilteredDBP());
-        }
-    }
-    return 0;
-}
-CPP
+bash "$(dirname "$0")/vehicle-cosim-dbp.sh" "$build" "$out"
 
 flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen"
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpicxx "${flags[@]}" -rdynamic "$tmp/rig.cpp" "$tmp/pmpi.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/rig"
-g++ "${flags[@]}" "$tmp/dbp.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core $(mpicxx --showme:link) -o "$tmp/dbp"
-"$tmp/dbp" > "$out/vehicle-cosim-dbp.csv"
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
 for run in rigid:rigid:3:300 scm:rigid:3:300 bypass:bypass:3:300 other:rigid:4:300 mesh:mesh:3:10; do

@@ -224,7 +224,7 @@ impl VehicleModel {
         let bad = ModelError::Invalid;
         let parts = self.parts()?;
         let edits = self.edits(parts.vehicle);
-        let (text, _) = super::super::compiled_vehicle(parts.vehicle, false, &edits).ok_or(bad)?;
+        let text = super::super::compiled_vehicle(parts.vehicle, false, &edits).ok_or(bad)?;
         let files = super::super::compiled_input_files(parts.vehicle, false, &edits).ok_or(bad)?;
         let catalog: BTreeMap<_, _> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let manifest = Manifest::read(&text, &catalog).ok_or(bad)?;

@@ -87,3 +87,45 @@ for (let scene = 0; scene < 2; scene++) {
     assert.deepEqual(restored.w.state(restored.b), kept.w.state(kept.b));
 }
 console.log(`motor-setpoint-residual: ${rows.length} samples, largest error ${worst}`);
+
+// Two tangential sphere passes refresh all NSC motors on steps 1, 2, 4 and 5.
+// The second free step of each pass still uses the previous setpoint.
+const contactRows = (await readFile(new URL("motor-setpoint-contact.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(contactRows.length, 12);
+for (let scene = 0; scene < 2; scene++) {
+    const w = await createSystem(module, [0, 0, 0]);
+    w.setNsc();
+    w.setJointSolver("chrono-psor");
+    w.setChronoPsorSettings({ maxIterations: 2000, tolerance: 0 });
+    const body = w.addBody({ mass: scene === 0 ? 2 : 3 });
+    w.setInertia(body, [0.1, 0.1, 0.2]);
+    const fixed = w.addBody({ mass: 1, fixed: true });
+    const drive = scene === 0 ? w.addAngleSetpointMotor(body, fixed, [0, 0, 0], [1, 0, 0, 0], TRAVEL)
+        : w.addLinearSetpointMotor(fixed, body, [0, 0, 0], [0, 0, 1]);
+    for (const [x, y] of [[10, 0], [20, -1.8]]) {
+        w.addBody({ mass: 1, position: [x, 0, 0], fixed: true, radius: 0.5 });
+        const moving = w.addBody({ mass: 1, position: [x + 0.98, y, 0], radius: 0.5 });
+        w.setVelocity(moving, [0, 600, 0]);
+    }
+    for (let i = 0; i < 6; i++) {
+        if (i % 3 === 1) {
+            assert.equal(w.contacts().length, 0);
+            assert.throws(() => w.step(0));
+            assert.equal(w.contactReports().length, 1);
+            if (i === 4) w.restore(w.checkpoint());
+        }
+        const row = contactRows[6 * scene + i];
+        assert.deepEqual(row.slice(0, 3), [scene, i + 1, i % 3 === 0 ? 1 : 0]);
+        if (scene === 0) w.setSteering(drive, -row[3] / TRAVEL);
+        else w.setPositionSetpoint(drive, row[3]);
+        w.step(1e-3);
+        assert.equal(w.contactReports().length, row[2]);
+        const s = w.state(body);
+        const q = s.orientation;
+        const state = scene === 0 ? [2 * Math.atan2(q[3], q[0]), s.angularVelocity[2]] : [s.position[2], s.velocity[2]];
+        state.forEach((value, j) => assert.ok(Math.abs(value - row[4 + j]) < TOLERANCE,
+            `scene ${scene} step ${i + 1}: ${value} vs ${row[4 + j]}`));
+    }
+}
+console.log(`motor-setpoint-contact: ${contactRows.length} samples including checkpoint restarts`);

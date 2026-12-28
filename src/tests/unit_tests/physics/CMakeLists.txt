@@ -15,8 +15,13 @@ set(TESTS
     utest_CH_load_assembly
     utest_CH_item_lifecycle
     utest_CH_checkpoint
+    utest_CH_checkpoint_ascii
     utest_CH_spring_jacobians
 )
+
+if(CH_ENABLE_MODULE_FEA)
+    list(APPEND TESTS utest_CH_output_schema)
+endif()
 
 if(CH_ENABLE_MODULE_PARDISO_MKL)
   set(TESTS ${TESTS}

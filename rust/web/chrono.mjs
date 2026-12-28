@@ -6342,8 +6342,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 return { powerA, powerB, normal, sliding, rolling, spinning };
             });
         },
-        // Limit joint and NSC position recovery per row. Null restores
-        // the previous local settings. Prescribed rates remain independent.
+        // Null restores 0.6 m/s on joints and the local material and drive
+        // limits for NSC recovery. Prescribed rates remain independent.
         setMaxPenetrationRecoverySpeed(speed) {
             check((speed === null || Number.isFinite(speed)) &&
                 wasm.set_max_penetration_recovery_speed(speed !== null, speed ?? 0));
@@ -15785,13 +15785,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // ChWheeledVehicle::LockAxleDifferential: an axle from 0 (front) or -1 (every driven axle);
             // after disconnectDriveline the axle clutches are disabled and transmit nothing.
             lockAxleDifferential(axle, lock) {
-                check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                check(int32(axle) && axle >= -1 && typeof lock === "boolean");
                 check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
             },
             // ChWheeledVehicle::LockCentralDifferential: which = -1 for every clutch between the axles. Two driven
             // axles have one, whatever which; for three and four see lockDrivelineCentral.
             lockCentralDifferential(lock, which = 0) {
-                check(typeof lock === "boolean" && Number.isInteger(which) && which >= -1);
+                check(typeof lock === "boolean" && int32(which) && which >= -1);
                 check(wasm.wheeled_sync_lock_differential(1, which, lock ? 1 : 0));
             },
             // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
@@ -17012,13 +17012,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // LockAxleDifferential(axle, lock): the index among the driven axles, front first, or -1 for all.
         lockDrivelineAxle(line, axle, lock) {
-            check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+            check(int32(axle) && axle >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), false, axle, lock));
         },
         // LockCentralDifferential(which, lock): 4WD the central clutch, 6WD 0 hang-on and 1 central, 8WD 0 and 1 the
         // group clutches and 2 the central one, -1 all. Throws for a 2WD driveline.
         lockDrivelineCentral(line, which, lock) {
-            check(Number.isInteger(which) && which >= -1 && typeof lock === "boolean");
+            check(int32(which) && which >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), true, which, lock));
         },
         // Disconnect: frees the wheels of the driveshaft. Returns the spindle torques (N·m) that the compiled
@@ -32751,7 +32751,7 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // joints: [{ id, name, values: [12], violations }], couples: [{ id, name, shafts: [2], values: [5] }],
 // bushings: [{ id, name, values: [6] }], tsdas: [{ id, name, values: [9] }],
 // rsdas: [{ id, name, values: [3] }], linMotors / rotMotors: [{ id, name, values: [3] }],
-// meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
+// meshNodes: [{ mesh, meshId?, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
 // position, quaternion, linear and angular velocity and acceleration; values are SI) and
 // channels [{ name, units, value }]; it returns false, changing nothing, when refused:
 // changed SERIES counts, a non-unit rotation, a document above 8 MiB or 2^19 values, more than 16384 sets,
@@ -40933,13 +40933,14 @@ export async function createDbpRig(source, options = {}) {
     check(wasm.dbp_rig_new(slipRig ? 0 : 1, act, slipRig ? baseVel : angVel, slipRig ? slip : forceRate,
         dbpWindow, slipWindow, delay, ramp, compiledQuirks));
     return {
-        /** False for a window below half a step or above 2^20 steps, a bad step or an infinite imposed speed. */
+        /** False for invalid filter windows, nonpositive step or radius, or nonfinite imposed speeds. */
         initialize: (radius, stepSize) => wasm.dbp_rig_initialize(radius, stepSize) !== 0,
         get angVel() { return wasm.dbp_rig_value(0); },
         get carrierSpeed() { return wasm.dbp_rig_value(1); },
         get timeDelay() { return wasm.dbp_rig_value(2); },
         get filteredSlip() { return wasm.dbp_rig_value(3); },
         get filteredDbp() { return wasm.dbp_rig_value(4); },
+        /** Speed and derivative of the motor, then its clone (historical clone with compiledQuirks). */
         motor: t => [0, 1, 2, 3].map(i => wasm.dbp_rig_motor(i, t)),
         slip: linVel => wasm.dbp_rig_slip(linVel),
         rawDbp: (motorForce, time) => wasm.dbp_rig_raw_dbp(motorForce, time),
@@ -44710,8 +44711,10 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
                 else if (list === 1) set.joints.push({ id, name, values: v.slice(0, 12), violations: v.slice(12) });
                 else if (list < 7) set[lists[list]].push({ id, name, values: v });
                 else {
-                    if (set.meshNodes.at(-1)?.mesh !== name) set.meshNodes.push({ mesh: name, nodes: [] });
-                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6) });
+                    const meshId = v[9], last = set.meshNodes.at(-1);
+                    if (last?.mesh !== name || last.meshId !== meshId)
+                        set.meshNodes.push({ mesh: name, meshId, nodes: [] });
+                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6, 9) });
                 }
             }
             return set;

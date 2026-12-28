@@ -379,9 +379,19 @@ pub extern "C" fn mbs_parser_output() -> isize {
             add(6, m.id.into(), &m.name, &[&motor(m)]);
         }
         for m in &c.mesh_nodes {
+            let mesh_id = m.mesh_id.ok_or_else(|| BuildError {
+                part: crate::mbs_yaml::build::Part::Input,
+                name: m.mesh.clone(),
+                reason: "missing mesh identifier".to_owned(),
+            })?;
             for n in &m.nodes {
                 let slope = v(n.slope.unwrap_or(Vec3::ZERO));
-                add(7, n.id.into(), &m.mesh, &[&v(n.pos), &v(n.lin_vel), &slope]);
+                add(
+                    7,
+                    n.id.into(),
+                    &m.mesh,
+                    &[&v(n.pos), &v(n.lin_vel), &slope, &[f64::from(mesh_id)]],
+                );
             }
         }
         let length = give(names.join("\0").into_bytes());

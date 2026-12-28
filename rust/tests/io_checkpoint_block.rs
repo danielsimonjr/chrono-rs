@@ -242,6 +242,12 @@ fn rejections_leave_the_state_unchanged() {
     assert_eq!((given.read(), given.is_at_end()), (Ok(1.), true));
     // Malformed lines.
     for bad in [
+        "",
+        "   ",
+        "1 0 999",
+        "0 x",
+        "1 x123",
+        "1 x1g",
         "x",
         "2 1 nope",
         "1 xabc",
@@ -306,10 +312,11 @@ fn rejections_leave_the_state_unchanged() {
         CheckpointReader::parse(&long, false),
         Err(CheckpointError::Malformed)
     );
-    assert_eq!(
-        CheckpointReader::parse("", false).unwrap().entries().len(),
-        0
-    );
+    assert!(CheckpointReader::parse("0", false).unwrap().is_at_end());
+    assert!(CheckpointReader::parse("", true).unwrap().is_at_end());
+    let mut legacy = CheckpointReader::parse("1 0 999", true).unwrap();
+    assert_eq!(legacy.read(), Ok(0.));
+    assert!(legacy.is_at_end());
     // Writer limits: a refused write leaves the writer unchanged.
     let mut w = CheckpointWriter::default();
     assert!(w.write_matrix(2, 2, &[1., 2., 3.]).is_none());
@@ -355,7 +362,7 @@ fn rejections_leave_the_state_unchanged() {
     b.write_block_text(&nested.to_text()).unwrap();
     assert_eq!(a, b);
     let one = format!("1 x{}", "00".repeat(MAX_BYTES - 3));
-    for bad in ["2 1", "2 xaa nope", "x", &one] {
+    for bad in ["2 1", "2 xaa nope", "x", "1 0 999", &one] {
         assert!(b.write_block_text(bad).is_none());
         assert_eq!(a, b);
     }

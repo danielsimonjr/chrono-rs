@@ -1,0 +1,60 @@
+name: Drawbar rig C++ regressions
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/drawbar.yml'
+      - 'src/chrono_vehicle/cosim/ChVehicleCosimDBPRig.*'
+      - 'src/tests/rust/vehicle-cosim-dbp.*'
+      - 'rust/src/vehicle_cosim/dbp.rs'
+      - 'rust/tests/vehicle-cosim-dbp*.csv'
+      - 'rust/tests/vehicle_cosim_dbp.rs'
+      - 'rust/tests/vehicle_cosim.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: drawbar-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 47d2a9b0d173939e18b58fce9b7c76f4d4a1fbfc
+          sparse-checkout: src/chrono_vehicle/cosim
+          path: archived-drawbar
+      - name: Build the C++ core library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_MODULE_VEHICLE=ON -DCH_USE_SIMD=OFF \
+            -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Verify archived and corrected C++ output against the Rust and Wasm inputs
+        run: |
+          bash src/tests/rust/vehicle-cosim-dbp.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/results" archived-drawbar
+          python3 - "$RUNNER_TEMP/results" <<'PY'
+          import csv, math, pathlib, sys
+          for name in ("vehicle-cosim-dbp.csv", "vehicle-cosim-dbp-corrected.csv"):
+              actual = pathlib.Path(sys.argv[1]) / name
+              expected = pathlib.Path("rust/tests") / name
+              for i, (a, b) in enumerate(zip(csv.reader(actual.open()), csv.reader(expected.open()), strict=True), 1):
+                  assert a[0] == b[0] and len(a) == len(b), (name, i)
+                  if a[0] == "A":
+                      assert a == b
+                  else:
+                      for x, y in zip(map(float, a[1:]), map(float, b[1:])):
+                          assert x == y or abs(x - y) <= 1e-11 or math.isnan(x) and math.isnan(y), (name, i, x, y)
+              print(name, i, "rows verified")
+          PY

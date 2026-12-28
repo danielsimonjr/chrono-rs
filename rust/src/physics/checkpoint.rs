@@ -85,6 +85,7 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 // edit, but the next step still releases stale Bullet slots by swapping in
 // the last manifold. RH01 stores the live lists verbatim only when the
 // filtered sections would restore different ones.
+const MOTOR_REFRESH_TAG: [u8; 4] = *b"MR01";
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 /// Names and tags of bodies that set them (`ChObj::ArchiveOut` writes `m_name` and `m_tag`).
 const OBJECT_TAG: [u8; 4] = *b"OB01";
@@ -2112,6 +2113,14 @@ impl Body {
 }
 
 impl System {
+    fn needs_motor_refresh(&self) -> bool {
+        self.nsc.is_some()
+            && self
+                .joints
+                .iter()
+                .any(|joint| matches!(joint, Joint::Drive(drive) if drive.stale_residual()))
+    }
+
     /// Capture the committed system, including pending loads, accumulator slots, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
@@ -2693,6 +2702,13 @@ impl System {
             }
             items.write(&mut w, self)?;
         }
+        // Only stale motor commands need this bit. Do not serialize contact
+        // reports or change the existing layout for contact-free snapshots.
+        if self.previous_nsc_contact && self.needs_motor_refresh() {
+            for byte in MOTOR_REFRESH_TAG {
+                w.u8(byte)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2847,6 +2863,7 @@ impl System {
             SETTINGS_TAG,
             OBJECT_TAG,
             SHAFTS_TAG,
+            MOTOR_REFRESH_TAG,
             RAW_HISTORY_TAG,
         ]
         .into_iter();
@@ -3411,6 +3428,12 @@ impl System {
                 SHAFTS_TAG => {
                     let items = super::ShaftItems::read(&mut r, &system)?;
                     system.shafts = Some(Box::new(items));
+                }
+                MOTOR_REFRESH_TAG => {
+                    if !system.needs_motor_refresh() {
+                        return None;
+                    }
+                    system.previous_nsc_contact = true;
                 }
                 RAW_HISTORY_TAG => {
                     let raw = RawHistory::read(&mut r, system.bodies.len())?;
