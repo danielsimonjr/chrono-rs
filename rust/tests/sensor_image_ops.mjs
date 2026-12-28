@@ -115,4 +115,34 @@ for (const [buffer, elementSize, w, h, dual] of [["RGBA16", 8, 2048, 1024], ["RG
     }
     assert.equal(wasm.image_view(1, 1, 1, false, false), 4);
 }
+
+// An invalid conversion or resize leaves the previous byte result available.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const at = w.image_input(true, 4) >>> 0;
+    new Float32Array(w.memory.buffer, at, 4).set([1, 0, 0, 1]);
+    assert.equal(w.image_convert(0, true, false), 4);
+    const before = () => [...new Uint8Array(w.memory.buffer, w.image_output(false) >>> 0, 4)];
+    assert.deepEqual(before(), [255, 0, 0, 255]);
+    assert.equal(w.image_convert(99, false, false), 0);
+    assert.ok(w.image_input(true, 3));
+    assert.equal(w.image_convert(0, true, false), 0);
+    assert.equal(w.image_resize(1, 1, 4, 2 ** 21 + 1, 1), 0);
+    assert.equal(w.image_resize(1, 1, 3, 2, 1), 0);
+    assert.deepEqual(before(), [255, 0, 0, 255]);
+    assert.equal(w.image_resize(1, 1, 4, 2 ** 21, 1), 4 * 2 ** 21);
+    assert.equal(w.image_input(true, 4 * 2 ** 21 + 1), 0);
+    assert.ok(w.image_input(true, 4 * 2 ** 21));
+    assert.equal(w.image_convert(0, true, false), 4 * 2 ** 21);
+    assert.equal(w.image_input(false, 16 * 2 ** 21 + 1), 0);
+}
+{
+    const largest = await createImageFilters(module);
+    const samples = new Float32Array(4 * 2 ** 21 + 1);
+    assert.throws(() => largest.rgba8(samples), RangeError);
+    assert.equal(largest.rgba8(samples.subarray(1)).length, 4 * 2 ** 21);
+    const pixel = new Uint8Array([1, 2, 3, 4]);
+    assert.throws(() => largest.resize(pixel, 1, 1, 4, [2 ** 21 + 1, 1]), RangeError);
+    assert.equal(largest.resize(pixel, 1, 1, 4, [2 ** 21, 1]).length, 4 * 2 ** 21);
+}
 console.log(`sensor_image_ops.mjs: ${rows} images, ${Math.max(...peaks).toFixed(1)} MiB`);

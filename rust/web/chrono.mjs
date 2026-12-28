@@ -18258,7 +18258,7 @@ export async function createSensorManager(source) {
     const u64 = d => (BigInt(d[0]) << 32n) | BigInt(d[1]);
     const usageCode = usage => {
         const u = typeof usage === "string" ? usages.indexOf(usage) : usage;
-        check(Number.isInteger(u) && u >= 0 && u <= 0xFFFFFFFF);
+        check(uint32(u));
         return u;
     };
     const filterCode = f => {
@@ -18272,6 +18272,7 @@ export async function createSensorManager(source) {
         return 100 + b;
     };
     function describe(h, index) {
+        check(uint32(index));
         const n = wasm.sensor_describe(h, index);
         check(n > 0);
         const d = geometryResult(wasm, n);
@@ -18353,10 +18354,12 @@ export async function createSensorManager(source) {
         };
     }
     function writeBodies(bodies) {
-        check(Array.isArray(bodies));
-        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
-            ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
-            ...vector(b.angularAcceleration)]));
+        check(Array.isArray(bodies) && bodies.length <= 32768);
+        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => {
+            check(b.rotation?.length === 4);
+            return [...vector(b.position), ...b.rotation, ...vector(b.velocity), ...vector(b.angularVelocity),
+                ...vector(b.acceleration), ...vector(b.angularAcceleration)];
+        }));
     }
     // A sensor before AddSensor: push filters, set the name, lock, read seeds.
     function pending(id) {
@@ -18395,7 +18398,7 @@ export async function createSensorManager(source) {
         };
     }
     function seed(h, index, usage, filter) {
-        check(Number.isInteger(filter) && filter >= 0 && filter <= 0xffffffff);
+        check(uint32(index) && uint32(filter));
         const r = wasm.sensor_seed(h, index, usageCode(usage), filter);
         if (r === 0) return null;
         if (r !== 1) throw new RangeError(`GetDeterministicSeed: ${r}`);
@@ -18419,6 +18422,7 @@ export async function createSensorManager(source) {
             rngManagerId: () => wasm.manager_rng_id(h),
             // AddSensor: the index, or an Error with the C++ message for an invalid filter graph.
             addSensor(sensor) {
+                check(uint32(sensor?.id));
                 const r = wasm.manager_add(h, sensor.id);
                 if (r >= 0) return r;
                 throw new Error(r <= -4 ? text() : errors[r]);
@@ -18446,19 +18450,21 @@ export async function createSensorManager(source) {
             numEngines: () => wasm.manager_get(h, 5),
             // GetEngine: the device and the sensor indices, or null.
             engine(index) {
+                check(uint32(index));
                 const n = wasm.manager_engine(h, index);
                 if (n < 1) return null;
                 const d = geometryResult(wasm, n);
                 return { device: d[0], sensors: Array.from(d.slice(1)) };
             },
             rendered(index) {
+                check(uint32(index));
                 check(wasm.manager_rendered(h, index) === 4);
                 const d = geometryResult(wasm, 4);
                 return { class: classes[d[0]], engine: d[1], launches: d[2], exposureStart: Number.isNaN(d[3]) ? null : d[3] };
             },
             // The getters and setters of a sensor of raySensor, as before AddSensor.
             raySensor(index) {
-                check(Number.isInteger(index) && index >= 0);
+                check(uint32(index));
                 // SetLag of a sensor in the manager; its queue keeps the size that AddSensor gave it.
                 const setLag = lag => {
                     check(Number.isFinite(lag));
@@ -18478,7 +18484,7 @@ export async function createSensorManager(source) {
                     launched: d[6 * i + 2], start: d[6 * i + 3], end: d[6 * i + 4], timeStamp: d[6 * i + 5] }));
             },
             buffer(index, time) {
-                check(Number.isInteger(index) && index >= 0 && Number.isFinite(time));
+                check(uint32(index) && Number.isFinite(time));
                 const r = wasm.manager_buffer(h, index, time);
                 if (r !== 7) return null;
                 const d = geometryResult(wasm, 7);
@@ -18489,11 +18495,23 @@ export async function createSensorManager(source) {
             // C++ pixel structs, row by row; `returns`, `dual`, `invalid` and `clusters` belong to lidar and radar
             // buffers. All queues hold 44 MiB at most.
             deliver(index, filter, launch, { width, height, data, returns = 0, dual = false, invalid = 0, clusters = [] }) {
-                check([index, filter, width, height, launch?.launched].every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff));
+                check([index, filter, width, height, launch?.launched].every(uint32));
                 check(ArrayBuffer.isView(data) && Number.isFinite(launch.timeStamp) && Array.isArray(clusters));
                 if (data.byteLength + 28 * clusters.length > 44 * 2 ** 20) return false;
-                writeVectors(wasm, wasm.mesh_values, [returns, bit(dual), invalid],
-                    ...clusters.map(({ centroid, velocity, amplitude }) => [...vector(centroid), ...vector(velocity), amplitude]));
+                // Avoid expanding one JS argument per cluster. mesh_values holds at most 64 MiB of doubles.
+                const length = 3 + 7 * clusters.length;
+                if (length > 2 ** 23) return false;
+                check(Number.isFinite(returns) && Number.isFinite(invalid));
+                const meta = new Float64Array(length);
+                meta.set([returns, bit(dual), invalid]);
+                for (let i = 0; i < clusters.length; ++i) {
+                    const { centroid, velocity, amplitude } = clusters[i];
+                    check(Number.isFinite(amplitude));
+                    meta.set(vector(centroid), 3 + 7 * i);
+                    meta.set(vector(velocity), 6 + 7 * i);
+                    meta[9 + 7 * i] = amplitude;
+                }
+                writeVectors(wasm, wasm.mesh_values, meta);
                 writeBytes(wasm, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
                 return wasm.manager_deliver(h, index, filter, width, height, launch.launched, launch.timeStamp) === 1;
             },
@@ -18501,7 +18519,7 @@ export async function createSensorManager(source) {
             // delivery, an Error with the C++ text without such an access filter. `data` holds the elements as bytes.
             mostRecentBuffer(index, buffer, time) {
                 const kind = buffers.indexOf(buffer);
-                check(Number.isInteger(index) && index >= 0 && kind >= 0 && Number.isFinite(time));
+                check(uint32(index) && kind >= 0 && Number.isFinite(time));
                 const n = wasm.manager_frame(h, index, kind, time);
                 if (n === 0) return null;
                 if (n < 0) throw new Error(text());
@@ -18575,7 +18593,7 @@ export async function createSensorManager(source) {
         dynamic({ kind, parent = 0, rate, time = 0, offset = {}, reference = [0, 0, 0], axis = 0,
             collectionWindow = 0, lag = 0, compiledQuirks = false, access = true }) {
             const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = offset;
-            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && Number.isInteger(parent) && parent >= 0);
+            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && uint32(parent));
             check([rate, time, collectionWindow, lag].every(Number.isFinite) && typeof access === "boolean");
             writeVectors(wasm, wasm.mesh_values, vector(position), rotation, vector(reference));
             return pending(wasm.sensor_new_dynamic(kinds.indexOf(kind), axis, parent, rate, time, collectionWindow, lag,
@@ -18584,7 +18602,7 @@ export async function createSensorManager(source) {
         // A ray-traced sensor of a class of `classes` (camera ... radar).
         rendered({ kind, parent = 0, rate, time = 0, collectionWindow = 0, lag = 0 }) {
             const c = classes.indexOf(kind);
-            check(c >= 5 && Number.isInteger(parent) && parent >= 0);
+            check(c >= 5 && uint32(parent));
             check([rate, time, collectionWindow, lag].every(Number.isFinite));
             return pending(wasm.sensor_new_rendered(c, parent, rate, time, collectionWindow, lag));
         },
@@ -18597,7 +18615,7 @@ export async function createSensorManager(source) {
         // radar { width, height, fov, verticalFov, maxDistance, near }.
         raySensor({ kind, parent = 0, rate, time = 0, width, height, ...o }) {
             const c = classes.indexOf(kind);
-            check(c >= 5 && Number.isInteger(parent) && parent >= 0 && [rate, time].every(Number.isFinite));
+            check(c >= 5 && uint32(parent) && [rate, time].every(Number.isFinite));
             const allowed = [["fov", "factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog"],
                 ["factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog", "filters", "motionBlur"],
                 ["fov", "maxDepth", "lens", "radial"], ["fov", "lens", "radial"], ["fov", "lens", "radial"],
@@ -26743,7 +26761,7 @@ export async function createParticleFactory(source, seed = 5489) {
             setBoxLengths: v => trigger(4, triple(v)),
             // "nothing", "remove", "count", "massCount" or "massDistribution".
             setParticleEventProcessor(event, rows = 10, columns = 10) {
-                check(events.includes(event) && Number.isInteger(rows) && Number.isInteger(columns) && rows > 0 && columns > 0);
+                check(events.includes(event) && uint32(rows) && uint32(columns) && rows > 0 && columns > 0);
                 check(wasm.factory_processor_event(h, events.indexOf(event), rows, columns) === 1);
             },
             // Bodies { id, position, mass } with ids that stay the same.

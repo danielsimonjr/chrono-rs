@@ -595,6 +595,41 @@ fn a_wider_margin_does_not_reach_back_to_the_last_scan() {
     }
 }
 
+// Same six cases as changing_margin in src/tests/rust/particle-factory.sh.
+#[test]
+fn each_scan_uses_its_own_margin() {
+    for start in [
+        Vec3::new(0.6, 0., 0.05),
+        Vec3::new(0., -0.6, 0.05),
+        Vec3::new(0., 0., 0.1),
+    ] {
+        for (first, second, hits) in [(0.1, 1., 0), (1., 0.1, 1)] {
+            let mut gate = FlowInRectangle::default();
+            gate.margin = first;
+            let mut p = Processor {
+                trigger: EventTrigger::FlowInRectangle(gate),
+                event: ProcessEvent::Count(0),
+            };
+            let mut bodies = vec![Tracked {
+                id: 4,
+                position: start,
+                mass: 1.,
+            }];
+            assert_eq!(p.process_particles(&mut bodies), Some(0));
+            let EventTrigger::FlowInRectangle(gate) = &mut p.trigger else {
+                unreachable!()
+            };
+            gate.margin = second;
+            bodies[0].position = Vec3::new(0., 0., -0.05);
+            assert_eq!(
+                p.process_particles(&mut bodies),
+                Some(hits),
+                "{start:?} {first}"
+            );
+        }
+    }
+}
+
 #[test]
 fn random_generate_skips_only_the_own_callback() {
     let calls = Rc::new(RefCell::new(0.));

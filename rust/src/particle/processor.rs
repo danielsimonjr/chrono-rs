@@ -5,7 +5,7 @@
 //! The C++ classes scan the bodies of a ChSystem. Here the caller passes the
 //! particles, with an identifier that stays the same between calls.
 
-use super::event::{local, near_crossing, MassDistribution, Trigger};
+use super::event::{crossing_from_cached, local, within_margin, MassDistribution, Trigger};
 use crate::math::{Frame, Vec3};
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ pub struct Tracked {
 
 /// ChParticleEventFlowInRectangle: trips when a center passes from local
 /// Z > 0 to Z <= 0 through the rectangle between two calls and lies within
-/// `margin` of it at both.
+/// the margin in effect at each scan.
 #[derive(Clone, Debug)]
 pub struct FlowInRectangle {
     /// Center and axes (rectangle_csys).
@@ -69,7 +69,7 @@ impl FlowInRectangle {
         let Some(&previous) = self.last_positions.get(&body.id) else {
             return Some(false);
         };
-        let hit = near_crossing(previous, current, self.size, self.margin);
+        let hit = crossing_from_cached(previous, current, self.size, self.margin);
         if hit.is_some() {
             self.last_uv = hit;
         }
@@ -80,7 +80,7 @@ impl FlowInRectangle {
         self.last_positions.clear();
         for body in bodies {
             let p = local(self.frame, body.position)?;
-            if p.z > 0. && p.z < self.margin {
+            if p.z > 0. && within_margin(p, self.size, self.margin) {
                 self.last_positions.insert(body.id, p);
             }
         }
