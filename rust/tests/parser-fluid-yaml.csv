@@ -954,7 +954,7 @@ data/yaml/fsi/wave_tank/sph.yaml,sph.sph.eos_type,TAIT
 data/yaml/fsi/wave_tank/sph.yaml,sph.sph.viscosity_method,ARTIFICIAL_UNILATERAL
 data/yaml/fsi/wave_tank/sph.yaml,sph.sph.boundary_method,ADAMI
 data/yaml/fsi/wave_tank/sph.yaml,sph.sph.kernel_type,CUBIC_SPLINE
-data/yaml/fsi/wave_tank/sph.yaml,sph.sph.shifting_method,XSPH
+data/yaml/fsi/wave_tank/sph.yaml,sph.sph.shifting_method,DIFFUSION
 data/yaml/fsi/wave_tank/sph.yaml,sph.sph.num_bce_layers,4
 data/yaml/fsi/wave_tank/sph.yaml,sph.sph.initial_spacing,0.025000000000000001
 data/yaml/fsi/wave_tank/sph.yaml,sph.sph.d0_multiplier,1

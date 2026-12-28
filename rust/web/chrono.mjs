@@ -10172,7 +10172,7 @@ export async function createFsiYamlParser(source, wrapper, files = {}, reference
             const [mbs, fluid] = numbers(answer(wasm.fluid_parser_output(time)));
             return { mbs: mbs < 0 ? null : mbs, fluid: fluid < 0 ? null : fluid };
         },
-        // Go on from the output frames of another parser, as the compiled class does for the second parser of a process.
+        // Explicitly resume saved multibody and fluid output frames. New wrappers start each at zero.
         setFrames({ mbs, fluid }) {
             check([mbs, fluid].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
             answer(wasm.fluid_parser_set_frames(mbs, fluid));
@@ -44863,8 +44863,7 @@ function yamlParserMethods(wasm) {
             const size = wasm.yaml_parser_render(running, time);
             return { run: size >= 0, draw: size > 0, image: size > 1 ? readText(wasm, size - 1) : null };
         },
-        // Go on from the frames of another parser, as the static counters of the compiled class do
-        // for the second parser of a process.
+        // Explicitly resume saved output and render frames. New parsers start each at zero.
         setFrames({ output, render }) {
             check([output, render].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
             check(wasm.yaml_parser_set_frames(output, render));
