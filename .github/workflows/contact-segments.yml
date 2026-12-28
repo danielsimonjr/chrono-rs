@@ -42,7 +42,7 @@ jobs:
             -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
             -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-segments"
           "$RUNNER_TEMP/test-segments"
-      - name: Compare the compiled contact segment queries to the Rust and Wasm fixture
+      - name: Compare compiled C++ segment queries with the checked-in CSV
         run: |
           bash src/tests/rust/fea-contactables.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/contacts"
           python3 - "$RUNNER_TEMP/contacts/cpp.csv" <<'PY'

@@ -14,6 +14,7 @@
 
 #include "chrono/fea/ChContactSurfaceSegmentSet.h"
 #include "chrono/solver/ChKRMBlock.h"
+#include "chrono/solver/ChSystemDescriptor.h"
 
 using namespace chrono;
 using namespace chrono::fea;
@@ -30,7 +31,6 @@ class Segment : public Base {
         for (int i : {0, 1}) {
             auto& variables = this->GetNode(i)->Variables();
             ASSERT_EQ(this->m_contactable_variables[i], &variables);
-            variables.SetOffset(i * width);
         }
         ChKRMBlock block;
         block.SetVariables(this->m_contactable_variables);
@@ -39,10 +39,25 @@ class Segment : public Base {
         block.GetMatrix()(width, width) = 7;
         for (bool fixed : {false, true}) {
             this->GetNode(0)->SetFixed(fixed);
-            ChVectorDynamic<> result = ChVectorDynamic<>::Zero(2 * width);
-            block.AddMatrixTimesVectorInto(result, ChVectorDynamic<>::Ones(2 * width));
-            EXPECT_EQ(result(0), fixed ? 0 : 2);
-            EXPECT_EQ(result(width), 7);
+            ChSystemDescriptor descriptor;
+            descriptor.BeginInsertion();
+            for (auto* var : this->m_contactable_variables)
+                descriptor.InsertVariables(var);
+            descriptor.InsertKRMBlock(&block);
+            descriptor.EndInsertion();
+            descriptor.SetMassFactor(0);
+            const int second = fixed ? 0 : width;
+            ASSERT_EQ(descriptor.CountActiveVariables(), second + width);
+            ASSERT_EQ(this->GetNode(1)->Variables().GetOffset(), second);
+            if (!fixed)
+                ASSERT_EQ(this->GetNode(0)->Variables().GetOffset(), 0);
+            ChVectorDynamic<> result;
+            descriptor.SystemProduct(result, ChVectorDynamic<>::Ones(second + width));
+            ChVectorDynamic<> expected = ChVectorDynamic<>::Zero(second + width);
+            if (!fixed)
+                expected(0) = 2;
+            expected(second) = 7;
+            EXPECT_EQ((result - expected).norm(), 0);
         }
         this->GetNode(0)->SetFixed(false);
     }
@@ -107,6 +122,11 @@ TEST(ContactSegments, TrialStateAndGeneralizedForces) {
                 ChVectorDynamic<> r = ChVectorDynamic<>::Zero(16);
                 segment.ContactForceLoadResidual_F(8 * VECT_Y, torque, point, r);
                 EXPECT_NEAR((r.segment(2, 12) - q.segment(2, 12)).norm(), 0., 1e-12);
+                // Force is in world coordinates. Torque is local to each node.
+                for (int i : {0, 1}) {
+                    auto moment = (i ? u : 1 - u) * segment.GetNode(i)->GetRot().RotateBack(torque);
+                    EXPECT_NEAR((q.segment(5 + 6 * i, 3) - moment.eigen()).norm(), 0., 1e-12);
+                }
                 EXPECT_NEAR(q(3), 8 * (1 - u), 1e-12);
                 EXPECT_NEAR(q(9), 8 * u, 1e-12);
                 for (int index : {0, 1, 14, 15})
