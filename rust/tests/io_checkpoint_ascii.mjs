@@ -69,6 +69,15 @@ assert.deepEqual(interleave(loaded.lin_motors[2]), values.linear);
 assert.deepEqual(loaded.items[0].v, values.odes);
 assert.deepEqual(loaded.items[0].x, [0, 0]);
 
+// Individual lists can be empty. A full component still needs its joint block.
+{
+    const file = await createCheckpointFile(module, "COMPONENT");
+    file.saveBodies([]);
+    const read = await open("COMPONENT", file.writeFile());
+    assert.deepEqual(read.loadBodies([]), []);
+    assert.throws(() => read.load({}));
+}
+
 // Reuse one reader across A, B and A. An invalid header must leave the pending input untouched.
 {
     const system = await createCheckpointFile(module, "SYSTEM");
@@ -91,7 +100,7 @@ assert.deepEqual(loaded.items[0].x, [0, 0]);
     for (const text of [every, writer.writeFile(), every]) {
         const fresh = await open("COMPONENT", text);
         reader.readFile(text);
-        for (const invalid of ["COMPONENT\n99\n1\n", "COMPONENT\n99\n0 0\n", "COMPONENT\n1e-400\n0 0\n1 0\n"])
+        for (const invalid of ["COMPONENT\n99\n1\n", "COMPONENT\n99\n1 0\n", "COMPONENT\n1e-400\n0 0\n1 0\n"])
             assert.throws(() => reader.readFile(invalid));
         assert.equal(reader.getTime(), fresh.getTime());
         assert.deepEqual(reader.load(components()), fresh.load(components()));

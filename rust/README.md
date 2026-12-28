@@ -4402,6 +4402,11 @@ remain readable. Each successful `ReadFile` replaces the input and resets the cu
 header leaves the previous time, counts and input intact. The C++ writer reports open, write, flush
 and close failures with the file path.
 
+C++ writes the timestamp and payload with a decimal point in every locale. Under a matching
+comma-decimal locale it can still read older ungrouped decimal-comma values. An empty Rust or
+JavaScript per-list save can be read back with the corresponding list operation. Loading a full
+component set still requires the indexed joint block.
+
 Checkpoint files reject nonfinite internal state and require a final newline. The Rust and Wasm
 readers also reject fractional integers. Use `compiledQuirks: true` to reproduce truncation of
 fractional integers and accept an unterminated last line as in the original C++ reader. C++ writes

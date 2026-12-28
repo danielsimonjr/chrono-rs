@@ -366,7 +366,7 @@ fn a_reused_reader_replaces_the_header_and_payload_together() {
         reader.read_file(text).unwrap();
         for bad in [
             "COMPONENT\n99\n1\n",
-            "COMPONENT\n99\n0 0\n",
+            "COMPONENT\n99\n1 0\n",
             "COMPONENT\n1e-400\n0 0\n1 0\n",
         ] {
             assert!(reader.read_file(bad).is_err());
@@ -595,4 +595,14 @@ fn items_count_coordinates_and_speeds_apart() {
     let mut file = Checkpoint::new(Type::Component, false);
     file.save_items(&[item.clone(), item]).unwrap();
     assert_eq!(file.counts(), [6, 4]);
+}
+
+#[test]
+fn empty_individual_list_is_distinct_from_a_complete_component_save() {
+    let mut file = Checkpoint::new(Type::Component, false);
+    file.save_bodies(&[]).unwrap();
+    let mut read = open(Type::Component, &file.write_file());
+    read.load_bodies(&mut []).unwrap();
+    assert!(read.load_components(&mut Components::default()).is_err());
+    assert_eq!(read.rest(), Some(""));
 }

@@ -397,10 +397,12 @@ impl Checkpoint {
         else {
             return Err(Error::Line);
         };
-        // Even a component with no selected objects saves the indexed joint block.
+        // A public per-list save can write zero records. Only load_components
+        // requires the indexed joint block when both coordinate counts are zero.
         if complete_file
             && !self.compiled_quirks
             && self.kind == Type::Component
+            && (np != 0 || nv != 0)
             && at == text.len()
         {
             return Err(Error::Line);

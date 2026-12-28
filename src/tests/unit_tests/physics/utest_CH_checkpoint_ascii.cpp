@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <locale>
 
 #include "chrono/core/ChDataPath.h"
 #include "chrono/input_output/ChCheckpointASCII.h"
@@ -115,6 +116,42 @@ TEST_F(CheckpointASCII, block_fields) {
     reader.Load(components);
     EXPECT_TRUE(joint->bytes.empty());
     EXPECT_EQ(joint->loads, 2);
+}
+
+TEST_F(CheckpointASCII, decimal_locale) {
+    struct Comma : std::numpunct<char> {
+        char do_decimal_point() const override { return ','; }
+    };
+    struct Restore {
+        std::locale saved = std::locale();
+        ~Restore() { std::locale::global(saved); }
+    } restore;
+    std::locale::global(std::locale(std::locale::classic(), new Comma));
+    ChAssembly::Components components;
+    auto shaft = chrono_types::make_shared<ChShaft>();
+    shaft->SetPos(1.5);
+    shaft->SetPosDt(-2.75);
+    components.shafts.push_back(shaft);
+    ChCheckpointASCII writer(Type::COMPONENT);
+    writer.Save(1.25, components);
+    writer.WriteFile(dir + "portable.txt");
+    const auto saved = Read(dir + "portable.txt");
+    EXPECT_EQ(saved.find(','), std::string::npos);
+    EXPECT_NE(saved.find("1.25"), std::string::npos);
+    EXPECT_NE(saved.find("1.5"), std::string::npos);
+    ChCheckpointASCII reader(Type::COMPONENT);
+    for (const auto& text : {saved, std::string("COMPONENT\n1,25\n1 1\n1,5 -2,75\n1 0\n")}) {
+        shaft->SetPos(0);
+        shaft->SetPosDt(0);
+        Write(text);
+        reader.ReadFile(dir + "input.txt");
+        reader.Load(components);
+        EXPECT_EQ(reader.GetTime(), 1.25);
+        EXPECT_EQ(shaft->GetPos(), 1.5);
+        EXPECT_EQ(shaft->GetPosDt(), -2.75);
+        reader.WriteFile(dir + "copy.txt");
+        EXPECT_EQ(Read(dir + "copy.txt").find(','), std::string::npos);
+    }
 }
 
 TEST_F(CheckpointASCII, numeric_fields) {

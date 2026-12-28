@@ -16,11 +16,13 @@
 //
 // =============================================================================
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <set>
 #include <stdexcept>
 #include <typeinfo>
@@ -110,6 +112,7 @@ static void SetSpeedMotorState(ChPhysicsItem& motor, double state, double time) 
 
 ChCheckpointASCII::ChCheckpointASCII(Type type) : ChCheckpoint(type), m_file_read(false), m_np(0), m_nv(0) {
     m_csv.SetDelimiter(" ");
+    m_csv.Stream().imbue(std::locale::classic());
 
     // Write enough digits for doubles to be read back exactly
     m_csv.Stream() << std::setprecision(std::numeric_limits<double>::max_digits10);
@@ -126,6 +129,7 @@ void ChCheckpointASCII::WriteFile(const std::string& filename) {
     if (!ofile)
         throw std::runtime_error("Cannot open ASCII checkpoint file " + filename);
 
+    ofile.imbue(std::locale::classic());
     ofile << GetTypeAsString(m_type) << '\n';
     ofile << std::setprecision(std::numeric_limits<double>::max_digits10) << m_time << '\n';
     ofile << m_np << " " << m_nv << '\n';
@@ -151,8 +155,7 @@ static bool ReadCount(std::istringstream& input, size_t& count) {
     return ec == std::errc() && ptr == end;
 }
 
-// Read exactly one decimal number. Floating from_chars accepts representable subnormals and
-// reports both overflow and nonzero input rounded to zero. It does not accept a leading plus.
+// Read one decimal token. Floating from_chars does not accept a leading plus.
 static bool ParseNumber(const std::string& token, double& value) {
     if (token.empty())
         return false;
@@ -161,7 +164,16 @@ static bool ParseNumber(const std::string& token, double& value) {
     if (*first == '+' && (++first == end || *first == '-'))
         return false;
     auto [ptr, ec] = std::from_chars(first, end, value);
-    return ec == std::errc() && ptr == end && std::isfinite(value);
+    if (ptr != end)
+        return false;
+    if (ec == std::errc::result_out_of_range) {
+        // Older libstdc++ reports ERANGE for inexact but representable subnormals.
+        // The classic stream accepts these. Never accept overflow or underflow to zero.
+        std::istringstream small(token);
+        small.imbue(std::locale::classic());
+        return (small >> value) && small.eof() && value != 0 && std::abs(value) <= std::numeric_limits<double>::min();
+    }
+    return ec == std::errc() && std::isfinite(value);
 }
 
 static bool ReadNumber(std::istringstream& input, double& value) {
@@ -184,6 +196,11 @@ void ChCheckpointASCII::ReadFile(const std::string& filename) {
         throw std::runtime_error("Incorrect checkpoint file type");
 
     std::getline(ifile, line);
+    // Older files used the writer's global locale. A comma is a decimal point only
+    // under a matching locale. The ASCII payload has whitespace separators and hex blobs.
+    const bool decimal_comma = std::use_facet<std::numpunct<char>>(ifile.getloc()).decimal_point() == ',';
+    if (decimal_comma)
+        std::replace(line.begin(), line.end(), ',', '.');
     std::istringstream timestamp(line);
     double time;
     if (!ReadNumber(timestamp, time) || !(timestamp >> std::ws).eof())
@@ -201,7 +218,10 @@ void ChCheckpointASCII::ReadFile(const std::string& filename) {
     if (!ifile.eof() || (payload.empty() ? m_type == Type::COMPONENT || np != 0 || nv != 0 : payload.back() != '\n'))
         throw std::runtime_error("Invalid or truncated ASCII checkpoint data in " + filename);
 
+    if (decimal_comma)
+        std::replace(payload.begin(), payload.end(), ',', '.');
     std::istringstream input(payload);
+    input.imbue(std::locale::classic());
     std::ostringstream output(payload, std::ios::ate);
     output.copyfmt(m_csv.Stream());
     m_csv.Stream().swap(output);
@@ -233,6 +253,7 @@ void ChCheckpointASCII::WriteBlock(const ChCheckpointWriter& block) {
 
 ChCheckpointReader ChCheckpointASCII::ParseBlock(const std::string& line) {
     std::istringstream iss(line);
+    iss.imbue(std::locale::classic());
     size_t n;
     if (!ReadCount(iss, n))
         throw std::runtime_error("Malformed checkpoint data block count");
@@ -681,6 +702,7 @@ void ChCheckpointASCII::LoadCouples(std::vector<std::shared_ptr<ChShaftsCouple>>
         if (auto motor_speed = std::dynamic_pointer_cast<ChShaftsMotorSpeed>(couple)) {
             std::getline(m_istream, line);
             std::istringstream iss(line);
+            iss.imbue(std::locale::classic());
             iss >> state;
             SetSpeedMotorState(*motor_speed, state, m_time);
         }
@@ -697,6 +719,7 @@ void ChCheckpointASCII::LoadLinSprings(std::vector<std::shared_ptr<ChLinkTSDA>>&
         if (spring->GetStates().size() > 0) {
             std::getline(m_istream, line);
             std::istringstream iss(line);
+            iss.imbue(std::locale::classic());
             ChVectorDynamic<> states(num_states);
             for (int i = 0; i < num_states; i++)
                 iss >> states[i];
@@ -743,11 +766,13 @@ void ChCheckpointASCII::LoadLinMotors(std::vector<std::shared_ptr<ChLinkMotorLin
         if (auto motor_speed = std::dynamic_pointer_cast<ChLinkMotorLinearSpeed>(motor)) {
             std::getline(m_istream, line);
             std::istringstream iss(line);
+            iss.imbue(std::locale::classic());
             iss >> state;
             SetSpeedMotorState(*motor_speed, state, m_time);
         } else if (auto motor_drvl = std::dynamic_pointer_cast<ChLinkMotorLinearDriveline>(motor)) {
             std::getline(m_istream, line);
             std::istringstream iss(line);
+            iss.imbue(std::locale::classic());
             iss >> pos1 >> pos2 >> pos3 >> pos1_dt >> pos2_dt >> pos3_dt;
             auto s1 = motor_drvl->GetInnerShaft1Lin();
             auto s2 = motor_drvl->GetInnerShaft2Lin();
@@ -776,11 +801,13 @@ void ChCheckpointASCII::LoadRotMotors(std::vector<std::shared_ptr<ChLinkMotorRot
         if (auto motor_speed = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(motor)) {
             std::getline(m_istream, line);
             std::istringstream iss(line);
+            iss.imbue(std::locale::classic());
             iss >> state;
             SetSpeedMotorState(*motor_speed, state, m_time);
         } else if (auto motor_drvl = std::dynamic_pointer_cast<ChLinkMotorRotationDriveline>(motor)) {
             std::getline(m_istream, line);
             std::istringstream iss(line);
+            iss.imbue(std::locale::classic());
             iss >> pos1 >> pos2 >> pos1_dt >> pos2_dt;
             auto s1 = motor_drvl->GetInnerShaft1();
             auto s2 = motor_drvl->GetInnerShaft2();
@@ -859,6 +886,7 @@ void ChCheckpointASCII::LoadDouble(double& value) {
     std::string line;
     std::getline(m_istream, line);
     std::istringstream iss(line);
+    iss.imbue(std::locale::classic());
 
     iss >> value;
 }
@@ -870,6 +898,7 @@ void ChCheckpointASCII::LoadInteger(int& value) {
     std::string line;
     std::getline(m_istream, line);
     std::istringstream iss(line);
+    iss.imbue(std::locale::classic());
 
     iss >> value;
 }
@@ -881,6 +910,7 @@ void ChCheckpointASCII::LoadVector(std::vector<double>& vector) {
     std::string line;
     std::getline(m_istream, line);
     std::istringstream iss(line);
+    iss.imbue(std::locale::classic());
 
     size_t n;
     iss >> n;
@@ -897,6 +927,7 @@ void ChCheckpointASCII::LoadChVector3(ChVector3d& vector) {
     std::string line;
     std::getline(m_istream, line);
     std::istringstream iss(line);
+    iss.imbue(std::locale::classic());
     iss >> vector.x() >> vector.y() >> vector.z();
 }
 
@@ -907,6 +938,7 @@ void ChCheckpointASCII::LoadChQuaternion(ChQuaterniond& quat) {
     std::string line;
     std::getline(m_istream, line);
     std::istringstream iss(line);
+    iss.imbue(std::locale::classic());
     iss >> quat.e0() >> quat.e1() >> quat.e2() >> quat.e3();
 }
 
