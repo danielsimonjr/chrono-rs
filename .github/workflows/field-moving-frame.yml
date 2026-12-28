@@ -6,8 +6,10 @@ on:
       - 'src/chrono/fea/multiphysics/ChLinkFieldNode.*'
       - 'src/chrono/fea/multiphysics/ChFEModel*Deformation*'
       - 'src/chrono/timestepper/ChTimestepperImplicit.*'
-      - 'rust/src/field/frame_system.rs'
-      - 'rust/src/wasm/field_frame_system.rs'
+      - 'rust/src/field.rs'
+      - 'rust/src/field/*.rs'
+      - 'rust/src/wasm/field*.rs'
+      - 'rust/tests/field_moving_frame.*'
       - 'src/tests/rust/field-moving-frame.sh'
       - 'rust/tests/field-moving-frame.csv'
   workflow_dispatch:
