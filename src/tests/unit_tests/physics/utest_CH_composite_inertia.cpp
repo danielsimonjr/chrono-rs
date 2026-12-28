@@ -151,3 +151,67 @@ TEST(CompositeInertia, hollow_sphere) {
     ASSERT_NEAR(c_com.Length(), 0.0, tol);
     ASSERT_NEAR((c_inertia - s_inertia).norm(), 0.0, tol);
 }
+
+TEST(ChInertiaUtils, transverse_moment) {
+    // The squared norm of this offset rounds to the axial square alone.
+    const double x = 134217728.;  // 2^27
+    const ChMatrix33d J(0.5);
+    const ChMatrix33d R(1.);
+    for (int i = 0; i < 3; ++i) {
+        int j = (i + 1) % 3;
+        ChVector3d d = VNULL;
+        d[j] = 1.;
+        EXPECT_EQ(ChInertiaUtils::TranslateInertia(J, d, 1.)(i, i), 1.5);
+        d[i] = x;
+        ChMatrix33d t;
+        ChInertiaUtils::TranslateInertia(J, d, 1., t);
+        EXPECT_EQ(ChInertiaUtils::TranslateInertia(J, d, 1.)(i, i), 1.5);
+        EXPECT_EQ(t(i, i), 1.5);
+        EXPECT_EQ(t(i, j), -x);
+        EXPECT_EQ(t(j, i), -x);
+        EXPECT_GT(t(i, i) * t(j, j) - t(i, j) * t(j, i), 0.);
+
+        ChMatrix33d cluster;
+        double mass;
+        ChVector3d center;
+        ChInertiaUtils::InertiaFromCluster({d, -d}, {R, R}, {J, J}, {1., 1.}, cluster, mass, center);
+        EXPECT_EQ(mass, 2.);
+        TestVector(center, VNULL, 0.);
+        EXPECT_EQ(cluster(i, i), 3.);
+        EXPECT_EQ(cluster(i, j), -2. * x);
+        EXPECT_EQ(cluster(j, i), -2. * x);
+    }
+}
+
+TEST(CompositeInertia, distant_reference) {
+    for (double x : {0., 134217728., 6371000.}) {
+        const double moment = x == 6371000. ? 0.001 : 0.5;
+        const ChMatrix33d J(moment);
+        CompositeInertia comp;
+        comp.AddComponent(ChFramed(ChVector3d(x, 0, 0), QUNIT), 1., J);
+        EXPECT_EQ(comp.GetMass(), 1.);
+        TestVector(comp.GetCOM(), ChVector3d(x, 0, 0), 0.);
+        EXPECT_NEAR((comp.GetInertia() - J).norm(), 0., 1e-14);
+        EXPECT_EQ(comp.GetInertiaReference()(1, 1), moment + x * x);
+
+        comp.AddComponent(ChFramed(ChVector3d(x + 2., 0, 0), QUNIT), 1., J);
+        TestVector(comp.GetCOM(), ChVector3d(x + 1., 0, 0), 0.);
+        const ChMatrix33d pair(ChVector3d(2 * moment, 2 * moment + 2., 2 * moment + 2.));
+        EXPECT_NEAR((comp.GetInertia() - pair).norm(), 0., 1e-14);
+    }
+}
+
+TEST(CompositeInertia, rotated_offset_void) {
+    for (double x : {0., 134217728.}) {
+        CompositeInertia comp;
+        comp.AddComponent(ChFramed(ChVector3d(x, 0, 0), QUNIT), 3., ChMatrix33d(10.));
+        // The quarter turn exchanges X and Y. Removing the offset mass also
+        // subtracts 3/2 from the two moments transverse to the displacement.
+        comp.AddComponent(ChFramed(ChVector3d(x + 1., 0, 0), QuatFromAngleZ(CH_PI_2)), 1.,
+                          ChMatrix33d(ChVector3d(1., 2., 2.)), true);
+        EXPECT_EQ(comp.GetMass(), 2.);
+        TestVector(comp.GetCOM(), ChVector3d(x - 0.5, 0, 0), 0.);
+        const ChMatrix33d expected(ChVector3d(8., 7.5, 6.5));
+        EXPECT_NEAR((comp.GetInertia() - expected).norm(), 0., 1e-14);
+    }
+}

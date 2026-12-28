@@ -135,3 +135,49 @@ fn cluster_and_translation_reject_invalid_input() {
     let t = translate_inertia(&i, Vec3::X, 2.).unwrap();
     assert_eq!(t, symmetric_tensor(Vec3::new(1., 3., 3.), Vec3::ZERO));
 }
+
+#[test]
+fn axial_offset_preserves_transverse_moment() {
+    let x = 134217728.;
+    let d = Vec3::new(x, 1., 0.);
+    let j = symmetric_tensor(Vec3::new(0.5, 0.5, 0.5), Vec3::ZERO);
+    let r = symmetric_tensor(Vec3::new(1., 1., 1.), Vec3::ZERO);
+    let t = translate_inertia(&j, d, 1.).unwrap();
+    assert_eq!(t[0], [1.5, -x, 0.]);
+    assert_eq!(t[1][0], -x);
+    assert!(t[0][0] * t[1][1] > t[0][1] * t[1][0]);
+    let cluster = inertia_from_cluster(&[d, -d], &[r, r], &[j, j], &[1., 1.]).unwrap();
+    assert_eq!(cluster.mass, 2.);
+    assert_eq!(cluster.com, Vec3::ZERO);
+    assert_eq!(cluster.inertia[0], [3., -2. * x, 0.]);
+}
+
+#[test]
+fn centroidal_moments_survive_large_reference_offsets() {
+    for (x, moment) in [(0., 0.5), (134217728., 0.5), (6371000., 0.001)] {
+        let part = Component {
+            frame: Frame {
+                position: Vec3::new(x, 0., 0.),
+                rotation: Quat::IDENTITY,
+            },
+            mass: 1.,
+            inertia: symmetric_tensor(Vec3::new(moment, moment, moment), Vec3::ZERO),
+            is_void: false,
+        };
+        let p = from_components(&[part]).unwrap();
+        assert_eq!(p.com, part.frame.position);
+        assert_eq!(p.inertia, part.inertia);
+        assert_eq!(p.inertia_about(Vec3::ZERO).unwrap()[1][1], moment + x * x);
+        let second = Component {
+            frame: Frame {
+                position: Vec3::new(x + 2., 0., 0.),
+                ..part.frame
+            },
+            ..part
+        };
+        let pair = from_components(&[part, second]).unwrap();
+        assert_eq!(pair.com, Vec3::new(x + 1., 0., 0.));
+        assert_eq!(pair.inertia[0][0], 2. * moment);
+        assert_eq!(pair.inertia[1][1], 2. * (moment + 1.));
+    }
+}

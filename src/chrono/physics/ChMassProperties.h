@@ -108,9 +108,10 @@ class ChApi CompositeInertia {
     static ChMatrix33d InertiaShiftMatrix(const ChVector3d& v);
 
   private:
-    ChMatrix33d m_inertia;  ///< inertia tensor w.r.t reference frame
-    ChVector3d m_com;       ///< location of COM (relative to reference frame)
-    double m_mass;          ///< mass of composite body
+    ChMatrix33d m_inertia;     ///< inertia tensor w.r.t reference frame
+    ChMatrix33d m_centroidal;  ///< inertia tensor about the composite COM in reference axes
+    ChVector3d m_com;          ///< location of COM (relative to reference frame)
+    double m_mass;             ///< mass of composite body
 };
 
 }  // end namespace chrono
