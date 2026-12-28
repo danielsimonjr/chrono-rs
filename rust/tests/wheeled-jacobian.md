@@ -327,22 +327,16 @@ rear maxima. Those five checks retain their previous bounds.
 | RR | 0.08711 (1100) | 0.1951 (1140) | 0.2494 (1100) | 0.1801 (1140) | 0.55 |
 | engine | 0.09566 (1220) | 0.005746 (720) | 0.09176 (1220) | 0.002927 (1480) | 0.00519 |
 
-## Outstanding measurements
+## Follow-up measurements
 
-- [#361](https://github.com/danielsimonjr/chrono-rs/issues/361) remains open.
-  The mixed-sweep relocation run checks the target position, yaw, height,
-  spindle speeds, vehicle speed and chassis-frame COM velocity across step
-  −1. A scratch change of the yaw from +1 to −1 failed the WebAssembly
-  event comparison at quaternion component e1. The fixture lacks complete
-  state for all-150 and all-4096 restarts through the move. Tracking the
-  tire wrench and its point in both frames still requires those tables.
-- [#362](https://github.com/danielsimonjr/chrono-rs/issues/362) remains open.
-  In the 4096-sweep WebAssembly run, window 82 ended at step 1660 with peak
-  y error 1.0e-6 m and front-left spindle error 3.4e-4 rad/s. It still
-  uses the existing `STEERING_STEP` limits. The current public BB settings
-  cap iterations at 4096 (`rust/src/physics.rs:2376`). A matched 16384-sweep
-  run, setpoint and reaction traces for steps 1650–1654, and a normalized
-  quaternion control are pending. None of the 150-sweep limits changed.
+- The [relocation and steering comparisons](wheeled-windows.md) cover the
+  [#361](https://github.com/danielsimonjr/chrono-rs/issues/361) restarts,
+  the C++ system refresh after the move
+  ([#567](https://github.com/danielsimonjr/chrono-rs/issues/567)) and
+  the [#362](https://github.com/danielsimonjr/chrono-rs/issues/362)
+  steering step at 1.65 s. The historical 4096-sweep replay reached
+  1.0e-6 m in y and 3.4e-4 rad/s at the left front wheel in window 82
+  on WebAssembly. The original `STEERING_STEP` limits still apply there.
 - The native brake control already restarts window 115 at 2.30 s from the
   converged fixture, as in [a70de69e98](https://github.com/danielsimonjr/chrono-rs/commit/a70de69e98ae19b55e13dd418c21564c12fe1300).
   Using the current fixture, both ports give speed and driveshaft errors

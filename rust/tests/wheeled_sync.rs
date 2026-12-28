@@ -1,3 +1,4 @@
+//! For relocate-150.csv, relocate-4096.csv and steering-4096.csv, see wheeled-windows.md.
 //! The JSON HMMWV stepped by WheeledVehicle::Synchronize and Advance against the
 //! compiled vehicle (src/tests/rust/wheeled-sync.sh, wheeled-sync.csv and
 //! wheeled-sync-state.csv, variant 0: the ChVehicle solver, Barzilai-Borwein with
@@ -1202,3 +1203,6 @@ fn the_full_throttle_window_needs_the_powertrain_lag() {
 /// measured (1.02e-9 and 9.8e-10). Without the lag they are 2.1e-3 and
 /// 1.0e-2.
 const POWERTRAIN_WINDOW: [f64; 2] = [1.3e-9, 1.3e-9];
+
+#[path = "support/wheeled_windows.rs"]
+mod windows;

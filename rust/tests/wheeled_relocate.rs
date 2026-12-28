@@ -3,17 +3,15 @@
 //! wheeled-relocate.csv): 1.5 s in steps of 1 ms with throttle 0.5 and steering
 //! 0.3 from 0.3 s; at 0.8 s the vehicle moves to (10, -5) m with yaw 1 rad.
 //!
-//! This mixed-sweep smoke test lacks converged restart states (#361).
+//! This historical mixed-sweep smoke test predates the C++ cache fix (#567).
 //! The row right after the relocation (step -1) checks the transform itself;
 //! the rows after it check that the vehicle drives on from the new place.
 //! The replay has the compiled terms of wheeled_sync.rs: the plane row of the
 //! revolute-spherical link, the brake lag and the powertrain lag. The solver
 //! takes 4096 sweeps for 0.1 s after the steering jump on both sides and 150
 //! otherwise. Up to the jump the position agrees within 2.2e-7 m, up to the
-//! relocation within 6.5e-5 m. The step after the relocation leaves 2e-3 m/s,
-//! which grows to 5.8e-4 m in x at 1.5 s for every number of sweeps: the compiled
-//! step still applies the tire forces of the step before, and here they turn
-//! with the vehicle (the cause is not proved).
+//! relocation within 6.5e-5 m. See wheeled-windows.md for the cause of the
+//! speed transient and the separate 150- and 4096-sweep restart checks.
 //! TOLERANCE covers position, quaternion, speed, spindle speeds and COM
 //! velocity. With the lags above and lagged tire forces, the compiled
 //! plane row lowers the largest native position error from 3.99 mm to
