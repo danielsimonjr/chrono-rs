@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <numeric>
+#include <limits>
 #include <fstream>
 
 #include "chrono_dem/gpu/ChDemSMC.cuh"
@@ -155,6 +156,10 @@ __global__ void compute_absv(const unsigned int nSpheres, const float* velX, con
 }
 
 __host__ float ChSystemDem_impl::get_max_vel() const {
+    // An empty set has no maximum. Avoid a zero-block launch and return a missing result.
+    if (nSpheres == 0)
+        return std::numeric_limits<float>::quiet_NaN();
+
     float* d_absv;
     float* d_max_vel;
     float h_max_vel;
@@ -166,10 +171,12 @@ __host__ float ChSystemDem_impl::get_max_vel() const {
     void* d_temp_storage = NULL;
     size_t temp_storage_bytes = 0;
     demErrchk(cub::DeviceReduce::Max(d_temp_storage, temp_storage_bytes, d_absv, d_max_vel, nSpheres));
-    demErrchk(gpuMalloc(&d_temp_storage, temp_storage_bytes));
+    // CUB treats a null scratch pointer as a size query, even when no storage is needed.
+    demErrchk(gpuMalloc(&d_temp_storage, temp_storage_bytes ? temp_storage_bytes : 1));
     demErrchk(cub::DeviceReduce::Max(d_temp_storage, temp_storage_bytes, d_absv, d_max_vel, nSpheres));
     demErrchk(gpuMemcpy(&h_max_vel, d_max_vel, sizeof(float), gpuMemcpyDeviceToHost));
 
+    demErrchk(gpuFree(d_temp_storage));
     demErrchk(gpuFree(d_absv));
     demErrchk(gpuFree(d_max_vel));
 

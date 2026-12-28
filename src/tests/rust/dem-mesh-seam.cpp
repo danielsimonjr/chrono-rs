@@ -1,6 +1,7 @@
 // Appended to the shared CPU extraction in dem-mesh-rolling.sh --seam.
 // Use ordinary nearest rounding for the host face interpolation.
 using double3 = float3;
+using std::isfinite;
 double chrono_dem_drcp_ru_compat(double x){return 1./x;}
 double chrono_dem_dmul_ru_compat(double x,double y){return x*y;}
 #include "collision.inc"

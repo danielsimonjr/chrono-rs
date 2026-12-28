@@ -170,3 +170,75 @@ fn extreme_facet_sizes_keep_interior_contacts_on_the_winding_normal() {
         near(d.mesh_forces()[0], -350. * 1.75_f64.sqrt() * Vec3::Z);
     }
 }
+
+#[test]
+fn coincident_triangle_edges_and_vertices_use_the_face_winding() {
+    for (face, normal) in [([0, 1, 2], Vec3::Z), ([0, 2, 1], -Vec3::Z)] {
+        for p in [
+            Vec3::ZERO,
+            4. * Vec3::X,
+            4. * Vec3::Y,
+            Vec3::X,
+            Vec3::new(2., 2., 0.),
+            Vec3::Y,
+        ] {
+            let mut d = world(p);
+            d.add_mesh(mesh(vec![face])).unwrap();
+            let hits = d.mesh_contacts(0, 0).unwrap();
+            assert_eq!(hits.len(), 1);
+            near(hits[0].normal, normal);
+            near(hits[0].point, p);
+            assert_eq!(hits[0].overlap, 1.);
+            d.step(0.01).unwrap();
+            near(d.mesh_forces()[0], -200. * normal);
+            near(d.mesh_torques()[0], p.cross(-200. * normal));
+            near(d.particles()[0].velocity, normal);
+        }
+    }
+}
+
+/// Host extraction of the two frictionless force blocks in ChDemSMCtrimesh.cu.
+/// The device arithmetic uses float coefficients and accumulation per family.
+#[test]
+fn contact_loads_match_both_triangle_soup_kernels() {
+    let rows = include_str!("dem-mesh-loads.csv");
+    assert_eq!(rows.lines().count(), 44);
+    let material = chrono_rs::dem::Material {
+        young: 300.,
+        poisson: 0.,
+        restitution: 0.5,
+    };
+    let extent = Vec3::new(10., 10., 10.);
+    let mut worst = 0f64;
+    for line in rows.lines() {
+        let r: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        assert_eq!(r.len(), 16);
+        let v = r[5] * Vec3::Z;
+        let mut d = Dem::new(1., 2., 200., 4., Vec3::ZERO, -extent, extent).unwrap();
+        if r[0] == 0. {
+            assert!(d.set_materials(material, material, 0.));
+        }
+        d.add_particle(Vec3::new(r[2], r[3], r[4]), v).unwrap();
+        let mut faces = vec![[0, 1, 2], [3, 2, 1]];
+        faces.truncate(r[6] as usize);
+        if r[1] < 0. {
+            for f in &mut faces {
+                f.swap(1, 2);
+            }
+        }
+        d.add_mesh(mesh(faces)).unwrap();
+        d.step(0.01).unwrap();
+        let force = (d.particles()[0].velocity - v) * 200.;
+        near(force, -d.mesh_forces()[0]);
+        let loads = [force, d.mesh_forces()[0], d.mesh_torques()[0]];
+        for (i, expected) in r[7..].iter().enumerate() {
+            let diff = (loads[i / 3][i % 3] - expected).abs() / expected.abs().max(1.);
+            assert!(
+                diff < 5e-7,
+                "{line} component {i}, relative difference {diff}"
+            );
+            worst = worst.max(diff);
+        }
+    }
+    println!("44 triangle loads, maximum relative difference {worst:e}");
+}

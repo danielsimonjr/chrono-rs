@@ -136,13 +136,17 @@ __device__ bool face_sphere_cd(const double3& A,           ///< First vertex of 
                                float& depth,               ///< penetration
                                double3& pt1                ///< contact point on triangle
 ) {
-    // Calculate face normal using RHR
-    double3 face_n = face_normal(A, B, C);
+    // A degenerate triangle has no oriented normal, including at an edge or vertex.
+    const double3 area = Cross(B - A, C - A);
+    const double twice_area = Length(area);
+    if (!(twice_area > 0) || !isfinite(twice_area))
+        return false;
+    const double3 face_n = area / twice_area;
 
     // Calculate signed height of sphere center above face plane
     float h = Dot(sphere_pos - A, face_n);
 
-    if (h >= radius || h <= -radius) {
+    if (!isfinite(h) || h >= radius || h <= -radius) {
         return false;
     }
 
@@ -158,20 +162,21 @@ __device__ bool face_sphere_cd(const double3& A,           ///< First vertex of 
         pt1 = faceLoc;
         return true;  // We are guarenteed contact by an earlier check of h
     } else {
-        // printf("EDGE CONTACT\n");
-        // Nearest point on the triangle is on an edge
-        {
-            double3 normal_d = sphere_pos - faceLoc;
-            normal = make_float3(normal_d.x, normal_d.y, normal_d.z);
-        }
-        // normal = make_float3(face_n.x, face_n.y, face_n.z);
-        // float dist = Length(sphere_pos - faceLoc);
-        float dist = Length(normal);
-        depth = dist - radius;
-        if (depth >= 0) {
+        // At exact coincidence the radial direction is undefined. Follow the face winding.
+        const double3 offset = sphere_pos - faceLoc;
+        normal = make_float3(offset.x, offset.y, offset.z);
+        const float dist = Length(normal);
+        if (!isfinite(dist) || dist >= radius)
             return false;
+        depth = dist - radius;
+        if (dist > 0) {
+            normal = (1.f / dist) * normal;
+        } else {
+            // Distinguish exact coincidence from underflow in the float squared distance.
+            const double separation = Length(offset);
+            const double3 direction = separation > 0 ? offset / separation : face_n;
+            normal = make_float3(direction.x, direction.y, direction.z);
         }
-        normal = (1.f / dist) * normal;
         pt1 = faceLoc;
         return true;
     }

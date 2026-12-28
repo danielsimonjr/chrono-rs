@@ -149,3 +149,51 @@ for (const invalid of [{ mass: 0 }, { mass: "1" }, { mass: Infinity }, { mass: u
         .map(indices => ({ indices }))]) {
     await assert.rejects(createDem(module, { ...box, meshes: [{ ...mesh, ...invalid }] }), RangeError);
 }
+
+// Exact edge and vertex contacts choose the winding normal. Check the
+// grain momentum change and the mesh wrench as well as the witness itself.
+for (const sign of [-1, 1]) {
+    const indices = sign > 0 ? [0, 1, 2] : [0, 2, 1];
+    for (const position of [zero, [4, 0, 0], [0, 4, 0], [1, 0, 0], [2, 2, 0], [0, 1, 0]]) {
+        const sim = await createDem(module, {
+            ...box, meshes: [{ ...mesh, indices }], particles: [{ position }],
+        });
+        const hits = sim.meshContacts(0, 0);
+        assert.equal(hits.length, 1);
+        near(hits[0].overlap, 1);
+        const normal = [0, 0, sign];
+        hits[0].normal.forEach((v, i) => near(v, normal[i]));
+        hits[0].point.forEach((v, i) => near(v, position[i]));
+        await sim.step(dt);
+        const { force, torque } = sim.mesh(0);
+        const armTorque = [-200 * sign * position[1], 200 * sign * position[0], 0];
+        torque.forEach((v, i) => near(v, armTorque[i]));
+        force.forEach((v, i) => near(v, -200 * normal[i]));
+        sim.particle(0).velocity.forEach((v, i) => near(v, normal[i]));
+    }
+}
+
+// The material and coefficient branches produce float mesh wrenches in C++.
+const rows = (await readFile(new URL("dem-mesh-loads.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(rows.length, 44);
+let worstLoad = 0;
+for (const line of rows) {
+    const [law, sign, x, y, z, vz, faces, ...expected] = line.split(",").map(Number);
+    const indices = (sign > 0 ? [0, 1, 2, 3, 2, 1] : [0, 2, 1, 3, 1, 2]).slice(0, 3 * faces);
+    const model = law === 0 ? { stiffness: undefined, damping: undefined,
+        material: { young: 300, poisson: 0, restitution: 0.5 } } : {};
+    const sim = await createDem(module, { ...box, ...model,
+        meshes: [{ positions: [0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 4, 0], indices, mass: 6 }],
+        particles: [{ position: [x, y, z], velocity: [0, 0, vz] }] });
+    await sim.step(dt);
+    const { force, torque } = sim.mesh(0);
+    const grain = sim.particle(0).velocity.map((v, i) => (v - (i === 2 ? vz : 0)) * 2 / dt);
+    grain.forEach((v, i) => near(v, -force[i]));
+    assert.equal(expected.length, 9);
+    [...grain, ...force, ...torque].forEach((v, i) => {
+        const e = Math.abs(v - expected[i]) / Math.max(1, Math.abs(expected[i]));
+        assert.ok(e < 5e-7, `${line} component ${i}, relative difference ${e}`);
+        worstLoad = Math.max(e, worstLoad);
+    });
+}
+console.log("44 triangle loads, maximum relative difference", worstLoad);

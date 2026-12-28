@@ -449,7 +449,7 @@ class ChSystemDem_impl {
     /// Convert all BCs from UU to SU.
     void convertBCUnits();
 
-    /// Max velocity of all particles in system.
+    /// Maximum translational speed in simulation units. Returns NaN for an empty set.
     float get_max_vel() const;
 
     /// Get the maximum stiffness term in the system.
