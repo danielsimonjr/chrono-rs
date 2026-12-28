@@ -22,7 +22,13 @@
 
 #include "chrono_synchrono/utils/SynGPSTools.h"
 
-#include "chrono_synchrono/utils/SynLog.h"
+#include <cctype>
+#include <cmath>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+#include "chrono/core/ChTypes.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -32,6 +38,8 @@ namespace synchrono {
 
 SynGPSTools::SynGPSTools(const GPScoord& origin, std::shared_ptr<ChTerrain> terrain)
     : m_terrain(terrain), m_origin(origin) {
+    if (!std::isfinite(origin.lat()) || !std::isfinite(origin.lon()) || !std::isfinite(origin.alt()) || !terrain)
+        throw std::invalid_argument("A finite GPS origin and terrain are required");
     // Store origin info in radians, from degree-based GPScoord
     m_lat_origin = origin.lat_rad();
     m_lon_origin = origin.lon_rad();
@@ -39,97 +47,80 @@ SynGPSTools::SynGPSTools(const GPScoord& origin, std::shared_ptr<ChTerrain> terr
 }
 SynGPSTools::~SynGPSTools() {}
 
+static void CheckRouteSize(size_t count, bool closed, const std::string& source) {
+    const size_t minimum = closed ? 3 : 2;
+    if (count < minimum)
+        throw std::invalid_argument(source + ": " + (closed ? "closed" : "open") + " route has " +
+                                    std::to_string(count) + " waypoints, expected at least " + std::to_string(minimum));
+}
+
 std::shared_ptr<ChBezierCurve> SynGPSTools::CurveFromGPS(std::vector<GPScoord>& gps_points,
                                                          double vert_offset,
                                                          bool closed) {
-    std::vector<ChVector3d> bezier_points;
-    bezier_points.reserve(gps_points.size());
-    for (const auto& gps_point : gps_points)
-        bezier_points.push_back(To3DCartesian(gps_point, vert_offset));
+    CheckRouteSize(gps_points.size(), closed, "GPS");
+    std::vector<ChVector3d> points;
+    points.reserve(gps_points.size());
+    for (const auto& gps : gps_points)
+        points.push_back(To3DCartesian(gps, vert_offset));
 
-    bool is_already_closed = (gps_points.back().GetVector() - gps_points.front().GetVector()).Length() < 1e-6;
-    if (closed && !is_already_closed)
-        bezier_points.push_back(bezier_points.front());
-
-    return chrono_types::make_shared<ChBezierCurve>(bezier_points);
+    // Let ChBezierCurve compare the projected endpoints in metres and impose periodic boundary conditions.
+    return chrono_types::make_shared<ChBezierCurve>(points, closed);
 }
 
-// File must be in the following format:
-//  1: <num_waypoints>  <num_cols>
-//  2: lat_0            lon_0
-//  3: lat_1            lon_1
-//  4: ...              ...
-// TODO: Support files with altitude
 std::shared_ptr<ChBezierCurve> SynGPSTools::CurveFromGPS(const std::string& filename, double vert_offset, bool closed) {
-    // Open input file stream
-    std::ifstream ifile;
+    std::ifstream file(filename);
+    if (!file)
+        throw std::invalid_argument("Cannot open input file " + filename);
+
     std::string line;
-    try {
-        ifile.exceptions(std::ios::failbit | std::ios::badbit | std::ios::eofbit);
-        ifile.open(filename);
-    } catch (std::exception&) {
-        throw std::invalid_argument("Cannot open input file");
+    std::getline(file, line);
+    std::istringstream header(line);
+    int count, columns;
+    if (!(header >> count) || !std::isspace(header.peek()) || !(header >> columns) || count < 0 ||
+        !(header >> std::ws).eof() || (columns != 2 && columns != 3 && columns != 9))
+        throw std::invalid_argument(filename + ":1: expected a waypoint count and column count (2, 3 or 9)");
+
+    if (columns != 2)
+        return ChBezierCurve::Read(filename, closed);
+
+    CheckRouteSize(count, closed, filename);
+    std::vector<GPScoord> gps;
+    for (int i = 0; i < count; ++i) {
+        std::getline(file, line);
+        std::istringstream row(line);
+        double lat, lon;
+        if (!file || !(row >> lat) || !std::isspace(row.peek()) || !(row >> lon) || !(row >> std::ws).eof() ||
+            !std::isfinite(lat) || !std::isfinite(lon))
+            throw std::invalid_argument(filename + ":" + std::to_string(i + 2LL) + ": expected 2 finite coordinates");
+        gps.emplace_back(lat, lon);
     }
+    if (!(file >> std::ws).eof() || file.bad())
+        throw std::invalid_argument(filename + ": unexpected data after the last waypoint");
 
-    // Read number of knots and type of curve
-    size_t num_waypoints;
-    size_t num_cols;
-
-    {
-        std::getline(ifile, line);
-        std::istringstream iss(line);
-        iss >> num_waypoints >> num_cols;
-        iss.precision(9);
-    }
-
-    if (num_cols == 2) {
-        // Read points as GPS waypoints
-        std::vector<ChVector3d> waypoints;
-        waypoints.reserve(num_waypoints);
-        for (size_t i = 0; i < num_waypoints; i++) {
-            double lat, lon;
-
-            std::getline(ifile, line);
-            std::istringstream iss(line);
-            iss >> lat >> lon;
-
-            waypoints.push_back(To3DCartesian(GPScoord(lat, lon), vert_offset));
-        }
-
-        // Close the path, if necessary
-        bool is_already_closed = (waypoints.back() - waypoints.front()).Length() < 1e-6;
-        if (closed && !is_already_closed)
-            waypoints.push_back(waypoints.front());
-
-        ifile.close();
-        return chrono_types::make_shared<ChBezierCurve>(waypoints);
-    }
-
-    if (num_cols == 3 || num_cols == 9) {
-        // TODO: This method should actually support numcols=3 b/c of altitude
-        SynLog() << "SynGPSTools::CurveFromGPS: File specified actually describes a ChBezierCurve, not a GPS curve, "
-                    "reading anyways"
-                 << "\n";
-
-        ifile.close();
-        return ChBezierCurve::Read(filename);
-    }
-
-    // Not the expected number of columns.  Close the file and throw an exception.
-    ifile.close();
-    throw std::invalid_argument("Invalid input file");
+    return CurveFromGPS(gps, vert_offset, closed);
 }
 
 // TODO Add support for altitude
 ChVector3d SynGPSTools::To3DCartesian(const GPScoord& gps, double height) const {
+    if (!std::isfinite(gps.lat()) || !std::isfinite(gps.lon()) || !std::isfinite(gps.alt()) || !std::isfinite(height))
+        throw std::invalid_argument("GPS coordinates and height must be finite");
     auto lat_rad = gps.lat_rad();
     auto lon_rad = gps.lon_rad();
 
     // x is East, y is North
-    auto x = EARTH_RADIUS * (lon_rad - m_lon_origin) * m_cos_origin;
+    double delta = std::fmod(lon_rad - m_lon_origin, CH_2PI);
+    if (delta > CH_PI)
+        delta -= CH_2PI;
+    else if (delta < -CH_PI)
+        delta += CH_2PI;
+    auto x = EARTH_RADIUS * delta * m_cos_origin;
     auto y = EARTH_RADIUS * (lat_rad - m_lat_origin);
 
+    if (!std::isfinite(x) || !std::isfinite(y))
+        throw std::invalid_argument("Nonfinite projected GPS coordinate");
     auto z = m_terrain->GetHeight({x, y, 0}) + height;
+    if (!std::isfinite(z))
+        throw std::invalid_argument("Nonfinite projected GPS height");
     return {x, y, z};
 }
 

@@ -44,15 +44,18 @@ fn curves() -> Vec<BezierCurve> {
             .map(|g| format!("{:?} {:?}\n", g.lat, g.lon))
             .collect::<String>()
     );
+    let close = format!("5 2{}{} -89.4012", &two[3..], 43.0731 + 4e-7);
+    let nine = "3 9\n0 0 0 -1 0 0 1 0 0\n10 5 1 9 5 1 11 5 1\n20 0 2 19 0 2 21 0 2";
     vec![
         t.curve_from_gps(&path(), 0.25, false, &slope).unwrap(),
         t.curve_from_gps(&path(), 0.25, true, &slope).unwrap(),
         t.curve_from_gps(&loop_, 0., true, &slope).unwrap(),
         t.curve_from_gps(&lifted, 0., true, &slope).unwrap(),
         t.curve_from_text(&two, 1., true, false, &slope).unwrap(),
-        // The C++ code reads a Bezier file without the closed flag.
-        t.curve_from_text("3 3\n0 0 0\n10 5 1\n20 0 2\n", 1., true, true, &slope)
+        t.curve_from_text("3 3\n0 0 0\n10 5 1\n20 0 2\n", 1., true, false, &slope)
             .unwrap(),
+        t.curve_from_text(nine, 1., true, false, &slope).unwrap(),
+        t.curve_from_text(&close, 0., true, false, &slope).unwrap(),
     ]
 }
 
@@ -76,7 +79,24 @@ fn gps_tools_match_the_cpp_class() {
                     point_err = point_err.max(e);
                 }
             }
-            "count" => assert_eq!(curves[f[0] as usize].knots().len(), f[1] as usize, "{row}"),
+            "count" => {
+                let curve = &curves[f[0] as usize];
+                assert_eq!(curve.knots().len(), f[1] as usize, "{row}");
+                assert_eq!(curve.is_closed(), f[2] == 1., "{row}");
+            }
+            "crossing" => {
+                let local = GpsTools::new(GpsCoord::new(f[0], f[1], 0.)).unwrap();
+                let p = local
+                    .to_cartesian(GpsCoord::new(f[0], f[2], 0.), 0., &|p| {
+                        assert!((p.x - f[3]).abs() < 1e-5);
+                        p.x
+                    })
+                    .unwrap();
+                assert!(
+                    (p.x - f[3]).abs() < 1e-5 && p.y == 0. && p.z == p.x,
+                    "{row}"
+                );
+            }
             // GPScoord::lat_rad and lon_rad: the same product, exactly.
             "radians" => {
                 let g = GpsCoord::new(f[0], f[1], 0.);
@@ -94,7 +114,14 @@ fn gps_tools_match_the_cpp_class() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 50);
+    assert_eq!(rows, 67);
+    assert_eq!(curves[2].knots(), curves[7].knots());
+    assert_eq!(curves[3].knots().len(), 5);
+    for curve in &curves[1..6] {
+        let [a, _, out] = curve.knots()[0];
+        let [b, incoming, _] = *curve.knots().last().unwrap();
+        assert!(((out - a) - (b - incoming)).norm_squared() < 1e-20);
+    }
     println!("synchrono-gps: {rows} rows, largest point error {point_err:e} (relative), curve error {curve_err:e} m");
 }
 
@@ -120,6 +147,20 @@ fn bezier_files_close_by_default() {
 }
 
 #[test]
+fn legacy_projection_and_lifted_endpoint() {
+    let legacy = tools().with_compiled_quirks(true);
+    let p = legacy
+        .to_cartesian(GpsCoord::new(-12.5, 130.25, 0.), 0.5, &slope)
+        .unwrap();
+    assert!((p.x - 17841388.887895782).abs() < 1e-6);
+    let mut lifted = path();
+    lifted.push(GpsCoord::new(43.0731, -89.4012, 5.));
+    let old = legacy.curve_from_gps(&lifted, 0., true, &slope).unwrap();
+    assert!(!old.is_closed());
+    assert_eq!(old.knots().len(), 6);
+}
+
+#[test]
 fn invalid_input_is_rejected() {
     let flat = |_: Vec3| 0.;
     assert!(GpsTools::new(GpsCoord::new(f64::NAN, 0., 0.)).is_none());
@@ -137,6 +178,11 @@ fn invalid_input_is_rejected() {
     for text in [
         "",
         "4\n",
+        "3 2\n43 -89\n43.01\n43 -89\n",
+        "3 2\n43 -89\n43.01 x\n43 -89\n",
+        "3 2\n43 -89\n43.01 0.5abc\n43 -89\n",
+        "3 2\n43 -89\n43.01 inf\n43 -89\n",
+        "2 9\n0 0 0 0 0 0 0 0 0\n1 1 1 1 1 1 1 1",
         "2 2\n43 -89\n",
         "2 2\n43 x\n43 -89\n",
         "2 4\n0 0 0 0\n1 1 1 1\n",

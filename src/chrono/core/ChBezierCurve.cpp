@@ -35,9 +35,12 @@
 // =============================================================================
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 
 #include "chrono/core/ChBezierCurve.h"
 #include "chrono/core/ChMatrix.h"
@@ -86,11 +89,13 @@ ChBezierCurve::ChBezierCurve(const std::vector<ChVector3d>& points,
 
 ChBezierCurve::ChBezierCurve(const std::vector<ChVector3d>& points, bool closed) : m_points(points), m_closed(closed) {
     int np = (int)m_points.size();  // number of points
-    assert(np > 1);
+    if (np < 2)
+        throw std::invalid_argument("A spline requires at least 2 knots");
 
     if (m_closed) {
-        assert(np > 2);
         auto d2 = (m_points.back() - m_points.front()).Length2();
+        if (np < 3 || (np == 3 && d2 <= m_sqrDistTol))
+            throw std::invalid_argument("Closed spline requires at least 3 knots before the closing point");
         ////std::cout << "Closed path last segment length: " << d2 << std::endl;
         if (d2 > m_sqrDistTol) {
             ////std::cout << "Add new point for closed loop" << std::endl;
@@ -280,69 +285,53 @@ void ChBezierCurve::SolveTriDiag(size_t n, double* rhs, double* x) {
 // control polygons.
 // -----------------------------------------------------------------------------
 std::shared_ptr<ChBezierCurve> ChBezierCurve::Read(const std::string& filename, bool closed) {
-    // Open input file stream
-    std::ifstream ifile;
+    std::ifstream file(filename);
+    if (!file)
+        throw std::invalid_argument("Cannot open input file " + filename);
+
     std::string line;
-    try {
-        ifile.exceptions(std::ios::failbit | std::ios::badbit | std::ios::eofbit);
-        ifile.open(filename);
-    } catch (const std::exception&) {
-        throw std::invalid_argument("Cannot open input file");
-    }
+    std::getline(file, line);
+    std::istringstream header(line);
+    int count, columns;
+    if (!(header >> count) || !std::isspace(header.peek()) || !(header >> columns) || count < 0 ||
+        !(header >> std::ws).eof() || (columns != 3 && columns != 9))
+        throw std::invalid_argument(filename + ":1: expected a knot count and column count (3 or 9)");
 
-    // Read number of knots and type of curve
-    size_t numPoints;
-    size_t numCols;
+    const int minimum = closed && columns == 3 ? 3 : 2;
+    if (count < minimum)
+        throw std::invalid_argument(filename + ": " + (closed ? "closed" : "open") + " curve has " +
+                                    std::to_string(count) + " knots, expected at least " + std::to_string(minimum));
 
-    std::getline(ifile, line);
-    std::istringstream iss(line);
-    iss >> numPoints >> numCols;
-
-    if (numCols == 3) {
-        // Read knots from the following numPoints lines
-        std::vector<ChVector3d> points;
-
-        for (size_t i = 0; i < numPoints; i++) {
-            double x, y, z;
-
-            std::getline(ifile, line);
-            std::istringstream jss(line);
-            jss >> x >> y >> z;
-
-            points.push_back(ChVector3d(x, y, z));
+    std::vector<ChVector3d> points, inCV, outCV;
+    for (int i = 0; i < count; ++i) {
+        std::getline(file, line);
+        std::istringstream row(line);
+        double values[9];
+        for (int j = 0; j < columns; ++j) {
+            if (!file || (j != 0 && !std::isspace(row.peek())) || !(row >> values[j]) || !std::isfinite(values[j]))
+                throw std::invalid_argument(filename + ":" + std::to_string(i + 2LL) + ": expected " +
+                                            std::to_string(columns) + " finite coordinates");
         }
+        if (!(row >> std::ws).eof())
+            throw std::invalid_argument(filename + ":" + std::to_string(i + 2LL) + ": unexpected data after column " +
+                                        std::to_string(columns));
 
-        ifile.close();
-        return std::shared_ptr<ChBezierCurve>(new ChBezierCurve(points, closed));
-    }
-
-    if (numCols == 9) {
-        // Read knots and control points from the following numPoints lines
-        std::vector<ChVector3d> points;
-        std::vector<ChVector3d> inCV;
-        std::vector<ChVector3d> outCV;
-
-        for (size_t i = 0; i < numPoints; i++) {
-            double x, y, z;
-            double inX, inY, inZ;
-            double outX, outY, outZ;
-
-            std::getline(ifile, line);
-            std::istringstream jss(line);
-            jss >> x >> y >> z >> inX >> inY >> inZ >> outX >> outY >> outZ;
-
-            points.push_back(ChVector3d(x, y, z));
-            inCV.push_back(ChVector3d(inX, inY, inZ));
-            outCV.push_back(ChVector3d(outX, outY, outZ));
+        points.emplace_back(values[0], values[1], values[2]);
+        if (columns == 9) {
+            inCV.emplace_back(values[3], values[4], values[5]);
+            outCV.emplace_back(values[6], values[7], values[8]);
         }
-
-        ifile.close();
-        return std::shared_ptr<ChBezierCurve>(new ChBezierCurve(points, inCV, outCV, closed));
     }
+    if (!(file >> std::ws).eof() || file.bad())
+        throw std::invalid_argument(filename + ": unexpected data after the last knot");
 
-    // Not the expected number of columns.  Close the file and throw an exception.
-    ifile.close();
-    throw std::invalid_argument("Invalid input file");
+    if (columns == 3)
+        return std::make_shared<ChBezierCurve>(points, closed);
+
+    if (closed && (points.front() - points.back()).Length2() < m_sqrDistTol &&
+        ((inCV.front() - inCV.back()).Length2() >= m_sqrDistTol || (outCV.front() - outCV.back()).Length2() >= m_sqrDistTol))
+        throw std::invalid_argument(filename + ": inconsistent control points at the closing knot");
+    return std::make_shared<ChBezierCurve>(points, inCV, outCV, closed);
 }
 
 // -----------------------------------------------------------------------------

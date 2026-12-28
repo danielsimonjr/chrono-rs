@@ -2,15 +2,10 @@
 //! metres (x east, y north) on an equirectangular projection about an
 //! origin, with the height of a terrain added, and Bezier paths through them.
 //!
-//! As in the C++ class, the altitude of a GPScoord is not used for the point
-//! (the C++ code has a TODO for it), but it counts in the closure test of
-//! [GpsTools::curve_from_gps], which compares the coordinates as one vector
-//! of degrees and metres with a tolerance of 1e-6.
-//!
-//! Difference: [GpsTools::curve_from_text] closes a three- or nine-column
-//! Bezier file when asked, as the documentation of CurveFromGPS says; the
-//! C++ code reads such a file with `ChBezierCurve::Read(filename)` and
-//! ignores `closed`. `compiled_quirks` gives the C++ result.
+//! Longitude follows the shortest arc. Altitude does not affect terrain
+//! projection or closure. The spline compares its endpoints in metres.
+//! [GpsTools::with_compiled_quirks] selects the historical C++ projection
+//! and open spline construction for replaying older routes.
 use crate::curve::BezierCurve;
 use crate::math::Vec3;
 
@@ -53,6 +48,7 @@ pub struct GpsTools {
     lat_origin: f64,
     lon_origin: f64,
     cos_origin: f64,
+    compiled_quirks: bool,
 }
 
 impl GpsTools {
@@ -67,7 +63,14 @@ impl GpsTools {
             lat_origin,
             lon_origin: origin.lon_rad(),
             cos_origin: lat_origin.cos(),
+            compiled_quirks: false,
         })
+    }
+
+    /// Select the C++ behavior before the SynChrono route corrections.
+    pub fn with_compiled_quirks(mut self, enabled: bool) -> Self {
+        self.compiled_quirks = enabled;
+        self
     }
 
     pub fn origin(&self) -> GpsCoord {
@@ -84,16 +87,25 @@ impl GpsTools {
         if !gps.is_finite() || !height.is_finite() {
             return None;
         }
-        let x = EARTH_RADIUS * (gps.lon_rad() - self.lon_origin) * self.cos_origin;
+        let mut delta = gps.lon_rad() - self.lon_origin;
+        if !self.compiled_quirks {
+            use std::f64::consts::{PI, TAU};
+            delta %= TAU;
+            if delta > PI {
+                delta -= TAU;
+            } else if delta < -PI {
+                delta += TAU;
+            }
+        }
+        let x = EARTH_RADIUS * delta * self.cos_origin;
         let y = EARTH_RADIUS * (gps.lat_rad() - self.lat_origin);
         let z = terrain(Vec3::new(x, y, 0.)) + height;
         let p = Vec3::new(x, y, z);
         p.is_finite().then_some(p)
     }
 
-    /// CurveFromGPS from waypoints: the first point is appended when `closed`
-    /// and the ends differ by 1e-6 or more (degrees and metres together).
-    /// `None` for fewer than two points.
+    /// Open paths require two points. Closed splines require three knots
+    /// before the closing point. Endpoints within 1 mm count as coincident.
     pub fn curve_from_gps(
         &self,
         points: &[GpsCoord],
@@ -101,11 +113,17 @@ impl GpsTools {
         closed: bool,
         terrain: &dyn Fn(Vec3) -> f64,
     ) -> Option<BezierCurve> {
-        let (first, last) = (points.first()?, points.last()?);
+        if points.len() < 2 || (closed && !self.compiled_quirks && points.len() < 3) {
+            return None;
+        }
         let mut cartesian = points
             .iter()
             .map(|&g| self.to_cartesian(g, vertical_offset, terrain))
             .collect::<Option<Vec<_>>>()?;
+        if !self.compiled_quirks {
+            return BezierCurve::new(cartesian, closed);
+        }
+        let (first, last) = (points.first()?, points.last()?);
         let gap = Vec3::new(
             last.lat - first.lat,
             last.lon - first.lon,
@@ -117,10 +135,8 @@ impl GpsTools {
         BezierCurve::new(cartesian, false)
     }
 
-    /// CurveFromGPS from the text of a file: a header `count columns`, then
-    /// `lat lon` lines (two columns, closed when the Cartesian ends differ by
-    /// 1e-6 m or more), or a three- or nine-column Bezier file. See the
-    /// module documentation for `compiled_quirks`.
+    /// Parse a two-column GPS or three- or nine-column Cartesian route.
+    /// `compiled_quirks` also enables legacy behavior for just this file.
     pub fn curve_from_text(
         &self,
         text: &str,
@@ -133,25 +149,39 @@ impl GpsTools {
         let mut header = lines.next()?.split_whitespace();
         let count: usize = header.next()?.parse().ok()?;
         let columns: usize = header.next()?.parse().ok()?;
+        if header.next().is_some() {
+            return None;
+        }
+        let legacy = self.compiled_quirks || compiled_quirks;
         match columns {
             2 => {
                 let mut points = Vec::with_capacity(count.min(1 << 16));
                 for _ in 0..count {
                     let mut f = lines.next()?.split_whitespace();
                     let (lat, lon) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?);
-                    points.push(self.to_cartesian(
-                        GpsCoord::new(lat, lon, 0.),
-                        vertical_offset,
-                        terrain,
-                    )?);
+                    if f.next().is_some() {
+                        return None;
+                    }
+                    points.push(GpsCoord::new(lat, lon, 0.));
                 }
-                let (first, last) = (*points.first()?, *points.last()?);
-                if closed && (last - first).norm_squared().sqrt() >= 1e-6 {
-                    points.push(first);
+                if lines.any(|line| !line.trim().is_empty()) || points.len() < 2 {
+                    return None;
                 }
-                BezierCurve::new(points, false)
+                if !legacy {
+                    return self.curve_from_gps(&points, vertical_offset, closed, terrain);
+                }
+                // The old file reader used a Cartesian gap test, unlike the vector overload.
+                let tools = self.with_compiled_quirks(true);
+                let mut xyz = points
+                    .iter()
+                    .map(|&p| tools.to_cartesian(p, vertical_offset, terrain))
+                    .collect::<Option<Vec<_>>>()?;
+                if closed && (*xyz.last()? - xyz[0]).norm_squared().sqrt() >= 1e-6 {
+                    xyz.push(xyz[0]);
+                }
+                BezierCurve::new(xyz, false)
             }
-            3 | 9 => BezierCurve::parse(text, closed && !compiled_quirks),
+            3 | 9 => BezierCurve::parse(text, closed && !legacy),
             _ => None,
         }
     }
@@ -177,34 +207,24 @@ mod tests {
     }
 
     #[test]
-    fn closure_needs_a_gap_of_one_micro_unit() {
-        let tools = GpsTools::new(GpsCoord::new(0., 0., 0.)).unwrap();
-        let flat = |_: Vec3| 0.;
-        let knots = |end: GpsCoord| {
-            let points = [
-                GpsCoord::new(0., 0., 0.),
+    fn vector_and_file_use_the_same_metric_gap() {
+        let tools = GpsTools::new(GpsCoord::default()).unwrap();
+        for (lat, alt, expected) in [(0., 5., 4), (8e-9, 0., 4), (1e-8, 0., 5), (4e-7, 0., 5)] {
+            let gps = [
+                GpsCoord::default(),
                 GpsCoord::new(1e-4, 2e-4, 0.),
-                end,
+                GpsCoord::new(0., 3e-4, 0.),
+                GpsCoord::new(lat, 0., alt),
             ];
-            tools
-                .curve_from_gps(&points, 0., true, &flat)
-                .unwrap()
-                .knots()
-                .len()
-        };
-        // Degrees and metres together: 0.9e-6 is closed already, 1.1e-6 is not.
-        assert_eq!(knots(GpsCoord::new(0.9e-6, 0., 0.)), 3);
-        assert_eq!(knots(GpsCoord::new(0., 0., 1.1e-6)), 4);
-        // A two-column file compares the Cartesian ends in metres.
-        let text = |lat: f64| format!("3 2\n0 0\n0.0001 0.0002\n{lat:e} 0\n");
-        let n = |lat| {
-            let curve = tools
-                .curve_from_text(&text(lat), 0., true, false, &flat)
+            let text = format!("4 2\n0 0\n0.0001 0.0002\n0 0.0003\n{lat:e} 0");
+            let slope = |p: Vec3| 0.02 * p.y;
+            let path = tools.curve_from_gps(&gps, 0., true, &slope).unwrap();
+            let file = tools
+                .curve_from_text(&text, 0., true, false, &slope)
                 .unwrap();
-            curve.knots().len()
-        };
-        // 1e-14 degrees is 1.1 nm, 1e-7 degrees is 11 mm.
-        assert_eq!(n(1e-14), 3);
-        assert_eq!(n(1e-7), 4);
+            assert_eq!(path.knots(), file.knots());
+            assert_eq!(path.knots().len(), expected);
+            assert!(path.is_closed() && file.is_closed());
+        }
     }
 }
