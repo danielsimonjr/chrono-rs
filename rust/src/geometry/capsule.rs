@@ -38,9 +38,9 @@ impl Capsule {
         PI * r * r * self.height + Sphere { radius: r }.volume()
     }
 
-    /// Principal moments per unit mass of a homogeneous capsule. Chrono
-    /// rounds the hemisphere's transverse coefficient to 0.259. Use the
-    /// exact isotropic inertia when the segment collapses to a point.
+    /// Principal moments per unit mass of a homogeneous capsule. Each
+    /// hemisphere has transverse coefficient 2/5 − (3/8)² = 83/320
+    /// about its own centroid, before translation to the capsule center.
     pub fn gyration(self) -> Vec3 {
         let (r, h) = (self.radius, self.height);
         if h == 0.0 {
@@ -50,7 +50,7 @@ impl Capsule {
         let cylinder_fraction = 1.0 - cap_fraction;
         let offset = h * 0.5 + r * (3.0 / 8.0);
         let transverse = cylinder_fraction * ((3.0 * r * r + h * h) / 12.0)
-            + cap_fraction * (0.259 * r * r + offset * offset);
+            + cap_fraction * ((83. / 320.) * r * r + offset * offset);
         let axial = (0.5 * cylinder_fraction + 0.4 * cap_fraction) * r * r;
         Vec3::new(transverse, transverse, axial)
     }
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(capsule.radius(), 1.);
         assert_eq!(capsule.height(), 4.);
         assert!((capsule.volume() - 16. * PI / 3.).abs() < 1e-12);
-        assert!((capsule.gyration() - Vec3::new(2.66240625, 2.66240625, 0.475)).norm() < 1e-12);
+        assert!((capsule.gyration() - Vec3::new(2.6625, 2.6625, 0.475)).norm() < 1e-12);
         assert!(Capsule::new(0., 1.).is_none());
         assert!(Capsule::new(f64::NAN, 1.).is_none());
         assert!(Capsule::new(1., -1.).is_none());

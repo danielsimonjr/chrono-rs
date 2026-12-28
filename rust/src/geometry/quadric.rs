@@ -17,8 +17,9 @@ pub struct QuadricProperties {
     pub gyration: Vec3,
     /// ChCone and ChEllipsoid both return the local origin.
     pub chrono_barycenter: Vec3,
-    /// ChCone uses the axis midpoint. ChEllipsoid::GetGyration passes
-    /// semiaxes to a formula for full axes, returning one quarter the moment.
+    /// Historical getter values used by archived replays. ChCone uses the
+    /// axis midpoint. Before #602 the ellipsoid getter returned one quarter
+    /// of the physical moment. Use `gyration` for the corrected ellipsoid.
     pub chrono_gyration: Vec3,
 }
 

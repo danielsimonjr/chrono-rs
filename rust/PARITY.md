@@ -1887,9 +1887,12 @@ compare a planar moving chassis over 48 steps. See the suspension replay above f
 [Marker exchange](tests/archive_hinge.rs) covers function-driven
 markers, local and absolute derivatives, and the orientation change
 on a noncommuting C++ restart. The [cone and ellipsoid tests](tests/quadric_solids.rs)
-distinguish C++ getter values from physical centroidal inertia. In
-particular the ellipsoid getter uses semiaxes in a full-width formula
-and returns one quarter of the physical tensor.
+check the ellipsoid getter and static full-axis formula against the
+physical tensor. The historical `chrono_gyration` and `chronoGyration`
+fields retain the old quarter-scale result (#602). The cone still uses
+the axis midpoint for the compiled getter. The [capsule tests](tests/core_solids.rs)
+and [generator replay](tests/utils_generators.rs) use the hemisphere
+coefficient 83/320 about its centroid (#603), including the sphere limit.
 
 ## Proximity, state and element comparisons
 
