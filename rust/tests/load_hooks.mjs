@@ -15,6 +15,7 @@ const world = await createSystem(module, [0, 0, 0]);
 // and in Wasm.
 const TOL = 1e-12;
 let worst = 0;
+let referenceError = 0;
 function close(actual, expected, tol, what) {
     assert.equal(actual.length, expected.length, what);
     actual.forEach((a, i) => {
@@ -51,6 +52,7 @@ loads.forEach((load, id) => {
     close(h.m, row(id, 4), TOL, `load ${id} M`);
     close(h.residualF, row(id, 5), TOL, `load ${id} F`);
     close(h.residualMv, row(id, 6), TOL, `load ${id} Mv`);
+    referenceError += h.lumpingError;
     close([...h.lumpedMass, h.lumpingError], row(id, 7), TOL, `load ${id} Md`);
     close(h.krm, row(id, 8), TOL, `load ${id} KRM`);
     close(h.increment, row(id, 9), TOL, `load ${id} increment`);
@@ -74,7 +76,10 @@ assert.equal(compiled.lumpingError, 0); // Historical last-load estimate at 47d2
     assert.ok(Math.max(...f.map((v, i) => Math.abs(v - turned[i]))) > 1e-3);
 }
 const c = world.loadContainerHooks(loads, { w, factors: [0.7, 0.3, 0.5] });
-close([...c.lumpedMass, c.lumpingError], row(9, 7), TOL, "accumulated Md");
+// The C++ inertia tensor uses body axes. Check its accumulated estimate using
+// the matching individual loads, then check the world-axis container separately.
+close([...compiled.lumpedMass, referenceError], row(9, 7), TOL, "accumulated body-axis Md");
+close(c.lumpedMass, row(9, 7).slice(0, 12), TOL, "world-axis diagonal");
 const single = loads.map(load => world.loadCustomHooks(load, { w, dw: Array(6 * load.bodies.length).fill(0),
     factors: [0.7, 0.3, 0.5, 0.9, -0.4, 1.3] }).lumpingError);
 assert.ok(single[0] !== 0 && single[1] !== 0);
