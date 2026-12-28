@@ -28,3 +28,20 @@ assert.throws(() => measure(report, native, wasm.replace("2 of", "1 of")), /Inco
 assert.throws(() => measure(report, native, wasm.replace("2/2", "1/2")), /duplicate/);
 assert.throws(() => measure(report, native, wasm.replace("0 failed", "1 failed")), /failure details/);
 assert.throws(() => measure(report.replaceAll("b.csv", "a.csv"), native, wasm), /fixture row/);
+
+// A later stderr header can arrive while libtest is still writing stdout.
+const [target, result] = native.slice(header.length).trim().split("\n");
+const interleaved = (first, second) => header + [
+    "Running unittests src/lib.rs (lib)", result, target, "running 2 tests",
+    "Running tests/next.rs (next)", first, "running 2 tests", second,
+    "Doc-tests chrono_rs", result.replace("0 ignored", "1 ignored"), "",
+].join("\n");
+const failedRust = result.replace("ok. 2 passed; 0 failed", "FAILED. 1 passed; 1 failed");
+assert.equal(measure(report, interleaved(result, failedRust), wasm).both.passed, 2);
+for (const incomplete of [failedRust, result.replace("0 ignored", "1 ignored"),
+    result.replace("0 filtered", "1 filtered"), result.replace("2 passed", "0 passed")]) {
+    assert.equal(measure(report, interleaved(incomplete, result), wasm).both.passed, 0);
+}
+assert.throws(() => measure(report, native + target, wasm), /Incomplete native/);
+assert.throws(() => measure(report, native + result, wasm), /Incomplete native/);
+assert.throws(() => measure(report, native + native, wasm), /Duplicate native/);
