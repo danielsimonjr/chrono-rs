@@ -448,8 +448,10 @@ fn a_handler_that_fails_to_initialize_changes_nothing() {
 #[test]
 fn every_cpp_message_crosses_the_frame_path_byte_for_byte() {
     let (mut sim, mut ros) = pair();
+    // Retain transport replay of the original sensor wire format at b4ef051ab.
     let messages: Vec<(String, Vec<u8>)> = include_str!("ros-handlers.hex")
         .lines()
+        .chain(include_str!("ros-handlers-b4ef051ab.hex").lines())
         .map(|l| {
             let (name, hex) = l.split_once(' ').unwrap();
             let bytes = (0..hex.len())

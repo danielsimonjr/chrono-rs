@@ -642,10 +642,12 @@ impl SensorHandler {
         self.clock.ticks
     }
 
+    /// Last published vector and covariance in ROS units (T and T² for magnetic fields).
     pub fn latest(&self) -> (Vec3, [f64; 9]) {
         (self.sample, self.covariance)
     }
 
+    /// Magnetic samples are in gauss as delivered by ChMagnetometerSensor.
     /// `sample` is `None` before the first sensor buffer exists: the tick is
     /// counted and nothing is published.
     pub fn advance(
@@ -671,6 +673,11 @@ impl SensorHandler {
             self.clock = clock;
             return Ok(None);
         };
+        let value = if self.axis == Axis3::MagneticField {
+            value * 1e-4 // gauss to tesla before updating statistics
+        } else {
+            value
+        };
         let mut reading = self.reading;
         let covariance = reading
             .update(value, self.clock.ticks)
@@ -682,6 +689,15 @@ impl SensorHandler {
         };
         let mut m = builder(type_name)?;
         header(&mut m, "", &self.frame_id, time)?;
+        if self.axis != Axis3::MagneticField {
+            m.set_f64_slice("orientation_covariance", &super::IMU_UNAVAILABLE)?;
+            let absent = if self.axis == Axis3::Acceleration {
+                "angular_velocity_covariance"
+            } else {
+                "linear_acceleration_covariance"
+            };
+            m.set_f64_slice(absent, &super::IMU_UNAVAILABLE)?;
+        }
         vec3(&mut m, field, [value.x, value.y, value.z])?;
         m.set_f64_slice(&format!("{field}_covariance"), &covariance)?;
         let publication = finish(m, &self.topic, type_name, Qos::DEFAULT)?;
@@ -714,10 +730,8 @@ pub struct GpsHandler {
     reading: Reading,
 }
 
-/// The value that ChROSGPSHandler.cpp (line 37) writes for "approximated". The ROS 2
-/// definition of NavSatFix gives APPROXIMATED the value 1 and DIAGONAL_KNOWN the value 2,
-/// so the C++ handler publishes "diagonal known". The port keeps the C++ value.
-const COVARIANCE_TYPE_APPROXIMATED: u64 = 2;
+// sensor_msgs/msg/NavSatFix.COVARIANCE_TYPE_APPROXIMATED
+const COVARIANCE_TYPE_APPROXIMATED: u64 = 1;
 
 impl GpsHandler {
     /// ChROSGPSHandler::Initialize: fails without a GPS access filter, then
@@ -783,11 +797,11 @@ impl GpsHandler {
             self.clock = clock;
             return Ok(None);
         };
-        // The C++ handler passes (latitude, longitude, altitude) to GPS2Cartesian.
+        // The local projection takes longitude first. NavSatFix retains its own field order.
         let local = crate::sensor::gps_to_cartesian(
             Vec3 {
-                x: fix.latitude,
-                y: fix.longitude,
+                x: fix.longitude,
+                y: fix.latitude,
                 z: fix.altitude,
             },
             self.reference,
@@ -915,11 +929,15 @@ pub(crate) fn laser_scan(
     m.set_string("header.frame_id", frame_id)?;
     m.set_time("header.stamp", time)?;
     m.set_f64("angle_min", f64::from(-hfov / 2.))?;
-    m.set_f64("angle_max", f64::from(hfov / 2.))?;
+    // Both end rays are sampled. With one beam the kernel uses the index-zero direction.
+    m.set_f64(
+        "angle_max",
+        f64::from(if width > 1 { hfov / 2. } else { -hfov / 2. }),
+    )?;
     m.set_f64(
         "angle_increment",
-        if width > 0 {
-            f64::from(hfov / width as f32)
+        if width > 1 {
+            f64::from(hfov / (width - 1) as f32)
         } else {
             0.
         },

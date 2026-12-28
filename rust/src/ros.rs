@@ -34,6 +34,9 @@ pub use schema::{FieldRecord, SchemaBuilder, BLOB_VERSION};
 pub use subscription::RosSubscription;
 pub use vehicle::{BridgeError, BridgeUpdate, ScanConfig, VehicleBridge};
 
+// sensor_msgs/msg/Imu reserves a negative first covariance entry for absent estimates.
+const IMU_UNAVAILABLE: [f64; 9] = [-1., 0., 0., 0., 0., 0., 0., 0., 0.];
+
 fn valid_frame(frame: &str) -> bool {
     !frame.is_empty() && frame.len() <= 4096 && !frame.contains('\0')
 }
@@ -228,11 +231,11 @@ impl ImuHandler {
         let mut a = self.acceleration;
         let gyro_covariance = g.update(gyro, self.clock.ticks)?;
         let acceleration_covariance = a.update(acceleration, self.clock.ticks)?;
-        // The orientation and its covariance stay unset, as in the C++ handler.
         let packet = (|| {
             let mut m = MessageBuilder::standard("sensor_msgs/msg/Imu")?;
             m.set_string("header.frame_id", &self.frame_id)?;
             m.set_time("header.stamp", time)?;
+            m.set_f64_slice("orientation_covariance", &IMU_UNAVAILABLE)?;
             for (axis, v) in ["x", "y", "z"].into_iter().zip([gyro.x, gyro.y, gyro.z]) {
                 m.set_f64(&format!("angular_velocity.{axis}"), v)?;
             }

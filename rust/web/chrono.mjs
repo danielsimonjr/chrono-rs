@@ -39368,6 +39368,8 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
     new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
     return run();
 }
+// For a sensor with axis "magneticField", sample is in gauss (Chrono input).
+// The ROS publication uses tesla for the vector and tesla squared for its covariance.
 // A chrono_ros handler from a description { kind, rate, topic, frame, ... }: clock, body,
 // tf, sensor, gps, camera, lidar, robotModel, driverInputs or viper. Sensor, GPS, camera and
 // lidar handlers take `filters`, the class names of the filters of their sensor, which

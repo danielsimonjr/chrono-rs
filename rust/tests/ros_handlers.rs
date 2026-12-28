@@ -97,11 +97,7 @@ fn rust() -> BTreeMap<String, Vec<String>> {
         (
             "magnetometer",
             Axis3::MagneticField,
-            [
-                (2.1e-5, -1.2e-5, 4.0e-5),
-                (2.2e-5, -1.1e-5, 4.1e-5),
-                (2.0e-5, -1.3e-5, 3.9e-5),
-            ],
+            [(0.305, -0.2, 0.0), (0.205, -0.1, 0.1), (0.2, -0.13, 0.39)],
         ),
     ];
     for (name, axis, values) in samples {
@@ -281,7 +277,7 @@ fn cpp_messages_decode_to_the_set_values() {
     );
     assert_eq!(cloud.bool("is_dense"), Some(true));
     let gps = from("gps", "sensor_msgs/msg/NavSatFix", 2);
-    assert_eq!(gps.u64("position_covariance_type"), Some(2));
+    assert_eq!(gps.u64("position_covariance_type"), Some(1));
     assert_eq!(gps.count("position_covariance"), Some(9));
     // Truncated input never decodes.
     let bytes: Vec<u8> = (0..c["tf"][0].len())
@@ -1099,4 +1095,156 @@ fn robot_model_from_urdf_resolves_file_names() {
         .decode("std_msgs/msg/String", &p.bytes)
         .unwrap();
     assert_eq!(m.string("data"), Some(h.model()));
+}
+
+fn covariance(m: &Decoded, field: &str) -> [f64; 9] {
+    let bytes = m.blob(field).unwrap();
+    assert_eq!(bytes.len(), 72);
+    std::array::from_fn(|i| f64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap()))
+}
+
+#[test]
+fn sensor_units_and_missing_measurements_survive_serialization() {
+    let schema = Schema::standard();
+    let read = |p: Publication| schema.decode(p.type_name, &p.bytes).unwrap();
+    let mut mag = SensorHandler::new(Axis3::MagneticField, 0., "imu", "/mag").unwrap();
+    let first = read(
+        mag.advance(1., 0., Some(v(0.305, -0.2, 0.)))
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(first.string("header.frame_id"), Some("imu"));
+    assert_eq!(first.time_sec("header.stamp"), Some(1.));
+    let expected = v(3.05e-5, -2e-5, 0.);
+    assert!((mag.latest().0 - expected).norm() < 1e-19);
+    for (axis, want) in [("x", expected.x), ("y", expected.y), ("z", expected.z)] {
+        assert!((first.f64(&format!("magnetic_field.{axis}")).unwrap() - want).abs() < 1e-19);
+    }
+    let second = read(
+        mag.advance(2., 0., Some(v(0.205, -0.1, 0.1)))
+            .unwrap()
+            .unwrap(),
+    );
+    let c = covariance(&second, "magnetic_field_covariance");
+    assert_eq!(c, mag.latest().1);
+    // The second sample differs from the new mean by (-0.05, 0.05, 0.05) G.
+    let delta = [-0.05, 0.05, 0.05];
+    for (i, val) in c.into_iter().enumerate() {
+        assert!((val - delta[i / 3] * delta[i % 3] * 1e-8).abs() < 1e-24);
+    }
+
+    let absent = [-1., 0., 0., 0., 0., 0., 0., 0., 0.];
+    for axis in [Axis3::Acceleration, Axis3::AngularVelocity] {
+        let mut h = SensorHandler::new(axis, 0., "imu", "/imu").unwrap();
+        let imu = read(h.advance(1., 0., Some(Vec3::ZERO)).unwrap().unwrap());
+        assert_eq!(covariance(&imu, "orientation_covariance"), absent);
+        for (a, field) in [
+            (Axis3::Acceleration, "linear_acceleration_covariance"),
+            (Axis3::AngularVelocity, "angular_velocity_covariance"),
+        ] {
+            assert_eq!(
+                covariance(&imu, field),
+                if a == axis { [0.; 9] } else { absent }
+            );
+        }
+    }
+    let mut h = ImuHandler::new(0., "imu").unwrap();
+    assert!(h.set_magnetometer_handler(0.));
+    let bytes = h.advance(1., 0., Vec3::ZERO, Vec3::ZERO).unwrap().unwrap();
+    let imu = schema.decode("sensor_msgs/msg/Imu", &bytes).unwrap();
+    assert_eq!(covariance(&imu, "orientation_covariance"), absent);
+    assert_eq!(covariance(&imu, "linear_acceleration_covariance"), [0.; 9]);
+    assert_eq!(covariance(&imu, "angular_velocity_covariance"), [0.; 9]);
+}
+
+#[test]
+fn navsat_covariance_is_east_north_up() {
+    for reference in [Vec3::ZERO, v(-89.4, 43.07, 260.)] {
+        for (dlon, dlat) in [(0.001, 0.), (0., 0.001), (0.001, -0.002)] {
+            let mut h = GpsHandler::new(0., "gps", "/gps", reference).unwrap();
+            let fix = |lon, lat| GpsFix {
+                longitude: lon,
+                latitude: lat,
+                altitude: reference.z,
+                time: 1.25,
+            };
+            h.advance(3., 0., Some(fix(reference.x, reference.y)))
+                .unwrap();
+            let b = fix(reference.x + dlon, reference.y + dlat);
+            let p = h.advance(4., 0., Some(b)).unwrap().unwrap();
+            let m = Schema::standard().decode(p.type_name, &p.bytes).unwrap();
+            assert_eq!(m.u64("position_covariance_type"), Some(1));
+            assert_eq!(m.time_sec("header.stamp"), Some(b.time));
+            assert_eq!(m.f64("latitude"), Some(b.latitude));
+            assert_eq!(m.f64("longitude"), Some(b.longitude));
+            assert_eq!(m.f64("altitude"), Some(b.altitude));
+            let half = 6_371_000. * std::f64::consts::PI / 360.;
+            let residual = [half * dlon * b.latitude.to_radians().cos(), half * dlat, 0.];
+            for (i, value) in covariance(&m, "position_covariance")
+                .into_iter()
+                .enumerate()
+            {
+                let expected = residual[i / 3] * residual[i % 3];
+                assert!(
+                    (value - expected).abs() <= expected.abs() * 2e-11,
+                    "{i}: {value} vs {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn laser_scan_angles_follow_the_rays() {
+    let fov = 1.2f32;
+    for n in [1, 2, 3, 1024] {
+        let mut h = LidarHandler::new(
+            LidarMessage::LaserScan,
+            0.,
+            10.,
+            "lidar",
+            "/scan",
+            n,
+            1,
+            fov,
+            25.,
+        )
+        .unwrap();
+        assert!(h.advance_scan(2., 0., None, 1).unwrap().is_none());
+        let ranges: Vec<f32> = (0..n).map(|i| 1. + i as f32 / 100.).collect();
+        let intensities = vec![0.5; n as usize];
+        let p = h
+            .advance_scan(2.5, 0., Some((&ranges, &intensities)), 1)
+            .unwrap()
+            .unwrap();
+        let m = Schema::standard().decode(p.type_name, &p.bytes).unwrap();
+        let (start, stop, step) = (
+            m.f64("angle_min").unwrap(),
+            m.f64("angle_max").unwrap(),
+            m.f64("angle_increment").unwrap(),
+        );
+        assert_eq!(start, -f64::from(fov) / 2.);
+        if n == 1 {
+            assert_eq!((step, stop), (0., start));
+        }
+        for i in 0..n {
+            let ray = f64::from(fov) * (f64::from(i) / f64::from((n - 1).max(1)) - 0.5);
+            assert!((start + f64::from(i) * step - ray).abs() < 1e-7);
+        }
+        assert!((start + f64::from(n - 1) * step - stop).abs() < 1e-7);
+        assert_eq!(m.time_sec("header.stamp"), Some(2.5));
+        assert_eq!(m.string("header.frame_id"), Some("lidar"));
+        assert_eq!(m.f64("scan_time"), Some(f64::from(0.1f32)));
+        assert_eq!(m.f64("range_min"), Some(0.));
+        assert_eq!(m.f64("range_max"), Some(25.));
+        for (key, values) in [("ranges", ranges), ("intensities", intensities)] {
+            assert_eq!(
+                m.blob(key).unwrap(),
+                values
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
 }

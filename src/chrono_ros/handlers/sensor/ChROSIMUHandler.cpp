@@ -25,6 +25,8 @@
 #include "chrono_ros/handlers/sensor/ChROSGyroscopeHandler.h"
 #include "chrono_ros/handlers/sensor/ChROSMagnetometerHandler.h"
 
+#include "chrono_ros/handlers/sensor/ChROSSensorHandlerUtilities.h"
+
 #include <cassert>
 #include <iostream>
 
@@ -68,6 +70,7 @@ void ChROSIMUHandler::Tick(double time) {
     auto msg = m_publisher->NewMessage();
     msg.SetString("header.frame_id", m_frame_id);
     msg.SetTime("header.stamp", time);
+    msg.SetBlobCopy("orientation_covariance", ChROSSensorHandlerUtilities::IMU_UNAVAILABLE.data(), 9);
 
     const auto& accel = m_accel_handler->m_linear_acceleration;
     msg.SetDouble("linear_acceleration.x", accel.x());

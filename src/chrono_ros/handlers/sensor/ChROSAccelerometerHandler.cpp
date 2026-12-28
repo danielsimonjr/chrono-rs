@@ -42,7 +42,7 @@ ChROSAccelerometerHandler::ChROSAccelerometerHandler(double update_rate,
       m_imu(imu),
       m_topic_name(topic_name),
       m_running_average({0, 0, 0}),
-      m_linear_acceleration_covariance({}) {}
+      m_linear_acceleration_covariance(ChROSSensorHandlerUtilities::IMU_UNAVAILABLE) {}
 
 bool ChROSAccelerometerHandler::Initialize(ChROSBridge& bridge) {
     if (!ChROSSensorHandlerUtilities::CheckSensorHasFilter<ChFilterAccelAccess, ChFilterAccelAccessName>(m_imu)) {
@@ -66,6 +66,8 @@ void ChROSAccelerometerHandler::Tick(double time) {
     auto msg = m_publisher->NewMessage();
     msg.SetString("header.frame_id", m_imu->GetName());
     msg.SetTime("header.stamp", time);
+    msg.SetBlobCopy("orientation_covariance", ChROSSensorHandlerUtilities::IMU_UNAVAILABLE.data(), 9);
+    msg.SetBlobCopy("angular_velocity_covariance", ChROSSensorHandlerUtilities::IMU_UNAVAILABLE.data(), 9);
     msg.SetDouble("linear_acceleration.x", data.X);
     msg.SetDouble("linear_acceleration.y", data.Y);
     msg.SetDouble("linear_acceleration.z", data.Z);

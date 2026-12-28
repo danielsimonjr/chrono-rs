@@ -32,9 +32,8 @@ using namespace chrono::sensor;
 namespace chrono {
 namespace ros {
 
-// sensor_msgs/msg/NavSatStatus covariance-type constant (the message defines
-// COVARIANCE_TYPE_APPROXIMATED = 2); the schema carries no symbolic constants.
-static constexpr uint64_t COVARIANCE_TYPE_APPROXIMATED = 2;
+// sensor_msgs/msg/NavSatFix covariance type. The schema carries no symbolic constants.
+static constexpr uint64_t COVARIANCE_TYPE_APPROXIMATED = 1;
 
 ChROSGPSHandler::ChROSGPSHandler(std::shared_ptr<ChGPSSensor> gps, const std::string& topic_name)
     : ChROSGPSHandler(gps->GetUpdateRate(), gps, topic_name) {}
@@ -76,7 +75,7 @@ void ChROSGPSHandler::Tick(double time) {
 std::array<double, 9> ChROSGPSHandler::CalculateCovariance(const GPSData& gps_data) {
     // The ChGPSSensor does not emit covariance; approximate it from a running mean
     // of the position in local ENU coordinates.
-    auto gps_coord = chrono::ChVector3d(gps_data.Latitude, gps_data.Longitude, gps_data.Altitude);
+    auto gps_coord = chrono::ChVector3d(gps_data.Longitude, gps_data.Latitude, gps_data.Altitude);
     auto gps_reference = m_gps->GetGPSReference();
     chrono::sensor::GPS2Cartesian(gps_coord, gps_reference);
 

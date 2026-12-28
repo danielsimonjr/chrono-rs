@@ -129,7 +129,6 @@ bool ChROSLidarHandler::InitLaserScan(ChROSBridge& bridge) {
     if (!ChROSSensorHandlerUtilities::CheckSensorHasFilter<ChFilterDIAccess, ChFilterDIAccessName>(m_lidar)) {
         return false;
     }
-    m_width = m_lidar->GetWidth();
     m_publisher = bridge.CreatePublisher(m_topic_name, "sensor_msgs/msg/LaserScan", ChROSQoS::SensorData());
     return true;
 }
@@ -141,15 +140,19 @@ void ChROSLidarHandler::TickLaserScan(double time) {
         return;
     }
 
+    // A multisampled beam is reduced to one column before the access filter.
+    const unsigned int width = buffer->Width;
+    if (width == 0)
+        return;
     const float hfov = m_lidar->GetHFOV();
 
     auto msg = m_publisher->NewMessage();
     msg.SetString("header.frame_id", m_lidar->GetName());
     msg.SetTime("header.stamp", time);
-    // Symmetric sweep about the sensor's forward axis: [-HFOV/2, +HFOV/2].
+    // The kernel samples both endpoints. A single beam uses the index-zero direction.
     msg.SetDouble("angle_min", -hfov / 2.0);
-    msg.SetDouble("angle_max", hfov / 2.0);
-    msg.SetDouble("angle_increment", m_width > 0 ? hfov / m_width : 0.0);
+    msg.SetDouble("angle_max", width > 1 ? hfov / 2.0 : -hfov / 2.0);
+    msg.SetDouble("angle_increment", width > 1 ? hfov / (width - 1) : 0.0);
     msg.SetDouble("time_increment", 0.0);
     msg.SetDouble("scan_time", 1.0 / m_lidar->GetUpdateRate());
     msg.SetDouble("range_min", 0.0);
@@ -157,14 +160,14 @@ void ChROSLidarHandler::TickLaserScan(double time) {
 
     // Split the interleaved depth/intensity buffer into the two float32 sequences.
     const PixelDI* di = buffer->Buffer.get();
-    std::vector<float> ranges(m_width);
-    std::vector<float> intensities(m_width);
-    for (unsigned int i = 0; i < m_width; i++) {
+    std::vector<float> ranges(width);
+    std::vector<float> intensities(width);
+    for (unsigned int i = 0; i < width; i++) {
         ranges[i] = di[i].range;
         intensities[i] = di[i].intensity;
     }
-    msg.SetBlob("ranges", ranges.data(), m_width);
-    msg.SetBlob("intensities", intensities.data(), m_width);
+    msg.SetBlob("ranges", ranges.data(), width);
+    msg.SetBlob("intensities", intensities.data(), width);
     m_publisher->Publish(msg);
 }
 

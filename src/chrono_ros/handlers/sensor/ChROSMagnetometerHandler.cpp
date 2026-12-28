@@ -59,7 +59,12 @@ void ChROSMagnetometerHandler::Tick(double time) {
         return;
     }
 
+    // ChMagnetometerSensor reports gauss. Compute the statistics and cache the sample in SI units.
+    constexpr double gauss_to_tesla = 1e-4;
     MagnetData data = buffer->Buffer[0];
+    data.X *= gauss_to_tesla;
+    data.Y *= gauss_to_tesla;
+    data.Z *= gauss_to_tesla;
     m_magnetic_field = chrono::ChVector3d(data.X, data.Y, data.Z);
     m_magnetic_field_covariance = CalculateCovariance(data);
 

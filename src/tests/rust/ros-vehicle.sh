@@ -71,6 +71,7 @@ struct Scan : ChROSHandler {
     void Tick(double time) override {
         if (!online || !ready) return;
         auto m_lidar=this;
+        const unsigned width = m_width;
         MessageBuilder msg(scan_schema());
 CPP
 sed -n '/void ChROSLidarHandler::TickLaserScan/,/^}/{

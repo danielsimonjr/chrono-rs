@@ -206,7 +206,9 @@ console.log(`ros manager: ${rows.length} clock rows and the inbound order match`
     a.peerUp(1, 0);
     b.peerUp(0, 0);
     move();
-    const messages = readFileSync(new URL("ros-handlers.hex", import.meta.url), "utf8").trim().split(/\r?\n/)
+    // Current C++ payloads plus archived sensor bytes at b4ef051ab.
+    const messages = ["ros-handlers.hex", "ros-handlers-b4ef051ab.hex"]
+        .flatMap(name => readFileSync(new URL(name, import.meta.url), "utf8").trim().split(/\r?\n/))
         .map(l => l.split(" ")).map(([name, hex]) => [name, Uint8Array.from(Buffer.from(hex, "hex"))]);
     for (const [name] of messages) b.subscribe(`/${name}`, 4);
     move();

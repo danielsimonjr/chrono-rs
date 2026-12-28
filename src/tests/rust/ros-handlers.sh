@@ -15,6 +15,7 @@ iface=$(realpath "${3:?Provide rust/src/ros/interfaces.rs}")
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
+sensor=$root/src/chrono_ros/handlers/sensor
 inc=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/reference.cpp" <<'CPP'
 #include "chrono_ros/core/ChROSCdr.cpp"
@@ -150,6 +151,14 @@ struct Running {
     }
 };
 
+// Use the published constants, with no sensors or ROS runtime required.
+struct ChROSSensorHandlerUtilities {
+CPP
+sed -n '/static constexpr.*IMU_UNAVAILABLE/p' "$sensor/ChROSSensorHandlerUtilities.h" >> "$out/reference.cpp"
+echo '};' >> "$out/reference.cpp"
+sed -n '/static constexpr.*COVARIANCE_TYPE_APPROXIMATED/p' "$sensor/ChROSGPSHandler.cpp" >> "$out/reference.cpp"
+cat >> "$out/reference.cpp" <<'CPP'
+
 int main(int argc, char** argv) {
     parse(argv[1]);
     {  // ChROSClockHandler::Tick
@@ -197,17 +206,30 @@ int main(int argc, char** argv) {
         const double samples[3][3][3] = {
             {{0.1, -9.81, 0.3}, {0.2, -9.7, 0.35}, {0.05, -9.9, 0.2}},
             {{0.01, 0.02, -0.03}, {0.015, -0.02, 0.04}, {-0.01, 0.0, 0.05}},
-            {{2.1e-5, -1.2e-5, 4.0e-5}, {2.2e-5, -1.1e-5, 4.1e-5}, {2.0e-5, -1.3e-5, 3.9e-5}}};
+            {{0.305, -0.2, 0.0}, {0.205, -0.1, 0.1}, {0.2, -0.13, 0.39}}};
         const char* names[3] = {"accelerometer", "gyroscope", "magnetometer"};
         for (int s = 0; s < 3; s++) {
             Running run;
             for (unsigned long k = 0; k < 3; k++) {
-                auto c = run.step({samples[s][k][0], samples[s][k][1], samples[s][k][2]}, k);
+                struct Sample { double X, Y, Z; } data{samples[s][k][0], samples[s][k][1], samples[s][k][2]};
+                if (s == 2) {
+CPP
+sed -n '/constexpr double gauss_to_tesla/p; /data\.[XYZ] \*= gauss_to_tesla/p' "$sensor/ChROSMagnetometerHandler.cpp" >> "$out/reference.cpp"
+cat >> "$out/reference.cpp" <<'CPP'
+                }
+                auto c = run.step({data.X, data.Y, data.Z}, k);
                 auto m = make(s == 2 ? "sensor_msgs/msg/MagneticField" : "sensor_msgs/msg/Imu");
                 m.SetString("header.frame_id", "imu_link");
                 m.SetTime("header.stamp", 1.0 + 0.1 * k);
                 const char* field = s == 0 ? "linear_acceleration" : s == 1 ? "angular_velocity" : "magnetic_field";
-                vec3(m, field, samples[s][k][0], samples[s][k][1], samples[s][k][2]);
+                vec3(m, field, data.X, data.Y, data.Z);
+                if (s == 0) {
+CPP
+sed -n '/IMU_UNAVAILABLE.data()/s/msg.SetBlobCopy/m.SetBlobCopy/p' "$sensor/ChROSAccelerometerHandler.cpp" >> "$out/reference.cpp"
+echo '                } else if (s == 1) {' >> "$out/reference.cpp"
+sed -n '/IMU_UNAVAILABLE.data()/s/msg.SetBlobCopy/m.SetBlobCopy/p' "$sensor/ChROSGyroscopeHandler.cpp" >> "$out/reference.cpp"
+cat >> "$out/reference.cpp" <<'CPP'
+                }
                 m.SetBlobCopy(std::string(field) + "_covariance", c.data(), 9);
                 emit(names[s], m);
             }
@@ -218,9 +240,12 @@ int main(int argc, char** argv) {
         const double fixes[3][4] = {{43.0701, -89.3999, 261.5, 0.5}, {43.0702, -89.3998, 262.0, 0.6}, {43.0699, -89.4002, 261.0, 0.7}};
         Running run;
         for (unsigned long k = 0; k < 3; k++) {
-            chrono::ChVector3d coord(fixes[k][0], fixes[k][1], fixes[k][2]);
-            chrono::sensor::GPS2Cartesian(coord, reference);
-            std::array<double, 3> enu = {coord.x(), coord.y(), coord.z()};
+            struct Fix { double Latitude, Longitude, Altitude; } gps_data{fixes[k][0], fixes[k][1], fixes[k][2]};
+CPP
+sed -n '/auto gps_coord =/p' "$sensor/ChROSGPSHandler.cpp" >> "$out/reference.cpp"
+cat >> "$out/reference.cpp" <<'CPP'
+            chrono::sensor::GPS2Cartesian(gps_coord, reference);
+            std::array<double, 3> enu = {gps_coord.x(), gps_coord.y(), gps_coord.z()};
             auto c = run.step(enu, k);
             auto m = make("sensor_msgs/msg/NavSatFix");
             m.SetString("header.frame_id", "gps");
@@ -229,8 +254,7 @@ int main(int argc, char** argv) {
             m.SetDouble("longitude", fixes[k][1]);
             m.SetDouble("altitude", fixes[k][2]);
             m.SetBlobCopy("position_covariance", c.data(), 9);
-            // ChROSGPSHandler.cpp:37 writes 2 for "approximated"; the ROS 2 definition says 1.
-            m.SetUInt("position_covariance_type", 2);
+            m.SetUInt("position_covariance_type", COVARIANCE_TYPE_APPROXIMATED);
             emit("gps", m);
         }
     }
@@ -277,9 +301,9 @@ int main(int argc, char** argv) {
         const float ranges[4] = {1.0f, 2.5f, 3.25f, 25.0f}, intensities[4] = {0.1f, 0.2f, 0.3f, 0.4f};
         m.SetString("header.frame_id", "lidar");
         m.SetTime("header.stamp", 2.5);
-        m.SetDouble("angle_min", -hfov / 2.0);
-        m.SetDouble("angle_max", hfov / 2.0);
-        m.SetDouble("angle_increment", width > 0 ? hfov / width : 0.0);
+CPP
+sed -n '/msg.SetDouble("angle_/s/msg.SetDouble/m.SetDouble/p' "$sensor/ChROSLidarHandler.cpp" >> "$out/reference.cpp"
+cat >> "$out/reference.cpp" <<'CPP'
         m.SetDouble("time_increment", 0.0);
         m.SetDouble("scan_time", 1.0 / rate);
         m.SetDouble("range_min", 0.0);

@@ -41,7 +41,7 @@ ChROSGyroscopeHandler::ChROSGyroscopeHandler(double update_rate,
       m_imu(imu),
       m_topic_name(topic_name),
       m_running_average({0, 0, 0}),
-      m_angular_velocity_covariance({}) {}
+      m_angular_velocity_covariance(ChROSSensorHandlerUtilities::IMU_UNAVAILABLE) {}
 
 bool ChROSGyroscopeHandler::Initialize(ChROSBridge& bridge) {
     if (!ChROSSensorHandlerUtilities::CheckSensorHasFilter<ChFilterGyroAccess, ChFilterGyroAccessName>(m_imu)) {
@@ -65,6 +65,8 @@ void ChROSGyroscopeHandler::Tick(double time) {
     auto msg = m_publisher->NewMessage();
     msg.SetString("header.frame_id", m_imu->GetName());
     msg.SetTime("header.stamp", time);
+    msg.SetBlobCopy("orientation_covariance", ChROSSensorHandlerUtilities::IMU_UNAVAILABLE.data(), 9);
+    msg.SetBlobCopy("linear_acceleration_covariance", ChROSSensorHandlerUtilities::IMU_UNAVAILABLE.data(), 9);
     msg.SetDouble("angular_velocity.x", data.Roll);
     msg.SetDouble("angular_velocity.y", data.Pitch);
     msg.SetDouble("angular_velocity.z", data.Yaw);
