@@ -1,5 +1,6 @@
 set(TESTS
     utest_CH_Delaunay2D
+    utest_CH_cone_centroid
     )
 
 set(LIBS Chrono_core)

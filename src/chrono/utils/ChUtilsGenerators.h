@@ -66,7 +66,7 @@ class ChMixtureIngredient;
 /// - ELLIPSOID: semi-axes in the x, y, and z directions
 /// - BOX: half-lengths in the x, y, and z directions
 /// - CYLINDER: x = radius, y = height (z is ignored); the cylinder axis is along z
-/// - CONE: x = base radius, z = height (y is ignored); the cone axis is along z
+/// - CONE: x = base radius, z = height (y is ignored); the sampled point is the axis midpoint, with COM at -z/4 along the local axis
 /// - CAPSULE: x = radius, z = length of the cylindrical portion (y is ignored); the capsule axis is along z
 ///
 /// The mass and inertia of a generated body are those of its collision shape with the ingredient density.

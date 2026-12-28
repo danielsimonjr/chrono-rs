@@ -36,7 +36,7 @@ pub enum MixtureType {
     Box,
     /// x is the radius, y the height along the Z axis.
     Cylinder,
-    /// x is the base radius, z the height along the Z axis.
+    /// x is the base radius and z the height. The sample marks the axis midpoint.
     Cone,
     /// x is the radius, z the length of the cylindrical part along the Z axis.
     Capsule,
@@ -44,6 +44,7 @@ pub enum MixtureType {
 
 /// Volume, gyration, bounding radius and bounding box dimensions of a shape.
 struct Properties {
+    center: Vec3,
     volume: f64,
     gyration: Vec3,
     radius: f64,
@@ -53,6 +54,7 @@ struct Properties {
 impl MixtureType {
     fn properties(self, size: Vec3) -> Option<Properties> {
         let of = |volume, gyration, radius, bounds: crate::geometry::Aabb| Properties {
+            center: Vec3::ZERO,
             volume,
             gyration,
             radius,
@@ -76,10 +78,12 @@ impl MixtureType {
                 let bounds = s.bounds(Frame::IDENTITY);
                 of(s.volume(), s.gyration(), s.bounding_radius(), bounds)
             }
-            // The body origin is halfway up the cone, not at its centroid.
             Self::Cone => {
                 let p = Cone::new(size.x, size.z)?.properties();
-                of(p.volume, p.chrono_gyration, p.bounding_radius, p.bounds)
+                Properties {
+                    center: p.center,
+                    ..of(p.volume, p.gyration, p.bounding_radius, p.bounds)
+                }
             }
             Self::Capsule => {
                 let s = Capsule::new(size.x, size.z)?;
@@ -935,13 +939,15 @@ impl MixtureIngredient {
         let p = self.kind.properties(size)?;
         let mass = density * p.volume;
         let mut body = CreatedBody {
-            frame: Frame::new(point, crate::math::Quat::IDENTITY),
+            frame: Frame::new(point + p.center, crate::math::Quat::IDENTITY),
             mass,
             inertia: diagonal(p.gyration * mass),
             collide: true,
             ..CreatedBody::default()
         };
-        let (shapes, at, look) = (&mut body.shapes, Frame::IDENTITY, DEFAULT_VISUAL);
+        // Keep the collision and visual origins at the sampled point.
+        let at = Frame::new(-p.center, crate::math::Quat::IDENTITY);
+        let (shapes, look) = (&mut body.shapes, DEFAULT_VISUAL);
         match self.kind {
             MixtureType::Sphere => shapes.add_sphere_geometry(material, size.x, at, look),
             MixtureType::Ellipsoid => shapes.add_ellipsoid_geometry(material, size * 2., at, look),
@@ -952,6 +958,6 @@ impl MixtureIngredient {
             MixtureType::Cone => shapes.add_cone_geometry(material, size.x, size.z, at, look),
             MixtureType::Capsule => shapes.add_capsule_geometry(material, size.x, size.z, at, look),
         }?;
-        (positive(mass) && point.is_finite()).then_some((p.volume, body))
+        (positive(mass) && body.frame.position.is_finite()).then_some((p.volume, body))
     }
 }
