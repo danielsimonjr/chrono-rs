@@ -19,6 +19,8 @@
 //
 // =============================================================================
 
+#include <stdexcept>
+
 #include <fstream>
 #include <algorithm>
 #include <set>
@@ -59,18 +61,21 @@ class TrackedVehicleDBPDriver : public ChDriver {
 // -----------------------------------------------------------------------------
 
 ChVehicleCosimTrackedVehicleNode::ChVehicleCosimTrackedVehicleNode(const std::string& vehicle_json, const std::string& engine_json, const std::string& transmission_json)
-    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0), m_chassis_fixed(false) {
+    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0) {
     m_vehicle = chrono_types::make_shared<TrackedVehicle>(m_system, vehicle_json);
     auto engine = ReadEngineJSON(engine_json);
     auto transmission = ReadTransmissionJSON(transmission_json);
+    if (!engine || !transmission)
+        throw std::invalid_argument("Co-simulation requires a valid engine and transmission");
     m_powertrain = chrono_types::make_shared<ChPowertrainAssembly>(engine, transmission);
 }
 
 ChVehicleCosimTrackedVehicleNode::ChVehicleCosimTrackedVehicleNode(std::shared_ptr<ChTrackedVehicle> vehicle, std::shared_ptr<ChPowertrainAssembly> powertrain)
-    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0), m_chassis_fixed(false) {
-    // Ensure the vehicle system has a null ChSystem
-    if (vehicle->GetSystem())
-        return;
+    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0) {
+    if (!vehicle || vehicle->GetSystem())
+        throw std::invalid_argument("Co-simulation requires a non-null vehicle constructed with a null system");
+    if (!powertrain || !powertrain->GetEngine() || !powertrain->GetTransmission())
+        throw std::invalid_argument("Co-simulation requires a powertrain with an engine and transmission");
 
     m_vehicle = vehicle;
     m_powertrain = powertrain;
@@ -79,7 +84,10 @@ ChVehicleCosimTrackedVehicleNode::ChVehicleCosimTrackedVehicleNode(std::shared_p
     m_vehicle->SetSystem(m_system);
 }
 
-ChVehicleCosimTrackedVehicleNode::~ChVehicleCosimTrackedVehicleNode() {}
+ChVehicleCosimTrackedVehicleNode::~ChVehicleCosimTrackedVehicleNode() {
+    // The caller can retain the shared vehicle after this node releases its system.
+    m_vehicle->m_system = nullptr;
+}
 
 // -----------------------------------------------------------------------------
 
@@ -88,7 +96,6 @@ void ChVehicleCosimTrackedVehicleNode::InitializeMBS(const ChVector2d& terrain_s
     ChCoordsys<> init_pos(m_init_loc + ChVector3d(0, 0, terrain_height), QuatFromAngleZ(m_init_yaw));
 
     m_vehicle->Initialize(init_pos);
-    m_vehicle->GetChassis()->SetFixed(m_chassis_fixed);
     m_vehicle->SetChassisVisualizationType(VisualizationType::MESH);
     m_vehicle->SetSprocketVisualizationType(VisualizationType::MESH);
     m_vehicle->SetIdlerVisualizationType(VisualizationType::PRIMITIVES);
@@ -101,7 +108,8 @@ void ChVehicleCosimTrackedVehicleNode::InitializeMBS(const ChVector2d& terrain_s
     // Initialize powertrain
     m_vehicle->InitializePowertrain(m_powertrain);
 
-    // Size vectors of track shoe forces
+    // Validate the total before allocating the per-track force buffers.
+    CheckTrackShoeCount();
     m_shoe_forces[0].resize(m_vehicle->GetNumTrackShoes(VehicleSide::LEFT));
     m_shoe_forces[1].resize(m_vehicle->GetNumTrackShoes(VehicleSide::RIGHT));
 

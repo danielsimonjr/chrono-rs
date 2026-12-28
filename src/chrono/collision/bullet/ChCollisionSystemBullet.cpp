@@ -110,6 +110,7 @@ ChCollisionSystemBullet::~ChCollisionSystemBullet() {
     delete m_collision_seg_arc;
     delete m_collision_arc_arc;
     delete m_collision_chtri_chtri;
+    delete m_collision_seg_seg;
     m_emptyCreateFunc->~cbtCollisionAlgorithmCreateFunc();
     cbtAlignedFree(m_tmp_mem);
 }

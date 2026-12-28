@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash vehicle-cosim-tracked.sh BUILD OUT
+# CHECK_CHASSIS=1 also tests all setter combinations and loaded poses after stepping.
 # BUILD is a shared, double precision Chrono build with CH_ENABLE_MODULE_VEHICLE=ON and
 # CH_ENABLE_MODULE_VEHICLE_COSIM=ON, MPI found (Chrono_vehicle_cosim). Runs the real
 # co-simulation nodes as two MPI ranks, as vehicle-cosim.sh does:
@@ -46,6 +47,7 @@ int main(int argc, char** argv) {
     int rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     int steps = std::stoi(argv[1]);
+    const int mode = std::stoi(argv[5]);
     std::string out = argv[2];
     SetChronoDataPath(std::string(argv[3]) + "/");
     SetVehicleDataPath(std::string(argv[4]) + "/");
@@ -57,6 +59,29 @@ int main(int argc, char** argv) {
         auto vehicle = new ChVehicleCosimTrackedVehicleNode(GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin.json"),
                                                        GetVehicleDataFile("M113/powertrain/M113_EngineShafts.json"),
                                                        GetVehicleDataFile("M113/powertrain/M113_AutomaticTransmissionShafts.json"));
+        ChVehicleCosimTrackedMBSNode* base = vehicle;
+        switch (mode) {
+            case 1: vehicle->SetChassisFixed(true); break;
+            case 2: vehicle->SetChassisFixed(false); break;
+            case 3: base->SetChassisFixed(true); break;
+            case 4: base->SetChassisFixed(false); break;
+            case 5:
+                vehicle->SetChassisFixed(true);
+                base->SetChassisFixed(false);
+                break;
+            case 6:
+                base->SetChassisFixed(true);
+                vehicle->SetChassisFixed(false);
+                break;
+            case 7:
+                vehicle->SetChassisFixed(false);
+                base->SetChassisFixed(true);
+                break;
+            case 8:
+                base->SetChassisFixed(false);
+                vehicle->SetChassisFixed(true);
+                break;
+        }
         vehicle->SetVerbose(false);
         vehicle->SetInitialLocation(ChVector3d(-5, 0, 0.5));
         vehicle->SetInitialYaw(0);
@@ -72,8 +97,29 @@ int main(int argc, char** argv) {
         node = terrain;
     }
     node->Initialize();
+    if (rank == TERRAIN_NODE_RANK) {
+        // Both tracks share the single M113 shoe mass sent during initialization.
+        auto system = static_cast<ChVehicleCosimTerrainNodeRigid*>(node)->GetSystem();
+        for (int i = 0; i < 63 + 64; ++i) {
+            auto body = system->SearchBody("proxy_" + std::to_string(i));
+            if (!body || body->GetMass() != 18.02) {
+                std::fprintf(stderr, "Missing proxy or incorrect M113 shoe mass at index %d\n", i);
+                MPI_Abort(MPI_COMM_WORLD, 3);
+            }
+        }
+    }
+    const bool fixed = mode == 1 || mode == 3 || mode == 7 || mode == 8;
+    std::shared_ptr<ChBody> chassis;
+    ChVector3d position;
+    ChQuaternion<> rotation;
     if (rank == MBS_NODE_RANK) {
         auto vehicle = static_cast<ChVehicleCosimTrackedVehicleNode*>(node);
+        auto model = vehicle->GetVehicle();
+        chassis = model->GetChassisBody();
+        position = chassis->GetPos();
+        rotation = chassis->GetRot();
+        if (chassis->IsFixed() != fixed || model->GetNumTrackShoes(LEFT) != 63 || model->GetNumTrackShoes(RIGHT) != 64)
+            MPI_Abort(MPI_COMM_WORLD, 2);
         vehicle->OutputData(0);
         const auto& p = vehicle->GetVehicle()->GetPos();
         std::fprintf(trace_file(), "B,%.17g,%.17g,%.17g,%.17g\n", vehicle->GetVehicle()->GetChTime(), p.x(), p.y(), p.z());
@@ -83,6 +129,14 @@ int main(int argc, char** argv) {
         node->Synchronize(is, time);
         node->Advance(step);
     }
+    if (chassis) {
+        // Gravity acts throughout all three steps. Only a free chassis should move.
+        const bool moved = (chassis->GetPos() - position).Length() > 1e-12;
+        if (moved == fixed || (fixed && (chassis->GetRot() != rotation || chassis->GetPosDt().Length() > 1e-12 || chassis->GetAngVelParent().Length() > 1e-12)))
+            MPI_Abort(MPI_COMM_WORLD, 3);
+        chassis.reset();
+    }
+    delete node;
     trace_close();
     MPI_Finalize();
     return 0;
@@ -97,7 +151,13 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
 mpicxx "${flags[@]}" -rdynamic "$tmp/tracked.cpp" "$tmp/pmpi.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-(cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 3 "$tmp/run" "$root/data" "$tmp/vdata" > "$tmp/run.log")
+(cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 3 "$tmp/run" "$root/data" "$tmp/vdata" 0 > "$tmp/run.log")
+if [[ ${CHECK_CHASSIS:-0} == 1 ]]; then
+    for mode in {1..8}; do
+        (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 3 "$tmp/check$mode" "$root/data" "$tmp/vdata" "$mode" > "$tmp/check$mode.log")
+    done
+    echo 'Default, concrete, base and mixed chassis settings passed after three loaded M113 steps'
+fi
 {
     grep '^M,' "$tmp/run.0"
     cat "$tmp/run.1"

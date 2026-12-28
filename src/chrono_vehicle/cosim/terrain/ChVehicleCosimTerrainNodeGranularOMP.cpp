@@ -798,7 +798,7 @@ void ChVehicleCosimTerrainNodeGranularOMP::CreateRigidProxy(unsigned int i) {
 
     auto body = chrono_types::make_shared<ChBody>();
     body->SetTag(0);
-    body->SetMass(m_load_mass[i]);
+    body->SetMass(m_load_mass[i_shape]);
     ////body->SetInertiaXX();   //// TODO
     body->SetFixed(m_fixed_proxies);
     body->EnableCollision(true);

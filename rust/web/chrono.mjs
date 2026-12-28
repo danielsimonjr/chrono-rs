@@ -40803,10 +40803,13 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // default at `distance` along the normal), at most 4096 and none that names a sprocket. The vehicle finds the contacts of the shoes with the sprockets. advance(stepSize) refuses a step without a call of wheelContacts.
 // state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
 // setState() takes the same, and contacts() the contacts of the last step with their forces, those of the sprockets first.
-export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false } = {}) {
+// Set chassisFixed to hold the chassis at the initial pose under load.
+export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false } = {}) {
+    check(typeof chassisFixed === "boolean");
     check(Array.isArray(location) && location.length === 3 && [...location, yaw, terrainHeight].every(Number.isFinite) && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
     check(wasm.cosim_tracked_vehicle_open(...location, yaw, terrainHeight, compiledQuirks));
+    if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
         state() {

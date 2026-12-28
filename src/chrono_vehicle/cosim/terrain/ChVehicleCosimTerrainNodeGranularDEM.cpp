@@ -614,7 +614,7 @@ void ChVehicleCosimTerrainNodeGranularDEM::CreateRigidProxy(unsigned int i) {
 
     auto body = chrono_types::make_shared<ChBody>();
     body->SetTag(0);
-    body->SetMass(m_load_mass[i]);
+    body->SetMass(m_load_mass[i_shape]);
     ////body->SetInertiaXX();   //// TODO
     body->SetFixed(m_fixed_proxies);
     body->EnableCollision(true);
@@ -640,7 +640,7 @@ void ChVehicleCosimTerrainNodeGranularDEM::CreateRigidProxy(unsigned int i) {
     // Set mesh for granular system
     //// RADU TODO: what about other collision primitives?!?
     for (auto& mesh : m_geometry[i_shape]->coll_meshes) {
-        auto imesh = m_systemDEM->AddMesh(mesh.trimesh, (float)m_load_mass[i]);
+        auto imesh = m_systemDEM->AddMesh(mesh.trimesh, (float)m_load_mass[i_shape]);
         if (imesh != i + num_obstacles) {
             throw std::runtime_error("Error adding DEM mesh for object " + std::to_string(i));
         }

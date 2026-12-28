@@ -67,6 +67,20 @@ std::shared_ptr<ChVehicleCosimDBPRig> ChVehicleCosimTrackedMBSNode::GetDrawbarPu
     return m_DBP_rig;
 }
 
+int ChVehicleCosimTrackedMBSNode::CheckTrackShoeCount() const {
+    const int total = cosim::detail::ObjectCount(GetNumTrackShoes());
+    size_t remaining = total;
+    for (unsigned int i = 0; i < GetNumTracks(); ++i) {
+        const size_t count = GetNumTrackShoes(i);
+        if (count > remaining)
+            cosim::detail::AbortObjectCount();
+        remaining -= count;
+    }
+    if (!total || remaining)
+        cosim::detail::AbortObjectCount();
+    return total;
+}
+
 // -----------------------------------------------------------------------------
 // Initialization of the tracked MBS node:
 // - receive terrain height and dimensions
@@ -116,7 +130,7 @@ void ChVehicleCosimTrackedMBSNode::Initialize() {
 
     // Let derived classes construct and initialize their multibody system
     InitializeMBS(terrain_size, terrain_height);
-    auto num_track_shoes = GetNumTrackShoes();
+    const int num_track_shoes = CheckTrackShoeCount();
 
     GetChassisBody()->SetFixed(m_fix_chassis);
 
@@ -135,7 +149,7 @@ void ChVehicleCosimTrackedMBSNode::Initialize() {
             start_idx += 3;
         }
     }
-    MPI_Send(all_locations.data(), 3 * (int)num_track_shoes, MPI_DOUBLE, TERRAIN_NODE_RANK, 0, MPI_COMM_WORLD);
+    MPI_Send(all_locations.data(), 3 * num_track_shoes, MPI_DOUBLE, TERRAIN_NODE_RANK, 0, MPI_COMM_WORLD);
 
     // Send the communication interface type (rigid body) to the TERRAIN node
     char comm_type = 0;
@@ -167,7 +181,7 @@ void ChVehicleCosimTrackedMBSNode::Initialize() {
 // - receive and apply vertex contact forces
 // -----------------------------------------------------------------------------
 void ChVehicleCosimTrackedMBSNode::Synchronize(int step_number, double time) {
-    unsigned int num_shoes = (unsigned int)GetNumTrackShoes();
+    const int num_shoes = CheckTrackShoeCount();
     std::vector<double> all_states(13 * num_shoes);
     std::vector<double> all_forces(6 * num_shoes);
 
@@ -230,7 +244,7 @@ void ChVehicleCosimTrackedMBSNode::Advance(double step_size) {
         PreAdvance(h);
         m_system->DoStepDynamics(h);
         if (m_DBP_rig) {
-            m_DBP_rig->Advance(step_size);
+            m_DBP_rig->Advance(h);
         }
         PostAdvance(h);
         t += h;

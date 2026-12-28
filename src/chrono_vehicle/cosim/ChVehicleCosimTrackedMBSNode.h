@@ -150,6 +150,9 @@ class CH_VEHICLE_API ChVehicleCosimTrackedMBSNode : public ChVehicleCosimBaseNod
 
     bool m_fix_chassis;
     std::shared_ptr<ChBezierCurve> m_path;
+
+  protected:
+    int CheckTrackShoeCount() const;  ///< MPI-safe total consistent with the per-track counts
 };
 
 /// @} vehicle_cosim
