@@ -601,7 +601,7 @@ impl Implicit for ThermalModel {
 #[derive(Clone, Debug)]
 pub struct ThermoDeformationModel {
     mechanics: DeformationModel,
-    heat: ThermalModel,
+    pub(super) heat: ThermalModel,
     material: ThermoelasticMaterial,
 }
 
