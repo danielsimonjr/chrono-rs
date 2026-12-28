@@ -337,7 +337,7 @@ fn pressure_fields_and_camber_coefficient_are_retained_only_when_present() {
 fn both_curve_readers_skip_blank_lines_and_reject_malformed_pairs() {
     let curve = "{pen fz}\n0 0\n0.025 5000\n0.05 10000";
     let data = format!("{PROBE}[BOTTOMING_CURVE]\n{curve}\n[DEFLECTION_LOAD_CURVE]\n{curve}");
-    let spaced = data.replace("5000\n", "5000$load\n \t\r\n");
+    let spaced = data.replace("0.025 5000\n", "0.025 5000$load\n \t\r\n");
     let t = probe(&data, false).unwrap();
     assert_eq!(t.bottoming.len(), 3);
     assert_eq!(t, probe(&spaced, false).unwrap());

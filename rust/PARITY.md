@@ -85,6 +85,9 @@ TIR file and its direct JSON equivalent, including first contact, signed
 camber, lift-off and recontact. Additional checks cover the rolling
 moment at zero gravity with the wheel stationary and moving at 4 m/s.
 With no reference speed, only the speed-dependent correction is omitted.
+Both the native Rust and WebAssembly replays matched **704 of 704 rows
+(100%)** within the 10⁻¹² tolerance. The largest normalized errors were
+1.19 × 10⁻¹⁴ and 2.74 × 10⁻¹⁴ respectively.
 
 The generator used GCC 14.2.0 on Linux x86-64, C++17, `-O0 -DNDEBUG
 -DEIGEN_DONT_PARALLELIZE`, and the selected Vehicle sources linked to
