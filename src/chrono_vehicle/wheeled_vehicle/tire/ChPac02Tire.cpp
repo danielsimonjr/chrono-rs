@@ -260,16 +260,21 @@ void ChPac02Tire::CalcFxyMz(double& Fx, double& Fy, double& Mz, double kappa, do
             if (m_use_friction_ellipsis) {
                 // combining without rsp. Pacejka coefficients, ADAMs
                 // Substitute tan(beta) = |sin(alpha_c) / kappa_c| and cancel Fz and the
-                // active friction factors before dividing. A zero numerator alone
-                // suppresses the force. Only a zero denominator takes the pure-slip limit.
+                // active friction factors before dividing. When the denominator
+                // vanishes, a nonzero paired slip still suppresses the offset force.
                 const double k = std::abs(kappa_x + (Kx != 0 ? Svx / Kx : 0));
                 const double a = std::abs(std::sin(alpha_y + (Ky != 0 ? Svy / Ky : 0)));
                 const double x = k * Dy;
                 const double y = a * Dx;
                 const double denom_x = std::hypot(x, a * (Fx0 - Svx));
                 const double denom_y = std::hypot(y, k * (Fy0 - Svy));
-                Fx = denom_x == 0 ? Fx0 : Fx0 * (x / denom_x);
-                Fy = denom_y == 0 ? Fy0 : Fy0 * (y / denom_y);
+                const auto combine = [](double raw, double numerator, double denom, double paired) {
+                    if (denom != 0)
+                        return raw * (numerator / denom);
+                    return paired == 0 ? raw : 0.;
+                };
+                Fx = combine(Fx0, x, denom_x, a);
+                Fy = combine(Fy0, y, denom_y, k);
                 Mz = -t * Fy + Mzr;
             } else {
                 // use rsp. Pacejka coefficients for combining

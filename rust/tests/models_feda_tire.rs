@@ -332,6 +332,14 @@ fn pressure_fields_and_camber_coefficient_are_retained_only_when_present() {
     }
     let old = probe(PROBE, true).unwrap().coefficients;
     assert_eq!([old.PDX3, old.QPFZ1, old.QSY1], [0.; 3]);
+    for value in ["0", "-1"] {
+        assert!(probe(&PROBE.replace("IP = 300", &format!("IP = {value}")), false).is_none());
+        let direct = DIRECT.replace(
+            r#""Inflation Pressure": 300000"#,
+            &format!(r#""Inflation Pressure": {value}"#),
+        );
+        assert!(Pac02Tire::from_json(&direct).is_none());
+    }
     for invalid in [
         PROBE.replace("IP_NOM = 200", "IP_NOM = 0"),
         PROBE.replace("LIP = 1.25", "LIP = 0"),
@@ -393,5 +401,36 @@ fn combined_slip_approaches_zero_at_a_vanishing_peak() {
             assert!(raw[index].abs() > 1.);
             assert!(combined[index].abs() < 1e-6);
         }
+    }
+}
+
+#[test]
+fn both_readers_apply_the_cpp_rolling_resistance_fallback() {
+    for (value, expected) in [("0", 0.01), ("-0.05", 0.01), ("0.03", 0.03)] {
+        let tir = PROBE.replace("QSY1 = 0.01", &format!("QSY1 = {value}"));
+        let direct = DIRECT.replace(r#""QSY1": 0.01"#, &format!(r#""QSY1": {value}"#));
+        assert_eq!(probe(&tir, false).unwrap().coefficients.QSY1, expected);
+        assert_eq!(
+            Pac02Tire::from_json(&direct).unwrap().coefficients.QSY1,
+            expected
+        );
+    }
+}
+
+#[test]
+fn combined_slip_with_zero_stiffness_and_offsets() {
+    let mut t = probe(PROBE, false).unwrap();
+    t.coefficients.PKX1 = 0.;
+    t.coefficients.PKY1 = 0.;
+    t.coefficients.PVX1 = 0.125;
+    t.coefficients.PVY1 = 0.125;
+    // Effective radius 0.46875 m gives exact zero longitudinal slip at 8 rad/s.
+    for (spin, vy) in [(8., 0.), (8., 0.6), (8., -0.6), (6., 0.), (10., 0.)] {
+        let row = [0., 0., 0.001, 0.40625, 0., 3.75, vy, 0., spin, 0.8];
+        let values = row_values(&mut mount_tire(t.clone()), &row).unwrap();
+        let offset = values[3] * 0.125;
+        assert!(offset > 1.);
+        assert_eq!(values[1], if vy == 0. { offset } else { 0. });
+        assert_eq!(values[2], if spin == 8. { -offset } else { 0. });
     }
 }

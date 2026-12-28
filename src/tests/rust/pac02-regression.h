@@ -106,7 +106,8 @@ static void regression(std::ostream& csv, const std::string& inputs, const std::
         check(!t->m_tire_conditions_found && coefficients(t->m_par) == std::array<double, 12>{},
               "incomplete pressure section did not clear pressure terms");
     }
-    for (auto invalid : {replace(source, "IP_NOM = 200", "IP_NOM = 0"), replace(source, "LIP = 1.25", "LIP = 0")}) {
+    for (auto invalid : {replace(source, "IP = 300", "IP = 0"), replace(source, "IP = 300", "IP = -1"),
+                         replace(source, "IP_NOM = 200", "IP_NOM = 0"), replace(source, "LIP = 1.25", "LIP = 0")}) {
         try {
             load(invalid);
             check(false, "invalid reference pressure accepted");
@@ -116,6 +117,20 @@ static void regression(std::ostream& csv, const std::string& inputs, const std::
     for (const char* field : {"", "PDX3 = 0"}) {
         auto t = load(replace(source, "PDX3 = 25", field));
         check(t->m_par.PDX3 == 0, "missing or zero PDX3");
+    }
+    // Both readers replace an explicitly nonpositive rolling coefficient.
+    for (const char* value : {"0", "-0.05", "0.03"}) {
+        const double expected = std::stod(value) > 0 ? std::stod(value) : 0.01;
+        check(close(load(replace(source, "QSY1 = 0.01", std::string("QSY1 = ") + value))->m_par.QSY1, expected),
+              "TIR rolling resistance fallback");
+        std::ifstream direct_file(json);
+        const std::string text((std::istreambuf_iterator<char>(direct_file)), {});
+        rapidjson::Document doc;
+        doc.Parse(text.c_str());
+        check(!doc.HasParseError(), "invalid JSON control");
+        doc["Rolling Coefficients"]["QSY1"].SetDouble(std::stod(value));
+        auto test = chrono_types::make_shared<Pac02Tire>(doc);
+        check(close(test->m_par.QSY1, expected), "JSON rolling resistance fallback");
     }
     auto direct = chrono_types::make_shared<Pac02Tire>(json);
     const std::array<double, 12> expected = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.01, 0.002, 1., 0.5};
@@ -179,6 +194,17 @@ static void regression(std::ostream& csv, const std::string& inputs, const std::
         check(std::abs(force(4, 0.2, 0.125 + delta, 0)[1]) < 1.e-6 && std::abs(force(3, 0.2, 0.125, 0)[1]) > 1,
               "shifted alpha axis");
     }
+    // Both numerator and denominator vanish for a zero stiffness on its
+    // slip axis. The paired slip determines whether the offset survives.
+    t->m_par.PKX1 = t->m_par.PKY1 = 0;
+    for (double sign : {-1., 1.}) {
+        const auto lateral = force(4, 0, sign * 0.1, 0);
+        const auto longitudinal = force(4, sign * 0.2, 0, 0);
+        check(close(lateral[0], 0) && close(lateral[1], 625), "lateral slip with offsets");
+        check(close(longitudinal[0], 625) && close(longitudinal[1], 0), "longitudinal slip with offsets");
+    }
+    const auto origin = force(4, 0, 0, 0);
+    check(close(origin[0], 625) && close(origin[1], 625), "pure limits with offsets");
     t->m_par = original;
     // At saturated slip X1 is clamped, so PDX3 scales the longitudinal
     // force directly. Compare two loads at identical slip and normal force.

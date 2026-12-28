@@ -135,6 +135,18 @@ replay(4, await mountTire(spec, probe));
 replay(4, await mountTire(spec, probe.replace("IP = 300", "IP = 300$current")));
 replay(4, await mountTire(spec, probe.replace("IP_NOM = 200", "IP_NOM = 200$reference")));
 replay(4, await mountTire(spec, probe.replace("IP = 300\nIP_NOM = 200", "IP_NOM = 200\nIP = 300")));
+for (const ip of [0, -1]) {
+    await assert.rejects(mountTire(spec, probe.replace("IP = 300", `IP = ${ip}`)));
+    const doc = JSON.parse(direct);
+    doc["Tire Conditions"]["Inflation Pressure"] = ip;
+    await assert.rejects(mountTire(JSON.stringify(doc)));
+}
+for (const value of [0, -0.05]) {
+    replay(4, await mountTire(spec, probe.replace("QSY1 = 0.01", `QSY1 = ${value}`)));
+    const doc = JSON.parse(direct);
+    doc["Rolling Coefficients"].QSY1 = value;
+    replay(4, await mountTire(JSON.stringify(doc)));
+}
 for (const invalid of [probe.replace("IP_NOM = 200", "IP_NOM = 0"), probe.replace("LIP = 1.25", "LIP = 0"),
     ...["BOTTOMING_CURVE", "DEFLECTION_LOAD_CURVE"].map(section => `${probe}[${section}]\n0 0\n1 2 garbage\n`)]) {
     await assert.rejects(mountTire(spec, invalid));
@@ -168,4 +180,16 @@ for (const peak of [0, 1e-12]) {
         assert.ok(Math.abs(raw[index]) > 1);
         assert.ok(Math.abs(combined[index]) < 1e-6);
     }
+}
+
+// A 0.46875 m effective radius makes 8 rad/s pure rolling at 3.75 m/s.
+const offsets = probe.replace("PKX1 = 25", "PKX1 = 0\nPVX1 = 0.125")
+    .replace("PKY1 = -10", "PKY1 = 0\nPVY1 = 0.125");
+for (const [spin, vy] of [[8, 0], [8, 0.6], [8, -0.6], [6, 0], [10, 0]]) {
+    const row = [0, 0, 0.001, 0.40625, 0, 3.75, vy, 0, spin, 0.8];
+    const [, fx, fy, fz] = values(await mountTire(spec, offsets), row);
+    const offset = fz * 0.125;
+    assert.ok(offset > 1);
+    assert.ok(fx === (vy === 0 ? offset : 0));
+    assert.ok(fy === (spin === 8 ? -offset : 0));
 }

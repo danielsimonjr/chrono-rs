@@ -25,8 +25,8 @@
 //!    `[DEFLECTION_LOAD_CURVE]` with one. Here a blank line carries no data
 //!    and is skipped; with `compiled_quirks` the file is refused.
 //! 6. The original normalized friction ellipse divided by zero at rest or
-//!    on a slip axis. Each force uses the uncombined limit only when its
-//!    own denominator vanishes.
+//!    on a slip axis. When a denominator vanishes, only the absence of
+//!    paired slip preserves the corresponding uncombined force.
 //! 7. The rolling resistance used a zero speed scale in a system without
 //!    gravity. In that case only the speed correction is now omitted.
 //!
@@ -464,6 +464,8 @@ impl Pac02Tire {
                 if names.contains(&key.as_str()) && !skipped {
                     let coefficient = t.coefficients.slot(&key)?;
                     *coefficient = number(&value)?;
+                    // The C++ TIR and JSON parsers both replace an explicit
+                    // nonpositive rolling coefficient. An omitted field stays zero.
                     if key == "QSY1" && *coefficient <= 0. {
                         *coefficient = 0.01;
                     }
@@ -846,23 +848,25 @@ impl Pac02Tire {
             2 => [0., fy0, -t * fy0 + mzr],
             3 => [fx0, fy0, -t * fy0 + mzr],
             4 if self.friction_ellipse && !self.compiled_quirks => {
-                // Cancel active friction and load before dividing. A zero
-                // numerator suppresses the force unless its denominator is also zero.
+                // Cancel active friction and load before dividing. With a
+                // vanishing denominator the paired slip decides whether
+                // the pure-slip force (including a vertical shift) survives.
                 let k = (kappa_x + if kx != 0. { svx / kx } else { 0. }).abs();
                 let a = (alpha_y + shift_y).sin().abs();
                 let (x, y) = (k * dy, a * dx);
                 let denom_x = crate::math::hypot(x, a * (fx0 - svx));
                 let denom_y = crate::math::hypot(y, k * (fy0 - svy));
-                let fx = if denom_x == 0. {
-                    fx0
-                } else {
-                    fx0 * (x / denom_x)
+                let combine = |raw: f64, numerator: f64, denom: f64, paired: f64| {
+                    if denom != 0. {
+                        raw * (numerator / denom)
+                    } else if paired == 0. {
+                        raw
+                    } else {
+                        0.
+                    }
                 };
-                let fy = if denom_y == 0. {
-                    fy0
-                } else {
-                    fy0 * (y / denom_y)
-                };
+                let fx = combine(fx0, x, denom_x, a);
+                let fy = combine(fy0, y, denom_y, k);
                 [fx, fy, -t * fy + mzr]
             }
             4 if self.friction_ellipse => {
