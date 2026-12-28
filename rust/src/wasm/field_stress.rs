@@ -10,7 +10,9 @@
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
 use crate::field::deformation::{internal_loads, krm, FieldElement};
-use crate::field::model::{DeformationModel, NewtonReport, MAX_NEWTON_ITERATIONS};
+use crate::field::model::{
+    DeformationModel, FacePressure, NewtonReport, MAX_NEWTON_ITERATIONS, MAX_PRESSURES,
+};
 use crate::field::stress::{
     Elastic, Ogden, StressMaterial, Viscous, VonMisesPlastic, MAX_OGDEN_TERMS, MAX_PARALLEL_DEPTH,
 };
@@ -392,13 +394,40 @@ pub(super) fn mesh(values: &[f64], width: usize, orders: bool) -> Option<(usize,
     Some((n, (nodes, elements, rest)))
 }
 
+// Optional tail after the stress material of both displacement-field models.
+// Each record is [element, face, pressure in Pa, order, historical face 3 area].
+pub(super) fn pressures(values: &[f64]) -> Option<Vec<FacePressure>> {
+    if values.is_empty() {
+        return Some(Vec::new());
+    }
+    let (&n, data) = values.split_first()?;
+    let (records, tail) = data.as_chunks::<5>();
+    if !tail.is_empty() || records.is_empty() || count(n, MAX_PRESSURES)? != records.len() {
+        return None;
+    }
+    records
+        .iter()
+        .map(|r| {
+            Some(FacePressure {
+                element: count(r[0], MAX_MODEL_NODES)?,
+                face: count(r[1], 5)?,
+                pressure: r[2],
+                order: count(r[3], 10)?,
+                compiled_quirks: match r[4] {
+                    0. => false,
+                    1. => true,
+                    _ => return None,
+                },
+            })
+        })
+        .collect()
+}
+
 pub(super) fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
     let (_, (nodes, elements, rest)) = mesh(values, 7, false)?;
     let (head, mut cursor) = rest.split_at_checked(5)?;
     let mut material = parse(&mut cursor, 0, compiled_quirks)?;
-    if !cursor.is_empty() {
-        return None;
-    }
+    let loads = pressures(cursor)?;
     if head[4] != 0. {
         material.set_density(head[4]).ok()?;
     }
@@ -416,6 +445,9 @@ pub(super) fn model(values: &[f64], compiled_quirks: bool) -> Option<Deformation
             m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?;
         }
     }
+    for load in loads {
+        m.add_pressure(load).ok()?;
+    }
     let points = count(head[0], usize::MAX)?;
     if points != 0 {
         m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
@@ -429,7 +461,8 @@ pub(super) fn model(values: &[f64], compiled_quirks: bool) -> Option<Deformation
 /// a fixed flag and a nodal load (7 values); the element count, per element
 /// 4 or 8 and its node indices; the gravity points (0 off), the gravity
 /// vector, a density (0 keeps the density of the material) and a material
-/// as above. Then `statics` DoStaticLinear solves and `steps` steps of
+/// as above, optionally followed by the pressure count and five values
+/// per load. Then `statics` DoStaticLinear solves and `steps` steps of
 /// `dt` of the linearized implicit Euler method. Output per state (the
 /// initial one, then after each solve): time, positions, velocities and
 /// residual (3n values each). Zero means rejected or failed.

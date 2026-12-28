@@ -8,7 +8,7 @@
 //! Face coordinates are (u, v): on [0, 1] with u + v ≤ 1 for a triangle,
 //! on [−1, 1]² for a quadrilateral. Positions in m.
 
-use super::deformation::FieldElement;
+use super::deformation::{FieldElement, MAX_HEXAHEDRON_ORDER};
 use super::heat::{
     hexa_face_axes, hexa_face_nodes, hexa_face_normal, hexa_face_shape, tetra_face_axes,
     tetra_face_nodes, tetra_face_normal, tetra_face_shape,
@@ -16,10 +16,11 @@ use super::heat::{
 use super::node_field::{self, NodeField};
 use super::stress::Error;
 use crate::hexa::Matrix3;
+use crate::math::Vec3;
+use crate::quadrature::{triangle_rule, GaussLegendre};
 
 /// The state and force vectors of the ChVariables of one node.
 pub type VariablesView<'a> = (&'a [f64], &'a [f64]);
-use crate::math::Vec3;
 
 /// A face of a volume element.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,8 +97,8 @@ impl FieldFace {
     }
 
     /// ComputeJ at (u, v): the two tangents of the face as columns, a zero
-    /// third column, and the area scale |J₀ × J₁|. The tetrahedron face 3
-    /// of the class takes the tangents of face 2 (`compiled_quirks`).
+    /// third column, and the area scale |J₀ × J₁|. For tetrahedron face 3,
+    /// `compiled_quirks` takes the tangents of face 2 as in Chrono before #557.
     pub fn jacobian(&self, u: f64, v: f64, compiled_quirks: bool) -> Option<(Matrix3, f64)> {
         let (a, b) = match &self.element {
             FieldElement::Tetrahedron4(x) => tetra_face_axes(x, self.face, compiled_quirks)?,
@@ -134,6 +135,52 @@ impl FieldFace {
             FieldElement::Tetrahedron4(x) => tetra_face_normal(x, self.face),
             FieldElement::Hexahedron8(x) => hexa_face_normal(x, self.face, u, v),
         }
+    }
+
+    /// ChLoaderPressure on a ChFieldElementLoadableSurface of the displacement
+    /// field. Returns forces in N in [Self::node_indices] order, positive
+    /// pressure (Pa) acting into the solid. Geometry is the reference face,
+    /// so even a stiff load has zero derivative with respect to field state.
+    /// `compiled_quirks` reproduces the tetrahedron face 3 area in [Self::jacobian].
+    pub fn pressure_load(
+        &self,
+        pressure: f64,
+        order: usize,
+        compiled_quirks: bool,
+    ) -> Result<Vec<Vec3>, Error> {
+        if !pressure.is_finite() || order == 0 || order > MAX_HEXAHEDRON_ORDER {
+            return Err(Error::InvalidParameter);
+        }
+        let mut q = vec![Vec3::ZERO; self.num_nodes()];
+        let mut accumulate = |u, v, weight: f64| -> Result<(), Error> {
+            let (_, det) = self
+                .jacobian(u, v, compiled_quirks)
+                .ok_or(Error::InvalidParameter)?;
+            if !det.is_finite() || det <= 0. {
+                return Err(Error::InvalidDeformation);
+            }
+            let force = -pressure * self.normal(u, v)?;
+            for (qi, n) in q.iter_mut().zip(self.shape(u, v)) {
+                *qi += n * force * (det * weight);
+                if !qi.is_finite() {
+                    return Err(Error::InvalidDeformation);
+                }
+            }
+            Ok(())
+        };
+        if self.is_triangle_integration_compatible() {
+            for &[u, v, w] in triangle_rule(order).ok_or(Error::InvalidParameter)? {
+                accumulate(u, v, w / 2.)?;
+            }
+        } else {
+            let rule = GaussLegendre::new(order).ok_or(Error::InvalidParameter)?;
+            for &[u, wu] in rule.points() {
+                for &[v, wv] in rule.points() {
+                    accumulate(u, v, wu * wv)?;
+                }
+            }
+        }
+        Ok(q)
     }
 }
 
