@@ -31,7 +31,7 @@ proximity_search:
   num_proximity_search_steps: 1
 
 particle_shifting:
-  shifting_method: DIFUSSION
+  shifting_method: DIFFUSION
   shifting_diffusion_A: 1.0
   shifting_diffusion_AFSM: 3.0
   shifting_diffusion_AFST: 2.0

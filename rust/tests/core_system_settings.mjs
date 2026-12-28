@@ -46,7 +46,6 @@ sys.reset([0, 0, 0]);
 const before = sys.systemName().length;
 sys.setSystemName("rig");
 check(13, [before, sys.systemName().length, 0]);
-sys.setCompiledQuirks({ shaftSleepCountsBodies: true });
 sys.setSleepingAllowed(true);
 sys.addBody({ fixed: true });
 const asleep = sys.addBody({ mass: 1 });
@@ -55,8 +54,11 @@ sys.setAsleep(asleep, true);
 const shafts = sys.shaftCounts(), bodies = sys.itemCounts();
 check(14, [shafts.shafts, shafts.sleeping, shafts.fixed]);
 check(15, [shafts.total, bodies.sleeping, bodies.fixed]);
-sys.setCompiledQuirks({});
 assert.deepEqual(sys.shaftCounts(), { shafts: 0, sleeping: 0, fixed: 0, total: 0 });
+// Legacy C++ at 47d2a9b0d1 counted sleeping bodies in GetNumShaftsSleeping (#469).
+sys.setCompiledQuirks({ shaftSleepCountsBodies: true });
+assert.equal(sys.shaftCounts().sleeping, 1);
+sys.setCompiledQuirks({});
 
 // The default takes the clamped Chrono count; refused values change nothing.
 sys.setNumThreads(-2, 3);

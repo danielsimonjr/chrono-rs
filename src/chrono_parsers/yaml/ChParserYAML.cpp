@@ -72,12 +72,17 @@ ChParserYAML::YamlFileType ChParserYAML::ReadYamlFileType(const YAML::Node& a) {
 
 void ChParserYAML::LoadSimData(const YAML::Node& yaml) {
     // Output (optional)
-    if (yaml["output"])
+    if (yaml["output"]) {
         m_output_settings = ChOutput::Settings::Read(yaml["output"]);
+        m_output_db.reset();
+        m_output_frame = 0;
+    }
 
     // Run-time visualization (optional)
-    if (yaml["visualization"])
+    if (yaml["visualization"]) {
         m_vis_settings = ChVisualSystem::Settings::Read(yaml["visualization"]);
+        m_render_frame = 0;
+    }
 }
 
 void ChParserYAML::ReadFrameAcceleration(const YAML::Node& sim) {
@@ -174,10 +179,13 @@ void ChParserYAML::WriteOutput(int frame, double time) {
 // -----------------------------------------------------------------------------
 
 void ChParserYAML::Output(double time) {
-    static int output_frame = 0;
-    if (time >= output_frame / m_output_settings.fps) {
-        WriteOutput(output_frame, time);
-        output_frame++;
+    if (!OutputEnabled())
+        return;
+
+    const auto fps = GetOutputFPS();
+    if (fps > 0 && time >= m_output_frame / fps) {
+        WriteOutput(m_output_frame, time);
+        ++m_output_frame;
     }
 }
 
@@ -185,15 +193,14 @@ bool ChParserYAML::Render(ChVisualSystem& vis_sys, double time) {
     if (!vis_sys.Run())
         return false;
 
-    static int render_frame = 0;
-    if (time >= render_frame / m_vis_settings.render_fps) {
+    if (m_vis_settings.render_fps > 0 && time >= m_render_frame / m_vis_settings.render_fps) {
         vis_sys.Render();
         if (m_vis_settings.write_images) {
             std::ostringstream filename;
-            filename << m_vis_settings.image_dir << "/img_" << std::setw(5) << std::setfill('0') << render_frame + 1 << "." << m_vis_settings.image_type;
+            filename << m_vis_settings.image_dir << "/img_" << std::setw(5) << std::setfill('0') << m_render_frame + 1 << "." << m_vis_settings.image_type;
             vis_sys.WriteImageToFile(filename.str());
         }
-        render_frame++;
+        ++m_render_frame;
     }
 
     return true;

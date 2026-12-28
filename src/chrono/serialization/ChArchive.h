@@ -1682,19 +1682,19 @@ class ChApi ChArchiveIn : public ChArchive {
 
     template <class T>
     int VersionRead() {
-        int iv = 99999;
         if (!use_versions)
-            return iv;
-        if (this->cluster_class_versions) {
-            if (this->class_versions.find(std::type_index(typeid(T))) == this->class_versions.end()) {
-                int jv = this->in_version(typeid(T));
-                this->class_versions[std::type_index(typeid(T))] = jv;
-                return jv;
-            }
-        } else {
+            return 99999;
+        if (!this->cluster_class_versions)
             return this->in_version(typeid(T));
-        }
-        return iv;
+
+        // A clustered archive stores the version only on the first instance of each type.
+        const auto type = std::type_index(typeid(T));
+        auto cached = this->class_versions.find(type);
+        if (cached != this->class_versions.end())
+            return cached->second;
+        int version = this->in_version(type);
+        this->class_versions[type] = version;
+        return version;
     }
 
   protected:

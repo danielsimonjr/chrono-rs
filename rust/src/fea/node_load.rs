@@ -330,12 +330,9 @@ impl NodeBushing {
     /// The terms of one step of `ChTimestepperEulerImplicitLinearized` with the bushing between two nodes in a
     /// `ChLoadContainer`: `Q` at the states, the matrix `dt R + dt² K` of the forward differences of 1e-8 of
     /// `ChLoadCustomMultiple::ComputeJacobian` (`R = -dQ/dv`, `K = -dQ/dx`, both computed in `ChLoadBase::Update`)
-    /// and the trial plastic deformation. The compiled load applies the `Q` of its last `ComputeQ` call, at the angular
-    /// velocity of B (node axes, z) plus 1e-8 rad/s, because `ChLoadBase::Update` (ChLoad.cpp:45-51) does not evaluate
-    /// `Q` again after the Jacobian. That change is observable: GetContactForce of a stepped ChShaftsElasticGear shows
-    /// it (tests/shafts_elastic_gear_step.rs), and a damper turns a body at rest by it (tests/loads_update_state.rs).
-    /// [crate::loads::Bushing::compiled_quirks] applies `Q` there; the node bushing leaves that option false, so `Q` is
-    /// at the state.
+    /// and the trial plastic deformation. Both Chrono and this step use the unperturbed `Q`. Chrono before #486
+    /// left the final Jacobian probe in the force cache (angular velocity of B along local z plus 1e-8 rad/s).
+    /// The separate rigid-body [crate::loads::Bushing::compiled_quirks] option replays that historical behavior.
     pub(crate) fn step_terms(
         &self,
         a: &State,

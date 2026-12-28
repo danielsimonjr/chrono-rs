@@ -421,6 +421,8 @@ class ChApi ChLoadBodyBodyBushingPlastic : public ChLoadBodyBodyBushingSpherical
         const ChVector3d& plastic_yield    ///< plastic yield, along the x y z axes of the abs_application
     );
 
+    void Update(double time, UpdateFlags flags) override { UpdateLoad(time, flags, true); }
+
     /// Return false: the plastic deformation is not saved in checkpoints.
     virtual bool SupportsCheckpoint() const override { return false; }
 
