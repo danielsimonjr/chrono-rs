@@ -144,6 +144,14 @@ class ChApi ChContactSMC : public ChContact {
     virtual void ContKRMmatricesLoad(double Kfactor, double Rfactor) override;
 
   private:
+    ChWrenchd ForceAtPoints(double delta,
+                            const ChVector3d& direction,
+                            const ChVector3d& point_a,
+                            const ChVector3d& point_b,
+                            const ChVector3d& vel1,
+                            const ChVector3d& vel2,
+                            const ChContactMaterialCompositeSMC& mat);
+
     struct ChContactJacobian {
         ChKRMBlock m_KRM;             ///< sum of scaled K and R, with pointers to sparse variables
         ChMatrixDynamic<double> m_K;  ///< K = -dQ/dx

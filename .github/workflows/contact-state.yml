@@ -3,7 +3,13 @@ on:
   pull_request:
     paths:
       - '.github/workflows/contact-state.yml'
+      - 'src/tests/rust/core-contact-objects.sh'
+      - 'src/tests/rust/check-contact-stiffness.py'
+      - 'rust/tests/core-contact-objects.csv'
       - 'src/chrono/physics/ChBody.*'
+      - 'src/chrono/physics/ChParticleCloud.*'
+      - 'src/chrono/fea/ChContactSurface*'
+      - 'src/chrono_peridynamics/ChNodePeri.*'
       - 'src/chrono/physics/ChContact*'
       - 'src/chrono/physics/ChSystem*'
       - 'src/chrono/serialization/ChArchive.h'
@@ -40,7 +46,12 @@ jobs:
         run: |
           g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
             -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            -DCH_TEST_PERI src/chrono_peridynamics/ChNodePeri.cpp \
             src/tests/unit_tests/physics/utest_CH_{compute_contact,contact_state}.cpp \
             -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
             -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-contacts"
           "$RUNNER_TEMP/test-contacts"
+      - name: Compare current C++ contact derivatives and steps with the shared Rust and Wasm reference
+        run: |
+          bash src/tests/rust/core-contact-objects.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/contacts"
+          python3 src/tests/rust/check-contact-stiffness.py "$RUNNER_TEMP/contacts/core-contact-objects.csv"

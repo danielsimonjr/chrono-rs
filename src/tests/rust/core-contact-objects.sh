@@ -3,9 +3,10 @@
 # The contact objects ChContactNSC, ChContactNSCrolling and ChContactSMC and the containers ChContactContainerNSC and
 # ChContactContainerSMC on five bodies: 0 fixed with a stored speed, 1 free and turned, 2 a ChBodyAuxRef with an offset
 # and turned reference frame, 3 asleep, 4 free. This probe uses the production library only.
-# The historical fixture in rust/tests/core-contact-objects.csv and the generator at 47d2a9b0d1 preserve
-# the pre-#493 compliance, pre-#502/#504 trial forces and pre-#479 null accessor flag for compiled quirks.
-# Generate current results in a separate directory. Compare with the independent Q, K and R columns and row 9.
+# rust/tests/core-contact-objects.csv preserves compatibility fields generated at 47d2a9b0d1.
+# Generate current results in a separate directory, then run
+# python3 src/tests/rust/check-contact-stiffness.py OUT/core-contact-objects.csv [--refresh]
+# to check or replace only the corrected Q, K and R fields and the 12 stiff steps.
 # A row holds its kind, its inputs and its results; the inputs of a contact are the bodies A and B, the points on A and
 # B, the normal (3 each), the distance and the effective radius (13 numbers). Kinds:
 #   0 NSC contact: contact, composite (11), stale, h, c, clamp, recovery, cache (1 or 0, then 3); then the rows n, the
@@ -258,10 +259,8 @@ Vec right_q(ChContactSMC& c, ChContactable& a, ChContactable& b, const V& pa, co
         p[i] = f.TransformPointLocalToParent(local);
         v[i] = f.PointSpeedLocalToParent(local);
     }
-    const V dir = (p[0] - p[1]).GetNormalized();
-    double delta = (p[0] - p[1]).Length();
-    if (Vdot(dir, n) < 0) delta = -delta;
-    const auto wrench = c.CalculateForceTorque(delta, dir, v[0], v[1], mat);
+    const double delta = Vdot(p[0] - p[1], n);
+    const auto wrench = c.CalculateForceTorque(delta, n, v[0], v[1], mat);
     Vec q(12);
     a.ContactComputeQ(-wrench.force, -wrench.torque, p[0], *x[0], q, 0);
     b.ContactComputeQ(wrench.force, wrench.torque, p[1], *x[1], q, 6);
@@ -612,7 +611,7 @@ int main(int argc, char** argv) {
 }
 CPP
 flags=(-std=c++17 -O2 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build"
-    -isystem "$eigen")
+    -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen")
 link=(-L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core)
 "${CXX:-$compiler}" "${flags[@]}" "$tmp/objects.cpp" "${link[@]}" -o "$tmp/objects"
 { "$tmp/objects"; "$tmp/objects" compiled; } > "$tmp/table.csv"

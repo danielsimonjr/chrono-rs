@@ -1,4 +1,4 @@
-// Replays rust/tests/core-contact-objects.csv (src/tests/rust/core-contact-objects.sh at 47d2a9b0d1) through
+// Replays the historical and corrected C++ columns of rust/tests/core-contact-objects.csv through
 // createNscContact, createSmcContact and createContactContainer of a world and through its contact hooks, with the
 // tolerances of core_contact_objects.rs. Then rejections, limits and memory.
 import assert from "node:assert/strict";
@@ -148,6 +148,26 @@ const geometry = s => [...s.plane.flat(), ...s.coords.position, ...s.coords.rota
         count++;
     }
     assert.equal(count, 78);
+}
+
+// The finite difference stays inside a shallow overlap. Sliding produces no spring.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    for (let i = 0; i < 2; ++i) world.addBody({ mass: 1, position: [0, 0, 0] });
+    world.setSmc({ model: "hooke", useMaterialProperties: false, adhesion: "constant", oneStep: false });
+    world.setContactStiff(true);
+    const pair = new Reader([5e5, 2e5, 0, 0, 0, 0.5, 0, 0, 0, 1000, 0, 0, 0]).fields(compositeSmc);
+    const hit = { a: 0, b: 1, pointA: [1, 0, 0], pointB: [1 - 1e-6, 0, 0], normal: [1, 0, 0],
+        depth: -1e-6, effectiveRadius: 0.5 };
+    const o = world.createSmcContact(0.001, hit, pair);
+    const k = o.jacobianK();
+    for (const i of [0, 6]) {
+        assert.ok(Math.abs(k[13 * i] - 1000) < 1e-5);
+        assert.ok(Math.abs(k[12 * i + 6 - i] + 1000) < 1e-5);
+        assert.ok(Math.abs(k[13 * (i + 1)]) < 1e-9);
+        assert.ok(Math.abs(k[13 * (i + 2)]) < 1e-9);
+    }
+    o.dispose();
 }
 
 // ChContactSMC.

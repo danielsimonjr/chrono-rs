@@ -1,7 +1,6 @@
 //! `NscContact`, `SmcContact` and `ContactContainer` against ChContactNSC, ChContactNSCrolling, ChContactSMC and the two
-//! containers, and the contact hooks of a system in its steps. The historical table from
-//! src/tests/rust/core-contact-objects.sh at `47d2a9b0d1` preserves the old compiled behavior alongside independent
-//! reference columns. The current generator checks the corrected production library against those same formulas.
+//! containers, and the contact hooks of a system in its steps. The table mixes historical compatibility fields
+//! from `47d2a9b0d1` with current Q, K, R and stiff steps. See src/tests/rust/check-contact-stiffness.py.
 use chrono_rs::{
     descriptor::SystemDescriptor,
     fea::contact::ContactError,
@@ -396,6 +395,36 @@ fn smc_settings(model: usize, props: bool, adhesion: usize, tangential: usize) -
         adhesion: [SmcAdhesion::Constant, SmcAdhesion::Dmt, SmcAdhesion::Perko][adhesion],
         one_step: tangential == 1,
         ..Smc::default()
+    }
+}
+
+#[test]
+fn shallow_contact_has_only_normal_stiffness() {
+    let mut world = System::default();
+    for _ in 0..2 {
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    assert!(world.set_smc(Some(smc_settings(0, false, 0, 0))));
+    world.set_contact_stiff(true);
+    let pair = composite_smc([5e5, 2e5, 0., 0., 0., 0.5, 0., 0., 0., 1000., 0., 0., 0.]);
+    let hit = Hit {
+        a: 0,
+        b: 1,
+        contact: Contact {
+            point_a: Vec3::X,
+            point_b: v(1. - 1e-6, 0., 0.),
+            normal: Vec3::X,
+            depth: -1e-6,
+            effective_radius: 0.5,
+        },
+    };
+    let o = SmcContact::new(&world, 0.001, hit, &pair).unwrap();
+    let k = o.jacobian_k().unwrap();
+    for i in [0, 6] {
+        assert!((k[12 * i + i] - 1000.).abs() < 1e-5);
+        assert!((k[12 * i + 6 - i] + 1000.).abs() < 1e-5);
+        assert!(k[13 * (i + 1)].abs() < 1e-9);
+        assert!(k[13 * (i + 2)].abs() < 1e-9);
     }
 }
 

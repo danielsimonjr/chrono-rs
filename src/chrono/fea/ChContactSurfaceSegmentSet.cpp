@@ -62,8 +62,8 @@ void ChContactSegmentXYZ::ContactableGetStateBlockVelLevel(ChStateDelta& w) {
 }
 
 void ChContactSegmentXYZ::ContactableIncrementState(const ChState& x, const ChStateDelta& dw, ChState& x_new) {
-    m_nodes[0]->NodeIntStateIncrement(0, x_new, x, 0, dw);
-    m_nodes[1]->NodeIntStateIncrement(3, x_new, x, 3, dw);
+    // Only the translations are registered, including for ANCF nodes with active slopes.
+    x_new.segment(0, 6) = x.segment(0, 6) + dw.segment(0, 6);
 }
 
 ChVector3d ChContactSegmentXYZ::GetContactPoint(const ChVector3d& loc_point, const ChState& state_x) {
@@ -219,7 +219,7 @@ ChVector3d ChContactSegmentXYZRot::GetContactPoint(const ChVector3d& loc_point, 
     double s1 = 1 - s2;
 
     ChVector3d A1(state_x.segment(0, 3));
-    ChVector3d A2(state_x.segment(3, 3));
+    ChVector3d A2(state_x.segment(7, 3));
 
     return s1 * A1 + s2 * A2;
 }
@@ -233,7 +233,7 @@ ChVector3d ChContactSegmentXYZRot::GetContactPointSpeed(const ChVector3d& loc_po
     double s1 = 1 - s2;
 
     ChVector3d A1_dt(state_w.segment(0, 3));
-    ChVector3d A2_dt(state_w.segment(3, 3));
+    ChVector3d A2_dt(state_w.segment(6, 3));
 
     return s1 * A1_dt + s2 * A2_dt;
 }
@@ -270,7 +270,7 @@ void ChContactSegmentXYZRot::ContactComputeQ(const ChVector3d& F,
                                              ChVectorDynamic<>& Q,
                                              int offset) {
     ChVector3d A1(state_x.segment(0, 3));
-    ChVector3d A2(state_x.segment(3, 3));
+    ChVector3d A2(state_x.segment(7, 3));
 
     bool in_segment = false;
     double s2 = -1;
@@ -278,7 +278,7 @@ void ChContactSegmentXYZRot::ContactComputeQ(const ChVector3d& F,
     double s1 = 1 - s2;
 
     Q.segment(offset + 0, 3) = F.eigen() * s1;
-    Q.segment(offset + 3, 3) = F.eigen() * s2;
+    Q.segment(offset + 6, 3) = F.eigen() * s2;
 
     if (!T.IsNull()) {
         ChCoordsys<> C1(state_x.segment(0, 7));

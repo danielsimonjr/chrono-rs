@@ -15,6 +15,16 @@
 #include "gtest/gtest.h"
 
 #include "chrono/physics/ChBodyAuxRef.h"
+#include "chrono/physics/ChParticleCloud.h"
+#ifdef CHRONO_FEA
+    #include "chrono/fea/ChContactSurfaceMesh.h"
+    #include "chrono/fea/ChContactSurfaceNodeCloud.h"
+    #include "chrono/fea/ChContactSurfaceSegmentSet.h"
+    #include "chrono/fea/ChNodeFEAxyzD.h"
+#endif
+#ifdef CH_TEST_PERI
+    #include "chrono_peridynamics/ChNodePeri.h"
+#endif
 #include "chrono/physics/ChContactContainerNSC.h"
 #include "chrono/physics/ChContactSMC.h"
 #include "chrono/serialization/ChArchiveBinary.h"
@@ -377,9 +387,9 @@ ChVectorDynamic<> HookeQ(ChBody& a,
     const auto ra = a.GetFrameCOMToAbs().TransformPointParentToLocal(hit.vpA);
     const auto rb = b.GetFrameCOMToAbs().TransformPointParentToLocal(hit.vpB);
     const auto gap = fa.TransformPointLocalToParent(ra) - fb.TransformPointLocalToParent(rb);
-    const auto normal = gap.GetNormalized();
+    const auto normal = hit.vN;
     const auto speed = Vdot(fb.PointSpeedLocalToParent(rb) - fa.PointSpeedLocalToParent(ra), normal);
-    const auto force = (mat.kn * gap.Length() - 0.5 * mat.gn * speed) * normal;
+    const auto force = (mat.kn * Vdot(gap, normal) - 0.5 * mat.gn * speed) * normal;
     ChVectorDynamic<> q(12);
     q.segment(0, 3) = -force.eigen();
     q.segment(3, 3) = -Vcross(ra, fa.TransformDirectionParentToLocal(force)).eigen();
@@ -576,5 +586,199 @@ TEST(ContactState, ImplicitStepIncludesStiffContact) {
         EXPECT_NEAR(b->GetPosDt().x(), expected, 1e-10);
     }
 }
+
+TEST(ContactState, ShallowFrictionlessWallHasOnlyNormalStiffness) {
+    ChSystemSMC sys;
+    sys.SetContactForceModel(ChSystemSMC::Hooke);
+    sys.UseMaterialProperties(false);
+    sys.SetContactStiff(true);
+    ChBody a, b;
+    ChContactMaterialCompositeSMC mat;
+    mat.kn = 1000;
+    mat.mu_eff = 0;
+    for (double depth : {0.01, 1e-6}) {
+        ChContactSMC contact(sys.GetContactContainer().get(), &a, &b, Contact(a, b, depth), mat);
+        const auto& k = *contact.GetJacobianK();
+        for (int i : {0, 6}) {
+            EXPECT_NEAR(k(i, i), mat.kn, 1e-5);
+            EXPECT_NEAR(k(i, 6 - i), -mat.kn, 1e-5);
+            EXPECT_NEAR(k(i + 1, i + 1), 0, 1e-9);
+            EXPECT_NEAR(k(i + 2, i + 2), 0, 1e-9);
+        }
+    }
+}
+
+TEST(ContactState, ParticleSpeedUsesWorldArm) {
+    ChParticle particle;
+    particle.SetRot(QuatFromAngleZ(CH_PI / 2));
+    particle.SetAngVelLocal(2 * VECT_Z);
+    ChContactable& item = particle;
+    RigidState trial(item);
+    EXPECT_NEAR((item.GetContactPointSpeed(VECT_X, trial.x, trial.w) + 2 * VECT_X).Length(), 0, 1e-12);
+    trial.x.segment(3, 4) = QUNIT.eigen();
+    EXPECT_NEAR((item.GetContactPointSpeed(VECT_X, trial.x, trial.w) - 2 * VECT_Y).Length(), 0, 1e-12);
+}
+
+#ifdef CHRONO_FEA
+// The interpolated support is at x=0.09. Its swept surface is at x=-0.01,
+// giving a penetration of 0.01 against a wall through x=0.
+ChCollisionInfo SweptContact() {
+    ChCollisionInfo hit;
+    hit.vpA = VNULL;
+    hit.vpB = -0.01 * VECT_X;
+    hit.vN = VECT_X;
+    hit.distance = -0.01;
+    hit.eff_radius = 0.1;
+    return hit;
+}
+
+void CheckSweptContact(ChContactable& proxy, std::vector<ChVariables*> nodes) {
+    ChSystemSMC sys;
+    sys.SetContactForceModel(ChSystemSMC::Hooke);
+    sys.UseMaterialProperties(false);
+    sys.SetContactStiff(true);
+    ChBody wall;
+    ChContactMaterialCompositeSMC mat;
+    mat.kn = 1000;
+    ChContactSMC contact(sys.GetContactContainer().get(), &wall, &proxy, SweptContact(), mat);
+    const auto& k = *contact.GetJacobianK();
+    EXPECT_TRUE(k.allFinite());
+    EXPECT_TRUE(contact.GetJacobianR()->allFinite());
+    ASSERT_EQ(k.rows(), 6 + proxy.GetContactableNumCoordsVelLevel());
+    EXPECT_NEAR(k(0, 0), mat.kn, 1e-7);
+    auto block = contact.GetJacobianKRM();
+    ASSERT_EQ(block->GetNumVariables(), 1 + nodes.size());
+    RigidState a(wall);
+    ChState x(proxy.GetContactableNumCoordsPosLevel(), nullptr);
+    ChStateDelta w(proxy.GetContactableNumCoordsVelLevel(), nullptr);
+    proxy.ContactableGetStateBlockPosLevel(x);
+    proxy.ContactableGetStateBlockVelLevel(w);
+    ChVectorDynamic<> q(k.rows());
+    q.setConstant(99);
+    contact.CalculateQ(a.x, a.w, x, w, mat, q);
+    EXPECT_NEAR(q(0), -10, 1e-11);
+    double total = 0, derivative = 0;
+    int offset = 6;
+    for (unsigned int i = 0; i < nodes.size(); i++) {
+        EXPECT_EQ(block->GetVariable(i + 1), nodes[i]);
+        total += q(offset);
+        derivative += k(offset, 0);
+        offset += nodes[i]->GetDOF();
+    }
+    EXPECT_NEAR(total, 10, 1e-11);
+    EXPECT_NEAR(derivative, -mat.kn, 1e-7);
+}
+
+TEST(ContactState, SweptAncfSurfacesUseOnlyRegisteredTranslations) {
+    using namespace fea;
+    auto a = chrono_types::make_shared<ChNodeFEAxyzD>(ChVector3d(0.09, -1, 0));
+    auto b = chrono_types::make_shared<ChNodeFEAxyzD>(ChVector3d(0.09, 1, 0));
+    auto c = chrono_types::make_shared<ChNodeFEAxyzD>(ChVector3d(0.09, 0, 1));
+    ChNodeFEAxyzD center(0.09 * VECT_X);
+    ChContactNodeXYZ sphere(&center);
+    ChContactSegmentXYZ edge(a, b);
+    ChContactTriangleXYZ face(a, b, c);
+    for (ChContactable* item : std::vector<ChContactable*>{&sphere, &edge, &face}) {
+        int n = item->GetContactableNumCoordsPosLevel();
+        ChState x(n + 3, nullptr), moved(n + 3, nullptr);
+        ChStateDelta dw(n + 3, nullptr);
+        x.setConstant(2);
+        moved.setConstant(99);
+        dw.setConstant(1);
+        item->ContactableIncrementState(x, dw, moved);
+        EXPECT_TRUE(moved.head(n).isConstant(3));
+        EXPECT_TRUE(moved.tail(3).isConstant(99));
+    }
+    CheckSweptContact(sphere, {&center.Variables()});
+    CheckSweptContact(edge, {&a->Variables(), &b->Variables()});
+    CheckSweptContact(face, {&a->Variables(), &b->Variables(), &c->Variables()});
+}
+
+TEST(ContactState, RotationalNodeAndSegmentStates) {
+    using namespace fea;
+    auto a = chrono_types::make_shared<ChNodeFEAxyzrot>();
+    auto b = chrono_types::make_shared<ChNodeFEAxyzrot>();
+    a->SetPos(ChVector3d(0.09, -1, 0));
+    b->SetPos(ChVector3d(0.09, 1, 0));
+    a->SetRot(QuatFromAngleX(0.5));
+    a->SetAngVelLocal(3 * VECT_X);
+    b->SetPosDt(2 * VECT_Y);
+    ChContactNodeXYZRot sphere(a.get());
+    RigidState trial(sphere);
+    EXPECT_TRUE(trial.x.segment(3, 4).isApprox(a->GetRot().eigen()));
+    EXPECT_TRUE(trial.w.segment(3, 3).isApprox(a->GetAngVelLocal().eigen()));
+    ChContactSegmentXYZRot segment(a, b);
+    ChState x(14, nullptr);
+    ChStateDelta w(12, nullptr);
+    segment.ContactableGetStateBlockPosLevel(x);
+    segment.ContactableGetStateBlockVelLevel(w);
+    EXPECT_NEAR((segment.GetContactPoint(VNULL, x) - 0.09 * VECT_X).Length(), 0, 1e-12);
+    EXPECT_NEAR((segment.GetContactPointSpeed(VNULL, x, w) - VECT_Y).Length(), 0, 1e-12);
+    CheckSweptContact(segment, {&a->Variables(), &b->Variables()});
+    a->SetPos(0.09 * VECT_X);
+    CheckSweptContact(sphere, {&a->Variables()});
+}
+
+class WitnessLaw : public ChSystemSMC::ChContactForceTorqueSMC {
+  public:
+    ChWrenchd CalculateForceTorque(const ChSystemSMC&,
+                                   const ChVector3d&,
+                                   const ChVector3d& p1,
+                                   const ChVector3d& p2,
+                                   const ChVector3d&,
+                                   const ChVector3d&,
+                                   const ChContactMaterialCompositeSMC&,
+                                   double, double, double, double, ChContactable*, ChContactable*) const override {
+        return {p1.x() * VECT_X, p2.y() > 0 ? VECT_Z : VNULL};
+    }
+};
+
+TEST(ContactState, CustomLawReceivesTrialPointsAndDoesNotCarryTorque) {
+    using namespace fea;
+    ChSystemSMC sys;
+    sys.SetContactForceTorqueAlgorithm(chrono_types::make_unique<WitnessLaw>());
+    sys.SetContactStiff(true);
+    ChBody wall;
+    auto a = chrono_types::make_shared<ChNodeFEAxyzrot>();
+    auto b = chrono_types::make_shared<ChNodeFEAxyzrot>();
+    auto c = chrono_types::make_shared<ChNodeFEAxyzrot>();
+    a->SetPos(ChVector3d(0.09, -1, -1));
+    b->SetPos(ChVector3d(0.09, 1, -1));
+    c->SetPos(ChVector3d(0.09, 0, 1));
+    ChContactTriangleXYZRot face(a, b, c);
+    ChContactMaterialCompositeSMC mat;
+    ChContactSMC contact(sys.GetContactContainer().get(), &wall, &face, SweptContact(), mat);
+    const auto& k = *contact.GetJacobianK();
+    EXPECT_NEAR(k(0, 0), 1, 1e-9);
+    RigidState sa(wall);
+    ChState x(21, nullptr);
+    ChStateDelta w(18, nullptr);
+    face.ContactableGetStateBlockPosLevel(x);
+    face.ContactableGetStateBlockVelLevel(w);
+    ChVectorDynamic<> q(24);
+    x(1) += 1e-3;
+    contact.CalculateQ(sa.x, sa.w, x, w, mat, q);
+    EXPECT_NEAR(q(11) + q(17) + q(23), 1, 1e-12);
+    face.ContactableGetStateBlockPosLevel(x);
+    contact.CalculateQ(sa.x, sa.w, x, w, mat, q);
+    EXPECT_TRUE(q.isZero());
+}
+
+    #ifdef CH_TEST_PERI
+TEST(ContactState, PeridynamicsPacksOneTranslationForEachCopy) {
+    peridynamics::ChNodePeri node;
+    node.SetPos(0.09 * VECT_X);
+    peridynamics::ChNodePeri copy(node);
+    for (auto current : {&node, &copy}) {
+        ChVectorDynamic<> q = ChVectorDynamic<>::Constant(6, 99);
+        ChState x(3, nullptr);
+        current->ContactableGetStateBlockPosLevel(x);
+        current->ContactComputeQ(VECT_X, VECT_Z, VNULL, x, q, 0);
+        EXPECT_TRUE(q.tail(3).isConstant(99));
+        CheckSweptContact(*current, {&current->Variables()});
+    }
+}
+    #endif
+#endif
 
 }  // namespace
