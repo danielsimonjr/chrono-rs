@@ -198,6 +198,21 @@ impl Default for Quat {
     }
 }
 
+// The joint solver can retain a different BB iterate after a one-bit
+// change to the previous attitude. Keep the common small increments
+// independent of the host sincos implementation. Use an
+// odd/even Taylor pair through degrees nine and eight for |x| <= 1/64.
+// The first omitted cosine term is below 2.4e-25.
+pub(crate) fn increment_sin_cos(x: f64) -> (f64, f64) {
+    if x.abs() > 1. / 64. {
+        return x.sin_cos();
+    }
+    let z = x * x;
+    let s = -1. / 6. + z * (1. / 120. + z * (-1. / 5040. + z / 362880.));
+    let c = 0.5 + z * (-1. / 24. + z * (1. / 720. - z / 40320.));
+    (x + (x * z) * s, 1. - z * c)
+}
+
 // Evaluate a quaternion half-angle. For a quarter turn the binary64 argument π/4 lies
 // just below the real π/4. Its correctly rounded sine is the predecessor of 1/√2, while
 // its cosine rounds to 1/√2. Some host libraries return the same value for both, even
@@ -207,7 +222,7 @@ pub(crate) fn half_sin_cos(angle: f64) -> (f64, f64) {
     if angle.abs() == FRAC_PI_2 {
         (FRAC_1_SQRT_2.next_down().copysign(angle), FRAC_1_SQRT_2)
     } else {
-        (angle * 0.5).sin_cos()
+        increment_sin_cos(angle * 0.5)
     }
 }
 
@@ -355,6 +370,34 @@ mod tests {
             (actual - expected).norm() < 1e-12,
             "{actual:?} != {expected:?}"
         );
+    }
+
+    #[test]
+    fn joint_steps_use_the_compiled_small_half_angles() {
+        // The joint solver uses from_axis_angle for bodies outside direct contact.
+        // Compare both signs before the solver normalizes the product.
+        for (x, s, c) in [
+            (
+                3.3333333047230955e-5,
+                3.333333304105812e-5,
+                0.9999999994444445,
+            ),
+            (
+                0.002627156795578405,
+                0.002627153773494069,
+                0.9999965490255706,
+            ),
+            (
+                1.4995303640569781e-5,
+                1.4995303640007809e-5,
+                0.9999999998875705,
+            ),
+        ] {
+            for sign in [-1., 1.] {
+                let q = Quat::from_axis_angle(Vec3::Y, std::hint::black_box(2. * sign * x));
+                assert_eq!(q, Quat::new(c, 0., sign * s, 0.));
+            }
+        }
     }
 
     #[test]
