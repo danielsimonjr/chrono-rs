@@ -11,13 +11,14 @@ use chrono_rs::surface::ConnectedAsset;
 use chrono_rs::synchrono::lanes::barycentric;
 use chrono_rs::vehicle_cosim::*;
 
+const LEGACY: &str = include_str!("vehicle-cosim-granular-nodes-legacy.txt");
 const CSV: &str = include_str!("vehicle-cosim-granular-nodes.csv");
 /// Largest error of a force or moment over the largest one of its object.
 /// Measured: 0.
 const LOAD_TOL: f64 = 1e-12;
 /// Largest error of an obstacle in position (m), quaternion, velocity (m/s)
 /// and angular velocity (rad/s), and of the bed in height (m), kinetic
-/// energy (J), packing density and depth (m). Measured: 0.
+/// energy (J), packing density and depth (m). The corrected wedge differs by less than 1e-15.
 const STATE_TOL: f64 = 1e-12;
 const DT: f64 = 1e-3;
 
@@ -35,21 +36,21 @@ fn body_state(v: &[f64]) -> BodyState {
 }
 
 /// Rows of a kind and scene, without these two columns.
-fn rows(kind: &str, scene: usize) -> Vec<Vec<&'static str>> {
+fn rows(csv: &'static str, kind: &str, scene: usize) -> Vec<Vec<&'static str>> {
     let head = format!("{kind},{scene},");
-    let rows = CSV.lines().filter_map(|l| l.strip_prefix(&head));
+    let rows = csv.lines().filter_map(|l| l.strip_prefix(&head));
     rows.map(|l| l.split(',').collect()).collect()
 }
 
-fn numbers(kind: &str, scene: usize) -> Vec<Vec<f64>> {
-    let rows = rows(kind, scene);
+fn numbers(csv: &'static str, kind: &str, scene: usize) -> Vec<Vec<f64>> {
+    let rows = rows(csv, kind, scene);
     let row = |r: &Vec<&str>| r.iter().map(|x| x.parse().unwrap()).collect();
     rows.iter().map(row).collect()
 }
 
 /// The text of the `k`-th hex row of a kind.
-fn text(kind: &str, scene: usize, k: usize) -> String {
-    unhex(rows(kind, scene)[k][0])
+fn text(csv: &'static str, kind: &str, scene: usize, k: usize) -> String {
+    unhex(rows(csv, kind, scene)[k][0])
 }
 
 fn unhex(hex: &str) -> String {
@@ -146,7 +147,7 @@ fn obstacle(scene: usize, material: ContactMaterial) -> RigidObstacle {
     let half: f64 = 0.2;
     RigidObstacle {
         // The reader of the C++ rounds the vertices to single precision.
-        mesh: ConnectedAsset::from_obj(&text("K", scene, 0), false, false)
+        mesh: ConnectedAsset::from_obj(&text(CSV, "K", scene, 0), false, false)
             .unwrap()
             .mesh,
         name: "wedge".into(),
@@ -161,7 +162,7 @@ fn obstacle(scene: usize, material: ContactMaterial) -> RigidObstacle {
 
 /// The node of the specification of `scene`.
 fn node(scene: usize, method: ContactMethod, step: f64, settling: f64) -> GranularOmpTerrain {
-    let spec = text("J", scene, 0);
+    let spec = text(CSV, "J", scene, 0);
     let mut t = GranularOmpTerrain::from_json_with(&spec, method, true).unwrap();
     t.step_size = step;
     t.settling_time = settling;
@@ -195,25 +196,27 @@ fn replay(
     obstacles: usize,
 ) -> [f64; 3] {
     let quirks = t.compiled_quirks;
+    // The archived C++ terrain treated the OBJ origin as the mass center.
+    let csv = if quirks { LEGACY } else { CSV };
     let stats = t.settle().unwrap();
-    let files = rows("K", scene);
+    let files = rows(csv, "K", scene);
     let first = usize::from(files[0][0].starts_with("76202d302e")); // the text "v -0."
     assert_eq!(first, obstacles);
-    assert_eq!(t.settings_info().unwrap(), text("K", scene, first));
-    let info = text("K", scene, first + 1);
+    assert_eq!(t.settings_info().unwrap(), text(csv, "K", scene, first));
+    let info = text(csv, "K", scene, first + 1);
     let time: f64 = info.split_whitespace().last().unwrap().parse().unwrap();
     if quirks {
         same_text(&t.settling_info(time).unwrap(), &info);
     }
-    let p = &numbers("P", scene)[0];
+    let p = &numbers(csv, "P", scene)[0];
     assert_eq!(p[0] == 1., t.supports_mesh());
     assert_eq!([t.length, t.width], p[1..3]);
     assert_eq!([t.num_particles() as f64, t.num_contacts() as f64], p[3..5]);
     assert!(stats.steps > 0);
 
     let mut worst = [0f64; 3];
-    let q = numbers("Q", scene);
-    let o = numbers("O", scene);
+    let q = numbers(csv, "Q", scene);
+    let o = numbers(csv, "O", scene);
     let bed = |t: &GranularOmpTerrain, k: usize, worst: &mut [f64; 3]| {
         if quirks {
             let (eta, depth) = t.packing_density().unwrap();
@@ -248,9 +251,9 @@ fn replay(
     t.on_initialize(setup).unwrap();
     let mesh = setup.interface == Some(InterfaceType::Mesh);
     let n = setup.geometry.len();
-    let states = numbers(if mesh { "V" } else { "X" }, scene);
-    let loads = numbers(if mesh { "N" } else { "F" }, scene);
-    let counts = numbers("C", scene);
+    let states = numbers(csv, if mesh { "V" } else { "X" }, scene);
+    let loads = numbers(csv, if mesh { "N" } else { "F" }, scene);
+    let counts = numbers(csv, "C", scene);
     let mut report = String::new();
     // The largest load of each object.
     let largest = |i: usize| {
@@ -305,12 +308,12 @@ fn replay(
         bed(t, k + 1, &mut worst);
     }
     if mesh {
-        assert_eq!(report, text("K", scene, first + 2));
+        assert_eq!(report, text(csv, "K", scene, first + 2));
     }
-    same_text(&t.write_checkpoint().unwrap(), &text("L", scene, 0));
-    let id: i32 = rows("W", scene)[0][0].parse().unwrap();
+    same_text(&t.write_checkpoint().unwrap(), &text(csv, "L", scene, 0));
+    let id: i32 = rows(csv, "W", scene)[0][0].parse().unwrap();
     let file = t.visualization_file(id).unwrap();
-    let want = unhex(rows("W", scene)[0][1]);
+    let want = unhex(rows(csv, "W", scene)[0][1]);
     same_text(&file.replace(',', " "), &want.replace(',', " "));
     assert!(t.visualization_file(i32::MAX).is_none());
     println!(
@@ -405,7 +408,7 @@ fn an_obstacle_and_a_mesh_object() {
         let mut t = sheet_scene(quirks, height);
         t.settle().unwrap();
         t.on_initialize(&sheet_setup()).unwrap();
-        for s in &numbers("V", 3)[..12] {
+        for s in &numbers(CSV, "V", 3)[..12] {
             let (p, v) = s[2..].split_at((s.len() - 2) / 2);
             let state = MeshState {
                 vpos: p.chunks(3).map(vec3).collect(),
@@ -424,7 +427,7 @@ fn an_obstacle_and_a_mesh_object() {
 
 #[test]
 fn barycentric_coordinates() {
-    let table = numbers("B", 0);
+    let table = numbers(CSV, "B", 0);
     assert_eq!(table.len(), 6);
     for r in table {
         let [a, b, c, p, want] = [0, 3, 6, 9, 12].map(|k| vec3(&r[k..]));
