@@ -234,7 +234,8 @@ void VehicleWheelAssembly::Initialize(std::shared_ptr<ChBodyAuxRef> chassis_body
                 auto mat = chrono_types::make_shared<ChVisualMaterial>();
                 mat->SetDiffuseColor({0.35f, 0.32f, 0.29f});
                 mat->SetRoughness(0.6f);
-                utils::ChBodyGeometry::AddVisualizationCylinder(rack, rack_pos + ChVector3d(0, -0.2, 0), rack_pos + ChVector3d(0, +0.2, 0), 0.025, mat);
+                // The endpoints are in rack coordinates. The body already carries the suspension mount translation.
+                utils::ChBodyGeometry::AddVisualizationCylinder(rack, ChVector3d(0, -0.2, 0), ChVector3d(0, +0.2, 0), 0.025, mat);
             }
 
             rack_motor = chrono_types::make_shared<ChLinkMotorLinearPosition>();
