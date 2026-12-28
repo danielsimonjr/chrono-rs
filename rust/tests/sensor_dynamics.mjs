@@ -43,12 +43,12 @@ const later = [
 ];
 
 const dynamics = await createDynamicsManager(module);
-for (const s of first) dynamics.addSensor({ ...s, compiledQuirks: true });
+for (const s of first) dynamics.addSensor(s);
 let checked = 0, worst = 0;
 for (let step = 1; step <= 300; step++) {
     const bodies = rows.filter(r => r[0] === 0 && r[1] === step);
     const time = bodies[0][2];
-    if (step === 123) for (const s of later) dynamics.addSensor({ ...s, time, compiledQuirks: true });
+    if (step === 123) for (const s of later) dynamics.addSensor({ ...s, time });
     dynamics.update(time, [0.3, -0.2, -9.81], bodies.map(r => ({
         position: r.slice(4, 7), rotation: r.slice(7, 11), velocity: r.slice(11, 14),
         angularVelocity: r.slice(14, 17), acceleration: r.slice(17, 20), angularAcceleration: r.slice(20, 23),
@@ -60,7 +60,7 @@ for (let step = 1; step <= 300; step++) {
         assert.equal(b.values !== null, r[6] === 1);
         (b.values ?? [0, 0, 0, 0]).forEach((v, i) => {
             const e = r[7 + i];
-            if (Number.isNaN(e)) return assert.ok(Number.isNaN(v));
+            assert.ok(Number.isFinite(v) && Number.isFinite(e));
             const d = Math.abs(v - e);
             assert.ok(d <= TOLERANCE, `step ${step} sensor ${r[3]}: ${v} != ${e}`);
             worst = Math.max(worst, d);

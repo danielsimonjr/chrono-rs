@@ -130,28 +130,18 @@ CH_SENSOR_API void ChFilterMagnetometerUpdate::Apply() {
     double theta = pos.y() * CH_DEG_TO_RAD;  // latitude
     double h = pos.z();                      // altitude
 
-    double cos_theta_m = std::cos(theta) * std::cos(theta_0) + std::sin(theta) * std::sin(theta_0) * cos(phi - phi_0);
-    double sin_theta_m = std::sin(std::acos(cos_theta_m));
+    // Project the unit vector to the magnetic pole on the local east, north and up axes.
+    // This uses geographic latitude directly and stays finite at either magnetic pole.
+    const double delta = phi_0 - phi;
+    const double east = std::cos(theta_0) * std::sin(delta);
+    const double north = std::sin(theta_0) * std::cos(theta) - std::cos(theta_0) * std::sin(theta) * std::cos(delta);
+    const double up = std::sin(theta_0) * std::sin(theta) + std::cos(theta_0) * std::cos(theta) * std::cos(delta);
+    const double q = EARTH_RADIUS / (EARTH_RADIUS + h);
+    const double scale = std::abs(B_0 * (q * q * q));
+    const ChVector3d mag_field = scale * ChVector3d(east, north, 2 * up);
 
-    double q = EARTH_RADIUS / (EARTH_RADIUS + h);
-    double B_abs = std::abs(B_0 * (q * q * q) * std::sqrt(1 + 3 * cos_theta_m * cos_theta_m));
-
-    double alpha = std::atan2(2 * cos_theta_m, sin_theta_m);
-    double beta = std::sin(theta_0);
-    if (cos_theta_m > beta) {
-        beta = std::asin(std::sin(phi - phi_0) * (std::cos(theta_0) / sin_theta_m));
-    } else {
-        beta = std::asin(std::cos(phi - phi_0) * (std::cos(theta_0) / sin_theta_m));
-    }
-
-    // get magnetic field in sensor frame
-    double H = B_abs * std::cos(alpha);
-    ChVector3d mag_field = {H * std::cos(beta), H * std::sin(beta), B_abs * std::sin(alpha)};
-
-    double ang;
-    ChVector3d axis;
-    m_magSensor->m_keyframes[0].GetRot().GetAngleAxis(ang, axis);
-    ChVector3d mag_field_sensor = m_magSensor->m_keyframes[0].GetRot().Rotate(mag_field);
+    // Preserve the window's first pose for the projection of the mean-position field.
+    ChVector3d mag_field_sensor = m_magSensor->m_keyframes.front().GetRot().RotateBack(mag_field);
 
     if (m_noise_model) {
         m_noise_model->AddNoise(mag_field_sensor);

@@ -87,7 +87,6 @@ fn sensors(first: bool, time: f64) -> Vec<DynamicSensor> {
         .map(|(kind, parent, rate, offset, noise, window, lag)| {
             let mut s = DynamicSensor::new(kind, parent, rate, offset, noise, time).unwrap();
             assert!(s.set_collection_window(window) && s.set_lag(lag));
-            s.set_compiled_quirks(true);
             s
         })
         .collect()
@@ -104,14 +103,6 @@ fn body(row: &[f64]) -> Body {
     b
 }
 
-fn close(actual: f64, expected: f64) -> f64 {
-    if expected.is_nan() {
-        assert!(actual.is_nan(), "{actual} is not NaN");
-        return 0.;
-    }
-    (actual - expected).abs()
-}
-
 #[test]
 fn dynamic_sensors_match_cpp() {
     let rows = rows();
@@ -125,7 +116,7 @@ fn dynamic_sensors_match_cpp() {
         .filter(|r| r[0] == 2.)
         .map(|r| r[2] as u32)
         .collect();
-    let (mut checked, mut worst, mut nan) = (0, 0f64, 0);
+    let (mut checked, mut worst) = (0, 0f64);
     for step in 1..=300 {
         let bodies: Vec<&Vec<f64>> = rows
             .iter()
@@ -157,8 +148,8 @@ fn dynamic_sensors_match_cpp() {
             );
             let values = reading.values.unwrap_or([0.; 4]);
             for (a, e) in values.iter().zip(&r[7..11]) {
-                nan += usize::from(e.is_nan());
-                let d = close(*a, *e);
+                assert!(a.is_finite() && e.is_finite());
+                let d = (a - e).abs();
                 assert!(d <= TOLERANCE, "step {step} sensor {}: {a} != {e}", r[3]);
                 worst = worst.max(d);
             }
@@ -166,7 +157,6 @@ fn dynamic_sensors_match_cpp() {
         }
     }
     assert_eq!(checked, 300 * 12 + 178 * 2);
-    assert!(nan > 0, "the pole magnetometer gives NaN");
     println!("{checked} readings, largest difference {worst:e}");
 }
 
@@ -199,7 +189,7 @@ fn noise_models_match_cpp() {
             .add_noise_interval(data, r[3] as f32, r[4] as f32)
             .unwrap();
         for (a, e) in [v.x, v.y, v.z].iter().zip(&r[5..8]) {
-            let d = close(*a, *e);
+            let d = (a - e).abs();
             assert!(d <= TOLERANCE, "model {} call {c}: {a} != {e}", r[1]);
             worst = worst.max(d);
         }
@@ -234,5 +224,32 @@ fn sensors_keep_their_reference_and_plain_noise_calls() {
             Some(a.add_noise(data)),
             b.add_noise_interval(data, t, t + 1.)
         );
+    }
+}
+
+#[test]
+fn mounted_specific_force_and_rates_keep_archived_behavior_opt_in() {
+    let mut m = DynamicsManager::new();
+    let gravity = Vec3::new(0., 0., -9.81);
+    let mut b = Body::new(1., Vec3::ZERO).unwrap();
+    b.orientation = Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
+    b.acceleration = gravity;
+    b.angular_velocity = Vec3::X;
+    let mount = Frame::new(
+        Vec3::ZERO,
+        Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2),
+    );
+    for kind in [Kind::Accelerometer, Kind::Gyroscope] {
+        for archived in [false, true] {
+            let mut s = DynamicSensor::new(kind, 0, 10., mount, None, 0.).unwrap();
+            s.set_compiled_quirks(archived);
+            m.add(s).unwrap();
+        }
+    }
+    m.update(0., gravity, &[b]).unwrap();
+    let expected = [Vec3::ZERO, Vec3::new(0., -9.81, -9.81), -Vec3::Y, Vec3::X];
+    for (i, e) in expected.iter().enumerate() {
+        let v = m.most_recent_buffer(i, 0.).unwrap().values.unwrap();
+        assert!((Vec3::new(v[0], v[1], v[2]) - *e).norm() < 1e-12);
     }
 }

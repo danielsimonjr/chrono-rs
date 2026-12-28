@@ -173,8 +173,7 @@ pub fn gyroscope(body: &Body) -> Vec3 {
 
 /// Single keyframe following ChAccelerometerSensor::PushKeyFrame (m/s²).
 /// Offset is body-local. Supply center acceleration, angular acceleration
-/// and gravity in world axes. Chrono subtracts body-rotated gravity from
-/// the world acceleration of the point.
+/// and gravity in world axes. Returns specific force in body axes for an aligned mount.
 pub fn accelerometer(
     body: &Body,
     offset: Vec3,
@@ -182,36 +181,50 @@ pub fn accelerometer(
     angular_acceleration: Vec3,
     gravity: Vec3,
 ) -> Vec3 {
+    let point = point_acceleration(body, offset, acceleration, angular_acceleration);
+    body.orientation.conjugate().rotate(point - gravity)
+}
+
+fn point_acceleration(
+    body: &Body,
+    offset: Vec3,
+    acceleration: Vec3,
+    angular_acceleration: Vec3,
+) -> Vec3 {
     let r = body.orientation.rotate(offset);
     let w = body.angular_velocity;
     acceleration + angular_acceleration.cross(r) + w.cross(w.cross(r))
-        - body.orientation.rotate(gravity)
 }
 
 /// ChFilterMagnetometerUpdate dipole model in gauss, at a world-space sensor pose.
 pub fn magnetometer(pose: Frame, reference: Vec3) -> Vec3 {
     let position = cartesian_to_gps(pose.position, reference);
-    pose.rotation.rotate(magnetic_field(position, false))
+    pose.rotation
+        .conjugate()
+        .rotate(magnetic_field(position, false))
 }
 
-/// Dipole field of ChFilterMagnetometerUpdate in gauss at a GPS position
-/// (degrees, degrees, metres), in the axes before the sensor rotation. The
-/// pole lies at 80.65° N 72.68° W. At the magnetic pole the bearing of the
-/// horizontal component is undefined: Chrono divides by zero there and the
-/// rounding of `acos` and `asin` arguments can leave their domain. Without
-/// `compiled_quirks` both arguments are clamped and a zero horizontal
-/// component gets bearing zero.
+/// East, north and vertical dipole components in gauss at a GPS position.
+/// Projecting the pole directly avoids an undefined azimuth at the poles.
 pub(crate) fn magnetic_field(position: Vec3, compiled_quirks: bool) -> Vec3 {
     let (theta_0, phi_0, b_0) = (80.65_f64.to_radians(), (-72.68_f64).to_radians(), 0.305);
+    let q = EARTH_RADIUS / (EARTH_RADIUS + position.z);
+    if !compiled_quirks {
+        let (east, north, up) = enu_axes(position);
+        let pole = Vec3::new(
+            theta_0.cos() * phi_0.cos(),
+            theta_0.cos() * phi_0.sin(),
+            theta_0.sin(),
+        );
+        return (b_0 * (q * q * q)).abs()
+            * Vec3::new(east.dot(pole), north.dot(pole), 2. * up.dot(pole));
+    }
+    // Preserve the 47d2a9b0d1 polar-angle formula and its singularity for archived traces.
     let phi = position.x.to_radians();
     let theta = position.y.to_radians();
-    let mut cos_theta_m =
+    let cos_theta_m =
         theta.cos() * theta_0.cos() + theta.sin() * theta_0.sin() * (phi - phi_0).cos();
-    if !compiled_quirks {
-        cos_theta_m = cos_theta_m.clamp(-1., 1.);
-    }
     let sin_theta_m = cos_theta_m.acos().sin();
-    let q = EARTH_RADIUS / (EARTH_RADIUS + position.z);
     let b_abs = (b_0 * (q * q * q) * (1. + 3. * cos_theta_m * cos_theta_m).sqrt()).abs();
     let alpha = (2. * cos_theta_m).atan2(sin_theta_m);
     let bearing = if cos_theta_m > theta_0.sin() {
@@ -220,13 +233,7 @@ pub(crate) fn magnetic_field(position: Vec3, compiled_quirks: bool) -> Vec3 {
         (phi - phi_0).cos()
     };
     let ratio = bearing * (theta_0.cos() / sin_theta_m);
-    let beta = if compiled_quirks {
-        ratio.asin()
-    } else if sin_theta_m == 0. {
-        0.
-    } else {
-        ratio.clamp(-1., 1.).asin()
-    };
+    let beta = ratio.asin();
     let h = b_abs * alpha.cos();
     Vec3::new(h * beta.cos(), h * beta.sin(), b_abs * alpha.sin())
 }
@@ -298,18 +305,23 @@ mod tests {
         near(gyroscope(&body), 2. * Vec3::Y);
         near(
             accelerometer(&body, Vec3::X, Vec3::ZERO, Vec3::Z, gravity),
-            Vec3::new(-4., -8.81, 0.),
+            Vec3::new(-4., 9.81, -1.),
         );
     }
 
     #[test]
     fn magnetic_field_scales_with_inverse_cube_of_radius() {
-        let reference = Vec3::new(17.32, 90., 0.);
-        near(magnetometer(Frame::IDENTITY, reference), 0.305 * Vec3::X);
+        let reference = Vec3::new(17.32, 0., 0.);
+        let pole = 80.65_f64.to_radians();
+        let field = 0.305 * Vec3::new(-pole.cos(), pole.sin(), 0.);
+        near(magnetometer(Frame::IDENTITY, reference), field);
         let elevated = Frame::new(
             EARTH_RADIUS * Vec3::Z,
             Quat::from_axis_angle(Vec3::Z, FRAC_PI_2),
         );
-        near(magnetometer(elevated, reference), (0.305 / 8.) * Vec3::Y);
+        near(
+            magnetometer(elevated, reference),
+            Vec3::new(field.y, -field.x, 0.) / 8.,
+        );
     }
 }

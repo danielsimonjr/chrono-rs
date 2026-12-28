@@ -25,9 +25,9 @@ pub enum Axis {
 pub enum Kind {
     /// Longitude, latitude, altitude and the keyframe time.
     Gps { reference: Vec3 },
-    /// Point acceleration plus the rotated opposite of gravity, in m/s².
+    /// Specific force at the sensor origin in sensor axes, in m/s².
     Accelerometer,
-    /// Body angular velocity in local axes, in rad/s.
+    /// Angular velocity in sensor axes, in rad/s.
     Gyroscope,
     /// Dipole field in gauss in sensor axes.
     Magnetometer { reference: Vec3 },
@@ -185,10 +185,8 @@ impl DynamicSensor {
         self.base.set_update_rate(rate)
     }
 
-    /// Reproduce the compiled sensors where they contradict the buffer
-    /// documentation: the GPS stamps the previous keyframe time (zero
-    /// without a window), the tachometer never sets its stamp or launch
-    /// count, and the magnetometer divides by zero at the magnetic pole.
+    /// Replay 47d2a9b0d1 with previous-keyframe GPS timestamps, missing tachometer
+    /// metadata, historical IMU frames and the singular polar-angle dipole formula.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -225,22 +223,32 @@ impl DynamicSensor {
     fn push_keyframe(&mut self, body: &Body, time: f64, gravity: Vec3) {
         let world = Frame::new(body.position, body.orientation);
         let point = world.position + body.orientation.rotate(self.base.offset_pose().position);
+        let mount = self.base.offset_pose().rotation;
+        let rotation = body.orientation * mount;
         let value = match self.kind {
-            Kind::Gps { .. } => point,
-            Kind::Accelerometer => super::accelerometer(
-                body,
-                self.base.offset_pose().position,
-                body.acceleration,
-                body.angular_acceleration,
-                gravity,
-            ),
+            Kind::Gps { .. } | Kind::Magnetometer { .. } => point,
+            Kind::Accelerometer => {
+                let acc = super::point_acceleration(
+                    body,
+                    self.base.offset_pose().position,
+                    body.acceleration,
+                    body.angular_acceleration,
+                );
+                if self.compiled_quirks {
+                    acc - body.orientation.rotate(gravity)
+                } else {
+                    rotation.conjugate().rotate(acc - gravity)
+                }
+            }
+            Kind::Gyroscope if !self.compiled_quirks => {
+                mount.conjugate().rotate(super::gyroscope(body))
+            }
             Kind::Gyroscope | Kind::Tachometer { .. } => super::gyroscope(body),
-            Kind::Magnetometer { .. } => point,
         };
         self.keyframes.push(Keyframe {
             time: time as f32,
             value,
-            frame: Frame::new(point, body.orientation * self.base.offset_pose().rotation),
+            frame: Frame::new(point, rotation),
         });
     }
 
@@ -287,10 +295,13 @@ impl DynamicSensor {
             Kind::Magnetometer { reference } => {
                 let position = cartesian_to_gps(self.average(), reference);
                 let field = magnetic_field(position, self.compiled_quirks);
-                let v = noisy(
-                    &mut self.noise,
-                    self.keyframes[0].frame.rotation.rotate(field),
-                );
+                let rotation = self.keyframes[0].frame.rotation;
+                let projection = if self.compiled_quirks {
+                    rotation
+                } else {
+                    rotation.conjugate()
+                };
+                let v = noisy(&mut self.noise, projection.rotate(field));
                 [v.x, v.y, v.z, 0.]
             }
             Kind::Tachometer { axis } => {
