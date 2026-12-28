@@ -14,7 +14,9 @@
 
 #include "gtest/gtest.h"
 
+#include "chrono/physics/ChBodyAuxRef.h"
 #include "chrono/physics/ChContactContainerNSC.h"
+#include "chrono/physics/ChContactSMC.h"
 #include "chrono/serialization/ChArchiveBinary.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 #include "chrono/solver/ChSolverPSOR.h"
@@ -267,6 +269,117 @@ TEST(ContactState, ContactSlotDoesNotTransferComplianceBetweenPairs) {
         EXPECT_NEAR(rigid, Impact(fresh, wall, second, 0, rolling), 1e-9);
         EXPECT_NEAR(Impact(sys, wall, first, 0, rolling, 1e-4), soft, 1e-9);
         EXPECT_NEAR(Impact(sys, wall, second, 1, rolling, 1e-4), 1, 1e-9);
+    }
+}
+
+struct RigidState {
+    explicit RigidState(ChContactable& item) {
+        item.ContactableGetStateBlockPosLevel(x);
+        item.ContactableGetStateBlockVelLevel(w);
+    }
+
+    ChState x{7, nullptr};
+    ChStateDelta w{6, nullptr};
+};
+
+TEST(ContactState, PointVelocityUsesTrialOrientation) {
+    ChBody body;
+    body.SetRot(QuatFromAngleZ(CH_PI / 2));
+    body.SetAngVelLocal(2 * VECT_Z);
+    ChContactable& item = body;
+    RigidState trial(item);
+    auto speed = [&]() { return item.GetContactPointSpeed(VECT_X, trial.x, trial.w); };
+    EXPECT_NEAR((speed() + 2 * VECT_X).Length(), 0, 1e-12);
+    EXPECT_NEAR((speed() - item.GetContactPointSpeed(body.TransformPointLocalToParent(VECT_X))).Length(), 0, 1e-12);
+
+    trial.x(0) = 5;
+    EXPECT_NEAR((speed() + 2 * VECT_X).Length(), 0, 1e-12);
+    trial.x.segment(3, 4) = QUNIT.eigen();
+    EXPECT_NEAR((speed() - 2 * VECT_Y).Length(), 0, 1e-12);
+    trial.x.segment(3, 4) = QuatFromAngleAxis(0.7, ChVector3d(1, 2, -1).GetNormalized()).eigen();
+    const ChVector3d linear(0.5, 0, -2);
+    trial.w.segment(0, 3) = linear.eigen();
+    ChFrameMoving<> moving(ChCoordsysd(trial.x.segment(0, 7)));
+    moving.SetPosDt(linear);
+    moving.SetAngVelLocal(2 * VECT_Z);
+    EXPECT_NEAR((speed() - moving.PointSpeedLocalToParent(VECT_X)).Length(), 0, 1e-12);
+    trial.w.segment(3, 3).setZero();
+    EXPECT_EQ(speed(), linear);
+    EXPECT_EQ(body.GetPos(), VNULL);
+    EXPECT_EQ(body.GetRot(), QuatFromAngleZ(CH_PI / 2));
+    EXPECT_NEAR((body.GetAngVelLocal() - 2 * VECT_Z).Length(), 0, 1e-12);
+}
+
+// Independent Hooke model for two unit masses. Attach both world points to the live COM frames,
+// transport them with the trial frames, and assemble world forces and local moments directly.
+ChVectorDynamic<> HookeQ(ChBody& a,
+                         ChBody& b,
+                         const ChCollisionInfo& hit,
+                         const RigidState& sa,
+                         const RigidState& sb,
+                         const ChContactMaterialCompositeSMC& mat) {
+    ChFrameMoving<> fa(ChCoordsysd(sa.x.segment(0, 7)));
+    ChFrameMoving<> fb(ChCoordsysd(sb.x.segment(0, 7)));
+    fa.SetPosDt(ChVector3d(sa.w.segment(0, 3)));
+    fb.SetPosDt(ChVector3d(sb.w.segment(0, 3)));
+    fa.SetAngVelLocal(ChVector3d(sa.w.segment(3, 3)));
+    fb.SetAngVelLocal(ChVector3d(sb.w.segment(3, 3)));
+    const auto ra = a.GetFrameCOMToAbs().TransformPointParentToLocal(hit.vpA);
+    const auto rb = b.GetFrameCOMToAbs().TransformPointParentToLocal(hit.vpB);
+    const auto gap = fa.TransformPointLocalToParent(ra) - fb.TransformPointLocalToParent(rb);
+    const auto normal = gap.GetNormalized();
+    const auto speed = Vdot(fb.PointSpeedLocalToParent(rb) - fa.PointSpeedLocalToParent(ra), normal);
+    const auto force = (mat.kn * gap.Length() - 0.5 * mat.gn * speed) * normal;
+    ChVectorDynamic<> q(12);
+    q.segment(0, 3) = -force.eigen();
+    q.segment(3, 3) = -Vcross(ra, fa.TransformDirectionParentToLocal(force)).eigen();
+    q.segment(6, 3) = force.eigen();
+    q.segment(9, 3) = Vcross(rb, fb.TransformDirectionParentToLocal(force)).eigen();
+    return q;
+}
+
+TEST(ContactState, PenaltyForcesUseCenterOfMassCoordinates) {
+    for (int aux : {0, 1, 2}) {
+        for (const auto& rotation : {QUNIT, QuatFromAngleZ(0.7)}) {
+            ChSystemSMC sys;
+            sys.SetContactForceModel(ChSystemSMC::Hooke);
+            sys.UseMaterialProperties(false);
+            auto ref = chrono_types::make_shared<ChBodyAuxRef>();
+            ref->SetFrameRefToCOM(ChFramed(0.2 * VECT_X, rotation));
+            ref->SetFrameCOMToAbs(ChFramed());
+            auto a = aux == 1 ? ref : chrono_types::make_shared<ChBody>();
+            auto b = aux == 2 ? ref : chrono_types::make_shared<ChBody>();
+            sys.AddBody(a);
+            sys.AddBody(b);
+            sys.Setup();
+            auto hit = Contact(*a, *b, 0.01);
+            ChContactMaterialCompositeSMC mat;
+            mat.kn = 1000;
+            ChContactSMC contact(sys.GetContactContainer().get(), a.get(), b.get(), hit, mat);
+            RigidState sa(*a), sb(*b);
+            ChVectorDynamic<> q(12);
+            contact.CalculateQ(sa.x, sa.w, sb.x, sb.w, mat, q);
+            ChVectorDynamic<> residual = ChVectorDynamic<>::Zero(12);
+            contact.ContIntLoadResidual_F(residual, 1.);
+            ChVectorDynamic<> expected = ChVectorDynamic<>::Zero(12);
+            expected(0) = -10;
+            expected(6) = 10;
+            EXPECT_NEAR((q - expected).norm(), 0, 1e-11);
+            EXPECT_NEAR((residual - expected).norm(), 0, 1e-11);
+            EXPECT_NEAR((contact.GetContactForceAbs() - 10 * VECT_X).Length(), 0, 1e-11);
+
+            // Trial pose and angular velocity exercise both moment arms and normal damping.
+            sa.x(1) = 0.001;
+            sa.x.segment(3, 4) = QuatFromAngleZ(0.003).eigen();
+            sa.w(5) = 0.5;
+            mat.gn = 5;
+            contact.CalculateQ(sa.x, sa.w, sb.x, sb.w, mat, q);
+            EXPECT_NEAR((q - HookeQ(*a, *b, hit, sa, sb, mat)).norm(), 0, 1e-10);
+            EXPECT_EQ(ref->GetPos(), VNULL);
+            EXPECT_EQ(ref->GetRot(), QUNIT);
+            EXPECT_EQ(ref->GetFrameRefToAbs().GetPos(), 0.2 * VECT_X);
+            EXPECT_EQ(ref->GetFrameRefToAbs().GetRot(), rotation);
+        }
     }
 }
 

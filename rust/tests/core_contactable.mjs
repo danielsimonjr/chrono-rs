@@ -1,4 +1,4 @@
-// Replays rust/tests/core-contactable.csv (src/tests/rust/core-contactable.sh) through createSystem.contactable with
+// Replays rust/tests/core-contactable.csv (src/tests/rust/core-contactable.sh at 47d2a9b0d1) through createSystem.contactable with
 // the tolerance of core_contactable.rs: ChContactable as ChBody implements it. Then the user data, the collision model,
 // the memory after the largest residual, and rejections.
 import assert from "node:assert/strict";

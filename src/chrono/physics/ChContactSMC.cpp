@@ -16,6 +16,7 @@
 //
 // =============================================================================
 
+#include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChContactSMC.h"
 
 namespace chrono {
@@ -268,10 +269,15 @@ void ChContactSMC::CalculateQ(const ChState& stateA_x,                   // stat
                               const ChContactMaterialCompositeSMC& mat,  // composite material for contact pair
                               ChVectorDynamic<>& Q                       // output generalized forces
 ) {
-    // Express contact points in local frames.
-    // We assume that these points remain fixed to their respective contactable objects.
-    ChVector3d p1_loc = this->objA->GetCollisionModelFrame().TransformPointParentToLocal(this->p1);
-    ChVector3d p2_loc = this->objB->GetCollisionModelFrame().TransformPointParentToLocal(this->p2);
+    // A rigid body's state describes its COM, even when collision shapes use an auxiliary frame.
+    // Other contactables continue to use their collision frame for local points.
+    auto local_point = [](ChContactable* object, const ChVector3d& point) {
+        if (auto body = dynamic_cast<ChBody*>(object))
+            return body->GetFrameCOMToAbs().TransformPointParentToLocal(point);
+        return object->GetCollisionModelFrame().TransformPointParentToLocal(point);
+    };
+    ChVector3d p1_loc = local_point(objA, p1);
+    ChVector3d p2_loc = local_point(objB, p2);
 
     // Express the local points in global frame
     ChVector3d p1_abs = this->objA->GetContactPoint(p1_loc, stateA_x);
