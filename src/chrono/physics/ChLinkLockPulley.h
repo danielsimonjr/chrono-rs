@@ -160,6 +160,10 @@ class ChApi ChLinkLockPulley : public ChLinkLockLock {
 
     /// Method to allow deserialization of transient data from archives.
     virtual void ArchiveIn(ChArchiveIn& archive_in) override;
+
+  protected:
+    // Update already set the imposed span and phase. Do not replace them with a generic lock motion law.
+    virtual void UpdateTime(double time) override { ChLinkLock::UpdateTime(time); }
 };
 
 CH_CLASS_VERSION(ChLinkLockPulley, 0)

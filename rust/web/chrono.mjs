@@ -36233,6 +36233,7 @@ function lockObject(wasm) {
                 constraintCt: Array.from({ length: m }, (_, j) => v[3 * j + 2]),
                 reactionForce: Array.from(v.slice(at, at + 3)), reactionTorque: Array.from(v.slice(at + 3, at + 6)),
                 residualCqL: Array.from(v.slice(at + 6, at + 18)), residualF: Array.from(v.slice(at + 18, at + 30)),
+                multipliers: Array.from(v.slice(at + 30)),
             };
         },
     };

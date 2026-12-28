@@ -104,12 +104,18 @@ function compare(got, row, what) {
 
 let worst = 0;
 for (const [c, { input, rows }] of cases.entries()) {
+    // The HeldPulley control refreshes the physical belt on every step.
+    // The input still requests five updates without visual assets.
+    if (c === 2) {
+        assert.equal(rows.filter(row => row[2] === 0).length, 5);
+        assert.equal(input[1], 1);
+    }
     const link = await make(input, rows[0], input[1] === 0);
     for (const [k, row] of rows.entries())
         worst = Math.max(worst, compare(step(link, input[0], row), row, `case ${c} step ${k}`));
 }
 
-// By default the pulley holds the belt length: no residual without a phase, where the compiled one is the belt length.
+// By default the pulley holds the belt length: no residual without a phase, where the old compiled residual was the full length.
 {
     const { input, rows } = cases[0], link = await make(input, rows[0], false);
     for (const row of rows.filter(r => r[2] === 1)) {
@@ -180,14 +186,27 @@ for (const [phase, compiled, way] of [[4, false, 1], [-4, false, -1], [4 + TAU, 
         link.initialize(identity);
         link.update(0);
     }
-    // The compiled pulley clears the imposed position before its row; an update that keeps the markers imposes it.
+    // A physics-only update recomputes the phase using the current behavior.
+    if (compiled) assert.equal(p.saveInternalState()[15], 0);
     p.setCompiledQuirks(false);
     p.update(0, { visualAssets: false });
-    assert.ok(Math.abs(-2 - p.saveInternalState()[15] - way * 0.1 * Math.PI) < 1e-14);
+    const corrected = compiled && phase === 4 ? 1 : way;
+    assert.ok(Math.abs(-2 - p.saveInternalState()[15] - corrected * 0.1 * Math.PI) < 1e-14);
     assert.ok(Math.abs(g.saveInternalState()[20] - way * Math.SQRT1_2) < 1e-14);
 }
 
-// Friction against the sliding of a pin on the wall: none in the compiled class, whose X row is free.
+{
+    const p = await createLinkLockPulley(source, { radius1: 0.25, radius2: 0.25 });
+    p.setBodies(at([0, 0, 0]), at([2, 0, 0]));
+    p.initialize(identity);
+    for (const d of [2, 3, 1.5]) {
+        p.setBodies(at([0, 0, 0]), at([d, 0, 0]));
+        p.update(0, { visualAssets: false });
+        assert.ok(Math.abs(p.saveInternalState()[2] - d) < 1e-12);
+    }
+}
+
+// Friction against the sliding of a pin on the wall: none in the historical class, whose X row is free.
 for (const compiled of [false, true]) {
     const c = await createLinkLockClearance(source, { friction: 0.3, diameter: 0.4 });
     c.setCompiledQuirks(compiled);
@@ -199,6 +218,45 @@ for (const compiled of [false, true]) {
     const f = c.loads([0, 0, 0, 0]).residualF;
     assert.ok(Math.abs(f[1] + (compiled ? 0 : 15)) < 1e-13 && Math.abs(f[7] - (compiled ? 0 : 15)) < 1e-13);
     assert.deepEqual([c.getContactForceNormal(), c.getContactSpeedTangential()], [50, compiled ? 0 : 2]);
+    assert.ok(Math.abs(f[5] + (compiled ? 0 : 3)) < 1e-13 && Math.abs(f[11] - (compiled ? 0 : 4.5)) < 1e-13);
+    if (!compiled) {
+        c.setBodies(at([0.1, 0, 0.75], [0, 2, 0]), at([0, 0, 0]));
+        c.loads([0, 0, 0, 50]);
+        c.update(0);
+        assert.ok(Math.abs(c.getContactPosAbs()[2] - 0.75) < 1e-14);
+        const shifted = c.loads([0, 0, 0, 0]).residualF;
+        assert.ok(Math.abs(shifted[3]) < 1e-13 && Math.abs(shifted[5] + 3) < 1e-13);
+    }
+    c.setBodies(at([0.05, 0, 0], [0, 2, 0]), at([0, 0, 0]));
+    c.loads([0, 0, 0, 50]);
+    c.update(0);
+    if (!compiled) assert.deepEqual([c.getContactForceNormal(), c.getContactSpeedTangential()], [0, 0]);
+}
+
+// Keep the hole axis at zero radius, pure axial separation and both sides of the wall.
+for (const angle of [0, Math.PI / 2, 0.7]) {
+    const c = await createLinkLockClearance(source, { clearance: 0.05, restitution: 0 });
+    const marker = { ...identity, rotation: [Math.cos(angle / 2), 0, Math.sin(angle / 2), 0] };
+    const axis = [Math.sin(angle), 0, Math.cos(angle)], tangent = [Math.cos(angle), 0, -Math.sin(angle)];
+    c.setBodies(at(identity.position), at(identity.position));
+    c.initialize(marker, marker, { relative: true });
+    for (const axial of [0, 0.25]) for (const radial of [0, 0.05, 0, -0.05, 0]) {
+        c.setBodies(at(axis.map((x, i) => axial * x + radial * tangent[i])), at(identity.position));
+        c.update(0);
+        const [w, x, y, z] = c.state().marker2.rot;
+        const actual = [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+        assert.ok(actual.every((v, i) => Math.abs(v - axis[i]) < 1e-12));
+        if (radial) assert.ok(c.getContactNormalAbs().every((v, i) => Math.abs(v + Math.sign(radial) * tangent[i]) < 1e-12));
+    }
+}
+
+for (const [x, speed, expected] of [[0.1, 1, -0.9], [0.0999, 1, -0.9], [0.1, -1, 0], [0.1, 0.01, 0], [0.05, 1, 50]]) {
+    const c = await createLinkLockClearance(source, { restitution: 0.9 });
+    c.setBodies(at([x, 0, 0], [speed, 0, 0]), at([0, 0, 0]));
+    c.initialize(identity, identity, { relative: true });
+    c.update(0);
+    const rhs = c.loads([0, 0, 0, 0], { c: 1000 }).constraintC;
+    assert.ok(Math.abs(rhs[3] - expected) < 1e-12);
 }
 
 // A brake holds at zero speed up to its sticking torque of 6 N·m; the compiled one never does.

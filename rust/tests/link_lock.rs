@@ -355,10 +355,12 @@ fn replay_rows(c: usize) -> Vec<(u32, Vec<f64>)> {
         ));
     }
     assert!(link.int_state_scatter_reactions(&l));
-    assert_eq!(
-        link.int_state_gather_reactions(),
-        l[..link.num_constraints_bilateral()].to_vec()
-    );
+    let count = if link.compiled_quirks() {
+        link.num_constraints_bilateral()
+    } else {
+        link.num_constraints()
+    };
+    assert_eq!(link.int_state_gather_reactions(), l[..count]);
     let (force, torque) = link.reaction2();
     let mut r3 = [v3(force), v3(torque)].concat();
     r3.extend(
@@ -742,6 +744,10 @@ fn read_archive_restarts_a_limited_joint_with_motion_functions_bit_for_bit() {
     assert!(link.int_state_scatter_reactions(&multipliers(link.num_constraints())));
     let mut back = LinkLock::read_archive(&link.write_archive()).unwrap();
     assert_eq!(back.react(), link.react());
+    assert_eq!(
+        back.int_state_gather_reactions(),
+        multipliers(link.num_constraints())
+    );
     assert_eq!(back.reaction2(), link.reaction2());
     for time in [0.37, 0.9] {
         link.update(time, &b1, &b2).unwrap();

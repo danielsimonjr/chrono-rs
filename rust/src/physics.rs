@@ -1181,8 +1181,8 @@ pub struct CompiledQuirks {
     /// Reproduce the C++ behavior before #479, when [System::set_contact_stiff] only stored the flag.
     /// The default includes the stiffness and damping Jacobians in the solve.
     pub inert_contact_stiffness: bool,
-    /// Give the multipliers of [System::state_gather_reactions] as the compiled links do: zero for the limits of a
-    /// ChLinkLock (ChLinkLock.cpp:952, a TODO), and those before [System::constraints_fetch_reactions] for the universal,
+    /// Give the multipliers of [System::state_gather_reactions] as the historical links did: zero for the limits of a
+    /// ChLinkLock (before #430), and those before [System::constraints_fetch_reactions] for the universal,
     /// revolute-spherical and revolute-translational links, whose ConstraintsFetch_react scales a local copy
     /// (ChLinkUniversal.cpp:375, ChLinkRevoluteSpherical.cpp:375, ChLinkRevoluteTranslational.cpp:489).
     /// ChPhysicsItem.h documents that the item gathers its reactions and fetches them from the constraints, so the

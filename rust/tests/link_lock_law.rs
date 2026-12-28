@@ -1,4 +1,4 @@
-//! The lock joints with a law replayed against the compiled C++ classes (src/tests/rust/link-lock-law.sh): the pulley,
+//! The lock joints replayed against the historical C++ build 47d2a9b0d1 (src/tests/rust/link-lock-law.sh): the pulley,
 //! the gear with rigid and compliant teeth, the pin with clearance and the brake, 20 updates in each of 13 cases. The
 //! rows hold the inputs, so this file and link_lock_law.mjs run the same cases. Then the documented behaviour where the
 //! compiled classes differ from it.
@@ -309,7 +309,12 @@ fn compare(got: &[f64], want: &[f64], what: &str) -> f64 {
 fn compiled_laws_match_chrono() {
     let mut worst = 0_f64;
     for (c, (input, rows)) in cases().iter().enumerate() {
-        // Case 2 comes from a subclass that keeps the imposed belt length: the default here.
+        // The C++ subclass in case 2 keeps the imposed length and updates the
+        // belt even without VISUAL_ASSETS. The other cases use historical behavior.
+        if c == 2 {
+            assert_eq!(rows.iter().filter(|r| r[2] == 0.).count(), 5);
+            assert_eq!(input[1], 1.);
+        }
         let mut law = make(input, &bodies(&rows[0]), input[1] == 0.);
         for (k, row) in rows.iter().enumerate() {
             let got = step(&mut law, row);
@@ -321,7 +326,7 @@ fn compiled_laws_match_chrono() {
 }
 
 /// By default the pulley holds the belt length: the residual is the phase correction alone, zero without a phase, where
-/// the compiled residual is the whole belt length.
+/// the historical compiled residual was the whole belt length.
 #[test]
 fn the_pulley_holds_its_belt_length() {
     for (input, rows) in &cases()[..2] {
@@ -385,7 +390,10 @@ fn a_phase_error_of_either_sign_takes_the_short_way() {
         assert!(p.link_mut().initialize(&b1, &b2, Frame::IDENTITY));
         p.link_mut().set_compiled_quirks(compiled);
         p.update(0., &b1, &b2, true).unwrap();
-        // The compiled joint clears the imposed position before its row; an update that keeps the markers imposes it.
+        // Physics-only updates recompute the belt, including the phase correction.
+        if compiled {
+            assert_eq!(p.save_internal_state()[15], 0.);
+        }
         p.link_mut().set_compiled_quirks(false);
         p.update(0., &b1, &b2, false).unwrap();
         // The imposed X position after the belt length of 2 m.
@@ -414,7 +422,7 @@ fn a_phase_error_of_either_sign_takes_the_short_way() {
     }
     assert!((gear(4., true) + sine).abs() < 1e-14 && (gear(-4., true) + sine).abs() < 1e-14);
     for phase in [4., -4.] {
-        assert!((pulley(phase, true) + FRAC_PI_4 * 0.4).abs() < 1e-14);
+        assert_eq!(pulley(phase, true), pulley(phase, false));
     }
 }
 
@@ -468,10 +476,11 @@ fn setters_and_getters_of_the_laws_agree() {
         (Vec3::ZERO, Vec3::X)
     );
     assert!(c.set_clearance(0.2) && c.set_friction(0.4));
+    assert!(c.link_mut().limit_x().set_spring_coefficient_max(123.));
     assert!(c.set_restitution(0.5) && c.set_diameter(0.7));
     assert_eq!(get(&c), [0.2, 0.4, 0.5, 0.7]);
     let limit = c.link().limit(LockLimitDof::X).unwrap();
-    assert_eq!((limit.max(), limit.spring_coefficient_max()), (0.2, 0.5));
+    assert_eq!((limit.max(), limit.spring_coefficient_max()), (0.2, 123.));
     assert!(c.supports_checkpoint());
 
     let mut b = LinkLockBrake::default();
@@ -521,7 +530,7 @@ fn reset_rotations_starts_the_turns_again() {
     }
 }
 
-/// By default a pin on the wall feels Coulomb friction against its sliding; the compiled class gives none, because the X
+/// By default a pin on the wall feels Coulomb friction against its sliding; the historical class gives none, because the X
 /// row of its mask is free.
 #[test]
 fn friction_acts_on_the_wall_of_the_clearance() {
@@ -554,18 +563,102 @@ fn friction_acts_on_the_wall_of_the_clearance() {
         } else {
             // 0.3 · 50 N against the speed of 2 m/s along Y.
             assert!((f1[1] + 15.).abs() < 1e-13 && (f2[1] - 15.).abs() < 1e-13);
+            assert!((f1[5] + 3.).abs() < 1e-13 && (f2[5] - 4.5).abs() < 1e-13);
             assert!((c.contact_force_tangential() - 15.).abs() < 1e-13);
             assert_eq!(c.contact_speed_tangential(), 2.);
+            let mut shifted = pin;
+            shifted.position.z = 0.75;
+            let mut axial = c.clone();
+            axial.update(0., &shifted, &hole).unwrap();
+            assert!((axial.contact_pos_abs().z - 0.75).abs() < 1e-14);
+            let [force, _] = axial.link().int_load_residual_f(1., &shifted, &hole);
+            assert!(force[3].abs() < 1e-13 && (force[5] + 3.).abs() < 1e-13);
         }
         assert_eq!(c.contact_force_normal(), 50.);
         // A centered pin has no direction to the wall: marker 2 keeps the hole axis and X takes one across it.
         let mut centered = c.clone();
         centered.update(0., &hole, &hole).unwrap();
+        if !compiled {
+            assert_eq!(centered.contact_force_abs(), Vec3::ZERO);
+            assert_eq!(centered.contact_speed_tangential(), 0.);
+        }
         let s = centered.link().lock_state();
         assert_eq!((s.dist, s.delta_c_dtdt.pos.x), (0., 0.));
         assert!(
             (centered.link().marker_frames()[1].rotation.rotate(Vec3::Z) - Vec3::Z).norm() < 1e-15
         );
+    }
+}
+
+#[test]
+fn centered_and_axial_offsets_keep_the_hole_axis() {
+    let hole = LockBodyState::at_rest(Frame::IDENTITY);
+    for angle in [0., FRAC_PI_2, 0.7] {
+        let q = Quat::from_axis_angle(Vec3::Y, angle);
+        let marker = Frame::new(Vec3::ZERO, q);
+        let (axis, tangent) = (q.rotate(Vec3::Z), q.rotate(Vec3::X));
+        let mut c = LinkLockClearance::new();
+        assert!(c.set_clearance(0.05) && c.set_restitution(0.));
+        assert!(c
+            .link_mut()
+            .initialize_frames(&hole, &hole, true, marker, marker));
+        for axial in [0., 0.25] {
+            for radial in [0., 0.05, 0., -0.05, 0.] {
+                let mut pin = hole;
+                pin.position = axial * axis + radial * tangent;
+                c.update(0., &pin, &hole).unwrap();
+                let orientation = c.link().marker_frames()[1].rotation;
+                assert!((orientation.rotate(Vec3::Z) - axis).norm() < 1e-12);
+                assert_eq!(c.link().lock_state().delta_c_dtdt.pos.x, 0.);
+                if radial != 0. {
+                    assert!((c.contact_normal_abs() + radial.signum() * tangent).norm() < 1e-12);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn pulley_geometry_updates_without_visual_assets() {
+    let [a, mut b] = [Frame::IDENTITY; 2].map(LockBodyState::at_rest);
+    b.position = 2. * Vec3::X;
+    let mut pulley = LinkLockPulley::new();
+    assert!(pulley.link_mut().initialize(&a, &b, Frame::IDENTITY));
+    for d in [2., 3., 1.5] {
+        b.position = d * Vec3::X;
+        pulley.update(0., &a, &b, false).unwrap();
+        assert!((pulley.shafts_distance() - d).abs() < 1e-12);
+        assert!(pulley.link().constraint_violation()[0].abs() < 1e-12);
+    }
+}
+
+#[test]
+fn clearance_rebound_only_for_a_closing_pin_at_the_wall() {
+    let hole = LockBodyState::at_rest(Frame::IDENTITY);
+    for (x, speed, expected) in [
+        (0.1, 1., -0.9),
+        (0.0999, 1., -0.9),
+        (0.1, -1., 0.),
+        (0.1, 0.01, 0.),
+        (0.05, 1., 50.),
+    ] {
+        let mut pin = LockBodyState::at_rest(Frame::new(x * Vec3::X, Quat::IDENTITY));
+        pin.velocity = speed * Vec3::X;
+        let mut c = LinkLockClearance::new();
+        assert!(c.link_mut().initialize_frames(
+            &pin,
+            &hole,
+            true,
+            Frame::IDENTITY,
+            Frame::IDENTITY
+        ));
+        c.update(0., &pin, &hole).unwrap();
+        for clamp in [true, false] {
+            let rhs = c.int_load_constraint_c(1000., clamp, 0.6);
+            assert!((rhs[3] - expected).abs() < 1e-12);
+        }
+        assert!(c.set_restitution(0.));
+        assert!((c.int_load_constraint_c(1000., false, 0.)[3] - 1000. * (0.1 - x)).abs() < 1e-12);
     }
 }
 
