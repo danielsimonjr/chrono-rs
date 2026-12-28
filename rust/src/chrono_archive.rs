@@ -177,7 +177,10 @@ impl<'a> Metadata<'a> {
             }
             if key.starts_with("_version_") {
                 let version = o.id(key)?;
-                let valid = if key.starts_with("_version_Ch") {
+                // ChSystemNSC v0 omitted the minimum bounce speed.
+                let valid = if key == "_version_ChSystemNSC" && version == 0 {
+                    true
+                } else if key.starts_with("_version_Ch") {
                     archive_class(key.strip_prefix("_version_")?, Some(version))?.writes_version()
                 } else {
                     version == u32::from(key == "_version_N6chrono26ChMatrix_dense_version_tagE")
@@ -435,6 +438,15 @@ fn check_system(sys: &Object, checkpoint: bool) -> Option<(f64, Option<Smc>)> {
     }
     let smooth = sys.contains("_version_ChSystemSMC");
     let settings = if smooth { Some(smc::read(sys)?) } else { None };
+    // SystemArchive accepts contact-free assemblies. Preserve this setting
+    // on export and restart even though no contact consumes it here.
+    let has_bounce_speed = !smooth && sys.id("_version_ChSystemNSC")? == 1;
+    if has_bounce_speed {
+        let speed = sys.number("min_bounce_speed")?;
+        if !speed.is_finite() || speed < 0. {
+            return None;
+        }
+    }
     let common = [
         "assembly",
         "G_acc",
@@ -449,7 +461,10 @@ fn check_system(sys: &Object, checkpoint: bool) -> Option<(f64, Option<Smc>)> {
         "composition_strategy",
     ];
     if !sys.keys().all(|k| {
-        k.starts_with("_version_") || common.contains(&k) || (smooth && smc::FIELDS.contains(&k))
+        k.starts_with("_version_")
+            || common.contains(&k)
+            || (smooth && smc::FIELDS.contains(&k))
+            || (has_bounce_speed && k == "min_bounce_speed")
     }) || sys.boolean("write_matrix")?
         || sys.boolean("use_sleeping")?
         || sys.number("max_penetration_recovery_speed")? < 0.

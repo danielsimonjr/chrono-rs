@@ -22,6 +22,7 @@
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <memory>
 
 #include "chrono/collision/ChCollisionModel.h"
 #include "chrono/core/ChFrame.h"
@@ -73,7 +74,9 @@ class ChApi ChContactSMC : public ChContact {
                  const ChContactMaterialCompositeSMC& mat  ///< composite material
     );
 
-    ~ChContactSMC() { delete m_Jac; }
+    ChContactSMC(const ChContactSMC& other);
+    ChContactSMC& operator=(const ChContactSMC& other);
+    ~ChContactSMC() override = default;
 
     /// Get the contact force, if computed, in contact coordinate system
     virtual ChVector3d GetContactForce() const override { return this->contact_plane.transpose() * m_force; }
@@ -141,15 +144,23 @@ class ChApi ChContactSMC : public ChContact {
     virtual void ContKRMmatricesLoad(double Kfactor, double Rfactor) override;
 
   private:
+    ChWrenchd ForceAtPoints(double delta,
+                            const ChVector3d& direction,
+                            const ChVector3d& point_a,
+                            const ChVector3d& point_b,
+                            const ChVector3d& vel1,
+                            const ChVector3d& vel2,
+                            const ChContactMaterialCompositeSMC& mat);
+
     struct ChContactJacobian {
         ChKRMBlock m_KRM;             ///< sum of scaled K and R, with pointers to sparse variables
-        ChMatrixDynamic<double> m_K;  ///< K = dQ/dx
-        ChMatrixDynamic<double> m_R;  ///< R = dQ/dv
+        ChMatrixDynamic<double> m_K;  ///< K = -dQ/dx
+        ChMatrixDynamic<double> m_R;  ///< R = -dQ/dv
     };
 
-    ChVector3d m_force;        ///< contact force on objB
-    ChVector3d m_torque;       ///< contact torque on objB
-    ChContactJacobian* m_Jac;  ///< contact Jacobian data
+    ChVector3d m_force;                        ///< contact force on objB
+    ChVector3d m_torque;                       ///< contact torque on objB
+    std::unique_ptr<ChContactJacobian> m_Jac;  ///< optional contact Jacobian data
 };
 
 }  // end namespace chrono

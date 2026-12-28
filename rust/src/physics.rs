@@ -926,8 +926,7 @@ impl SpringLink {
 /// precision values, so the defaults are `f64::from(0.6f32)` and
 /// `f64::from(0.4f32)`, not the decimal 0.6 and 0.4. The minimum bounce speed
 /// defaults to 0.15 m/s, the value that ChSystemNSC::SetMinBounceSpeed
-/// documents. ChContactContainerNSC never sets that member, so the C++ value
-/// is indeterminate until `SetMinBounceSpeed` is called. Penetration recovery
+/// documents. C++ builds before #470 left it uninitialized. Penetration recovery
 /// follows ChContactNSC::ContIntLoadConstraint_C (ChContactNSC.cpp:166-174):
 /// the whole gap in one step (`recovery = 1.0`), clamped by the recovery speed
 /// limit of 0.6 m/s that ChSystem::SetMaxPenetrationRecoverySpeed defaults to.
@@ -1143,9 +1142,8 @@ pub struct CompiledQuirks {
     /// (ChSystem.h:356-358) then return 0 for 0 and 4294967294 for -2. The header promises the Chrono count, so the
     /// default takes the clamped one.
     pub raw_thread_counts: bool,
-    /// Count the sleeping bodies in [System::shaft_counts], as ChSystem::GetNumShaftsSleeping does: it returns
-    /// `assembly.GetNumBodiesSleeping()` (ChSystem.h:496) where ChAssembly::GetNumShaftsSleeping (ChAssembly.h:179)
-    /// counts shafts.
+    /// Count the sleeping bodies in [System::shaft_counts] as ChSystem::GetNumShaftsSleeping
+    /// did before the correction in #469 (C++ at 47d2a9b0d1).
     pub shaft_sleep_counts_bodies: bool,
     /// Load the plane row of ChLinkRevoluteSpherical ([crate::joints::Joint::RevoluteSpherical]) with the rotation
     /// part of body A that ChLinkRevoluteSpherical::Update compiles (ChLinkRevoluteSpherical.cpp:225:
@@ -1180,9 +1178,8 @@ pub struct CompiledQuirks {
     /// accelerations (:594). No setter documents the delay, so the default evaluates every load at the state at the
     /// start of the step. Only the EULER_IMPLICIT_LINEARIZED step reads this switch.
     pub cached_loads: bool,
-    /// Keep the flag of [System::set_contact_stiff] without an effect, as ChSystemSMC::SetContactStiff does: the code
-    /// of the contact Jacobians is in comments (ChContactSMC.cpp:313-388). ChSystemSMC.h documents a stiff contact, so
-    /// the default adds the Jacobians.
+    /// Reproduce the C++ behavior before #479, when [System::set_contact_stiff] only stored the flag.
+    /// The default includes the stiffness and damping Jacobians in the solve.
     pub inert_contact_stiffness: bool,
     /// Give the multipliers of [System::state_gather_reactions] as the compiled links do: zero for the limits of a
     /// ChLinkLock (ChLinkLock.cpp:952, a TODO), and those before [System::constraints_fetch_reactions] for the universal,

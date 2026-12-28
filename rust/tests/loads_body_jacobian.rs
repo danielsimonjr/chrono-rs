@@ -128,3 +128,26 @@ fn bushing_jacobians_match_compute_jacobian() {
         worst[0], worst[1]
     );
 }
+
+#[test]
+fn damped_yield_uses_the_history_before_the_step() {
+    let mut bodies = vec![
+        Body::new(1., Vec3::ZERO).unwrap(),
+        Body::new(1., Vec3::ZERO).unwrap(),
+    ];
+    let mut law = [[0.; 6]; 6];
+    for (i, row) in law.iter_mut().take(3).enumerate() {
+        row[i] = 1.;
+    }
+    let mut spring = Bushing::new(0, 1, Frame::IDENTITY, law, law, &bodies).unwrap();
+    spring.yield_force = Some(Vec3::new(1., 1., 1.));
+    bodies[0].position = Vec3::X * 2.;
+    bodies[0].velocity = Vec3::X * -0.5;
+    let first = spring.jacobians(&bodies).unwrap();
+    assert_eq!((first.q[0], first.q[6]), (-1., 1.));
+    assert_eq!((first.stiffness[0][0], first.damping[0][0]), (0., 0.));
+    assert_eq!(spring.plastic, Vec3::ZERO);
+    spring.plastic = Vec3::X;
+    let next = spring.jacobians(&bodies).unwrap();
+    assert_eq!((next.q[0], next.q[6]), (-0.5, 0.5));
+}

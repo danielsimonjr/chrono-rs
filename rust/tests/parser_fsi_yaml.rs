@@ -1237,24 +1237,21 @@ fn output_of_the_two_phases() {
         let files: Vec<_> = all.iter().filter(|f| !f.ends_with('/')).collect();
         written.sort();
         assert!(written.iter().eq(files), "{name}: {written:?}");
-        // A second parser counts its own frames, or goes on as the compiled one.
-        for compiled in [true, false] {
-            let mut second = wrapper(&label, COMPILED).unwrap();
-            let made = second.create_fsi_system(&sphere).unwrap();
-            second.set_output_dir("run", |_| true).unwrap();
-            if compiled {
-                assert!(!second.set_frames([-1, 0]));
-                assert!(second.set_frames(p.frames()));
-            }
-            let from = if compiled { "second." } else { "" };
-            for (k, t) in TIMES.into_iter().enumerate() {
-                let frames = second.output(t, made.get()).unwrap();
-                for (phase, frame) in ["mbs", "fluid"].into_iter().zip(frames) {
-                    let expected = get(&format!("{from}{k}.{phase}"));
-                    assert_eq!(frame.unwrap_or(-1).to_string(), expected, "{name} {k}");
-                }
+        // Reuse the process with a new wrapper. Both child schedules restart independently.
+        let mut second = wrapper(&label, COMPILED).unwrap();
+        let made = second.create_fsi_system(&sphere).unwrap();
+        second.set_output_dir("run", |_| true).unwrap();
+        assert!(!second.set_frames([-1, 0]));
+        for (k, t) in TIMES.into_iter().enumerate() {
+            let frames = second.output(t, made.get()).unwrap();
+            for (phase, frame) in ["mbs", "fluid"].into_iter().zip(frames) {
+                let expected = get(&format!("second.{k}.{phase}"));
+                assert_eq!(expected, get(&format!("{k}.{phase}")));
+                assert_eq!(frame.unwrap_or(-1).to_string(), expected, "{name} {k}");
             }
         }
+        assert!(second.set_frames([0, 0]));
+        assert_eq!(second.frames(), [0, 0]);
     }
 }
 

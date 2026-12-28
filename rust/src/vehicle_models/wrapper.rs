@@ -887,8 +887,8 @@ impl VehicleModel {
             super::cars::fit_tires(&mut w, &behind, &tire, files).ok_or(ModelError::Invalid)?;
             wheels.extend(behind);
         }
-        // FEDA.cpp passes the selected collision method to Pac02 and TMsimple.
-        // Its TMeasy branch calls InitializeTire with the default single point.
+        // The historical FEDA wrapper (47d2a9b0d1) omitted the collision
+        // argument for TMeasy only. Current C++ forwards it to all four wheels.
         let collision =
             if self.compiled_quirks && self.name() == "FEDA" && o.tire == TireKind::TMeasy {
                 DiscMethod::Single

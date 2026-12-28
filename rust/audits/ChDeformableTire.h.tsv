@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 ChDeformableTire()	42	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Base data of every tire.
 ~ChDeformableTire()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTireMass()	47	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ComputeMassProperties mass; Reissner zero as compiled, lumped by default (rust/src/tire_fea/tests.rs).
-GetTireInertia()	50	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Inertia about the absolute origin, as ComputeMassProperties.
+GetTireInertia()	50	rust/src/tire_fea/analysis.rs wheel_mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Diagonal of the centroidal inertia in wheel axes, compared with tire-fea-mounts.csv.
 GetContactMaterial()	54	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Friction, restitution, normal stiffness and damping of five compiled tires.
 EnablePressure()	57	rust/src/tire_fea/links.rs TireOptions::pressure	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — None disables the pressure; the compiled default is enabled.
 IsPressureEnabled()	58	rust/src/tire_fea/links.rs TireAssembly::pressure	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — GetPressure after Initialize.

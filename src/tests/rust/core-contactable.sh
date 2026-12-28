@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/core-contactable.sh BUILD OUT (shared Chrono_core)
+# The historical core-contactable.csv at 47d2a9b0d1 preserves pre-#502 velocities for compiled quirks.
 # The ChContactable interface of ChBody (ChBody.h:493-573, ChBody.cpp:702-900) on the bodies of a ChSystemNSC, after
 # Setup and Update: body 0 fixed with a stored speed (a conveyor surface), body 1 free and turned, body 2 a
 # ChBodyAuxRef with an offset and turned reference frame, body 3 asleep, body 4 free. The states are those of BODIES in
@@ -124,7 +125,10 @@ int main() {
             ChFrameMoving<> moving(ChCoordsysd(at.segment(0, 7)));
             moving.SetPosDt(V(speed.segment(0, 3)));
             moving.SetAngVelLocal(V(speed.segment(3, 3)));
-            (Row(k, 2) << points[j]).vector(at).vector(speed) << point << compiled << moving.PointSpeedLocalToParent(points[j]);
+            const V reference = moving.PointSpeedLocalToParent(points[j]);
+            if (!((compiled - reference).Length() <= 1e-11))
+                throw std::runtime_error("trial point speed disagrees with ChFrameMoving");
+            (Row(k, 2) << points[j]).vector(at).vector(speed) << point << compiled << reference;
             Row(k, 3) << points[j] << c->GetContactPointSpeed(points[j]);
             if (body->IsActive()) {
                 ChVectorDynamic<> R(18);
