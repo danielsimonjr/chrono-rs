@@ -68,3 +68,21 @@ for (const [file, count] of [["models-powertrain.csv", 356], ["models-powertrain
     }
     assert.equal(seen, count);
 }
+
+// Only the archived TMeasy path discarded the caller's collision method.
+for (const tire of ["tmeasy", "tmsimple", "pac02"]) {
+    for (const [method, label] of [[null, "single"], ["singlePoint", "single"], ["fourPoints", "four-points"],
+        ["envelope", "envelope"]]) {
+        for (const compiledQuirks of [false, true]) {
+            const options = { tire, compiledQuirks };
+            if (method) options.tireCollision = method;
+            const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+            const car = system.addVehicleModel("FEDA", options);
+            const expected = compiledQuirks && tire === "tmeasy" ? "single" : label;
+            assert.equal(car.wheels.length, 4);
+            for (const wheel of car.wheels) {
+                assert.equal(system.world.wheelDiscMethod(wheel), expected, JSON.stringify(options));
+            }
+        }
+    }
+}

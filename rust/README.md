@@ -6007,9 +6007,12 @@ The same generators then cover the Duro, Kraz (tractor and trailer), MTV (FMTV f
   `DebugLog`. In JavaScript, `twoAxle(model, options)` of `createVehicleModels` gives the description and its parts for
   `addSyncedWheeledVehicle`, and `addTwoAxleModel(model, options)` of `createShaftCoupledSystem` installs the vehicle with
   `suspension`, `debugLog` and `fitTires`. `tests/models_two_axle.{rs,mjs}` compare 12 vehicles with the compiled classes
-  (bodies within 1.7e-15, forces within 5.3e-14 of 1 kN or more). `SetRideHeight` of the C++ class has no effect after the
-  constructor, and its `Initialize` gives the speed to the chassis body only; the port applies the first and moves every
-  part, unless `compiled_quirks` is set. The compiled `ChShaftsDriveline4WD` also starts its driveshafts against the
+  (bodies within 1.7e-15, forces within 5.3e-14 of 1 kN or more).
+  `FEDA_Vehicle::SetRideHeight` now selects both air spring pressures before initialization and rejects calls after
+  initialization. It clamps the setting to 0 (low), 1 (road), or 2 (obstacle crossing). The FEDA wrapper forwards the
+  requested collision method to TMeasy, TMsimple and Pac02 tires. With `compiled_quirks`, the historical FEDA vehicle
+  keeps its constructor height and TMeasy uses single-point contact. Compatibility mode also assigns the starting
+  speed to the chassis alone. The compiled `ChShaftsDriveline4WD` also starts its driveshafts against the
   sense of its gears. The compiled `ChMultiLink` puts the rounded axes of its universal joints into a quaternion that is
   not normalized (`ChMultiLink.cpp:254-262` and `273-281`): the joints start open by up to 1e-4 and their axes are not at a
   right angle. The port takes unit axes at a right angle, unless `compiled_quirks` is set

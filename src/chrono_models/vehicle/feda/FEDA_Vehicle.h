@@ -76,7 +76,8 @@ class CH_MODELS_API FEDA_Vehicle : public ChWheeledVehicle {
     double GetShockLength(int axle, VehicleSide side) const;
     double GetShockVelocity(int axle, VehicleSide side) const;
 
-    void SetRideHeight(int theConfig) { m_ride_height = ChClamp(theConfig, 0, 2); }
+    /// Configure both axles before Initialize. Clamp the selection to 0..2 and reject changes after initialization.
+    void SetRideHeight(int theConfig);
 
     virtual void Initialize(const ChCoordsys<>& chassisPos, double chassisFwdVel = 0) override;
 
