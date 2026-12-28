@@ -1644,6 +1644,15 @@ exactly on the tested native and Wasm targets. The prior figures below
 refer to the separate reduced and unframed QR paths. Marker setup must
 be retained alongside a checkpoint.
 
+Hydraulic spherical and prismatic markers use the same
+[lock Jacobians](src/joints/lock.rs) as archive and multicore links.
+[The eight active rows](src/physics/hydraulic_implicit/anchors/markers.rs)
+use cases 1 and 5 of [the C++ probe](../src/tests/rust/link-lock.sh).
+Moving the first attachment onto the second isolates the extra moment
+on body 2. On the original separated pair the separate hydraulic product
+changed the second row's local X rate coefficient by 5.55e-17 (two ULPs)
+in each joint. See #563 and #371 items 15, 21 and 22.
+
 [Registered callbacks](tests/mesh_filter.rs) repeat the 96-step edge
 comparison with shifted witness points and replacement depth. Generate
 the second series with `mesh-filter.sh BUILD OUT --edit`. The solver
