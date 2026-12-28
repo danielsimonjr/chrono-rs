@@ -259,21 +259,21 @@ pub fn rotate_inertia(inertia: &Tensor, rotation: &Tensor) -> Option<Tensor> {
 }
 
 /// `ChInertiaUtils::TranslateInertia`: add the Huygens-Steiner term of a
-/// mass at `dist` from the centroid to the upper triangle, written with
-/// `|d|² - x²` on the diagonal as in Chrono, then mirror the upper triangle.
+/// mass at `dist` from the centroid to the upper triangle, then mirror it.
+/// Sum only transverse squares so a large axial offset cannot erase them.
 /// A negative mass, which removes a centroidal term, is accepted as in C++.
 pub fn translate_inertia(inertia: &Tensor, dist: Vec3, mass: f64) -> Option<Tensor> {
     if !finite(inertia) || !dist.is_finite() || !mass.is_finite() {
         return None;
     }
     let mut out = *inertia;
-    let length2 = dist.norm_squared();
-    out[0][0] += mass * (length2 - dist.x * dist.x);
-    out[1][1] += mass * (length2 - dist.y * dist.y);
-    out[2][2] += mass * (length2 - dist.z * dist.z);
-    out[0][1] += mass * (-dist.x * dist.y);
-    out[0][2] += mass * (-dist.x * dist.z);
-    out[1][2] += mass * (-dist.y * dist.z);
+    for (entry, delta) in out
+        .iter_mut()
+        .flatten()
+        .zip(shift(mass, dist).into_iter().flatten())
+    {
+        *entry += delta;
+    }
     out[1][0] = out[0][1];
     out[2][0] = out[0][2];
     out[2][1] = out[1][2];

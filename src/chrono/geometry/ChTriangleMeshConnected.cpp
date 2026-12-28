@@ -20,10 +20,12 @@
 //     This could be implemented such that the two new faces point to the same material.
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <utility>
 #include <filesystem>
 
 #include "chrono/geometry/ChTriangleMeshConnected.h"
@@ -129,6 +131,100 @@ ChAABB ChTriangleMeshConnected::GetBoundingBox() const {
     return CalcBoundingBox(m_vertices);
 }
 
+// If the origin lies in the middle half of the referenced bounds on every axis,
+// retain the original flux order. This avoids a topology scan and preserves
+// contact replays for locally modeled solids. Ignore unreferenced vertices.
+static bool HasLocalOrigin(const std::vector<ChVector3d>& vertices, const std::vector<ChVector3i>& faces) {
+    ChVector3d lo = vertices[faces.front().x()];
+    ChVector3d hi = lo;
+    for (const auto& face : faces) {
+        for (int i = 0; i < 3; ++i) {
+            const auto& p = vertices[face[i]];
+            for (int j = 0; j < 3; ++j) {
+                lo[j] = std::min(lo[j], p[j]);
+                hi[j] = std::max(hi[j], p[j]);
+            }
+        }
+    }
+    for (int j = 0; j < 3; ++j) {
+        if (-lo[j] < hi[j] / 3 || hi[j] < -lo[j] / 3)
+            return false;
+    }
+    return true;
+}
+
+// Translation preserves signed volume integrals only for surfaces without a boundary.
+// Match positions exactly so AddTriangle meshes and duplicated seam vertices work too.
+// Coincident copies of a solid contribute their full multiplicity.
+static bool HasBalancedEdges(const std::vector<ChVector3d>& vertices, const std::vector<ChVector3i>& faces) {
+    using Point = std::array<double, 3>;
+    std::map<std::pair<Point, Point>, int64_t> balance;
+    for (const auto& face : faces) {
+        const auto& v = vertices[face.z()];
+        Point a = {v.x(), v.y(), v.z()};
+        for (int i = 0; i < 3; ++i) {
+            const auto& w = vertices[face[i]];
+            Point b = {w.x(), w.y(), w.z()};
+            if (a != b) {
+                auto edge = balance.try_emplace(std::minmax(a, b), 0).first;
+                edge->second += a < b ? 1 : -1;
+                if (edge->second == 0)
+                    balance.erase(edge);
+            }
+            a = b;
+        }
+    }
+    return balance.empty();
+}
+
+// Integrate oriented tetrahedra around a nearby vertex, then around the local centroid.
+// Keeping the world translation out of both passes avoids subtracting large origin moments.
+static void ComputeSolidMoments(const std::vector<ChVector3d>& vertices,
+                                const std::vector<ChVector3i>& faces,
+                                bool body_coords,
+                                double& mass,
+                                ChVector3d& center,
+                                ChMatrix33d& inertia) {
+    const auto& anchor = vertices[faces.front().x()];
+    mass = 0;
+    ChVector3d moment = VNULL;
+    for (const auto& face : faces) {
+        const auto a = vertices[face.x()] - anchor;
+        const auto b = vertices[face.y()] - anchor;
+        const auto c = vertices[face.z()] - anchor;
+        double volume = Vdot(a, Vcross(b, c)) / 6;
+        mass += volume;
+        moment += (volume / 4) * (a + b + c);
+    }
+    const auto local = moment / mass;
+    center = anchor + local;
+    ChMatrix33d second(0.0);
+    auto accumulate = [&](const ChVector3d& p, double factor) {
+        for (int i = 0; i < 3; ++i)
+            for (int j = i; j < 3; ++j)
+                second(i, j) += factor * (p[i] * p[j]);
+    };
+    for (const auto& face : faces) {
+        const auto a = (vertices[face.x()] - anchor) - local;
+        const auto b = (vertices[face.y()] - anchor) - local;
+        const auto c = (vertices[face.z()] - anchor) - local;
+        double factor = Vdot(a, Vcross(b, c)) / 120;
+        accumulate(a, factor);
+        accumulate(b, factor);
+        accumulate(c, factor);
+        accumulate(a + b + c, factor);
+    }
+    if (!body_coords)
+        accumulate(center, mass);
+    for (int i = 0; i < 3; ++i) {
+        int j = (i + 1) % 3;
+        int k = (i + 2) % 3;
+        inertia(i, i) = second(j, j) + second(k, k);
+        for (int col = i + 1; col < 3; ++col)
+            inertia(i, col) = inertia(col, i) = -second(i, col);
+    }
+}
+
 // Following function is a modified version of:
 //
 // Geometric Tools, LLC
@@ -144,6 +240,17 @@ ChAABB ChTriangleMeshConnected::GetBoundingBox() const {
 //                             Vector3<Real>& center, Matrix3<Real>& inertia)
 //
 void ChTriangleMeshConnected::ComputeMassProperties(bool body_coords, double& mass, ChVector3d& center, ChMatrix33d& inertia, double scale) const {
+    double s3 = scale * scale * scale;
+    double s5 = s3 * scale * scale;
+    if (!m_face_v_indices.empty() && !HasLocalOrigin(m_vertices, m_face_v_indices) &&
+        HasBalancedEdges(m_vertices, m_face_v_indices)) {
+        ComputeSolidMoments(m_vertices, m_face_v_indices, body_coords, mass, center, inertia);
+        mass *= s3;
+        inertia *= s5;
+        return;
+    }
+
+    // Preserve flux integrals for open surfaces and solids modeled around the origin.
     const double oneDiv24 = 1 / 24.0;
     const double oneDiv60 = 1 / 60.0;
     const double oneDiv120 = 1 / 120.0;
@@ -251,8 +358,6 @@ void ChTriangleMeshConnected::ComputeMassProperties(bool body_coords, double& ma
         inertia(2, 2) -= mass * (center.x() * center.x() + center.y() * center.y());
     }
 
-    double s3 = scale * scale * scale;
-    double s5 = s3 * scale * scale;
     mass *= s3;
     inertia *= s5;
 }
@@ -567,9 +672,23 @@ void ChTriangleMeshConnected::Transform(const ChVector3d& displ, const ChMatrix3
         m_vertices[i] = rotscale * m_vertices[i];
         m_vertices[i] += displ;
     }
-    for (int i = 0; i < m_normals.size(); ++i) {
-        m_normals[i] = rotscale * m_normals[i];
-        m_normals[i].Normalize();
+    if (m_normals.empty())
+        return;
+
+    // Cofactors give det(A) A^-T without dividing by a possibly zero determinant.
+    // Remove the sign for reflections to retain the authored side of the surface.
+    // At rank two this maps area normals to the surviving plane. A zero vector
+    // uses ChVector3::Normalize's existing +X fallback.
+    const double scale = rotscale.cwiseAbs().maxCoeff();
+    const ChMatrix33d a = scale > 0 ? ChMatrix33d(rotscale / scale) : rotscale;
+    const auto x = a.GetAxisX();
+    const auto y = a.GetAxisY();
+    const auto z = a.GetAxisZ();
+    const ChMatrix33d cofactor(Vcross(y, z), Vcross(z, x), Vcross(x, y));
+    const double sign = Vdot(x, cofactor.GetAxisX()) < 0 ? -1.0 : 1.0;
+    for (auto& normal : m_normals) {
+        normal = sign * (cofactor * normal);
+        normal.Normalize();
     }
 }
 
@@ -1263,7 +1382,8 @@ const std::vector<ChVector3d>& ChTriangleMeshConnected::GetAverageNormals() {
     unsigned int n_verts = GetNumVertices();
     unsigned int n_faces = GetNumTriangles();
 
-    m_tmp_vectors.resize(n_verts);
+    // The face getters and previous averages share this scratch storage.
+    m_tmp_vectors.assign(n_verts, VNULL);
 
     // Initialize the array of accumulators (number of adjacent faces to a vertex)
     std::vector<int> accumulators(n_verts, 0);
@@ -1288,7 +1408,8 @@ const std::vector<ChVector3d>& ChTriangleMeshConnected::GetAverageNormals() {
 
     // Set the normals to the average values
     for (unsigned int in = 0; in < n_verts; in++) {
-        m_tmp_vectors[in] /= (double)accumulators[in];
+        if (accumulators[in] > 0)
+            m_tmp_vectors[in] /= (double)accumulators[in];
     }
 
     return m_tmp_vectors;

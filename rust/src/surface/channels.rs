@@ -219,16 +219,28 @@ impl ConnectedAsset {
         )
     }
 
-    /// Mirror Chrono's Transform: use normalize(M*n) even for nonuniform
-    /// scaling and shear. Postprocessing properties stay in their input frame.
+    /// Transform authored normals by the inverse transpose. At rank two, use the
+    /// surviving area normal. A collapsed or zero normal falls back to +X.
+    /// Postprocessing properties stay in their input frame.
     pub fn transformed(&self, displacement: Vec3, matrix: Matrix33) -> Option<Self> {
         if !self.is_valid() {
             return None;
         }
         let mut result = self.clone();
         result.mesh = self.mesh.transformed(displacement, matrix)?;
+        // Normalize the map first so a large uniform scale cannot overflow its minors.
+        let scale = matrix
+            .0
+            .as_flattened()
+            .iter()
+            .fold(0_f64, |s, x| s.max(x.abs()));
+        let [x, y, z] = matrix
+            .columns()
+            .map(|v| if scale > 0. { v / scale } else { v });
+        let cofactor = Matrix33::from_columns(y.cross(z), z.cross(x), x.cross(y));
+        let sign = if x.dot(y.cross(z)) < 0. { -1. } else { 1. };
         for normal in &mut result.normals {
-            let value = matrix * *normal;
+            let value = (cofactor * *normal) * sign;
             if !value.is_finite() {
                 return None;
             }

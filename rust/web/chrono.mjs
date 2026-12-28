@@ -46585,7 +46585,7 @@ export async function resizeMeshProperty(source, property, count, { compiledQuir
     return { ...property, data: n === 0 ? new Float64Array() : geometryResult(wasm, n).slice() };
 }
 
-// Authored normals follow Chrono's normalize(M*n) convention.
+// Authored normals use the normalized inverse transpose, including reflections.
 export async function transformConnectedMesh(source, asset, displacement, matrix) {
     check(Array.isArray(matrix) && matrix.length === 3);
     return connectedChannels(source,[asset],[vector(displacement),...matrix.map(vector)]);

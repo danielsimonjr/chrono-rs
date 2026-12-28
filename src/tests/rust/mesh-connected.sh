@@ -59,12 +59,9 @@ void run(int id, Mesh mesh, double tol, double offset, double scale = 0) {
             emit(edge.first); emit(edge.second); emit(faces.first); emit(faces.second);
         }
     }
-    // GetAverageNormals accumulates in reusable storage. Use a fresh copy
-    // so GetFaceNormals does not seed that temporary buffer.
     const auto& flat = mesh.GetFaceNormals();
     for (size_t i = 0; i < flat.size(); i += 3) xyz(flat[i]);
-    Mesh fresh(mesh);
-    for (const auto& n : fresh.GetAverageNormals()) xyz(n);
+    for (const auto& n : mesh.GetAverageNormals()) xyz(n);
     Mesh moved(mesh);
     if (!moved.MakeOffset(offset)) throw std::runtime_error("Offset failed");
     for (const auto& p : moved.GetCoordsVertices()) xyz(p);

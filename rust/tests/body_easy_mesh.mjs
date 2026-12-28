@@ -73,4 +73,16 @@ for (const mesh of [inwards, null, {}, { ...tetrahedron, triangles: [[0, 1, 4]] 
 }
 // A refused body leaves the system as it was.
 assert.equal(w.addEasyMesh(tetrahedron), 0);
+// Exercise the same unchecked mesh path used for open assets on a translated solid.
+const translated = await createSystem(module);
+const d = 1e5;
+const unit = translated.addEasyMesh({
+    vertices: [[d,d,d],[d+1,d,d],[d,d+1,d],[d,d,d+1]],
+    triangles: tetrahedron.triangles,
+}, { density: 6 });
+assert.ok(Math.abs(translated.massProperties().mass-1)<1e-14);
+const { inertia } = translated.inertiaTensors(unit);
+for (let i=0; i<3; ++i) for (let j=0; j<3; ++j) {
+    assert.ok(Math.abs(inertia[i][j] - (i === j ? 6/80 : 6/480)) < 1e-13);
+}
 console.log(`Wasm ChBodyEasyMesh: ${samples} samples, largest error ${worst}, contact distance ${worstContact}`);

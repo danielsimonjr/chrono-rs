@@ -191,13 +191,50 @@ impl TriangleMesh {
         self.closed_mass_properties(body_coords, scale)
     }
 
-    /// [Self::mass_properties] without the closure test, with the polynomial
-    /// surface integrals of `ChTriangleMeshConnected::ComputeMassProperties`
-    /// in the C++ order of operations. An open or repeated surface gives the
-    /// signed integrals of its faces, so two coincident solids count twice.
-    /// For an open surface the volume is the flux of the field (x, 0, 0), as in
-    /// the C++, which differs from a sum of tetrahedra. Use it for assets that
-    /// the C++ models use as they are.
+    // Match the C++ fast path for locally modeled assets. Ignore unused
+    // vertices. On each axis, the origin must lie in the middle half of
+    // the bounds, i.e. neither side is more than three times the other.
+    fn has_local_origin(&self) -> bool {
+        let Some(face) = self.faces.first() else {
+            return true;
+        };
+        let first = self.vertices[face[0]];
+        let (mut lo, mut hi) = (first, first);
+        for &i in self.faces.iter().flatten() {
+            lo = lo.min(self.vertices[i]);
+            hi = hi.max(self.vertices[i]);
+        }
+        (hi / 3.).all_le(-lo) && (-lo / 3.).all_le(hi)
+    }
+
+    // AddTriangle and imported meshes can use separate indices along seams.
+    // Match positions exactly, including signed zeros, and count multiplicity.
+    fn has_balanced_edges(&self) -> bool {
+        let mut balance = BTreeMap::new();
+        for face in &self.faces {
+            let [a, b, c] = face.map(|i| {
+                let p = self.vertices[i];
+                [p.x, p.y, p.z].map(|v| if v == 0. { 0 } else { v.to_bits() })
+            });
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                if u == v {
+                    continue;
+                }
+                let key = [u.min(v), u.max(v)];
+                let count = balance.entry(key).or_insert(0i64);
+                *count += if u < v { 1 } else { -1 };
+                if *count == 0 {
+                    balance.remove(&key);
+                }
+            }
+        }
+        balance.is_empty()
+    }
+
+    /// [Self::mass_properties] without rejecting nonmanifold or open assets.
+    /// Offset balanced surfaces use local signed tetrahedra, counting coincident
+    /// copies separately. Local and open surfaces retain the original C++ polynomial
+    /// flux integrals, including the origin-dependent flux of (x, 0, 0).
     pub fn mass_properties_unchecked(
         &self,
         body_coords: bool,
@@ -205,6 +242,9 @@ impl TriangleMesh {
     ) -> Option<MeshMassProperties> {
         if !scale.is_finite() || scale <= 0. {
             return None;
+        }
+        if !self.has_local_origin() && self.has_balanced_edges() {
+            return self.closed_mass_properties(body_coords, scale);
         }
         let mut integral = [0f64; 10];
         // Sums f1, f2, f3 and g0, g1, g2 of one coordinate of the three vertices.
@@ -278,7 +318,7 @@ impl TriangleMesh {
     }
 
     /// Signed tetrahedra about a mesh vertex, integrated about the centroid:
-    /// for a closed mesh the C++ result with less cancellation far from the origin.
+    /// as in the closed mesh path of ChTriangleMeshConnected.
     fn closed_mass_properties(&self, body_coords: bool, scale: f64) -> Option<MeshMassProperties> {
         if !scale.is_finite() || scale <= 0. {
             return None;

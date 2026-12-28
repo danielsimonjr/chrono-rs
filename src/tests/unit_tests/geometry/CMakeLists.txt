@@ -1,4 +1,5 @@
 set(TESTS
+    utest_CH_mesh_mass
     utest_CH_Delaunay2D
     utest_CH_cone_centroid
     )

@@ -3,7 +3,7 @@
 // replay: the matrix products sum in another order than Eigen.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { defaultMassProperties, inertiaFromCluster, inertiaShiftMatrix, rotateInertia, translateInertia } from "../web/chrono.mjs";
+import { compositeInertia, defaultMassProperties, inertiaFromCluster, inertiaShiftMatrix, rotateInertia, translateInertia } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -51,6 +51,32 @@ for (const [n, row] of rows.entries()) {
 }
 
 const unit = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+// Test individual entries since a norm scaled by the axial square can hide
+// the entire transverse moment.
+const x = 2 ** 27;
+const half = unit.map(row => row.map(v => v / 2));
+const translated = await translateInertia(module, half, [x, 1, 0], 1);
+assert.deepEqual(translated[0], [1.5, -x, 0]);
+assert.equal(translated[1][0], -x);
+assert.ok(translated[0][0] * translated[1][1] > translated[0][1] * translated[1][0]);
+const pair = await inertiaFromCluster(module, [[x, 1, 0], [-x, -1, 0]].map(position =>
+    ({ position, rotation: unit, inertia: half, mass: 1 })));
+assert.equal(pair.mass, 2);
+assert.deepEqual(pair.center, [0, 0, 0]);
+assert.deepEqual(pair.inertia[0], [3, -2 * x, 0]);
+
+for (const [offset, moment] of [[0, 0.5], [x, 0.5], [6371000, 0.001]]) {
+    const part = { position: [offset, 0, 0], mass: 1, inertia: [moment, moment, moment] };
+    const one = await compositeInertia(module, [part]);
+    assert.deepEqual(one.center, part.position);
+    assert.deepEqual(one.inertia, unit.map(row => row.map(v => moment * v)));
+    assert.equal(one.referenceInertia[1][1], moment + offset * offset);
+    const two = await compositeInertia(module, [part, { ...part, position: [offset + 2, 0, 0] }]);
+    assert.deepEqual(two.center, [offset + 1, 0, 0]);
+    assert.equal(two.inertia[0][0], 2 * moment);
+    assert.equal(two.inertia[1][1], 2 * (moment + 1));
+}
+
 for (const call of [
     () => rotateInertia(module, unit, [[1, 0], [0, 1]]),
     () => rotateInertia(module, unit, [[Infinity, 0, 0], [0, 1, 0], [0, 0, 1]]),

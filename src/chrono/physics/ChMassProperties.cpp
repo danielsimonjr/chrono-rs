@@ -57,29 +57,8 @@ void ChInertiaUtils::InertiaFromCluster(const std::vector<ChVector3d>& positions
     // Compute inertia
     for (unsigned int i = 0; i < positions.size(); ++i) {
         // rotate ith tensor in absolute space
-        ChMatrix33d R = rotations[i];
-        ChMatrix33d Rt = rotations[i];
-        Rt.transposeInPlace();
-        ChMatrix33d absJ = R * Jlocal[i] * Rt;
-
-        // Huygens-Steiner parallel axis theorem:
-
-        ChVector3d dist = positions[i] - barycenter;
-
-        ChMatrix33d absJtranslated;
-        absJtranslated = absJ;
-        absJtranslated(0, 0) += masses[i] * (dist.Length2() - dist.x() * dist.x());
-        absJtranslated(1, 1) += masses[i] * (dist.Length2() - dist.y() * dist.y());
-        absJtranslated(2, 2) += masses[i] * (dist.Length2() - dist.z() * dist.z());
-        absJtranslated(0, 1) += masses[i] * (-dist.x() * dist.y());
-        absJtranslated(0, 2) += masses[i] * (-dist.x() * dist.z());
-        absJtranslated(1, 2) += masses[i] * (-dist.y() * dist.z());
-        // Symmetric part
-        absJtranslated(1, 0) = absJtranslated(0, 1);
-        absJtranslated(2, 0) = absJtranslated(0, 2);
-        absJtranslated(2, 1) = absJtranslated(1, 2);
-
-        totJ += absJtranslated;
+        const ChMatrix33d absJ = RotateInertia(Jlocal[i], rotations[i]);
+        totJ += TranslateInertia(absJ, positions[i] - barycenter, masses[i]);
     }
 }
 
@@ -97,13 +76,9 @@ ChMatrix33d ChInertiaUtils::RotateInertia(const ChMatrix33d& inertiaIn, const Ch
 
 void ChInertiaUtils::TranslateInertia(const ChMatrix33d& inertiaIn, const ChVector3d& dist, double mass, ChMatrix33d& inertiaOut) {
     // Huygens-Steiner parallel axis theorem:
-    inertiaOut = inertiaIn;
-    inertiaOut(0, 0) += mass * (dist.Length2() - dist.x() * dist.x());
-    inertiaOut(1, 1) += mass * (dist.Length2() - dist.y() * dist.y());
-    inertiaOut(2, 2) += mass * (dist.Length2() - dist.z() * dist.z());
-    inertiaOut(0, 1) += mass * (-dist.x() * dist.y());
-    inertiaOut(0, 2) += mass * (-dist.x() * dist.z());
-    inertiaOut(1, 2) += mass * (-dist.y() * dist.z());
+    // Compute the diagonal from the two perpendicular squares directly. Subtracting
+    // the axial square from the squared norm can lose the entire transverse moment.
+    inertiaOut = inertiaIn + CompositeInertia::InertiaShiftMatrix(dist) * mass;
     // Symmetric part
     inertiaOut(1, 0) = inertiaOut(0, 1);
     inertiaOut(2, 0) = inertiaOut(0, 2);
@@ -143,6 +118,7 @@ void ChInertiaUtils::PrincipalInertia(const ChMatrix33d& inertia, ChVector3d& pr
 
 CompositeInertia::CompositeInertia() : m_mass(0) {
     m_inertia.setZero();
+    m_centroidal.setZero();
 }
 
 // Utility function for calculating an inertia shift matrix from a given vector.
@@ -164,7 +140,7 @@ ChMatrix33d CompositeInertia::InertiaShiftMatrix(const ChVector3d& v) {
 
 // Calculate and return the inertia tensor of the composite body, with respect to its centroidal frame.
 ChMatrix33d CompositeInertia::GetInertia() const {
-    return m_inertia - InertiaShiftMatrix(m_com) * m_mass;
+    return m_centroidal;
 }
 
 // Include sub-component inertia properties.
@@ -176,20 +152,25 @@ void CompositeInertia::AddComponent(const ChFramed& frame,       // centroidal f
     const ChVector3d& com = frame.GetPos();
     const ChMatrix33d& A = frame.GetRotMat();
 
-    double sign = is_void ? -1 : +1;
+    const double sign = is_void ? -1 : +1;
+    const double signed_mass = sign * mass;
+    const double total = m_mass + signed_mass;
+    const ChMatrix33d rotated = ChInertiaUtils::RotateInertia(inertia, A);
 
-    // Update location of composite COM
-    m_com = (m_mass * m_com + sign * mass * com) / (m_mass + sign * mass);
+    // Combine about the new centroid directly. Shifting back from the reference
+    // tensor would lose local moments when the assembly is far from the origin.
+    const ChVector3d delta = com - m_com;
+    m_centroidal += sign * rotated;
+    if (m_mass != 0)
+        m_centroidal += InertiaShiftMatrix(delta) * (m_mass * (signed_mass / total));
 
-    // Update composite mass
-    m_mass = m_mass + sign * mass;
-
-    // Express sub-component inertia w.r.t. the reference frame and update composite inertia
-    ChMatrix33d increment = A * inertia * A.transpose() + InertiaShiftMatrix(com) * mass;
-    if (is_void)
-        m_inertia -= increment;
+    m_inertia += sign * rotated + InertiaShiftMatrix(com) * signed_mass;
+    // Start from the heavier component so the correction remains small.
+    if (std::abs(signed_mass) > std::abs(m_mass))
+        m_com = com - delta * (m_mass / total);
     else
-        m_inertia += increment;
+        m_com += delta * (signed_mass / total);
+    m_mass = total;
 }
 
 }  // end namespace chrono
