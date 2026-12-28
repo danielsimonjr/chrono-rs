@@ -11,7 +11,8 @@ cleanup() {
 }
 trap cleanup EXIT
 # Discard only this benchmark's build output between samples. Never clean the developer's target or compiler cache.
-unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+# Empty values disable wrappers configured in .cargo/config.toml as well.
+export RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER=""
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$work/target"
 export SCCACHE_DIR="$work/cache" SCCACHE_CACHE_SIZE=1G
 report() {
@@ -44,7 +45,7 @@ for sample in uncached-cold cached-cold cached-warm uncached-repeat; do
     target=$(du -sb "$CARGO_TARGET_DIR" | cut -f1)
     rm -rf "$CARGO_TARGET_DIR"
     if [[ $server == yes ]]; then
-        unset RUSTC_WRAPPER
+        export RUSTC_WRAPPER=""
         sccache --show-stats | tee "$work/stats"
         sccache --stop-server >/dev/null
         server=no
