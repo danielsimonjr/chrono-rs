@@ -16,10 +16,6 @@
 //
 // =============================================================================
 
-//// RADU TODO
-//// extend this and derived classes to allow use in a double-wheel setup.
-//// in particular, check how the tire FEA mesh is attached to the rim.
-
 #include "chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h"
 
 namespace chrono {
@@ -64,8 +60,12 @@ void ChFEATire::Initialize(std::shared_ptr<ChWheel> wheel) {
     system->Add(m_mesh);
     m_components.meshes.push_back(m_mesh);
 
-    // Create the FEA nodes and elements
-    CreateMesh(*(wheel->GetSpindle().get()), wheel->GetSide());
+    // ChWheel already signs the offset for the mounted side. Transport the wheel center
+    // with the spindle, including the linear velocity from its angular motion. Rim links
+    // still attach to the actual spindle and infer their local anchors from the nodes.
+    const ChFrameMoving<> local(ChVector3d(0, GetOffset(), 0), QUNIT);
+    const auto wheel_frame = wheel->GetSpindle()->TransformLocalToParent(local);
+    CreateMesh(wheel_frame, wheel->GetSide());
 
     // Create a load container
     m_load_container = chrono_types::make_shared<ChLoadContainer>();

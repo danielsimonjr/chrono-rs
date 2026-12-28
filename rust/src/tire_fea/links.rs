@@ -141,9 +141,9 @@ fn along(d: Vec3) -> Option<Quat> {
 
 impl TireSpec {
     /// `ChFEATire::Initialize` on a wheel of the spindle `frame` whose centre
-    /// is `offset` m along the spindle Y axis. The C++ class builds the mesh
-    /// at the spindle centre whatever the offset (`ChFEATire.cpp:64`), so the
-    /// two tires of a double wheel coincide; `compiled_quirks` keeps that.
+    /// is `offset` m along the spindle Y axis. Pass the side-signed offset.
+    /// `compiled_quirks` preserves the behavior before #406 where both tires
+    /// of a double wheel were built at the spindle center.
     pub fn assemble(
         &self,
         frame: &WheelFrame,
