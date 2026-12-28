@@ -269,6 +269,11 @@ impl DbpRig {
                 "DBP rig filter window shorter than half a step or longer than 2^20 steps",
             ));
         };
+        let valid_motor = |speed: f64| {
+            speed.is_finite()
+                && (self.ramp == 0.
+                    || ((speed / self.ramp).is_finite() && (speed * self.ramp).is_finite()))
+        };
         let (lin, ang) = match self.kind {
             DbpRigKind::ImposedSlip {
                 actuation,
@@ -285,11 +290,6 @@ impl DbpRig {
                     ));
                 }
                 let (lin, ang) = imposed_speeds(actuation, base_vel, slip, wheel_radius);
-                let valid_motor = |speed: f64| {
-                    speed.is_finite()
-                        && (self.ramp == 0.
-                            || ((speed / self.ramp).is_finite() && (speed * self.ramp).is_finite()))
-                };
                 if !self.compiled_quirks
                     && (!valid_motor(lin) || !valid_motor(ang) || !(ang * wheel_radius).is_finite())
                 {
@@ -297,7 +297,12 @@ impl DbpRig {
                 }
                 (lin, ang)
             }
-            DbpRigKind::ImposedAngVel { ang_vel, .. } => (0., ang_vel),
+            DbpRigKind::ImposedAngVel { ang_vel, .. } => {
+                if !self.compiled_quirks && !valid_motor(ang_vel) {
+                    return Err(CosimError::Invalid("nonfinite angular motor command"));
+                }
+                (0., ang_vel)
+            }
         };
         self.wheel_radius = wheel_radius;
         self.lin_vel = lin;

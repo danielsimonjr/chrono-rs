@@ -164,6 +164,21 @@ fn imposed_ang_vel_filters_and_force_ramp() {
 
 #[test]
 fn rejected_settings_leave_the_rig_unchanged() {
+    for ramp in [0.5, 2.] {
+        let mut rig = DbpRig::new(DbpRigKind::ImposedAngVel {
+            ang_vel: f64::MAX,
+            force_rate: 40.,
+        })
+        .unwrap();
+        assert!(rig.set_ramping_intervals(0., ramp));
+        let initial = rig.ang_vel();
+        assert!(rig.initialize(0.5, 1e-3).is_err());
+        assert_eq!(rig.ang_vel(), initial);
+        assert!(!rig.advance(0., 0.));
+        assert!(rig.set_ramping_intervals(0., 0.));
+        rig.initialize(0.5, 1e-3).unwrap();
+        assert_eq!(rig.ang_vel(), f64::MAX);
+    }
     let slip = |base, slip| DbpRigKind::ImposedSlip {
         actuation: ImposedSlipActuation::SetAngVel,
         base_vel: base,

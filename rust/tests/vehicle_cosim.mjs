@@ -239,6 +239,12 @@ if (!isMainThread) {
             }
         }
     }
+    for (const ramp of [0.5, 2, 0]) {
+        const rig = await createDbpRig(wasm, { type: "angVel", angVel: Number.MAX_VALUE, forceRate: 40, delay: 0, ramp });
+        const initial = rig.angVel;
+        assert.equal(rig.initialize(0.5, 1e-3), ramp === 0);
+        assert.equal(rig.angVel, ramp === 0 ? Number.MAX_VALUE : initial);
+    }
     for (const actuation of ["SET_ANG_VEL", "SET_LIN_VEL"]) {
         const rig = await createDbpRig(wasm, { actuation, baseVel: -2, slip: -0.2 });
         for (const radius of [-1, 0, NaN, Infinity]) assert.equal(rig.initialize(radius, 1e-3), false);

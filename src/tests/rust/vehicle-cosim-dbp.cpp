@@ -116,6 +116,23 @@ int main(int argc, char** argv) {
         const auto inf = std::numeric_limits<double>::infinity();
         const auto nan = std::numeric_limits<double>::quiet_NaN();
         const auto max = std::numeric_limits<double>::max();
+        for (double ramp : {0.5, 2.0}) {
+            ChSystemSMC sys;
+            auto chassis = chrono_types::make_shared<ChBody>();
+            sys.AddBody(chassis);
+            ChVehicleCosimDBPRigImposedAngVel rig(max, 40);
+            rig.SetRampingIntervals(0, ramp);
+            auto& base = static_cast<ChVehicleCosimDBPRig&>(rig);
+            try {
+                base.Initialize(chassis, 0.5, 1e-3);
+                throw std::runtime_error("overflowing angular ramp accepted");
+            } catch (const std::invalid_argument&) {
+                check(sys.GetBodies().size() == 1 && sys.GetLinks().empty() && !rig.GetMotorFunction());
+            }
+            rig.SetRampingIntervals(0, 0);
+            base.Initialize(chassis, 0.5, 1e-3);
+            check(rig.GetMotorFunction()->GetVal(1) == max && rig.GetMotorFunction()->GetDer(1) == 0);
+        }
         for (A act : {A::SET_ANG_VEL, A::SET_LIN_VEL}) {
             for (double radius : {0., -1., inf, nan})
                 check_invalid(act, 2, 0.25, radius);

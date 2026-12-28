@@ -35,6 +35,11 @@ namespace vehicle {
 
 // =============================================================================
 
+// The ramp evaluates both v*t/ramp and v/ramp. A zero ramp is a step.
+static bool ValidMotor(double v, double ramp) {
+    return std::isfinite(v) && (ramp == 0 || (std::isfinite(v / ramp) && std::isfinite(v * ramp)));
+}
+
 // Utility custom function for ramping up to a prescribed value.
 class ConstantFunction : public chrono::ChFunction {
   public:
@@ -201,10 +206,7 @@ void ChVehicleCosimDBPRigImposedSlip::Initialize(std::shared_ptr<ChBody> chassis
         default:
             break;
     }
-    auto valid_motor = [this](double v) {
-        return std::isfinite(v) && (m_time_ramp == 0 || (std::isfinite(v / m_time_ramp) && std::isfinite(v * m_time_ramp)));
-    };
-    if (!valid_motor(lin_vel) || !valid_motor(ang_vel) || !std::isfinite(ang_vel * wheel_radius))
+    if (!ValidMotor(lin_vel, m_time_ramp) || !ValidMotor(ang_vel, m_time_ramp) || !std::isfinite(ang_vel * wheel_radius))
         throw std::invalid_argument("Nonfinite imposed-slip motor command");
 
     ChVehicleCosimDBPRig::Initialize(chassis, wheel_radius, step_size);
@@ -251,8 +253,8 @@ double ChVehicleCosimDBPRigImposedSlip::GetDBP() const {
 ChVehicleCosimDBPRigImposedAngVel::ChVehicleCosimDBPRigImposedAngVel(double ang_vel, double force_rate) : m_ang_vel(ang_vel), m_force_rate(force_rate) {}
 
 void ChVehicleCosimDBPRigImposedAngVel::Initialize(std::shared_ptr<ChBody> chassis, double wheel_radius, double step_size) {
-    if (!std::isfinite(m_ang_vel) || !std::isfinite(m_force_rate))
-        throw std::invalid_argument("Imposed angular velocity requires a finite speed and force rate");
+    if (!ValidMotor(m_ang_vel, m_time_ramp) || !std::isfinite(m_force_rate))
+        throw std::invalid_argument("Imposed angular velocity requires a finite motor ramp and force rate");
     ChVehicleCosimDBPRig::Initialize(chassis, wheel_radius, step_size);
 
     // Motor function
