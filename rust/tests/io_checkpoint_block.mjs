@@ -188,7 +188,7 @@ for (const token of ["xaa", "-2.4999999999999998e-308"]) {
     }
 }
 // An indexed read inside another one: each returns to its own start.
-const twice = await reader("9 1 0 6 1 0 3 1 2 3 5");
+const twice = await reader("9 1 0 6 1 0 3 1 2 3");
 await assert.rejects(twice.readIndexedBlocks(1, (_, b) => b.readIndexedBlocks(1, (_, c) => c.read())), /unread data/);
 assert.equal(twice.getPosition(), 0);
 console.log(`io_checkpoint_block: ${entries} entries, ${out.length} values read, ${Object.keys(cases).length} failures; largest error 0`);
