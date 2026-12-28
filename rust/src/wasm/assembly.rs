@@ -1810,14 +1810,14 @@ pub(super) fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
     out.extend(hit_record(hit));
 }
 
+type SelectionResult = Result<(), crate::physics::Error>;
+
 /// The contacts that JavaScript keeps, from `data` with one 13-scalar record for each of `count` contacts, the mask vector
 /// and, with registered callbacks, 11 replacement scalars for each. None for another content.
 pub(super) fn selection(
     data: Vec<f64>,
     count: usize,
-) -> Option<
-    impl FnOnce(&mut Vec<crate::physics::Hit>, &mut Vec<u64>) -> Result<(), crate::physics::Error>,
-> {
+) -> Option<impl FnOnce(&mut Vec<crate::physics::Hit>, &mut Vec<u64>) -> SelectionResult> {
     let editing = count.checked_mul(25) == Some(data.len());
     if !editing && count.checked_mul(14) != Some(data.len()) {
         return None;
