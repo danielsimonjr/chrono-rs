@@ -23,6 +23,7 @@ mkdir -p "$tmp/include/chrono_sensor"
 printf '#pragma once\n#define CH_SENSOR_API\n' > "$tmp/include/chrono_sensor/ChApiSensor.h"
 cat > "$tmp/reference.cpp" <<'CPP'
 #include <cstdio>
+#include <cmath>
 #include <functional>
 #include <vector>
 #include "chrono_sensor/utils/ChGPSUtils.h"
@@ -39,6 +40,32 @@ int main() {
     // and two longitudes on either side of the antimeridian.
     std::vector<ChVector3d> offsets = {{0, 0, 0}, {0.01, -0.02, 3}, {-0.3, 0.15, -12}, {1.5, -0.75, 100}};
     std::vector<ChVector3d> crossers = {{-179.97, -33.4, 0}, {179.999, 10.01, -3}};
+    // Check each direction independently. A round trip can hide two cancelling origin errors.
+    for (auto ref : refs) {
+        const auto origin = ref;
+        ChVector3d zero(0, 0, 0);
+        ENU2GPS(zero, ref);
+        if (!((zero - origin).Length() < 1e-10))
+            return 1;
+        auto point = origin;
+        GPS2ENU(point, ref);
+        if (!(point.Length() < 1e-7))
+            return 2;
+        point = origin + ChVector3d(0, 0, 5);
+        GPS2ENU(point, ref);
+        if (!((point - ChVector3d(0, 0, 5)).Length() < 1e-7))
+            return 3;
+        const double metres = EARTH_RADIUS * std::acos(-1.0) / 180;
+        for (auto axis : {ChVector3d(1, 0, 0), ChVector3d(0, 1, 0)}) {
+            point = origin + 0.001 * axis;
+            GPS2ENU(point, ref);
+            double factor = axis.x() ? std::cos(origin.y() * std::acos(-1.0) / 180) : 1;
+            if (!((point - (0.001 * metres * factor) * axis).Length() < 1e-7))
+                return 4;
+        }
+        if ((ref - origin).Length() != 0)
+            return 5;
+    }
     for (int k = 0; k < 6; ++k)
         for (auto& r : refs) {
             std::vector<ChVector3d> inputs = points;

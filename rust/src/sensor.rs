@@ -123,6 +123,9 @@ pub fn convert_gps(
         1 => gps_to_cartesian_with(coords, reference, q),
         2 => cartesian_to_enu(coords, reference),
         3 => enu_to_cartesian(coords, reference),
+        4 if !q => enu_to_gps(coords, reference),
+        5 if !q => gps_to_enu(coords, reference),
+        // Before #605 the compiled GPS routes also applied the standalone basis change.
         4 => cartesian_to_gps_with(enu_to_cartesian(coords, reference), reference, q),
         5 => cartesian_to_enu(gps_to_cartesian_with(coords, reference, q), reference),
         _ => return None,
@@ -154,11 +157,11 @@ pub fn enu_to_cartesian(coords: Vec3, reference: Vec3) -> Vec3 {
 }
 
 pub fn gps_to_enu(coords: Vec3, reference: Vec3) -> Vec3 {
-    cartesian_to_enu(gps_to_cartesian(coords, reference), reference)
+    gps_to_cartesian(coords, reference)
 }
 
 pub fn enu_to_gps(coords: Vec3, reference: Vec3) -> Vec3 {
-    cartesian_to_gps(enu_to_cartesian(coords, reference), reference)
+    cartesian_to_gps(coords, reference)
 }
 
 /// GPS position at a body-local antenna offset.

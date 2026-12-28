@@ -18141,7 +18141,7 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
 // serves as the Cartesian origin, as in C++. gpsToCartesian takes the short
 // longitude difference across the antimeridian; with { compiledQuirks: true }
 // it takes the raw difference and cartesianToGps wraps by one turn at most,
-// as the compiled C++ does.
+// and GPS/ENU uses the historical extra basis change from before #605.
 export async function gpsUtils(source, { compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     const convert = kind => (coords, reference) => {

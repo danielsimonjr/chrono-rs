@@ -49,14 +49,14 @@ CH_SENSOR_API void Cartesian2ENU(ChVector3d& coords, ChVector3d& ref);
 /// @param ref The simulation's reference location
 CH_SENSOR_API void ENU2Cartesian(ChVector3d& coords, ChVector3d& ref);
 
-/// Utility function for calculating GPS coordinates from ENU coordinates given the simulation's reference point
-/// @param coords The GPS coordinates to be modified. This ChVector is modified and used as output
-/// @param ref The simulation's reference location
+/// Convert local east, north and up to GPS using the spherical projection of Cartesian2GPS.
+/// @param coords Input ENU metres. Output longitude and latitude in degrees and altitude in metres.
+/// @param ref GPS origin in degrees and metres, away from the poles.
 CH_SENSOR_API void ENU2GPS(ChVector3d& coords, ChVector3d& ref);
 
-/// Utility function for calculating ENU coordinates from GPS coordinates given the simulation's reference point
-/// @param coords The ENU coordinates to be modified. This ChVector is modified and used as output
-/// @param ref The simulation's reference location
+/// Project GPS onto local east, north and up using the shortest longitude difference.
+/// @param coords Input longitude and latitude in degrees and altitude in metres. Output ENU metres.
+/// @param ref GPS origin in degrees and metres, away from the poles.
 CH_SENSOR_API void GPS2ENU(ChVector3d& coords, ChVector3d& ref);
 
 }  // namespace sensor
