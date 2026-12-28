@@ -8,6 +8,8 @@ on:
       - 'src/tests/unit_tests/physics/utest_CH_load_assembly.cpp'
       - 'src/tests/rust/load-hooks.sh'
       - 'rust/tests/load-hooks.csv'
+      - 'src/tests/rust/fea-node-loads.sh'
+      - 'rust/tests/fea-node-loads.csv'
   workflow_dispatch:
 
 permissions:
@@ -58,4 +60,19 @@ jobs:
               assert len(a) == len(b) and a[:3] == b[:3], i
               for j, (x, y) in enumerate(zip(a, b)):
                   assert math.isclose(float(x), float(y), rel_tol=1e-12, abs_tol=1e-12), (i, j, x, y)
+          PY
+      - name: Replay rotational node loads with live and explicit states
+        run: |
+          bash src/tests/rust/fea-node-loads.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/nodes"
+          python3 - "$RUNNER_TEMP/nodes/fea-node-loads.csv" <<'PY'
+          import csv, math, sys
+          def read(path):
+              with open(path) as stream:
+                  return list(csv.reader(stream))
+          rows, expected = read(sys.argv[1]), read("rust/tests/fea-node-loads.csv")
+          assert len(rows) == len(expected) == 264
+          for i, (a, b) in enumerate(zip(rows, expected)):
+              assert len(a) == len(b) == 64 and a[:2] == b[:2], i
+              for j, (x, y) in enumerate(zip(a, b)):
+                  assert math.isclose(float(x), float(y), rel_tol=1e-11, abs_tol=1e-11), (i, j, x, y)
           PY

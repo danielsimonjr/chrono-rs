@@ -135,6 +135,67 @@ TEST(LoadAssembly, DampedBodyYield) {
 }
 
 #ifdef CHRONO_FEA
+TEST(LoadAssembly, NodePairUsesLiveStateForEachOmittedBlock) {
+    auto a = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    auto b = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    fea::ChLoadNodeXYZRotNodeXYZRotBushingSpherical spring(a, b, ChFrame<>(), 10 * VECT_X, 4 * VECT_X);
+    a->SetPos(3 * VECT_X);
+    b->SetPos(VECT_X);
+    a->SetPosDt(2 * VECT_X);
+    b->SetPosDt(-VECT_X);
+
+    // Relative displacement and speed are (2, 3) on the nodes and (5, 2) in the trial state.
+    ChState x(14, nullptr);
+    ChStateDelta w(12, nullptr);
+    spring.LoadGetStateBlock_x(x);
+    spring.LoadGetStateBlock_w(w);
+    x(0) = 4;
+    x(7) = -1;
+    w(0) = 3;
+    w(6) = 1;
+    auto check = [&](ChState* pos, ChStateDelta* vel, double force) {
+        spring.ComputeQ(pos, vel);
+        EXPECT_DOUBLE_EQ(spring.GetForce().x(), force);
+        EXPECT_DOUBLE_EQ(spring.GetQ()(0), -force);
+        EXPECT_DOUBLE_EQ(spring.GetQ()(6), force);
+    };
+    check(&x, &w, 58);
+    check(nullptr, &w, 28);
+    check(&x, nullptr, 62);
+    check(nullptr, nullptr, 32);
+}
+
+TEST(LoadAssembly, NodeMateTorqueUsesUnperturbedState) {
+    auto a = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    auto b = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    auto body = chrono_types::make_shared<ChBody>();
+    fea::ChLoadNodeXYZRotNodeXYZRotBushingMate pair(a, b, ChFrame<>(), VNULL, VNULL, VNULL, 40 * VECT_Z);
+    fea::ChLoadNodeXYZRotBodyBushingMate mixed(a, body, ChFrame<>(), VNULL, VNULL, VNULL, 40 * VECT_Z);
+    auto check = [](auto& load) {
+        load.Update(0, UpdateFlags::UPDATE_ALL);
+        EXPECT_DOUBLE_EQ(load.GetTorque().z(), 0.);
+        EXPECT_DOUBLE_EQ(load.GetQ()(5), 0.);
+        EXPECT_DOUBLE_EQ(load.GetQ()(11), 0.);
+        EXPECT_NEAR(load.GetJacobians()->R(11, 11), 40., 1e-10);
+    };
+    check(pair);
+    check(mixed);
+
+    // A live angular velocity is expressed in the node's local axes, including at a trial orientation.
+    a->SetAngVelLocal(2 * VECT_Z);
+    b->SetAngVelLocal(-VECT_Z);
+    ChState x(14, nullptr);
+    ChStateDelta w(12, nullptr);
+    pair.LoadGetStateBlock_x(x);
+    pair.LoadGetStateBlock_w(w);
+    x.segment(3, 4) = QuatFromAngleZ(0.8).eigen();
+    x.segment(10, 4) = QuatFromAngleZ(-0.2).eigen();
+    pair.ComputeQ(&x, &w);
+    EXPECT_NEAR(pair.GetTorque().z(), 120., 1e-12);
+    pair.ComputeQ(&x, nullptr);
+    EXPECT_NEAR(pair.GetTorque().z(), 120., 1e-12);
+}
+
 TEST(LoadAssembly, DampedNodeYield) {
     auto a = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
     auto b = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
