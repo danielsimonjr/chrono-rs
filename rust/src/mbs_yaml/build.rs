@@ -1120,7 +1120,7 @@ impl Builder<'_> {
         Ok(out)
     }
 
-    /// The links between nodes and bodies. The legacy `FindNodeXYZ` read one shared node list for all instances
+    /// The links between nodes and from nodes to bodies. The legacy `FindNodeXYZ` read one shared node list for all instances
     /// (ChParserMbsYAML.cpp:1201), so the bodies of a later instance hold the nodes of the first one.
     fn mesh_links(&mut self, meshes: &[(String, usize)]) -> Result<Vec<usize>, BuildError> {
         let mut out = Vec::new();
@@ -1134,12 +1134,29 @@ impl Builder<'_> {
                     body,
                     direction,
                 } => (mesh, *index, body, Some(*direction)),
-                FeaConstraint::NodeNode { .. } => {
-                    return refuse(
-                        part,
-                        name,
-                        "NODE_NODE is not implemented by ChParserMbsYAML",
-                    );
+                FeaConstraint::NodeNode {
+                    mesh1,
+                    index1,
+                    mesh2,
+                    index2,
+                } => {
+                    if self.quirks {
+                        return refuse(part, name, "the legacy C++ parser refused NODE_NODE");
+                    }
+                    // The two one-based references belong to this instance,
+                    // including when other instances have the same names.
+                    let endpoint = |mesh: &str, index: i32| {
+                        let at = self.d.fea_beams.iter().position(|b| b.0 == mesh)?;
+                        let node = usize::try_from(index).ok()?.checked_sub(1)?;
+                        Some((meshes.get(at)?.1, node))
+                    };
+                    let ends = endpoint(mesh1, *index1).zip(endpoint(mesh2, *index2));
+                    let Some(id) = ends.and_then(|(a, b)| self.system.add_mesh_node_link(a, b))
+                    else {
+                        return refuse(part, name, "invalid NODE_NODE endpoints");
+                    };
+                    out.push(id);
+                    continue;
                 }
             };
             let Some(at) = self.d.fea_beams.iter().position(|b| b.0 == *mesh) else {
