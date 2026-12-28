@@ -25,8 +25,11 @@ impl Iga {
         let (_, weights) = self.basis.evaluate(self.parameter(eta)?, 0)?;
         let position = weighted(nodes, &weights[0], |n| n.frame.position);
         let mut q = Quat::new(0., 0., 0., 0.);
+        let first = nodes[0].frame.rotation;
         for (node, &w) in nodes.iter().zip(&weights[0]) {
             let r = node.frame.rotation;
+            let dot = first.w * r.w + first.vector().dot(r.vector());
+            let w = if dot < 0. { -w } else { w };
             q.w += w * r.w;
             q.x += w * r.x;
             q.y += w * r.y;

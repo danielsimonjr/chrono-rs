@@ -277,6 +277,9 @@ class ChApi ChElementBeamEuler : public ChElementBeam,
 
   private:
     void GetElasticState(ChVectorDynamic<>& displ);
+    void InterpolationShapes(ShapeVector& N, double eta, double span);
+    void PreloadedTangent(ChMatrixDynamic<>& tangent, const ChVectorDynamic<>& displ);
+    double m_preload_extension = 0;  ///< axial offset from an explicit rest length override
     void SectionDeformation(double eta, ChVectorN<double, 6>& strain, ChMatrixNM<double, 6, 6>& transform);
 
     /// Initial setup. Precompute mass and matrices that do not change during the simulation, such as the local tangent

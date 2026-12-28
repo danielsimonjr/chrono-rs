@@ -479,10 +479,14 @@ void ChElementBeamIGA::InterpolateSectionFrame(double eta, bool reference, ChVec
     ChBasisToolsBSpline::BasisEvaluate(order, order, SpanParameter(eta), knots, N);
     point = VNULL;
     rotation = QNULL;
+    // Quaternions q and -q describe the same orientation. Align the signs before
+    // interpolation so coincident orientations cannot cancel at a midpoint.
+    const auto first = reference ? nodes[0]->GetX0ref().GetRot() : nodes[0]->GetRot();
     for (int i = 0; i < N.size(); ++i) {
         const auto& node = nodes[i];
         point += N(i) * (reference ? node->GetX0ref().GetPos() : node->GetPos());
-        rotation += (reference ? node->GetX0ref().GetRot() : node->GetRot()) * N(i);
+        const auto q = reference ? node->GetX0ref().GetRot() : node->GetRot();
+        rotation += q * (first.Dot(q) < 0 ? -N(i) : N(i));
     }
     rotation.Normalize();
 }
@@ -503,7 +507,10 @@ void ChElementBeamIGA::EvaluateSectionDisplacement(double eta, ChVector3d& displ
     InterpolateSectionFrame(eta, true, ref_point, ref_rot);
     InterpolateSectionFrame(eta, false, displacement, current_rot);
     displacement -= ref_point;
-    rotation = (current_rot * ref_rot.GetConjugate()).GetRotVec();
+    double angle;
+    ChVector3d axis;
+    (current_rot * ref_rot.GetConjugate()).GetAngleAxis(angle, axis);
+    rotation = angle * axis;
 }
 
 void ChElementBeamIGA::SectionStrains(double eta, ChVector3d& strain, ChVector3d& curvature) const {

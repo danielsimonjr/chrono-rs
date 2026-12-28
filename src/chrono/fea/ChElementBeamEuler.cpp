@@ -48,12 +48,16 @@ void ChElementBeamEuler::SetNodes(std::shared_ptr<ChNodeFEAxyzrot> nodeA, std::s
 }
 
 void ChElementBeamEuler::ShapeFunctions(ShapeVector& N, double eta) {
+    InterpolationShapes(N, eta, length);
+}
+
+void ChElementBeamEuler::InterpolationShapes(ShapeVector& N, double eta, double span) {
     double Nx1 = (1. / 2.) * (1 - eta);
     double Nx2 = (1. / 2.) * (1 + eta);
     double Ny1 = (1. / 4.) * std::pow((1 - eta), 2) * (2 + eta);
     double Ny2 = (1. / 4.) * std::pow((1 + eta), 2) * (2 - eta);
-    double Nr1 = (length / 8.) * std::pow((1 - eta), 2) * (1 + eta);
-    double Nr2 = (length / 8.) * std::pow((1 + eta), 2) * (eta - 1);
+    double Nr1 = (span / 8.) * std::pow((1 - eta), 2) * (1 + eta);
+    double Nr2 = (span / 8.) * std::pow((1 + eta), 2) * (eta - 1);
     /*
     N(0) = Nx1;
     N(1) = Ny1;
@@ -68,8 +72,8 @@ void ChElementBeamEuler::ShapeFunctions(ShapeVector& N, double eta) {
     N(10) = -Nr2;
     N(11) = Nr2;
     */
-    double dN_ua = (1. / (2. * length)) * (-3. + 3 * eta * eta);
-    double dN_ub = (1. / (2. * length)) * (3. - 3 * eta * eta);
+    double dN_ua = (1. / (2. * span)) * (-3. + 3 * eta * eta);
+    double dN_ub = (1. / (2. * span)) * (3. - 3 * eta * eta);
     double dN_ra = (1. / 4.) * (-1. - 2 * eta + 3 * eta * eta);
     double dN_rb = -(1. / 4.) * (1. - 2 * eta - 3 * eta * eta);
     N(0) = Nx1;
@@ -450,6 +454,8 @@ void ChElementBeamEuler::SetRestLength(double l) {
     if (!(l > 0.) || !std::isfinite(l))
         throw std::invalid_argument("Euler beam rest length must be finite and positive");
     length = l;
+    if (nodes[0] && nodes[1])
+        m_preload_extension = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length() - length;
     if (section) {
         mass = length * section->GetMassPerUnitLength();
         ComputeStiffnessMatrix();
@@ -460,14 +466,14 @@ void ChElementBeamEuler::SetRestLength(double l) {
 void ChElementBeamEuler::GetElasticState(ChVectorDynamic<>& displ) {
     GetStateBlock(displ);
     // Change only the axial reference used for elasticity. Several beams may share these nodes.
-    const double chord = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length();
-    displ(6) += chord - length;
+    displ(6) += m_preload_extension;
 }
 
 void ChElementBeamEuler::SetupInitial(ChSystem* system) {
     assert(section);
 
     // Compute rest length, mass:
+    m_preload_extension = 0;
     length = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length();
     mass = length * section->GetMassPerUnitLength();
 
@@ -484,6 +490,59 @@ void ChElementBeamEuler::SetupInitial(ChSystem* system) {
 
     // Compute local geometric stiffness matrix normalized by pull force P: Kg/P
     ComputeGeometricStiffnessMatrix();
+}
+
+// Differentiate the elastic end loads in the current element axes. The usual P*Kg is a
+// distributed axial-stress approximation. An imposed extension instead rotates two end
+// forces with the chord and must not add a follower force when the axes are fixed.
+void ChElementBeamEuler::PreloadedTangent(ChMatrixDynamic<>& tangent, const ChVectorDynamic<>& displ) {
+    tangent.resize(12, 12);
+    const bool moving = !disable_corotate && !m_is_rotation_imposed;
+    const auto chord = q_element_abs_rot.RotateBack(nodes[1]->GetPos() - nodes[0]->GetPos());
+    const ChVector3d theta[] = {ChVector3d(displ.segment(3, 3)), ChVector3d(displ.segment(9, 3))};
+    ChVector3d y[2];
+    for (int i = 0; i < 2; ++i) {
+        ChQuaternion<> q;
+        q.SetFromRotVec(theta[i]);
+        y[i] = q.Rotate(VECT_Y);
+    }
+    const ChVectorDynamic<> load = Km * displ;
+    for (int col = 0; col < 12; ++col) {
+        ChVector3d axis = VNULL;
+        axis[col % 3] = 1;
+        const auto translation = col % 6 < 3 ? (col < 6 ? -axis : axis) : VNULL;
+        const ChVector3d spin[] = {col >= 3 && col < 6 ? axis : VNULL, col >= 9 ? axis : VNULL};
+        ChVector3d omega = VNULL;
+        if (moving) {
+            // The frame X follows the chord. Its Y follows the two nodal Y axes
+            // projected on the normal plane, so the local sum has zero Z component.
+            const auto sum = y[0] + y[1];
+            const auto change = Vcross(spin[0], y[0]) + Vcross(spin[1], y[1]);
+            omega.y() = -translation.z() / chord.x();
+            omega.z() = translation.y() / chord.x();
+            if (std::abs(sum.y()) > 1e-12)
+                omega.x() = (change.z() + omega.y() * sum.x()) / sum.y();
+        }
+        ChVectorDynamic<> delta = ChVectorDynamic<>::Zero(12);
+        delta.segment(6, 3) = (translation - Vcross(omega, chord)).eigen();
+        for (int i = 0; i < 2; ++i) {
+            // Inverse left Jacobian of SO(3) maps relative spin to rotation-vector rate.
+            const double angle = theta[i].Length();
+            const double a = angle < 1e-4 ? 1. / 12 + angle * angle / 720
+                                         : (1 - 0.5 * angle / std::tan(0.5 * angle)) / (angle * angle);
+            const auto rel = spin[i] - omega;
+            const auto cross = Vcross(theta[i], rel);
+            delta.segment(6 * i + 3, 3) = (rel - 0.5 * cross + a * Vcross(theta[i], cross)).eigen();
+        }
+        tangent.col(col) = Km * delta;
+        for (int i = 0; i < 2; ++i) {
+            // World forces rotate with the element. Torques are expressed in the nodal frames.
+            const ChVector3d f(load.segment(6 * i, 3));
+            const ChVector3d m(load.segment(6 * i + 3, 3));
+            tangent.block(6 * i, col, 3, 1) += Vcross(omega, f).eigen();
+            tangent.block(6 * i + 3, col, 3, 1) += Vcross(omega - spin[i], m).eigen();
+        }
+    }
 }
 
 void ChElementBeamEuler::ComputeKRMmatricesGlobal(ChMatrixRef H, double Kfactor, double Rfactor, double Mfactor) {
@@ -619,8 +678,13 @@ void ChElementBeamEuler::ComputeKRMmatricesGlobal(ChMatrixRef H, double Kfactor,
 
                 // Rayleigh damping (stiffness proportional part)  [R] = beta*[Km] , so H = kf*[Km+Kg]+rf*[R] =
                 // (kf+rf*beta)*[Km] + kf*Kg
-                H_local =
-                    Km * (Kfactor + Rfactor * section->GetRayleighDampingBeta()) + Kg * Px * Kfactor;
+                if (m_preload_extension != 0.) {
+                    PreloadedTangent(H_local, displ);
+                    H_local *= Kfactor;
+                    H_local += Km * (Rfactor * section->GetRayleighDampingBeta());
+                } else {
+                    H_local = Km * (Kfactor + Rfactor * section->GetRayleighDampingBeta()) + Kg * Px * Kfactor;
+                }
             } else {
                 // K = Km
 
@@ -853,7 +917,9 @@ void ChElementBeamEuler::EvaluateSectionDisplacement(const double eta, ChVector3
     GetStateBlock(displ);
 
     ShapeVector N;
-    ShapeFunctions(N, eta);  // Evaluate compressed shape functions
+    // The nodal reference chord controls geometric interpolation, including after Relax().
+    const double chord = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length();
+    InterpolationShapes(N, eta, chord);
 
     u_displ.x() = N(0) * displ(0) + N(3) * displ(6);     // x_a   x_b
     u_displ.y() = N(1) * displ(1) + N(4) * displ(7)      // y_a   y_b

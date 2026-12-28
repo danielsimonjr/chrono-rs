@@ -42,7 +42,7 @@ impl Motion {
         if !compiled_quirks {
             e.k = next.k;
             e.geometric = next.geometric;
-            e.rest[1] = e.rest[0] + length * Vec3::X;
+            e.preload_extension = e.reference_length - length;
         }
         self.replace(element, e)
     }

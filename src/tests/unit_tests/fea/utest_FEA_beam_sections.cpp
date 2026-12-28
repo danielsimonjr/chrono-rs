@@ -11,6 +11,8 @@
 // =============================================================================
 
 #include "gtest/gtest.h"
+#include "chrono/assets/ChVisualShapeFEA.h"
+#include "chrono/assets/ChVisualShapeTriangleMesh.h"
 #include "chrono/fea/ChElementBeamEuler.h"
 #include "chrono/fea/ChElementBeamIGA.h"
 #include "chrono/fea/ChElementBeamTaperedTimoshenkoFPM.h"
@@ -351,6 +353,117 @@ TEST(BeamSections, IgaDoesNotAdvancePlasticHistory) {
     Near(m, {4, 5, 6});
     e.beam->ComputeInternalForces(after);
     EXPECT_TRUE(before.isApprox(after, 1e-13));
+}
+
+TEST(BeamSections, RelaxedChordDoesNotCreatePreload) {
+    Euler e;
+    e.b->SetPos(1.1 * VECT_X);
+    e.mesh.Relax();
+    e.beam->Update();
+    ChVectorDynamic<> f(12);
+    e.beam->ComputeInternalForces(f);
+    EXPECT_NEAR(f.norm(), 0, 1e-10);
+    CheckStrain(*e.beam, 0, VNULL);
+    e.beam->SetRestLength(1.);
+    e.beam->ComputeInternalForces(f);
+    EXPECT_NEAR(f(0), e.section->GetAxialRigidity() * 0.1, 1e-10);
+    e.beam->SetRestLength(1.1);
+    e.beam->ComputeInternalForces(f);
+    EXPECT_NEAR(f.norm(), 0, 1e-10);
+}
+
+TEST(BeamSections, RestLengthDoesNotChangeGeometricInterpolation) {
+    Euler e;
+    e.beam->SetDisableCorotate(true);
+    e.b->SetRot(QuatFromAngleZ(0.1));
+    e.beam->Update();
+    for (double span : {1., 1.02, 0.98}) {
+        e.beam->SetRestLength(span);
+        ChVector3d displacement, rotation, point;
+        ChQuaterniond frame;
+        e.beam->EvaluateSectionDisplacement(0, displacement, rotation);
+        e.beam->EvaluateSectionFrame(0, point, frame);
+        Near(displacement, -0.0125 * VECT_Y);
+        Near(point, 0.5 * VECT_X - 0.0125 * VECT_Y);
+        Near(rotation, -0.025 * VECT_Z);
+        EXPECT_NEAR(std::abs(frame.Dot(QuatFromAngleZ(-0.025))), 1., 1e-12);
+    }
+}
+
+TEST(BeamSections, PreloadedTangentFollowsEndForces) {
+    for (bool moving : {true, false}) {
+        for (bool offset : {false, true}) {
+            Euler e(offset);
+            e.beam->SetDisableCorotate(!moving);
+            e.beam->SetRestLength(1.02);
+            if (offset) {
+                e.b->SetPos({1., 0.02, -0.015});
+                e.b->SetRot(Turn({0.03, 0.04, 0.025}));
+            }
+            e.beam->Update();
+            ChMatrixDynamic<> k(12, 12);
+            e.beam->ComputeKRMmatricesGlobal(k, 1., 0., 0.);
+            for (int j = 0; j < 12; ++j) {
+                SCOPED_TRACE(::testing::Message() << "moving=" << moving << " offset=" << offset << " column=" << j);
+                const auto node = j < 6 ? e.a : e.b;
+                const auto p = node->GetPos();
+                const auto q = node->GetRot();
+                auto force = [&](double h) {
+                    ChVector3d shift = VNULL;
+                    shift[j % 3] = h;
+                    if (j % 6 < 3)
+                        node->SetPos(p + shift);
+                    else
+                        node->SetRot(q * Turn(shift));
+                    e.beam->Update();
+                    ChVectorDynamic<> f(12);
+                    e.beam->ComputeInternalForces(f);
+                    return f;
+                };
+                const double h = 1e-6;
+                const auto plus = force(h);
+                const auto minus = force(-h);
+                force(0);
+                // Force roundoff of order EA times machine epsilon divided by h.
+                EXPECT_LT((k.col(j) + (plus - minus) / (2 * h)).norm(), 2e-5);
+            }
+        }
+    }
+}
+
+TEST(BeamSections, IgaEquivalentQuaternionSignsGiveIdenticalRotations) {
+    Span e;
+    const auto start = QuatFromAngleX(0.4);
+    const auto end = QuatFromAngleX(0.5);
+    for (int i = 0; i < 4; ++i) {
+        e.nodes[i]->GetX0ref().SetRot(i % 2 ? -start : start);
+        e.nodes[i]->SetRot(i % 2 ? end : -end);
+    }
+    for (double eta : {-1., 0., 1.}) {
+        ChVector3d translation, rotation, point;
+        ChQuaterniond q;
+        e.beam->EvaluateSectionFrame(eta, point, q);
+        EXPECT_NEAR(std::abs(q.Dot(end)), 1., 1e-12);
+        e.beam->EvaluateSectionDisplacement(eta, translation, rotation);
+        Near(rotation, 0.1 * VECT_X);
+    }
+}
+
+TEST(BeamSections, PlasticIgaRetainsGeometryDuringStressColoring) {
+    Span e(false, true);
+    auto visual = chrono_types::make_shared<ChVisualShapeFEA>();
+    e.mesh.AddVisualShapeFEA(visual);
+    auto shape = std::dynamic_pointer_cast<ChVisualShapeTriangleMesh>(e.mesh.GetVisualShape(0));
+    ASSERT_NE(shape, nullptr);
+    const auto before = e.beam->GetStressN();
+    using Type = ChVisualShapeFEA::DataType;
+    for (auto type : {Type::ELEM_BEAM_MX, Type::ELEM_BEAM_MY, Type::ELEM_BEAM_MZ,
+                      Type::ELEM_BEAM_TX, Type::ELEM_BEAM_TY, Type::ELEM_BEAM_TZ}) {
+        visual->SetFEMdataType(type);
+        EXPECT_NO_THROW(visual->Update(&e.mesh, ChFramed()));
+        EXPECT_FALSE(shape->GetMesh()->GetCoordsVertices().empty());
+        EXPECT_EQ(before, e.beam->GetStressN());
+    }
 }
 
 }  // namespace

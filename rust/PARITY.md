@@ -52,17 +52,25 @@ table above. Mark unfinished jobs as pending.
 The [native tests](../src/tests/unit_tests/fea/utest_FEA_beam_sections.cpp)
 cover Euler bending and preload (#489, #505), tapered Timoshenko strain
 overloads (#492) and IGA displacement, strain and force queries (#495, #498,
-#500). All nine tests reproduced failures in the original C++ implementation
-and passed after the fixes. Eight [Rust tests](tests/fea_beam_queries.rs)
-and the [WebAssembly suite](tests/fea_beam_queries.mjs) replayed the
-[65 reference rows](tests/fea-beam-queries.csv). These checks strengthen
-the evidence for existing declarations and leave the coverage percentage unchanged.
+#500). The nine original cases reproduced failures in the historical C++
+implementation. The current 14 C++ tests include mesh relaxation, geometric
+interpolation with an explicit rest length, all 12 tangent columns for
+centered and eccentric sections with and without corotation, equivalent
+quaternion signs, and plastic section coloring.
+
+The [Rust](tests/fea_beam_queries.rs) and [WebAssembly](tests/fea_beam_queries.mjs)
+suites use [65 shared reference rows](tests/fea-beam-queries.csv). The
+updated C++ probe changes the three Euler override rows. A focused native
+Rust replay passed all nine cases with a maximum analytical KRM difference
+of 1.17 × 10⁻¹². These checks add no declarations to the coverage denominator.
 
 Euler preload matches the beam built with the longer chord at −149.60097376 N.
-C++ reports displacement from the original nodal reference. Both replays
-convert the Rust stress-free reference before comparing it. IGA forces
-exclude damping. For plastic sections, use the stored Gauss point stresses.
-The explicit compatibility options retain the old empty query behavior.
+All three implementations now interpolate motion from the nodal reference
+chord. The explicit rest length controls elasticity, mass and load integration.
+IGA forces exclude damping. Plastic stresses are available at the stored
+integration points only. C++ visualization uses the base color for plastic
+sections when force or moment coloring is requested. The compatibility
+options retain the old empty query behavior.
 
 ### Verification record for the expanded source audit
 

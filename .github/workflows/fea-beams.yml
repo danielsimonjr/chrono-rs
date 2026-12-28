@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/fea-beams.yml'
       - 'src/chrono/fea/ChElementBeam*'
+      - 'src/chrono/assets/ChVisualShapeFEA.cpp'
       - 'src/tests/unit_tests/fea/utest_FEA_beam_sections.cpp'
       - 'src/tests/rust/fea-beam-queries.sh'
       - 'rust/tests/fea-beam-queries.csv'

@@ -242,6 +242,8 @@ struct Element {
     reference: Quat,
     section: GenericSection,
     rest: [Vec3; 2],
+    reference_length: f64,
+    preload_extension: f64,
     k: Matrix12,
     geometric: Matrix12,
     length: f64,
@@ -442,6 +444,8 @@ impl Element {
             section,
             length,
             rest,
+            reference_length: length,
+            preload_extension: 0.,
             k,
             geometric,
             mass,
@@ -487,6 +491,7 @@ impl Element {
             speed[2 * i] = q.conjugate().rotate(n.velocity);
             speed[2 * i + 1] = delta.rotate(n.spin);
         }
+        displacement[2].x += self.preload_extension;
         let tension = -mul(&self.k[0], &displacement);
         let component = |i: usize| {
             -mul(&self.k[i], &displacement)
@@ -537,6 +542,7 @@ impl Element {
         tension: f64,
         elastic: f64,
         geometric: f64,
+        preload: Option<&Matrix12>,
     ) -> Matrix12 {
         let mut out = [[0.; 12]; 12];
         // C H C^T with three by three rotation blocks. Apply C^T to
@@ -547,8 +553,11 @@ impl Element {
                 (0..3)
                     .map(|a| {
                         let b = 3 * (j / 3) + a;
-                        col[a]
-                            * (self.k[i][b] * elastic + self.geometric[i][b] * tension * geometric)
+                        let correction = match preload {
+                            Some(k) => k[i][b] - self.k[i][b],
+                            None => self.geometric[i][b] * tension,
+                        };
+                        col[a] * (self.k[i][b] * elastic + correction * geometric)
                     })
                     .sum()
             };
@@ -566,14 +575,83 @@ impl Element {
         out
     }
 
+    /// Derivative of the elastic end loads under an explicit rest-length override.
+    /// Apply frame and moment-arm changes before rotating the local tangent back to the nodes.
+    fn preloaded_tangent(&self, r: &Response) -> Option<Matrix12> {
+        if self.preload_extension == 0. || !self.options.geometric_stiffness {
+            return None;
+        }
+        let d = &r.displacement;
+        let chord = self.rest[1] - self.rest[0] + d[2] - d[0] - self.preload_extension * Vec3::X;
+        let y = [0, 1].map(|i| {
+            let local_y = self.ends[i].conjugate().rotate(Vec3::Y);
+            r.frames[2 * i + 1].conjugate().rotate(local_y)
+        });
+        let sum = y[0] + y[1];
+        let loads: [Vec3; 4] = from_fn(|i| {
+            let component = |j| mul(&self.k[3 * i + j], d);
+            Vec3::new(component(0), component(1), component(2))
+        });
+        let mut k = [[0.; 12]; 12];
+        for j in 0..12 {
+            let axis = AXES[j % 3];
+            let mut spin = [Vec3::ZERO; 2];
+            let mut translation = Vec3::ZERO;
+            if j % 6 < 3 {
+                translation = if j < 6 { -axis } else { axis };
+            } else {
+                spin[j / 6] = axis;
+            }
+            let mut omega = Vec3::ZERO;
+            if self.options.corotate && self.imposed.is_none() {
+                // X follows the chord. The projected sum of nodal Y axes has zero local Z.
+                let change = spin[0].cross(y[0]) + spin[1].cross(y[1]);
+                omega.y = -translation.z / chord.x;
+                omega.z = translation.y / chord.x;
+                if sum.y.abs() > 1e-12 {
+                    omega.x = (change.z + omega.y * sum.x) / sum.y;
+                }
+            }
+            let mut delta = [Vec3::ZERO; 4];
+            delta[2] = translation - omega.cross(chord);
+            for (i, rate) in spin.iter().enumerate() {
+                // Inverse left Jacobian of SO(3).
+                let theta = d[2 * i + 1];
+                let angle = theta.norm();
+                let a = if angle < 1e-4 {
+                    1. / 12. + angle * angle / 720.
+                } else {
+                    (1. - 0.5 * angle / (0.5 * angle).tan()) / (angle * angle)
+                };
+                let relative = *rate - omega;
+                let cross = theta.cross(relative);
+                delta[2 * i + 1] = relative - 0.5 * cross + a * theta.cross(cross);
+            }
+            for (i, row) in k.iter_mut().enumerate() {
+                let turn = if i % 6 < 3 {
+                    omega
+                } else {
+                    omega - spin[i / 6]
+                };
+                row[j] = mul(&self.k[i], &delta) + turn.cross(loads[i / 3])[i % 3];
+            }
+        }
+        Some(k)
+    }
+
     fn analytic_tangent(&self, r: &Response, f: Factors) -> Matrix12 {
         let tension = if self.options.geometric_stiffness {
             r.tension
         } else {
             0.
         };
-        let mut tangent =
-            self.rotated_stiffness(&r.frames, tension, f.k + f.r * self.section.beta, f.k);
+        let mut tangent = self.rotated_stiffness(
+            &r.frames,
+            tension,
+            f.k + f.r * self.section.beta,
+            f.k,
+            self.preloaded_tangent(r).as_ref(),
+        );
         if self.options.symmetric_stiffness {
             #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
             for i in 0..12 {
@@ -899,7 +977,7 @@ impl Motion {
             0.
         };
         Some(MemberOperators {
-            stiffness: e.rotated_stiffness(&axes, tension, 1., 1.),
+            stiffness: e.rotated_stiffness(&axes, tension, 1., 1., e.preloaded_tangent(r).as_ref()),
             mass,
             internal: r.internal,
             reference: e.reference,

@@ -52,10 +52,15 @@ const sections = [
     { ea: 18000, gj: 1.2, eiy: 1.35, eiz: 2.5, massPerLength: 1.125, polarInertiaPerLength: 0.00025,
         massCenter: [0.007, -0.004], ...offsets, alpha: 0.25, beta: 0.003 },
 ];
-async function euler(item) {
+async function euler(item, scale = 1) {
     const r = new Reader(rows(0, item)[0]);
+    const nodes = [r.pose(), r.pose()];
+    if (scale !== 1) nodes[1].position = nodes[1].position.map((x, i) => {
+        const a = nodes[0].position[i];
+        return a + scale * (x - a);
+    });
     return createEulerFrame(source, {
-        nodes: [r.pose(), r.pose()], members: [{ nodes: [0, 1], up: [0, 1, 0], section: sections[item] }],
+        nodes, members: [{ nodes: [0, 1], up: [0, 1, 0], section: sections[item] }],
     });
 }
 
@@ -66,11 +71,13 @@ for (let item = 0; item < 3; item++) {
     near("load", [section.ea, section.gj, section.eiy, section.eiz, section.rotation, ...section.centroid,
         ...section.shearCenter, section.alpha, section.beta, section.massPerLength, restLength], rows(1, item)[0]);
     let imposed = null;
+    const original = beam;
     for (const row of rows(2, item)) {
         const r = new Reader(row);
         r.take(1);
         const q = r.take(4);
         const [corotate, numerical, length, how] = r.take(4);
+        const beam = how === 2 ? await euler(item, 1.02) : original;
         const nodes = [r.node(), r.node()];
         const next = q.some(x => x !== 0) ? q : null;
         // Setting the same rotation again would turn the same axes.
@@ -79,17 +86,14 @@ for (let item = 0; item < 3; item++) {
         imposed = next;
         assert.deepEqual(beam.memberProperties(0).imposedRotation, next);
         beam.setMemberOptions(0, { corotate: corotate === 1, numericalTangent: numerical === 1 });
-        if (how) beam.setRestLength(0, length);
+        if (how === 1) beam.setRestLength(0, length);
         beam.setNodes(nodes);
         near("axes", beam.memberFrames(0).current, r.take(4));
         near("forces", flat(beam.state().internalForces[0]), r.take(12));
         near(numerical ? "difference" : "matrix", beam.memberTangent(0, 1 / 8).flat(), r.take(144));
         for (const eta of [-0.6, 0.25, 1]) {
             const s = beam.station(0, eta);
-            // Convert displacement from the stress-free chord to the unchanged nodal reference.
-            const displacement = [...s.displacement];
-            if (how === 1) displacement[0] += 0.5 * (1 + eta) * (length - restLength);
-            near("pose", [...displacement, ...s.rotationVector, ...s.position, ...s.rotation], r.take(13));
+            near("pose", [...s.displacement, ...s.rotationVector, ...s.position, ...s.rotation], r.take(13));
             const force = r.take(6);
             near("wrench", [...s.force, ...s.torque], force);
             near("strain", beam.sectionStrain(0, eta), r.take(3));
@@ -204,6 +208,13 @@ for (let item = 0; item < 3; item++) {
         inertia: { massPerLength: 7, massCenter: [-0.04, 0.1], principal: [0.35, 0.09, -0.56] },
     };
     const beam = await createIgaBeam(source, definition);
+    const alternate = nodes.map((node, i) => i % 2 ? node : { ...node, rotation: node.rotation.map(x => -x) });
+    for (const eta of [-1, 0, 0.25, 1]) {
+        const a = beam.sectionDisplacement(nodes, eta);
+        const b = beam.sectionDisplacement(alternate, eta);
+        near("iga", b.rotationVector, a.rotationVector);
+        assert.deepEqual(a.displacement, b.displacement);
+    }
     const law = beam.sectionLaw();
     assert.equal(law.massPerLength, 7);
     assert.deepEqual(law.stiffness.map((r, i) => r[i]), definition.section.rigidities);

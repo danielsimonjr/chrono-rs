@@ -153,9 +153,16 @@ fn euler_section(case: usize) -> MemberSection {
 }
 
 fn euler(case: usize) -> Motion {
+    scaled_euler(case, 1.)
+}
+
+fn scaled_euler(case: usize, scale: f64) -> Motion {
     let row = &rows(0, case)[0];
     let mut r = Reader(row);
-    let nodes = [r.pose(), r.pose()];
+    let mut nodes = [r.pose(), r.pose()];
+    if scale != 1. {
+        nodes[1].position = nodes[0].position + scale * (nodes[1].position - nodes[0].position);
+    }
     let member = Member {
         nodes: [0, 1],
         up: Vec3::Y,
@@ -186,6 +193,14 @@ fn imposed_rotation_and_rest_length() {
             let nodes = [r.node(), r.node()];
             // The compiled element updates its axes with the new nodes after the setting; the axes that an imposed
             // rotation turns are those of the state before.
+            // The longer reference chord is a separate beam with no preload override.
+            let mut built;
+            let motion = if how == 2. {
+                built = scaled_euler(case, 1.02);
+                &mut built
+            } else {
+                &mut motion
+            };
             let target = (imposed.norm() > 0.5).then_some(imposed);
             if target != motion.imposed_rotation(0) {
                 assert!(motion.set_imposed_rotation(0, target));
@@ -198,8 +213,7 @@ fn imposed_rotation_and_rest_length() {
                     ..Default::default()
                 }
             ));
-            // how = 2 is an element that was built with the longer distance: the documented meaning of the setting.
-            if how != 0. {
+            if how == 1. {
                 assert!((length - 1.02 * rest).abs() < 1e-15);
                 assert!(motion.set_rest_length(0, length, false));
             }
@@ -222,14 +236,7 @@ fn imposed_rotation_and_rest_length() {
             bound.add(h.as_flattened(), &r.take::<144>());
             for eta in [-0.6, 0.25, 1.] {
                 let s = motion.station(0, eta).unwrap();
-                // C++ reports motion from the unchanged nodal reference. Rust measures it from
-                // the stress-free chord. Convert the axial reference for the override case.
-                let shift = if how == 1. {
-                    0.5 * (eta + 1.) * (length - rest)
-                } else {
-                    0.
-                };
-                pose.add(&xyz(s.displacement + shift * Vec3::X), &r.take::<3>());
+                pose.add(&xyz(s.displacement), &r.take::<3>());
                 pose.add(&xyz(s.rotation_vector), &r.take::<3>());
                 pose.add(&xyz(s.position), &r.take::<3>());
                 pose.add(&wxyz(s.rotation), &r.take::<4>());
@@ -480,6 +487,22 @@ fn iga(plastic: bool) -> (Iga, Vec<Node>) {
         Iga::new(&reference, Some(knots), section, inertia, options).unwrap(),
         poses(21),
     )
+}
+
+#[test]
+fn iga_displacement_is_invariant_to_nodal_quaternion_signs() {
+    let (beam, nodes) = iga(false);
+    let mut alternate = nodes.clone();
+    for n in alternate.iter_mut().step_by(2) {
+        let q = n.frame.rotation;
+        n.frame.rotation = Quat::new(-q.w, -q.x, -q.y, -q.z);
+    }
+    for eta in [-1., 0., 0.25, 1.] {
+        let [u, turn] = beam.section_displacement(&nodes, eta).unwrap();
+        let [other_u, other_turn] = beam.section_displacement(&alternate, eta).unwrap();
+        assert_eq!(u, other_u);
+        assert!((turn - other_turn).norm() < 4e-15);
+    }
 }
 
 #[test]
