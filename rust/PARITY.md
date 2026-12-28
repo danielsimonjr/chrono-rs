@@ -18,9 +18,9 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.91%** (28,100 of 28,124 applicable entries).
+**Declaration coverage is 99.93%** (28,103 of 28,124 applicable entries).
 Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
-The audit has 24 open and 5,610 inapplicable entries.
+The audit has 21 open and 5,610 inapplicable entries.
 <!-- progress:end -->
 
 **C++ reference replay pass rate** counts each CSV in [Reference replays](#reference-replays)
@@ -142,10 +142,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 24 | 5610 | 28100 | 99.91% |
+| Entries | 21 | 5610 | 28103 | 99.93% |
 | Rust items | 9 | 5615 | 28110 | 99.97% |
 | JavaScript items | 9 | 5646 | 28079 | 99.97% |
-| Tests | 24 | 5642 | 28068 | 99.91% |
+| Tests | 21 | 5642 | 28071 | 99.93% |
 
 The 1607 audits have 33734 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
@@ -716,6 +716,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [wheel-rig-yaml](tests/wheel-rig-yaml.csv) | 74 × 26 | The test rig of the real ChParserWheelRigYAML for nine WHEEL_RIG files: the 21 or 22 output channels of a TMeasy tire with FOUR_POINTS on rigid ground, a steered double wishbone, a mesh tire on SCM soil, a custom assembly of a registered factory with a steering actuator and two SUSPEND rigs, in up to 60 steps with ChSolverSparseQR; the codes of the errors of CreateRig. The output files, the Gnuplot scripts and the warnings of GeneratePlots are in wheel-rig-yaml.txt | [Rust](tests/wheel_rig_yaml.rs) · [Wasm](tests/wheel_rig_yaml.mjs) | [Generator](../src/tests/rust/wheel-rig-yaml.sh) |
 | [vehicle-yaml](tests/vehicle-yaml.csv) | 551 × 26 | The vehicles that the real ChParserVehicleYAML creates from VEHICLE files, stepped as in demo_YAML_vehicle: the Polaris on a plane with ChSolverSparseLU and with ChSolverBB, the HMMWV with 4WD shafts on two patches (also with a sudden steering input), the Marder and the M113 with collisions off, a vehicle with three axles on a mesh and the Polaris on a height map, 40 to 200 steps: chassis, spindles or bodies, powertrain, terrain queries, visual shape counts and output flags. The texts of PrintOutputFileInfo are in vehicle-yaml.txt | [Rust](tests/vehicle_yaml.rs) · [Wasm](tests/vehicle_yaml.mjs) | [Generator](../src/tests/rust/vehicle-yaml.sh) |
 | [mbs-yaml-kinds](tests/mbs-yaml-kinds.csv) | 4116 × 17 | 98 models, one for each joint, bushing, distance constraint, TSDA, RSDA, body load, load controller and motor kind of the ChParserMbsYAML schema, loaded by the real parser and stepped 20 times with ChSolverSparseLU; two bodies at each step | [Rust](tests/mbs_yaml_kinds.rs) · [Wasm](tests/mbs_yaml_kinds.mjs) | [Generator](../src/tests/rust/mbs-yaml-kinds.sh) |
+| [mbs-yaml-integrators](tests/mbs-yaml-integrators.csv) | 208 × 48 | All four YAML integration methods on a lock and a torque-driven revolute joint at 1 and 0.5 ms. Check Newton counts, both bodies, gaps and reactions across 192 accepted steps and 16 failures. Compiled mode reproduces lock Jacobian timing and [PSOR mass scaling](https://github.com/danielsimonjr/chrono-rs/issues/580). The new methods support rigid bilateral models with SPARSE_LU or cold-start PSOR. [#582](https://github.com/danielsimonjr/chrono-rs/issues/582) tracks other model and solver combinations. | [Rust](tests/mbs_yaml_integrators.rs) · [Wasm](tests/mbs_yaml_integrators.mjs) | [Generator](../src/tests/rust/mbs-yaml-integrators.sh) |
 | [mbs-yaml-solvers](tests/mbs-yaml-solvers.csv) | 2295 × 18 | Seven models of mbs-yaml-kinds with nine solver blocks of the real ChParserMbsYAML: PSOR, APGD and BARZILAI_BORWEIN with 6 to 100 iterations, relaxation and sharpness factors, without the diagonal preconditioner and with a warm start, 20 steps with rows that the iterations leave unsolved | [Rust](tests/mbs_yaml_solvers.rs) · [Wasm](tests/mbs_yaml_solvers.mjs) | [Generator](../src/tests/rust/mbs-yaml-solvers.sh) |
 | [parser-fluid-yaml](tests/parser-fluid-yaml.csv) | 2530 × 3 | Members of the real ChParserSphYAML and ChParserTdpfYAML (sources compiled against stand-in Chrono::FSI headers whose SPH parameter structures and constructors are cut from the real ones) after they load the 10 fluid files of `data/yaml/fsi` and 28 synthetic files (every key, every enumeration value, unknown names, cylindrical walls, wave tank profiles, sea states, kernel processing, settings of the visualization plugins), 14 of which they reject; the settings of the plugins come from the parsers compiled with CHRONO_VSG and the real `Settings` classes cut from the visualization sources | [Rust](tests/parser_fluid_yaml.rs) · [Wasm](tests/parser_fluid_yaml.mjs) | [Generator](../src/tests/rust/parser-fluid-yaml.sh) |
 | [rig-crm-yaml](tests/rig-crm-yaml.csv) | 378 × 3 | LoadTerrainSPH of the real ChParserWheelRigYAML, compiled with CHRONO_CRM and CHRONO_VSG against stand-in headers of Chrono::FSI (no fluid is computed): patch size, SPH and soil parameters, step, walls, initial pressure, visualization settings and notes of the three shipped CRM rigs and ten scenes of rig-crm-scenes.txt, the refusals with their texts, and the refusals of the parser compiled without CHRONO_CRM | [Rust](tests/rig_crm_yaml.rs) · [Wasm](tests/rig_crm_yaml.mjs) | [Generator](../src/tests/rust/rig-crm-yaml.sh) |

@@ -17,10 +17,11 @@ mbs_yaml_build() {
     eigen=${EIGEN3_INCLUDE_DIR:-$(sed -n 's/^EIGEN3_INCLUDE_DIR:[^=]*=//p' "$build/CMakeCache.txt")}
     printf '#include "chrono/ChConfig.h"\n#ifndef CHRONO_HAS_YAML\n#define CHRONO_HAS_YAML\n#endif\n' > yaml_settings.h
     local flags=(-std=c++17 -g0 -O0 -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_PARSERS -I"$root/src" -I"$build"
-        -I"$yaml/include" -isystem "$eigen" -include "$PWD/yaml_settings.h")
+        -I"$yaml/include" -isystem "$eigen" -isystem "$root/src/chrono_thirdparty" -isystem "$root/src/chrono/collision/bullet" -include "$PWD/yaml_settings.h")
     {
         printf '%s\n' "$yaml"/src/*.cpp "$root/src/chrono/input_output/ChUtilsYAML.cpp" \
             "$root/src/chrono/input_output/ChOutput.cpp" "$root/src/chrono/assets/ChVisualSystem.cpp" \
+            "$root/src/chrono/assets/ChVisualShapeFEA.cpp" \
             "$root/src/chrono_parsers/yaml/ChParserYAML.cpp" "$root/src/chrono_parsers/yaml/ChParserMbsYAML.cpp" \
             "$PWD/reference.cpp"
     } | xargs -P "${JOBS:-4}" -n 1 "$compiler" "${flags[@]}" -I"$yaml/src" -c

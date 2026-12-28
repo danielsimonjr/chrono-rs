@@ -198,6 +198,55 @@ fn snapshot(step: bool) -> Option<usize> {
     })
 }
 
+/// Selected timestepper and its actual Newton controls and last-step counters.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_integrator() -> usize {
+    use crate::{constrained_hht::JacobianUpdate, timestepper::TimestepperKind};
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot.as_ref() else {
+            return 0;
+        };
+        let system = model.system();
+        let mut info = vec![system.timestepper_type().id() as f64];
+        if let Some(stepper) = system.implicit_stepper() {
+            let c = stepper.controls;
+            info.extend([
+                match stepper.kind {
+                    TimestepperKind::Hht { alpha } => alpha,
+                    _ => 0.,
+                },
+                c.max_iterations as f64,
+                c.relative_tolerance,
+                c.state_tolerance,
+                c.multiplier_tolerance,
+                f64::from(c.jacobian_update == JacobianUpdate::EveryStep),
+                f64::from(c.step_control),
+            ]);
+            info.extend(stepper.step_counts().map(|count| count as f64));
+        }
+        let size = info.len();
+        DATA.with(|slot| slot.replace(info));
+        size
+    })
+}
+
+/// The current scalar constraint residuals and multipliers in descriptor order.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_constraint_state() -> usize {
+    MODEL
+        .with_borrow(|slot| {
+            let system = slot.as_ref()?.system();
+            let rows = system.load_constraint_jacobians().ok()?;
+            let mut out = vec![rows.len() as f64];
+            out.extend(rows.iter().map(|r| r.gap));
+            out.extend(system.state_gather_reactions().ok()?);
+            let size = out.len();
+            DATA.with(|slot| slot.replace(out));
+            Some(size)
+        })
+        .unwrap_or_default()
+}
+
 #[no_mangle]
 pub extern "C" fn mbs_yaml_state() -> usize {
     snapshot(false).unwrap_or_default()

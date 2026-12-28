@@ -49,6 +49,15 @@ impl Applied {
     }
 
     pub(super) fn evaluate(&self, system: &System) -> Option<Vec<BodyAccumulator>> {
+        self.evaluate_with_motors(system, false)
+    }
+
+    /// Force and torque motors are non-stiff. Their axes follow the scattered bodies at each Newton iterate.
+    pub(super) fn evaluate_with_motors(
+        &self,
+        system: &System,
+        motors: bool,
+    ) -> Option<Vec<BodyAccumulator>> {
         let mut bodies = system.bodies.clone();
         for body in &mut bodies {
             body.clear_loads();
@@ -63,6 +72,11 @@ impl Applied {
             &mut bodies,
             system.time,
         )?;
+        if motors {
+            for load in &system.link_loads {
+                load.apply(&system.joints, &mut bodies, system.time)?;
+            }
+        }
         for mount in &system.hydraulics {
             mount.apply_residual(&mut bodies)?;
         }
