@@ -90,20 +90,12 @@ pub fn assemble_with_capacity_mode(
     for &ids in &mesh.tetrahedra {
         let x = coordinates(mesh, ids)?;
         let (volume, g) = shape_gradients(x).ok_or(LinearError::InvalidInput)?;
-        let mut local = [[[0.; 2]; 4]; 4];
-        // Integral of N_i N_j is V/10 on the diagonal and V/20 otherwise.
-        for i in 0..4 {
-            for j in i..4 {
-                local[i][j] = [
-                    coefficient * volume * g[i].dot(g[j]),
-                    match mode {
-                        CapacityMode::Consistent => {
-                            capacity * volume / if i == j { 10. } else { 20. }
-                        }
-                        CapacityMode::Lumped if i == j => capacity * volume / 4.,
-                        CapacityMode::Lumped => 0.,
-                    },
-                ];
+        let mut local = crate::field::conduction::tetra_matrices(g, volume, coefficient, capacity);
+        if mode == CapacityMode::Lumped {
+            for (i, row) in local.iter_mut().enumerate() {
+                for (j, entry) in row.iter_mut().enumerate() {
+                    entry[1] = if i == j { capacity * volume / 4. } else { 0. };
+                }
             }
         }
         scatter(&mut rows, ids, &local)?;
