@@ -63,3 +63,17 @@ for (let scene = 0; scene < 4; scene++) {
     assert.throws(() => world.bushingJacobians(-1), RangeError);
 }
 console.log(`loads-body-jacobian: 4 bushings, Q within ${worst[0]} relative, K and R within ${worst[1].toFixed(3)} of the bound`);
+
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    const bodies = [1, 1].map(mass => world.addBody({ mass, position: [0, 0, 0] }));
+    const law = Array(36).fill(0);
+    law[0] = law[7] = law[14] = 1;
+    const spring = world.addBushing(...bodies, { position: [0, 0, 0], stiffness: law, damping: law, yieldForce: [1, 1, 1] });
+    world.setPosition(bodies[0], [2, 0, 0]);
+    world.setVelocity(bodies[0], [-0.5, 0, 0]);
+    const first = world.bushingJacobians(spring);
+    assert.deepEqual([first.q[0], first.q[6]], [-1, 1]);
+    assert.ok(first.stiffness[0][0] === 0 && first.damping[0][0] === 0);
+    assert.deepEqual(world.bushingJacobians(spring), first);
+}

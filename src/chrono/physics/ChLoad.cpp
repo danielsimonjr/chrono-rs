@@ -33,6 +33,10 @@ ChLoadBase::~ChLoadBase() {
 }
 
 void ChLoadBase::Update(double time, UpdateFlags update_flags) {
+    UpdateLoad(time, update_flags, false);
+}
+
+void ChLoadBase::UpdateLoad(double time, UpdateFlags update_flags, bool commit_last) {
     ChObj::Update(time, update_flags);
 
     // current state speed & position
@@ -41,8 +45,10 @@ void ChLoadBase::Update(double time, UpdateFlags update_flags) {
     ChStateDelta mstate_w(LoadGetNumCoordsVelLevel(), 0);
     LoadGetStateBlock_w(mstate_w);
 
-    // compute the applied load, at current state
-    ComputeQ(&mstate_x, &mstate_w);
+    // Analytic Jacobians can depend on cached forces. Preserve that order by
+    // default. Plastic bushings must use the incoming history for all trials.
+    if (!commit_last)
+        ComputeQ(&mstate_x, &mstate_w);
 
     // compute the jacobian, at current state
     if (IsStiff()) {
@@ -50,6 +56,8 @@ void ChLoadBase::Update(double time, UpdateFlags update_flags) {
             CreateJacobianMatrices();
         ComputeJacobian(&mstate_x, &mstate_w);
     }
+    if (commit_last)
+        ComputeQ(&mstate_x, &mstate_w);
 }
 
 void ChLoadBase::InjectKRMMatrices(ChSystemDescriptor& descriptor) {

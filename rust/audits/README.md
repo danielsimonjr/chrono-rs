@@ -30,7 +30,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono/collision/bullet | 3 | 109 | 0 | 42 | 67 | 100.0% |
 | src/chrono/collision/multicore | 8 | 274 | 0 | 7 | 267 | 100.0% |
 | src/chrono/core | 28 | 1011 | 0 | 98 | 913 | 100.0% |
-| src/chrono/fea | 88 | 3229 | 0 | 181 | 3048 | 100.0% |
+| src/chrono/fea | 88 | 3231 | 0 | 181 | 3050 | 100.0% |
 | src/chrono/fea/multiphysics | 38 | 937 | 0 | 60 | 877 | 100.0% |
 | src/chrono/functions | 33 | 625 | 0 | 93 | 532 | 100.0% |
 | src/chrono/geometry | 30 | 698 | 0 | 26 | 672 | 100.0% |
@@ -38,7 +38,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono/input_output | 11 | 214 | 0 | 2 | 212 | 100.0% |
 | src/chrono/multicore_math | 12 | 524 | 0 | 307 | 217 | 100.0% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3594 | 1 | 626 | 2967 | 99.97% |
+| src/chrono/physics | 110 | 3595 | 1 | 626 | 2968 | 99.97% |
 | src/chrono/serialization | 7 | 417 | 0 | 15 | 402 | 100.0% |
 | src/chrono/solver | 48 | 816 | 0 | 71 | 745 | 100.0% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -206,7 +206,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33735 | 24 | 5611 | 28100 | 99.9% |
+| **All folders** | 1607 | 33738 | 24 | 5611 | 28103 | 99.9% |
 
 ## Entries by source
 
@@ -368,7 +368,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChLoaderGravity.h](ChLoaderGravity.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChLoaderPressure.h](ChLoaderPressure.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 0 | 2 | 17 | 0 / 2 / 17 | 0 / 2 / 17 | 0 / 2 / 17 | 100.0% | 100.0% | 100.0% |
-| [ChLoadsNodeXYZRot.h](ChLoadsNodeXYZRot.h.tsv) | 106 | 0 | 7 | 99 | 0 / 7 / 99 | 0 / 7 / 99 | 0 / 7 / 99 | 100.0% | 100.0% | 100.0% |
+| [ChLoadsNodeXYZRot.h](ChLoadsNodeXYZRot.h.tsv) | 108 | 0 | 7 | 101 | 0 / 7 / 101 | 0 / 7 / 101 | 0 / 7 / 101 | 100.0% | 100.0% | 100.0% |
 | [ChMaterialBeamANCF.h](ChMaterialBeamANCF.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChMaterialFEA.h](ChMaterialFEA.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
@@ -601,7 +601,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChLoaderUV.h](ChLoaderUV.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
 | [ChLoaderUVW.h](ChLoaderUVW.h.tsv) | 14 | 0 | 0 | 14 | 0 / 0 / 14 | 0 / 0 / 14 | 0 / 0 / 14 | 100.0% | 100.0% | 100.0% |
-| [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 0 | 6 | 81 | 0 / 6 / 81 | 0 / 6 / 81 | 0 / 6 / 81 | 100.0% | 100.0% | 100.0% |
+| [ChLoadsBody.h](ChLoadsBody.h.tsv) | 88 | 0 | 6 | 82 | 0 / 6 / 82 | 0 / 6 / 82 | 0 / 6 / 82 | 100.0% | 100.0% | 100.0% |
 | [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 0 | 0 | 81 | 0 / 0 / 81 | 0 / 0 / 81 | 0 / 0 / 81 | 100.0% | 100.0% | 100.0% |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 0 | 3 | 34 | 0 / 3 / 34 | 0 / 3 / 34 | 0 / 3 / 34 | 100.0% | 100.0% | 100.0% |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 0 | 0 | 25 | 0 / 0 / 25 | 0 / 0 / 25 | 0 / 0 / 25 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33735 | 24 | 5611 | 28100 | 9 / 5616 / 28110 | 9 / 5647 / 28079 | 24 / 5643 / 28068 | 99.97% | 99.97% | 99.9% |
+| **All reviewed declarations** | 33738 | 24 | 5611 | 28103 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 24 / 5643 / 28071 | 99.97% | 99.97% | 99.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

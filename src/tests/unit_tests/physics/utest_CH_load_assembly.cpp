@@ -12,7 +12,11 @@
 
 #include "gtest/gtest.h"
 
+#include "chrono/ChConfig.h"
+#ifdef CHRONO_FEA
 #include "chrono/fea/ChElementCableANCF.h"
+#include "chrono/fea/ChLoadsNodeXYZRot.h"
+#endif
 #include "chrono/physics/ChLoadContainer.h"
 #include "chrono/physics/ChLoaderU.h"
 #include "chrono/physics/ChLoadsBody.h"
@@ -104,6 +108,47 @@ TEST(LoadAssembly, TrialYieldDoesNotChangeHistory) {
     EXPECT_DOUBLE_EQ(spring.GetPlasticDeformation().x(), 1.);
 }
 
+template <class Spring, class Node>
+void CheckDampedYield(Spring& spring, Node& a) {
+    a.SetPos(2 * VECT_X);
+    a.SetPosDt(-0.5 * VECT_X);
+    spring.Update(0, UpdateFlags::UPDATE_ALL);
+    EXPECT_DOUBLE_EQ(spring.GetForce().x(), 1.);
+    EXPECT_DOUBLE_EQ(spring.GetPlasticDeformation().x(), 1.);
+    EXPECT_DOUBLE_EQ(spring.load_Q(0), -1.);
+    EXPECT_DOUBLE_EQ(spring.load_Q(6), 1.);
+    EXPECT_DOUBLE_EQ(spring.GetJacobians()->K(0, 0), 0.);
+    EXPECT_DOUBLE_EQ(spring.GetJacobians()->R(0, 0), 0.);
+    // Only the next physical update sees the committed plastic strain.
+    spring.Update(1, UpdateFlags::UPDATE_ALL);
+    EXPECT_DOUBLE_EQ(spring.GetForce().x(), 0.5);
+    EXPECT_DOUBLE_EQ(spring.load_Q(0), -0.5);
+    EXPECT_NEAR(spring.GetJacobians()->K(0, 0), 1., 1e-7);
+    EXPECT_NEAR(spring.GetJacobians()->R(0, 0), 1., 1e-7);
+}
+
+TEST(LoadAssembly, DampedBodyYield) {
+    auto a = chrono_types::make_shared<ChBody>();
+    auto b = chrono_types::make_shared<ChBody>();
+    ChLoadBodyBodyBushingPlastic spring(a, b, ChFrame<>(), ChVector3d(1), ChVector3d(1), ChVector3d(1));
+    CheckDampedYield(spring, *a);
+}
+
+#ifdef CHRONO_FEA
+TEST(LoadAssembly, DampedNodeYield) {
+    auto a = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    auto b = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    fea::ChLoadNodeXYZRotNodeXYZRotBushingPlastic spring(a, b, ChFrame<>(), ChVector3d(1), ChVector3d(1), ChVector3d(1));
+    CheckDampedYield(spring, *a);
+}
+
+TEST(LoadAssembly, DampedNodeBodyYield) {
+    auto a = chrono_types::make_shared<fea::ChNodeFEAxyzrot>();
+    auto b = chrono_types::make_shared<ChBody>();
+    fea::ChLoadNodeXYZRotBodyBushingPlastic spring(a, b, ChFrame<>(), ChVector3d(1), ChVector3d(1), ChVector3d(1));
+    CheckDampedYield(spring, *a);
+}
+
 TEST(LoadAssembly, CableEndpoints) {
     auto a = chrono_types::make_shared<fea::ChNodeFEAxyzD>(VNULL, VECT_X);
     auto b = chrono_types::make_shared<fea::ChNodeFEAxyzD>(VECT_X, VECT_X);
@@ -154,6 +199,8 @@ TEST(LoadAssembly, CableEndpoints) {
         }
     }
 }
+
+#endif
 
 TEST(LoadAssembly, MassUsesFullLocalOffsets) {
     auto a = Shaft(1);

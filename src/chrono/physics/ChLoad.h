@@ -142,6 +142,8 @@ class ChApi ChLoadBase : public ChObj {
     virtual void LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor);
 
   protected:
+    /// History-dependent loads commit the physical state only after numerical differentiation.
+    void UpdateLoad(double time, UpdateFlags update_flags, bool commit_last);
     ChLoadJacobians* m_jacobians;
 };
 
