@@ -225,3 +225,19 @@ fn constrained_cable_profiles_match_the_first_assembly() {
         println!("profile {kind}: peak errors (m, m/s, N) {peak:?}");
     }
 }
+
+#[test]
+fn a_separated_join_reports_the_signed_xyz_error_before_projection() {
+    // The reference trajectory starts coincident. Offset node 2 by less than
+    // the recovery limit (0.6 m/s over 1 ms) to exercise all three row signs.
+    let offset = CABLES.replace(
+        "start_point: [0.5, 0, 0]",
+        "start_point: [0.500125, -0.00025, 0.000375]",
+    );
+    let mut m = model(&offset, false);
+    m.populate(Frame::IDENTITY, "").unwrap();
+    let expected = Vec3::new(-0.000125, 0.00025, -0.000375);
+    assert!((m.node_pair("join", None).unwrap().violation - expected).norm_inf() < 1e-15);
+    m.step().unwrap();
+    assert!(m.node_pair("join", None).unwrap().violation.norm_inf() < 1e-12);
+}

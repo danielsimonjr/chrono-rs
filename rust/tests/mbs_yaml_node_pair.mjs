@@ -101,3 +101,11 @@ for (const create of [createCableYamlMotion, createSpatialCableYamlMotion]) {
     assert.notDeepEqual(nodes[4].slope, nodes[5].slope);
     console.log(create.name, "NODE_NODE peak errors (m, m/s, N)", errors);
 }
+
+// A nonzero initial residual exercises all three signs, within one recovery step.
+const shifted = await load(cables.replace("start_point: [0.5, 0, 0]", "start_point: [0.500125, -0.00025, 0.000375]"));
+shifted.populate({});
+const delta = [-0.000125, 0.00025, -0.000375];
+shifted.nodePair("join").violation.forEach((v, i) => assert.ok(Math.abs(v - delta[i]) < 1e-15));
+shifted.step();
+assert.ok(shifted.nodePair("join").violation.every(v => Math.abs(v) < 1e-12));
