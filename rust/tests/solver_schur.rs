@@ -24,7 +24,7 @@ fn system(id: usize) -> SystemDescriptor {
     } else {
         vec![]
     };
-    let rows = if matches!(id, 2 | 5) {
+    let mut rows = if matches!(id, 2 | 5) {
         vec![]
     } else {
         vec![
@@ -54,6 +54,9 @@ fn system(id: usize) -> SystemDescriptor {
             },
         ]
     };
+    if matches!(id, 1 | 4) {
+        rows.rotate_right(1);
+    }
     SystemDescriptor::new(vec![a, b], blocks, rows).unwrap()
 }
 

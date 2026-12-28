@@ -51,9 +51,11 @@ void run(int id, double factor) {
     d.InsertVariables(&b);
     if (id==3 || id==4) d.InsertKRMBlock(&extra);
     if (id!=2 && id!=5) {
+        // Move disabled rows ahead of the active rows to distinguish packed and insertion offsets.
+        if (!r.IsActive()) d.InsertConstraint(&r);
         d.InsertConstraint(&p);
         d.InsertConstraint(&q);
-        d.InsertConstraint(&r);
+        if (r.IsActive()) d.InsertConstraint(&r);
     }
     d.EndInsertion();
     d.SetMassFactor(factor);

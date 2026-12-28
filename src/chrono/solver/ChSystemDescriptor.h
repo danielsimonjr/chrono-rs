@@ -225,6 +225,8 @@ class ChApi ChSystemDescriptor {
     void SchurComplementIncrementVariables(const ChVectorDynamic<>* Mif = nullptr);
 
     /// Update all variables in the system by (c_a M)^(-1) * Cq' * lvector.
+    /// Provide one entry per active constraint, in offset order. For local inverses only, one entry per inserted
+    /// constraint is also accepted, with inactive entries ignored. Any other size throws std::invalid_argument.
     void SchurComplementIncrementVariables(const ChVectorDynamic<>& lvector);
 
     /// Performs the product of N, the Schur complement of the KKT matrix, by an 'l' vector.

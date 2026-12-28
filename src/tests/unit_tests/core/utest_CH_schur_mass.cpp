@@ -132,6 +132,36 @@ TEST(SchurMass, ProductDiagonalAndIncrements) {
     }
 }
 
+TEST(SchurMass, IncrementSkipsDisabledLeadingRow) {
+    for (bool full : {false, true}) {
+        Coupled c(full);
+        c.p.SetDisabled(true);
+        c.sys.UpdateCountsAndOffsets();
+        ASSERT_EQ(c.sys.CountActiveConstraints(), 1u);
+        c.prepare(1.25);
+        c.sys.SchurComplementUpdateConstraints(false);
+        c.a.State()(0) = 2.;
+        c.b.State()(0) = -3.;
+        Eigen::Vector2d expected = c.state();
+        Eigen::Vector2d change = c.inv * c.jacobian.row(1).transpose() * .5 / 1.25;
+        ChVectorDynamic<> packed(1), inserted(2), invalid(3);
+        packed << .5;
+        inserted << 17., .5;
+        invalid.setZero();
+        c.sys.SchurComplementIncrementVariables(packed);
+        expected += change;
+        EXPECT_LT((c.state() - expected).norm(), 1e-13);
+        if (full) {
+            EXPECT_THROW(c.sys.SchurComplementIncrementVariables(inserted), std::invalid_argument);
+        } else {
+            c.sys.SchurComplementIncrementVariables(inserted);
+            expected += change;
+        }
+        EXPECT_THROW(c.sys.SchurComplementIncrementVariables(invalid), std::invalid_argument);
+        EXPECT_LT((c.state() - expected).norm(), 1e-13);
+    }
+}
+
 TEST(SchurMass, JacobiReadsBothRowsBeforeIncrementing) {
     Coupled c(false);
     ChSolverPJacobi solver;

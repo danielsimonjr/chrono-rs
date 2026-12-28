@@ -25,6 +25,7 @@ async function system(id) {
         {variables:[0,1],jacobian:[[0.5,1],[-1]],bias:-0.5,lambda:-0.25,compliance:0.0625,unilateral:true},
         {variables:[1,0],jacobian:[[0.75],[-1,0]],bias:1,lambda:0.125,disabled:id===1 || id===4}
     ];
+    if (id === 1 || id === 4) constraints.unshift(constraints.pop());
     return createDescriptor(source,{variables:[a,b],blocks,constraints});
 }
 

@@ -513,6 +513,12 @@ void ChSystemDescriptor::SchurComplementIncrementVariables(const ChVectorDynamic
 
 void ChSystemDescriptor::SchurComplementIncrementVariables(const ChVectorDynamic<>& lvector) {
     const double scale = InverseMassFactor(*this);
+    // PJacobi keeps one local increment per inserted row. Public Schur vectors
+    // instead use the compact offsets assigned by CountActiveConstraints.
+    const bool packed = lvector.size() == CountActiveConstraints();
+    if (!packed && (m_use_Minv || static_cast<size_t>(lvector.size()) != m_constraints.size()))
+        throw std::invalid_argument("Schur increment vector length does not match the constraint layout.");
+
     if (m_use_Minv) {
         ChSparseMatrix Cq(n_c, n_q);
         ChVectorDynamic<> q;
@@ -525,8 +531,9 @@ void ChSystemDescriptor::SchurComplementIncrementVariables(const ChVectorDynamic
     }
 
     for (unsigned int ic = 0; ic < m_constraints.size(); ic++) {
-        if (m_constraints[ic]->IsActive())
-            m_constraints[ic]->IncrementState(scale * lvector[ic]);
+        auto* constraint = m_constraints[ic];
+        if (constraint->IsActive())
+            constraint->IncrementState(scale * lvector[packed ? constraint->GetOffset() : ic]);
     }
 }
 
