@@ -247,7 +247,7 @@ fn sensor_frames_keep_acquisition_time_and_use_acquired_shape() {
             .advance_frame(time, 0.01, Some(&pixels), 1, acquired, dimensions)
             .unwrap()
             .unwrap();
-        let image = schema.decode(&frame.type_name, &frame.bytes).unwrap();
+        let image = schema.decode(frame.type_name, &frame.bytes).unwrap();
         assert_eq!(image.i64("header.stamp.sec"), Some(1));
         assert_eq!(
             image.u64("header.stamp.nanosec"),
@@ -282,7 +282,7 @@ fn sensor_frames_keep_acquisition_time_and_use_acquired_shape() {
             .advance_cloud_frame(1.1, 0.01, Some(data), 1, 1., true)
             .unwrap()
             .unwrap();
-        let msg = schema.decode(&frame.type_name, &frame.bytes).unwrap();
+        let msg = schema.decode(frame.type_name, &frame.bytes).unwrap();
         assert_eq!(msg.i64("header.stamp.sec"), Some(1));
         assert_eq!(msg.u64("header.stamp.nanosec"), Some(0));
         assert_eq!(msg.u64("width"), Some(n as u64));
@@ -307,7 +307,7 @@ fn sensor_frames_keep_acquisition_time_and_use_acquired_shape() {
         .unwrap()
         .unwrap();
     let msg = schema
-        .decode(&organized.type_name, &organized.bytes)
+        .decode(organized.type_name, &organized.bytes)
         .unwrap();
     assert_eq!((msg.u64("width"), msg.u64("height")), (Some(2), Some(2)));
 
@@ -328,7 +328,7 @@ fn sensor_frames_keep_acquisition_time_and_use_acquired_shape() {
             .advance_scan_frame(time, 0.01, Some((&[1., 2.], &[0.1, 0.2])), 1, 1., 0.0625)
             .unwrap()
             .unwrap();
-        let msg = schema.decode(&frame.type_name, &frame.bytes).unwrap();
+        let msg = schema.decode(frame.type_name, &frame.bytes).unwrap();
         assert_eq!(msg.i64("header.stamp.sec"), Some(0));
         assert_eq!(msg.u64("header.stamp.nanosec"), Some(937_500_000));
     }
