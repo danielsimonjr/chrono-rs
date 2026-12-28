@@ -328,6 +328,7 @@ pub(super) fn detect(
     // Rebuild from candidates so separated bodies lose their child slots.
     let mut active = ChildPairs::new();
     let mut child_hits = Vec::new();
+    let mut mixed_materials = false;
     let mut counts = Vec::new();
     let nsc = dispatch.solver.is_some();
     let mesh_mode = dispatch.mesh_mode;
@@ -397,10 +398,28 @@ pub(super) fn detect(
             state.lists = lists;
             let fixed_pair = bodies[a].fixed && bodies[b].fixed;
             let single = !(compounds.0 || compounds.1);
-            if bodies.len() >= 3 && bullet && !fixed_pair && !single {
+            let materials = !fixed_pair
+                && [a, b].iter().any(|&k| {
+                    bodies[k]
+                        .shapes
+                        .as_ref()
+                        .is_some_and(|s| s.mixed_materials())
+                });
+            mixed_materials |= materials;
+            if materials || (bodies.len() >= 3 && bullet && !fixed_pair && !single) {
                 child_hits.resize(hits.len(), 0);
+                let mut points = found.contacts.iter();
                 for (id, &count) in state.child_ids().zip(&found.counts) {
-                    child_hits.extend(std::iter::repeat_n(id, count));
+                    let accepted = if nsc || scalar_smc {
+                        count
+                    } else {
+                        points
+                            .by_ref()
+                            .take(count)
+                            .filter(|c| c.contact.depth < 0.)
+                            .count()
+                    };
+                    child_hits.extend(std::iter::repeat_n(id, accepted));
                 }
             }
             if !single || !state.direct.points().is_empty() {
@@ -736,7 +755,7 @@ pub(super) fn detect(
     }
     // Direct witnesses at the end of the list have implicit child ID 0.
     // A sort can move an earlier compound witness into one of these slots.
-    if sweep.callbacks.is_some() && !child_hits.is_empty() {
+    if mixed_materials || (sweep.callbacks.is_some() && !child_hits.is_empty()) {
         child_hits.resize(hits.len(), 0);
     }
     sweep.order_manifolds(bodies, hits, &mut child_hits, previous, &active);
@@ -752,13 +771,28 @@ pub(super) fn detect(
     }
     // Retain separated anchors for the next collision pass. Filter only
     // after sorting so child IDs still line up with the manifold slots.
+    sweep.material_children = if mixed_materials { child_hits } else { Vec::new() };
     if scalar_smc {
-        hits.retain(|hit| hit.contact.depth < 0.);
+        super::retain_hits(hits, &mut sweep.material_children, |hit| {
+            hit.contact.depth < 0.
+        });
     }
     if nsc && bullet && hits.len() > 1 {
         // ChContactContainerNSC injects its three-row list first. Keep
         // the dispatcher's persistent slot order independent of material.
-        hits.sort_by_key(|hit| resisted(bodies, hit));
+        if mixed_materials {
+            let mut paired: Vec<_> = hits
+                .drain(..)
+                .zip(sweep.material_children.drain(..))
+                .collect();
+            paired.sort_by_key(|(hit, _)| resisted(bodies, hit));
+            for (hit, child) in paired {
+                hits.push(hit);
+                sweep.material_children.push(child);
+            }
+        } else {
+            hits.sort_by_key(|hit| resisted(bodies, hit));
+        }
     }
     Ok(active)
 }

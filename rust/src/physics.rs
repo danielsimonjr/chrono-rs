@@ -12,6 +12,31 @@ pub use collision_draw::{
 };
 mod collision_bounds;
 mod contact;
+
+/// A material key follows its witness through every solver veto, even for coincident contacts.
+pub(crate) fn retain_hits(
+    hits: &mut Vec<Hit>,
+    children: &mut Vec<u64>,
+    mut keep: impl FnMut(&Hit) -> bool,
+) {
+    if children.is_empty() {
+        hits.retain(keep);
+        return;
+    }
+    let mut read = 0;
+    let mut write = 0;
+    hits.retain(|hit| {
+        let accepted = keep(hit);
+        if accepted && read < children.len() {
+            children[write] = children[read];
+            write += 1;
+        }
+        read += 1;
+        accepted
+    });
+    children.truncate(write);
+}
+
 mod contact_work;
 mod copy;
 mod external_dynamics;
@@ -2906,8 +2931,8 @@ impl System {
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     ) -> Result<(), Error> {
         let callbacks = self.callbacks.clone();
-        self.step_selected(dt, apply, shafts, |hits, slots| {
-            callbacks.apply(hits, slots)
+        self.step_selected(dt, apply, shafts, |hits, slots, children| {
+            callbacks.apply(hits, slots, children)
         })
     }
 
@@ -2929,8 +2954,8 @@ impl System {
                 dt,
                 |_| {},
                 None,
-                |hits, _| {
-                    hits.retain(|hit| {
+                |hits, _, children| {
+                    retain_hits(hits, children, |hit| {
                         let (a, b) = (hit.a, hit.b);
                         let key = (a.min(b), a.max(b));
                         *decisions.entry(key).or_insert_with(|| pair(a, b)) && point(hit)
@@ -2946,7 +2971,7 @@ impl System {
         dt: f64,
         apply: impl FnOnce(&mut [Body]),
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
-        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
+        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold], &mut Vec<u64>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut laps = self.native_laps();
         crate::timer::run_now(async {
@@ -2961,7 +2986,7 @@ impl System {
         dt: f64,
         apply: impl FnOnce(&mut [Body]),
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
-        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
+        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold], &mut Vec<u64>) -> Result<(), Error>,
         laps: &mut Laps,
     ) -> Result<(), Error> {
         self.step_failure = None;
@@ -3104,6 +3129,7 @@ impl System {
         select(
             &mut self.hits,
             self.sweep.callbacks.as_deref().unwrap_or_default(),
+            &mut self.sweep.material_children,
         )?;
         // ChSystem::ComputeCollisions runs the custom collision callbacks after the
         // collision system has reported its contacts: the broadphase and narrowphase
@@ -3112,8 +3138,9 @@ impl System {
         if self.next.iter().any(|b| b.sleep.asleep) {
             // ChContactContainer::AddContact drops a pair whose bodies are both inactive.
             let bodies = &self.next;
-            self.hits
-                .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
+            retain_hits(&mut self.hits, &mut self.sweep.material_children, |h| {
+                bodies[h.a].is_active() || bodies[h.b].is_active()
+            });
         }
         if self.sleeping {
             // Every ChLink requires waking, in the order the links were added.
@@ -3127,8 +3154,9 @@ impl System {
             // A body put to sleep by this pass keeps no contact row: the solver
             // cannot load a row between two inactive bodies.
             let bodies = &self.next;
-            self.hits
-                .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
+            retain_hits(&mut self.hits, &mut self.sweep.material_children, |h| {
+                bodies[h.a].is_active() || bodies[h.b].is_active()
+            });
             // A woken body enters the dynamics with its stored velocities.
             for (body, old) in self.next.iter_mut().zip(&self.bodies) {
                 if body.is_active() && !old.is_active() {

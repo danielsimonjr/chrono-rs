@@ -50,6 +50,8 @@ struct Child {
 pub(crate) struct ShapeList {
     model: CollisionModel,
     children: Vec<Child>,
+    /// For mixed materials only. One source shape may inject several mesh faces or path pieces.
+    material_sources: Vec<usize>,
     meshes: Vec<CollisionMesh>,
     /// Whether a `cbtCompoundShape` holds the shapes; a single centered shape is the collision object itself.
     compound: bool,
@@ -69,15 +71,15 @@ fn narrowed(margin: f32, limit: f64) -> f32 {
 
 impl ShapeList {
     /// None for a model without shapes, a shape that the narrow phase does not have, a shape that its margin fills
-    /// and shapes with different materials.
-    pub(crate) fn new(model: &CollisionModel) -> Option<Self> {
+    /// and shapes with different materials unless the caller supplies per-child contact laws.
+    pub(crate) fn new(model: &CollisionModel, per_shape: bool) -> Option<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let instances = model.shape_instances();
         let first = instances.first()?;
-        if instances
+        let mixed = instances
             .iter()
-            .any(|i| i.shape.material() != first.shape.material())
-        {
+            .any(|i| i.shape.material() != first.shape.material());
+        if mixed && !per_shape {
             return None;
         }
         // Populate reads the margin once, but InjectConvexHull reads what the shapes before it have left.
@@ -85,6 +87,7 @@ impl ShapeList {
         let mut list = Self {
             model: model.clone(),
             children: Vec::new(),
+            material_sources: Vec::new(),
             meshes: Vec::new(),
             compound: false,
             margin: 0.,
@@ -100,20 +103,38 @@ impl ShapeList {
         if paths != 0 && paths != instances.len() {
             return None;
         }
-        for instance in instances {
+        for (index, instance) in instances.iter().enumerate() {
             let frame = instance.frame;
             if !frame.position.is_finite() || (frame.rotation.norm() - 1.).abs() > 1e-9 {
                 return None;
             }
             let centered = frame == Frame::IDENTITY;
-            let (shape, margin) = match list.child(&instance.shape, initial, frame)? {
-                Some(child) => child,
-                None => continue,
-            };
-            list.inject(shape, Some(frame), margin, centered);
+            if let Some((shape, margin)) = list.child(&instance.shape, initial, frame)? {
+                list.inject(shape, Some(frame), margin, centered);
+            }
+            if mixed {
+                list.material_sources.resize(list.children.len(), index);
+            }
         }
         list.id = NEXT.fetch_add(1, Ordering::Relaxed);
         Some(list)
+    }
+
+    pub(crate) fn mixed_materials(&self) -> bool {
+        !self.material_sources.is_empty()
+    }
+
+    pub(crate) fn child_material(
+        &self,
+        child: usize,
+    ) -> Option<crate::physics::contact_material::ContactMaterial> {
+        let index = *self.material_sources.get(child)?;
+        self.model
+            .shape_instances()
+            .get(index)?
+            .shape
+            .material()
+            .copied()
     }
 
     // InjectShape: the second shape or a shape with a frame creates the compound.

@@ -16729,7 +16729,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // files { path: text } holds the Wavefront files that chassisCollision "hulls" and "mesh" and tire "rigidMesh"
         // read, by their paths in data/vehicle (vehicleModelFiles lists them); a missing one throws, and so do options
         // that the port does not build yet: two rigid tires on one spindle (CityBus) and deformable tires. The world
-        // does not detect the contacts of the chassis shapes, which vehicleModelContact of createVehicleModels returns.
+        // detects custom HMMWV chassisGeometry contacts with each shape's material in NSC or SMC. The caller
+        // supplies stock chassis contacts using the shapes returned by vehicleModelContact of createVehicleModels.
         // The handle has visualShapes beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function");

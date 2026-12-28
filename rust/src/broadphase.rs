@@ -27,6 +27,8 @@ pub(crate) struct Sweep {
     pub(crate) dispatch_order: Vec<(usize, usize)>,
     pub(crate) manifold_order: Vec<((usize, usize), u64)>,
     pub(crate) callbacks: Option<Vec<crate::physics::ContactManifold>>,
+    /// Dispatcher child keys aligned with detected contacts when a pair has per-shape materials.
+    pub(crate) material_children: Vec<u64>,
     trial_manifolds: Vec<((usize, usize), u64)>,
     trial_dispatch: Vec<(usize, usize)>,
     trial_order: Vec<(usize, usize)>,

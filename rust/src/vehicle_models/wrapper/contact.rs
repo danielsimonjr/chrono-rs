@@ -30,9 +30,8 @@ impl VehicleModel {
             .first()
             .and_then(|s| s.shape.material())
             .ok_or(ModelError::Invalid)?;
-        if shapes.iter().any(|s| s.shape.material() != Some(material)) {
-            return Err(ModelError::Unsupported("multiple chassis materials"));
-        }
+        // Keep the first material as the fallback for custom contacts without a shape.
+        // Detected contacts of a mixed list use the actual child on each side.
         // ContactMaterialData supplies friction and restitution for both methods
         // and the Hertz and linear spring parameters for SMC.
         let friction = match material {
@@ -56,7 +55,7 @@ impl VehicleModel {
         body.material.friction = Some(friction.sliding_friction.into());
         body.material.restitution = Some(friction.restitution.into());
         body.collide = true;
-        body.set_collision_model(&model)
+        body.set_vehicle_collision_model(&model)
             .then_some(())
             .ok_or(ModelError::Invalid)
     }

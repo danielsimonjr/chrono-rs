@@ -1815,7 +1815,9 @@ pub(super) fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
 pub(super) fn selection(
     data: Vec<f64>,
     count: usize,
-) -> Option<impl FnOnce(&mut Vec<crate::physics::Hit>) -> Result<(), crate::physics::Error>> {
+) -> Option<
+    impl FnOnce(&mut Vec<crate::physics::Hit>, &mut Vec<u64>) -> Result<(), crate::physics::Error>,
+> {
     let editing = count.checked_mul(25) == Some(data.len());
     if !editing && count.checked_mul(14) != Some(data.len()) {
         return None;
@@ -1826,39 +1828,41 @@ pub(super) fn selection(
     {
         return None;
     }
-    Some(move |hits: &mut Vec<crate::physics::Hit>| {
-        let (points, rest) = data.split_at(count * 13);
-        let (mask, edits) = rest.split_at(count);
-        // The full geometry must be that of the callbacks.
-        if hits.len() != count
-            || !hits
-                .iter()
-                .zip(points.as_chunks::<13>().0)
-                .all(|(hit, point)| hit_record(hit) == *point)
-        {
-            return Err(crate::physics::Error::InvalidStep);
-        }
-        if editing {
-            for ((hit, keep), row) in hits.iter_mut().zip(mask).zip(edits.as_chunks::<11>().0) {
-                if *keep == 0. {
-                    continue;
-                }
-                let vec = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
-                if !hit.set_edited_contact(crate::geometry::Contact {
-                    depth: row[0],
-                    effective_radius: row[1],
-                    normal: vec(2),
-                    point_a: vec(5),
-                    point_b: vec(8),
-                }) {
-                    return Err(crate::physics::Error::InvalidBody);
+    Some(
+        move |hits: &mut Vec<crate::physics::Hit>, children: &mut Vec<u64>| {
+            let (points, rest) = data.split_at(count * 13);
+            let (mask, edits) = rest.split_at(count);
+            // The full geometry must be that of the callbacks.
+            if hits.len() != count
+                || !hits
+                    .iter()
+                    .zip(points.as_chunks::<13>().0)
+                    .all(|(hit, point)| hit_record(hit) == *point)
+            {
+                return Err(crate::physics::Error::InvalidStep);
+            }
+            if editing {
+                for ((hit, keep), row) in hits.iter_mut().zip(mask).zip(edits.as_chunks::<11>().0) {
+                    if *keep == 0. {
+                        continue;
+                    }
+                    let vec = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+                    if !hit.set_edited_contact(crate::geometry::Contact {
+                        depth: row[0],
+                        effective_radius: row[1],
+                        normal: vec(2),
+                        point_a: vec(5),
+                        point_b: vec(8),
+                    }) {
+                        return Err(crate::physics::Error::InvalidBody);
+                    }
                 }
             }
-        }
-        let mut decisions = mask.iter();
-        hits.retain(|_| decisions.next() == Some(&1.));
-        Ok(())
-    })
+            let mut decisions = mask.iter();
+            crate::physics::retain_hits(hits, children, |_| decisions.next() == Some(&1.));
+            Ok(())
+        },
+    )
 }
 
 /// A step with the [selection] of DATA for the contacts at `time`.
@@ -1872,7 +1876,12 @@ pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
         world.time() == time
             && world
                 .with_step_hooks(|world| {
-                    world.step_selected(dt, |_| {}, None, |hits, _| select(hits))
+                    world.step_selected(
+                        dt,
+                        |_| {},
+                        None,
+                        |hits, _, children| select(hits, children),
+                    )
                 })
                 .is_ok()
     })

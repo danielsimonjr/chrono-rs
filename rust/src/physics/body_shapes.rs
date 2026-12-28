@@ -28,10 +28,15 @@ impl Body {
     /// As in C++ the safe margin of the last shape limits the distance at which the contacts of every shape are
     /// reported (ChCollisionModelBullet.cpp:112-262 sets it once for each shape).
     pub fn set_collision_model(&mut self, model: &CollisionModel) -> bool {
-        self.try_collision_model(model).is_some()
+        self.try_collision_model(model, false).is_some()
     }
 
-    fn try_collision_model(&mut self, model: &CollisionModel) -> Option<()> {
+    /// The vehicle wrapper also supplies a material for every shape, in the system's contact method.
+    pub(crate) fn set_vehicle_collision_model(&mut self, model: &CollisionModel) -> bool {
+        self.try_collision_model(model, true).is_some()
+    }
+
+    fn try_collision_model(&mut self, model: &CollisionModel, per_shape: bool) -> Option<()> {
         let family = u8::try_from(model.family()).ok()?;
         if model.family_group() != 1i16.checked_shl(family.into())? {
             return None;
@@ -77,7 +82,7 @@ impl Body {
                 body.mesh_sweep_radius = *radius;
             }
             _ => {
-                let list = ShapeList::new(model)?;
+                let list = ShapeList::new(model, per_shape)?;
                 if list.has_paths() {
                     body.collision_envelope = 0.;
                 }

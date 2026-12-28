@@ -209,8 +209,14 @@ impl System {
             .iter()
             .chain(custom.map(|(_, hit)| hit))
             .chain(&called)
-            .filter(|hit| !smc || hit.contact.depth < 0.)
-            .map(|hit| Some((*hit, self.body_composite(hit)?)))
+            .enumerate()
+            .filter(|(_, hit)| !smc || hit.contact.depth < 0.)
+            .map(|(i, hit)| {
+                Some((
+                    *hit,
+                    self.body_composite(hit, self.sweep.material_children.get(i).copied())?,
+                ))
+            })
             .collect::<Option<_>>()
             .ok_or(Error::InvalidBody)
     }
@@ -223,6 +229,15 @@ impl System {
         &self,
         hit: &Hit,
         materials: Option<[ContactMaterial; 2]>,
+    ) -> Option<Composite> {
+        self.compose_hit(hit, materials, None)
+    }
+
+    fn compose_hit(
+        &self,
+        hit: &Hit,
+        materials: Option<[ContactMaterial; 2]>,
+        child: Option<u64>,
     ) -> Option<Composite> {
         let laws = self.material_composition_strategy();
         let method = self.contact_method()?;
@@ -244,7 +259,7 @@ impl System {
             }
             Some(_) => return None,
         }
-        let mut composite = checked(self.body_composite(hit)?)?;
+        let mut composite = checked(self.body_composite(hit, child)?)?;
         if let Some(callback) = &self.contact_hooks.callback {
             callback.call(hit, &mut composite);
             if composite.method() != method || !composite.valid() {
@@ -254,18 +269,49 @@ impl System {
         Some(composite)
     }
 
-    /// The composite of the materials of the two bodies.
-    fn body_composite(&self, hit: &Hit) -> Option<Composite> {
+    /// The dispatcher stores compound pairs in ascending body order and a single compound's
+    /// child in the low word. Witness order may differ, e.g. a capsule against a box.
+    fn body_composite(&self, hit: &Hit, child: Option<u64>) -> Option<Composite> {
         let laws = self.material_composition_strategy();
         let [a, b] = [self.bodies.get(hit.a)?, self.bodies.get(hit.b)?];
-        Some(match self.contact_method()? {
-            ContactMethod::Nsc => {
-                let nsc = self.nsc?;
-                let [a, b] = [a, b].map(|body| nsc_material(body, nsc));
-                Composite::Nsc(CompositeNsc::new(laws, &a, &b)?)
+        let key = child.unwrap_or_default();
+        let low = key as u32 as usize;
+        let high = (key >> 32) as usize;
+        let indices = if a.has_child_slots() && b.has_child_slots() {
+            if hit.a < hit.b {
+                [high, low]
+            } else {
+                [low, high]
             }
-            ContactMethod::Smc => Composite::Smc(smc::composite(laws, &a.into(), &b.into())),
-        })
+        } else {
+            [low, low]
+        };
+        let surface = |body: &Body, index: usize| {
+            if let Some(list) = body
+                .shapes
+                .as_ref()
+                .filter(|s| child.is_some() && s.mixed_materials())
+            {
+                return list.child_material(index);
+            }
+            Some(match self.contact_method()? {
+                ContactMethod::Nsc => ContactMaterial::Nsc(nsc_material(body, self.nsc?)),
+                ContactMethod::Smc => ContactMaterial::Smc(smc::Surface::from(body).material()),
+            })
+        };
+        match (
+            surface(a, indices[0])?,
+            surface(b, indices[1])?,
+            self.contact_method()?,
+        ) {
+            (ContactMaterial::Nsc(x), ContactMaterial::Nsc(y), ContactMethod::Nsc) => {
+                Some(Composite::Nsc(CompositeNsc::new(laws, &x, &y)?))
+            }
+            (ContactMaterial::Smc(x), ContactMaterial::Smc(y), ContactMethod::Smc) => {
+                Some(Composite::Smc(CompositeSmc::combine(laws, &x, &y)))
+            }
+            _ => None,
+        }
     }
 
     /// Give each hit of the step its composite material when the system has hooks, and put the contacts with rolling
@@ -274,11 +320,16 @@ impl System {
         self.contact_hooks.composites.clear();
         if self.contact_method() == Some(ContactMethod::Smc) {
             // ChContactContainerSMC::AddContact does nothing for separated shapes. Detection has dropped its own.
-            self.hits.retain(|hit| hit.contact.depth < 0.);
+            super::retain_hits(&mut self.hits, &mut self.sweep.material_children, |hit| {
+                hit.contact.depth < 0.
+            });
         }
         let hooks = &self.contact_hooks;
         let own = hooks.materials.iter().any(Option::is_some);
-        if (hooks.callback.is_none() && hooks.laws.is_none() && !own)
+        if (hooks.callback.is_none()
+            && hooks.laws.is_none()
+            && !own
+            && self.sweep.material_children.is_empty())
             || self.contact_method().is_none()
         {
             if self.nsc.is_some() && !self.custom_hits.is_empty() {
@@ -301,7 +352,13 @@ impl System {
             .hits
             .iter()
             .zip(materials)
-            .map(|(hit, m)| Some((*hit, self.composite(hit, m)?)))
+            .enumerate()
+            .map(|(i, (hit, m))| {
+                Some((
+                    *hit,
+                    self.compose_hit(hit, m, self.sweep.material_children.get(i).copied())?,
+                ))
+            })
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::InvalidBody)?;
         composed.sort_by_key(|(_, m)| m.rolling());

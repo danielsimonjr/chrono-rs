@@ -748,8 +748,8 @@ impl VehicleModel {
     }
 
     /// Initialize an HMMWV with caller-supplied collision geometry in chassis REF axes.
-    /// A replacement skips the stock chassis file. The scalar solver requires one
-    /// material across all shapes. None keeps the standard wrapper behavior.
+    /// A replacement skips the stock chassis file. Detected NSC and SMC contacts use the
+    /// material of the contacting shape. None keeps the standard wrapper behavior.
     pub fn initialize_with_geometry(
         &self,
         files: &dyn Fn(&str) -> Option<String>,
