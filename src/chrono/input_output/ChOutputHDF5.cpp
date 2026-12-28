@@ -22,6 +22,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -284,6 +285,69 @@ ChOutputHDF5::~ChOutputHDF5() {
 // -----------------------------------------------------------------------------
 
 // -----------------------------------------------------------------------------
+
+void ChOutputHDF5::ValidatePaths(const std::vector<const ChAssembly::Components*>& components,
+                                 const std::vector<Channel>& channels) const {
+    // Once allocated, SERIES validates every name and ID against its first sample.
+    if (m_mode == Mode::SERIES && m_buf_allocated)
+        return;
+
+    // Each name denotes one HDF5 path segment. Check uniqueness within its parent
+    // group, since e.g. /Bodies/drive and /Shafts/drive are distinct.
+    auto validate = [](const std::string& name) {
+        if (name.empty() || name == "." || name.find('/') != std::string::npos || name.find('\0') != std::string::npos)
+            throw std::invalid_argument("Invalid HDF5 output name " + name);
+    };
+    std::set<std::string> channel_names;
+    for (const auto& channel : channels) {
+        validate(channel.name);
+        if (!channel_names.insert(channel.name).second)
+            throw std::invalid_argument("Duplicate HDF5 channel " + channel.name);
+    }
+
+    if (m_mode == Mode::SERIES) {
+        auto check = [&](auto member) {
+            std::set<std::string> names;
+            for (const auto* set : components) {
+                for (const auto& item : set->*member) {
+                    if (!item)
+                        throw std::invalid_argument("Missing HDF5 output component");
+                    const auto& name = item->GetName();
+                    validate(name);
+                    if (!names.insert(name).second)
+                        throw std::invalid_argument("Duplicate HDF5 component name " + name);
+                }
+            }
+        };
+        check(&ChAssembly::Components::bodies);
+        check(&ChAssembly::Components::shafts);
+        check(&ChAssembly::Components::joints);
+        check(&ChAssembly::Components::tsdas);
+        check(&ChAssembly::Components::rsdas);
+    }
+
+#ifdef CHRONO_FEA
+    std::map<std::string, const fea::ChMesh*> owners;
+    std::set<std::pair<std::string, unsigned int>> nodes;
+    for (const auto* set : components) {
+        for (const auto& mn : set->mesh_nodes) {
+            const auto name = GetMeshOutputName(*mn.mesh);
+            validate(name);
+            auto [owner, inserted] = owners.emplace(name, mn.mesh.get());
+            if (!inserted && owner->second != mn.mesh.get())
+                throw std::invalid_argument("Distinct meshes share HDF5 output name " + name);
+            // FRAMES coalesces all rows of one mesh into a single dataset.
+            // SERIES creates one group per supported node under /FEA_Nodes/<mesh>.
+            if (m_mode == Mode::SERIES) {
+                for (size_t i = 0; i < mn.nodes.size(); ++i) {
+                    if (GetMeshNodeState(mn.nodes[i]).supported && !nodes.emplace(name, mn.node_ids[i]).second)
+                        throw std::invalid_argument("Duplicate HDF5 node path in mesh " + name);
+                }
+            }
+        }
+    }
+#endif
+}
 
 void ChOutputHDF5::WriteBuffers() {
     hsize_t N = m_time.size();

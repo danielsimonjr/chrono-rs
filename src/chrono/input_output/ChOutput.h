@@ -19,6 +19,7 @@
 #ifndef CH_OUTPUT_H
 #define CH_OUTPUT_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -85,8 +86,8 @@ class ChApi ChOutput {
     void Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components);
 
     /// Write output for the given model components and channels.
-    /// Selections for one mesh may span several component sets. Distinct meshes must have distinct output names.
-    /// SERIES fixes each ordered component ID/name, mesh/node ID and coordinate layout, and channel name/units on the first write.
+    /// Selections for one mesh may span several component sets. HDF5 requires unambiguous dataset names.
+    /// SERIES fixes ordered component IDs and names, mesh and node identities, coordinate layouts and channel metadata.
     /// A mismatch throws std::invalid_argument without appending a sample. Use a new database to begin a different series.
     void Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels);
 
@@ -141,6 +142,9 @@ class ChApi ChOutput {
 #endif
     virtual void WriteChannels(const std::vector<Channel>& channels) {}
 
+    // Check format-specific naming rules before writing a timestamp or allocating series buffers.
+    virtual void ValidatePaths(const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels) const {}
+
   protected:
     // Data and functions for Mode::SERIES
 
@@ -188,6 +192,9 @@ class ChApi ChOutput {
     };
 
     struct MeshNodeBuffers {
+#ifdef CHRONO_FEA
+        std::weak_ptr<fea::ChNodeFEAbase> node;  ///< identity independent of reusable mesh indices
+#endif
         std::string mesh;             ///< mesh name
         int mesh_id;                  ///< mesh identifier independent of its output name
         unsigned int id;              ///< node identifier

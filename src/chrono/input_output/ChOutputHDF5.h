@@ -48,6 +48,8 @@ class ChApi ChOutputHDF5 : public ChOutput {
     ~ChOutputHDF5();
 
   private:
+    void ValidatePaths(const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels) const override;
+
     // Implementation of functions for Mode::SERIES
     void WriteBuffers();
 

@@ -16,7 +16,6 @@
 //
 // =============================================================================
 
-#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <type_traits>
@@ -46,10 +45,6 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
 }
 
 void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels) {
-#ifdef CHRONO_FEA
-    // Check ownership before opening a frame or appending any series data. A mesh may be selected in several sets.
-    std::map<std::string, const fea::ChMesh*> owners;
-#endif
     for (const auto* set : components) {
         if (!set)
             throw std::invalid_argument("Missing output component set");
@@ -57,12 +52,11 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
         for (const auto& selection : set->mesh_nodes) {
             if (!selection.mesh || selection.nodes.size() != selection.node_ids.size())
                 throw std::invalid_argument("Invalid output mesh node selection");
-            auto [owner, inserted] = owners.emplace(GetMeshOutputName(*selection.mesh), selection.mesh.get());
-            if (!inserted && owner->second != selection.mesh.get())
-                throw std::invalid_argument("Distinct meshes share output name " + owner->first);
         }
 #endif
     }
+
+    ValidatePaths(components, channels);
 
     switch (m_mode) {
         case Mode::FRAMES: {
@@ -139,10 +133,11 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
                                 throw std::invalid_argument("Output SERIES node count changed");
                             const auto& buf = m_node_buf[node_states.size()];
                             if (buf.mesh_id != mn.mesh->GetIdentifier() || buf.mesh != mesh || buf.id != mn.node_ids[i] ||
-                                buf.has_rot != state.has_rot || buf.has_slope != state.has_slope)
+                                buf.node.lock() != mn.nodes[i] || buf.has_rot != state.has_rot || buf.has_slope != state.has_slope)
                                 throw std::invalid_argument("Output SERIES node identity or coordinates changed");
                         } else {
                             MeshNodeBuffers buf;
+                            buf.node = mn.nodes[i];
                             buf.mesh = mesh;
                             buf.mesh_id = mn.mesh->GetIdentifier();
                             buf.id = mn.node_ids[i];
