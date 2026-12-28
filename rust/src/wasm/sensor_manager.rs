@@ -1081,7 +1081,8 @@ pub extern "C" fn manager_buffer(h: i32, index: usize, time: f64) -> i32 {
 fn decode_meta(d: &[f64]) -> Option<FrameMeta> {
     let (head, rest) = d.split_first_chunk::<3>()?;
     let (clusters, tail) = rest.as_chunks::<7>();
-    let valid = tail.is_empty() && rest.iter().all(|v| v.is_finite());
+    // Cluster metadata is stored in f32, including when the caller passes finite f64 values.
+    let valid = tail.is_empty() && rest.iter().all(|&v| (v as f32).is_finite());
     valid.then_some(())?;
     Some(FrameMeta {
         returns: whole(head[0])?,
