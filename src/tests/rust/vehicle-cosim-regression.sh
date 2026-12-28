@@ -50,22 +50,6 @@ mpicxx "${flags[@]}" -g1 -DCH_API_COMPILE_VEHICLE -DCHRONO_TEST_SINGLE_RANK \
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$tmp/ownership" "$root/data"
 
 CHECK_CHASSIS=1 bash "$here/vehicle-cosim-tracked.sh" "$build" "$out"
-OBJ="$tmp/models" bash "$here/vehicle-cosim-tracked-steps.sh" "$build" "$out"
+MATCH_ARCHIVE="${3:-}" OBJ="$tmp/models" bash "$here/vehicle-cosim-tracked-steps.sh" "$build" "$out"
 
-if [[ -n ${3:-} ]]; then
-    # Replay the pre-fix M113 setup using the same solver, model objects and compiler
-    # as the new run. The unconverged 100-iteration solver amplifies compiler-dependent
-    # rounding over a continuous trajectory, so comparing two fresh runs is important.
-    old=$(realpath "$3")
-    sed -n '/^cat >.*tracked.cpp/,/^CPP$/p' "$old/src/tests/rust/vehicle-cosim-tracked-steps.sh" | sed '1d;$d' > "$tmp/old.cpp"
-    mpicxx -I"$old/src" "${flags[@]}" -O2 -DCH_API_COMPILE_MODELS -c "$tmp/old.cpp" -o "$tmp/old.o"
-    mpicxx -I"$old/src" "${flags[@]}" -DCH_API_COMPILE_VEHICLE -rdynamic \
-        "$tmp/old.o" "$old/src/chrono_vehicle/ChVehicle.cpp" "$old"/src/chrono_vehicle/cosim/ChVehicleCosim{TerrainNode,TrackedMBSNode}.cpp \
-        "$old/src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.cpp" "$tmp/models"/*.o "${libs[@]}" -o "$tmp/old"
-    mkdir "$tmp/vdata"
-    for e in "$root/data/vehicle"/*; do ln -s "$e" "$tmp/vdata/"; done
-    ln -s "$root/data/vehicle" "$tmp/vdata/vehicle"
-    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/old" 36 "$tmp/before" "$root/data" "$tmp/vdata" 0 0.59 0 > "$tmp/old.log")
-    cp "$tmp/before.csv" "$out/before.csv"
-fi
 python3 "$here/vehicle-cosim-regression.py" "$out" "$root/rust/tests"

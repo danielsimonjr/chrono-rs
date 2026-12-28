@@ -1,5 +1,6 @@
 """Check both sides of the M113 exchange and compare fresh full-model runs."""
 import csv
+from itertools import groupby
 import math
 import pathlib
 import sys
@@ -31,12 +32,22 @@ for src, dtype, width, repetitions in [(0, 0, 1, 1), (0, 2, 381, 1), (0, 2, 1651
         assert max(abs(a - b) for a, b in zip(sent[0], initial, strict=True)) <= 1e-12
 print("M113 initialization and first exchange agree with the checked-in MPI transcript")
 
+def history(path):
+    # A contact container can enumerate several points for the same body pair.
+    # Compare the entire multiset for each step, keeping all other rows in order.
+    for key, group in groupby(rows(path), lambda r: r[1] if r[0] == "C" else None):
+        if key is None:
+            yield from group
+        else:
+            yield from sorted(group, key=lambda r: tuple(map(float, r[2:])))
+
+
 before = out / "before.csv"
 after = out / "vehicle-cosim-tracked-steps.csv"
 if before.is_file():
     # Same tolerances as vehicle_cosim_tracked_steps.rs, with aligned body and contact IDs.
     contacts = 0
-    for i, (a, b) in enumerate(zip(rows(before), rows(after), strict=True), 1):
+    for i, (a, b) in enumerate(zip(history(before), history(after), strict=True), 1):
         kind = a[0]
         prefix = {"B": 3, "C": 4, "D": 2, "F": 4, "S": 2}[kind]
         assert a[:prefix] == b[:prefix], (i, a[:prefix], b[:prefix])
@@ -47,8 +58,8 @@ if before.is_file():
                 assert math.dist(x[lo:hi], y[lo:hi]) <= tol, (i, kind, lo)
         elif kind == "C":
             contacts += 1
-            assert math.dist(x[:-3], y[:-3]) <= 1e-14, (i, kind, "contact")
-            assert math.dist(x[-3:], y[-3:]) <= 9e-11 * (1 + math.hypot(*x[-3:])), (i, kind, "force")
+            assert math.dist(x[:-3], y[:-3]) <= 1e-14, (i, a[:prefix], "contact", x[:-3], y[:-3])
+            assert math.dist(x[-3:], y[-3:]) <= 9e-11 * (1 + math.hypot(*x[-3:])), (i, a[:prefix], "force", x[-3:], y[-3:])
         else:
             tol = 4e-8 if kind == "S" else 9e-11
             assert all(math.isclose(l, r, rel_tol=tol, abs_tol=tol) for l, r in zip(x, y)), (i, kind)

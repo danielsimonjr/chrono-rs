@@ -207,8 +207,31 @@ if [ ! -d "$obj" ]; then
     mkdir "$obj"
     xargs -a "$tmp/list" -P 4 -I{} sh -c 'o=$1; f=$2; shift 2; exec mpicxx "$@" -c "$f" -o "$o/$(basename "$f").o"' _ "$obj" {} "${flags[@]}"
 fi
-mpicxx "${flags[@]}" "$tmp/tracked.cpp" "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+if [[ -n ${MATCH_ARCHIVE:-} ]]; then
+    # Compare fresh runs with identical model objects, link order and exported
+    # inline definitions. The 100-iteration solve amplifies rounding differences.
+    old=$(realpath "$MATCH_ARCHIVE")
+    sed -n '/^cat >.*tracked.cpp/,/^CPP$/p' "$old/src/tests/rust/vehicle-cosim-tracked-steps.sh" | sed '1d;$d' > "$tmp/old.cpp"
+    build_driver() {
+        local name=$1 source=$2
+        mpicxx -I"$source/src" "${flags[@]}" -c "$tmp/$name.cpp" -o "$tmp/$name.o"
+        mpicxx -I"$source/src" "${flags[@]}" -O0 -UCH_API_COMPILE_MODELS -DCH_API_COMPILE_VEHICLE -rdynamic \
+            "$tmp/$name.o" "$source/src/chrono_vehicle/ChVehicle.cpp" "$source"/src/chrono_vehicle/cosim/ChVehicleCosim{TerrainNode,TrackedMBSNode}.cpp \
+            "$source/src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.cpp" "$obj"/*.o \
+            -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/$name"
+    }
+    build_driver tracked "$root"
+    build_driver old "$old"
+else
+    mpicxx "${flags[@]}" "$tmp/tracked.cpp" "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+fi
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-(cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "${STEPS:-36}" "$tmp/run" "$root/data" "$tmp/vdata" "${MOVE:-0}" "${Z:-0.59}" "${MOVE_AT:-0}" > "$tmp/run.log")
-cp "$tmp/run.csv" "$out/vehicle-cosim-tracked-steps.csv"
+run_driver() {
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/$1" "${STEPS:-36}" "$tmp/$1-output" "$root/data" "$tmp/vdata" "${MOVE:-0}" "${Z:-0.59}" "${MOVE_AT:-0}" > "$tmp/$1.log")
+    cp "$tmp/$1-output.csv" "$out/$2.csv"
+}
+run_driver tracked vehicle-cosim-tracked-steps
+if [[ -n ${MATCH_ARCHIVE:-} ]]; then
+    run_driver old before
+fi

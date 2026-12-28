@@ -58,6 +58,7 @@ jobs:
       - name: Verify ownership under ASan and UBSan, MPI, substeps and M113 history
         run: bash src/tests/rust/vehicle-cosim-regression.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/results" archived-cosim
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: m113-cosim-reference-runs
           path: ${{ runner.temp }}/results/*.csv
