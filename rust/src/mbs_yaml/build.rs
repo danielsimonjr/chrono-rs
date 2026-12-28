@@ -34,7 +34,7 @@ use crate::joints::{
 };
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
-use crate::physics::{BbContactSettings, Body, System};
+use crate::physics::{BbContactSettings, Body, Smc, System};
 use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
@@ -546,7 +546,14 @@ impl Builder<'_> {
         let i = &s.integrator;
         let v = &s.solver;
         self.system.gravity = s.gravity;
-        if s.contact_method == "SMC" && !self.system.set_smc(Some(Default::default())) {
+        // ChParserMbsYAML::CreateSystem sets the Bullet effective curvature
+        // radius to 0.2 m. Keep this override local to the parser's system.
+        if s.contact_method == "SMC"
+            && !self.system.set_smc(Some(Smc {
+                effective_radius: Some(0.2),
+                ..Smc::default()
+            }))
+        {
             return refuse(Part::Simulation, "contact_method", "SMC settings rejected");
         }
         match v.kind {

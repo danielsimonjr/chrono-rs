@@ -1,0 +1,7 @@
+chrono-version: 11.0
+type: MBS
+model: "model.yaml"
+solver: "solver.yaml"
+simulation:
+  end_time: 1
+  gravity: [0, 0, -9.81]
