@@ -40,6 +40,12 @@ class Node : public Base {
 template <class Vehicle, class Base>
 void check_association(const std::string& vehicle_file, const std::string& engine_file, const std::string& transmission_file) {
     std::cout << "Checking vehicle ownership for " << vehicle_file << std::endl;
+    // JSON builds the subsystems before Initialize creates their bodies and shafts.
+    // It must also be safe to inspect and discard a model outside a node.
+    {
+        Vehicle standalone(nullptr, vehicle_file);
+        check(!standalone.GetSystem(), "standalone vehicle unexpectedly attached a system");
+    }
     using Assembly = ChPowertrainAssembly;
     auto engine = ReadEngineJSON(engine_file);
     auto transmission = ReadTransmissionJSON(transmission_file);
