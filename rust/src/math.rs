@@ -7,10 +7,12 @@ mod mapped;
 pub use mapped::Mapped;
 mod planar;
 mod single;
+mod turn;
 pub use single::{
     f32_from_bytes, f32_to_bytes, Coordsysf, Framef, IntVector, Mat3f, Quatf, Vec2b, Vec2f, Vec2i,
     Vec3b, Vec3f, Vec3i, Wrenchf,
 };
+pub(crate) use turn::{cardan_asin, cardan_atan2, lug_angle, turn_sin_cos};
 pub(crate) mod stream;
 pub(crate) mod sum;
 pub mod utils;
@@ -196,6 +198,19 @@ impl Default for Quat {
     }
 }
 
+// Evaluate a quaternion half-angle. For a quarter turn the binary64 argument π/4 lies
+// just below the real π/4. Its correctly rounded sine is the predecessor of 1/√2, while
+// its cosine rounds to 1/√2. Some host libraries return the same value for both, even
+// when the compiler folds the call. Keep this rule identical for constants and runtime inputs.
+pub(crate) fn half_sin_cos(angle: f64) -> (f64, f64) {
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+    if angle.abs() == FRAC_PI_2 {
+        (FRAC_1_SQRT_2.next_down().copysign(angle), FRAC_1_SQRT_2)
+    } else {
+        (angle * 0.5).sin_cos()
+    }
+}
+
 impl Quat {
     pub const IDENTITY: Self = Self::new(1., 0., 0., 0.);
 
@@ -205,7 +220,7 @@ impl Quat {
 
     /// Normalizes the axis, using positive x for a zero axis.
     pub fn from_axis_angle(axis: Vec3, angle: f64) -> Self {
-        let (sin, cos) = (angle * 0.5).sin_cos();
+        let (sin, cos) = half_sin_cos(angle);
         let v = axis.normalized() * sin;
         Self::new(cos, v.x, v.y, v.z)
     }
@@ -340,6 +355,21 @@ mod tests {
             (actual - expected).norm() < 1e-12,
             "{actual:?} != {expected:?}"
         );
+    }
+
+    #[test]
+    fn quarter_turn_half_angles_match_the_compiled_cylinder() {
+        for angle in [FRAC_PI_2, std::hint::black_box(FRAC_PI_2)] {
+            for sign in [-1., 1.] {
+                let q = Quat::from_axis_angle(Vec3::Y, sign * angle);
+                assert_eq!(q.w.to_bits(), 0x3fe6_a09e_667f_3bcd);
+                assert_eq!((sign * q.y).to_bits(), 0x3fe6_a09e_667f_3bcc);
+            }
+        }
+        for angle in [FRAC_PI_2.next_down(), FRAC_PI_2.next_up(), -0.] {
+            let angle = std::hint::black_box(angle);
+            assert_eq!(half_sin_cos(angle), (0.5 * angle).sin_cos());
+        }
     }
 
     #[test]
