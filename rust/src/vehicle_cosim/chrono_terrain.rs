@@ -161,7 +161,7 @@ pub const TAG_OBSTACLES: i32 = 100;
 /// triangle mesh for its shape.
 #[derive(Clone, Debug)]
 pub struct RigidObstacle {
-    /// The surface of the OBJ file, in the axes of the body.
+    /// The surface of the OBJ file, in its original mesh coordinates.
     /// `ChTriangleMeshConnected::LoadWavefrontMesh` rounds the coordinates of its
     /// file to single precision; here the caller does it.
     pub mesh: TriangleMesh,
@@ -171,42 +171,60 @@ pub struct RigidObstacle {
     pub name: String,
     /// Density in kg/m³.
     pub density: f64,
-    /// Initial position (m) and orientation (unit quaternion).
+    /// Initial pose of the OBJ frame (m and unit quaternion).
     pub position: Vec3,
     pub rotation: Quat,
-    /// Center and dimensions (m) of the box in body axes that bounds the
+    /// Center and dimensions (m) of the box in OBJ coordinates that bounds the
     /// mesh: the active domain of the obstacle on SCM terrain.
     pub box_center: Vec3,
     pub box_dimensions: Vec3,
     pub material: ContactMaterial,
 }
 
+/// Obstacle dynamics use the COM. Public poses and visual assets use the OBJ origin.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ObstacleFrame {
+    pub id: usize,
+    pub center: Vec3,
+}
+
 impl RigidObstacle {
-    /// The body that `Construct` makes, of family 2, with the mesh swept by
-    /// `radius`. As in the C++, the mass and the inertia are those of the
-    /// solid inside the mesh, while the center of mass is the origin of the
-    /// mesh, wherever the center of the solid is. The body axes are the
-    /// principal axes of the inertia. An error for a mesh that encloses no
-    /// positive volume and for values out of range.
-    pub(super) fn body(&self, radius: f64) -> Result<Body, CosimError> {
+    /// Place the body at the centroid and translate collision vertices to
+    /// its origin, keeping the OBJ axes. The old nodes assumed a zero center.
+    pub(super) fn body(
+        &self,
+        radius: f64,
+        compiled_quirks: bool,
+    ) -> Result<(Body, Vec3), CosimError> {
         let bad = || CosimError::Invalid("terrain obstacle");
-        let mut body = self.solid()?.principal_body().ok_or_else(bad)?;
+        let solid = self.solid(compiled_quirks)?;
+        let mut body = solid.principal_body().ok_or_else(bad)?;
         body.reference_to_com = Frame::new(Vec3::ZERO, body.orientation.conjugate());
         body.orientation = self.rotation * body.orientation;
-        body.position = self.position;
-        body.mesh = Some(CollisionMesh::new(self.mesh.clone()).ok_or_else(bad)?);
+        body.position = self.position + self.rotation.rotate(solid.com);
+        let mesh = if solid.com == Vec3::ZERO {
+            self.mesh.clone()
+        } else {
+            let vertices = self
+                .mesh
+                .vertices()
+                .iter()
+                .map(|&p| p - solid.com)
+                .collect();
+            TriangleMesh::new(vertices, self.mesh.faces().to_vec()).map_err(|_| bad())?
+        };
+        body.mesh = Some(CollisionMesh::new(mesh).ok_or_else(bad)?);
         body.mesh_sweep_radius = radius;
         super::rigid_terrain::tire_surface(&mut body, &self.material);
         body.family = 2;
         body.set_tag(TAG_OBSTACLES);
         body.set_name("obstacle");
         body.validate().map_err(|_| bad())?;
-        Ok(body)
+        Ok((body, solid.com))
     }
 
-    /// Mass and inertia of [Self::body] in the axes of the mesh, with the
-    /// center of mass at its origin, after the checks of the other values.
-    pub(super) fn solid(&self) -> Result<MassProperties, CosimError> {
+    /// Mass, local center and centroidal inertia in the axes of the mesh.
+    pub(super) fn solid(&self, compiled_quirks: bool) -> Result<MassProperties, CosimError> {
         let bad = || CosimError::Invalid("terrain obstacle");
         let mass = self.mesh.mass_properties_unchecked(true, 1.);
         let mut solid = mass.ok_or_else(bad)?;
@@ -235,7 +253,11 @@ impl RigidObstacle {
         }
         Ok(MassProperties {
             mass: solid.mass * self.density,
-            com: Vec3::ZERO,
+            com: if compiled_quirks {
+                Vec3::ZERO
+            } else {
+                solid.center
+            },
             inertia: *t,
         })
     }
@@ -256,12 +278,12 @@ impl RigidObstacle {
         }
     }
 
-    /// Pose of the mesh axes and velocities of obstacle body `id`.
-    pub(super) fn state(sys: &System, id: usize) -> Option<BodyState> {
-        let b = sys.bodies().get(id)?;
+    /// OBJ pose and world velocities at the center of mass of body `id`.
+    pub(super) fn state(sys: &System, obstacle: ObstacleFrame) -> Option<BodyState> {
+        let b = sys.bodies().get(obstacle.id)?;
         let frame = b.collision_frame();
         Some(BodyState {
-            pos: frame.position,
+            pos: frame.position - frame.rotation.rotate(obstacle.center),
             rot: frame.rotation,
             lin_vel: b.velocity,
             ang_vel: b.angular_velocity,
@@ -271,12 +293,17 @@ impl RigidObstacle {
     /// Write the pose of the obstacle and its velocities (world axes) into
     /// body `id`; false, with the body unchanged, for a state that is not
     /// [BodyState::valid].
-    pub(super) fn set_state(sys: &mut System, id: usize, s: &BodyState) -> bool {
-        let Some(b) = sys.body_mut(id).filter(|_| s.valid()) else {
+    pub(super) fn set_state(sys: &mut System, obstacle: ObstacleFrame, s: &BodyState) -> bool {
+        let Some(b) = sys.body_mut(obstacle.id).filter(|_| s.valid()) else {
             return false;
         };
-        b.position = s.pos;
-        b.orientation = s.rot * b.reference_to_com.rotation.conjugate();
+        let orientation = s.rot * b.reference_to_com.rotation.conjugate();
+        let position = s.pos + s.rot.rotate(obstacle.center);
+        if !position.is_finite() {
+            return false;
+        }
+        b.position = position;
+        b.orientation = orientation;
         b.velocity = s.lin_vel;
         b.angular_velocity = s.ang_vel;
         true

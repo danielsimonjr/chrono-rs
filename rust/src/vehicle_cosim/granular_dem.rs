@@ -376,7 +376,8 @@ impl GranularDemTerrain {
         }
         let mut obstacle_meshes = Vec::with_capacity(self.obstacles.len());
         for o in &self.obstacles {
-            let solid = o.solid()?;
+            // DEM registers an externally posed mesh and only uses its mass.
+            let solid = o.solid(true)?;
             let mut frame = Frame::new(o.position, o.rotation);
             let mut mass = solid.mass;
             if self.compiled_quirks {
@@ -410,7 +411,7 @@ impl GranularDemTerrain {
         if self.dem.is_some() || self.obstacles.len() >= MAX_OBSTACLES {
             return Err(CosimError::Phase("no more terrain obstacles"));
         }
-        obstacle.body(0.)?;
+        obstacle.body(0., true)?;
         self.obstacles.push(obstacle);
         Ok(())
     }

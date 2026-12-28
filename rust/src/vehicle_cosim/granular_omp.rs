@@ -153,6 +153,8 @@ struct MeshProxy {
 #[derive(Clone, Debug)]
 struct ObstacleBody {
     body: usize,
+    /// COM in the original OBJ frame. Multicore bodies have no auxiliary frame.
+    center: Vec3,
     /// Diagonal of the inertia in the axes of the body, kg m^2.
     inertia: Vec3,
     /// Its triangles in the axes of the body.
@@ -326,7 +328,7 @@ impl GranularOmpTerrain {
         if self.system.is_some() || self.obstacles.len() >= MAX_OBSTACLES {
             return Err(CosimError::Phase("no more terrain obstacles"));
         }
-        obstacle.body(0.)?;
+        obstacle.body(0., self.compiled_quirks)?;
         self.obstacles.push(obstacle);
         Ok(())
     }
@@ -334,10 +336,10 @@ impl GranularOmpTerrain {
     /// State of obstacle `k`: the pose of its mesh axes, and the velocities
     /// of its body (world axes). None before construction.
     pub fn obstacle(&self, k: usize) -> Option<BodyState> {
-        let id = self.obstacle_bodies.get(k)?.body;
-        let b = self.system.as_ref()?.bodies().get(id)?;
+        let obstacle = self.obstacle_bodies.get(k)?;
+        let b = self.system.as_ref()?.bodies().get(obstacle.body)?;
         Some(BodyState {
-            pos: b.position(),
+            pos: b.position() - b.rotation().rotate(obstacle.center),
             rot: b.rotation(),
             lin_vel: b.velocity(),
             ang_vel: b.angular_velocity_parent(),
@@ -347,8 +349,12 @@ impl GranularOmpTerrain {
     /// Set the state of obstacle `k`. False, with the terrain unchanged, for
     /// an invalid state or no such obstacle.
     pub fn set_obstacle(&mut self, k: usize, state: &BodyState) -> bool {
-        let id = self.obstacle_bodies.get(k).map(|o| o.body);
-        set_body(&mut self.system, id, state)
+        let Some(o) = self.obstacle_bodies.get(k) else {
+            return false;
+        };
+        let mut com = *state;
+        com.pos += state.rot.rotate(o.center);
+        set_body(&mut self.system, Some(o.body), &com)
     }
 
     fn validate(&self) -> Result<(), CosimError> {
@@ -572,16 +578,22 @@ impl GranularOmpTerrain {
         let mut obstacle_bodies = Vec::with_capacity(self.obstacles.len());
         let mut triangles = points.len();
         for o in &self.obstacles {
-            let solid = o.solid()?;
+            let solid = o.solid(self.compiled_quirks)?;
             let ([ix, iy, iz], t) = (solid.inertia, o.mesh.vertices());
             let inertia = Vec3::new(ix[0], iy[1], iz[2]);
             let products = Vec3::new(ix[1], ix[2], iy[2]);
-            let shape: Vec<_> = o.mesh.faces().iter().map(|f| f.map(|k| t[k])).collect();
+            let shape: Vec<_> = o
+                .mesh
+                .faces()
+                .iter()
+                .map(|f| f.map(|k| t[k] - solid.com))
+                .collect();
             triangles += shape.len();
             if triangles > self.limits[0] {
                 return Err(CosimError::Invalid("too many triangles of obstacles"));
             }
-            let body = RigidBody::new(solid.mass, inertia, products, o.position, o.rotation);
+            let position = o.position + o.rotation.rotate(solid.com);
+            let body = RigidBody::new(solid.mass, inertia, products, position, o.rotation);
             let surface = o.material.create_material(self.method);
             // Family 2, colliding with every family.
             let shapes = [(
@@ -597,6 +609,7 @@ impl GranularOmpTerrain {
                 .ok_or_else(spec_error)?;
             obstacle_bodies.push(ObstacleBody {
                 body,
+                center: solid.com,
                 inertia,
                 triangles: shape,
             });

@@ -796,3 +796,77 @@ fn invalid_input_is_refused() {
         "off the grid"
     );
 }
+
+#[test]
+fn obstacle_dynamics_and_scm_box_are_independent_of_obj_origin() {
+    let setup = wheels(true, None);
+    let cube = TriangleMesh::from_obj(CUBE).unwrap();
+    for rot in [
+        Quat::IDENTITY,
+        Quat::from_axis_angle(Vec3::Y, 0.47) * Quat::from_axis_angle(Vec3::Z, 0.31),
+    ] {
+        for center in [Vec3::ZERO, Vec3::X] {
+            // Two descriptions of the same unit cube centered on world X.
+            let mut o = obstacle(1., 0.);
+            let vertices = cube.vertices().iter().map(|&p| p * 0.5 + center).collect();
+            o.mesh = TriangleMesh::new(vertices, cube.faces().to_vec()).unwrap();
+            o.density = 1.;
+            o.position = Vec3::X - rot.rotate(center);
+            o.rotation = rot;
+            o.box_center = center;
+            o.box_dimensions = Vec3::splat(1.);
+            let mut t = rigid(ContactMethod::Smc);
+            let mut s = scm();
+            t.add_obstacle(o.clone()).unwrap();
+            s.add_obstacle(o.clone()).unwrap();
+            t.on_initialize(&setup).unwrap();
+            s.on_initialize(&setup).unwrap();
+            let domain = s.soil_grid().unwrap().active_domains().last().unwrap();
+            let soil_body = s.system().unwrap().body(domain.body).unwrap();
+            let world = soil_body.collision_frame().transform_point(domain.center);
+            assert!((world - Vec3::X).norm() < 1e-12);
+            for state in [t.obstacle(0).unwrap(), s.obstacle(0).unwrap()] {
+                assert!((state.pos - o.position).norm() < 1e-12);
+            }
+            for body in [t.system().unwrap().bodies().last().unwrap(), soil_body] {
+                assert!((body.position - Vec3::X).norm() < 1e-12);
+                assert!((body.mass() - 1.).abs() < 1e-12);
+                assert!((body.inertia - Vec3::splat(1. / 6.)).norm() < 1e-12);
+                let mesh = body.mesh.as_ref().unwrap();
+                for &p in cube.vertices() {
+                    let expected = Vec3::X + rot.rotate(p * 0.5);
+                    assert!(mesh.vertices().iter().any(|&v| (body
+                        .collision_frame()
+                        .transform_point(v)
+                        - expected)
+                        .norm()
+                        < 1e-12));
+                }
+                // Isolate the body from gravity and contacts. A unit force
+                // through the COM cannot spin it. At a 0.5 m lever arm it
+                // produces -3 rad/s² about Y.
+                for arm in [0., 0.5] {
+                    let mut sys = chrono_rs::physics::System::new(Vec3::ZERO);
+                    let mut b = body.clone();
+                    b.apply_force_at(Vec3::Z, Vec3::X * (1. + arm));
+                    let id = sys.add_body(b);
+                    sys.step(1e-3).unwrap();
+                    let b = sys.body(id).unwrap();
+                    assert!((b.acceleration - Vec3::Z).norm() < 1e-12);
+                    assert!((b.angular_acceleration + Vec3::Y * (6. * arm)).norm() < 1e-12);
+                }
+            }
+            let state = BodyState {
+                pos: Vec3::Z,
+                rot: Quat::from_axis_angle(Vec3::Y, 1.),
+                lin_vel: Vec3::X,
+                ang_vel: Vec3::Y,
+            };
+            assert!(t.set_obstacle(0, &state));
+            let b = t.system().unwrap().bodies().last().unwrap();
+            assert!((b.position - state.pos - state.rot.rotate(center)).norm() < 1e-12);
+            assert_eq!(b.velocity, state.lin_vel);
+            assert!((t.obstacle(0).unwrap().pos - state.pos).norm() < 1e-12);
+        }
+    }
+}

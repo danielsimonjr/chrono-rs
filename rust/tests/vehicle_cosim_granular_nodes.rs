@@ -494,3 +494,28 @@ fn refused_obstacles_and_states() {
     assert!(sheet.mesh_proxy_report(0, &at(f64::NAN)).is_none());
     assert!(sheet.mesh_proxy_report(0, &MeshState::default()).is_none());
 }
+
+#[test]
+fn omp_obstacle_pose_tracks_mesh_origin_while_body_tracks_centroid() {
+    let mut o = obstacle(0, hard());
+    let vertices = o.mesh.vertices().iter().map(|&p| p + Vec3::X).collect();
+    o.mesh.replace_vertices(vertices).unwrap();
+    o.position -= o.rotation.rotate(Vec3::X);
+    let center = o.mesh.mass_properties_unchecked(true, 1.).unwrap().center;
+    for quirks in [false, true] {
+        let mut t = node(0, ContactMethod::Smc, 1e-4, 1e-4);
+        t.compiled_quirks = quirks;
+        t.add_obstacle(o.clone()).unwrap();
+        t.construct().unwrap();
+        let offset = if quirks { Vec3::ZERO } else { center };
+        let com = |t: &GranularOmpTerrain| t.system().unwrap().bodies().last().unwrap().position();
+        assert!((com(&t) - o.position - o.rotation.rotate(offset)).norm() < 1e-12);
+        let mut state = t.obstacle(0).unwrap();
+        assert!((state.pos - o.position).norm() < 1e-12);
+        state.pos = Vec3::Z;
+        state.rot = Quat::from_axis_angle(Vec3::Y, 0.75);
+        assert!(t.set_obstacle(0, &state));
+        assert!((com(&t) - state.pos - state.rot.rotate(offset)).norm() < 1e-12);
+        assert!((t.obstacle(0).unwrap().pos - state.pos).norm() < 1e-12);
+    }
+}
