@@ -126,6 +126,7 @@ ChApi real Dot(const real3& v1, const real3& v2);
 ChApi real Dot(const real3& v);
 ChApi real3 Normalize(const real3& v);
 ChApi real3 Sqrt(const real3& v);
+/// Round each coordinate to nearest, ties to even, preserving the sign of zero.
 ChApi real3 Round(const real3& v);
 ChApi real Length(const real3& v);
 ChApi real Length2(const real3& v1);
@@ -140,6 +141,8 @@ ChApi real3 Min(const real3& a, const real& b);
 ChApi bool IsZero(const real3& v);
 ChApi real3 Abs(const real3& v);
 ChApi real3 Sign(const real3& v);
+/// Cap the length of a finite vector without changing its direction.
+/// A zero limit returns zero. Negative or non-finite limits leave the input unchanged.
 ChApi real3 Clamp(const real3& v, real max_length);
 ChApi real3 Clamp(const real3& a, const real3& clamp_min, const real3& clamp_max);
 ChApi real3 OrthogonalVector(const real3& v);

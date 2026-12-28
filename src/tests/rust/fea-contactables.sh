@@ -285,6 +285,6 @@ int main() {
     Loadable(8, t8);
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$out/contactables.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/contactables"
 "$out/contactables" > "$out/cpp.csv"

@@ -1,3 +1,4 @@
+//! The core-loaders.csv replay retains the historical inactive-block numbering at 47d2a9b0d1.
 //! The loaders of ChLoaderU.h, ChLoaderUV.h and ChLoaderUVW.h and the ChLoad that wraps them, as [Loader] and [Load] on
 //! an [ElementLoadable] or a [BodyLoadable]. Reference: src/tests/rust/core-loaders.sh, which writes
 //! rust/tests/core-loaders.csv (scene, hook, values; the hooks are listed there).
@@ -341,7 +342,7 @@ fn at_rest(offset: usize, active: bool) -> BodyLoadable {
     BodyLoadable::new(x, [0.; 6], [0.; 3], [0.; 3], offset, active).unwrap()
 }
 
-// C++ defect, ChLoad.cpp:142-201, :280-339 and :477-535: the hooks number the rows of the active blocks alone, so a
+// Archived C++ at 47d2a9b0d1, ChLoad.cpp:142-201, :280-339 and :477-535: the hooks number the rows of the active blocks alone, so a
 // block behind an inactive one takes the rows of that one. ChLoadCustomMultiple::LoadIntLoadResidual_F (:461-475) counts
 // them. By default every hook gives a block its own rows.
 #[test]

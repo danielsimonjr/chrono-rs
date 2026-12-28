@@ -220,6 +220,18 @@ const NAMES: [&str; 14] = [
 
 #[test]
 fn rig_model_against_the_compiled_rig() {
+    // Apply both sets of local shapes to the same moving body so the legacy dynamics stay comparable.
+    let corrected = WheelTestRig::new(false)
+        .visualization(chrono_rs::wheel::WheelRigLayout::Steerable)
+        .unwrap();
+    let center = corrected
+        .shapes
+        .iter()
+        .find(|s| s.body == "rig_rack")
+        .unwrap()
+        .shape
+        .frame
+        .position;
     let mut worst = [[0_f64; 14]; 9];
     for (case, worst) in worst.iter_mut().enumerate() {
         let mut note = |i: usize, got: &[f64], want: &[f64]| {
@@ -282,6 +294,12 @@ fn rig_model_against_the_compiled_rig() {
             let hub = m.hub().unwrap();
             let out = m.outputs().unwrap();
             let rig = m.rig();
+            if let Some(SteeringActuator::Linear { body, .. }) = m.steering_actuator() {
+                let body = m.system().body(body).unwrap();
+                let legacy = rack.unwrap().shape.frame.position;
+                assert!((body.point_to_world(center) - body.position).norm() < 1e-12);
+                assert!(((body.point_to_world(legacy) - body.position).norm() - 0.4).abs() < 1e-12);
+            }
             assert_eq!(
                 f64::from(rig.output_enabled()),
                 r[4],

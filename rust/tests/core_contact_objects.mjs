@@ -1,4 +1,4 @@
-// Replays rust/tests/core-contact-objects.csv (src/tests/rust/core-contact-objects.sh, which documents its rows) through
+// Replays the historical and corrected C++ columns of rust/tests/core-contact-objects.csv through
 // createNscContact, createSmcContact and createContactContainer of a world and through its contact hooks, with the
 // tolerances of core_contact_objects.rs. Then rejections, limits and memory.
 import assert from "node:assert/strict";
@@ -150,6 +150,26 @@ const geometry = s => [...s.plane.flat(), ...s.coords.position, ...s.coords.rota
     assert.equal(count, 78);
 }
 
+// The finite difference stays inside a shallow overlap. Sliding produces no spring.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    for (let i = 0; i < 2; ++i) world.addBody({ mass: 1, position: [0, 0, 0] });
+    world.setSmc({ model: "hooke", useMaterialProperties: false, adhesion: "constant", oneStep: false });
+    world.setContactStiff(true);
+    const pair = new Reader([5e5, 2e5, 0, 0, 0, 0.5, 0, 0, 0, 1000, 0, 0, 0]).fields(compositeSmc);
+    const hit = { a: 0, b: 1, pointA: [1, 0, 0], pointB: [1 - 1e-6, 0, 0], normal: [1, 0, 0],
+        depth: -1e-6, effectiveRadius: 0.5 };
+    const o = world.createSmcContact(0.001, hit, pair);
+    const k = o.jacobianK();
+    for (const i of [0, 6]) {
+        assert.ok(Math.abs(k[13 * i] - 1000) < 1e-5);
+        assert.ok(Math.abs(k[12 * i + 6 - i] + 1000) < 1e-5);
+        assert.ok(Math.abs(k[13 * (i + 1)]) < 1e-9);
+        assert.ok(Math.abs(k[13 * (i + 2)]) < 1e-9);
+    }
+    o.dispose();
+}
+
 // ChContactSMC.
 {
     const models = ["hooke", "hertz", "plainCoulomb", "flores"], laws = ["constant", "dmt", "perko"];
@@ -193,7 +213,7 @@ const geometry = s => [...s.plane.flat(), ...s.coords.position, ...s.coords.rota
         const { K, R, KRM } = o.state().jacobians;
         assert.deepEqual(KRM, K.map((k, i) => k * 0.3 + R[i] * 0.7));
         assert.equal(d.rest().length, 0);
-        // As compiled, a stiff contact has no Jacobian.
+        // Before #479, a stiff contact had no Jacobian.
         o.setCompiledQuirks(true);
         o.reset(step, contact, composite);
         assert.deepEqual([+(o.state().jacobians === null)], table(5)[0]);
@@ -285,7 +305,7 @@ for (const [code, method] of ["nsc", "smc"].entries()) {
     assert.deepEqual(container.contact(0).force.length, 3);
     assert.throws(() => container.contact(container.numContacts()));
     if (method === "smc") {
-        // One block for each stiff contact, and none as compiled.
+        // One block for each stiff contact, and none in pre-#479 compatibility mode.
         world.registerAddContactCallback(null);
         world.setContactStiff(true);
         for (const quirks of [false, true]) {
@@ -321,6 +341,21 @@ async function balls(method, material, places) {
         coat(world, b, method, material);
     }
     return world;
+}
+
+// A rebound supersedes compliant settling even if no reset occurred.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    world.addBody({ mass: 1 });
+    world.addBody({ mass: 1, position: [0, 0, 0.2499] });
+    const material = named(compositeNsc, [0, 0, 0, 0, 1, 0, 0, 1e-4, 2e-4, 0, 0]);
+    const contact = world.createNscContact(floorContact(world, 1), material);
+    contact.loadConstraintC([0, 0, 0], { step: 0.01, c: 100, recoveryClamp: 0 });
+    assert.ok(contact.state().rows.every(r => r.compliance > 0));
+    world.setVelocity(1, [0, 0, -1]);
+    contact.biLoadC({ step: 0.01, factor: 100, recoveryClamp: 0 });
+    assert.deepEqual(contact.state().rows.map(r => r.compliance), [0, 0, 0]);
+    contact.dispose();
 }
 
 // Steps with the callback and with contacts that have their own materials. A step through the filters is the same step.
@@ -364,7 +399,7 @@ async function balls(method, material, places) {
     }
 }
 
-// Stiff contacts: the code that the source disables.
+// Stiff contacts use K and R in the linearized implicit step.
 {
     let count = 0;
     for (const row of table(9)) {

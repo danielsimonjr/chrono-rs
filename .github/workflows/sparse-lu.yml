@@ -1,0 +1,45 @@
+name: SparseLU regression tests
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sparse-lu.yml'
+      - 'src/chrono/solver/ChDirectSolverLS.*'
+      - 'src/tests/unit_tests/core/utest_CH_solver_analyze.cpp'
+      - 'rust/src/solver/direct.rs'
+      - 'rust/src/wasm/descriptor/direct.rs'
+      - 'rust/tests/solver_direct_ls.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sparse-lu-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  solver-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared C++ core with FEA
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_YAML=OFF -DCMAKE_DISABLE_FIND_PACKAGE_MPI=ON \
+            -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Run the empty system and implicit integrator regressions
+        run: |
+          build="$RUNNER_TEMP/cpp"
+          g++ -std=c++17 -O0 -DNDEBUG -D_GLIBCXX_ASSERTIONS -DEIGEN_DONT_PARALLELIZE \
+            -Isrc -I"$build" -Isrc/chrono/collision/bullet -isystem /usr/include/eigen3 \
+            src/tests/unit_tests/core/utest_CH_solver_analyze.cpp \
+            -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-solver"
+          "$RUNNER_TEMP/test-solver"

@@ -98,7 +98,8 @@ class ChApi ChSystemSMC : public ChSystem {
     TangentialDisplacementModel GetTangentialDisplacementModel() const { return m_tdispl_model; }
 
     /// Declare the contact forces as stiff.
-    /// If true, this enables calculation of contact force Jacobians.
+    /// If true, this enables contact force Jacobians on the next contact creation or reset.
+    /// Use a solver that supports KRM blocks (for example SPARSE_QR) for implicit stepping.
     void SetContactStiff(bool val) { m_stiff_contact = val; }
 
     /// Return true if contact forces were declared as stiff.

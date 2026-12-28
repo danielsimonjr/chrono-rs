@@ -162,3 +162,132 @@ fn length_cap_survives_overflow_and_underflow_of_squared_length() {
         );
     }
 }
+
+#[test]
+fn nearest_even_at_and_around_every_half_integer() {
+    for integer in 0..4 {
+        for sign in [-1., 1.] {
+            let tie = f64::from(integer) + 0.5;
+            let below = sign * f64::from(integer);
+            let above = sign * f64::from(integer + 1);
+            let expected = [below, if integer % 2 == 0 { below } else { above }, above];
+            let neighbors = [tie.next_down(), tie, tie.next_up()];
+            let x = neighbors.map(|v| v * sign);
+            let y = Round.apply(&x, &[], false).unwrap();
+            let tie32 = tie as f32;
+            let x32 = [tie32.next_down(), tie32, tie32.next_up()].map(|v| v * sign as f32);
+            let y32 = Round.apply_f32(&x32, &[], false).unwrap();
+            for (i, result) in expected.iter().enumerate() {
+                assert_eq!(y[i].to_bits(), result.to_bits());
+                assert_eq!(f64::from(y32[i]).to_bits(), result.to_bits());
+            }
+        }
+    }
+}
+
+#[test]
+fn sorted_extrema_duplicates_and_signed_zero() {
+    for x in [
+        [-7., 2., 5.],
+        [-7., 5., 2.],
+        [2., -7., 5.],
+        [2., 5., -7.],
+        [5., -7., 2.],
+        [5., 2., -7.],
+        [-4., 1., -4.],
+        [-0., 0., 0.],
+        [0., -0., -0.],
+    ] {
+        let mut expected = x;
+        expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(Sort3.apply(&x, &[], false).unwrap(), expected);
+        for (op, value) in [(MinComponent3, expected[0]), (MaxComponent3, expected[2])] {
+            let first = x.iter().find(|&&v| v == value).unwrap();
+            assert_eq!(
+                op.apply(&x, &[], false).unwrap()[0].to_bits(),
+                first.to_bits()
+            );
+        }
+    }
+}
+
+#[test]
+fn real3_exact_equality_and_quaternion_matrix_padding() {
+    use chrono_rs::math::Vec3;
+    use chrono_rs::multicore_math::{CompactOperation::QuaternionMatrix, Operation};
+    let a = Vec3::new(0.5, -0.5, 2.5);
+    assert_eq!(a, Vec3::new(0.5, -0.5, 2.5));
+    for i in 0..3 {
+        let mut b = a;
+        b[i] = b[i].next_up();
+        assert_ne!(a, b);
+    }
+    assert_eq!(Vec3::ZERO, Vec3::splat(-0.));
+    for q in [[1., 0., 0., 0.], [0.5; 4], [1., 2., -3., 4.]] {
+        let m = QuaternionMatrix.apply(&q, &[]).unwrap();
+        assert_eq!(m.len(), 9);
+        let expected = m.iter().map(|x| x * x).sum::<f64>();
+        for op in [Operation::InnerProduct, Operation::DoubleDot] {
+            assert_eq!(op.apply(&m, &m).unwrap(), [expected]);
+        }
+    }
+}
+
+#[test]
+fn subnormal_squares_and_extreme_ratio_keep_the_clamped_direction() {
+    for scale in [f64::MAX / 4., f64::MIN_POSITIVE.sqrt() / 32.] {
+        let limit = 2. * scale;
+        let out = ClampLength3
+            .apply(&[3. * scale, -4. * scale, 0.], &[limit], false)
+            .unwrap();
+        assert!((out[0] / limit - 0.6).abs() <= 4. * f64::EPSILON);
+        assert!((out[1] / limit + 0.8).abs() <= 4. * f64::EPSILON);
+        assert_eq!(out[2], 0.);
+    }
+    let tiny = f32::MIN_POSITIVE;
+    assert_eq!(
+        ClampLength3
+            .apply_f32(&[1e10, 0., 0.], &[tiny], false)
+            .unwrap(),
+        [tiny, 0., 0.]
+    );
+}
+
+#[test]
+fn clamped_length_respects_subnormal_bounds_and_preserves_small_lanes() {
+    for single in [false, true] {
+        let cap = |x: [f64; 3], limit: f64| {
+            if single {
+                ClampLength3
+                    .apply_f32(&x.map(|v| v as f32), &[limit as f32], false)
+                    .unwrap()
+                    .into_iter()
+                    .map(f64::from)
+                    .collect::<Vec<_>>()
+            } else {
+                ClampLength3.apply(&x, &[limit], false).unwrap()
+            }
+        };
+        let peak = 2_f64.powi(if single { 127 } else { 1023 });
+        let minor = 2_f64.powi(-100);
+        assert_eq!(
+            cap([peak, -minor, 0.], peak / 2.),
+            [peak / 2., -minor / 2., 0.]
+        );
+        let tiny = if single {
+            f64::from(f32::from_bits(1))
+        } else {
+            f64::from_bits(1)
+        };
+        assert_eq!(cap([1e10, 0., 0.], tiny), [tiny, 0., 0.]);
+        for x in [1e10, 0.125, 2. * tiny] {
+            for limit in [tiny, 3. * tiny, 11. * tiny] {
+                let result = cap([x, -x, x], limit);
+                assert!(result.iter().map(|v| (v / limit).powi(2)).sum::<f64>() <= 1.);
+                if limit == tiny {
+                    assert_eq!(result, [0.; 3]);
+                }
+            }
+        }
+    }
+}

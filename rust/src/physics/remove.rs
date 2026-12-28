@@ -229,8 +229,8 @@ impl System {
 
     /// ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal of the shafts of
     /// [System::add_shaft] that were not removed. Shafts do not sleep, so the sleeping count is 0, except with
-    /// [super::CompiledQuirks::shaft_sleep_counts_bodies], where it is that of the bodies, as ChSystem.h:496 returns
-    /// it; the total stays that of ChAssembly, the shafts that are active, sleeping or fixed.
+    /// [super::CompiledQuirks::shaft_sleep_counts_bodies], which uses the historical body count.
+    /// The total stays that of ChAssembly, the shafts that are active, sleeping or fixed.
     pub fn shaft_counts(&self) -> ShaftCounts {
         let (shafts, fixed) = self.live_shaft_counts();
         ShaftCounts {

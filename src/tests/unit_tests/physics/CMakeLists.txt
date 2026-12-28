@@ -4,6 +4,7 @@ set(TESTS
     utest_CH_shafts
     utest_CH_apgd
     utest_CH_compute_contact
+    utest_CH_contact_state
     utest_CH_assembly
     utest_CH_assembly_contact
     utest_CH_composite_inertia
@@ -12,6 +13,7 @@ set(TESTS
     utest_CH_body_auxref
     utest_CH_added_mass_update
     utest_CH_applied_loads
+    utest_CH_load_assembly
     utest_CH_item_lifecycle
     utest_CH_checkpoint
     utest_CH_spring_jacobians

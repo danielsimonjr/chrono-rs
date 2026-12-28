@@ -26,10 +26,12 @@ using namespace peridynamics;
 
 ChNodePeri::ChNodePeri() : volume(1e-6), h_rad(1.6e-6), coll_rad(0.005), vol_size(0.01) {
     SetMass(1e-6);
+    m_contactable_variables.push_back(&Variables());
 }
 
 ChNodePeri::ChNodePeri(const ChNodePeri& other) : ChNodeFEAxyz(other) {
     h_rad = other.h_rad;
+    coll_rad = other.coll_rad;
     SetMass(other.GetMass());
     volume = other.volume;
     vol_size = other.vol_size;
@@ -40,6 +42,7 @@ ChNodePeri::ChNodePeri(const ChNodePeri& other) : ChNodeFEAxyz(other) {
     is_requiring_bonds = other.is_requiring_bonds;
 
     variables = other.variables;
+    m_contactable_variables.push_back(&Variables());
 }
 
 ChNodePeri::~ChNodePeri() {}
@@ -87,7 +90,7 @@ ChVector3d ChNodePeri::GetContactPointSpeed(const ChVector3d& abs_point) {
 }
 
 ChFrame<> ChNodePeri::GetCollisionModelFrame() {
-    return ChFrame<>(this->pos, QNULL);
+    return ChFrame<>(this->pos, QUNIT);
 }
 
 void ChNodePeri::ContactForceLoadResidual_F(const ChVector3d& F,
@@ -104,7 +107,6 @@ void ChNodePeri::ContactComputeQ(const ChVector3d& F,
                                  ChVectorDynamic<>& Q,
                                  int offset) {
     Q.segment(offset, 3) = F.eigen();
-    Q.segment(offset + 3, 3) = VNULL.eigen();
 }
 
 void ChNodePeri::ComputeJacobianForContactPart(const ChVector3d& abs_point,

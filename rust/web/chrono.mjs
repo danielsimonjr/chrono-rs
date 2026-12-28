@@ -4874,7 +4874,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
-        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
+        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as in legacy C++ (#469).
         // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical;
         // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late;
         // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
@@ -10172,7 +10172,7 @@ export async function createFsiYamlParser(source, wrapper, files = {}, reference
             const [mbs, fluid] = numbers(answer(wasm.fluid_parser_output(time)));
             return { mbs: mbs < 0 ? null : mbs, fluid: fluid < 0 ? null : fluid };
         },
-        // Go on from the output frames of another parser, as the compiled class does for the second parser of a process.
+        // Explicitly resume saved multibody and fluid output frames. New wrappers start each at zero.
         setFrames({ mbs, fluid }) {
             check([mbs, fluid].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
             answer(wasm.fluid_parser_set_frames(mbs, fluid));
@@ -28166,8 +28166,9 @@ function directLsApi(wasm, options = {}, changed) {
             changed();
         },
         // A of size rows from [row, column, value] entries; repeated coordinates add.
+        // SparseLU also accepts setMatrix(0, []) for a system with no active unknowns.
         setMatrix(size, entries) {
-            check(Number.isInteger(size) && size > 0 && size <= 250000);
+            check(Number.isInteger(size) && size >= 0 && size <= 250000);
             check(Array.isArray(entries) && entries.length <= 100000 && entries.every(e => e?.length === 3));
             numbers(entries.flatMap(e => Array.from(e)), 300000);
             set(12, size);
@@ -34901,7 +34902,7 @@ export async function createMulticoreCompact(source) {
 }
 
 // Packed XYZW or quaternion WXYZ, with the same arithmetic for both.
-// compiledQuirks selects simd_non.h subtraction and half-away rounding.
+// compiledQuirks selects legacy scalar subtraction, half-away rounding and length clamping.
 export async function createMulticoreVectors(source, { precision = "f64", compiledQuirks = false } = {}) {
     check((precision === "f32" || precision === "f64") && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
@@ -38676,16 +38677,17 @@ export async function createSynLog(source) {
 // north in metres. terrain(point) gives the height at [x, y, 0] (default 0);
 // toCartesian adds `height` (C++ default 0.5). curveFromGps and curveFromText
 // return the knots [[point, inControl, outControl], ...] of the Bezier path.
-// A three- or nine-column file honours `closed` unless compiledQuirks is set
-// (the C++ code ignores it). The altitude counts only in the closure test.
-export async function createSynGps(source, origin) {
+// Closed routes use the projected endpoints and periodic spline controls.
+// compiledQuirks replays the pre-fix C++ projection and closure rules.
+export async function createSynGps(source, origin, { compiledQuirks: legacy = false } = {}) {
     const wasm = await instantiate(source);
     check(origin && [origin.lat, origin.lon, origin.alt ?? 0].every(Number.isFinite));
-    function cartesian(points, height, terrain) {
+    function cartesian(points, height, terrain, quirks = legacy) {
         check(Array.isArray(points) && Number.isFinite(height) && typeof terrain === "function" &&
             points.every(g => g && Number.isFinite(g.alt ?? 0)));
         writeVectors(wasm, wasm.mesh_values, ...points.map(g => [g.lat, g.lon]));
-        const n = wasm.syn_gps_points(origin.lat, origin.lon, origin.alt ?? 0);
+        const project = quirks ? wasm.syn_gps_points_legacy : wasm.syn_gps_points;
+        const n = project(origin.lat, origin.lon, origin.alt ?? 0);
         check(n === 2 * points.length);
         const xy = Array.from(geometryResult(wasm, n));
         return points.map((_, i) => {
@@ -38700,9 +38702,9 @@ export async function createSynGps(source, origin) {
         const d = Array.from(geometryResult(wasm, 9 * n));
         return Array.from({ length: n }, (_, i) => [0, 1, 2].map(k => d.slice(9 * i + 3 * k, 9 * i + 3 * k + 3)));
     }
-    const bezier = points => {
+    const bezier = (points, closed) => {
         writeVectors(wasm, wasm.mesh_values, ...points);
-        return knots(wasm.syn_gps_bezier(false, false));
+        return knots(wasm.syn_gps_bezier(false, closed));
     };
     const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
     return {
@@ -38714,25 +38716,35 @@ export async function createSynGps(source, origin) {
             return Array.from(geometryResult(wasm, wasm.syn_gps_radians()));
         },
         curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
-            check(Array.isArray(points) && points.length > 0);
+            check(Array.isArray(points) && points.length >= (closed && !legacy ? 3 : 2));
             const xyz = cartesian(points, offset, terrain);
-            const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
-            if (closed && gap(b, a) >= 1e-6) xyz.push(xyz[0]);
-            return bezier(xyz);
+            if (closed && legacy) {
+                const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
+                if (gap(b, a) >= 1e-6) xyz.push(xyz[0]);
+            }
+            return bezier(xyz, closed && !legacy);
         },
         curveFromText(text, offset = 0, closed = false, { compiledQuirks = false, terrain = () => 0 } = {}) {
             check(typeof text === "string");
-            const [count, columns] = text.split("\n")[0].trim().split(/\s+/).map(Number);
+            const quirks = legacy || compiledQuirks;
+            const lines = text.trimEnd().split("\n");
+            const header = lines[0].trim().split(/\s+/);
+            check(header.length === 2 && header.every(s => /^\+?\d+$/.test(s)));
+            const [count, columns] = header.map(Number);
             if (columns === 2) {
-                const rows = text.split("\n").slice(1, 1 + count).map(l => l.trim().split(/\s+/).map(Number));
-                check(rows.length === count);
-                const xyz = cartesian(rows.map(([lat, lon]) => ({ lat, lon })), offset, terrain);
-                if (closed && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
-                return bezier(xyz);
+                check(count >= (closed && !quirks ? 3 : 2) && lines.length === count + 1);
+                const points = lines.slice(1).map(line => {
+                    const fields = line.trim().split(/\s+/);
+                    check(fields.length === 2 && fields.every(s => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)));
+                    return { lat: Number(fields[0]), lon: Number(fields[1]) };
+                });
+                const xyz = cartesian(points, offset, terrain, quirks);
+                if (closed && quirks && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
+                return bezier(xyz, closed && !quirks);
             }
             check(columns === 3 || columns === 9);
             writeBytes(wasm, new TextEncoder().encode(text));
-            return knots(wasm.syn_gps_bezier(true, closed && !compiledQuirks));
+            return knots(wasm.syn_gps_bezier(true, closed && !quirks));
         },
     };
 }
@@ -41070,7 +41082,7 @@ export async function createFeaTire(source, tire) {
             return v.flatMap((x, i) => (i % 2 ? [] : [[x, v[i + 1]]]));
         },
         // ChFEATire::ReportTireForce from the reactions { force, moment } of the rim connections on the wheel, in link
-        // axes: point, force (N) and moment (N m) in world axes.
+        // axes: wheel center, force (N) and moment (N m) about that center, all in world axes.
         rimForce(reactions, frame = {}, offset = 0) {
             check(Array.isArray(reactions) && reactions.every(r => r?.force?.length === 3 && r?.moment?.length === 3));
             writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset], ...reactions.flatMap(r => [r.force, r.moment]));
@@ -41103,9 +41115,12 @@ export async function createFeaTire(source, tire) {
             for (let i = 1 + v[0]; i < v.length; i += 4) lugs.push(Array.from(v.slice(i, i + 4)));
             return { rim, lugs };
         },
-        mass(compiledQuirks = false) {
-            check(typeof compiledQuirks === "boolean");
-            const v = read(wasm.tire_fea_mass(compiledQuirks));
+        // By default the mesh reports world COM and inertia about the world origin.
+        // Pass the spindle frame and signed offset for tire-local COM and centroidal inertia.
+        mass(compiledQuirks = false, frame = null, offset = 0) {
+            check(typeof compiledQuirks === "boolean" && Number.isFinite(offset));
+            if (frame !== null) writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset]);
+            const v = read(frame === null ? wasm.tire_fea_mass(compiledQuirks) : wasm.tire_fea_wheel_mass(compiledQuirks));
             return v && { mass: v[0], com: Array.from(v.slice(1, 4)), inertia: Array.from(v.slice(4, 13)),
                 nodeMasses: v.slice(13) };
         },
@@ -44856,8 +44871,7 @@ function yamlParserMethods(wasm) {
             const size = wasm.yaml_parser_render(running, time);
             return { run: size >= 0, draw: size > 0, image: size > 1 ? readText(wasm, size - 1) : null };
         },
-        // Go on from the frames of another parser, as the static counters of the compiled class do
-        // for the second parser of a process.
+        // Explicitly resume saved output and render frames. New parsers start each at zero.
         setFrames({ output, render }) {
             check([output, render].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
             check(wasm.yaml_parser_set_frames(output, render));

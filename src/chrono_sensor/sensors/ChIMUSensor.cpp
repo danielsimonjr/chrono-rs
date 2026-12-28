@@ -32,10 +32,11 @@ ChAccelerometerSensor::ChAccelerometerSensor(std::shared_ptr<ChBody> parent,
 }
 
 void ChAccelerometerSensor::PushKeyFrame() {
-    ChVector3d tran_acc_no_offset = m_parent->PointAccelerationLocalToParent(m_offsetPose.GetPos());
-    ChVector3d tran_acc_offset = -m_parent->GetSystem()->GetGravitationalAcceleration();
-    tran_acc_offset = m_parent->GetRot().Rotate(tran_acc_offset);
-    m_keyframes.push_back(tran_acc_no_offset + tran_acc_offset);
+    // Subtract gravity in world axes before projecting each sample into the moving sensor frame.
+    const auto point_acc = m_parent->PointAccelerationLocalToParent(m_offsetPose.GetPos());
+    const auto specific_force = point_acc - m_parent->GetSystem()->GetGravitationalAcceleration();
+    const auto sensor_rotation = m_parent->GetRot() * m_offsetPose.GetRot();
+    m_keyframes.push_back(sensor_rotation.RotateBack(specific_force));
 }
 
 void ChAccelerometerSensor::ClearKeyFrames() {
@@ -51,7 +52,7 @@ ChGyroscopeSensor::ChGyroscopeSensor(std::shared_ptr<ChBody> parent,
 }
 
 void ChGyroscopeSensor::PushKeyFrame() {
-    m_keyframes.push_back(m_parent->GetAngVelLocal());
+    m_keyframes.push_back(m_offsetPose.GetRot().RotateBack(m_parent->GetAngVelLocal()));
 }
 
 void ChGyroscopeSensor::ClearKeyFrames() {
