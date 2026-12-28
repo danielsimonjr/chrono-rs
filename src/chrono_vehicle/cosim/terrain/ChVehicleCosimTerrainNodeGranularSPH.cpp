@@ -295,7 +295,7 @@ void ChVehicleCosimTerrainNodeGranularSPH::CreateRigidProxy(unsigned int i) {
     auto body = chrono_types::make_shared<ChBody>();
     body->SetTag(0);
     body->SetPos(m_init_loc[i]);
-    body->SetMass(m_load_mass[i]);
+    body->SetMass(m_load_mass[i_shape]);
     body->SetFixed(true);  // proxy body always fixed
 
     // Create visualization asset (use collision shapes)

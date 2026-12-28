@@ -7,6 +7,7 @@ on:
       - 'src/chrono_vehicle/ChVehicle.*'
       - 'src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.*'
       - 'src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.*'
+      - 'src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNode*.cpp'
       - 'src/chrono_vehicle/cosim/ChVehicleCosim*MBSNode.*'
       - 'src/chrono_vehicle/cosim/mbs/ChVehicleCosim*VehicleNode.*'
       - 'src/tests/rust/bullet-collision-lifetime.cpp'

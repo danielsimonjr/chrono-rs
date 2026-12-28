@@ -97,6 +97,17 @@ int main(int argc, char** argv) {
         node = terrain;
     }
     node->Initialize();
+    if (rank == TERRAIN_NODE_RANK) {
+        // Both tracks share the single M113 shoe mass sent during initialization.
+        auto system = static_cast<ChVehicleCosimTerrainNodeRigid*>(node)->GetSystem();
+        for (int i = 0; i < 63 + 64; ++i) {
+            auto body = system->SearchBody("proxy_" + std::to_string(i));
+            if (!body || body->GetMass() != 18.02) {
+                std::fprintf(stderr, "Missing proxy or incorrect M113 shoe mass at index %d\n", i);
+                MPI_Abort(MPI_COMM_WORLD, 3);
+            }
+        }
+    }
     const bool fixed = mode == 1 || mode == 3 || mode == 7 || mode == 8;
     std::shared_ptr<ChBody> chassis;
     ChVector3d position;
