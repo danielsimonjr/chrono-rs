@@ -379,7 +379,7 @@ async function balls(method, material, places) {
     }
 }
 
-// Stiff contacts: the code that the source disables.
+// Stiff contacts use K and R in the linearized implicit step.
 {
     let count = 0;
     for (const row of table(9)) {

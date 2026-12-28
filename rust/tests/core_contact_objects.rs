@@ -842,7 +842,7 @@ fn steps_with_contact_hooks_match_chrono() {
 }
 
 #[test]
-fn stiff_contacts_step_like_the_code_that_the_source_disables() {
+fn stiff_contacts_match_the_implicit_step_reference() {
     let mut worst = 0.;
     for row in table(9) {
         let mut d = Reader(&row);
@@ -1118,7 +1118,7 @@ fn a_ball_rebounds_from_the_stored_speed_of_a_fixed_body() {
 
 /// The compatibility option preserves the inert SetContactStiff flag from before #479.
 #[test]
-fn the_compiled_stiff_flag_has_no_effect() {
+fn the_legacy_stiff_flag_has_no_effect() {
     let step = |stiff: bool, inert_contact_stiffness: bool| {
         let mut world = pressed(stiff);
         world.set_compiled_quirks(CompiledQuirks {
