@@ -133,7 +133,12 @@ console.log(`wheel_test_rig.mjs: ${steps} steps, largest channel error ${worst}`
         assert.deepEqual([v.chassis, v.suspension, v.wheel, v.tire], [type, type, "none", type]);
         const rack = v.shapes[5];
         assert.deepEqual([rack.body, rack.radius, rack.height], ["rig_rack", 0.025, 0.4]);
-        assert.equal(rack.position[2], 0);
+        assert.deepEqual(rack.position, [0, 0, 0]);
+        assert.deepEqual([...rack.diffuse, rack.roughness], [0.35, 0.32, 0.29, 0.6].map(Math.fround));
+        // The cylinder's axis is its local Z rotated into the body frame.
+        const [w, x, y, z] = rack.rotation;
+        const axis = [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+        axis.forEach((v, i) => close(v, [0, 1, 0][i], TOL, "rack axis"));
     }
     assert.throws(() => rig.setVisualizationType("unknown"), RangeError);
     assert.throws(() => rig.visualization("unknown"), RangeError);
@@ -142,5 +147,5 @@ console.log(`wheel_test_rig.mjs: ${steps} steps, largest channel error ${worst}`
     compiled.setVisualizationType("none");
     const fixed = compiled.visualization("steerable");
     assert.equal(fixed.tire, "mesh");
-    assert.equal(fixed.shapes[5].position[2], -0.4);
+    assert.deepEqual(fixed.shapes[5].position, [0, 0, -0.4]);
 }

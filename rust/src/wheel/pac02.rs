@@ -4,7 +4,7 @@
 //! the ADAMS/Car TIR parameter reader, combined slip, overturning, rolling and
 //! aligning moments and a Dahl bristle at low speed.
 //!
-//! The compiled C++ loses information in five places. With
+//! The historical C++ reference (47d2a9b0d1) differs in seven places. With
 //! [Pac02Tire::compiled_quirks] false the documented behaviour applies:
 //! 1. `ChPac02Tire::Synchronize` clamps `m_states.gamma` but never assigns the
 //!    camber angle to it (the assignment was dropped in commit 744013c891), so
@@ -13,7 +13,8 @@
 //! 2. `LoadSectionConditions` declares its found flags inside the line loop, so
 //!    `m_tire_conditions_found` is always false and the pressure terms and
 //!    `QSY1` are zeroed even when `[TIRE_CONDITIONS]` exists. Here the flag is
-//!    true when both `IP` and `IP_NOM` are given.
+//!    true when both `IP` and `IP_NOM` are given. An inline pressure
+//!    comment no longer removes the last digit before the dollar sign.
 //! 3. The TIR reader never loads `PDX3`, which the JSON reader loads.
 //! 4. `GetNormalStiffnessForce` reads `dpi` of the previous step, which is
 //!    uninitialized before the first contact and 1 after a separation. Here the
@@ -23,8 +24,13 @@
 //!    `std::stod`, which throws: the 70 psi file of `FEDA_Pac02Tire` ends its
 //!    `[DEFLECTION_LOAD_CURVE]` with one. Here a blank line carries no data
 //!    and is skipped; with `compiled_quirks` the file is refused.
+//! 6. The original normalized friction ellipse divided by zero at rest or
+//!    on a slip axis. When a denominator vanishes, only the absence of
+//!    paired slip preserves the corresponding uncombined force.
+//! 7. The rolling resistance used a zero speed scale in a system without
+//!    gravity. In that case only the speed correction is now omitted.
 //!
-//! With `compiled_quirks` true the model reproduces the library as built.
+//! `compiled_quirks` retains the historical path for archived fixtures.
 use super::handling::{
     blend, dahl, interpolate, read_numbers, reported, signum, valid_table, write_numbers, Contact,
     HandlingKinematics, Inputs, Rule,
@@ -148,8 +154,7 @@ pub struct Pac02Tire {
     pub coefficients: Pac02Coefficients,
     /// Optional `[depth, force]` bottoming table with at least three points.
     pub bottoming: Vec<[f64; 2]>,
-    /// Reproduce the compiled C++ including the four defects of the module
-    /// documentation, instead of the documented behaviour.
+    /// Reproduce the historical C++ behavior described in the module documentation.
     pub compiled_quirks: bool,
     /// Gravity magnitude in m/s² for the rolling resistance speed scale.
     pub gravity: f64,
@@ -283,9 +288,20 @@ impl Tir {
 
     // `key = value` pairs, keys cut at the first space, as the loaders do.
     fn pairs(&self, name: &str) -> Option<Vec<(String, String)>> {
+        self.read_pairs(name, true)
+    }
+
+    fn read_pairs(&self, name: &str, legacy_comments: bool) -> Option<Vec<(String, String)>> {
         let mut out = Vec::new();
         for chunk in &self.lines[self.section(name)?..] {
-            match row(chunk, false) {
+            // LoadSectionConditions parses the numeric prefix even if '$'
+            // immediately follows the last digit. Other loaders cut one byte earlier.
+            let line = if legacy_comments {
+                chunk.as_str()
+            } else {
+                chunk.split('$').next()?
+            };
+            match row(line, false) {
                 Row::End => break,
                 Row::Skip => {}
                 Row::Data(s) => {
@@ -298,8 +314,7 @@ impl Tir {
         Some(out)
     }
 
-    // Two-column table rows. The last row is lost when the file lacks a final
-    // line feed, because the loader tests feof straight after fgets.
+    // The historical loader lost a last row that lacked a final line feed.
     // The outer None is a malformed row, the inner None an absent section.
     fn table(&self, name: &str, compiled_quirks: bool) -> Option<Option<Vec<[f64; 2]>>> {
         let Some(first) = self.section(name) else {
@@ -307,16 +322,25 @@ impl Tir {
         };
         let mut out = Vec::new();
         for (n, chunk) in self.lines.iter().enumerate().skip(first) {
-            if self.open && n + 1 == self.lines.len() {
+            if compiled_quirks && self.open && n + 1 == self.lines.len() {
                 break;
             }
-            match row(chunk, true) {
+            let line = if compiled_quirks {
+                chunk.as_str()
+            } else {
+                // Keep the entire last number even without a space before the comment.
+                chunk.split(['$', '!']).next()?.trim()
+            };
+            match row(line, true) {
                 Row::End => break,
                 Row::Skip => {}
                 Row::Data(s) if !compiled_quirks && s.trim().is_empty() => {}
                 Row::Data(s) => {
                     let (x, used) = stod(s)?;
-                    let (y, _) = stod(&s[used..])?;
+                    let (y, length) = stod(&s[used..])?;
+                    if !compiled_quirks && !s[used + length..].trim().is_empty() {
+                        return None;
+                    }
                     out.push([x, y]);
                 }
             }
@@ -435,17 +459,23 @@ impl Pac02Tire {
                 continue;
             };
             for (key, value) in pairs {
-                // The C++ TIR reader never loads PDX3.
+                // The historical C++ TIR reader never loaded PDX3.
                 let skipped = compiled_quirks && key == "PDX3";
                 if names.contains(&key.as_str()) && !skipped {
-                    *t.coefficients.slot(&key)? = number(&value)?;
+                    let coefficient = t.coefficients.slot(&key)?;
+                    *coefficient = number(&value)?;
+                    // The C++ TIR and JSON parsers both replace an explicit
+                    // nonpositive rolling coefficient. An omitted field stays zero.
+                    if key == "QSY1" && *coefficient <= 0. {
+                        *coefficient = 0.01;
+                    }
                 }
             }
         }
         let mut conditions = (false, false);
-        if let Some(pairs) = tir.pairs("[TIRE_CONDITIONS]") {
+        if let Some(pairs) = tir.read_pairs("[TIRE_CONDITIONS]", compiled_quirks) {
             for (key, value) in pairs {
-                match key.as_str() {
+                match key.trim_end() {
                     "IP" => {
                         t.pressure = units.pressure * number(&value)?;
                         conditions.0 = true;
@@ -632,6 +662,7 @@ impl Pac02Tire {
     }
 
     pub fn valid(&self) -> bool {
+        let reference = self.nominal_pressure * self.coefficients.LIP;
         [
             self.mass,
             self.inertia.x,
@@ -654,7 +685,9 @@ impl Pac02Tire {
             && self.vertical_stiffness.is_finite()
             && self.coefficients.values().into_iter().all(f64::is_finite)
             && self.coefficients.LFZO > 0.
-            && self.coefficients.LIP > 0.
+            && reference > 0.
+            && reference.is_finite()
+            && ((self.pressure - reference) / reference).is_finite()
             && (self.bottoming.is_empty() || self.bottoming.len() >= 3)
             && valid_table(&self.bottoming)
     }
@@ -766,7 +799,12 @@ impl Pac02Tire {
 
         let gamma_z = gamma * p.LGAZ;
         let sht = p.QHZ1 + p.QHZ2 * dfz0 + (p.QHZ3 + p.QHZ4 * dfz0) * gamma_z;
-        let shf = shy + svy / ky;
+        let shift_y = if self.compiled_quirks || ky != 0. {
+            svy / ky
+        } else {
+            0.
+        };
+        let shf = shy + shift_y;
         let alpha_r = alpha + shf;
         let alpha_t = alpha + sht;
         let ct = p.QCZ1;
@@ -809,6 +847,28 @@ impl Pac02Tire {
             1 => [fx0, 0., 0.],
             2 => [0., fy0, -t * fy0 + mzr],
             3 => [fx0, fy0, -t * fy0 + mzr],
+            4 if self.friction_ellipse && !self.compiled_quirks => {
+                // Cancel active friction and load before dividing. With a
+                // vanishing denominator the paired slip decides whether
+                // the pure-slip force (including a vertical shift) survives.
+                let k = (kappa_x + if kx != 0. { svx / kx } else { 0. }).abs();
+                let a = (alpha_y + shift_y).sin().abs();
+                let (x, y) = (k * dy, a * dx);
+                let denom_x = crate::math::hypot(x, a * (fx0 - svx));
+                let denom_y = crate::math::hypot(y, k * (fy0 - svy));
+                let combine = |raw: f64, numerator: f64, denom: f64, paired: f64| {
+                    if denom != 0. {
+                        raw * (numerator / denom)
+                    } else if paired == 0. {
+                        raw
+                    } else {
+                        0.
+                    }
+                };
+                let fx = combine(fx0, x, denom_x, a);
+                let fy = combine(fy0, y, denom_y, k);
+                [fx, fy, -t * fy + mzr]
+            }
             4 if self.friction_ellipse => {
                 let kappa_c = kappa + shx + svx / kx;
                 let alpha_c = alpha + shy + svy / ky;
@@ -821,13 +881,7 @@ impl Pac02Tire {
                 let mu_x_c = 1.0 / crate::math::hypot(1.0 / mu_x_act, beta.tan() / mu_y_max);
                 let mu_y_c = beta.tan() / crate::math::hypot(1.0 / mu_x_max, beta.tan() / mu_y_act);
                 let (rx, ry) = (mu_x_c / mu_x_act, mu_y_c / mu_y_act);
-                // The reduction is a ratio of two vanishing terms at exactly zero
-                // slip. The documented behaviour leaves the force unreduced.
-                let (fx, fy) = if self.compiled_quirks || (rx.is_finite() && ry.is_finite()) {
-                    (fx0 * rx, fy0 * ry)
-                } else {
-                    (fx0, fy0)
-                };
+                let (fx, fy) = (fx0 * rx, fy0 * ry);
                 [fx, fy, -t * fy + mzr]
             }
             4 => {
@@ -895,12 +949,18 @@ impl Pac02Tire {
         let p = &self.coefficients;
         let r0 = self.unloaded_radius;
         let v0 = (self.gravity * r0).sqrt();
+        // Zero gravity removes the speed scale but leaves static resistance.
+        let speed = if self.compiled_quirks || v0 > 0. {
+            (s.vx / v0).abs()
+        } else {
+            0.
+        };
         let fn0 = self.nominal_load;
         fz * r0
             * (p.QSY1
                 + p.QSY2 * fx / fn0
-                + p.QSY3 * (s.vx / v0).abs()
-                + p.QSY4 * (s.vx / v0).powi(4)
+                + p.QSY3 * speed
+                + p.QSY4 * speed.powi(4)
                 + p.QSY5 * gamma.powi(2)
                 + p.QSY6 * gamma.powi(2) * fz / fn0)
             * ((fz / fn0).powf(p.QSY7) * (self.pressure / self.nominal_pressure).powf(p.QSY8))
@@ -916,7 +976,7 @@ impl Pac02Tire {
         let fz0p = self.nominal_load * p.LFZO;
         let pi0p = self.nominal_pressure * p.LIP;
         let dpi_now = (self.pressure - pi0p) / pi0p;
-        // The compiled tire evaluates the vertical force with the pressure
+        // The historical tire evaluates the vertical force with the pressure
         // ratio and camber that the previous step left behind.
         let (gamma, dpi_used) = if self.compiled_quirks {
             (0., old.dpi)

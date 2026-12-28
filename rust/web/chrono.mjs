@@ -4874,7 +4874,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
-        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
+        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as in legacy C++ (#469).
         // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical;
         // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late;
         // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
@@ -10172,7 +10172,7 @@ export async function createFsiYamlParser(source, wrapper, files = {}, reference
             const [mbs, fluid] = numbers(answer(wasm.fluid_parser_output(time)));
             return { mbs: mbs < 0 ? null : mbs, fluid: fluid < 0 ? null : fluid };
         },
-        // Go on from the output frames of another parser, as the compiled class does for the second parser of a process.
+        // Explicitly resume saved multibody and fluid output frames. New wrappers start each at zero.
         setFrames({ mbs, fluid }) {
             check([mbs, fluid].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
             answer(wasm.fluid_parser_set_frames(mbs, fluid));
@@ -15785,13 +15785,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // ChWheeledVehicle::LockAxleDifferential: an axle from 0 (front) or -1 (every driven axle);
             // after disconnectDriveline the axle clutches are disabled and transmit nothing.
             lockAxleDifferential(axle, lock) {
-                check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                check(int32(axle) && axle >= -1 && typeof lock === "boolean");
                 check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
             },
             // ChWheeledVehicle::LockCentralDifferential: which = -1 for every clutch between the axles. Two driven
             // axles have one, whatever which; for three and four see lockDrivelineCentral.
             lockCentralDifferential(lock, which = 0) {
-                check(typeof lock === "boolean" && Number.isInteger(which) && which >= -1);
+                check(typeof lock === "boolean" && int32(which) && which >= -1);
                 check(wasm.wheeled_sync_lock_differential(1, which, lock ? 1 : 0));
             },
             // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
@@ -17012,13 +17012,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // LockAxleDifferential(axle, lock): the index among the driven axles, front first, or -1 for all.
         lockDrivelineAxle(line, axle, lock) {
-            check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+            check(int32(axle) && axle >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), false, axle, lock));
         },
         // LockCentralDifferential(which, lock): 4WD the central clutch, 6WD 0 hang-on and 1 central, 8WD 0 and 1 the
         // group clutches and 2 the central one, -1 all. Throws for a 2WD driveline.
         lockDrivelineCentral(line, which, lock) {
-            check(Number.isInteger(which) && which >= -1 && typeof lock === "boolean");
+            check(int32(which) && which >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), true, which, lock));
         },
         // Disconnect: frees the wheels of the driveshaft. Returns the spindle torques (N·m) that the compiled
@@ -18258,7 +18258,7 @@ export async function createSensorManager(source) {
     const u64 = d => (BigInt(d[0]) << 32n) | BigInt(d[1]);
     const usageCode = usage => {
         const u = typeof usage === "string" ? usages.indexOf(usage) : usage;
-        check(Number.isInteger(u) && u >= 0 && u <= 0xFFFFFFFF);
+        check(uint32(u));
         return u;
     };
     const filterCode = f => {
@@ -18272,6 +18272,7 @@ export async function createSensorManager(source) {
         return 100 + b;
     };
     function describe(h, index) {
+        check(uint32(index));
         const n = wasm.sensor_describe(h, index);
         check(n > 0);
         const d = geometryResult(wasm, n);
@@ -18353,10 +18354,12 @@ export async function createSensorManager(source) {
         };
     }
     function writeBodies(bodies) {
-        check(Array.isArray(bodies));
-        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
-            ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
-            ...vector(b.angularAcceleration)]));
+        check(Array.isArray(bodies) && bodies.length <= 32768);
+        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => {
+            check(b.rotation?.length === 4);
+            return [...vector(b.position), ...b.rotation, ...vector(b.velocity), ...vector(b.angularVelocity),
+                ...vector(b.acceleration), ...vector(b.angularAcceleration)];
+        }));
     }
     // A sensor before AddSensor: push filters, set the name, lock, read seeds.
     function pending(id) {
@@ -18395,7 +18398,7 @@ export async function createSensorManager(source) {
         };
     }
     function seed(h, index, usage, filter) {
-        check(Number.isInteger(filter) && filter >= 0 && filter <= 0xffffffff);
+        check(uint32(index) && uint32(filter));
         const r = wasm.sensor_seed(h, index, usageCode(usage), filter);
         if (r === 0) return null;
         if (r !== 1) throw new RangeError(`GetDeterministicSeed: ${r}`);
@@ -18419,6 +18422,7 @@ export async function createSensorManager(source) {
             rngManagerId: () => wasm.manager_rng_id(h),
             // AddSensor: the index, or an Error with the C++ message for an invalid filter graph.
             addSensor(sensor) {
+                check(uint32(sensor?.id));
                 const r = wasm.manager_add(h, sensor.id);
                 if (r >= 0) return r;
                 throw new Error(r <= -4 ? text() : errors[r]);
@@ -18446,19 +18450,21 @@ export async function createSensorManager(source) {
             numEngines: () => wasm.manager_get(h, 5),
             // GetEngine: the device and the sensor indices, or null.
             engine(index) {
+                check(uint32(index));
                 const n = wasm.manager_engine(h, index);
                 if (n < 1) return null;
                 const d = geometryResult(wasm, n);
                 return { device: d[0], sensors: Array.from(d.slice(1)) };
             },
             rendered(index) {
+                check(uint32(index));
                 check(wasm.manager_rendered(h, index) === 4);
                 const d = geometryResult(wasm, 4);
                 return { class: classes[d[0]], engine: d[1], launches: d[2], exposureStart: Number.isNaN(d[3]) ? null : d[3] };
             },
             // The getters and setters of a sensor of raySensor, as before AddSensor.
             raySensor(index) {
-                check(Number.isInteger(index) && index >= 0);
+                check(uint32(index));
                 // SetLag of a sensor in the manager; its queue keeps the size that AddSensor gave it.
                 const setLag = lag => {
                     check(Number.isFinite(lag));
@@ -18478,7 +18484,7 @@ export async function createSensorManager(source) {
                     launched: d[6 * i + 2], start: d[6 * i + 3], end: d[6 * i + 4], timeStamp: d[6 * i + 5] }));
             },
             buffer(index, time) {
-                check(Number.isInteger(index) && index >= 0 && Number.isFinite(time));
+                check(uint32(index) && Number.isFinite(time));
                 const r = wasm.manager_buffer(h, index, time);
                 if (r !== 7) return null;
                 const d = geometryResult(wasm, 7);
@@ -18489,11 +18495,23 @@ export async function createSensorManager(source) {
             // C++ pixel structs, row by row; `returns`, `dual`, `invalid` and `clusters` belong to lidar and radar
             // buffers. All queues hold 44 MiB at most.
             deliver(index, filter, launch, { width, height, data, returns = 0, dual = false, invalid = 0, clusters = [] }) {
-                check([index, filter, width, height, launch?.launched].every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff));
+                check([index, filter, width, height, launch?.launched].every(uint32));
                 check(ArrayBuffer.isView(data) && Number.isFinite(launch.timeStamp) && Array.isArray(clusters));
                 if (data.byteLength + 28 * clusters.length > 44 * 2 ** 20) return false;
-                writeVectors(wasm, wasm.mesh_values, [returns, bit(dual), invalid],
-                    ...clusters.map(({ centroid, velocity, amplitude }) => [...vector(centroid), ...vector(velocity), amplitude]));
+                // Avoid expanding one JS argument per cluster. mesh_values holds at most 64 MiB of doubles.
+                const length = 3 + 7 * clusters.length;
+                if (length > 2 ** 23) return false;
+                check(Number.isFinite(returns) && Number.isFinite(invalid));
+                const meta = new Float64Array(length);
+                meta.set([returns, bit(dual), invalid]);
+                for (let i = 0; i < clusters.length; ++i) {
+                    const { centroid, velocity, amplitude } = clusters[i];
+                    check(Number.isFinite(amplitude));
+                    meta.set(vector(centroid), 3 + 7 * i);
+                    meta.set(vector(velocity), 6 + 7 * i);
+                    meta[9 + 7 * i] = amplitude;
+                }
+                writeVectors(wasm, wasm.mesh_values, meta);
                 writeBytes(wasm, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
                 return wasm.manager_deliver(h, index, filter, width, height, launch.launched, launch.timeStamp) === 1;
             },
@@ -18501,7 +18519,7 @@ export async function createSensorManager(source) {
             // delivery, an Error with the C++ text without such an access filter. `data` holds the elements as bytes.
             mostRecentBuffer(index, buffer, time) {
                 const kind = buffers.indexOf(buffer);
-                check(Number.isInteger(index) && index >= 0 && kind >= 0 && Number.isFinite(time));
+                check(uint32(index) && kind >= 0 && Number.isFinite(time));
                 const n = wasm.manager_frame(h, index, kind, time);
                 if (n === 0) return null;
                 if (n < 0) throw new Error(text());
@@ -18575,7 +18593,7 @@ export async function createSensorManager(source) {
         dynamic({ kind, parent = 0, rate, time = 0, offset = {}, reference = [0, 0, 0], axis = 0,
             collectionWindow = 0, lag = 0, compiledQuirks = false, access = true }) {
             const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = offset;
-            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && Number.isInteger(parent) && parent >= 0);
+            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && uint32(parent));
             check([rate, time, collectionWindow, lag].every(Number.isFinite) && typeof access === "boolean");
             writeVectors(wasm, wasm.mesh_values, vector(position), rotation, vector(reference));
             return pending(wasm.sensor_new_dynamic(kinds.indexOf(kind), axis, parent, rate, time, collectionWindow, lag,
@@ -18584,7 +18602,7 @@ export async function createSensorManager(source) {
         // A ray-traced sensor of a class of `classes` (camera ... radar).
         rendered({ kind, parent = 0, rate, time = 0, collectionWindow = 0, lag = 0 }) {
             const c = classes.indexOf(kind);
-            check(c >= 5 && Number.isInteger(parent) && parent >= 0);
+            check(c >= 5 && uint32(parent));
             check([rate, time, collectionWindow, lag].every(Number.isFinite));
             return pending(wasm.sensor_new_rendered(c, parent, rate, time, collectionWindow, lag));
         },
@@ -18597,7 +18615,7 @@ export async function createSensorManager(source) {
         // radar { width, height, fov, verticalFov, maxDistance, near }.
         raySensor({ kind, parent = 0, rate, time = 0, width, height, ...o }) {
             const c = classes.indexOf(kind);
-            check(c >= 5 && Number.isInteger(parent) && parent >= 0 && [rate, time].every(Number.isFinite));
+            check(c >= 5 && uint32(parent) && [rate, time].every(Number.isFinite));
             const allowed = [["fov", "factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog"],
                 ["factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog", "filters", "motionBlur"],
                 ["fov", "maxDepth", "lens", "radial"], ["fov", "lens", "radial"], ["fov", "lens", "radial"],
@@ -26743,7 +26761,7 @@ export async function createParticleFactory(source, seed = 5489) {
             setBoxLengths: v => trigger(4, triple(v)),
             // "nothing", "remove", "count", "massCount" or "massDistribution".
             setParticleEventProcessor(event, rows = 10, columns = 10) {
-                check(events.includes(event) && Number.isInteger(rows) && Number.isInteger(columns) && rows > 0 && columns > 0);
+                check(events.includes(event) && uint32(rows) && uint32(columns) && rows > 0 && columns > 0);
                 check(wasm.factory_processor_event(h, events.indexOf(event), rows, columns) === 1);
             },
             // Bodies { id, position, mass } with ids that stay the same.
@@ -28163,8 +28181,9 @@ function directLsApi(wasm, options = {}, changed) {
             changed();
         },
         // A of size rows from [row, column, value] entries; repeated coordinates add.
+        // SparseLU also accepts setMatrix(0, []) for a system with no active unknowns.
         setMatrix(size, entries) {
-            check(Number.isInteger(size) && size > 0 && size <= 250000);
+            check(Number.isInteger(size) && size >= 0 && size <= 250000);
             check(Array.isArray(entries) && entries.length <= 100000 && entries.every(e => e?.length === 3));
             numbers(entries.flatMap(e => Array.from(e)), 300000);
             set(12, size);
@@ -34898,7 +34917,7 @@ export async function createMulticoreCompact(source) {
 }
 
 // Packed XYZW or quaternion WXYZ, with the same arithmetic for both.
-// compiledQuirks selects simd_non.h subtraction and half-away rounding.
+// compiledQuirks selects legacy scalar subtraction, half-away rounding and length clamping.
 export async function createMulticoreVectors(source, { precision = "f64", compiledQuirks = false } = {}) {
     check((precision === "f32" || precision === "f64") && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
@@ -38673,16 +38692,17 @@ export async function createSynLog(source) {
 // north in metres. terrain(point) gives the height at [x, y, 0] (default 0);
 // toCartesian adds `height` (C++ default 0.5). curveFromGps and curveFromText
 // return the knots [[point, inControl, outControl], ...] of the Bezier path.
-// A three- or nine-column file honours `closed` unless compiledQuirks is set
-// (the C++ code ignores it). The altitude counts only in the closure test.
-export async function createSynGps(source, origin) {
+// Closed routes use the projected endpoints and periodic spline controls.
+// compiledQuirks replays the pre-fix C++ projection and closure rules.
+export async function createSynGps(source, origin, { compiledQuirks: legacy = false } = {}) {
     const wasm = await instantiate(source);
     check(origin && [origin.lat, origin.lon, origin.alt ?? 0].every(Number.isFinite));
-    function cartesian(points, height, terrain) {
+    function cartesian(points, height, terrain, quirks = legacy) {
         check(Array.isArray(points) && Number.isFinite(height) && typeof terrain === "function" &&
             points.every(g => g && Number.isFinite(g.alt ?? 0)));
         writeVectors(wasm, wasm.mesh_values, ...points.map(g => [g.lat, g.lon]));
-        const n = wasm.syn_gps_points(origin.lat, origin.lon, origin.alt ?? 0);
+        const project = quirks ? wasm.syn_gps_points_legacy : wasm.syn_gps_points;
+        const n = project(origin.lat, origin.lon, origin.alt ?? 0);
         check(n === 2 * points.length);
         const xy = Array.from(geometryResult(wasm, n));
         return points.map((_, i) => {
@@ -38697,9 +38717,9 @@ export async function createSynGps(source, origin) {
         const d = Array.from(geometryResult(wasm, 9 * n));
         return Array.from({ length: n }, (_, i) => [0, 1, 2].map(k => d.slice(9 * i + 3 * k, 9 * i + 3 * k + 3)));
     }
-    const bezier = points => {
+    const bezier = (points, closed) => {
         writeVectors(wasm, wasm.mesh_values, ...points);
-        return knots(wasm.syn_gps_bezier(false, false));
+        return knots(wasm.syn_gps_bezier(false, closed));
     };
     const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
     return {
@@ -38711,25 +38731,35 @@ export async function createSynGps(source, origin) {
             return Array.from(geometryResult(wasm, wasm.syn_gps_radians()));
         },
         curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
-            check(Array.isArray(points) && points.length > 0);
+            check(Array.isArray(points) && points.length >= (closed && !legacy ? 3 : 2));
             const xyz = cartesian(points, offset, terrain);
-            const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
-            if (closed && gap(b, a) >= 1e-6) xyz.push(xyz[0]);
-            return bezier(xyz);
+            if (closed && legacy) {
+                const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
+                if (gap(b, a) >= 1e-6) xyz.push(xyz[0]);
+            }
+            return bezier(xyz, closed && !legacy);
         },
         curveFromText(text, offset = 0, closed = false, { compiledQuirks = false, terrain = () => 0 } = {}) {
             check(typeof text === "string");
-            const [count, columns] = text.split("\n")[0].trim().split(/\s+/).map(Number);
+            const quirks = legacy || compiledQuirks;
+            const lines = text.trimEnd().split("\n");
+            const header = lines[0].trim().split(/\s+/);
+            check(header.length === 2 && header.every(s => /^\+?\d+$/.test(s)));
+            const [count, columns] = header.map(Number);
             if (columns === 2) {
-                const rows = text.split("\n").slice(1, 1 + count).map(l => l.trim().split(/\s+/).map(Number));
-                check(rows.length === count);
-                const xyz = cartesian(rows.map(([lat, lon]) => ({ lat, lon })), offset, terrain);
-                if (closed && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
-                return bezier(xyz);
+                check(count >= (closed && !quirks ? 3 : 2) && lines.length === count + 1);
+                const points = lines.slice(1).map(line => {
+                    const fields = line.trim().split(/\s+/);
+                    check(fields.length === 2 && fields.every(s => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)));
+                    return { lat: Number(fields[0]), lon: Number(fields[1]) };
+                });
+                const xyz = cartesian(points, offset, terrain, quirks);
+                if (closed && quirks && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
+                return bezier(xyz, closed && !quirks);
             }
             check(columns === 3 || columns === 9);
             writeBytes(wasm, new TextEncoder().encode(text));
-            return knots(wasm.syn_gps_bezier(true, closed && !compiledQuirks));
+            return knots(wasm.syn_gps_bezier(true, closed && !quirks));
         },
     };
 }
@@ -40815,13 +40845,14 @@ export async function createDbpRig(source, options = {}) {
     check(wasm.dbp_rig_new(slipRig ? 0 : 1, act, slipRig ? baseVel : angVel, slipRig ? slip : forceRate,
         dbpWindow, slipWindow, delay, ramp, compiledQuirks));
     return {
-        /** False for a window below half a step or above 2^20 steps, a bad step or an infinite imposed speed. */
+        /** False for invalid filter windows, nonpositive step or radius, or nonfinite imposed speeds. */
         initialize: (radius, stepSize) => wasm.dbp_rig_initialize(radius, stepSize) !== 0,
         get angVel() { return wasm.dbp_rig_value(0); },
         get carrierSpeed() { return wasm.dbp_rig_value(1); },
         get timeDelay() { return wasm.dbp_rig_value(2); },
         get filteredSlip() { return wasm.dbp_rig_value(3); },
         get filteredDbp() { return wasm.dbp_rig_value(4); },
+        /** Speed and derivative of the motor, then its clone (historical clone with compiledQuirks). */
         motor: t => [0, 1, 2, 3].map(i => wasm.dbp_rig_motor(i, t)),
         slip: linVel => wasm.dbp_rig_slip(linVel),
         rawDbp: (motorForce, time) => wasm.dbp_rig_raw_dbp(motorForce, time),
@@ -41066,7 +41097,7 @@ export async function createFeaTire(source, tire) {
             return v.flatMap((x, i) => (i % 2 ? [] : [[x, v[i + 1]]]));
         },
         // ChFEATire::ReportTireForce from the reactions { force, moment } of the rim connections on the wheel, in link
-        // axes: point, force (N) and moment (N m) in world axes.
+        // axes: wheel center, force (N) and moment (N m) about that center, all in world axes.
         rimForce(reactions, frame = {}, offset = 0) {
             check(Array.isArray(reactions) && reactions.every(r => r?.force?.length === 3 && r?.moment?.length === 3));
             writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset], ...reactions.flatMap(r => [r.force, r.moment]));
@@ -41099,9 +41130,12 @@ export async function createFeaTire(source, tire) {
             for (let i = 1 + v[0]; i < v.length; i += 4) lugs.push(Array.from(v.slice(i, i + 4)));
             return { rim, lugs };
         },
-        mass(compiledQuirks = false) {
-            check(typeof compiledQuirks === "boolean");
-            const v = read(wasm.tire_fea_mass(compiledQuirks));
+        // By default the mesh reports world COM and inertia about the world origin.
+        // Pass the spindle frame and signed offset for tire-local COM and centroidal inertia.
+        mass(compiledQuirks = false, frame = null, offset = 0) {
+            check(typeof compiledQuirks === "boolean" && Number.isFinite(offset));
+            if (frame !== null) writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset]);
+            const v = read(frame === null ? wasm.tire_fea_mass(compiledQuirks) : wasm.tire_fea_wheel_mass(compiledQuirks));
             return v && { mass: v[0], com: Array.from(v.slice(1, 4)), inertia: Array.from(v.slice(4, 13)),
                 nodeMasses: v.slice(13) };
         },
@@ -43368,6 +43402,8 @@ export async function createAdmmSequence(source) {
 // in the frame of the items:
 // flat row-major M, K (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
+// For damping kind "reduction-r", the full velocity matrix uses translations in F0 and local
+// angular velocities, matching ChCmsDampingReductionR with an external matrix.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
 // of all items for Herting). Each state gives the reduced positions and velocities and the loads
 // on the internal items; the results are those of the reduction and of each state. `automaticGravity`
@@ -44852,8 +44888,7 @@ function yamlParserMethods(wasm) {
             const size = wasm.yaml_parser_render(running, time);
             return { run: size >= 0, draw: size > 0, image: size > 1 ? readText(wasm, size - 1) : null };
         },
-        // Go on from the frames of another parser, as the static counters of the compiled class do
-        // for the second parser of a process.
+        // Explicitly resume saved output and render frames. New parsers start each at zero.
         setFrames({ output, render }) {
             check([output, render].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31));
             check(wasm.yaml_parser_set_frames(output, render));

@@ -31,7 +31,7 @@ fn method(row: &[f64]) -> ContactMethod {
 }
 
 /// The columns of the generator after the stage.
-fn settings(world: &System, stage: f64) -> Vec<f64> {
+fn settings(world: &System) -> Vec<f64> {
     let g = world.gravity;
     let flag = |b: bool| f64::from(u8::from(b));
     let solver = match world.joint_solver {
@@ -64,11 +64,7 @@ fn settings(world: &System, stage: f64) -> Vec<f64> {
         f64::from(world.num_threads_chrono()),
         f64::from(world.num_threads_collision()),
         f64::from(world.num_threads_eigen()),
-        // The compiled container of a new system leaves the speed without a value; the documented default is 0.15 m/s.
-        world
-            .nsc()
-            .filter(|_| stage == 1.)
-            .map_or(0., |n| n.bounce_threshold),
+        world.nsc().map_or(0., |n| n.bounce_threshold),
     ];
     row.extend(world.smc().map_or([0.; 6], |s| {
         [
@@ -182,7 +178,7 @@ fn copies_match_chrono() {
                 .find(|r| r[0] == 1. && r[2] == stage as f64)
                 .unwrap();
             assert_eq!(world.contact_method(), Some(kind));
-            let got = settings(world, row[2]);
+            let got = settings(world);
             assert_eq!(got, row[3..], "method {m} stage {stage}");
             samples += got.len();
         }
@@ -228,7 +224,7 @@ fn copies_match_chrono() {
     assert!(largest <= TOLERANCE, "{largest:e}");
 }
 
-/// What the settings of the fixture do not show: the callbacks, the minimum bounce speed and the length of the name.
+/// What the settings of the fixture do not show: the callbacks and the length of the name.
 #[test]
 fn copies_drop_what_belongs_to_the_original() {
     let mut world = scene(ContactMethod::Nsc);
@@ -243,7 +239,7 @@ fn copies_drop_what_belongs_to_the_original() {
     world.set_contact_stiff(true);
     let mut copy = world.empty_copy().unwrap();
     assert!(copy.add_contact_callback().is_none() && copy.contact_stiff());
-    assert_eq!(copy.nsc().unwrap(), Nsc::default());
+    assert_eq!(copy.nsc(), world.nsc());
     let body = copy.add_body(free_body());
     copy.step(DT).unwrap();
     assert_eq!(copy.gravity, Vec3::new(0.5, -1., -9.));

@@ -124,6 +124,28 @@ fn the_registry_lists_the_classes() {
 }
 
 #[test]
+fn nsc_bounce_speed_survives_versioned_archives() {
+    let legacy = INITIAL[0].split_whitespace().collect::<String>();
+    let tag = r#""_version_ChSystemNSC":0"#;
+    let speed = r#""min_bounce_speed":0.375"#;
+    let input = legacy.replacen(tag, &format!(r#""_version_ChSystemNSC":1,{speed}"#), 1);
+    let system = SystemArchive::parse(&input).unwrap();
+    assert!(system.to_json().unwrap().contains(speed));
+    let mut sim = system.simulation().unwrap();
+    sim.step(DT).unwrap();
+    let saved = sim.checkpoint_json().unwrap();
+    assert!(saved.contains(speed));
+    assert!(SystemArchive::from_checkpoint(&saved).is_some());
+    for bad in [
+        input.replace("ChSystemNSC\":1", "ChSystemNSC\":2"),
+        input.replace("ChSystemNSC\":1", "ChSystemNSC\":0"),
+        input.replace(speed, r#""min_bounce_speed":-1"#),
+    ] {
+        assert!(SystemArchive::parse(&bad).is_none());
+    }
+}
+
+#[test]
 fn damaged_records_are_refused() {
     let refused = |id: usize, from: &str, to: &str| {
         let text = INITIAL[id].split_whitespace().collect::<String>();

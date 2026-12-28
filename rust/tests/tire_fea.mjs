@@ -226,6 +226,10 @@ console.log(report.join("\n"));
 // ChFEATire::Initialize, the rim connections and ReportTireForce (tire-fea-links.csv, tire-fea-links.sh).
 const linkCsv = (await readFile(new URL("tire-fea-links.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
+const add = (a, b) => a.map((x, i) => x + b[i]);
+const sub = (a, b) => a.map((x, i) => x - b[i]);
+const scale = (a, k) => a.map(x => x * k);
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const linkRows = (id, record) => linkCsv.filter(r => r[0] === id && r[1] === record).map(r => r.slice(3));
 for (let id = 0; id < 5; id++) {
     const t = await tire(id);
@@ -248,7 +252,9 @@ for (let id = 0; id < 5; id++) {
     assert.ok(t.rimViolations(frame).every(([gap]) => Math.hypot(...gap) < 1e-12));
     const reactions = linkRows(id, 6).map(r => ({ force: r.slice(0, 3), moment: r.slice(3) }));
     const total = t.rimForce(reactions, frame, 0.1);
-    [...total.point, ...total.force, ...total.moment]
+    // The archived reactions were reported about the spindle.
+    const spindle = add(total.moment, cross(sub(total.point, frame.position), total.force));
+    [...total.point, ...total.force, ...spindle]
         .forEach((x, i) => close(x, linkRows(id, 5)[0][i], 1e-10, "tire force"));
     assert.throws(() => t.rimForce(reactions.slice(1), frame), RangeError);
     // A refused tire keeps the mesh.
@@ -258,6 +264,86 @@ for (let id = 0; id < 5; id++) {
     assert.equal(t.nodes().length, kept);
     const bare = t.assemble(frame, { pressure: null, contact: null, rim: false });
     assert.deepEqual([bare.pressure, bare.contact, bare.rim], [null, null, []]);
+}
+// Signed wheel offsets, node rates and force moment arms after #406 and #533.
+const mounts = (await readFile(new URL("tire-fea-mounts.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(mounts.length, 1658);
+const mountRows = (id, record) => mounts.filter(r => r[0] === id && r[1] === record);
+const rotate = (q, v) => {
+    const axis = q.slice(1);
+    return add(v, scale(cross(axis, add(scale(v, q[0]), cross(axis, v))), 2));
+};
+const vectorError = (a, b) => Math.hypot(...sub(a, b));
+const rigidSpeed = (frame, point) => add(frame.velocity, cross(frame.angularVelocity, sub(point, frame.position)));
+for (let id = 0; id < 5; id++) {
+    const t = await tire(id);
+    const f = rows(id, 11)[0][1];
+    const frame = { position: f.slice(0, 3), rotation: f.slice(3, 7), velocity: f.slice(7, 10), angularVelocity: f.slice(10) };
+    let worst = 0;
+    for (const [record, offset] of [[7, 0.1], [8, -0.1], [9, 0]]) {
+        const a = t.assemble(frame, { offset });
+        const nodes = t.nodes();
+        const reference = mountRows(id, record);
+        assert.equal(nodes.length, reference.length);
+        for (const row of reference) {
+            const n = nodes[row[2]];
+            const point = Array.from(n.slice(1, 4));
+            const velocity = n.slice(14, 17);
+            const rate = n[0] === 2 ? n.slice(23, 26) : n.slice(17, 20);
+            worst = Math.max(worst, vectorError(point, row.slice(3, 6)), vectorError(velocity, row.slice(6, 9)),
+                vectorError(rate, row.slice(9)));
+            assert.ok(vectorError(velocity, rigidSpeed(frame, point)) < 1e-12, `tire ${id}, node ${row[2]}`);
+        }
+        assert.ok(worst < 1e-12, `tire ${id}, offset ${offset}, error ${worst}`);
+        assert.ok(t.rimViolations(frame).every(errors => errors.every(v => Math.hypot(...v) < 1e-12)));
+        if (record === 7) {
+            const anchors = mountRows(id, 3);
+            assert.equal(a.rim.length, anchors.length);
+            for (const row of anchors) {
+                const c = a.rim[row[2]];
+                assert.equal(c.node, row[3]);
+                assert.ok(vectorError(c.point, row.slice(4, 7)) < 1e-12);
+            }
+            const mp = t.mass(true, frame, offset);
+            const expected = mountRows(id, 10)[0].slice(3);
+            const properties = [mp.mass, ...mp.com, ...mp.inertia];
+            assert.equal(properties.length, expected.length);
+            properties.forEach((x, i) => close(x, expected[i], 1e-12 * Math.max(1, mp.mass), "wheel mass properties"));
+            const dx = rotate(frame.rotation, [0, offset, 0]);
+            const old = linkRows(id, 5)[0];
+            const now = mountRows(id, 5)[0].slice(3);
+            const force = old.slice(3, 6);
+            assert.ok(vectorError(now.slice(0, 3), add(frame.position, dx)) < 1e-12);
+            assert.ok(vectorError(now.slice(3, 6), force) < 1e-10);
+            assert.ok(vectorError(now.slice(6), old.slice(6)) < 1e-10);
+            // Translate the C++ fixed-link axes to the port's node frames for the same physical reactions.
+            const reactions = linkRows(id, 6).map((row, k) => {
+                const { fixed, rotation } = a.rim[k];
+                const inverse = [rotation[0], ...scale(rotation.slice(1), -1)];
+                const local = v => fixed ? rotate(inverse, rotate(anchors[k].slice(7, 11), v)) : v;
+                return { force: local(row.slice(0, 3)), moment: local(row.slice(3)) };
+            });
+            const total = t.rimForce(reactions, frame, offset);
+            assert.ok(vectorError(total.force, now.slice(3, 6)) < 1e-10);
+            assert.ok(vectorError(total.moment, now.slice(6)) < 1e-10);
+        }
+    }
+    console.log(`mount ${id} max node state error ${worst}`);
+    if (id !== 2 && id !== 4) continue;
+    for (const [translation, spin] of [[0, 0], [1, 0], [0, 1], [0, -1], [1, 1]]) {
+        const moving = { ...frame, velocity: scale(frame.velocity, translation), angularVelocity: scale(frame.angularVelocity, spin) };
+        assert.equal(t.build(moving), 30);
+        for (const n of t.nodes()) {
+            const point = Array.from(n.slice(1, 4));
+            assert.ok(vectorError(n.slice(14, 17), rigidSpeed(moving, point)) < 1e-12);
+            if (n[0] === 2) {
+                assert.ok(vectorError(rotate(n.slice(10, 14), n.slice(23, 26)), moving.angularVelocity) < 1e-12);
+            } else {
+                assert.ok(vectorError(n.slice(17, 20), cross(moving.angularVelocity, n.slice(4, 7))) < 1e-12);
+            }
+        }
+    }
 }
 console.log("tire_fea.mjs: ok");
 

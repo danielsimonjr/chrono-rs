@@ -71,11 +71,9 @@ pub fn pac02_file(pressure: f64) -> Option<usize> {
 /// [crate::wheel::Pac02Tire::from_json_with] and [super::tir]. `None` for a
 /// pressure that is not finite.
 ///
-/// The 70 psi file (65 to 82.5 psi) ends its `[DEFLECTION_LOAD_CURVE]` with a
-/// blank line, which `ChPac02Tire::LoadVerticalTable` passes to `std::stod`
-/// (ChPac02Tire.cpp:1451-1478): the compiled class throws
-/// `std::invalid_argument` in `Initialize`. The port reader skips the blank
-/// line, and refuses the file with `compiled_quirks` as the class does.
+/// The 70 psi file ends its `[DEFLECTION_LOAD_CURVE]` with a blank line.
+/// The current C++ and Rust readers skip it. `compiled_quirks` retains the
+/// load failure of the historical C++ build (47d2a9b0d1).
 pub fn pac02_json(pressure: f64) -> Option<String> {
     let file = PAC02_TIR[pac02_file(pressure)?];
     super::render("FEDA_Pac02Tire", false, |r| {
@@ -226,9 +224,9 @@ pub struct FedaVehicle {
     pub damper_mode: i32,
     /// `fixed`: the chassis is fixed to the ground.
     pub fixed: bool,
-    /// Keep the ride height of the constructor after [Self::set_ride_height]. `FEDA_Vehicle::SetRideHeight`
-    /// (FEDA_Vehicle.h:79) stores a value that only the constructor reads (FEDA_Vehicle.cpp:73-76), so the compiled
-    /// setter has no effect. The vehicle also starts as the compiled `Initialize`: [CarSpec::install].
+    /// Reproduce revision 47d2a9b0d1, where [Self::set_ride_height] left the
+    /// constructor selection in both springs. Also select historical initialization
+    /// in [CarSpec::install].
     pub compiled_quirks: bool,
     built: i32,
     ride_height: i32,

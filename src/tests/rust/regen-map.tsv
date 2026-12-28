@@ -163,6 +163,7 @@ wheeled-parking.csv	wheeled-parking		parking.csv
 wheeled-difflock.csv	wheeled-difflock		difflock.csv
 wheeled-simple-map.csv	wheeled-simple-map		simple-map.csv
 wheeled-wheel-spin.csv	wheeled-wheel-spin		wheel-spin.csv
+brake-release.csv	brake-release		brake-release.csv
 wheeled-brake-lock.csv	wheeled-brake-lock		brake-lock.csv
 wheeled-chassis-loads.csv	wheeled-chassis-loads		loads.csv
 wheeled-input-lag.csv	wheeled-input-lag		input-lag.csv
@@ -782,8 +783,10 @@ models-tires-deep.csv	models-tires		deep.csv
 models-tires-mount.csv	models-tires		mount.csv
 models-tires-right.csv	models-tires		right.csv
 models-tires.csv	models-tires		tires.csv
-models-feda-tire-pressure.csv	models-feda-tire		pressure.csv
-models-feda-tire.csv	models-feda-tire		sweep.csv
+# The compatibility sweeps require Chrono_vehicle and the generator from 47d2a9b0d1.
+models-feda-tire-corrected.csv	models-feda-tire		sweep.csv
+models-feda-tire-pressure.csv	models-feda-tire	?	-
+models-feda-tire.csv	models-feda-tire	?	-
 models-wrapper.csv	models-wrapper		run.csv
 models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv
 models-truck-wrappers-defaults.csv	models-truck-wrappers		defaults.csv
@@ -1262,7 +1265,9 @@ utils-validation-state.csv	utils-validation-state		utils-validation-state.csv
 utils-seat-plot.txt	utils-validation-state		utils-seat-plot.txt
 vehicle-cosim-base.csv	vehicle-cosim-base		vehicle-cosim-base.csv
 vehicle-cosim-bypass.csv	vehicle-cosim		vehicle-cosim-bypass.csv
-vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
+# The historical table needs ChVehicleCosimDBPRig.cpp from 47d2a9b0d1 as the optional third argument to vehicle-cosim-dbp.sh.
+vehicle-cosim-dbp.csv	vehicle-cosim-dbp	?	-
+vehicle-cosim-dbp-corrected.csv	vehicle-cosim-dbp		vehicle-cosim-dbp-corrected.csv
 vehicle-cosim-mesh.csv	vehicle-cosim		vehicle-cosim-mesh.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv
 vehicle-cosim-rigid.csv	vehicle-cosim		vehicle-cosim-rigid.csv
@@ -1335,7 +1340,8 @@ core-body-update.csv	core-marker-force	--update	core-body-update.csv
 core-marker-force.csv	core-marker-force		core-marker-force.csv
 core-cluster-spheres.csv	core-cluster-spheres		core-cluster-spheres.csv
 models-generic-suspension.csv	models-generic-suspension		models-generic-suspension.csv
-models-two-axle.csv	models-two-axle		models-two-axle.csv
+# The two historical FEDA setters require models-two-axle.sh and FEDA sources at 47d2a9b0d1.
+models-two-axle.csv	models-two-axle	?	-
 models-tire-visual.csv	models-tire-visual		models-tire-visual.csv
 models-tire-plots.csv	models-tire-visual		models-tire-plots.csv
 models-feda-shock.csv	models-feda-shock		models-feda-shock.csv

@@ -1,5 +1,6 @@
 #include "chrono_sensor/filters/ChFilterTachometerUpdate.h"
 #include "chrono_sensor/sensors/ChTachometerSensor.h"
+#include "chrono/physics/ChSystem.h"
 
 namespace chrono {
 namespace sensor {
@@ -20,6 +21,8 @@ CH_SENSOR_API void ChFilterTachometerUpdate::Apply() {
         default:
             throw std::runtime_error("Axis has to be X Y Z");
     }
+    m_bufferOut->LaunchedCount = m_tachSensor->GetNumLaunches();
+    m_bufferOut->TimeStamp = static_cast<float>(m_tachSensor->GetParent()->GetSystem()->GetChTime());
 }
 
 CH_SENSOR_API void ChFilterTachometerUpdate::Initialize(std::shared_ptr<ChSensor> pSensor,

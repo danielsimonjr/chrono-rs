@@ -158,6 +158,7 @@ impl QrFactor {
 #[derive(Debug)]
 enum Factor {
     None,
+    Empty,
     Lu,
     Qr(QrFactor),
 }
@@ -274,6 +275,9 @@ pub(crate) fn general(x: f64) -> String {
 
 /// ChDirectSolverLS::WriteMatrix: one-based coordinates of the nonzero values, and the last corner in any case.
 fn matrix_file(matrix: &SparseMatrix) -> String {
+    if matrix.rows() == 0 {
+        return String::new();
+    }
     let mut out = String::new();
     let last = (matrix.rows() - 1, matrix.columns() - 1);
     let mut corner = false;
@@ -501,10 +505,15 @@ impl DirectLs {
         self.matrix.as_ref()
     }
     /// Fill A for [Self::setup_current]. The matrix must be real and square.
+    /// SparseLU accepts [SparseMatrix::default] for an empty system.
     pub fn set_matrix(&mut self, matrix: SparseMatrix) -> Result<(), LinearError> {
-        if matrix.is_complex() || matrix.rows() != matrix.columns() {
+        if matrix.is_complex()
+            || matrix.rows() != matrix.columns()
+            || (matrix.rows() == 0 && self.kind != DirectKind::SparseLu)
+        {
             return Err(LinearError::InvalidInput);
         }
+        self.factor = Factor::None;
         self.matrix = Some(matrix);
         Ok(())
     }
@@ -571,13 +580,17 @@ impl DirectLs {
         analyze: bool,
     ) -> Result<Prepared, LinearError> {
         let n = system.active_dofs() + system.active_constraints();
-        if n == 0 {
+        if n == 0 && self.kind != DirectKind::SparseLu {
             return Err(LinearError::InvalidInput);
         }
         let mut analyzed = analyze || self.analyzed.is_none_or(|a| a[0] != n);
         let learned = self.learner && analyzed && (self.force_update || !self.lock);
         let reserve = !self.learner && analyzed && (self.setup_calls == 0 || !self.lock);
-        let mut matrix = system.matrix(self.conditioning)?;
+        let mut matrix = if n == 0 {
+            SparseMatrix::default()
+        } else {
+            system.matrix(self.conditioning)?
+        };
         if let Some(old) = self.matrix.as_ref().filter(|_| !learned && !reserve) {
             // The matrix keeps its stored entries, and only gains new ones.
             for (i, j, ..) in old.entries().filter(|&(i, j, ..)| i < n && j < n) {
@@ -629,6 +642,10 @@ impl DirectLs {
         match self.kind {
             DirectKind::SparseQr => {
                 self.factor = Factor::Qr(QrFactor::new(n, &entries, self.max_entries)?);
+            }
+            DirectKind::SparseLu if n == 0 => {
+                self.engine = None;
+                self.factor = Factor::Empty;
             }
             DirectKind::SparseLu => {
                 let pattern: Vec<[usize; 2]> = entries.iter().map(|&(i, j, _)| [i, j]).collect();
@@ -807,6 +824,7 @@ impl DirectLs {
             return Err(LinearError::InvalidInput);
         }
         self.solution = match (&self.factor, &self.engine) {
+            (Factor::Empty, _) => Vec::new(),
             (Factor::Qr(qr), _) => qr.solve(&self.rhs)?,
             (Factor::Lu, Some((_, solver))) => solver.solve(&self.rhs, false)?.x,
             _ => return Err(LinearError::InvalidInput),

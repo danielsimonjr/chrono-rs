@@ -249,6 +249,8 @@ class ChApi ChLoadNodeXYZRotNodeXYZRotBushingPlastic : public ChLoadNodeXYZRotNo
         const ChVector3d& yield_coefs            ///< plastic yield, along the x y z axes of the abs_application
     );
 
+    void Update(double time, UpdateFlags flags) override { UpdateLoad(time, flags, true); }
+
     /// Return false: the plastic deformation is not saved in checkpoints.
     virtual bool SupportsCheckpoint() const override { return false; }
 
@@ -508,6 +510,8 @@ class ChApi ChLoadNodeXYZRotBodyBushingPlastic : public ChLoadNodeXYZRotBodyBush
         const ChVector3d& damping_coefs,        ///< damping, along the x y z axes of the abs_application
         const ChVector3d& myield                ///< plastic yield, along the x y z axes of the abs_application
     );
+
+    void Update(double time, UpdateFlags flags) override { UpdateLoad(time, flags, true); }
 
     /// Return false: the plastic deformation is not saved in checkpoints.
     virtual bool SupportsCheckpoint() const override { return false; }

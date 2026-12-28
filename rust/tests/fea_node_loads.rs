@@ -155,13 +155,11 @@ fn compare(case: usize, step: usize, actual: &[f64], expected: &[f64], worst: &m
 #[test]
 fn replays_compiled_node_loads() {
     let lines: Vec<&str> = include_str!("fea-node-loads.csv").lines().collect();
-    assert_eq!(lines.len(), 265);
-    // ComputeQ(nullptr, nullptr) of ChLoadNodeXYZRotNodeXYZRot dereferences the null result of a cast to ChBody.
-    assert_eq!(*lines.last().unwrap(), "-1,11");
+    assert_eq!(lines.len(), 264);
     let mut worst = 0f64;
     let mut current: Option<(usize, NodeBushing)> = None;
     let mut force = NodeForce::new(Vec3::new(1., -2., 0.5));
-    for line in &lines[..264] {
+    for line in lines {
         let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         assert_eq!(row.len(), 64);
         let (case, step, time) = (row[0] as usize, row[1] as usize, row[2]);

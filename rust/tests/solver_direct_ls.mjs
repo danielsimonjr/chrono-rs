@@ -140,6 +140,36 @@ for (const kind of [0, 1]) {
     assert.equal(solver.errorMessage(), "computation was successful");
 }
 
+// An empty descriptor, then a direct matrix changing from nonempty to empty and back.
+{
+    const system = await createDescriptor(module), solver = system.createDirectSolver();
+    solver.enableWrite(true, "0", "out");
+    const report = solver.setup(false);
+    assert.deepEqual([report.ok, report.size, report.nonzeros], [true, 0, 0]);
+    solver.solve();
+    assert.equal(solver.solution().length, 0);
+    assert.equal(solver.residualNorm(), 0);
+    assert.deepEqual(Object.values(solver.files()), ["", "", "", ""]);
+    for (const coefficient of [2, 0, 3]) {
+        const size = coefficient ? 1 : 0;
+        solver.setMatrix(size, size ? [[0, 0, coefficient]] : []);
+        solver.setRhs(size ? [6] : []);
+        const result = solver.setupCurrent(false);
+        assert.deepEqual([result.ok, result.analyzed, result.size], [true, true, size]);
+        solver.solveCurrent();
+        assert.deepEqual(Array.from(solver.solution()), size ? [6 / coefficient] : []);
+        if (size === 0) {
+            solver.setRhs([1]);
+            assert.throws(() => solver.solveCurrent());
+        }
+    }
+    assert.deepEqual([solver.setupCalls(), solver.solveCalls()], [4, 4]);
+    assert.throws(() => solver.setMatrix(0, [[0, 0, 1]]));
+    const qr = system.createDirectSolver({ type: "SPARSE_QR" });
+    assert.throws(() => qr.setMatrix(0, []));
+    assert.throws(() => qr.setup());
+}
+
 // Settings, refused inputs and the null pivots.
 {
     const system = await problem(5), solver = system.createDirectSolver();

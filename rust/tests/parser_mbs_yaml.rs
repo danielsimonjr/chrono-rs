@@ -191,8 +191,7 @@ fn rows_of(kind: &str, label: &str) -> Result<Vec<(String, String)>, String> {
         "wheelrig" => WheelRigDescription::load_with(text(label), &read, folder, &exists, NO_CRM)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
-        // The fluid files are read as the compiled ChParserSphYAML reads them: the solver
-        // file of data/yaml/fsi/wave_tank misspells a shifting method, which it replaces.
+        // Replay the archived FSI settings with the compatibility options used for the fluid files.
         "fsi" => FsiDescription::load_with(text(label), &read, folder, &exists, QUIRKS)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
@@ -467,11 +466,28 @@ fn fsi_wrappers_that_the_cpp_rejects_are_rejected_here() {
     assert!(error.contains("not a known fluid"), "{error}");
     let missing = base.replacen("mbs:   \"mbs.yaml\"", "mbs:   \"none.yaml\"", 1);
     assert!(load(&missing).is_err());
-    // A fluid file that the strict SPH reader refuses refuses the wrapper.
+    // The bundled wave tank selects diffusion. A typo in the fluid file rejects the wrapper.
     let folder = "data/yaml/fsi/wave_tank";
     let read = |name: &str| std::fs::read_to_string(format!("{root}/{folder}/{name}")).ok();
     let wave = text("data/yaml/fsi/wave_tank/fsi_wave_tank.yaml");
-    let error = FsiDescription::load(wave, &read, folder, &|_| false).unwrap_err();
+    let d = FsiDescription::load(wave, &read, folder, &|_| false).unwrap();
+    let FluidModel::Sph(sph) = d.fluid_model else {
+        panic!("Expected SPH")
+    };
+    assert_eq!(
+        sph.sph.shifting_method,
+        Some(chrono_rs::sph::shifting::Method::Diffusion)
+    );
+    assert_eq!(
+        [
+            sph.sph.shifting_diffusion_a,
+            sph.sph.shifting_diffusion_afsm,
+            sph.sph.shifting_diffusion_afst
+        ],
+        [1., 3., 2.]
+    );
+    let invalid = |name: &str| read(name).map(|s| s.replace("DIFFUSION", "DIFUSSION"));
+    let error = FsiDescription::load(wave, &invalid, folder, &|_| false).unwrap_err();
     assert!(error.to_string().contains("DIFUSSION"), "{error}");
-    assert!(FsiDescription::load_with(wave, &read, folder, &|_| false, QUIRKS).is_ok());
+    assert!(FsiDescription::load_with(wave, &invalid, folder, &|_| false, QUIRKS).is_ok());
 }

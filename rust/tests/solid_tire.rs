@@ -98,3 +98,51 @@ fn hmmwv_lugged_coarse() {
         assert_eq!(surface.num_triangles(), 6184);
     }
 }
+
+// The same reduced C3D10 as the native vehicle regression. The extra named
+// node is unrelated to the pressure or rim sets.
+const REDUCED: &str = "*NODE
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+5,.5,0,0
+6,.5,.5,0
+7,0,.5,0
+8,0,0,.5
+9,.5,0,.5
+10,0,.5,.5
+11,2,2,2
+*ELEMENT,TYPE=C3D10,ELSET=TEST
+1,1,2,3,4,5,6,7,8,9,10
+*NSET,NSET=BC_INT
+1,2,3,5,6
+*NSET,NSET=BC_CONN
+2,3,4,8,9,10
+*NSET,NSET=OTHER
+7,11";
+
+#[test]
+fn reduced_tetrahedron_uses_supported_nodes() {
+    let spec = SolidTireSpec::from_json(JSON).unwrap();
+    for quirks in [false, true] {
+        let tire = spec
+            .build_with(&WheelFrame::default(), REDUCED, quirks)
+            .unwrap();
+        assert_eq!(
+            [
+                tire.mesh.node_count(),
+                tire.internal.len(),
+                tire.connected.len()
+            ],
+            if quirks { [11, 5, 6] } else { [4, 3, 3] }
+        );
+        assert_eq!(tire.mesh.element(0).unwrap().0, &[3, 1, 2, 0]);
+        assert_eq!(&tire.internal[..3], &[0, 1, 2]);
+        assert_eq!(&tire.connected[..3], &[1, 2, 3]);
+        let mesh =
+            solid_loads::pressure_loads(tire.mesh, &tire.internal, spec.default_pressure, quirks)
+                .unwrap();
+        assert_eq!(mesh.mesh_surface(0).unwrap().len(), 1);
+    }
+}

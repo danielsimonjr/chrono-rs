@@ -21,6 +21,31 @@ const rows = (await readFile(new URL("wheeled-difflock.csv", import.meta.url), "
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, 202);
 
+// Test the JS selectors separately from the C++ trajectory. Checkpoint bytes include
+// every clutch, so an invalid call cannot silently change another axle or all axles.
+{
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+    const unlocked = system.checkpoint();
+    car.lockAxleDifferential(0, true);
+    car.lockAxleDifferential(1, true);
+    car.lockCentralDifferential(true);
+    const all = system.checkpoint();
+    assert.notDeepEqual(all, unlocked);
+    for (const locked of [false, true]) {
+        car.lockAxleDifferential(-1, locked);
+        car.lockCentralDifferential(locked, -1);
+        const expected = locked ? all : unlocked;
+        assert.deepEqual(system.checkpoint(), expected);
+        for (const index of [0x80000000, 0xffffffff, 0x100000000, 0x100000001]) {
+            assert.throws(() => car.lockAxleDifferential(index, !locked), RangeError);
+            assert.deepEqual(system.checkpoint(), expected);
+            assert.throws(() => car.lockCentralDifferential(!locked, index), RangeError);
+            assert.deepEqual(system.checkpoint(), expected);
+        }
+    }
+}
+
 const EVENTS = [
     [car => car.lockAxleDifferential(1, true), car => car.lockCentralDifferential(true),
         car => car.lockAxleDifferential(-1, true),

@@ -119,6 +119,10 @@ impl CmsAssembly {
                 write_mat(&mut w, m)?;
             }
         }
+        // Only projected static damping needs this extension. Existing archives have no suffix.
+        if let Some(full) = &self.r_loc {
+            write_mat(&mut w, full)?;
+        }
         Some(w.finish())
     }
 
@@ -273,6 +277,11 @@ impl CmsAssembly {
             }
         };
         let (ptkp, ptrp) = (optional()?, optional()?);
+        let r_loc = if nsc > 0 && !settings.quirks.compiled_quirks && !r.done() {
+            Some(read_mat(&mut r, n, n)?)
+        } else {
+            None
+        };
         if !r.done() {
             return None;
         }
@@ -324,6 +333,7 @@ impl CmsAssembly {
             m_red: next()?,
             k_red: next()?,
             r_red: next()?,
+            r_loc,
             u0: next()?,
             q0: next()?,
             p_perp: next()?,

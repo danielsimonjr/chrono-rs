@@ -212,7 +212,7 @@ pub(super) fn unread_by_cpp(a: &At, key: &str, context: &str) {
 }
 
 /// An enumeration value by its upper-case name. An unknown name is an error that names it and
-/// the valid names, or with `compiled_quirks` the C++ `fallback`, with a note.
+/// the valid names, or with `compiled_quirks` the legacy C++ `fallback`, with a note.
 pub(super) fn choice<T: Copy>(
     a: &At,
     options: ReadOptions,
@@ -229,7 +229,8 @@ pub(super) fn choice<T: Copy>(
     }
     let valid: Vec<&str> = table.iter().map(|(n, _)| *n).collect();
     Err(a.error(format!(
-        "unknown value '{text}'; valid values: {}",
+        "unknown value '{}'; valid values: {}",
+        a.string()?,
         valid.join(", ")
     )))
 }

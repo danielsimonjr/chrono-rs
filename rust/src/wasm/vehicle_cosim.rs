@@ -854,13 +854,17 @@ pub extern "C" fn dbp_rig_value(which: u32) -> f64 {
 }
 
 /// Motor function at `t`: 0 value, 1 derivative, 2 and 3 the same of the
-/// compiled `Clone()`.
+/// clone (historical argument order only with `compiled_quirks`).
 #[no_mangle]
 pub extern "C" fn dbp_rig_motor(which: u32, t: f64) -> f64 {
     rig(
         |r| {
             let f = r.motor_function();
-            let c = f.clone_compiled();
+            let c = if r.compiled_quirks {
+                f.clone_compiled()
+            } else {
+                f
+            };
             match which {
                 0 => f.value(t),
                 1 => f.derivative(t),

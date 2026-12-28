@@ -80,7 +80,8 @@ class ChApi ChContactNodeXYZ : public ChContactable {
     /// Increment the provided state of this object by the given state-delta increment.
     /// Compute: x_new = x + dw.
     virtual void ContactableIncrementState(const ChState& x, const ChStateDelta& dw, ChState& x_new) override {
-        m_node->NodeIntStateIncrement(0, x_new, x, 0, dw);
+        // A slope node may own additional DOFs outside this XYZ proxy.
+        x_new.segment(0, 3) = x.segment(0, 3) + dw.segment(0, 3);
     }
 
     /// Express the local point in absolute frame, for the given state position.
@@ -189,17 +190,21 @@ class ChApi ChContactNodeXYZRot : public ChContactable {
     virtual int GetContactableNumCoordsVelLevel() override { return 6; }
 
     /// Get all the DOFs packed in a single vector (position part).
-    virtual void ContactableGetStateBlockPosLevel(ChState& x) override { x.segment(0, 3) = m_node->GetPos().eigen(); }
+    virtual void ContactableGetStateBlockPosLevel(ChState& x) override {
+        x.segment(0, 3) = m_node->GetPos().eigen();
+        x.segment(3, 4) = m_node->GetRot().eigen();
+    }
 
     /// Get all the DOFs packed in a single vector (speed part).
     virtual void ContactableGetStateBlockVelLevel(ChStateDelta& w) override {
         w.segment(0, 3) = m_node->GetPosDt().eigen();
+        w.segment(3, 3) = m_node->GetAngVelLocal().eigen();
     }
 
     /// Increment the provided state of this object by the given state-delta increment.
     /// Compute: x_new = x + dw.
     virtual void ContactableIncrementState(const ChState& x, const ChStateDelta& dw, ChState& x_new) override {
-        m_node->NodeIntStateIncrement(0, x_new, x, 0, dw);  // no need for angular, assuming contact is centered
+        m_node->NodeIntStateIncrement(0, x_new, x, 0, dw);
     }
 
     /// Express the local point in absolute frame, for the given state position.

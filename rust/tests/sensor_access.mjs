@@ -84,6 +84,8 @@ assert.throws(() => m.deliver(0, place, { launched: 1 }, small), RangeError);
 assert.equal(m.mostRecentBuffer(0, "RGBA8", 1), null);
 assert.throws(() => m.mostRecentBuffer(0, "DI", 1), /does not contain an entry of type ChFilterDIAccess$/);
 assert.ok(m.deliver(0, place, launch(1), small));
+assert.throws(() => m.mostRecentBuffer(2 ** 32, "RGBA8", 1), RangeError);
+assert.equal(m.mostRecentBuffer(0, "RGBA8", 0.1), null);
 assert.deepEqual(m.mostRecentBuffer(0, "RGBA8", 1).data, small.data);
 // Largest frames: 2^21 pixels of 4 bytes. The queues hold 44 MiB at most, a full queue replaces its oldest frame, and
 // the memory stays below 96 MiB.
@@ -142,8 +144,14 @@ async function instance() {
     const cluster = { centroid: [1, 2, 3], velocity: [0, 0, 0], amplitude: 1 };
     const frame = { width: 1, height: 1, data: new Uint8Array(32), returns: 1 };
     assert.equal(list.deliver(0, 1, launch(1), { ...frame, clusters: new Array(1.7e6).fill(cluster) }), false);
+    assert.equal(list.deliver(0, 1, launch(1), { ...frame, clusters: [{ ...cluster, amplitude: 1e100 }] }), false);
     assert.ok(list.deliver(0, 1, launch(1), { ...frame, clusters: [cluster] }));
     assert.ok(one.memoryBytes() < 4 * 2 ** 20, `${one.memoryBytes()} bytes`);
+    // A valid cluster list can be longer than the JS function argument limit.
+    assert.ok(list.deliver(0, 1, launch(2), { ...frame, clusters: new Array(131072).fill(cluster) }));
+    const latest = list.mostRecentBuffer(0, "RadarXYZ", 1);
+    assert.equal(latest.clusters.length, 131072);
+    assert.deepEqual(latest.clusters.at(-1), cluster);
 }
 // The raw export keeps the bytes of a refused frame.
 {
@@ -158,5 +166,70 @@ async function instance() {
     const size = wasm.memory.buffer.byteLength;
     assert.equal(wasm.sensor_change(-1, 0, 7), 0);
     assert.equal(wasm.memory.buffer.byteLength, size);
+}
+
+// The raw queue must keep its first frame across invalid writes and reads.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const h = w.manager_new();
+    const pending = w.sensor_new_rendered(5, 0, 10, 0, 0, 0.1);
+    assert.equal(w.sensor_push(pending, 9, false, false), 1);
+    assert.equal(w.sensor_push(pending, 101, false, false), 1);
+    assert.equal(w.manager_add(h, pending), 0);
+    const send = (launched, stamp, meta) => {
+        const src = w.input_buffer(4) >>> 0;
+        new Uint8Array(w.memory.buffer, src, 4).set([launched, 2, 3, 4]);
+        const offset = w.mesh_values(meta.length) >>> 0;
+        new Float64Array(w.memory.buffer, offset, meta.length).set(meta);
+        return w.manager_deliver(h, 0, 1, 1, 1, launched, stamp);
+    };
+    assert.equal(send(1, 0.1, [0, 0, 0]), 1);
+    assert.equal(send(2, 0.1, [0, 0, 0, 1]), 0);
+    assert.equal(send(3, NaN, [0, 0, 0]), 0);
+    assert.equal(w.manager_frame(h, 0, 1, NaN), -1);
+    assert.equal(w.manager_frame(h, 0, 99, 1), -1);
+    assert.equal(w.manager_frame(h, 1, 1, 1), -1);
+    assert.equal(w.manager_frame(h, 0, 1, 0.1), 0);
+    assert.equal(w.manager_frame(h, 0, 1, 0.2), 7);
+    assert.deepEqual([...new Float64Array(w.memory.buffer, w.output_buffer() >>> 0, 3)], [1, 1, 1]);
+}
+// Check the same 44 MiB queue boundary directly, including the frame header.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const h = w.manager_new();
+    const pending = w.sensor_new_rendered(10, 0, 10, 0, 0, 0);
+    assert.equal(w.sensor_push(pending, 20, false, false), 1);
+    assert.equal(w.sensor_push(pending, 110, false, false), 1);
+    assert.equal(w.manager_add(h, pending), 0);
+    const send = count => {
+        assert.ok(w.input_buffer(16 * count));
+        const ptr = w.mesh_values(3) >>> 0;
+        new Float64Array(w.memory.buffer, ptr, 3).set([count, 0, 0]);
+        return w.manager_deliver(h, 0, 1, count, 1, 1, 0);
+    };
+    const count = (44 * 2 ** 20 - 64) / 16;
+    assert.equal(send(count + 1), 0);
+    assert.equal(w.manager_frame(h, 0, 10, 1), 0);
+    assert.equal(send(count), 1);
+    assert.equal(w.manager_frame(h, 0, 10, 1), 7);
+    assert.equal(new Float64Array(w.memory.buffer, w.output_buffer() >>> 0, 1)[0], count);
+}
+// Finite JS numbers outside the sensor's f32 range must not produce infinite cluster metadata.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const h = w.manager_new();
+    const pending = w.sensor_new_rendered(11, 0, 10, 0, 0, 0);
+    assert.equal(w.sensor_push(pending, 26, false, false), 1);
+    assert.equal(w.sensor_push(pending, 112, false, false), 1);
+    assert.equal(w.manager_add(h, pending), 0);
+    assert.ok(w.input_buffer(32));
+    const offset = w.mesh_values(10) >>> 0;
+    const meta = new Float64Array(w.memory.buffer, offset, 10);
+    meta.set([1, 0, 0, 1, 2, 3, 4, 5, 6, 1e100]);
+    assert.equal(w.manager_deliver(h, 0, 1, 1, 1, 1, 0), 0);
+    assert.equal(w.manager_frame(h, 0, 12, 1), 0);
+    meta[9] = 1;
+    assert.equal(w.manager_deliver(h, 0, 1, 1, 1, 1, 0), 1);
+    assert.equal(w.manager_frame(h, 0, 12, 1), 14);
 }
 console.log(`sensor_access.mjs: ${reads} reads, ${(sm.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);

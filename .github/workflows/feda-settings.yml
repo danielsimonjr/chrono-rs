@@ -1,0 +1,50 @@
+name: FEDA tire and ride height regressions
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/feda-settings.yml'
+      - 'src/chrono_models/vehicle/feda/**'
+      - 'src/tests/rust/feda-settings.*'
+      - 'rust/src/vehicle_models/feda.rs'
+      - 'rust/src/vehicle_models/wrapper.rs'
+      - 'rust/tests/models_feda_wrapper.*'
+      - 'rust/tests/models_two_axle.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: feda-settings-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  feda:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 47d2a9b0d173939e18b58fce9b7c76f4d4a1fbfc
+          sparse-checkout: src/chrono_models/vehicle/feda
+          path: archived-feda
+      - name: Build the C++ vehicle library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_MODULE_VEHICLE=ON -DCH_USE_SIMD=OFF \
+            -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_vehicle --parallel 3
+      - name: Check both C++ constructors and the historical behavior
+        run: bash src/tests/rust/feda-settings.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/results" archived-feda
+      - uses: actions/upload-artifact@v4
+        with:
+          name: feda-configuration-references
+          path: ${{ runner.temp }}/results/*.csv
+          if-no-files-found: error

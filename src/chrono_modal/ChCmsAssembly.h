@@ -546,6 +546,10 @@ class ChApiModal ChCmsAssembly : public ChAssembly {
     /// Update the transformation matrices used in the modal method.
     void UpdateTransformationMatrix();
 
+    friend class ChCmsDampingReductionR;
+    /// Map initial floating-frame velocities to the full system's velocity coordinates.
+    ChSparseMatrix FullVelocityTransform() const;
+
     /// Recover the local M, K, Cq matrices, which are required in the modal analysis.
     void ComputeLocalFullKMCqMatrices(ChSparseMatrix& full_M, ChSparseMatrix& full_K, ChSparseMatrix& full_Cq);
 
@@ -687,7 +691,7 @@ class ChApiModal ChCmsAssembly : public ChAssembly {
     // full system matrices in the local floating frame of reference F
     ChSparseMatrix m_full_M_loc;   ///< full mass matrix in the local frame F
     ChSparseMatrix m_full_K_loc;   ///< full stiffness matrix in the local frame F
-    ChSparseMatrix m_full_R_loc;   ///< full damping matrix in the local frame F
+    ChSparseMatrix m_full_R_loc;   ///< local velocity damping retained for projected static correction
     ChSparseMatrix m_full_Cq_loc;  ///< full constraint Jacobian in the local frame F
 
     // the extended K M R matrices for modal assembly with constraints
@@ -825,19 +829,12 @@ void ChCmsAssembly::DoModalReduction(ChSparseMatrix& full_M,
 
     InitializeItems();
     Setup();
+    // Reject invalid full matrices before changing mesh gravity or committing to a reduced assembly.
+    if (const auto* model = dynamic_cast<const ChCmsDampingReductionR*>(&damping_model))
+        model->CheckSize(m_num_coords_vel_boundary + m_num_coords_vel_internal);
     Update(ChTime, UpdateFlags::UPDATE_ALL);
 
     Initialize();
-
-    // in modal reduced state, m_modal_automatic_gravity overwrites the gravity settings for both boundary and internal
-    // meshes.
-    if (m_modal_automatic_gravity) {
-        // Note: the gravity on boundary bodies (ChBody) cannot turn off via SetAutomaticGravity()!
-        for (auto& mesh_boundary : meshlist)
-            mesh_boundary->SetAutomaticGravity(false);
-        for (auto& mesh_internal : m_internal_meshes)
-            mesh_internal->SetAutomaticGravity(false);
-    }
 
     // recover the local M,K,Cq (m_full_M_loc, m_full_K_loc, m_full_Cq_loc) matrices
     // through rotating back to the local frame of F
@@ -873,6 +870,20 @@ void ChCmsAssembly::DoModalReduction(ChSparseMatrix& full_M,
 
         for (unsigned int i = 0; i < m_modal_eigvals.size(); ++i)
             std::cout << " Undamped mode n." << i + 1 << "  Frequency [Hz]: " << m_modal_freq(i) << std::endl;
+    }
+
+    // The actual number of modes returned by the solver determines the reduced matrix size.
+    if (const auto* model = dynamic_cast<const ChCmsDampingCustom*>(&damping_model))
+        model->CheckSize(m_num_coords_vel_boundary + m_modal_eigvect.cols() + m_num_coords_static_correction);
+
+    // in modal reduced state, m_modal_automatic_gravity overwrites the gravity settings for both boundary and internal
+    // meshes.
+    if (m_modal_automatic_gravity) {
+        // Note: the gravity on boundary bodies (ChBody) cannot turn off via SetAutomaticGravity()!
+        for (auto& mesh_boundary : meshlist)
+            mesh_boundary->SetAutomaticGravity(false);
+        for (auto& mesh_internal : m_internal_meshes)
+            mesh_internal->SetAutomaticGravity(false);
     }
 
     // 2) bound ChVariables etc. to the modal coordinates, resize matrices, set as modal mode
