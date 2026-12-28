@@ -150,6 +150,17 @@ pub fn sine(x: f64, amplitude: f64, frequency_hz: f64, phase_rad: f64, shift: f6
 
 /// Sinusoid with angular rate in rad per unit of x, as ChFunctionSine stores it.
 pub fn sine_rate(x: f64, amplitude: f64, rate: f64, phase_rad: f64, shift: f64) -> Sample {
+    sine_rate_with(x, amplitude, rate, phase_rad, shift, f64::sin_cos)
+}
+
+pub(crate) fn sine_rate_with(
+    x: f64,
+    amplitude: f64,
+    rate: f64,
+    phase_rad: f64,
+    shift: f64,
+    sin_cos: impl FnOnce(f64) -> (f64, f64),
+) -> Sample {
     if ![x, amplitude, rate, phase_rad, shift]
         .into_iter()
         .all(f64::is_finite)
@@ -157,7 +168,7 @@ pub fn sine_rate(x: f64, amplitude: f64, rate: f64, phase_rad: f64, shift: f64) 
         return INVALID;
     }
     let w = rate;
-    let (s, c) = (w * x + phase_rad).sin_cos();
+    let (s, c) = sin_cos(w * x + phase_rad);
     let y = amplitude * s;
     let dy = amplitude * w * c;
     [y + shift, dy, -w * w * y, -w * w * dy]
