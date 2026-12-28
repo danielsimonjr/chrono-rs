@@ -137,7 +137,7 @@ fn erase<'a, T>(
 }
 
 impl Model {
-    /// `GetNumInstances`: the instances of the model in the system. The compiled count also has the removed ones and the
+    /// `GetNumInstances`: the instances of the model in the system. The legacy count also includes removals and the
     /// calls of `Populate` that failed (ChParserMbsYAML.cpp:1238, :1629).
     pub fn num_instances(&self) -> usize {
         if self.compiled_quirks {
@@ -191,7 +191,7 @@ impl Model {
     /// unchanged, for a missing instance.
     ///
     /// All elements of the instance leave the system, as ChParserMbsYAML.h:149 documents, with its attached controllers.
-    /// The compiled class leaves the motors, loads, bushings and meshes in the system (ChParserMbsYAML.cpp:1629), where
+    /// The legacy C++ class leaves the motors, loads, bushings and meshes in the system (ChParserMbsYAML.cpp:1629), where
     /// they write to the rows of the bodies that take the places of the removed ones. The motors of two instances then
     /// hold the same bodies: the LU fails and every later step only moves the bodies with their velocities, which
     /// [`Model::compiled_quirks`] replays. It refuses the removal of a model that leaves other elements behind, and that
@@ -291,7 +291,7 @@ impl Model {
         }
     }
 
-    /// The compiled class reads outside of its lists for an instance above the number of those left.
+    /// The legacy C++ class reads outside of its lists for an instance above the number of those left.
     fn present(&self, instance: usize) -> Result<usize, BuildError> {
         match instance < self.starts.len() {
             true => Ok(instance),
@@ -358,8 +358,8 @@ impl Model {
     }
 
     /// `FindNodeXYZ(mesh, node, instance)`: the mesh in the system and the index of its node, counted from zero. The
-    /// compiled function only checks the instance and counts through the nodes of all of them
-    /// (ChParserMbsYAML.cpp:1213). An index without a node is refused; C++ reads outside of its list.
+    /// legacy C++ function only checks the instance and counts through the nodes of all of them
+    /// (ChParserMbsYAML.cpp:1213). Invalid indices are rejected in both current implementations.
     pub fn find_node_xyz(
         &self,
         mesh: &str,
@@ -400,7 +400,7 @@ impl Model {
     }
 
     /// `CreateFEAVisualizationAssets`: the shapes of a mesh, one for the data and one for the glyphs of the file. The
-    /// compiled function runs at each `Populate` over the meshes of all instances (ChParserMbsYAML.cpp:2731), so the mesh
+    /// legacy C++ function runs at each `Populate` over the meshes of all instances (ChParserMbsYAML.cpp:2731), so the mesh
     /// of an instance has the shapes once more for each later one.
     pub fn mesh_shapes(
         &self,
@@ -469,7 +469,7 @@ impl Model {
     }
 
     /// `AttachLoadController(controller, name, instance)`: initialize the controller and let it set the load controller
-    /// `name` of the instance at each step. A second controller for the same load is refused. The compiled class keeps
+    /// `name` of the instance at each step. A second controller for the same load is refused. The legacy C++ class keeps
     /// one controller for a name and ignores a later one, also for another instance (ChParserMbsYAML.cpp:1689), against
     /// "can be attached for any given instance" (ChParserMbsYAML.h:59).
     pub fn attach_load_controller(
@@ -499,7 +499,7 @@ impl Model {
         Ok(())
     }
 
-    /// `AttachMotorController(controller, name, instance)`; see [`Model::attach_load_controller`]. The compiled
+    /// `AttachMotorController(controller, name, instance)`; see [`Model::attach_load_controller`]. The legacy
     /// `Populate` gives the motors of all instances one function object (ChParserMbsYAML.cpp:1422 and :1446), so a
     /// controller drives all of them.
     pub fn attach_motor_controller(
@@ -580,7 +580,7 @@ impl Model {
 
     /// `ApplyMotorControllerActuations`: set the actuation of each named motor in all instances for the present time.
     /// Refused as a whole, with the model unchanged, for an unknown name, a motor without a controller or a value that is
-    /// not finite. The compiled function swaps the arguments of `SetSetpoint(setpoint, x)`: the motor takes the time as
+    /// not finite. The legacy C++ parser swaps the arguments of `SetSetpoint(setpoint, x)`: the motor takes the time as
     /// its setpoint (ChParserMbsYAML.cpp:1784; ChFunctionSetpoint.h).
     pub fn apply_actuations(
         &mut self,
