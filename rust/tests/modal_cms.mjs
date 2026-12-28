@@ -100,6 +100,32 @@ for (let first = 0; first < lines.length; first += 4) {
         assert.notDeepEqual(forces(await reduceCms(module, fullModel, { ...settings, automaticGravity: false })),
             forces(result));
     }
+    if (id === 5) {
+        // Compare the changing projection to a separate run with each state's reduced matrix
+        // supplied explicitly. Only the velocity rows of the constrained beam dissipate power.
+        const options = { ...settings, compiledQuirks: false };
+        const projected = await reduceCms(module, fullModel, {
+            ...options, damping: { kind: "reduction-r", matrix: custom.data },
+        });
+        const n = 6 * (nb + ni);
+        for (const [i, { psi, modal }] of projected.states.entries()) {
+            const k = psi.cols;
+            const matrix = new Float64Array(k * k);
+            for (let row = 0; row < n; ++row)
+                for (let col = 0; col < n; ++col) {
+                    const r = custom.data[row * n + col];
+                    if (!r) continue;
+                    for (let j = 0; j < k; ++j)
+                        for (let l = 0; l < k; ++l)
+                            matrix[j * k + l] += psi.data[row * k + j] * r * psi.data[col * k + l];
+                }
+            assert.notDeepEqual(matrix, projected.damping.data);
+            const explicit = await reduceCms(module, fullModel, {
+                ...options, damping: { kind: "custom", matrix }, states: states.slice(0, i + 1),
+            });
+            compareMatrix("updated static damping", modal.damping, explicit.states[i].modal.damping, tol);
+        }
+    }
     const tag = s => `model ${id} ${s}`;
     const frequencies = r.vec();
     compare(tag("frequencies"), result.frequencies, frequencies, 1e-14);

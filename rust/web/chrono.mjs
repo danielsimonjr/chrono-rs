@@ -43383,6 +43383,8 @@ export async function createAdmmSequence(source) {
 // in the frame of the items:
 // flat row-major M, K (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
+// For damping kind "reduction-r", the full velocity matrix uses translations in F0 and local
+// angular velocities, matching ChCmsDampingReductionR with an external matrix.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
 // of all items for Herting). Each state gives the reduced positions and velocities and the loads
 // on the internal items; the results are those of the reduction and of each state. `automaticGravity`
