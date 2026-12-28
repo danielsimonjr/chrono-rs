@@ -58,53 +58,59 @@ for (const chassisFixed of [false, true]) {
 await assert.rejects(createSteppedTrackedVehicle(wasm, { chassisFixed: 1 }));
 
 const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
-const vehicle = await createSteppedTrackedVehicle(wasm, place);
-assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
-const worst = [0, 0, 0, 0, 0];
-let force = 0, point = 0, onGears = 0, guides = 0;
-// The last step is that from state 36 with the sprocket gears moved along their axes: the guide pins touch them.
-for (const step of [...Array(STEPS).keys(), STEPS + 1]) {
-    vehicle.setState(state(step));
-    const contacts = of("C", step).map(contact);
-    vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
-    SHOES.forEach((count, side) => {
-        for (let shoe = 0; shoe < count; shoe++) {
-            const load = of("F", step).find(r => r[2] === side && r[3] === shoe);
-            vehicle.shoeForce(side, shoe, load ? load.slice(4, 7) : [0, 0, 0], load ? load.slice(7, 10) : [0, 0, 0]);
-        }
-    });
-    vehicle.advance(STEP);
-    differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
-    const reports = vehicle.contacts();
-    assert.equal(reports.length, contacts.length);
-    contacts.forEach((want, i) => {
-        const near = reports.filter(c => c.a === want.a && c.b === want.b)
-            .reduce((x, y) => gap(x.point, want.point) <= gap(y.point, want.point) ? x : y);
-        if (onGear(want)) {
-            onGears++;
-            if (Math.abs(want.normal[1]) > 0.9) guides++;
-            point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
-        }
-        const f = of("C", step)[i].slice(14, 17);
-        force = Math.max(force, gap(near.force, f) / (1 + norm(f)));
-    });
+for (const supplied of [false, true]) {
+    const vehicle = await createSteppedTrackedVehicle(wasm, place);
+    assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
+    const worst = [0, 0, 0, 0, 0];
+    let force = 0, point = 0, onGears = 0, guides = 0;
+    // The last step is that from state 36 with the sprocket gears moved along their axes: the guide pins touch them.
+    for (const step of [...Array(STEPS).keys(), STEPS + 1]) {
+        vehicle.setState(state(step));
+        const contacts = of("C", step).map(contact);
+        if (supplied) vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
+        SHOES.forEach((count, side) => {
+            for (let shoe = 0; shoe < count; shoe++) {
+                const load = of("F", step).find(r => r[2] === side && r[3] === shoe);
+                vehicle.shoeForce(side, shoe, load ? load.slice(4, 7) : [0, 0, 0], load ? load.slice(7, 10) : [0, 0, 0]);
+            }
+        });
+        vehicle.advance(STEP);
+        differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
+        const reports = vehicle.contacts();
+        assert.equal(reports.length, contacts.length);
+        contacts.forEach((want, i) => {
+            const near = reports.filter(c => c.a === want.a && c.b === want.b)
+                .reduce((x, y) => gap(x.point, want.point) <= gap(y.point, want.point) ? x : y);
+            reports.splice(reports.indexOf(near), 1);
+            if (onGear(want)) {
+                onGears++;
+                if (Math.abs(want.normal[1]) > 0.9) guides++;
+                point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
+            } else {
+                point = Math.max(point, gap(near.point, want.point), gap(near.normal, want.normal), Math.abs(near.distance - want.distance));
+            }
+            const f = of("C", step)[i].slice(14, 17);
+            force = Math.max(force, gap(near.force, f) / (1 + norm(f)));
+        });
+    }
+    console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
+    assert(worst.every((e, k) => e <= STATE[k]));
+    assert(force <= FORCE && point <= POINT && onGears > 10);
+    assert.equal(guides, 13);
 }
-console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
-assert(worst.every((e, k) => e <= STATE[k]));
-assert(force <= FORCE && point <= POINT && onGears > 10);
-assert.equal(guides, 13);
 
 // Rejections keep the vehicle.
+const vehicle = await createSteppedTrackedVehicle(wasm, place);
 const before = vehicle.state();
 const good = of("C", 0).map(contact), edit = (c, change) => ({ ...c, ...change });
 const same = () => assert.deepEqual(vehicle.state(), before);
-assert.throws(() => vehicle.advance(STEP));
+vehicle.wheelContacts([]);
 for (const change of [
     { a: 1 }, { b: 77 }, { a: 154 }, { a: -1 }, { a: 13.5 }, { a: good[0].b }, { distance: NaN }, { pointB: [Infinity, 0, 0] },
     { normal: [0, 0, 0] }, { point: [0, 0] }, { effectiveRadius: 0 }, { effectiveRadius: -0.1 },
 ]) assert.throws(() => vehicle.wheelContacts([good[0], edit(good[0], change)]), JSON.stringify(change));
 assert.throws(() => vehicle.wheelContacts(Array(4097).fill(good[0])));
-assert.throws(() => vehicle.advance(STEP));
+same();
 const s = state(3);
 for (const bad of [
     { ...s, bodies: s.bodies.slice(1) }, { ...s, shaftSpeeds: [...s.shaftSpeeds, 0] }, { ...s, shaftSpeeds: s.shaftSpeeds.map(() => NaN) },
@@ -115,9 +121,14 @@ for (const [side, shoe] of [[2, 0], [0, 63], [1, 64], [0, -1], [0, 0.5]]) assert
 assert.throws(() => vehicle.shoeForce(0, 0, [NaN, 0, 0]));
 assert.throws(() => vehicle.shoeForce(0, 0, [0, 0, 0], [0, 0, Infinity]));
 same();
-vehicle.wheelContacts(good);
 for (const h of [0, -STEP, NaN, 1e-300, 0.99e-8]) assert.throws(() => vehicle.advance(h));
 same();
+// Invalid replacements and failed steps preserve the empty override. Detection resumes one step later.
+vehicle.advance(STEP);
+assert.equal(vehicle.contacts().length, 0);
+vehicle.setState(state(0));
+vehicle.advance(STEP);
+assert.equal(vehicle.contacts().length, good.length);
 await assert.rejects(createSteppedTrackedVehicle(wasm, { location: [NaN, 0, 0] }));
 await assert.rejects(createSteppedTrackedVehicle(wasm, { yaw: Infinity }));
 await assert.rejects(createSteppedTrackedVehicle(wasm, { compiledQuirks: 1 }));

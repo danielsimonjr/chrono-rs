@@ -40800,12 +40800,13 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // The stepped vehicle of ChVehicleCosimTrackedVehicleNode: the M113 with single-pin tracks, its shafts powertrain and
 // throttle 0.5 without a driver, in the smooth-contact system of the node. It starts at `location` (m) over a terrain of
 // height `terrainHeight` (m) with `yaw` (rad). For each step the caller gives the terrain forces, shoeForce(side, shoe,
-// force, moment) at the shoe center of that moment (N, N·m; side 0 left, 1 right; kept until replaced), and the contacts
-// of the shoes with the road wheels, the idlers and the rollers, wheelContacts([{ a, b, point, pointB, normal, distance,
+// force, moment) at the shoe center of that moment (N, N·m; side 0 left, 1 right; kept until replaced). The vehicle detects contacts with
+// sprockets, road wheels, idlers and rollers. To override wheel contacts for one accepted step, use
+// wheelContacts([{ a, b, point, pointB, normal, distance,
 // effectiveRadius }]) with the bodies as in state() (the points on a and on b, unit normal from a to b, m; pointB is by
-// default at `distance` along the normal), at most 4096 and none that names a sprocket. The vehicle finds the contacts of the shoes with the sprockets. advance(stepSize) refuses a step without a call of wheelContacts.
+// default at `distance` along the normal), at most 4096 and none that names a sprocket. Use [] to suppress wheel contacts.
 // state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
-// setState() takes the same, and contacts() the contacts of the last step with their forces, those of the sprockets first.
+// setState() takes the same, and contacts() the contacts of the last step with their forces.
 // Set chassisFixed to hold the chassis at the initial pose under load.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false } = {}) {
     check(typeof chassisFixed === "boolean");

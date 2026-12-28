@@ -7,8 +7,8 @@
 //! exchange of step 0. [cosim_tracked_open] makes either rank the node of
 //! this instance instead, for a Web Worker that drives it through the
 //! exports of [super::vehicle_cosim] (`cosim_poll`, `cosim_deliver`, ...).
-//! [cosim_tracked_vehicle_open] opens the node over the stepped M113, whose
-//! terrain forces and wheel contacts the caller gives.
+//! [cosim_tracked_vehicle_open] opens the node over the stepped M113, which
+//! detects wheel contacts unless the caller overrides them for a step.
 //!
 //! [TrackedVehicleNode]: crate::vehicle_cosim::tracked_vehicle::TrackedVehicleNode
 use super::chassis::read_parts;
@@ -418,8 +418,7 @@ pub extern "C" fn cosim_tracked_vehicle_wheel_contacts() -> bool {
 }
 
 /// `Advance`: the synchronization with the shoe forces and the inputs without a driver (throttle 0.5), then one
-/// step of `step_size` s. False, with the vehicle as it was before the step, without wheel contacts for this step or when
-/// the step fails.
+/// step of `step_size` s. False, with the vehicle as it was before the step when the step fails.
 #[no_mangle]
 pub extern "C" fn cosim_tracked_vehicle_advance(step_size: f64) -> bool {
     with_stepped(|node| node.advance(step_size).ok()).is_some()
