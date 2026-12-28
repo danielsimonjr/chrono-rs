@@ -126,6 +126,9 @@ pub struct ShaftState {
 /// `ChLink`: reactions on body 1 and body 2 and the constraint violations.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JointState {
+    /// A system joint is a value. Keep its definition with its output so a
+    /// reordering cannot substitute another joint at the same list index.
+    pub source: Option<Box<crate::joints::Joint>>,
     pub id: i32,
     pub name: String,
     pub force1: Vec3,
@@ -239,6 +242,8 @@ impl NodeState {
 /// `ChAssembly::Components::MeshNodes`: the supported selected nodes of one mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshNodes {
+    /// Persistent identity for live meshes. Use None for legacy name-only records.
+    pub mesh_id: Option<u32>,
     /// Output name of the mesh; see [mesh_output_name].
     pub mesh: String,
     pub nodes: Vec<NodeState>,
@@ -318,6 +323,7 @@ pub(crate) struct ShaftBuffers {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct JointBuffers {
+    pub source: Option<Box<crate::joints::Joint>>,
     pub id: i32,
     pub name: String,
     pub force1: Vec<f64>,
@@ -348,6 +354,7 @@ pub(crate) struct RsdaBuffers {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct NodeBuffers {
+    pub mesh_id: Option<u32>,
     pub mesh: String,
     pub id: u32,
     pub has_rot: bool,
@@ -427,12 +434,12 @@ impl Series {
         sets: &[&Components],
         channels: &[Channel],
     ) -> Result<(), OutputError> {
-        let nodes: Vec<(&str, &NodeState)> = sets
+        let nodes: Vec<(&MeshNodes, &NodeState)> = sets
             .iter()
             .flat_map(|c| {
                 c.mesh_nodes
                     .iter()
-                    .flat_map(|m| m.nodes.iter().map(move |n| (m.mesh.as_str(), n)))
+                    .flat_map(|m| m.nodes.iter().map(move |n| (m, n)))
             })
             .collect();
         let rotations = sets
@@ -475,11 +482,17 @@ impl Series {
             if !same_components!(bodies)
                 || !same_components!(shafts)
                 || !same_components!(joints)
+                || sets
+                    .iter()
+                    .flat_map(|c| &c.joints)
+                    .zip(&self.joints)
+                    .any(|(j, b)| j.source != b.source)
                 || !same_components!(tsdas)
                 || !same_components!(rsdas)
                 || nodes.len() != self.nodes.len()
                 || nodes.iter().zip(&self.nodes).any(|((mesh, n), b)| {
-                    *mesh != b.mesh
+                    mesh.mesh_id != b.mesh_id
+                        || mesh.mesh != b.mesh
                         || n.id != b.id
                         || n.rot.is_some() != b.has_rot
                         || n.slope.is_some() != b.has_slope
@@ -506,7 +519,8 @@ impl Series {
                 nodes: nodes
                     .iter()
                     .map(|(mesh, n)| NodeBuffers {
-                        mesh: (*mesh).to_owned(),
+                        mesh: mesh.mesh.clone(),
+                        mesh_id: mesh.mesh_id,
                         id: n.id,
                         has_rot: n.rot.is_some(),
                         has_slope: n.slope.is_some(),
@@ -556,6 +570,7 @@ impl Series {
         {
             buf.id = j.id;
             buf.name.clone_from(&j.name);
+            buf.source.clone_from(&j.source);
             buf.force1.extend(xyz(j.force1));
             buf.torque1.extend(xyz(j.torque1));
             buf.force2.extend(xyz(j.force2));

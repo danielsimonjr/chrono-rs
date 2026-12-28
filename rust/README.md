@@ -1930,7 +1930,13 @@ writers keep every set in input order and zero compound record padding.
 `compiled_quirks(true)` reproduces the legacy C++ overwrite of earlier sets.
 The first `SERIES` write fixes the ordered IDs and names per component kind,
 mesh node IDs and coordinates, and channel names and units. A change rejects the
-sample without advancing time. Start a new database for a different series. Run
+sample without advancing time. Live Rust system joints carry the joint definition alongside
+the slot label. Replacing a joint with a different definition or exchanging distinct joints
+requires a new series. Equal copies of the same joint value remain indistinguishable.
+For named meshes pass a stable `mesh_id` (`meshId` in JS) to distinguish replacements.
+Legacy records without this field use the name only. The YAML bridge supplies the system
+identifier. HDF5 checks for duplicate group paths before accepting the first sample.
+Separate categories can reuse names. Start a new database for a different series. Run
 `bash src/tests/rust/output-hdf5.sh BUILD OUT --live WASM` with a shared HDF5
 build and a compiled Wasm module to compare the current outputs using h5diff
 and h5py. In JavaScript use

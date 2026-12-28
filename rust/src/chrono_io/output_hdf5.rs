@@ -113,7 +113,41 @@ impl OutputHdf5 {
         channels: &[Channel],
     ) -> Result<(), OutputError> {
         check_size(sets, channels)?;
+        // A SERIES path is created once, at finish. Reject ambiguous names
+        // before any samples are buffered. Later calls must match this schema.
+        if self.mode == OutputMode::Frames || self.series.time.is_empty() {
+            let mut meshes = std::collections::BTreeMap::new();
+            let mut nodes = std::collections::BTreeSet::new();
+            for m in sets.iter().flat_map(|set| &set.mesh_nodes) {
+                if !valid_name(&m.mesh)
+                    || meshes
+                        .insert(&m.mesh, m.mesh_id)
+                        .is_some_and(|id| id != m.mesh_id)
+                    || (self.mode == OutputMode::Series
+                        && m.nodes.iter().any(|n| !nodes.insert((&m.mesh, n.id))))
+                {
+                    return Err(OutputError::Components);
+                }
+            }
+        }
         if self.mode == OutputMode::Series {
+            if self.series.time.is_empty() {
+                fn unique<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
+                    let mut seen = std::collections::BTreeSet::new();
+                    names.all(|s| valid_name(s) && seen.insert(s))
+                }
+                macro_rules! validate_names {
+                    ($($kind:ident),+) => {
+                        $(if !unique(sets.iter().flat_map(|set| set.$kind.iter().map(|v| v.name.as_str()))) {
+                            return Err(OutputError::Components);
+                        })+
+                    };
+                }
+                validate_names!(bodies, shafts, joints, tsdas, rsdas);
+                if !unique(channels.iter().map(|c| c.name.as_str())) {
+                    return Err(OutputError::Channels);
+                }
+            }
             return self.series.record(time, sets, channels);
         }
         let group = format!("Frames/Frame_{frame:06}");

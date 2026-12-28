@@ -32644,7 +32644,7 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // joints: [{ id, name, values: [12], violations }], couples: [{ id, name, shafts: [2], values: [5] }],
 // bushings: [{ id, name, values: [6] }], tsdas: [{ id, name, values: [9] }],
 // rsdas: [{ id, name, values: [3] }], linMotors / rotMotors: [{ id, name, values: [3] }],
-// meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
+// meshNodes: [{ mesh, meshId?, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
 // position, quaternion, linear and angular velocity and acceleration; values are SI) and
 // channels [{ name, units, value }]; it returns false, changing nothing, when refused:
 // changed SERIES counts, a non-unit rotation, a document above 8 MiB or 2^19 values, more than 16384 sets,
@@ -44587,8 +44587,10 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
                 else if (list === 1) set.joints.push({ id, name, values: v.slice(0, 12), violations: v.slice(12) });
                 else if (list < 7) set[lists[list]].push({ id, name, values: v });
                 else {
-                    if (set.meshNodes.at(-1)?.mesh !== name) set.meshNodes.push({ mesh: name, nodes: [] });
-                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6) });
+                    const meshId = v[9], last = set.meshNodes.at(-1);
+                    if (last?.mesh !== name || last.meshId !== meshId)
+                        set.meshNodes.push({ mesh: name, meshId, nodes: [] });
+                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6, 9) });
                 }
             }
             return set;

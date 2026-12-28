@@ -141,6 +141,8 @@ for (const format of ["ascii", "hdf5"]) {
         s => s[0].tsdas[0].id++,
         s => s[0].rsdas[0].id++,
         s => s[0].meshNodes[0].mesh += "!",
+        s => s[0].meshNodes[0].meshId = 18,
+        s => s[0].meshNodes[0].meshId = 2 ** 32,
         s => s[0].meshNodes[0].nodes[0].id++,
         s => delete s[0].meshNodes[0].nodes[1].rot,
         s => delete s[0].meshNodes[1].nodes[0].slope,
@@ -195,3 +197,20 @@ assert.deepEqual(h.finish(), kept);
 assert.equal(h.write(7, 0, f.sets, [{ name: "e", units: "", value: NaN }]), true);
 assert.throws(() => h.write(6, 0, f.sets, [{ name: "e", units: "", value: Infinity }]), RangeError);
 await assert.rejects(createOutput(module, { format: "csv" }), RangeError);
+
+{
+    const db = await createOutput(module, { format: "hdf5", mode: "series" });
+    const { sets, channels } = frames[0];
+    const duplicate = structuredClone(sets[0]);
+    duplicate.meshNodes.push(duplicate.meshNodes[0]);
+    assert.equal(db.write(0, 0, [duplicate], []), false);
+    assert.equal(db.write(0, 0, sets, [channels[0], channels[0]]), false);
+    const identified = structuredClone(sets);
+    identified[0].meshNodes[0].meshId = 17;
+    assert.equal(db.write(0, 0, identified, channels), true);
+    identified[0].meshNodes[0].meshId = 18;
+    assert.equal(db.write(1, 1, identified, channels), false);
+    identified[0].meshNodes[0].meshId = 17;
+    assert.equal(db.write(1, 1, identified, channels), true);
+    assert.ok(db.finish().length > 0);
+}

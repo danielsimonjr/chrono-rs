@@ -89,6 +89,7 @@ fn parse_frames(csv: &str) -> Vec<Frame> {
                 load: r[6],
             }),
             3 => c.joints.push(JointState {
+                source: None,
                 id,
                 name: name("hinge"),
                 force1: v3(&r[3..]),
@@ -148,6 +149,7 @@ fn parse_frames(csv: &str) -> Vec<Frame> {
                 let m = r[2] as usize;
                 if c.mesh_nodes.len() <= m {
                     c.mesh_nodes.push(MeshNodes {
+                        mesh_id: None,
                         mesh: meshes[m].clone(),
                         nodes: Vec::new(),
                     });
@@ -392,6 +394,7 @@ fn series_rejects_a_changed_schema_before_appending() {
             |c| c.tsdas[0].id += 1,
             |c| c.rsdas[0].id += 1,
             |c| c.mesh_nodes[0].mesh.push('!'),
+            |c| c.mesh_nodes[0].mesh_id = Some(18),
             |c| c.mesh_nodes[0].nodes[0].id += 1,
             |c| c.mesh_nodes[0].nodes[1].rot = None,
             |c| c.mesh_nodes[1].nodes[0].slope = None,
@@ -472,8 +475,9 @@ fn invalid_writes_leave_the_database_unchanged() {
     let mut s = OutputHdf5::new(OutputMode::Series);
     let mut twin = f.sets[1].clone();
     twin.bodies[1].name = twin.bodies[0].name.clone();
-    s.write(0, 0., &[&twin], &[]).unwrap();
-    assert!(s.finish().is_err());
+    let empty = s.clone();
+    assert_eq!(s.write(0, 0., &[&twin], &[]), Err(OutputError::Components));
+    assert_eq!(s, empty);
     assert_eq!(
         file_name("run", OutputMode::Series, OutputFormat::Hdf5).unwrap(),
         "run.SERIES.h5"
@@ -487,4 +491,38 @@ fn invalid_writes_leave_the_database_unchanged() {
         None
     );
     assert_eq!(mesh_output_name("", 20), "mesh_20");
+}
+
+#[test]
+fn series_rejects_duplicate_paths_before_buffering() {
+    let all = frames();
+    let set = &all[0].sets[0];
+    let mut db = OutputHdf5::new(OutputMode::Series);
+    let before = db.clone();
+    let mut bad = set.clone();
+    bad.mesh_nodes.push(set.mesh_nodes[0].clone());
+    assert_eq!(db.write(0, 0., &[&bad], &[]), Err(OutputError::Components));
+    let mut replaced = set.clone();
+    replaced.mesh_nodes[0].mesh_id = Some(7);
+    replaced.mesh_nodes[0].nodes[0].id += 100;
+    let mut other = set.mesh_nodes[0].clone();
+    other.mesh_id = Some(8);
+    replaced.mesh_nodes.push(other);
+    assert_eq!(
+        db.write(0, 0., &[&replaced], &[]),
+        Err(OutputError::Components)
+    );
+    let mut ascii = OutputAscii::new(OutputMode::Frames);
+    ascii.write(0, 0., &[&replaced], &[]).unwrap();
+    let mut bad = set.clone();
+    bad.bodies.push(set.bodies[0].clone());
+    assert_eq!(db.write(0, 0., &[&bad], &[]), Err(OutputError::Components));
+    let channel = &all[0].channels[0];
+    assert_eq!(
+        db.write(0, 0., &[set], &[channel.clone(), channel.clone()]),
+        Err(OutputError::Channels)
+    );
+    assert_eq!(db, before);
+    db.write(0, 0., &[set], &all[0].channels).unwrap();
+    db.finish().unwrap();
 }
