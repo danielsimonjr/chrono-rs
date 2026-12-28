@@ -83,3 +83,14 @@ for (const options of [
 ]) {
     await assert.rejects(createSparseMatrix(module, options), RangeError);
 }
+
+const emptySystem = { rows: 0, cols: 0, reserve_sizes: [], rowIndex: [], colIndex: [], values: [] };
+const jsonEmpty = JSON.stringify({ myMat: emptySystem });
+const system = await createSparseMatrix(module, { json: jsonEmpty });
+assert.deepEqual([system.rows, system.columns, system.entries()], [0, 0, []]);
+assert.equal(system.archive(), jsonEmpty);
+await assert.rejects(createSparseMatrix(module, { json: jsonEmpty, complex: true }));
+for (const change of [{ rows: 1 }, { reserve_sizes: [0] }, { values: [1] },
+    { rowIndex: [0], colIndex: [0], values: [1] }]) {
+    await assert.rejects(createSparseMatrix(module, { json: JSON.stringify({ myMat: { ...emptySystem, ...change } }) }));
+}

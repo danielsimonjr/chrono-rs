@@ -104,7 +104,11 @@ pub extern "C" fn direct_ls_set(id: usize, field: u32, a: f64, b: f64) -> bool {
             11 => s.reset_timers(),
             12 => {
                 let n = index(a)?;
-                let mut matrix = SparseMatrix::new(n, n, false).ok()?;
+                let mut matrix = if n == 0 {
+                    SparseMatrix::default()
+                } else {
+                    SparseMatrix::new(n, n, false).ok()?
+                };
                 DATA.with_borrow(|data| {
                     if data.len() % 3 != 0 {
                         return None;

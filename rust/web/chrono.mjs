@@ -28163,8 +28163,9 @@ function directLsApi(wasm, options = {}, changed) {
             changed();
         },
         // A of size rows from [row, column, value] entries; repeated coordinates add.
+        // SparseLU also accepts setMatrix(0, []) for a system with no active unknowns.
         setMatrix(size, entries) {
-            check(Number.isInteger(size) && size > 0 && size <= 250000);
+            check(Number.isInteger(size) && size >= 0 && size <= 250000);
             check(Array.isArray(entries) && entries.length <= 100000 && entries.every(e => e?.length === 3));
             numbers(entries.flatMap(e => Array.from(e)), 300000);
             set(12, size);

@@ -223,7 +223,7 @@ double ChDirectSolverLS::SolveCurrent() {
     bool result = SolveSystem();
     m_timer_solve_solvercall.stop();
 
-    if (verbose) {
+    if (verbose && result) {
         double res_norm = (m_rhs - m_mat * m_sol).norm();
         cout << " Solver solve [" << m_solve_call << "]  |residual| = " << res_norm << endl;
         ////cout << "  assembly rhs+sol:  " << m_timer_solve_assembly.GetTimeSeconds() << " s" << endl;
@@ -308,6 +308,11 @@ void ChDirectSolverLS::ArchiveIn(ChArchiveIn& archive_in) {
 // ---------------------------------------------------------------------------
 
 bool ChSolverSparseLU::FactorizeMatrix(bool analyze) {
+    // A system with no active unknowns has a unique empty solution. Eigen's SparseLU allocates
+    // storage using a ratio with the number of columns as denominator, which is zero here.
+    if (m_mat.rows() == 0 && m_mat.cols() == 0)
+        return true;
+
     if (analyze) {
         m_engine.analyzePattern(m_mat);
         // Note: Eigen does not set info after the analyzePattern call -> no possible failure here
@@ -324,11 +329,19 @@ bool ChSolverSparseLU::FactorizeMatrix(bool analyze) {
 }
 
 bool ChSolverSparseLU::SolveSystem() {
+    // Solve and SolveCurrent have already sized the solution to the right-hand side.
+    if (m_mat.rows() == 0 && m_mat.cols() == 0)
+        return m_rhs.size() == 0;
+
     m_sol = m_engine.solve(m_rhs);
     return (m_engine.info() == Eigen::Success);
 }
 
 void ChSolverSparseLU::PrintErrorMessage() {
+    if (m_mat.rows() == 0 && m_mat.cols() == 0) {
+        cout << "SparseLU requires an empty right-hand side for a 0 x 0 matrix" << endl;
+        return;
+    }
     // There are only three possible return codes (see Eigen SparseLU.h)
     switch (m_engine.info()) {
         case Eigen::Success:
