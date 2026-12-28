@@ -1,11 +1,12 @@
 // Replay field-pressure.sh using the same units and tolerances as field_pressure.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createFieldHeat, createFieldStressMaterial } from "../web/chrono.mjs";
+import { createElementLoads, createFieldHeat, createFieldStressMaterial } from "../web/chrono.mjs";
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm";
 const module = await WebAssembly.compile(await readFile(path));
 const { pressureLoad, model, newton } = await createFieldStressMaterial(module);
+const { tetraPressure } = await createElementLoads(module);
 const heat = await createFieldHeat(module);
 const csv = async name => (await readFile(new URL(name, import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
@@ -27,6 +28,11 @@ for (const [data, compiledQuirks] of [[rows, false], [legacy, true]]) {
         const [n, face, order, pressure] = r;
         const loads = pressureLoad(n === 4 ? tet : hex, face, pressure, order, { compiledQuirks });
         near([...loads.nodes, ...loads.forces.flat()], r.slice(10));
+        if (n === 4 && !compiledQuirks) {
+            // The ordinary FEA pressure uses a different face order, but agrees on reference coordinates.
+            const ordinary = tetraPressure(tet, face, pressure, { points: order });
+            near(loads.forces.flat(), loads.nodes.flatMap(i => ordinary[i]));
+        }
     }
 }
 for (const nodes of [tet, hex]) {
