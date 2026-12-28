@@ -157,6 +157,18 @@ TEST(Apgd, SubnormalSchurScale) {
     }
 }
 
+TEST(Apgd, OverflowingResidualProbePreservesFiniteWarmStart) {
+    Problem p;
+    // The gradient at the seed is -x. The unprojected probe x - (-x)
+    // overflows even though the bilateral residual and M^-1 J' x fit.
+    const double x = std::ldexp(1., 1023);
+    p.solver.SetMaxIterations(0);
+    p.a.GetInvMass()(0, 0) = 0.5;
+    p.Add(p.first, 1, 0, 1.5 * x, x);
+    EXPECT_EQ(p.Solve(), x);
+    EXPECT_EQ(p.first.GetLagrangeMultiplier(), x);
+}
+
 TEST(Apgd, OverflowingTrialRecoversByBacktracking) {
     Problem p;
     p.b.GetInvMass()(0, 0) = std::ldexp(1., 30);

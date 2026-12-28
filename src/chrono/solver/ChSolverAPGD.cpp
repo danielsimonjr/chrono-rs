@@ -15,6 +15,7 @@
 #include "chrono/solver/ChSolverAPGD.h"
 
 #include "chrono/solver/ChConstraintContactNormal.h"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -144,18 +145,30 @@ double ChSolverAPGD::Solve(ChSystemDescriptor& sysd) {
     auto projected_norm = [&](const ChVectorDynamic<>& point) {
         sysd.SchurComplementProduct(gradient, point);
         gradient -= r;
-        const auto trial = [&](int i) { return point(i) - (tiny_scale > 0 ? gradient(i) / tiny_scale : probe * gradient(i)); };
-        for (int i = 0; i < nc; ++i)
-            tmp(i) = trial(i);
-        if (!tmp.allFinite())
-            throw std::runtime_error("Nonfinite APGD gradient projection");
+        // A finite seed minus a finite offset can overflow. Shorten only
+        // that unrepresentable probe, retaining a common step for the cone.
+        double step = probe;
+        double divisor = tiny_scale;
+        const auto trial = [&](int i) {
+            return point(i) - (divisor > 0 ? gradient(i) / divisor : step * gradient(i));
+        };
+        for (int retry = 0;; ++retry) {
+            for (int i = 0; i < nc; ++i)
+                tmp(i) = trial(i);
+            if (tmp.allFinite())
+                break;
+            if (retry == 64 || !gradient.allFinite())
+                throw std::runtime_error("Nonfinite APGD gradient projection");
+            divisor = 0;
+            step = std::min(step, 1.0) * 0.5;
+        }
         sysd.ConstraintsProject(tmp);
         for (int i = 0; i < nc; ++i) {
             // Do not subtract two large, nearly equal multipliers when
             // projection left the step unchanged.
             if (tmp(i) != trial(i)) {
                 const double change = point(i) - tmp(i);
-                gradient(i) = tiny_scale > 0 ? change * tiny_scale : change / probe;
+                gradient(i) = divisor > 0 ? change * divisor : change / step;
             }
         }
         const double error = gradient.stableNorm();

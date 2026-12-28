@@ -285,20 +285,38 @@ impl Apgd {
         } else {
             1. / (n as f64 * n as f64)
         };
-        let offset = |g: f64| tiny_scale.map_or_else(|| probe * g, |s| g / s);
         let projected_norm = |point: &[f64], image: &[f64], work: &mut [f64]| {
-            for i in 0..n {
-                work[i] = point[i] - offset(image[i] - rhs[i]);
+            // Two finite operands can overflow the trial subtraction before
+            // the line search. Shorten only an unrepresentable probe. Use
+            // one step for the full cone and for undoing the projection.
+            let mut step = probe;
+            let mut divisor = tiny_scale;
+            let trial = |i: usize, step: f64, divisor: Option<f64>| {
+                let g = image[i] - rhs[i];
+                point[i] - divisor.map_or_else(|| step * g, |s| g / s)
+            };
+            for retry in 0..=64 {
+                for (i, value) in work.iter_mut().enumerate() {
+                    *value = trial(i, step, divisor);
+                }
+                if work.iter().all(|value| value.is_finite()) {
+                    break;
+                }
+                if ARCHIVED || retry == 64 {
+                    return Err(SolveError::NumericalOverflow);
+                }
+                divisor = None;
+                step = step.min(1.) * 0.5;
             }
             project(work)?;
             for i in 0..n {
                 let g = image[i] - rhs[i];
                 // Avoid losing the gradient to cancellation at a large seed.
-                work[i] = if !ARCHIVED && work[i] == point[i] - offset(g) {
+                work[i] = if !ARCHIVED && work[i] == trial(i, step, divisor) {
                     g
                 } else {
                     let change = point[i] - work[i];
-                    tiny_scale.map_or_else(|| change / probe, |s| change * s)
+                    divisor.map_or_else(|| change / step, |s| change * s)
                 };
             }
             norm(work)

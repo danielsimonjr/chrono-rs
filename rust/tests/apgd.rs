@@ -392,3 +392,19 @@ fn subnormal_scale_and_seed_fallback() {
         assert_eq!(rows[0].lambda, seed + 1.);
     }
 }
+
+#[test]
+fn overflowing_residual_probe_preserves_the_finite_seed() {
+    let solver = Apgd {
+        max_iterations: 1,
+        tolerance: f64::MAX,
+        warm_start: true,
+    };
+    let x = 2f64.powi(1023);
+    let mut rows = [Constraint::bilateral(vec![(0, 1.)], -1.5 * x)];
+    rows[0].lambda = x;
+    let report = solver.solve(&[0.5], &[0.], &mut rows).unwrap();
+    assert_eq!(report.residual, x);
+    assert_eq!(rows[0].lambda, x);
+    assert_eq!(report.velocity, [0.5 * x]);
+}
