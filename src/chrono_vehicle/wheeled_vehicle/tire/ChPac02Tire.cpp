@@ -25,7 +25,7 @@
 //  - parametrization is given by a TIR file (Tiem Orbit Format,
 //    ADAMS/Car compatible)
 //  - unit conversion is implemented but only tested for SI units
-//  - optional inflation pressure dependency is implemented, but not tested
+//  - optional pressure dependency with actual and nominal inflation pressures
 //  - this implementation could be validated for the FED-Alpha vehicle and rsp.
 //    tire data sets against KRC test results from a NATO CDT
 // =============================================================================
@@ -37,6 +37,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <locale>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
 
 #include "chrono/core/ChDataPath.h"
 #include "chrono/functions/ChFunctionSineStep.h"
@@ -195,11 +199,11 @@ void ChPac02Tire::CalcFxyMz(double& Fx, double& Fy, double& Mz, double kappa, do
     Fy0 = Dy * std::sin(Cy * std::atan(Y1 - Ey * (Y1 - std::atan(Y1)))) + Svy;
 
     // not Pacejka: grip saturation longitudinal ------------------------
-    m_states.grip_sat_x = std::abs((Fx0 - Svx) / Fz) / std::abs(Dx / Fz);
+    m_states.grip_sat_x = Dx > 0 ? std::abs((Fx0 - Svx) / Dx) : 0;
     ChClampValue(m_states.grip_sat_x, 0.0, 1.0);
     //-------------------------------------------------------------------
     // not Pacejka: grip saturation lateral -----------------------------
-    m_states.grip_sat_y = std::abs((Fy0 - Svy) / Fz) / std::abs(Dy / Fz);
+    m_states.grip_sat_y = Dy > 0 ? std::abs((Fy0 - Svy) / Dy) : 0;
     ChClampValue(m_states.grip_sat_y, 0.0, 1.0);
     //-------------------------------------------------------------------
 
@@ -207,7 +211,7 @@ void ChPac02Tire::CalcFxyMz(double& Fx, double& Fy, double& Mz, double kappa, do
     // steady state alignment torque / pneumatic trail
     double gamma_z = gamma * m_par.LGAZ;
     double Sht = m_par.QHZ1 + m_par.QHZ2 * m_states.dfz0 + (m_par.QHZ3 + m_par.QHZ4 * m_states.dfz0) * gamma_z;
-    double Shf = Shy + Svy / Ky;
+    double Shf = Shy + (Ky != 0 ? Svy / Ky : 0);
     double alpha_r = alpha + Shf;
     double alpha_t = alpha + Sht;
     double Ct = m_par.QCZ1;
@@ -255,18 +259,21 @@ void ChPac02Tire::CalcFxyMz(double& Fx, double& Fy, double& Mz, double kappa, do
             // combined Fx, Fy, Mz calculation
             if (m_use_friction_ellipsis) {
                 // combining without rsp. Pacejka coefficients, ADAMs
-                double kappa_c = kappa + Shx + Svx / Kx;
-                double alpha_c = alpha + Shy + Svy / Ky;
-                double alpha_s = std::sin(alpha_c);
-                double beta = std::acos(std::abs(kappa_c) / hypot(kappa_c, alpha_s));
-                double mu_x_act = std::abs((Fx0 - Svx) / Fz);
-                double mu_y_act = std::abs((Fy0 - Svy) / Fz);
-                double mu_x_max = Dx / Fz;
-                double mu_y_max = Dy / Fz;
-                double mu_x_c = 1.0 / hypot(1.0 / mu_x_act, std::tan(beta) / mu_y_max);
-                double mu_y_c = std::tan(beta) / hypot(1.0 / mu_x_max, std::tan(beta) / mu_y_act);
-                Fx = Fx0 * mu_x_c / mu_x_act;
-                Fy = Fy0 * mu_y_c / mu_y_act;
+                // Substitute tan(beta) = |sin(alpha_c) / kappa_c| and cancel Fz and the
+                // active friction factors before dividing. At rest and on either slip
+                // axis use the uncombined forces, including any vertical shifts.
+                const double k = std::abs(kappa_x + (Kx != 0 ? Svx / Kx : 0));
+                const double a = std::abs(std::sin(alpha_y + (Ky != 0 ? Svy / Ky : 0)));
+                Fx = Fx0;
+                Fy = Fy0;
+                if (k > 0 && a > 0) {
+                    const double x = k * Dy;
+                    const double y = a * Dx;
+                    if (x > 0)
+                        Fx *= x / std::hypot(x, a * (Fx0 - Svx));
+                    if (y > 0)
+                        Fy *= y / std::hypot(y, k * (Fy0 - Svy));
+                }
                 Mz = -t * Fy + Mzr;
             } else {
                 // use rsp. Pacejka coefficients for combining
@@ -361,7 +368,8 @@ double ChPac02Tire::CalcMy(double Fx, double Fz, double gamma) {
 // -----------------------------------------------------------------------------
 
 void ChPac02Tire::SetMFParamsByFile(const std::string& tirFileName) {
-    FILE* fp = fopen(tirFileName.c_str(), "r+");
+    std::unique_ptr<FILE, int (*)(FILE*)> file(fopen(tirFileName.c_str(), "r"), &fclose);
+    FILE* fp = file.get();
     if (fp == NULL) {
         std::cerr << "TIR File not found <" << tirFileName << ">!" << std::endl;
         throw std::runtime_error("TIR File not found <" + tirFileName + ">!");
@@ -401,16 +409,13 @@ void ChPac02Tire::SetMFParamsByFile(const std::string& tirFileName) {
         m_par.QSY8 = 0;
         m_par.QPFZ1 = 0;
     }
-
-    fclose(fp);
 }
 
 bool ChPac02Tire::FindSectionStart(const std::string& sectName, FILE* fp) {
     bool ret = false;
     rewind(fp);
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -420,7 +425,7 @@ bool ChPac02Tire::FindSectionStart(const std::string& sectName, FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // don't process pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // section name contained in line?
         size_t npos = sbuf.find(sectName);
@@ -438,9 +443,8 @@ void ChPac02Tire::LoadSectionUnits(FILE* fp) {
         std::cerr << "Desired section [UNITS] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -450,7 +454,7 @@ void ChPac02Tire::LoadSectionUnits(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -579,9 +583,8 @@ void ChPac02Tire::LoadSectionModel(FILE* fp) {
         std::cerr << "Desired section [MODEL] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -591,7 +594,7 @@ void ChPac02Tire::LoadSectionModel(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -691,9 +694,8 @@ void ChPac02Tire::LoadSectionDimension(FILE* fp) {
         std::cerr << "Desired section [DIMENSION] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -703,7 +705,7 @@ void ChPac02Tire::LoadSectionDimension(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -749,9 +751,8 @@ void ChPac02Tire::LoadSectionVertical(FILE* fp) {
         std::cerr << "Desired section [VERTICAL] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -761,7 +762,7 @@ void ChPac02Tire::LoadSectionVertical(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -828,9 +829,8 @@ void ChPac02Tire::LoadSectionScaling(FILE* fp) {
         std::cerr << "Desired section [SCALING_COEFFICIENTS] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -840,7 +840,7 @@ void ChPac02Tire::LoadSectionScaling(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -964,9 +964,8 @@ void ChPac02Tire::LoadSectionLongitudinal(FILE* fp) {
         std::cerr << "Desired section [LONGITUDINAL_COEFFICIENTS] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -976,7 +975,7 @@ void ChPac02Tire::LoadSectionLongitudinal(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -1006,6 +1005,9 @@ void ChPac02Tire::LoadSectionLongitudinal(FILE* fp) {
         }
         if (skey.compare("PDX2") == 0) {
             m_par.PDX2 = stod(sval);
+        }
+        if (skey.compare("PDX3") == 0) {
+            m_par.PDX3 = stod(sval);
         }
         if (skey.compare("PEX1") == 0) {
             m_par.PEX1 = stod(sval);
@@ -1088,9 +1090,8 @@ void ChPac02Tire::LoadSectionOverturning(FILE* fp) {
         std::cerr << "Desired section [OVERTURNING_COEFFICIENTS] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -1100,7 +1101,7 @@ void ChPac02Tire::LoadSectionOverturning(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -1167,9 +1168,8 @@ void ChPac02Tire::LoadSectionLateral(FILE* fp) {
         std::cerr << "Desired section [LATERAL_COEFFICIENTS] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -1179,7 +1179,7 @@ void ChPac02Tire::LoadSectionLateral(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -1324,9 +1324,8 @@ void ChPac02Tire::LoadSectionRolling(FILE* fp) {
         std::cerr << "Desired section [ROLLING_COEFFICIENTS] not found.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -1336,7 +1335,7 @@ void ChPac02Tire::LoadSectionRolling(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -1388,57 +1387,56 @@ void ChPac02Tire::LoadSectionRolling(FILE* fp) {
 }
 
 void ChPac02Tire::LoadSectionConditions(FILE* fp) {
-    bool ok = FindSectionStart("[TIRE_CONDITIONS]", fp);
-    if (!ok) {
+    m_tire_conditions_found = false;
+    if (!FindSectionStart("[TIRE_CONDITIONS]", fp)) {
         std::cerr << "Desired section [TIRE_CONDITIONS] not found, older Pacejka file version.\n";
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
-        // remove leading white space
-        size_t l = strlen(line);
-        size_t ipos = 0;
-        while (isblank(line[ipos])) {
-            if (ipos < l)
-                ipos++;
-        }
-        std::string sbuf(line + ipos);
-        // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+    bool ip_ok = false;
+    bool ip_nom_ok = false;
+    char line[201];
+    while (fgets(line, 200, fp)) {
+        std::string row(line);
+        const auto first = row.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos || row[first] == '!' || row[first] == '$')
             continue;
-        // leave, since a new section is reached
-        if (sbuf.front() == '[')
+        if (row[first] == '[')
             break;
-        // this should be a data line
-        // there can be a trailing comment
-        size_t trpos = sbuf.find_first_of("$");
-        if (trpos != std::string::npos) {
-            sbuf = sbuf.substr(0, trpos - 1);
-        }
-        // not all entries are of numerical type!
-        size_t eqpos = sbuf.find_first_of("=");
-        if (eqpos == std::string::npos)
+        const auto equal = row.find('=');
+        if (equal == std::string::npos)
             continue;
-        std::string skey, sval;
-        skey = sbuf.substr(0, eqpos);
-        sval = sbuf.substr(eqpos + 1);
-        size_t sppos = skey.find_first_of(" ");
-        if (sppos != std::string::npos) {
-            skey = skey.substr(0, sppos);
-        }
-        bool ip_ok = false;
-        if (skey.compare("IP") == 0) {
-            m_par.IP = m_par.u_pressure * stod(sval);
+        const auto key = row.substr(first, row.find_first_of(" \t=", first) - first);
+        if (key == "IP") {
+            m_par.IP = m_par.u_pressure * std::stod(row.substr(equal + 1));
             ip_ok = true;
-        }
-        bool ip_nom_ok = false;
-        if (skey.compare("IP_NOM") == 0) {
-            m_par.IP_NOM = m_par.u_pressure * stod(sval);
+        } else if (key == "IP_NOM") {
+            m_par.IP_NOM = m_par.u_pressure * std::stod(row.substr(equal + 1));
             ip_nom_ok = true;
         }
-        m_tire_conditions_found = ip_ok && ip_nom_ok;
     }
+    m_tire_conditions_found = ip_ok && ip_nom_ok;
+}
+
+// Read a complete numeric pair or stop at the next section. Blank lines, column
+// headers and comments are allowed in both the deflection and bottoming curves.
+static bool ReadCurvePoint(FILE* fp, const char* section, double& x, double& y) {
+    char line[201];
+    while (fgets(line, 200, fp)) {
+        std::string row(line);
+        const auto first = row.find_first_not_of(" \t\r\n\v\f");
+        if (first == std::string::npos || row[first] == '{' || row[first] == '!' || row[first] == '$')
+            continue;
+        if (row[first] == '[')
+            return false;
+        std::istringstream values(row.substr(0, row.find_first_of("$!")));
+        values.imbue(std::locale::classic());
+        if (!(values >> x >> y) || !std::isfinite(x) || !std::isfinite(y) || !(values >> std::ws).eof())
+            throw std::invalid_argument(std::string(section) + ": expected a deflection and load, got " + row);
+        return true;
+    }
+    if (ferror(fp))
+        throw std::runtime_error(std::string(section) + ": cannot read curve");
+    return false;
 }
 
 void ChPac02Tire::LoadVerticalTable(FILE* fp) {
@@ -1448,37 +1446,13 @@ void ChPac02Tire::LoadVerticalTable(FILE* fp) {
         return;
     }
     std::vector<double> xval, yval;
-    while (true) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
-        if (feof(fp))
-            break;
-        // remove leading white space
-        size_t l = strlen(line);
-        size_t ipos = 0;
-        while (isblank(line[ipos])) {
-            if (ipos < l)
-                ipos++;
-        }
-        std::string sbuf(line + ipos);
-        // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$' || sbuf.front() == '{')
-            continue;
-        // leave, since a new section is reached
-        if (sbuf.front() == '[')
-            break;
-        // this should be a data line
-        // there can be a trailing comment
-        size_t trpos = sbuf.find_first_of("$");
-        if (trpos != std::string::npos) {
-            sbuf = sbuf.substr(0, trpos - 1);
-        }
-        size_t sz;
-        double x = m_par.u_length * stod(sbuf, &sz);
-        double y = m_par.u_force * stod(sbuf.substr(sz), &sz);
-        xval.push_back(x / m_par.UNLOADED_RADIUS);
-        yval.push_back(y / m_par.FNOMIN);
+    double depth, load;
+    while (ReadCurvePoint(fp, "[DEFLECTION_LOAD_CURVE]", depth, load)) {
+        xval.push_back(m_par.u_length * depth / m_par.UNLOADED_RADIUS);
+        yval.push_back(m_par.u_force * load / m_par.FNOMIN);
     }
+    if (xval.size() < 2)
+        throw std::invalid_argument("[DEFLECTION_LOAD_CURVE]: at least two points are required");
     size_t ndata = xval.size();
     Eigen::MatrixXd M(ndata, 2);
     Eigen::VectorXd r(ndata);
@@ -1515,36 +1489,9 @@ void ChPac02Tire::LoadBottomingTable(FILE* fp) {
         std::cerr << "Desired section [BOTTOMING_CURVE] not found, no bottoming stiffness set." << std::endl;
         return;
     }
-    while (true) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
-        if (feof(fp))
-            break;
-        // remove leading white space
-        size_t l = strlen(line);
-        size_t ipos = 0;
-        while (isblank(line[ipos])) {
-            if (ipos < l)
-                ipos++;
-        }
-        std::string sbuf(line + ipos);
-        // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$' || sbuf.front() == '{')
-            continue;
-        // leave, since a new section is reached
-        if (sbuf.front() == '[')
-            break;
-        // this should be a data line
-        // there can be a trailing comment
-        size_t trpos = sbuf.find_first_of("$");
-        if (trpos != std::string::npos) {
-            sbuf = sbuf.substr(0, trpos - 1);
-        }
-        size_t sz;
-        double x = m_par.u_length * stod(sbuf, &sz);
-        double y = m_par.u_force * stod(sbuf.substr(sz), &sz);
-        m_bott_map.AddPoint(x, y);
-    }
+    double depth, load;
+    while (ReadCurvePoint(fp, "[BOTTOMING_CURVE]", depth, load))
+        m_bott_map.AddPoint(m_par.u_length * depth, m_par.u_force * load);
     if (m_bott_map.GetTable().size() >= 3)
         m_bottoming_table_found = true;
 }
@@ -1555,9 +1502,8 @@ void ChPac02Tire::LoadSectionAligning(FILE* fp) {
         std::cerr << "Desired section [ALIGNING_COEFFICIENTS] not found." << std::endl;
         return;
     }
-    while (!feof(fp)) {
-        char line[201];
-        fgets(line, 200, fp);  // buffer one line
+    char line[201];
+    while (fgets(line, 200, fp)) {
         // remove leading white space
         size_t l = strlen(line);
         size_t ipos = 0;
@@ -1567,7 +1513,7 @@ void ChPac02Tire::LoadSectionAligning(FILE* fp) {
         }
         std::string sbuf(line + ipos);
         // skip pure comment lines
-        if (sbuf.front() == '!' || sbuf.front() == '$')
+        if (sbuf.empty() || sbuf.front() == '!' || sbuf.front() == '$')
             continue;
         // leave, since a new section is reached
         if (sbuf.front() == '[')
@@ -1704,6 +1650,10 @@ void ChPac02Tire::Initialize(std::shared_ptr<ChWheel> wheel) {
 
     // Let derived class set the MF tire parameters
     SetMFParams();
+    const double reference = m_par.IP_NOM * m_par.LIP;
+    if (!std::isfinite(m_par.IP) || m_par.IP <= 0 || !std::isfinite(m_par.IP_NOM) || m_par.IP_NOM <= 0 ||
+        !std::isfinite(reference) || reference <= 0 || !std::isfinite((m_par.IP - reference) / reference))
+        throw std::invalid_argument("Pac02 requires finite positive IP, IP_NOM and scaled reference pressure");
 
     // Build the lookup table for penetration depth as function of intersection area
     // (used only with the ChTire::ENVELOPE method for terrain-tire collision detection)
@@ -1778,6 +1728,12 @@ void ChPac02Tire::Synchronize(double time, const ChTerrain& terrain) {
         ChVector3d vel = wheel_state.lin_vel;
         m_data.vel = m_data.frame.TransformDirectionParentToLocal(vel);
 
+        // Vertical stiffness and the steady-state law must use the same current
+        // pressure ratio and signed contact-frame camber (in radians).
+        m_states.Pi0_prime = m_par.IP_NOM * m_par.LIP;
+        m_states.dpi = (m_par.IP - m_states.Pi0_prime) / m_states.Pi0_prime;
+        m_states.gamma = ChClamp(GetCamberAngle(), -m_gamma_limit, m_gamma_limit);
+
         // Generate normal contact force (recall, all forces are reduced to the wheel
         // center). If the resulting force is negative, the disc is moving away from
         // the terrain so fast that no contact force is generated.
@@ -1785,7 +1741,7 @@ void ChPac02Tire::Synchronize(double time, const ChTerrain& terrain) {
         // a positive velocity means a decreasing depth, not an increasing depth
         double Fn_mag = GetNormalStiffnessForce(m_data.depth) + GetNormalDampingForce(m_data.depth, -m_data.vel.z());
 
-        if (Fn_mag < 0) {
+        if (Fn_mag <= 0) {
             Fn_mag = 0;
             m_data.in_contact = false;  // Skip Force and moment calculations when the normal force = 0
         }
@@ -1804,15 +1760,10 @@ void ChPac02Tire::Synchronize(double time, const ChTerrain& terrain) {
         m_states.disc_normal = disc_normal;
         m_states.Fz0_prime = m_par.FNOMIN * m_par.LFZO;
         m_states.dfz0 = (Fn_mag - m_states.Fz0_prime) / m_states.Fz0_prime;
-        m_states.Pi0_prime = m_par.IP_NOM * m_par.LIP;
-        m_states.dpi = (m_par.IP - m_states.Pi0_prime) / m_states.Pi0_prime;
         // Ensure that kappa stays between -1 & 1
         ChClampValue(m_states.kappa, -1.0, 1.0);
         // Ensure that alpha stays between -pi()/2 & pi()/2 (a little less to prevent tan from going to infinity)
         ChClampValue(m_states.alpha, -CH_PI_2 + 0.01, CH_PI_2 - 0.01);
-        // Clamp |gamma| to specified value: Limit due to tire testing, avoids erratic extrapolation. m_gamma_limit is
-        // in rad too.
-        ChClampValue(m_states.gamma, -m_gamma_limit, m_gamma_limit);
     } else {
         // Reset all states if the tire comes off the ground.
         m_data.normal_force = 0;
@@ -1829,7 +1780,7 @@ void ChPac02Tire::Synchronize(double time, const ChTerrain& terrain) {
         m_states.Fz0_prime = 0;
         m_states.dfz0 = 0;
         m_states.Pi0_prime = 0;
-        m_states.dpi = 1;
+        m_states.dpi = 0;
         m_states.brx = 0;
         m_states.bry = 0;
         m_states.disc_normal = ChVector3d(0, 0, 0);

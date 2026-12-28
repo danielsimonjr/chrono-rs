@@ -1,0 +1,152 @@
+// Extra prescribed-state checks for models-feda-tire.sh. Built with
+// -fno-access-control to inspect the inputs of the vertical and slip laws.
+#pragma once
+
+namespace pac02 {
+using namespace chrono;
+using namespace chrono::vehicle;
+
+static void check(bool ok, const char* what) {
+    if (!ok)
+        throw std::runtime_error(what);
+}
+
+static bool close(double a, double b) {
+    return std::abs(a - b) < 1e-12 * std::max(1., std::abs(b));
+}
+
+static std::string replace(std::string text, const std::string& from, const std::string& to) {
+    const auto pos = text.find(from);
+    check(pos != std::string::npos, "missing regression input");
+    return text.replace(pos, from.size(), to);
+}
+
+static std::vector<rig::Row> pressure_rows(double radius) {
+    const double z = radius - 0.025;
+    // Initial, repeated, tilted both ways, beyond the limit, separation,
+    // recontact, rest, lateral motion, forward motion and rest again.
+    std::vector<rig::Row> rows;
+    for (double angle : {0., 0., 0.025, -0.025, 0.1, -0.1})
+        rows.push_back({0.001, z, angle, 4., 0., 0., 10., 0.8f});
+    rows.push_back({0.001, radius + 0.05, -0.1, 4., 0., 0., 10., 0.8f});
+    rows.push_back(rows.front());
+    rows.push_back({0.001, z, 0., 0., 0., 0., 0., 0.8f});
+    rows.push_back({0.001, z, 0., 0., 0.1, 0., 0., 0.8f});
+    rows.push_back({0.001, z, 0., 4., 0., 0., 10., 0.8f});
+    rows.push_back({0.001, z, 0., 0., 0., 0., 0., 0.8f});
+    return rows;
+}
+
+static void regression(std::ostream& csv, const std::string& inputs, const std::string& tmp) {
+    std::ifstream file(inputs + "/pac02-pressure.tir");
+    const std::string source((std::istreambuf_iterator<char>(file)), {});
+    const std::string json = inputs + "/pac02-pressure.json";
+    SetVehicleDataPath(tmp + "/");
+    auto from_tir = [&](const std::string& text) {
+        std::ofstream(tmp + "/probe.tir") << text;
+        rapidjson::Document doc;
+        doc.Parse(R"({"Name":"probe","Type":"Tire","Template":"Pac02Tire","Mass":10,"Inertia":[1,1,1],
+                       "Coefficient of Friction":0.8,"TIR Specification File":"probe.tir"})");
+        return chrono_types::make_shared<Pac02Tire>(doc);
+    };
+    std::shared_ptr<ChSystemNSC> system;
+    auto load = [&](const std::string& text) { return initialized(from_tir(text), system); };
+
+    // Both table readers treat separators and comments alike, preserve a final
+    // row without a line feed, and diagnose a malformed nonempty row.
+    const std::string curve = "{pen fz}\n0 0\n0.025 5000\n0.05 10000";
+    const auto tables = source + "[DEFLECTION_LOAD_CURVE]\n" + curve + "\n[BOTTOMING_CURVE]\n" + curve;
+    auto plain = load(tables);
+    auto spaced = load(replace(replace(tables, "0 0\n", "0 0\n \t\r\n"), "5000\n0.05", "5000$note\n\n0.05") +
+                       "\n\t\r\n");
+    check(close(plain->m_par.QFZ1, 20.) && close(plain->m_par.QFZ1, spaced->m_par.QFZ1) &&
+              close(plain->m_par.QFZ2, spaced->m_par.QFZ2) && plain->m_bott_map.GetTable().size() == 3 &&
+              plain->m_bott_map.GetTable() == spaced->m_bott_map.GetTable(),
+          "blank curve rows changed fitted coefficients or interpolation points");
+    for (const char* section : {"[DEFLECTION_LOAD_CURVE]", "[BOTTOMING_CURVE]"}) {
+        try {
+            load(source + section + "\n0 0\n1 2 garbage\n");
+            check(false, "malformed curve not rejected");
+        } catch (const std::invalid_argument& e) {
+            check(std::string(e.what()).find(section) != std::string::npos, "missing curve diagnostic");
+        }
+    }
+
+    const std::string pair = "IP = 300\nIP_NOM = 200";
+    auto coefficients = [](const auto& p) {
+        return std::array<double, 12>{p.PPX1, p.PPX2, p.PPX3, p.PPX4, p.PPY1, p.PPY2, p.PPY3, p.PPY4,
+                                      p.QSY1, p.QSY2, p.QSY8, p.QPFZ1};
+    };
+    for (const char* keys : {"IP = 300", "IP_NOM = 200", ""}) {
+        auto t = load(replace(source, pair, keys));
+        check(!t->m_tire_conditions_found && coefficients(t->m_par) == std::array<double, 12>{},
+              "incomplete pressure section did not clear pressure terms");
+    }
+    for (auto invalid : {replace(source, "IP_NOM = 200", "IP_NOM = 0"), replace(source, "LIP = 1.25", "LIP = 0")}) {
+        try {
+            load(invalid);
+            check(false, "invalid reference pressure accepted");
+        } catch (const std::invalid_argument&) {
+        }
+    }
+    for (const char* field : {"", "PDX3 = 0"}) {
+        auto t = load(replace(source, "PDX3 = 25", field));
+        check(t->m_par.PDX3 == 0, "missing or zero PDX3");
+    }
+    auto direct = chrono_types::make_shared<Pac02Tire>(json);
+    const std::array<double, 12> expected = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.01, 0.002, 1., 0.5};
+    for (auto t : {direct, load(source), load(replace(source, pair, "IP_NOM = 200\nIP = 300"))}) {
+        const auto& p = t->m_par;
+        check(t->m_tire_conditions_found && p.IP == 300000 && p.IP_NOM == 200000 && coefficients(p) == expected,
+              "pressure keys, conversion or coefficient retention");
+        check(p.PDX1 == 1 && p.PDX2 == -0.05 && p.PDX3 == 25 && p.PEX1 == 0.1, "longitudinal dispatch");
+    }
+
+    auto t = load(source);
+    rig::Flat track;
+    auto spindle = t->GetWheel()->GetSpindle();
+    for (auto row : pressure_rows(t->GetRadius())) {
+        spindle->SetPos({0., 0., row.z});
+        spindle->SetRot(QuatFromAngleX(row.camber));
+        t->Synchronize(0., track);
+        if (row.z > 0.5) {
+            check(t->m_states.gamma == 0 && t->m_states.dpi == 0, "stale separated state");
+            continue;
+        }
+        const double g = std::clamp(row.camber, -3 * CH_DEG_TO_RAD, 3 * CH_DEG_TO_RAD);
+        const double load_now = (20 + 10 * g * g) * (t->GetDeflection() / 0.5) * 5000 * 1.1;
+        check(close(t->m_states.gamma, g) && close(t->m_states.dpi, 0.2) && close(t->m_data.normal_force, load_now),
+              "camber/pressure at first contact, repeated contact or recontact");
+    }
+    auto force = [&](int mode, double k, double a, double g) {
+        t->m_use_mode = mode;
+        std::array<double, 3> out;
+        t->CalcFxyMz(out[0], out[1], out[2], k, a, 5000, g);
+        return out;
+    };
+    for (double k : {0., -1.e-12, 1.e-12, 0.2}) {
+        for (double a : {0., -1.e-12, 1.e-12, 0.1}) {
+            const auto combined = force(4, k, a, 0);
+            const auto raw = force(3, k, a, 0);
+            for (int i = 0; i < 3; ++i)
+                check(std::isfinite(combined[i]) && ((k && a) || close(combined[i], raw[i])), "pure slip limit");
+        }
+    }
+    // At saturated slip X1 is clamped, so PDX3 scales the longitudinal
+    // force directly. Compare two loads at identical slip and normal force.
+    const auto straight = force(3, 1, 0, 0)[0];
+    for (double g : {-0.04, 0.04})
+        check(close(force(3, 1, 0, g)[0], straight * (1 - 25 * g * g)), "squared camber coefficient");
+    check(close(t->CalcMy(0, 5000, 0), 37.5), "rolling resistance at elevated pressure");
+    t->m_par.IP = 250000;
+    t->Synchronize(0., track);
+    check(close(t->m_data.normal_force, 5000) && close(t->CalcMy(0, 5000, 0), 31.25) &&
+              !close(force(3, 1, 0, 0)[0], straight),
+          "pressure control at scaled reference");
+
+    const auto tir_rows = sweep(4, from_tir(source), pressure_rows);
+    const auto json_rows = sweep(4, direct, pressure_rows);
+    check(tir_rows == json_rows, "TIR and JSON pressure sweeps differ");
+    csv << tir_rows;
+}
+}  // namespace pac02
