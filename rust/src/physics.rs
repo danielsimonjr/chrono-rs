@@ -1310,6 +1310,9 @@ pub struct System {
     trial_contact_loads: Vec<ContactLoad>,
     trial_contact_reactions: Vec<ContactLoad>,
     contact_reports: Vec<ContactReport>,
+    // Unlike the public reports, this bit can affect the next motor step
+    // after a checkpoint restore. Queries never change it.
+    previous_nsc_contact: bool,
     contact_meter: Option<contact_work::Meter>,
     applied: Option<applied::Applied>,
     pub(crate) nsc: Option<Nsc>,
@@ -1412,6 +1415,7 @@ impl System {
             trial_contact_loads: Vec::new(),
             trial_contact_reactions: Vec::new(),
             contact_reports: Vec::new(),
+            previous_nsc_contact: false,
             contact_meter: None,
             applied: None,
             nsc: Some(Nsc::default()),
@@ -1448,6 +1452,7 @@ impl System {
         }
         if settings.is_some() {
             self.nsc = None;
+            self.previous_nsc_contact = false;
         }
         self.smc = settings;
         if settings.is_none() {
@@ -1460,6 +1465,7 @@ impl System {
     /// friction of [Self::set_friction]: no NSC and no SMC contacts. This law is neither ChSystemNSC nor ChSystemSMC.
     pub fn set_spring_damper(&mut self) {
         self.nsc = None;
+        self.previous_nsc_contact = false;
         self.smc = None;
         self.smc_force = None;
     }
@@ -1529,6 +1535,9 @@ impl System {
         if material.is_some() {
             self.smc = None;
             self.smc_force = None;
+        }
+        if material.is_none() {
+            self.previous_nsc_contact = false;
         }
         self.nsc = material;
         true
@@ -2733,6 +2742,13 @@ impl System {
         ]
     }
 
+    // ChSystem::AdvanceDynamics invalidates an NSC system for either contact
+    // count. The previous flag changes only on commit. A failed
+    // trial or an intervening collision query cannot replace the old count.
+    pub(crate) fn refresh_for_nsc(&self, current_contacts: bool) -> bool {
+        self.nsc.is_some() && (current_contacts || self.previous_nsc_contact)
+    }
+
     // Gravity of each body for the step: the current one, or with cached weights the weight of the last update over
     // the current mass.
     fn step_gravity(&self, contacts: bool) -> Option<Vec<Vec3>> {
@@ -2740,8 +2756,7 @@ impl System {
             return None;
         }
         let cache = &self.weight_cache;
-        let stale = cache.items != Some(self.item_counts())
-            || (self.nsc.is_some() && (contacts || !self.contact_reports.is_empty()));
+        let stale = cache.items != Some(self.item_counts()) || self.refresh_for_nsc(contacts);
         Some(
             self.next
                 .iter()
@@ -2759,13 +2774,13 @@ impl System {
         let cache = &self.weight_cache;
         let current = self.compiled_quirks.cached_weight
             && cache.items == Some(self.item_counts())
-            && !(self.nsc.is_some() && !self.contact_reports.is_empty());
+            && !self.refresh_for_nsc(false);
         current.then(|| cache.forces.clone())
     }
 
     // The loads of the last update, when the step reads them (CompiledQuirks::cached_loads).
     fn current_held_loads(&self) -> Option<&crate::loads::HeldLoads> {
-        let fresh = self.nsc.is_some() && !self.contact_reports.is_empty();
+        let fresh = self.refresh_for_nsc(false);
         self.held_loads
             .as_ref()
             .filter(|h| !fresh && h.current(self.time, self.item_counts()))
@@ -3192,6 +3207,7 @@ impl System {
             body.advance(gravity, dt, spin)?;
         }
         let feeder_swaps = self.feeder_swaps();
+        let refresh_drives = self.refresh_for_nsc(!self.hits.is_empty());
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
@@ -3246,6 +3262,7 @@ impl System {
                     .then_some((&self.multipliers, &kept)),
                 shafts,
                 contacts,
+                refresh_drives,
                 &self.bodies,
                 &mut self.next,
                 dt,
@@ -3427,6 +3444,7 @@ impl System {
         if let (Some(grid), Some(trial)) = (&mut self.scm, soil) {
             grid.commit(trial);
         }
+        self.previous_nsc_contact = self.nsc.is_some() && !self.hits.is_empty();
         self.contact_reports.clear();
         self.contact_reports
             .extend(

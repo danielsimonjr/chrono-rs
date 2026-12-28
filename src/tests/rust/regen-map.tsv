@@ -799,6 +799,7 @@ motor-angle-parts.csv	motor-angle-parts		cpp.csv
 motor-driveline-queries.csv	motor-driveline		motor-driveline-queries.csv
 motor-linear-driveline.csv	motor-driveline		motor-linear-driveline.csv
 motor-rotation-driveline.csv	motor-driveline		motor-rotation-driveline.csv
+motor-setpoint-contact.csv	motor-setpoint-residual		contact.csv
 motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-setpoint-substeps.csv	motor-setpoint-substeps		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
