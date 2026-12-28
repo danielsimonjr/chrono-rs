@@ -1,3 +1,4 @@
+// For relocate-150.csv, relocate-4096.csv and steering-4096.csv, see wheeled-windows.md.
 // The JSON HMMWV stepped by WheeledVehicle::Synchronize and Advance through Wasm, against the same compiled tables as
 // rust/tests/wheeled_sync.rs (wheeled-sync.csv and wheeled-sync-state.csv, variant 0), with the same declared
 // tolerances and the compiled plane row of the revolute-spherical joint (setCompiledQuirks({
@@ -9,6 +10,7 @@
 // the engine and the converter apply the torques of the last Update (setBrakeLag, setPowertrainLag).
 // The driver reads the time as a sum of steps, as ChSystem::GetChTime does.
 import assert from "node:assert/strict";
+import { vehicleWindows } from "./support/wheeled_windows.mjs";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
@@ -272,3 +274,10 @@ assert.equal(rows.at(-1)[14], 2);
     assert.equal(s.world.addBody(), next);
 }
 console.log("wheeled sync 150-sweep restart smoke test, largest errors", worst.slice(2, 19).map(v => v.toPrecision(2)).join(" "));
+
+const windowScene = { system, car, vehicleRow, vehicleState, inputs, installed };
+await vehicleWindows(windowScene, "raw", 4096);
+await vehicleWindows(windowScene, "normalized", 4096);
+await vehicleWindows(windowScene, "steering", 4096);
+await vehicleWindows(windowScene, "relocate", 150);
+await vehicleWindows(windowScene, "relocate", 4096);

@@ -1,6 +1,6 @@
 // car.relocate (ChVehicle::Relocate) through Wasm, against the compiled vehicle table of rust/tests/wheeled_relocate.rs
-// (wheeled-relocate.csv). This mixed-sweep smoke test lacks converged restart states (#361).
-// the row after the relocation puts the reference frame exactly on (10, -5)
+// (wheeled-relocate.csv). This historical mixed-sweep smoke test predates #567. See wheeled-windows.md for separate restart checks.
+// The row after the relocation puts the reference frame exactly on (10, -5)
 // with yaw 1 rad. Height, speeds and COM velocity in chassis axes are invariant to 1e-9.
 // With brake, powertrain and tire lags the compiled plane row lowers the peak Wasm position error
 // from 3.99 mm to 0.902 mm. See wheeled-jacobian.md for the paired Rust and Wasm measurements.
