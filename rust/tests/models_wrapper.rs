@@ -143,6 +143,23 @@ fn tolerance(column: usize, start: bool) -> f64 {
     }
 }
 
+/// Preserve the default HMMWV_Full smoke limits with both compatibility options off.
+fn default_tolerance(column: usize, start: bool) -> f64 {
+    match (column, start) {
+        (2..=8, true) => 4e-5,
+        (2 | 3, false) => 0.02,
+        (4, false) => 8e-4,
+        (5..=8, false) => 2.7e-3,
+        (9, true) => 5e-4,
+        (9, false) => 0.035,
+        (10..=13, true) => 2.5e-3,
+        (15, true) => 2e-3,
+        (10..=13, false) => 0.55,
+        (15, false) => 0.2,
+        _ => unreachable!(),
+    }
+}
+
 /// Tolerance of the reduced HMMWV for each column after step and time, for
 /// the start or the whole run.
 fn reduced_tolerance(column: usize, start: bool) -> f64 {
@@ -164,10 +181,15 @@ fn reduced_tolerance(column: usize, start: bool) -> f64 {
 
 /// Replay the wrapper `name` against `variant` of the table with the
 /// tolerances `tolerance` and return the largest error of each column.
-fn replay(name: &str, variant: f64, tolerance: fn(usize, bool) -> f64) -> [f64; 16] {
+fn replay(
+    name: &str,
+    variant: f64,
+    compiled: bool,
+    tolerance: fn(usize, bool) -> f64,
+) -> [f64; 16] {
     let cpp = reference(variant);
     let full = name == "HMMWV_Full";
-    let rust = run(name, full, full);
+    let rust = run(name, compiled, compiled);
     if full && pitman::enabled() {
         let report = |label: &str, compiled, actual: &[Vec<f64>]| {
             let startup = format!("{label}-start");
@@ -182,10 +204,12 @@ fn replay(name: &str, variant: f64, tolerance: fn(usize, bool) -> f64) -> [f64; 
             );
             pitman::report(label, compiled, actual, &cpp, 0, 2, Some(14));
         };
-        report("wrapper-timing", true, &rust);
-        for (row, timing) in [(false, true), (true, false), (false, false)] {
-            let label = if timing { "wrapper-timing" } else { "wrapper" };
-            report(label, row, &run(name, row, timing));
+        if compiled {
+            report("wrapper-timing", true, &rust);
+            report("wrapper-timing", false, &run(name, false, true));
+            report("wrapper", true, &run(name, true, false));
+        } else {
+            report("wrapper", false, &rust);
         }
     }
     assert_eq!(cpp.len(), STEPS / 20 + 1);
@@ -232,13 +256,19 @@ fn replay(name: &str, variant: f64, tolerance: fn(usize, bool) -> f64) -> [f64; 
 
 #[test]
 fn hmmwv_full_matches_the_compiled_wrapper() {
-    let worst = replay("HMMWV_Full", 0., tolerance);
+    let worst = replay("HMMWV_Full", 0., true, tolerance);
     eprintln!("largest errors {:?}", &worst[2..]);
 }
 
 #[test]
+fn hmmwv_full_defaults_smoke_test() {
+    let worst = replay("HMMWV_Full", 0., false, default_tolerance);
+    eprintln!("default smoke largest errors {:?}", &worst[2..]);
+}
+
+#[test]
 fn hmmwv_reduced_matches_the_compiled_wrapper() {
-    let worst = replay("HMMWV_Reduced", 2., reduced_tolerance);
+    let worst = replay("HMMWV_Reduced", 2., false, reduced_tolerance);
     eprintln!("largest errors {:?}", &worst[2..]);
 }
 

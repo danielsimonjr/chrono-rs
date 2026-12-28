@@ -42,6 +42,13 @@ assert.equal(world.addBody(), 0);
 const fullStart = [6.9e-07, 1.94e-07, 3.51e-07, 3.12e-10, 2.26e-07, 4.29e-07, 2.63e-07, 0.0005, 0.0025, 0.00126, 0.00118, 0.0025, 0, 1.44e-06];
 const fullWhole = [4.79e-05, 1.24e-05, 1.53e-05, 2.22e-07, 8.75e-06, 5.21e-06, 5.44e-06, 0.00357, 0.0457, 0.0328, 0.55, 0.55, 0, 0.00519];
 const tolerances = {
+    defaultFull: (column, start) => {
+        if (column >= 2 && column <= 8) return start ? 4e-5 : column <= 3 ? 0.02 : column === 4 ? 8e-4 : 2.7e-3;
+        if (column === 9) return start ? 5e-4 : 0.035;
+        if (column >= 10 && column <= 13) return start ? 2.5e-3 : 0.55;
+        if (column === 15) return start ? 2e-3 : 0.2;
+        return undefined;
+    },
     HMMWV_Full: (column, start) => (start ? fullStart : fullWhole)[column - 2],
     HMMWV_Reduced: (column, start) => {
         if (column >= 2 && column <= 4) return start ? 5e-7 : column <= 3 ? 1.5e-3 : 3e-5;
@@ -57,7 +64,8 @@ const inputs = t => ({
     steering: t > 0.4 ? 0.6 * Math.sin(2 * Math.PI * (t - 0.4)) : 0,
 });
 async function replay(name, variant, compiled, timing) {
-    const control = name === "HMMWV_Full" && !(compiled && timing);
+    const control = name === "HMMWV_Full" && compiled !== timing;
+    const defaultFull = name === "HMMWV_Full" && !compiled && !timing;
     const label = timing ? "wrapper-timing" : "wrapper";
     const report = measurements(label, compiled), startup = measurements(label + "-start", compiled);
     const rows = reference(variant);
@@ -72,7 +80,7 @@ async function replay(name, variant, compiled, timing) {
     assert.ok(car.powertrain);
     // A second vehicle in the same world is refused.
     assert.throws(() => s0.addVehicleModel(name, { tire: "tmeasy" }), RangeError);
-    const tolerance = tolerances[name];
+    const tolerance = defaultFull ? tolerances.defaultFull : tolerances[name];
     const worst = Array(16).fill(0);
     let time = 0;
     for (let i = 0, row = 0; i <= 1500; i++) {
@@ -108,12 +116,13 @@ async function replay(name, variant, compiled, timing) {
         startup.print();
         report.print();
     }
-    console.log(`models wrapper ${name} largest errors`, worst.slice(2).map(v => v.toPrecision(2)).join(" "));
+    console.log(`models wrapper ${name}${defaultFull ? " default smoke" : ""} largest errors`, worst.slice(2).map(v => v.toPrecision(2)).join(" "));
 }
 await replay("HMMWV_Full", 0, true, true);
+await replay("HMMWV_Full", 0, false, false);
 await replay("HMMWV_Reduced", 2, false, false);
 if (paired) {
-    for (const [compiled, timing] of [[false, true], [true, false], [false, false]])
+    for (const [compiled, timing] of [[false, true], [true, false]])
         await replay("HMMWV_Full", 0, compiled, timing);
 }
 // Every option key reaches the wrapper; a fixed chassis keeps its place through a step.
