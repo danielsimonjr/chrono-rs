@@ -90,6 +90,8 @@ for (const [id, solver] of [[30, "bb-contact"], [31, "apgd"]]) {
     const { world, load, count } = await scene(s[0], false);
     world.setNsc();
     world.setJointSolver(solver);
+    // Scene 31 was generated with the original C++ APGD line search.
+    if (solver === "apgd") world.setCompiledQuirks({ apgdSearch: true });
     world.setBbContactSettings({ maxIterations: 200 });
     world.setApgdSettings({ maxIterations: 200 });
     for (let step = 1; step <= 40; step++) {
