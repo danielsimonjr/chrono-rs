@@ -83,6 +83,7 @@ fn assembly(case: usize) -> WheelAssembly {
     WheelAssembly {
         wheel: WheelSpec::from_json(&data("hmmwv/wheel/HMMWV_Wheel.json")).unwrap(),
         tire,
+        tire_visual: None,
         suspension: suspension.map(|f| {
             SuspensionSpec::from_json(&data(f))
                 .unwrap()

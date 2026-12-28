@@ -18,9 +18,9 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.92%** (28,104 of 28,127 applicable entries).
+**Declaration coverage is 99.92%** (28,105 of 28,127 applicable entries).
 Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
-The audit has 23 open and 5,611 inapplicable entries.
+The audit has 22 open and 5,611 inapplicable entries.
 <!-- progress:end -->
 
 **C++ reference replay pass rate** counts each CSV in [Reference replays](#reference-replays)
@@ -242,10 +242,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 23 | 5611 | 28104 | 99.92% |
-| Rust items | 9 | 5616 | 28113 | 99.97% |
-| JavaScript items | 9 | 5647 | 28082 | 99.97% |
-| Tests | 23 | 5643 | 28072 | 99.92% |
+| Entries | 22 | 5611 | 28105 | 99.92% |
+| Rust items | 8 | 5616 | 28114 | 99.97% |
+| JavaScript items | 8 | 5647 | 28083 | 99.97% |
+| Tests | 22 | 5643 | 28073 | 99.92% |
 
 The 1607 audits have 33738 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
@@ -1203,6 +1203,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [wheel-test-rig](tests/wheel-test-rig.csv) | 595 × 5/20/55 | The compiled ChWheelTestRig with the HMMWV Fiala tire on a rigid patch: constant slip with slip angle and camber, given speed functions with settling and no gravity, DROP, SUSPEND and a discarded normal load. The recorded hub states drive the rig logic: masses, terrain placement, drop and measurement phases, motor functions and the 21 output channels. The [headless C++ rack test](../src/tests/unit_tests/vehicle/utest_VEH_wheel_rack.cpp), Rust and Wasm check geometry, material and visibility. The cylinder stays centered on the steerable rack to 1e-12 m. Compiled quirks preserve the old 0.4 m offset (#437) | [Rust](tests/wheel_test_rig.rs) · [Wasm](tests/wheel_test_rig.mjs) | [Generator](../src/tests/rust/wheel-test-rig.sh) |
 | [wheel-rig-drop](tests/wheel-rig-drop.csv) | 109 × 12/13/16/17 | The compiled ChWheelTestRig in DROP mode with the HMMWV wheel and rigid tire on a rigid patch, its ChSystemSMC with ChCollisionSystemBullet: the masses, poses and materials of the mechanism and 100 hub states of 1 ms with the contact count. The free fall matches within 2.8e-14 (4.4e-14 in Wasm) and the first contact falls in the same step; afterwards the compound child test of Bullet, which the scalar path lacks for a single primitive, separates one contact from two | [Rust](tests/wheel_rig_drop.rs) · [Wasm](tests/wheel_rig_drop.mjs) | [Generator](../src/tests/rust/wheel-rig-drop.sh) |
 | [wheel-rig-model](tests/wheel-rig-model.csv) | 708 × 4/5/8/17/20/40 | The compiled ChWheelTestRig from `Initialize` with the sparse QR solver, in nine free runs of up to 0.6 s: TEST with a TMeasy, TMsimple or mesh tire on a rigid or SCM patch, constant slip, slip angle, steering angle with feedback and steering actuator functions, a double wishbone, a three-link and a multi-link suspension at their loaded travel, DROP with a tilted cylinder tire and with a solid axle, and SUSPEND. Loads inside and outside the range of the suspension, and the first contact of a cylinder that lies flat on the patch. Setup, steering map, hub state, motor loads, tire force, slips and suspension travel; a rotational steering actuator, terrain defaults and the corrected and legacy cylinder centers during steering | [Rust](tests/wheel_rig_model.rs) · [Wasm](tests/wheel_rig_model.mjs) | [Generator](../src/tests/rust/wheel-rig-model.sh) |
+| [wheel-rig-visuals](tests/wheel-rig-visuals.csv) | 160 × 13 | `ChWheelTestRig::SetVisualizationType` at initialization for all four modes on a free TMeasy tire, a rigid mesh tire, a double wishbone and a three-link suspension. The 16 scenes compare installed body-local geometry, tire mesh selection and spring and segment shapes. | [Rust](tests/wheel_rig_visuals.rs) · [Wasm](tests/wheel_rig_visuals.mjs) | [Generator](../src/tests/rust/wheel-rig-visuals.sh) |
 | [hht-checkpoint](tests/hht-checkpoint.csv) | 96 × 64 | LinkLock and LinkMate replay from six Chrono ASCII checkpoints with adaptive timestep state | [Rust](tests/hht_checkpoint.rs) · [Wasm](tests/hht_checkpoint.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
 | [coupling-implicit](tests/coupling-implicit.csv) | 270 × 20 | Solid-first implicit drop, participant clocks, relaxation and rollback over 32 accepted windows | [Rust](tests/coupling_implicit.rs) · [Wasm](tests/coupling_implicit.mjs) | [Generator](../src/tests/rust/coupling-buoyancy.sh) |
 | [coupling-map](tests/coupling-map.csv) | 4 × 88 | Nearest-neighbor kinematics and conservative loads at four body poses | [Rust](tests/coupling_implicit.rs) · [Wasm](tests/coupling_implicit.mjs) | [Generator](../src/tests/rust/coupling-buoyancy.sh) |

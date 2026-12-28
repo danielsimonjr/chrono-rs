@@ -198,7 +198,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono_vehicle/wheeled_vehicle/steering | 7 | 161 | 0 | 7 | 154 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 0 | 2 | 39 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1245 | 0 | 30 | 1215 | 100.0% |
-| src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 2 | 20 | 115 | 98.3% |
+| src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 1 | 20 | 116 | 99.15% |
 | src/chrono_vehicle/wheeled_vehicle/tire | 23 | 420 | 0 | 28 | 392 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 0 | 2 | 12 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 0 | 1 | 12 | 100.0% |
@@ -206,7 +206,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33738 | 23 | 5611 | 28104 | 99.92% |
+| **All folders** | 1607 | 33738 | 22 | 5611 | 28105 | 99.92% |
 
 ## Entries by source
 
@@ -1772,7 +1772,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [ChSuspensionTestRigInteractiveDriver.h](ChSuspensionTestRigInteractiveDriver.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChSuspensionTestRigVisualSystemIRR.h](ChSuspensionTestRigVisualSystemIRR.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
 | [ChSuspensionTestRigVisualSystemVSG.h](ChSuspensionTestRigVisualSystemVSG.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
-| [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 2 | 1 | 49 | 1 / 1 / 50 | 1 / 1 / 50 | 2 / 1 / 49 | 98.0% | 98.0% | 96.1% |
+| [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 1 | 1 | 50 | 0 / 1 / 51 | 0 / 1 / 51 | 1 / 1 / 50 | 100.0% | 100.0% | 98.0% |
 | [ANCFTire.h](ANCFTire.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [ANCFToroidalTire.h](ANCFToroidalTire.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChANCFTire.h](ChANCFTire.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33738 | 23 | 5611 | 28104 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 23 / 5643 / 28072 | 99.97% | 99.97% | 99.92% |
+| **All reviewed declarations** | 33738 | 22 | 5611 | 28105 | 8 / 5616 / 28114 | 8 / 5647 / 28083 | 22 / 5643 / 28073 | 99.97% | 99.97% | 99.92% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

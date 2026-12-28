@@ -19,6 +19,8 @@ use crate::{
     soil::Soil,
     terrain::{DiscMethod, Terrain},
     vehicle_cosim::TerrainForce,
+    vehicle_models::wrapper::{VehiclePart, VehicleShapes},
+    wheel::TireVisual,
     wheel::{HandlingModel, RigidTire, Side, TMeasyModel, WheelSpec},
     wheeled::SuspensionSpec,
 };
@@ -55,6 +57,9 @@ pub enum WheelRigTire {
 pub struct WheelAssembly {
     pub wheel: WheelSpec,
     pub tire: WheelRigTire,
+    /// JSON visualization width, side mesh names and rigid contact mesh.
+    /// For a manually constructed tire, None uses its physical dimensions.
+    pub tire_visual: Option<TireVisual>,
     pub suspension: Option<SuspensionSpec>,
     /// Take `ChSuspension::GetMass` as compiled (`Axle::compiled_mass`).
     pub compiled_quirks: bool,
@@ -71,6 +76,7 @@ impl WheelAssembly {
         mesh: impl FnOnce(&str) -> Option<String>,
         compiled_quirks: bool,
     ) -> Option<Self> {
+        let tire_visual = TireVisual::from_json(tire);
         let tire = if let Some(model) = TMeasyModel::from_json(tire) {
             WheelRigTire::TMeasy(model)
         } else if let Some(model) = HandlingModel::from_json(tire) {
@@ -94,8 +100,25 @@ impl WheelAssembly {
         Some(Self {
             wheel: WheelSpec::from_json(wheel)?,
             tire,
+            tire_visual,
             suspension,
             compiled_quirks,
+        })
+    }
+
+    fn visual_tire(&self) -> TireVisual {
+        self.tire_visual.clone().unwrap_or_else(|| {
+            let (radius, width) = match &self.tire {
+                WheelRigTire::TMeasy(t) => (t.design.radius, t.design.width),
+                WheelRigTire::Handling(t) => (t.radius(), t.width()),
+                WheelRigTire::Rigid(t, _) => (t.radius, t.width),
+            };
+            TireVisual {
+                radius,
+                width,
+                meshes: None,
+                contact_mesh: None,
+            }
         })
     }
 
@@ -261,6 +284,7 @@ pub struct WheelRigModel {
     train: Train,
     couplings: Couplings,
     parts: Parts,
+    assembly_visuals: Option<VehicleShapes>,
     hub_offset: f64,
     loaded: Option<LoadedTravel>,
     // Slip angle and actuator function at the last update of the links.
@@ -380,6 +404,10 @@ impl WheelRigModel {
             rot_motor: None,
             actuator: None,
         };
+        // As in VehicleWheelAssembly::Initialize, bind suspension shapes at
+        // installation, before the rig settles or samples the steering map.
+        let vis = rig.visualization;
+        let mut visuals = Some(VehicleShapes::default());
         let wheel_mass = assembly.wheel.mass;
         let mut assembly_mass = 0.;
         let frame = Frame::new(WHEEL_AT, Quat::from_axis_angle(Vec3::X, -rig.camber));
@@ -406,6 +434,18 @@ impl WheelRigModel {
                 true => axle.compiled_mass(&world)?,
                 false => axle.mass(&world)?,
             };
+            visuals = visuals.and_then(|mut out| {
+                let frame = Frame::new(MOUNT_AT, Quat::IDENTITY);
+                let shapes = suspension.visual_shapes(
+                    &world,
+                    &axle,
+                    frame,
+                    vis != super::VisualizationType::None,
+                    assembly.compiled_quirks,
+                )?;
+                out.add_suspension(VehiclePart::Suspension, shapes)?;
+                Some(out)
+            });
             let [left, right] = axle.spindles();
             if axle.is_independent() {
                 let at = Frame::new(position(&world, right)?, Quat::IDENTITY);
@@ -423,6 +463,13 @@ impl WheelRigModel {
         }
         let hub_mass = world.body(parts.hub)?.mass();
         parts.wheel = assembly.mount(&mut world, parts.hub)?;
+        // The rim receives NONE even when the tire or suspension is visible.
+        if vis != super::VisualizationType::None {
+            visuals = visuals.and_then(|mut out| {
+                out.add_tire(parts.hub, &assembly.visual_tire(), vis)?;
+                Some(out)
+            });
+        }
         // The wheel and the tire. The spindle of a wheel without a suspension has no mass of its own.
         let mounted = world.body(parts.hub)?.mass() - hub_mass;
         assembly_mass += mounted;
@@ -511,6 +558,7 @@ impl WheelRigModel {
             train,
             couplings,
             parts,
+            assembly_visuals: visuals,
             hub_offset,
             loaded: None,
             slip_held: [0.; 2],
@@ -824,7 +872,14 @@ impl WheelRigModel {
             .set_wheel_disc_method(self.parts.wheel, collision)
     }
 
-    /// Visuals for the assembly installed by this model.
+    /// Body-local tire and suspension shapes, and springs and segments on
+    /// the installed links. None if a visual shape could not be constructed.
+    /// Invalid visual geometry does not disable the mechanical simulation.
+    pub fn assembly_visuals(&self) -> Option<&VehicleShapes> {
+        self.assembly_visuals.as_ref()
+    }
+
+    /// Mechanism shapes and the visualization types forwarded to the assembly.
     pub fn visualization(&self) -> Option<super::RigVisualization> {
         use super::WheelRigLayout;
         let layout = if self.parts.slip.is_some() {

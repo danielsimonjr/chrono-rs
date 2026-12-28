@@ -116,6 +116,13 @@ pub extern "C" fn wheel_rig_model_state() -> usize {
         .map_or(0, |v| set_data(&v))
 }
 
+/// Installed tire and suspension visuals, in the format of vehicle_model_visuals.
+#[no_mangle]
+pub extern "C" fn wheel_rig_model_assembly_visuals() -> i32 {
+    use super::vehicle_models::{output, shapes_json};
+    output(MODEL.with_borrow(|m| m.as_ref()?.assembly_visuals().map(shapes_json)))
+}
+
 /// Visualization types and mechanism shapes for the installed wheel assembly.
 #[no_mangle]
 pub extern "C" fn wheel_rig_model_visuals() -> usize {
