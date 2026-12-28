@@ -188,8 +188,9 @@ C++ reference tests. The generated inventory is the current count.
   rolling vehicle or independently verify the wrapper's complete time step.
 - The [compound MBS model](tests/mbs-build-compound-model.yaml) combines
   a box, an offset sphere and a transverse cylinder. The native and Wasm
-  tests build and step the model and reject mixed materials. A C++ contact
-  trajectory is still needed.
+  tests build and step the model and reject mixed materials. The [C++ replay](tests/mbs-yaml-compound.csv)
+  covers four smooth contact scenarios over 100 steps each. Nonsmooth
+  contacts, hulls, meshes and mixed materials remain open.
 - [The tire exchange workflow](https://github.com/danielsimonjr/chrono-rs/pull/441)
   checks the empty joint block in component files and sends five Wasm
   checkpoints through a separate C++ build. All five cases passed at
