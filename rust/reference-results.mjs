@@ -12,16 +12,22 @@ function measure(report, nativeLog, wasmLog) {
     if (!sha || sha !== revision(wasm)) throw Error("Use native and Wasm logs from the same Actions checkout");
 
     const passed = new Set();
-    let test;
-    for (const line of native.split(/\r?\n/)) {
-        if (/^\s*(?:Running|Doc-tests) /.test(line)) {
-            test = /^\s*Running (tests\/\w+\.rs) /.exec(line)?.[1];
-        }
-        if (test && line.startsWith("test result:")) {
-            if (/^test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;/.test(line)) {
-                passed.add(test);
-            }
-            test = undefined;
+    // Cargo writes target names to stderr and libtest writes results to
+    // stdout. Actions can interleave the streams, including the next
+    // target's name before the previous summary. Within each stream the
+    // targets of one sequential cargo test invocation stay in order.
+    const targets = [...native.matchAll(/^\s*(?:Running|Doc-tests) ([^\r\n]+)/gm)];
+    const summaries = [...native.matchAll(/^test result: .+$/gm)];
+    if (targets.length !== summaries.length) throw Error("Incomplete native replay log");
+    const seen = new Set();
+    for (const [i, [, target]] of targets.entries()) {
+        // Unit tests and doctests consume a summary too.
+        const test = /^(tests\/\w+\.rs) /.exec(target)?.[1];
+        if (!test) continue;
+        if (seen.has(test)) throw Error("Duplicate native target: " + test);
+        seen.add(test);
+        if (/^test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;/.test(summaries[i][0])) {
+            passed.add(test);
         }
     }
     const summary = /WebAssembly: (\d+) of (\d+) run, (\d+) failed/.exec(wasm);

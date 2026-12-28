@@ -36,10 +36,22 @@ coverage of untested C++ behavior.
 | --- | ---: | ---: | ---: | ---: |
 | [#407](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766) · `a35697ea80` | 1,157 | [1,157 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766/job/161259187238) | [1,157 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52150225766/job/161262328150) | **1,157 (100.00%)** |
 | [#439](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144) · `e3952b0bdd` | 1,161 | [1,161 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161290851277) | [1,161 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161298521217) | **1,161 (100.00%)** |
+| [#534](https://github.com/danielsimonjr/chrono-rs/actions/runs/52261567156) · `9aaec9a69b` | 1,165 | [1,165 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52261567156/job/161616643583) | [1,165 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52261567156/job/161680713564) | **1,165 (100.00%)** |
+| [#560](https://github.com/danielsimonjr/chrono-rs/actions/runs/52269140323) · `082301224e` | 1,170 | [1,170 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52269140323/job/161641479755) | [1,170 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52269140323/job/161694157275) | **1,170 (100.00%)** |
+| [#588](https://github.com/danielsimonjr/chrono-rs/actions/runs/52274514613) · `89fd4c8510` | 1,171 | [1,171 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52274514613/job/161659378060) | [1,171 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52274514613/job/161699151189) | **1,171 (100.00%)** |
 
-At the #439 revision the 1,161 tables contained 939,571 recorded rows
-and mapped to 921 native and 921 Wasm test files. Suite counts include additional
-checks outside this table. For example, #439 ran 1,110 Wasm suites overall.
+Each row uses the fixture inventory from the commit checked out by both
+jobs. The PRs cover different branches, so the rows do not represent a
+single combined build. For #534, #560 and #588, the report pairs Cargo
+target names and test summaries in order within each output stream.
+GitHub Actions can display the next target name before the preceding
+summary. The report rejects logs with unequal counts or duplicate test
+targets.
+
+At the #588 revision the 1,171 tables contained 946,727 recorded rows
+and mapped to 925 native and 925 Wasm test files. Suite counts include
+additional checks outside this table. For example, #588 ran 1,115 Wasm
+suites overall.
 
 For a new measurement, save the complete native and Wasm Actions job logs
 and the inventory from the **same checkout**. Run
