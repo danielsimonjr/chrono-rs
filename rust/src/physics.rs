@@ -1143,9 +1143,8 @@ pub struct CompiledQuirks {
     /// (ChSystem.h:356-358) then return 0 for 0 and 4294967294 for -2. The header promises the Chrono count, so the
     /// default takes the clamped one.
     pub raw_thread_counts: bool,
-    /// Count the sleeping bodies in [System::shaft_counts], as ChSystem::GetNumShaftsSleeping does: it returns
-    /// `assembly.GetNumBodiesSleeping()` (ChSystem.h:496) where ChAssembly::GetNumShaftsSleeping (ChAssembly.h:179)
-    /// counts shafts.
+    /// Count the sleeping bodies in [System::shaft_counts] as ChSystem::GetNumShaftsSleeping
+    /// did before the correction in #469 (C++ at 47d2a9b0d1).
     pub shaft_sleep_counts_bodies: bool,
     /// Load the plane row of ChLinkRevoluteSpherical ([crate::joints::Joint::RevoluteSpherical]) with the rotation
     /// part of body A that ChLinkRevoluteSpherical::Update compiles (ChLinkRevoluteSpherical.cpp:225:

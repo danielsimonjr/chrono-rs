@@ -4874,7 +4874,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
-        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
+        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as in legacy C++ (#469).
         // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical;
         // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late;
         // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
