@@ -1537,6 +1537,8 @@ node dist/periodic.mjs > periodic.csv
 cargo run --locked --offline --example periodic -- periodic.csv
 ```
 
+Use `sh rust/check-wasm.sh --list dist-runtime` to inspect which commands the replay runner will execute, including the runtime smoke test and both boundary checks. The native checkpoint and grains exchanges run separately in the package job. Compare the reported completed count with the command list and check the separate artifact consumers. A matching count alone does not establish numerical agreement or change the parity percentage.
+
 ## Core library
 
 Each row refers to a directory under `src/chrono`. Cross-cutting areas have multiple rows so that a working solver does not hide a missing model.
