@@ -17,7 +17,7 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-/// Most shafts, shaft links and shaft-to-body constraints that one system holds together.
+/// Maximum combined number of items added through the System shaft operations.
 pub const MAX_SHAFT_ITEMS: usize = 4096;
 
 /// The shaft train of a [System]: the shafts with their names, the links between shafts and the constraints between
@@ -29,6 +29,9 @@ pub struct ShaftItems {
     info: Vec<ObjectInfo>,
     removed: BTreeSet<usize>,
     error: Option<shaft::Error>,
+    /// Only a train originating from the standalone ABI survives a rigid-world reset.
+    #[cfg(target_arch = "wasm32")]
+    standalone: bool,
 }
 
 impl Clone for ShaftItems {
@@ -40,11 +43,17 @@ impl Clone for ShaftItems {
             info: self.info.iter().map(ObjectInfo::snapshot).collect(),
             removed: self.removed.clone(),
             error: self.error,
+            #[cfg(target_arch = "wasm32")]
+            standalone: self.standalone,
         }
     }
 }
 
 impl ShaftItems {
+    /// The standalone train ABI predates the System operations and allows larger
+    /// trains. They must also be restartable by the native checkpoint reader.
+    pub(crate) const MAX_TRAIN_ITEMS: usize = 1 << 16;
+
     fn count(&self) -> usize {
         let t = &self.train;
         t.shafts.len()
@@ -83,18 +92,22 @@ impl ShaftItems {
         }
     }
 
-    fn uses_shaft(&self, id: usize) -> bool {
+    fn references(&self, matches: impl Fn(usize) -> bool) -> bool {
         let t = &self.train;
-        (0..t.links.len()).any(|i| self.link_shafts(i).contains(&id))
-            || t.converters.iter().any(|c| c.shafts.contains(&id))
-            || t.engines.iter().any(|e| e.shafts.contains(&id))
-            || t.transmissions.iter().any(|g| g.shafts.contains(&id))
+        (0..t.links.len()).any(|i| self.link_shafts(i).into_iter().any(&matches))
+            || t.converters
+                .iter()
+                .any(|c| c.shafts.into_iter().any(&matches))
+            || t.engines.iter().any(|e| e.shafts.into_iter().any(&matches))
+            || t.transmissions
+                .iter()
+                .any(|g| g.shafts.into_iter().any(&matches))
             || self.couplings.links.iter().any(|c| match *c {
                 Coupling::Rotation { shaft, .. } | Coupling::Translation { shaft, .. } => {
-                    shaft == id
+                    matches(shaft)
                 }
-                Coupling::Gearbox { a, b, .. } => a == id || b == id,
-                Coupling::Driveline(inner) => inner.shaft == id,
+                Coupling::Gearbox { a, b, .. } => matches(a) || matches(b),
+                Coupling::Driveline(inner) => matches(inner.shaft),
             })
     }
 
@@ -137,15 +150,21 @@ impl ShaftItems {
             couplings,
             ..Self::default()
         };
-        if shafts == 0 || items.count() > MAX_SHAFT_ITEMS {
+        if shafts == 0 || items.count() > Self::MAX_TRAIN_ITEMS {
             return None;
         }
         items.info.resize_with(shafts, ObjectInfo::new);
         for _ in 0..r.count(4)? {
             let id = r.usize()?;
             let ordered = items.removed.last().is_none_or(|&last| last < id);
-            (ordered && id < shafts && !items.uses_shaft(id)).then_some(())?;
+            let shaft = items.train.shafts.get(id)?;
+            (ordered && shaft.fixed && shaft.speed == 0. && shaft.torque == 0.).then_some(())?;
             items.removed.insert(id);
+        }
+        // A large legacy train may have many reserved indices. Check all
+        // references once rather than rescanning every link for every index.
+        if !items.removed.is_empty() && items.references(|id| items.removed.contains(&id)) {
+            return None;
         }
         let mut next = 0;
         for _ in 0..r.count(4 + 8 + 1)? {
@@ -182,6 +201,89 @@ fn world_error(e: shaft::Error) -> Error {
 }
 
 impl System {
+    /// The existing vehicle builders and the coupled solver take disjoint
+    /// inputs. Detach the items for just this call, as in step_with_shafts, so
+    /// a nested rigid step or world clone cannot advance or copy a second train.
+    /// Builders only append shafts. Existing indices, names and removals stay
+    /// attached to the original items and new vehicle shafts gain object IDs.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn with_shaft_parts<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &mut Train, &mut Couplings) -> R,
+    ) -> R {
+        let mut items = self.shafts.take().unwrap_or_else(|| {
+            Box::new(ShaftItems {
+                standalone: self.bodies().is_empty(),
+                ..ShaftItems::default()
+            })
+        });
+        let result = f(self, &mut items.train, &mut items.couplings);
+        if !items.train.shafts.is_empty() {
+            items
+                .info
+                .resize_with(items.train.shafts.len(), ObjectInfo::new);
+            self.shafts = Some(items);
+        }
+        result
+    }
+
+    /// Migrate an already decoded legacy train. A second train in a nested
+    /// world record is ambiguous and must never overwrite the first one.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn import_train(&mut self, train: Train, couplings: Couplings) -> Option<()> {
+        let mut items = ShaftItems {
+            train,
+            couplings,
+            ..ShaftItems::default()
+        };
+        if self.shafts.is_some()
+            || items.count() > ShaftItems::MAX_TRAIN_ITEMS
+            || items
+                .couplings
+                .links
+                .iter()
+                .any(|c| self.coupling_uses_removed_body(c))
+        {
+            return None;
+        }
+        if !items.train.shafts.is_empty() {
+            items
+                .info
+                .resize_with(items.train.shafts.len(), ObjectInfo::new);
+            self.shafts = Some(Box::new(items));
+        }
+        Some(())
+    }
+
+    /// A kind-3 save belongs to the standalone factory.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn mark_standalone_train(&mut self) {
+        if let Some(items) = self.shafts.as_deref_mut() {
+            items.standalone = true;
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn train_has_room(&self) -> bool {
+        self.shafts
+            .as_ref()
+            .is_none_or(|s| s.count() < ShaftItems::MAX_TRAIN_ITEMS)
+    }
+
+    /// A legacy standalone train survives reset of the unrelated rigid world.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn carry_standalone_train(&mut self, previous: &mut Self) {
+        if self.shafts.is_none()
+            && previous.bodies().is_empty()
+            && previous
+                .shafts
+                .as_ref()
+                .is_some_and(|s| s.standalone && s.couplings.links.is_empty())
+        {
+            self.shafts = previous.shafts.take();
+        }
+    }
+
     fn shaft_items(&mut self) -> &mut ShaftItems {
         self.shafts.get_or_insert_with(Box::default)
     }
@@ -200,6 +302,10 @@ impl System {
             return None;
         }
         let items = self.shaft_items();
+        #[cfg(target_arch = "wasm32")]
+        {
+            items.standalone = false;
+        }
         items.train.shafts.push(shaft);
         items.info.push(ObjectInfo::new());
         Some(items.train.shafts.len() - 1)
@@ -333,10 +439,11 @@ impl System {
         let Some(items) = self.shafts.as_deref_mut() else {
             return false;
         };
-        if !items.live(id) || items.uses_shaft(id) {
+        if !items.live(id) || items.references(|i| i == id) {
             return false;
         }
         items.removed.insert(id);
+        items.train.motion.remove(&id);
         // A removed shaft stays in the train at rest: it has no row and changes nothing else.
         let s = &mut items.train.shafts[id];
         s.fixed = true;

@@ -1,7 +1,6 @@
 //! `FEDA_Vehicle` and `Generic_Vehicle` ([crate::vehicle_models::cars]) in the coupled scene.
-use super::{
-    coupled::COUPLINGS, geometry::DATA, geometry::INPUT, shafts::TRAIN, world_source, WORLD,
-};
+use super::shafts::with_parts;
+use super::{geometry::DATA, geometry::INPUT, world_source, WORLD};
 use crate::{
     axle::NamedViolation,
     json::Value,
@@ -206,14 +205,10 @@ pub extern "C" fn model_car_add(
         return 0;
     };
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
-    let installed = WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|links| {
-                let spin = [fl, fr, rl, rr];
-                let car = spec.install((&mut *world, train, links), frame, speed, spin)?;
-                Some((car, world.bodies().len()))
-            })
-        })
+    let installed = with_parts(|world, train, links| {
+        let spin = [fl, fr, rl, rr];
+        let car = spec.install((&mut *world, train, links), frame, speed, spin)?;
+        Some((car, world.bodies().len()))
     });
     let Some((car, count)) = installed else {
         return 0;

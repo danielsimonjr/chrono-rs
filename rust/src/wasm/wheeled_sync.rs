@@ -2,11 +2,10 @@
 //! in the shared system: one vehicle in a world. A second installation is
 //! refused while the bodies of the first are in the world that `reset` or an
 //! importer installed, so that repeated calls cannot fill the memory.
+use super::shafts::{with_parts, with_train_mut};
 use super::{
     chassis::read_parts,
-    coupled::COUPLINGS,
     geometry::{index, Input, DATA, INPUT},
-    shafts::TRAIN,
     WORLD,
 };
 use crate::{
@@ -61,17 +60,6 @@ fn with_installed<T>(f: impl FnOnce(&mut Installed) -> T) -> Option<T> {
     })
 }
 
-/// `reset` or an importer replaces the world: the couplings to its bodies and
-/// the shaft train of them, that of every installed vehicle, leave with it, as
-/// they leave with a deleted ChSystem. A train without couplings stays, and a
-/// checkpoint of the vehicle can still be restored ([load_coupled]).
-pub(super) fn leave_world() {
-    if COUPLINGS.with_borrow(|c| !c.links.is_empty()) {
-        TRAIN.take();
-        COUPLINGS.take();
-    }
-}
-
 /// A restore that replaced the world or the train without the state of the
 /// vehicle: the vehicle is gone, and a new one can be installed.
 pub(super) fn forget() {
@@ -102,13 +90,44 @@ pub(super) fn wrap_checkpoint(coupled: Vec<u8>) -> Option<Vec<u8>> {
 /// ([WheeledVehicle::restore_state]); the vehicle then continues as it was.
 /// A checkpoint without the state leaves no vehicle. Returns the body count,
 /// or -1 with everything unchanged.
-pub(super) fn load_coupled(bytes: &[u8]) -> i32 {
+pub(super) fn load_coupled(bytes: &[u8], kind: u32) -> i32 {
+    use crate::physics::System;
+
+    // Old saves contained a bare train (kind 3) or wrapped a world and
+    // another train together (kind 4). Upgrade a temporary world only.
+    let decode_legacy = |bytes: &[u8]| -> Option<System> {
+        let (links, mut world, train) = match kind {
+            3 => (
+                Default::default(),
+                System::default(),
+                crate::shaft::checkpoint::load(bytes)?,
+            ),
+            4 => crate::coupled::Couplings::restore(bytes)?,
+            _ => return None,
+        };
+        world.import_train(train, links)?;
+        Some(world)
+    };
+    let decode = |bytes: &[u8]| -> Option<System> {
+        let mut world = System::from_checkpoint(bytes).or_else(|| decode_legacy(bytes))?;
+        if kind == 3 {
+            world.mark_standalone_train();
+        }
+        Some(world)
+    };
+    let count = |world: &System| {
+        if kind == 3 {
+            world.shaft_train().map_or(0, |t| t.shafts.len())
+        } else {
+            world.bodies().len()
+        }
+    };
     let Some(mut r) = Reader::new(bytes, VEHICLE_CHECKPOINT) else {
-        let Some((c, world, train)) = crate::coupled::Couplings::restore(bytes) else {
+        let Some(world) = decode(bytes) else {
             return -1;
         };
-        let count = world.bodies().len();
-        commit(c, world, train);
+        let count = count(&world);
+        commit(world);
         forget();
         return count as i32;
     };
@@ -119,16 +138,16 @@ pub(super) fn load_coupled(bytes: &[u8]) -> i32 {
         if !r.done() {
             return None;
         }
-        let (c, world, train) = crate::coupled::Couplings::restore(coupled)?;
+        let world = decode(coupled)?;
         VEHICLE.with_borrow_mut(|slot| {
             let installed = slot.as_mut().filter(|i| i.id == id)?;
             if installed.car.body_range().end > world.bodies().len() {
                 return None;
             }
             let mut car = installed.car.clone();
-            car.restore_state(state, &world, &train)?;
-            let count = world.bodies().len();
-            commit(c, world, train);
+            car.restore_state(state, &world, world.shaft_train()?)?;
+            let count = count(&world);
+            commit(world);
             installed.car = car;
             installed.rig = None;
             installed.source = Some(super::world_source());
@@ -138,10 +157,8 @@ pub(super) fn load_coupled(bytes: &[u8]) -> i32 {
     restored.map_or(-1, |count| count as i32)
 }
 
-fn commit(c: crate::coupled::Couplings, world: crate::physics::System, train: Train) {
+fn commit(world: crate::physics::System) {
     WORLD.with(|slot| slot.replace(world));
-    TRAIN.with(|slot| slot.replace(train));
-    COUPLINGS.with(|slot| slot.replace(c));
     super::tracked_sync::forget();
 }
 
@@ -298,13 +315,9 @@ pub(super) fn install(
     if with_vehicle(|_| ()).is_some() {
         return 0;
     }
-    let installed = WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| {
-                let car = build(world, train, couplings)?;
-                Some((car, world.bodies().len()))
-            })
-        })
+    let installed = with_parts(|world, train, couplings| {
+        let car = build(world, train, couplings)?;
+        Some((car, world.bodies().len()))
     });
     let Some((car, count)) = installed else {
         return 0;
@@ -382,9 +395,7 @@ pub extern "C" fn wheeled_sync_synchronize(
         return false;
     }
     with_vehicle(|car| {
-        WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| car.synchronize(world, train, &driver).is_some())
-        })
+        with_parts(|world, train, _| car.synchronize(world, train, &driver).is_some())
     })
     .unwrap_or(false)
 }
@@ -394,12 +405,7 @@ pub extern "C" fn wheeled_sync_synchronize(
 #[no_mangle]
 pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
     with_vehicle(|car| {
-        WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS
-                    .with_borrow_mut(|couplings| car.advance(world, train, couplings, step).is_ok())
-            })
-        })
+        with_parts(|world, train, couplings| car.advance(world, train, couplings, step).is_ok())
     })
     .unwrap_or(false)
 }
@@ -436,21 +442,19 @@ pub extern "C" fn wheeled_sync_rig_add(
             return None;
         }
         let quirks = compiled_quirks == 1;
-        let (rig, bodies) = WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                let systems = (&mut *world, train);
-                let car = &mut installed.car;
-                let rig = SuspensionRigModel::install(
-                    kind,
-                    car,
-                    systems,
-                    &axles,
-                    limit,
-                    ride_height,
-                    quirks,
-                )?;
-                Some((rig, world.bodies().len()))
-            })
+        let (rig, bodies) = with_parts(|world, train, _| {
+            let systems = (&mut *world, train);
+            let car = &mut installed.car;
+            let rig = SuspensionRigModel::install(
+                kind,
+                car,
+                systems,
+                &axles,
+                limit,
+                ride_height,
+                quirks,
+            )?;
+            Some((rig, world.bodies().len()))
         })?;
         let mut out = vec![bodies as f64, rig.stage().delay()];
         for (i, offset) in rig.stage().offsets().iter().enumerate() {
@@ -492,13 +496,9 @@ pub extern "C" fn wheeled_sync_rig_advance(step: f64) -> usize {
     };
     let done = with_installed(|installed| {
         let rig = installed.rig.as_mut()?;
-        WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    let systems = (world, train, couplings);
-                    rig.advance(&mut installed.car, systems, &inputs, step).ok()
-                })
-            })
+        with_parts(|world, train, couplings| {
+            let systems = (world, train, couplings);
+            rig.advance(&mut installed.car, systems, &inputs, step).ok()
         })
     });
     let Some(done) = done.flatten() else {
@@ -551,7 +551,7 @@ pub extern "C" fn wheeled_sync_drive_mode(mode: u32) -> bool {
         2 => DriveMode::Reverse,
         _ => return false,
     };
-    with_vehicle(|car| TRAIN.with_borrow_mut(|train| car.set_drive_mode(train, mode).is_some()))
+    with_vehicle(|car| with_train_mut(|train| car.set_drive_mode(train, mode).is_some()))
         .unwrap_or(false)
 }
 
@@ -576,7 +576,7 @@ pub extern "C" fn wheeled_sync_flags() -> i32 {
 /// no longer match the shaft train.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_disconnect() -> bool {
-    with_vehicle(|car| TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some()))
+    with_vehicle(|car| with_train_mut(|train| car.disconnect_driveline(train).is_some()))
         .unwrap_or(false)
 }
 
@@ -604,9 +604,7 @@ pub extern "C" fn wheeled_sync_restart(len: usize) -> bool {
         return false;
     };
     with_vehicle(|car| {
-        WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| car.restart_from(world, train, &state).is_some())
-        })
+        with_parts(|world, train, _| car.restart_from(world, train, &state).is_some())
     })
     .unwrap_or(false)
 }
@@ -653,9 +651,7 @@ pub extern "C" fn wheeled_sync_driveshaft_speed(speed: f64) -> bool {
 /// of every axle, NaN for a wheel without a brake. Returns the count, or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_brake_torques() -> usize {
-    let torques = with_vehicle(|car| {
-        WORLD.with_borrow(|world| TRAIN.with_borrow(|train| car.brake_torques(world, train)))
-    });
+    let torques = with_vehicle(|car| with_parts(|world, train, _| car.brake_torques(world, train)));
     let Some(torques) = torques.flatten() else {
         return 0;
     };
@@ -767,7 +763,7 @@ pub extern "C" fn wheeled_sync_lock_differential(central: u32, axle: i32, lock: 
     }
     let axle = usize::try_from(axle).ok();
     with_vehicle(|car| {
-        TRAIN.with_borrow_mut(|train| match central {
+        with_train_mut(|train| match central {
             1 => car
                 .lock_central_differential(train, axle, lock == 1)
                 .is_some(),
@@ -886,39 +882,37 @@ pub extern "C" fn wheeled_sync_simple_powertrain_state(
 #[no_mangle]
 pub extern "C" fn wheeled_sync_state() -> usize {
     with_vehicle(|car| {
-        WORLD.with_borrow(|world| {
-            TRAIN.with_borrow(|train| {
-                let row = (|| {
-                    let frame = car.ref_frame(world)?.frame;
-                    let (p, q) = (frame.position, frame.rotation);
-                    let mut row = vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?];
-                    row.extend(car.wheel_omegas(train)?);
-                    let (gear, engine, motor) = match (&car.power, car.simple_powertrain()) {
-                        (Some(power), _) => (
-                            f64::from(power.gear(train)?),
-                            train.shafts.get(power.engine_motor)?.speed,
-                            train.shafts.get(power.motor)?.speed,
-                        ),
-                        (None, Some(p)) => {
-                            let q = p.queries();
-                            (f64::from(p.gear()), q.motor_speed, q.motorshaft_speed)
-                        }
-                        (None, None) => (0., 0., 0.),
-                    };
-                    let torque = car.powertrain_output_torque(train)?;
-                    let drive = car.driveshaft_speed(train)?;
-                    row.extend([gear, engine, motor, drive, torque, car.mass(world)?]);
-                    Some(row)
-                })();
-                let Some(row) = row else {
-                    return 0;
+        with_parts(|world, train, _| {
+            let row = (|| {
+                let frame = car.ref_frame(world)?.frame;
+                let (p, q) = (frame.position, frame.rotation);
+                let mut row = vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?];
+                row.extend(car.wheel_omegas(train)?);
+                let (gear, engine, motor) = match (&car.power, car.simple_powertrain()) {
+                    (Some(power), _) => (
+                        f64::from(power.gear(train)?),
+                        train.shafts.get(power.engine_motor)?.speed,
+                        train.shafts.get(power.motor)?.speed,
+                    ),
+                    (None, Some(p)) => {
+                        let q = p.queries();
+                        (f64::from(p.gear()), q.motor_speed, q.motorshaft_speed)
+                    }
+                    (None, None) => (0., 0., 0.),
                 };
-                debug_assert_eq!(row.len(), STATE + 2 * car.axle_count());
-                DATA.with_borrow_mut(|data| {
-                    data.clear();
-                    data.extend(row);
-                    data.len()
-                })
+                let torque = car.powertrain_output_torque(train)?;
+                let drive = car.driveshaft_speed(train)?;
+                row.extend([gear, engine, motor, drive, torque, car.mass(world)?]);
+                Some(row)
+            })();
+            let Some(row) = row else {
+                return 0;
+            };
+            debug_assert_eq!(row.len(), STATE + 2 * car.axle_count());
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                data.extend(row);
+                data.len()
             })
         })
     })
@@ -937,17 +931,15 @@ pub extern "C" fn wheeled_sync_spindle(axle: usize, right: u32) -> usize {
         _ => return 0,
     };
     with_vehicle(|car| {
-        let row = WORLD.with_borrow(|world| {
-            TRAIN.with_borrow(|train| {
-                let s = car.spindle(world, axle, side)?;
-                let omega = *car.wheel_omegas(train)?.get(2 * axle + right as usize)?;
-                let angle = car.steering_angle(world, axle, side)?;
-                let (p, q) = (s.frame.position, s.frame.rotation);
-                let (v, w) = (s.velocity, s.angular_velocity);
-                Some(vec![
-                    p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z, omega, angle,
-                ])
-            })
+        let row = with_parts(|world, train, _| {
+            let s = car.spindle(world, axle, side)?;
+            let omega = *car.wheel_omegas(train)?.get(2 * axle + right as usize)?;
+            let angle = car.steering_angle(world, axle, side)?;
+            let (p, q) = (s.frame.position, s.frame.rotation);
+            let (v, w) = (s.velocity, s.angular_velocity);
+            Some(vec![
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z, omega, angle,
+            ])
         });
         row.map_or(0, |row| {
             let size = row.len();

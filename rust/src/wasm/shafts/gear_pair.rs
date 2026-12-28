@@ -1,4 +1,5 @@
-use super::{super::geometry::DATA, has_room, TRAIN};
+use super::{super::geometry::DATA, can_add};
+use super::{with_train, with_train_mut};
 use crate::shaft::{
     ElasticGear, GearChain, GearMesh, GearNetwork, GearPair, GearState, Link, Shaft,
 };
@@ -24,16 +25,15 @@ fn fields(state: GearState) -> [f64; 7] {
 
 #[no_mangle]
 pub extern "C" fn shaft_compliant_state(id: usize) -> usize {
-    TRAIN
-        .with_borrow(|train| {
-            let state = train.links.get(id)?.compliant_gear_state(&train.shafts)?;
-            DATA.with_borrow_mut(|values| {
-                values.clear();
-                values.extend(fields(state));
-                Some(values.len())
-            })
+    with_train(|train| {
+        let state = train.links.get(id)?.compliant_gear_state(&train.shafts)?;
+        DATA.with_borrow_mut(|values| {
+            values.clear();
+            values.extend(fields(state));
+            Some(values.len())
         })
-        .unwrap_or(0)
+    })
+    .unwrap_or(0)
 }
 
 /// ChShaftsElasticGear between shafts `a` and `b` of the train: tooth stiffness in N/m, damping in N·s/m, radius
@@ -51,7 +51,7 @@ pub extern "C" fn shaft_elastic_gear(
     rest: f64,
     compiled_quirks: bool,
 ) -> bool {
-    if !TRAIN.with_borrow(has_room) {
+    if !can_add(&[a, b]) {
         return false;
     }
     let gear = ElasticGear {
@@ -62,7 +62,7 @@ pub extern "C" fn shaft_elastic_gear(
         rest,
         compiled_quirks,
     };
-    TRAIN.with_borrow_mut(|train| {
+    with_train_mut(|train| {
         let Some(link) = Link::elastic_gear(a, b, gear, &train.shafts) else {
             return false;
         };
@@ -81,10 +81,10 @@ pub extern "C" fn shaft_torsion_compiled_add(
     damping: f64,
     rest: f64,
 ) -> bool {
-    if !TRAIN.with_borrow(has_room) {
+    if !can_add(&[a, b]) {
         return false;
     }
-    TRAIN.with_borrow_mut(|train| {
+    with_train_mut(|train| {
         let Some(link) =
             Link::torsion_damper_compiled(a, b, stiffness, damping, rest, &train.shafts)
         else {
@@ -99,31 +99,30 @@ pub extern "C" fn shaft_torsion_compiled_add(
 /// Returns 8, or 0 for another link or an invalid radius.
 #[no_mangle]
 pub extern "C" fn shaft_elastic_gear_state(id: usize, radius_a: f64) -> usize {
-    TRAIN
-        .with_borrow(|train| {
-            let link = train.links.get(id)?;
-            let &Link::CompliantGear { ratio, .. } = link else {
-                return None;
-            };
-            let state = link.compliant_gear_state(&train.shafts)?;
-            let gear = ElasticGear {
-                stiffness: 0.,
-                damping: 0.,
-                radius_a,
-                ratio,
-                rest: 0.,
-                compiled_quirks: false,
-            };
-            let force =
-                (radius_a.is_finite() && radius_a > 0.).then(|| gear.contact_force(state))??;
-            DATA.with_borrow_mut(|values| {
-                values.clear();
-                values.extend(fields(state));
-                values.push(force);
-                Some(values.len())
-            })
+    with_train(|train| {
+        let link = train.links.get(id)?;
+        let &Link::CompliantGear { ratio, .. } = link else {
+            return None;
+        };
+        let state = link.compliant_gear_state(&train.shafts)?;
+        let gear = ElasticGear {
+            stiffness: 0.,
+            damping: 0.,
+            radius_a,
+            ratio,
+            rest: 0.,
+            compiled_quirks: false,
+        };
+        let force =
+            (radius_a.is_finite() && radius_a > 0.).then(|| gear.contact_force(state))??;
+        DATA.with_borrow_mut(|values| {
+            values.clear();
+            values.extend(fields(state));
+            values.push(force);
+            Some(values.len())
         })
-        .unwrap_or(0)
+    })
+    .unwrap_or(0)
 }
 
 fn shaft(data: &[f64]) -> Option<Shaft> {
