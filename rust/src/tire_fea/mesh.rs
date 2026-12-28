@@ -383,14 +383,13 @@ fn add_lugs(
 ) -> Result<(), Error> {
     mesh.lug_material = Some([lugs.young, lugs.poisson, lugs.density, lugs.damping]);
     let shells = mesh.elements.len();
-    let copy = TAU / lugs.copies as f64;
     for p in 0..lugs.copies {
         let phi = (TAU * p as f64) / lugs.copies as f64;
         for ribbon in &lugs.ribbons {
             let mut previous: Option<[usize; 4]> = None;
             for point in ribbon {
-                let alpha_a = phi + point.va * copy;
-                let alpha_b = phi + point.vb * copy;
+                let alpha_a = crate::math::lug_angle(phi, lugs.copies, point.va);
+                let alpha_b = crate::math::lug_angle(phi, lugs.copies, point.vb);
                 let corners = [
                     lug_point(spec, curve, frame, point.ua, alpha_a, 0.)?,
                     lug_point(spec, curve, frame, point.ub, alpha_b, 0.)?,

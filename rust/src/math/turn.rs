@@ -1,8 +1,18 @@
 //! Host-independent circular sampling for tire shell nodes and lug attachments.
 //! A one-ulp change in a node position can reverse the ordering of nearly equal triangle fits.
 
-/// A leading value and its low-order correction. Intermediate arguments stay within a
-/// single turn, so range reduction needs at most four quarter turns.
+use std::f64::consts::TAU;
+
+/// Each lug offset is a fraction of the spacing between copies. Keep the original
+/// multiplication order for offsets through one revolution, including seam points.
+/// Reduce larger offsets before scaling to avoid overflow and loss of the base angle.
+pub(crate) fn lug_angle(phi: f64, copies: usize, offset: f64) -> f64 {
+    let n = copies as f64;
+    let fraction = if offset.abs() > n { offset % n } else { offset };
+    phi + fraction * (TAU / n)
+}
+
+/// A leading value and its low-order correction.
 #[derive(Clone, Copy)]
 struct Pair(f64, f64);
 
@@ -28,19 +38,19 @@ impl Pair {
 }
 
 pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
-    use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, TAU};
-    if angle.abs() > TAU {
-        return angle.sin_cos();
-    }
+    use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
+    // A shell angle plus one turn of lug offset needs at most eight quarter turns.
+    debug_assert!(angle.abs() <= 2. * TAU);
     if angle == 0. {
         return (angle, 1.);
     }
     let quadrant = (angle * FRAC_2_PI).round();
-    // The low part of π/2, added after subtracting its nearest binary64 value.
-    let x = Pair(
-        (-quadrant).mul_add(FRAC_PI_2, angle),
+    // Subtract π/2 in three pieces. The small residual decides the rounding
+    // when a seam lies one representable angle beyond a full turn.
+    let x = Pair((-quadrant).mul_add(FRAC_PI_2, angle), 0.).add(Pair(
         -quadrant * 6.123_233_995_736_766e-17,
-    );
+        quadrant * 1.497_384_904_859_169_8e-33,
+    ));
     let neg_square = x.mul(Pair(-x.0, -x.1));
     // Taylor series on [-π/4,π/4]. After degree 24 the next cosine term is below 5e-30.
     let mut sine = x;
@@ -63,8 +73,32 @@ pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::turn_sin_cos;
+    use super::{lug_angle, turn_sin_cos};
     use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn last_lug_seam_and_multiple_turns() {
+        let phi = TAU * 13. / 14.;
+        let seam = lug_angle(phi, 14, 1.);
+        assert_eq!(seam, TAU.next_up());
+        let (sin, cos) = turn_sin_cos(seam);
+        assert_eq!(sin.to_bits(), 0x3cc7_2cec_e675_d1fd);
+        assert_eq!(cos, 1.);
+        for offset in [29., 141., 14. * 1e9 + 1.] {
+            assert_eq!(lug_angle(phi, 14, offset), seam);
+            assert_eq!(lug_angle(phi, 14, -offset), lug_angle(phi, 14, -1.));
+        }
+        // A two-turn angle can occur when the base and the offset are both near one turn.
+        assert_eq!(lug_angle(phi, 14, 14.), phi + TAU);
+        for angle in [
+            phi + TAU,
+            lug_angle(phi, 14, f64::MAX),
+            lug_angle(0., 1, -f64::MAX),
+        ] {
+            let (sin, cos) = turn_sin_cos(angle);
+            assert!((sin * sin + cos * cos - 1.).abs() <= 2. * f64::EPSILON);
+        }
+    }
 
     #[test]
     fn tire_shell_samples_and_quadrants() {
