@@ -16,6 +16,8 @@
 //
 // =============================================================================
 
+#include <stdexcept>
+
 #include "chrono/assets/ChVisualShapeSphere.h"
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
 #include "chrono/input_output/ChWriterCSV.h"
@@ -109,6 +111,17 @@ void FEDA_Vehicle::Create(bool fixed, BrakeType brake_type, CollisionType chassi
 }
 
 FEDA_Vehicle::~FEDA_Vehicle() {}
+
+void FEDA_Vehicle::SetRideHeight(int theConfig) {
+    if (m_chassis->IsInitialized())
+        throw std::logic_error("FEDA ride height must be selected before Initialize");
+
+    m_ride_height = ChClamp(theConfig, 0, 2);
+    // Update the spring callbacks in place on the existing suspensions. The
+    // installed links take a copy of the callbacks during axle initialization.
+    std::static_pointer_cast<FEDA_DoubleWishboneFront>(m_axles[0]->m_suspension)->ConfigureRideHeight(m_ride_height);
+    std::static_pointer_cast<FEDA_DoubleWishboneRear>(m_axles[1]->m_suspension)->ConfigureRideHeight(m_ride_height);
+}
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------

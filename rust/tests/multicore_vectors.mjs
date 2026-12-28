@@ -1,7 +1,7 @@
 // Original real2/3/4 compiled for scalar float/double, SSE and AVX.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createMulticoreVectors } from "../web/chrono.mjs";
+import { createMulticoreVectors, createVector3Math, createMatrixBatch, createMulticoreCompact } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("multicore-vectors.csv", import.meta.url), "utf8");
@@ -74,3 +74,66 @@ for (const precision of ["f32", "f64"]) {
 }
 assert.throws(() => api.clampLength3([1, 2, 3], [-1]), RangeError);
 assert.throws(() => api.normalize3([0, 0, 0]), RangeError);
+
+// Same edge cases as the C++ backend test, including one ULP on each side.
+for (const precision of ["f32", "f64"]) {
+    const Typed = precision === "f32" ? Float32Array : Float64Array;
+    const Bits = precision === "f32" ? Uint32Array : BigUint64Array;
+    const one = precision === "f32" ? 1 : 1n;
+    const ops = await createMulticoreVectors(module, { precision });
+    for (let i = 0; i < 4; ++i) for (const sign of [-1, 1]) {
+        const x = new Typed(3).fill(i + 0.5);
+        const bits = new Bits(x.buffer);
+        bits[0] -= one;
+        bits[2] += one;
+        assert.deepEqual([...ops.round(x.map(v => sign * v))], [i, i + i % 2, i + 1].map(v => sign * v));
+    }
+    for (const x of [[-7, 2, 5], [-7, 5, 2], [2, -7, 5], [2, 5, -7], [5, -7, 2], [5, 2, -7],
+        [-4, 1, -4], [-0, 0, 0], [0, -0, -0]]) {
+        const sorted = [...x].sort((a, b) => a - b);
+        assert.deepEqual([...ops.sort3(x)], sorted);
+        assert.equal(ops.minComponent3(x)[0], x.find(v => v === sorted[0]));
+        assert.equal(ops.maxComponent3(x)[0], x.find(v => v === sorted[2]));
+    }
+    const single = precision === "f32";
+    const min = 2 ** (single ? -126 : -1022);
+    const eps = 2 ** (single ? -23 : -52);
+    const max = single ? (2 - eps) * 2 ** 127 : Number.MAX_VALUE;
+    for (const scale of [max / 4, Math.sqrt(min) / 32]) {
+        const [x, y, z] = ops.clampLength3([3 * scale, -4 * scale, 0], [2 * scale]);
+        assert.ok(Math.abs(x / (2 * scale) - 0.6) <= 4 * eps);
+        assert.ok(Math.abs(y / (2 * scale) + 0.8) <= 4 * eps);
+        assert.equal(z, 0);
+    }
+    assert.deepEqual([...ops.clampLength3([1e10, 0, 0], [min])], [min, 0, 0]);
+    const peak = 2 ** (single ? 127 : 1023);
+    const minor = 2 ** -100;
+    assert.deepEqual([...ops.clampLength3([peak, -minor, 0], [peak / 2])], [peak / 2, -minor / 2, 0]);
+    const tiny = min * eps;
+    assert.deepEqual([...ops.clampLength3([1e10, 0, 0], [tiny])], [tiny, 0, 0]);
+    for (const x of [1e10, 0.125, 2 * tiny]) {
+        for (const limit of [tiny, 3 * tiny, 11 * tiny]) {
+            const result = ops.clampLength3([x, -x, x], [limit]);
+            assert.ok(Math.hypot(...result.map(v => v / limit)) <= 1);
+            if (limit === tiny) assert.ok(result.every(v => v === 0));
+        }
+    }
+}
+const vectors = await createVector3Math(module);
+const original = [0.5, -0.5, 2.5];
+assert.ok(vectors.compare(original, original).equal);
+assert.ok(vectors.compare([0, -0, 0], [-0, 0, -0]).equal);
+for (let i = 0; i < 3; ++i) {
+    const perturbed = new Float64Array(original);
+    new BigUint64Array(perturbed.buffer)[i] += 1n;
+    assert.ok(!vectors.compare(original, perturbed).equal);
+}
+const matrix = await createMatrixBatch(module);
+const compact = await createMulticoreCompact(module);
+for (const q of [[1, 0, 0, 0], [0.5, 0.5, 0.5, 0.5], [1, 2, -3, 4]]) {
+    const m = compact.quaternionMatrix(q);
+    assert.equal(m.length, 9);
+    const expected = m.reduce((sum, v) => sum + v * v, 0);
+    assert.equal(matrix.innerProduct(m, m)[0], expected);
+    assert.equal(matrix.doubleDot(m, m)[0], expected);
+}

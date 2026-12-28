@@ -11,9 +11,10 @@ use std::fmt::Write;
 /// `ChComplexSparseMatrix`. Explicit zeros and canceled entries remain in
 /// the pattern. For repeated assembly on a known pattern use [FixedMatrix].
 ///
-/// Each axis supports 1 to 250,000 entries with at most 100,000 occupied
+/// [Self::new] supports 1 to 250,000 entries per axis with at most 100,000 occupied
 /// slots in total. Complex coefficients are ordered real then imaginary.
-#[derive(Debug, Clone)]
+/// [Self::default] represents a real 0 × 0 matrix for a system with no active unknowns.
+#[derive(Debug, Clone, Default)]
 pub struct SparseMatrix {
     rows: usize,
     columns: usize,
@@ -181,7 +182,11 @@ impl SparseMatrix {
     /// Input is limited to 16 MiB and names to 256 UTF-8 bytes.
     pub fn from_json(text: &str, name: &str, complex: bool) -> Result<Self, LinearError> {
         let data = read(text, name, complex).ok_or(LinearError::InvalidInput)?;
-        let mut result = Self::new(data.rows, data.cols, complex)?;
+        let mut result = if !complex && data.rows == 0 && data.cols == 0 {
+            Self::default()
+        } else {
+            Self::new(data.rows, data.cols, complex)?
+        };
         let n = data.values.len();
         if data.reserve.len() != result.outer_size()
             || data.row_indices.len() != n

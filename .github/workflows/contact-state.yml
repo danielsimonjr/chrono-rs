@@ -1,0 +1,57 @@
+name: C++ contact regressions
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/contact-state.yml'
+      - 'src/tests/rust/core-contact-objects.sh'
+      - 'src/tests/rust/check-contact-stiffness.py'
+      - 'rust/tests/core-contact-objects.csv'
+      - 'src/chrono/physics/ChBody.*'
+      - 'src/chrono/physics/ChParticleCloud.*'
+      - 'src/chrono/fea/ChContactSurface*'
+      - 'src/chrono_peridynamics/ChNodePeri.*'
+      - 'src/chrono/physics/ChContact*'
+      - 'src/chrono/physics/ChSystem*'
+      - 'src/chrono/serialization/ChArchive.h'
+      - 'src/tests/unit_tests/physics/utest_CH_contact_state.cpp'
+      - 'src/tests/unit_tests/physics/utest_CH_compute_contact.cpp'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contact-state-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  contacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared C++ core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_USE_SIMD=OFF \
+            -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Verify contact assembly, body frames and system state
+        run: |
+          g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
+            -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            -DCH_TEST_PERI src/chrono_peridynamics/ChNodePeri.cpp \
+            src/tests/unit_tests/physics/utest_CH_{compute_contact,contact_state}.cpp \
+            -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
+            -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-contacts"
+          "$RUNNER_TEMP/test-contacts"
+      - name: Compare current C++ contact derivatives and steps with the shared Rust and Wasm reference
+        run: |
+          bash src/tests/rust/core-contact-objects.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/contacts"
+          python3 src/tests/rust/check-contact-stiffness.py "$RUNNER_TEMP/contacts/core-contact-objects.csv"

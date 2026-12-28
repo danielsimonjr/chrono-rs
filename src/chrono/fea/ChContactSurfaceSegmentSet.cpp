@@ -33,22 +33,17 @@ namespace fea {
 ChContactSegmentXYZ::ChContactSegmentXYZ(std::shared_ptr<ChNodeFEAxyz> node1,
                                          std::shared_ptr<ChNodeFEAxyz> node2,
                                          ChContactSurface* container)
-    : m_nodes({node1, node2}),
-      m_owns_node({true, true}),
-      m_container(container) {
-    // Load contactable variables list
-    m_contactable_variables.push_back(&m_nodes[0]->Variables());
-    m_contactable_variables.push_back(&m_nodes[1]->Variables());
-}
+    : ChContactSegmentXYZ({node1, node2}, container) {}
 
 ChContactSegmentXYZ::ChContactSegmentXYZ(const std::array<std::shared_ptr<ChNodeFEAxyz>, 2>& nodes,
                                          ChContactSurface* container)
-    : m_nodes(nodes),
-      m_owns_node({true, true}),
-      m_container(container) {
-    // Load contactable variables list
-    m_contactable_variables.push_back(&m_nodes[0]->Variables());
-    m_contactable_variables.push_back(&m_nodes[1]->Variables());
+    : m_owns_node({true, true}), m_container(container) {
+    SetNodes(nodes);
+}
+
+void ChContactSegmentXYZ::SetNodes(const std::array<std::shared_ptr<ChNodeFEAxyz>, 2>& nodes) {
+    m_nodes = nodes;
+    m_contactable_variables = {&m_nodes[0]->Variables(), &m_nodes[1]->Variables()};
 }
 
 void ChContactSegmentXYZ::ContactableGetStateBlockPosLevel(ChState& x) {
@@ -62,8 +57,8 @@ void ChContactSegmentXYZ::ContactableGetStateBlockVelLevel(ChStateDelta& w) {
 }
 
 void ChContactSegmentXYZ::ContactableIncrementState(const ChState& x, const ChStateDelta& dw, ChState& x_new) {
-    m_nodes[0]->NodeIntStateIncrement(0, x_new, x, 0, dw);
-    m_nodes[1]->NodeIntStateIncrement(3, x_new, x, 3, dw);
+    // Only the translations are registered, including for ANCF nodes with active slopes.
+    x_new.segment(0, 6) = x.segment(0, 6) + dw.segment(0, 6);
 }
 
 ChVector3d ChContactSegmentXYZ::GetContactPoint(const ChVector3d& loc_point, const ChState& state_x) {
@@ -173,22 +168,17 @@ double ChContactSegmentXYZ::ComputeUfromP(const ChVector3d& P) {
 ChContactSegmentXYZRot::ChContactSegmentXYZRot(std::shared_ptr<ChNodeFEAxyzrot> node1,
                                                std::shared_ptr<ChNodeFEAxyzrot> node2,
                                                ChContactSurface* container)
-    : m_nodes({node1, node2}),
-      m_owns_node({true, true}),
-      m_container(container) {
-    // Load contactable variables list
-    m_contactable_variables.push_back(&m_nodes[0]->Variables());
-    m_contactable_variables.push_back(&m_nodes[1]->Variables());
-}
+    : ChContactSegmentXYZRot({node1, node2}, container) {}
 
 ChContactSegmentXYZRot::ChContactSegmentXYZRot(const std::array<std::shared_ptr<ChNodeFEAxyzrot>, 2>& nodes,
                                                ChContactSurface* container)
-    : m_nodes(nodes),
-      m_owns_node({true, true}),
-      m_container(container) {
-    // Load contactable variables list
-    m_contactable_variables.push_back(&m_nodes[0]->Variables());
-    m_contactable_variables.push_back(&m_nodes[0]->Variables());
+    : m_owns_node({true, true}), m_container(container) {
+    SetNodes(nodes);
+}
+
+void ChContactSegmentXYZRot::SetNodes(const std::array<std::shared_ptr<ChNodeFEAxyzrot>, 2>& nodes) {
+    m_nodes = nodes;
+    m_contactable_variables = {&m_nodes[0]->Variables(), &m_nodes[1]->Variables()};
 }
 
 void ChContactSegmentXYZRot::ContactableGetStateBlockPosLevel(ChState& x) {
@@ -219,7 +209,7 @@ ChVector3d ChContactSegmentXYZRot::GetContactPoint(const ChVector3d& loc_point, 
     double s1 = 1 - s2;
 
     ChVector3d A1(state_x.segment(0, 3));
-    ChVector3d A2(state_x.segment(3, 3));
+    ChVector3d A2(state_x.segment(7, 3));
 
     return s1 * A1 + s2 * A2;
 }
@@ -233,7 +223,7 @@ ChVector3d ChContactSegmentXYZRot::GetContactPointSpeed(const ChVector3d& loc_po
     double s1 = 1 - s2;
 
     ChVector3d A1_dt(state_w.segment(0, 3));
-    ChVector3d A2_dt(state_w.segment(3, 3));
+    ChVector3d A2_dt(state_w.segment(6, 3));
 
     return s1 * A1_dt + s2 * A2_dt;
 }
@@ -270,7 +260,7 @@ void ChContactSegmentXYZRot::ContactComputeQ(const ChVector3d& F,
                                              ChVectorDynamic<>& Q,
                                              int offset) {
     ChVector3d A1(state_x.segment(0, 3));
-    ChVector3d A2(state_x.segment(3, 3));
+    ChVector3d A2(state_x.segment(7, 3));
 
     bool in_segment = false;
     double s2 = -1;
@@ -278,13 +268,16 @@ void ChContactSegmentXYZRot::ContactComputeQ(const ChVector3d& F,
     double s1 = 1 - s2;
 
     Q.segment(offset + 0, 3) = F.eigen() * s1;
-    Q.segment(offset + 3, 3) = F.eigen() * s2;
+    Q.segment(offset + 6, 3) = F.eigen() * s2;
 
     if (!T.IsNull()) {
         ChCoordsys<> C1(state_x.segment(0, 7));
         ChCoordsys<> C2(state_x.segment(7, 7));
         Q.segment(offset + 3, 3) = (C1.TransformDirectionParentToLocal(T * s1)).eigen();
         Q.segment(offset + 9, 3) = (C2.TransformDirectionParentToLocal(T * s2)).eigen();
+    } else {
+        Q.segment(offset + 3, 3).setZero();
+        Q.segment(offset + 9, 3).setZero();
     }
 }
 

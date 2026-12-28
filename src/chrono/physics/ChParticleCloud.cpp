@@ -105,7 +105,7 @@ ChVector3d ChParticle::GetContactPointSpeed(const ChVector3d& loc_point,
     ChVector3d loc_omg(state_w.segment(3, 3));
     ChVector3d abs_omg = csys.TransformDirectionLocalToParent(loc_omg);
 
-    return abs_vel + Vcross(abs_omg, loc_point);
+    return abs_vel + Vcross(abs_omg, csys.TransformDirectionLocalToParent(loc_point));
 }
 
 ChVector3d ChParticle::GetContactPointSpeed(const ChVector3d& abs_point) {

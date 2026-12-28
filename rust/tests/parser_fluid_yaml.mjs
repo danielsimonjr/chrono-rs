@@ -24,8 +24,7 @@ for (const line of csv.trimEnd().split("\n")) {
 const cases = [
     ...["baffle_flow/sph", "cylinder_drop/sph", "dam_break/sph", "flexible_cable/sph_cfd", "flexible_cable/sph_crm",
         "flexible_cable_shaking_tank/sph", "sphere_drop/sph"].map(f => ["sph", "ok", `data/yaml/fsi/${f}.yaml`]),
-    // The solver file names the shifting method DIFUSSION, which the C++ replaces by XSPH.
-    ["sph", "quirks", "data/yaml/fsi/wave_tank/sph.yaml"],
+    ["sph", "ok", "data/yaml/fsi/wave_tank/sph.yaml"],
     ["tdpf", "ok", "data/yaml/fsi/sphere_decay/tdpf.yaml"],
     ["tdpf", "ok", "data/yaml/fsi/sphere_regular_waves/tdpf.yaml"],
     ...list.trim().split("\n").map(l => l.split(/\s+/)).map(([k, m, n]) => [k, m, `rust/tests/${n}`]),
@@ -126,6 +125,19 @@ const tank = n => `chrono-version: 11.0\nmodel:\n  physics_problem: CFD\n  geome
     `    profile: [${Array.from({ length: n }, (_, i) => `[${i}, 0]`).join(", ")}]\n` +
     `    actuation_function:\n      type: CONSTANT\n      value: 0\n`;
 const solver = "chrono-version: 11.0\nkernel:\n  initial_spacing: 0.02\n";
+const shifting = async (block, compiledQuirks = false) => {
+    const files = { "m.yaml": tank(2), "s.yaml": solver + block };
+    const { rows } = await describeMbsYaml(source, "sph", "x/sim.yaml", sim, files, "x", { compiledQuirks });
+    return rows.get("sph.sph.shifting_method");
+};
+assert.equal(await shifting(""), "XSPH");
+for (const name of ["none", "PPST", "Xsph", "PPST_XSPH", "Diffusion", "diffusion_xsph"])
+    assert.equal(await shifting(`particle_shifting:\n  shifting_method: ${name}\n`), name.toUpperCase());
+const typo = await readFile(new URL("parser-fluid-sph-shifting-invalid.yaml", import.meta.url), "utf8");
+for (const name of ["DIFUSSION", "typo"])
+    await assert.rejects(shifting(typo.replace("DIFUSSION", name)),
+        new RegExp(`particle_shifting[.]shifting_method.*unknown value '${name}'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, DIFFUSION_XSPH`));
+assert.equal(await shifting(typo, true), "XSPH");
 const big = await describeMbsYaml(source, "sph", "x/sim.yaml", sim, { "m.yaml": tank(10000), "s.yaml": solver }, "x");
 assert.equal(big.rows.get("sph.wavetank.profile.n"), "10000.0");
 await assert.rejects(describeMbsYaml(source, "sph", "x/sim.yaml", sim, { "m.yaml": tank(10001), "s.yaml": solver }, "x"),

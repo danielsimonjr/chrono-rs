@@ -1,3 +1,4 @@
+//! Historical load update order at C++ revision 47d2a9b0d1.
 //! `Bushing::compiled_quirks`: `ChLoadBase::Update` (ChLoad.cpp:45-51) ends with the last forward difference of
 //! `ChLoadCustomMultiple::ComputeJacobian` (ChLoad.cpp:449-457), a `ComputeQ` at the angular velocity of B about its own z
 //! axis plus 1e-8 rad/s, and the step applies that `Q`. Analytic checks: the wrench with the option equals the wrench

@@ -140,13 +140,7 @@ impl BezierCurve {
             // ChBezierCurve keeps the supplied final knot and handles
             // verbatim when the explicit control polygon is already closed.
             let last = knots.last()?;
-            if (first[0] - last[0]).norm_squared() < 1e-6 {
-                if (first[1] - last[1]).norm_squared() >= 1e-6
-                    || (first[2] - last[2]).norm_squared() >= 1e-6
-                {
-                    return None;
-                }
-            } else {
+            if (first[0] - last[0]).norm_squared() >= 1e-6 {
                 knots.push(first);
             }
         }
@@ -198,7 +192,7 @@ impl BezierCurve {
 
     /// Parse Chrono's 3-column knot or 9-column control polygon path format.
     pub fn parse(text: &str, closed: bool) -> Option<Self> {
-        let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+        let mut lines = text.trim_end().lines();
         let mut header = lines.next()?.split_whitespace();
         let count = header.next()?.parse::<usize>().ok()?;
         let columns = header.next()?.parse::<usize>().ok()?;

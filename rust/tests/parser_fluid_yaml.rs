@@ -37,8 +37,7 @@ const SHIPPED: [(&str, &str, &str); 10] = [
         "data/yaml/fsi/flexible_cable_shaking_tank/sph.yaml",
     ),
     ("sph", "ok", "data/yaml/fsi/sphere_drop/sph.yaml"),
-    // The solver file names the shifting method DIFUSSION, which the C++ replaces by XSPH.
-    ("sph", "quirks", "data/yaml/fsi/wave_tank/sph.yaml"),
+    ("sph", "ok", "data/yaml/fsi/wave_tank/sph.yaml"),
     ("tdpf", "ok", "data/yaml/fsi/sphere_decay/tdpf.yaml"),
     ("tdpf", "ok", "data/yaml/fsi/sphere_regular_waves/tdpf.yaml"),
 ];
@@ -238,6 +237,39 @@ fn sph(model: &str, solver: &str, quirks: bool) -> Result<SphDescription, String
 }
 
 const BOX: &str = "model:\n  physics_problem: CFD\n  geometry_type: CARTESIAN\n  fluid_domain:\n    dimensions: [1, 1, 1]\n";
+
+#[test]
+fn shifting_names_defaults_and_rejections() {
+    use chrono_rs::sph::shifting::Method;
+
+    let read = |solver: &str| sph(BOX, solver, false).map(|d| d.sph.shifting_method);
+    assert_eq!(read("").unwrap(), Some(Method::Xsph));
+    for (name, expected) in [
+        ("none", None),
+        ("PPST", Some(Method::Ppst)),
+        ("Xsph", Some(Method::Xsph)),
+        ("PPST_XSPH", Some(Method::PpstXsph)),
+        ("Diffusion", Some(Method::Diffusion)),
+        ("diffusion_xsph", Some(Method::DiffusionXsph)),
+    ] {
+        let solver = format!("particle_shifting:\n  shifting_method: {name}\n");
+        assert_eq!(read(&solver).unwrap(), expected);
+    }
+    let typo = include_str!("parser-fluid-sph-shifting-invalid.yaml");
+    for method in ["DIFUSSION", "typo"] {
+        let solver = typo.replace("DIFUSSION", method);
+        let error = read(&solver).unwrap_err();
+        assert!(
+            error.contains("particle_shifting.shifting_method"),
+            "{error}"
+        );
+        assert!(error.contains(&format!("unknown value '{method}'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, DIFFUSION_XSPH")), "{error}");
+    }
+    assert_eq!(
+        sph(BOX, typo, true).unwrap().sph.shifting_method,
+        Some(Method::Xsph)
+    );
+}
 
 #[test]
 fn cylindrical_bottom_and_top_walls_use_the_cylinder_bits() {

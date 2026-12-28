@@ -155,9 +155,8 @@ impl System {
     }
 
     /// `ChSystemSMC::SetContactStiff`: whether the steps put the Jacobians of the Hertz, Hooke, Flores or physical
-    /// contact forces in the system matrix, as M + dt R + dt² K. The compiled class keeps the flag without an effect,
-    /// because the code of the Jacobians is commented out (ChContactSMC.cpp:313-388);
-    /// [super::CompiledQuirks::inert_contact_stiffness] does the same.
+    /// contact forces in the system matrix, as M + dt R + dt² K. [super::CompiledQuirks::inert_contact_stiffness]
+    /// replays the historical C++ behavior before #479, when this flag had no effect.
     pub fn set_contact_stiff(&mut self, stiff: bool) {
         self.contact_hooks.stiff = stiff;
     }

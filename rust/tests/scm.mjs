@@ -142,3 +142,22 @@ world.step(dt);
 assert.equal(world.scmNode(0, 0).body, plate);
 world.reset();
 unconfigured();
+
+// SCM scans upward. At an exact tie keep the first candidate (ascending
+// body ID in this backend), then apply that face's margin. The first body
+// hits only on its second face, exercising a different GPU lane.
+for (const closer of [false, true]) {
+    const sim = await createSystem(module);
+    const first = sim.addBody({ fixed: true, position: [0, 0, -0.1] });
+    const second = sim.addBody({ fixed: true, position: [0, 0, closer ? -0.125 : -0.1] });
+    const face = [[-0.5, -0.5, 0], [0.5, -0.5, 0], [0, 0.5, 0]];
+    sim.setScm({ columns: 1, rows: 1, spacing: 0.1, soil, bodies: [
+        { body: second, mesh: { vertices: face, triangles: [[0, 1, 2]], margin: 0.02 } },
+        { body: first, mesh: { vertices: [...face, ...face.map(([x, y, z]) => [x + 2, y, z])],
+            triangles: [[3, 4, 5], [0, 1, 2]], margin: 0.01 } },
+    ] });
+    sim.step(0.01);
+    const node = sim.scmNode(0, 0);
+    assert.equal(node.body, closer ? second : first);
+    near(node.level, closer ? -0.145 : -0.11);
+}

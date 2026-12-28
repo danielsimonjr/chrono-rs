@@ -226,9 +226,9 @@ pub struct FedaVehicle {
     pub damper_mode: i32,
     /// `fixed`: the chassis is fixed to the ground.
     pub fixed: bool,
-    /// Keep the ride height of the constructor after [Self::set_ride_height]. `FEDA_Vehicle::SetRideHeight`
-    /// (FEDA_Vehicle.h:79) stores a value that only the constructor reads (FEDA_Vehicle.cpp:73-76), so the compiled
-    /// setter has no effect. The vehicle also starts as the compiled `Initialize`: [CarSpec::install].
+    /// Reproduce revision 47d2a9b0d1, where [Self::set_ride_height] left the
+    /// constructor selection in both springs. Also select historical initialization
+    /// in [CarSpec::install].
     pub compiled_quirks: bool,
     built: i32,
     ride_height: i32,

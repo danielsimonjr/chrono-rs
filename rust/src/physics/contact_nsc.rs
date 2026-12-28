@@ -6,10 +6,8 @@
 //! Lengths are in m, forces in N, torques in N m and multipliers in N s. The contact axes are the normal from body A to
 //! body B and the tangents U and V; a force acts on body B.
 //!
-//! Documented behaviour is the default. `ChContactNSC::Reset` reinitializes a contact for reuse, but the compiled code
-//! leaves the compliance terms of its rows (ChContactNSC.cpp:35-85), and a rigid or bouncing contact never writes them
-//! (ChContactNSC.cpp:117-176): a contact list that reuses the object of a compliant contact for a rigid one solves it
-//! with the old compliance. [NscContact::set_compiled_quirks] gives that result.
+//! Before #493 (`47d2a9b0d1`), C++ kept the old compliance terms when reusing a compliant contact for a rigid or
+//! bouncing one. [NscContact::set_compiled_quirks] reproduces those historical results.
 use super::{contact_material::CompositeNsc, BodyContactable, Hit, System};
 use crate::{
     descriptor::{ConstraintFlags, ConstraintMode, DescriptorInsertion, DescriptorRow},
@@ -436,6 +434,8 @@ impl NscContact {
     }
 
     fn set_compliances(&mut self, sliding: Option<[f64; 2]>, angular: Option<[f64; 2]>) {
+        // A settling row may become a bounce on the next assembly, even without a reset.
+        let sliding = sliding.or_else(|| (!self.compiled_quirks).then_some([0.; 2]));
         for (terms, first) in [(sliding, 0), (angular, 3)] {
             if let Some([first_term, others]) = terms {
                 for (i, term) in [first_term, others, others].into_iter().enumerate() {

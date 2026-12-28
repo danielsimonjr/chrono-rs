@@ -282,6 +282,44 @@ fn a_new_pattern_with_the_same_number_of_entries_is_analyzed() {
 }
 
 #[test]
+fn sparse_lu_empty_system_and_transitions() {
+    let mut solver = DirectLs::new(DirectKind::SparseLu);
+    solver.enable_write(true, "0", "out");
+    let mut descriptor = SystemDescriptor::default();
+    let report = solver.setup(&descriptor, false).unwrap();
+    assert_eq!((report.size, report.nonzeros), (0, 0));
+    solver.solve(&mut descriptor).unwrap();
+    assert!(solver.solution().is_empty());
+    assert_eq!(solver.residual_norm(), Some(0.));
+    assert_eq!(solver.files().len(), 4);
+    assert!(solver.files().values().all(String::is_empty));
+
+    for coefficient in [2., 0., 3.] {
+        let (matrix, rhs, expected) = if coefficient == 0. {
+            (SparseMatrix::default(), vec![], vec![])
+        } else {
+            let mut matrix = SparseMatrix::new(1, 1, false).unwrap();
+            matrix.set_element(0, 0, coefficient, 0., true).unwrap();
+            (matrix, vec![6.], vec![6. / coefficient])
+        };
+        solver.set_matrix(matrix).unwrap();
+        solver.set_rhs(&rhs).unwrap();
+        let report = solver.setup_current(false).unwrap();
+        assert!(report.analyzed);
+        assert_eq!(report.size, expected.len());
+        solver.solve_current().unwrap();
+        assert_eq!(solver.solution(), expected);
+        if coefficient == 0. {
+            solver.set_rhs(&[1.]).unwrap();
+            assert_eq!(solver.solve_current(), Err(LinearError::InvalidInput));
+        }
+    }
+    assert_eq!((solver.setup_calls(), solver.solve_calls()), (4, 4));
+    let mut qr = DirectLs::new(DirectKind::SparseQr);
+    assert!(qr.set_matrix(SparseMatrix::default()).is_err());
+}
+
+#[test]
 fn settings_and_refused_inputs() {
     let mut solver = DirectLs::new(DirectKind::SparseLu);
     assert!(!solver.is_sparsity_pattern_locked() && solver.uses_sparsity_pattern_learner());
@@ -315,9 +353,9 @@ fn settings_and_refused_inputs() {
     solver.enable_null_pivot_detection(false, 0.).unwrap();
     assert!(solver.setup(&problem(5), true).is_err());
     assert!(solver.null_pivots().is_empty());
-    // An empty system, a complex matrix, a wrong size.
+    // SparseQR still rejects an empty system. Both solvers require real, square matrices.
     assert_eq!(
-        solver.setup(&SystemDescriptor::default(), true),
+        DirectLs::new(DirectKind::SparseQr).setup(&SystemDescriptor::default(), true),
         Err(LinearError::InvalidInput)
     );
     assert!(solver

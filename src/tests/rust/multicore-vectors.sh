@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash multicore-vectors.sh BUILD OUT. Requires SSE4.1 and AVX2.
+# The archived CSVs use the pre-fix C++ source at 47d2a9b0d1. Run this
+# generator at that revision to replay historical compiled_quirks cases.
+# Running it at a newer revision measures the corrected operators instead.
 # Only the vector translation units are linked. A configured tree supplies
 # ChConfig/ChVersion/ChPlatform. Use - for a standalone scalar/SIMD probe.
 set -euo pipefail

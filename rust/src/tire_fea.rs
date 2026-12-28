@@ -46,9 +46,10 @@
 //!   either element type. The file constructor sets it to false, which this
 //!   port uses for both.
 //!
-//! Kept as compiled in both modes: `ReissnerToroidalTire.cpp:73` builds the
-//! node frame from the transformed normal and the absolute Y axis, not the
-//! wheel axis, and the toroidal tires give their nodes no velocity.
+//! Both modes build the Reissner toroidal node frame from the transformed
+//! normal and the absolute Y axis. The default transports toroidal nodes,
+//! slopes and frames with the wheel. Compatibility mode keeps the zero rates
+//! and centered mounting of the C++ revision before #406 and #533.
 //!
 //! [`links`] holds the rest of `ChFEATire::Initialize`: the switches, the
 //! contact surface, the rim connections and `ReportTireForce`.
