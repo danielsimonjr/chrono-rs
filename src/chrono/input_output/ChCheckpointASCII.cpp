@@ -26,6 +26,7 @@
 #include <set>
 #include <stdexcept>
 #include <typeinfo>
+#include <utility>
 #if defined(__GNUG__)
     #include <cxxabi.h>
     #include <cstdlib>
@@ -350,16 +351,41 @@ void ChCheckpointASCII::SaveState(ChSystem* sys) {
     WriteBlock(writer);
 }
 
-// A short row must be rejected before values from an earlier row can reach the system.
-template <class... Values>
-static void ReadStateRow(std::istream& input, Values&... values) {
+static bool ReadNumber(std::istringstream& input, int& value) {
+    std::string token;
+    if (!(input >> token))
+        return false;
+    const char* first = token.data();
+    const char* end = first + token.size();
+    if (*first == '+' && (++first == end || *first == '-'))
+        return false;
+    auto [ptr, ec] = std::from_chars(first, end, value);
+    return ec == std::errc() && ptr == end;
+}
+
+static std::istringstream NextStateRow(std::istream& input) {
     std::string line;
     if (!std::getline(input, line))
         throw std::runtime_error("Truncated ASCII checkpoint state");
-
     std::istringstream row(line);
+    row.imbue(std::locale::classic());
+    return row;
+}
+
+// Read only into local temporaries until every token and the row length have been checked.
+template <class... Values>
+static void ReadStateRow(std::istream& input, Values&... values) {
+    auto row = NextStateRow(input);
     if (!(ReadNumber(row, values) && ...) || !(row >> std::ws).eof())
         throw std::runtime_error("Malformed ASCII checkpoint state");
+}
+
+static void ReadStateArray(std::istringstream& row, double* values, size_t n) {
+    for (size_t i = 0; i < n; ++i)
+        if (!ReadNumber(row, values[i]))
+            throw std::runtime_error("Malformed ASCII checkpoint state array");
+    if (!(row >> std::ws).eof())
+        throw std::runtime_error("Extra fields in ASCII checkpoint state array");
 }
 
 void ChCheckpointASCII::LoadState(ChSystem* sys) {
@@ -697,13 +723,9 @@ void ChCheckpointASCII::LoadCouples(std::vector<std::shared_ptr<ChShaftsCouple>>
 
     double state;
 
-    std::string line;
     for (const auto& couple : couples) {
         if (auto motor_speed = std::dynamic_pointer_cast<ChShaftsMotorSpeed>(couple)) {
-            std::getline(m_istream, line);
-            std::istringstream iss(line);
-            iss.imbue(std::locale::classic());
-            iss >> state;
+            ReadStateRow(m_istream, state);
             SetSpeedMotorState(*motor_speed, state, m_time);
         }
     }
@@ -713,16 +735,12 @@ void ChCheckpointASCII::LoadLinSprings(std::vector<std::shared_ptr<ChLinkTSDA>>&
     CheckIfOpen();
     CheckIfComponentType();
 
-    std::string line;
     for (auto& spring : springs) {
         auto num_states = spring->GetStates().size();
-        if (spring->GetStates().size() > 0) {
-            std::getline(m_istream, line);
-            std::istringstream iss(line);
-            iss.imbue(std::locale::classic());
+        if (num_states > 0) {
+            auto row = NextStateRow(m_istream);
             ChVectorDynamic<> states(num_states);
-            for (int i = 0; i < num_states; i++)
-                iss >> states[i];
+            ReadStateArray(row, states.data(), num_states);
             spring->SetStates(states);
         }
     }
@@ -761,19 +779,12 @@ void ChCheckpointASCII::LoadLinMotors(std::vector<std::shared_ptr<ChLinkMotorLin
     double pos1, pos2, pos3;
     double pos1_dt, pos2_dt, pos3_dt;
 
-    std::string line;
     for (const auto& motor : motors) {
         if (auto motor_speed = std::dynamic_pointer_cast<ChLinkMotorLinearSpeed>(motor)) {
-            std::getline(m_istream, line);
-            std::istringstream iss(line);
-            iss.imbue(std::locale::classic());
-            iss >> state;
+            ReadStateRow(m_istream, state);
             SetSpeedMotorState(*motor_speed, state, m_time);
         } else if (auto motor_drvl = std::dynamic_pointer_cast<ChLinkMotorLinearDriveline>(motor)) {
-            std::getline(m_istream, line);
-            std::istringstream iss(line);
-            iss.imbue(std::locale::classic());
-            iss >> pos1 >> pos2 >> pos3 >> pos1_dt >> pos2_dt >> pos3_dt;
+            ReadStateRow(m_istream, pos1, pos2, pos3, pos1_dt, pos2_dt, pos3_dt);
             auto s1 = motor_drvl->GetInnerShaft1Lin();
             auto s2 = motor_drvl->GetInnerShaft2Lin();
             auto s3 = motor_drvl->GetInnerShaft2Rot();
@@ -796,19 +807,12 @@ void ChCheckpointASCII::LoadRotMotors(std::vector<std::shared_ptr<ChLinkMotorRot
     double pos1, pos2;
     double pos1_dt, pos2_dt;
 
-    std::string line;
     for (const auto& motor : motors) {
         if (auto motor_speed = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(motor)) {
-            std::getline(m_istream, line);
-            std::istringstream iss(line);
-            iss.imbue(std::locale::classic());
-            iss >> state;
+            ReadStateRow(m_istream, state);
             SetSpeedMotorState(*motor_speed, state, m_time);
         } else if (auto motor_drvl = std::dynamic_pointer_cast<ChLinkMotorRotationDriveline>(motor)) {
-            std::getline(m_istream, line);
-            std::istringstream iss(line);
-            iss.imbue(std::locale::classic());
-            iss >> pos1 >> pos2 >> pos1_dt >> pos2_dt;
+            ReadStateRow(m_istream, pos1, pos2, pos1_dt, pos2_dt);
             auto s1 = motor_drvl->GetInnerShaft1();
             auto s2 = motor_drvl->GetInnerShaft2();
             s1->SetPos(pos1);
@@ -818,6 +822,7 @@ void ChCheckpointASCII::LoadRotMotors(std::vector<std::shared_ptr<ChLinkMotorRot
         }
 
         // Internal state (the multi-turn rotation angle), loaded last since setting the motor state updates the motor
+        std::string line;
         if (!std::getline(m_istream, line)) {
             cerr << "Error: missing checkpoint data for rotation motor '" << motor->GetName() << "'" << endl;
             throw std::runtime_error("Missing checkpoint data for rotation motor");
@@ -883,63 +888,49 @@ void ChCheckpointASCII::LoadDouble(double& value) {
     CheckIfOpen();
     CheckIfComponentType();
 
-    std::string line;
-    std::getline(m_istream, line);
-    std::istringstream iss(line);
-    iss.imbue(std::locale::classic());
-
-    iss >> value;
+    double parsed;
+    ReadStateRow(m_istream, parsed);
+    value = parsed;
 }
 
 void ChCheckpointASCII::LoadInteger(int& value) {
     CheckIfOpen();
     CheckIfComponentType();
 
-    std::string line;
-    std::getline(m_istream, line);
-    std::istringstream iss(line);
-    iss.imbue(std::locale::classic());
-
-    iss >> value;
+    int parsed;
+    ReadStateRow(m_istream, parsed);
+    value = parsed;
 }
 
 void ChCheckpointASCII::LoadVector(std::vector<double>& vector) {
     CheckIfOpen();
     CheckIfComponentType();
 
-    std::string line;
-    std::getline(m_istream, line);
-    std::istringstream iss(line);
-    iss.imbue(std::locale::classic());
-
+    auto row = NextStateRow(m_istream);
     size_t n;
-    iss >> n;
-    assert(n == vector.size());
-    for (size_t i = 0; i < n; i++) {
-        iss >> vector[i];
-    }
+    if (!ReadCount(row, n) || n != vector.size())
+        throw std::runtime_error("Wrong ASCII checkpoint vector length");
+    std::vector<double> parsed(n);
+    ReadStateArray(row, parsed.data(), parsed.size());
+    std::copy(parsed.begin(), parsed.end(), vector.begin());
 }
 
 void ChCheckpointASCII::LoadChVector3(ChVector3d& vector) {
     CheckIfOpen();
     CheckIfComponentType();
 
-    std::string line;
-    std::getline(m_istream, line);
-    std::istringstream iss(line);
-    iss.imbue(std::locale::classic());
-    iss >> vector.x() >> vector.y() >> vector.z();
+    ChVector3d parsed;
+    ReadStateRow(m_istream, parsed.x(), parsed.y(), parsed.z());
+    vector = parsed;
 }
 
 void ChCheckpointASCII::LoadChQuaternion(ChQuaterniond& quat) {
     CheckIfOpen();
     CheckIfComponentType();
 
-    std::string line;
-    std::getline(m_istream, line);
-    std::istringstream iss(line);
-    iss.imbue(std::locale::classic());
-    iss >> quat.e0() >> quat.e1() >> quat.e2() >> quat.e3();
+    ChQuaterniond parsed;
+    ReadStateRow(m_istream, parsed.e0(), parsed.e1(), parsed.e2(), parsed.e3());
+    quat = parsed;
 }
 
 }  // namespace chrono

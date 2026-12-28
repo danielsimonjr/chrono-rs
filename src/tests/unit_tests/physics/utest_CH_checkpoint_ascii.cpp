@@ -19,6 +19,12 @@
 #include "chrono/core/ChDataPath.h"
 #include "chrono/input_output/ChCheckpointASCII.h"
 #include "chrono/physics/ChLinkLock.h"
+#include "chrono/physics/ChLinkMotorLinearDriveline.h"
+#include "chrono/physics/ChLinkMotorLinearSpeed.h"
+#include "chrono/physics/ChLinkMotorRotationDriveline.h"
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChLinkTSDA.h"
+#include "chrono/physics/ChShaftsMotorSpeed.h"
 #include "chrono/physics/ChSystemSMC.h"
 
 #include "gtest/gtest.h"
@@ -46,6 +52,126 @@ class CheckpointASCII : public ::testing::Test {
         file.close();
     }
 };
+
+// Exercise the protected scalar and vector hooks through the base-class interface.
+class LegacyCheckpointReader : public ChCheckpointASCII {
+  public:
+    LegacyCheckpointReader() : ChCheckpointASCII(Type::COMPONENT) {}
+    using ChCheckpoint::LoadChQuaternion;
+    using ChCheckpoint::LoadChVector3;
+    using ChCheckpoint::LoadDouble;
+    using ChCheckpoint::LoadInteger;
+    using ChCheckpoint::LoadVector;
+};
+
+TEST_F(CheckpointASCII, legacy_numeric_rows) {
+    LegacyCheckpointReader cp;
+    auto read = [&](const std::string& row) {
+        Write("COMPONENT\n0\n0 0\n" + row + "\n");
+        cp.ReadFile(dir + "input.txt");
+    };
+
+    double d = 7;
+    for (const auto& row : {"1junk", "1e400", "NaN", "1 2", "1e-400", ""}) {
+        SCOPED_TRACE(row);
+        read(row);
+        EXPECT_THROW(cp.LoadDouble(d), std::runtime_error);
+        EXPECT_EQ(d, 7);
+    }
+    int i = 7;
+    for (const auto& row : {"1junk", "1.5", "2147483648", "+-2", "1 2"}) {
+        SCOPED_TRACE(row);
+        read(row);
+        EXPECT_THROW(cp.LoadInteger(i), std::runtime_error);
+        EXPECT_EQ(i, 7);
+    }
+    std::vector<double> v{7, 8};
+    auto* storage = v.data();
+    for (const auto& row : {"-1 1 2", "3 1 2 3", "2 1 2x", "2 1", "2 1 2 3"}) {
+        SCOPED_TRACE(row);
+        read(row);
+        EXPECT_THROW(cp.LoadVector(v), std::runtime_error);
+        EXPECT_EQ(v, (std::vector<double>{7, 8}));
+    }
+    ChVector3d pos(7, 8, 9);
+    ChQuaterniond rot(7, 8, 9, 10);
+    read("1 2 3x\n1 2 3 4x");
+    EXPECT_THROW(cp.LoadChVector3(pos), std::runtime_error);
+    EXPECT_THROW(cp.LoadChQuaternion(rot), std::runtime_error);
+    EXPECT_EQ(pos, ChVector3d(7, 8, 9));
+    EXPECT_EQ(rot, ChQuaterniond(7, 8, 9, 10));
+
+    read("+1e-2\n-42\n+5\n2 1 2\n0\n1 2 3\n1 2 3 4 ");
+    cp.LoadDouble(d);
+    EXPECT_EQ(d, 0.01);
+    cp.LoadInteger(i);
+    EXPECT_EQ(i, -42);
+    cp.LoadInteger(i);
+    EXPECT_EQ(i, 5);
+    cp.LoadVector(v);
+    EXPECT_EQ(v, (std::vector<double>{1, 2}));
+    EXPECT_EQ(v.data(), storage);
+    v.clear();
+    cp.LoadVector(v);
+    EXPECT_TRUE(v.empty());
+    cp.LoadChVector3(pos);
+    cp.LoadChQuaternion(rot);
+    EXPECT_EQ(pos, ChVector3d(1, 2, 3));
+    EXPECT_EQ(rot, ChQuaterniond(1, 2, 3, 4));
+    EXPECT_THROW(cp.LoadDouble(d), std::runtime_error);
+}
+
+TEST_F(CheckpointASCII, motor_and_spring_rows) {
+    ChAssembly::Components components;
+    ChCheckpointASCII cp(Type::COMPONENT);
+    auto load = [&](const std::string& row) {
+        Write("COMPONENT\n0\n0 0\n1 0\n" + row + "\n");
+        cp.ReadFile(dir + "input.txt");
+        cp.Load(components);
+    };
+
+    auto spring = chrono_types::make_shared<ChLinkTSDA>();
+    ChVectorDynamic<> states(2);
+    states << 7, 8;
+    spring->SetStates(states);
+    components.tsdas.push_back(spring);
+    for (const auto& row : {"1", "1 2x", "1 1e400", "1 2 3"}) {
+        SCOPED_TRACE(row);
+        EXPECT_THROW(load(row), std::runtime_error);
+        EXPECT_EQ(spring->GetStates(), states);
+    }
+    load("1 2");
+    EXPECT_EQ(spring->GetStates()[0], 1);
+    EXPECT_EQ(spring->GetStates()[1], 2);
+    components.tsdas.clear();
+
+    components.couples.push_back(chrono_types::make_shared<ChShaftsMotorSpeed>());
+    EXPECT_THROW(load("1junk"), std::runtime_error);
+    components.couples.clear();
+    components.lin_motors.push_back(chrono_types::make_shared<ChLinkMotorLinearSpeed>());
+    EXPECT_THROW(load("1 2"), std::runtime_error);
+    components.lin_motors.clear();
+    components.rot_motors.push_back(chrono_types::make_shared<ChLinkMotorRotationSpeed>());
+    EXPECT_THROW(load("1e400"), std::runtime_error);
+    components.rot_motors.clear();
+
+    auto linear = chrono_types::make_shared<ChLinkMotorLinearDriveline>();
+    linear->GetInnerShaft1Lin()->SetPos(7);
+    components.lin_motors.push_back(linear);
+    EXPECT_THROW(load("1 2 3 4 5 6junk"), std::runtime_error);
+    EXPECT_EQ(linear->GetInnerShaft1Lin()->GetPos(), 7);
+    load("1 2 3 4 5 6");
+    EXPECT_EQ(linear->GetInnerShaft2Rot()->GetPosDt(), 6);
+    components.lin_motors.clear();
+
+    auto rotating = chrono_types::make_shared<ChLinkMotorRotationDriveline>();
+    rotating->GetInnerShaft1()->SetPos(7);
+    components.rot_motors.push_back(rotating);
+    EXPECT_THROW(load("1 2 3"), std::runtime_error);
+    EXPECT_EQ(rotating->GetInnerShaft1()->GetPos(), 7);
+    load("1 2 3 4\n1 0");  // Multi-turn rotation angle.
+    EXPECT_EQ(rotating->GetInnerShaft2()->GetPosDt(), 4);
+}
 
 // Observe when a joint's internal state is actually applied, independently of its kinematics.
 class ProbeJoint : public ChLinkLockRevolute {
