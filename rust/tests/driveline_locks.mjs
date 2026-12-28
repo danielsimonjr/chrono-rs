@@ -30,6 +30,25 @@ async function bench(variant, compiledQuirks) {
     return { system, axles, line };
 }
 
+// JS must reject indices that would wrap to -1, 0 or 1 at the Wasm boundary.
+// Use a separate 8WD bench to observe all four axle and three central clutches.
+{
+    const { system, line } = await bench(3, true);
+    const modulations = () => line.locks.map(id => system.train.clutchState(id).modulation);
+    for (const locked of [false, true]) {
+        system.lockDrivelineAxle(line, -1, locked);
+        system.lockDrivelineCentral(line, -1, locked);
+        const expected = Array(7).fill(Number(locked));
+        assert.deepEqual(modulations(), expected);
+        for (const index of [0x80000000, 0xffffffff, 0x100000000, 0x100000001]) {
+            assert.throws(() => system.lockDrivelineAxle(line, index, !locked), RangeError);
+            assert.deepEqual(modulations(), expected);
+            assert.throws(() => system.lockDrivelineCentral(line, index, !locked), RangeError);
+            assert.deepEqual(modulations(), expected);
+        }
+    }
+}
+
 const worst = [0, 0];
 for (let variant = 0; variant < 4; variant++) {
     const { system, axles, line } = await bench(variant, true);
