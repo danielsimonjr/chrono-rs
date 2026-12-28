@@ -192,13 +192,42 @@ ChApi real3 Clamp(const real3& a, const real3& clamp_min, const real3& clamp_max
 }
 
 ChApi real3 Clamp(const real3& v, real max_length) {
-    real3 x = v;
-    real len2 = Dot(x);
+    if (max_length < 0 || !std::isfinite(max_length))
+        return v;
+    if (max_length == 0)
+        return v * max_length;
 
-    if (len2 > std::sqrt(max_length))
-        x *= max_length / std::sqrt(len2);
+    const real peak = std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
+    // Subtract instead of halving a subnormal limit, which can round up.
+    if (peak <= max_length - peak)
+        return v;
 
-    return x;
+    real3 result;
+    if (peak < std::sqrt(CH_REAL_MIN) || peak > std::sqrt(CH_REAL_MAX) / 2 || (peak > 1 && max_length < CH_REAL_MIN * peak)) {
+        const real3 scaled(v.x / peak, v.y / peak, v.z / peak);
+        const real length = Length(scaled);
+        const real ratio = max_length / peak;
+        if (length <= ratio)
+            return v;
+
+        // Dividing by peak can erase smaller lanes. Use the original lanes
+        // unless the combined scale itself loses precision to underflow.
+        const real scale = ratio / length;
+        result = scale >= CH_REAL_MIN ? v * scale : scaled * (max_length / length);
+    } else {
+        const real length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        if (length <= max_length)
+            return v;
+        result = v * (max_length / length);
+    }
+
+    // Rounding can put a diagonal outside the cap, especially when each
+    // component rounds to denorm_min(). Test in units of the limit to avoid
+    // squaring very large or small values. Step inward one ULP at a time.
+    while (Length(real3(result.x / max_length, result.y / max_length, result.z / max_length)) > 1) {
+        result = real3(std::nextafter(result.x, real(0)), std::nextafter(result.y, real(0)), std::nextafter(result.z, real(0)));
+    }
+    return result;
 }
 
 ChApi bool operator<(const real3& a, const real3& b) {
@@ -269,6 +298,10 @@ ChApi real3 OrthogonalVector(const real3& v) {
 
 ChApi real3 UnitOrthogonalVector(const real3& v) {
     return Normalize(OrthogonalVector(v));
+}
+
+ChApi void Sort(real& a, real& b, real& c) {
+    Sort<real>(a, b, c);
 }
 
 ChApi void Print(real3 v, const char* name) {

@@ -592,16 +592,13 @@ impl FsiParser {
     /// after a jump over several. An error changes nothing. Refused: the output of joints of a potential-flow system after
     /// the first step, whose reactions the floating system does not keep.
     ///
-    /// Each parser counts its own frames. The compiled function counts them in two static variables
-    /// (ChParserFsiYAML.cpp:387), so that a second parser of a process waits until its time passes the frames of the first:
-    /// give [`FsiParser::set_frames`] the frames of the last parser to get that result.
+    /// Each child owns its frame counter and rate, including when other wrappers run concurrently.
     pub fn output(
         &mut self,
         time: f64,
         coupled: CoupledRef,
     ) -> Result<[Option<i32>; 2], BuildError> {
-        let due = |p: &ParserYaml| p.output_enabled().then(|| p.output_due(time)).flatten();
-        let frames = [due(&self.mbs), due(&self.fluid.base)];
+        let frames = [self.mbs.output_due(time), self.fluid.base.output_due(time)];
         if let Some(frame) = frames[0] {
             let joints = matches!(coupled, CoupledRef::Tdpf(s) if s.time() > 0.);
             let Some(model) = self.model_of(coupled) else {

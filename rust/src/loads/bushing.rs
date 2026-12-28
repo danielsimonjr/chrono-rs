@@ -190,10 +190,10 @@ impl Bushing {
     /// `K = -dQ/dx`, `R = -dQ/dv` by forward differences of 1e-8, on twelve coordinates (per body, the world position or
     /// velocity, then the rotation or angular velocity in the body frame). A rotation is incremented in the body frame as
     /// in ChBody::IntStateIncrement, with the angular velocity in the body frame held. All differences start from one
-    /// plastic history. ChLoadBodyBodyBushingPlastic moves its history in each evaluation, so its matrices at the yield
-    /// limit depend on the order of the evaluations in C++; inside the limit they agree.
+    /// plastic history. The physical evaluation commits history once. C++ at `47d2a9b0d1` moved history at every
+    /// trial, making derivatives at yield depend on the order of the columns.
     ///
-    /// With [Bushing::compiled_quirks], `R` follows the loop of ChLoad.cpp:449-457: each column adds 1e-8 to its velocity
+    /// With [Bushing::compiled_quirks], `R` follows ChLoad.cpp:449-457 at `47d2a9b0d1`: each column adds 1e-8 to its velocity
     /// and subtracts it again, and `1 + 1e-8 - 1e-8` is not 1. The later columns read a velocity one rounding off, which
     /// moves every entry of a column by up to a rounding of the force over 1e-8.
     pub fn jacobians(&self, bodies: &[Body]) -> Option<BushingJacobians> {
@@ -271,8 +271,8 @@ impl Bushing {
 
     /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, from
     /// [Bushing::jacobians]. A plastic bushing is stiff too (ChLoadBodyBodyBushingPlastic inherits IsStiff): at its yield
-    /// limit, a further displacement does not change the force. Without damping, two free bodies then gain energy in C++
-    /// and not here, as the C++ matrices at the limit depend on the order of the evaluations.
+    /// limit, a further displacement does not change the force. The historical C++ evaluation order at
+    /// `47d2a9b0d1` can inject energy into an undamped pair at this limit.
     pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
         let jacobians = self.jacobians(bodies)?;
         let pair = [bodies.get(self.a)?, bodies.get(self.b)?];

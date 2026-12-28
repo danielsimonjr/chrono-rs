@@ -277,6 +277,9 @@ impl ParserYaml {
     /// `Output(time)`: the frame to write at `time`, when one is due. Each call gives at most one
     /// frame, also after a jump over several. [Self::output_done] counts it.
     pub fn output_due(&self, time: f64) -> Option<i32> {
+        if !self.output_enabled() {
+            return None;
+        }
         due(time, self.frames[0], self.output.fps)
     }
 
@@ -309,11 +312,8 @@ impl ParserYaml {
         self.frames
     }
 
-    /// Go on from the frames of another parser. ChParserYAML documents that `Output` and
-    /// `Render` keep the frequency of the parser (ChParserYAML.h:111, :117), which is the default here,
-    /// but the compiled class counts in static variables (ChParserYAML.cpp:209, :220): a second
-    /// parser of a process waits until its time passes the frames of the first. Give the
-    /// [Self::frames] of the last parser to get that result. Negative counts are refused.
+    /// Resume the given output and render counters. Negative counts are refused.
+    /// New parsers always start both schedules at zero.
     pub fn set_frames(&mut self, frames: [i32; 2]) -> bool {
         let valid = frames.iter().all(|f| *f >= 0);
         if valid {
@@ -337,5 +337,5 @@ pub(super) fn read_sim_data(a: &At) -> Res<(Option<OutputSettings>, Option<Visua
 
 /// `time >= frame / fps`, false for a rate of zero at every frame, as in C++.
 fn due(time: f64, frame: i32, fps: f64) -> Option<i32> {
-    (time >= f64::from(frame) / fps).then_some(frame)
+    (fps > 0. && time >= f64::from(frame) / fps).then_some(frame)
 }

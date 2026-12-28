@@ -1336,7 +1336,8 @@ core-body-update.csv	core-marker-force	--update	core-body-update.csv
 core-marker-force.csv	core-marker-force		core-marker-force.csv
 core-cluster-spheres.csv	core-cluster-spheres		core-cluster-spheres.csv
 models-generic-suspension.csv	models-generic-suspension		models-generic-suspension.csv
-models-two-axle.csv	models-two-axle		models-two-axle.csv
+# The two historical FEDA setters require models-two-axle.sh and FEDA sources at 47d2a9b0d1.
+models-two-axle.csv	models-two-axle	?	-
 models-tire-visual.csv	models-tire-visual		models-tire-visual.csv
 models-tire-plots.csv	models-tire-visual		models-tire-plots.csv
 models-feda-shock.csv	models-feda-shock		models-feda-shock.csv

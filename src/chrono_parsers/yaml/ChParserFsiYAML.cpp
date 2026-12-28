@@ -385,18 +385,9 @@ void ChParserFsiYAML::SetOutputDir(const std::string& out_dir) {
 }
 
 void ChParserFsiYAML::Output(double time) {
-    static int output_frame_MBS = 0;
-    static int output_frame_CFD = 0;
-
-    if (m_parserMBS->OutputEnabled() && time >= output_frame_MBS / m_parserMBS->GetOutputFPS()) {
-        m_parserMBS->WriteOutput(output_frame_MBS, time);
-        output_frame_MBS++;
-    }
-
-    if (m_parserCFD->OutputEnabled() && time >= output_frame_CFD / m_parserCFD->GetOutputFPS()) {
-        m_parserCFD->WriteOutput(output_frame_CFD, time);
-        output_frame_CFD++;
-    }
+    // Each child owns the schedule for its output file, including its next frame and frame rate.
+    m_parserMBS->Output(time);
+    m_parserCFD->Output(time);
 }
 
 // -----------------------------------------------------------------------------

@@ -148,6 +148,7 @@ class ChApi ChBezierCurve {
     /// In the second case, subsequent lines should contain the coordinates of the curve knot, the coordinates of the
     /// "incoming" control point, and the coordinates of the "outgoing" control point (i.e. 9 values per line). The
     /// returned curve is a general Bezier curve using the specified knots and control polygons.
+    /// Throws std::invalid_argument if the file cannot be opened or contains incomplete or malformed records.
     static std::shared_ptr<ChBezierCurve> Read(const std::string& filename, bool closed = false);
 
     // SERIALIZATION

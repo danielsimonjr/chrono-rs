@@ -135,23 +135,19 @@ inline real Min(__m256d x) {
 }
 
 inline real Max3(__m256d a) {
-    __m256d x = _mm256_permute_pd(a, 1);          // copy over 4th value
-    __m256d y = _mm256_permute2f128_pd(x, x, 1);  // permute 128-bit values
-    __m256d m1 = _mm256_max_pd(x, y);             // m1[0] = max(x[0], x[2]), m1[1] = max(x[1], x[3]), etc.
-    __m256d m2 = _mm256_permute_pd(m1, 5);        // set m2[0] = m1[1], m2[1] = m1[0], etc.
-    __m256d m = _mm256_max_pd(m1, m2);            // all m[0] ... m[3] contain the horiz max(x[0], x[1], x[2], x[3])
-    __m128d lo128 = _mm256_extractf128_pd(m, 0);  // get low bits
-    return _mm_cvtsd_f64(lo128);                  // get a single double from low bits
+    // Like the scalar reduction, prefer x over y over z on ties.
+    const __m128d xy = _mm256_castpd256_pd128(a);
+    const __m128d z = _mm256_extractf128_pd(a, 1);
+    const __m128d y = _mm_unpackhi_pd(xy, xy);
+    return _mm_cvtsd_f64(_mm_max_sd(_mm_max_sd(z, y), xy));
 }
 
 inline real Min3(__m256d a) {
-    __m256d x = _mm256_permute_pd(a, 1);          // copy over 4th value
-    __m256d y = _mm256_permute2f128_pd(x, x, 1);  // permute 128-bit values
-    __m256d m1 = _mm256_min_pd(x, y);             // m1[0] = max(x[0], x[2]), m1[1] = min(x[1], x[3]), etc.
-    __m256d m2 = _mm256_permute_pd(m1, 5);        // set m2[0] = m1[1], m2[1] = m1[0], etc.
-    __m256d m = _mm256_min_pd(m1, m2);            // all m[0] ... m[3] contain the horiz min(x[0], x[1], x[2], x[3])
-    __m128d lo128 = _mm256_extractf128_pd(m, 0);  // get low bits
-    return _mm_cvtsd_f64(lo128);                  // get a single double from low bits
+    // Like the scalar reduction, prefer x over y over z on ties.
+    const __m128d xy = _mm256_castpd256_pd128(a);
+    const __m128d z = _mm256_extractf128_pd(a, 1);
+    const __m128d y = _mm_unpackhi_pd(xy, xy);
+    return _mm_cvtsd_f64(_mm_min_sd(_mm_min_sd(z, y), xy));
 }
 
 inline __m256d Round(__m256d a) {
@@ -217,34 +213,9 @@ inline real Length3(__m256d v) {
 }
 
 inline bool IsEqual(__m256d a, __m256d b) {
-    //        const __m256d SIGN_MASK = _mm256_set1_pd(-0.0);
-    //
-    //        __m256d x = _mm256_cmp_pd(a, b, _CMP_EQ_UQ);
-    //       // __m256i ii = _mm256_castpd_si256(x);
-    //
-    //        union {
-    //            int64_t f[4];
-    //            struct{
-    //            	int64_t x, y, z, w;
-    //            };
-    //            __m256i m;
-    //        } temp;
-    //        _mm256_storeu_si256(&temp.m, ii);
-
-    //        int vmask = _mm256_movemask_pd(x);
-    //        bool result = (vmask == 0xffff);
-    //            x = _mm256_andnot_pd(SIGN_MASK, x);
-    //            x = _mm256_cmp_pd(a, b, _CMP_EQ_OQ);
-    //        real3 t(x);
-    //        real3 u(a);
-    //        real3 v(b);
-    //       // printf("O: %d %d %d %d\n", temp[0], temp[1], temp[2], temp.w);
-    //        printf("O: %f %f %f %f\n", u[0], u[1], u[2], u.w);
-    //        printf("O: %f %f %f %f\n", v[0], v[1], v[2], v.w);
-    //        printf("O: %f %f %f %f\n", t[0], t[1], t[2], t.w);
-    //       // printf("mask %d \n", vmask);
-    //      //  return !result;  //_mm256_movemask_pd(x) != 0;
-    return false;
+    // Exact real3 equality. Signed zeros compare equal, NaNs never do and w is padding.
+    const int mask = _mm256_movemask_pd(_mm256_cmp_pd(a, b, _CMP_EQ_OQ));
+    return (mask & 0x7) == 0x7;
 }
 
 inline bool IsZero(__m256d v, real eps) {

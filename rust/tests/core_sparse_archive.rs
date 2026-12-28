@@ -165,3 +165,23 @@ fn invalid_sparse_archives_and_transactional_writes() {
     }
     assert!(SparseMatrix::from_json(&RECORDS[1].replace("real", "imag"), "myMat", true).is_err());
 }
+
+#[test]
+fn empty_system_archive_preserves_shape_and_checks_payload() {
+    let text = encoded(&SparseMatrix::default());
+    let copy = SparseMatrix::from_json(&text, "myMat", false).unwrap();
+    assert_eq!(
+        (copy.rows(), copy.columns(), copy.entries().len()),
+        (0, 0, 0)
+    );
+    assert_eq!(encoded(&copy), text);
+    assert!(SparseMatrix::from_json(&text, "myMat", true).is_err());
+    for bad in [
+        text.replace("\"cols\":0", "\"cols\":1"),
+        text.replace("\"reserve_sizes\":[]", "\"reserve_sizes\":[0]"),
+        text.replace("[]", "[0]"),
+        text.replace("\"values\":[]", "\"values\":[1]"),
+    ] {
+        assert!(SparseMatrix::from_json(&bad, "myMat", false).is_err());
+    }
+}
