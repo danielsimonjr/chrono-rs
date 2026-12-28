@@ -6342,8 +6342,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 return { powerA, powerB, normal, sliding, rolling, spinning };
             });
         },
-        // Limit joint and NSC position recovery per row. Null restores
-        // the previous local settings. Prescribed rates remain independent.
+        // Null restores 0.6 m/s on joints and the local material and drive
+        // limits for NSC recovery. Prescribed rates remain independent.
         setMaxPenetrationRecoverySpeed(speed) {
             check((speed === null || Number.isFinite(speed)) &&
                 wasm.set_max_penetration_recovery_speed(speed !== null, speed ?? 0));
