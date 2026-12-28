@@ -16,10 +16,7 @@
 //
 // =============================================================================
 
-//// RADU TODO
-//// extend this and derived classes to allow use in a double-wheel setup.
-//// in particular, check how the tire FEA mesh is attached to the rim.
-
+#include "chrono/physics/ChMassProperties.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h"
 
 namespace chrono {
@@ -64,8 +61,12 @@ void ChFEATire::Initialize(std::shared_ptr<ChWheel> wheel) {
     system->Add(m_mesh);
     m_components.meshes.push_back(m_mesh);
 
-    // Create the FEA nodes and elements
-    CreateMesh(*(wheel->GetSpindle().get()), wheel->GetSide());
+    // ChWheel already signs the offset for the mounted side. Transport the wheel center
+    // with the spindle, including the linear velocity from its angular motion. Rim links
+    // still attach to the actual spindle and infer their local anchors from the nodes.
+    const ChFrameMoving<> local(ChVector3d(0, GetOffset(), 0), QUNIT);
+    const auto wheel_frame = wheel->GetSpindle()->TransformLocalToParent(local);
+    CreateMesh(wheel_frame, wheel->GetSide());
 
     // Create a load container
     m_load_container = chrono_types::make_shared<ChLoadContainer>();
@@ -157,16 +158,20 @@ std::shared_ptr<ChContactSurfaceMesh> ChFEATire::GetSurfaceMesh() const {
 
 // -----------------------------------------------------------------------------
 void ChFEATire::InitializeInertiaProperties() {
-    ChVector3d com;
-    m_mesh->ComputeMassProperties(m_mass, com, m_inertia);
-    m_com = ChFrame<>(com, QUNIT);
+    UpdateInertiaProperties();
 }
 
 void ChFEATire::UpdateInertiaProperties() {
-    InitializeInertiaProperties();
+    m_xform = ChFrame<>(m_wheel->GetPos(), m_wheel->GetSpindle()->GetRot());
 
-    auto spindle = m_wheel->GetSpindle();
-    m_xform = ChFrame<>(spindle->TransformPointLocalToParent(ChVector3d(0, GetOffset(), 0)), spindle->GetRot());
+    // ChMesh reports the center and the inertia about the origin in world coordinates.
+    // ChPart aggregates a local center and a centroidal inertia in the tire axes.
+    ChVector3d center;
+    ChMatrix33<> inertia;
+    m_mesh->ComputeMassProperties(m_mass, center, inertia);
+    m_com = ChFrame<>(m_mass ? m_xform.TransformPointParentToLocal(center) : VNULL, QUNIT);
+    const auto& R = m_xform.GetRotMat();
+    m_inertia = R.transpose() * (inertia - m_mass * CompositeInertia::InertiaShiftMatrix(center)) * R;
 }
 
 // -----------------------------------------------------------------------------
@@ -177,14 +182,13 @@ TerrainForce ChFEATire::ReportTireForce(ChTerrain* terrain) const {
     tire_force.moment = ChVector3d(0, 0, 0);
 
     // Calculate and return the resultant of all reaction forces and torques in the
-    // tire-wheel connections, as applied at the wheel body center of mass.
+    // tire-wheel connections, reduced to the reported wheel center.
     // These encapsulate the tire-terrain interaction forces and the inertia of the tire itself.
     for (size_t ic = 0; ic < m_connections.size(); ic++) {
         ChCoordsysd csys = m_connections[ic]->GetFrameNodeAbs().GetCoordsys();
         ChVector3d react = csys.TransformDirectionLocalToParent(m_connections[ic]->GetReactionOnBody());
-        ChWrenchd w = m_wheel->GetSpindle()->AppliedForceParentToWrenchParent(react, csys.pos);
-        tire_force.force += w.force;
-        tire_force.moment += w.torque;
+        tire_force.force += react;
+        tire_force.moment += Vcross(csys.pos - tire_force.point, react);
     }
 
     for (size_t ic = 0; ic < m_connectionsD.size(); ic++) {
@@ -197,9 +201,8 @@ TerrainForce ChFEATire::ReportTireForce(ChTerrain* terrain) const {
         ChCoordsysd csys = m_connectionsF[ic]->GetFrame2Abs().GetCoordsys();
         ChWrenchd reaction = m_connectionsF[ic]->GetReaction2();
         ChVector3d react = csys.TransformDirectionLocalToParent(reaction.force);
-        ChWrenchd w = m_wheel->GetSpindle()->AppliedForceParentToWrenchParent(react, csys.pos);
-        tire_force.force += w.force;
-        tire_force.moment += w.torque;
+        tire_force.force += react;
+        tire_force.moment += Vcross(csys.pos - tire_force.point, react);
         ChVector3d reactMoment = csys.TransformDirectionLocalToParent(reaction.torque);
         tire_force.moment += reactMoment;
     }

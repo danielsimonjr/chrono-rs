@@ -45,3 +45,34 @@ for (const compiledQuirks of [false, true]) {
     assert.equal(tire.triangles.length, 6184);
     assert.deepEqual(tire.rimLinks.map(link => link.node), tire.connected);
 }
+
+const reduced = `*NODE
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+5,.5,0,0
+6,.5,.5,0
+7,0,.5,0
+8,0,0,.5
+9,.5,0,.5
+10,0,.5,.5
+11,2,2,2
+*ELEMENT,TYPE=C3D10,ELSET=TEST
+1,1,2,3,4,5,6,7,8,9,10
+*NSET,NSET=BC_INT
+1,2,3,5,6
+*NSET,NSET=BC_CONN
+2,3,4,8,9,10
+*NSET,NSET=OTHER
+7,11`;
+for (const compiledQuirks of [false, true]) {
+    const tire = await createSolidFeaTire(module, json, reduced, { compiledQuirks });
+    assert.deepEqual([tire.nodes.length, tire.internal.length, tire.connected.length],
+        compiledQuirks ? [11, 5, 6] : [4, 3, 3]);
+    assert.deepEqual(tire.tetrahedra, [[3, 1, 2, 0]]);
+    assert.deepEqual(tire.internal.slice(0, 3), [0, 1, 2]);
+    assert.deepEqual(tire.connected.slice(0, 3), [1, 2, 3]);
+    assert.deepEqual(tire.rimLinks.map(link => link.node), tire.connected);
+    assert.equal(tire.pressureFaces.length, 1);
+}

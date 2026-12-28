@@ -108,8 +108,8 @@ class ChApi Mat33 {
     // Copy constructor
     Mat33(const Mat33& M) { memcpy(array, M.array, 12 * sizeof(real)); }
 
-    // Constructor that takes a quaternion and generates a rotation matrix
-    Mat33(const quaternion& q) {
+    // Zero the padding used by AVX inner products before filling the rotation matrix.
+    Mat33(const quaternion& q) : Mat33() {
         array[0] = real(1.0) - real(2.0) * q.y * q.y - real(2.0) * q.z * q.z;
         array[1] = real(2.0) * q.x * q.y + real(2.0) * q.z * q.w;
         array[2] = real(2.0) * q.x * q.z - real(2.0) * q.y * q.w;

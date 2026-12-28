@@ -198,18 +198,18 @@ impl Quat {
         if minus_sin.abs() > 1. + 8. * f64::EPSILON {
             return None;
         }
-        let pitch = -minus_sin.clamp(-1., 1.).asin();
+        let sine = minus_sin.clamp(-1., 1.);
         let roll_y = 2. * (y * z + w * x);
         let yaw_y = 2. * (x * y + z * w);
         Some(if xyz {
             Vec3::new(
                 crate::math::cardan_atan2(roll_y, zz - yy - xx + ww),
-                pitch,
+                -crate::math::cardan_asin(sine),
                 crate::math::cardan_atan2(yaw_y, xx + ww - zz - yy),
             )
         } else {
             Vec3::new(
-                pitch,
+                -sine.asin(),
                 roll_y.atan2(-xx - yy + zz + ww),
                 yaw_y.atan2(xx - yy - zz + ww),
             )

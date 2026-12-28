@@ -17,6 +17,10 @@
 //
 // =============================================================================
 
+#include <algorithm>
+#include <iostream>
+#include <unordered_set>
+
 #include "chrono/fea/ChMeshFileLoader.h"
 
 #include "chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h"
@@ -92,18 +96,46 @@ void SolidFEATire::ProcessJSON(const rapidjson::Document& d) {
 void SolidFEATire::CreateMesh(const ChFrameMoving<>& wheel_frame, VehicleSide side) {
     //// TODO:
     ////    Currently, we assume that the INP file contains a tire with rotation axis along X
-    ChMeshFileLoader::FromAbaqusFile(m_mesh, GetVehicleDataFile(m_input_file).c_str(), m_material, m_node_sets,
+    // The generic loader preserves nodes used by named sets, including midsides of
+    // C3D10 cells reduced to four corners. Only nodes supported by a retained element
+    // may enter the tire system. Keep the loader's behavior for other importers.
+    auto input = chrono_types::make_shared<ChMesh>();
+    ChMeshFileLoader::FromAbaqusFile(input, GetVehicleDataFile(m_input_file).c_str(), m_material, m_node_sets,
                                      wheel_frame.GetPos(),
                                      wheel_frame.GetRotMat() * ChMatrix33<>(CH_PI_2, ChVector3d(0, 0, 1)));
 
-    for (unsigned int i = 0; i < m_mesh->GetNumNodes(); i++) {
-        auto node = std::dynamic_pointer_cast<ChNodeFEAxyz>(m_mesh->GetNode(i));
+    std::unordered_set<ChNodeFEAbase*> supported;
+    for (const auto& element : input->GetElements()) {
+        for (unsigned int i = 0; i < element->GetNumNodes(); ++i)
+            supported.insert(element->GetNode(i).get());
+    }
+
+    auto unsupported = [&](const auto& node) { return !supported.count(node.get()); };
+    for (const auto* name : {"BC_INT", "BC_CONN"}) {
+        auto set = m_node_sets.find(name);
+        if (set == m_node_sets.end())
+            continue;  // A disabled pressure or rim connection need not have a boundary set.
+        auto& nodes = set->second;
+        const auto count = nodes.size();
+        nodes.erase(std::remove_if(nodes.begin(), nodes.end(), unsupported), nodes.end());
+        if (nodes.size() != count)
+            std::clog << "SolidFEATire: removed " << count - nodes.size() << " unsupported nodes from " << name << "\n";
+    }
+
+    // Preserve file order within the retained nodes, elements and boundary sets.
+    for (const auto& source : input->GetNodes()) {
+        if (unsupported(source))
+            continue;
+        auto node = std::static_pointer_cast<ChNodeFEAxyz>(source);
+        m_mesh->AddNode(node);
         // Node position (expressed in wheel frame)
         ChVector3d loc = wheel_frame.TransformPointParentToLocal(node->GetPos());
         // Node velocity (expressed in absolute frame)
         ChVector3d vel = wheel_frame.PointSpeedLocalToParent(loc);
         node->SetPosDt(vel);
     }
+    for (const auto& element : input->GetElements())
+        m_mesh->AddElement(element);
 }
 
 std::vector<std::shared_ptr<ChNodeFEAbase>> SolidFEATire::GetInternalNodes() const {

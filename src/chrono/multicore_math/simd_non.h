@@ -83,7 +83,7 @@ inline real4 Add(const real4& a, const real4& b) {
 }
 
 inline real4 Sub(const real4& a, const real4& b) {
-    return real4(a[0] - b[0], a[1] + b[1], a[2] - b[2], a.w - b.w);
+    return real4(a[0] - b[0], a[1] - b[1], a[2] - b[2], a.w - b.w);
 }
 
 inline real4 Mul(const real4& a, const real4& b) {
@@ -99,7 +99,7 @@ inline real4 Add(const real4& a, const real3& b) {
 }
 
 inline real4 Sub(const real4& a, const real3& b) {
-    return real4(a[0] - b[0], a[1] + b[1], a[2] - b[2], a.w);
+    return real4(a[0] - b[0], a[1] - b[1], a[2] - b[2], a.w);
 }
 
 inline real4 Mul(const real4& a, const real3& b) {
@@ -115,7 +115,7 @@ inline real4 Add(const real4& a, real b) {
 }
 
 inline real4 Sub(const real4& a, real b) {
-    return real4(a[0] - b, a[1] + b, a[2] - b, a.w - b);
+    return real4(a[0] - b, a[1] - b, a[2] - b, a.w - b);
 }
 
 inline real4 Mul(const real4& a, real b) {
@@ -171,7 +171,15 @@ inline real3 Min(const real3& a, real b) {
 }
 
 inline real3 Round(const real3& a) {
-    return real3(std::round(a[0]), std::round(a[1]), std::round(a[2]));
+    // Match SSE and AVX even if the caller changed the floating-point rounding mode.
+    auto nearest_even = [](real value) {
+        real integer;
+        const real fraction = std::abs(std::modf(value, &integer));
+        if (fraction > real(0.5) || (fraction == real(0.5) && std::fmod(integer, real(2)) != 0))
+            return integer + std::copysign(real(1), value);
+        return integer;  // modf preserves negative zero
+    };
+    return real3(nearest_even(a[0]), nearest_even(a[1]), nearest_even(a[2]));
 }
 
 inline bool IsZero(const real3& v, const real& a) {
@@ -225,7 +233,7 @@ inline quaternion Add(const quaternion& a, const quaternion& b) {
 }
 
 inline quaternion Sub(const quaternion& a, const quaternion& b) {
-    return quaternion(a[0] - b[0], a[1] + b[1], a[2] - b[2], a[3] - b[3]);
+    return quaternion(a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]);
 }
 
 inline quaternion Mul(const quaternion& a, const quaternion& b) {
