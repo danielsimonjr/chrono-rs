@@ -114,6 +114,16 @@ pub(crate) fn cardan_asin(sine: f64) -> f64 {
 /// atan2 evaluation order so a platform libm change cannot alter the file.
 /// The arguments are finite products of components of a unit quaternion.
 pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
+    atan2_impl(y, x, true)
+}
+
+/// Camber feeds back into the next tire load. Carry both parts of the
+/// residual through the last addition, including near a grid midpoint.
+pub(crate) fn camber_atan2(y: f64, x: f64) -> f64 {
+    atan2_impl(y, x, false)
+}
+
+fn atan2_impl(y: f64, x: f64, series: bool) -> f64 {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
     if y == 0. {
         return (if x.is_sign_negative() { PI } else { 0. }).copysign(y);
@@ -163,7 +173,11 @@ pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
         term = term.mul(neg_square);
         correction = correction.add(term.div(f64::from(2 * n + 1)));
     }
-    let mut angle = Pair(base.0, 0.).add(Pair(correction.0, 0.));
+    // SERIES uses the rounded correction in its byte-level fixture.
+    if series {
+        correction.1 = 0.;
+    }
+    let mut angle = Pair(base.0, 0.).add(correction);
     if a > b {
         angle = Pair(FRAC_PI_2, 6.123_233_995_736_766e-17).add(Pair(-angle.0, -angle.1));
     }
@@ -173,10 +187,86 @@ pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
     angle.0.copysign(y)
 }
 
+/// Evaluate the rolling resistance factor without host tanh rounding.
+/// Use expm1(-2|ω|) near zero and its positive counterpart above unity.
+pub(crate) fn rolling_tanh(omega: f64) -> f64 {
+    let speed = omega.abs();
+    if speed < 1e-9 {
+        return omega;
+    }
+    if speed >= 20. {
+        return 1.0_f64.copysign(omega);
+    }
+    let x = if speed < 1. { -2. * speed } else { 2. * speed };
+    // Split off whole powers of two, keeping the low part of ln(2).
+    let k = (x * std::f64::consts::LOG2_E).round();
+    let r = Pair(x, 0.).add(Pair(-k, 0.).mul(Pair(std::f64::consts::LN_2, 2.3190468138462996e-17)));
+    let t = r.0;
+    let h = t * 0.5;
+    let q = t * h;
+    // Approximate B = 3 (h coth(h) - 1)/h². The five coefficients are
+    // Chebyshev interpolation of (B - 1)/q on 0..ln(2)²/8, q = 2h².
+    // exp(t)-1 = 2/(coth(h)-1). Separate its leading t before rounding.
+    let b = 1.
+        + q * (-0.03333333333333332
+            + q * (0.0015873015872886283
+                + q * (-7.936507763829467e-05
+                    + q * (4.008256777497093e-06 - q * 2.0137737595038224e-07))));
+    let den = 3. - h * b;
+    let err = q * ((b - den) / (6. - t * den));
+    let extra = if k == 0. {
+        (-t).mul_add(err, q)
+    } else {
+        q - t.mul_add(err - r.1, -r.1)
+    };
+    // Reconstruct expm1(x) = 2^k (1 + t + extra) - 1. Group the
+    // subtractions with terms of similar size to limit cancellation.
+    let scale = f64::from_bits(((1023 + k as i32) as u64) << 52);
+    let z = if k == 0. {
+        t + extra
+    } else if k <= -1. {
+        scale * (t + extra) + (scale - 1.)
+    } else if k >= 20. {
+        scale * (1. + (t + (extra - 1. / scale)))
+    } else {
+        scale * ((t + extra) + (1. - 1. / scale))
+    };
+    let value = if speed < 1. {
+        -z / (z + 2.)
+    } else {
+        1. - 2. / (z + 2.)
+    };
+    value.copysign(omega)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cardan_asin, cardan_atan2, lug_angle, turn_sin_cos};
     use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn tire_moments_retain_small_angles_and_signed_wheel_speeds() {
+        use super::{camber_atan2, rolling_tanh};
+        for i in -4096..=4096 {
+            let speed = f64::from(i) / 200.;
+            let angle = speed / 256.;
+            assert!(
+                camber_atan2(angle, 1.)
+                    .to_bits()
+                    .abs_diff(angle.atan2(1.).to_bits())
+                    <= 1
+            );
+            assert!(
+                rolling_tanh(speed)
+                    .to_bits()
+                    .abs_diff(speed.tanh().to_bits())
+                    <= 4
+            );
+        }
+        for x in [-0., 0., -1e-15, 1e-15, -20., 20.] {
+            assert_eq!(rolling_tanh(x).to_bits(), x.tanh().to_bits());
+        }
+    }
 
     #[test]
     fn cardan_pitch_matches_series() {
