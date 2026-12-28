@@ -98,7 +98,7 @@ int main() {
 }
 CPP
 "${CXX:-$(setting CMAKE_CXX_COMPILER)}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/main.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/run"
 "$tmp/run" > "$out/brake-release.csv"
 awk -F, 'NF != 8 {bad=1} END {exit bad || NR != 64}' "$out/brake-release.csv"
