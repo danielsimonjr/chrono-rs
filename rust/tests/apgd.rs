@@ -316,3 +316,21 @@ fn recording_limits_and_failed_solve_preserve_seeds() {
     ));
     assert_eq!(rows.map(|r| r.lambda), original);
 }
+
+#[test]
+fn backtracking_keeps_the_rhs_and_accepts_the_quadratic_bound_at_equality() {
+    let mut rows = [
+        Constraint::bilateral(vec![(0, 1.)], 0.),
+        Constraint::bilateral(vec![(1, 4.)], -32.),
+    ];
+    rows[1].lambda = 1.;
+    let solver = Apgd {
+        max_iterations: 1,
+        tolerance: 1e-11,
+        warm_start: true,
+    };
+    let result = solver.solve(&[1., 1.], &[0., 0.], &mut rows).unwrap();
+    assert_eq!(rows.map(|r| r.lambda), [0., 2.]);
+    assert_eq!(result.velocity, [0., 8.]);
+    assert_eq!(result.residual, 0.);
+}

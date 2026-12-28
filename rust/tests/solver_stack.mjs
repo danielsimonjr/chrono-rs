@@ -26,7 +26,7 @@ for (const line of csv.trim().split("\n")) {
         assert.equal(method, Math.floor(trial / 4));
         const settings = { maxIterations, tolerance, friction };
         const result = method === 0
-            ? await solveApgd(module, inverse, free, rows, settings)
+            ? await solveApgd(module, inverse, free, rows, { ...settings, compiledQuirks: true })
             : await solveBbContacts(module, inverse, free, rows, { ...settings, precondition: method === 1 });
         assert.equal(result.iterations, iterations);
         assert.equal(result.converged, stop < tolerance);

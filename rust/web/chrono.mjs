@@ -11315,17 +11315,20 @@ async function bbSolve(source, inverseMass, freeVelocity, rows, options, contact
 // recordViolation adds GetError as error and both padded histories. Chrono
 // stops before recording a converged trial. With no rows, residual is zero
 // while error retains the 1e31 initial value.
+// compiledQuirks replays the old contact line search without recording a new history.
 export async function solveApgd(source, inverseMass, freeVelocity, rows, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, tolerance = 0, warmStart = false, friction = [],
-        recordViolation = false, ...unknown } = options;
-    check(typeof recordViolation === "boolean");
+        recordViolation = false, compiledQuirks = false, ...unknown } = options;
+    check(typeof recordViolation === "boolean" && typeof compiledQuirks === "boolean");
+    check(!(recordViolation && compiledQuirks));
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     checkProjectedSettings(maxIterations, tolerance);
     const { wasm, n, size, entries, contacts } =
         await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "apgd");
     const args = [n, size, entries, maxIterations, tolerance, warmStart, contacts];
-    const count = recordViolation ? wasm.solve_apgd_diagnostics(...args, 1) : wasm.solve_apgd(...args);
+    const count = compiledQuirks ? wasm.solve_apgd_archived(...args)
+        : recordViolation ? wasm.solve_apgd_diagnostics(...args, 1) : wasm.solve_apgd(...args);
     if (count === -2) throw new RangeError("Singular APGD constraint");
     if (count === -3) throw new RangeError("APGD numerical overflow");
     const start = 3 + n + size;

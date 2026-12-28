@@ -145,7 +145,7 @@ await assert.rejects(solve([1], [Number.MAX_VALUE], [axis(0)]), RangeError);
 await assert.rejects(solve([0], [0], [axis(0)]), RangeError);
 
 // With no rows, GetError retains 1e31 even though Solve returns zero.
-// The final high-scale probe retains the all-ones initial rollback candidate.
+// The high-scale probe must retain an actual iterate even when the error exceeds 1e31.
 await checkHistory([1, 2], [-1, 0.5], [], { maxIterations: 1 });
 await checkHistory([1, 2], [1e34, 1e34], [axis(0), axis(1)], { maxIterations: 1 });
 assert.equal(histories.length, 0);
@@ -157,3 +157,12 @@ assert.equal(histories.length, 0);
     assert.equal(wasm.solve_apgd_diagnostics(1, 0, 0, 2, 0, 0, 0, 2), -1);
     assert.equal(wasm.solve_apgd_diagnostics(1, 0, 0, 2, 0, 0, 0, 1), 9);
 }
+
+// The seed estimates L = 1 for diag(1,16). All four retries must retain the RHS.
+const retryRows = [axis(0), { jacobian: [[1, 4]], bias: -32, lambda: 1 }];
+const backtracked = await solve([1, 1], [0, 0], retryRows, { maxIterations: 1, warmStart: true, tolerance: 1e-11 });
+assert.deepEqual([...backtracked.lambda], [0, 2]);
+assert.deepEqual([...backtracked.velocity], [0, 8]);
+assert.equal(backtracked.residual, 0);
+await assert.rejects(solve([1], [0], [axis(0)], { compiledQuirks: 1 }), RangeError);
+await assert.rejects(solve([1], [0], [axis(0)], { compiledQuirks: true, recordViolation: true }), RangeError);

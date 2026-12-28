@@ -31,7 +31,7 @@ pub struct ApgdSolution {
     pub converged: bool,
 }
 
-// Chrono initializes the rollback candidate to ones and its error to 10e30.
+// Empty descriptors and the historical algorithm retain this initial diagnostic.
 const INITIAL_ERROR: f64 = 1e31;
 
 /// ChSolverAPGD diagnostics on a fresh descriptor solve. Histories have
@@ -99,7 +99,7 @@ impl Apgd {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<ApgdSolution, SolveError> {
-        self.iterate(
+        self.iterate::<false>(
             inv,
             free,
             rows,
@@ -128,7 +128,7 @@ impl Apgd {
             violation: vec![0.; self.max_iterations],
             delta_lambda: vec![0.; self.max_iterations],
         };
-        let solution = self.iterate(
+        let solution = self.iterate::<false>(
             inv,
             free,
             rows,
@@ -139,6 +139,27 @@ impl Apgd {
         Ok((solution, diagnostics))
     }
 
+    /// Replay the direct solver at 47d2a9b0d1 for archived contact benchmarks.
+    /// Current solves should use [Self::solve_resistance].
+    pub fn solve_archived(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<ApgdSolution, SolveError> {
+        self.iterate::<true>(
+            inv,
+            free,
+            rows,
+            (joint_rows, friction),
+            sparse_product,
+            None,
+        )
+    }
+
+    // The full-system APGD replays have separate historical trajectory fixtures.
     pub(crate) fn solve_rigid(
         &self,
         inv: &[f64],
@@ -147,7 +168,7 @@ impl Apgd {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<ApgdSolution, SolveError> {
-        self.iterate(
+        self.iterate::<true>(
             inv,
             free,
             rows,
@@ -157,7 +178,7 @@ impl Apgd {
         )
     }
 
-    fn iterate(
+    fn iterate<const ARCHIVED: bool>(
         &self,
         inv: &[f64],
         free: &[f64],
@@ -206,6 +227,9 @@ impl Apgd {
             .map(|r| finite(-(jacobian_product(r, free) + r.bias)))
             .collect::<Result<_, _>>()?;
         let mut current: Vec<_> = initial.rows.iter().map(|r| r.1).collect();
+        if !ARCHIVED {
+            project(&mut current)?;
+        }
         let mut y = current.clone();
         let mut trial = vec![0.; n];
         let mut best = vec![1.; n];
@@ -217,71 +241,125 @@ impl Apgd {
         // Chrono estimates L from the displacement to the all-ones vector.
         // A coincident seed or null direction carries no scale information.
         let image_norm = norm(&image)?;
-        let mut scale = if image_norm == 0. {
-            initial.rows.iter().map(|r| r.0).fold(0., f64::max)
+        let distance = norm(&delta)?;
+        let mut scale = if image_norm > f64::MIN_POSITIVE && distance > f64::MIN_POSITIVE {
+            image_norm / distance
         } else {
-            finite(image_norm / norm(&delta)?)?
+            0.
         };
+        if !scale.is_normal() {
+            scale = initial.rows.iter().map(|r| r.0).fold(0., f64::max);
+        }
         if scale == 0. {
             return Err(SolveError::SingularConstraint(0));
         }
         let probe = 1. / (n as f64 * n as f64);
         let mut theta: f64 = 1.;
         let mut residual = INITIAL_ERROR;
+        if !ARCHIVED {
+            best.copy_from_slice(&current);
+            product(&current, &mut image)?;
+            for i in 0..n {
+                work[i] = current[i] - probe * (image[i] - rhs[i]);
+            }
+            project(&mut work)?;
+            for i in 0..n {
+                work[i] = (current[i] - work[i]) / probe;
+            }
+            residual = norm(&work)?;
+        }
         let mut iterations = 0;
         let mut zero_step = false;
-        while iterations < self.max_iterations {
+        'iterations: while iterations < self.max_iterations
+            && (ARCHIVED || residual >= self.tolerance)
+        {
             product(&y, &mut gradient)?;
-            for i in 0..n {
-                work[i] = 0.5 * gradient[i] - rhs[i];
-            }
-            let base = finite(dot(&y, &work))?;
-            let resolution = f64::EPSILON * y.iter().map(|x| x.abs()).fold(0., f64::max);
-            let mut retry = false;
-            loop {
-                if zero_step {
-                    trial.copy_from_slice(&y);
+            if ARCHIVED {
+                for i in 0..n {
+                    work[i] = 0.5 * gradient[i] - rhs[i];
+                }
+                let base = finite(dot(&y, &work))?;
+                let resolution = f64::EPSILON * y.iter().map(|x| x.abs()).fold(0., f64::max);
+                let mut retry = false;
+                loop {
+                    if zero_step {
+                        trial.copy_from_slice(&y);
+                        project(&mut trial)?;
+                        product(&trial, &mut image)?;
+                        break;
+                    }
+                    let step = finite(1. / scale)?;
+                    for i in 0..n {
+                        // The original line search omits the RHS on retries.
+                        let direction = if retry {
+                            gradient[i]
+                        } else {
+                            gradient[i] - rhs[i]
+                        };
+                        trial[i] = y[i] - step * direction;
+                    }
+                    let stalled = trial
+                        .iter()
+                        .zip(&y)
+                        .all(|(a, b)| (a - b).abs() <= resolution);
                     project(&mut trial)?;
                     product(&trial, &mut image)?;
-                    break;
+                    for i in 0..n {
+                        delta[i] = trial[i] - y[i];
+                        work[i] = 0.5 * image[i] - rhs[i];
+                    }
+                    let objective = finite(dot(&trial, &work))?;
+                    for i in 0..n {
+                        work[i] = gradient[i] + 0.5 * scale * delta[i];
+                    }
+                    if objective < finite(base + dot(&delta, &work))? {
+                        break;
+                    }
+                    // Retries use a different direction from the first trial.
+                    // When even a retry stalls at machine precision, Chrono
+                    // can double L to infinity. Take the limiting zero step
+                    // explicitly and retain the projection and acceleration.
+                    if retry && stalled {
+                        zero_step = true;
+                        continue;
+                    }
+                    scale = finite(2. * scale)?;
+                    retry = true;
                 }
-                let step = finite(1. / scale)?;
+            } else {
+                // For f(y) = y'Ny/2 - y'r the quadratic upper bound is
+                // d'Nd <= L d'd. Every retry uses the same gradient Ny-r.
                 for i in 0..n {
-                    // The original line search omits the RHS on retries.
-                    let direction = if retry {
-                        gradient[i]
-                    } else {
-                        gradient[i] - rhs[i]
-                    };
-                    trial[i] = y[i] - step * direction;
+                    gradient[i] = finite(gradient[i] - rhs[i])?;
                 }
-                let stalled = trial
-                    .iter()
-                    .zip(&y)
-                    .all(|(a, b)| (a - b).abs() <= resolution);
-                project(&mut trial)?;
+                let mut accepted = false;
+                for _ in 0..64 {
+                    for i in 0..n {
+                        trial[i] = y[i] - gradient[i] / scale;
+                    }
+                    if trial.iter().all(|v| v.is_finite()) {
+                        project(&mut trial)?;
+                        for i in 0..n {
+                            delta[i] = trial[i] - y[i];
+                        }
+                        if delta.iter().all(|&v| v == 0.) {
+                            accepted = true;
+                            break;
+                        }
+                        product(&delta, &mut image)?;
+                        let curvature = finite(dot(&delta, &image))?;
+                        let bound = finite(scale * dot(&delta, &delta))?;
+                        if curvature <= bound {
+                            accepted = true;
+                            break;
+                        }
+                    }
+                    scale = finite(2. * scale)?;
+                }
+                if !accepted {
+                    break 'iterations;
+                }
                 product(&trial, &mut image)?;
-                for i in 0..n {
-                    delta[i] = trial[i] - y[i];
-                    work[i] = 0.5 * image[i] - rhs[i];
-                }
-                let objective = finite(dot(&trial, &work))?;
-                for i in 0..n {
-                    work[i] = gradient[i] + 0.5 * scale * delta[i];
-                }
-                if objective < finite(base + dot(&delta, &work))? {
-                    break;
-                }
-                // Retries use a different direction from the first trial.
-                // When even a retry stalls at machine precision, Chrono
-                // can double L to infinity. Take the limiting zero step
-                // explicitly and retain the projection and acceleration.
-                if retry && stalled {
-                    zero_step = true;
-                    continue;
-                }
-                scale = finite(2. * scale)?;
-                retry = true;
             }
             for i in 0..n {
                 work[i] = trial[i] - probe * (image[i] - rhs[i]);
@@ -310,7 +388,7 @@ impl Apgd {
                 }
                 theta = next;
             }
-            scale *= 0.9;
+            scale = (scale * 0.9).max(f64::MIN_POSITIVE);
             if let Some(d) = &mut diagnostics {
                 d.violation[iterations] = residual;
                 d.delta_lambda[iterations] = delta.iter().fold(0_f64, |m, x| m.max(x.abs()));

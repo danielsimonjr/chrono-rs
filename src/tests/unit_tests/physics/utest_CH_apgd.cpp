@@ -1,0 +1,118 @@
+// =============================================================================
+// PROJECT CHRONO - http://projectchrono.org
+//
+// Copyright (c) 2026 projectchrono.org
+// All rights reserved.
+//
+// Use of this source code is governed by a BSD-style license that can be found
+// in the LICENSE file at the top level of the distribution and at
+// http://projectchrono.org/license-chrono.txt.
+//
+// =============================================================================
+
+#include "gtest/gtest.h"
+#include "chrono/solver/ChConstraintTwoGeneric.h"
+#include "chrono/solver/ChSolverAPGD.h"
+#include "chrono/solver/ChSystemDescriptor.h"
+#include "chrono/solver/ChVariablesGeneric.h"
+
+using namespace chrono;
+
+namespace {
+
+struct Problem {
+    ChSystemDescriptor sys;
+    ChVariablesGeneric a{1};
+    ChVariablesGeneric b{1};
+    ChConstraintTwoGeneric first{&a, &b};
+    ChConstraintTwoGeneric second{&a, &b};
+    ChSolverAPGD solver;
+
+    Problem() {
+        sys.BeginInsertion();
+        for (auto v : {&a, &b}) {
+            v->GetMass()(0, 0) = 1;
+            v->GetInvMass()(0, 0) = 1;
+            v->Force()(0) = 0;
+            sys.InsertVariables(v);
+        }
+        solver.SetMaxIterations(150);
+        solver.SetTolerance(1e-11);
+        solver.EnableWarmStart(true);
+    }
+
+    void Add(ChConstraintTwoGeneric& row, double ja, double jb, double rhs, double seed, bool unilateral = false) {
+        row.SetMode(unilateral ? ChConstraint::Mode::UNILATERAL : ChConstraint::Mode::LOCK);
+        row.Get_Cq_a()(0) = ja;
+        row.Get_Cq_b()(0) = jb;
+        row.SetRightHandSide(-rhs);
+        row.SetLagrangeMultiplier(seed);
+        sys.InsertConstraint(&row);
+    }
+
+    double Solve() {
+        sys.EndInsertion();
+        return solver.Solve(sys);
+    }
+};
+
+TEST(Apgd, UnitSeed) {
+    for (double rhs : {1., 2.}) {
+        Problem p;
+        p.Add(p.first, 1, 0, rhs, 1);
+        EXPECT_EQ(p.Solve(), 0.);
+        EXPECT_EQ(p.first.GetLagrangeMultiplier(), rhs);
+        EXPECT_EQ(p.a.State()(0), rhs);
+        EXPECT_EQ(p.solver.GetIterations(), 0);
+    }
+}
+
+TEST(Apgd, NullDirectionAndProjection) {
+    Problem p;
+    p.Add(p.first, 1, 0, 1, 0, true);
+    p.Add(p.second, -1, 0, -1, 0, true);
+    EXPECT_NEAR(p.Solve(), 0., 1e-11);
+    EXPECT_NEAR(p.first.GetLagrangeMultiplier(), 1., 1e-11);
+    EXPECT_EQ(p.second.GetLagrangeMultiplier(), 0.);
+}
+
+TEST(Apgd, RetryUsesTheSameGradient) {
+    // N = diag(1,16). The seed displacement (-1,0) gives L=1.
+    // The first descent direction is (0,-16) and needs four doublings.
+    Problem p;
+    p.Add(p.first, 1, 0, 0, 0);
+    p.Add(p.second, 0, 4, 32, 1);
+    p.solver.SetMaxIterations(1);
+    EXPECT_NEAR(p.Solve(), 0., 1e-11);
+    EXPECT_EQ(p.first.GetLagrangeMultiplier(), 0.);
+    EXPECT_EQ(p.second.GetLagrangeMultiplier(), 2.);
+    EXPECT_EQ(p.b.State()(0), 8.);
+}
+
+TEST(Apgd, ProjectedFixedPoint) {
+    Problem p;
+    p.Add(p.first, 1, 0, -2, 0, true);
+    EXPECT_EQ(p.Solve(), 0.);
+    EXPECT_EQ(p.first.GetLagrangeMultiplier(), 0.);
+    EXPECT_EQ(p.solver.GetIterations(), 0);
+}
+
+TEST(Apgd, ZeroIterationBudgetPreservesTheSeed) {
+    Problem p;
+    p.Add(p.first, 1, 0, 1, 0.25);
+    p.solver.SetMaxIterations(0);
+    EXPECT_DOUBLE_EQ(p.Solve(), 0.75);
+    EXPECT_EQ(p.first.GetLagrangeMultiplier(), 0.25);
+    EXPECT_EQ(p.a.State()(0), 0.25);
+}
+
+TEST(Apgd, SingularRowIsBounded) {
+    Problem p;
+    p.Add(p.first, 0, 0, 1, 0);
+    p.solver.SetMaxIterations(3);
+    EXPECT_EQ(p.Solve(), 1.);
+    EXPECT_EQ(p.solver.GetIterations(), 3);
+    EXPECT_TRUE(std::isfinite(p.first.GetLagrangeMultiplier()));
+}
+
+}  // namespace

@@ -363,10 +363,19 @@ tolerance.
 Check `converged` before relying on a result. The solver retains the best
 trial if the budget runs out. Chrono reports the zero-based iteration
 index on early success, so `iterations` can be zero after one trial.
-A nonempty solve with zero tolerance always reports the full budget and
-`converged: false`. Empty input rows return the free velocities and
+The line search uses the same right-hand side on every projected step.
+It accepts equality at a fixed point. If the search exhausts its 64 attempts,
+the solver returns its best feasible point with the recorded residual.
+A nonempty solve with zero tolerance reports `converged: false`.
+Empty input rows return the free velocities and
 `converged: true`. This API solves supplied rows independently of the
 world's joint solver.
+
+For the archived contact stack and solver settings from 47d2a9b0d1,
+use `Apgd::solve_archived` or `solveApgd` with `compiledQuirks: true`.
+The archived WebAssembly path does not record new histories. Integrated
+rigid-body solves keep the older line search to reproduce the existing
+YAML trajectories.
 
 ### Sequential projected SOR in a rigid world
 
