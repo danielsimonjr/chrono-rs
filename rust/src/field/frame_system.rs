@@ -388,7 +388,7 @@ impl<M: Coupled> Implicit for LinkedField<M> {
         }
         let solved = DeformationModel::solve(&matrix, &r)?;
         delta.extend_from_slice(&solved[..free]);
-        for (link, dl) in self.links.iter_mut().zip(solved[free..].chunks_exact(3)) {
+        for (link, dl) in self.links.iter_mut().zip(solved[free..].as_chunks::<3>().0) {
             let next = link.reaction_on_node() - vector(dl) / dt;
             link.state_scatter_reactions(0, &xyz(next))
                 .map_err(|_| Error::SolveFailed)?;
