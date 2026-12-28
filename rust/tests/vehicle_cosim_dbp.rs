@@ -171,11 +171,15 @@ fn rejected_settings_leave_the_rig_unchanged() {
     };
     assert!(DbpRig::new(slip(f64::NAN, 0.)).is_none());
     assert!(DbpRig::new(slip(1., f64::INFINITY)).is_none());
-    assert!(DbpRig::new(DbpRigKind::ImposedAngVel {
-        ang_vel: 1.,
-        force_rate: f64::NAN
-    })
-    .is_none());
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for (ang_vel, force_rate) in [(invalid, 40.), (-3., invalid)] {
+            let kind = DbpRigKind::ImposedAngVel {
+                ang_vel,
+                force_rate,
+            };
+            assert!(DbpRig::new(kind).is_none());
+        }
+    }
     let mut rig = DbpRig::new(slip(2., 0.25)).unwrap();
     assert!(!rig.advance(1., 1.));
     assert!(!rig.set_ramping_intervals(-0.1, 0.5));

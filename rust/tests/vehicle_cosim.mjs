@@ -221,6 +221,24 @@ if (!isMainThread) {
             }
         }
     }
+    // Imposed angular speed and force rate are validated at construction.
+    // A rejected command must also preserve an initialized rig in the same instance.
+    {
+        const raw = (await WebAssembly.instantiate(wasm, {})).instance.exports;
+        const create = (angVel, forceRate, quirks) => raw.dbp_rig_new(1, 0, angVel, forceRate, 0.1, 0.1, 0.2, 0.5, quirks);
+        assert.equal(create(-3, 40, false), 1);
+        assert.equal(raw.dbp_rig_initialize(0.5, 1e-3), 1);
+        for (const invalid of [NaN, Infinity, -Infinity]) {
+            for (const [angVel, forceRate] of [[invalid, 40], [-3, invalid]]) {
+                await assert.rejects(createDbpRig(wasm, { type: "angVel", angVel, forceRate }));
+                for (const quirks of [false, true]) {
+                    assert.equal(create(angVel, forceRate, quirks), 0);
+                    assert.equal(raw.dbp_rig_value(0), -3);
+                    assert.equal(raw.dbp_rig_motor(0, 1), -3);
+                }
+            }
+        }
+    }
     for (const actuation of ["SET_ANG_VEL", "SET_LIN_VEL"]) {
         const rig = await createDbpRig(wasm, { actuation, baseVel: -2, slip: -0.2 });
         for (const radius of [-1, 0, NaN, Infinity]) assert.equal(rig.initialize(radius, 1e-3), false);

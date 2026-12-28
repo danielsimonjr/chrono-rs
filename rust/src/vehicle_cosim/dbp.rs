@@ -191,7 +191,9 @@ pub struct DbpRig {
 }
 
 impl DbpRig {
-    /// `None` for a nonfinite speed, slip or rate.
+    /// Reject a nonfinite speed, slip or rate before storing the immutable
+    /// rig kind. The Wasm constructor makes the same check before replacing
+    /// the current rig, independently of the compatibility setting.
     pub fn new(kind: DbpRigKind) -> Option<Self> {
         let ok = match kind {
             DbpRigKind::ImposedSlip { base_vel, slip, .. } => {
