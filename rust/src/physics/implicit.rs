@@ -2,7 +2,12 @@
 //! TRAPEZOIDAL_LINEARIZED, NEWMARK and HHT. [RigidWorld] is the ChIntegrableIIorder view of a [System] that the
 //! dynamic [Timestepper] advances; the settings and the step size of the stepper stay in the system between steps,
 //! as the timestepper object of a ChSystem does.
-use super::{applied::Applied, Error, System};
+use super::{applied::Applied, ConstraintRow, Error, System};
+use crate::{
+    joints::{Joint, Solver},
+    loads::LinkLoad,
+    solver::Constraint,
+};
 use crate::{
     linear::{LinearError, SparseLu},
     timestepper::{
@@ -10,6 +15,7 @@ use crate::{
         TimestepperKind, Type,
     },
 };
+use std::cell::Cell;
 
 /// The timestepper object of a ChSystem for an implicit type: its kind with the parameters of the C++ class, the
 /// Newton and step size settings, and the internal step size and success count of HHT (ChTimestepperHHT::h and
@@ -194,6 +200,14 @@ pub(crate) const JACOBIAN_UPDATES: [crate::constrained_hht::JacobianUpdate; 4] =
 /// stepper goes on.
 pub const MAX_STEP_SOLVES: usize = 100_000;
 
+/// Extra mechanics admitted by the YAML builder after checking the model and solver selection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Rods,
+    Yaml,
+    CompiledYaml,
+}
+
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
 /// and the forces of [System::load_residual_f]. The correction matrix `[c_a M, Cqᵀ; Cq, 0]` is factored when the
 /// stepper asks for a set-up and reused otherwise, as a direct solver of ChSystem keeps its factors.
@@ -201,24 +215,31 @@ pub(super) struct RigidWorld<'a> {
     system: &'a mut System,
     layout: StateLayout,
     factors: Option<SparseLu>,
-    error: Option<Error>,
+    error: Cell<Option<Error>>,
+    scope: Scope,
+    constraints: usize,
+    // ChLinkLock's mask only receives the Jacobian on LoadConstraintJacobians.
+    mask: Vec<ConstraintRow>,
     solves: usize,
 }
 
 impl RigidWorld<'_> {
-    fn new(system: &mut System) -> Result<RigidWorld<'_>, Error> {
+    fn new(system: &mut System, scope: Scope) -> Result<RigidWorld<'_>, Error> {
         Ok(RigidWorld {
             layout: system.state_layout()?,
-            system,
             factors: None,
-            error: None,
+            error: Cell::new(None),
+            constraints: system.num_constraints()?[0],
+            mask: Vec::new(),
+            scope,
+            system,
             solves: 0,
         })
     }
 
-    fn record<T: Default>(&mut self, result: Result<T, Error>) -> T {
+    fn record<T: Default>(&self, result: Result<T, Error>) -> T {
         result.unwrap_or_else(|e| {
-            self.error.get_or_insert(e);
+            self.error.set(self.error.get().or(Some(e)));
             T::default()
         })
     }
@@ -232,7 +253,7 @@ impl Integrable for RigidWorld<'_> {
         6 * self.system.active_count()
     }
     fn num_constraints(&self) -> usize {
-        self.system.joints.len()
+        self.constraints
     }
     fn state_gather(&self, x: &mut [f64], v: &mut [f64]) -> f64 {
         match self.system.state_gather() {
@@ -261,11 +282,10 @@ impl Integrable for RigidWorld<'_> {
         self.record(result);
     }
     fn load_residual_f(&self, r: &mut [f64], c: f64) {
-        // A failure leaves R unchanged; the solve that follows reports it through the recorded check below.
-        let _ = self.system.load_residual_f(r, c);
+        self.record(self.system.force_residual(r, c, self.scope != Scope::Rods));
     }
     fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {
-        let _ = self.system.load_residual_mv(r, w, c);
+        self.record(self.system.load_residual_mv(r, w, c));
     }
     fn state_solve_correction(
         &mut self,
@@ -273,26 +293,65 @@ impl Integrable for RigidWorld<'_> {
         dv: &mut [f64],
         l: &mut [f64],
     ) -> Result<(), LinearError> {
-        if let Some(error) = self.error {
-            self.error = Some(error);
+        if self.error.get().is_some() {
             return Err(LinearError::NumericalBreakdown);
         }
         self.solves += 1;
         if self.solves > MAX_STEP_SOLVES {
-            self.error = Some(Error::InvalidStep);
+            self.error.set(Some(Error::InvalidStep));
             return Err(LinearError::InvalidInput);
         }
-        let [mut c_a, _, _] = system.factors;
-        if self.system.compiled_quirks.psor_mass_factor
-            && self.system.joint_solver == crate::joints::Solver::ChronoPsor
+        let psor = self.system.joint_solver == Solver::ChronoPsor;
+        let mut c_a = system.factors[0];
+        if psor
+            && (self.system.compiled_quirks.psor_mass_factor || self.scope == Scope::CompiledYaml)
         {
             c_a = 1.;
         }
-        if system.setup || self.factors.is_none() {
-            let diagonal = self.system.mass_diagonal(system.residual, c_a);
-            let factors = diagonal.and_then(|d| self.system.factor_correction(d));
-            self.factors = Some(factors.map_err(|e| {
-                self.error = Some(e);
+        // ChIterativeSolverVI::SolveRequiresMatrix is true, even for modified Newton.
+        let sweep = psor && self.scope != Scope::Rods;
+        if system.setup || self.factors.is_none() || sweep {
+            let prepare = || -> Result<_, Error> {
+                let diagonal = self.system.mass_diagonal(system.residual, c_a)?;
+                let rows = self.system.load_constraint_jacobians()?;
+                if rows.len() != l.len() || rows.iter().any(|row| row.unilateral) {
+                    return Err(Error::ConstraintFailure);
+                }
+                Ok((diagonal, rows))
+            };
+            let (diagonal, rows) = prepare().map_err(|e| {
+                self.error.set(Some(e));
+                LinearError::InvalidInput
+            })?;
+            if self.scope == Scope::CompiledYaml {
+                self.mask = rows.clone();
+            }
+            if sweep {
+                let inv: Vec<_> = diagonal.iter().map(|m| 1. / m).collect();
+                let free: Vec<_> = system
+                    .residual
+                    .iter()
+                    .zip(&inv)
+                    .map(|(f, m)| f * m)
+                    .collect();
+                let mut constraints: Vec<_> = rows
+                    .into_iter()
+                    .zip(system.constraints)
+                    .map(|(row, &bias)| Constraint::bilateral(row.jacobian, bias))
+                    .collect();
+                let result = self
+                    .system
+                    .chrono_psor_settings()
+                    .solve(&inv, &free, &mut constraints)
+                    .map_err(|_| LinearError::NumericalBreakdown)?;
+                dv.copy_from_slice(&result.velocity);
+                for (value, row) in l.iter_mut().zip(constraints) {
+                    *value = row.lambda;
+                }
+                return Ok(());
+            }
+            self.factors = Some(System::factor_correction(diagonal, &rows).map_err(|e| {
+                self.error.set(Some(e));
                 LinearError::RankDeficient
             })?);
         }
@@ -325,17 +384,33 @@ impl Integrable for RigidWorld<'_> {
         }
     }
     fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
-        let _ = self.system.load_residual_cql(r, l, c);
+        if self.mask.is_empty() {
+            self.record(self.system.load_residual_cql(r, l, c));
+            return;
+        }
+        // ChLinkLock.cpp:956,1583 uses the mask from the previous setup for Cq' L.
+        // ChLinkMotor updates its rows with the state, including on a modified Newton step.
+        self.record(
+            self.system
+                .load_constraint_jacobians()
+                .and_then(|mut rows| {
+                    for (row, cached) in rows.iter_mut().zip(&self.mask) {
+                        if matches!(self.system.joints[row.joint], Joint::Anchored { .. }) {
+                            row.clone_from(cached);
+                        }
+                    }
+                    self.system.add_cql(r, l, c, &rows)
+                }),
+        );
     }
     fn load_constraint_c(&self, qc: &mut [f64], c: f64, _c_vel: f64, clamp: Option<f64>) {
-        // Rods constrain positions only: the velocity factor has no term.
-        let _ = self.system.load_constraint_c(qc, c, clamp);
+        self.record(self.system.load_constraint_c(qc, c, clamp));
     }
-    fn load_constraint_ct(&self, _qc: &mut [f64], _c: f64, _c_vel: f64) {
-        // Rods and limits of fixed length have no partial time derivative.
+    fn load_constraint_ct(&self, qc: &mut [f64], c: f64, _c_vel: f64) {
+        self.record(self.system.load_constraint_ct(qc, c));
     }
     fn load_constraint_cqv(&self, qc: &mut [f64], w: &[f64], c: f64) {
-        let _ = self.system.load_constraint_cqv(qc, w, c);
+        self.record(self.system.load_constraint_cqv(qc, w, c));
     }
 }
 
@@ -367,7 +442,7 @@ impl System {
         }
         // Timestepper::new and set_controls validate the parameters of the kind and the settings.
         let mut empty = System::default();
-        let probe = RigidWorld::new(&mut empty)?;
+        let probe = RigidWorld::new(&mut empty, Scope::Rods)?;
         Timestepper::new(kind, probe)
             .and_then(|mut t| t.set_controls(controls))
             .map_err(|_| Error::InvalidStep)?;
@@ -389,6 +464,22 @@ impl System {
     /// more than [MAX_STEP_SOLVES] correction solves fails with [Error::InvalidStep]. A failed step leaves the state,
     /// the stepper and the queued loads unchanged.
     pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
+        self.advance_implicit_in(dt, Scope::Rods)
+    }
+
+    /// The YAML parser checks the supported bilateral links and non-stiff motors before publishing the model.
+    pub(crate) fn advance_yaml_implicit(&mut self, dt: f64, compiled: bool) -> Result<(), Error> {
+        self.advance_implicit_in(
+            dt,
+            if compiled {
+                Scope::CompiledYaml
+            } else {
+                Scope::Yaml
+            },
+        )
+    }
+
+    fn advance_implicit_in(&mut self, dt: f64, scope: Scope) -> Result<(), Error> {
         let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
         let end = self.time + dt;
         if self.sleeping_in_use() || !self.custom_contacts().is_empty() {
@@ -397,17 +488,28 @@ impl System {
         if !end.is_finite() || end <= self.time {
             return Err(Error::InvalidStep);
         }
-        self.check_rigid_solve(false)?;
-        // ChLoadBodyBodyBushing* and the loads of links are stiff in C++ (ChLoadsBody.h:397, :544): their
-        // Jacobians enter the matrix, which this view does not assemble.
-        if !self.bushings.is_empty() || !self.link_loads.is_empty() {
+        if scope == Scope::Rods {
+            self.check_rigid_solve(false)?;
+        } else {
+            self.check_rigid_items()?;
+        }
+        // Stiff loads need stiffness and damping Jacobians, which this view does not assemble.
+        if !self.bushings.is_empty()
+            || self.link_loads.iter().any(|load| {
+                scope == Scope::Rods
+                    || !matches!(
+                        load,
+                        LinkLoad::MotorTorque { .. } | LinkLoad::MotorForce { .. }
+                    )
+            })
+        {
             return Err(Error::ConstraintFailure);
         }
         let start = self.time;
         let previous = self.bodies.clone();
         let reactions = self.distance_reactions.clone();
         let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
-        let world = RigidWorld::new(self)?;
+        let world = RigidWorld::new(self, scope)?;
         // The settings were checked when they were set: the stepper accepts them.
         let mut timestepper =
             Timestepper::new(stepper.kind, world).map_err(|_| Error::InvalidStep)?;
@@ -429,7 +531,7 @@ impl System {
             })
         });
         let log = timestepper.log().to_owned();
-        let error = timestepper.into_integrable().error;
+        let error = timestepper.into_integrable().error.get();
         self.implicit_log = log;
         // An error that the view recorded is the cause of the failure of the stepper.
         if let Err(e) = error.map_or(result, Err) {
