@@ -54,7 +54,7 @@ impl BodyState {
         }
         Self::new(
             body.position,
-            body.orientation,
+            body.raw_quaternion().unwrap_or(body.orientation),
             body.velocity,
             body.angular_velocity,
         )
@@ -114,7 +114,7 @@ impl BodyState {
         body.orientation = self.orientation.normalized();
         body.velocity = self.velocity;
         body.angular_velocity = self.angular_velocity();
-        body.rotation_state = Some((self.orientation, self.orientation_rate));
+        body.rotation_state = Some((self.orientation, Some(self.orientation_rate)));
     }
 
     pub(crate) fn fields(&self) -> [f64; 14] {
