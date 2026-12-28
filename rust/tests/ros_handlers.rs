@@ -1159,8 +1159,8 @@ fn sensor_units_and_missing_measurements_survive_serialization() {
 
 #[test]
 fn navsat_covariance_is_east_north_up() {
-    for reference in [Vec3::ZERO, v(-89.4, 43.07, 260.)] {
-        for (dlon, dlat) in [(0.001, 0.), (0., 0.001), (0.001, -0.002)] {
+    for reference in [Vec3::ZERO, v(-89.4, 43.07, 260.), v(179.9995, 0., 0.)] {
+        for (dlon, dlat) in [(1. / 1024., 0.), (0., 0.001), (1. / 1024., -0.002)] {
             let mut h = GpsHandler::new(0., "gps", "/gps", reference).unwrap();
             let fix = |lon, lat| GpsFix {
                 longitude: lon,
@@ -1170,7 +1170,11 @@ fn navsat_covariance_is_east_north_up() {
             };
             h.advance(3., 0., Some(fix(reference.x, reference.y)))
                 .unwrap();
-            let b = fix(reference.x + dlon, reference.y + dlat);
+            let lon = reference.x + dlon;
+            let b = fix(
+                if lon > 180. { lon - 360. } else { lon },
+                reference.y + dlat,
+            );
             let p = h.advance(4., 0., Some(b)).unwrap().unwrap();
             let m = Schema::standard().decode(p.type_name, &p.bytes).unwrap();
             assert_eq!(m.u64("position_covariance_type"), Some(1));

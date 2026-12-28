@@ -798,7 +798,7 @@ impl GpsHandler {
             return Ok(None);
         };
         // The local projection takes longitude first. NavSatFix retains its own field order.
-        let local = crate::sensor::gps_to_cartesian(
+        let local = crate::sensor::gps_to_enu(
             Vec3 {
                 x: fix.longitude,
                 y: fix.latitude,

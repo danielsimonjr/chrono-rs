@@ -194,16 +194,17 @@ const packet = combined.advance(1, 0, [0, 0, 0], [0, 0, 0]);
 assert.deepEqual((await rosMessageRead(wasm, imuSchema, hex(packet), imuFields)).map(matrix), [noEstimate, zeros, zeros]);
 
 const nav = await schemaFor("NavSatFix");
-for (const [lon, lat, alt] of [[0, 0, 0], [-89.4, 43.07, 260]]) {
-    for (const [dx, dy] of [[0.001, 0], [0, 0.001], [0.001, -0.002]]) {
+for (const [lon, lat, alt] of [[0, 0, 0], [-89.4, 43.07, 260], [179.9995, 0, 0]]) {
+    for (const [dx, dy] of [[1 / 1024, 0], [0, 0.001], [1 / 1024, -0.002]]) {
         const h = await createRosHandler(wasm, { kind: "gps", rate: 0, frame: "gps", topic: "/gps", reference: [lon, lat, alt] });
         const send = (longitude, latitude) => h.advance({ time: 4, dt: 0, fix: { longitude, latitude, altitude: alt, time: 1.25 } });
         send(lon, lat);
-        const p = send(lon + dx, lat + dy).publications[0];
+        const longitude = lon + dx > 180 ? lon + dx - 360 : lon + dx;
+        const p = send(longitude, lat + dy).publications[0];
         const [c, ...fields] = await rosMessageRead(wasm, nav, hex(p.bytes), [
             ["blob", "position_covariance"], ["uint", "position_covariance_type"], ["time", "header.stamp"],
             ["double", "longitude"], ["double", "latitude"], ["double", "altitude"]]);
-        assert.deepEqual(fields, ["1", 1.25, lon + dx, lat + dy, alt]);
+        assert.deepEqual(fields, ["1", 1.25, longitude, lat + dy, alt]);
         const half = 6371000 * Math.PI / 360;
         const d = [half * dx * Math.cos((lat + dy) * Math.PI / 180), half * dy, 0];
         matrix(c).forEach((x, i) => {

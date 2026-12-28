@@ -77,7 +77,7 @@ std::array<double, 9> ChROSGPSHandler::CalculateCovariance(const GPSData& gps_da
     // of the position in local ENU coordinates.
     auto gps_coord = chrono::ChVector3d(gps_data.Longitude, gps_data.Latitude, gps_data.Altitude);
     auto gps_reference = m_gps->GetGPSReference();
-    chrono::sensor::GPS2Cartesian(gps_coord, gps_reference);
+    chrono::sensor::GPS2ENU(gps_coord, gps_reference);
 
     std::array<double, 3> enu = {gps_coord.x(), gps_coord.y(), gps_coord.z()};
     for (int i = 0; i < 3; i++)

@@ -5,7 +5,7 @@
 # rust/src/ros/interfaces.rs: the generator builds the message schemas from the same
 # text as the Rust port. The handlers need a bridge, sensors and bodies, so the
 # generator repeats each handler's Tick (the same Set calls in the same order) with
-# fixed inputs. The GPS handler also runs the real chrono_sensor GPS2Cartesian.
+# fixed inputs. The GPS handler also runs the real chrono_sensor GPS2ENU.
 # ros-handlers.hex: "case hex" per message. ros-handlers.csv: case,index,bytes.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
@@ -235,7 +235,7 @@ cat >> "$out/reference.cpp" <<'CPP'
             }
         }
     }
-    {  // ChROSGPSHandler::Tick with the real GPS2Cartesian
+    {  // ChROSGPSHandler::Tick with the real GPS2ENU
         chrono::ChVector3d reference(-89.4, 43.07, 260.0);
         const double fixes[3][4] = {{43.0701, -89.3999, 261.5, 0.5}, {43.0702, -89.3998, 262.0, 0.6}, {43.0699, -89.4002, 261.0, 0.7}};
         Running run;
@@ -244,7 +244,7 @@ cat >> "$out/reference.cpp" <<'CPP'
 CPP
 sed -n '/auto gps_coord =/p' "$sensor/ChROSGPSHandler.cpp" >> "$out/reference.cpp"
 cat >> "$out/reference.cpp" <<'CPP'
-            chrono::sensor::GPS2Cartesian(gps_coord, reference);
+            chrono::sensor::GPS2ENU(gps_coord, reference);
             std::array<double, 3> enu = {gps_coord.x(), gps_coord.y(), gps_coord.z()};
             auto c = run.step(enu, k);
             auto m = make("sensor_msgs/msg/NavSatFix");
