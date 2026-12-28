@@ -771,7 +771,11 @@ pub(super) fn detect(
     }
     // Retain separated anchors for the next collision pass. Filter only
     // after sorting so child IDs still line up with the manifold slots.
-    sweep.material_children = if mixed_materials { child_hits } else { Vec::new() };
+    sweep.material_children = if mixed_materials {
+        child_hits
+    } else {
+        Vec::new()
+    };
     if scalar_smc {
         super::retain_hits(hits, &mut sweep.material_children, |hit| {
             hit.contact.depth < 0.
