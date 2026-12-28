@@ -145,7 +145,7 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
 
 // Each kind of wrong row must be found, and the correct row must pass.
 {
-    const { auditFindings } = await import("../audit-rows.mjs");
+    const { auditFindings, rustReferenceKind } = await import("../audit-rows.mjs");
     const rust = new Map([
         ["rust/src/math.rs", "pub struct Frame { pub pos: f64 }\nimpl Frame {\n    pub const fn new() -> Self { Frame { pos: 0.0 } }\n}\n"],
         ["rust/src/math/ops.rs", "impl Frame {\n    pub fn inverse(&self) -> Self { *self }\n}\n#[derive(Clone)]\npub struct Pose;\n"],
@@ -185,6 +185,12 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
     const bare = "rust/src/math.rs";
     const mixed = "rust/src/math.rs Frame::inverse + rust/src/other.rs";
     const reason = " — module-wide: the namespace spans both public modules";
+    for (const join of ["and", "or"]) {
+        const pair = `${bare} ${join} rust/src/other.rs`;
+        assert.equal(rustReferenceKind(pair), "moduleOnly");
+        assert.equal(rustReferenceKind(pair + " Body"), "mixed");
+        assert.deepEqual(kinds([row(pair + reason, good[4], good[5])]), []);
+    }
     for (const field of [bare, mixed]) {
         assert.deepEqual(kinds([row(field, good[4], good[5])]), ["rust-module"]);
         assert.deepEqual(kinds([row(field + reason, good[4], good[5])]), []);

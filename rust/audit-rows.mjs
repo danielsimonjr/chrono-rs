@@ -95,7 +95,10 @@ export function jsDefinitions(text) {
 // The items that one Rust column claims: [file, [head, ..., member], text].
 export function rustClaims(field) {
     if (field.startsWith("missing")) return [];
-    return [...field.matchAll(/(rust\/src\/[\w/]+\.rs)(?:\s+(?:r#)?([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)*))?/g)]
+    // The historical sensor audits join paths with "and". A conjunction
+    // between two module paths is not the first module's symbol.
+    const refs = field.replace(/\.rs\s+(?:and|or)\s+(?=rust\/src\/)/g, ".rs, ");
+    return [...refs.matchAll(/(rust\/src\/[\w/]+\.rs)(?:\s+(?:r#)?([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)*))?/g)]
         .map(([, file, chain]) => [file, chain ? chain.split(/::|\./) : []]);
 }
 
