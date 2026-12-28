@@ -8,7 +8,7 @@ const args = process.argv.slice(2);
 const failFast = args[0] === "--fail-fast";
 const list = args[0] === "--list";
 if (failFast || list) args.shift();
-const jobs = failFast ? 1 : Number(process.env.WASM_JOBS ?? Math.min(availableParallelism(), 2));
+const jobs = failFast || list ? 1 : Number(process.env.WASM_JOBS ?? Math.min(availableParallelism(), 2));
 if (args.length > 1 || args[0]?.startsWith("-") || !Number.isInteger(jobs) || jobs < 1 || jobs > 32) {
     console.error("Usage: [WASM_JOBS=1..32] sh rust/check-wasm.sh [--list|--fail-fast] [runtime-directory]");
     process.exit(2);

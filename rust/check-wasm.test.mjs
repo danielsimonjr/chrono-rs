@@ -36,6 +36,9 @@ try {
     const manifest = run("1", "--list", runtime);
     assert.equal(manifest.status, 0, manifest.stderr);
     assert.equal(run("2", "--list", runtime).stdout, manifest.stdout);
+    for (const invalid of ["0", "33", "not-a-number"]) {
+        assert.equal(run(invalid, "--list", runtime).stdout, manifest.stdout);
+    }
     writeFileSync(join(root, wasm), "");
     assert.equal(run("0", runtime).status, 2);
     const parallel = run("2", runtime);
