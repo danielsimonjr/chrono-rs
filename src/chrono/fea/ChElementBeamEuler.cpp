@@ -457,6 +457,8 @@ void ChElementBeamEuler::SetRestLength(double l) {
     if (nodes[0] && nodes[1])
         m_preload_extension = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length() - length;
     if (section) {
+        // ChMesh::ComputeMassProperties clears the shared nodal totals and then
+        // accumulates each element once. Only that pass owns the nodal totals.
         mass = length * section->GetMassPerUnitLength();
         ComputeStiffnessMatrix();
         ComputeGeometricStiffnessMatrix();
