@@ -182,7 +182,11 @@ impl SparseMatrix {
     /// Input is limited to 16 MiB and names to 256 UTF-8 bytes.
     pub fn from_json(text: &str, name: &str, complex: bool) -> Result<Self, LinearError> {
         let data = read(text, name, complex).ok_or(LinearError::InvalidInput)?;
-        let mut result = Self::new(data.rows, data.cols, complex)?;
+        let mut result = if !complex && data.rows == 0 && data.cols == 0 {
+            Self::default()
+        } else {
+            Self::new(data.rows, data.cols, complex)?
+        };
         let n = data.values.len();
         if data.reserve.len() != result.outer_size()
             || data.row_indices.len() != n
