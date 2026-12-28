@@ -194,3 +194,30 @@ fn invalid_input_is_rejected() {
     }
     assert_eq!(t, tools());
 }
+
+#[test]
+fn signed_half_turns_and_closed_archive_round_trip() {
+    for (origin, target) in [(-172., 8.), (8., -172.)] {
+        let gps = GpsTools::new(GpsCoord::new(0., origin, 0.)).unwrap();
+        let p = gps
+            .to_cartesian(GpsCoord::new(0., target, 0.), 0., &|_| 0.)
+            .unwrap();
+        assert!(p.x * origin < 0.);
+    }
+    let route = BezierCurve::parse("3 3\n0 0 0\n10 5 1\n20 0 2\n\n", true).unwrap();
+    let copy = BezierCurve::parse(&route.to_text(), true).unwrap();
+    assert_eq!(copy.knots(), route.knots());
+    for legacy in [false, true] {
+        for input in [
+            "2 2\n43 -89\n43 inf",
+            "2 2\n43 -89\nNaN 10",
+            "3 3\n0 0 0\n\n1 0 0\n2 0 0",
+        ] {
+            assert!(tools()
+                .curve_from_text(input, 0., false, legacy, &|_| panic!(
+                    "terrain called before validation"
+                ))
+                .is_none());
+        }
+    }
+}

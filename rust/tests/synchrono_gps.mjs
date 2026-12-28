@@ -89,3 +89,16 @@ assert.throws(() => gps.curveFromGps([]));
 assert.throws(() => gps.curveFromText("2 4\n0 0 0 0\n1 1 1 1\n"));
 assert.throws(() => gps.curveFromText("2 3\n0 0\n"));
 console.log(`synchrono-gps (Wasm): ${csv.length} rows, largest point error ${pointErr.toExponential(2)} (relative), curve error ${curveErr.toExponential(2)} m`);
+
+for (const [origin, lon] of [[-172, 8], [8, -172]]) {
+    const half = await createSynGps(wasm, { lat: 0, lon: origin });
+    assert.ok(half.toCartesian({ lat: 0, lon })[0] * origin < 0);
+}
+const closedKnots = gps.curveFromText(three + "\n", 0, true);
+const archived = closedKnots.length + " 9\n" + closedKnots.map(k => k.flat().join(" ")).join("\n");
+assert.deepEqual(gps.curveFromText(archived, 0, true), closedKnots);
+for (const input of ["2 2\n43 -89\n43 inf", "3 3\n0 0 0\n\n1 0 0\n2 0 0"]) {
+    let queries = 0;
+    assert.throws(() => gps.curveFromText(input, 0, false, { terrain: () => ++queries }));
+    assert.equal(queries, 0);
+}

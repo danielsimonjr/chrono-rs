@@ -76,10 +76,9 @@ ChBezierCurve::ChBezierCurve(const std::vector<ChVector3d>& points,
 
     if (m_closed) {
         auto d2 = (m_points.back() - m_points.front()).Length2();
-        if (d2 < m_sqrDistTol) {
-            assert((m_inCV.back() - m_inCV.front()).Length2() < m_sqrDistTol);
-            assert((m_outCV.back() - m_outCV.front()).Length2() < m_sqrDistTol);
-        } else {
+        // On a repeated endpoint the first incoming and last outgoing handles
+        // are unused. Write stores them independently of the two active handles.
+        if (d2 >= m_sqrDistTol) {
             m_points.push_back(m_points.front());
             m_inCV.push_back(m_inCV.front());
             m_outCV.push_back(m_outCV.front());
@@ -328,9 +327,6 @@ std::shared_ptr<ChBezierCurve> ChBezierCurve::Read(const std::string& filename, 
     if (columns == 3)
         return std::make_shared<ChBezierCurve>(points, closed);
 
-    if (closed && (points.front() - points.back()).Length2() < m_sqrDistTol &&
-        ((inCV.front() - inCV.back()).Length2() >= m_sqrDistTol || (outCV.front() - outCV.back()).Length2() >= m_sqrDistTol))
-        throw std::invalid_argument(filename + ": inconsistent control points at the closing knot");
     return std::make_shared<ChBezierCurve>(points, inCV, outCV, closed);
 }
 

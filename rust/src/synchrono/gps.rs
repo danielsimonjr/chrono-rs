@@ -91,7 +91,10 @@ impl GpsTools {
         if !self.compiled_quirks {
             use std::f64::consts::{PI, TAU};
             delta %= TAU;
-            if delta > PI {
+            let degrees = (gps.lon - self.origin.lon) % 360.0;
+            if degrees.abs() == 180.0 {
+                delta = PI.copysign(degrees);
+            } else if delta > PI {
                 delta -= TAU;
             } else if delta < -PI {
                 delta += TAU;
@@ -99,6 +102,9 @@ impl GpsTools {
         }
         let x = EARTH_RADIUS * delta * self.cos_origin;
         let y = EARTH_RADIUS * (gps.lat_rad() - self.lat_origin);
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
         let z = terrain(Vec3::new(x, y, 0.)) + height;
         let p = Vec3::new(x, y, z);
         p.is_finite().then_some(p)
@@ -159,10 +165,11 @@ impl GpsTools {
                 for _ in 0..count {
                     let mut f = lines.next()?.split_whitespace();
                     let (lat, lon) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?);
-                    if f.next().is_some() {
+                    let point = GpsCoord::new(lat, lon, 0.);
+                    if f.next().is_some() || !point.is_finite() {
                         return None;
                     }
-                    points.push(GpsCoord::new(lat, lon, 0.));
+                    points.push(point);
                 }
                 if lines.any(|line| !line.trim().is_empty()) || points.len() < 2 {
                     return None;

@@ -38,8 +38,8 @@ namespace synchrono {
 
 SynGPSTools::SynGPSTools(const GPScoord& origin, std::shared_ptr<ChTerrain> terrain)
     : m_terrain(terrain), m_origin(origin) {
-    if (!std::isfinite(origin.lat()) || !std::isfinite(origin.lon()) || !std::isfinite(origin.alt()) || !terrain)
-        throw std::invalid_argument("A finite GPS origin and terrain are required");
+    if (!std::isfinite(origin.lat()) || !std::isfinite(origin.lon()) || !std::isfinite(origin.alt()))
+        throw std::invalid_argument("A finite GPS origin is required");
     // Store origin info in radians, from degree-based GPScoord
     m_lat_origin = origin.lat_rad();
     m_lon_origin = origin.lon_rad();
@@ -104,12 +104,18 @@ std::shared_ptr<ChBezierCurve> SynGPSTools::CurveFromGPS(const std::string& file
 ChVector3d SynGPSTools::To3DCartesian(const GPScoord& gps, double height) const {
     if (!std::isfinite(gps.lat()) || !std::isfinite(gps.lon()) || !std::isfinite(gps.alt()) || !std::isfinite(height))
         throw std::invalid_argument("GPS coordinates and height must be finite");
+    if (!m_terrain)
+        throw std::invalid_argument("GPS projection requires terrain");
     auto lat_rad = gps.lat_rad();
     auto lon_rad = gps.lon_rad();
 
     // x is East, y is North
     double delta = std::fmod(lon_rad - m_lon_origin, CH_2PI);
-    if (delta > CH_PI)
+    // Separate radian conversions can round an exact half-turn past pi.
+    const double degrees = std::fmod(gps.lon() - m_origin.lon(), 360.0);
+    if (std::abs(degrees) == 180.0)
+        delta = std::copysign(CH_PI, degrees);
+    else if (delta > CH_PI)
         delta -= CH_2PI;
     else if (delta < -CH_PI)
         delta += CH_2PI;

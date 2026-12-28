@@ -21,6 +21,7 @@ cat > "$out/reference.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <stdexcept>
 #include <vector>
 #define private public
 #include "chrono/core/ChBezierCurve.h"
@@ -145,13 +146,27 @@ int main() {
 
     const std::string pair = "3 2\n43 -89\n43.01 -89\n43.02 -89.01";
     const std::string triple = "3 3\n0 0 0\n10 5 1\n20 0 2";
+    SynGPSTools cartesian(GPScoord(0, 0), nullptr);
+    rejects([&] { cartesian.To3DCartesian(GPScoord(0, 0)); }, "terrain");
     for (bool closed : {false, true}) {
         for (auto& input : {pair, triple, polygon}) {
             std::ofstream("last.txt") << input;
             auto a = tools.CurveFromGPS("last.txt", 0, closed);
             check(a->IsClosed() == closed, "requested closure");
-            if (input != pair)
+            if (input != pair) {
                 same(*a, *ChBezierCurve::Read("last.txt", closed));
+                same(*a, *cartesian.CurveFromGPS("last.txt", 0, closed));
+            }
+            if (input == triple && closed) {
+                a->Write("closed.txt");
+                auto copy = ChBezierCurve::Read("closed.txt", true);
+                check(copy->IsClosed() && a->GetNumPoints() == copy->GetNumPoints(), "closed round trip");
+                for (size_t i = 0; i < a->GetNumPoints(); ++i) {
+                    check((a->GetPoint(i) - copy->GetPoint(i)).Length() < 1e-4, "stored knot");
+                    check((a->m_inCV[i] - copy->m_inCV[i]).Length() < 1e-4, "stored incoming handle");
+                    check((a->m_outCV[i] - copy->m_outCV[i]).Length() < 1e-4, "stored outgoing handle");
+                }
+            }
             std::ofstream("last.txt") << input << '\n';
             same(*a, *tools.CurveFromGPS("last.txt", 0, closed));
         }
@@ -162,7 +177,7 @@ int main() {
             rejects([&] { tools.CurveFromGPS("tiny.txt", 0, closed); }, "tiny.txt");
         }
     }
-    for (auto input : {"3", "-1 2", "3+2", "2 2\n43-89\n43 -89", "3 2\n43 -89\n43.01\n43 -89", "3 2\n43 -89\n43.01 x\n43 -89",
+    for (auto input : {"3 3\n0 0 0\n\n1 0 0\n2 0 0", "3", "-1 2", "3+2", "2 2\n43-89\n43 -89", "3 2\n43 -89\n43.01\n43 -89", "3 2\n43 -89\n43.01 x\n43 -89",
                        "2 2\n43 -89", "2 2\n43 -89\n43 1abc", "2 2\n43 -89\n43 inf", "2 3\n0 0 0\n1 1",
                        "2 9\n0 0 0 0 0 0 0 0 0\n1 1 1 1 1 1 1 1"}) {
         std::ofstream("bad.txt") << input;
@@ -191,6 +206,11 @@ int main() {
     SynGPSTools zero(GPScoord(0, 0), terrain);
     for (double lon : {-180., 180.})
         check(zero.To3DCartesian(GPScoord(0, lon)).x() * lon > 0, "half-turn sign");
+    for (double origin : {-172., 8.}) {
+        SynGPSTools half(GPScoord(0, origin), terrain);
+        auto x = half.To3DCartesian(GPScoord(0, origin < 0 ? 8. : -172.)).x();
+        check(x * origin < 0 && terrain->last.x() == x, "offset half-turn sign");
+    }
     csv.close();
     check(csv.good(), "write reference");
 }
