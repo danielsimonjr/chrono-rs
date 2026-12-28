@@ -168,10 +168,10 @@ fn replay_fixture(csv: &str, case: Case, contact_counts: &[usize]) {
             assert!(hits.iter().all(|h| (h.a, h.b) == (1, 0)));
         }
         let free_flight = hits.is_empty();
-        world.step(DT).unwrap();
+        step_reference(&mut world);
         let loads = [0, 1, 2].map(|id| world.contact_load(id).unwrap());
         for replay in &mut restarted {
-            replay.step(DT).unwrap();
+            step_reference(replay);
             assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
             assert_eq!(replay.jacobi_solve_stats(), world.jacobi_solve_stats());
             assert_eq!(replay.apgd_solve_stats(), world.apgd_solve_stats());
@@ -264,5 +264,20 @@ fn replay_fixture(csv: &str, case: Case, contact_counts: &[usize]) {
             vector(loads_start + id * 6, load.force);
             vector(loads_start + id * 6 + 3, load.torque);
         }
+    }
+}
+
+// Apply the archived search only while replaying historical C++ steps.
+// Checkpoint serialization intentionally excludes compiled quirks.
+fn step_reference(system: &mut System) {
+    if system.joint_solver == Solver::Apgd {
+        system.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+            apgd_search: true,
+            ..Default::default()
+        });
+        system.step(DT).unwrap();
+        system.set_compiled_quirks(Default::default());
+    } else {
+        system.step(DT).unwrap();
     }
 }

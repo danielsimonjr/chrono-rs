@@ -83,7 +83,7 @@ impl TemperatureLink {
 /// (a ChLoad in a ChLoadContainer). The loaders are not stiff: they enter
 /// the residual at the current temperatures and add nothing to the tangent.
 ///
-/// `compiled_quirks` reproduces the compiled results: the face-3 Jacobian
+/// `compiled_quirks` reproduces the archived results: the face-3 Jacobian
 /// of a tetrahedron and the radiation law of [HeatLoad::flux], and the
 /// scatter of ChLoad::LoadIntLoadResidual_F (ChLoad.cpp:143-150), which
 /// advances its row in Q only over nodes that are not fixed, so a fixed
@@ -686,12 +686,16 @@ impl ThermoDeformationModel {
     pub fn set_load(&mut self, node: usize, force: Vec3) -> Result<(), Error> {
         self.mechanics.set_load(node, force)
     }
-    /// A constant nodal heat in W.
+    /// Apply pressure to the displacement field without adding heat.
+    pub fn add_pressure(&mut self, load: super::model::FacePressure) -> Result<usize, Error> {
+        self.mechanics.add_pressure(load)
+    }
     /// ChFieldDataPos3D::SetPos and SetPosDt of the displacement field.
     pub fn set_state(&mut self, node: usize, position: Vec3, velocity: Vec3) -> Result<(), Error> {
         self.mechanics.set_state(node, position, velocity)
     }
 
+    /// A constant nodal heat in W.
     pub fn set_heat_load(&mut self, node: usize, heat: f64) -> Result<(), Error> {
         self.heat.set_load(node, heat)
     }

@@ -56,12 +56,12 @@ fn round_trip_and_solve_with_warm_seeds() {
         }
         let s = a
             .solver
-            .solve_contacts(
+            .solve_archived(
                 &[1., 1., 1., 0.5, 0.5, 0.5],
                 &[-2., 1., -0.5, 0.5, -1., 0.25],
                 &mut rows,
                 1,
-                &[0.5],
+                &[[0.5, 0., 0.]],
             )
             .unwrap();
         assert_eq!(s.iterations, data[6] as usize);

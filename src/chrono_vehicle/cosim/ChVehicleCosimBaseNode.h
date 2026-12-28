@@ -23,7 +23,7 @@
 #include <string>
 #include <iostream>
 #include <vector>
-
+#include <limits>
 #include <mpi.h>
 
 #include "chrono/ChConfig.h"
@@ -291,6 +291,24 @@ class CH_VEHICLE_API ChVehicleCosimBaseNode {
 };
 
 /// @} vehicle_cosim
+
+namespace cosim {
+namespace detail {
+
+// The largest MPI message contains 13 doubles per shoe (positions use 3 and forces use 6).
+// Return zero for a count which cannot be represented by all three messages.
+constexpr int ObjectCount(size_t count) {
+    return count <= std::numeric_limits<int>::max() / 13 ? static_cast<int>(count) : 0;
+}
+
+[[noreturn]] inline void AbortObjectCount() {
+    std::cerr << "Invalid co-simulation object count or inconsistent track shoe totals" << std::endl;
+    MPI_Abort(MPI_COMM_WORLD, MPI_ERR_COUNT);
+    std::terminate();
+}
+
+}  // namespace detail
+}  // namespace cosim
 
 }  // end namespace vehicle
 }  // end namespace chrono

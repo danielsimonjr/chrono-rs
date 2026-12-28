@@ -570,6 +570,6 @@ console.log(worst);
     assert.equal(e.contact_is_stiff(), 1);
     // The twelve bits of CompiledQuirks, and one more.
     assert.equal(e.system_set_compiled_quirks(4095), 1);
-    assert.equal(e.system_set_compiled_quirks(4096), 0);
+    assert.equal(e.system_set_compiled_quirks(8192), 0);
 }
 console.log("core_contact_objects.mjs: ok");

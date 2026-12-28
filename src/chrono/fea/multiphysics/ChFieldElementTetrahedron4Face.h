@@ -85,19 +85,19 @@ public:
         // Compute the volume Jacobian at the face point
         ChMatrix33d J_vol;
         m_element->ComputeJ(eta_vol, J_vol);
-        std::pair<int, int> used_eta;
-        switch (m_face_id) {
-        case 0: used_eta = { 1, 2 }; break; // Use eta1, eta2
-        case 1: used_eta = { 0, 2 }; break; // Use eta0, eta2  
-        case 2: used_eta = { 0, 1 }; break; // Use eta0, eta1
-        case 3: used_eta = { 0, 1 }; break; // Use eta0, eta1
-        default: used_eta = { 0, 1 };
+        // Differentiate ConvertFaceToVolumeCoords with respect to u and v.
+        if (m_face_id == 3) {
+            // eta = (u, v, 1-u-v). Both tangents include the third volume direction.
+            J.col(0) = J_vol.col(0) - J_vol.col(2);
+            J.col(1) = J_vol.col(1) - J_vol.col(2);
+        } else {
+            // Faces 0, 1 and 2 hold their corresponding coordinate at zero.
+            J.col(0) = J_vol.col(m_face_id == 0 ? 1 : 0);
+            J.col(1) = J_vol.col(m_face_id == 2 ? 1 : 2);
         }
-        // Build 3×3 face Jacobian by copying two columns and adding a zero column
-        J.col(0) = J_vol.col(used_eta.first);   // First face direction
-        J.col(1) = J_vol.col(used_eta.second);  // Second face direction  
-        J.col(2) = VNULL.eigen();               // Dummy direction
-        return (Vcross(J.GetAxisX(), J.GetAxisY()).Length()); // shortcut, as J has null column at the rigth
+        J.col(2).setZero();
+        // The integral of this area scale over the unit triangle is the physical face area.
+        return Vcross(J.GetAxisX(), J.GetAxisY()).Length();
     }
     virtual double ComputeJinv(const ChVector3d eta, ChMatrix33d& Jinv)  override { throw std::logic_error("Not implemented, not needed."); }
     virtual int GetNumQuadraturePointsForOrder(const int order) const  override { throw std::logic_error("Not implemented, not needed."); }

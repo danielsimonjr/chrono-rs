@@ -37,7 +37,7 @@ fn sphere_stack() {
                     tolerance,
                     warm_start: false,
                 }
-                .solve_contacts(&inverse, &free, &mut rows, 0, &friction)
+                .solve_archived(&inverse, &free, &mut rows, 0, &vec![[mu, 0., 0.]; m / 3])
                 .unwrap();
                 (
                     s.iterations,

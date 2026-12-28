@@ -1,3 +1,4 @@
+//! For relocate-150.csv, relocate-4096.csv and steering-4096.csv, see wheeled-windows.md.
 //! The JSON HMMWV stepped by WheeledVehicle::Synchronize and Advance against the
 //! compiled vehicle (src/tests/rust/wheeled-sync.sh, wheeled-sync.csv and
 //! wheeled-sync-state.csv, variant 0: the ChVehicle solver, Barzilai-Borwein with
@@ -695,7 +696,7 @@ const RESTARTED: [Option<f64>; 19] = [
 ];
 
 #[test]
-fn restarts_from_each_compiled_state_match_the_next_row() {
+fn smoke_test_restarts_from_each_compiled_state_at_150_sweeps() {
     let cpp = reference();
     let (masses, inertias, states) = states();
     assert_eq!(states.len(), cpp.len());
@@ -777,7 +778,7 @@ fn restarts_from_each_compiled_state_match_the_next_row() {
     // and shift columns can fail.
     assert_eq!(cpp.last().unwrap()[14], 2.);
     assert!(cpp.last().unwrap()[20] > 1000.);
-    eprintln!("restarted: largest errors by column {worst:?}");
+    eprintln!("restarted smoke test, 150 sweeps: largest errors by column {worst:?}");
     let medians: Vec<f64> = all
         .iter_mut()
         .map(|e| {
@@ -785,9 +786,9 @@ fn restarts_from_each_compiled_state_match_the_next_row() {
             e.get(e.len() / 2).copied().unwrap_or(0.)
         })
         .collect();
-    eprintln!("restarted: median errors by column {medians:?}");
-    eprintln!("restarted: at steps {at:?}");
-    eprintln!("restarted: largest errors of the state groups {groups:?}");
+    eprintln!("restarted smoke test, 150 sweeps: median errors by column {medians:?}");
+    eprintln!("restarted smoke test, 150 sweeps: at steps {at:?}");
+    eprintln!("restarted smoke test, 150 sweeps: largest errors of the state groups {groups:?}");
 }
 
 /// Steps between the rows of the tables.
@@ -1025,6 +1026,7 @@ fn converged_replay(range: std::ops::Range<usize>) -> [f64; 19] {
     let base = lagged_scene_with(4096);
     let map = body_map(&base, &masses, &states[0]);
     let mut worst = [0f64; 19];
+    let mut at = [0; 19];
     for k in range {
         let state = &states[k];
         let mut s = copy(&base);
@@ -1056,7 +1058,10 @@ fn converged_replay(range: std::ops::Range<usize>) -> [f64; 19] {
         };
         for column in 2..19 {
             let error = (r[column] - c[column]).abs();
-            worst[column] = worst[column].max(error);
+            if error > worst[column] {
+                worst[column] = error;
+                at[column] = states[k + 1].step;
+            }
             if let Some(limit) = bounds[column] {
                 assert!(
                     error <= limit,
@@ -1068,6 +1073,7 @@ fn converged_replay(range: std::ops::Range<usize>) -> [f64; 19] {
             }
         }
     }
+    eprintln!("4096-sweep maxima at steps {at:?}");
     worst
 }
 
@@ -1197,3 +1203,6 @@ fn the_full_throttle_window_needs_the_powertrain_lag() {
 /// measured (1.02e-9 and 9.8e-10). Without the lag they are 2.1e-3 and
 /// 1.0e-2.
 const POWERTRAIN_WINDOW: [f64; 2] = [1.3e-9, 1.3e-9];
+
+#[path = "support/wheeled_windows.rs"]
+mod windows;

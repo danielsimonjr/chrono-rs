@@ -52,9 +52,9 @@ class CH_VEHICLE_API ChVehicleCosimWheeledVehicleNode : public ChVehicleCosimWhe
     );
 
     /// Construct a wheeled vehicle node using the provided vehicle and powertrain objects.
-    /// Notes:
-    /// - the provided vehicle system must be constructed with a null Chrono system.
-    /// - the vehicle and powertrain system should not be initialized.
+    /// Construct the uninitialized vehicle with a null Chrono system. The node supplies and owns the system.
+    /// A null vehicle, an attached vehicle, or an incomplete powertrain raises std::invalid_argument.
+    /// The supplied vehicle may only be simulated during the node's lifetime.
     ChVehicleCosimWheeledVehicleNode(std::shared_ptr<ChWheeledVehicle> vehicle,        ///< vehicle system
                                      std::shared_ptr<ChPowertrainAssembly> powertrain  ///< powertrain system
     );

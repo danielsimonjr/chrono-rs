@@ -42,6 +42,21 @@ const differences = (got, want) => {
     return e;
 };
 
+// Under gravity only the free control can move during the integration step.
+for (const chassisFixed of [false, true]) {
+    const probe = await createSteppedTrackedVehicle(wasm, { location: [0, 0, 5], chassisFixed });
+    const before = probe.state().bodies[0];
+    probe.wheelContacts([]);
+    probe.advance(STEP);
+    const after = probe.state().bodies[0];
+    if (chassisFixed) {
+        assert.deepEqual(after, before);
+    } else {
+        assert.ok(gap(before.position, after.position) > 0 && gap(before.velocity, after.velocity) > 0);
+    }
+}
+await assert.rejects(createSteppedTrackedVehicle(wasm, { chassisFixed: 1 }));
+
 const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
 const vehicle = await createSteppedTrackedVehicle(wasm, place);
 assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));

@@ -369,10 +369,26 @@ tolerance.
 Check `converged` before relying on a result. The solver retains the best
 trial if the budget runs out. Chrono reports the zero-based iteration
 index on early success, so `iterations` can be zero after one trial.
-A nonempty solve with zero tolerance always reports the full budget and
-`converged: false`. Empty input rows return the free velocities and
+The line search uses the same right-hand side on every projected step.
+It accepts equality at a fixed point. If the search exhausts its 64 attempts,
+the solver returns its best feasible point with the recorded residual.
+The checked port reports numerical overflow if every trial overflows.
+Zero scalar diagonals are allowed. A zero operator retains its feasible
+seed. Cohesive contacts use the initial search scale for the residual
+probe because rupture resets an over-tensile normal impulse to zero.
+A nonempty solve with zero tolerance reports `converged: false`.
+Empty input rows return the free velocities and
 `converged: true`. This API solves supplied rows independently of the
 world's joint solver.
+
+For the archived contact stack and solver settings from 47d2a9b0d1,
+use `Apgd::solve_archived` or `solveApgd` with `compiledQuirks: true`.
+The archived WebAssembly path does not record new histories. Integrated
+rigid-body and YAML solves use the corrected search by default. To replay
+older trajectories, enable `CompiledQuirks::apgd_search` in Rust,
+`world.setCompiledQuirks({ apgdSearch: true })` in WebAssembly, or the
+YAML loader's `compiledQuirks` setting. Disable compatibility flags before
+writing a checkpoint and reapply them after reading it.
 
 ### Sequential projected SOR in a rigid world
 
@@ -6518,7 +6534,7 @@ The shaft drivelines with one to four driven axles take the same commands withou
 
 `spindle(&world, axle, side)` and `steering_angle(&world, axle, side)` (JavaScript `car.spindle(axle, "left")`) are the spindle and steering queries of ChWheeledVehicle. `enable_brake_locking(&mut world, true)` locks the hubs while the braking input is above 0.99; disabling it releases a locked hub, which the C++ brake keeps locked until locking is enabled again. `set_brake_lag(&mut world, true)` (JavaScript `car.setBrakeLag(true)`) makes the unlocked hub brakes apply the command of the previous step, as the compiled ChLinkLockBrake does in a system without contacts; by default a command acts in the step after it, and a step with NSC contacts uses the new command either way. `set_powertrain_lag(true)` (JavaScript `car.setPowertrainLag(true)`) gives the engine, its losses and the torque converter of a shaft powertrain the torques of the last Update, as a system that does not update before a step (no contacts, or any SMC system) applies them; `restart_from` sets those torques from the restarted state. `set_chassis_collide`, `set_chassis_vehicle_collide` and `set_wheel_collide` (`car.setCollide("chassis", state)`, `"chassisVehicle"`, `"wheels"`) switch the contact of the vehicle bodies. [wheeled-queries](tests/wheeled-queries.csv) compares the four spindles at 5 m/s with steering and locked hubs for 0.34 s: positions within 1.4e-3 m, spindle axes within 7.7e-4, velocities within 5.5e-3 m/s, wheel speeds within 0.049 rad/s and steering angles within 1.3e-4 rad.
 
-`relocate(&mut world, [x, y], yaw)` (JavaScript `car.relocate([x, y], yaw)`) is `ChVehicle::Relocate`: the reference frame moves to the point (x, y) at its present height and turns about the vertical to the yaw angle, the Z angle of the ZYX Cardan angles. Every vehicle body keeps its pose in the reference frame, and its velocities turn with it; nothing checks the terrain at the new place. [wheeled-relocate](tests/wheeled-relocate.csv) moves the turning HMMWV to (10, -5) m with yaw 1 rad at 0.8 s and drives on: the frame lands exactly on the target in both builds, the speed, wheel speeds and the COM velocity in the reference axes keep their values through the move, and the position stays within 9.1e-4 m of the compiled vehicle to 1.5 s. The solver takes 4096 sweeps for 0.1 s after the steering jump on both sides, and the wheel speeds agree within 0.03 rad/s. The first step after the move leaves 2e-3 m/s for every number of sweeps.
+`relocate(&mut world, [x, y], yaw)` (JavaScript `car.relocate([x, y], yaw)`) is `ChVehicle::Relocate`: the reference frame moves to the point (x, y) at its present height and turns about the vertical to the yaw angle, the Z angle of the ZYX Cardan angles. Every vehicle body keeps its pose in the reference frame, and its velocities turn with it; nothing checks the terrain at the new place. [wheeled-relocate](tests/wheeled-relocate.csv) moves the turning HMMWV to (10, -5) m with yaw 1 rad at 0.8 s and drives on: the frame lands exactly on the target in both builds, the speed, wheel speeds and the COM velocity in the reference axes keep their values through the move, and the position stays within 9.1e-4 m of the compiled vehicle to 1.5 s. The solver takes 4096 sweeps for 0.1 s after the steering jump on both sides, and the wheel speeds agree within 0.03 rad/s. That historical mixed-sweep fixture predates the C++ system invalidation after a move. The [constant-sweep comparisons](tests/wheeled-windows.md) check the applied tire forces and the first integrated step separately and replay through the move from the compiled state.
 
 A world holds one such vehicle: `addSyncedWheeledVehicle` refuses a second one, without adding bodies or memory, until `reset` or a checkpoint restore removes the bodies of the first ([wheeled_sync.mjs](tests/wheeled_sync.mjs) tries 400 more installations).
 

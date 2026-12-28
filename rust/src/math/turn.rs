@@ -37,10 +37,15 @@ impl Pair {
     }
 }
 
-pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
+/// Sine and cosine of an angle in radians. Through two full turns in
+/// either direction this uses a fixed evaluation order for replay inputs.
+/// Larger angles use the platform sine and cosine.
+pub fn turn_sin_cos(angle: f64) -> (f64, f64) {
     use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
     // A shell angle plus one turn of lug offset needs at most eight quarter turns.
-    debug_assert!(angle.abs() <= 2. * TAU);
+    if !angle.is_finite() || angle.abs() > 2. * TAU {
+        return angle.sin_cos();
+    }
     if angle == 0. {
         return (angle, 1.);
     }
@@ -51,6 +56,16 @@ pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
         -quadrant * 6.123_233_995_736_766e-17,
         quadrant * 1.497_384_904_859_169_8e-33,
     ));
+    let (sine, cosine) = series(x);
+    match (quadrant as i32).rem_euclid(4) {
+        0 => (sine.0, cosine.0),
+        1 => (cosine.0, -sine.0),
+        2 => (-sine.0, -cosine.0),
+        _ => (-cosine.0, sine.0),
+    }
+}
+
+fn series(x: Pair) -> (Pair, Pair) {
     let neg_square = x.mul(Pair(-x.0, -x.1));
     // Taylor series on [-π/4,π/4]. After degree 24 the next cosine term is below 5e-30.
     let mut sine = x;
@@ -63,12 +78,33 @@ pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
         sine = sine.add(s);
         cosine = cosine.add(c);
     }
-    match (quadrant as i32).rem_euclid(4) {
-        0 => (sine.0, cosine.0),
-        1 => (cosine.0, -sine.0),
-        2 => (-sine.0, -cosine.0),
-        _ => (-cosine.0, sine.0),
+    (sine, cosine)
+}
+
+/// Evaluate motor setpoints with the same angular grid as the compiled
+/// reference. Keep the low parts of both grid values in the addition
+/// formulas. A one-bit change can select another BB iterate.
+pub(crate) fn motor_sin_cos(x: f64) -> (f64, f64) {
+    if x.abs() <= 1. / 64. {
+        return super::increment_sin_cos(x);
     }
+    if !(0.125..=std::f64::consts::FRAC_PI_4).contains(&x.abs()) {
+        return turn_sin_cos(x);
+    }
+    let k = (x * 128.).round() / 128.;
+    let (sin, cos) = series(Pair(k, 0.));
+    // |u| <= 1/256. Expand sin(u) and 1 - cos(u) separately so the
+    // latter retains its leading digits near a grid point.
+    let u = x - k;
+    let z = u * u;
+    let s = u + u * z * (-1. / 6. + z * (1. / 120. - z / 5040.));
+    let d = z * (0.5 + z * (-1. / 24. + z / 720.));
+    let ds = (-d).mul_add(sin.0, s.mul_add(cos.1, sin.1));
+    let dc = (-d).mul_add(cos.0, (-s).mul_add(sin.1, cos.1));
+    (
+        sin.0 + s.mul_add(cos.0, ds),
+        cos.0 + (-s).mul_add(sin.0, dc),
+    )
 }
 
 /// Keep the middle XYZ angle independent of the host asin implementation.
@@ -114,6 +150,16 @@ pub(crate) fn cardan_asin(sine: f64) -> f64 {
 /// atan2 evaluation order so a platform libm change cannot alter the file.
 /// The arguments are finite products of components of a unit quaternion.
 pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
+    atan2_impl(y, x, true)
+}
+
+/// Camber feeds back into the next tire load. Carry both parts of the
+/// residual through the last addition, including near a grid midpoint.
+pub(crate) fn camber_atan2(y: f64, x: f64) -> f64 {
+    atan2_impl(y, x, false)
+}
+
+fn atan2_impl(y: f64, x: f64, series: bool) -> f64 {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
     if y == 0. {
         return (if x.is_sign_negative() { PI } else { 0. }).copysign(y);
@@ -163,7 +209,11 @@ pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
         term = term.mul(neg_square);
         correction = correction.add(term.div(f64::from(2 * n + 1)));
     }
-    let mut angle = Pair(base.0, 0.).add(Pair(correction.0, 0.));
+    // SERIES uses the rounded correction in its byte-level fixture.
+    if series {
+        correction.1 = 0.;
+    }
+    let mut angle = Pair(base.0, 0.).add(correction);
     if a > b {
         angle = Pair(FRAC_PI_2, 6.123_233_995_736_766e-17).add(Pair(-angle.0, -angle.1));
     }
@@ -173,10 +223,105 @@ pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
     angle.0.copysign(y)
 }
 
+/// Evaluate the rolling resistance factor without host tanh rounding.
+/// Use expm1(-2|ω|) near zero and its positive counterpart above unity.
+pub(crate) fn rolling_tanh(omega: f64) -> f64 {
+    let speed = omega.abs();
+    if speed < 1e-9 {
+        return omega;
+    }
+    if speed >= 20. {
+        return 1.0_f64.copysign(omega);
+    }
+    let x = if speed < 1. { -2. * speed } else { 2. * speed };
+    // Split off whole powers of two, keeping the low part of ln(2).
+    let k = (x * std::f64::consts::LOG2_E).round();
+    let r = Pair(x, 0.).add(Pair(-k, 0.).mul(Pair(std::f64::consts::LN_2, 2.3190468138462996e-17)));
+    let t = r.0;
+    let h = t * 0.5;
+    let q = t * h;
+    // Approximate B = 3 (h coth(h) - 1)/h². The five coefficients are
+    // Chebyshev interpolation of (B - 1)/q on 0..ln(2)²/8, q = 2h².
+    // exp(t)-1 = 2/(coth(h)-1). Separate its leading t before rounding.
+    let b = 1.
+        + q * (-0.03333333333333332
+            + q * (0.0015873015872886283
+                + q * (-7.936507763829467e-05
+                    + q * (4.008256777497093e-06 - q * 2.0137737595038224e-07))));
+    let den = 3. - h * b;
+    let err = q * ((b - den) / (6. - t * den));
+    let extra = if k == 0. {
+        (-t).mul_add(err, q)
+    } else {
+        q - t.mul_add(err - r.1, -r.1)
+    };
+    // Reconstruct expm1(x) = 2^k (1 + t + extra) - 1. Group the
+    // subtractions with terms of similar size to limit cancellation.
+    let scale = f64::from_bits(((1023 + k as i32) as u64) << 52);
+    let z = if k == 0. {
+        t + extra
+    } else if k <= -1. {
+        scale * (t + extra) + (scale - 1.)
+    } else if k >= 20. {
+        scale * (1. + (t + (extra - 1. / scale)))
+    } else {
+        scale * ((t + extra) + (1. - 1. / scale))
+    };
+    let value = if speed < 1. {
+        -z / (z + 2.)
+    } else {
+        1. - 2. / (z + 2.)
+    };
+    value.copysign(omega)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cardan_asin, cardan_atan2, lug_angle, turn_sin_cos};
     use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn motor_half_angles_match_the_compiled_pitman_drive() {
+        for (x, s, c) in [
+            (0.14454968056419923, 0.14404682133369673, 0.9895708732898609),
+            (0.14676404708290078, 0.14623773899178277, 0.9892494749528914),
+            (0.13619914724606538, 0.1357784505576788, 0.9907392252071965),
+            (0.15084257941057325, 0.15027119748100565, 0.988644813473284),
+        ] {
+            assert_eq!(super::motor_sin_cos(x), (s, c));
+            assert_eq!(super::motor_sin_cos(-x), (-s, c));
+        }
+        for i in -2048..=2048 {
+            let a = f64::from(i) / 2048.;
+            let (s, c) = super::motor_sin_cos(a);
+            assert!(s.to_bits().abs_diff(a.sin().to_bits()) <= 2);
+            assert!(c.to_bits().abs_diff(a.cos().to_bits()) <= 2);
+        }
+    }
+
+    #[test]
+    fn tire_moments_retain_small_angles_and_signed_wheel_speeds() {
+        use super::{camber_atan2, rolling_tanh};
+        for i in -4096..=4096 {
+            let speed = f64::from(i) / 200.;
+            let angle = speed / 256.;
+            assert!(
+                camber_atan2(angle, 1.)
+                    .to_bits()
+                    .abs_diff(angle.atan2(1.).to_bits())
+                    <= 1
+            );
+            assert!(
+                rolling_tanh(speed)
+                    .to_bits()
+                    .abs_diff(speed.tanh().to_bits())
+                    <= 4
+            );
+        }
+        for x in [-0., 0., -1e-15, 1e-15, -20., 20.] {
+            assert_eq!(rolling_tanh(x).to_bits(), x.tanh().to_bits());
+        }
+    }
 
     #[test]
     fn cardan_pitch_matches_series() {

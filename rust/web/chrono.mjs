@@ -4901,11 +4901,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
                 revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
-                inertContactStiffness = false, gatheredMultipliers = false, gearPhase = false, redundantConstraints = false,
+                inertContactStiffness = false, gatheredMultipliers = false, gearPhase = false, redundantConstraints = false, apgdSearch = false,
                 ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
                 revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness, gatheredMultipliers,
-                gearPhase, redundantConstraints];
+                gearPhase, redundantConstraints, apgdSearch];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -11329,17 +11329,20 @@ async function bbSolve(source, inverseMass, freeVelocity, rows, options, contact
 // recordViolation adds GetError as error and both padded histories. Chrono
 // stops before recording a converged trial. With no rows, residual is zero
 // while error retains the 1e31 initial value.
+// compiledQuirks replays the old contact line search without recording a new history.
 export async function solveApgd(source, inverseMass, freeVelocity, rows, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, tolerance = 0, warmStart = false, friction = [],
-        recordViolation = false, ...unknown } = options;
-    check(typeof recordViolation === "boolean");
+        recordViolation = false, compiledQuirks = false, ...unknown } = options;
+    check(typeof recordViolation === "boolean" && typeof compiledQuirks === "boolean");
+    check(!(recordViolation && compiledQuirks));
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     checkProjectedSettings(maxIterations, tolerance);
     const { wasm, n, size, entries, contacts } =
         await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "apgd");
     const args = [n, size, entries, maxIterations, tolerance, warmStart, contacts];
-    const count = recordViolation ? wasm.solve_apgd_diagnostics(...args, 1) : wasm.solve_apgd(...args);
+    const count = compiledQuirks ? wasm.solve_apgd_archived(...args)
+        : recordViolation ? wasm.solve_apgd_diagnostics(...args, 1) : wasm.solve_apgd(...args);
     if (count === -2) throw new RangeError("Singular APGD constraint");
     if (count === -3) throw new RangeError("APGD numerical overflow");
     const start = 3 + n + size;
@@ -25394,9 +25397,21 @@ function plasticParts(m) {
     return m.kind === "plastic" ? 1 : m.kind === "parallel" ? plasticParts(m.a) + plasticParts(m.b) : 0;
 }
 
+// Each displacement-field pressure is a constant in Pa on one reference face.
+function encodePressures(pressures, elements) {
+    check(Array.isArray(pressures) && pressures.length <= 12000);
+    if (!pressures.length) return [];
+    return [pressures.length, ...pressures.flatMap(({ element, face, pressure, order = 1, compiledQuirks = false }) => {
+        check(Number.isInteger(element) && element >= 0 && element < elements);
+        check(Number.isInteger(face) && face >= 0 && Number.isInteger(order) && order > 0);
+        check(Number.isFinite(pressure) && typeof compiledQuirks === "boolean");
+        return [element, face, pressure, order, compiledQuirks ? 1 : 0];
+    })];
+}
+
 // The model values of field_deformation_model and field_deformation_newton,
 // with the material already encoded.
-function modelValues(material, nodes, elements, { fixed, loads, gravity, density, compiledQuirks }) {
+function modelValues(material, nodes, elements, { fixed, loads, pressures, gravity, density, compiledQuirks }) {
     check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
     check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
     check(Array.isArray(fixed) && Array.isArray(loads) && loads.every(l => l?.length === 2 && l[1]?.length === 3));
@@ -25406,7 +25421,8 @@ function modelValues(material, nodes, elements, { fixed, loads, gravity, density
     const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
     check(g.length === 4);
     const values = [nodes.length, ...nodes.flatMap((p, i) => [...p, flags[i], ...force[i]]),
-        elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...material];
+        elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...material,
+        ...encodePressures(pressures, elements.length)];
     check(values.length <= 1 << 20 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
     return values;
 }
@@ -25481,8 +25497,8 @@ export async function createFieldStressMaterial(source) {
         // inertia and optionally rotation, velocity, spin, force, torque and fixed. bodyLinks
         // specifies {node, body, local?}. orders contains [element, quadrature order] pairs.
         linkedModel(material, nodes, elements, options = {}) {
-            const { fixed = [], loads = [], gravity = null, density = 0, orders = [], compiledQuirks = false } = options;
-            const mesh = modelValues(encode(material), nodes, elements, { fixed, loads, gravity, density, compiledQuirks });
+            const { fixed = [], loads = [], pressures = [], gravity = null, density = 0, orders = [], compiledQuirks = false } = options;
+            const mesh = modelValues(encode(material), nodes, elements, { fixed, loads, pressures, gravity, density, compiledQuirks });
             check(Array.isArray(orders) && orders.length <= 2000 && orders.every(pair => Array.isArray(pair) &&
                 pair.length === 2 && Number.isInteger(pair[0]) && Number.isInteger(pair[1]) && pair[1] > 0));
             return runLinkedField(wasm, [orders.length, ...orders.flat(), ...mesh], nodes.length, false, options);
@@ -25522,16 +25538,30 @@ export async function createFieldStressMaterial(source) {
             return { loads: Array.from(d.slice(0, size)),
                 jacobian: Array.from({ length: size }, (_, i) => Array.from(d.slice(size + size * i, size + size * (i + 1)))) };
         },
+        // ChLoaderPressure on a reference TET4 or HEX8 face. Positive pressure
+        // acts inwards. Forces are in N in the returned element-node order.
+        pressureLoad(nodes, face, pressure, order = 1, { compiledQuirks = false } = {}) {
+            check(Array.isArray(nodes) && [4, 8].includes(nodes.length));
+            check(nodes.every(p => p?.length === 3 && Array.from(p).every(Number.isFinite)));
+            check(Number.isInteger(face) && face >= 0 && face <= 5 && Number.isFinite(pressure));
+            check(Number.isInteger(order) && order > 0 && order <= 10 && typeof compiledQuirks === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(nodes.flatMap(p => Array.from(p))).buffer));
+            const d = geometryResult(wasm, wasm.field_face_pressure(face, pressure, order, compiledQuirks));
+            const n = d.length / 4;
+            return { nodes: Array.from(d.slice(0, n)),
+                forces: Array.from({ length: n }, (_, i) => Array.from(d.slice(n + 3 * i, n + 3 * i + 3))) };
+        },
         // ChFEModelDeformation over nodes [[x, y, z], ...] and elements of 4 or 8
         // node indices: `statics` DoStaticLinear solves, then `steps` linearized
         // implicit Euler steps of `dt`. Returns every state with time,
-        // positions, velocities and residual per node.
-        model(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
+        // positions, velocities and residual per node. Both model and newton
+        // accept pressures [{element, face, pressure, order = 1, compiledQuirks = false}].
+        model(material, nodes, elements, { fixed = [], loads = [], pressures = [], gravity = null, density = 0,
             statics = 0, steps = 0, dt = 0, compiledQuirks = false } = {}) {
             check(Number.isInteger(statics) && Number.isInteger(steps) && statics >= 0 && steps >= 0);
             check((statics + steps + 1) * (1 + 9 * nodes.length) <= 1 << 20, "too many states");
             writeBytes(wasm, new Uint8Array(Float64Array.from(modelValues(encode(material), nodes, elements,
-                { fixed, loads, gravity, density, compiledQuirks })).buffer));
+                { fixed, loads, pressures, gravity, density, compiledQuirks })).buffer));
             const d = geometryResult(wasm, wasm.field_deformation_model(statics, steps, dt, compiledQuirks));
             const n = nodes.length, width = 1 + 9 * n;
             const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
@@ -25552,7 +25582,7 @@ export async function createFieldStressMaterial(source) {
         // its final state; compiledQuirks commits the trial of the last residual,
         // as the compiled solvers do. One call takes at most 6e8 iterations
         // times the square of the unknowns (3 per node).
-        newton(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
+        newton(material, nodes, elements, { fixed = [], loads = [], pressures = [], gravity = null, density = 0,
             operations = [], compiledQuirks = false } = {}) {
             const kinds = { static: 1, residual: 2, implicit: 3, implicitStrict: 4, linear: 5, linearized: 6 };
             check(Array.isArray(operations) && operations.length <= 1000);
@@ -25562,7 +25592,7 @@ export async function createFieldStressMaterial(source) {
                 return [kinds[kind], maxIterations, tolerance, dt, ...(load === null ? [-1, 0, 0, 0] : [load[0], ...load[1]])];
             });
             check((operations.length + 1) * (3 + 9 * nodes.length) <= 1 << 20, "too many states");
-            const values = [...records, ...modelValues(encode(material), nodes, elements, { fixed, loads, gravity, density, compiledQuirks })];
+            const values = [...records, ...modelValues(encode(material), nodes, elements, { fixed, loads, pressures, gravity, density, compiledQuirks })];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
             const d = geometryResult(wasm, wasm.field_deformation_newton(operations.length, compiledQuirks));
@@ -25659,7 +25689,7 @@ function thermalMesh(nodes, elements, temperatures, fixed, heat, orders, width, 
 // integrates {flux} | {convection, fluid} | {emissivity, environment} on a
 // face of a tetrahedron (4 nodes) or a hexahedron (8 nodes) and returns
 // {heat: [3 or 4 W], normal}; volumeSource(nodes, q, order) returns the heat
-// of the nodes. compiledQuirks reproduces the compiled face-3 Jacobian and
+// of the nodes. compiledQuirks reproduces the historical face-3 Jacobian and
 // the compiled radiation law.
 export async function createFieldHeat(source) {
     const wasm = await instantiate(source);
@@ -25775,7 +25805,8 @@ export async function createFieldHeat(source) {
         // heat in W into the node (node a). compiledViolation repeats the + offset
         // of ChLinkFieldField::GetConstraintViolation.
         model(material, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [], links = [], steps = 0,
-            dt = 0, maxIterations = 6, tolerance = 1e-10, acceptTerminated = true } = {}) {
+            dt = 0, maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, pressures = [] } = {}) {
+            check(Array.isArray(pressures) && !pressures.length, "pressure requires a displacement field");
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 6);
             const { density = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
             check(Array.isArray(links) && links.length <= 2000);
@@ -25830,7 +25861,8 @@ export async function createFieldHeat(source) {
             return found.faces();
         },
         // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
-        // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
+        // loads [[node, [fx, fy, fz]]], pressures as in createFieldStressMaterial,
+        // gravity {acceleration, points}, density (0
         // keeps those of the parts), expansion (1/K), rest (K) and the stress
         // material of createFieldStressMaterial. Each state adds positions,
         // velocities and residual per node, and pointData as newton() of
@@ -25839,14 +25871,14 @@ export async function createFieldHeat(source) {
         // With bodies and bodyLinks as for linkedModel, returns the linked trajectory
         // (including temperatures) in place of the unconstrained residual and point data.
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
-            fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
+            fixedPositions = [], loads = [], pressures = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
             maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false, bodies, bodyLinks } = {}) {
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 10, fixedPositions, loads);
             const { density: rho = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
             const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
             check(g.length === 4);
             const values = [...mesh, ...encodeElementLoads(elementLoads, elements.length), ...g, density, expansion, rest, rho, ...property(conductivity), ...property(specificHeat),
-                ...encodeStressMaterial(stress)];
+                ...encodeStressMaterial(stress), ...encodePressures(pressures, elements.length)];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
@@ -26148,7 +26180,7 @@ export async function createNodeField(source) {
         // or "hexahedron") on 4 or 8 positions [x, y, z]: query() gives the
         // element queries, face(i, u, v) those of ChFieldTetrahedron4Face or
         // ChFieldHexahedron8Face i at face coordinates (u, v); compiledQuirks
-        // gives the tangents of face 2 on tetrahedron face 3, as compiled.
+        // gives the tangents of face 2 on tetrahedron face 3, as before #557.
         element(kind, positions) {
             const element = elementKinds[kind];
             check(element !== undefined, "element");
@@ -40491,7 +40523,8 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
 // kind is "RIGID", "SCM", "GRANULAR_OMP", "GRANULAR_DEM" or "GRANULAR_SPH", contactMethod "SMC" or "NSC" for a rigid or an OMP node,
 // stepSize the terrain step (s). settle() or initialize() builds a granular bed (particles: at most 8000, 3840 with NSC
 // contact, 16,000 for DEM). compiledQuirks reproduces the compiled
-// C++: "PlainCoulomb" in a specification selects Hertz, and an SCM node reads mesh states in the order of the faces and
+// C++: "PlainCoulomb" in a specification selects Hertz, a rigid NSC node uses the original line search
+// when useApgd is requested, and an SCM node reads mesh states in the order of the faces and
 // looks for mesh objects below the boxes of the obstacles only; an OMP node counts the obstacles in the height and the
 // energy of the bed and writes the faces of a mesh object over the triangles of the obstacles; a DEM node leaves the
 // obstacles at the origin and moves them in place of the objects; an SPH node has no contact between obstacles and objects,
@@ -40799,10 +40832,13 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // default at `distance` along the normal), at most 4096 and none that names a sprocket. The vehicle finds the contacts of the shoes with the sprockets. advance(stepSize) refuses a step without a call of wheelContacts.
 // state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
 // setState() takes the same, and contacts() the contacts of the last step with their forces, those of the sprockets first.
-export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false } = {}) {
+// Set chassisFixed to hold the chassis at the initial pose under load.
+export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false } = {}) {
+    check(typeof chassisFixed === "boolean");
     check(Array.isArray(location) && location.length === 3 && [...location, yaw, terrainHeight].every(Number.isFinite) && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
     check(wasm.cosim_tracked_vehicle_open(...location, yaw, terrainHeight, compiledQuirks));
+    if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
         state() {
@@ -44457,8 +44493,8 @@ export async function createShaftGearChain(source, options) {
 // CreateSystem and Populate). Resolve exact filenames in memory. Each step consumes the
 // configured fixed interval. A part that cannot be built throws a RangeError that
 // names it. `options.compiledQuirks` builds and steps as the compiled C++ does (initial
-// velocities of the COM frame, silent fallbacks, the load lag, cached lock Jacobians
-// and PSOR's HHT mass scaling). A terminated Newton step throws and leaves state unchanged.
+// velocities of the COM frame, silent fallbacks, the load lag and cached lock Jacobians).
+// A terminated Newton step throws and leaves state unchanged.
 export async function parseMbsYaml(source, scene, catalog, options = {}) {
     const quirks = options?.compiledQuirks ?? false;
     check(typeof quirks === "boolean");
@@ -44536,6 +44572,10 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
         // (the build-time choices follow options.compiledQuirks).
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
+        },
+        // Reproduce PSOR from before #580 when replaying an archived HHT trajectory.
+        setLegacyPsorMassFactor(on) {
+            check(typeof on === "boolean" && wasm.mbs_yaml_set_legacy_psor_mass_factor(on));
         },
         // Read the installed method, Newton settings (when applicable) and latest solve counts.
         integrator() {

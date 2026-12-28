@@ -113,20 +113,29 @@ fn shaft_values(text: &str, wheels: usize) -> Vec<f64> {
     let d = spec
         .install(&world, &mut train, &mut links, 0, &axles)
         .unwrap();
+    installed_values(wheels, &d, &train, &links)
+}
+
+fn installed_values(
+    wheels: usize,
+    d: &ShaftDriveline,
+    train: &Train,
+    links: &Couplings,
+) -> Vec<f64> {
     assert_eq!(d.gears.len(), wheels / 2);
-    let (motor, axle, _) = gear(&links, d.gears[0]);
+    let (motor, axle, _) = gear(links, d.gears[0]);
     let mut v = vec![motor.x, motor.y, motor.z, axle.x, axle.y, axle.z];
     v.push(train.shafts[d.drive].inertia);
-    let ratios: Vec<f64> = d.gears.iter().map(|&g| -gear(&links, g).2).collect();
+    let ratios: Vec<f64> = d.gears.iter().map(|&g| -gear(links, g).2).collect();
     for &g in &d.gears {
-        let (m, a, _) = gear(&links, g);
+        let (m, a, _) = gear(links, g);
         assert_eq!((m, a), (motor, axle));
     }
     if wheels == 2 {
         v.push(train.shafts[d.carriers[0]].inertia);
         v.push(ratios[0]);
         assert_eq!(d.locks.len(), 1);
-        v.push(capacity(&train, d.locks[0]));
+        v.push(capacity(train, d.locks[0]));
     } else if wheels == 8 {
         assert!(d
             .groups
@@ -142,7 +151,7 @@ fn shaft_values(text: &str, wheels: usize) -> Vec<f64> {
         assert!(ratios.iter().all(|r| *r == ratios[0]));
         v.push(ratios[0]);
         // Locks: central, two groups, four axles.
-        let limits: Vec<f64> = d.locks.iter().map(|&k| capacity(&train, k)).collect();
+        let limits: Vec<f64> = d.locks.iter().map(|&k| capacity(train, k)).collect();
         assert_eq!(limits.len(), 7);
         assert_eq!(limits[1], limits[2]);
         assert!(limits[3..].iter().all(|l| *l == limits[3]));
@@ -161,14 +170,14 @@ fn shaft_values(text: &str, wheels: usize) -> Vec<f64> {
         assert!(ratios[1..].iter().all(|r| *r == ratios[1]));
         v.extend(&ratios[..2]);
         assert_eq!(d.locks.len(), wheels / 2 + 1);
-        let axle_limit = capacity(&train, d.locks[1]);
+        let axle_limit = capacity(train, d.locks[1]);
         assert!(d.locks[1..]
             .iter()
-            .all(|&k| capacity(&train, k) == axle_limit));
+            .all(|&k| capacity(train, k) == axle_limit));
         if let Some(hang_on) = d.hang_on {
-            assert_eq!(capacity(&train, hang_on), capacity(&train, d.locks[0]));
+            assert_eq!(capacity(train, hang_on), capacity(train, d.locks[0]));
         }
-        v.extend([axle_limit, capacity(&train, d.locks[0])]);
+        v.extend([axle_limit, capacity(train, d.locks[0])]);
     }
     v
 }
@@ -244,10 +253,21 @@ fn simple_driveline_description_splits_torque_as_the_class() {
     assert_eq!(model.evaluate(&[4.; 4], 19.).unwrap().1, None);
 }
 
-/// The class names of the 6WD and 8WD descriptions install the driveline that ShaftDriveline::mrole builds in code.
+/// Compare spinning 2/4/6/8WD trains, including the assigned IDs and initial
+/// state. Check the direct constructor against the independent C++ rows too.
 #[test]
 fn the_mrole_descriptions_install_the_mrole_drivelines() {
     for wheels in [2, 4, 6, 8] {
+        let class = format!("mrole_Driveline{wheels}WD");
+        let index = CLASSES.iter().position(|&name| name == class).unwrap();
+        let row: Vec<f64> = include_str!("models-drivelines.csv")
+            .lines()
+            .nth(index)
+            .unwrap()
+            .split(',')
+            .map(|x| x.parse().unwrap())
+            .collect();
+        assert_eq!(row[0], index as f64);
         let build = |json: bool| {
             let mut world = System::new(Vec3::ZERO);
             world.add_body(Body::new(1000., Vec3::ZERO).unwrap());
@@ -263,7 +283,7 @@ fn the_mrole_descriptions_install_the_mrole_drivelines() {
                 });
             }
             let line = if json {
-                let text = vehicle_models::json(&format!("mrole_Driveline{wheels}WD")).unwrap();
+                let text = vehicle_models::json(&class).unwrap();
                 let spec = ShaftSpec::from_json(&text).unwrap();
                 assert_eq!(spec.wheel_count(), wheels);
                 for key in ["Shaft Inertia", "Gear Ratio", "Shaft Direction"] {
@@ -273,7 +293,20 @@ fn the_mrole_descriptions_install_the_mrole_drivelines() {
             } else {
                 ShaftDriveline::mrole(&world, &mut train, &mut links, 0, &axles)
             };
-            format!("{:?} {train:?} {links:?}", line.unwrap())
+            let line = line.unwrap();
+            if !json {
+                for (i, value) in installed_values(wheels, &line, &train, &links)
+                    .iter()
+                    .enumerate()
+                {
+                    // The central box is a class parameter with no shaft in the train.
+                    if i == 9 && matches!(wheels, 4 | 6) {
+                        continue;
+                    }
+                    assert_eq!(*value, row[2 + i], "{class} value {i}");
+                }
+            }
+            format!("{line:?} {train:?} {links:?}")
         };
         assert_eq!(build(true), build(false), "{wheels} wheels");
     }

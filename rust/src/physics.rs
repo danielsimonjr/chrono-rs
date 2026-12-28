@@ -1131,7 +1131,7 @@ pub struct CompiledQuirks {
     /// system whose first contacts begin in it takes the cached sums.
     pub cached_weight: bool,
     /// Solve the corrections of an implicit type with the mass matrix `M` in place of `c_a M` when the solver is
-    /// [crate::joints::Solver::ChronoPsor], as ChSolverPSOR does: it inverts the masses of the variables and never
+    /// [crate::joints::Solver::ChronoPsor], as ChSolverPSOR did before #580: it inverts the masses of the variables and never
     /// reads the mass factor of ChSystemDescriptor::SetMassFactor (ChSystemDescriptor.h:117). Only HHT has a factor
     /// other than 1, `1 / (1 + alpha)`; there each Newton iteration removes `-alpha / (1 + alpha)` of the residual
     /// (a fourth for the default alpha -0.2) instead of all of it, and a step that needs more iterations than the
@@ -1199,6 +1199,8 @@ pub struct CompiledQuirks {
     /// one. ChSystem.h documents that redundant links get removed, so the default takes the dependent rows and the mates
     /// without a row.
     pub redundant_constraints: bool,
+    /// Replay the APGD seed and retry rules of C++ revision 47d2a9b0d1.
+    pub apgd_search: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -3250,6 +3252,7 @@ impl System {
                     self.joint_solver,
                     crate::joints::SolverSettings {
                         time: self.time,
+                        archived_apgd: self.compiled_quirks.apgd_search,
                         ..self.solver_settings
                     },
                 ),

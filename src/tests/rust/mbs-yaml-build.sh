@@ -26,7 +26,7 @@ root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 yaml="$root/src/chrono_thirdparty/yaml-cpp"
-flags=(-std=c++17 -g0 -O0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_PARSERS -I"$root/src" -I"$build" -I"$yaml/include" -isystem "$eigen")
+flags=(-std=c++17 -g0 -O0 -ffp-contract=off -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_PARSERS -I"$root/src" -I"$build" -I"$yaml/include" -isystem "$eigen")
 cd "$tmp"
 cat > reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"

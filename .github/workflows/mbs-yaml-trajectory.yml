@@ -1,0 +1,65 @@
+name: YAML multibody trajectory
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mbs-yaml-trajectory.yml'
+      - 'src/tests/rust/mbs-yaml-build.sh'
+      - 'src/chrono_parsers/yaml/ChParserMbsYAML.*'
+      - 'src/chrono/solver/ChSolverBB.*'
+      - 'src/chrono/functions/ChFunctionSine.*'
+      - 'data/yaml/mbs/**'
+      - 'rust/src/functions.rs'
+      - 'rust/src/math/turn.rs'
+      - 'rust/src/mbs_yaml/build.rs'
+      - 'rust/tests/mbs_yaml_build.*'
+      - 'rust/tests/mbs-build-*'
+      - 'rust/tests/mbs-yaml-build.csv'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      EIGEN3_INCLUDE_DIR: /usr/include/eigen3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure a shared C++ core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/core" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG -ffp-contract=off" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=OFF -DCH_ENABLE_YAML=OFF -DCH_ENABLE_MODULE_PARSERS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_MPI=ON \
+            -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR="$EIGEN3_INCLUDE_DIR"
+          cmake --build "$RUNNER_TEMP/core" --target Chrono_core --parallel 3
+      - name: Regenerate the C++ trajectory without replacing the historical fixture
+        run: |
+          g++ --version
+          bash src/tests/rust/mbs-yaml-build.sh "$RUNNER_TEMP/core" "$RUNNER_TEMP/trajectory"
+          sha256sum rust/tests/mbs-yaml-build.csv "$RUNNER_TEMP/trajectory/mbs-yaml-build.csv"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mbs-yaml-reference
+          path: ${{ runner.temp }}/trajectory/mbs-yaml-build.csv
+          if-no-files-found: error
+      - name: Replay both trajectories in Rust
+        run: |
+          CHRONO_MBS_YAML_REFERENCE="$RUNNER_TEMP/trajectory/mbs-yaml-build.csv" \
+            cargo test --locked --test mbs_yaml_build -- --show-output
+      - name: Replay both trajectories in WebAssembly
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --lib --target wasm32-unknown-unknown
+          wasm=target/wasm32-unknown-unknown/debug/chrono_rs.wasm
+          node rust/tests/mbs_yaml_build.mjs "$wasm"
+          node rust/tests/mbs_yaml_build.mjs "$wasm" "$RUNNER_TEMP/trajectory/mbs-yaml-build.csv"

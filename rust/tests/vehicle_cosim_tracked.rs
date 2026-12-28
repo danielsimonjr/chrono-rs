@@ -247,3 +247,14 @@ fn output_files_print_as_the_compiled_node() {
     assert_eq!(tracked_frame_file(f64::NAN), None);
     assert_eq!(tracked_frame_file(0.125).unwrap(), "0.125 \n");
 }
+
+#[test]
+fn mpi_shoe_count_checks_all_wire_lengths_before_allocating() {
+    use chrono_rs::vehicle_cosim::nodes::track_shoe_count;
+    let max = i32::MAX as usize / 13;
+    assert_eq!(track_shoe_count(&[63, 64]), Ok(127));
+    assert_eq!(track_shoe_count(&[max - 1, 1]), Ok(max as i32));
+    for counts in [[0, 0], [max, 1], [usize::MAX, 1]] {
+        assert!(track_shoe_count(&counts).is_err());
+    }
+}

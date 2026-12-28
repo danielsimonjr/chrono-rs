@@ -61,3 +61,17 @@ for (const options of [
 const [initial] = mechanical({ steps: 0, bodyLinks: [{ node: 2, body: 0 }] });
 assert.ok(Math.hypot(...initial.bodyLinks[0].violation) < 1e-15);
 console.log(`field-moving-frame: ${values} values checked through WebAssembly, including the exact Newton iteration counts`);
+
+// Face loads must reach the coupled solves even when a body follows the loaded node.
+const pressures = [{ element: 0, face: 3, pressure: 1500, order: 3 }];
+for (const solve of [
+    loads => mechanical({ steps: 1, pressures: loads }),
+    loads => thermoModel(material, stress, nodes, elements, {
+        ...common, steps: 1, fixedPositions: common.fixed, temperatures: [300, 300, 300, 300], pressures: loads,
+    }),
+]) {
+    const free = solve([])[1], loaded = solve(pressures)[1];
+    assert.ok(loaded.converged);
+    assert.ok(Math.hypot(...loaded.bodies[0].velocity.map((v, i) => v - free.bodies[0].velocity[i])) > 1e-6);
+    assert.throws(() => solve([{ ...pressures[0], element: 1 }]), RangeError);
+}

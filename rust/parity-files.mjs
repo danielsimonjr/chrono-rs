@@ -1,5 +1,6 @@
 // Inventory rows, file rows and declaration audits of rust/PARITY.md.
 import assert from "node:assert/strict";
+import { moduleRationale, rustReferenceKind } from "./audit-rows.mjs";
 
 // Quote every field of a table for spreadsheets.
 export function csv(rows, header) {
@@ -240,7 +241,10 @@ export function declarationRows(text, header, exists) {
 // each column, by header, by C++ folder and in total. flags maps
 // `source:line` to the columns that a finding of auditFindings reopens.
 const zero = () => ({ open: 0, na: 0, closed: 0 });
-const tally = () => ({ entries: 0, row: zero(), rust: zero(), js: zero(), tests: zero() });
+const tally = () => ({
+    entries: 0, row: zero(), rust: zero(), js: zero(), tests: zero(),
+    references: { named: 0, moduleOnly: 0, mixed: 0, external: 0 },
+});
 export function auditCounts(audits, flags = new Map()) {
     const headers = new Map(), folders = new Map(), total = tally();
     for (const [path, { rows }] of [...audits].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
@@ -251,7 +255,9 @@ export function auditCounts(audits, flags = new Map()) {
         group.headers++;
         for (const row of rows) {
             const states = entryStates(row, flags.get(`${path}:${row[1]}`));
+            const kind = rustReferenceKind(row[2]);
             for (const t of [header, group, total]) {
+                if (kind) t.references[kind]++;
                 t.entries++;
                 t.row[rowState(states)]++;
                 columns.forEach((c, i) => t[c][states[i]]++);
@@ -276,6 +282,36 @@ export function closedShare({ open, closed }) {
 }
 const triple = c => `${c.open} / ${c.na} / ${c.closed}`;
 
+function rustReferenceSummary(audits, headers, total) {
+    const { named, moduleOnly, mixed, external } = total.references;
+    const lines = [
+        "## Rust references", "",
+        "Each Rust cell with an implementation claim counts once. The categories describe",
+        "the form of the evidence and do not change the coverage denominator. The checker",
+        "validates names in `rust/src` and checks file existence for other crates.",
+        "A reference to a whole module needs a reason after ` — module-wide: `.",
+        "A missing reason or an invalid name reopens the Rust column.", "",
+        "| Named items only | Modules only | Mixed items and modules | Outside rust/src |",
+        "| ---: | ---: | ---: | ---: |",
+        `| ${named} | ${moduleOnly} | ${mixed} | ${external} |`,
+    ];
+    if (moduleOnly || mixed) {
+        lines.push("", "| Source | Line | Reference | Rationale |", "| --- | --- | --- | --- |");
+        for (const [path, header] of headers) {
+            if (!header.references.moduleOnly && !header.references.mixed) continue;
+            const audit = audits.get(path);
+            const file = audit.file.split("/").at(-1);
+            for (const [, line, field] of audit.rows) {
+                const kind = rustReferenceKind(field);
+                if (kind !== "moduleOnly" && kind !== "mixed") continue;
+                const reason = (moduleRationale(field) ?? "**Missing rationale**").replaceAll("|", "\\|");
+                lines.push(`| [${path}](${file}) | ${line} | ${kind === "mixed" ? "Mixed" : "Modules only"} | ${reason} |`);
+            }
+        }
+    }
+    return lines.join("\n");
+}
+
 export function reviewSummary(audits, flags = new Map()) {
     const { headers, folders, total } = auditCounts(audits, flags);
     const lines = [
@@ -299,7 +335,7 @@ export function reviewSummary(audits, flags = new Map()) {
         "`node rust/check-parity.mjs --rows` lists the entries that name an absent",
         "item or a test that never names the item.",
         "",
-        coverage(audits), "", "## Open entries by C++ folder",
+        coverage(audits), "", rustReferenceSummary(audits, headers, total), "", "## Open entries by C++ folder",
         "",
         "| C++ folder | Audits | Entries | Open | N/A | Closed | Closed of applicable |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -338,12 +374,14 @@ function coverage(audits) {
 
 // Derive the headline and detailed table from the same row counts. A tiny
 // remaining gap must stay visible in both places.
-export function auditProgress({ row, rust, js }) {
+export function auditProgress({ row, rust, js, references }) {
     const format = n => n.toLocaleString("en-US");
     return ["<!-- progress:start -->",
         `**Declaration coverage is ${closedShare(row)}** (${format(row.closed)} of ${format(row.closed + row.open)} applicable entries).`,
         `Rust covers **${closedShare(rust)}** of its applicable items and JavaScript covers **${closedShare(js)}**.`,
         `The audit has ${format(row.open)} open and ${format(row.na)} inapplicable entries.`,
+        ...(references ? [`[Rust references](audits/README.md#rust-references) include ${format(references.moduleOnly)} module-only and ` +
+            `${format(references.mixed)} mixed entries. Each declaration counts once.`] : []),
         "<!-- progress:end -->"].join("\n");
 }
 

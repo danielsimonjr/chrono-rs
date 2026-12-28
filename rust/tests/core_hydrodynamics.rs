@@ -197,6 +197,13 @@ fn a_ball_slides_on_a_floor_in_a_fluid_as_in_chrono() {
         let s = &s[&id];
         let (mut system, load) = world(&s[&0], false);
         system.joint_solver = solver;
+        // Scene 31 was generated with the original C++ APGD line search.
+        if solver == Solver::Apgd {
+            system.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+                apgd_search: true,
+                ..Default::default()
+            });
+        }
         assert!(system.set_nsc(Some(Nsc::default())));
         assert!(system.set_bb_contact_settings(BbContactSettings {
             max_iterations: 200,

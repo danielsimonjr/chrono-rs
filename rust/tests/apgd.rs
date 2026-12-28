@@ -316,3 +316,95 @@ fn recording_limits_and_failed_solve_preserve_seeds() {
     ));
     assert_eq!(rows.map(|r| r.lambda), original);
 }
+
+#[test]
+fn backtracking_keeps_the_rhs_and_accepts_the_quadratic_bound_at_equality() {
+    let mut rows = [
+        Constraint::bilateral(vec![(0, 1.)], 0.),
+        Constraint::bilateral(vec![(1, 4.)], -32.),
+    ];
+    rows[1].lambda = 1.;
+    let solver = Apgd {
+        max_iterations: 1,
+        tolerance: 1e-11,
+        warm_start: true,
+    };
+    let result = solver.solve(&[1., 1.], &[0., 0.], &mut rows).unwrap();
+    assert_eq!(rows.map(|r| r.lambda), [0., 2.]);
+    assert_eq!(result.velocity, [0., 8.]);
+    assert_eq!(result.residual, 0.);
+}
+
+#[test]
+fn finite_large_displacements_and_small_schur_operators() {
+    let solver = Apgd {
+        max_iterations: 150,
+        tolerance: 1e-11,
+        warm_start: true,
+    };
+    let mut pair = [0, 1].map(|i| {
+        let mut row = Constraint::bilateral(vec![(i, 1.)], -(1e16 - 2.));
+        row.lambda = 1e16;
+        row
+    });
+    let report = solver.solve(&[1., 1.], &[0., 0.], &mut pair).unwrap();
+    assert!(report.converged);
+    assert_eq!(pair.map(|r| r.lambda), [1e16 - 2.; 2]);
+
+    for (inv, j, rhs, expected) in [(1e-200, 1., 1., 1e200), (1., 1e50, 1e160, 1e60)] {
+        let mut rows = [Constraint::bilateral(vec![(0, j)], -rhs)];
+        let report = solver.solve(&[inv], &[0.], &mut rows).unwrap();
+        assert!(report.residual / rhs < 1e-12);
+        assert!((rows[0].lambda / expected - 1.).abs() < 1e-12);
+    }
+
+    let mut rows = [Constraint::bilateral(vec![(0, 1.)], -1.)];
+    rows[0].lambda = 0.25;
+    let result = solver.solve(&[0.], &[0.], &mut rows).unwrap();
+    assert_eq!((result.residual, rows[0].lambda), (1., 0.25));
+    assert!(!result.converged);
+
+    let mut rows = [
+        Constraint::bilateral(vec![(0, 1.)], 0.),
+        Constraint::bilateral(vec![(1, 1.)], -2f64.powi(500)),
+    ];
+    rows[1].lambda = 1.;
+    let report = solver
+        .solve(&[1., 2f64.powi(30)], &[0., 0.], &mut rows)
+        .unwrap();
+    assert_eq!(report.residual, 0.);
+    assert_eq!(rows[1].lambda, 2f64.powi(470));
+}
+
+#[test]
+fn subnormal_scale_and_seed_fallback() {
+    let solver = Apgd {
+        max_iterations: 10,
+        tolerance: f64::from_bits(1),
+        warm_start: true,
+    };
+    for seed in [0., 1.] {
+        let tiny = 1e-320;
+        let mut rows = [Constraint::bilateral(vec![(0, 1.)], -(seed + 1.) * tiny)];
+        rows[0].lambda = seed;
+        let report = solver.solve(&[tiny], &[0.], &mut rows).unwrap();
+        assert_eq!(report.residual, 0.);
+        assert_eq!(rows[0].lambda, seed + 1.);
+    }
+}
+
+#[test]
+fn overflowing_residual_probe_preserves_the_finite_seed() {
+    let solver = Apgd {
+        max_iterations: 1,
+        tolerance: f64::MAX,
+        warm_start: true,
+    };
+    let x = 2f64.powi(1023);
+    let mut rows = [Constraint::bilateral(vec![(0, 1.)], -1.5 * x)];
+    rows[0].lambda = x;
+    let report = solver.solve(&[0.5], &[0.], &mut rows).unwrap();
+    assert_eq!(report.residual, x);
+    assert_eq!(rows[0].lambda, x);
+    assert_eq!(report.velocity, [0.5 * x]);
+}

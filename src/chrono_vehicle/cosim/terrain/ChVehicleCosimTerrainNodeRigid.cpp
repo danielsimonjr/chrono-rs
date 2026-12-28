@@ -346,7 +346,7 @@ void ChVehicleCosimTerrainNodeRigid::CreateRigidProxy(unsigned int i) {
     // Create wheel proxy body
     auto body = chrono_types::make_shared<ChBody>();
     body->SetName("proxy_" + std::to_string(i));
-    body->SetMass(m_load_mass[i]);
+    body->SetMass(m_load_mass[i_shape]);
     ////body->SetInertiaXX();   //// TODO
     body->SetFixed(m_fixed_proxies);
     body->EnableCollision(true);

@@ -13,6 +13,9 @@
 // =============================================================================
 
 #include "chrono/solver/ChSolverPSOR.h"
+
+#include <cmath>
+#include <stdexcept>
 #include "chrono/utils/ChConstants.h"
 
 namespace chrono {
@@ -43,6 +46,12 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
         throw std::runtime_error("ChSolverPSOR: System descriptor does not support Schur complement-based solvers.");
     }
 
+    // Corrections use c_a M. Variable and constraint methods always apply the unscaled M^-1.
+    const double mass_factor = sysd.GetMassFactor();
+    if (!(mass_factor > 0.) || !std::isfinite(mass_factor) || !std::isfinite(1. / mass_factor))
+        throw std::invalid_argument("ChSolverPSOR requires a positive finite mass factor with finite inverse.");
+    const double inv_factor = 1. / mass_factor;
+
     m_iterations = 0;
     maxviolation = 0;
     double maxdeltalambda = 0.;
@@ -52,6 +61,29 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
     // 1) Update auxiliary data in all constraints
     //    Average entries for friction constraints
     sysd.SchurComplementUpdateConstraints(true);
+
+    // Scale J M^-1 J' before adding compliance. The descriptor has already averaged
+    // the three friction diagonals, so use their mean compliance for this adjustment.
+    std::vector<double> scaled;
+    if (mass_factor != 1.) {
+        scaled.resize(constraints.size());
+        for (size_t i = 0; i < constraints.size(); ++i) {
+            auto* row = constraints[i];
+            if (!row->IsActive())
+                continue;
+            double cfm = row->GetComplianceTerm();
+            if (row->GetMode() == ChConstraint::Mode::FRICTION) {
+                if (i + 2 >= constraints.size())
+                    throw std::invalid_argument("ChSolverPSOR requires complete friction triples.");
+                cfm = (cfm + constraints[i + 1]->GetComplianceTerm() + constraints[i + 2]->GetComplianceTerm()) / 3.;
+                double diagonal = (row->GetSchurComplement() - cfm) * inv_factor + cfm;
+                scaled[i] = scaled[i + 1] = scaled[i + 2] = diagonal;
+                i += 2;
+            } else {
+                scaled[i] = (row->GetSchurComplement() - cfm) * inv_factor + cfm;
+            }
+        }
+    }
 
     // 2)  Compute, for all items with variables, the initial guess for still unconstrained system: q = M^(-1)*fb
     for (const auto& var : variables) {
@@ -70,6 +102,13 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
     }
 
     // 4)  Perform the iteration loops
+    // Includes the initial impulses when warm starting.
+    if (mass_factor != 1.) {
+        for (const auto& var : variables)
+            if (var->IsActive())
+                var->State() *= inv_factor;
+    }
+
     std::fill(violation_history.begin(), violation_history.end(), 0.0);
     std::fill(dlambda_history.begin(), dlambda_history.end(), 0.0);
 
@@ -90,7 +129,8 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
                 double candidate_violation = fabs(constraints[ic]->Violation(mresidual));
 
                 // compute:  delta_lambda = -(omega/g_i) * ([Cq_i]*q + b_i + cfm_i*l_i )
-                double deltal = (m_omega / constraints[ic]->GetSchurComplement()) * (-mresidual);
+                const double diagonal = scaled.empty() ? constraints[ic]->GetSchurComplement() : scaled[ic];
+                double deltal = (m_omega / diagonal) * (-mresidual);
 
                 if (constraints[ic]->GetMode() == ChConstraint::Mode::FRICTION) {
                     candidate_violation = 0;
@@ -120,9 +160,9 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
                         double true_delta_0 = new_lambda_0 - old_lambda_friction[0];
                         double true_delta_1 = new_lambda_1 - old_lambda_friction[1];
                         double true_delta_2 = new_lambda_2 - old_lambda_friction[2];
-                        constraints[ic - 2]->IncrementState(true_delta_0);
-                        constraints[ic - 1]->IncrementState(true_delta_1);
-                        constraints[ic - 0]->IncrementState(true_delta_2);
+                        constraints[ic - 2]->IncrementState(inv_factor * true_delta_0);
+                        constraints[ic - 1]->IncrementState(inv_factor * true_delta_1);
+                        constraints[ic - 0]->IncrementState(inv_factor * true_delta_2);
 
                         if (this->record_violation_history) {
                             maxdeltalambda = std::max(maxdeltalambda, fabs(true_delta_0));
@@ -145,7 +185,7 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
                     }
 
                     double true_delta_0 = new_lambda_0 - old_lambda_friction[0];
-                    constraints[ic]->IncrementState(true_delta_0);
+                    constraints[ic]->IncrementState(inv_factor * true_delta_0);
 
                     if (this->record_violation_history) {
                         maxdeltalambda = std::max(maxdeltalambda, fabs(true_delta_0));
@@ -173,7 +213,7 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
 
                     // For all items with variables, add the effect of incremented
                     // (and projected) lagrangian reactions:
-                    constraints[ic]->IncrementState(true_delta);
+                    constraints[ic]->IncrementState(inv_factor * true_delta);
 
                     if (this->record_violation_history)
                         maxdeltalambda = std::max(maxdeltalambda, fabs(true_delta));
