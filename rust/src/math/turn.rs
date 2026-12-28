@@ -71,6 +71,45 @@ pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
     }
 }
 
+/// Keep the middle XYZ angle independent of the host asin implementation.
+/// The caller has checked and clamped the sine to [-1, 1].
+pub(crate) fn cardan_asin(sine: f64) -> f64 {
+    if sine.abs() < 1e-8 {
+        return sine;
+    }
+    // For |s| > 1/2 use asin(s) = π/2 - 2 asin(sqrt((1-s)/2))
+    // on the positive half-axis. Keep the square root's rounding residual.
+    let a = sine.abs();
+    let x = if a > 0.5 {
+        let t = (1. - a) * 0.5;
+        if t == 0. {
+            return std::f64::consts::FRAC_PI_2.copysign(sine);
+        }
+        let root = t.sqrt();
+        Pair(root, (-root).mul_add(root, t) / (2. * root))
+    } else {
+        Pair(a, 0.)
+    };
+    // Every term is at most a quarter of its predecessor on [0, 1/2].
+    // Through degree 55 the remaining tail is below 2e-20.
+    let square = x.mul(x);
+    let mut term = x;
+    let mut sum = x;
+    for n in 1..=27 {
+        let k = f64::from(2 * n);
+        term = term
+            .mul(square)
+            .mul(Pair((k - 1.) * (k - 1.), 0.))
+            .div(k * (k + 1.));
+        sum = sum.add(term);
+    }
+    if a > 0.5 {
+        sum = Pair(std::f64::consts::FRAC_PI_2, 6.123_233_995_736_766e-17)
+            .add(Pair(-2. * sum.0, -2. * sum.1));
+    }
+    sum.0.copysign(sine)
+}
+
 /// Cardan XYZ angles appear as binary64 values in SERIES files. Use a fixed
 /// atan2 evaluation order so a platform libm change cannot alter the file.
 /// The arguments are finite products of components of a unit quaternion.
@@ -136,8 +175,28 @@ pub(crate) fn cardan_atan2(y: f64, x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{cardan_atan2, lug_angle, turn_sin_cos};
+    use super::{cardan_asin, cardan_atan2, lug_angle, turn_sin_cos};
     use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn cardan_pitch_matches_series() {
+        // Beam node 9, frame 1. Windows asin rounds one step higher.
+        assert_eq!(cardan_asin(0.644220987844438), 0.7000043154166969);
+        for a in [
+            0.,
+            f64::from_bits(1),
+            0.5_f64.next_down(),
+            0.5,
+            0.5_f64.next_up(),
+            1_f64.next_down(),
+            1.,
+        ] {
+            for x in [a, -a] {
+                assert!(cardan_asin(x).to_bits().abs_diff(x.asin().to_bits()) <= 1);
+                assert_eq!(cardan_asin(x).is_sign_negative(), x.is_sign_negative());
+            }
+        }
+    }
 
     #[test]
     fn cardan_quadrants_and_series_rounding() {
