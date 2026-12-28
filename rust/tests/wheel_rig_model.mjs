@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-    createSystem, createWheelRigModel, wheelTestRigTerrainDefaults, wheelTestRigTerrainForce,
+    createSystem, createWheelRigModel, createWheelTestRig, wheelTestRigTerrainDefaults, wheelTestRigTerrainForce,
 } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
@@ -57,6 +57,9 @@ async function open(k, extra = {}) {
     });
 }
 
+// Both sets of local shapes use the same motion, including the case 3 steering feedback.
+const corrected = (await createWheelTestRig(module)).visualization("steerable");
+const center = corrected.shapes.find(s => s.body === "rig_rack").position;
 let count = 0, memory = 0;
 for (let k = 0; k < CASES.length; k++) {
     const worst = NAMES.map(() => 0);
@@ -97,6 +100,13 @@ for (let k = 0; k < CASES.length; k++) {
         note(5, d.hub.linVel, r.slice(14, 17));
         note(6, d.hub.angVelLocal, r.slice(17, 20));
         note(7, [d.steeringActuator, d.steeringAngle], r.slice(24, 26));
+        if (rack) {
+            // The prismatic guide permits translation along chassis Y only.
+            const origin = [d.chassisPos[0], d.chassisPos[1] + d.steeringActuator, d.chassisPos[2] - 0.4];
+            const offset = local => Math.hypot(...origin.map((v, i) => (v + local[i]) - v));
+            assert.ok(offset(center) < 1e-12);
+            assert.ok(Math.abs(offset(rack.position) - 0.4) < 1e-12);
+        }
         note(8, [d.steeringCorrection], [r[26]]);
         note(9, [d.linMotorForce], [r[27]]);
         note(10, [d.rotMotorLoad], [r[28]]);

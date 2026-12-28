@@ -14,5 +14,5 @@ SetDivWidth()	47	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setTo
 SetContactMaterial()	49	rust/src/tire_fea.rs TireSpec::set_contact_material	createFeaTire setContactMaterial	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — SMC replacement before assembly and invalid updates.
 SetDefaultPressure()	51	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field; a pressure argument overrides it.
 SetAlpha()	52	rust/src/tire_fea.rs TireSpec::alpha	createFeaTire tire.spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field.
-CreateMesh()	53	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
+CreateMesh()	53	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths. Rigid transport of nodes and directors in tire-fea-mounts.csv.
 CreateContactMaterial()	56	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Friction, restitution, normal stiffness and damping of the compiled material.

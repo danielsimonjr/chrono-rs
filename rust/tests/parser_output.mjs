@@ -83,9 +83,8 @@ for (const [name, rows] of cases) {
     assert.equal(parser.outputFile(), null);
     calls += checkFrames(rows, "frame.", parser);
     assert.equal(parser.outputFile()?.name ?? "", rows.get("WriteOutput"));
-    // A second parser of the process goes on with the static counters of the first one.
+    // The second parser uses independent counters.
     const second = await createYamlParser(source, rows.get("yaml"), name, { compiledQuirks: true });
-    second.setFrames(parser.settings().frames);
     calls += checkFrames(rows, "second.", second);
 }
 assert.equal(calls, 6 * 2 * 14);
@@ -98,6 +97,27 @@ assert.equal(first.output(0), null);
 assert.equal(second.output(0), 0);
 assert.throws(() => second.setFrames({ output: -1, render: 0 }));
 assert.deepEqual(second.settings().frames, { output: 1, render: 0 });
+
+// Interleaved renderers, including a closed window, have separate image counters.
+const loadScreen = (fps, extension) => createYamlParser(source,
+    `output:\n  format: ASCII\n  fps: ${fps}\nvisualization:\n  render_fps: ${fps}\n  output:\n    save_images: true\n    image_type: ${extension}\n`);
+const left = await loadScreen(10, "png"), right = await loadScreen(20, "bmp");
+left.setOutputDir("a");
+right.setOutputDir("b");
+assert.equal(left.output(0), 0);
+assert.equal(left.render(0).image, "a/images/img_00001.png");
+assert.deepEqual(right.render(0, false), { run: false, draw: false, image: null });
+assert.deepEqual(right.settings().frames, { output: 0, render: 0 });
+assert.equal(right.output(0), 0);
+assert.equal(right.render(0).image, "b/images/img_00001.bmp");
+assert.equal(left.output(0.05), null);
+assert.equal(left.render(0.05).draw, false);
+assert.equal(right.output(0.05), 1);
+assert.equal(right.render(0.05).image, "b/images/img_00002.bmp");
+assert.equal(left.output(0.1), 1);
+assert.equal(left.render(0.1).image, "a/images/img_00002.png");
+left.setFrames({ output: 0, render: 0 });
+assert.equal(left.output(0), 0);
 
 // Images go to the documented images subdirectory; the compiled class forgets it.
 for (const [compiledQuirks, dir] of [[false, "./images"], [true, "."]]) {
@@ -117,6 +137,7 @@ for (const format of ["ascii", "hdf5"]) {
     assert.deepEqual(bytes, format === "ascii" ? new TextEncoder().encode(empty) : empty);
 }
 const none = await createYamlParser(source);
+assert.equal(none.output(0), null);
 assert.equal(none.writeOutput(), false);
 assert.equal(none.outputFile(), null);
 

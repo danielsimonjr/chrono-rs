@@ -285,3 +285,37 @@ fn grid_rejects_unrepresentable_dimensions_and_bad_materials() {
     assert!(!world.set_scm(Some(g)));
     assert_eq!(world.scm_load(0), None);
 }
+
+#[test]
+fn ray_tie_keeps_the_first_candidate_even_when_a_later_face_hits() {
+    for closer in [false, true] {
+        let mut system = System::default();
+        let mut g = grid();
+        for z in [-0.1, if closer { -0.125 } else { -0.1 }] {
+            let mut body = Body::new(1., z * Vec3::Z).unwrap();
+            body.fixed = true;
+            system.add_body(body);
+        }
+        let first = Mesh::new(
+            vec![
+                Vec3::new(-0.5, -0.5, 0.),
+                Vec3::new(0.5, -0.5, 0.),
+                0.5 * Vec3::Y,
+                Vec3::new(1.5, -0.5, 0.),
+                Vec3::new(2.5, -0.5, 0.),
+                Vec3::new(2., 0.5, 0.),
+            ],
+            vec![[3, 4, 5], [0, 1, 2]],
+            0.01,
+        )
+        .unwrap();
+        // The Rust and Wasm candidate order is ascending body ID, independent of registration order.
+        g.add_body(1, Some(pad(0.02)), None).unwrap();
+        g.add_body(0, Some(first), None).unwrap();
+        assert!(system.set_scm(Some(g)));
+        system.step(0.01).unwrap();
+        let cell = system.scm().unwrap().node(1, 1).unwrap();
+        assert_eq!(cell.body, Some(usize::from(closer)));
+        near(cell.level, if closer { -0.145 } else { -0.11 });
+    }
+}

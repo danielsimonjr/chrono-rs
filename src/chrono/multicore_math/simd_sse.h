@@ -134,21 +134,17 @@ inline real Max(__m128 x) {
 }
 
 inline real Min3(__m128 a) {
-    __m128 x = _mm_permute_ps(a, 6);                                              // copy over 4th value
-    __m128 low = _mm_movehl_ps(x, x);                                             /* [2, 3, 2, 3] */
-    __m128 low_accum = _mm_min_ps(low, x);                                        /* [0|2, 1|3, 2|2, 3|3] */
-    __m128 elem1 = _mm_shuffle_ps(low_accum, low_accum, _MM_SHUFFLE(1, 1, 1, 1)); /* [1|3, 1|3, 1|3, 1|3] */
-    __m128 accum = _mm_min_ss(low_accum, elem1);
-    return _mm_cvtss_f32(accum);
+    // Keep the first value on a tie, including signed zero. Ignore the padding lane.
+    const __m128 y = _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 1, 1, 1));
+    const __m128 z = _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 2, 2, 2));
+    return _mm_cvtss_f32(_mm_min_ss(_mm_min_ss(z, y), a));
 }
 
 inline real Max3(__m128 a) {
-    __m128 x = _mm_permute_ps(a, 6);                                              // copy over 4th value
-    __m128 low = _mm_movehl_ps(x, x);                                             /* [2, 3, 2, 3] */
-    __m128 low_accum = _mm_max_ps(low, x);                                        /* [0|2, 1|3, 2|2, 3|3] */
-    __m128 elem1 = _mm_shuffle_ps(low_accum, low_accum, _MM_SHUFFLE(1, 1, 1, 1)); /* [1|3, 1|3, 1|3, 1|3] */
-    __m128 accum = _mm_max_ss(low_accum, elem1);
-    return _mm_cvtss_f32(accum);
+    // Keep the first value on a tie, including signed zero. Ignore the padding lane.
+    const __m128 y = _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 1, 1, 1));
+    const __m128 z = _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 2, 2, 2));
+    return _mm_cvtss_f32(_mm_max_ss(_mm_max_ss(z, y), a));
 }
 
 inline __m128 Abs(__m128 v) {

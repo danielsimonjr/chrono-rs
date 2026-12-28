@@ -150,3 +150,48 @@ fn feda_installed_transmission_matches_cpp() {
         assert_eq!(seen, count);
     }
 }
+
+#[test]
+fn tire_collision_on_every_feda_wheel() {
+    use chrono_rs::{
+        coupled::Couplings, math::Vec3, physics::System, shaft::checkpoint::Train,
+        terrain::DiscMethod,
+    };
+
+    for tire in [TireKind::TMeasy, TireKind::TMsimple, TireKind::Pac02] {
+        for selected in [
+            None,
+            Some(DiscMethod::Single),
+            Some(DiscMethod::FourPoints),
+            Some(DiscMethod::Envelope),
+        ] {
+            for archived in [false, true] {
+                let mut model = VehicleModel::new("FEDA").unwrap();
+                model.set_tire_type(tire);
+                model.set_compiled_quirks(archived);
+                if let Some(method) = selected {
+                    model.set_tire_collision_type(method);
+                }
+                let expected = if archived && tire == TireKind::TMeasy {
+                    DiscMethod::Single
+                } else {
+                    selected.unwrap_or(DiscMethod::Single)
+                };
+                let check = |world: &System, wheels: Vec<usize>| {
+                    assert_eq!(wheels.len(), 4);
+                    for wheel in wheels {
+                        assert_eq!(world.wheel_disc_method(wheel), Some(expected));
+                    }
+                };
+                let owned = model.initialize().unwrap();
+                check(&owned.world, owned.vehicle.wheels().collect());
+                let mut world = System::new(-9.81 * Vec3::Z);
+                let (mut train, mut links) = (Train::default(), Couplings::default());
+                let external = model
+                    .initialize_in(&mut world, &mut train, &mut links)
+                    .unwrap();
+                check(&world, external.wheels().collect());
+            }
+        }
+    }
+}

@@ -192,6 +192,60 @@ void Check(ChTimestepper::Type type, Change change, unsigned int expected_num_an
 
 }  // namespace
 
+TEST(SparseLU, EmptyCurrent) {
+    ChSolverSparseLU solver;
+    solver.A().resize(0, 0);
+    solver.b().resize(0);
+    ASSERT_TRUE(solver.SetupCurrent());
+    EXPECT_EQ(solver.SolveCurrent(), 1);
+    EXPECT_EQ(solver.x().size(), 0);
+    EXPECT_EQ(solver.GetNumSetupCalls(), 1u);
+    EXPECT_EQ(solver.GetNumSolveCalls(), 1u);
+
+    solver.b().resize(1);
+    solver.b()(0) = 2;
+    EXPECT_EQ(solver.SolveCurrent(), 0);
+}
+
+TEST(SparseLU, EmptyTransition) {
+    ChSolverSparseLU solver;
+    for (int n : {1, 0, 1}) {
+        solver.A().resize(n, n);
+        solver.b().resize(n);
+        if (n != 0) {
+            solver.A().insert(0, 0) = solver.GetNumSetupCalls() == 0 ? 2 : 3;
+            solver.b()(0) = 6;
+        }
+        ASSERT_TRUE(solver.SetupCurrent(false));
+        ASSERT_EQ(solver.SolveCurrent(), 1);
+        ASSERT_EQ(solver.x().size(), n);
+        if (n != 0)
+            EXPECT_DOUBLE_EQ(solver.x()(0), solver.GetNumSetupCalls() == 1 ? 3 : 2);
+    }
+    EXPECT_EQ(solver.GetNumSetupCalls(), 3u);
+    EXPECT_EQ(solver.GetNumSolveCalls(), 3u);
+
+    // A nonempty singular system is still an error.
+    solver.A().coeffRef(0, 0) = 0;
+    EXPECT_FALSE(solver.SetupCurrent(false));
+}
+
+TEST(SparseLU, FixedBodyStep) {
+    ChSystemSMC sys;
+    sys.SetSolverType(ChSolver::Type::SPARSE_LU);
+    auto body = chrono_types::make_shared<ChBody>();
+    body->SetFixed(true);
+    body->SetPos(ChVector3d(1, 2, 3));
+    body->SetRot(QuatFromAngleZ(0.5));
+    const auto pos = body->GetPos();
+    const auto rot = body->GetRot();
+    sys.AddBody(body);
+    sys.DoStepDynamics(step_size);
+    EXPECT_DOUBLE_EQ(sys.GetChTime(), step_size);
+    EXPECT_EQ(body->GetPos(), pos);
+    EXPECT_EQ(body->GetRot(), rot);
+}
+
 class SolverAnalyze : public ::testing::TestWithParam<ChTimestepper::Type> {};
 
 TEST_P(SolverAnalyze, no_structural_change) {
