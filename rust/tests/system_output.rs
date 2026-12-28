@@ -102,3 +102,56 @@ fn swapping_joints_cannot_mix_series_with_the_same_slot_names() {
     s.joints.swap(0, 1);
     s.write_output(1, &mut db).unwrap();
 }
+
+#[test]
+fn rotation_speed_output_tracks_measured_turns_across_restart() {
+    use chrono_rs::{joints::Solver, math::Frame, physics::Nsc, solver::ChronoPsor};
+
+    let mut s = System::new(Vec3::ZERO);
+    assert!(s.set_nsc(Some(Nsc::default())));
+    s.joint_solver = Solver::ChronoPsor;
+    assert!(s.set_chrono_psor_settings(ChronoPsor {
+        max_iterations: 30,
+        tolerance: 0.,
+        ..Default::default()
+    }));
+    let mut stator = Body::new(1., Vec3::ZERO).unwrap();
+    stator.fixed = true;
+    let a = s.add_body(stator);
+    let mut rotor = Body::new(1., Vec3::ZERO).unwrap();
+    rotor.inertia = Vec3::new(1., 1., 1.);
+    let b = s.add_body(rotor);
+    s.joints
+        .push(Joint::rotation_speed(b, a, Frame::IDENTITY, 20., 0.35, s.bodies()).unwrap());
+
+    let trace = include_str!("system-output-motor.csv");
+    assert_eq!(trace.lines().count(), 141);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (i, row) in trace.lines().enumerate() {
+        if i == 49 {
+            // The saved angle exceeds a full turn. Reverse immediately after restoring.
+            s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+            assert!(s.joints[0].set_rotation_speed(-20.));
+        }
+        if i > 0 {
+            s.step(0.01).unwrap();
+        }
+        let row: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 4);
+        assert_eq!(row[0], i as f64);
+        let frame = s.output_components().unwrap();
+        let motor = &frame.rot_motors[0];
+        for (value, &expected) in [motor.pos, motor.vel, motor.load].iter().zip(&row[1..]) {
+            assert!(
+                (value - expected).abs() < 1e-9,
+                "step {i}: {value} vs {expected}"
+            );
+        }
+        s.write_output(i as i32, &mut db).unwrap();
+    }
+    let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(ascii.matches("  ANG/VEL: ").count(), 141);
+    assert!(ascii.contains("  ANG/VEL: 0 0\n"));
+    assert!(ascii.contains("  ANG/VEL: 9.95 20\n"));
+    assert!(ascii.contains("  ANG/VEL: -8.45 -20\n"));
+}

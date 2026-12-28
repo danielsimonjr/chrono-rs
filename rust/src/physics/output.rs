@@ -13,7 +13,8 @@ impl System {
     /// and loads have one-based IDs in their respective lists. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
     /// and otherwise world axes at the anchors. Shaft accelerations are
-    /// zero when the train does not track motion. Compact speed drives use the stored relative coordinate.
+    /// zero when the train does not track motion. RotationSpeed reports the measured multi-turn angle.
+    /// Compact drives use the stored relative coordinate.
     pub fn output_components(&self) -> Option<Components> {
         let mut out = Components::default();
         let bodies = self.bodies();
@@ -109,9 +110,9 @@ impl System {
                     let joint = self.joints.get(i)?;
                     let reaction = self.link_reaction(i);
                     let motor = match joint {
-                        Joint::RotationSpeed(_) => Some((
+                        Joint::RotationSpeed(link) => Some((
                             false,
-                            joint.rotation_speed_target()?,
+                            link.measured_angle(bodies)?,
                             joint.rotation_speed_rate(bodies)?,
                             reaction
                                 .as_ref()

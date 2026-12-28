@@ -31,3 +31,38 @@ assert.equal(s.finishOutput(), before);
 s.openOutput();
 assert.equal(s.writeOutput(7), true);
 assert.deepEqual(Array.from(s.finishOutput().slice(0, 4)), [137, 72, 68, 70]);
+
+// The output angle starts at zero despite the imposed offset, then crosses
+// full turns in both directions. Restore after the forward turns.
+{
+    const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+    world.setNsc();
+    world.setJointSolver("chrono-psor");
+    world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
+    const stator = world.addBody({ fixed: true }), rotor = world.addBody({});
+    world.setInertia(rotor, [1, 1, 1]);
+    const motor = world.addRotationSpeedMotor(rotor, stator,
+        { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, { speed: 20, offset: 0.35 });
+    const csv = await readFile(new URL("system-output-motor.csv", import.meta.url), "utf8");
+    const rows = csv.trimEnd().split("\n");
+    assert.equal(rows.length, 141);
+    for (const [i, row] of rows.entries()) {
+        if (i === 49) {
+            world.restore(world.checkpoint());
+            world.setRotationSpeed(motor, -20);
+        }
+        if (i > 0) world.step(0.01);
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i), true);
+        const values = /ANG\/VEL: (\S+) (\S+)\s+TORQUE: *(\S+)/.exec(world.finishOutput());
+        assert.ok(values);
+        const ref = row.split(",").map(Number);
+        assert.equal(ref.length, 4);
+        assert.equal(ref[0], i);
+        for (let k = 1; k <= 3; ++k) {
+            // The C++ reference uses 17 digits. The ASCII adapter prints six.
+            assert.ok(Math.abs(Number(values[k]) - ref[k]) <= 1e-9 + 5e-6 * Math.abs(ref[k]),
+                `step ${i} field ${k}: ${values[k]} vs ${ref[k]}`);
+        }
+    }
+}

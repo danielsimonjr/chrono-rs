@@ -48,6 +48,8 @@ pub struct RotationSpeedLink {
     pub(super) speed: f64,
     /// `aux_dt + rot_offset` in radians: the angle that the speed integrates, plus the offset.
     pub(super) target: f64,
+    /// Last measured multi-turn angle, independent of the imposed offset and speed.
+    pub(super) measured: f64,
     /// `SetSpindleConstraint`: the rows of the mate besides the motor row rz.
     pub(super) spindle: Spindle,
 }
@@ -58,6 +60,15 @@ impl RotationSpeedLink {
             && self.mate.mask == self.position_mask()
             && self.speed.is_finite()
             && self.target.is_finite()
+            && self.measured.is_finite()
+    }
+
+    /// ChLinkMotorRotation::Update reads the actual relative frame before the
+    /// speed motor applies its shadow rotation to the constraint rows.
+    pub(crate) fn measured_angle(&self, bodies: &[Body]) -> Option<f64> {
+        let (q1, q2) = self.frames(bodies)?;
+        let z = (q2.conjugate() * q1).rotation_vector()?.z;
+        Some(crate::robot::motor::unwrap_turns(self.measured, z))
     }
 
     /// The position rows of the spindle, which the mate carries.
@@ -126,6 +137,7 @@ impl Joint {
             mate,
             speed,
             target: offset,
+            measured: 0.,
             spindle,
         };
         link.valid().then_some(Self::RotationSpeed(link))
@@ -256,10 +268,13 @@ impl Joint {
 
 impl Joint {
     /// Integrate the hidden angle of a ChLinkMotorRotationSpeed after an accepted step of `dt` seconds.
-    pub(crate) fn advance_rotation_speed(&mut self, dt: f64) {
+    pub(crate) fn advance_rotation_speed(&mut self, dt: f64, bodies: &[Body]) {
         if let Self::RotationSpeed(link) = self {
             // Already checked for overflow during row assembly.
             link.target += link.speed * dt;
+            if let Some(angle) = link.measured_angle(bodies) {
+                link.measured = angle;
+            }
         }
     }
 }
@@ -374,7 +389,7 @@ mod tests {
         let system = world();
         let bodies = system.bodies();
         let mut motor = Joint::rotation_speed(1, 0, frame(), 1.5, 0.25, bodies).unwrap();
-        motor.advance_rotation_speed(0.5);
+        motor.advance_rotation_speed(0.5, system.bodies());
         let mut writer = Writer::new(*b"TEST");
         motor.write(&mut writer).unwrap();
         let bytes = writer.finish();
@@ -408,7 +423,7 @@ mod tests {
         assert_eq!(Joint::read(&mut reader, system.bodies()), None);
         // A full mate (tag 13) in place of the masked one is refused too.
         let mut motor = Joint::rotation_speed(1, 0, frame(), 1.5, 0.25, system.bodies()).unwrap();
-        motor.advance_rotation_speed(0.5);
+        motor.advance_rotation_speed(0.5, system.bodies());
         let mut writer = Writer::new(*b"TEST");
         motor.write(&mut writer).unwrap();
         let mut bytes = writer.finish();
