@@ -194,11 +194,13 @@ int main() {
     for (int i = 0; i < 3; i++)
         run(i, scenes[i], 0, 0, true);
     std::cout << impacts.str();
-    auto base = run(1, scenes[1], 0, 0.9, false);
-    const double sliding = gap(base, run(1, scenes[1], 0.8, 0.9, false));
-    const double rebound = gap(base, run(1, scenes[1], 0, 0, false));
+    // Test each coefficient in isolation. A rebounding pin can leave the wall before
+    // the next step, so use an inelastic contact to measure sustained sliding.
+    auto base = run(1, scenes[1], 0, 0, false);
+    const double sliding = gap(base, run(1, scenes[1], 0.8, 0, false));
+    const double rebound = gap(base, run(1, scenes[1], 0, 0.9, false));
     std::cerr << "scene 1, friction 0.8 instead of 0: largest change " << sliding << '\n';
-    std::cerr << "scene 1, restitution 0 instead of 0.9: largest change " << rebound << '\n';
+    std::cerr << "scene 1, restitution 0.9 instead of 0: largest change " << rebound << '\n';
     if (!(sliding > 1e-8 && rebound > 1e-8))
         throw std::runtime_error("wall coefficients have no measurable effect");
     for (auto q : {QuatFromAngleX(-CH_PI_2), QuatFromAngleY(CH_PI_2), QUNIT, QuatFromAngleY(0.7)}) {

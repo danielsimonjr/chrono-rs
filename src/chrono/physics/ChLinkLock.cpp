@@ -925,7 +925,7 @@ void ChLinkLock::IntLoadResidual_CqL(const unsigned int off_L,    // offset in L
         }
     }
 
-    unsigned int local_offset = this->GetNumConstraintsBilateral();
+    unsigned int local_offset = m_num_constr;
 
     if (limit_X && limit_X->IsActive()) {
         if (limit_X->constr_lower.IsActive()) {
@@ -1013,7 +1013,7 @@ void ChLinkLock::IntLoadConstraint_C(const unsigned int off_L,  // offset in Qc 
     if (!do_clamp)
         recovery_clamp = 1e24;
 
-    unsigned int local_offset = GetNumConstraintsBilateral();
+    unsigned int local_offset = m_num_constr;
 
     if (limit_X && limit_X->IsActive()) {
         if (limit_X->constr_lower.IsActive()) {
@@ -1108,7 +1108,7 @@ void ChLinkLock::IntToDescriptor(const unsigned int off_v,
         }
     }
 
-    unsigned int local_offset = GetNumConstraintsBilateral();
+    unsigned int local_offset = m_num_constr;
 
     if (limit_X && limit_X->IsActive()) {
         if (limit_X->constr_lower.IsActive()) {
@@ -1193,7 +1193,7 @@ void ChLinkLock::IntFromDescriptor(const unsigned int off_v, ChStateDelta& v, co
         }
     }
 
-    unsigned int local_offset = GetNumConstraintsBilateral();
+    unsigned int local_offset = m_num_constr;
 
     if (limit_X && limit_X->IsActive()) {
         if (limit_X->constr_lower.IsActive()) {

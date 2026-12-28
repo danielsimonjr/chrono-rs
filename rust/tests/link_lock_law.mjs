@@ -180,11 +180,24 @@ for (const [phase, compiled, way] of [[4, false, 1], [-4, false, -1], [4 + TAU, 
         link.initialize(identity);
         link.update(0);
     }
-    // The compiled pulley clears the imposed position before its row; an update that keeps the markers imposes it.
+    // A physics-only update recomputes the phase using the current behavior.
+    if (compiled) assert.equal(p.saveInternalState()[15], 0);
     p.setCompiledQuirks(false);
     p.update(0, { visualAssets: false });
-    assert.ok(Math.abs(-2 - p.saveInternalState()[15] - way * 0.1 * Math.PI) < 1e-14);
+    const corrected = compiled && phase === 4 ? 1 : way;
+    assert.ok(Math.abs(-2 - p.saveInternalState()[15] - corrected * 0.1 * Math.PI) < 1e-14);
     assert.ok(Math.abs(g.saveInternalState()[20] - way * Math.SQRT1_2) < 1e-14);
+}
+
+{
+    const p = await createLinkLockPulley(source, { radius1: 0.25, radius2: 0.25 });
+    p.setBodies(at([0, 0, 0]), at([2, 0, 0]));
+    p.initialize(identity);
+    for (const d of [2, 3, 1.5]) {
+        p.setBodies(at([0, 0, 0]), at([d, 0, 0]));
+        p.update(0, { visualAssets: false });
+        assert.ok(Math.abs(p.saveInternalState()[2] - d) < 1e-12);
+    }
 }
 
 // Friction against the sliding of a pin on the wall: none in the historical class, whose X row is free.
@@ -200,6 +213,14 @@ for (const compiled of [false, true]) {
     assert.ok(Math.abs(f[1] + (compiled ? 0 : 15)) < 1e-13 && Math.abs(f[7] - (compiled ? 0 : 15)) < 1e-13);
     assert.deepEqual([c.getContactForceNormal(), c.getContactSpeedTangential()], [50, compiled ? 0 : 2]);
     assert.ok(Math.abs(f[5] + (compiled ? 0 : 3)) < 1e-13 && Math.abs(f[11] - (compiled ? 0 : 4.5)) < 1e-13);
+    if (!compiled) {
+        c.setBodies(at([0.1, 0, 0.75], [0, 2, 0]), at([0, 0, 0]));
+        c.loads([0, 0, 0, 50]);
+        c.update(0);
+        assert.ok(Math.abs(c.getContactPosAbs()[2] - 0.75) < 1e-14);
+        const shifted = c.loads([0, 0, 0, 0]).residualF;
+        assert.ok(Math.abs(shifted[3]) < 1e-13 && Math.abs(shifted[5] + 3) < 1e-13);
+    }
     c.setBodies(at([0.05, 0, 0], [0, 2, 0]), at([0, 0, 0]));
     c.loads([0, 0, 0, 50]);
     c.update(0);
@@ -223,7 +244,7 @@ for (const angle of [0, Math.PI / 2, 0.7]) {
     }
 }
 
-for (const [x, speed, expected] of [[0.1, 1, -0.9], [0.1, -1, 0], [0.1, 0.01, 0], [0.05, 1, 50]]) {
+for (const [x, speed, expected] of [[0.1, 1, -0.9], [0.0999, 1, -0.9], [0.1, -1, 0], [0.1, 0.01, 0], [0.05, 1, 50]]) {
     const c = await createLinkLockClearance(source, { restitution: 0.9 });
     c.setBodies(at([x, 0, 0], [speed, 0, 0]), at([0, 0, 0]));
     c.initialize(identity, identity, { relative: true });

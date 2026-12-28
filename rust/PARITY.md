@@ -50,10 +50,18 @@ table above. Mark unfinished jobs as pending.
 ### Verification record for the expanded source audit
 
 [Lock joint regressions](../src/tests/unit_tests/physics/utest_CH_link_limits.cpp)
-cover pulley span and phase, clearance friction and rebound, centered and axial
-offsets, legacy archive loading, and gathering both stop multipliers (#430,
-#507, #508, #509, #522). The standalone Rust and Wasm clearance tests exercise
-the corrected wall law. The system-level clearance replay uses zero friction and
+cover pulley geometry with visual assets disabled, phase correction, both
+stop multipliers after a unilateral mask row, centered pins, axial contact
+position and archive loading (#430, #507, #508, #509, #522). The C++ tests
+also check reaction refresh, the effective-mass friction cap and a wall
+crossing from a 0.1 mm gap at 1 m/s in both linearized and iterative implicit
+Euler. Restitution 0.9 gives a rebound of 0.9 m/s for a 1 ms step.
+
+The standalone Rust and Wasm laws check the same crossing in the velocity
+right-hand side, the axial contact plane and physics-only pulley updates.
+The standalone body states carry no masses, inertias or integration step.
+The friction impulse cap and Newton iteration are tested in C++ only.
+The system-level Rust and Wasm clearance replay uses zero friction and
 zero restitution. The three limited prismatic rows in [system-constraint-rows](tests/system-constraint-rows.csv)
 were regenerated with the corrected C++ gather and fetch paths. The historical `compiled_quirks` replay retains the older solver
 behavior. These checks add no declarations to the coverage denominator.

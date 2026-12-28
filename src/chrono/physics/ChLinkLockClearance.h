@@ -78,12 +78,21 @@ class ChApi ChLinkLockClearance : public ChLinkLockLock {
     virtual void ArchiveIn(ChArchiveIn& archive_in) override;
 
   protected:
+    virtual void IntStateGather(const unsigned int off_x, ChState& x, const unsigned int off_v,
+                                ChStateDelta& v, double& T) override;
+    virtual void IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override;
+    virtual void ConstraintsFetch_react(double factor) override;
     virtual void IntLoadConstraint_C(const unsigned int off_L, ChVectorDynamic<>& Qc, const double c, const double c_vel,
                                      bool do_clamp, double recovery_clamp) override;
     virtual void ConstraintsBiLoad_C(double factor, double recovery_clamp, bool do_clamp) override;
 
   private:
-    double ReboundCorrection(double factor, double recovery_clamp, bool do_clamp) const;
+    double ReboundCorrection(double c, double c_vel, double recovery_clamp, bool do_clamp, bool incremental) const;
+
+    // Retain the incoming state across implicit iterations at the end of the step.
+    double initial_gap = 0;
+    double initial_speed = 0;
+    double initial_time = 0;
 };
 
 CH_CLASS_VERSION(ChLinkLockClearance, 0)

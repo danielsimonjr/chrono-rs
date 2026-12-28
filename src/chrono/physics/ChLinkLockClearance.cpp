@@ -15,6 +15,7 @@
 #include <limits>
 
 #include "chrono/physics/ChLinkLockClearance.h"
+#include "chrono/physics/ChSystem.h"
 
 namespace chrono {
 
@@ -78,7 +79,10 @@ double ChLinkLockClearance::GetRotationAngle() const {
 ChVector3d ChLinkLockClearance::GetContactPosAbs() const {
     if (!GetMarker2())
         return VNULL;
-    return GetMarker2()->GetAbsCoordsys().pos - (clearance + diameter / 2) * GetContactNormalAbs();
+    const auto center = GetMarker2()->GetAbsCoordsys().pos;
+    const auto axis = GetMarker2()->GetAbsFrame().TransformDirectionLocalToParent(VECT_Z);
+    const auto offset = GetMarker1()->GetAbsCoordsys().pos - center;
+    return center + Vdot(offset, axis) * axis - (clearance + diameter / 2) * GetContactNormalAbs();
 }
 
 ChVector3d ChLinkLockClearance::GetContactNormalAbs() const {
@@ -109,6 +113,26 @@ double ChLinkLockClearance::GetContactSpeedTangential() const {
     return GetMarker2()->GetAbsFrame().TransformDirectionParentToLocal(contact_V_abs).y();
 }
 
+void ChLinkLockClearance::IntStateGather(const unsigned int off_x, ChState& x, const unsigned int off_v,
+                                         ChStateDelta& v, double& T) {
+    ChLinkLock::IntStateGather(off_x, x, off_v, v, T);
+    initial_gap = limit_X->GetMax() - relM.pos.x();
+    initial_speed = relM_dt.pos.x();
+    initial_time = GetChTime();
+    // A variable step may change the maximum friction impulse since the last scatter.
+    UpdateForces(initial_time);
+}
+
+void ChLinkLockClearance::IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) {
+    ChLinkLock::IntStateScatterReactions(off_L, L);
+    UpdateForces(GetChTime());
+}
+
+void ChLinkLockClearance::ConstraintsFetch_react(double factor) {
+    ChLinkLock::ConstraintsFetch_react(factor);
+    UpdateForces(GetChTime());
+}
+
 void ChLinkLockClearance::UpdateForces(double time) {
     C_force = VNULL;
     C_torque = VNULL;
@@ -128,7 +152,30 @@ void ChLinkLockClearance::UpdateForces(double time) {
     contact_V_abs = v1 - v2;
     const ChVector3d slip = contact_V_abs - normal * Vdot(normal, contact_V_abs);
     const double speed = slip.Length();
-    const ChVector3d friction = speed > 1e-12 ? slip * (-GetFriction() * load / speed) : VNULL;
+    ChVector3d friction = VNULL;
+    if (speed > 1e-12 && GetFriction() > 0) {
+        const auto tangent = slip / speed;
+        double magnitude = GetFriction() * load;
+        // An explicit Coulomb impulse must not drive the contact through zero slip.
+        // J M^-1 J' includes both moment arms and both bodies' rotational inertia.
+        double inverse_mass = 0;
+        for (auto body : {m_body1, m_body2}) {
+            auto& vars = body->Variables();
+            if (!vars.IsActive())
+                continue;
+            ChVectorDynamic<> j(6);
+            const auto torque = Vcross(point - body->GetPos(), tangent);
+            j.segment(0, 3) = tangent.eigen();
+            j.segment(3, 3) = body->TransformDirectionParentToLocal(torque).eigen();
+            ChVectorDynamic<> response(6);
+            vars.ComputeMassInverseTimesVector(response, j);
+            inverse_mass += j.dot(response);
+        }
+        const double dt = GetSystem() ? GetSystem()->GetStep() : 0.;
+        if (dt > 0 && inverse_mass > 0)
+            magnitude = std::min(magnitude, speed / (dt * inverse_mass));
+        friction = -magnitude * tangent;
+    }
 
     // ChLinkMarkers applies the force at marker 1. Shift its moment to the actual wall contact.
     const auto& frame = marker2->GetAbsFrame();
@@ -137,19 +184,28 @@ void ChLinkLockClearance::UpdateForces(double time) {
     contact_F_abs = -load * normal - friction;
 }
 
-double ChLinkLockClearance::ReboundCorrection(double factor, double recovery_clamp, bool do_clamp) const {
-    if (!limit_X->IsActive() || !limit_X->constr_upper.IsActive() || c_restitution <= 0 || factor <= 0)
+double ChLinkLockClearance::ReboundCorrection(double c,
+                                                double c_vel,
+                                                double recovery_clamp,
+                                                bool do_clamp,
+                                                bool incremental) const {
+    if (!limit_X->IsActive() || !limit_X->constr_upper.IsActive() || c_restitution <= 0 || c <= 0 || c_vel <= 0)
         return 0;
 
-    // Positive X velocity closes the upper gap. Keep ordinary recovery for slow, separating or interior motion.
     const double gap = limit_X->GetMax() - relM.pos.x();
-    const double approach = relM_dt.pos.x();
-    if (gap > 1e-12 || approach < 0.15)
+    const double start_gap = incremental ? initial_gap : gap;
+    const double approach = incremental ? initial_speed : relM_dt.pos.x();
+    const double dt = incremental ? GetChTime() - initial_time : c_vel / c;
+    if (approach < 0.15 || start_gap > approach * dt + 1e-12)
         return 0;
 
-    // Apply only the additional bias needed for restitution. Do not add it to penetration recovery.
-    const double recovery = do_clamp ? std::max(factor * gap, -recovery_clamp) : factor * gap;
-    return std::min(0., -c_restitution * approach - recovery);
+    // Replace the ordinary upper-stop term, retaining stronger penetration recovery.
+    // Newton systems solve for a velocity increment relative to the current iterate.
+    auto recovery = [&](double distance) {
+        return do_clamp ? std::max(c * distance, -recovery_clamp) : c * distance;
+    };
+    const double target = std::min(recovery(start_gap), -c_vel * c_restitution * approach);
+    return target - (incremental ? c_vel * relM_dt.pos.x() : 0.) - recovery(gap);
 }
 
 void ChLinkLockClearance::IntLoadConstraint_C(const unsigned int off_L,
@@ -160,15 +216,21 @@ void ChLinkLockClearance::IntLoadConstraint_C(const unsigned int off_L,
                                               double recovery_clamp) {
     ChLinkLock::IntLoadConstraint_C(off_L, Qc, c, c_vel, do_clamp, recovery_clamp);
     if (limit_X->IsActive() && limit_X->constr_upper.IsActive()) {
-        const auto upper = off_L + GetNumConstraintsBilateral() + unsigned(limit_X->constr_lower.IsActive());
-        Qc(upper) += ReboundCorrection(c, recovery_clamp, do_clamp);
+        const auto upper = off_L + m_num_constr + unsigned(limit_X->constr_lower.IsActive());
+        bool incremental = false;
+        if (GetSystem() && GetChTime() > initial_time) {
+            const auto type = GetSystem()->GetTimestepperType();
+            incremental = type == ChTimestepper::Type::EULER_IMPLICIT || type == ChTimestepper::Type::TRAPEZOIDAL ||
+                          type == ChTimestepper::Type::HHT || type == ChTimestepper::Type::NEWMARK;
+        }
+        Qc(upper) += ReboundCorrection(c, c_vel, recovery_clamp, do_clamp, incremental);
     }
 }
 
 void ChLinkLockClearance::ConstraintsBiLoad_C(double factor, double recovery_clamp, bool do_clamp) {
     ChLinkLock::ConstraintsBiLoad_C(factor, recovery_clamp, do_clamp);
     auto& upper = limit_X->constr_upper;
-    upper.SetRightHandSide(upper.GetRightHandSide() + ReboundCorrection(factor, recovery_clamp, do_clamp));
+    upper.SetRightHandSide(upper.GetRightHandSide() + ReboundCorrection(factor, 1., recovery_clamp, do_clamp, false));
 }
 
 void ChLinkLockClearance::SetClearance(double mset) {

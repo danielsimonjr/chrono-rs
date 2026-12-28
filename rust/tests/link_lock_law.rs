@@ -385,7 +385,10 @@ fn a_phase_error_of_either_sign_takes_the_short_way() {
         assert!(p.link_mut().initialize(&b1, &b2, Frame::IDENTITY));
         p.link_mut().set_compiled_quirks(compiled);
         p.update(0., &b1, &b2, true).unwrap();
-        // The compiled joint clears the imposed position before its row; an update that keeps the markers imposes it.
+        // Physics-only updates recompute the belt, including the phase correction.
+        if compiled {
+            assert_eq!(p.save_internal_state()[15], 0.);
+        }
         p.link_mut().set_compiled_quirks(false);
         p.update(0., &b1, &b2, false).unwrap();
         // The imposed X position after the belt length of 2 m.
@@ -414,7 +417,7 @@ fn a_phase_error_of_either_sign_takes_the_short_way() {
     }
     assert!((gear(4., true) + sine).abs() < 1e-14 && (gear(-4., true) + sine).abs() < 1e-14);
     for phase in [4., -4.] {
-        assert!((pulley(phase, true) + FRAC_PI_4 * 0.4).abs() < 1e-14);
+        assert_eq!(pulley(phase, true), pulley(phase, false));
     }
 }
 
@@ -558,6 +561,13 @@ fn friction_acts_on_the_wall_of_the_clearance() {
             assert!((f1[5] + 3.).abs() < 1e-13 && (f2[5] - 4.5).abs() < 1e-13);
             assert!((c.contact_force_tangential() - 15.).abs() < 1e-13);
             assert_eq!(c.contact_speed_tangential(), 2.);
+            let mut shifted = pin;
+            shifted.position.z = 0.75;
+            let mut axial = c.clone();
+            axial.update(0., &shifted, &hole).unwrap();
+            assert!((axial.contact_pos_abs().z - 0.75).abs() < 1e-14);
+            let [force, _] = axial.link().int_load_residual_f(1., &shifted, &hole);
+            assert!(force[3].abs() < 1e-13 && (force[5] + 3.).abs() < 1e-13);
         }
         assert_eq!(c.contact_force_normal(), 50.);
         // A centered pin has no direction to the wall: marker 2 keeps the hole axis and X takes one across it.
@@ -604,10 +614,25 @@ fn centered_and_axial_offsets_keep_the_hole_axis() {
 }
 
 #[test]
+fn pulley_geometry_updates_without_visual_assets() {
+    let [a, mut b] = [Frame::IDENTITY; 2].map(LockBodyState::at_rest);
+    b.position = 2. * Vec3::X;
+    let mut pulley = LinkLockPulley::new();
+    assert!(pulley.link_mut().initialize(&a, &b, Frame::IDENTITY));
+    for d in [2., 3., 1.5] {
+        b.position = d * Vec3::X;
+        pulley.update(0., &a, &b, false).unwrap();
+        assert!((pulley.shafts_distance() - d).abs() < 1e-12);
+        assert!(pulley.link().constraint_violation()[0].abs() < 1e-12);
+    }
+}
+
+#[test]
 fn clearance_rebound_only_for_a_closing_pin_at_the_wall() {
     let hole = LockBodyState::at_rest(Frame::IDENTITY);
     for (x, speed, expected) in [
         (0.1, 1., -0.9),
+        (0.0999, 1., -0.9),
         (0.1, -1., 0.),
         (0.1, 0.01, 0.),
         (0.05, 1., 50.),

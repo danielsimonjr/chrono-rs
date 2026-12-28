@@ -18,7 +18,7 @@ pub struct LinkLockClearance {
     diameter: f64,
     contact_force: Vec3,
     contact_speed: Vec3,
-    /// Marker 2 in world axes at the last update.
+    /// Wall frame in world axes at the pin's axial position at the last update.
     marker2_abs: Option<Frame>,
 }
 
@@ -98,8 +98,8 @@ impl LinkLockClearance {
         set(&mut self.restitution, restitution)
     }
 
-    /// `IntLoadConstraint_C`: for a closing speed of at least 0.15 m/s at the wall, use the larger of
-    /// the ordinary recovery and rebound speeds. The historical compiled reference had no rebound term.
+    /// `IntLoadConstraint_C` for the velocity solve with c = 1/dt. Apply restitution for a closing speed
+    /// of at least 0.15 m/s reaching the wall within the step. Legacy compiled behavior omits restitution.
     pub fn int_load_constraint_c(&self, c: f64, do_clamp: bool, recovery_clamp: f64) -> Vec<f64> {
         let mut rhs = self.link.int_load_constraint_c(c, do_clamp, recovery_clamp);
         let approach = self.link.state.rel_m_dt.pos.x;
@@ -109,7 +109,7 @@ impl LinkLockClearance {
         if let Some(l) = self.link.limit(LockLimitDof::X) {
             if l.is_active()
                 && l.upper_constraint_active()
-                && l.max() - self.link.state.rel_m.pos.x <= 1e-12
+                && l.max() - self.link.state.rel_m.pos.x <= approach / c + 1e-12
             {
                 let upper = self.link.mask.active() + usize::from(l.lower_constraint_active());
                 rhs[upper] = rhs[upper].min(-self.restitution * approach);
@@ -211,7 +211,16 @@ impl LinkLockClearance {
             position: hole.position,
             rotation: Quat::from_axes(axes[0], axes[1], axes[2]),
         };
-        next.marker2_abs = Some(turned);
+        // Project onto the hole axis before adding the radial arm. An axial offset must not
+        // give the friction force an extra moment about the pin.
+        next.marker2_abs = Some(if self.link.compiled_quirks {
+            turned
+        } else {
+            Frame {
+                position: hole.position + axes[2] * across.dot(axes[2]),
+                ..turned
+            }
+        });
         next.link.marker2.rotation = (f2.rotation.conjugate() * turned.rotation).normalized();
         let friction = next.contact(body1, body2, next.in_marker2(across).x);
         let torque = if next.link.compiled_quirks {

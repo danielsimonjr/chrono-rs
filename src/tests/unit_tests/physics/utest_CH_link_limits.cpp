@@ -350,4 +350,143 @@ TEST(LinkLimits, StopsFollowTheWholeMask) {
     EXPECT_DOUBLE_EQ(link->GetReaction2().force.x(), 3.);
 }
 
+
+TEST(LinkLimits, UnilateralMaskAndLimitsShareDescriptorOrder) {
+    struct CustomMask : ChLinkLock {
+        CustomMask() {
+            BuildLink(false, true, false, false, false, false, false);
+            mask.GetConstraint(1).SetMode(ChConstraint::Mode::UNILATERAL);
+            BuildLink();
+        }
+    };
+    Pair pair;
+    auto link = chrono_types::make_shared<CustomMask>();
+    auto& stop = link->LimitX();
+    stop.SetActive(true);
+    stop.SetMin(-2);
+    stop.SetMax(3);
+    pair.Attach(link);
+    pair.pin->SetPos(ChVector3d(0.5, 0.75, 0.));
+    pair.sys.Update();
+    ChPhysicsItem& item = *link;
+    ASSERT_EQ(item.GetNumConstraintsBilateral(), 0u);
+    ASSERT_EQ(item.GetNumConstraintsUnilateral(), 3u);
+    ChSystemDescriptor descriptor;
+    descriptor.BeginInsertion();
+    pair.sys.InjectVariables(descriptor);
+    item.InjectConstraints(descriptor);
+    descriptor.EndInsertion();
+    item.LoadConstraintJacobians();
+    const auto& rows = descriptor.GetConstraints();
+    ASSERT_EQ(rows.size(), 3u);
+    ChVectorDynamic<> qc = ChVectorDynamic<>::Zero(5);
+    item.IntLoadConstraint_C(1, qc, 2., 1., false, 0.);
+    EXPECT_NEAR(qc(1), 1.5, 1e-12);
+    EXPECT_NEAR(qc(2), 5, 1e-12);
+    EXPECT_NEAR(qc(3), 5, 1e-12);
+    ChVectorDynamic<> loads(5);
+    loads << -11, 7, 3, 5, -12;
+    ChStateDelta v(6, nullptr);
+    v.setConstant(0);
+    ChVectorDynamic<> r = ChVectorDynamic<>::Zero(6);
+    item.IntToDescriptor(0, v, r, 1, loads, qc);
+    for (int i = 0; i < 3; i++) {
+        EXPECT_DOUBLE_EQ(rows[i]->GetLagrangeMultiplier(), loads(1 + i));
+        EXPECT_DOUBLE_EQ(rows[i]->GetRightHandSide(), qc(1 + i));
+    }
+    ChVectorDynamic<> restored = ChVectorDynamic<>::Constant(5, -99.);
+    item.IntFromDescriptor(0, v, 1, restored);
+    EXPECT_TRUE(restored.segment(1, 3).isApprox(loads.segment(1, 3)));
+    EXPECT_EQ(restored(0), -99);
+    EXPECT_EQ(restored(4), -99);
+    item.IntLoadResidual_CqL(1, r, loads, 1.);
+    EXPECT_NEAR(r(0), -2, 1e-12);
+    EXPECT_NEAR(r(1), 7, 1e-12);
+}
+
+TEST(LinkLimits, PulleyUpdatesBeforeAnyVisualPass) {
+    Pair pair;
+    pair.base->SetPos(2 * VECT_X);
+    auto link = chrono_types::make_shared<ChLinkLockPulley>();
+    link->SetRadius1(0.25);
+    link->SetRadius2(0.25);
+    link->Initialize(pair.pin, pair.base, ChFramed());
+    pair.sys.AddLink(link);
+    pair.sys.Setup();
+    for (double d : {2., 3., 1.5}) {
+        pair.base->SetPos(d * VECT_X);
+        link->SetPhase(0.1);
+        link->SetEnforcePhase(true);
+        link->Update(0., UpdateFlags::UPDATE_ALL_NO_VISUAL);
+        const auto span = (link->GetBeltUpPos2() - link->GetBeltUpPos1()).Length();
+        EXPECT_NEAR(span, d, 1e-12);
+        EXPECT_NEAR(link->GetConstraintViolation()(0), -0.025, 1e-12);
+        link->SetPhase(4 + CH_2PI);
+        link->Update(0., UpdateFlags::UPDATE_ALL_NO_VISUAL);
+        EXPECT_NEAR(link->GetConstraintViolation()(0), CH_PI / 16, 1e-12);
+    }
+}
+
+TEST(LinkLimits, FrictionUsesPinPlaneAndDoesNotReverseSlip) {
+    Clearance pair;
+    pair.joint->SetFriction(0.8);
+    pair.pin->SetPos(ChVector3d(0.1, 0., 0.75));
+    pair.pin->SetPosDt(0.001 * VECT_Y);
+    pair.sys.Update();
+    ChVectorDynamic<> loads = ChVectorDynamic<>::Zero(4);
+    loads(3) = 10;
+    pair.Item().IntStateScatterReactions(0, loads);
+    EXPECT_NEAR(pair.joint->GetContactPosAbs().z(), 0.75, 1e-12);
+    EXPECT_NEAR(pair.joint->GetContactForceNormal(), 10, 1e-12);
+    EXPECT_GT(pair.joint->GetContactForceTangential(), 0);
+    ChVectorDynamic<> f = ChVectorDynamic<>::Zero(6);
+    pair.Item().IntLoadResidual_F(0, f, 1.);
+    EXPECT_NEAR(f(3), 0, 1e-12);
+    ASSERT_TRUE(pair.sys.DoStepDynamics(0.001));
+    // Slip includes angular speed at the 0.4 m pin radius.
+    const double slip = pair.pin->GetPosDt().y() + 0.4 * pair.pin->GetAngVelLocal().z();
+    EXPECT_GE(slip, -1e-10);
+    EXPECT_LT(slip, 0.001);
+}
+
+TEST(LinkLimits, FirstSolvedLoadImmediatelyRefreshesFriction) {
+    Clearance pair;
+    pair.joint->SetRestitution(0);
+    pair.joint->SetFriction(0.3);
+    pair.pin->SetPosDt(ChVector3d(0.01, 1, 0));
+    pair.sys.Update();
+    ASSERT_TRUE(pair.sys.DoStepDynamics(0.001));
+    EXPECT_GT(pair.joint->GetContactForceNormal(), 0.);
+    EXPECT_GT(pair.joint->GetContactForceTangential(), 0.);
+    const double before = pair.pin->GetPosDt().y();
+    ASSERT_TRUE(pair.sys.DoStepDynamics(0.001));
+    EXPECT_LT(pair.pin->GetPosDt().y(), before);
+}
+
+TEST(LinkLimits, VelocityBiasScalesAndSkipsPositionProjection) {
+    Clearance pair;
+    pair.joint->SetRestitution(0.9);
+    pair.pin->SetPosDt(VECT_X);
+    pair.sys.Update();
+    for (double coefficient : {0., 0.25, 1., 2.}) {
+        ChVectorDynamic<> qc = ChVectorDynamic<>::Zero(4);
+        pair.Item().IntLoadConstraint_C(0, qc, 1000., coefficient, false, 0.);
+        EXPECT_NEAR(qc(3), -0.9 * coefficient, 1e-12);
+    }
+}
+
+TEST(LinkLimits, ReboundUsesIncomingSpeedThroughCrossingAndIterations) {
+    for (auto type : {ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED, ChTimestepper::Type::EULER_IMPLICIT}) {
+        for (double gap : {0., 0.0001, 0.002}) {
+            SCOPED_TRACE(::testing::Message() << "type=" << int(type) << " gap=" << gap);
+            Clearance pair(0.1 - gap);
+            pair.sys.SetTimestepperType(type);
+            pair.pin->SetPosDt(VECT_X);
+            pair.sys.Update();
+            ASSERT_TRUE(pair.sys.DoStepDynamics(0.001));
+            EXPECT_NEAR(pair.pin->GetPosDt().x(), gap < 0.001 ? -0.9 : 1., 1e-9);
+        }
+    }
+}
+
 }  // namespace
