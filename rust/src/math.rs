@@ -12,8 +12,9 @@ pub use single::{
     f32_from_bytes, f32_to_bytes, Coordsysf, Framef, IntVector, Mat3f, Quatf, Vec2b, Vec2f, Vec2i,
     Vec3b, Vec3f, Vec3i, Wrenchf,
 };
+pub use turn::turn_sin_cos;
 pub(crate) use turn::{
-    camber_atan2, cardan_asin, cardan_atan2, lug_angle, rolling_tanh, turn_sin_cos,
+    camber_atan2, cardan_asin, cardan_atan2, lug_angle, motor_sin_cos, rolling_tanh,
 };
 pub(crate) mod stream;
 pub(crate) mod sum;

@@ -67,7 +67,7 @@ fn inputs(t: f64) -> DriverCommands {
         ((t - 0.2) / 0.3).min(1.)
     };
     let steering = if t > 0.4 {
-        0.6 * (std::f64::consts::TAU * (t - 0.4)).sin()
+        0.6 * chrono_rs::math::turn_sin_cos(std::f64::consts::TAU * (t - 0.4)).0
     } else {
         0.
     };

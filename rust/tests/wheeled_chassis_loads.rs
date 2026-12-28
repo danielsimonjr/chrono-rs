@@ -101,9 +101,13 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
 /// The load of the compiled ExternalForceTorque at time `t`.
 fn given(t: f64) -> ChassisLoad {
     ChassisLoad {
-        force: Vec3::new(0., 6000. * (2. * PI * t).sin(), -500. * t),
+        force: Vec3::new(
+            0.,
+            6000. * chrono_rs::math::turn_sin_cos(2. * PI * t).0,
+            -500. * t,
+        ),
         point: Vec3::new(1., 0., 0.3),
-        torque: Vec3::new(0., 0., 400. * (PI * t).cos()),
+        torque: Vec3::new(0., 0., 400. * chrono_rs::math::turn_sin_cos(PI * t).1),
     }
 }
 

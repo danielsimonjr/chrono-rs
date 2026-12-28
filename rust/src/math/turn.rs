@@ -37,10 +37,15 @@ impl Pair {
     }
 }
 
-pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
+/// Sine and cosine of an angle in radians. Through two full turns in
+/// either direction this uses a fixed evaluation order for replay inputs.
+/// Larger angles use the platform sine and cosine.
+pub fn turn_sin_cos(angle: f64) -> (f64, f64) {
     use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
     // A shell angle plus one turn of lug offset needs at most eight quarter turns.
-    debug_assert!(angle.abs() <= 2. * TAU);
+    if !angle.is_finite() || angle.abs() > 2. * TAU {
+        return angle.sin_cos();
+    }
     if angle == 0. {
         return (angle, 1.);
     }
@@ -51,6 +56,16 @@ pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
         -quadrant * 6.123_233_995_736_766e-17,
         quadrant * 1.497_384_904_859_169_8e-33,
     ));
+    let (sine, cosine) = series(x);
+    match (quadrant as i32).rem_euclid(4) {
+        0 => (sine.0, cosine.0),
+        1 => (cosine.0, -sine.0),
+        2 => (-sine.0, -cosine.0),
+        _ => (-cosine.0, sine.0),
+    }
+}
+
+fn series(x: Pair) -> (Pair, Pair) {
     let neg_square = x.mul(Pair(-x.0, -x.1));
     // Taylor series on [-π/4,π/4]. After degree 24 the next cosine term is below 5e-30.
     let mut sine = x;
@@ -63,12 +78,33 @@ pub(crate) fn turn_sin_cos(angle: f64) -> (f64, f64) {
         sine = sine.add(s);
         cosine = cosine.add(c);
     }
-    match (quadrant as i32).rem_euclid(4) {
-        0 => (sine.0, cosine.0),
-        1 => (cosine.0, -sine.0),
-        2 => (-sine.0, -cosine.0),
-        _ => (-cosine.0, sine.0),
+    (sine, cosine)
+}
+
+/// Evaluate motor setpoints with the same angular grid as the compiled
+/// reference. Keep the low parts of both grid values in the addition
+/// formulas. A one-bit change can select another BB iterate.
+pub(crate) fn motor_sin_cos(x: f64) -> (f64, f64) {
+    if x.abs() <= 1. / 64. {
+        return super::increment_sin_cos(x);
     }
+    if !(0.125..=std::f64::consts::FRAC_PI_4).contains(&x.abs()) {
+        return turn_sin_cos(x);
+    }
+    let k = (x * 128.).round() / 128.;
+    let (sin, cos) = series(Pair(k, 0.));
+    // |u| <= 1/256. Expand sin(u) and 1 - cos(u) separately so the
+    // latter retains its leading digits near a grid point.
+    let u = x - k;
+    let z = u * u;
+    let s = u + u * z * (-1. / 6. + z * (1. / 120. - z / 5040.));
+    let d = z * (0.5 + z * (-1. / 24. + z / 720.));
+    let ds = (-d).mul_add(sin.0, s.mul_add(cos.1, sin.1));
+    let dc = (-d).mul_add(cos.0, (-s).mul_add(sin.1, cos.1));
+    (
+        sin.0 + s.mul_add(cos.0, ds),
+        cos.0 + (-s).mul_add(sin.0, dc),
+    )
 }
 
 /// Keep the middle XYZ angle independent of the host asin implementation.
@@ -243,6 +279,25 @@ pub(crate) fn rolling_tanh(omega: f64) -> f64 {
 mod tests {
     use super::{cardan_asin, cardan_atan2, lug_angle, turn_sin_cos};
     use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn motor_half_angles_match_the_compiled_pitman_drive() {
+        for (x, s, c) in [
+            (0.14454968056419923, 0.14404682133369673, 0.9895708732898609),
+            (0.14676404708290078, 0.14623773899178277, 0.9892494749528914),
+            (0.13619914724606538, 0.1357784505576788, 0.9907392252071965),
+            (0.15084257941057325, 0.15027119748100565, 0.988644813473284),
+        ] {
+            assert_eq!(super::motor_sin_cos(x), (s, c));
+            assert_eq!(super::motor_sin_cos(-x), (-s, c));
+        }
+        for i in -2048..=2048 {
+            let a = f64::from(i) / 2048.;
+            let (s, c) = super::motor_sin_cos(a);
+            assert!(s.to_bits().abs_diff(a.sin().to_bits()) <= 2);
+            assert!(c.to_bits().abs_diff(a.cos().to_bits()) <= 2);
+        }
+    }
 
     #[test]
     fn tire_moments_retain_small_angles_and_signed_wheel_speeds() {
