@@ -76,7 +76,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono_models/vehicle/bmw | 18 | 181 | 0 | 17 | 164 | 100.0% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 0 | 17 | 202 | 100.0% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 0 | 15 | 174 | 100.0% |
-| src/chrono_models/vehicle/feda | 16 | 211 | 4 | 16 | 191 | 97.9% |
+| src/chrono_models/vehicle/feda | 16 | 211 | 0 | 16 | 195 | 100.0% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 0 | 17 | 140 | 100.0% |
 | src/chrono_models/vehicle/gclass | 14 | 134 | 0 | 16 | 118 | 100.0% |
 | src/chrono_models/vehicle/generic | 4 | 34 | 1 | 4 | 29 | 96.7% |
@@ -206,7 +206,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33738 | 23 | 5611 | 28104 | 99.92% |
+| **All folders** | 1607 | 33738 | 19 | 5611 | 28108 | 99.93% |
 
 ## Entries by source
 
@@ -902,7 +902,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [Duro_ToeBarDeDionAxle.h](Duro_ToeBarDeDionAxle.h.tsv) | 32 | 0 | 1 | 31 | 0 / 1 / 31 | 0 / 1 / 31 | 0 / 1 / 31 | 100.0% | 100.0% | 100.0% |
 | [Duro_Vehicle.h](Duro_Vehicle.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
 | [Duro_Wheel.h](Duro_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [FEDA.h](FEDA.h.tsv) | 40 | 4 | 2 | 34 | 0 / 2 / 38 | 0 / 2 / 38 | 4 / 2 / 34 | 100.0% | 100.0% | 89.5% |
+| [FEDA.h](FEDA.h.tsv) | 40 | 0 | 2 | 38 | 0 / 2 / 38 | 0 / 2 / 38 | 0 / 2 / 38 | 100.0% | 100.0% | 100.0% |
 | [FEDA_AntirollBarRSD.h](FEDA_AntirollBarRSD.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [FEDA_AutomaticTransmissionSimpleMap.h](FEDA_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [FEDA_BrakeShafts.h](FEDA_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33738 | 23 | 5611 | 28104 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 23 / 5643 / 28072 | 99.97% | 99.97% | 99.92% |
+| **All reviewed declarations** | 33738 | 19 | 5611 | 28108 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 19 / 5643 / 28076 | 99.97% | 99.97% | 99.93% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

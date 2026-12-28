@@ -18,9 +18,9 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.92%** (28,104 of 28,127 applicable entries).
+**Declaration coverage is 99.93%** (28,108 of 28,127 applicable entries).
 Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
-The audit has 23 open and 5,611 inapplicable entries.
+The audit has 19 open and 5,611 inapplicable entries.
 <!-- progress:end -->
 
 **C++ reference replay pass rate** counts each CSV in [Reference replays](#reference-replays)
@@ -184,8 +184,9 @@ C++ reference tests. The generated inventory is the current count.
 
 - The [installed FEDA transmission](tests/models_feda_wrapper.rs) and its
   [Wasm replay](tests/models_feda_wrapper.mjs) use 356 C++ powertrain rows
-  and 48 shift rows. The tests prescribe shaft speed. They do not cover a
-  rolling vehicle or independently verify the wrapper's complete time step.
+  and 48 shift rows with prescribed shaft speeds. The separate
+  [rolling replay](tests/models-feda-rolling.csv) advances the whole vehicle
+  for 100 ms with throttle input and compares all four shifts to C++.
 - The [compound MBS model](tests/mbs-build-compound-model.yaml) combines
   a box, an offset sphere and a transverse cylinder. The native and Wasm
   tests build and step the model and reject mixed materials. A C++ contact
@@ -242,10 +243,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 23 | 5611 | 28104 | 99.92% |
+| Entries | 19 | 5611 | 28108 | 99.93% |
 | Rust items | 9 | 5616 | 28113 | 99.97% |
 | JavaScript items | 9 | 5647 | 28082 | 99.97% |
-| Tests | 23 | 5643 | 28072 | 99.92% |
+| Tests | 19 | 5643 | 28076 | 99.93% |
 
 The 1607 audits have 33738 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
@@ -829,6 +830,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [models-cars3-wrappers](tests/models-cars3-wrappers.csv) | 98 × 24/28/36/41/42/46/186/232/308/320/321/406 | The wrappers Sedan, BMW_E90, ARTcar, G500 (shaft engine option), Gator, CityBus and Cherokee with TMeasy tires on a flat road at 8 m/s: throttle, one period of steering at 10 Hz, braking; a restart from every recorded state and 20 steps of 1 ms to the next one | [Rust](tests/models_cars3_wrappers.rs) · [Wasm](tests/models_cars3_wrappers.mjs) | [Generator](../src/tests/rust/models-cars3-wrappers.sh) |
 | [models-sedan-driver](tests/models-sedan-driver.csv) | 61 × 3/4/10 | Sedan_AIDriver: steering law and pedals for a chassis with a prescribed speed; the torque and shaft inertia of Sedan_BrakeShafts | [Rust](tests/models_sedan_driver.rs) · [Wasm](tests/models_sedan_driver.mjs) | [Generator](../src/tests/rust/models-sedan-driver.sh) |
 | [models-generic-suspension](tests/models-generic-suspension.csv) | 211 × 4/6/8/9/10/12/18 | Generic_RigidSuspension, Generic_RigidPinnedAxle, Generic_MacPhersonStrut, Generic_SolidAxle and Generic_HendricksonPRIMAXX (`generic-suspension.tsv`) installed on a fixed tilted chassis with spinning wheels: steerability, track, mass and axle inertias, every body (mass, position, inertia tensor in world axes, velocities), visualization cylinder, spring-damper (points, rest length, force) and massless rod, and every getter of the five headers by its C++ name, force functors at seven lengths and speeds. The generator checks that the C++ JSON templates build the same suspensions from the descriptions | [Rust](tests/models_generic_suspension.rs) · [Wasm](tests/models_generic_suspension.mjs) | [Generator](../src/tests/rust/models-generic-suspension.sh) |
+| [models-feda-rolling](tests/models-feda-rolling.csv) | 101 × 14 | FEDA TMeasy rolling start on flat terrain, 100 steps of 1 ms at 1500 BB iterations. Step, clock, chassis reference position and speed, four spindle speeds, gear, motorshaft speed, driveshaft torque and mass. Both ports reproduce shifts at 2, 3, 9 and 25 ms. | [Rust](tests/models_feda_wrapper.rs) · [Wasm](tests/models_feda_wrapper.mjs) | [Generator](../src/tests/rust/feda-settings.sh) |
 | [models-feda-suspension](tests/models-feda-suspension.csv) | 580 × 4/6/8/10/12/18 | FEDA_DoubleWishboneFront and Rear (`feda-suspension.tsv`, `feda::suspension_json`) for five pairs of ride height (clamped) and damper mode, with the rows of models-generic-suspension: the coil and air spring AirCoilSpringBistopForce with its stops and the two passive shocks. The force of a closed air spring is NaN in C++ and infinite in the port | [Rust](tests/models_feda_suspension.rs) · [Wasm](tests/models_feda_suspension.mjs) | [Generator](../src/tests/rust/models-feda-suspension.sh) |
 | [models-feda-shock](tests/models-feda-shock.csv) | 25 × 4 | Mode 1 on both FEDA axles. Prescribed velocity, delayed velocity, delayed force and reaction after each 0.5 ms step. The probe compiles FEDA_ShockODE, FEDA_ShockForce and the ChFunctionInterp methods with test doubles for the link and vector accessors. | [Rust](tests/models_feda_suspension.rs) · [Wasm](tests/models_feda_suspension.mjs) | [Generator](../src/tests/rust/models-feda-shock.sh) |
 | [models-feda-strut](tests/models-feda-strut.csv) | 600 × 7 | A mass on the spring and the shock of each variant of models-feda-suspension, in EULER_IMPLICIT_LINEARIZED steps of 1 ms: into the bump stop, from past the rebound stop and a fast light mass, with height, speed and both forces every ten steps. Each sample starts from the compiled sample before it (largest error 1.5e-14); a free run of 200 steps is a smoke test (7.3e-13, the rounding of the steps added up) | [Rust](tests/models_feda_suspension.rs) · [Wasm](tests/models_feda_suspension.mjs) | [Generator](../src/tests/rust/models-feda-suspension.sh) |

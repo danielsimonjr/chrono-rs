@@ -86,3 +86,36 @@ for (const tire of ["tmeasy", "tmsimple", "pac02"]) {
         }
     }
 }
+
+{
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    system.world.setJointSolver("chrono-bb");
+    system.world.setBbContactSettings({ maxIterations: 1500 });
+    system.world.setMaxPenetrationRecoverySpeed(0.6);
+    system.world.resetWheelTerrain(0, Math.fround(0.9));
+    const car = system.addVehicleModel("FEDA", {
+        tire: "tmeasy", position: [0, 0, 0.48], speed: 6, wheelSpeeds: [12, 12, 12, 12], compiledQuirks: true,
+    });
+    const csv = await readFile(new URL("models-feda-rolling.csv", import.meta.url), "utf8");
+    const lines = csv.trimEnd().split("\n");
+    assert.equal(lines.length, 101);
+    // Absolute bounds by column, from the two replays documented in README.md.
+    const bounds = [0, 1e-14, 0.00021, 0.00022, 0.00072, 0.0041, 0.027, 0.027, 0.027, 0.027, 0, 0.33, 4.1, 1e-9];
+    for (const [i, line] of lines.entries()) {
+        const reference = line.split(",").map(Number);
+        const v = car.state(), q = car.simplePowertrain();
+        const actual = [i, system.world.time, ...v.position, v.speed, ...v.spindleOmegas, q.gear,
+            q.motorshaftSpeed, q.driveshaftTorque, v.mass];
+        assert.equal(reference.length, bounds.length);
+        assert.equal(actual.length, bounds.length);
+        assert.equal(reference[10], i < 2 || (i >= 3 && i < 9) ? 1 : i < 25 ? 2 : 3);
+        for (const [col, value] of actual.entries()) {
+            assert.ok(Math.abs(value - reference[col]) <= bounds[col],
+                `step ${i} column ${col}: ${value} vs C++ ${reference[col]} (limit ${bounds[col]})`);
+        }
+        if (i < 100) {
+            car.synchronize({ throttle: i < 50 ? 0.4 : 0.8 });
+            car.advance(1e-3);
+        }
+    }
+}
