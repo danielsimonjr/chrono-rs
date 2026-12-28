@@ -41,7 +41,7 @@ class ChApi ChContactSegmentXYZ : public ChContactable {
                         ChContactSurface* container = nullptr);
 
     /// Set the FEA nodes for which this is a proxy.
-    void SetNodes(const std::array<std::shared_ptr<ChNodeFEAxyz>, 2>& nodes) { m_nodes = nodes; }
+    void SetNodes(const std::array<std::shared_ptr<ChNodeFEAxyz>, 2>& nodes);
 
     /// Set node ownership.
     void SetNodeOwnership(const ChVector2b& owns_node) { m_owns_node = owns_node; }
@@ -170,7 +170,7 @@ class ChApi ChContactSegmentXYZRot : public ChContactable /*, public ChLoadableU
                            ChContactSurface* container = nullptr);
 
     /// Set the FEA nodes for which this is a proxy.
-    void SetNodes(const std::array<std::shared_ptr<ChNodeFEAxyzrot>, 2>& nodes) { m_nodes = nodes; }
+    void SetNodes(const std::array<std::shared_ptr<ChNodeFEAxyzrot>, 2>& nodes);
 
     /// Set node ownership.
     void SetNodeOwnership(const ChVector2b& owns_node) { m_owns_node = owns_node; }

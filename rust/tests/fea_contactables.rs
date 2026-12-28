@@ -137,7 +137,8 @@ impl Fixture {
 #[test]
 fn proxies_match_the_compiled_contactables() {
     let rows = rows();
-    let f = fixture(true);
+    let mut f = fixture(true);
+    f.segments.set_compiled_quirks(false);
     let p = row(&rows, 9, 5, 0);
     let plane = [
         Vec3::new(p[3], p[6], p[9]),
@@ -145,6 +146,53 @@ fn proxies_match_the_compiled_contactables() {
         Vec3::new(p[5], p[8], p[11]),
     ];
     let mut compared = 0;
+    // Recorded from the uncorrected C++ rotational segment at 47d2a9b0d1.
+    // Rows store the trial point, speed and the 12 entries of Q.
+    let legacy_rows = [
+        [
+            0.3563849570033145,
+            -0.21085241207214844,
+            0.43749323155494046,
+            -0.04905096660808432,
+            0.30224956063268893,
+            0.4867311072056239,
+            0.8492354225961091,
+            -1.132313896794812,
+            0.39630986387818423,
+            0.6507645774038908,
+            -0.8676861032051878,
+            0.3036901361218157,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            -0.15344003437313605,
+            -0.4367029215792233,
+            0.6289102035908238,
+            0.362829525483304,
+            -0.2714411247803163,
+            0.928031634446397,
+            0.44750763333654525,
+            -1.3425229000096357,
+            0.6265106866711633,
+            0.3863128909504986,
+            0.15557522864328985,
+            -0.24261878228127406,
+            0.0,
+            0.0,
+            0.0,
+            0.052628607729782555,
+            0.0030509178845018227,
+            -0.02042649934977022,
+        ],
+    ];
+    let archive = fixture(true);
+    let old = archive.segments.contactable(1).unwrap();
+    let mut reused = [0.; 12];
     for proxy in 0..9 {
         let (surface, index) = f.surface(proxy);
         let c = surface.contactable(index).unwrap();
@@ -235,6 +283,38 @@ fn proxies_match_the_compiled_contactables() {
             } else {
                 Vec3::new(0.3, 0.2 * ip as f64, -0.4)
             };
+            if proxy == 4 && ip < legacy_rows.len() {
+                let expected = &legacy_rows[ip];
+                near(
+                    &flat(old.contact_point(p, &xn).unwrap()),
+                    &expected[..3],
+                    "archived position",
+                );
+                near(
+                    &flat(old.contact_point_speed(p, &xn, &wn).unwrap()),
+                    &expected[3..6],
+                    "archived speed",
+                );
+                old.compute_q(force, torque, p, &xn, &mut reused, 0)
+                    .unwrap();
+                near(&reused, &expected[6..], "archived force and torque");
+                if ip == 1 {
+                    // Zero torque writes node 2's force at offset 3. The old
+                    // torque at offset 9 remains untouched in a reused output.
+                    let first = POINTS[0];
+                    old.compute_q(
+                        Vec3::new(1.5, -2., 0.7),
+                        Vec3::ZERO,
+                        Vec3::new(first[0], first[1], first[2]),
+                        &xn,
+                        &mut reused,
+                        0,
+                    )
+                    .unwrap();
+                    near(&reused[..9], &legacy_rows[0][6..15], "archived zero torque");
+                    near(&reused[9..], &expected[15..], "archived retained torque");
+                }
+            }
             let mut residual = vec![0.; 80];
             c.load_residual_f(force, torque, p, &mut residual).unwrap();
             near(
@@ -371,7 +451,7 @@ fn documented_rotation_node_and_segment() {
         .unwrap();
     assert!(
         (quirk - expected).norm() > 1e-3,
-        "the compiled point reads the rotation of node 1"
+        "the archived C++ point reads the rotation of node 1"
     );
     let w = seg.state_block_vel();
     let speed = seg.contact_point_speed(p, &x, &w).unwrap();
@@ -388,6 +468,11 @@ fn documented_rotation_node_and_segment() {
         0,
     )
     .unwrap();
+    // Reuse the vector with a vanishing moment. The two old torque blocks must disappear.
+    seg.compute_q(Vec3::new(1., 2., 3.), Vec3::ZERO, p, &x, &mut q, 0)
+        .unwrap();
+    assert_eq!(&q[3..6], &[0.; 3]);
+    assert_eq!(&q[9..12], &[0.; 3]);
     let qu = seg.compute_u_from_p(p).unwrap();
     for k in 0..3 {
         assert!((q[6 + k] - [1., 2., 3.][k] * qu).abs() < 1e-15);
