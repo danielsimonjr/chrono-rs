@@ -1,5 +1,6 @@
 set(TESTS
     utest_FEA_ANCFCable
+    utest_FEA_contact_segments
     utest_FEA_ANCFbeam_3333
     utest_FEA_ANCFbeam_Twist
     utest_FEA_IGABeam

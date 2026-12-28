@@ -59,6 +59,7 @@ using gpuStream_t = cudaStream_t;
 #endif
 
 #include <cstdint>
+#include "../SCMRaycastGpuTypes.h"
 
 namespace {
 
@@ -72,11 +73,8 @@ struct VertexDevT {
     Real x, y, z;
 };
 
-// Precision-independent: indices and body_slot are always int32_t.
-struct FaceDev {
-    int32_t i0, i1, i2;
-    int32_t body_slot;
-};
+// Use the bridge's packed face layout for both precisions.
+using FaceDev = chrono::vehicle::scm::gpu::RaycastFace;
 
 template <typename Real>
 struct TransformDevT {
@@ -242,7 +240,7 @@ __global__ void scm_raycast_kernel(const QueryDevT<Real>* queries,
     __shared__ Real s_t[kThreadsPerRay];
     __shared__ Real s_px[kThreadsPerRay], s_py[kThreadsPerRay], s_pz[kThreadsPerRay];
     __shared__ Real s_nx[kThreadsPerRay], s_ny[kThreadsPerRay], s_nz[kThreadsPerRay];
-    __shared__ int s_body[kThreadsPerRay];
+    __shared__ int s_face[kThreadsPerRay];
 
     QueryDevT<Real> q = queries[ray];
     Vec3<Real> from = make_v3<Real>(q.from_x, q.from_y, q.from_z);
@@ -250,7 +248,7 @@ __global__ void scm_raycast_kernel(const QueryDevT<Real>* queries,
     Vec3<Real> dir = to - from;
 
     Real best_t = static_cast<Real>(1e30);
-    int best_body = -1;
+    int best_face = -1;
     Vec3<Real> best_point = make_v3<Real>(0, 0, 0);
     Vec3<Real> best_normal = make_v3<Real>(0, 0, 0);
 
@@ -273,7 +271,7 @@ __global__ void scm_raycast_kernel(const QueryDevT<Real>* queries,
             Vec3<Real> pt, n;
             if (segment_triangle_intersect(from, dir, v0, v1, v2, t, pt, n) && t < best_t) {
                 best_t = t;
-                best_body = face.body_slot;
+                best_face = f;
                 best_point = pt;
                 best_normal = n;
             }
@@ -287,14 +285,17 @@ __global__ void scm_raycast_kernel(const QueryDevT<Real>* queries,
     s_nx[tid] = best_normal.x;
     s_ny[tid] = best_normal.y;
     s_nz[tid] = best_normal.z;
-    s_body[tid] = best_body;
+    s_face[tid] = best_face;
     __syncthreads();
 
     // Block-wide reduction to the true nearest hit for this ray. Simple pairwise halving (not the
     // full wavefront-shuffle-optimized form) -- kThreadsPerRay is small (256) and this runs once per
     // ray, not per triangle, so it's not the dominant cost; revisit only if profiling says otherwise.
     for (int stride = kThreadsPerRay / 2; stride > 0; stride >>= 1) {
-        if (tid < stride && s_t[tid + stride] < s_t[tid]) {
+        // CPU traversal retains the earliest uploaded face at exactly equal t.
+        // Each lane already visits increasing face indices across all bodies.
+        if (tid < stride && (s_t[tid + stride] < s_t[tid] ||
+                             (s_t[tid + stride] == s_t[tid] && s_face[tid + stride] < s_face[tid]))) {
             s_t[tid] = s_t[tid + stride];
             s_px[tid] = s_px[tid + stride];
             s_py[tid] = s_py[tid + stride];
@@ -302,7 +303,7 @@ __global__ void scm_raycast_kernel(const QueryDevT<Real>* queries,
             s_nx[tid] = s_nx[tid + stride];
             s_ny[tid] = s_ny[tid + stride];
             s_nz[tid] = s_nz[tid + stride];
-            s_body[tid] = s_body[tid + stride];
+            s_face[tid] = s_face[tid + stride];
         }
         __syncthreads();
     }
@@ -311,15 +312,16 @@ __global__ void scm_raycast_kernel(const QueryDevT<Real>* queries,
         return;
 
     ResultDevT<Real> out;
-    if (s_body[0] >= 0) {
+    if (s_face[0] >= 0) {
         // Empirically-determined margin-correction sign: moves the raw
         // intersection toward shallower sinkage, matching the CPU reference / Bullet comparison.
-        Real margin = margins[s_body[0]].margin;
+        const FaceDev& winner = faces[s_face[0]];
+        Real margin = margins[winner.body_slot].margin + static_cast<Real>(winner.radius);
         Vec3<Real> point = make_v3<Real>(s_px[0], s_py[0], s_pz[0]);
         Vec3<Real> normal = make_v3<Real>(s_nx[0], s_ny[0], s_nz[0]);
         Vec3<Real> corrected = point + normal * margin;
         out.hit = 1;
-        out.body_slot = s_body[0];
+        out.body_slot = winner.body_slot;
         out.hit_x = corrected.x;
         out.hit_y = corrected.y;
         out.hit_z = corrected.z;

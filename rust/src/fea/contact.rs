@@ -15,12 +15,12 @@
 //! angular velocity in node axes.
 //!
 //! Documented behaviour is the default. With `compiled_quirks` the
-//! surface reproduces four defects of the compiled C++:
+//! surface reproduces the C++ behavior at 47d2a9b0d1:
 //! - ChContactNodeXYZRot reports `ONE_3` (ChContactable.h:39 names ONE_6 for
 //!   ChNodeFEAxyzrot) and fills only the three position coordinates of its seven
 //!   position and six speed coordinates (ChContactSurfaceNodeCloud.h:169-175), so
 //!   an increment of that block gives a zero quaternion.
-//! - ChContactSegmentXYZRot reads the second node at offset 3, inside the
+//! - The historical ChContactSegmentXYZRot reads the second node at offset 3, inside the
 //!   rotation of the first node, in GetContactPoint, GetContactPointSpeed and
 //!   ContactComputeQ (ChContactSurfaceSegmentSet.cpp:222, 236, 280), and
 //!   ContactComputeQ writes the force on the second node at offset 3, where the
@@ -710,6 +710,14 @@ impl<'a> Contactable<'a> {
         };
         for i in 0..self.count() {
             put(q, offset + qo[i], f * s[i]);
+        }
+        if self.proxy.shape == ProxyShape::Segment
+            && self.proxy.kind == NodeKind::XyzRot
+            && !self.compiled_quirks
+            && t == Vec3::ZERO
+        {
+            put(q, offset + 3, Vec3::ZERO);
+            put(q, offset + 9, Vec3::ZERO);
         }
         if self.proxy.kind == NodeKind::XyzRot && t != Vec3::ZERO {
             for i in 0..self.count() {
