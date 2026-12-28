@@ -1,6 +1,6 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { auditCounts, auditTotals, cellState, checkCompleteAreas, closedShare, csv, declarationRows, entryStates, fileRows, folderRows, openListing,
+import { auditCounts, auditProgress, auditRegistry, auditTotals, declarationSource, cellState, checkCompleteAreas, closedShare, csv, declarationRows, entryStates, fileRows, folderRows, openListing,
     reviewSummary, rowState, sourceArea } from "../parity-files.mjs";
 
 assert.equal(closedShare({ open: 0, closed: 0 }), "—");
@@ -8,6 +8,15 @@ assert.equal(closedShare({ open: 0, closed: 1 }), "100.0%");
 assert.equal(closedShare({ open: 1, closed: 2967 }), "99.97%");
 assert.equal(closedShare({ open: 1, closed: 28095 }), "99.996%");
 assert.equal(closedShare({ open: 1, closed: 999999 }), "<100%");
+
+{
+    const row = { open: 24, closed: 28100, na: 5610 };
+    const report = auditProgress({ row, rust: { open: 1, closed: 28095 }, js: { open: 0, closed: 42 } });
+    assert.ok(report.includes("99.91%** (28,100 of 28,124 applicable entries)"));
+    assert.ok(report.includes("24 open and 5,610 inapplicable"));
+    assert.ok(report.includes("Rust covers **99.996%**"));
+    assert.ok(report.includes("JavaScript covers **100.0%**"));
+}
 
 const inventory = new Map([
     ["core, functions", { track: "Core", status: "Partial P0" }],
@@ -44,7 +53,7 @@ assert.throws(() => declarationRows(audit.replace("angle()", ""), undefined, () 
 const entry = declarationRows(audit, undefined, () => true);
 const coverage = auditTotals(new Map(["A.hpp", "B.h", "K.cu", "K.cuh", "bullet/(folder)"].map(name =>
     ["src/chrono/" + name, { rows: entry }])));
-assert.ok(coverage.includes("Individual audits cover 2 headers and 2 CUDA files. Embedded library folder audits: 1."));
+assert.ok(coverage.includes("Individual audits cover 2 headers and 2 CUDA files. Other source audits: 0. Embedded library folder audits: 1."));
 const summary = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv", rows: entry }]]));
 assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 / 0 | 100.0% | 100.0% | 0.0% |"));
 assert.ok(summary.includes("| **All reviewed declarations** | 1 | 1 | 0 | 0 |"));
@@ -181,4 +190,42 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
     assert.deepEqual(kinds([row("rust/src/other.rs Body::new", "missing", "rust/tests/frame.rs — Other type.")]), ["test-unnamed"]);
     // Evidence that starts with missing claims no test; a destructor may use prose.
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "dropped by the caller", "missing — No test.", "~ChFrame()")]), []);
+}
+
+// New files in a partial area must fail even if no existing count changes.
+// Exercise the same classifier and registry used for the actual checkout.
+{
+    const first = "src/chrono/core/ChValue.h";
+    const catalog = new Set(["ChValue.h.tsv"]);
+    const headers = paths => {
+        const byName = new Map();
+        for (const path of paths) {
+            const name = path.split("/").at(-1);
+            if (declarationSource(name)) byName.set(name, [...(byName.get(name) ?? []), path]);
+        }
+        return byName;
+    };
+    const baseline = headers([first, "src/chrono_thirdparty/foo.h", "src/chrono/collision/bullet/bullet.h",
+        "src/tests/fixture.h", "src/chrono/core/ChValue.cpp"]);
+    const expected = new Map([[first, "rust/audits/ChValue.h.tsv"]]);
+    assert.deepEqual(auditRegistry([first], baseline, catalog), expected);
+    const swig = "src/chrono_swig/interface/core/ChSystem.i";
+    const mixed = new Map([[first, { rows: [] }], [swig, { rows: [] }]]);
+    assert.ok(auditTotals(mixed).includes("1 headers and 0 CUDA files. Other source audits: 1."));
+    assert.equal(auditRegistry([swig], headers([swig]), new Set(["ChSystem.i.tsv"])).size, 1);
+    assert.deepEqual(auditRegistry([first], undefined, catalog), expected);
+    for (const ext of ["h", "hpp", "hh", "hxx", "inl", "ipp", "tpp", "tcc", "cu", "cuh"]) {
+        const path = `src/chrono_dem/gpu/ChFresh.${ext}`;
+        assert.throws(() => auditRegistry([first], headers([first, path]), catalog),
+            error => error.message.includes("Add an audit for " + path));
+    }
+    assert.throws(() => auditRegistry([first, first], baseline, catalog), /Repeated audit/);
+    assert.throws(() => auditRegistry([first], new Map(), catalog), /Stale audit/);
+    for (const sources of [baseline, undefined])
+        assert.throws(() => auditRegistry([first], sources, new Set()), /Missing audit/);
+    const second = "src/chrono/fea/ChValue.h";
+    const distinct = new Set(["core.ChValue.h.tsv", "fea.ChValue.h.tsv"]);
+    assert.equal(auditRegistry([first, second], headers([first, second]), distinct).size, 2);
+    assert.throws(() => auditRegistry([first, second], undefined, catalog), /Shared audit/);
+    assert.throws(() => auditRegistry([first], undefined, new Set([...catalog, ...distinct])), /Ambiguous audit/);
 }

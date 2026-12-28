@@ -17,11 +17,11 @@ measure inventory status and cannot be converted to a completion percentage.
 
 ### Measured parity
 
+<!-- progress:start -->
 **Declaration coverage is 99.92%** (28,101 of 28,124 applicable entries).
-Rust and JavaScript each cover **99.97%** of their applicable entries.
-The generated audit below gives the open and inapplicable counts.
-The remaining 23 declarations include cases awaiting hardware or numerical
-comparisons.
+Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
+The audit has 23 open and 5,610 inapplicable entries.
+<!-- progress:end -->
 
 **C++ reference replay pass rate** counts each CSV in [Reference replays](#reference-replays)
 once. A paired pass requires both linked suites to pass at the same revision.
@@ -142,13 +142,13 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 23 | 5610 | 28101 | 99.9% |
+| Entries | 23 | 5610 | 28101 | 99.92% |
 | Rust items | 9 | 5615 | 28110 | 99.97% |
 | JavaScript items | 9 | 5646 | 28079 | 99.97% |
-| Tests | 23 | 5642 | 28069 | 99.9% |
+| Tests | 23 | 5642 | 28069 | 99.92% |
 
 The 1607 audits have 33734 entries.
-Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder audits: 1.
+Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
 The inventory below names the Rust evidence and the next gap of each area.
@@ -157,6 +157,35 @@ Export it from the repository root with
 run `node rust/check-parity.mjs --files > files.csv` in a full Git checkout.
 The [declaration audits](audits/README.md) identify
 specific operations and gaps, including overloads and constants.
+
+### Scope of the source audit
+
+[Issue #379](https://github.com/danielsimonjr/chrono-rs/issues/379) identified
+52 CUDA paths to reconcile. All 52 have individual audits by full path
+(26 sensor, 22 FSI, two DEM and two vehicle). They are part of the 100
+CUDA files in the table above. Of the 19 files added in #408, twelve
+multicore headers contributed 524 rows, the three model, ROS test and
+solid tire headers contributed 25, and four DEM and SCM kernels contributed
+47. These 596 added rows increased the open count from 124 to 201 before
+subsequent fixes. Registering a file gives it no automatic test credit.
+
+The full checkout requires an audit for every first-party header, inline
+implementation and CUDA file under `src/chrono*`. The exception for embedded
+Bullet headers uses its [folder review](audits/bullet.folder.tsv).
+`src/chrono_thirdparty` is external. Missing files, duplicate registrations
+and stale source paths fail the check. The standalone package verifies the
+same audit files without scanning an absent source tree.
+
+The file export also lists implementation files, generated-header templates,
+language bindings and shader sources. The other individual audit above is
+[ChSystem.i](audits/ChSystem.i.tsv), a SWIG extension. The remaining SWIG
+interfaces belong to the bindings inventory and do not contribute C++
+header counts. The [Adams tokenizer](audits/ChParserAdams.h.tsv),
+[SynChrono schemas](audits/SynMessage.h.tsv) and [DDS IDL](audits/SynDDSMessage.h.tsv)
+route to their parser and message APIs. The five Vulkan ray-tracing shaders
+belong to the [Vulkan engine](audits/ChVulkanRTEngine.h.tsv) and the Metal
+implementations to their corresponding headers. These routes identify
+ownership. Per-shader numerical equivalence is unverified.
 
 **What runs today.** The [core source map](#core-source-map) links tested operations in all 31 C++ function implementations. The [core numerics tests](#core-numerics) cover scalar motion laws, curve geometry, quadrature and rotations. The [mesh-pair comparison](#mesh-pair-reference-check)
 covers 31,782 ordered placements. The [smooth contact comparison](#sliding-and-separation-of-two-free-xyz-triangles-under-smooth-contact)

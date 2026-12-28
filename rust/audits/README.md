@@ -18,7 +18,7 @@ closed; the shares give the closed entries of the applicable ones.
 `node rust/check-parity.mjs --rows` lists the entries that name an absent
 item or a test that never names the item.
 
-Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder audits: 1.
+Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 
 ## Open entries by C++ folder
 
@@ -206,7 +206,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33734 | 23 | 5610 | 28101 | 99.9% |
+| **All folders** | 1607 | 33734 | 23 | 5610 | 28101 | 99.92% |
 
 ## Entries by source
 
@@ -633,7 +633,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 0 | 3 | 9 | 0 / 3 / 9 | 0 / 3 / 9 | 0 / 3 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 0 | 3 | 23 | 0 / 3 / 23 | 0 / 3 / 23 | 0 / 3 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
-| [ChSystem.h](ChSystem.h.tsv) | 194 | 1 | 22 | 171 | 1 / 22 / 171 | 1 / 22 / 171 | 1 / 22 / 171 | 99.4% | 99.4% | 99.4% |
+| [ChSystem.h](ChSystem.h.tsv) | 194 | 1 | 22 | 171 | 1 / 22 / 171 | 1 / 22 / 171 | 1 / 22 / 171 | 99.42% | 99.42% | 99.42% |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 0 | 2 | 8 | 0 / 2 / 8 | 0 / 4 / 6 | 0 / 4 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 0 | 5 | 21 | 0 / 5 / 21 | 0 / 5 / 21 | 0 / 5 / 21 | 100.0% | 100.0% | 100.0% |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
@@ -1819,7 +1819,7 @@ Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33734 | 23 | 5610 | 28101 | 9 / 5615 / 28110 | 9 / 5646 / 28079 | 23 / 5642 / 28069 | 99.97% | 99.97% | 99.9% |
+| **All reviewed declarations** | 33734 | 23 | 5610 | 28101 | 9 / 5615 / 28110 | 9 / 5646 / 28079 | 23 / 5642 / 28069 | 99.97% | 99.97% | 99.92% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
