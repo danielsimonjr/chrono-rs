@@ -20,6 +20,23 @@ item or a test that never names the item.
 
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 
+## Rust references
+
+Each Rust cell with an implementation claim counts once. The categories describe
+the form of the evidence and do not change the coverage denominator. The checker
+validates names in `rust/src` and checks file existence for other crates.
+A reference to a whole module needs a reason after ` — module-wide: `.
+A missing reason or an invalid name reopens the Rust column.
+
+| Named items only | Modules only | Mixed items and modules | Outside rust/src |
+| ---: | ---: | ---: | ---: |
+| 28105 | 2 | 0 | 3 |
+
+| Source | Line | Reference | Rationale |
+| --- | --- | --- | --- |
+| [src/chrono_fsi/ChApiFsi.h](ChApiFsi.h.tsv) | 25 | Modules only | FSI symbols use Rust pub visibility across the crate |
+| [src/chrono_parsers/ChApiParsers.h](ChApiParsers.h.tsv) | 47 | Modules only | the C++ parsers namespace groups four independent public Rust modules |
+
 ## Open entries by C++ folder
 
 | C++ folder | Audits | Entries | Open | N/A | Closed | Closed of applicable |

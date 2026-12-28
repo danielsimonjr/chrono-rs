@@ -21,6 +21,7 @@ measure inventory status and cannot be converted to a completion percentage.
 **Declaration coverage is 99.91%** (28,100 of 28,124 applicable entries).
 Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
 The audit has 24 open and 5,610 inapplicable entries.
+[Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 
 **C++ reference replay pass rate** counts each CSV in [Reference replays](#reference-replays)
@@ -56,6 +57,7 @@ the cited Rust items, browser bindings and tests.
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
+| Rust references | [#553](https://github.com/danielsimonjr/chrono-rs/issues/553) identified 77 module-only and 56 mixed cells at `1877b8c3cd`. Of those 133 declarations, 131 now cite named Rust items, including all 17 affected [Bullet classes](audits/bullet.folder.tsv). The FSI export macro and parser namespace have [module-wide rationales](audits/README.md#rust-references). | Keep each declaration in the applicable denominator once, including declarations whose Rust, JavaScript or test evidence is incomplete. Only wholly inapplicable declarations are excluded. |
 | Source coverage | [#408](https://github.com/danielsimonjr/chrono-rs/pull/408) added 596 entries from 19 previously omitted files. The expanded review found 201 open entries across 33,734 declarations. | Review numerical behavior even for entries with named tests. |
 | Multicore math | [#417](https://github.com/danielsimonjr/chrono-rs/pull/417) reduced that count to 104. Focused Rust and Wasm tests replay 20 vector, 28 helper and 12 compact-operation samples. | Keep scalar and SIMD differences explicit. The C++ AVX padding defect in [#422](https://github.com/danielsimonjr/chrono-rs/issues/422) has no stable numerical result to reproduce. |
 | Shell tires | [#411](https://github.com/danielsimonjr/chrono-rs/pull/411) passed seven native tests and the Wasm tire suite. The five small C++ tire fixtures cover eight material coefficients. | Five of 400 lug connections choose the other triangle at a distance tie. See also [#406](https://github.com/danielsimonjr/chrono-rs/issues/406) for wheel offset behavior. |
