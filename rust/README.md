@@ -1130,7 +1130,7 @@ const force = world.meshLinkReaction(link), { x, v } = world.mesh(rope).node(1, 
 ```
 
 - [system_mesh.rs](tests/system_mesh.rs) and [system_mesh.mjs](tests/system_mesh.mjs) step the tables `fea-mixed-step` and `fea-mixed-mate` with their rigid body in the system: 1.1e-10 on the states and 5.4e-10 on the reactions.
-- [system_mesh_beam.rs](tests/system_mesh_beam.rs) and system_mesh.mjs restart 20 steps from compiled states ([system-mesh-beam](tests/system-mesh-beam.csv)): three Euler beams on a moving body agree to 3.4e-16 m and 2.7e-13 m/s. Three ANCF cables on a moving body, and a body that hangs on them, agree to 1.1e-10 m and 1.1e-7 m/s: ChElementCableANCF takes its stiffness by finite differences, and a shift of the nodes by 1e-15 m changes the compiled velocities by up to 3e-7 m/s.
+- [system_mesh_beam.rs](tests/system_mesh_beam.rs) and system_mesh.mjs restart 20 steps from compiled states ([system-mesh-beam](tests/system-mesh-beam.csv)): three Euler beams on a moving body agree to 3.4e-16 m and 2.7e-13 m/s. Three ANCF cables on a moving body, and a body that hangs on them, agree to 1.1e-10 m and 1.1e-7 m/s: ChElementCableANCF takes its stiffness by finite differences. See the [step order, supported scenes and sensitivity measurements](SYSTEM_MESH.md) for the exception on a build with native CPU instructions.
 - A system with a mesh refuses the timesteppers other than the default, the steps and state solves of rigid bodies alone (`step_explicit`, `step_projected`, `step_implicit_hydraulics`, `state_solve`, the descriptor), and gives no checkpoint. A step whose matrix or factors exceed the storage limit fails with `StepFailure::StorageLimit` and leaves the system unchanged.
 
 ### Shafts of a system

@@ -1,0 +1,54 @@
+name: C++ system mesh sensitivity
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/system-mesh.yml'
+      - 'src/chrono/fea/ChElementCableANCF.*'
+      - 'src/tests/rust/system-mesh-beam.sh'
+      - 'rust/tests/system_mesh*'
+      - 'rust/src/physics/fea_mesh.rs'
+      - 'rust/src/wasm/assembly/system_meshes.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: system-mesh-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  mesh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared C++ core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_USE_SIMD=OFF \
+            -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Rebuild the three scenes and perturb the first free interior cable node
+        run: bash src/tests/rust/system-mesh-beam.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/results" --sensitivity
+      - uses: actions/upload-artifact@v4
+        with:
+          name: system-mesh-cpp
+          path: ${{ runner.temp }}/results/*.csv
+          if-no-files-found: error
+      - name: Replay the generated reference from native Rust and WebAssembly
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CHRONO_MESH_REFERENCE: ${{ runner.temp }}/results/system-mesh-beam.csv
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo test --locked -p chrono_rs --test system_mesh --test system_mesh_beam -- --nocapture
+          cargo build --locked -p chrono_rs --target wasm32-unknown-unknown --lib
+          node rust/tests/system_mesh.mjs target/wasm32-unknown-unknown/debug/chrono_rs.wasm

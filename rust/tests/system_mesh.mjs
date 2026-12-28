@@ -3,6 +3,7 @@
 // src/tests/rust/system-mesh-beam.sh), the calls of the mesh list, and the state after rejected calls.
 // Tolerances as in the two native replays, where the bounds of the cable scenes are explained.
 import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
@@ -88,8 +89,10 @@ for (const name of ["fea-mixed-step.csv", "fea-mixed-mate.csv"]) {
 }
 
 // Beams on moving bodies, each step from the reference state of the row before it.
-const beams = await table("system-mesh-beam.csv");
+const reference = process.env.CHRONO_MESH_REFERENCE;
+const beams = await table(reference === undefined ? "system-mesh-beam.csv" : pathToFileURL(reference));
 assert.equal(beams.length, 63);
+const failures = [];
 const parts = (row, scene, object) => {
     const [np, nv] = object === 0 || scene === 1 ? [7, 6] : [6, 6];
     const at = object === 0 ? 5 : 24 + (object - 1) * (np + 2 * nv);
@@ -104,6 +107,11 @@ const setBody = (w, body, row, scene) => {
 };
 for (const scene of [0, 1, 2]) {
     const rows = beams.filter(r => r[0] === scene);
+    assert.deepEqual(rows.map(r => r[1]), Array.from({ length: 21 }, (_, i) => i));
+    for (const row of rows) {
+        assert.equal(row.length, scene === 1 ? 100 : 96);
+        assert.ok(row.every(Number.isFinite));
+    }
     const kind = scene === 1 ? "xyzrot" : "xyzD";
     const w = await world();
     const body = w.addBody({ mass: 5, inertia: [0.2, 0.3, 0.4] });
@@ -126,9 +134,17 @@ for (const scene of [0, 1, 2]) {
     const links = [["frame", "slope"], ["mate"], ["frame"]][scene]
         .map(k => w.addMeshLink(k, mesh, scene === 2 ? 3 : 0, body));
     const nodes = w.mesh(mesh);
+    const peaks = [0, 0, 0, 0];
     const errors = [0, 0, 0, 0];
     let samples = 0;
     for (let step = 1; step <= 20; step++) {
+        const observe = (level, actual, expected) => {
+            assert.equal(actual.length, expected.length);
+            const next = largest(errors[level], actual, expected);
+            assert.ok(Number.isFinite(next));
+            if (next > errors[level]) peaks[level] = step;
+            errors[level] = next;
+        };
         const [from, to] = [rows[step - 1], rows[step]];
         setBody(w, body, from, scene);
         for (let n = 0; n < 4; n++) {
@@ -145,18 +161,20 @@ for (const scene of [0, 1, 2]) {
             states.push([x, v, nodes.nodeAcceleration(n)]);
         }
         states.forEach((got, object) => parts(to, scene, object).forEach((expected, level) => {
-            errors[level] = largest(errors[level], got[level], expected);
+            observe(level, got[level], expected);
             samples += expected.length;
         }));
         if (scene !== 1) {
-            errors[3] = largest(errors[3], w.meshLinkReaction(links[0]), to.slice(2, 5));
+            observe(3, w.meshLinkReaction(links[0]), to.slice(2, 5));
             samples += 3;
         }
     }
-    console.log(`system-mesh-beam.csv scene ${scene}: ${samples} samples, position, velocity, acceleration, force ${errors}`);
+    assert.equal(samples, scene === 1 ? 1900 : 1880);
+    console.log(`system-mesh-beam.csv scene ${scene}: ${samples} samples, position, velocity, acceleration, force ${errors}, peak steps ${peaks}`);
     const bounds = scene === 1 ? [3e-15, 2.5e-12, 2.5e-9, 1e-6] : [1e-9, 5e-7, 5e-4, 1e-5];
-    errors.forEach((e, i) => assert.ok(e < bounds[i], `scene ${scene}: ${errors}`));
+    if (errors.some((e, i) => e >= bounds[i])) failures.push({ scene, errors });
 }
+assert.deepEqual(failures, []);
 
 // The mesh list, and calls that the system rejects.
 {
