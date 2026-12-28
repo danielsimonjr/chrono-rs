@@ -782,8 +782,10 @@ models-tires-deep.csv	models-tires		deep.csv
 models-tires-mount.csv	models-tires		mount.csv
 models-tires-right.csv	models-tires		right.csv
 models-tires.csv	models-tires		tires.csv
-models-feda-tire-pressure.csv	models-feda-tire		pressure.csv
-models-feda-tire.csv	models-feda-tire		sweep.csv
+# The compatibility sweeps require Chrono_vehicle and the generator from 47d2a9b0d1.
+models-feda-tire-corrected.csv	models-feda-tire		sweep.csv
+models-feda-tire-pressure.csv	models-feda-tire	?	-
+models-feda-tire.csv	models-feda-tire	?	-
 models-wrapper.csv	models-wrapper		run.csv
 models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv
 models-truck-wrappers-defaults.csv	models-truck-wrappers		defaults.csv
