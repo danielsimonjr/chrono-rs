@@ -40,3 +40,7 @@ add_test(NAME utest_VEH_scm_gpu_fallback_nodevice
 set_tests_properties(utest_VEH_scm_gpu_fallback_nodevice PROPERTIES
                      LABELS "vehicle"
                      ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1;HIP_VISIBLE_DEVICES=-1;SCM_UTEST_EXPECT_NO_GPU=1")
+
+if(TARGET Chrono_vehicle_cosim)
+    build_utests(YES "utest_VEH_cosim_obstacle" "vehicle" "Chrono_vehicle_cosim")
+endif()

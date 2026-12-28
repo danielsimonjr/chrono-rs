@@ -70,9 +70,9 @@ class CH_VEHICLE_API ChVehicleCosimTerrainNodeChrono : public ChVehicleCosimTerr
     struct RigidObstacle {
         std::string m_mesh_filename;          ///< OBJ file with mesh specification
         double m_density;                     ///< material density
-        ChVector3d m_init_pos;                ///< initial position of obstacle
-        ChQuaternion<> m_init_rot;            ///< initial orientation of obstacle
-        ChVector3d m_oobb_center;             ///< center of bounding box
+        ChVector3d m_init_pos;                ///< world position of the OBJ origin
+        ChQuaternion<> m_init_rot;            ///< orientation of the OBJ axes in world coordinates
+        ChVector3d m_oobb_center;             ///< center of bounding box in OBJ coordinates
         ChVector3d m_oobb_dims;               ///< dimensions of bounding box
         ChContactMaterialData m_contact_mat;  ///< contact material parameters
     };
@@ -190,6 +190,14 @@ class CH_VEHICLE_API ChVehicleCosimTerrainNodeChrono : public ChVehicleCosimTerr
     bool m_fixed_proxies;                           ///< are proxies fixed to ground?
 
     std::vector<RigidObstacle> m_obstacles;  ///< list of rigid obstacles
+
+    // Return the centroidal body and the OBJ-to-body transform for terrain-specific attachments.
+    static std::pair<std::shared_ptr<ChBody>, ChFramed> CreateObstacleBody(
+        const RigidObstacle& obstacle,
+        std::shared_ptr<ChTriangleMeshConnected> mesh,
+        ChContactMethod method,
+        double radius,
+        utils::ChBodyGeometry* fsi_geometry = nullptr);
 };
 
 /// @} vehicle_cosim_chrono

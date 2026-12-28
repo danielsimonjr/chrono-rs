@@ -237,37 +237,12 @@ void ChVehicleCosimTerrainNodeGranularSPH::Construct() {
     }
 
     // Add all rigid obstacles
-    for (auto& b : m_obstacles) {
-        // Estimate obstacle inertial properties
-        auto trimesh = chrono_types::make_shared<ChTriangleMeshConnected>();
-        trimesh->LoadWavefrontMesh(GetChronoDataFile(b.m_mesh_filename), true, true);
-        double mass;
-        ChVector3d barycenter;
-        ChMatrix33<> inertia;
-        trimesh->ComputeMassProperties(true, mass, barycenter, inertia);
-
-        // Create obstacle body
-        auto body = chrono_types::make_shared<ChBody>();
+    for (const auto& b : m_obstacles) {
+        auto mesh = ChTriangleMeshConnected::CreateFromWavefrontFile(GetChronoDataFile(b.m_mesh_filename), true, true);
+        auto geometry = chrono_types::make_shared<utils::ChBodyGeometry>();
+        auto [body, mesh_to_body] = CreateObstacleBody(b, mesh, m_method, 0.01, geometry.get());
         body->SetName("obstacle");
         body->SetTag(tag_obstacles);
-        body->SetPos(b.m_init_pos);
-        body->SetRot(b.m_init_rot);
-        body->SetMass(mass * b.m_density);
-        body->SetInertia(inertia * b.m_density);
-        body->SetFixed(false);
-        body->EnableCollision(true);
-
-        // Set obstacle geometry
-        double thickness = 0.01;
-        auto geometry = chrono_types::make_shared<utils::ChBodyGeometry>();
-        geometry->materials.push_back(b.m_contact_mat);
-        geometry->coll_meshes.push_back(utils::ChBodyGeometry::TrimeshShape(VNULL, QUNIT, GetChronoDataFile(b.m_mesh_filename), VNULL, 1.0, thickness, 0));
-
-        // Create visualization and collision shapes
-        geometry->CreateVisualizationAssets(body, VisualizationType::COLLISION);
-        geometry->CreateCollisionShapes(body, 2, m_method);
-
-        // Add the obstacle body to the underlying Chrono and FSI systems (obstacles may be embedded)
         m_system->AddBody(body);
         m_terrain->AddRigidBody(body, geometry, true);
     }
