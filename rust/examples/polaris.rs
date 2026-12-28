@@ -1,5 +1,7 @@
 //! Rebuild the bare-rim Polaris and resume the Wasm checkpoint while the
 //! driveline is holding its previous loads below the 20 N m update threshold.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -76,7 +78,7 @@ fn main() {
         };
         let pedal = if i > 120 { 0.04 } else { 0. };
         if i == 100 {
-            (couplings, world, train) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            (couplings, world, train) = resume::restore(&bytes).expect("invalid checkpoint");
         } else if i > 0 {
             assert!(set_steering(&mut world, actuator, input));
             if i == 121 {

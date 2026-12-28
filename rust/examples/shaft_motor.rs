@@ -1,12 +1,14 @@
 //! Replay a WebAssembly motor checkpoint using Chrono's quintic rise law.
-use chrono_rs::{functions::poly345, shaft::checkpoint::load};
+#[path = "support/standalone.rs"]
+mod resume;
+use chrono_rs::functions::poly345;
 use std::{env, f64::consts::TAU, fs};
 
 fn main() {
     let mut args = env::args_os().skip(1);
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected shaft-motor.csv")).unwrap();
-    let mut train = load(&bytes).expect("invalid motor checkpoint");
+    let mut train = resume::restore(&bytes).expect("invalid motor checkpoint");
     let mut rows = csv.lines().skip(1);
     let dt = 0.001;
     let mut worst = [0_f64; 2];

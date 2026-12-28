@@ -1,5 +1,6 @@
 //! Replay the free-housing right-angle gearbox from a Wasm checkpoint.
-use chrono_rs::coupled::Couplings;
+#[path = "support/coupled.rs"]
+mod resume;
 use std::{env, fs};
 
 fn main() {
@@ -7,7 +8,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected gearbox.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid gearbox checkpoint");
+        resume::restore(&bytes).expect("invalid gearbox checkpoint");
     let mut rows = csv.lines().skip(1);
     let mut worst = 0_f64;
     for i in 1..=1000 {

@@ -1,5 +1,9 @@
 //! Native half of rust/tests/vehicle_train.mjs. Generate pre-unification archives with
 //! the native Train and Couplings encoders, then read back the WebAssembly world.
+#[path = "support/coupled.rs"]
+mod coupled;
+#[path = "support/standalone.rs"]
+mod standalone;
 use chrono_rs::{
     coupled::Couplings,
     hmmwv::HmmwvReduced,
@@ -71,6 +75,16 @@ fn generate(dir: &Path) {
 
 fn verify(dir: &Path) {
     let bytes = fs::read(dir.join("mixed.bin")).unwrap();
+    let legacy = |name| fs::read(dir.join(name)).unwrap();
+    let (links, scene, train) = coupled::restore(&legacy("legacy-coupled.bin")).unwrap();
+    assert!(scene.shaft_train().is_none());
+    assert!(!links.links.is_empty());
+    let shafts = standalone::restore(&legacy("legacy-standalone.bin")).unwrap();
+    assert_eq!(train.shafts.len(), shafts.shafts.len());
+    assert!(coupled::restore(&legacy("legacy-ambiguous.bin")).is_none());
+    // Only the world representation preserves the removed shaft slot.
+    assert!(coupled::restore(&bytes).is_none());
+    assert!(standalone::restore(&bytes).is_none());
     let mut world = System::from_checkpoint(&bytes).unwrap();
     let free = world.search_shaft("input").unwrap();
     let result = fs::read_to_string(dir.join("wasm-step.txt")).unwrap();

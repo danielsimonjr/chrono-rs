@@ -1,4 +1,6 @@
 //! Rebuild the Polaris rear test rig and resume the Wasm checkpoint mid-pulse.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     antiroll::AntirollBarSpec,
     axle::ThreeLinkSpec,
@@ -52,7 +54,7 @@ fn main() {
         let load = if i > 80 && i <= 240 { 2500. } else { 0. };
         if i == 120 {
             // The saved state includes the pulse through 12 ms.
-            (couplings, world, train) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            (couplings, world, train) = resume::restore(&bytes).expect("invalid checkpoint");
         } else if i > 0 {
             world
                 .body_mut(axle.spindles[0])
