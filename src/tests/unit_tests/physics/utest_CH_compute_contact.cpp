@@ -62,6 +62,7 @@ ContactForceTest::ContactForceTest() {
             sys->SetContactForceModel(force_model);
             sys->SetTangentialDisplacementModel(tdispl_model);
             sys->SetContactStiff(stiff_contact);
+            sys->SetSolverType(ChSolver::Type::SPARSE_QR);
             system = sys;
 
             float young_modulus = 2e4f;
@@ -154,7 +155,6 @@ ContactForceTest::ContactForceTest() {
     // Setup linear solver
     // -------------------
 
-    std::cout << "Using default solver." << std::endl;
     if (system->GetSolver()->IsIterative()) {
         system->GetSolver()->AsIterative()->SetMaxIterations(100);
         system->GetSolver()->AsIterative()->SetTolerance(5e-9);

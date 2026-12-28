@@ -1,6 +1,7 @@
 //! `NscContact`, `SmcContact` and `ContactContainer` against ChContactNSC, ChContactNSCrolling, ChContactSMC and the two
-//! containers, and the contact hooks of a system in its steps. Reference: src/tests/rust/core-contact-objects.sh, which
-//! writes rust/tests/core-contact-objects.csv and documents the columns of each kind of row.
+//! containers, and the contact hooks of a system in its steps. The historical table from
+//! src/tests/rust/core-contact-objects.sh at `47d2a9b0d1` preserves the old compiled behavior alongside independent
+//! reference columns. The current generator checks the corrected production library against those same formulas.
 use chrono_rs::{
     descriptor::SystemDescriptor,
     fea::contact::ContactError,
@@ -368,7 +369,7 @@ fn nsc_contacts_match_chrono() {
             out
         };
         if stale {
-            // The compiled Reset keeps the terms of the old contact; the default gives the contact of the row before.
+            // Before #493, Reset kept the terms of the old contact; the default gives the contact of the row before.
             // The generator's first object has the row count of the new contact, so both have the same rows.
             check("stale", &mut worst, &run(true), expected, 1., TOLERANCE);
             assert!(error(&run(false), expected, 1.) > 1e-3);
@@ -486,7 +487,7 @@ fn smc_contacts_match_chrono() {
         assert_eq!(insertion.blocks_mut().len(), 1);
         assert_eq!(insertion.blocks_mut()[0].matrix, own);
         assert!(d.0.is_empty());
-        // As compiled, a stiff contact has no Jacobian at all.
+        // Before #479, a stiff contact had no Jacobian.
         compiled.reset(&world, h, hit, &composite).unwrap();
         let null = compiled.jacobian_k().is_none()
             && compiled.jacobian_r().is_none()
@@ -677,7 +678,7 @@ fn containers_match_chrono() {
     println!("containers: {worst:e}");
 }
 
-/// A container of stiff contacts loads and injects one block for each contact, and none as compiled.
+/// A container of stiff contacts loads and injects one block for each contact, and none in pre-#479 compatibility mode.
 #[test]
 fn a_container_injects_the_blocks_of_its_stiff_contacts() {
     let mut world = coated(1);
@@ -1115,7 +1116,7 @@ fn a_ball_rebounds_from_the_stored_speed_of_a_fixed_body() {
     assert_eq!(world.bodies()[0].position, Vec3::ZERO);
 }
 
-/// With the compiled option the flag of SetContactStiff has no effect, as in ChContactSMC.
+/// The compatibility option preserves the inert SetContactStiff flag from before #479.
 #[test]
 fn the_compiled_stiff_flag_has_no_effect() {
     let step = |stiff: bool, inert_contact_stiffness: bool| {
@@ -1248,7 +1249,7 @@ fn a_container_drops_unused_contacts_and_indexes_both_lists() {
 }
 
 /// The option of a container acts on the contacts that it holds: a contact with a compliance that is reset to a rigid one
-/// keeps the compliance as compiled.
+/// keeps the compliance in pre-#493 compatibility mode.
 #[test]
 fn the_compiled_option_of_a_container_reaches_its_contacts() {
     let world = coated(0);
@@ -1285,7 +1286,7 @@ fn the_compiled_option_of_a_container_reaches_its_contacts() {
     assert!(first > 0. && kept == first, "{first} {kept}");
     assert_eq!(run(false), (first, 0.));
 
-    // The Jacobians of a penalty contact are absent as compiled.
+    // The compatibility option reproduces the missing Jacobians from before #479.
     let mut world = coated(1);
     world.set_contact_stiff(true);
     let mut container = ContactContainer::new(&world).unwrap();

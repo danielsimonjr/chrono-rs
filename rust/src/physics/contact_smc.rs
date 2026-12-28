@@ -4,16 +4,9 @@
 //! Lengths are in m, forces in N, torques in N m. A force acts on body B, its opposite on body A. States have the
 //! layout of [super::BodyContactable].
 //!
-//! Documented behaviour is the default. Three results of the compiled class differ, and
-//! [SmcContact::set_compiled_quirks] gives them:
-//! - `ChSystemSMC::SetContactStiff(true)` promises the Jacobians of the contact forces, but the bodies of
-//!   CreateJacobians, CalculateJacobians and ContKRMmatricesLoad are commented out (ChContactSMC.cpp:293-311, 313-388,
-//!   420-429), so GetJacobianK, GetJacobianR and GetJacobianKRM return null.
-//! - CalculateQ expresses the contact points in the collision reference frame and moves them with the frame of the
-//!   center of mass (ChContactSMC.cpp:246-251, ChBody.cpp GetContactPoint), so the overlap at the current state is wrong
-//!   for a body whose two frames differ.
-//! - CalculateQ takes the speeds of the points from `ChBody::GetContactPointSpeed`, whose arm stays in body axes (see
-//!   [super::BodyContactable::with_compiled_quirks]).
+//! [SmcContact::set_compiled_quirks] replays the historical C++ results from `47d2a9b0d1`. That version omitted
+//! stiff contact Jacobians (#479), transformed collision-reference coordinates as center-of-mass coordinates (#504)
+//! and mixed local and world axes in point velocities (#502). The default uses the corrected behavior.
 use super::{contact_material::CompositeSmc, contact_nsc::to_plane, smc, Hit, System};
 use crate::{
     descriptor::{DescriptorInsertion, KrmBlock},
@@ -114,7 +107,7 @@ impl SmcContact {
         Ok(())
     }
 
-    /// With `true`, the contact behaves as the compiled class: see the module documentation. The next [Self::reset] or
+    /// With `true`, the contact behaves as the historical C++ class did: see the module documentation. The next [Self::reset] or
     /// [Self::calculate_q] uses it.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;

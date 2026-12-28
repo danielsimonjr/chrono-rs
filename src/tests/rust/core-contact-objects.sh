@@ -2,8 +2,10 @@
 # Usage: bash src/tests/rust/core-contact-objects.sh BUILD OUT (shared Chrono_core)
 # The contact objects ChContactNSC, ChContactNSCrolling and ChContactSMC and the containers ChContactContainerNSC and
 # ChContactContainerSMC on five bodies: 0 fixed with a stored speed, 1 free and turned, 2 a ChBodyAuxRef with an offset
-# and turned reference frame, 3 asleep, 4 free. ChContactSMC.cpp is compiled here with the code of its Jacobians, which
-# the source keeps in block comments; the same program with the library's own class writes the rows 5.
+# and turned reference frame, 3 asleep, 4 free. This probe uses the production library only.
+# The historical fixture in rust/tests/core-contact-objects.csv and the generator at 47d2a9b0d1 preserve
+# the pre-#493 compliance, pre-#502/#504 trial forces and pre-#479 null accessor flag for compiled quirks.
+# Generate current results in a separate directory. Compare with the independent Q, K and R columns and row 9.
 # A row holds its kind, its inputs and its results; the inputs of a contact are the bodies A and B, the points on A and
 # B, the normal (3 each), the distance and the effective radius (13 numbers). Kinds:
 #   0 NSC contact: contact, composite (11), stale, h, c, clamp, recovery, cache (1 or 0, then 3); then the rows n, the
@@ -37,11 +39,6 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-# The comment marks alone on a line after CreateJacobians enclose the code of the three Jacobian functions. That code takes
-# a new ChStateDelta to be zero, but its constructor leaves the values uninitialized (ChState.h:128), so zero the two
-# perturbations.
-sed '/ChContactSMC::CreateJacobians/,$ { /^    \/\*$/d; /^    \*\/$/d }; s/ChStateDelta \(prtrb[AB]\)(.*;$/& \1.setConstant(0);/' "$root/src/chrono/physics/ChContactSMC.cpp" \
-    > "$tmp/ChContactSMC.cpp"
 cat > "$tmp/objects.cpp" <<'CPP'
 #include <cstring>
 #include <iomanip>
@@ -309,7 +306,11 @@ void smc(World<ChSystemSMC>& sys, const Contact& hit, const Smc13& values, int m
     const States at = moved(dx, dw);
     Vec q(12);
     c.CalculateQ(at.xa, at.wa, at.xb, at.wb, mat, q);
-    row.vector(q).vector(right_q(c, a, b, hit.pa, hit.pb, hit.n, at, mat));
+    const auto expected = right_q(c, a, b, hit.pa, hit.pb, hit.n, at, mat);
+    if (!q.isApprox(expected, 1e-11)) throw std::runtime_error("SMC trial force");
+    row.vector(q).vector(expected);
+    if (!c.GetJacobianK() || !c.GetJacobianR() || !c.GetJacobianKRM())
+        throw std::runtime_error("missing stiff contact Jacobian");
     row.matrix(*c.GetJacobianK()).matrix(*c.GetJacobianR());
     ChMatrixDynamic<> K(12, 12), J(12, 12);
     const Vec zero = Vec::Zero(12), q0 = right_q(c, a, b, hit.pa, hit.pb, hit.n, s, mat);
@@ -319,6 +320,16 @@ void smc(World<ChSystemSMC>& sys, const Contact& hit, const Smc13& values, int m
         K.col(i) = (right_q(c, a, b, hit.pa, hit.pb, hit.n, moved(d, zero), mat) - q0) * (-1 / 1e-5);
         J.col(i) = (right_q(c, a, b, hit.pa, hit.pb, hit.n, moved(zero, d), mat) - q0) * (-1 / 1e-5);
     }
+    // Forward differences divide force roundoff by 1e-5. Use the Rust and Wasm tolerance per column.
+    auto verify = [&](const ChMatrixDynamic<>& actual, const ChMatrixDynamic<>& reference) {
+        const double tol = 1e-7 * std::max(c.GetContactForceAbs().Length(), reference.cwiseAbs().maxCoeff());
+        for (int i = 0; i < 12; ++i) {
+            if (!((actual.col(i) - reference.col(i)).cwiseAbs().maxCoeff() <= tol))
+                throw std::runtime_error("incorrect stiff contact Jacobian");
+        }
+    };
+    verify(*c.GetJacobianK(), K);
+    verify(*c.GetJacobianR(), J);
     row.matrix(K).matrix(J);
     c.ContKRMmatricesLoad(0.3, 0.7);
     row.matrix(const_cast<ChKRMBlock*>(c.GetJacobianKRM())->GetMatrix());
@@ -521,18 +532,6 @@ void steps(int scene, const Record& body, const Record& own, double h) {
     }
 }
 
-// A body whose point speeds at a given state are those of ChFrameMoving: ChBody.cpp:721-730 leaves the arm of the point
-// in body axes, which changes the derivatives with respect to the rotation of a spinning body.
-struct RightBody : ChBody {
-    ChVector3d GetContactPointSpeed(const V& p) override { return PointSpeedLocalToParent(TransformPointParentToLocal(p)); }
-    ChVector3d GetContactPointSpeed(const V& local, const ChState& x, const ChStateDelta& w) override {
-        ChFrameMoving<> f(ChCoordsysd(x.segment(0, 7)));
-        f.SetPosDt(V(w.segment(0, 3)));
-        f.SetAngVelLocal(V(w.segment(3, 3)));
-        return f.PointSpeedLocalToParent(local);
-    }
-};
-
 // One linearized implicit step of two balls with a stiff contact.
 void stiff(const Record& material, const V& v, const V& w, double h) {
     ChSystemSMC sys;
@@ -544,7 +543,7 @@ void stiff(const Record& material, const V& v, const V& w, double h) {
     auto floor = chrono_types::make_shared<Floor<ChContactMaterialSMC>>();
     floor->own = surface((ChContactMaterialSMC*)nullptr, material);
     for (int k = 0; k < 3; ++k) {
-        auto b = chrono_types::make_shared<RightBody>();
+        auto b = chrono_types::make_shared<ChBody>();
         b->SetMass(1.5);
         b->SetInertiaXX(V(0.04, 0.05, 0.06));
         b->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeSphere>(floor->own, 0.25));
@@ -615,11 +614,6 @@ CPP
 flags=(-std=c++17 -O2 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build"
     -isystem "$eigen")
 link=(-L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core)
-"${CXX:-$compiler}" "${flags[@]}" -c "$tmp/objects.cpp" -o "$tmp/objects.o" &
-"${CXX:-$compiler}" "${flags[@]}" -c "$tmp/ChContactSMC.cpp" -o "$tmp/smc.o" &
-wait -n
-wait -n
-"${CXX:-$compiler}" "$tmp/objects.o" "$tmp/smc.o" "${link[@]}" -o "$tmp/objects"
-"${CXX:-$compiler}" "$tmp/objects.o" "${link[@]}" -o "$tmp/library"
-{ "$tmp/objects"; "$tmp/library" compiled; } > "$tmp/table.csv"
+"${CXX:-$compiler}" "${flags[@]}" "$tmp/objects.cpp" "${link[@]}" -o "$tmp/objects"
+{ "$tmp/objects"; "$tmp/objects" compiled; } > "$tmp/table.csv"
 mv "$tmp/table.csv" "$out/core-contact-objects.csv"

@@ -1,4 +1,4 @@
-// Replays rust/tests/core-contact-objects.csv (src/tests/rust/core-contact-objects.sh, which documents its rows) through
+// Replays rust/tests/core-contact-objects.csv (src/tests/rust/core-contact-objects.sh at 47d2a9b0d1) through
 // createNscContact, createSmcContact and createContactContainer of a world and through its contact hooks, with the
 // tolerances of core_contact_objects.rs. Then rejections, limits and memory.
 import assert from "node:assert/strict";
@@ -193,7 +193,7 @@ const geometry = s => [...s.plane.flat(), ...s.coords.position, ...s.coords.rota
         const { K, R, KRM } = o.state().jacobians;
         assert.deepEqual(KRM, K.map((k, i) => k * 0.3 + R[i] * 0.7));
         assert.equal(d.rest().length, 0);
-        // As compiled, a stiff contact has no Jacobian.
+        // Before #479, a stiff contact had no Jacobian.
         o.setCompiledQuirks(true);
         o.reset(step, contact, composite);
         assert.deepEqual([+(o.state().jacobians === null)], table(5)[0]);
@@ -285,7 +285,7 @@ for (const [code, method] of ["nsc", "smc"].entries()) {
     assert.deepEqual(container.contact(0).force.length, 3);
     assert.throws(() => container.contact(container.numContacts()));
     if (method === "smc") {
-        // One block for each stiff contact, and none as compiled.
+        // One block for each stiff contact, and none in pre-#479 compatibility mode.
         world.registerAddContactCallback(null);
         world.setContactStiff(true);
         for (const quirks of [false, true]) {

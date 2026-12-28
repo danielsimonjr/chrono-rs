@@ -383,4 +383,148 @@ TEST(ContactState, PenaltyForcesUseCenterOfMassCoordinates) {
     }
 }
 
+struct ContactDescriptor : ChSystemDescriptor {
+    size_t Count() const { return m_KRMblocks.size(); }
+    ChKRMBlock* First() { return m_KRMblocks.front(); }
+};
+
+TEST(ContactState, StiffContactJacobians) {
+    ChSystemSMC sys;
+    sys.SetContactForceModel(ChSystemSMC::Hooke);
+    sys.UseMaterialProperties(false);
+    sys.SetContactStiff(true);
+    ChBody a;
+    ChBodyAuxRef b;
+    b.SetFrameRefToCOM(ChFramed(0.2 * VECT_X, QuatFromAngleY(0.3)));
+    b.SetFrameCOMToAbs(ChFramed(ChVector3d(1.5, 0.2, -0.1), QuatFromAngleZ(0.4)));
+    a.SetRot(QuatFromAngleX(-0.3));
+    a.SetPosDt(ChVector3d(0, 0.01, 0.02));
+    b.SetAngVelLocal(ChVector3d(0.1, -0.05, 0.2));
+
+    ChContactMaterialCompositeSMC mat;
+    mat.kn = 1000;
+    mat.gn = 10;
+    auto hit = Contact(a, b, 0.01);
+    ChContactSMC contact(sys.GetContactContainer().get(), &a, &b, hit, mat);
+    const auto force = contact.GetContactForceAbs();
+    ASSERT_NE(contact.GetJacobianK(), nullptr);
+    ASSERT_NE(contact.GetJacobianR(), nullptr);
+    ASSERT_NE(contact.GetJacobianKRM(), nullptr);
+    ContactDescriptor descriptor;
+    contact.ContInjectKRMmatrices(descriptor);
+    ASSERT_EQ(descriptor.Count(), 1u);
+    auto block = descriptor.First();
+    EXPECT_EQ(block, contact.GetJacobianKRM());
+    ASSERT_EQ(block->GetNumVariables(), 2u);
+    EXPECT_EQ(block->GetVariable(0), &a.Variables());
+    EXPECT_EQ(block->GetVariable(1), &b.Variables());
+
+    const auto& k = *contact.GetJacobianK();
+    const auto& r = *contact.GetJacobianR();
+    const auto& krm = block->GetMatrix();
+    for (auto matrix : {&k, &r, &krm}) {
+        ASSERT_EQ(matrix->rows(), 12);
+        ASSERT_EQ(matrix->cols(), 12);
+        ASSERT_TRUE(matrix->allFinite());
+    }
+    EXPECT_TRUE(krm.isZero());
+    EXPECT_NEAR(k(0, 0), mat.kn, 1e-7);
+    EXPECT_NEAR(r(0, 0), 0.5 * mat.gn, 1e-7);
+
+    const RigidState sa(a), sb(b);
+    const auto current = HookeQ(a, b, hit, sa, sb, mat);
+    // Use the same one-sided step as the library. The 1e-7 absolute tolerance includes
+    // roundoff in the independent rigid-frame transforms divided by the 1e-5 perturbation.
+    constexpr double h = 1e-5;
+    for (int j = 0; j < 12; ++j) {
+        SCOPED_TRACE(j);
+        RigidState ta(sa), tb(sb);
+        ChStateDelta dx(6, nullptr);
+        dx.setConstant(0);
+        dx(j % 6) = h;
+        if (j < 6)
+            static_cast<ChContactable&>(a).ContactableIncrementState(sa.x, dx, ta.x);
+        else
+            static_cast<ChContactable&>(b).ContactableIncrementState(sb.x, dx, tb.x);
+        const auto moved = HookeQ(a, b, hit, ta, tb, mat);
+        EXPECT_NEAR((k.col(j) + (moved - current) / h).norm(), 0, 1e-7);
+        ta.x = sa.x;
+        tb.x = sb.x;
+        (j < 6 ? ta : tb).w(j % 6) += h;
+        const auto faster = HookeQ(a, b, hit, ta, tb, mat);
+        EXPECT_NEAR((r.col(j) + (faster - current) / h).norm(), 0, 1e-7);
+    }
+
+    contact.ContKRMmatricesLoad(1., 0.);
+    EXPECT_TRUE(krm.isApprox(k));
+    contact.ContKRMmatricesLoad(0., 1.);
+    EXPECT_TRUE(krm.isApprox(r));
+    contact.ContKRMmatricesLoad(0.3, 0.7);
+    EXPECT_TRUE(krm.isApprox(0.3 * k + 0.7 * r));
+
+    ChContactSMC copy(contact);
+    ChContactSMC assigned;
+    assigned = copy;
+    EXPECT_NE(copy.GetJacobianKRM(), block);
+    EXPECT_NE(assigned.GetJacobianKRM(), copy.GetJacobianKRM());
+    sys.SetContactStiff(false);
+    descriptor.BeginInsertion();
+    contact.Reset(&a, &b, hit, mat);
+    EXPECT_EQ(contact.GetContactForceAbs(), force);
+    EXPECT_EQ(contact.GetJacobianK(), nullptr);
+    EXPECT_EQ(contact.GetJacobianR(), nullptr);
+    EXPECT_EQ(contact.GetJacobianKRM(), nullptr);
+    contact.ContKRMmatricesLoad(1., 1.);
+    contact.ContInjectKRMmatrices(descriptor);
+    EXPECT_EQ(descriptor.Count(), 0u);
+    EXPECT_TRUE(copy.GetJacobianK()->isApprox(*assigned.GetJacobianK()));
+
+    sys.SetContactStiff(true);
+    ChBody other;
+    contact.Reset(&a, &other, Contact(a, other, 0.01), mat);
+    ASSERT_NE(contact.GetJacobianKRM(), nullptr);
+    EXPECT_EQ(contact.GetJacobianKRM()->GetVariable(1), &other.Variables());
+}
+
+struct SingleHit : ChSystem::CustomCollisionCallback {
+    ChCollisionInfo hit;
+    std::shared_ptr<ChContactMaterialSMC> material = chrono_types::make_shared<ChContactMaterialSMC>();
+
+    void OnCustomCollision(ChSystem* sys) override {
+        sys->GetContactContainer()->AddContact(hit, material, material);
+    }
+};
+
+TEST(ContactState, ImplicitStepIncludesStiffContact) {
+    for (bool stiff : {false, true}) {
+        ChSystemSMC sys;
+        sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+        sys.SetGravitationalAcceleration(VNULL);
+        sys.SetSolverType(ChSolver::Type::SPARSE_QR);
+        sys.SetContactForceModel(ChSystemSMC::Hooke);
+        sys.UseMaterialProperties(false);
+        sys.SetContactStiff(stiff);
+        auto a = chrono_types::make_shared<ChBody>();
+        auto b = chrono_types::make_shared<ChBody>();
+        sys.AddBody(a);
+        sys.AddBody(b);
+        auto collision = chrono_types::make_shared<SingleHit>();
+        collision->hit = Contact(*a, *b, 0.01);
+        collision->material->SetKn(1000);
+        collision->material->SetGn(10);
+        collision->material->SetKt(0);
+        collision->material->SetGt(0);
+        collision->material->SetFriction(0);
+        sys.RegisterCustomCollisionCallback(collision);
+        const double h = 0.001;
+        ASSERT_TRUE(sys.DoStepDynamics(h));
+        // Two unit masses. Relative speed in the implicit resistance and stiffness terms is 2v.
+        double expected = 10 * h;
+        if (stiff)
+            expected /= 1 + 2 * (5 * h + 1000 * h * h);
+        EXPECT_NEAR(a->GetPosDt().x(), -expected, 1e-10);
+        EXPECT_NEAR(b->GetPosDt().x(), expected, 1e-10);
+    }
+}
+
 }  // namespace

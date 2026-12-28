@@ -1178,9 +1178,8 @@ pub struct CompiledQuirks {
     /// accelerations (:594). No setter documents the delay, so the default evaluates every load at the state at the
     /// start of the step. Only the EULER_IMPLICIT_LINEARIZED step reads this switch.
     pub cached_loads: bool,
-    /// Keep the flag of [System::set_contact_stiff] without an effect, as ChSystemSMC::SetContactStiff does: the code
-    /// of the contact Jacobians is in comments (ChContactSMC.cpp:313-388). ChSystemSMC.h documents a stiff contact, so
-    /// the default adds the Jacobians.
+    /// Reproduce the C++ behavior before #479, when [System::set_contact_stiff] only stored the flag.
+    /// The default includes the stiffness and damping Jacobians in the solve.
     pub inert_contact_stiffness: bool,
     /// Give the multipliers of [System::state_gather_reactions] as the compiled links do: zero for the limits of a
     /// ChLinkLock (ChLinkLock.cpp:952, a TODO), and those before [System::constraints_fetch_reactions] for the universal,

@@ -24,6 +24,7 @@ def test_simulate(method):
         sys.SetContactForceModel(force_model)
         sys.SetTangentialDisplacementModel(tdispl_model)
         sys.SetContactStiff(stiff_contact)
+        sys.SetSolverType(chrono.ChSolver.Type_SPARSE_QR)
         system = sys
 
         young_modulus = 2e4
@@ -112,7 +113,6 @@ def test_simulate(method):
     # Setup linear solver
     # -------------------
 
-    print("Using default solver.")
     if system.GetSolver().IsIterative():
         system.GetSolver().AsIterative().SetMaxIterations(100)
         system.GetSolver().AsIterative().SetTolerance(5e-9)
