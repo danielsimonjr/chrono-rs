@@ -150,6 +150,52 @@ TEST(ChSolverPSOR, UnilateralProjection) {
     }
 }
 
+TEST(ChSolverPSOR, RejectExternalInverseBeforeChangingState) {
+    for (bool constrained : {false, true}) {
+        ChVariablesGeneric a(1), b(1);
+        set_variable(a, 1, 1);
+        set_variable(b, 1, 0);
+        ChConstraintTwoGeneric row(&a, &b);
+        row.Get_Cq_a()(0) = 1;
+        row.Get_Cq_b()(0) = -1;
+        ChSystemDescriptor sys;
+        sys.BeginInsertion();
+        sys.InsertVariables(&a);
+        sys.InsertVariables(&b);
+        if (constrained)
+            sys.InsertConstraint(&row);
+        sys.EndInsertion();
+
+        // Reuse the descriptor after a valid local solve, including a cached diagonal.
+        ChSolverPSOR solver;
+        solver.SetMaxIterations(1);
+        solver.Solve(sys);
+        const double error = solver.GetError();
+        const double diagonal = constrained ? row.GetSchurComplement() : 0.;
+        a.State()(0) = 17;
+        b.State()(0) = -3;
+        row.SetLagrangeMultiplier(.75);
+        ChMatrixDynamic<> inverse(2, 2);
+        inverse << .6, .1, .1, .4;
+        sys.SetMassInverse(inverse);
+        for (double factor : {1., 1.25}) {
+            sys.SetMassFactor(factor);
+            for (bool warm : {false, true}) {
+                SCOPED_TRACE(::testing::Message() << constrained << ", " << factor << ", " << warm);
+                solver.EnableWarmStart(warm);
+                EXPECT_THROW(solver.Solve(sys), std::runtime_error);
+                EXPECT_EQ(solver.GetIterations(), 1);
+                EXPECT_DOUBLE_EQ(solver.GetError(), error);
+                EXPECT_DOUBLE_EQ(a.State()(0), 17.);
+                EXPECT_DOUBLE_EQ(b.State()(0), -3.);
+                EXPECT_DOUBLE_EQ(row.GetLagrangeMultiplier(), .75);
+                if (constrained)
+                    EXPECT_DOUBLE_EQ(row.GetSchurComplement(), diagonal);
+            }
+        }
+    }
+}
+
 TEST(ChSolverPSOR, InvalidFactor) {
     ChVariablesGeneric a(1);
     set_variable(a, 1, 1);

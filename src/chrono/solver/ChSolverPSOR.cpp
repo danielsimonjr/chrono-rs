@@ -39,11 +39,10 @@ double ChSolverPSOR::Solve(ChSystemDescriptor& sysd) {
         throw std::runtime_error("ChSolverPSOR: System descriptor includes stiffness or damping matrices.");
     }
 
-    if (!sysd.SupportsSchurComplement()) {
-        std::cerr << "\n\nChSolverPSOR: Can NOT use PSOR solver if\n"
-                  << " - there are stiffness or damping matrices, or\n "
-                  << " - no inverse mass matrix was provided" << std::endl;
-        throw std::runtime_error("ChSolverPSOR: System descriptor does not support Schur complement-based solvers.");
+    // With an external inverse the descriptor skips block-local auxiliary updates.
+    // PSOR needs those blocks for both the free velocity and each row increment.
+    if (sysd.HasMassInverse()) {
+        throw std::runtime_error("ChSolverPSOR: Cannot use an externally supplied inverse mass matrix.");
     }
 
     m_iterations = 0;
