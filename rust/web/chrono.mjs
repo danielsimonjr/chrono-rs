@@ -2975,6 +2975,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         ...loadApi(wasm, id, law => functionLaws?.handle(law)),
         // ChFunction objects of this world, as createFunctionLaw makes them, for setLoadModulation.
         functionLaws() { return (functionLaws ??= functionLawFactory(wasm)).laws; },
+        ...(standalone || coupled ? {
+            // Detected contacts and their composite materials before any user filters or edits.
+            contactCandidates() { return withCallbackContacts(this, contactCandidates); },
+        } : {}),
         ...(standalone ? {
             // World reaction on the first body, about its anchor, by joint insertion index.
             hydraulicJointReaction(handle) {
@@ -3087,8 +3091,6 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 onAddContact = callback;
             },
             getAddContactCallback: () => onAddContact,
-            // The contacts that the callback sees in the next step without filters, each with its `composite` before it.
-            contactCandidates() { return withCallbackContacts(this, contactCandidates); },
             stepFiltered(dt, options) { hooked(this, () => runFiltered(dt, options, false)); },
             ...stateApi,
             stepExplicit(...args) { return hooked(this, () => stateApi.stepExplicit(...args)); },
@@ -16729,7 +16731,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // files { path: text } holds the Wavefront files that chassisCollision "hulls" and "mesh" and tire "rigidMesh"
         // read, by their paths in data/vehicle (vehicleModelFiles lists them); a missing one throws, and so do options
         // that the port does not build yet: two rigid tires on one spindle (CityBus) and deformable tires. The world
-        // does not detect the contacts of the chassis shapes, which vehicleModelContact of createVehicleModels returns.
+        // detects custom HMMWV chassisGeometry contacts with each shape's material in NSC or SMC. The caller
+        // supplies stock chassis contacts using the shapes returned by vehicleModelContact of createVehicleModels.
         // The handle has visualShapes beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function");

@@ -182,14 +182,17 @@ impl System {
     /// [`Self::step`] with the clock of the caller: see [`TimedStep`]. The system comes back at the end, with the result.
     pub fn timed_step(self, dt: f64) -> TimedStep<Self, Result<(), Error>> {
         let callbacks = self.callbacks.clone();
-        self.timed_step_selected(dt, move |hits, slots| callbacks.apply(hits, slots))
+        self.timed_step_selected(dt, move |hits, slots, children| {
+            callbacks.apply(hits, slots, children)
+        })
     }
 
     /// [`Self::timed_step`] with another selection of the contacts, for the default timestepper.
     pub(crate) fn timed_step_selected(
         mut self,
         dt: f64,
-        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error> + 'static,
+        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold], &mut Vec<u64>) -> Result<(), Error>
+            + 'static,
     ) -> TimedStep<Self, Result<(), Error>> {
         TimedStep::new(|time| async move {
             // A step in one part changes the system before its last reading.
@@ -214,7 +217,9 @@ impl System {
     pub(super) fn step_now(&mut self, dt: f64) -> Result<(), Error> {
         let callbacks = self.callbacks.clone();
         let clock = Clock::native(self.timing.clock);
-        let select = |hits: &mut Vec<Hit>, slots: &[ContactManifold]| callbacks.apply(hits, slots);
+        let select = |hits: &mut Vec<Hit>, slots: &[ContactManifold], children: &mut Vec<u64>| {
+            callbacks.apply(hits, slots, children)
+        };
         // A native clock is always ready and never cancels.
         run_now(async { Some(self.step_clocked(dt, select, clock).await) })
             .unwrap_or(Err(Stop::Cancelled))
@@ -238,7 +243,7 @@ impl System {
     async fn step_clocked(
         &mut self,
         dt: f64,
-        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
+        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold], &mut Vec<u64>) -> Result<(), Error>,
         clock: Clock,
     ) -> Result<(), Stop> {
         let mut laps = Laps::start(clock).await?;

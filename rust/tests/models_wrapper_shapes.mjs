@@ -466,3 +466,30 @@ for (const tire of ["rigid", "rigidMesh"]) {
     assert.deepEqual(view.collisionShapeInstance(0).frame.position, [0, 0, 1]);
     assert.equal(view.collisionShapeInstance(1), null);
 }
+
+// The ChBodyGeometry/Bullet probe in src/tests/rust/hmmwv-chassis-materials.sh.
+for (const name of ["HMMWV_Full", "HMMWV_Reduced"]) {
+    for (const method of ["nsc", "smc"]) {
+        const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        const { world } = system;
+        if (method === "smc") world.setSmc();
+        const chassisGeometry = {
+            materials: [{ mu: 0.125, cr: 0.25, kn: 40000 }, { mu: 0.5, cr: 0.125, kn: 80000 }],
+            collSpheres: [{ position: [-1, 0, 0], radius: 0.4, material: 1 },
+                { position: [1, 0, 0], radius: 0.4, material: 0 }],
+        };
+        const car = system.addVehicleModel(name, { position: [0, 0, 0], chassisGeometry, tire: "tmeasy" });
+        for (const x of [1, -1]) world.addBody({ position: [x, 0, -0.59], fixed: true, radius: 0.2 });
+        const hits = world.contactCandidates().sort((a, b) => a.pointA[0] - b.pointA[0]);
+        assert.equal(hits.length, 2);
+        assert.ok(hits.every(h => h.a === car.chassis || h.b === car.chassis));
+        assert.ok(hits[0].pointA[0] < 0 && hits[1].pointA[0] > 0);
+        if (method === "smc") {
+            assert.deepEqual(hits.map(({ composite: m }) => [m.mu, m.cr, m.kn]),
+                [[0.5, 0.125, 140000], [0.125, 0.25, 120000]]);
+        } else {
+            assert.deepEqual(hits.map(({ composite: m }) => [m.staticFriction, m.restitution]),
+                [[0.5, 0.125], [0.125, 0.25]]);
+        }
+    }
+}

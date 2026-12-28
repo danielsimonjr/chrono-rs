@@ -171,7 +171,7 @@ impl Surface {
     /// The ChContactMaterialSMC of the surface: friction and restitution from [super::Material] (0.6 and 0.4 when
     /// unset), the elastic constants and the four coefficients with the two adhesions. The rigid surfaces carry no
     /// Perko adhesion and no rolling or spinning resistance.
-    fn material(&self) -> ContactMaterialSmc {
+    pub(super) fn material(&self) -> ContactMaterialSmc {
         ContactMaterialSmc {
             friction: SurfaceFriction {
                 static_friction: self.material.friction.unwrap_or(0.6) as f32,

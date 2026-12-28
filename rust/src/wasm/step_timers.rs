@@ -30,7 +30,7 @@ pub extern "C" fn step_timed_begin(dt: f64, time: f64, count: i32) -> bool {
             match select {
                 Some(select) if now == time => WORLD
                     .take()
-                    .timed_step_selected(dt, move |hits, _| select(hits)),
+                    .timed_step_selected(dt, move |hits, _, children| select(hits, children)),
                 _ => return false,
             }
         }

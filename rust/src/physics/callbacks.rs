@@ -84,6 +84,7 @@ impl Callbacks {
         &self,
         hits: &mut Vec<Hit>,
         slots: &[super::ContactManifold],
+        children: &mut Vec<u64>,
     ) -> Result<(), Error> {
         if !self.active() {
             return Ok(());
@@ -113,7 +114,7 @@ impl Callbacks {
             }
         }
         let mut keep = keep.into_iter();
-        hits.retain(|_| keep.next() == Some(true));
+        super::retain_hits(hits, children, |_| keep.next() == Some(true));
         Ok(())
     }
 }

@@ -972,3 +972,116 @@ fn installed_hmmwv_chassis_geometry() {
         assert_eq!(car.world.bodies().len(), before);
     }
 }
+
+/// The C++ ChBodyGeometry and Bullet reference in src/tests/rust/hmmwv-chassis-materials.sh.
+/// Read both contacts before solving, then drop the first witness and check that the solver's
+/// callback still receives the coefficients of the surviving child.
+#[test]
+fn installed_hmmwv_per_shape_materials() {
+    use chrono_rs::{
+        multicore_contact::contacts::AddContactCallback,
+        physics::{contact_material::ContactMaterialData, Composite, Hit},
+        utils::body_geometry::{BodyGeometry, SphereShape},
+    };
+    use std::sync::{Arc, Mutex};
+
+    let geometry = BodyGeometry {
+        materials: vec![
+            ContactMaterialData {
+                mu: 0.125,
+                cr: 0.25,
+                kn: 40000.,
+                ..Default::default()
+            },
+            ContactMaterialData {
+                mu: 0.5,
+                cr: 0.125,
+                kn: 80000.,
+                ..Default::default()
+            },
+        ],
+        coll_spheres: vec![
+            SphereShape::new(-Vec3::X, 0.4, 1),
+            SphereShape::new(Vec3::X, 0.4, 0),
+        ],
+        ..BodyGeometry::default()
+    };
+    let coefficients = |m: Composite| match m {
+        Composite::Nsc(m) => [m.static_friction, m.restitution, 0.],
+        Composite::Smc(m) => [m.mu_eff, m.cr_eff, m.kn],
+    };
+    for name in ["HMMWV_Full", "HMMWV_Reduced"] {
+        let mut model = VehicleModel::new(name).unwrap();
+        model.set_tire_type(TireKind::TMeasy);
+        assert!(model.set_init_position(Frame::IDENTITY));
+        for method in [ContactMethod::Nsc, ContactMethod::Smc] {
+            model.set_contact_method(method);
+            let mut car = model
+                .initialize_with_geometry(&|_| None, Some(&geometry))
+                .unwrap();
+            for x in [1., -1.] {
+                let mut ground = Body::new(1., Vec3::new(x, 0., -0.59)).unwrap();
+                ground.fixed = true;
+                ground.radius = 0.2;
+                car.world.add_body(ground);
+            }
+            let pairs = car.world.contact_candidates().unwrap();
+            assert_eq!(pairs.len(), 2);
+            let smc = method == ContactMethod::Smc;
+            let mut sides = Vec::new();
+            for (hit, m) in &pairs {
+                assert!(hit.a == car.chassis_body() || hit.b == car.chassis_body());
+                let left = hit.contact.point_a.x < 0.;
+                sides.push(left);
+                let expected = if left {
+                    [0.5, 0.125, if smc { 140000. } else { 0. }]
+                } else {
+                    [0.125, 0.25, if smc { 120000. } else { 0. }]
+                };
+                assert_eq!(coefficients(*m), expected);
+            }
+            assert_ne!(sides[0], sides[1]);
+
+            // Contact between two compounds selects different children. Swap the
+            // relative positions to exercise both halves of the dispatcher key.
+            let chassis = car.world.body(car.chassis_body()).unwrap();
+            for direction in [1., -1.] {
+                let mut isolated = System::new(Vec3::ZERO);
+                if smc {
+                    assert!(isolated.set_smc(Some(Default::default())));
+                }
+                isolated.add_body(chassis.clone());
+                let mut other = chassis.clone();
+                other.fixed = true;
+                other.position += Vec3::new(direction * 2., 0., -0.79);
+                isolated.add_body(other);
+                let candidates = isolated.contact_candidates().unwrap();
+                assert_eq!(candidates.len(), 1);
+                assert_eq!(
+                    coefficients(candidates[0].1),
+                    [0.125, 0.125, if smc { 60000. } else { 0. }]
+                );
+                isolated.step(1e-4).unwrap();
+                assert_eq!(isolated.contact_reports().len(), 1);
+                assert!(isolated.contact_reports()[0].force.norm() > 0.);
+            }
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let recorded = seen.clone();
+            car.world
+                .register_add_contact_callback(Some(AddContactCallback::new(
+                    move |_: &Hit, m: &mut Composite| {
+                        recorded.lock().unwrap().push(coefficients(*m))
+                    },
+                )));
+            let keep_left = sides[1];
+            car.world
+                .step_filtered(
+                    1e-4,
+                    |_, _| true,
+                    |hit| (hit.contact.point_a.x < 0.) == keep_left,
+                )
+                .unwrap();
+            assert_eq!(*seen.lock().unwrap(), vec![coefficients(pairs[1].1)]);
+        }
+    }
+}

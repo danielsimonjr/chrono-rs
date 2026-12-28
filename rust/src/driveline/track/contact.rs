@@ -910,7 +910,7 @@ pub fn step_with_custom_contact(
         dt,
         |_| {},
         None,
-        |hits, _| {
+        |hits, _, _| {
             detected = Some(hits.clone());
             Err(Error::InvalidStep)
         },
@@ -945,7 +945,7 @@ pub fn step_with_custom_contact(
             }
         },
         None,
-        |next_hits, _| {
+        |next_hits, _, children| {
             // The step detects the same contacts as the copy.
             let same = next_hits.len() == hits.len()
                 && next_hits
@@ -956,7 +956,7 @@ pub fn step_with_custom_contact(
                 return Err(Error::InvalidBody);
             }
             let mut decisions = keep.iter();
-            next_hits.retain(|_| decisions.next() == Some(&true));
+            crate::physics::retain_hits(next_hits, children, |_| decisions.next() == Some(&true));
             Ok(())
         },
     )?;
