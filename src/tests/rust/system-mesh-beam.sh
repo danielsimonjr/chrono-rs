@@ -24,6 +24,10 @@ out=$(realpath "$2")
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 compiler=$(setting CMAKE_CXX_COMPILER)
+# Match the shared core's Eigen alignment and instruction set. Override
+# GEN_ARCH_FLAGS when a build system supplies the target outside CMake.
+arch=$(grep -m1 -o -e '-march=[^ ]*' "$build/build.ninja" 2>/dev/null || true)
+read -r -a flags <<< "${GEN_ARCH_FLAGS-$arch}"
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/system-mesh-beam.cpp" <<'CPP'
 #include <cstdio>
@@ -162,7 +166,7 @@ int main(int argc, char**) {
         scene(id);
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+"${CXX:-$compiler}" "${flags[@]}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/system-mesh-beam.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/system-mesh-beam"
 "$out/system-mesh-beam" > "$out/system-mesh-beam.csv"

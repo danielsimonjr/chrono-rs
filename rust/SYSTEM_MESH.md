@@ -92,10 +92,18 @@ with the original 64-byte Eigen alignment reduces the largest difference from th
 from 0.007143 to 3.695e-13. Both targets pass this second fresh reference. Their worst velocities are
 4.979e-8 (moving, 16), 2.630e-13 (Euler, 18) and 9.571e-8 (hanging, 12).
 The two builds isolate sensitivity to the element build. Cross-CPU equality remains open.
+The first hosted run on Ubuntu with GCC 15.2 and Eigen 3.4.0 reproduced the same
+7.143e-6 velocity gap with Chrono SIMD disabled. The runner used amd64v3 packages.
+A local control compiling the cable element for `-march=x86-64-v3` reproduced the same
+0.007143 first-row difference as `-march=native`. Disabling Chrono SIMD leaves the
+compiler target and Eigen packet evaluation up to the toolchain.
+CI now sets `-march=x86-64` explicitly for the core and the generator. Both targets still
+have to meet the original regression bounds on the generated rows.
 
 ## Reproduce
 
-Run from the repository root. Use a shared FEA-enabled Chrono build with SIMD and OpenMP disabled as in the
+Run from the repository root. Use a shared FEA-enabled Chrono build with
+`-DCMAKE_CXX_FLAGS=-march=x86-64`, SIMD and OpenMP disabled as in the
 [workflow](../.github/workflows/system-mesh.yml). Unset `CHRONO_MESH_REFERENCE` to replay the archive.
 
 ```sh
