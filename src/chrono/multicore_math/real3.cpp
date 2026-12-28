@@ -198,17 +198,36 @@ ChApi real3 Clamp(const real3& v, real max_length) {
         return v * max_length;
 
     const real peak = std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
-    if (peak <= max_length / 2)
+    // Subtract instead of halving a subnormal limit, which can round up.
+    if (peak <= max_length - peak)
         return v;
 
-    // Rescale when squaring or forming the ratio could lose the entire magnitude.
+    real3 result;
     if (peak < std::sqrt(CH_REAL_MIN) || peak > std::sqrt(CH_REAL_MAX) / 2 || (peak > 1 && max_length < CH_REAL_MIN * peak)) {
         const real3 scaled(v.x / peak, v.y / peak, v.z / peak);
         const real length = Length(scaled);
-        return length > max_length / peak ? scaled * (max_length / length) : v;
+        const real ratio = max_length / peak;
+        if (length <= ratio)
+            return v;
+
+        // Dividing by peak can erase smaller lanes. Use the original lanes
+        // unless the combined scale itself loses precision to underflow.
+        const real scale = ratio / length;
+        result = scale >= CH_REAL_MIN ? v * scale : scaled * (max_length / length);
+    } else {
+        const real length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        if (length <= max_length)
+            return v;
+        result = v * (max_length / length);
     }
-    const real length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    return length > max_length ? v * (max_length / length) : v;
+
+    // Rounding can put a diagonal outside the cap, especially when each
+    // component rounds to denorm_min(). Test in units of the limit to avoid
+    // squaring very large or small values. Step inward one ULP at a time.
+    while (Length(real3(result.x / max_length, result.y / max_length, result.z / max_length)) > 1) {
+        result = real3(std::nextafter(result.x, real(0)), std::nextafter(result.y, real(0)), std::nextafter(result.z, real(0)));
+    }
+    return result;
 }
 
 ChApi bool operator<(const real3& a, const real3& b) {

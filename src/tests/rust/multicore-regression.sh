@@ -36,6 +36,9 @@ cat > "$config" <<'CPP'
 #pragma once
 #define CHRONO_SIMD_ENABLED
 #define CHRONO_HAS_SSE
+#define CHRONO_SSE_1_0
+#define CHRONO_SSE_2_0
+#define CHRONO_SSE_3_0
 #define CHRONO_SSE_4_1
 CPP
 echo '#include "chrono/multicore_math/simd_sse.h"' | \
@@ -43,7 +46,9 @@ echo '#include "chrono/multicore_math/simd_sse.h"' | \
 check sse-float -O2 -msse4.1 -mno-avx
 cat >> "$config" <<'CPP'
 #define USE_COLLISION_DOUBLE
+#define CHRONO_SSE_4_2
 #define CHRONO_HAS_AVX
+#define CHRONO_AVX_1_0
 #define CHRONO_AVX_2_0
 CPP
 check avx-double -O0 -mavx2

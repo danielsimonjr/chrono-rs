@@ -284,36 +284,15 @@ impl VectorOperation {
                     if limit < zero {
                         return None;
                     }
-                    let d = norm_squared(x);
-                    // Rescale if squaring or forming the ratio loses precision
-                    // in the subnormal range (or the squared length overflows).
-                    let peak = max(x[0].abs(), max(x[1].abs(), x[2].abs()));
-                    if !scalar
-                        && (d < T::MIN_POSITIVE
-                            || !d.into().is_finite()
-                            || limit < T::MIN_POSITIVE * peak)
-                    {
-                        if peak > zero {
-                            let unit = [x[0] / peak, x[1] / peak, x[2] / peak];
-                            let length = norm_squared(&unit).sqrt();
-                            if length > limit / peak {
-                                output.extend(unit.map(|v| v * (limit / length)));
-                                continue;
-                            }
-                        }
-                        output.extend_from_slice(x);
+                    if !scalar {
+                        output.extend(clamp_length([x[0], x[1], x[2]], limit));
                         continue;
                     }
-                    let length = d.sqrt();
                     // The original real3.cpp:194 compares |x|² against sqrt(limit). This
                     // can lengthen a short vector or leave a long one alone.
-                    let cap = if scalar {
-                        d > limit.sqrt()
-                    } else {
-                        length > limit
-                    };
-                    if cap {
-                        let scale = limit / length;
+                    let d = norm_squared(x);
+                    if d > limit.sqrt() {
+                        let scale = limit / d.sqrt();
                         output.extend(x.iter().map(|&v| v * scale));
                     } else {
                         output.extend_from_slice(x);
@@ -383,6 +362,46 @@ fn norm_squared<T: Lane>(x: &[T]) -> T {
     x.iter().fold(T::from(0), |sum, &v| sum + v * v)
 }
 
+fn clamp_length<T: Lane>(x: [T; 3], limit: T) -> [T; 3] {
+    if limit == T::from(0) {
+        return x.map(|v| v * limit);
+    }
+    let peak = max(x[0].abs(), max(x[1].abs(), x[2].abs()));
+    if peak <= limit - peak {
+        return x;
+    }
+    let d = norm_squared(&x);
+    let mut result =
+        if d < T::MIN_POSITIVE || !d.into().is_finite() || limit < T::MIN_POSITIVE * peak {
+            let unit = x.map(|v| v / peak);
+            let length = norm_squared(&unit).sqrt();
+            let ratio = limit / peak;
+            if length <= ratio {
+                return x;
+            }
+            // Keep minor lanes which would underflow on division by peak. Only
+            // reconstruct from unit when the combined scale loses precision.
+            let scale = ratio / length;
+            if scale >= T::MIN_POSITIVE {
+                x.map(|v| v * scale)
+            } else {
+                unit.map(|v| v * (limit / length))
+            }
+        } else {
+            let length = d.sqrt();
+            if length <= limit {
+                return x;
+            }
+            x.map(|v| v * (limit / length))
+        };
+    // Rounding a diagonal to subnormal lanes can exceed the limit. Compare
+    // in units of the limit to avoid overflow and underflow when squaring.
+    while norm_squared(&result.map(|v| v / limit)).sqrt() > T::from(1) {
+        result = result.map(T::towards_zero);
+    }
+    result
+}
+
 // Keep intermediate arithmetic at the precision selected by the caller.
 trait Lane:
     Copy
@@ -399,6 +418,7 @@ trait Lane:
     const MIN_POSITIVE: Self;
     fn sqrt(self) -> Self;
     fn abs(self) -> Self;
+    fn towards_zero(self) -> Self;
     fn round_lane(self, scalar: bool) -> Self;
 }
 macro_rules! lane {
@@ -411,6 +431,15 @@ macro_rules! lane {
             }
             fn abs(self) -> Self {
                 self.abs()
+            }
+            fn towards_zero(self) -> Self {
+                if self > 0. {
+                    self.next_down()
+                } else if self < 0. {
+                    self.next_up()
+                } else {
+                    self
+                }
             }
             fn round_lane(self, scalar: bool) -> Self {
                 if scalar {

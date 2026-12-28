@@ -252,3 +252,42 @@ fn subnormal_squares_and_extreme_ratio_keep_the_clamped_direction() {
         [tiny, 0., 0.]
     );
 }
+
+#[test]
+fn clamped_length_respects_subnormal_bounds_and_preserves_small_lanes() {
+    for single in [false, true] {
+        let cap = |x: [f64; 3], limit: f64| {
+            if single {
+                ClampLength3
+                    .apply_f32(&x.map(|v| v as f32), &[limit as f32], false)
+                    .unwrap()
+                    .into_iter()
+                    .map(f64::from)
+                    .collect::<Vec<_>>()
+            } else {
+                ClampLength3.apply(&x, &[limit], false).unwrap()
+            }
+        };
+        let peak = 2_f64.powi(if single { 127 } else { 1023 });
+        let minor = 2_f64.powi(-100);
+        assert_eq!(
+            cap([peak, -minor, 0.], peak / 2.),
+            [peak / 2., -minor / 2., 0.]
+        );
+        let tiny = if single {
+            f64::from(f32::from_bits(1))
+        } else {
+            f64::from_bits(1)
+        };
+        assert_eq!(cap([1e10, 0., 0.], tiny), [tiny, 0., 0.]);
+        for x in [1e10, 0.125, 2. * tiny] {
+            for limit in [tiny, 3. * tiny, 11. * tiny] {
+                let result = cap([x, -x, x], limit);
+                assert!(result.iter().map(|v| (v / limit).powi(2)).sum::<f64>() <= 1.);
+                if limit == tiny {
+                    assert_eq!(result, [0.; 3]);
+                }
+            }
+        }
+    }
+}

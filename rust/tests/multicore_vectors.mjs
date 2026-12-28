@@ -106,6 +106,18 @@ for (const precision of ["f32", "f64"]) {
         assert.equal(z, 0);
     }
     assert.deepEqual([...ops.clampLength3([1e10, 0, 0], [min])], [min, 0, 0]);
+    const peak = 2 ** (single ? 127 : 1023);
+    const minor = 2 ** -100;
+    assert.deepEqual([...ops.clampLength3([peak, -minor, 0], [peak / 2])], [peak / 2, -minor / 2, 0]);
+    const tiny = min * eps;
+    assert.deepEqual([...ops.clampLength3([1e10, 0, 0], [tiny])], [tiny, 0, 0]);
+    for (const x of [1e10, 0.125, 2 * tiny]) {
+        for (const limit of [tiny, 3 * tiny, 11 * tiny]) {
+            const result = ops.clampLength3([x, -x, x], [limit]);
+            assert.ok(Math.hypot(...result.map(v => v / limit)) <= 1);
+            if (limit === tiny) assert.ok(result.every(v => v === 0));
+        }
+    }
 }
 const vectors = await createVector3Math(module);
 const original = [0.5, -0.5, 2.5];

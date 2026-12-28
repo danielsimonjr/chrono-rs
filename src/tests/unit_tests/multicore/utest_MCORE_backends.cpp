@@ -140,6 +140,22 @@ void CheckClamp() {
     CHECK_RESULT(Clamp(v, std::numeric_limits<real>::quiet_NaN()) == v);
     CHECK_RESULT(Clamp(v, real3(-1), real3(2)) == real3(2, -1, 0));
 
+    // A normal scale must retain small coordinates even if dividing them by peak would underflow.
+    const real peak = std::ldexp(real(1), std::numeric_limits<real>::max_exponent - 1);
+    const real minor = std::ldexp(real(1), -100);
+    CHECK_RESULT(Clamp(real3(peak, -minor, 0), peak / 2) == real3(peak / 2, -minor / 2, 0));
+
+    const real tiny = std::numeric_limits<real>::denorm_min();
+    CHECK_RESULT(Clamp(real3(real(1e10), 0, 0), tiny) == real3(tiny, 0, 0));
+    for (real x : {real(1e10), real(0.125), 2 * tiny}) {
+        for (real limit : {tiny, 3 * tiny, 11 * tiny}) {
+            const real3 output = Clamp(real3(x, -x, x), limit);
+            CHECK_RESULT(std::hypot(output.x / limit, output.y / limit, output.z / limit) <= 1);
+            if (limit == tiny)
+                CHECK_RESULT(output == real3(0));
+        }
+    }
+
     // Input length is 5 * scale, including cases where this length overflows.
     for (real scale : {real(1), CH_REAL_MAX / 4, CH_REAL_MIN, std::sqrt(CH_REAL_MIN) / 32}) {
         const real3 input(3 * scale, -4 * scale, 0);
