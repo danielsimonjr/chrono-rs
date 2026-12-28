@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash system-constraint-rows.sh BUILD OUT
+# The historical gatheredMultipliers reference uses C++ revision 47d2a9b0d1 before #430.
 # The constraint rows that a ChSystem reads from its links, one scene for each link type and one scene of several links.
 # Two moving bodies hold the link; from stage 1 on they stand where the constraints are violated.
 # Each row: scene, stage, time, counts (all, bilateral, unilateral), x (7 per body), v (6 per body),

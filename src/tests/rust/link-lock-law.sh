@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # bash link-lock-law.sh BUILD OUT
+# Use C++ at 47d2a9b0d1 to regenerate the historical compiled_quirks rows before #507–509.
 # The lock joints with a law, each evaluated by its Update on two moving bodies over 20 steps: ChLinkLockPulley,
 # ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake. Headerless cpp.csv with these row kinds:
 # Kind 0: 0, case, class (0 pulley, 1 gear, 2 clearance, 3 brake), 1 when a subclass keeps the imposed belt length, the

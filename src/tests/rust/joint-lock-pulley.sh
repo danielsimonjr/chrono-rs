@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash joint-lock-pulley.sh BUILD OUT
-# ChLinkLockPulley with the belt length held. The stock class resets deltaC.pos to zero inside
-# ChLinkLockLock::UpdateTime (after Update set it to minus the belt length), so the compiled link
-# pulls the belt tangent points together at the recovery speed. PulleyHeld restores the belt length
-# in UpdateTime and nothing else, so cpp.csv holds the documented constraint. The stock class runs
-# on the first scene for six steps and its multiplier goes to the error stream, for the defect report.
+# ChLinkLockPulley with the belt length held by the production link. The fixture at 47d2a9b0d1 used
+# a PulleyHeld subclass to work around #507. The same rows now exercise the unmodified library.
 # sys.Update() runs before the first step because DoStepDynamics skips the visual-asset update that
 # places the belt markers, so step 1 would otherwise use the markers of Initialize.
 # Headerless cpp.csv: scene,step,time, then for body 1 and body 2: position[3], rotation[wxyz],
@@ -26,17 +23,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChSystemNSC.h"
 #include <iomanip>
 #include <iostream>
-#include <type_traits>
 
 using namespace chrono;
-
-class PulleyHeld : public ChLinkLockPulley {
-  public:
-    virtual void UpdateTime(double time) override {
-        ChLinkLockLock::UpdateTime(time);
-        deltaC.pos.x() = -(belt_up2 - belt_up1).Length();
-    }
-};
 
 struct Scene {
     ChQuaterniond q1, q2;
@@ -48,10 +36,8 @@ struct Scene {
     ChVector3d v1, w1, v2, w2;
 };
 
-template <class J>
 void run(int scene, const Scene& s) {
     constexpr double dt = 5e-4;
-    constexpr bool stock = std::is_same<J, ChLinkLockPulley>::value;
     const ChVector3d g(0, 0, -9.80665);
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(g);
@@ -81,7 +67,7 @@ void run(int scene, const Scene& s) {
         b2->SetPosDt(s.v2);
         b2->SetAngVelParent(s.w2);
     }
-    auto joint = chrono_types::make_shared<J>();
+    auto joint = chrono_types::make_shared<ChLinkLockPulley>();
     joint->Initialize(b1, b2, ChFramed(s.x1));
     joint->SetFrameShaft1(ChFramed(s.shaft1, s.shaft_rot1));
     joint->SetFrameShaft2(ChFramed(s.shaft2, s.shaft_rot2));
@@ -100,11 +86,6 @@ void run(int scene, const Scene& s) {
         ChVectorDynamic<> L(1);
         L.setZero();
         item.IntStateGatherReactions(0, L);
-        if (stock) {
-            if (step == 1 || step == 6) std::cerr << "stock pulley scene " << scene << " step " << step << " multiplier " << L(0) << '\n';
-            if (step == 6) return;
-            continue;
-        }
         if (step != 1 && step % 6 != 0) continue;
         std::cout << scene << ',' << step << ',' << sys.GetChTime();
         std::shared_ptr<ChBody> body[2] = {b1, b2};
@@ -140,8 +121,7 @@ int main() {
         {QuatFromAngleAxis(0.7, n(1, 2, 3)), QuatFromAngleAxis(-0.5, n(0, 1, 1)), {0.1, 0, 0.2}, {0.8, -0.4, 0.3},
          {0, 0.02, 0}, {0.03, 0, 0}, QuatFromAngleX(0.3), QuatFromAngleY(-0.2), 0.3, 0.3, false, {0, 0.1, 0},
          {0.5, 0, 1.0}, {0.05, 0, 0}, {0, 0.3, -0.5}}};
-    run<ChLinkLockPulley>(0, scenes[0]);
-    for (int i = 0; i < 3; i++) run<PulleyHeld>(i, scenes[i]);
+    for (int i = 0; i < 3; i++) run(i, scenes[i]);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

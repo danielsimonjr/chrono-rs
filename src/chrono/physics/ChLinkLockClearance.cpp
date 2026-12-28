@@ -12,6 +12,8 @@
 // Authors: Alessandro Tasora, Radu Serban
 // =============================================================================
 
+#include <limits>
+
 #include "chrono/physics/ChLinkLockClearance.h"
 
 namespace chrono {
@@ -32,7 +34,6 @@ ChLinkLockClearance::ChLinkLockClearance() {
 
     LimitX().SetActive(true);
     LimitX().SetMax(clearance);
-    LimitX().SetSpringCoefficientMax(c_restitution);
     LimitX().SetMin(-1000.0);
 
     // Mask: initialize our LinkMaskLF (lock formulation mask)
@@ -109,33 +110,65 @@ double ChLinkLockClearance::GetContactSpeedTangential() const {
 }
 
 void ChLinkLockClearance::UpdateForces(double time) {
-    // May avoid inheriting parent class force computation, since not needed
-    ////LinkLock::UpdateForces(time);
+    C_force = VNULL;
+    C_torque = VNULL;
+    contact_F_abs = VNULL;
+    contact_V_abs = VNULL;
 
-    ChVector3d m_friction_F_abs = VNULL;
-    double m_norm_force = -react_force.x();
+    // The X lock row is free. The upper limit supplies the outward reaction on the hole.
+    const double load = react_force.x();
+    if (!limit_X->IsActive() || !limit_X->constr_upper.IsActive() || load <= 0 ||
+        relM.pos.x() < limit_X->GetMax() - 1e-12)
+        return;
 
-    // Add Coulomb kinematic friction
+    const ChVector3d point = GetContactPosAbs();
+    const ChVector3d normal = GetContactNormalAbs();
+    const ChVector3d v1 = m_body1->PointSpeedLocalToParent(m_body1->TransformPointParentToLocal(point));
+    const ChVector3d v2 = m_body2->PointSpeedLocalToParent(m_body2->TransformPointParentToLocal(point));
+    contact_V_abs = v1 - v2;
+    const ChVector3d slip = contact_V_abs - normal * Vdot(normal, contact_V_abs);
+    const double speed = slip.Length();
+    const ChVector3d friction = speed > 1e-12 ? slip * (-GetFriction() * load / speed) : VNULL;
 
-    if (mask.Constr_X().IsActive()) {
-        ChVector3d temp = GetContactPosAbs();
-        ChVector3d pb1 = m_body1->TransformPointParentToLocal(temp);
-        ChVector3d pb2 = m_body2->TransformPointParentToLocal(temp);
-        ChVector3d m_V1_abs = m_body1->PointSpeedLocalToParent(pb1);
-        ChVector3d m_V2_abs = m_body2->PointSpeedLocalToParent(pb2);
-        contact_V_abs = Vsub(m_V1_abs, m_V2_abs);
-        ChVector3d m_tang_V_abs =
-            Vsub(contact_V_abs, Vmul(GetContactNormalAbs(), Vdot(contact_V_abs, GetContactNormalAbs())));
+    // ChLinkMarkers applies the force at marker 1. Shift its moment to the actual wall contact.
+    const auto& frame = marker2->GetAbsFrame();
+    C_force = frame.TransformDirectionParentToLocal(friction);
+    C_torque = frame.TransformDirectionParentToLocal(Vcross(point - marker1->GetAbsCoordsys().pos, friction));
+    contact_F_abs = -load * normal - friction;
+}
 
-        // absolute friction force, as applied in contact point
-        m_friction_F_abs = Vmul(Vnorm(m_tang_V_abs), GetFriction() * (-m_norm_force));
+double ChLinkLockClearance::ReboundCorrection(double factor, double recovery_clamp, bool do_clamp) const {
+    if (!limit_X->IsActive() || !limit_X->constr_upper.IsActive() || c_restitution <= 0 || factor <= 0)
+        return 0;
 
-        // transform the friction force in link master coords ***TO CHECK*** (new version!)
-        C_force = marker2->GetAbsFrame().TransformDirectionParentToLocal(m_friction_F_abs);
+    // Positive X velocity closes the upper gap. Keep ordinary recovery for slow, separating or interior motion.
+    const double gap = limit_X->GetMax() - relM.pos.x();
+    const double approach = relM_dt.pos.x();
+    if (gap > 1e-12 || approach < 0.15)
+        return 0;
+
+    // Apply only the additional bias needed for restitution. Do not add it to penetration recovery.
+    const double recovery = do_clamp ? std::max(factor * gap, -recovery_clamp) : factor * gap;
+    return std::min(0., -c_restitution * approach - recovery);
+}
+
+void ChLinkLockClearance::IntLoadConstraint_C(const unsigned int off_L,
+                                              ChVectorDynamic<>& Qc,
+                                              const double c,
+                                              const double c_vel,
+                                              bool do_clamp,
+                                              double recovery_clamp) {
+    ChLinkLock::IntLoadConstraint_C(off_L, Qc, c, c_vel, do_clamp, recovery_clamp);
+    if (limit_X->IsActive() && limit_X->constr_upper.IsActive()) {
+        const auto upper = off_L + GetNumConstraintsBilateral() + unsigned(limit_X->constr_lower.IsActive());
+        Qc(upper) += ReboundCorrection(c, recovery_clamp, do_clamp);
     }
+}
 
-    // update internal data: the abs. vector of all contact forces, is a sum of reaction and friction
-    contact_F_abs = Vadd(Vmul(GetContactNormalAbs(), m_norm_force), m_friction_F_abs);
+void ChLinkLockClearance::ConstraintsBiLoad_C(double factor, double recovery_clamp, bool do_clamp) {
+    ChLinkLock::ConstraintsBiLoad_C(factor, recovery_clamp, do_clamp);
+    auto& upper = limit_X->constr_upper;
+    upper.SetRightHandSide(upper.GetRightHandSide() + ReboundCorrection(factor, recovery_clamp, do_clamp));
 }
 
 void ChLinkLockClearance::SetClearance(double mset) {
@@ -145,7 +178,6 @@ void ChLinkLockClearance::SetClearance(double mset) {
 
 void ChLinkLockClearance::SetRestitution(double mset) {
     c_restitution = mset;
-    limit_X->SetSpringCoefficientMax(c_restitution);
 }
 
 void ChLinkLockClearance::UpdateTime(double time) {
@@ -162,9 +194,18 @@ void ChLinkLockClearance::UpdateTime(double time) {
 
     ChVector3d absdist = Vsub(marker1->GetAbsCoordsys().pos, marker2->GetAbsCoordsys().pos);
 
-    ChVector3d mz = ma.GetAxisZ();
-    ChVector3d my = Vnorm(Vcross(ma.GetAxisZ(), absdist));
-    ChVector3d mx = Vnorm(Vcross(my, ma.GetAxisZ()));
+    const ChVector3d mz = ma.GetAxisZ();
+    ChVector3d my = Vcross(mz, absdist);
+    const double radius = my.Length();
+    // Treat roundoff in a purely axial separation as centered, too. Project world X onto
+    // the plane normal to the hole, choosing a stable perpendicular when X is the hole axis.
+    const bool centered = radius <= 16 * std::numeric_limits<double>::epsilon() * absdist.Length();
+    if (centered) {
+        my = VECT_X - mz * mz.x();
+        my = my.Length() > 1e-6 ? Vcross(mz, Vcross(my, mz)) : Vcross(mz, VECT_Y);
+    }
+    my.Normalize();
+    const ChVector3d mx = Vnorm(Vcross(my, mz));
 
     ma.SetFromDirectionAxes(mx, my, mz);
 
@@ -180,12 +221,11 @@ void ChLinkLockClearance::UpdateTime(double time) {
 
     deltaC_dtdt.pos = VNULL;
 
-    // add also the centripetal acceleration if distance vector's rotating,
-    // as centripetal acc. of point sliding on a sphere surface.
-    ChVector3d tang_speed = GetRelCoordsysDt().pos;
-    tang_speed.x() = 0;  // only z-y coords in relative tang speed vector
-    double Rcurvature = Vlength(absdist);
-    deltaC_dtdt.pos.x() = -std::pow(Vlength(tang_speed), 2) / Rcurvature;  // An =  -(Vt^2 / r)
+    // The hole is cylindrical. Axial motion contributes neither radius nor centripetal acceleration.
+    if (!centered) {
+        const double tangential = GetRelCoordsysDt().pos.y();
+        deltaC_dtdt.pos.x() = -tangential * tangential / radius;
+    }
 
     deltaC.rot = QUNIT;  // no relative rotations imposed!
     deltaC_dt.rot = QNULL;
@@ -219,6 +259,7 @@ void ChLinkLockClearance::ArchiveIn(ChArchiveIn& archive_in) {
     archive_in >> CHNVP(c_friction);
     archive_in >> CHNVP(c_restitution);
     archive_in >> CHNVP(diameter);
+    SetClearance(clearance);  // Rebuild the radial stop, which is absent from the legacy archive.
 }
 
 }  // end namespace chrono

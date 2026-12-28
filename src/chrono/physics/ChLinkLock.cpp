@@ -875,68 +875,21 @@ void ChLinkLock::IntStateScatterReactions(const unsigned int off_L, const ChVect
     // non-default delta
     // if delta rotation?
 
-    // add also the contribution from link limits to the react_force and
-    // react_torque.
-    if (limit_X && limit_X->IsActive()) {
-        if (limit_X->constr_lower.IsActive()) {
-            react_force.x() -= L(off_L + local_off);
-            local_off++;
-        }
-        if (limit_X->constr_upper.IsActive()) {
-            react_force.x() += L(off_L + local_off);
-            local_off++;
-        }
-    }
-    if (limit_Y && limit_Y->IsActive()) {
-        if (limit_Y->constr_lower.IsActive()) {
-            react_force.y() -= L(off_L + local_off);
-            local_off++;
-        }
-        if (limit_Y->constr_upper.IsActive()) {
-            react_force.y() += L(off_L + local_off);
-            local_off++;
-        }
-    }
-    if (limit_Z && limit_Z->IsActive()) {
-        if (limit_Z->constr_lower.IsActive()) {
-            react_force.z() -= L(off_L + local_off);
-            local_off++;
-        }
-        if (limit_Z->constr_upper.IsActive()) {
-            react_force.z() += L(off_L + local_off);
-            local_off++;
-        }
-    }
-    if (limit_Rx && limit_Rx->IsActive()) {
-        if (limit_Rx->constr_lower.IsActive()) {
-            react_torque.x() -= 0.5 * L(off_L + local_off);
-            local_off++;
-        }
-        if (limit_Rx->constr_upper.IsActive()) {
-            react_torque.x() += 0.5 * L(off_L + local_off);
-            local_off++;
-        }
-    }
-    if (limit_Ry && limit_Ry->IsActive()) {
-        if (limit_Ry->constr_lower.IsActive()) {
-            react_torque.y() -= 0.5 * L(off_L + local_off);
-            local_off++;
-        }
-        if (limit_Ry->constr_upper.IsActive()) {
-            react_torque.y() += 0.5 * L(off_L + local_off);
-            local_off++;
-        }
-    }
-    if (limit_Rz && limit_Rz->IsActive()) {
-        if (limit_Rz->constr_lower.IsActive()) {
-            react_torque.z() -= 0.5 * L(off_L + local_off);
-            local_off++;
-        }
-        if (limit_Rz->constr_upper.IsActive()) {
-            react_torque.z() += 0.5 * L(off_L + local_off);
-            local_off++;
-        }
-    }
+    // The limit rows follow the entire mask, even a custom E0 row with no force or moment of its own.
+    unsigned int offset = off_L + react.size();
+    auto scatter_limit = [&](ChLinkLimit* limit, double& reaction, double scale) {
+        if (!limit || !limit->IsActive())
+            return;
+        limit->m_reaction_lower = limit->constr_lower.IsActive() ? L(offset++) : 0.;
+        limit->m_reaction_upper = limit->constr_upper.IsActive() ? L(offset++) : 0.;
+        reaction += scale * (limit->m_reaction_upper - limit->m_reaction_lower);
+    };
+    scatter_limit(limit_X.get(), react_force.x(), 1.);
+    scatter_limit(limit_Y.get(), react_force.y(), 1.);
+    scatter_limit(limit_Z.get(), react_force.z(), 1.);
+    scatter_limit(limit_Rx.get(), react_torque.x(), 0.5);
+    scatter_limit(limit_Ry.get(), react_torque.y(), 0.5);
+    scatter_limit(limit_Rz.get(), react_torque.z(), 0.5);
 
     // the internal forces add their contribute to the reactions
     // NOT NEEDED?, since C_force and react_force must stay separated???
@@ -947,10 +900,16 @@ void ChLinkLock::IntStateScatterReactions(const unsigned int off_L, const ChVect
 void ChLinkLock::IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) {
     L.segment(off_L, react.size()) = react;
 
-    ////int local_off = this->GetNumConstraintsBilateral();
-
-    // gather also the contribution from link limits
-    // TODO not yet implemented
+    // Follow InjectConstraints order, including the two independent stops on each axis.
+    unsigned int offset = off_L + react.size();
+    for (const auto* limit : {limit_X.get(), limit_Y.get(), limit_Z.get(), limit_Rx.get(), limit_Ry.get(), limit_Rz.get()}) {
+        if (!limit || !limit->IsActive())
+            continue;
+        if (limit->constr_lower.IsActive())
+            L(offset++) = limit->m_reaction_lower;
+        if (limit->constr_upper.IsActive())
+            L(offset++) = limit->m_reaction_upper;
+    }
 }
 
 void ChLinkLock::IntLoadResidual_CqL(const unsigned int off_L,    // offset in L multipliers
@@ -1751,56 +1710,20 @@ void ChLinkLock::ConstraintsFetch_react(double factor) {
     // non-default delta
     // if delta rotation?
 
-    // add also the contribution from link limits to the react_force and
-    // react_torque.
-    if (limit_X && limit_X->IsActive()) {
-        if (limit_X->constr_lower.IsActive()) {
-            react_force.x() -= factor * limit_X->constr_lower.GetLagrangeMultiplier();
-        }
-        if (limit_X->constr_upper.IsActive()) {
-            react_force.x() += factor * limit_X->constr_upper.GetLagrangeMultiplier();
-        }
-    }
-    if (limit_Y && limit_Y->IsActive()) {
-        if (limit_Y->constr_lower.IsActive()) {
-            react_force.y() -= factor * limit_Y->constr_lower.GetLagrangeMultiplier();
-        }
-        if (limit_Y->constr_upper.IsActive()) {
-            react_force.y() += factor * limit_Y->constr_upper.GetLagrangeMultiplier();
-        }
-    }
-    if (limit_Z && limit_Z->IsActive()) {
-        if (limit_Z->constr_lower.IsActive()) {
-            react_force.z() -= factor * limit_Z->constr_lower.GetLagrangeMultiplier();
-        }
-        if (limit_Z->constr_upper.IsActive()) {
-            react_force.z() += factor * limit_Z->constr_upper.GetLagrangeMultiplier();
-        }
-    }
-    if (limit_Rx && limit_Rx->IsActive()) {
-        if (limit_Rx->constr_lower.IsActive()) {
-            react_torque.x() -= 0.5 * factor * limit_Rx->constr_lower.GetLagrangeMultiplier();
-        }
-        if (limit_Rx->constr_upper.IsActive()) {
-            react_torque.x() += 0.5 * factor * limit_Rx->constr_upper.GetLagrangeMultiplier();
-        }
-    }
-    if (limit_Ry && limit_Ry->IsActive()) {
-        if (limit_Ry->constr_lower.IsActive()) {
-            react_torque.y() -= 0.5 * factor * limit_Ry->constr_lower.GetLagrangeMultiplier();
-        }
-        if (limit_Ry->constr_upper.IsActive()) {
-            react_torque.y() += 0.5 * factor * limit_Ry->constr_upper.GetLagrangeMultiplier();
-        }
-    }
-    if (limit_Rz && limit_Rz->IsActive()) {
-        if (limit_Rz->constr_lower.IsActive()) {
-            react_torque.z() -= 0.5 * factor * limit_Rz->constr_lower.GetLagrangeMultiplier();
-        }
-        if (limit_Rz->constr_upper.IsActive()) {
-            react_torque.z() += 0.5 * factor * limit_Rz->constr_upper.GetLagrangeMultiplier();
-        }
-    }
+    // Keep each active limit multiplier before combining lower and upper reactions.
+    auto fetch_limit = [&](ChLinkLimit* limit, double& reaction, double scale) {
+        if (!limit || !limit->IsActive())
+            return;
+        limit->m_reaction_lower = limit->constr_lower.IsActive() ? factor * limit->constr_lower.GetLagrangeMultiplier() : 0.;
+        limit->m_reaction_upper = limit->constr_upper.IsActive() ? factor * limit->constr_upper.GetLagrangeMultiplier() : 0.;
+        reaction += scale * (limit->m_reaction_upper - limit->m_reaction_lower);
+    };
+    fetch_limit(limit_X.get(), react_force.x(), 1.);
+    fetch_limit(limit_Y.get(), react_force.y(), 1.);
+    fetch_limit(limit_Z.get(), react_force.z(), 1.);
+    fetch_limit(limit_Rx.get(), react_torque.x(), 0.5);
+    fetch_limit(limit_Ry.get(), react_torque.y(), 0.5);
+    fetch_limit(limit_Rz.get(), react_torque.z(), 0.5);
 
     // the internal forces add their contribute to the reactions
     // NOT NEEDED?, since C_force and react_force must stay separated???
