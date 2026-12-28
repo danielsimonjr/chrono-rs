@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { auditFindings } from "./audit-rows.mjs";
-import { auditCounts, auditTotals, checkCompleteAreas, closedShare, csv, declarationRows, fileRows, findingColumn,
+import { auditCounts, auditProgress, auditRegistry, auditTotals, declarationSource, checkCompleteAreas, closedShare, csv, declarationRows, fileRows, findingColumn,
     folderRows, openListing, reviewSummary } from "./parity-files.mjs";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
@@ -736,32 +736,16 @@ if (full) {
             if (entry.name.startsWith(".")) continue;
             const path = `${dir}/${entry.name}`;
             if (entry.isDirectory()) walk(path);
-            else if (/\.(?:h|hh|hpp|hxx|cuh?)$/.test(entry.name)) {
+            else if (declarationSource(entry.name)) {
                 headerPaths.set(entry.name, [...(headerPaths.get(entry.name) ?? []), path]);
             }
         }
     };
     walk("src");
 }
-// The audit of a header is rust/audits/<name>.tsv. When another header of src/ has the same
-// name, it is rust/audits/<folder>.<name>.tsv, with a folder of this path that no other header
-// of that name has. A missing or ambiguous audit is an error.
-function auditFile(path) {
-    const parts = path.split("/");
-    const name = parts.at(-1);
-    const others = (headerPaths.get(name) ?? []).filter(p => p !== path).map(p => p.split("/").slice(0, -1));
-    const folders = parts.slice(1, -1).filter(f => !others.some(o => o.includes(f)));
-    // Without src/ the other headers are unknown: accept the one audit present.
-    const candidates = !full ? [`${name}.tsv`, ...folders.map(f => `${f}.${name}.tsv`)]
-        : others.length ? folders.map(f => `${f}.${name}.tsv`) : [`${name}.tsv`];
-    const found = [...new Set(candidates)].filter(f => existsSync(file(`rust/audits/${f}`)));
-    assert.ok(found.length === 1, `${found.length ? "Ambiguous" : "Missing"} audit for ${path}: ` +
-        `expected one of ${candidates.join(", ") || "(no distinguishing folder)"}`);
-    return `rust/audits/${found[0]}`;
-}
 const audits = new Map();
 const declarations = [];
-for (const path of [
+const registered = [
     "src/chrono_models/vehicle/jeep/Cherokee.h",
     "src/chrono_models/vehicle/jeep/Cherokee_AutomaticTransmissionStafts.h",
     "src/chrono_models/vehicle/jeep/Cherokee_EngineShafts.h",
@@ -2368,10 +2352,10 @@ for (const path of [
     "src/chrono_dem/gpu/ChDemSMCtrimesh.cu",
     "src/chrono_vehicle/terrain/gpu/SCMGpuKernels.cu",
     "src/chrono_vehicle/terrain/gpu/SCMRaycastGpuKernels.cu",
-]) {
-    const audit = auditFile(path);
+];
+const auditFiles = new Set(readdirSync(file("rust/audits")).filter(f => f.endsWith(".tsv")));
+for (const [path, audit] of auditRegistry(registered, full ? headerPaths : undefined, auditFiles)) {
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
-    assert.ok(!audits.has(path), `Repeated audit for ${path}`);
     audits.set(path, { file: audit, count: rows.length, rows });
     for (const [name, line, rust, js, evidence] of rows) {
         declarations.push([path, line, name, rust, js, evidence]);
@@ -2388,14 +2372,6 @@ const bulletKey = `${bulletFolder}/(folder)`;
     audits.set(bulletKey, { file: "rust/audits/bullet.folder.tsv", count: rows.length, rows });
     for (const [name, source, rust, js, evidence] of rows) declarations.push([bulletKey, source, name, rust, js, evidence]);
 }
-// First-party headers and CUDA sources require individual audits. Only
-// Bullet may substitute its folder audit for individual headers.
-if (full) {
-    const headers = [...headerPaths.values()].flat().filter(p => p.startsWith("src/chrono") &&
-        !p.startsWith("src/chrono_thirdparty/") && !(p.startsWith(bulletFolder + "/") && p.endsWith(".h")));
-    const missing = headers.filter(p => !audits.has(p));
-    assert.ok(!missing.length, `Add an audit for ${missing[0]}`);
-}
 if (full) {
     const core = "src/chrono/core/";
     const headers = readdirSync(file(core)).filter(name => name.endsWith(".h"));
@@ -2404,36 +2380,16 @@ if (full) {
     }
     assert.ok(report.replace(/\s+/g, " ").includes(`include all ${headers.length} headers in`), "Update the core header count");
 }
-// Rows that name an absent Rust item, JavaScript function or test file, or a
-// test that never names the item. --rows lists them for every audit and
-// fails on any; the default run fails on the audits of the reviewed folders,
-// except the pending audits that other work changes at the same time.
-const reviewedFolders = ["src/chrono/core/", "src/chrono/geometry/", "src/chrono/physics/", "src/chrono/functions/",
-    "src/chrono/solver/", "src/chrono/timestepper/", "src/chrono/collision/", "src/chrono/fea/", "src/chrono_modal/"];
-const pendingAudits = new Set([
-    "src/chrono/collision/ChCollisionModel.h",
-    "src/chrono/fea/ChContactSurfaceMesh.h",
-    "src/chrono/fea/ChContactSurfaceSegmentSet.h",
-    "src/chrono/fea/ChLinkNodeFrame.h",
-    "src/chrono/fea/ChLinkNodeSlopeFrame.h",
-    "src/chrono/fea/ChLoaderPressure.h",
-    "src/chrono/fea/ChMesh.h",
-    "src/chrono/fea/multiphysics/ChFEModelThermal.h",
-    "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
-    "src/chrono/physics/ChLinkMate.h",
-]);
+// Check every audit, including areas still in progress. Missing evidence can
+// be marked open explicitly, but a reference to a nonexistent item is an error.
 let findings = [];
-const reviewedAudits = [...audits.keys()].filter(path =>
-    reviewedFolders.some(folder => path.startsWith(folder)) && !pendingAudits.has(path));
 {
     const walk = (dir, ext) => readdirSync(file(dir), { withFileTypes: true }).flatMap(entry =>
         entry.isDirectory() ? walk(`${dir}/${entry.name}`, ext) : entry.name.endsWith(ext) ? [`${dir}/${entry.name}`] : []);
     const texts = (dir, ext) => new Map(walk(dir, ext).map(path => [path, read(path)]));
     findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
         path => existsSync(file(path)) ? read(path) : undefined);
-    const reviewed = new Set(reviewedAudits);
-    const listed = process.argv[2] === "--rows" ? findings : findings.filter(f => reviewed.has(f.source));
-    for (const f of listed) console.log(`${f.source}:${f.line}\t${f.name}\t${f.kind}\t${f.detail}`);
+    for (const f of findings) console.log(`${f.source}:${f.line}\t${f.name}\t${f.kind}\t${f.detail}`);
     if (process.argv[2] === "--rows") {
         const kinds = new Map();
         for (const f of findings) kinds.set(f.kind, (kinds.get(f.kind) ?? 0) + 1);
@@ -2442,11 +2398,10 @@ const reviewedAudits = [...audits.keys()].filter(path =>
     }
     // Fail through the exit code: a thrown error ends the process before a
     // long listing written to a pipe has drained.
-    if (listed.length > 0) {
-        console.error(`Correct the ${listed.length} audit rows above`);
+    if (findings.length > 0) {
+        console.error(`Correct the ${findings.length} audit rows above`);
         process.exitCode = 1;
     }
-    for (const path of pendingAudits) assert.ok(audits.has(path), `No audit for pending header ${path}`);
 }
 // Columns that a finding reopens, by `source:line`.
 const flags = new Map();
@@ -2456,9 +2411,12 @@ for (const f of findings) {
 }
 const auditIndex = "rust/audits/README.md";
 assert.deepEqual([...audits.values()].map(a => a.file).sort(),
-    readdirSync(file("rust/audits")).filter(f => f.endsWith(".tsv")).map(f => "rust/audits/" + f).sort(),
+    [...auditFiles].map(f => "rust/audits/" + f).sort(),
     "Register every declaration audit");
 const reviews = reviewSummary(audits, flags);
+const progressSection = section("<!-- progress:start -->", "<!-- progress:end -->") + "<!-- progress:end -->";
+const progress = auditProgress(auditCounts(audits, flags).total);
+parityText = parityText.replace(progressSection, progress);
 const auditSection = section("<!-- audits:start -->", "<!-- audits:end -->") + "<!-- audits:end -->";
 const auditTotalText = auditTotals(audits, flags);
 parityText = parityText.replace(auditSection, auditTotalText);
@@ -2466,6 +2424,7 @@ if (process.argv[2] === "--write") {
     writeFileSync(file(auditIndex), reviews);
     writeFileSync(file("rust/PARITY.md"), parityText);
 } else {
+    assert.equal(progressSection, progress, "Refresh the measured coverage with node rust/check-parity.mjs --write");
     assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
     assert.equal(auditSection, auditTotalText, "Refresh the audit totals with node rust/check-parity.mjs --write");
 }
