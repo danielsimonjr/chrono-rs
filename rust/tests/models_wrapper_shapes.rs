@@ -1041,6 +1041,30 @@ fn installed_hmmwv_per_shape_materials() {
                 assert_eq!(coefficients(*m), expected);
             }
             assert_ne!(sides[0], sides[1]);
+
+            // Contact between two compounds selects different children. Swap the
+            // relative positions to exercise both halves of the dispatcher key.
+            let chassis = car.world.body(car.chassis_body()).unwrap();
+            for direction in [1., -1.] {
+                let mut isolated = System::new(Vec3::ZERO);
+                if smc {
+                    assert!(isolated.set_smc(Some(Default::default())));
+                }
+                isolated.add_body(chassis.clone());
+                let mut other = chassis.clone();
+                other.fixed = true;
+                other.position += Vec3::new(direction * 2., 0., -0.79);
+                isolated.add_body(other);
+                let candidates = isolated.contact_candidates().unwrap();
+                assert_eq!(candidates.len(), 1);
+                assert_eq!(
+                    coefficients(candidates[0].1),
+                    [0.125, 0.125, if smc { 60000. } else { 0. }]
+                );
+                isolated.step(1e-4).unwrap();
+                assert_eq!(isolated.contact_reports().len(), 1);
+                assert!(isolated.contact_reports()[0].force.norm() > 0.);
+            }
             let seen = Arc::new(Mutex::new(Vec::new()));
             let recorded = seen.clone();
             car.world
