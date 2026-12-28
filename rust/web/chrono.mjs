@@ -40390,7 +40390,8 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
 // kind is "RIGID", "SCM", "GRANULAR_OMP", "GRANULAR_DEM" or "GRANULAR_SPH", contactMethod "SMC" or "NSC" for a rigid or an OMP node,
 // stepSize the terrain step (s). settle() or initialize() builds a granular bed (particles: at most 8000, 3840 with NSC
 // contact, 16,000 for DEM). compiledQuirks reproduces the compiled
-// C++: "PlainCoulomb" in a specification selects Hertz, and an SCM node reads mesh states in the order of the faces and
+// C++: "PlainCoulomb" in a specification selects Hertz, a rigid NSC node uses the original line search
+// when useApgd is requested, and an SCM node reads mesh states in the order of the faces and
 // looks for mesh objects below the boxes of the obstacles only; an OMP node counts the obstacles in the height and the
 // energy of the bed and writes the faces of a mesh object over the triangles of the obstacles; a DEM node leaves the
 // obstacles at the origin and moves them in place of the objects; an SPH node has no contact between obstacles and objects,

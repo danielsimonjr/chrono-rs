@@ -101,7 +101,8 @@ pub struct RigidTerrain {
     /// Integration step of the terrain system (`SetStepSize`), in s.
     pub step_size: f64,
     /// Reproduce the compiled C++: "PlainCoulomb" in a specification file
-    /// selects Hertz (the reader tests "Hertz" twice).
+    /// selects Hertz (the reader tests "Hertz" twice). For NSC nodes this
+    /// also selects the historical APGD search if APGD is requested.
     pub compiled_quirks: bool,
     obstacles: Vec<RigidObstacle>,
     system: Option<System>,
@@ -580,6 +581,12 @@ impl Terrain for RigidTerrain {
         if !smc {
             // The default solver of ChSystemNSC, 50 PSOR sweeps.
             sys.joint_solver = Solver::ChronoPsor;
+            if self.compiled_quirks {
+                sys.set_compiled_quirks(crate::physics::CompiledQuirks {
+                    apgd_search: true,
+                    ..sys.compiled_quirks()
+                });
+            }
         }
         // The C++ gives the proxies to the collision system first, and the
         // other bodies at the first step. Bullet takes pairs in that order.
