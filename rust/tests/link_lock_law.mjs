@@ -104,6 +104,12 @@ function compare(got, row, what) {
 
 let worst = 0;
 for (const [c, { input, rows }] of cases.entries()) {
+    // The HeldPulley control refreshes the physical belt on every step.
+    // The input still requests five updates without visual assets.
+    if (c === 2) {
+        assert.equal(rows.filter(row => row[2] === 0).length, 5);
+        assert.equal(input[1], 1);
+    }
     const link = await make(input, rows[0], input[1] === 0);
     for (const [k, row] of rows.entries())
         worst = Math.max(worst, compare(step(link, input[0], row), row, `case ${c} step ${k}`));

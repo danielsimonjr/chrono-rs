@@ -309,7 +309,12 @@ fn compare(got: &[f64], want: &[f64], what: &str) -> f64 {
 fn compiled_laws_match_chrono() {
     let mut worst = 0_f64;
     for (c, (input, rows)) in cases().iter().enumerate() {
-        // Case 2 comes from a subclass that keeps the imposed belt length: the default here.
+        // The C++ subclass in case 2 keeps the imposed length and updates the
+        // belt even without VISUAL_ASSETS. The other cases use historical behavior.
+        if c == 2 {
+            assert_eq!(rows.iter().filter(|r| r[2] == 0.).count(), 5);
+            assert_eq!(input[1], 1.);
+        }
         let mut law = make(input, &bodies(&rows[0]), input[1] == 0.);
         for (k, row) in rows.iter().enumerate() {
             let got = step(&mut law, row);
