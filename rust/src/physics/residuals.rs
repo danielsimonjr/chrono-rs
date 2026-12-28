@@ -55,9 +55,18 @@ impl System {
     /// gyroscopic terms and supported force laws. Contact and soil terms
     /// use the last accepted step, as for the applied-load query.
     pub fn load_residual_f(&self, r: &mut [f64], scale: f64) -> Result<(), Error> {
+        self.force_residual(r, scale, false)
+    }
+
+    pub(super) fn force_residual(
+        &self,
+        r: &mut [f64],
+        scale: f64,
+        motors: bool,
+    ) -> Result<(), Error> {
         self.validate_residual(r, scale)?;
         let loads = Applied::start(&self.bodies, self.gravity, self.nsc.is_none())
-            .evaluate(self)
+            .evaluate_with_motors(self, motors)
             .ok_or(Error::InvalidBody)?;
         self.accumulate_rows(r, |id, _, _| wrench(loads[id]).map(|f| f * scale))
     }

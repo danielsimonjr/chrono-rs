@@ -20,6 +20,23 @@ item or a test that never names the item.
 
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 
+## Rust references
+
+Each Rust cell with an implementation claim counts once. The categories describe
+the form of the evidence and do not change the coverage denominator. The checker
+validates names in `rust/src` and checks file existence for other crates.
+A reference to a whole module needs a reason after ` — module-wide: `.
+A missing reason or an invalid name reopens the Rust column.
+
+| Named items only | Modules only | Mixed items and modules | Outside rust/src |
+| ---: | ---: | ---: | ---: |
+| 28108 | 2 | 0 | 3 |
+
+| Source | Line | Reference | Rationale |
+| --- | --- | --- | --- |
+| [src/chrono_fsi/ChApiFsi.h](ChApiFsi.h.tsv) | 25 | Modules only | FSI symbols use Rust pub visibility across the crate |
+| [src/chrono_parsers/ChApiParsers.h](ChApiParsers.h.tsv) | 47 | Modules only | the C++ parsers namespace groups four independent public Rust modules |
+
 ## Open entries by C++ folder
 
 | C++ folder | Audits | Entries | Open | N/A | Closed | Closed of applicable |
@@ -125,7 +142,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono_pardisomkl | 2 | 14 | 0 | 8 | 6 | 100.0% |
 | src/chrono_parsers | 5 | 508 | 0 | 467 | 41 | 100.0% |
 | src/chrono_parsers/urdf | 2 | 45 | 0 | 10 | 35 | 100.0% |
-| src/chrono_parsers/yaml | 8 | 207 | 8 | 8 | 191 | 96.0% |
+| src/chrono_parsers/yaml | 8 | 207 | 5 | 8 | 194 | 97.5% |
 | src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
 | src/chrono_precice | 5 | 288 | 0 | 16 | 272 | 100.0% |
@@ -206,7 +223,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33738 | 19 | 5611 | 28108 | 99.93% |
+| **All folders** | 1607 | 33738 | 16 | 5611 | 28111 | 99.94% |
 
 ## Entries by source
 
@@ -1269,7 +1286,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [ChParserURDFVisualizationVSG.h](ChParserURDFVisualizationVSG.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
 | [ChParserCfdYAML.h](ChParserCfdYAML.h.tsv) | 9 | 0 | 2 | 7 | 0 / 2 / 7 | 0 / 2 / 7 | 0 / 2 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 2 | 0 | 15 | 0 / 0 / 17 | 0 / 0 / 17 | 2 / 0 / 15 | 100.0% | 100.0% | 88.2% |
-| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 4 | 3 | 77 | 0 / 3 / 81 | 0 / 3 / 81 | 4 / 3 / 77 | 100.0% | 100.0% | 95.1% |
+| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 1 | 3 | 80 | 0 / 3 / 81 | 0 / 3 / 81 | 1 / 3 / 80 | 100.0% | 100.0% | 98.8% |
 | [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 0 | 0 | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 1 | 1 | 13 | 0 / 1 / 14 | 0 / 1 / 14 | 1 / 1 / 13 | 100.0% | 100.0% | 92.9% |
@@ -1819,7 +1836,7 @@ Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33738 | 19 | 5611 | 28108 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 19 / 5643 / 28076 | 99.97% | 99.97% | 99.93% |
+| **All reviewed declarations** | 33738 | 16 | 5611 | 28111 | 9 / 5616 / 28113 | 9 / 5647 / 28082 | 16 / 5643 / 28079 | 99.97% | 99.97% | 99.94% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -11,7 +11,7 @@ FrictionLaw	71	rust/src/sph/crm.rs FrictionLaw	createSph frictionCoefficient	rus
 SolverType	74	rust/src/sph/types.rs SolverType	createSphOutput().definitions.SolverType	rust/tests/sph_output.rs + rust/tests/sph_output.mjs — the enumerators.
 RheologyCRM	79	rust/src/sph/crm.rs Rheology	createSph rheology names	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs — the rheology code of each reference configuration selects the CRM rates and stress steps compared. Reached through Params::from_values.
 PeriodicSide	85	rust/src/sph/types.rs periodic_side + boundary_conditions	createSphOutput().boundaryConditions	rust/tests/sph_output.rs + rust/tests/sph_output.mjs — the flags and the BoundaryConditions constant of each.
-BCType	96	rust/src/mbs_yaml/sph.rs BcType (re-exported by rust/src/sph/problem.rs)	buildSphProblem domain bc names	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+BCType	96	rust/src/mbs_yaml/sph.rs BcType (re-exported by rust/src/sph/problem.rs BcType)	buildSphProblem domain bc names	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 BoundaryConditions	103	[BcType; 3] (rust/src/sph/problem.rs Markers::bc)	buildSphProblem().bc	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 BC_NONE	109	rust/src/sph/types.rs BC_NONE	createSphOutput().boundaryConditions	rust/tests/sph_output.rs + rust/tests/sph_output.mjs — the constant of the flag NONE.
 BC_ALL_PERIODIC	113	rust/src/sph/types.rs BC_ALL_PERIODIC	createSphOutput().boundaryConditions	rust/tests/sph_output.rs + rust/tests/sph_output.mjs — the constant of the flag ALL.
